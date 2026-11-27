@@ -42,6 +42,22 @@
 
 12月2日复验以上反例。并发 ST 更新、参考重复生效及锁等待跨截止、训练缺封签和序号不符、收盘漏冻与基准晚到、公司跨页漏股和看板刷新均有修复及定向回归。调度请求已按差值分配，ST 检查点已取得冷／热基线。现行实现、验证范围和性能待验项见[阶段387](g_施工进度.md#阶段387落实全仓工程审查)及[性能队列](g_施工进度.md#45-codexc后台承接原d全部性能实测)。
 
+## 22. 九份文档与现行实现核对（2026-11-27）
+
+基线 `fd39a3ec`，范围为导航及 a–h。已把下列问题改入对应正文。依据包括生产入口、本机八个模型的元数据、公司来源库和正式库的表结构，以及第4.2节已有的盘中与收盘记录。
+
+| 原问题 | 已修正的口径与依据 |
+| --- | --- |
+| Tomorrow 与 D25 混用特征、成本门、排序和结算 | c、e 按策略说明。Tomorrow V1/V2/V3 使用信号日六项特征，V5 再用 60×6 个序列值，按本档次日达标概率选席。D25 先核独立收益预测的扣成本净超额，V1/V5 按模型百分位，V2/V3 按本地分。c 列出八个目标阈值。当前 D25 在第五个交易日取得四期证据后，每席写一条达标结果，旧逐期结算沿原身份读取。[Tomorrow 特征](../src/trader/recommendation/domain/market/tomorrow_probability.py) [结算写入](../src/trader/recommendation/infra/persistence/outcome_evidence_index.py) [目标配置](../config/selection.json) |
+| V1 D25 排名分、概率和动作易混读 | b、c、e 说明同一原始分怎样产生排名百分位及校准概率，另列本地分和风险怎样决定动作。斜率无效时固定为 1 并重估截距。现有工件只保存最终系数，从页面或系数值无法单独确认某次训练是否触发该分支，须查对应训练日志。[校准](../src/trader/training/infra/d25/v1/probability.py) [模型输出](../src/trader/training/infra/d25/artifact.py) [网页显示](../src/trader/web/static/render.js) |
+| 单档失败被概括为整轮作废 | a、c、h 对齐 b 的发布行为。共享输入失败或整轮超时保留上一批，单档评分失败可与其它就绪结果一起发布其状态。有旧结果标 retained，缺结果标 unavailable，旧结果不能作为本轮新冻结。[发布路径](../src/trader/recommendation/application/runtime/cycle_execution.py) |
+| 两策略的行业依赖、扫描次数和工件记录混写 | a、b、e、h 区分单训 Tomorrow、单训 D25 及合训。首次读取取决于样本组。e 区分正式与研究的实现摘要、D25 的 probability_publication 字段、V5 配置解析范围与生产 10 轮要求，以及旧实验 1 线程和随仓请求 2 线程。[训练入口](../src/trader/training/infra/selected_training.py) [工件身份](../src/trader/training/infra/implementation_identity.py) [D25 读取器](../src/trader/training/infra/d25/model_document.py) |
+| 下载命令、字段及线程参数与普通同步不符 | 导航、a、b、d、h 区分历史、公司、年度公告补采和独立短窗诊断。d 修正正常财务请求的 15 个字段、财务观测三项主键、参考完成时间及索引、复权重建锚日和 67 个配置叶子。公司处理、OCR、批次和间隔按正常入口的实际消费者说明。[启动器](../run.sh) [财务来源](../src/trader/download/infra/company_structured_source.py) [财务主键](../src/trader/download/infra/company_financial_observations.py) [公司派发](../src/trader/download/application/company_sync.py) |
+| 行情、API、页面和工具的排障说明有误 | b、c 标明东财分时使用 candidate_timeout_seconds。b 补入历史月份行情配置、公司公告查询和月份登记接口，说明榜单返回已发布席位、页面内更新保留选择、整页重载恢复默认视图。工具清单直接指向实际目录。[组合根](../src/trader/bootstrap.py) [HTTP 路由](../src/trader/http_api/handlers/product_handler.py) [页面初始化](../src/trader/web/static/dashboard.js) [工具目录](../scripts/core/catalog.py) |
+| 导航指向旧审核，台账仍将本机 D25 四档入榜列为待验 | 导航改为人工审核入口。g 第4.2、4.3节注明 11月27日本机盘中八榜与 D25 四档收盘补冻已核。严格新鲜的连续五轮及成熟收益仍待实测。[施工证据](g_施工进度.md#42-任务a真实荐股采用与整链验收281) |
+
+源码中 `EastmoneyCompanySource.financial_observations` 的方法注释仍称生产请求 11 列。同一方法实际用 `COMPANY_FINANCIAL_SOURCE_COLUMNS` 拼装 15 列请求，d 第5章已按实际请求修订。[方法与请求字段](../src/trader/download/infra/company_structured_source.py#L274)
+
 ## 20. 全仓业务边界与命名可读性（2026-11-27）
 
 审查基线 `14f48830`。下载、训练、荐股已有独立目录和用例，Web 工厂及 HTTP 交付也有独立边界。定向检查通过了包的导入方向、导入时循环、领域层外部 I/O 与时钟、执行资源构造、交付层供应商依赖、训练应用边界、四档策略目录和源码 1,500 行上限。业务运行仍有下面可以复现的问题。

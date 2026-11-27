@@ -1,8 +1,8 @@
 # 下载设计
 
-下载只由人工执行。它提前准备荐股慢资料和模型训练历史，按 history 和 company 两个模块组织。荐股不能调用下载、补缺、日更新；训练也不应隐式下载。
+人工下载分为 `history` 和 `company`，分别准备训练与荐股所需的历史行情和公司资料。荐股与训练读取已准备的资料。下文的 `market` 指显式诊断使用的独立短窗，取样入口是 `.venv/bin/python3 scripts/tools.py --business download --module history --action download`，样本写入临时库。
 
-两个模块都先读取全部股票的代码、名称和ST状态，排除ST后，再为通过者安排日线、行业、财务、公告和文件提取等任务。首次、增量、续传、`fill`和`all`都按这个顺序执行，不能先下载完其他资料再排除ST。
+首次同步、增量、续传及年度公告补采都先准备证券代码、名称和ST状态。排除当前ST及已有曾ST证据的证券后，再为通过者安排日线、行业、财务和公告采集。unknown 保留未核实标记，继续经过其余资格检查。
 
 当前Company字段质量、正式终态和实际采用见[g第4.3节](g_施工进度.md#43-任务b字段正式链与真实核验332292)，性能见[g第4.5节](g_施工进度.md#45-codexc后台承接原d全部性能实测)。本篇第2–6章定义业务，第8、9章为结构和配置字典。
 
@@ -13,11 +13,11 @@
 | history | 完整训练历史、长期模型输入 | 腾讯优先，问题股BaoStock同源整窗补缺 | 目标2000个市场交易日，新股按上市日裁剪 | 首次建库；收盘后按需要手动增量 |
 | company | 财务、质押、解禁、公告风险/利好事实 | 东方财富结构化、巨潮目录/PDF | 默认新增公告及修订、解禁未来180天；显式年度补采至多365天 | 人工更新，事件频率和有效期逐字段确定 |
 
-“建议频率”不创建定时任务。`sync company`统一承担公司资料同步、补缺与续传，两个模块的任务、问题和断点各自管理；`all`依次执行history和company，不合并训练或荐股。
+`./run.sh sync` 先准备公共参考，再依次运行 `history` 和 `company`。指定 `./run.sh sync history` 或 `./run.sh sync company` 可单独更新并续传，各自保留任务、问题和断点。表中频率供人工安排。
 
 正式结算按已冻结证券、交易日和已发布 History 身份读取。证券后来离开当前资格总体时，仍可读取此前已提交且覆盖目标交易日的行情。该读取范围只用于已有正式冻结的结算取证。Tomorrow 核验下一交易日，D25 核验第 2 至第 5 个市场交易日的同基复权收盘。停牌估值须有明确停牌和可信价格证据。缺行、推定停牌和未经供应商证实的重建价保持待证。
 
-普通同步已经支持断点续传；`fill`仅用于公司资料定义的补缺工作，不是清除任意错误或强制重下的开关。恢复选择如下，所有路径继续经过当前参考资格与原发布校验：
+普通下载中断后重跑原命令。`./run.sh sync company fill` 专用于年度公告补采。各恢复路径均重新核对当前证券资格和原发布凭据。
 
 | 场景 | 恢复命令与边界 |
 | --- | --- |
@@ -34,11 +34,11 @@
 
 ### 2.1 先ST过滤，再准备其他资料
 
-顺序固定：读取全部股票的代码、名称和ST状态 → 排除当前ST及已有曾ST记录 → 按其他条件筛选 → 确定下载名单 → 查缺口并安排下载。按用户最新要求，核验失败或缺证据形成的unknown保留待核状态，但不阻止history／market／company下载；不能据允许采集将其改写为已核实非ST。股票名单与ST证据仍须完整对应，缺失整条证据或数据库不兼容不视为unknown放行。
+顺序固定：读取全部股票的代码、名称和ST状态 → 排除当前ST及已有曾ST记录 → 按其他条件筛选 → 确定下载名单 → 查缺口并安排下载。按用户最新要求，核验失败或缺证据形成的unknown保留待核状态，但允许history和company继续下载；不能据允许采集将其改写为已核实非ST。股票名单与ST证据仍须完整对应，缺失整条证据或数据库不兼容不视为unknown放行。
 
 曾用名缺失值由`download/domain/security_eligibility.py::IsMissingNameHistory`统一判定，生产解析和只读来源对照共用。HTML解码及Unicode归一化后的空串、纯空白／标签、`&nbsp;`／`&#160;`等空白实体及既有占位符均不证明从未ST；生产记录`unknown`及`history_st_name_history_empty`，解析类缺证据不在同一次检查内退避重试，后续同步仍按既有规则重新核验。当前名称含ST者继续直接排除，不请求无必要的历史；真实非空历史按原规则判定。已有同日clear缓存不由代码修复自动改写，本批不补签活动资格或切换来源。
 
-参考准备用例 `PrepareReference` 在获取日历、行业前，先检查股票名单与ST证据一一对应，并复用 `PreparedReference.eligible_universe` 的同一下载选择规则：证据不是ever_st且当前名称不含ST者通过，包含unknown；即使全部待核也继续准备。没有下载对象时以 `sync_population_empty` 拒绝准备，不获取日历或行业、不发布新的完整参考版本，三类下载均不启动；已有正式参考及ST证据不因该拒绝而删除。ST检查后或日历准备后收到取消，也停止后续准备。完整参考仍保存全部名单和各股ST证据，原供应商检查日期通过原发布端口保留；历史行的unknown ST投影仍为未知，荐股同样放行unknown并保留未核实标记。
+参考准备用例 `PrepareReference` 在获取日历、行业前，先检查股票名单与ST证据一一对应，并复用 `PreparedReference.eligible_universe` 的同一下载选择规则：证据不是ever_st且当前名称不含ST者通过，包含unknown；即使全部待核也继续准备。没有下载对象时以 `sync_population_empty` 拒绝准备，不获取日历或行业、不发布新的完整参考版本，本轮history和company均不启动；已有正式参考及ST证据不因该拒绝而删除。ST检查后或日历准备后收到取消，也停止后续准备。完整参考仍保存全部名单和各股ST证据，原供应商检查日期通过原发布端口保留；历史行的unknown ST投影仍为未知，荐股同样放行unknown并保留未核实标记。
 
 前置进度按实际调用显示 `sync history`、`sync company` 或 `sync`，不把公共ST和日历准备误标成公司同步。ST核对结束后仍须准备日历、当前行业并发布参考，分别显示开始及结果。年度历史更新显示逐股价格进度。
 
@@ -52,7 +52,7 @@
 
 参考股票总体准备分别报告SSE／SZSE获取开始及返回条数，只有合并校验及证券类型构造完成后才报告总体完成。来源解析失败、总体不足4000、重复代码、交易所集合／板块不合法及证券身份无效分别保留规范失败码；日志先输出字段／要求／实际差异和最多四层安全异常位置，sync汇总沿用既有failure字段保留该明确码，不仅显示ValueError。网络异常保留原类型及HTTP状态，不输出任意异常文本或远端载荷，不放行部分总体、不更换来源或新增重试。
 
-sync人工日志统一使用`整体耗时 | 业务·来源或阶段 阶段耗时`前缀；普通阶段随后显示状态及诊断，history下载与company使用自身携带请求／确认／待续传状态的紧凑列，不重复状态列。时间均为单调时钟的`HH:MM:SS`，小时不按天归零。整体起点由启动器确认基础Python可用后建立，经过环境检查传入CLI；直接CLI自行建立。三个模块与参考准备共享起点；各阶段按明确任务身份独立计时，股票、月份、分页切换不重置，并行日志交错不改变其它阶段起点。阶段真正结束后以新的执行身份重新开始才重置；重试计入本阶段，重启进程重新计时。详细进度写stderr。`sync company`及`fill`的最终结果在stdout输出中文摘要。全量或单项history的最终结果仍为JSON。
+sync人工日志统一使用`整体耗时 | 业务·来源或阶段 阶段耗时`前缀；普通阶段随后显示状态及诊断，history下载与company使用自身携带请求／确认／待续传状态的紧凑列，不重复状态列。时间均为单调时钟的`HH:MM:SS`，小时不按天归零。整体起点由启动器确认基础Python可用后建立，经过环境检查传入CLI；直接CLI自行建立。history、company与前置参考准备共享起点；各阶段按明确任务身份独立计时，股票、月份、分页切换不重置，并行日志交错不改变其它阶段起点。阶段真正结束后以新的执行身份重新开始才重置；重试计入本阶段，重启进程重新计时。详细进度写stderr。`sync company`及`fill`的最终结果在stdout输出中文摘要。全量或单项history的最终结果仍为JSON。
 
 History 或 Company 的异常传播到同步任务边界时，stderr 立即显示任务阶段、异常类型和安全的因果位置。位置只取源码文件名、函数和行号，避免输出完整路径、原始错误文本或供应商载荷。单项company的中文摘要报告失败原因，适用库的具体范围写入详细诊断。全量和history的JSON沿原字段报告失败类别和库标识。取消沿原约定报告停止。
 
@@ -68,7 +68,7 @@ history速度按最近180秒的新增持久确认计算，排除恢复基数；�
 
 BaoStock补缺取得完整目标窗口后立即逐股打印“获取成功，待落库”，不等待旧价重叠核对和年度库回写；缺行或错误窗口不报告获取成功。写入前旧价核验的raw价格／量额、交易状态或已知字段冲突属于单股候选拒绝：保留原价格及失败待补回执，即时报告原因并继续下一股，不叠加供应商网络重试。数据库读取、落库或恢复回放失败仍终止本轮并报告错误，落库成功不再重复逐股成功行，阶段汇总只把实际持久确认的股票计为已修复。获取成功不代表已发布，补缺期间不反复打印等待行。
 
-下载日志明确实际来源：history保留Tencent下载／BaoStock补缺，具体BaoStock供应商的登录、日历及日线事件也带来源；显式历史行业审计的官方原件来自中上协，巨潮逐股原件及本地官方证据复用分别标原来源，不把CAPCO一概叫巨潮。market按真实下载／补缺／本地检查动作显示来源，本地完整复用保留已核验的Tencent／BaoStock原来源。公共参考由组合根显式注入上交所／深交所、ST新浪／交易所、日历新浪（Akshare SDK）和当前行业巨潮来源，发布标本地；未知注入端口不猜供应商。来源说明是资料出处，不把缓存读取叫网络请求。任务时钟身份只由owner、key及execution决定，来源标签变化不重置阶段时间，也不留下重复心跳。
+下载日志明确实际来源：history保留Tencent下载／BaoStock补缺，具体BaoStock供应商的登录、日历及日线事件也带来源；显式历史行业审计的官方原件来自中上协，巨潮逐股原件及本地官方证据复用分别标原来源，不把CAPCO一概叫巨潮。独立market短窗诊断按真实下载／补缺／本地检查动作显示来源，本地完整复用保留已核验的Tencent／BaoStock原来源。公共参考由组合根显式注入上交所／深交所、ST新浪／交易所、日历新浪（Akshare SDK）和当前行业巨潮来源，发布标本地；未知注入端口不猜供应商。来源说明是资料出处，不把缓存读取叫网络请求。任务时钟身份只由owner、key及execution决定，来源标签变化不重置阶段时间，也不留下重复心跳。
 
 普通 `./run.sh sync company` 以最新字段为完成目标。首次按报告期寻找每股最新有效财报，核对当前质押批次、未来解禁日程、已有证据及当天公告。后续公告逐市场从已确认的日期续查；当天盘中查过的范围重新核对，以发现迟到披露与修订。未使用历史数据的冷启动无法证明较早事件的完整性，保留未知。东财缺少已证实的全市场修订与撤回序号，使用固定截止的批量查询核对最新记录，逐股比较来源摘要。供应商新报告中的空值保留在该报告期，已有凭据沿原期与原时间保存。普通运行结束展示本批观测与正式采用；完整风险窗、质押分母等业务证明单独计数。
 
@@ -119,9 +119,9 @@ company失败沿既有诊断owner生成完整证据块，统一终端呈现：�
 | 全部股票的代码和名称 | 沪深交易所列表 | code/name | 找到每只股票并关联ST状态；通过筛选后才准备其他资料 | 名单或名称变更后手动更新 |
 | ST证据 | 新浪公司资料页中的证券简称更名历史 | st_status/checked_date/st_id | 所有下载业务和荐股其他处理前的第一道资格门 | 下载与荐股unknown均放行并保留未核实身份，不改写为clear |
 | 其他证券资料 | 已通过ST者的正式证券参考 | board/listed_date/delisted_date | 第2/4层其他资格、训练总体和上市边界 | ST过滤后准备 |
-| 交易日历 | 当前腾讯指数日历合同 | trade_date/calendar_id | 历史完整性分母、标签成熟、上市交易日龄 | 目标日推进时准备 |
-| 行业 | 巨潮中上协分类目录／逐股变更；中上协历次半年度全表仅供显式历史审计 | 当前标准、大类身份、原生层级、最新标识、原件／回执摘要及真实收到时间；审计另保留公告披露日期 | 当前第5/6层及模型路由；训练固定本轮最新有效映射用于全部历史日期 | 当前原件七日复用，新增股补采；正常history不准备历史行业区间 |
-| 已完成raw/qfq日线 | history/market | OHLC、实际量额、复权身份、状态 | 第5层基础量和模型输入、训练标签 | 手动同步 |
+| 交易日历 | 已发布的同日有效日历，需刷新时取新浪交易日历（AkShare） | trade_date/calendar_id | 历史完整性分母、标签成熟、上市交易日龄 | 目标日推进时准备 |
+| 行业 | 巨潮中上协分类目录／逐股变更；中上协历次半年度全表仅供显式历史审计 | 当前标准、大类身份、原生层级、最新标识、原件／回执摘要及真实收到时间；审计另保留公告披露日期 | 当前第5/6层及模型路由；D25训练固定本轮最新有效映射，档位用途见第2.5节 | 当前原件七日复用，新增股补采；正常history不准备历史行业区间 |
+| 已完成raw/qfq日线 | history已发布年度行情 | OHLC、实际量额、复权身份、状态 | 第5层基础量和模型输入、训练标签 | 手动同步 |
 | 财报/质押/解禁/公告事实 | company | 见第5章 | 第4–11层 | 按来源披露和有效期更新 |
 
 可提前计算：仅用已完成历史的均线、均量/均额、波动、历史高点、V1完成日因子和V5序列基础。是否持久化取决于实测重复成本；不能先增加一套无消费者派生库。
@@ -137,10 +137,10 @@ company失败沿既有诊断owner生成完整证据块，统一终端呈现：�
 | `official_universe` | 有序不可变 `ListedSecurity` 元组，1–12000只，代码不重复 | 交易所证券名单；完整总体保留ST及待核者 | 组合根读取；`PrepareReference`排序；发布器保存证券和成员 |
 | `st_evidence` | 与名单逐股对应的 `HistoryStEvidence` 元组，不能缺股或多股 | 新浪名称历史核对；本参考中的`checked_on`为当前上海日期，原供应商证据单独交发布端口 | `PrepareReference`归一化；资格选择、历史参考绑定与正式发布读取 |
 | `checked_at` | 带上海时区偏移的`datetime`，非空 | 同一参考内容首次准备的观察时点，原供应商检查时间和历次发布生效时间分别保存 | 组合根注入；构造校验、身份和持久化使用 |
-| `open_dates` | 递增无重复的`date`元组，1–20000日，覆盖观察日 | 已发布同日有效日历或日历来源 | ST通过后准备；history/market按截止日和窗口裁剪 |
+| `open_dates` | 递增无重复的`date`元组，1–20000日，覆盖观察日 | 已发布同日有效日历或日历来源 | ST通过后准备；history按截止日和窗口裁剪 |
 | `industry_version` | `str`或`None` | 当前行业参考的`data_version`；行业准备按既有异常策略不可用时为None | `PrepareReference`取得；参考身份与发布器使用，不伪造行业可用 |
 | `identity` | 构造时计算的摘要字符串，不接受外部赋值 | 证券内容摘要、ST代码/检查日/状态、观察日、日历及行业版本的确定性组合 | 参考版本固定；history控制索引及各下载消费者绑定 |
-| `eligible_universe` | 派生的不可变证券元组，可以为空，不是第二份持久人口 | `SelectEligibleSecurities`验证名单与证据对应，排除ever_st及当前名称含ST者，clear与unknown均可进入下载，unknown保留待核 | `SyncData`防御性检查；history路由、market供应商与company请求共同消费；荐股同样放行unknown，另排除当前退市标记 |
+| `eligible_universe` | 派生的不可变证券元组，可以为空，不是第二份持久人口 | `SelectEligibleSecurities`验证名单与证据对应，排除ever_st及当前名称含ST者，clear与unknown均可进入下载，unknown保留待核 | `SyncData`防御性检查；history价格来源和company调度共同消费；荐股同样放行unknown，另排除当前退市标记 |
 
 下表解释 `HistoryStEvidence` 的输入字段。数据库对应 `security_st_evidence` 的`code/checked_date/st_status`；`st_id/content_hash`为持久化身份，不能拿当前读取时间重写其原供应商检查日期。
 
@@ -165,7 +165,7 @@ ST进度分别显示已核验和真正已保存的数量，64股检查点的持�
 | --- | --- | --- |
 | `application/prepare_reference.py` | 先取ST证据并核对完整性，无合格者不取日历/行业、不发布完整参考 | 参考库结构不兼容返回`preparation_ReferenceDatabaseIncompatibleError`。退出使用该库的任务后备份`metadata/company_st.sqlite3`及配套文件，并核对历史目录依赖的旧发布。重新下载当天参考不能还原旧发布；锁定或其它数据库异常不归为结构不兼容 |
 | `infra/history_supplier_router.py` | `load_context`将`eligible_universe`交给价格准备，沿同一参考绑定日历和资格 | 价格截止日可以是恢复的旧日，资格仍来自本次准备的参考；不再准备历史行业区间 |
-| 组合根中的market供应商构造 | 既有`load_universe`回调返回`reference.eligible_universe`，日历沿同一参考 | 普通与补缺共用；公共组合根仍由A拥有，B不另建入口 |
+| 组合根中的history腾讯价格来源 | `load_universe`取`reference.eligible_universe`，日历取同一参考的`calendar` | `sync history`使用此来源，独立短窗诊断另行选择样本 |
 | `bootstrap.ExecuteCompanySync`、`domain/company_sync.py` | 从已准备参考的合格证券形成固定代码／截止时点的类型化轮次 | 逐股任务与当前合格总体求交 |
 | `infra/company_sync_runtime.py`、`infra/company_material_index.py` | 恢复、精确材料下载／文本／OCR使用固定轮次与当前资格的交集；旧目录、事实和风险保留 | 新成员等待新轮次，退出者不再派发；全市场批量结构化来源和目录被动返回不等于逐股请求，单独计量 |
 
@@ -199,9 +199,9 @@ ST进度分别显示已核验和真正已保存的数量，64股检查点的持�
 
 正常`sync history`保留前置当前行业公共参考准备，历史上下文只接价格、日历和资格，不再调用`OfficialIndustryHistory`或`PrepareHistoricalIndustries`准备历史行业区间，也不因缺少历史行业覆盖而待补。价格下载、修复、校验及发布规则不变，已有价格和旧历史参考不重建、不改写。
 
-训练通过`CurrentIndustryCache.snapshot(observed_at)`只读固定最新有效完整发布，随后按同一价格资格代码集合投影`CurrentIndustrySnapshot`；不联网，也不在训练中刷新资料。快照保留真实发布`received_at`为`observed_at`、原`refresh_after`、来源、分类和原查询摘要`publication_hash`。目录及个股原件仍经现有内容／回执摘要校验，个股采用有界批读。七日期限按实际收到时间判断，到期、最新发布损坏或原件损坏均明确拒绝，不跳过坏最新发布后静默回用旧记录。未发布的代码产生`current_industry_not_published`缺口，不伪造行业。
+D25训练通过`CurrentIndustryCache.snapshot(observed_at)`只读固定最新有效完整发布，随后按同一价格资格代码集合投影`CurrentIndustrySnapshot`；不联网，也不在训练中刷新资料。快照保留真实发布`received_at`为`observed_at`、原`refresh_after`、来源、分类和原查询摘要`publication_hash`。目录及个股原件仍经现有内容／回执摘要校验，个股采用有界批读。七日期限按实际收到时间判断，到期、最新发布损坏或原件损坏均明确拒绝，不跳过坏最新发布后静默回用旧记录。未发布的代码产生`current_industry_not_published`缺口，不伪造行业。
 
-投影的`content_hash`只表达分类标准、选定证券到行业ID／中文名称的映射与缺口；收到时间、刷新期限、行业变更日期、原件回执和发布摘要独立保留，不纳入行业语义摘要。同映射刷新不单独使训练身份失效，实际映射或缺口变化必须改变身份。每轮四档使用同一不可变映射覆盖其全部历史日期，训练与工件合同见e第3、7章。
+投影的`content_hash`只表达分类标准、选定证券到行业ID／中文名称的映射与缺口；收到时间、刷新期限、行业变更日期、原件回执和发布摘要独立保留，不纳入行业语义摘要。同映射刷新保留D25训练输入身份，映射或缺口变化时更新该身份。本次D25作业以同一映射处理全部历史日期。V1全市场拟合，行业用于样本准入和覆盖诊断；V2/V3/V5按行业计算暴露并拟合模型。Tomorrow四档直接使用已发布价格，训练不依赖行业快照。[训练输入与档位](e_训练设计.md)
 
 显式历史审计保留官方证据链：只采用同一原生分类的八列全表，从完整PDF解析股票、大类代码和名称，不使用旧分类映射。区间表达当时已经公开可见的最近一次官方分类结果：日期精度公告从披露次日起使用，遇下一次官方发布时结束；最新一段仅延续至本次观察次日。统计期末、附件迁站时间、巨潮`VARYDATE`均不作为更早可用日期。区间按上市／退市边界裁剪；相邻同类可合并，矛盾归属不得静默覆盖。候选与覆盖诊断只属于该审计，不作为正常价格同步或最新行业训练的行业覆盖门。
 
@@ -209,7 +209,7 @@ ST进度分别显示已核验和真正已保存的数量，64股检查点的持�
 
 `official_industry_evidence`保存从完整官方原件派生的当前区间投影。新codec只接受`code/source_url/document_sha256/disclosed_on/effective_from/effective_to/received_at/page/excerpt/native_category/native_name/announcement_url/announcement_sha256`；原生大类形成`capco:`身份，旧人工映射材料不解释成新记录。物理`disclosed_at`列保留ISO披露日期精度，不伪造日内时刻；`received_at`仍为真实上海时区收到时间。相同官方原件／证券的观察边界调整在同一事务内替换派生行，不覆盖原件或旧历史参考；跨来源冲突拒绝整批。
 
-显式历史证据读取采用与请求日期相交的全部正式区间，包括已经结束的旧区间，再排除观察时点之后的收到／披露事实。按4096行批读，最多256000条，超限明确失败而不截断；每行重新校验字段及摘要。旧历史发布绑定的证据、模型及冻结保持原身份，正常训练不再读取这些区间决定行业。最新行业映射的缺口仍按四档原有准入处理，不因此减少日期或训练轮数；已有完整模型仅在当前训练身份一致时复用。
+显式历史证据读取采用与请求日期相交的全部正式区间，包括已经结束的旧区间，再排除观察时点之后的收到／披露事实。按4096行批读，最多256000条，超限明确失败而不截断；每行重新校验字段及摘要。旧历史发布绑定的证据、模型及冻结保持原身份，正常训练不再读取这些区间决定行业。最新行业映射的缺口按D25各档准入规则处理，不因此减少日期或训练轮数；已有完整模型仅在当前训练身份一致时复用。
 
 原人工审核文件仍保留原身份供人工查阅；退役的映射类型和导入codec不再作为活动入口。当前数据库或载荷结构不兼容时明确拒绝，不补表、不升级、不静默清空；实际重下范围仅为提示的行业下载资料，不涉及价格、模型、冻结或预算。
 
@@ -221,11 +221,11 @@ ST进度分别显示已核验和真正已保存的数量，64股检查点的持�
 
 按公告保留统计期末、原披露日、原件摘要、实际收到时间及官方分类口径；来源仅提供日期时不虚构日内时刻，候选最早可用日保守取披露次日。附件迁站或文件修改日期不替代原披露日。最新表按真实八列解析股票、门类、制造业次类及大类，保留原生代码／名称和物理页码，不转换成旧模型行业名，不把最新行业归属倒填历史。
 
-原件以内容摘要保存在显式外部目录，URL回执绑定摘要及原收到时间；完整热缓存不联网，损坏明确拒绝且保留原件，不静默删除或补签。失败只保留已完整收到的材料，下次继续缺失附件；各来源分别报告解析／失败及缓存命中。这个显式工具动作本身不写`industry.sqlite3`或已发布历史，不赋予训练／收益资格；上文官方证据持久链的原代码交付仍见g原292。正常训练已按358采用当前行业快照，无须再次实施官方历史链替换；独立点时研究仍需标准、披露时点及覆盖证据，不因工具成功自动通过。
+原件以内容摘要保存在显式外部目录，URL回执绑定摘要及原收到时间；完整热缓存不联网，损坏明确拒绝且保留原件，不静默删除或补签。失败只保留已完整收到的材料，下次继续缺失附件；各来源分别报告解析／失败及缓存命中。这个显式工具动作本身不写`industry.sqlite3`或已发布历史，不赋予训练／收益资格；上文官方证据持久链的原代码交付仍见g原292。D25训练按当前有效行业快照取数，Tomorrow训练直接读取正式价格发布；独立点时研究仍需标准、披露时点及覆盖证据，不因工具成功自动通过。
 
 ### 2.6 history/market的全天停牌日期检查
 
-ST资格通过后，history与market复用Tencent raw日线响应内的`qt[symbol]`完整报价，不再另外读取东方财富停牌清单或新增全市场报价扫描。[腾讯官方行情页脚本](https://st.gtimg.com/quotes/hs-fund/bundle.13362df9.js)将完整报价第40号字段作为证券状态，`S`明确表示停牌；原项目仅按现价判断会漏掉保留旧成交价的停牌股。
+正式history同步和独立market短窗诊断都复用Tencent raw日线响应内的`qt[symbol]`完整报价，不再另外读取东方财富停牌清单或新增全市场报价扫描。[腾讯官方行情页脚本](https://st.gtimg.com/quotes/hs-fund/bundle.13362df9.js)将完整报价第40号字段作为证券状态，`S`明确表示停牌；原项目仅按现价判断会漏掉保留旧成交价的停牌股。
 
 只在代码匹配、状态为`S`、报价时间对应本次查询结束日且已过15:00、当日开盘/最高/最低/量/额均为明确零值且没有该日真实日线时，确认这个交易日全天停牌。零量单独不足以认定，非停牌状态、过期/未来/盘中时间及字段缺失均不据此确认。当前状态不推断此前停牌区间；更早缺行保留原推定或待补身份，不能将腾讯旧停牌详情页的历史记录当作当前证据。
 
@@ -361,7 +361,7 @@ company先ST过滤，再查合格股票的财务、质押、解禁和公告目�
 
 ### 5.2 公司字段交付原则
 
-保留以下核心：财务、质押、解禁、风险和利好分开建事实；公告主体和案件关联需证据；目录覆盖、正文完成、字段完整、正式发布分别统计；未知不能当无风险；持续风险不能随回看窗口滚动消失；失败原件和OCR成功页保留；`fill`补失败或缺项，不能用处理完成时间覆盖更新事实。
+保留以下核心：财务、质押、解禁、风险和利好分开建事实；公告主体和案件关联需证据；目录覆盖、正文完成、字段完整、正式发布分别统计；未知不能当无风险；持续风险不能随回看窗口滚动消失；失败原件和OCR成功页保留；普通同步按原断点补失败或缺项，年度公告补采使用`sync company fill`，不能用处理完成时间覆盖更新事实。
 
 发现水位D与处理覆盖P也要保留：D表示来源分页已核对、发现的任务已可靠登记；P表示这些输入已有正式有效结果或明确未知结论，且由区间和任务账本推导，不另存一份独立完成真相。OCR失败可以使P落后，但不应让下次从P把D之前已发现的资料重新下载。分页必须有稳定排序/游标和持久去重，来源页面漂移时拆真实查询范围，不能把一个股票或一页完成推定为整个市场完成。
 
@@ -430,7 +430,7 @@ company先ST过滤，再查合格股票的财务、质押、解禁和公告目�
 
 SQL类型、可空性、键／索引、codec、写入者和读取者统一见[第8.6节](#86-company正式事实字段结论与凭据)，本表只维护列的业务意义和使用规则。`company_structured_source.py`的财务来源codec用REPORT_DATE／NOTICE_DATE记录供应商报告期和披露日期，八个值依次取EPSJB、BPS、TOTALOPERATEREVETZ、PARENTNETPROFITTZ、KCFJCXSYJLRTZ、ROEJQ、PARENTNETPROFIT、KCFJCXSYJLR。金额原值经有限数值校验进入类型化观察。质押取TRADE_DATE／PLEDGE_RATIO，解禁取FREE_DATE／TOTAL_RATIO。普通有限同步可发布闭合批次的D25财务评分观测。八项正式财务事实及比例覆盖仍按各自凭据准入。供应商原金额单位、最新总体、修订和逐值正确性继续按P36核验。
 
-生产财务页须含证券、报告期、披露日期及八指标全部11列；显式NULL与缺列分别处理，缺列拒绝整页，合法NULL、零及负值保留。观察时点必须带时区，365日下界按上海自然日计算；来源明确给出的披露时刻晚于本轮截止时拒绝，不以归零日期掩盖未来时刻。已接纳记录仍沿原上海披露日投影，不据此补签首次披露或正式修订。
+普通 `sync company` 的财务页通过 `financial_observations` 请求15列，每页最多500行、1 MiB。除上表八个指标外，还须含 `SECUCODE`、`SECURITY_CODE`、`REPORT_DATE`、`REPORT_TYPE`、`NOTICE_DATE`、`UPDATE_DATE` 和 `CURRENCY`。缺列拒绝整页。接纳的A股记录须匹配证券代码、季末报告期、报告类型及CNY币种。`UPDATE_DATE` 和财务指标允许显式 NULL，指标中的合法零值、负值照录。披露窗口按上海自然日计算，来源披露时刻须早于或等于本轮截止时刻。供应商披露日和更新日分别留证，认定发行人首次披露或正式修订仍需要相应凭据。
 
 下面的关联表也位于 `data/company/company_published.sqlite3`，通过证券、事件和证据身份关联。
 
@@ -442,13 +442,13 @@ SQL类型、可空性、键／索引、codec、写入者和读取者统一见[�
 | 证据与资格 | company_evidence_ref、company_exclusion | 来源键、版本、排除依据 |
 | 发布与恢复 | company_publication、company_input_receipt | 输入凭证、正式版本和恢复依据 |
 
-### 5.5 下载、文本和 OCR 怎样并行
+### 5.5 公司正文下载、解析和发布怎样调度
 
-当前已有独立下载、文本、OCR执行器和有界队列，网络与分析可以重叠，主流程负责提交。默认下载2、文本2、OCR1、队列128、目录批20页、正文批50篇；这些是当前配置，不是最优结论。
+普通 `sync company` 通过 `RunCompanySyncRound` 轮流调度当前可推进的资料族，每次调用一个生产者的 `advance`。公告步骤按需下载或复用材料、提取文本，必要时进行OCR，随后保存本步结果和续传位置。各资料族在满足自身闭合条件和凭据要求时发布。第9.4节列出配置中 worker 数量、批次和发布时间间隔的实际用途。
 
 原材料准入同时检查实际占用、全部未兑现预约及本次请求不超过总容量，物理磁盘余量也扣除全部未兑现预约。新增下载另须在实际占用与下载预约之外保留配置的分析空间；分析预约使用这一预留区，不再重复计入已扣除分析空间的下载额度。已经落盘的分析文件仍计入实际占用；真正不足时保留容量阻断与未完成原件，不靠清理待核材料或提高配置上限消除报错。
 
-下载额度不足时停止本轮新增网络派发，已在本地排队的文本／OCR及其转路继续在分析预约内处理，并按原发布门槛提交有效结果；分析预约或正文接纳空间也不足时，才停止新增分析，仍收尾已经在途的结果。本轮保持待续传，不在同一run无限重试。容量失败沿原company_raw_capacity_exhausted原因码保存不可变的准入观测：总容量／下载预留／磁盘余量中的阻断类别、文件占用、下载与分析的剩余预约、本次请求及各项上限；不记录目录、原文或完整载荷，也不把失败后的文件盘点冒充失败当时的在途预约。
+遇到 `company_raw_capacity_exhausted` 时，保存本次被拒的申请量、原件占用、下载与分析剩余预约、相应上限，以及总容量、下载预留或磁盘余量中的具体阻断原因。该观测反映准入当时的状态，供下次续传排查。
 
 普通公司同步遇到原件容量阻断时保留固定轮次、请求账本和公告游标。当次停派公告，其他可推进的族继续。再次运行时，如果公告族没有未确认请求，就沿原轮重新检查容量。成功继续后，旧阻断仍保存在原步骤，当前进度显示最近步骤的容量状态。
 
@@ -478,13 +478,13 @@ flowchart TD
 
 “普通文字可读”只决定是否需要OCR。结构化步骤还要处理表格、跨页、表头单位、多主体、计划/实际、累计/本期、否定和更正；提取器不能因为全文有多个数字就丢弃整个字段，也不能跨主体或跨事项拼数。先在真实标注材料上选择能覆盖这些版式的提取方法；本规划不新增DeepSeek调用、评分公式或风险门。
 
-### 5.6 中断和 fill 如何恢复
+### 5.6 普通同步与年度公告补采怎样续传
 
 来源库以 `partitions`、`disclosure_queries`、`company_round_page`、`company_source_page`、`document_tasks`、`document_retries` 保存不同步骤。范围、执行意图和物理请求占用由请求账本保存。PDF完整状态、页检查点、分析结果和正式发布各自报告。
 
 正式库 `company_input_receipt` 与事实同事务提交。若正式提交后来源库尚未确认，重启核对 `company_round_intent`、正式提交凭证和事实内容，匹配后补确认。
 
-目标凭证需分别回答文件取得、文本取得、各适用字段的处理结论和正式发布。现有`outcome=valid`只能按原语义复用，不能追认为全部字段完整。字段解析、主体核验或单位校验失败时，`fill`恢复对应本地步骤；已有有效文件不再请求网络，调整提取规则也不重跑无关字段。调度/超时配置变化不使成功结构化结果失效，真正影响值的规则版本变化只重开依赖该规则的字段任务。
+目标凭证需分别回答文件取得、文本取得、各适用字段的处理结论和正式发布。现有`outcome=valid`只能按原语义复用，不能追认为全部字段完整。字段解析、主体核验或单位校验失败时，重跑原同步命令，沿已保存的材料和游标继续可处理的本地步骤；已有有效文件不再请求网络，调整提取规则也不重跑无关字段。调度/超时配置变化不使成功结构化结果失效，真正影响值的规则版本变化只重开依赖该规则的字段任务。
 
 失败记录至少包含任务身份、步骤、来源键和版本、失败分类、尝试次数、最后/最早重试时间、可复用产物和中文建议。不保存完整外部载荷到日志。失败原件按现有保留规则独立保存，不在普通重跑中自动清掉证据。
 
@@ -712,7 +712,7 @@ local_only候选的持久路径若已失效，仅从本轮本地选择中排除�
 
 以上四路一年过滤查询分别报告1317/8044/5599/1102条记录，每页500行分别为3/17/12/3页；本轮仅各取首页，没有遍历或核对完整并集。4次调用、2000条样本约0.91秒，不能把该采样耗时外推为完整同步或来源完整性通过。已有来源诊断增加`--field-sources-only`及`--field-source-rows 1..500`的有界只读模式，固定字段白名单输出，不保存原行或写公司库。
 
-`download/company/sources --structured-page financial|pledge|unlock --structured-start YYYY-MM-DD --structured-end YYYY-MM-DD`可显式核对一页现行生产结构化响应，直接复用Eastmoney生产adapter及decoder，不另查索引／详情、不翻页、不读取公司库或PDF。财务窗口限允许披露年窗内最多7日，质押为年窗内明确已知的单个快照日，解禁限本次至未来180日；固定第1页、最多500行及16MiB。质押模式不执行`pledge_day`发现，所以本次一次取页不等于完整正常路径只需一次请求。原普通及字段模式保持原范围，不由该模式自动选择或扩大。
+`download/company/sources --structured-page financial|pledge|unlock --structured-start YYYY-MM-DD --structured-end YYYY-MM-DD`可显式核对一页东方财富结构化响应。默认财务单页复用11列基础解码，普通同步的15列观测用下述 `--financial-source-records` 核对。单页诊断复用来源adapter，不另查索引／详情、不翻页、不读取公司库或PDF。财务窗口限允许披露年窗内最多7日，质押为年窗内明确已知的单个快照日，解禁限本次至未来180日；固定第1页、最多500行及16MiB。质押模式不执行`pledge_day`发现，所以本次一次取页不等于完整正常路径只需一次请求。原普通及字段模式保持原范围，不由该模式自动选择或扩大。
 
 同入口`--structured-window financial|pledge|unlock`显式遍历给定窗口全部页，财务允许完整365日披露窗口，质押仍须一个已知快照日，解禁仍在未来180日内。每页500行、最多256页及600秒任务上限；财务复用同源元数据观察及1MiB单页限制，其余复用生产比率decoder及16MiB限制，实际请求沿剩余总deadline。总页／总数漂移、非末页截断、跨页业务键重复或截止未读完均失败；原始行与A股观察分列，不把非A排除数算成缺页。`pagination_verified`只证明这次来源查询的分页对账，不证明合格总体覆盖、无记录证券为零、发行人修订、字段正确性或生产采用。报告仅给有界元数据、逐字段空值数、财务页响应摘要和实际HTTP次数／字节，不写公司库，不取PDF。原普通来源比较的财务基线查询也明确365日，解禁明确180日，不再把被adapter截短的550日或90日样本叫完整合同窗口。
 
@@ -722,13 +722,13 @@ local_only候选的持久路径若已失效，仅从本轮本地选择中排除�
 
 现结构化生产解码只接纳供应商明确code=0且success=true的响应，拒绝矛盾总量／页数、超单页上限、错误证券／交易所身份、非法完整日期及重复比例键。质押原比例按百分点读取，解禁TOTAL_RATIO仍按原分数乘100换成百分点；严格协议校验不补签总股本分母、空响应总体覆盖、修订语义或主源准入，不据此更换来源或改默认查询。
 
-财务单页显式`--financial-source-records`选择同源15列观察：八指标沿唯一decoder解析，额外保留证券／报告身份、供应商NOTICE_DATE／UPDATE_DATE、本地observed_at、CNY、单位、具名source_null、内容及响应摘要；上限500行／1MiB，缺元数据拒绝，不静默退回普通11列。观察保留原始／A股接纳行数，禁止将合法非A行排除数冒作缺页，证券身份畸形则拒绝该页。业务键不是供应商记录号，NOTICE不自动签首次披露、UPDATE不自动签发行人修订，离线观察不签HTTP接收时刻。该模式不与代码／报告期键筛选或修订试验组合，不写正式事实、不切生产默认；实际batch／覆盖／版本证据仍由g分别记录。
+财务单页加 `--financial-source-records` 可核对普通同步使用的15列来源观测，限500行、1 MiB。诊断报告保留证券与报告身份、`NOTICE_DATE`、`UPDATE_DATE`、本地 `observed_at`、币种、单位、八指标的具名缺值、记录及响应摘要。分别记录来源总行数和接纳的A股行数，证券身份畸形或缺列时拒绝该页。业务键由本地构造；离线观测只证明输入内容。此模式独立于键筛选和修订试验，仅产生诊断报告。发行人首次披露、正式修订和全市场覆盖各自需要证据。
 
 既有`--financial-revision-period`只核一个业务键及供应商UPDATE_DATE过滤边界，最多三次物理请求／每次1MiB；`update_filter_verified`的样本结论不等于发行人更正身份。原生及公开报告均明确`issuer_revision_verified=false`、`original_disclosure_verified=false`，来源更新、首次披露和正式更正分别取证，仍不签生产采用或全市场最新。
 
-财务模式可显式增加`--structured-report-date YYYY-MM-DD --codes <2至8个不同A股代码>`，核对一个季末报告期的批量键筛选。披露窗仍受上述7日及一年上限约束；最多请求完整键集合、排除末键的子集各一次，均只取第1页，每次行数上限为所选键数、响应上限1MiB，不跟随分页或失败后扩大范围。正常财务fetch与此核验共用纯函数`DecodeCompanyFinancialPage`；试验筛选参数只在诊断中构造，不进入生产fetch或公共查询对象。仅当来源状态有效、返回集合精确、证券／报告期／披露窗／字段列齐全、无重复或额外行，且子集值与首次响应一致时，局部`key_filter_probe`可记`sample_verified`。该结论只约束本次样本，日期过滤仍未独立验证，公共整体保持降级，最新发现、通用按键能力、修订、字段正确性、完整覆盖及生产采用标记仍为false。报告仅保留安全的来源code／success标量和固定失败分类，不输出原载荷；HTTP 200本身不表示来源接受请求。
+财务模式可显式增加`--structured-report-date YYYY-MM-DD --codes <2至8个不同A股代码>`，核对一个季末报告期的批量键筛选。披露窗仍受上述7日及一年上限约束；最多请求完整键集合、排除末键的子集各一次，均只取第1页，每次行数上限为所选键数、响应上限1MiB，不跟随分页或失败后扩大范围。键筛选诊断和15列生产解码都复用`DecodeCompanyFinancialPage`核验八项指标，生产解码另核证券、报告和来源元数据；试验筛选参数只在诊断中构造，不进入生产fetch或公共查询对象。仅当来源状态有效、返回集合精确、证券／报告期／披露窗／字段列齐全、无重复或额外行，且子集值与首次响应一致时，局部`key_filter_probe`可记`sample_verified`。该结论只约束本次样本，日期过滤仍未独立验证，公共整体保持降级，最新发现、通用按键能力、修订、字段正确性、完整覆盖及生产采用标记仍为false。报告仅保留安全的来源code／success标量和固定失败分类，不输出原载荷；HTTP 200本身不表示来源接受请求。
 
-实验键路径使用`sty=APP_F10_MAINFINADATA`模板，报告显式保留`request_style`，并以`remote_column_projection_requested=false`、空`requested_fields`和本地11列`required_fields`区分远端请求与本地必需字段，不宣称供应商已按列投影。普通生产fetch及普通单页仍沿原参数；两种sty的对照失败仅是固定候选请求未获接纳，既不归因某一参数，也不证明整个来源不支持，不自动切换模板或其它接口。
+实验键路径使用`sty=APP_F10_MAINFINADATA`模板，报告显式保留`request_style`，并以`remote_column_projection_requested=false`、空`requested_fields`和本地11列`required_fields`区分远端请求与本地必需字段，不宣称供应商已按列投影。默认11列诊断和普通同步的15列观测分别使用各自的请求参数；两种sty的对照失败仅是固定候选请求未获接纳，既不归因某一参数，也不证明整个来源不支持，不自动切换模板或其它接口。
 
 批量键诊断沿供应商协议以双引号构造完整证券键，仍只执行上述两次集合／子集观察，不把该参数修复直接接入普通同步或补源。
 
@@ -760,7 +760,7 @@ local_only候选的持久路径若已失效，仅从本轮本地选择中排除�
 
 取消途中的published_codes沿用最后一次已确认的总发布数；正式事务刚完成但总数尚未核对时，不为补计数再次读库，也不把本次selected_codes或changed_codes猜作总发布数。该计数为0不证明数据库没有新提交；采集changed_rows只有已明确返回的提交变化才累计，两个计数不混用。
 
-目录主机`www.cninfo.com.cn`与文件主机`static.cninfo.com.cn`使用各自的请求限速器；同一主机的客户端仍共用限速时间线，间隔继续来自`company.request_interval_seconds`。客户端、worker、超时、目录30条分页和全部资料范围沿用原配置。切换前用既有pipeline诊断的`--pacing-only`在隔离目录核对同一完整目录与同一批PDF，比较目录、PDF、正文及正式事实摘要和零新增下载恢复；g阶段332登记实测，不把该样本的提速比例当作整作业8小时验收。
+目录主机`www.cninfo.com.cn`与文件主机`static.cninfo.com.cn`使用各自的请求限速器；同一主机的客户端仍共用限速时间线，间隔继续来自`company.request_interval_seconds`。目录固定每页30条，目录与正文各自使用配置的请求超时。切换前用既有pipeline诊断的`--pacing-only`在隔离目录核对同一完整目录与同一批PDF，比较目录、PDF、正文及正式事实摘要和零新增下载恢复；g阶段332登记实测，不把该样本的提速比例当作整作业8小时验收。
 
 合同主体核验进一步区分发行人保证语和实际签署方：泛化标题下的纯子公司合同不生成发行人合同；混合主体、身份不清或既有事件与当前正文不一致继续待核验，不能伪造取消或删除已冻结推荐历史。旧持久合同关联候选须按局部规则、来源/目录/正文/全局提取身份及候选摘要复核，不能绕过新版主体守卫。全局提取身份不因本次局部修复而重置；金额句式规则单独升级，只对缺失金额执行定向恢复，不重签旧valid为字段完整。同轮精确版本的完整正文已重新编译时，以领域核验结论为准；旧缓存的空字段被补齐不构成主体冲突。无原文缓存仅阻止新的关联，不为已有测量待核项额外制造永久主体阻断；完整正文证实旧主体错误时仍保持阻断。
 
@@ -877,7 +877,7 @@ local_only候选的持久路径若已失效，仅从本轮本地选择中排除�
 
 普通无子查询的巨潮目录页可沿请求账本保留一份有界原响应凭据，绑定原轮、族内步骤、物理预占、请求及响应摘要。恢复时重用原目录解码和验页，逐项核原游标或已经提交的同页成员与覆盖，再确认原尝试。原失败步骤留存，确认后才恢复同轮推进。跨上海日期后，若各族均已到终态、只剩最后一个未确认的巨潮目录请求且无可用原响应，新日期范围可独立开轮。原轮、失败步骤及已占用额度保留，新轮禁止重发原物理请求或原目录游标。子查询及需要拆分的响应仍沿原恢复约束。
 
-第9章的三个 `round_*` 限额默认为 `null`。显式诊断可指定时间、请求或步数，其中显式步数仍同时约束单族。每个 HTTP、SQL、原文读取和外部工具调用保留自身超时与取消机制。仅在显式设置作业总时限时提前两秒关闭新来源派发，留时间持久确认已授权的操作。重试冷却使用当前上海墙钟。普通巨潮公告逐步确认精确游标，`directory_batch_pages` 服务已有目录诊断。清理由显式维护入口执行。
+第9章的三个 `round_*` 限额默认为 `null`。显式诊断可指定时间、请求或步数，其中显式步数仍同时约束单族。每个 HTTP、SQL、原文读取和外部工具调用保留自身超时与取消机制。仅在显式设置作业总时限时提前两秒关闭新来源派发，留时间持久确认已授权的操作。重试冷却使用当前上海墙钟。普通巨潮公告逐步确认精确游标；`directory_batch_pages` 只做配置范围校验。清理由显式维护入口执行。
 
 先恢复唯一未确认步骤，再轮转财务、质押、解禁、公告和字段。优先组暂时无可推进步骤时继续年度合同营收。公告材料及覆盖、年度营收、精确恢复材料和已留存解禁原件的对应观测变化会触发字段重核。仅有比例观察时沿用现有水位。预占前取消可在同轮继续，未确认请求保留。收尾分别报告各族终态和延期原因，某个来源缺证时继续处理其它可推进工作。
 
@@ -929,7 +929,7 @@ company最终库存位于收尾之后；收尾取消或中断不再查询库存�
 
 ### 6.1 阶段328的数据库文件发布与加载
 
-三类下载共用`infra/sqlite_publication.py`：writer提交并关闭后，`PublishSqliteFile`按文件字节生成主库和非空WAL的SHA-256，以相邻的`.sha256`文件原子保存版本、长度和摘要。`VerifySqliteFile`只检查SQLite版本、文件及凭据，不查询业务表，不执行`quick_check`或逐行业务摘要。加载者可持有有类型的上次核验结果；主库、WAL或凭据的设备、inode、长度、mtime、ctime任一变化，都必须重新核验。缓存复用还核对主库100字节、WAL32字节文件头代际，识别stat同一时钟刻度内的正常SQLite事务更新；摘要先读候选在统计成功前不落新凭据，封存前后同样核对代际，完整SHA及单writer冻结边界保留。核验期间文件变化、凭据缺失、版本不符和摘要不符均拒绝加载，读取者不补写发布凭据。
+历史年库、公司正式库和独立短窗库共用`infra/sqlite_publication.py`：writer提交并关闭后，`PublishSqliteFile`按文件字节生成主库和非空WAL的SHA-256，以相邻的`.sha256`文件原子保存版本、长度和摘要。`VerifySqliteFile`只检查SQLite版本、文件及凭据，不查询业务表，不执行`quick_check`或逐行业务摘要。加载者可持有有类型的上次核验结果；主库、WAL或凭据的设备、inode、长度、mtime、ctime任一变化，都必须重新核验。缓存复用还核对主库100字节、WAL32字节文件头代际，识别stat同一时钟刻度内的正常SQLite事务更新；摘要先读候选在统计成功前不落新凭据，封存前后同样核对代际，完整SHA及单writer冻结边界保留。核验期间文件变化、凭据缺失、版本不符和摘要不符均拒绝加载，读取者不补写发布凭据。
 
 | 资料 | 发布所有者 | 加载消费者及必要业务读取 |
 | --- | --- | --- |
@@ -959,7 +959,7 @@ history已有完整命令中的年度回写及连接关闭等待证据，不能�
 
 ### 8.1 核对范围、编码与读写所有权
 
-以下以提交 `2f0a8710` 的 DDL、codec 和读写调用为依据，后续仅按实际切换更新定义；没有打开活动数据库，也不沿用旧稿的 schema 编号或表列总数。路径以 `data_dir=data` 为例，年度分区只列一套结构。训练独立维护库中的到期／提醒关系由 [e 第3.7节](e_训练设计.md#37-训练到期和提醒表)定义，不再写入下载catalog；推荐冻结和研究关系由 c 第16.7节定义，本章不复制其它业务的表。
+本章按各表链接的现行 DDL、编解码器和实际读写调用说明数据结构。路径以 `data_dir=data` 为例，年度分区只列一套结构。训练独立维护库中的到期／提醒关系由 [e 第3.7节](e_训练设计.md#37-训练到期和提醒表)定义，不再写入下载catalog；推荐冻结和研究关系由 c 第16.7节定义，本章不复制其它业务的表。
 
 表内按字段类型分组，组内每个名字都是实际列；没有省略为“其它字段”。`?` 表示可空，其余为显式 NOT NULL 或主键隐含非空；普通 rowid 表的 INTEGER PRIMARY KEY 是自动分配的 rowid，不能把 PRAGMA 的 notnull 显示值当成可持久化 NULL。`WR` 表示 WITHOUT ROWID，PK／UQ 分别为主键／唯一约束，均有 SQLite 的相应键索引；“无另建索引”不表示没有这些键索引。除明确列出的 DEFAULT 外没有列默认值。CHECK／FK 的完整表达式以所链接 DDL 为准，下表保留影响解释的范围、关系与编码。
 
@@ -973,16 +973,17 @@ history已有完整命令中的年度回写及连接关闭等待证据，不能�
 | 数据库 | 唯一写入 owner、主要读消费者与事务／发布边界 |
 | --- | --- |
 | `metadata/company_st.sqlite3` | `SQLiteReferenceIndex` 写证券、ST、日历和参考发布；`PrepareReference`、`HistoryControlIndex`、`PublishedReferences` 读固定 publication。一次参考事务切 current，保留原供应商检查日；见第2.3节 |
-| `metadata/industry.sqlite3` | `SQLiteIndustryQueryIndex`写当前查询、官方证据和原件；`CurrentIndustryPublication`准备当前分类，`CurrentIndustryCache.snapshot`只读验证最新有效发布，训练投影后固定全历史分组。`OfficialIndustryHistory`及`PrepareHistoricalIndustries`保留显式历史证据审计，正常history不调用；见第2.5节 |
+| `metadata/industry.sqlite3` | `SQLiteIndustryQueryIndex`写当前查询、官方证据和原件；`CurrentIndustryPublication`准备当前分类，`CurrentIndustryCache.snapshot`只读验证最新有效发布，D25在本次训练中固定当前映射。V1用于准入和诊断，V2/V3/V5用于行业暴露与分组拟合。Tomorrow训练直接读取已发布价格。`OfficialIndustryHistory`及`PrepareHistoricalIndustries`保留显式历史证据审计，正常history不调用；见第2.5节 |
 | `history/catalog.sqlite3` | `HistoryControlIndex` 安装下载所需完整 schema，默认参考绑定为 `../metadata/company_st.sqlite3`。控制记录、下载任务、价格修复及推定停牌各 adapter 在调用方事务中写；`ReadPublishedHistoryUseCase`／快照 reader、训练和荐股预载读固定序号。下载断点与正式 published_snapshot 不是同一个完成标志 |
 | `history/prices_<year>.sqlite3` | `HistoryPricePartition`／`HistoryDirectPrices` 写价格修订和观察关系；同一历史端口供训练／荐股及显式审计读取。年库提交后才封存，catalog 固定可见序号；年／月逻辑分区不能当成多个物理库 |
 | `daily_window.sqlite3` | 短窗诊断用 `SQLiteQfqWindowCache` 单 writer 写共享 raw/qfq 价格及两个档位视图，修复 adapter 复用其事务。配对窗口、日历、成员和发布绑定同事务提交，再生成文件凭据 |
 | `company/company_published.sqlite3` | `SQLiteCompanyFactsIndex`及字段发布器同事务写正式事实、字段结论和证据凭据。荐股、排除名单和公司预载经正式reader读取。文件封存与恢复见第5.13–5.15、6.1节。 |
 | `company/company_sources.sqlite3` | 目录和文档材料、财务规范观测、比例／年度营收观测及待发布状态共用来源库。来源状态经精确正式回执确认。 |
+| `company/company_sync.sqlite3` | `SQLiteCompanySyncRoundJournal`记录固定轮次、请求预约、消耗、未确认尝试和步骤回执，普通续传先核对原账本。此库独立保存，重下资料时须保留。 |
 
 ### 8.2 证券／ST／日历和行业参考
 
-证券参考定义见 [reference_schema.py](../src/trader/download/infra/reference_schema.py)，读写与 codec 见 [reference_index.py](../src/trader/download/infra/reference_index.py)。以下均无另建二级索引；UQ列出额外唯一键。
+证券参考定义见 [reference_schema.py](../src/trader/download/infra/reference_schema.py)，读写与 codec 见 [reference_index.py](../src/trader/download/infra/reference_index.py)。UQ列出额外唯一键，按完成时点查询的部分索引列在发布表一行。
 
 | 表 | 全部列及类型 | 主键／关系、用途与读写 |
 | --- | --- | --- |
@@ -996,7 +997,7 @@ history已有完整命令中的年度回写及连接关闭等待证据，不能�
 | reference_member（WR） | publication_id/code TEXT；security_id/st_id H | PK(publication_id,code)；publication FK→reference_publication，(code,security_id)／(code,st_id)分别FK→security／security_st_evidence；保留发布成员的精确身份 |
 | reference_current | singleton INTEGER；publication_id TEXT | PK(singleton=1)，publication FK→reference_publication；一次事务更换当前发布 |
 
-行业定义见 [industry_query_index.py](../src/trader/download/infra/industry_query_index.py) 的 `_SCHEMA`，载荷由 [industry_evidence_codec.py](../src/trader/download/infra/industry_evidence_codec.py)解码；表均 WR。原件完整字节单份上限2 MiB，由原件对象核验，不表示每次连接都重新下载。
+行业定义见 [industry_query_index.py](../src/trader/download/infra/industry_query_index.py) 的 `_SCHEMA`，载荷由 [industry_evidence_codec.py](../src/trader/download/infra/industry_evidence_codec.py)解码；表均 WR。存储校验按来源键限制单份内容：巨潮查询、中上协目录首页及公告为2 MiB，中上协目录分页为8 MiB，PDF及其解析缓存为32 MiB。常规原件写入每批合计至多2 MiB。单份中上协材料按上述对应类别的上限单独保存。
 
 | 表 | 全部列及类型 | 主键／索引与消费 |
 | --- | --- | --- |
@@ -1012,7 +1013,7 @@ history已有完整命令中的年度回写及连接关闭等待证据，不能�
 | --- | --- | --- |
 | schema_contract | singleton INTEGER；reference_file TEXT? | PK(singleton=1)；保存实际参考库相对位置，初始化／打开校验 |
 | reference_binding（WR） | reference_hash H；publication_id TEXT | PK(reference_hash)；`HistoryReferenceIndex`绑定外部参考发布，控制记录reader核对；不是另存参考全量JSON |
-| history_industry（WR） | reference_hash H；code/industry/classification TEXT；start_date D；end_date D? | PK(reference_hash,code,start_date)，reference FK→reference_binding；结束为空或大于开始，历史训练行／荐股历史投影按日期选行业 |
+| history_industry（WR） | reference_hash H；code/industry/classification TEXT；start_date D；end_date D? | PK(reference_hash,code,start_date)，reference FK→reference_binding；结束为空或大于开始，保存随历史参考绑定的行业区间，按原发布身份回查。当前D25训练的行业来源见第2.5节 |
 | source_version（WR） | id H；source/dataset/supplier_contract TEXT；observed_at T | PK(id)；`WriteControlRecord`只追加一致来源，快照reader恢复源身份 |
 | calendar_binding（WR） | id/source_hash H；start_date/end_date D；session_count INTEGER；publication_id TEXT | PK(id)，source FK→source_version；session_count>0，按发布参考重建并核日历内容 |
 | universe_version（WR） | id/source_hash H；security_count INTEGER；publication_id TEXT | PK(id)，source FK→source_version；security_count>0，按发布成员核合格总体 |
@@ -1055,6 +1056,7 @@ catalog 还包含第8.5节共同定义的 price_tencent_check、price_repair_att
 | raw_preclose、qfq_preclose | REAL?，元／股 | 来源前收；qfq来源未给时仍为空，不自行反推 |
 | raw_change_pct、qfq_change_pct；raw_turnover_pct、qfq_turnover_pct | REAL?，百分点 | 来源涨跌幅／换手率，未披露保持缺失 |
 | raw_trading_status、qfq_trading_status | TEXT? | trading／suspended；来源分支不存在时为空 |
+| qfq_reconstruction_anchor | D?，重建前复权价使用的锚日 | 非空时须有qfq分支且锚日≥本行交易日，解码为 `reconstructed_from`。NULL 表示未登记重建锚日。Tomorrow与D25读取配对收盘证据时，带此锚日的qfq价格保持待证。 |
 | number_flags | INTEGER，非空，0≤值<2^36 | PriceColumnValues／DecodePriceValues保留18个数值位置的原整数类型及负零，不是评分或schema版本；整数／负零标志互斥 |
 
 Tencent与BaoStock的来源涨幅／换手率统一保留百分点，例如2%记为2、−10%记为−10；BaoStock解析不再除以100，qfq未披露的辅助字段仍为空。该规则作用于新采集值，不自动改写存量混合来源记录；旧值是否受影响须按来源证据确认，不能对整库统一乘100。训练窄投影保留raw/qfq均确认停牌时的已知qfq估值；缺估值仍交共享日历规则处理，推定停牌和未知缺日不会因此变成真实标签。
@@ -1109,7 +1111,7 @@ Tencent原始日线响应若含同证券、同目标日15:00之后的qt报价，
 | company_latest_financial（WR） | code TEXT；report_date D；disclosed_at T；eps/bps/revenue_growth_pct/profit_growth_pct/core_profit_growth_pct/roe_pct/parent_profit/core_profit REAL? | PK／FK(code)→company_facts且级联；保留真实最新报告快照，禁止用未准入来源观察覆盖 |
 | company_field_proof_rule | singleton INTEGER；rules_hash H | PK(singleton=1)；实际当前出证源码摘要，只有全范围当前规则重证后推进；普通写入撤签而非继承旧证明，正式字段reader拒绝缺／旧摘要 |
 | company_document_link（WR） | code/source/evidence_id/record_hash/title/url TEXT；published_at T；body_checked INTEGER | PK(code,source,evidence_id)，code FK→company_facts且级联，body_checked为0/1；与精确凭证和正式证据关联核对，同正式事务保存、纳入发布摘要，HTTP仅用按同head预载的快照 |
-| company_financial_observation（WR） | code/report_date/disclosed_at/security_identity/notice_at/observed_at/currency/record_hash TEXT；updated_at TEXT?；八财务值REAL? | PK(code,report_date)；供应商观察与正式财务分开，普通未准入同步的观察只在规范输入库保存，不借字段发布写入本表或正式财务回执 |
+| company_financial_observation（WR） | code/report_date/disclosed_at/security_identity/notice_at/observed_at/currency/record_hash TEXT；updated_at TEXT?；八财务值REAL? | PK(code,report_date,record_hash)。同证券、同报告期的不同内容可并存。普通同步在闭合批次将获准评分的观测连同专用凭据发布。D25读取时按精确摘要核对回执，取截止时点可见的最近报告期；该期有多个不同的可见摘要时，该股本次缺此评分观测。正式财务事实另按其证据准入。 |
 | company_normalization_commit（WR） | scope TEXT；generation/content_hash/extraction_hash H；published_at T | PK(scope)；正式提交与精确规范输入意图绑定，崩溃恢复须比较实际类型化内容，不能无条件重封坏内容 |
 | company_field_result（WR） | code/event_key/field/state/reason TEXT；applicable INTEGER | PK(code,event_key,field)，code FK→company_facts且级联；applicable为0/1，state=not_applicable等价于applicable=0；reason有界。12类字段及状态业务含义只在5.14定义，由字段发布器／正式reader共用 |
 | company_field_evidence（WR） | code/event_key/field/source/source_key/record_hash/rule_id/quote/unit TEXT；position/start_line/end_line/subject_type INTEGER；body_hash H；published_at T | PK(code,event_key,field,position)，前三列FK→company_field_result且级联；position≥0，行号≥1且有序，quote为1–1000字符，unit=percent/cny/date/time/text，subject1–4，body_hash32字节。绑定当前原文行段及规则；不是仅凭hash签字段正确 |
@@ -1118,7 +1120,7 @@ company整数协议由 `company_facts_protocol.py`唯一维护，不是自定义
 
 ### 8.7 company采集账本与工作关系
 
-核心定义是 [company_evidence_sql.py](../src/trader/download/infra/company_evidence_sql.py) 的 SCHEMA、DOCUMENT_RETRY_SCHEMA、DOCUMENT_EXTRACTION_SCHEMA、DISCLOSURE_QUERY_SCHEMA；安装调用在 `SQLiteCompanyEvidenceIndex.initialize`。下表的日期／时间都是ISO TEXT，NULL只按列的实际可空性表示。除另注和 INTEGER PRIMARY KEY 自动分配外无默认值；明确列出的DEFAULT为当前DDL值，不为旧库补列。
+`SQLiteCompanyMaterialIndex.initialize` 按 `COMPANY_SOURCE_SCHEMA` 安装并核对完整来源库。该结构包含材料表、正式类型工作表与第8.8节的来源及发布恢复表。下表列材料表，日期／时间为ISO TEXT，标有DEFAULT的列使用对应默认值。[来源库结构](../src/trader/download/infra/company_source_schema.py) · [材料表定义](../src/trader/download/infra/company_evidence_sql.py)
 
 | 表 | 全部列及类型 | 键／索引、实际写读与含义 |
 | --- | --- | --- |
@@ -1126,9 +1128,8 @@ company整数协议由 `company_facts_protocol.py`唯一维护，不是自定义
 | disclosure_codes（WR） | code TEXT；disclosure_id INTEGER | PK(code,disclosure_id)，disclosure FK→disclosures且级联；索引 disclosure_links(disclosure_id,code)；同一公告多证券关联，按股读取材料 |
 | partitions（WR） | market/start_date/end_date TEXT；next_page INTEGER DEFAULT 1；expected_rows INTEGER?；received_rows INTEGER DEFAULT 0；is_complete INTEGER DEFAULT 0；checked_at TEXT?；failure TEXT DEFAULT '' | PK(market,start_date,end_date)；目录分区和下一页，目录采集／覆盖检查／恢复使用；unknown总量为空而非0 |
 | partition_rows（WR） | market/start_date/end_date/source_key/code TEXT | 五列联合PK；索引 partition_source_rows(source_key)；未完成分区的去重／页覆盖凭据，完成后的释放由原owner控制 |
-| coverage（WR） | market/start_date/end_date/checked_at TEXT | PK(market,start_date,end_date)；完整范围证明，ReadCompanySnapshotShared／CompanyCoverageComplete消费 |
-| financials（WR） | code/report_date/published_at TEXT；eps/bps/revenue_growth_pct/profit_growth_pct/core_profit_growth_pct/roe_pct/parent_profit/core_profit REAL? | PK(code,report_date)；结构化来源写，同披露更正及期次守卫后供 BuildCompanySnapshot 编译；采集值不直接进入荐股 |
-| company_population（WR） | code TEXT | PK(code)；当前合格总体，PrepareCompanyPublication写，工作派发及编译读取；退出成员资料不等同本轮分母 |
+| coverage（WR） | market/start_date/end_date/checked_at TEXT | PK(market,start_date,end_date)；完整范围证明，公告准备与调度用 `CompanyCoverageComplete` 核对日期区间 |
+| company_population（WR） | code TEXT | PK(code)；当前合格总体，`ReplaceCompanyMaterialPopulation`更新，公告材料按本轮证券范围派发 |
 | document_supersessions（WR） | disclosure_id/replacement_id INTEGER；code/record_hash/replacement_hash/reason TEXT；extraction_hash H | PK(disclosure_id,code,record_hash)；同股材料替代及原规则身份，supersession owner和发布读取；没有SQL FK，不将ID对应关系误写为DDL约束 |
 | document_link_candidates（WR） | source/source_key/record_hash/payload TEXT；extraction_hash H | PK(source,source_key,record_hash,extraction_hash)；关联候选codec及正式编译读取；有候选不等于同案已核实 |
 | document_tasks（WR） | source/source_key/record_hash/stage TEXT；path TEXT?；payload_hash H?；size INTEGER? | PK(source,source_key,record_hash)；下载／分析阶段及已验证文件信息，准备发布、取消／重启和文件清理读取 |
@@ -1140,19 +1141,19 @@ company整数协议由 `company_facts_protocol.py`唯一维护，不是自定义
 | disclosure_query_rows（WR） | market/start_date/end_date/scope/source_key/code/record_key TEXT | PK(market,start_date,end_date,scope,source_key,code)；前四列FK→disclosure_queries且级联；索引 disclosure_query_source_rows(source_key)，分页去重和恢复读取 |
 | partition_retries（WR） | market/start_date/end_date/scope/retry_at TEXT | PK(market,start_date,end_date,scope)；前三列FK→partitions且级联；目录冷却队列 |
 
-附属工作关系仍由上述采集库连接创建／写入，不能因分散在多个模块就称有第二采集owner。下表列出各实际DDL及最终读取用途；未列二级索引的只有键索引。连接级临时 retained_evidence 只为材料清理查询服务，不是新增持久业务表。
+下列材料工作表的DDL统一收录在 `COMPANY_MATERIAL_STATEMENTS`，年度营收观测表归 `COMPANY_SOURCE_SCHEMA`。表中模块对应实际写入或查询。`retained_evidence` 仅用于单次连接中的材料清理查询。
 
-| 表／DDL模块 | 全部列及类型、键和索引 | 写入与实际读取 |
+| 表／读写模块 | 全部列及类型、键和索引 | 写入与实际读取 |
 | --- | --- | --- |
-| company_dirty_codes（WR）；company_pipeline_queries.py | code TEXT，PK(code) | MarkCompanyDirty／PrepareCompanyPublication写；有界正式编译选择待处理证券 |
+| company_dirty_codes（WR）；company_pipeline_queries.py | code TEXT，PK(code) | `MarkCompanyDirty` 及工作分类准备登记受影响证券 |
 | company_document_requirements；同上 | disclosure_id INTEGER PK／FK→disclosures且级联 | 当前正文适用性分类与IndexCompanyDocument写；正文派发和材料清理读 |
 | company_document_exclusions；同上 | disclosure_id INTEGER PK／FK→disclosures且级联；reason TEXT非空且固定subject_outside_scope | 同一主体分类写；正文排除、进度和保留逻辑读取，不作为正式字段有值证明 |
 | company_work_policy；同上 | singleton INTEGER PK且=1；work_policy_id TEXT非空 | 当前工作分类身份写，启动／分类重建读取；不是原公告版本 |
 | disclosure_query_contracts（WR）；同上 | market/start_date/end_date/scope/filter_identity TEXT；page_size INTEGER；PK(market,start_date,end_date,scope)；均非空 | CheckDisclosureQueryContract写／读；page_size固定30，filter_identity固定all_announcements，不能把过滤过的目录冒充完整范围 |
 | document_announcement_numbers（WR）；company_announcement_links.py | disclosure_id INTEGER；record_hash/number/rule_id TEXT；body_hash H；role INTEGER；PK(disclosure_id,role,number)；均非空，disclosure FK→disclosures且级联 | WriteCompanyAnnouncementNumbers写，LinkCompanyAnnouncementNumbers按来源／证券／时间读取；role0为自有编号、1为引用，body_hash32字节 |
-| company_field_repairs（WR）；company_field_recovery.py | disclosure_id INTEGER；code/record_hash/event_id/field/rule_id/state TEXT；前六列联合PK；均非空，disclosure FK→disclosures且级联 | QueueCompanyFieldRepairs／RegisterCompanyFieldAttempts写，CompleteCompanyFieldRepairs／RestoreCompanyFieldRepairs及材料恢复消费；state=pending/attempted/complete，只表达字段恢复任务，不替代正式字段值 |
+| company_field_repairs（WR）；company_field_recovery.py | disclosure_id INTEGER；code/record_hash/event_id/field/rule_id/state TEXT；前六列联合PK；均非空，disclosure FK→disclosures且级联 | 字段恢复、材料清理和财务输入用途判断读取该表，未完成的字段修复阻止提前释放材料。state=pending/attempted/complete |
 | company_material_dependencies（WR）；同上 | disclosure_id INTEGER；code/record_hash/scope/reason_code TEXT；body_hash/extraction_hash H；七列联合PK；均非空，两hash32字节，disclosure FK→disclosures且级联；索引 company_material_dependency_codes(code,disclosure_id) | RegisterCompanyMaterialDependencies写；字段review及材料清理按精确原有效回执读取；无原文只报告缺口，不自动重下 |
-| document_contract_link_rules（WR）；company_contract_link_rules.py | source/source_key/code/record_hash/rule_id TEXT；body_hash/extraction_hash/payload_hash H；PK(source,source_key,code,record_hash,extraction_hash)；均非空，body/payload hash32字节 | WriteCompanyContractLinkRules写，ReadCompanyContractLinkRules／ReadCompanyPublicationLinks核当前候选及局部主体／签署规则；不能绕过同案／主体守卫 |
+| document_contract_link_rules（WR）；company_contract_link_rules.py | source/source_key/code/record_hash/rule_id TEXT；body_hash/extraction_hash/payload_hash H；PK(source,source_key,code,record_hash,extraction_hash)；均非空，body/payload hash32字节 | WriteCompanyContractLinkRules写，ReadCompanyContractLinkRules核当前候选及局部主体／签署规则；不能绕过同案／主体守卫 |
 | `company_annual_income_observation` | scope/code/report_date/disclosed_at/updated_at/observed_at/currency/record_hash TEXT，revenue REAL，PK(scope,code,report_date,disclosed_at,updated_at) | `SQLiteCompanySyncInputs`在来源库保存逐期观察。达到年度、正式披露和币种条件后才用于补合同证据。 |
 
 采集库还安装8.5的 download_failure。材料原件、压缩文字及OCR页是 `CompanyRawFiles`／`CompanyDocumentFiles` 管理的文件，不是遗漏在本表的SQLite列；容量、引用保护及清理前提见5.11–5.14。
@@ -1161,7 +1162,7 @@ company整数协议由 `company_facts_protocol.py`唯一维护，不是自定义
 
 本章替代旧稿DB编号及历史字段改名对照作为当前查询入口；不把旧schema2／3计数或字段别名带入新合同。下载数据库不兼容时仅按第6章明确的下载资料范围拒绝并提示人工删除后重下，本次字典整理没有初始化、补表、补列、迁移或删除任何资料，不涉及模型、冻结记录和预算。
 
-reference、catalog和market在原owner的完整schema中核对；company正式表由 COMPANY_FACTS_SCHEMA 核对，材料owner核对完整采集结构及当前附属工作表。有限同步先只读核对所有已存在库及正式封签，再创建缺失的全新库；旧／缺列结构明确拒绝，不执行兼容初始化或补列。规范输入、源观察及请求恢复的实际DDL分别由`company_normalized_index.py`、`company_sync_inputs.py`和`company_sync_journal.py`唯一维护，状态不由HTTP读写。
+reference、catalog和market在原owner的完整schema中核对；company正式表由 COMPANY_FACTS_SCHEMA 核对，材料owner核对完整采集结构及当前附属工作表。有限同步先只读核对所有已存在库及正式封签，再创建缺失的全新库；旧／缺列结构明确拒绝，不执行兼容初始化或补列。来源工作库的完整DDL归 `company_source_schema.py`，请求及轮次账本的DDL归 `company_sync_journal.py`。`company_normalized_index.py` 和 `company_sync_inputs.py` 在来源库读写对应资料。
 
 | 当前资料库／表 | 当前owner及恢复语义 |
 | --- | --- |
@@ -1179,7 +1180,7 @@ CHECK、codec验证、外键启用及发布凭据检查是不同层次；本章�
 
 ### 9.1 来源、解析和生效边界
 
-唯一来源为 [config/download.json](../config/download.json)，解析owner为 [download_settings.py](../src/trader/download/infra/download_settings.py)。以下静态核对该提交中的全部64个标量叶子，数组用显式判别模式展开；当前值不是新的推荐值，也不表示已测得最优。
+配置来源为 [config/download.json](../config/download.json)，解析入口见 [download_settings.py](../src/trader/download/infra/download_settings.py)。按数组元素展开共有67个叶子：失败诊断2项、价格复核4项、历史行情22项、公司资料34项、独立短窗5项。其中3个 `company.round_*` 限额默认为 `null`，其余64项有非空默认值。
 
 顶层必须且只能包含 failure_diagnostics、price_review、history、company、online_qfq，各配置对象同样拒绝缺字段和未知字段，不补默认值。整数拒绝bool，数值拒绝bool和非有限值，字符串去除首尾空白后必须非空。`LoadHistorySyncConfiguration`、`LoadQfqWindowConfiguration`、`LoadCompanySyncConfiguration`、`LoadDownloadFailureConfiguration`构造不可变领域配置后继续核对字段间约束。配置在相应手工作业准备时生效，不热切换已运行作业。
 
@@ -1235,14 +1236,14 @@ CHECK、codec验证、外键启用及发布凭据检查是不同层次；本章�
 | document_download_timeout_seconds | 120.0 | number，秒，0.1–120，且≥source_timeout_seconds | 巨潮正文下载总期限 |
 | document_parse_timeout_seconds | 10.0 | number，秒，0.1–30 | 标准／扩限解析及BuildCompanyDocumentPolicies |
 | request_interval_seconds | 1.0 | number，秒，≥1 | CompanyRequestPacer；目录与文件host分别限速，同host共用时间线 |
-| directory_batch_pages | 20 | int，页，1–100 | 已有目录诊断的有界批次；新普通公告owner为精确单步cursor，不消费此项 |
-| document_batch_size | 50 | int，篇，1–128，且≤document_queue_limit | pending_documents(limit=...)本批任务数 |
-| document_workers | 2 | int，worker，1–8 | bootstrap创建文档来源／会话和文档executor，流水线核对数量 |
-| text_workers | 2 | int，worker，1–8 | 文本executor及在途派发 |
-| ocr_workers | 1 | int，worker，1–4 | OCR executor及在途派发 |
-| document_queue_limit | 128 | int，篇，1–128 | 当前只约束document／publication批次合法性，未找到运行队列独立读取此值 |
-| publication_batch_size | 50 | int，篇，1–128，且≤document_queue_limit | 已完成待发布量达到阈值时触发正式发布 |
-| publication_interval_seconds | 5.0 | number，秒，0.1–60 | 正式发布等待阈值，与批次阈值共同判断 |
+| directory_batch_pages | 20 | int，页，1–100 | 配置范围校验。普通公告按持久游标推进到下一页 |
+| document_batch_size | 50 | int，篇，1–128，且≤document_queue_limit | 校验正文批量与队列上限的关系。普通同步按资料族步骤派发 |
+| document_workers | 2 | int，worker，1–8 | 配置范围校验。普通同步每次调度一个生产者步骤 |
+| text_workers | 2 | int，worker，1–8 | 参与分析预留空间校验，见表后公式 |
+| ocr_workers | 1 | int，worker，1–4 | 参与分析预留空间校验，见表后公式 |
+| document_queue_limit | 128 | int，篇，1–128 | 校验正文和发布批量的上限 |
+| publication_batch_size | 50 | int，篇，1–128，且≤document_queue_limit | 校验发布批量与队列上限的关系。正式发布由资料族的闭合与凭据条件触发 |
+| publication_interval_seconds | 5.0 | number，秒，0.1–60 | 配置范围校验。普通同步按资料族发布条件提交 |
 | round_request_limit | null | null 或 int，0–2048 次 | 默认按实际请求持续记账。显式有限运行在 HTTP 前核额度，0 次可用于离线诊断 |
 | round_step_limit | null | null 或 int，1–4096 步 | 默认持续推进，显式限步的诊断单独报告耗尽原因 |
 | round_timeout_seconds | null | null 或 number，1–28800 秒 | 默认持续运行至完成、取消或出现阻断。显式限时的诊断使用可取消的单调期限 |
@@ -1283,15 +1284,15 @@ profiles每项只允许profile和sessions，当前没有V1／V5的独立在线�
 
 ### 9.6 配置差集与核对限制
 
-history.download_batch_size仅发现解析／校验，company.document_queue_limit仅发现批次合法性约束；后续如需接线或删除，先由原业务owner核所有消费者，不能让字典替实现生效。巨潮目录单页条数、结构化财务分页、刷新TTL等行为并非以上64个配置叶，不为凑齐字典写成已有配置项。
+`history.download_batch_size` 只做配置校验，实际历史写入批次由第9.3节的介质参数确定。公司目录批量、正文与OCR并发、正文和发布批量及发布时间间隔的现行用途见第9.4节。巨潮每页30条、财务每页最多500行及各来源刷新周期由各自实现规定。
 
 本次没有新增默认值、格式编号、兼容、补列或迁移，也没有发供应商请求、同步、活动库查询、调参或性能测量。DDL及codec的当前事实与最新严格结构要求分别见8.8；真实资料、逐字段正确性、完整恢复和性能仍沿唯一施工台账取证。
 
 ## 10. 交付与验收入口
 
-company的交付合同按第5.9–5.12节：字段取得、证据及数据库读回正确性先于扩大下载和吞吐量结论。不得先让用户再下载几万篇、事后才检查提取器是否支持字段。施工顺序、owner及状态只维护在[g第4.3节](g_施工进度.md#43-任务b字段正式链与真实核验332292)，本篇不另存实施计划。history/market正常路径无瓶颈证据则保留，整体检查与异常状态的正确性核对单独完成。
+company的交付合同按第5.9–5.12节：字段取得、证据及数据库读回正确性先于扩大下载和吞吐量结论。不得先让用户再下载几万篇、事后才检查提取器是否支持字段。施工顺序、owner及状态只维护在[g第4.3节](g_施工进度.md#43-任务b字段正式链与真实核验332292)，本篇不另存实施计划。history普通同步与独立短窗诊断分别验证。短窗取样只说明所测样本的表现。
 
-正文错误分类、`fill`修复、旧结果保护、续传和失败原件保护是最小关键回归；真实全量完整性、吞吐及完成时间还需实测。本篇没有把历史代码交付升级成当前全量验收。
+正文错误分类、显式年度公告补采、旧结果保护、续传和失败原件保护是最小关键回归；真实全量完整性、吞吐及完成时间还需实测。本篇没有把历史代码交付升级成当前全量验收。
 
 ## 11. 下载检测功能与P61交接清单
 
@@ -1299,7 +1300,7 @@ company的交付合同按第5.9–5.12节：字段取得、证据及数据库读
 
 ### 11.1 history、market及相邻公共能力
 
-日常history／market更新和run.sh／run.ps1服务启动自动使用同一SQLite文件发布／核验primitive及运行目录的`sqlite-verification`缓存，不增加hash参数或独立命令。history按既有年库、market按既有共享短窗文件核对；写入封存将本次已计算的SHA及完整文件世代存入缓存，启动按路径、设备／inode、大小、纳秒mtime／ctime、文件头及回执匹配复用，首次缺缓存或变化文件才读取全部字节。WAL、回执与主库分别失效，不重复读取未变主库或其它旧年库。缓存是可验证的派生证据，不改变数据库／业务回执结构，不把文件hash解释成逐行业务校验；业务快照、修订身份及正式冻结保护仍保留。显式字段深扫仍是独立诊断，不加入日常启动；用法见[scripts说明](../scripts/README.md)。
+历史同步封存和核对已发布年库，荐股服务启动时按实际读取的已发布资料核验文件。独立短窗诊断在自己的临时目录核对短窗文件。三者共用SQLite文件发布或核验逻辑。缓存记录文件摘要与世代，核对路径、设备、inode、大小、纳秒mtime／ctime、文件头及回执后复用。缺少缓存或世代变化时重新读取对应文件，主库、WAL与回执分别核验。逐行业务校验、业务快照、修订身份和正式冻结各按自身规则核对。显式字段深扫的用法见[工具说明](../scripts/README.md)。
 
 history发布前的变更探测也按年度数据库执行：每年一次沿既有`history_price_sequence_idx`查询晚于该年最小月发布序号的观察，按日期聚合后分别比较各月原发布序号。无变化的月份保留原引用，有变化或新增月份才重新生成发布信息；各月序号不统一抬高，取消不推进正式快照，不新增表或索引。进度显示`年库变更检查`及`prices_YEAR.sqlite3`，按年库计数。下载流水线的`待确认`包含本地复用结果等待批量提交断点，`提交中`只表示当前在途批次；左侧`已确认`才是累计持久确认数量。
 

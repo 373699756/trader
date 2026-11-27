@@ -173,7 +173,7 @@ flowchart TD
 | --- | --- | --- | --- |
 | 完整历史目录和年库 | `data/history/catalog.sqlite3`、`data/history/prices_<year>.sqlite3` | d 第3、8章 | 下载批写，训练按日期顺序读，启动按窗口读 |
 | 各档行情窗口 | 同一已发布年度历史 | d 第3、4章 | 按需读取配对记录，不另写行情库 |
-| 独立 QFQ 短窗 | `data/daily_window.sqlite3`、`data/daily_window.lock` | d 第4、8章 | 短窗文件与写锁位于数据根目录 |
+| 独立 QFQ 短窗诊断 | 诊断调用指定的 SQLite 路径 | d 第4、8章 | 正常同步使用年度历史库，短窗对照使用独立样本 |
 | 证券、ST、日历、行业 | `data/metadata/company_st.sqlite3`、`data/metadata/industry.sqlite3` | d 第2、8章 | 手动更新、启动批量读取 |
 | 公司采集与正式事实 | `data/company/company_sources.sqlite3`、`company_published.sqlite3`、`company_sync.sqlite3` | d 第5、8章 | 来源观测与材料、正式事实、请求账本分别存储 |
 | 样本与模型 | `data/train/` | e 第3、7章 | 身份固定、有界批读、按档位和策略发布 |
@@ -186,7 +186,7 @@ flowchart TD
 flowchart TD
     D[下载任务] --> S[读取股票名单和ST状态]
     S --> ST[排除ST股票]
-    ST --> H[合格股票 历史目录 年度价格 独立短窗]
+    ST --> H[合格股票 历史目录 年度价格]
     ST --> C[合格股票 公司采集库 原件和断点]
     C --> F[公司正式库 事实和发布凭证]
     H --> T[训练 样本和双头模型]
@@ -213,11 +213,11 @@ flowchart TD
 | 数据或资源 | 唯一来源、类型与消费者 | 边界及证据归属 |
 | --- | --- | --- |
 | 证券/ST/日历 | reference的company_st.sqlite3 → PreparedReference/HistoryStEvidence → 发布参考；A的PublishedReferences/StaticMarketCache与B的PrepareReference使用各自资格，训练按发布总体/日历读取 | 下载与荐股排除当前／曾ST，unknown通过ST门并保留未核实标记；行业、历史／公司预载与行情请求采用同一放行名单。原检查日与本次观察时点分开；d2.3、c2/16.2；功能证据不等于实际整链采用 |
-| 历史发布/年度价格 | catalog与prices_<year>.sqlite3 → ReadPublishedHistoryUseCase、HistoryTrainingRow/Point；A共享预载、C共享历史fanout | 固定snapshot/revision/sequence，取消与只读名单在解码前生效；不另建子集manifest；d3/8、e3.1及3.4 |
-| 独立短窗 | `data/daily_window.sqlite3` → 同一历史只读端口的短窗adapter → 独立诊断 | 荐股启动读取年度History；原始/前复权配对、成员和发布凭据独立，不借完整历史断点，不在运行期补历史；d4/6.1 |
-| 行业 | industry.sqlite3 → CurrentIndustryCache → A的PublishedReferences展示／模型路由；组合根另冻结CurrentIndustrySnapshot → C四档全历史分组 | 当前映射、缺口、收到／刷新期限及原件凭据各保留含义；最新映射用于正常训练，不冒充历史当时分类。历史点时研究另验，旧发布不回写；d2.5、c7及e3.1 |
+| 历史发布/年度价格 | catalog 与 prices_<year>.sqlite3 → 已发布历史读取 → 荐股预载、各策略训练样本组 | 固定 snapshot/revision/sequence，取消与只读名单在解码前生效。各训练组的实际扫描范围见 e 第4章，价格列见 d 第8章 |
+| 独立短窗 | 诊断调用指定的短窗库 → 独立对照 | 短窗的原始价与前复权价配对、成员、发布凭据和断点单独核验。正常荐股和训练读取年度历史，见 d 第4章 |
+| 行业 | industry.sqlite3 → 当前行业快照 → 荐股展示与模型路由、D25 训练 | D25 V1 在有行业映射的样本上训练全市场模型，D25 V2/V3/V5 按行业训练。单训 Tomorrow 可直接读取年度历史。历史点时行业分类须另核，见 d 第2.5节、c 第7章、e 第3.1节 |
 | 公司正式事实 | company_published.sqlite3 → CompanyEvidenceReadPort/CompanyFacts → PublishedCompanyResearch内存投影 → A过滤/评分/风险 | 评分使用正式事实，保留未知状态及实际披露时点。见d5.4/5.9/5.10、c6/16.4。 |
-| 模型/样本 | C的封存samples.sqlite3/complete.json及双头model.json → 严格profile加载 → A模型排序/净效用/动作门 | V1/V5独立排序，V2/V3仍local_score；数值重放、质量、收益与实际采用分别取证；e3.4–3.6/7.1、c7–12 |
+| 模型/样本 | 各策略和档位从训练样本产出 model.json 与 metadata.json，荐股按对应身份加载 | Tomorrow 四档按次日达标概率排序。D25 先检查预测净超额，V1/V5 按模型百分位，V2/V3 按已扣风险的本地分。样本、复用及工件字典见 e 第3、7章，选席与动作见 c 第7–12章 |
 | 实时报价/分钟 | A行情adapter → 不可变批次 → 特征/横截面/四档决策 → 只读快照/HTTP/SSE | 固定同轮输入，正常轮不访问业务数据库；Long独立、旧结果保留，不能拿启动查询替代运行轮观测；c1/4/13、b8 |
 | SQLite页缓存/mmap | 公共sqlite.json → SqliteIoPolicy → download/荐股已有连接边界；训练样本连接采用training.json.resources.samples的独立设置 | 技术primitive不成为第二业务owner；保留样本独立作用域，不把纯I/O参数写成模型语义；b7.2、e6.2 |
 | 执行器/公司预载 | scheduler.json → ExecutionSettings/CompanyPreloadSettings → bootstrap显式创建/注入 → A执行器/共享预载 | 创建、启动、停止、等待见b3；默认容量和30秒/3次保留，生命周期回归见342；改值未签性能 |
@@ -237,7 +237,7 @@ flowchart TD
 | WAL/checkpoint | 在提交边界控制集中写入成本 | 比较 checkpoint 频率和写放大 | WAL 大小、关闭成本、故障恢复 |
 | 样本布局 | 顺序读取、连续数组候选 | 批读与映射读取候选 | 首次生成、复用、增量和清理总成本 |
 
-现状：`runtime.json.disk_medium` 是全局选择；`sqlite.json.sqlite_policy.hdd/ssd` 各有连接超时、读窗、驱动批次和 checkpoint，当前两组数值相同。用户已在2026-11-05明确换到HDD PC，本批只接续本机HDD；另一台SSD的样本、报告、失败和待验原样保留，两机分别验证记录，不将虚拟磁盘的`ROTA`当作宿主机介质证明。配置选择、用户确认和只读disk自动检测分别记录于g，不能相互替代。`download.history.write_batches` 已有介质差异，不表示所有模块都已调优。
+`runtime.json.disk_medium` 选择本机存储策略。`sqlite.json.sqlite_policy.hdd/ssd` 各有连接超时、读窗、驱动批次和 checkpoint，随仓两组取值相同。`download.history.write_batches` 按介质分别配置。2026-11-05 的训练接续限定当次 HDD 机器，两台机器的样本、报告和待验项分别记录。核对一次实测时，同时查当次的配置值、用户确认的物理介质和检测结果，见 g 第4.5节。
 
 组合根`BuildSqlitePolicy`选择唯一不可变策略，显式配置优先，自动检测unknown使用HDD保守策略。下载、训练及荐股持久化adapter把同一个策略传到公共SQLite边界；只读HTTP/Web不自行选介质或打开业务数据库。`connection_timeout_seconds`进入连接超时，`read_window_rows`限制底层取行窗口，`transaction_batch_rows`限制一次驱动批量提交的行数，`checkpoint_mode`由显式checkpoint操作消费。驱动分批仍处于调用者原有事务内，不按每个小批次分别COMMIT。
 
@@ -258,8 +258,9 @@ history另外通过`ChooseHistoryWriteTuning`选择业务writer的flush阈值：
 | `sqlite.json` | hdd/ssd 连接、批次、读窗、checkpoint | 公共存储 | 本章 |
 | `scheduler.json` | deadline、worker、队列、轮次和退出 | 荐股调度 | c 第1、14章 |
 | `market_data.json` | 行情来源、请求期限、重试、熔断 | 荐股采集 | c 第4章 |
+| `history_quotes.json` | 历史月份行情的更新间隔、有效期、请求期限及查看人数 | 历史冻结行情后台任务 | 第8.1节 |
 | `cache.json` | 数据集、容量、有效期、分组和总内存 | 荐股内存 | c 第13章 |
-| `download.json` | 三模块范围、请求、批次、断点和 PDF/OCR | 下载 | d 第9章 |
+| `download.json` | 历史与公司同步的范围、请求、断点、PDF/OCR，以及独立短窗参数 | 下载与短窗诊断 | d 第9章 |
 | `training.json` | 四档窗口、线程、内存、模型与早停 | 训练 | e 第6章 |
 | `features.json` | 特征定义和参数 | 特征合同 | c 第6章、e 第3章各说明消费用途，定义只保留一处 |
 | `filter.json` | 资格、黑名单、硬过滤 | 荐股第2、4层 | c 第3、5章 |
@@ -292,7 +293,7 @@ flowchart TD
 | --- | --- | --- | --- | --- | --- |
 | `runtime_dir` | 运行状态目录 | 路径 | `.runtime/trader` | 组合根建立运行资源 | 启动读取；不得提交运行数据 |
 | `data_dir` | 业务数据根目录 | 路径 | `data` | 各业务构造自己的数据路径 | 启动读取；不是自动删除范围 |
-| `disk_medium` | 选择存储策略 | `hdd/ssd` | 本轮HDD PC工作区为`hdd`；另一台SSD进度保留 | 给实际读写 adapter 注入策略 | 启动读取；配置值不是物理介质证明 |
+| `disk_medium` | 选择存储策略 | `hdd/ssd` | 随仓配置为 `hdd`，本机可单独设置 | 给实际读写 adapter 注入策略 | 启动读取，实际介质与性能按各机器验证 |
 | `strategy_config` | 业务配置入口 | 文件名 | `strategy.json` | 统一配置解析 | 启动一次读取 |
 | `long_watchlist` | Long 名单文件 | 文件名 | `long_watchlist.json` | Long 只读名单 | 不影响短线模型身份 |
 
@@ -311,7 +312,7 @@ flowchart TD
 
 ### 7.3 完整配置清点与身份边界
 
-本节与c第16章合起来覆盖`config/`顶层20个JSON文件。数组按元素结构或具名选择器列举，避免把每个Long名单成员、每个风险规则的相同结构复制成另一套配置。`config/performance_fixture/manifest.json`是性能夹具的子目录清单，不是第21个运行配置入口，归CodexC内部唯一后台沿g第4.5节保留验收。
+随仓 `config/` 顶层有 21 个 JSON 文件。第7.1节按文件列出字段字典所在章节，历史月份行情的五项配置见第8.1节。数组按元素结构或具名选择器说明。`config/performance_fixture/manifest.json` 位于子目录，供 g 第4.5节的性能夹具验收使用。
 
 解析是输入边界，最终消费者决定参数是否实际起作用。`runtime_loader._configuration_identity`包含合并runtime配置，但排除`sqlite_policy`和`pipeline.history_preload`；`factor_validation._strategy_contract_identity`包含完整strategy合并配置（包括描述性因子字段和关闭的公司奖励参数）。组合根再合并runtime、strategy和cost身份。改因子文义会形成新的运行配置身份，不重写旧冻结记录，也不改模型工件特征manifest身份。
 
@@ -369,11 +370,11 @@ flowchart TD
 
 | 字段路径 | 中文作用 | 当前值 | 类型/单位 |
 | --- | --- | --- | --- |
-| `market_data.eastmoney_timeout_seconds` | 东方财富请求期限 | `8` | 数值/秒 |
+| `market_data.eastmoney_timeout_seconds` | 已解析并校验的东财期限。生产分时请求实际使用下列 candidate_timeout_seconds | `8` | 数值/秒 |
 | `market_data.sina_timeout_seconds` | 新浪备用请求期限 | `8` | 数值/秒 |
 | `market_data.full_market_primary_timeout_seconds` | 全市场主路期限 | `12` | 数值/秒 |
 | `market_data.full_market_quote_attempts` | 全市场主路尝试上限 | `2` | 整数 |
-| `market_data.candidate_timeout_seconds` | 定向行情期限 | `3` | 数值/秒 |
+| `market_data.candidate_timeout_seconds` | 定向行情期限，也用于生产东财分时 HTTP 请求和分时批次 | `3` | 数值/秒 |
 | `market_data.minimum_market_rows` | 全市场完整性最小行数 | `1000` | 整数 |
 | `market_data.single_flight` | 同键合并在途请求 | `true` | 布尔 |
 | `market_data.circuit_breaker_failures` | 连续失败熔断阈值 | `3` | 整数 |
@@ -398,8 +399,8 @@ flowchart TD
 | `server.debug` | 调试开关 | `false` | 布尔 |
 | `server.use_reloader` | 重载开关 | `false` | 布尔 |
 | `server.allow_insecure_non_loopback` | 允许非回环明文监听 | `false` | 布尔 |
-| `api.default_top_n` | 只读查询默认条数 | `12` | 整数 |
-| `api.maximum_top_n` | 只读查询条数上限 | `12` | 整数 |
+| `api.default_top_n` | 解析并校验默认条数。当前榜单接口返回发布快照中的全部席位 | `12` | 整数 |
+| `api.maximum_top_n` | 解析并校验条数上限。当前榜单接口没有使用该值截断快照 | `12` | 整数 |
 | `api.sse_history_size` | SSE保留事件数 | `256` | 整数 |
 | `api.sse_client_queue_size` | 单客户端事件队列容量 | `16` | 整数 |
 | `api.sse_max_clients` | SSE客户端上限 | `32` | 整数 |
@@ -593,7 +594,7 @@ flowchart TD
 
 月份切换先更新界面，不等待预取；历史名单与锚点先展示，两列未就绪显示行情加载中，现有轮询取得报价后更新；保留行情／非当日报价展示来源日期。后台按月份保存目录和逐日冻结记录两处扫描进度，每次目录查询或逐日读取前检查取消和截止时间。超时后从下一次尚未完成的读取继续，完整扫描后才发布股票集合。其它月份扫描期间保留已完成的集合，解除需求后清理对应进度。扫描和行情请求各受timeout_seconds限制，避免扫描耗尽供应商请求时间。任何行情更新都不修改冻结名单、排名、动作、分数及锚点。旧查询对盘中行情缓存的依赖在生产组合时切换为专用行情池，Long状态和刷新规则不变。
 
-默认打开 Tomorrow，刷新保留用户已选档位、策略和日期。当前股票列表的评分单元格最多两行。第一行显示排序所用评分及达标概率。Tomorrow 的模型排序分为本档达标概率换算成 0–100 分。第二行显示本地评分、基础分、加分及扣分。各档配置的涨幅阈值用于计算达标概率及命中状态。历史结算显示命中状态及实际涨幅。六席可包含推荐、关注和回避。Long 显示固定名单及自加入锚点涨跌幅，独立刷新。
+首次打开或按 F5 重载，从服务默认档位、Tomorrow 和当前榜开始。页面打开后的轮询与 SSE 更新保留所选档位、策略及历史日期。股票列表第一行显示排序分及本档达标概率，第二行显示本地分、基础分、加分及扣分。Tomorrow 的排序分等于达标概率乘 100。D25 V1 的排序分是模型原始分在参照分布中的百分位，概率则由同一原始分校准得出。例如，排名分 99 不表示有 99% 概率达标。动作另看本地分和风险，因此高排名也可能显示“回避”。V1 固定斜率的触发条件见 e 第1章，工件保存最终系数，页面没有逐模型的固定斜率标记。历史结算显示对应档位的命中状态及实际涨幅。Long 独立刷新固定名单及自加入锚点的涨跌幅。
 
 页面按策略校验当前快照。Long 使用`current`视图及`not_applicable`评分状态，读取报价与选入锚点。Tomorrow和D25校验其`frozen`字段。
 
@@ -616,6 +617,8 @@ Long报价按第3章的时段合同判断有效年龄：午休扣除休市交集
 | `/api/freezes/<strategy>/current` | 单个只读视图 | 不拼接成新批次 |
 | `/api/freezes/<strategy>/history?date=YYYY-MM-DD` | 精确日期正式历史 | 通过只读用例，HTTP 不直接读库 |
 | `/api/freezes/<strategy>/dates?year=YYYY&month=MM` | 指定年月的正式日期目录；不传年月时仍返回最近日期 | HTTP只读查询；年月必须同时提供；Long 无历史，日期为空 |
+| `GET /api/company/<code>/documents` | 查询股票已发布的公告凭据，可选 profile，用重复的 evidence_id 传入 1–32 个凭据 | 返回凭据标识、标题、链接、披露时间及正文核验状态。查询参数非法返回 400，资料通道不可用返回 503 |
+| `PUT /api/freezes/history/watches/<viewer>`、同路径 `DELETE` | 登记或释放本标签页要查看的历史月份 | PUT 的 months 至多两个去重月份，HTTP 只登记需求，后台负责行情采集。租期和状态码见第8.1节 |
 | `/api/status` | 内存状态和诊断摘要 | 不读库、文件或网络 |
 | `/api/events` | 有界 SSE 事件 | 短线整批事件、Long 独立事件 |
 
@@ -647,7 +650,7 @@ Long报价按第3章的时段合同判断有效年龄：午休扣除休市交集
 
 历史视图的ETag除冻结与报价投影身份外，还包含收益汇总的全部公开字段及汇总读取的降级状态。冻结和报价未变时，结算汇总更新、读取失败或恢复也须使条件请求重新获得200及当前投影；投影未变才返回304，不改写正式冻结记录。
 
-Tomorrow/D25×V1/V2/V3/V5八个评分组合分别保留排名最高的6只股票，API、SSE、页面及冻结读取保持已固定席位的同一组代码和排名；推荐、关注、回避及复核结论随股票展示，不能用旧“只显示正式推荐”的投影隐藏已固定席位。选席前的输入、模型、成本及板限合同按[h的时间线与R08](h_需求文档.md#1-依据和冲突处理)核对，不从“保留6只”推导其全部撤销。Long完整名单独立更新，不进入这八组排名、发布屏障或冻结。
+Tomorrow/D25 × V1/V2/V3/V5 八个组合各自保留最多六席。API、SSE、页面及冻结读取使用已固定的代码和排名，推荐、关注、回避及复核结论随股票展示。选席前均检查输入、模型和板限，D25 另核预测净超额。Long 完整名单独立更新。[选席要求 R07、R08](h_需求文档.md#2-荐股需求)
 
 ### 8.3 一次替换与恢复
 
@@ -694,7 +697,7 @@ flowchart TD
 --business engineering    --module packaging --action install
 ```
 
-`business`选择业务，`module`选择业务内部功能，`action`选择具体动作。选择关系唯一声明在`core/catalog.py`，当前58项，包括原49项功能及资源generate、迁移build/rollback、重排build/activate/rollback/finalize、公司live-sync前台同步计量和关闭时轴shutdown。公司coverage另以互斥具名参数公开pacing及材料键审计，沿用所属业务的事实输入、外部目录及回收预算围栏；公司I/O候选由B独立交付，不纳入本批候选或功能验收。根帮助只展示中立公共选项；选中动作的帮助只导入其参数模块，展示该动作输入、上限和副作用。原profile分派、`--check`及live/full/sources/runtime别名删除，无参数拒绝执行；内部worker仅由同一入口在隔离子进程调用，不保留旧独立入口或转发模块。普通产品CLI合同仍由产品实现拥有。
+`business`选择业务，`module`选择业务内部功能，`action`选择具体动作。可执行的组合以[工具目录](../scripts/core/catalog.py)为准，可用 `scripts/tools.py --list` 列出。公司逐股字段检查使用 `download/company/field-coverage`。公司coverage另以互斥具名参数公开pacing及材料键审计，沿用所属业务的事实输入、外部目录及回收预算围栏；公司I/O候选由B独立交付，不纳入本批候选或功能验收。根帮助只展示中立公共选项；选中动作的帮助只导入其参数模块，展示该动作输入、上限和副作用。原profile分派、`--check`及live/full/sources/runtime别名删除，无参数拒绝执行；内部worker仅由同一入口在隔离子进程调用，不保留旧独立入口或转发模块。普通产品CLI合同仍由产品实现拥有。
 
 `recommendation/web/shutdown`经同一入口在前台观测显式`--pid`、`--birth-ticks`及已有普通日志文件`--shutdown-log`，默认只读；只有显式`--send-sigterm`才向经当前boot/PID/出生时刻复核的pidfd发送一次SIGTERM。调用者每次必须重新核对当前身份；CLI不接收预期boot，不能自动拒绝跨重启的旧参数。观测默认40秒、最多60秒，超时只结束观测，不强杀目标；该动作归工具层，产品HTTP/Web继续只读。
 
