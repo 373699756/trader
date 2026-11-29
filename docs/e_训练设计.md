@@ -38,7 +38,7 @@ CLI的`train`通过唯一组合根 `bootstrap.ExecuteSelectedTraining`独立启�
 
 ### 1.1 命令进度与诊断
 
-`./run.sh train`及直接CLI训练的stderr统一为`整体耗时HH:MM:SS | train·档位·策略头·阶段 HH:MM:SS | 状态 | 诊断详情`。环境／配置／存储／资源准备也使用同一前缀。多档位共用命令启动的单调时钟，阶段各自从首次出现计时，切换行业、轮次或批次不重置展示时间。默认stdout不打印完整结果。直接`trader-cli train [tomorrow|d25] [档位列表] --json`显式输出完整JSON结果流。省略策略时检查两个策略，省略档位时检查全部档位。Bash `./run.sh train tomorrow v3`和PowerShell `.\run.ps1 train tomorrow v3`只检查所选组合的工件并按需训练。D25 使用相同语法。
+`./run.sh train`及直接CLI训练的stderr统一为`整体耗时HH:MM:SS | train·档位·策略头·阶段 HH:MM:SS | 状态 | 诊断详情`。环境／配置／存储／资源准备也使用同一前缀。多档位共用命令启动的单调时钟，阶段各自从首次出现计时，切换行业、轮次或批次不重置展示时间。默认stdout不打印完整结果。直接`trader-cli train [档位列表] [tomorrow|d25] --json`显式输出完整JSON结果流。省略策略时检查两个策略，省略档位时检查全部档位。Bash `./run.sh train v3 tomorrow`和PowerShell `.\run.ps1 train v3 tomorrow`只检查所选组合的工件并按需训练。D25 使用相同语法。
 
 `trader-cli train [档位列表] --diagnostics /tmp/train-diagnostic.json`将本次各档完整结果及最终汇总写入一个`reports`数组，含完整日期明细及安全异常证据；可与`--json`组合。命令读取配置和启动训练前以排他创建打开新文件，父目录须已存在；已有文件、符号链接或并发创建均拒绝覆盖。成功、失败及正常取消均关闭文件，写入或关闭失败明确报告且退出失败；强制终止或I/O失败可能留下部分文件，不能把文件存在当完成。默认仅报告资料／标签成熟截止、最终拟合范围、有效／所需天数及至多两个缺失日期示例。
 

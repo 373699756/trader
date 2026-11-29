@@ -64,12 +64,12 @@ def BuildParser() -> argparse.ArgumentParser:
         nargs="?",
         type=_parse_training_scope,
         default=SCORING_PROFILE_IDS,
-        metavar="scope",
-        help="tomorrow, d25, or a comma-separated profile list; omit to train everything.",
+        metavar="profiles",
+        help="Comma-separated profiles; omit to select all profiles. A strategy can also be given alone.",
     )
     training.add_argument(
-        "strategy_profiles", nargs="?", type=ParseProfileSelection, metavar="profiles",
-        help="Comma-separated profiles after tomorrow or d25; defaults to all profiles for that strategy.",
+        "strategy", nargs="?", type=Strategy, choices=(Strategy.TOMORROW, Strategy.D25), metavar="{tomorrow,d25}",
+        help="Select one strategy; omit to train both.",
     )
     training.add_argument("--json", action="store_true", help="Print complete result JSON to stdout.")
     training.add_argument("--diagnostics", type=Path, help="Write full diagnostics to a new file; never overwrite.")
@@ -123,8 +123,11 @@ def Main(argv: list[str] | None = None) -> int:  # noqa: PLR0911 - explicit CLI 
     if args.command == "train":
         if args.profile is not None:
             parser.error("train does not accept --profile")
-        if args.strategy_profiles is not None and not isinstance(args.profiles, Strategy):
-            parser.error("train accepts a second argument only after tomorrow or d25")
+        if isinstance(args.profiles, Strategy):
+            if args.strategy is not None:
+                parser.error("train accepts only one strategy")
+            args.strategy = args.profiles
+            args.profiles = SCORING_PROFILE_IDS
         return _run_train(args)
     profile_override = cast(ScoringProfileId | None, args.profile)
     try:
@@ -349,12 +352,8 @@ def _execute_train(args: argparse.Namespace, reports: TrainingReportOutput) -> i
             return 130
         output.report_notice("存储检测", "磁盘策略已确定", state="完成")
         output.report_notice("配置检查", "配置准备完成", state="完成")
-        scope = cast(tuple[ScoringProfileId, ...] | Strategy, args.profiles)
-        strategy = scope if isinstance(scope, Strategy) else None
-        if isinstance(scope, Strategy):
-            profiles = cast(tuple[ScoringProfileId, ...] | None, args.strategy_profiles) or SCORING_PROFILE_IDS
-        else:
-            profiles = scope
+        profiles = cast(tuple[ScoringProfileId, ...], args.profiles)
+        strategy = cast(Strategy | None, args.strategy)
         strategy_label = strategy.value if strategy is not None else "Tomorrow、D25"
         output.report_notice(
             "训练范围",

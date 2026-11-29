@@ -45,8 +45,8 @@ Windows CMD执行run.bat。脚本按需创建.venv并安装项目，默认同进
 | 训练 V1、V5 各自的 Tomorrow 和 D25 | ./run.sh train v1,v5 |
 | 训练 Tomorrow 的四个档位 | ./run.sh train tomorrow |
 | 训练 D25 的四个档位 | ./run.sh train d25 |
-| 只训练 Tomorrow 的 V3 | ./run.sh train tomorrow v3 |
-| 只训练 D25 的 V5 | ./run.sh train d25 v5 |
+| 只训练 V3 的 Tomorrow 策略 | ./run.sh train v3 tomorrow |
+| 只训练 V5 的 D25 策略 | ./run.sh train v5 d25 |
 | 只启动V3 | ./run.sh v3 |
 | 同进程启动任意组合 | ./run.sh v1,v2,v3 |
 

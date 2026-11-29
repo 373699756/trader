@@ -24,8 +24,8 @@ function Show-Usage {
   .\run.ps1 train v1,v5             使用本地历史训练指定档位
   .\run.ps1 train tomorrow          训练 Tomorrow 全部档位
   .\run.ps1 train d25               训练 D25 全部档位
-  .\run.ps1 train tomorrow v3       只训练 Tomorrow 的 V3
-  .\run.ps1 train d25 v5            只训练 D25 的 V5
+  .\run.ps1 train v3 tomorrow       只训练 V3 的 Tomorrow 策略
+  .\run.ps1 train v5 d25            只训练 V5 的 D25 策略
 
 档位以逗号分隔，可自由组合；省略时选择全部。
 未完成可重跑原命令续传，仍需处理具体失败原因。
@@ -47,9 +47,9 @@ if ($Mode -in @("help", "-h", "--help")) {
 }
 $IsServerMode = [string]::IsNullOrEmpty($Mode)
 $TrainingScope = @()
-if ($Mode -eq "train" -and $ForwardArgs.Count -gt 0 -and $ForwardArgs[0] -cin @("tomorrow", "d25")) {
-    $TrainingScope = @($ForwardArgs[0])
-    $ForwardArgs = @($ForwardArgs | Select-Object -Skip 1)
+if ($Mode -eq "train" -and $ForwardArgs.Count -gt 0 -and $ForwardArgs[-1] -cin @("tomorrow", "d25")) {
+    $TrainingScope = @($ForwardArgs[-1])
+    $ForwardArgs = @($ForwardArgs | Select-Object -First ($ForwardArgs.Count - 1))
 }
 if ($Mode -eq "sync") {
     if ($ForwardArgs.Count -gt 2 -or
@@ -141,5 +141,5 @@ if ($IsServerMode) {
     & $SelectedEntryPoint --config $ConfigPath @ForwardArgs
     exit $LASTEXITCODE
 }
-& $SelectedEntryPoint --config $ConfigPath $Mode @TrainingScope @ForwardArgs
+& $SelectedEntryPoint --config $ConfigPath $Mode @ForwardArgs @TrainingScope
 exit $LASTEXITCODE

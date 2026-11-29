@@ -219,8 +219,10 @@ def test_run_script_help_lists_retained_download_and_training_commands(tmp_path:
         "./run.sh sync company fill",
         "./run.sh train", "./run.sh train v1,v5",
         "./run.sh train tomorrow", "./run.sh train d25",
-        "./run.sh train tomorrow v3", "./run.sh train d25 v5",
+        "./run.sh train v3 tomorrow", "./run.sh train v5 d25",
     ]
+    assert "./run.sh train v3 tomorrow       只训练 V3 的 Tomorrow 策略" in commands
+    assert "./run.sh train v5 d25            只训练 V5 的 D25 策略" in commands
     for removed in ("高级配置", "scripts/tools.py", "--repair-codes", "--json", "--diagnostics", "--fill"):
         assert removed not in completed.stdout
     assert "--allow-partial-history" not in completed.stdout
@@ -259,9 +261,10 @@ def test_run_script_unknown_command_fails_before_environment_setup_with_concise_
         ("train", "--json"),
         ("train", "v1", "--json"),
         ("train", "v3", "--strategy", "tomorrow"),
-        ("train", "v3", "tomorrow"),
-        ("train", "tomorrow", "unknown"),
-        ("train", "d25", "v5,v5"),
+        ("train", "tomorrow", "v3"),
+        ("train", "v3", "unknown"),
+        ("train", "v5,v5", "d25"),
+        ("train", "tomorrow", "d25"),
         ("train", "--diagnostics", "report.json"),
         ("train", "v1", "v5"),
         ("train", "v1,v1"),
@@ -424,7 +427,7 @@ def test_run_script_accepts_an_explicit_profile_without_a_serve_alias(
 @pytest.mark.parametrize("arguments", (
     ("train",), ("train", "v1"), ("train", "v1,v5"), ("train", "v2"), ("train", "v2,v3"),
     ("train", "v1,v2,v3,v5"), ("train", "tomorrow"), ("train", "d25"),
-    ("train", "tomorrow", "v3"), ("train", "d25", "v5"), ("train", "d25", "v1,v2"),
+    ("train", "v3", "tomorrow"), ("train", "v5", "d25"), ("train", "v1,v2", "d25"),
 ))
 def test_run_script_forwards_training_profiles_and_strategies(tmp_path: Path, arguments: tuple[str, ...]) -> None:
     venv_bin = tmp_path / "venv" / "bin"
@@ -466,8 +469,8 @@ def test_train_cli_accepts_profile_without_strategy_switch() -> None:
     (("train", "v3"), ("v3",), None),
     (("train", "tomorrow"), ("v1", "v2", "v3", "v5"), Strategy.TOMORROW),
     (("train", "d25"), ("v1", "v2", "v3", "v5"), Strategy.D25),
-    (("train", "tomorrow", "v3"), ("v3",), Strategy.TOMORROW),
-    (("train", "d25", "v1,v5"), ("v1", "v5"), Strategy.D25),
+    (("train", "v3", "tomorrow"), ("v3",), Strategy.TOMORROW),
+    (("train", "v1,v5", "d25"), ("v1", "v5"), Strategy.D25),
 ))
 def test_training_command_selects_profiles_and_strategy(arguments, profiles, strategy, tmp_path, monkeypatch):
     calls = []
@@ -479,6 +482,13 @@ def test_training_command_selects_profiles_and_strategy(arguments, profiles, str
     monkeypatch.setattr("trader.bootstrap.ExecuteSelectedTraining", train)
     assert Main(["--config", str(_empty_config(tmp_path)), *arguments]) == 0
     assert calls == [(profiles, strategy)]
+
+
+@pytest.mark.parametrize("arguments", (("tomorrow", "v3"), ("d25", "tomorrow"), ("v5", "long")))
+def test_train_cli_rejects_invalid_strategy_selection(arguments: tuple[str, str]) -> None:
+    with pytest.raises(SystemExit) as rejected:
+        Main(["train", *arguments])
+    assert rejected.value.code == 2
 
 
 @pytest.mark.parametrize("arguments", (

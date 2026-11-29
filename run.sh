@@ -25,8 +25,8 @@ usage() {
     "  ./run.sh train v1,v5             使用本地历史训练指定档位" \
     "  ./run.sh train tomorrow          训练 Tomorrow 全部档位" \
     "  ./run.sh train d25               训练 D25 全部档位" \
-    "  ./run.sh train tomorrow v3       只训练 Tomorrow 的 V3" \
-    "  ./run.sh train d25 v5            只训练 D25 的 V5" \
+    "  ./run.sh train v3 tomorrow       只训练 V3 的 Tomorrow 策略" \
+    "  ./run.sh train v5 d25            只训练 V5 的 D25 策略" \
     "" \
     "档位以逗号分隔，可自由组合；省略时选择全部。" \
     "未完成可重跑原命令续传，仍需处理具体失败原因。"
@@ -61,11 +61,11 @@ if [[ "$MODE" == "sync" ]]; then
     exit 2
   fi
 else
-  if [[ "$MODE" == "train" && ( "${1:-}" == "tomorrow" || "${1:-}" == "d25" ) ]]; then
-    shift
+  if [[ "$MODE" == "train" && $# -gt 0 && ( "${!#}" == "tomorrow" || "${!#}" == "d25" ) ]]; then
+    set -- "${@:1:$#-1}"
   fi
   if (($# > 1)); then
-    printf '%s\n' '用法：./run.sh [档位列表] 或 ./run.sh train [tomorrow|d25] [档位列表]。' >&2
+    printf '%s\n' '用法：./run.sh [档位列表] 或 ./run.sh train [档位列表] [tomorrow|d25]。' >&2
     exit 2
   fi
   if (($#)); then
