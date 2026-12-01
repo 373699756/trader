@@ -45,6 +45,13 @@ class _AlreadyCurrent:
 
 
 @dataclass(frozen=True)
+class _RetainedPublication:
+    """A verified read of an existing snapshot; its pending catalog must not be resealed."""
+
+    status: HistoryMaintenanceStatus
+
+
+@dataclass(frozen=True)
 class DownloadHistoryUseCase:
     configuration: HistorySyncConfiguration
     supplier: HistoryTwoStageSupplier
@@ -61,6 +68,8 @@ class DownloadHistoryUseCase:
         try:
             with maintenance.lease():
                 result = self._synchronize()
+                if isinstance(result, _RetainedPublication):
+                    return result.status
                 maintenance.finalize(result)
                 return result
         except KeyboardInterrupt:
@@ -72,7 +81,7 @@ class DownloadHistoryUseCase:
             maintenance.report_failure(failure, self.progress)
             return _status("failed", failure.reason, self.configuration, maintenance.safe_snapshot())
 
-    def _synchronize(self) -> HistoryMaintenanceStatus:
+    def _synchronize(self) -> HistoryMaintenanceStatus | _RetainedPublication:
         PublishHistoryProgress(self.progress, "initializing", "started", current_item="published_state")
         state = self.dependencies.control.load_published_state()
         current_snapshot = state.snapshot if state is not None else None
@@ -85,8 +94,26 @@ class DownloadHistoryUseCase:
         PublishHistoryProgress(self.progress, "initializing", "completed", (1, 1), "published_state")
         # The supplier selects open sessions on or before this inclusive bound.
         target = self.observed_at.date() - timedelta(days=1)
+        PublishHistoryProgress(self.progress, "loading_context", "started")
+        context = self.supplier.load_context(target, self.configuration.sessions)
+        publication_id = _validate_context(context, self.configuration.sessions)
+        PublishHistoryProgress(self.progress, "loading_context", "completed", (1, 1))
+        if self.cancel():
+            raise KeyboardInterrupt
+        if (
+            not previous.issubset(item.code for item in context.universe)
+            and HISTORY_UNIVERSE_CONTRACT not in context.source_versions.dependency_versions
+        ):
+            raise RuntimeError("supplier_universe_regressed")
+        if current_snapshot is not None and context.calendar.open_dates[-1] < current_snapshot.data_cutoff:
+            gaps = self.dependencies.prices.published_window_gaps(current_snapshot, previous, context)
+            return _RetainedPublication(_status(
+                "already_current", "history_price_gaps_remaining" if gaps.cells else None,
+                self.configuration, current_snapshot, unresolved_price_cells=gaps.cells, price_gap_summary=gaps,
+                industry_readiness=context.industry_readiness,
+            ))
         try:
-            inputs = self._prepare(current_snapshot, pending, target, previous)
+            inputs = self._prepare(current_snapshot, pending, context, previous, publication_id)
         except HistoryReviewDeferredError:
             return _status(
                 "blocked",
@@ -129,22 +156,10 @@ class DownloadHistoryUseCase:
         self,
         current_snapshot: HistorySnapshot | None,
         pending: HistoryDownloadBatch | None,
-        target: date,
+        context: HistorySupplierContext,
         previous: frozenset[str],
+        publication_id: str,
     ) -> HistoryBatchInput | _AlreadyCurrent:
-        PublishHistoryProgress(self.progress, "loading_context", "started")
-        context = self.supplier.load_context(target, self.configuration.sessions)
-        publication_id = _validate_context(context, self.configuration.sessions)
-        PublishHistoryProgress(self.progress, "loading_context", "completed", (1, 1))
-        if self.cancel():
-            raise KeyboardInterrupt
-        if current_snapshot is not None and current_snapshot.data_cutoff > context.calendar.open_dates[-1]:
-            raise RuntimeError("history_published_cutoff_ahead")
-        if (
-            not previous.issubset(item.code for item in context.universe)
-            and HISTORY_UNIVERSE_CONTRACT not in context.source_versions.dependency_versions
-        ):
-            raise RuntimeError("supplier_universe_regressed")
         if pending is not None:
             PublishHistoryProgress(self.progress, "initializing", "started", current_item="resuming_tasks")
             result = self._resume(context, current_snapshot, pending, publication_id)

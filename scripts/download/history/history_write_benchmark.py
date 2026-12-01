@@ -88,29 +88,34 @@ class HistoryFixtureSupplier:
     varying_prices: bool = field(default=False, kw_only=True)
     reference_id: str | None = field(default=None, kw_only=True)
 
+    @property
+    def sync_at(self) -> datetime:
+        return datetime.combine(self.days[-1] + timedelta(days=1), daytime(20, 30), ZoneInfo("Asia/Shanghai"))
+
     def load_context(self, as_of: date, sessions: int) -> HistorySupplierContext:
+        checked_on = self.sync_at.date()
         universe = tuple(
             BaoStockSecurity(f"{600000 + i}", "fixture", "main", date(1990, 1, 1), None, "fixture")
             for i in range(self.size)
         )
         return HistorySupplierContext(
-            BaoStockCalendar(self.days[-sessions:]),
+            BaoStockCalendar(tuple(day for day in self.days if day <= as_of)[-sessions:]),
             universe,
             BaoStockSourceVersions("fixture", "3.10", ()),
             tuple(BaoStockIndustryInterval(item.code, self.days[0], None, "capco:J66货币金融服务", "fixture") for item in universe)
             if self.varying_prices
             else (),
-            tuple(HistoryStEvidence(item.code, as_of, "clear") for item in universe),
+            tuple(HistoryStEvidence(item.code, checked_on, "clear") for item in universe),
             self.reference_id,
         )
 
-    def publish_reference(self, path: Path, as_of: date, sessions: int) -> None:
-        context = self.load_context(as_of, sessions)
+    def publish_reference(self, path: Path, sessions: int) -> None:
+        context = self.load_context(self.days[-1], sessions)
         reference = PreparedReference(
             context.universe,
             context.st_evidence,
-            datetime.combine(as_of, daytime(20, 30), ZoneInfo("Asia/Shanghai")),
-            self.days,
+            self.sync_at,
+            (*self.days, self.sync_at.date()),
         )
         SQLiteReferenceIndex(path, sqlite_policy=self.sqlite_policy).publish(reference, reference.st_evidence)
         self.reference_id = reference.identity
@@ -266,8 +271,8 @@ def _measure_case(
     disk_kind: DiskKind | None, *, sqlite_policy: SqliteIoPolicy, publication_profile: bool = False,
 ) -> dict[str, object]:
     supplier.requests.clear()
-    now = datetime.combine(supplier.days[-1], daytime(20, 30), ZoneInfo("Asia/Shanghai"))
-    supplier.publish_reference(config.reference_root / "company_st.sqlite3", now.date(), config.sessions)
+    now = supplier.sync_at
+    supplier.publish_reference(config.reference_root / "company_st.sqlite3", config.sessions)
     started, written = time.monotonic(), _write_bytes()
     stage_times = _StageTimes()
     publication = HistoryPublicationMeasurement() if publication_profile else None
@@ -337,8 +342,8 @@ def MeasureHistoryWrites(
         # The measured restart includes disjoint stocks, unlike an empty-file write probe.
         resume_config = replace(config, history_root=Path(scratch) / "resume")
         interrupted = _StageTimes(cancel_after=max(1, size // 2))
-        now = datetime.combine(supplier.days[-1], daytime(20, 30), ZoneInfo("Asia/Shanghai"))
-        supplier.publish_reference(config.reference_root / "company_st.sqlite3", now.date(), config.sessions)
+        now = supplier.sync_at
+        supplier.publish_reference(config.reference_root / "company_st.sqlite3", config.sessions)
         seeded = ExecuteHistorySync(
             resume_config,
             supplier,

@@ -13,7 +13,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from datetime import time as daytime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -121,11 +121,12 @@ def _compare(root: Path, codes: tuple[str, ...], sessions: int, timeout: float, 
             subset = replace(published, official_universe=universe, st_evidence=context.st_evidence)
             SQLiteReferenceIndex(config.reference_root / "company_st.sqlite3", sqlite_policy=sqlite_policy).publish(subset, subset.st_evidence)
             context = replace(context, reference_id=subset.identity)
+            sync_at = datetime.combine(dates[-1] + timedelta(days=1), daytime(20, 30), ZoneInfo("Asia/Shanghai"))
             started = time.monotonic()
             result = ExecuteHistorySync(
                 config,
                 _ComparisonSupplier(context, baseline, prices, tencent_first),
-                clock=lambda: datetime.combine(dates[-1], daytime(20, 30), ZoneInfo("Asia/Shanghai")),
+                clock=lambda: sync_at,
                 sqlite_policy=sqlite_policy,
                 resources=HistorySyncResources(worker_pool=pool, disk_kind=DiskProbe().inspect(config.history_root).kind),
             )

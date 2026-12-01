@@ -5,10 +5,9 @@ from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOption
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import date, datetime, time, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from threading import Barrier
-from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -34,15 +33,14 @@ def _published_fixture(directory: Path) -> Path:
         LoadHistorySyncConfiguration(PROJECT_ROOT, DataPaths(directory / "data")),
         history_root=directory / "history", sessions=len(days), minimum_free_bytes=0,
     )
-    supplier.publish_reference(config.reference_root / "company_st.sqlite3", days[-1], len(days))
-    observed = datetime.combine(days[-1], time(20, 30), ZoneInfo("Asia/Shanghai"))
+    supplier.publish_reference(config.reference_root / "company_st.sqlite3", len(days))
     result = ExecuteHistorySync(
         config,
         supplier,
-        clock=lambda: observed,
+        clock=lambda: supplier.sync_at,
         sqlite_policy=policy,
     )
-    assert result.state == "completed"
+    assert result.state == "completed" and result.data_cutoff == days[-1]
     return config.history_root
 
 

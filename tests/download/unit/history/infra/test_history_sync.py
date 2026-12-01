@@ -367,15 +367,118 @@ def test_history_sync_uses_previous_open_session(tmp_path, day, hour, expected_c
     assert prices.calls and all(dates[-1] == expected_cutoff for dates in prices.calls)
 
 
-def test_earlier_history_target_preserves_newer_publication(tmp_path):
+@pytest.mark.parametrize(
+    "sessions,published_codes,expected_reason,gaps,stocks,first_missing,last_missing",
+    (
+        (4, ("600001", "600002"), None, 0, 0, None, None),
+        (3, ("600001", "600002"), "history_price_absent", 2, 2, date(2026, 9, 7), date(2026, 9, 7)),
+        (4, ("600001",), "history_code_unpublished", 3, 1, date(2026, 9, 7), date(2026, 9, 9)),
+    ),
+)
+def test_earlier_history_target_checks_published_dates_and_members(
+    tmp_path, sessions, published_codes, expected_reason, gaps, stocks, first_missing, last_missing,
+):
     days = tuple(date(2026, 9, day) for day in (7, 8, 9, 10))
     config = _configuration(tmp_path)
-    assert RunHistoryFixture(config, FakeSupplier(days), clock=lambda: NOW + timedelta(days=1)).published
+    first = RunHistoryFixture(
+        replace(config, sessions=sessions), _EligibilitySupplier(days, eligible_codes=published_codes, excluded_status="ever_st"),
+        clock=lambda: NOW + timedelta(days=1),
+    )
+    assert first.published, first.reason
     published = _snapshot(tmp_path)
+    supplier = _EligibilitySupplier(days[:-1])
+    result = RunHistoryFixture(config, supplier, clock=lambda: NOW)
+    assert result.state == "already_current" and result.needs_retry == bool(gaps)
+    assert result.price_gap_summary.stocks == stocks and result.unresolved_price_cells == gaps
+    assert [(item.reason, item.cells) for item in result.price_gap_summary.reasons] == (
+        [(expected_reason, gaps)] if expected_reason else []
+    )
+    assert (result.price_gap_summary.first_date, result.price_gap_summary.last_date) == (first_missing, last_missing)
+    assert not supplier.calls and _snapshot(tmp_path) == published
+
+
+def test_earlier_target_counts_published_gaps_despite_unpublished_repair(tmp_path, monkeypatch):
+    days = tuple(date(2026, 9, day) for day in (7, 8, 9, 10))
+    config = replace(_configuration(tmp_path), sessions=4)
+    newer_run = NOW + timedelta(days=1)
+    first = RunHistoryFixture(config, FakeSupplier(days, fail_code="600001"), clock=lambda: newer_run)
+    assert first.published and first.unresolved_price_cells == 4
+    published = _snapshot(tmp_path)
+
+    def interrupt(*_args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(history_sync_module, "PublishHistorySnapshot", interrupt)
+    assert RunHistoryFixture(config, FakeSupplier(days), clock=lambda: newer_run).state == "cancelled"
+    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    pending = index.pending(published.sequence)
+    assert pending is not None
+    tasks = index.tasks()
+    assert not index.gaps_by_code(days)
+    supplier = FakeSupplier(days[:-1])
+    result = RunHistoryFixture(replace(config, sessions=3), supplier, clock=lambda: NOW)
+    assert result.reason == "history_price_gaps_remaining" and result.unresolved_price_cells == 3
+    assert result.price_gap_summary.stocks == 1
+    assert (result.price_gap_summary.first_date, result.price_gap_summary.last_date) == (days[0], days[2])
+    assert result.price_gap_summary.reasons[0].reason == "unknown_missing"
+    assert not supplier.calls and _snapshot(tmp_path) == published
+    assert index.pending(published.sequence) == pending and index.tasks() == tasks
+
+
+def test_earlier_target_requires_public_catalog_receipt_without_resealing(tmp_path):
+    days = tuple(date(2026, 9, day) for day in (7, 8, 9, 10))
+    config = _configuration(tmp_path)
+    first = RunHistoryFixture(
+        replace(config, sessions=4), FakeSupplier(days), clock=lambda: NOW + timedelta(days=1),
+    )
+    assert first.published
+    receipt = tmp_path / "catalog.sqlite3.sha256"
+    receipt.unlink()
     supplier = FakeSupplier(days[:-1])
     result = RunHistoryFixture(config, supplier, clock=lambda: NOW)
-    assert (result.state, result.reason) == ("failed", "history_published_cutoff_ahead")
-    assert not supplier.calls and _snapshot(tmp_path) == published
+    assert (result.state, result.reason) == ("failed", "history_control_invalid")
+    assert not receipt.exists() and not supplier.calls and result.snapshot_hash == first.snapshot_hash
+
+
+def test_same_window_length_reuses_earlier_days_retained_by_incremental_publication(tmp_path):
+    days = tuple(date(2026, 9, day) for day in (7, 8, 9, 10))
+    config = _configuration(tmp_path)
+    assert RunHistoryFixture(config, FakeSupplier(days[:3]), clock=lambda: NOW).published
+    newer = RunHistoryFixture(config, FakeSupplier(days[1:]), clock=lambda: NOW + timedelta(days=1))
+    assert newer.published
+    supplier = FakeSupplier(days[:3])
+    result = RunHistoryFixture(config, supplier, clock=lambda: NOW)
+    assert result.state == "already_current" and not result.needs_retry and not supplier.calls
+    snapshot = _snapshot(tmp_path)
+    assert snapshot.content_hash == result.snapshot_hash == newer.snapshot_hash
+    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    assert all(len(reader.read_day(day, snapshot)) == 2 for day in days[:3])
+
+
+def test_earlier_target_rejects_unsealed_candidate_year_even_when_published_rows_are_complete(tmp_path, monkeypatch):
+    days = tuple(date(2026, 9, day) for day in (7, 8, 9, 10, 11))
+    config = replace(_configuration(tmp_path), sessions=4)
+    first = RunHistoryFixture(config, FakeSupplier(days[:-1]), clock=lambda: NOW + timedelta(days=1))
+    assert first.published
+    receipt = tmp_path / "prices_2026.sqlite3.sha256"
+    original = receipt.read_bytes()
+
+    def interrupt(*_args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(history_sync_module, "PublishHistorySnapshot", interrupt)
+    assert RunHistoryFixture(config, FakeSupplier(days), clock=lambda: NOW + timedelta(days=2)).state == "cancelled"
+    catalog = tmp_path / "catalog.sqlite3"
+    HistoryControlIndex(catalog, sqlite_policy=SqlitePolicyFixture()).publish_file()
+    receipt.write_bytes(original)
+    index = HistoryDownloadIndex(catalog, sqlite_policy=SqlitePolicyFixture())
+    pending = index.pending(_snapshot(tmp_path).sequence)
+    assert pending is not None
+    supplier = FakeSupplier(days[:3])
+    result = RunHistoryFixture(replace(config, sessions=3), supplier, clock=lambda: NOW)
+    assert (result.state, result.reason) == ("failed", "sqlite_publication_checksum_mismatch")
+    assert not supplier.calls and receipt.read_bytes() == original
+    assert result.snapshot_hash == first.snapshot_hash and index.pending(_snapshot(tmp_path).sequence) == pending
 
 
 @pytest.mark.parametrize("gap", [1, 7, 14])

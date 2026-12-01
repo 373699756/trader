@@ -18,7 +18,7 @@ from trader.download.domain.history_download import (
 )
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus, HistoryPriceGapSummary
 from trader.download.domain.history_reference import HistoryReferenceSnapshot
-from trader.download.domain.history_sync import HistorySyncProgressPort, HistorySyncProgressStage
+from trader.download.domain.history_sync import HistorySupplierContext, HistorySyncProgressPort, HistorySyncProgressStage
 from trader.download.domain.price_review import PriceReviewBudget
 from trader.download.domain.published_history import PublishedHistoryWindow
 
@@ -133,6 +133,9 @@ class HistoryPriceBatchPort(Protocol):
 
 
 class HistoryPriceWorkPort(Protocol):
+    def published_window_gaps(
+        self, snapshot: HistorySnapshot, published_codes: frozenset[str], context: HistorySupplierContext,
+    ) -> HistoryPriceGapSummary: ...
     def open_batch(
         self, inputs: HistoryBatchInput, snapshot: HistorySnapshot | None,
     ) -> AbstractContextManager[HistoryPriceBatchPort]: ...

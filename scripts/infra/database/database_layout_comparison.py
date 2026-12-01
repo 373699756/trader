@@ -592,11 +592,11 @@ def _worker(checkout: Path, layout: str, size: int, *, sqlite_policy: SqliteIoPo
         try:
 
             def sync() -> object:
-                at = datetime.combine(supplier.days[-1], datetime.min.time(), ZoneInfo("Asia/Shanghai")).replace(
-                    hour=20
-                )
                 if layout == "annual":
-                    supplier.publish_reference(config.reference_root / "company_st.sqlite3", at.date(), config.sessions)
+                    at = supplier.sync_at
+                    supplier.publish_reference(config.reference_root / "company_st.sqlite3", config.sessions)
+                else:
+                    at = datetime.combine(supplier.days[-1], datetime.min.time(), ZoneInfo("Asia/Shanghai")).replace(hour=20)
                 result = ExecuteHistorySync(
                     config,
                     supplier,

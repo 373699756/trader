@@ -118,14 +118,14 @@ class _SyncFixture:
         self.root = root
         self.sessions = sessions
         self.disk_kind = disk_kind
-        days = tuple(_NOW.date() - timedelta(days=sessions - offset - 1) for offset in range(sessions))
+        days = tuple(_NOW.date() - timedelta(days=sessions - offset) for offset in range(sessions))
         self.supplier = _Supplier(days, size, sqlite_policy=sqlite_policy)
         context = self.supplier.load_context(_NOW.date(), sessions)
         self.reference = PreparedReference(
             context.universe,
             context.st_evidence,
             _NOW,
-            days + tuple(_NOW.date() + timedelta(days=offset) for offset in range(1, 10)),
+            days + tuple(_NOW.date() + timedelta(days=offset) for offset in range(10)),
         )
         self.preparations = 0
         self.phases: dict[str, dict[str, object]] = {}

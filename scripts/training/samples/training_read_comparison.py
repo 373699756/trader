@@ -43,12 +43,11 @@ def PrepareTrainingHistory(root: Path, *, size: int, sessions: int, sqlite_polic
         LoadHistorySyncConfiguration(project, DataPaths(root)), sessions=sessions,
         reread_sessions=min(5, sessions), minimum_free_bytes=0,
     )
-    supplier.publish_reference(config.reference_root / "company_st.sqlite3", days[-1], sessions)
-    now = datetime.combine(days[-1], datetime.min.time(), ZoneInfo("Asia/Shanghai")).replace(hour=20, minute=30)
+    supplier.publish_reference(config.reference_root / "company_st.sqlite3", sessions)
     status = ExecuteHistorySync(
         config,
         supplier,
-        clock=lambda: now,
+        clock=lambda: supplier.sync_at,
         sqlite_policy=sqlite_policy,
     )
     if status.state != "completed":

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import date
 from functools import partial
+from itertools import groupby
 from pathlib import Path
 from uuid import uuid4
 
@@ -17,12 +19,12 @@ from trader.download.application.history_ports import (
     HistorySyncAlreadyRunningError, HistorySyncFailureReport, HistorySyncIoError,
 )
 from trader.download.application.history_progress import PublishHistoryProgress
-from trader.download.domain.baostock_daily import BaoStockDailyCell, BaoStockSecurity
+from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockDailyCell, BaoStockSecurity
 from trader.download.domain.history_control import HistoryDiskRequirement, HistorySnapshot, HistorySnapshotPartition
 from trader.download.domain.history_download import HistoryBatchInput, HistoryDownloadBatch, HistoryPublication
-from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
+from trader.download.domain.history_maintenance import HistoryMaintenanceStatus, HistoryPriceGapReason, HistoryPriceGapSummary
 from trader.download.domain.history_reference import HistoryReferenceSnapshot
-from trader.download.domain.history_sync import HistorySyncConfiguration, HistorySyncProgress, HistorySyncProgressPort, HistoryTwoStageSupplier
+from trader.download.domain.history_sync import HistorySupplierContext, HistorySyncConfiguration, HistorySyncProgress, HistorySyncProgressPort, HistoryTwoStageSupplier
 from trader.download.domain.price_review import PriceReviewBudget, PriceReviewBudgetExhausted
 from trader.download.domain.published_history import PublishedHistoryWindow
 from trader.download.infra.history_control_index import (
@@ -41,13 +43,14 @@ from trader.download.infra.history_partition_repack import FinalizedHistoryRepac
 from trader.download.infra.history_price_repair import HistoryPriceRepair
 from trader.download.infra.history_prices import HistoryPricePartition, HistoryPricePartitionError
 from trader.download.infra.history_reference_index import ReadBoundHistoryReference
+from trader.download.infra.history_snapshot_inspection import LoadPublishedHistorySnapshot
 from trader.download.infra.history_snapshot_publication import PublishHistorySnapshot
 from trader.download.infra.history_sqlite_activity import HistorySqliteActivity
 from trader.download.infra.history_sync_failure import HistoryFailureCode, HistoryFailureDetail, HistorySyncFailureError
 from trader.download.infra.history_write_tuning import ChooseHistoryWriteTuning, HistoryWriteTuning
 from trader.infra.disk_types import DiskKind
 from trader.infra.sqlite_policy import SqliteIoPolicy
-from trader.infra.sqlite_publication import PublishSqliteFile, SqlitePublicationError
+from trader.infra.sqlite_publication import PublishSqliteFile, SqlitePublicationError, VerifySqliteFile
 from trader.infra.sqlite_verification_cache import SqliteVerificationCache
 from trader.infra.workers import WorkerExecutor
 
@@ -166,6 +169,54 @@ class HistorySyncIo:
             self.control.ensure_published_file()
         else:
             self.control.publish_file()
+
+    def published_window_gaps(
+        self, snapshot: HistorySnapshot, published_codes: frozenset[str], context: HistorySupplierContext,
+    ) -> HistoryPriceGapSummary:
+        partitions = {(part.calendar_year, part.calendar_month): part for part in snapshot.partitions}
+        missing_codes: set[str] = set()
+        counts: Counter[str] = Counter()
+        missing_days: set[date] = set()
+        requested_files: set[str] = set()
+        activity = HistorySqliteActivity(
+            lambda: PublishHistoryProgress(self.progress, "checking_partitions", "waiting"), self.cancel,
+        )
+        for month, group in groupby(context.calendar.open_dates, key=lambda day: (day.year, day.month)):
+            dates = tuple(group)
+            reference = partitions.get(month)
+            if reference is None:
+                statuses: dict[date, dict[str, str]] = {day: {} for day in dates}
+            else:
+                requested_files.add(reference.relative_path)
+                partition = HistoryPricePartition(
+                    self.configuration.history_root / reference.relative_path, *month,
+                    activity=activity, sqlite_policy=self.sqlite_policy,
+                )
+                statuses = partition.price_statuses(dates, reference.sequence)
+            month_calendar = BaoStockCalendar(dates)
+            for security in context.universe:
+                activity.tick()
+                for day in month_calendar.expected_dates(security):
+                    status = statuses[day].get(security.code, "history_price_absent")
+                    if security.code not in published_codes:
+                        status = "history_code_unpublished"
+                    if status in {"complete", "supplier_marked_suspended", "tencent_inferred_suspended"}:
+                        continue
+                    counts[status] += 1
+                    missing_codes.add(security.code)
+                    missing_days.add(day)
+        if not counts:
+            root = self.configuration.history_root
+            cache = self.resources.verification_cache
+            published = LoadPublishedHistorySnapshot(root, sqlite_policy=self.sqlite_policy, verification_cache=cache)
+            if published.snapshot != snapshot:
+                raise RuntimeError("history_publication_changed")
+            for path in sorted(requested_files):
+                VerifySqliteFile(root / path, sqlite_policy=self.sqlite_policy, verification_cache=cache, check=activity.tick)
+        return HistoryPriceGapSummary(
+            len(missing_codes), sum(counts.values()), min(missing_days, default=None), max(missing_days, default=None),
+            tuple(HistoryPriceGapReason(reason, cells) for reason, cells in sorted(counts.items())),
+        )
 
     def failure(self, exc: BaseException) -> HistorySyncFailureReport:
         return HistorySyncFailureReport(

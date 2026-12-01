@@ -121,6 +121,9 @@ WHERE latest.revision_rank = 1
 ORDER BY records.trade_date, records.code
 """
 _LATEST_RANGE_SQL = _LATEST_WINDOW.format(columns=_REVISION_COLUMNS, observation_filter="", record_filter="")
+_LATEST_STATUS_SQL = _LATEST_WINDOW.format(
+    columns="records.trade_date, records.code, records.status", observation_filter="", record_filter="",
+)
 _RANGE_BY_CODE = """
 SELECT {columns}
 FROM daily_price_revision AS records INDEXED BY {index}
@@ -607,6 +610,24 @@ class HistoryPricePartition:
                 (*self._month_bounds(), snapshot_sequence),
             ).fetchall()
         return tuple((str(code), DecodeDate(day)) for code, day in rows)
+
+    def price_statuses(
+        self, dates: tuple[date, ...], snapshot_sequence: int,
+    ) -> dict[date, dict[str, str]]:
+        """Read only the visible cell statuses in this month's requested sessions."""
+        days = {EncodeDate(day): day for day in dates}
+        result: dict[date, dict[str, str]] = {day: {} for day in dates}
+        with (
+            closing(self._read_connection()) as connection,
+            self._activity.watch(connection) if self._activity else nullcontext(),
+        ):
+            self._require_metadata(connection)
+            for day, code, status in connection.run(
+                _LATEST_STATUS_SQL, (snapshot_sequence, min(days), max(days)),
+            ):
+                if day in days:
+                    result[days[day]][code] = status
+        return result
 
     def missing_price_counts(self, snapshot_sequence: int, codes: Collection[str]) -> dict[str, int]:
         """Count unresolved latest observations by recovery code."""

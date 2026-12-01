@@ -13,7 +13,7 @@ import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from datetime import time as daytime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -158,12 +158,13 @@ def _probe(source: Path, work: Path, *, sample_settings: TrainingSampleSettings,
     subset = replace(published, official_universe=universe, st_evidence=context.st_evidence)
     SQLiteReferenceIndex(configuration.reference_root / "company_st.sqlite3", sqlite_policy=sqlite_policy).publish(subset, subset.st_evidence)
     context = replace(context, reference_id=subset.identity)
+    sync_at = datetime.combine(state.snapshot.data_cutoff + timedelta(days=1), daytime(20, 30), ZoneInfo("Asia/Shanghai"))
     export_started = time.monotonic()
     with ThreadPoolExecutor(max_workers=1) as workers:
         exported = ExecuteHistorySync(
             configuration,
             _FrozenSubsetSupplier(source, state.snapshot, context, sqlite_policy=sqlite_policy),
-            clock=lambda: datetime.combine(state.snapshot.data_cutoff, daytime(20, 30), ZoneInfo("Asia/Shanghai")),
+            clock=lambda: sync_at,
             sqlite_policy=sqlite_policy,
             resources=HistorySyncResources(worker_pool=workers, disk_kind=DiskProbe().inspect(configuration.history_root).kind),
         )

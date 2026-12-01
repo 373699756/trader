@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import sys
 from dataclasses import replace
-from datetime import date, datetime, time, timedelta
+from datetime import date, timedelta
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -28,15 +27,14 @@ def published_history(tmp_path_factory: pytest.TempPathFactory) -> Path:
         LoadHistorySyncConfiguration(Path(__file__).resolve().parents[4], DataPaths(directory / "data")),
         history_root=directory / "history", sessions=len(days), minimum_free_bytes=0,
     )
-    supplier.publish_reference(config.reference_root / "company_st.sqlite3", days[-1], len(days))
-    observed = datetime.combine(days[-1], time(20, 30), ZoneInfo("Asia/Shanghai"))
+    supplier.publish_reference(config.reference_root / "company_st.sqlite3", len(days))
     result = ExecuteHistorySync(
         config,
         supplier,
-        clock=lambda: observed,
+        clock=lambda: supplier.sync_at,
         sqlite_policy=policy,
     )
-    assert result.state == "completed"
+    assert result.state == "completed" and result.data_cutoff == days[-1]
     return config.history_root
 
 
