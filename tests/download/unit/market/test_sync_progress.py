@@ -335,6 +335,7 @@ def test_sync_entrypoints_share_timing_and_keep_business_results(monkeypatch, tm
         return reference
 
     def history(*args, progress, **kwargs):
+        assert kwargs["clock"]() == reference.checked_at
         assert "repair_only" not in kwargs
         progress.publish(HistorySyncProgress("tencent_history", "started", 0, 1))
         clock[0] += 10

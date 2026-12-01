@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from tests.helpers.download.history_fixtures import RunHistoryFixture
+from tests.helpers.download.history.history_supplier_router import Baseline, Prices, _router
 
 from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockDailyCell, BaoStockSecurity, BaoStockSourceVersions
 
@@ -350,22 +351,31 @@ def test_only_intact_pending_price_writes_can_resume(tmp_path, monkeypatch, dama
 
 
 @pytest.mark.parametrize(
-    "minute,expected_cutoff",
-    ((14, date(2026, 10, 22)), (15, date(2026, 10, 23))),
+    "day,hour,expected_cutoff",
+    ((23, 10, date(2026, 10, 22)), (23, 20, date(2026, 10, 22)),
+     (25, 12, date(2026, 10, 23)), (26, 20, date(2026, 10, 23)),
+     (29, 20, date(2026, 10, 26))),
 )
-def test_history_sync_targets_today_only_from_shanghai_1515(tmp_path, minute, expected_cutoff):
-    days = tuple(date(2026, 10, 20) + timedelta(days=offset) for offset in range(4))
-
-    class TargetSupplier(FakeSupplier):
-        def load_context(self, as_of, sessions, *, universe=None):
-            self.dates = tuple(day for day in days if day <= as_of)
-            return super().load_context(as_of, sessions, universe=universe)
-
-    observed = datetime(2026, 10, 23, 15, minute, tzinfo=ZoneInfo("Asia/Shanghai"))
-    result = RunHistoryFixture(_configuration(tmp_path), TargetSupplier(days), clock=lambda: observed)
+def test_history_sync_uses_previous_open_session(tmp_path, day, hour, expected_cutoff):
+    days = tuple(date(2026, 10, day) for day in (20, 21, 22, 23, 26, 29))
+    observed = datetime(2026, 10, day, hour, tzinfo=ZoneInfo("Asia/Shanghai"))
+    prices = Prices()
+    result = RunHistoryFixture(_configuration(tmp_path), _router(Baseline(days), prices), clock=lambda: observed)
 
     assert result.state == "completed"
     assert result.data_cutoff == expected_cutoff
+    assert prices.calls and all(dates[-1] == expected_cutoff for dates in prices.calls)
+
+
+def test_earlier_history_target_preserves_newer_publication(tmp_path):
+    days = tuple(date(2026, 9, day) for day in (7, 8, 9, 10))
+    config = _configuration(tmp_path)
+    assert RunHistoryFixture(config, FakeSupplier(days), clock=lambda: NOW + timedelta(days=1)).published
+    published = _snapshot(tmp_path)
+    supplier = FakeSupplier(days[:-1])
+    result = RunHistoryFixture(config, supplier, clock=lambda: NOW)
+    assert (result.state, result.reason) == ("failed", "history_published_cutoff_ahead")
+    assert not supplier.calls and _snapshot(tmp_path) == published
 
 
 @pytest.mark.parametrize("gap", [1, 7, 14])
@@ -738,7 +748,7 @@ def test_resume_advances_old_cutoff_and_publishes_only_latest_snapshot(tmp_path,
         raise OSError("interrupted_publication")
 
     monkeypatch.setattr(history_sync_module, "PublishHistorySnapshot", fail)
-    assert RunHistoryFixture(config, supplier, clock=lambda: NOW.replace(day=3)).state == "failed"
+    assert RunHistoryFixture(config, supplier, clock=lambda: NOW.replace(day=4)).state == "failed"
 
     def publish(control, publication):
         publications.append(publication.snapshot)
@@ -747,7 +757,7 @@ def test_resume_advances_old_cutoff_and_publishes_only_latest_snapshot(tmp_path,
     monkeypatch.setattr(history_sync_module, "PublishHistorySnapshot", publish)
     supplier.calls.clear()
     targets.clear()
-    result = RunHistoryFixture(config, supplier, clock=lambda: NOW)
+    result = RunHistoryFixture(config, supplier, clock=lambda: NOW + timedelta(days=1))
     assert result.state == "completed", result.reason
     expected_cutoff = days[-1]
     assert result.data_cutoff == expected_cutoff
@@ -764,6 +774,7 @@ def test_cross_day_resume_merges_unfinished_and_new_dates_with_durable_reuse(
 ):
     days = tuple(date(2026, 9, 1) + timedelta(days=i) for i in range(10))
     config = replace(_configuration(tmp_path), sessions=8, history_workers=1)
+    resumed_at = NOW + timedelta(days=1)
     targets, publications, sealed = [], [], []
 
     class Dated(FakeSupplier):
@@ -775,7 +786,7 @@ def test_cross_day_resume_merges_unfinished_and_new_dates_with_durable_reuse(
     old = old_rows = None
     reader = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture())
     if existing_snapshot:
-        assert RunHistoryFixture(config, supplier, clock=lambda: NOW.replace(day=8)).state == "completed"
+        assert RunHistoryFixture(config, supplier, clock=lambda: NOW.replace(day=9)).state == "completed"
         old = _snapshot(tmp_path)
         old_rows = reader.read_day(days[7], old)
         supplier.dates = days[:9]
@@ -787,7 +798,7 @@ def test_cross_day_resume_merges_unfinished_and_new_dates_with_durable_reuse(
 
     monkeypatch.setattr(HistoryDownloadIndex, "finish", interrupt_after_confirmation)
     stopped = RunHistoryFixture(
-        config, supplier, clock=lambda: NOW.replace(day=9 if existing_snapshot else 8),
+        config, supplier, clock=lambda: NOW.replace(day=10 if existing_snapshot else 9),
         write_tuning=HistoryWriteTuning(1, 8, max_codes=1, max_cells=8),
     )
     assert stopped.state == "cancelled"
@@ -805,7 +816,7 @@ def test_cross_day_resume_merges_unfinished_and_new_dates_with_durable_reuse(
             raise KeyboardInterrupt
 
         monkeypatch.setattr(DownloadHistoryUseCase, "_download", stop_before_download)
-        assert RunHistoryFixture(config, supplier, clock=lambda: NOW).state == "cancelled"
+        assert RunHistoryFixture(config, supplier, clock=lambda: resumed_at).state == "cancelled"
         advanced = index.pending(old.sequence if old else 0)
         assert advanced is not None and advanced.sequence == pending.sequence and advanced.cutoff == days[-1]
         assert not supplier.calls
@@ -835,9 +846,9 @@ def test_cross_day_resume_merges_unfinished_and_new_dates_with_durable_reuse(
 
     monkeypatch.setattr(history_sync_module, "PublishHistorySnapshot", publish)
     monkeypatch.setattr(history_sync_module.HistoryDirectPrices, "publishable_partitions", seal)
-    result = RunHistoryFixture(config, supplier, clock=lambda: NOW)
+    result = RunHistoryFixture(config, supplier, clock=lambda: resumed_at)
     assert result.state == "completed" and result.unresolved_price_cells == 0, result.reason
-    assert targets == [NOW.date()]
+    assert targets == [days[-1]]
     assert len(sealed) == 1 and len(publications) == 1
     assert publications[0].sequence == pending.sequence
     assert publications[0].data_cutoff == days[-1]
@@ -851,7 +862,7 @@ def test_cross_day_resume_merges_unfinished_and_new_dates_with_durable_reuse(
         assert requested == {"600001": days[6:], "600002": days[2:]}
     assert len(reader.read_day(days[-1], _snapshot(tmp_path))) == 2
     supplier.calls.clear()
-    assert RunHistoryFixture(config, supplier, clock=lambda: NOW).state == "already_current"
+    assert RunHistoryFixture(config, supplier, clock=lambda: resumed_at).state == "already_current"
     assert not supplier.calls
 
 

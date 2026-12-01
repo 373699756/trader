@@ -275,7 +275,7 @@ def test_large_official_original_is_a_single_transaction_without_expanding_cninf
 
 
 def test_independent_industry_evidence_does_not_republish_price_history(tmp_path):
-    observed = datetime(2026, 1, 7, 20, tzinfo=ZoneInfo("Asia/Shanghai"))
+    observed = datetime(2026, 1, 8, 20, tzinfo=ZoneInfo("Asia/Shanghai"))
     reference = _prepared((_SECURITY,), _DATES, checked=observed)
     root = tmp_path / "history"
     configuration = HistorySyncConfigurationFixture(

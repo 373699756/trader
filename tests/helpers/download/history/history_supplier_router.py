@@ -1,6 +1,6 @@
 from __future__ import annotations
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime, timedelta
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from tests.helpers.download.history.infra.history_sync import NOW, FakeSupplier, _download
 from trader.download.domain.baostock_daily import (
@@ -91,8 +91,12 @@ def _router(
     return HistorySupplierRouter(baseline, prices, _prepared(selected, baseline.dates))
 
 
-def _at(day):
+def _at(day: date) -> datetime:
     return NOW.replace(year=day.year, month=day.month, day=day.day)
+
+
+def _sync_after(cutoff: date) -> datetime:
+    return _at(cutoff + timedelta(days=1))
 
 
 def _prepared(universe, dates, checked=None):

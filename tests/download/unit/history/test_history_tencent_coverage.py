@@ -12,8 +12,8 @@ import pytest
 from tests.helpers.download.history.qfq_windows import DAYS, SHANGHAI, Supplier, _plain_feedback, _updater, _window
 from tests.helpers.download.history_fixtures import RunHistoryFixture
 from tests.helpers.download.history.history_sync_progress import _compact_log
-from tests.helpers.download.history.infra.history_sync import NOW, ProgressRecorder, _download
-from tests.helpers.download.history.history_supplier_router import Baseline, Prices, _at, _current_universe, _router
+from tests.helpers.download.history.infra.history_sync import ProgressRecorder, _download
+from tests.helpers.download.history.history_supplier_router import Baseline, Prices, _current_universe, _router, _sync_after
 from trader.download.domain.history_supplier_failure import HistorySupplierPendingError
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture as HistorySyncConfiguration
 from trader.download.domain.published_history import PublishedHistoryWindow
@@ -58,7 +58,7 @@ def test_history_sends_failed_stock_to_baostock_after_single_tencent_summary(tmp
         result = RunHistoryFixture(
             config,
             _router(baseline, prices, _current_universe("600001", "600002")),
-            clock=lambda: _at(days[-1]),
+            clock=lambda: _sync_after(days[-1]),
             progress=StderrHistorySyncProgress(),
             worker_pool=workers,
             writer_pool=writer,
@@ -106,7 +106,7 @@ def test_history_baostock_replaces_partial_tencent_window_before_publication(tmp
     result = RunHistoryFixture(
         config,
         _router(baseline, prices, _current_universe("600001")),
-        clock=lambda: _at(days[-1]),
+        clock=lambda: _sync_after(days[-1]),
     )
 
     assert result.state == "completed" and result.unresolved_price_cells == 0
@@ -139,13 +139,13 @@ def test_history_next_run_excludes_deferred_qfq_dates(tmp_path):
         tmp_path, sessions=3, reread_sessions=2, minimum_free_bytes=0, reference_root=tmp_path.parent / "reference"
     )
     supplier = _router(Baseline(days), prices, _current_universe("600001"))
-    first = RunHistoryFixture(config, supplier, clock=lambda: _at(days[-1]))
+    first = RunHistoryFixture(config, supplier, clock=lambda: _sync_after(days[-1]))
     assert first.unresolved_price_cells == 2
     assert prices.calls == [days]
     result = RunHistoryFixture(
         config,
         supplier,
-        clock=lambda: _at(days[-1]),
+        clock=lambda: _sync_after(days[-1]),
     )
 
     assert result.state == "completed" and result.unresolved_price_cells == 1
@@ -178,7 +178,7 @@ def test_interrupted_initial_publication_defers_known_invalid_qfq_without_reload
         raise RuntimeError("fixture_publication_failed")
 
     monkeypatch.setattr(history_sync_io, "PublishHistorySnapshot", interrupted)
-    assert RunHistoryFixture(config, supplier, clock=lambda: NOW).state == "failed"
+    assert RunHistoryFixture(config, supplier, clock=lambda: _sync_after(days[-1])).state == "failed"
     monkeypatch.setattr(history_sync_io, "PublishHistorySnapshot", publish)
 
     def no_full_reload(*args):
@@ -186,7 +186,7 @@ def test_interrupted_initial_publication_defers_known_invalid_qfq_without_reload
 
     monkeypatch.setattr(HistoryDirectPrices, "read_for_download", no_full_reload)
     progress = ProgressRecorder()
-    result = RunHistoryFixture(config, supplier, clock=lambda: NOW, progress=progress)
+    result = RunHistoryFixture(config, supplier, clock=lambda: _sync_after(days[-1]), progress=progress)
     assert result.state == "completed", result.reason
     assert result.reason == "history_price_gaps_remaining" and result.unresolved_price_cells == 1
     index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
@@ -237,14 +237,14 @@ def test_activity_revision_fills_gap_without_changing_old_snapshot(tmp_path, amo
     config = HistorySyncConfiguration(
         tmp_path, sessions=3, reread_sessions=2, minimum_free_bytes=0, reference_root=tmp_path.parent / "reference"
     )
-    first = RunHistoryFixture(config, supplier, clock=lambda: _at(days[-1]))
+    first = RunHistoryFixture(config, supplier, clock=lambda: _sync_after(days[-1]))
     assert first.unresolved_price_cells == 1
     original = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot
     assert original is not None
     old_rows = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).read_day(days[-1], original)
 
     prices.refined = True
-    retried = RunHistoryFixture(config, supplier, clock=lambda: _at(days[-1]))
+    retried = RunHistoryFixture(config, supplier, clock=lambda: _sync_after(days[-1]))
 
     assert retried.state == "completed" and retried.unresolved_price_cells == (0 if accepted else 1)
     assert HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).read_day(days[-1], original) == old_rows
@@ -286,7 +286,7 @@ def test_actual_tencent_coverage_controls_retry_and_survives_restart(tmp_path, c
         tmp_path, sessions=3, reread_sessions=2, minimum_free_bytes=0, reference_root=(tmp_path).parent / "reference"
     )
     result = RunHistoryFixture(
-        config, _router(baseline, PartialPrices()), clock=lambda: _at(days[-1]), progress=StderrHistorySyncProgress()
+        config, _router(baseline, PartialPrices()), clock=lambda: _sync_after(days[-1]), progress=StderrHistorySyncProgress()
     )
     assert result.state == "completed"
     assert baseline.calls == []
@@ -308,7 +308,7 @@ def test_actual_tencent_coverage_controls_retry_and_survives_restart(tmp_path, c
     old_rows = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).read_day(days[-1], previous)
     baseline.calls.clear()
     retry_prices = Prices()
-    retried = RunHistoryFixture(config, _router(baseline, retry_prices), clock=lambda: _at(days[-1]))
+    retried = RunHistoryFixture(config, _router(baseline, retry_prices), clock=lambda: _sync_after(days[-1]))
     assert retried.unresolved_price_cells == (2 if mode == "invalid_qfq_price" else 0)
     assert baseline.calls == []
     if mode in {"missing", "pending"}:
@@ -352,7 +352,7 @@ def test_deferred_qfq_gap_is_not_successful_reuse_in_mixed_retry_summary(
     config = HistorySyncConfiguration(
         tmp_path, sessions=3, reread_sessions=2, minimum_free_bytes=0, reference_root=(tmp_path).parent / "reference"
     )
-    first = RunHistoryFixture(config, supplier, clock=lambda: NOW)
+    first = RunHistoryFixture(config, supplier, clock=lambda: _sync_after(days[-1]))
     assert first.state == "completed" and first.unresolved_price_cells == 3
     control = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
     index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
@@ -370,14 +370,14 @@ def test_deferred_qfq_gap_is_not_successful_reuse_in_mixed_retry_summary(
 
         with monkeypatch.context() as patch:
             patch.setattr(history_sync_io, "PublishHistorySnapshot", fail_publication)
-            interrupted = RunHistoryFixture(config, supplier, clock=lambda: NOW)
+            interrupted = RunHistoryFixture(config, supplier, clock=lambda: _sync_after(days[-1]))
         assert interrupted.state == "failed"
         assert interrupted.reason == "fixture_publication_failed"
         assert control.load_state().published_snapshot == previous
         assert index.pending(previous.sequence) is not None
 
     progress = StderrHistorySyncProgress()
-    result = RunHistoryFixture(config, supplier, clock=lambda: NOW, progress=progress)
+    result = RunHistoryFixture(config, supplier, clock=lambda: _sync_after(days[-1]), progress=progress)
     progress.publish_result(result)
 
     assert result.state == "completed", result.reason

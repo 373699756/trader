@@ -235,7 +235,7 @@ def ExecuteSync(
         return history_progress.run(partial(
                 ExecuteHistoryDownload, configuration,
                 shutdown_timeout_seconds=settings.pipeline.shutdown_timeout_seconds,
-                reference=reference, progress=history_progress,
+                reference=reference, progress=history_progress, clock=lambda: reference.checked_at,
                 cancel_requested=cancel_requested, disk_medium=settings.disk_medium,
                 price_review_budget=TencentRequestBudget(configuration.price_review),
                 sqlite_policy=sqlite_policy, verification_cache=file_verification,

@@ -83,7 +83,7 @@ def test_st_name_rule_normalizes_current_and_historical_evidence(name, expected)
 
 
 def test_st_filter_downloads_unknown_without_claiming_verified_non_st(tmp_path):
-    from tests.helpers.download.history.history_supplier_router import _at, _prepared
+    from tests.helpers.download.history.history_supplier_router import _prepared, _sync_after
 
     dates = (date(2026, 9, 8), date(2026, 9, 9))
     reference = _prepared(_current_universe("600001", "600002", "600003"), dates)
@@ -107,7 +107,7 @@ def test_st_filter_downloads_unknown_without_claiming_verified_non_st(tmp_path):
     result = RunHistoryFixture(
         config,
         HistorySupplierRouter(baseline, prices, reference),
-        clock=lambda: _at(dates[-1]),
+        clock=lambda: _sync_after(dates[-1]),
     )
     assert result.state == "completed"
     assert baseline.calls == []
@@ -122,7 +122,7 @@ def test_st_filter_downloads_unknown_without_claiming_verified_non_st(tmp_path):
 @pytest.mark.parametrize("initial_state", ("pending", "published"))
 def test_expanded_unknown_population_reuses_prices_and_resumes_only_new_stock(tmp_path, monkeypatch, initial_state):
     import trader.download.domain.prepared_reference as prepared_module
-    from tests.helpers.download.history.history_supplier_router import _at, _prepared
+    from tests.helpers.download.history.history_supplier_router import _prepared, _sync_after
 
     dates = tuple(date(2026, 9, day) for day in (7, 8, 9, 10, 11, 14))
     reference = _prepared(_current_universe("600001", "600002", "600003"), dates)
@@ -159,7 +159,7 @@ def test_expanded_unknown_population_reuses_prices_and_resumes_only_new_stock(tm
         previous_policy.setattr(prepared_module, "SelectEligibleSecurities", select_verified)
         first = RunHistoryFixture(
             config, HistorySupplierRouter(Baseline(dates), RecordingPrices(), reference),
-            clock=lambda: _at(dates[-1]), progress=Progress(), cancel_requested=lambda: cancelled,
+            clock=lambda: _sync_after(dates[-1]), progress=Progress(), cancel_requested=lambda: cancelled,
         )
     assert first.state == ("cancelled" if initial_state == "pending" else "completed"), first.reason
     control = HistoryControlIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
@@ -187,7 +187,7 @@ def test_expanded_unknown_population_reuses_prices_and_resumes_only_new_stock(tm
     requests.clear()
     resumed = RunHistoryFixture(
         config, HistorySupplierRouter(Baseline(dates), RecordingPrices(), reference),
-        clock=lambda: _at(dates[-1]),
+        clock=lambda: _sync_after(dates[-1]),
     )
     assert resumed.state == "completed", resumed.reason
     assert requests == [("600002", dates)]
@@ -203,7 +203,7 @@ def test_expanded_unknown_population_reuses_prices_and_resumes_only_new_stock(tm
     requests.clear()
     current = RunHistoryFixture(
         config, HistorySupplierRouter(Baseline(dates), RecordingPrices(), reference),
-        clock=lambda: _at(dates[-1]),
+        clock=lambda: _sync_after(dates[-1]),
     )
     assert current.state == "already_current" and requests == []
     next_day = date(2026, 9, 15)
@@ -213,7 +213,7 @@ def test_expanded_unknown_population_reuses_prices_and_resumes_only_new_stock(tm
         st_evidence=tuple(replace(item, checked_on=next_day) for item in reference.st_evidence),
     )
     updated = RunHistoryFixture(
-        config, HistorySupplierRouter(Baseline(extended), RecordingPrices(), advanced), clock=lambda: _at(next_day),
+        config, HistorySupplierRouter(Baseline(extended), RecordingPrices(), advanced), clock=lambda: _sync_after(next_day),
     )
     assert updated.state == "completed", updated.reason
     assert sorted(requests) == [(code, (*dates[-2:], next_day)) for code in ("600001", "600002")]

@@ -49,6 +49,7 @@ from tests.helpers.download.history.history_supplier_router import (
     _current_universe,
     _prepared,
     _router,
+    _sync_after,
 )
 
 
@@ -190,7 +191,7 @@ def test_price_publication_does_not_prepare_a_historical_industry_training_gate(
             reference_root=(tmp_path).parent / "reference",
         ),
         router,
-        clock=lambda: _at(dates[-1]),
+        clock=lambda: _sync_after(dates[-1]),
     )
     assert result.state == "completed"
     assert result.published and not result.needs_retry
@@ -248,7 +249,7 @@ def test_existing_prices_survive_missing_or_conflicting_raw_input(tmp_path: Path
         tmp_path, sessions=3, reread_sessions=2, minimum_free_bytes=0, reference_root=(tmp_path).parent / "reference"
     )
     assert (
-        RunHistoryFixture(config, _router(Baseline(dates), Prices()), clock=lambda: _at(dates[-1])).state == "completed"
+        RunHistoryFixture(config, _router(Baseline(dates), Prices()), clock=lambda: _sync_after(dates[-1])).state == "completed"
     )
     before = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot
     rows = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).read_day(dates[-1], before)
@@ -257,7 +258,7 @@ def test_existing_prices_survive_missing_or_conflicting_raw_input(tmp_path: Path
     result = RunHistoryFixture(
         config,
         _router(baseline, Prices(shift=1.0, missing=incoming == "missing", conflict=incoming == "raw")),
-        clock=lambda: _at(new_dates[-1]),
+        clock=lambda: _sync_after(new_dates[-1]),
     )
     state = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state()
     if incoming == "raw":
@@ -322,7 +323,7 @@ def test_bootstrap_wires_routing_to_real_snapshot_publication(tmp_path, monkeypa
         ),
         shutdown_timeout_seconds=2.0,
         reference=reference,
-        clock=lambda: _at(dates[-1]), sqlite_policy=SqlitePolicyFixture(),
+        clock=lambda: _sync_after(dates[-1]), sqlite_policy=SqlitePolicyFixture(),
     )
     assert result.state == "completed"
     assert result.industry_readiness is None
@@ -345,11 +346,11 @@ def test_valid_increment_requests_only_tail_and_publishes_new_day(tmp_path):
         tmp_path, sessions=3, reread_sessions=2, minimum_free_bytes=0, reference_root=(tmp_path).parent / "reference"
     )
     assert (
-        RunHistoryFixture(config, _router(Baseline(dates), Prices()), clock=lambda: _at(dates[-1])).state == "completed"
+        RunHistoryFixture(config, _router(Baseline(dates), Prices()), clock=lambda: _sync_after(dates[-1])).state == "completed"
     )
     new_dates = tuple(day + timedelta(days=1) for day in dates)
     baseline, prices = Baseline(new_dates), Prices()
-    result = RunHistoryFixture(config, _router(baseline, prices), clock=lambda: _at(new_dates[-1]))
+    result = RunHistoryFixture(config, _router(baseline, prices), clock=lambda: _sync_after(new_dates[-1]))
     assert result.state == "completed"
     assert prices.calls == [new_dates, new_dates]
     assert baseline.calls == []
@@ -370,14 +371,14 @@ def test_exchange_universe_shrink_publishes_only_current_codes(tmp_path) -> None
     full = _current_universe("600001", "600002")
     assert (
         RunHistoryFixture(
-            config, _router(Baseline(dates, industry="银行"), Prices(), full), clock=lambda: _at(dates[-1])
+            config, _router(Baseline(dates, industry="银行"), Prices(), full), clock=lambda: _sync_after(dates[-1])
         ).state
         == "completed"
     )
 
     current = _current_universe("600001")
     result = RunHistoryFixture(
-        config, _router(Baseline(dates, industry="银行"), Prices(), current), clock=lambda: _at(dates[-1])
+        config, _router(Baseline(dates, industry="银行"), Prices(), current), clock=lambda: _sync_after(dates[-1])
     )
 
     assert result.state == "completed"
@@ -401,14 +402,14 @@ def test_unmarked_supplier_universe_shrink_still_fails_closed(tmp_path) -> None:
     config = HistorySyncConfiguration(
         tmp_path, sessions=3, reread_sessions=2, minimum_free_bytes=0, reference_root=(tmp_path).parent / "reference"
     )
-    assert RunHistoryFixture(config, Baseline(dates), clock=lambda: _at(dates[-1])).state == "completed"
+    assert RunHistoryFixture(config, Baseline(dates), clock=lambda: _sync_after(dates[-1])).state == "completed"
 
     class Regressed(Baseline):
         def load_context(self, as_of, sessions, *, universe=None):
             context = super().load_context(as_of, sessions, universe=universe)
             return replace(context, universe=(context.universe[0],))
 
-    result = RunHistoryFixture(config, Regressed(dates), clock=lambda: _at(dates[-1]))
+    result = RunHistoryFixture(config, Regressed(dates), clock=lambda: _sync_after(dates[-1]))
 
     assert result.state == "failed"
     assert result.reason == "supplier_universe_regressed"
@@ -440,11 +441,11 @@ def test_gap_longer_than_reread_window_includes_published_qfq_anchor(tmp_path):
     config = HistorySyncConfiguration(
         tmp_path, sessions=10, reread_sessions=2, minimum_free_bytes=0, reference_root=(tmp_path).parent / "reference"
     )
-    first = RunHistoryFixture(config, _router(Baseline(dates), Prices()), clock=lambda: _at(dates[-1]))
+    first = RunHistoryFixture(config, _router(Baseline(dates), Prices()), clock=lambda: _sync_after(dates[-1]))
     assert first.state == "completed"
     shifted = tuple(day + timedelta(days=6) for day in dates)
     prices = Prices()
-    result = RunHistoryFixture(config, _router(Baseline(shifted), prices), clock=lambda: _at(shifted[-1]))
+    result = RunHistoryFixture(config, _router(Baseline(shifted), prices), clock=lambda: _sync_after(shifted[-1]))
     assert result.state == "completed"
     assert prices.calls == [shifted[-8:], shifted[-8:]]
 

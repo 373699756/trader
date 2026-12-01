@@ -6,7 +6,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from trader.download.application.history_ports import (
     HistoryReviewBusyError, HistoryReviewDeferredError, HistorySyncAlreadyRunningError,
@@ -32,7 +32,7 @@ from trader.download.domain.history_sync import (
     HistorySyncProgress, HistorySyncProgressPort, HistoryTwoStageSupplier,
 )
 from trader.download.domain.price_review import PriceReviewBudget, PriceReviewBudgetExhausted
-from trader.download.domain.qfq_window import CompletedDailyCutoff, MergeDailyTail
+from trader.download.domain.qfq_window import MergeDailyTail
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
 from trader.download.domain.security_eligibility import IsStSecurityName
 
@@ -83,7 +83,8 @@ class DownloadHistoryUseCase:
         if current_snapshot is not None:
             self.dependencies.maintenance.verify_published_prices(current_snapshot, pending)
         PublishHistoryProgress(self.progress, "initializing", "completed", (1, 1), "published_state")
-        target = CompletedDailyCutoff(self.observed_at)
+        # The supplier selects open sessions on or before this inclusive bound.
+        target = self.observed_at.date() - timedelta(days=1)
         try:
             inputs = self._prepare(current_snapshot, pending, target, previous)
         except HistoryReviewDeferredError:
@@ -137,6 +138,8 @@ class DownloadHistoryUseCase:
         PublishHistoryProgress(self.progress, "loading_context", "completed", (1, 1))
         if self.cancel():
             raise KeyboardInterrupt
+        if current_snapshot is not None and current_snapshot.data_cutoff > context.calendar.open_dates[-1]:
+            raise RuntimeError("history_published_cutoff_ahead")
         if (
             not previous.issubset(item.code for item in context.universe)
             and HISTORY_UNIVERSE_CONTRACT not in context.source_versions.dependency_versions
