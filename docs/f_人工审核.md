@@ -2,6 +2,44 @@
 
 本文记录问题、反例和待确认事项，沿用原问题编号。修复安排、状态与回执统一见[施工进度](g_施工进度.md)。评分、运行、供数与工件的合同分别见 c、b、d、e。
 
+## 21. 全工程架构、运行行为与桌面看板复核（2026-12-01）
+
+审查基线为 `Afuture@9e03c00c`。从已提交源码的隔离副本核对下载、训练、荐股、组合根、HTTP、浏览器和验收工具。工作区另有并行的公司资料改动，本节结论针对上述提交。三大业务的依赖方向、导入时无环、领域层 I/O 与时钟约束、组合根与执行资源所有权、交付层供应商依赖、源码行数以及 Web 工厂共 9 项定向检查通过。现有业务划分可以保留，优先修复不同入口对“已发布”和“已完成”的判断。
+
+### 21.1 会改变业务输入的两项 P1
+
+| 问题 | 可复验的影响 | 修复与验收 |
+| --- | --- | --- |
+| 并发同步可让已有曾 ST 证据的股票重新进入正式参考 | 同日任务 A 先取到 `clear`，任务 B 得到 `ever_st` 并先发布，A 完成行业准备后再发布。两股临时 SQLite 样本中，永久证据表仍是 `ever_st`，当前参考和此后的按时点读取却都是 `clear`，该股重新进入合格总体。 | 在切换正式参考的写事务中核对该批所用的永久证据。源证据已变时重新准备受影响的资格和行业输入。回归覆盖并发相反完成顺序，原历史快照可按原身份读取，`unknown` 继续放行并保留未核实标记。[准备与发布](../src/trader/download/application/prepare_reference.py#L119) · [正式指针](../src/trader/download/infra/reference_index.py#L196) |
+| 两个训练入口都能打开缺少 SHA-256 封签的历史控制库 | 在临时目录正式发布序号 1，仅移走 `catalog.sqlite3.sha256`。下载的正式快照读取器报 `history_control_invalid`，Tomorrow 和 D25 的正常训练输入读取器仍成功打开这一代。训练入口外层的加锁和重整检查没有补上验签。 | 让两个入口复用下载侧对控制库封签和正式序号的校验，继续沿用年度价格分区各自的校验。用同一代的完好、缺失和不匹配封签核对三个入口，拒收发生在拟合前。[正式快照读取](../src/trader/download/infra/history_snapshot_inspection.py#L60) · [Tomorrow](../src/trader/training/infra/tomorrow/training.py#L180) · [D25](../src/trader/training/infra/history/history_training_input.py#L148) |
+
+### 21.2 功能与恢复
+
+| 优先级 | 问题与证据 | 验收条件 |
+| --- | --- | --- |
+| P2 | 15:00 无合格快照时，真实冻结协调器返回 `no_eligible_freeze`，适配器正常返回。临时冻结库无正式记录，调度的正常返回分支却将该冻结点记为完成。 | 无合格快照应留下错过原因并保留合法盘后补冻机会。分别验证已有正式记录的幂等成功、Shadow 的预期跳过和索引冲突的失败原因。[结果转译](../src/trader/recommendation/application/pipeline/freeze_publish/runtime_adapters.py#L138) · [完成标记](../src/trader/recommendation/application/runtime/close_control.py#L196) |
+| P2 | 15:10 只有 14:59 行情且没有到期收益目标时，结算夹具的日基准仍为空，适配器却因待重试目标数为零而正常返回。调度随后跳过当天已完成的收盘结算。 | 将“没有到期目标”和“已取得当日基准”分别表示。验证迟到有效收盘数据能补齐缺口，已有日基准按原身份保留。[基准计算](../src/trader/recommendation/application/outcome_settlement.py#L55) · [结算结果转译](../src/trader/recommendation/application/outcome_settlement.py#L161) · [调度](../src/trader/recommendation/application/runtime/close_control.py#L275) |
+| P2 | 质押、解禁来源的总体外股票跨页重复时可以漏抓。临时 SQLite 第一页含 500 个键，第二页重复前页末尾的总体外键并挤掉一个合格股，系统确认 2/2 页、501/501 行并关闭游标。该股观测缺失。 | 在总体筛选前验证原始来源的跨页边界，同时保留总体外股票的正常过滤。重复页不得结清，重试拿到合法尾页后才关闭游标。[页接纳与恢复](../src/trader/download/infra/company_sync_inputs.py#L120) |
+| P2 | 参考内容同日按 A、B、A 成功返回时，已有内容直接返回，当前和按时点读取仍指向 B。隔离样本中 09:00 无行业、11:00 有行业、14:00 行业准备失败，最后一次同步取得无行业参考，15:00 读回的仍是 11:00 参考。 | 明确行业失败时使用哪份参考，让调用方返回值、当前指针和按时点查询一致。内容去重仍可保留，连续重复与中间出现其它内容均应覆盖。[重复发布](../src/trader/download/infra/reference_index.py#L132) · [按时点读取](../src/trader/download/infra/reference_index.py#L220) |
+| P2 | Tomorrow 模型已经无法按当前训练合同加载，看板仍可提示重启。在内存中将 V3 的 `fit_dates` 增加一天，启动读取器报 `tomorrow_probability_training_contract_mismatch`，发布观察器仍认定磁盘模型可用并得出 `restart_required=true`。 | 轻量状态读取与启动加载共用训练合同判定。在同一件旧工件上区分需要重训、需要重启、正在发布，状态轮询继续只读有界元数据。[启动校验](../src/trader/training/infra/tomorrow/artifact.py#L223) · [轻量观察](../src/trader/training/infra/tomorrow/artifact.py#L266) · [重启提示](../src/trader/training/domain/model_publication.py#L43) |
+
+### 21.3 Web 展示与验收
+
+- **P2，运行状态读取失败会中断仍可用的看板。** 让正式 Flask 路由的状态提供者抛出 `RuntimeError`，响应为 HTTP 200、`status=degraded`、`runtime_started=true`、`runtime_version=null`。把同一响应交给页面实际校验函数，得到 `status_shape_invalid`。页面随后显示“服务数据结构不一致，请刷新页面”，并关闭 SSE。应将状态暂不可读显示为降级，保留最近有效榜单和事件连接。用单次失败后恢复、真正结构错误两种响应分别验证。[HTTP 响应](../src/trader/http_api/handlers/product_handler.py#L274) · [页面校验](../src/trader/web/static/release_contract.js#L6) · [页面处理](../src/trader/web/static/dashboard.js#L1174)
+- **P2，同股详情刷新会丢失公告。** 推荐整批或单次替换触发详情重绘。在 Chrome 中用生产详情渲染、取公告与重绘函数，保持股票和证据 ID 不变，在请求完成前重绘，原按钮脱离 DOM，成功响应被丢弃。请求完成后重绘，已经显示的公告也消失。应以档位、股票及证据身份保存读取状态，仅更新受影响的详情字段。同时覆盖切换股票或证据后旧响应迟到的场景。[推荐更新](../src/trader/web/static/dashboard.js#L1300) · [公告读取](../src/trader/web/static/dashboard.js#L1033) · [详情重绘](../src/trader/web/static/dashboard.js#L1080)
+- **P3，桌面验收有两条失效的文案断言。** 在本机 Chrome 123 隔离夹具中，三种样本均渲染 11 列及详情。V1 同时显示“模型 97.00”和“本地 92.00”，诊断仍要求旧的“本地/模型”连写。无账本样本显示“加减分暂无”，诊断匹配“无加减分明细”。应分别断言模型分、本地分的标签和值，以及缺账本状态。保留原有列数、详情及几何检查。现有桌面诊断实际返回失败，Node 看板状态合同通过。[桌面诊断](../scripts/recommendation/web/company_ledger_browser.py#L99) · [分数渲染](../src/trader/web/static/render.js#L410)
+
+### 21.4 性能、模块职责与命名
+
+| 优先级 | 证据与改进方向 |
+| --- | --- |
+| P2 · 调度主锁 | 持久分配器每次申请一块默认 1,048,576 个发布号。重启后新发布号可能远高于新进程请求号，调度器在共享锁中逐次加 2 追赶。真实内存索引和请求生成函数的单次组件观测中，当前号为 10,485,761、104,857,601 时分别约 235 毫秒和 2.40 秒。可按差值直接算出严格大于当前号且奇偶性一致的下一个请求号。先验证两策略、相等、奇偶边界及重启，再沿原性能队列比较锁持有时间和整轮延迟。[持久号](../src/trader/recommendation/infra/persistence/publication_sequence.py#L35) · [调度主锁](../src/trader/recommendation/application/runtime/scheduler_runtime.py#L869) |
+| 待测 · ST 检查点 | 分批检查点反复排序累计证据，写事务又读取和核验整份现存 ST 证据。同日热缓存命中也经过最终写入入口。应先在同规模总体比较冷、热命中时的校验行数、事务数和持锁时长，再决定是否只校验本批变化键。复用前必须通过 21.1 的永久证据并发反例。训练并行、缓存和整轮 CPU/RSS/I/O 继续沿既有 P 号在同介质、同输入上实测。[采集检查点](../src/trader/download/infra/history_st_source.py#L113) · [写事务](../src/trader/download/infra/reference_index.py#L86) · [原性能队列](g_施工进度.md#45-codexc后台承接原d全部性能实测) |
+| P3 · 路由与展示职责 | `page_routes.py` 转出 `RegisterRoutes`，同时定义没有活动调用者的 `RegisterPageRoutes`。真正的注册函数和大部分状态投影均在 1,020 行的 `product_handler.py`，三处测试还引用转发文件路径。可让 Web 工厂直接调用唯一注册入口，公开状态字段投影归入现有 HTTP response 目录，并同步调整验证实际依赖边界的测试。保留 `bootstrap.py` 唯一组合根及 Web 工厂无副作用合同。[转发入口](../src/trader/http_api/routes/page_routes.py#L7) · [实际注册](../src/trader/http_api/handlers/product_handler.py#L49) · [路径断言](../tests/system/contract/test_business_boundaries.py#L383) |
+| P3 · 命名 | 沪深交易所正式股票名单构造 `BaoStockSecurity`，实际源标识为 `exchange_security_master`。建议把共用证券身份命名为供应商中立的业务类型，将 BaoStock 的协议代码转换留在相应边界，核对内容摘要与历史身份后再改。D25 共用历史输入的类注释仍称 V3 专用，四档入口实际均可调用，可直接按真实消费者校正。[正式名单](../src/trader/download/infra/exchange_security_universe.py#L58) · [证券类型](../src/trader/download/domain/baostock_daily.py#L117) · [训练输入](../src/trader/training/infra/history/history_training_input.py#L118) |
+
+本次使用静态调用链、隔离数据库、实际读写入口、Flask 测试客户端、Node 及本机 Chrome 组件夹具。未运行全仓功能回归、真实同步、模型拟合、完整交易时段桌面验收或整机性能作业。上述耗时仅说明序号差距对该循环的影响。建议先修 21.1 两处发布边界，再修收盘结果判定与 Web 降级。模块整理和候选性能实测可独立排期。
+
 ## 20. 全仓业务边界与命名可读性（2026-11-27）
 
 审查基线 `14f48830`。下载、训练、荐股已有独立目录和用例，Web 工厂及 HTTP 交付也有独立边界。定向检查通过了包的导入方向、导入时循环、领域层外部 I/O 与时钟、执行资源构造、交付层供应商依赖、训练应用边界、四档策略目录和源码 1,500 行上限。业务运行仍有下面可以复现的问题。
