@@ -10,6 +10,7 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta
 from functools import partial
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from trader.download.infra.company_sync_io import CompanySyncIoBudget
 from trader.download.domain.company_announcement_numbers import ExtractCompanyAnnouncementNumbers
@@ -34,6 +35,7 @@ from trader.download.infra.company_material_cleanup import ReleaseCompanyMateria
 from trader.download.infra.company_source_schema import COMPANY_SOURCE_SCHEMA
 from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
 from trader.download.infra.company_field_recovery import RecoverRequiredCompanyText
+from trader.download.infra.company_financial_input_use import ReadUnusedCompanyFinancialInputs
 from trader.download.infra.company_link_codec import EncodeCompanyLink
 from trader.download.infra.company_pipeline_queries import (
     CheckDisclosureQueryContract, IndexCompanyDocument, MarkCompanyDirty, MarkCompanyMarketDirty, PrepareCompanyPipelineQueries,
@@ -73,6 +75,15 @@ class SQLiteCompanyMaterialIndex:
         total = 0
         with self._session(self.path, SqliteConnectionOptions(read_only=True),
             sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection):
+            if codes and self.facts_path.is_file():
+                with self._session(self.facts_path, SqliteConnectionOptions(read_only=True),
+                    sqlite_policy=self._sqlite_policy) as formal, SqliteTransaction(formal):
+                    unused = ReadUnusedCompanyFinancialInputs(connection, formal, codes, cutoff,
+                        self._facts.extraction_hash, cancel_requested=self._cancel_requested)
+                if unused:
+                    total -= int(connection.run("""SELECT COUNT(*) FROM json_each(?) ids
+                        JOIN disclosures d ON d.id=ids.value WHERE d.source='cninfo' AND d.body_checked=0
+                        AND d.published_at BETWEEN ? AND ?""", (json.dumps(sorted(unused)), *window)).require_one()[0])
             for offset in range(0, len(codes), 512):
                 batch = codes[offset : offset + 512]
                 slots = ",".join("?" for _ in batch)
@@ -677,8 +688,12 @@ class SQLiteCompanyMaterialIndex:
                 self._documents, self._check_cancelled, reserve,
             )
 
-    def commit_document(self, item: Disclosure, extraction: CompanyDocumentExtraction, extracted_at: datetime) -> bool:
+    def commit_document(
+        self, item: Disclosure, extraction: CompanyDocumentExtraction, extracted_at: datetime, *, cutoff: datetime | None = None,
+    ) -> bool:
         self._check_cancelled()
+        if extracted_at.utcoffset() is None:
+            raise ValueError("company_material_time_invalid")
         # A result already accepted by the main thread is drained on cancellation.
         with self._connect(accepted_document=True) as connection:
             existing = connection.run(
@@ -688,7 +703,7 @@ class SQLiteCompanyMaterialIndex:
         if existing is None:
             return False
         numbers = ExtractCompanyAnnouncementNumbers(extraction.text)
-        candidate = ExtractCompanyLinkCandidate(CompanyDocument(item, extraction.text, True), extracted_at, self._event_policy)
+        candidate = ExtractCompanyLinkCandidate(CompanyDocument(item, extraction.text, True), cutoff or extracted_at, self._event_policy)
         reserve = partial(self._raw_files.reserve, self._documents.root, analysis=True) if self._raw_files is not None else None
         # Pin the prepared file, without holding its lock across a SQLite wait.
         with (
@@ -726,7 +741,7 @@ class SQLiteCompanyMaterialIndex:
                     extraction.method,
                     extraction.policy_id,
                     extraction.quality,
-                    extracted_at.isoformat(),
+                    extracted_at.astimezone(ZoneInfo("Asia/Shanghai")).isoformat(),
                     item.source,
                     item.identity,
                     item.digest,

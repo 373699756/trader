@@ -9,11 +9,12 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from trader.download.domain.company_evidence import CompanyDocument, CompanyFinancial, Disclosure
-from trader.download.domain.company_financial_admission import CompanyFinancialAdmission, CompanyFinancialRevisionProof, MatchCompanyFinancialOriginal
-from trader.download.domain.company_financial_report import COMPANY_FINANCIAL_REPORT_DIGEST, COMPANY_FINANCIAL_REPORT_FIELDS, CompanyFinancialReportField, CompanyFinancialReportState
+from trader.download.domain.company_evidence import CompanyDocument, CompanyFinancial, Disclosure, EvidenceMarket
+from trader.download.domain.company_financial_admission import CompanyFinancialAdmission, CompanyFinancialRevisionProof, ConfirmsCompanyFinancialOriginal, MatchCompanyFinancialOriginal
+from trader.download.domain.company_financial_report import COMPANY_FINANCIAL_REPORT_DIGEST, COMPANY_FINANCIAL_REPORT_FIELDS, CompanyFinancialReportField, CompanyFinancialReportState, CompanyFinancialTitlePeriods, IsCompanyFinancialReportTitle
 from trader.download.domain.company_source_records import CompanyFinancialField, CompanyFinancialSourceObservation, CompanyFinancialSourceValues
-from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
+from trader.download.infra.company_evidence_adoption import CompanyFinancialEvidenceAdoption, ReadCompanyEvidenceAdoptionTime
+from trader.download.infra.company_fact_inputs import CompanyCoverageComplete, DecodeCompanyDisclosure
 from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity
 from trader.download.infra.company_facts_protocol import EncodeCompanyTime, RequireCompanyTime
 from trader.download.infra.company_financial_observations import ReadCompanyFinancialObservation
@@ -22,9 +23,8 @@ from trader.infra.sqlite_connection import SqliteConnection
 
 _STATES: tuple[CompanyFinancialReportState, ...] = ("numeric", "not_applicable", "not_disclosed", "not_meaningful", "unquantified", "unsupported")
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
-_PERIODIC = re.compile(r"(20[0-9]{2})年(第一季度|一季度|一季|半年度|中期|第三季度|三季度|三季|年度)报告")
-_ORIGINAL_QUARTER = re.compile(r"(?:[\u4e00-\u9fffA-Za-z0-9（）():：·]{0,80})?20[0-9]{2}年(?:第三季度|三季度|三季)报告(?:全文|正文)?")
-_CORRECTION = re.compile(r"更正|修订|调整|重述|补充|差错|撤回|取消|作废")
+_ORIGINAL_REPORT = re.compile(r"[\u4e00-\u9fffA-Za-z0-9（）():：·*-]{0,80}20[0-9]{2}年[\u4e00-\u9fff]{1,4}报告(?:全文|正文)?")
+_CORRECTION = re.compile(r"更正|修订|更新|调整|重述|补充|差错|撤回|取消|作废")
 _FINANCIAL = re.compile(r"财务|财报|报表|会计|利润|报告")
 _FINANCIAL_STATEMENTS = re.compile(
     r"定期报告|财报|财务(?:会计)?(?:报告|报表|数据|信息)|会计差错|前期差错"
@@ -32,25 +32,104 @@ _FINANCIAL_STATEMENTS = re.compile(
 )
 _ISSUER_PROOF = "financial_issuer_original"
 _DIGEST = re.compile(r"[0-9a-f]{64}")
-_PERIOD_END = {
-    "第一季度": (3, 31), "一季度": (3, 31), "一季": (3, 31), "半年度": (6, 30), "中期": (6, 30),
-    "第三季度": (9, 30), "三季度": (9, 30), "三季": (9, 30), "年度": (12, 31),
-}
 
 
 def IsCompanyFinancialDirectoryEvidence(title: str) -> bool:
     """Identify original and correction titles needed by financial admission."""
     normalized = "".join(title.split())
-    return _ORIGINAL_QUARTER.fullmatch(normalized) is not None or (
+    period = _period(normalized)
+    return (period is not None and IsCompanyFinancialOriginal(title, period)) or (
         _CORRECTION.search(normalized) is not None
         and (_period(normalized) is not None or _FINANCIAL_STATEMENTS.search(normalized) is not None)
     )
+
+
+def IsCompanyFinancialOriginal(title: str, report_date: date) -> bool:
+    """Select the full issuer report for one exact fiscal period."""
+    normalized = "".join(title.split())
+    return (_ORIGINAL_REPORT.fullmatch(normalized) is not None and IsCompanyFinancialReportTitle(normalized, report_date)
+            and not _CORRECTION.search(normalized)
+            and not re.search(r"关于|说明|摘要|英文|境外|审议|审计|提示|意见|问询|回复|公告", normalized))
+
+
+def IsCompanyFinancialCorrectionForPeriod(title: str, report_date: date) -> bool:
+    """Match only a financial correction that names exactly the requested period."""
+    normalized = "".join(title.split())
+    return IsCompanyFinancialReportTitle(normalized, report_date) and _is_financial_correction(normalized)
 
 
 def _is_financial_correction(title: str) -> bool:
     return _CORRECTION.search(title) is not None and (
         _FINANCIAL.search(title) is not None or _FINANCIAL_STATEMENTS.search(title) is not None
     )
+
+
+def _could_revise_report(title: str, report_date: date) -> bool:
+    """A financial statement correction with no stated period can affect the current report."""
+    title = "".join(title.split())
+    if not _is_financial_correction(title) or re.search(r"说明会|业绩会|交流会|推介会|发布会|路演", title):
+        return False
+    periods = CompanyFinancialTitlePeriods(title)
+    if not _FINANCIAL_STATEMENTS.search(title):
+        return IsCompanyFinancialCorrectionForPeriod(title, report_date) or len(periods) > 1 and report_date in periods
+    # "2026年半年度财务报表" and "2026年半年度报告" identify the same period.
+    statement_title = _FINANCIAL_STATEMENTS.sub("报告", title)
+    periods |= CompanyFinancialTitlePeriods(statement_title)
+    if periods:
+        return report_date in periods
+    years = re.findall(r"(?<!\d)(20\d\d)年(?:度)?(?:合并)?报告", statement_title)
+    return not years or str(report_date.year) in years
+
+
+def CompanyFinancialConfirmationCodes(collected: SqliteConnection, cutoff: datetime) -> frozenset[str]:
+    """Limit full issuer/version checks to already retained correction notices."""
+    rows = collected.run("""SELECT c.code,d.title FROM document_extractions x CROSS JOIN disclosures d ON d.id=x.disclosure_id
+        JOIN disclosure_codes c ON c.disclosure_id=d.id
+        WHERE d.kind='announcement' AND d.record_hash=x.record_hash AND d.body_checked=1 AND d.body_retained=1 AND d.title LIKE '%更正%'
+        AND d.published_at>=? AND d.published_at<=?""",
+        ((cutoff.date() - timedelta(days=365)).isoformat(), cutoff.isoformat()))
+    return frozenset(row[0] for row in rows if _period("".join(row[1].split())) is not None)
+
+
+def CompanyFinancialRevisionWindow(collected: SqliteConnection, code: str, report_date: date,
+    cutoff: datetime,
+) -> tuple[tuple[str, str, str], ...]:
+    """Return dated coverage receipts through this cutoff, including its last intraday check."""
+    start = report_date + timedelta(days=1)
+    ranges = collected.run("""SELECT start_date,end_date,checked_at FROM coverage WHERE market=?
+        AND end_date>=? AND start_date<=? AND checked_at<=? AND (end_date<? OR checked_at>=?)
+        ORDER BY start_date,end_date""",
+        (EvidenceMarket(code), start.isoformat(), cutoff.date().isoformat(), cutoff.isoformat(),
+         cutoff.date().isoformat(), cutoff.isoformat())).fetchall()
+    return tuple((row[0], row[1], row[2]) for row in ranges) if CompanyCoverageComplete(ranges, start, cutoff.date()) else ()
+
+
+def _retained_report(collected: SqliteConnection, identity: int, code: str, cutoff: datetime,
+    read_document: Callable[[bytes], str], check: Callable[[], None],
+) -> tuple[CompanyDocument, bytes] | None:
+    row = collected.run("""SELECT d.*,c.code FROM disclosures d JOIN disclosure_codes c ON c.disclosure_id=d.id
+        WHERE d.id=? AND c.code=? AND d.body_checked=1 AND d.body_retained=1
+        AND (SELECT COUNT(*) FROM disclosure_codes m WHERE m.disclosure_id=d.id)=1
+        AND EXISTS(SELECT 1 FROM document_extractions x WHERE x.disclosure_id=d.id AND x.record_hash=d.record_hash
+                   AND x.extracted_at>=d.published_at AND x.extracted_at<=?)
+        AND NOT EXISTS(SELECT 1 FROM document_supersessions s WHERE s.disclosure_id=d.id OR s.replacement_id=d.id)""",
+        (identity, code, cutoff.isoformat())).fetchone()
+    if row is None:
+        return None
+    digest = row["body_hash"]
+    if not isinstance(digest, bytes) or len(digest) != 32:
+        return None
+    check()
+    try:
+        body = read_document(digest)
+    except InterruptedError:
+        raise
+    except (OSError, ValueError, EOFError):
+        return None
+    check()
+    if hashlib.sha256(body.encode()).digest() != digest:
+        return None
+    return CompanyDocument(DecodeCompanyDisclosure(row), body, True), digest
 
 
 def PrepareCompanyFinancialAdmissions(
@@ -65,71 +144,74 @@ def PrepareCompanyFinancialAdmissions(
     """Use retained originals with explicit issuer revision proof, without requests."""
     if cutoff.utcoffset() is None:
         raise ValueError("company_financial_admission_cutoff_invalid")
-    if not revision_proofs:
-        return ()
     cutoff = cutoff.astimezone(_SHANGHAI)
     proofs: dict[tuple[str, date, str], list[CompanyFinancialRevisionProof]] = {}
-    for proof in revision_proofs:
-        if proof.checked_through == cutoff:
-            proofs.setdefault((proof.original.codes[0], proof.report_date, proof.source_record_hash), []).append(proof)
+    for supplied in revision_proofs:
+        if supplied.checked_through == cutoff:
+            proofs.setdefault((supplied.original.codes[0], supplied.report_date, supplied.source_record_hash), []).append(supplied)
+    candidates = CompanyFinancialConfirmationCodes(collected, cutoff)
     results = []
     for item in observations:
         check()
         report = item.financial
         matched = proofs.get((*item.business_key, item.record_hash), ())
-        if len(matched) != 1 or item.observed_at > cutoff or (report.report_date.month, report.report_date.day) != (9, 30):
+        if len(matched) > 1 or item.observed_at > cutoff or not matched and report.code not in candidates:
             continue
-        proof = matched[0]
+        proof = matched[0] if matched else None
         start = report.report_date + timedelta(days=1)
         rows = collected.run("""SELECT d.id,d.title
             FROM disclosure_codes c JOIN disclosures d ON d.id=c.disclosure_id
             WHERE c.code=? AND d.kind='announcement' AND d.published_at>=? AND d.published_at<=?""",
             (report.code, start.isoformat(), cutoff.isoformat()))
-        original_id = None
+        original_id = correction_id = None
         for row in rows:
             check()
             title = "".join(row["title"].split())
-            period = _period(title)
-            if (period is not None and period > report.report_date or _is_financial_correction(title)):
+            if any(period > report.report_date for period in CompanyFinancialTitlePeriods(title)):
                 break
-            if period == report.report_date and _ORIGINAL_QUARTER.fullmatch(title) is not None:
+            if _could_revise_report(title, report.report_date):
+                if proof is not None or correction_id is not None or not IsCompanyFinancialCorrectionForPeriod(title, report.report_date):
+                    break
+                correction_id = row["id"]
+            if IsCompanyFinancialOriginal(title, report.report_date):
                 if original_id is not None:
                     break
                 original_id = row["id"]
         else:
-            if original_id is not None:
-                row = collected.run("""SELECT d.*,c.code,
-                    (SELECT COUNT(*) FROM disclosure_codes m WHERE m.disclosure_id=d.id) AS member_count,
-                    EXISTS(SELECT 1 FROM document_extractions x WHERE x.disclosure_id=d.id
-                        AND x.record_hash=d.record_hash) AS extracted,
-                    EXISTS(SELECT 1 FROM document_supersessions s WHERE s.disclosure_id=d.id
-                        OR s.replacement_id=d.id) AS supersession
-                    FROM disclosures d JOIN disclosure_codes c ON c.disclosure_id=d.id
-                    WHERE d.id=? AND c.code=?""", (original_id, report.code)).require_one()
-                disclosure = DecodeCompanyDisclosure(row)
-                digest = row["body_hash"]
-                if (disclosure != proof.original or row["member_count"] != 1 or row["extracted"] != 1 or row["supersession"]
-                    or not row["body_checked"] or not row["body_retained"] or not isinstance(digest, bytes) or len(digest) != 32):
+            if original_id is None or proof is None and correction_id is None:
+                continue
+            original = _retained_report(collected, original_id, report.code, cutoff, read_document, check)
+            if original is None:
+                continue
+            document, digest = original
+            if proof is None and correction_id is not None:
+                ranges = CompanyFinancialRevisionWindow(collected, report.code, report.report_date, cutoff)
+                if not ranges:
                     continue
-                check()
-                try:
-                    body = read_document(digest)
-                except InterruptedError:
-                    raise
-                except (OSError, ValueError, EOFError):
+                confirmation = _retained_report(collected, correction_id, report.code, cutoff, read_document, check)
+                if confirmation is None or not ConfirmsCompanyFinancialOriginal(document, confirmation[0], report.report_date):
                     continue
-                if hashlib.sha256(body.encode()).digest() != digest:
+                authority, body_hash = confirmation
+                # CNINFO often provides a date at midnight. A same-day date cannot attest
+                # that the correction was already available to this intraday cutoff.
+                stamp = authority.disclosure.published_at.astimezone(_SHANGHAI)
+                if stamp.date() == cutoff.date() and stamp.time() == datetime.min.time():
                     continue
-                check()
-                admitted = MatchCompanyFinancialOriginal(item, CompanyDocument(disclosure, body, True), cutoff)
-                if admitted is not None:
-                    results.append(CompanyFinancialAdmission(admitted, item, digest, proof))
+                receipt = CanonicalDigest((document.disclosure, digest.hex(), authority.disclosure, body_hash.hex(),
+                    item.record_hash, ranges))
+                proof = CompanyFinancialRevisionProof(document.disclosure, report.report_date, start, cutoff,
+                    item.record_hash, bytes.fromhex(receipt), authority.disclosure, body_hash)
+            if proof is None or proof.original != document.disclosure:
+                continue
+            admitted = MatchCompanyFinancialOriginal(item, document, cutoff)
+            if admitted is not None:
+                results.append(CompanyFinancialAdmission(admitted, item, digest, proof))
     return tuple(results)
 
 
 def _period(title: str) -> date | None:
-    match = _PERIODIC.search(title)
-    return date(int(match[1]), *_PERIOD_END[match[2]]) if match is not None else None
+    periods = CompanyFinancialTitlePeriods(title)
+    return next(iter(periods)) if len(periods) == 1 else None
 
 
 def CompanyFinancialAdmissionReceipts(
@@ -143,12 +225,21 @@ def CompanyFinancialAdmissionReceipts(
     fields = tuple(field for field, value in CompanyFinancialSourceValues(proof.report) if value is not None)
     policy = (f"{_ISSUER_PROOF}:{proof.report.report_date}:{supplier.record_hash}:"
               f"{_issuer_report_digest(proof.report, fields)}:{proof.revision.authority_evidence_hash.hex()}:{','.join(fields)}")
-    return (
+    receipts = (
         CompanyInputReceipt(original.source, original.identity, proof.report.code, original.digest,
             extraction_hash, proof.body_hash, published_at, "valid", _ISSUER_PROOF),
         CompanyInputReceipt(original.source, original.identity, proof.report.code, original.digest,
             hashlib.sha256(policy.encode()).digest(), proof.body_hash, published_at, "field_attempted", policy),
     )
+    confirmation = proof.revision.confirmation
+    if confirmation is None:
+        return receipts
+    policy = f"financial_revision_support:{proof.report.report_date}:{proof.revision.authority_evidence_hash.hex()}"
+    return (*receipts,
+        CompanyInputReceipt(confirmation.source, confirmation.identity, proof.report.code, confirmation.digest,
+            extraction_hash, proof.revision.confirmation_body_hash, published_at, "valid", "financial_revision_support"),
+        CompanyInputReceipt(confirmation.source, confirmation.identity, proof.report.code, confirmation.digest,
+            hashlib.sha256(policy.encode()).digest(), proof.revision.confirmation_body_hash, published_at, "field_attempted", policy))
 
 
 def _issuer_report_digest(report: CompanyFinancial, fields: tuple[CompanyFinancialField, ...]) -> str:
@@ -178,6 +269,141 @@ class CompanyFinancialIssuerEvidence:
     completed_fields: tuple[CompanyFinancialSourceProof, ...]
 
 
+def CompanyAdmittedFinancialMaterials(formal: SqliteConnection) -> tuple[tuple[str, str], ...]:
+    rows = formal.run("""SELECT DISTINCT code,source_key FROM company_input_receipt WHERE outcome='field_attempted'
+        AND (policy_id GLOB 'financial_issuer_original:*' OR policy_id GLOB 'financial_revision_support:*')""")
+    return tuple((code, key) for code, key in rows)
+
+
+def _revision_support(formal: SqliteConnection, report: CompanyFinancial, authority: str, stamp: int) -> tuple[tuple[str, str, str, bytes], ...]:
+    return tuple((source, key, record, body) for source, key, record, body in formal.run(
+        """SELECT source,source_key,record_hash,body_hash FROM company_input_receipt
+        WHERE code=? AND policy_id=? AND outcome='field_attempted' AND published_at<=?""",
+        (report.code, f"financial_revision_support:{report.report_date}:{authority}", stamp)))
+
+
+@dataclass(frozen=True, slots=True)
+class _IssuerDirectory:
+    originals: frozenset[tuple[str, str]]
+    notices: frozenset[tuple[str, str]]
+
+
+def _issuer_directory(collected: SqliteConnection, report: CompanyFinancial, cutoff: datetime) -> _IssuerDirectory:
+    start = report.report_date + timedelta(days=1)
+    cutoff = cutoff.astimezone(_SHANGHAI)
+    same_day_midnight = cutoff.date().isoformat() + "T00:00:00+08:00"
+    published_at = report.published_at.astimezone(_SHANGHAI).isoformat()
+    rows = collected.run("""SELECT d.source,d.source_key,d.title,d.published_at FROM disclosures d
+        JOIN disclosure_codes c ON c.disclosure_id=d.id WHERE c.code=? AND d.kind='announcement'
+        AND d.source IN ('cninfo','sse','szse','bse') AND d.published_at>=? AND d.published_at<=?
+        AND (SELECT COUNT(*) FROM disclosure_codes m WHERE m.disclosure_id=d.id)=1""",
+        (report.code, start.isoformat(), cutoff.isoformat()))
+    originals = set()
+    notices = set()
+    for source, key, title, stamp in rows:
+        if source == "cninfo" and stamp == same_day_midnight:
+            continue
+        if IsCompanyFinancialOriginal(title, report.report_date):
+            originals.add((source, key))
+        elif stamp >= published_at and _could_revise_report(title, report.report_date):
+            notices.add((source, key))
+    return _IssuerDirectory(frozenset(originals), frozenset(notices))
+
+
+def ReadCompanyFinancialRevisionNotices(collected: SqliteConnection, report: CompanyFinancial, cutoff: datetime) -> frozenset[tuple[str, str]]:
+    """Read official single-issuer correction or withdrawal identities visible for this exact report."""
+    return _issuer_directory(collected, report, cutoff).notices
+
+
+def _issuer_chain_changed(collected: SqliteConnection, report: CompanyFinancial, cutoff: datetime,
+    original: tuple[str, str, str, bytes], support: tuple[tuple[str, str, str, bytes], ...], directory: _IssuerDirectory,
+) -> bool:
+    if (directory.originals - {(original[0], original[1])}
+        or len(support) > 1 or directory.notices.difference((source, key) for source, key, _, _ in support)):
+        return True
+    for source, key, record, body in (original, *support):
+        current = collected.run("""SELECT d.record_hash,d.body_hash,
+            (SELECT COUNT(*) FROM disclosure_codes c WHERE c.disclosure_id=d.id),
+            EXISTS(SELECT 1 FROM disclosure_codes c WHERE c.disclosure_id=d.id AND c.code=?),
+            EXISTS(SELECT 1 FROM document_supersessions x JOIN disclosures replacement ON replacement.id=x.replacement_id
+                WHERE x.disclosure_id=d.id AND x.code=? AND x.record_hash=? AND replacement.record_hash=x.replacement_hash
+                AND replacement.published_at<=?)
+            FROM disclosures d WHERE d.source=? AND d.source_key=? AND d.published_at<=?""",
+            (report.code, report.code, record, cutoff.isoformat(), source, key, cutoff.isoformat())).fetchone()
+        # Ordinary expiry of archived material alone does not contradict its past receipt.
+        if current is not None and (current[0] != record or current[1] is not None and current[1] != body
+                                    or current[2] != 1 or not current[3] or current[4]):
+            return True
+    return False
+
+
+@dataclass(frozen=True, slots=True)
+class CompanyFinancialRevisionConflict:
+    original_key: str
+    confirmed_fields: frozenset[CompanyFinancialField]
+
+
+def FindCompanyFinancialRevisionConflict(collected: SqliteConnection, formal: SqliteConnection, report: CompanyFinancial,
+    cutoff: datetime,
+) -> CompanyFinancialRevisionConflict | None:
+    """Identify signed fields which lost their last current issuer version in this period."""
+    prefix = f"{_ISSUER_PROOF}:{report.report_date}:"
+    signed = formal.run("""SELECT source,source_key,record_hash,body_hash,published_at,policy_id FROM company_input_receipt
+        WHERE code=? AND outcome='field_attempted' AND policy_id GLOB ? AND published_at<=? ORDER BY source,source_key,policy_id""",
+        (report.code, prefix + "*", EncodeCompanyTime(cutoff))).fetchall()
+    if not signed:
+        return None
+    directory = _issuer_directory(collected, report, cutoff)
+    disputed: dict[CompanyFinancialField, str] = {}
+    confirmed: set[CompanyFinancialField] = set()
+    for source, key, record, body, stamp, policy in signed:
+        parts = policy[len(prefix):].split(":")
+        if len(parts) != 4:
+            continue
+        fields = _issuer_policy_fields(parts[3], report)
+        if not fields or parts[1] != _issuer_report_digest(report, fields):
+            continue
+        support = _revision_support(formal, report, parts[2], stamp)
+        if _issuer_chain_changed(collected, report, cutoff, (source, key, record, body), support, directory):
+            disputed.update((field, key) for field in fields)
+        else:
+            confirmed.update(fields)
+    original_key = next((key for field, key in disputed.items() if field not in confirmed), None)
+    return CompanyFinancialRevisionConflict(original_key, frozenset(confirmed)) if original_key is not None else None
+
+
+def CompanyFinancialAdmissionMatches(admission: CompanyFinancialAdmission, current: CompanyFinancial | None) -> bool:
+    report = admission.report
+    if current is None or (current.code, current.report_date, current.published_at) != (report.code, report.report_date, report.published_at):
+        return False
+    fields = tuple(field for field, value in CompanyFinancialSourceValues(report) if value is not None)
+    return _issuer_report_digest(current, fields) == _issuer_report_digest(report, fields)
+
+
+def CompanyFinancialAdmissionNeedsReceipts(formal: SqliteConnection, admission: CompanyFinancialAdmission, extraction_hash: bytes) -> bool:
+    """Require a fresh chain for a changed exact original or confirmation, even with identical numbers."""
+    report = admission.report
+    fields = tuple(field for field, value in CompanyFinancialSourceValues(report) if value is not None)
+    digest = _issuer_report_digest(report, fields)
+    original = admission.revision.original
+    prefix = f"{_ISSUER_PROOF}:{report.report_date}:{admission.supplier.record_hash}:{digest}:"
+    rows = formal.run("""SELECT r.policy_id,r.published_at FROM company_input_receipt r WHERE r.code=? AND r.source=?
+        AND r.source_key=? AND r.record_hash=? AND r.body_hash=? AND r.outcome='field_attempted' AND r.policy_id GLOB ?
+        AND EXISTS(SELECT 1 FROM company_input_receipt v WHERE v.code=r.code AND v.source=r.source AND v.source_key=r.source_key
+            AND v.record_hash=r.record_hash AND v.body_hash=r.body_hash AND v.extraction_hash=? AND v.outcome='valid')""",
+        (report.code, original.source, original.identity, original.digest, admission.body_hash, prefix + "*", extraction_hash))
+    expected = admission.revision.confirmation
+    for policy, stamp in rows:
+        authority, _, names = policy[len(prefix):].partition(":")
+        if names != ",".join(fields):
+            continue
+        support = _revision_support(formal, report, authority, stamp)
+        if expected is None and not support and authority == admission.revision.authority_evidence_hash.hex() or expected is not None and support == (
+            (expected.source, expected.identity, expected.digest, admission.revision.confirmation_body_hash),):
+            return False
+    return True
+
+
 def ReadCompanyFinancialIssuerEvidence(
     collected: SqliteConnection,
     formal: SqliteConnection,
@@ -186,9 +412,10 @@ def ReadCompanyFinancialIssuerEvidence(
     extraction_hash: bytes,
 ) -> CompanyFinancialIssuerEvidence | None:
     """Trace an admitted report to its exact supplier row and issuer receipts."""
-    if report.published_at > observed_at or (report.report_date.month, report.report_date.day) != (9, 30):
+    if report.published_at > observed_at or FindCompanyFinancialRevisionConflict(collected, formal, report, observed_at) is not None:
         return None
     prefix = f"{_ISSUER_PROOF}:{report.report_date}:"
+    directory = _issuer_directory(collected, report, observed_at)
     originals = collected.run("""
         SELECT d.source,d.source_key,d.record_hash,d.body_hash,d.title
         FROM disclosure_codes c JOIN disclosures d ON d.id=c.disclosure_id
@@ -199,7 +426,7 @@ def ReadCompanyFinancialIssuerEvidence(
     matched: dict[tuple[str, str, str, bytes], CompanyFinancialIssuerEvidence] = {}
     for source, key, record_hash, body, title in originals:
         if (not isinstance(body, bytes) or len(body) != 32
-            or _ORIGINAL_QUARTER.fullmatch("".join(title.split())) is None):
+            or not IsCompanyFinancialOriginal(title, report.report_date)):
             continue
         candidates = formal.run("""
             SELECT r.published_at,r.policy_id,r.extraction_hash
@@ -219,10 +446,25 @@ def ReadCompanyFinancialIssuerEvidence(
             signed_fields = _issuer_policy_fields(parts[3], report)
             if not signed_fields or parts[1] != _issuer_report_digest(report, signed_fields):
                 continue
+            support = _revision_support(formal, report, parts[2], stamped)
+            if support:
+                evidence = CompanyFinancialEvidenceAdoption(report.code, source, key, record_hash, body, policy)
+                adopted = ReadCompanyEvidenceAdoptionTime(formal, evidence)
+                if adopted is None or adopted > observed_at:
+                    continue
+            if _issuer_chain_changed(collected, report, observed_at, (source, key, record_hash, body), support, directory):
+                continue
+            if support and (len(support) != 1 or collected.run("""SELECT 1 FROM disclosures d
+                JOIN disclosure_codes c ON c.disclosure_id=d.id
+                WHERE c.code=? AND d.source=? AND d.source_key=? AND d.record_hash=? AND d.body_hash=?
+                AND d.body_checked=1 AND EXISTS(SELECT 1 FROM document_extractions x
+                    WHERE x.disclosure_id=d.id AND x.record_hash=d.record_hash)""", (report.code, *support[0])).fetchone() is None):
+                continue
             supplier = ReadCompanyFinancialObservation(collected, report.code, report.report_date, parts[0])
             if supplier is None or supplier.observed_at > RequireCompanyTime(stamped):
                 continue
-            fields = tuple(CompanyFinancialSourceProof(field, current, "numeric", (key,))
+            keys = (key, support[0][1]) if support else (key,)
+            fields = tuple(CompanyFinancialSourceProof(field, current, "numeric", keys)
                 for (field, current), (_, supplied) in zip(CompanyFinancialSourceValues(report),
                     CompanyFinancialSourceValues(supplier.financial), strict=True)
                 if field in signed_fields and supplied is None and current is not None)
@@ -253,11 +495,15 @@ def ReadCompanyFinancialMaterials(formal: SqliteConnection, codes: Sequence[str]
     materials: list[CompanyFinancialMaterial] = []
     for row in formal.run(
         f"SELECT code,source_key,policy_id FROM company_input_receipt WHERE code IN ({slots}) "
-        "AND outcome='field_attempted' AND (policy_id LIKE 'financial_source:%' OR policy_id LIKE 'financial_issuer_original:%')", codes,
+        "AND outcome='field_attempted' AND (policy_id LIKE 'financial_source:%' OR policy_id LIKE 'financial_issuer_original:%' "
+        "OR policy_id LIKE 'financial_revision_support:%')", codes,
     ):
         parts = row[2].split(":")
         if parts[0] == _ISSUER_PROOF:
             if len(parts) != 6 or any(_DIGEST.fullmatch(part) is None for part in parts[2:5]) or not parts[5]:
+                raise ValueError("company_financial_source_policy_invalid")
+        elif parts[0] == "financial_revision_support":
+            if len(parts) != 3 or _DIGEST.fullmatch(parts[2]) is None:
                 raise ValueError("company_financial_source_policy_invalid")
         elif len(parts) != 6 or parts[3] not in COMPANY_FINANCIAL_REPORT_FIELDS or parts[4] not in _STATES:
             raise ValueError("company_financial_source_policy_invalid")
@@ -349,4 +595,12 @@ def ReadCompanyFinancialSourceProofs(
                 break
     return tuple(proofs)
 
-__all__ = ["CompanyFinancialAdmissionReceipts", "CompanyFinancialIssuerEvidence", "CompanyFinancialSourceProof", "CompanyFinancialMaterial", "IsCompanyFinancialDirectoryEvidence", "PrepareCompanyFinancialAdmissions", "ReadCompanyFinancialIssuerEvidence", "ReadCompanyFinancialMaterials", "CompanyFinancialReportValue", "ReadCompanyFinancialSourceProofs"]
+__all__ = [
+    "CompanyAdmittedFinancialMaterials", "CompanyFinancialAdmissionMatches", "CompanyFinancialAdmissionNeedsReceipts",
+    "CompanyFinancialAdmissionReceipts", "CompanyFinancialConfirmationCodes", "CompanyFinancialIssuerEvidence",
+    "CompanyFinancialMaterial", "CompanyFinancialReportValue", "CompanyFinancialRevisionConflict",
+    "CompanyFinancialRevisionWindow", "CompanyFinancialSourceProof", "FindCompanyFinancialRevisionConflict",
+    "IsCompanyFinancialCorrectionForPeriod", "IsCompanyFinancialDirectoryEvidence", "IsCompanyFinancialOriginal",
+    "PrepareCompanyFinancialAdmissions", "ReadCompanyFinancialIssuerEvidence", "ReadCompanyFinancialMaterials",
+    "ReadCompanyFinancialRevisionNotices", "ReadCompanyFinancialSourceProofs",
+]

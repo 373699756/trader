@@ -30,7 +30,7 @@ from trader.download.infra.company_evidence_sql import COMPANY_MATERIAL_STATEMEN
 from trader.download.infra.company_source_schema import COMPANY_SOURCE_SCHEMA
 from trader.download.infra.company_facts_index import CompanyPublicationIdentity, ReadCompanyPublicationIdentity, SQLiteCompanyFactsIndex, CompanyInputReceipt
 from trader.download.infra.company_normalized_index import SQLiteCompanyNormalizedIndex, ReadCompanyNormalizationBaseline, ReadCompanyNormalizationReceipts
-from trader.download.infra.company_risk_adoption import ProjectCompanyRiskAdoptions
+from trader.download.infra.company_evidence_adoption import ProjectCompanyEvidenceAdoptions
 from trader.download.infra.company_material_index import SQLiteCompanyMaterialIndex
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash, PrepareCompanyFieldResults
 from trader.download.infra.company_field_recovery import RegisterCompanyMaterialDependencies
@@ -542,7 +542,7 @@ def PrepareCompanyNormalNamespace(
         original_receipts = ReadCompanyNormalizationReceipts(original)
         receipts = tuple(item for item in prepared.receipts if item.source != "eastmoney_financial" or item in original_receipts)
         baseline = replace(prepared, facts=facts, receipts=receipts, identity=source_identity, financial_observations=())
-        expected_reader_facts = ProjectCompanyRiskAdoptions(proven, facts, prepared.identity.extraction_hash)
+        expected_reader_facts = ProjectCompanyEvidenceAdoptions(proven, facts, prepared.identity.extraction_hash)
     paths = DataPaths(directory)
     stable = BackupCompanyCollection(collection_path, paths.company_sources, sqlite_policy, deadline, material_only=True)
     target_documents = CompanyDocumentFiles(paths.company_documents, max_text_characters=2_000_000,

@@ -39,6 +39,7 @@ from trader.download.domain.company_evidence import (
     CompanySourceFailure, CompanyStockProgress, DisclosurePartition, EvidenceSyncProgress, StructuredCompanyQuery,
 )
 from trader.download.domain.company_annual_income import CompanyAnnualIncomeRequest
+from trader.download.domain.company_financial_report import CompanyFinancialReportRequest
 from trader.download.domain.history_sync import HistoryStCheckFailure, HistoryStCheckProgress
 from trader.download.domain.company_events import CompanyDataState
 from trader.download.entrypoints.company_coverage_progress import (
@@ -51,7 +52,7 @@ from trader.download.domain.company_sync import (
     CompanyDocumentDownloadTarget, CompanyDownloadIssue, CompanyDownloadOperation, CompanyPledgeSnapshotProgress,
     CompanySourceCancelled, CompanySourceDownloadProgress, CompanyStructuredDownloadProgress, CompanySyncFamily,
     CompanySyncFamilyResult, CompanySyncInterrupted, CompanySyncRoundResult, CompanySyncRoundScope,
-    CompanySyncSourceBudgetExceeded, CompanySyncUnresolvedDirectoryRequest,
+    CompanySyncSourceBudgetExceeded, CompanySyncUnresolvedDirectoryRequest, CompanyUnusedReportProgress,
 )
 from trader.download.domain.download_failure import DownloadFailureObservation, DownloadValidationFailure
 from trader.download.entrypoints.company_result_feedback import (
@@ -217,6 +218,7 @@ class CompanyRoundProgress:
         self._documents_downloaded = 0
         self._documents_reused = 0
         self._documents_processed = 0
+        self._unused_reports: set[CompanyUnusedReportProgress] = set()
         self._last_issue: tuple[CompanyDownloadIssue, _JournalStep | None] | None = None
         self._financial_batch: tuple[CompanyFinancialBatchCoverage, float] | None = None
         self._last_coverage: tuple[CompanyFieldOutcomeCounts, float] | None = None
@@ -325,6 +327,9 @@ class CompanyRoundProgress:
             return
         with self._lock:
             if self._finished:
+                return
+            if isinstance(event, CompanyUnusedReportProgress):
+                self._unused_reports.add(event)
                 return
             if isinstance(event, CompanyStructuredDownloadProgress):
                 self._pages[event.family] = event
@@ -679,6 +684,7 @@ class CompanyRoundProgress:
             *throughput,
             ProgressField(f"本次公告正文 下载{self._documents_downloaded}篇／复用{self._documents_reused}篇／"
                 f"入库{self._documents_processed}篇"),
+            *((ProgressField(f"已核无当前财务用途{len(self._unused_reports)}篇"),) if self._unused_reports else ()),
         )
 
     def _heartbeat_fields(self, now: float) -> tuple[ProgressField, ...]:
@@ -765,6 +771,8 @@ def _operation_text(operation: CompanyDownloadOperation) -> str:
     if isinstance(target, CompanyAnnualIncomeRequest):
         periods = "／".join(str(day) for day in target.report_dates)
         return f"东财·年度营收 股票{target.code} 报告期{periods}"
+    if isinstance(target, CompanyFinancialReportRequest):
+        return f"巨潮·核对财报目录 股票{target.code} 报告期{target.report_date} 披露或更新日{target.disclosed_at.date()}"
     return _FAMILY_NAMES[operation.family]
 
 

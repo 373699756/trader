@@ -24,7 +24,7 @@ from trader.download.infra.company_field_publication import CompanyFieldProofRul
 from trader.download.infra.company_facts_index import CompanyInputReceipt
 from trader.download.infra.company_normalized_index import ReadCompanyNormalizationBaseline
 from trader.download.infra.company_raw_files import CompanyRawFiles
-from trader.download.infra.company_risk_adoption import ReadCompanyRiskAdoptionWitnesses
+from trader.download.infra.company_evidence_adoption import ReadCompanyEvidenceAdoptionWitnesses
 from trader.download.infra.company_facts_protocol import RequireCompanyTime
 from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
 from trader.download.infra.company_sync_producers import CompanyAnnouncementProducer
@@ -70,7 +70,8 @@ def test_batched_announcement_inputs_keep_market_window_and_issuer_membership(tm
     with SqliteSession(runtime.material.path, sqlite_policy=SqlitePolicyFixture()) as raw:
         raw.run("INSERT INTO coverage VALUES(?,?,?,?)", ("sse", (cutoff.date() - timedelta(days=365)).isoformat(),
             cutoff.date().isoformat(), cutoff.isoformat()))
-        coverage = ReadCompanyAnnouncementCoverage(raw, codes, cutoff, lambda: None)
+        with SqliteSession(runtime.facts.path, sqlite_policy=SqlitePolicyFixture()) as formal:
+            coverage = ReadCompanyAnnouncementCoverage(raw, formal, codes, cutoff, runtime.facts.extraction_hash, lambda: None)
     assert [coverage[code].pending for code in codes] == [0, 1, 1]
     assert [coverage[code].directory_complete for code in codes] == [False, True, True]
     # An older retained body may still participate in an announcement-number link.
@@ -104,6 +105,7 @@ def test_directory_closure_alone_publishes_window_and_preserves_unverified_initi
 @pytest.mark.parametrize("scenario", (
     "verified", "source_only", "scoped_denominator", "wrong_issuer", "wrong_date", "wrong_ratio", "zero_ratio",
     "later_revision", "prior_complete", "total_in_body", "restricted_shares", "conflicting_totals", "same_day_date_only",
+    "strategic_listing", "partial_listing", "listed_release", "rounded_other_capital",
 ))
 def test_unlock_admits_exact_issuer_event_without_completing_the_window(tmp_path, scenario):
     runtime, reader, transport, physical = _runtime(tmp_path)
@@ -132,6 +134,15 @@ def test_unlock_admits_exact_issuer_event_without_completing_the_window(tmp_path
             body = body.rsplit("\n", 1)[0] + "\n本次上市流通的限售股股数为2,034,800股，占公司目前股份总数的比例为0.024%。"
             if scenario == "conflicting_totals":
                 body += "\n本次上市流通的限售股总数为2,034,801股，占公司总股本比例为0.025%。"
+        elif scenario in {"strategic_listing", "partial_listing", "listed_release", "rounded_other_capital"}:
+            body = _UNLOCK.split("\n本次股票")[0] + "\n本次解除限售股份的上市流通日为2026年11月27日。"
+            quantity, basis = {
+                "strategic_listing": ("上市流通的战略配售股份数量", "总股本"),
+                "partial_listing": ("上市流通的部分限售股数量", "股份总数"),
+                "listed_release": ("解除限售和上市流通的股份数量", "目前股本总数"),
+                "rounded_other_capital": ("上市流通的战略配售股份数量", "流通股本"),
+            }[scenario]
+            body += f"\n本次{quantity}为2,034,800股，占公司{basis}的比例为0.024%。"
         elif scenario == "restricted_shares":
             title = "关于限制性股票解除限售股份上市流通的提示性公告"
             body = _UNLOCK.split("\n本次股票")[0] + (
@@ -149,7 +160,7 @@ def test_unlock_admits_exact_issuer_event_without_completing_the_window(tmp_path
     assert (runtime.field_watermark(_SCOPE, _SCOPE.codes, lambda: None) != before) is (
         scenario not in {"source_only", "prior_complete", "zero_ratio"}
     )
-    verified = scenario in {"verified", "total_in_body", "restricted_shares"}
+    verified = scenario in {"verified", "total_in_body", "restricted_shares", "strategic_listing", "partial_listing", "listed_release"}
     if verified:
         _run(runtime, transport)
     else:
@@ -318,11 +329,11 @@ def _assert_seeded_risk_keeps_original_visibility(runtime, fact, directory):
     policy = SqlitePolicyFixture()
     with SqliteSession(runtime.facts.path, sqlite_policy=policy) as formal:
         captured = ReadCompanyNormalizationBaseline(formal)
-    witness, = captured.risk_adoptions
+    witness, = captured.evidence_adoptions
     assert witness.published_at == fact.published_at
     research = ReadCompanyResearchBaseline(runtime.material.path, runtime.facts.path, runtime.material._documents,
         event_policy=runtime._event_policy, sqlite_policy=policy, check=lambda: None, cancel_requested=lambda: False)
-    assert research.consumer_facts == (fact,) and research.baseline.risk_adoptions == (witness,)
+    assert research.consumer_facts == (fact,) and research.baseline.evidence_adoptions == (witness,)
     for name, baseline in (("research", research.baseline), ("snapshot", captured)):
         copy, reader, _, _ = _runtime(directory / name)
         copy.normalized.initialize()
@@ -333,7 +344,7 @@ def _assert_seeded_risk_keeps_original_visibility(runtime, fact, directory):
         assert reader.publication_identity() == head
         for path, expected in ((copy.facts.path, (witness,)), (copy.material.path, ())):
             with SqliteSession(path, sqlite_policy=policy) as conn:
-                assert ReadCompanyRiskAdoptionWitnesses(conn) == expected
+                assert ReadCompanyEvidenceAdoptionWitnesses(conn) == expected
         with SqliteSession(copy.material.path, sqlite_policy=policy) as conn:
             conn.run("UPDATE company_normalization_seed SET complete=0 WHERE singleton=1")
         copy.normalized.seed(baseline)
@@ -738,7 +749,7 @@ def test_raw_quota_rejection_reports_the_reservation_before_network_dispatch(tmp
     assert str(tmp_path) not in line
 
 
-@pytest.mark.parametrize("failure", ("temporary", "repeated", "unavailable", "directory_timeout"))
+@pytest.mark.parametrize("failure", ("temporary", "repeated", "unavailable", "directory_timeout", "directory_599"))
 def test_same_round_document_and_directory_cooldowns_keep_other_work_and_clear_recovered_errors(tmp_path, failure):
     from trader.download.domain.company_evidence import CompanySourceFailure
 
@@ -768,6 +779,8 @@ def test_same_round_document_and_directory_cooldowns_keep_other_work_and_clear_r
             pages.append((partition, clock[0]))
             if failure == "directory_timeout" and len(pages) == 1:
                 raise CompanySourceFailure("timeout")
+            if failure == "directory_599" and len(pages) == 1:
+                raise CompanySourceFailure("http_error", status_code=599)
             rows = (item,) if partition.start <= item.published_at.date() <= partition.end else ()
             return DisclosurePage(rows, len(rows), False)
 
@@ -794,7 +807,7 @@ def test_same_round_document_and_directory_cooldowns_keep_other_work_and_clear_r
     else:
         assert checked and family.result.failure is None and "announcement_document_failed" not in family.result.gaps
         assert clock[0] == config.document_transient_retry_seconds
-        if failure == "directory_timeout":
+        if failure in ("directory_timeout", "directory_599"):
             assert len(pages) == 3 and pages[0][0] == pages[2][0] and downloads == [0]
             assert pages[1][0] != pages[0][0] and pages[1][1] == 0 and pages[2][1] == clock[0]
         else:
@@ -965,6 +978,49 @@ def test_supplemental_unlock_original_dispatch_requires_the_same_scope_issuer_ob
     assert fact.unlock_schedule == (replace(observation, ratio_pct=0.024),)
     assert fact.unlock_checked_at is None and fact.unlock_coverage_end is None
     assert physical == []
+
+
+def test_latest_unlock_dispatch_reuses_cached_or_explicitly_dated_older_material(tmp_path):
+    runtime, _, _, _ = _runtime(tmp_path)
+    scope = _SCOPE
+    runtime.initialize(scope.codes, scope.cutoff)
+    day = scope.cutoff.date() + timedelta(days=10)
+    template = Disclosure("cninfo", "dated", scope.codes, f"{day}{_UNLOCK_TITLE}", scope.cutoff - timedelta(days=20),
+                          "https://example.test/dated.PDF", "a" * 64)
+    cached = replace(template, identity="cached", title=_UNLOCK_TITLE, digest="b" * 64)
+    unrelated = replace(template, identity="unrelated", title=f"{day + timedelta(days=1)}{_UNLOCK_TITLE}", digest="c" * 64)
+    runtime.material.register_disclosures((template, cached, unrelated))
+    runtime.inputs.accept_ratios(scope.identity, StructuredCompanyQuery("unlock", scope.cutoff.date(), day),
+        StructuredCompanyPage("unlock", 1, 1, 1, ratios=(CompanyRatio(scope.codes[0], day, 12),)), scope.cutoff)
+    reads, downloads = [], []
+
+    class Source:
+        def fetch(self, partition, *, order):
+            return DisclosurePage((), 0, False)
+
+        def document_payload_hash(self, item):
+            return b"p" * 32 if item == cached else None
+
+        def document_ready(self, item):
+            return item == cached
+
+        def download_document(self, item, *, attempt_limit):
+            downloads.append(item.identity)
+
+        def extract_document(self, item, **kwargs):
+            reads.append(item.identity)
+            return CompanyDocumentExtraction(_UNLOCK, "text", b"p" * 32, "test_text")
+
+    config = CompanySyncConfigurationFixture()
+    producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, Source(), scope, sqlite_policy=SqlitePolicyFixture(),
+        extraction_hash=runtime.facts.extraction_hash, configuration=config, policies=BuildCompanyDocumentPolicies(config, "ocr"),
+        wall_clock=lambda: scope.cutoff, latest_only=True)
+    for _ in range(8):
+        if producer.latest_inputs_complete(scope):
+            break
+        producer.advance(scope, cancel_requested=lambda: False, deadline=100)
+    assert producer.latest_inputs_complete(scope)
+    assert set(reads) == {"cached", "dated"} and downloads == ["dated"]
 
 
 @pytest.mark.parametrize(

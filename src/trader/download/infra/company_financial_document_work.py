@@ -1,0 +1,184 @@
+"""Find issuer originals for the closed latest batch using exact, current financial needs."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from trader.download.domain.company_evidence import Disclosure
+from trader.download.domain.company_financial_admission import CompanyFinancialRevisionProof
+from trader.download.domain.company_financial_report import CompanyFinancialReportRequest
+from trader.download.domain.company_source_records import CompanyFinancialSourceObservation
+from trader.download.domain.company_sync import CompanySyncRoundScope
+from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
+from trader.download.infra.company_financial_publication import (
+    CompanyFinancialRevisionWindow, IsCompanyFinancialCorrectionForPeriod, IsCompanyFinancialOriginal,
+)
+from trader.infra.serialization.canonical_codec import CanonicalDigest
+from trader.infra.sqlite_connection import SqliteConnection
+
+
+@dataclass(frozen=True, slots=True)
+class CompanyFinancialDirectoryLookup:
+    request: CompanyFinancialReportRequest
+    source_hash: str
+
+    @property
+    def identity(self) -> str:
+        return CanonicalDigest((self.request, self.source_hash))
+
+    def query_scope(self, cutoff: datetime) -> str:
+        day = self.request.disclosed_at.date()
+        start = max(day - timedelta(days=1), cutoff.date() - timedelta(days=365))
+        end = min(day + timedelta(days=1), cutoff.date())
+        # A still-open disclosure day can change between two intraday runs.
+        checked_through = cutoff.isoformat() if end == cutoff.date() else end.isoformat()
+        return CanonicalDigest((self.identity, start, checked_through))
+
+
+class CompanyFinancialDocumentWork:
+    def __init__(
+        self,
+        read_reports: Callable[[], tuple[CompanyFinancialSourceObservation, ...] | None],
+        codes: tuple[str, ...],
+        scope: CompanySyncRoundScope,
+        proofs: tuple[CompanyFinancialRevisionProof, ...],
+    ) -> None:
+        self._read_reports = read_reports
+        self._codes = frozenset(codes)
+        self._scope = scope
+        self._scope_id = scope.identity
+        self._proved = {(p.original.codes[0], p.report_date, p.source_record_hash): p.original
+                        for p in proofs if p.checked_through == scope.cutoff}
+        self._targets: dict[str, CompanyFinancialSourceObservation] | None = None
+        self._latest: dict[str, CompanyFinancialSourceObservation] = {}
+        self._correction_codes: set[str] = set()
+        self._correction_versions: dict[str, str] = {}
+        self._refresh_corrections = True
+        self.unavailable = False
+        self._settled = False
+
+    @property
+    def settled(self) -> bool:
+        return self._settled
+
+    def observe_directory(self, rows: tuple[Disclosure, ...], *, window_changed: bool = False) -> None:
+        if self._targets is None:
+            return
+        if window_changed and self._correction_codes:
+            self._settled = False
+        for item in rows:
+            previous = self._correction_versions.get(item.identity)
+            current = self._latest.get(item.codes[0]) if len(item.codes) == 1 else None
+            if (previous != item.digest and (previous is not None
+                or current is not None and IsCompanyFinancialCorrectionForPeriod(item.title, current.financial.report_date))):
+                self._refresh_corrections = True
+                self._settled = False
+            elif any(code in self._targets for code in item.codes):
+                self._settled = False
+
+    def next_material(
+        self,
+        connection: SqliteConnection,
+        can_process: Callable[[Disclosure], bool],
+    ) -> Disclosure | CompanyFinancialDirectoryLookup | None:
+        if self._settled:
+            return None
+        self.unavailable = False
+        if self._targets is None:
+            reports = self._read_reports()
+            if reports is None:
+                return None
+            self._latest = {item.financial.code: item for item in reports if item.financial.code in self._codes
+                            and item.financial.report_date < item.source_notice_at.date()}
+        if self._refresh_corrections:
+            self._targets = {code: item for code, item in self._latest.items()
+                             if item.missing_fields or (*item.business_key, item.record_hash) in self._proved}
+            self._correction_codes.clear()
+            self._correction_versions.clear()
+            rows = connection.run("""SELECT c.code,d.title,d.source_key,d.record_hash
+                FROM disclosures d JOIN disclosure_codes c ON c.disclosure_id=d.id
+                WHERE d.source='cninfo' AND d.kind='announcement' AND d.title LIKE '%年%报%告%'
+                AND d.published_at BETWEEN ? AND ?
+                AND (SELECT COUNT(*) FROM disclosure_codes m WHERE m.disclosure_id=d.id)=1""",
+                ((self._scope.cutoff.date() - timedelta(days=365)).isoformat(), self._scope.cutoff.isoformat()))
+            for row in rows:
+                target = self._latest.get(row[0])
+                if target and IsCompanyFinancialCorrectionForPeriod(row[1], target.financial.report_date):
+                    self._targets[row[0]] = target
+                    self._correction_codes.add(row[0])
+                    self._correction_versions[row[2]] = row[3]
+            self._refresh_corrections = False
+        if not self._targets:
+            self._settled = True
+            return None
+        originals: set[str] = set()
+        corrections: set[tuple[str, str]] = set()
+        cutoff = self._scope.cutoff
+        pending_body = False
+        rows = connection.run("""
+            SELECT d.*, c.code FROM json_each(?) selected
+            CROSS JOIN disclosure_codes c ON c.code=selected.value CROSS JOIN disclosures d ON d.id=c.disclosure_id
+            WHERE d.source='cninfo' AND d.kind='announcement' AND d.published_at BETWEEN ? AND ?
+              AND (SELECT COUNT(*) FROM disclosure_codes m WHERE m.disclosure_id=d.id)=1
+            ORDER BY d.published_at DESC, d.source_key""",
+            (json.dumps(tuple(self._targets)), (cutoff.date() - timedelta(days=365)).isoformat(), cutoff.isoformat()))
+        for row in rows:
+            target = self._targets[row["code"]]
+            code, period = target.business_key
+            original = IsCompanyFinancialOriginal(row["title"], period)
+            correction = IsCompanyFinancialCorrectionForPeriod(row["title"], period)
+            if not (original or correction) or row["published_at"][:10] <= period.isoformat():
+                continue
+            item = DecodeCompanyDisclosure(row)
+            proved = self._proved.get((code, period, target.record_hash))
+            if original and item != proved and item.published_at.date() != target.source_notice_at.date():
+                continue
+            if not target.missing_fields and item != proved:
+                if code not in self._correction_codes:
+                    continue
+                if original and not CompanyFinancialRevisionWindow(connection, code, period, cutoff):
+                    continue
+            if original:
+                originals.add(code)
+            if correction:
+                corrections.add((code, item.published_at.date().isoformat()))
+            if not row["body_checked"]:
+                if can_process(item):
+                    return item
+                pending_body = True
+            elif not row["body_retained"]:
+                self.unavailable = True
+        for target in self._targets.values():
+            if not target.missing_fields:
+                if target.financial.code not in originals:
+                    self.unavailable = True
+                continue
+            code, period = target.business_key
+            anchors = []
+            if code not in originals:
+                anchors.append(target.source_notice_at)
+            updated = target.source_updated_at
+            if (updated is not None and updated.date() > target.source_notice_at.date()
+                and (code, updated.date().isoformat()) not in corrections):
+                anchors.append(updated)
+            for anchor in anchors:
+                if not cutoff.date() - timedelta(days=365) <= anchor.date() <= cutoff.date():
+                    self.unavailable = True
+                    continue
+                work = CompanyFinancialDirectoryLookup(CompanyFinancialReportRequest(code, period, anchor), target.record_hash)
+                if connection.run("SELECT 1 FROM company_source_task WHERE scope=? AND family='financial_directory_failure' AND task=?",
+                                  (self._scope_id, work.identity)).fetchone() is not None:
+                    self.unavailable = True
+                    continue
+                if connection.run("SELECT 1 FROM company_source_task WHERE scope=? AND family='financial_directory' AND task=?",
+                                  (work.query_scope(cutoff), work.identity)).fetchone() is None:
+                    return work
+                self.unavailable = True
+        self._settled = not pending_body
+        return None
+
+
+__all__ = ["CompanyFinancialDirectoryLookup", "CompanyFinancialDocumentWork"]

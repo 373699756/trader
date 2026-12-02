@@ -19,7 +19,11 @@ from typing import Literal, cast
 from urllib.parse import parse_qsl, urlencode
 from zoneinfo import ZoneInfo
 
-from trader.download.domain.company_financial_report import CompanyFinancialReportRequest, IsCompanyFinancialReportTitle
+from trader.download.application.company_failures import IsTransientCompanyFailure
+from trader.download.domain.company_financial_report import CompanyFinancialReportRequest
+from trader.download.infra.company_financial_publication import (
+    IsCompanyFinancialCorrectionForPeriod, IsCompanyFinancialDirectoryEvidence, IsCompanyFinancialOriginal,
+)
 from trader.download.domain.company_evidence import (
     COMPANY_DOCUMENT_OCR_REQUIRED,
     CompanyDocumentExtraction,
@@ -149,7 +153,7 @@ class CninfoMarketDisclosureSource:
         page = self.fetch(replace(partition, query=DisclosureQuery(_plate(request.code), members)))
         rows = list(page.rows)
         pages = 1
-        while page.has_more and request.report_date.month == 9 and pages < 3:
+        while page.has_more and pages < 3:
             following = self.fetch(replace(partition, query=DisclosureQuery(_plate(request.code), members), page=pages + 1))
             if following.total != page.total or {row.identity for row in rows}.intersection(row.identity for row in following.rows):
                 raise CompanyInputValidationFailure("company_financial_report_directory_changed")
@@ -158,8 +162,11 @@ class CninfoMarketDisclosureSource:
             pages += 1
         if page.has_more:
             raise CompanyInputValidationFailure("company_annual_report_directory_limit")
+        if len(rows) != page.total or len({row.identity for row in rows}) != len(rows):
+            raise CompanyInputValidationFailure("company_financial_report_directory_changed")
         return tuple(item for item in rows if item.codes == (request.code,)
-                     and item.published_at <= observed_at and IsCompanyFinancialReportTitle(item.title, request.report_date))
+                     and item.published_at <= observed_at and (IsCompanyFinancialOriginal(item.title, request.report_date)
+                     or IsCompanyFinancialCorrectionForPeriod(item.title, request.report_date)))
 
     @CompanySourceOperation
     def split_queries(self, partition: DisclosurePartition) -> tuple[DisclosureQuery, ...]:
@@ -267,7 +274,9 @@ class CninfoMarketDisclosureSource:
                 self._check_cancelled()
                 return response
             except (HttpError, CompanySourceFailure) as exc:
-                if isinstance(exc, CompanySourceFailure) and exc.status_code not in {408, 500, 502, 503, 504}:
+                if isinstance(exc, CompanySourceFailure) and (
+                    exc.category != "http_error" or not IsTransientCompanyFailure(exc)
+                ):
                     raise
                 if (
                     isinstance(exc, HttpError)
@@ -325,7 +334,7 @@ class CninfoMarketDisclosureSource:
 
     def _report_policies(self, item: Disclosure) -> tuple[str, str, str]:
         policy = self._document_policies
-        if _quarterly_layout(item):
+        if _financial_layout(item):
             return _layout_policy(policy.standard), policy.ocr, _layout_policy(policy.limits)
         return policy.standard, policy.ocr, policy.limits
 
@@ -441,7 +450,7 @@ class CninfoMarketDisclosureSource:
         if reserve is None:
             raise ValueError("company_document_reservations_required")
         with self._raw_files.reserve(local.directory, reserve, analysis=True):
-            result = self._analyze_document(local, route, page_progress=page_progress, layout=_quarterly_layout(item))
+            result = self._analyze_document(local, route, page_progress=page_progress, layout=_financial_layout(item))
             self._raw_files.save_result(item, result)
             return result
 
@@ -707,8 +716,9 @@ def _parse_disclosure(row: object, partition: DisclosurePartition) -> Disclosure
     )
 
 
-def _quarterly_layout(item: Disclosure) -> bool:
-    return item.kind == "announcement" and re.search(r"20[0-9]{2}年(?:第三季度|三季度|三季)报告", "".join(item.title.split())) is not None
+def _financial_layout(item: Disclosure) -> bool:
+    return item.kind == "announcement" and (IsCompanyFinancialDirectoryEvidence(item.title)
+        or re.search(r"20[0-9]{2}年(?:第三季度|三季度|三季)报告", "".join(item.title.split())) is not None)
 
 
 def _layout_policy(policy: str) -> str:

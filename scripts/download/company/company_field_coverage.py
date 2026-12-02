@@ -14,6 +14,7 @@ from scripts.core.contracts import ToolOutcome
 from scripts.core.paths import PROJECT_ROOT
 from scripts.download.company.company_column_coverage import CompanyColumnCoverage, ReadCompanyColumnCoverage
 from scripts.download.company.company_field_workbook import WriteCompanyFieldWorkbook
+from scripts.download.company.company_pledge_register_audit import AuditPledgeRegister, PledgeRegisterAudit, PledgeRegisterFiles
 from scripts.download.company.company_source_qualification import ReadCompanyFinancialPages
 from trader.download.application.company_financial_producer import ResolveCompanyFinancialScoringQuery
 from trader.download.domain.company_events import CompanyDataState, CompanyRiskType
@@ -56,6 +57,7 @@ class CompanyFieldReport:
     events: tuple[EventFieldCoverage, ...]
     missing_financial: tuple[tuple[str, tuple[str, ...]], ...]
     columns: tuple[CompanyColumnCoverage, ...]
+    pledge_register: PledgeRegisterAudit | None
 
 
 _FINANCIAL = {
@@ -119,7 +121,9 @@ def _formal_metrics(connection: SqliteConnection, population: set[str]) -> list[
     return metrics
 
 
-def ReadCompanyFieldReport(paths: DataPaths, observed_at: datetime) -> CompanyFieldReport:
+def ReadCompanyFieldReport(
+    paths: DataPaths, observed_at: datetime, pledge_files: PledgeRegisterFiles | None = None,
+) -> CompanyFieldReport:
     """Capture a stable read of the latest journal population, supplier inputs and formal publication."""
     for path in (paths.company_sync, paths.company_sources, paths.company):
         if not path.is_file():
@@ -143,6 +147,7 @@ def ReadCompanyFieldReport(paths: DataPaths, observed_at: datetime) -> CompanyFi
                 CompanySyncFamily.FINANCIAL, plans[CompanySyncFamily.FINANCIAL]))
         stocks = set(codes)
         with SqliteTransaction(source):
+            pledge_register = AuditPledgeRegister(pledge_files, source, scope.identity, stocks, scope.cutoff) if pledge_files else None
             financial_scope, pages = ReadCompanyFinancialPages(source, query, scope)
             reports = ReadRoundLatestCompanyFinancialObservations(source, financial_scope)
             ratios: dict[str, set[str]] = defaultdict(set)
@@ -190,7 +195,7 @@ def ReadCompanyFieldReport(paths: DataPaths, observed_at: datetime) -> CompanyFi
         if versions != tuple(c.run("PRAGMA data_version").require_one()[0] for c in connections):
             raise ValueError("读取期间公司库发生提交，请重新运行以生成同一快照的统计")
     return CompanyFieldReport(round_id, scope.cutoff, observed_at, identity.content_hash.hex(), len(codes),
-                              tuple(metrics), events, tuple(missing), columns)
+                              tuple(metrics), events, tuple(missing), columns, pledge_register)
 
 
 def Run(action_identity: str, arguments: list[str]) -> ToolOutcome:
@@ -199,20 +204,33 @@ def Run(action_identity: str, arguments: list[str]) -> ToolOutcome:
     parser = argparse.ArgumentParser(description="只读统计本轮公司字段和适用股票的缺值情况，导出 Excel。", allow_abbrev=False)
     parser.add_argument("--runtime-config", type=Path, default=PROJECT_ROOT / "config/runtime.json")
     parser.add_argument("--output", type=Path, help="新的 .xlsx 文件，默认写入配置的运行目录 reports/ 下。")
+    parser.add_argument("--pledge-register", type=Path, help="中登对应冻结质押日的单一股票质押比例周报原始工作簿。")
+    parser.add_argument("--pledge-capital", type=Path, help="同日东方财富 RPT_F10_EH_EQUITY 股本单页完整原始 JSON，须与中登周报同时提供。")
     args = parser.parse_args(arguments)
+    if (args.pledge_register is None) != (args.pledge_capital is None):
+        raise ValueError("质押核对应同时提供中登周报和股本原件")
+    pledge_files = PledgeRegisterFiles(args.pledge_register, args.pledge_capital) if args.pledge_register is not None else None
     settings = LoadRuntimeSettings(args.runtime_config.expanduser().resolve())
     now = datetime.now(ZoneInfo("Asia/Shanghai"))
     path = args.output or settings.runtime_dir / "reports" / f"公司字段缺值统计-{now:%Y%m%d-%H%M%S-%f}.xlsx"
     path = path.expanduser().absolute()
     if path.suffix.lower() != ".xlsx" or path.exists() or path.is_symlink():
         raise ValueError("请指定新的 .xlsx 文件路径")
-    report = ReadCompanyFieldReport(settings.data_paths, now)
+    report = ReadCompanyFieldReport(settings.data_paths, now, pledge_files)
     with TemporaryDirectory() as directory:
         staged = Path(directory) / "fields.xlsx"
         with staged.open("wb") as stream:
             WriteCompanyFieldWorkbook(stream, report)
         if not PublishImmutableFile(path, staged):
             raise FileExistsError(path)
-    return ToolOutcome(0, {"status": "passed", "workbook": str(path), "cutoff": report.cutoff.isoformat(),
+    result: dict[str, object] = {"status": "passed", "workbook": str(path), "cutoff": report.cutoff.isoformat(),
         "stocks": report.population, "stocks_with_missing_financials": len(report.missing_financial),
-        "physical_columns": len(report.columns)})
+        "physical_columns": len(report.columns)}
+    if audit := report.pledge_register:
+        result["pledge_register"] = {"day": audit.day.isoformat(), "register_stocks": audit.register_stocks,
+            "capital_records": audit.capital_records, "observed_stocks": audit.observed_stocks,
+            "register_observations": audit.register_observations, "matching_ratios": audit.matching_ratios,
+            "zero_ratios_with_positive_register_balance": audit.zero_ratios_with_balance,
+            "compared_stocks": len(audit.rows), "matching_denominators": audit.matching_denominators,
+            "exact_pledged_shares_proved": 0}
+    return ToolOutcome(0, result)

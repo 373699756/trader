@@ -18,6 +18,12 @@ COMPANY_FINANCIAL_REPORT_FIELDS: tuple[CompanyFinancialReportField, ...] = (
     "basic_eps", "roe_pct", "core_profit_growth_pct", "revenue_growth_pct",
 )
 _TITLE = r"(20[0-9]{2})年(?:第三季度|三季度|三季)报告(?:全文|正文)?$"
+_PERIOD_TITLE = re.compile(r"(20[0-9]{2})年(第一季度|一季度|一季|半年度|中期|年度|度)报告(?:全文|正文)?$")
+_PERIOD_MENTION = re.compile(r"(20[0-9]{2})年(第一季度|一季度|一季|半年度|中期|第三季度|三季度|三季|年度|度)报告")
+_PERIOD_END = {
+    "第一季度": (3, 31), "一季度": (3, 31), "一季": (3, 31), "半年度": (6, 30), "中期": (6, 30),
+    "第三季度": (9, 30), "三季度": (9, 30), "三季": (9, 30), "年度": (12, 31), "度": (12, 31),
+}
 _HEADING = r"主要会计数据和财务指标"
 _END = r"[（(][二三][）)]\s*非经常性损益"
 _CELL = r"(?:[-+]?[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?[%％]?|[-—－]{1,2}|/|不适用|(?:增加|减少)\s*[-+]?[0-9.]+\s*(?:个(?:百(?:分(?:点)?)?)?)?)"
@@ -53,7 +59,7 @@ class CompanyFinancialReportRequest:
 
     def __post_init__(self) -> None:
         EvidenceMarket(self.code)
-        if ((self.report_date.month, self.report_date.day) not in {(9, 30), (12, 31)}
+        if ((self.report_date.month, self.report_date.day) not in {(3, 31), (6, 30), (9, 30), (12, 31)}
             or self.disclosed_at.utcoffset() is None or self.report_date >= self.disclosed_at.date()):
             raise ValueError("company_financial_report_request_invalid")
 
@@ -76,21 +82,35 @@ class CompanyFinancialReport:
 
 
 def IsCompanyFinancialReportTitle(title: str, report_date: date) -> bool:
-    compact = "".join(title.split())
-    if report_date.month == 12:
-        return re.search(rf"{report_date.year}年年度报告", compact) is not None
-    return re.search(rf"{report_date.year}年(?:第三季度|三季度|三季)报告", compact) is not None
+    """Bind an original or correction to the one issuer report period it names."""
+    normalized = "".join(title.split())
+    return (CompanyFinancialTitlePeriods(normalized) == {report_date}
+        and not re.search(r"(?<!\d)20\d{2}(?!\d)|(?:季度|年度|中期|[一三]季)报告", _PERIOD_MENTION.sub("", normalized))
+        and not re.search(r"摘要|英文|问询|回复|意见|审议|提示|预约|延期|编制|责任制度", normalized))
+
+
+def CompanyFinancialTitlePeriods(title: str) -> frozenset[date]:
+    return frozenset(date(int(match[1]), *_PERIOD_END[match[2]]) for match in _PERIOD_MENTION.finditer("".join(title.split())))
 
 
 def ExtractCompanyFinancialReport(document: CompanyDocument) -> CompanyFinancialReport | None:
     """Read supported four-column layout text; native column streams stay unsupported."""
     title = "".join(document.disclosure.title.split())
     matched = re.search(_TITLE, title)
-    if (matched is None or not document.checked or document.terminal_failure
+    if (not document.checked or document.terminal_failure
         or document.disclosure.kind != "announcement" or document.disclosure.source not in {"cninfo", "sse", "szse", "bse"}
         or len(document.disclosure.codes) != 1 or any(word in title for word in ("修订", "更正", "英文", "取消"))
         or not _issuer_matches(document)):
         return None
+    if matched is None:
+        other = _PERIOD_TITLE.search(title)
+        if other is None:
+            return None
+        period = date(int(other[1]), *_PERIOD_END[other[2]])
+        header = "".join(document.text[:2500].split())
+        if period >= document.disclosure.published_at.date() or CompanyFinancialTitlePeriods(header) != {period}:
+            return None
+        return CompanyFinancialReport(document.disclosure.codes[0], period, ())
     year = int(matched[1])
     period = date(year, 9, 30)
     if (period >= document.disclosure.published_at.date()
@@ -267,6 +287,7 @@ __all__ = [
     "CompanyFinancialReport",
     "CompanyFinancialReportField",
     "CompanyFinancialReportState",
+    "CompanyFinancialTitlePeriods",
     "IsCompanyFinancialReportTitle",
     "ExtractCompanyFinancialReport",
 ]

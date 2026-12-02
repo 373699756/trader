@@ -602,7 +602,8 @@ def test_actual_http_status_controls_cooldown_and_only_same_cursor_clears_its_fa
     assert len(physical) == (3 if retry else 1) and clock[0] == (5 if retry else 0)
 
 
-def test_observed_old_transport_rejection_reopens_but_remains_distinct_from_an_unknown_attempt(tmp_path):
+@pytest.mark.parametrize("failure", ("http_transport_error", "http_599"))
+def test_observed_old_transport_rejection_reopens_but_remains_distinct_from_an_unknown_attempt(tmp_path, failure):
     journal, producers, budget, physical, _, transport = _resources(tmp_path)
     round_id = journal.begin(_SCOPE, tuple(item.plan for item in producers), max_source_calls=budget.max_source_calls)
     for producer in producers:
@@ -611,7 +612,7 @@ def test_observed_old_transport_rejection_reopens_but_remains_distinct_from_an_u
         if family is CompanySyncFamily.FINANCIAL:
             with transport:
                 transport.get("https://example.test/prior", timeout=1)
-            journal.finish(round_id, family, CompanySyncStepResult(False, False, failure="http_transport_error", gaps=("supplier_input_rejected",)))
+            journal.finish(round_id, family, CompanySyncStepResult(False, False, failure=failure, gaps=("supplier_input_rejected",)))
         else:
             journal.finish(round_id, family, CompanySyncStepResult(True, False, pending_count=0))
     assert not journal.can_refresh(round_id)

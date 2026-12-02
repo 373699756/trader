@@ -23,8 +23,10 @@ from trader.download.domain.company_facts import CompanyFacts
 from trader.download.domain.company_financial_admission import CompanyFinancialAdmission, CompanyFinancialRevisionProof
 from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
 from trader.download.domain.company_field_results import CompanyFieldConclusion
-from trader.download.domain.company_normalization import ApplyCompanyFinancialAdmission
+from trader.download.domain.company_normalization import ApplyCompanyFinancialAdmission, WithdrawCompanyFinancialValues
 from trader.download.domain.company_source_records import CompanyFinancialSourceObservation
+from trader.download.infra.company_financial_document_work import CompanyFinancialDocumentWork
+from trader.download.infra.company_financial_input_use import ReadUnusedCompanyFinancialInputs
 from trader.download.infra.company_financial_observations import ReadCompanyFinancialScoringObservations
 from trader.download.domain.company_sync import (
     CompanyLatestSnapshot, CompanySourceDownloadProgress, CompanySyncBudget, CompanySyncFamily, CompanySyncFamilyResult, CompanySyncPauseReason,
@@ -35,11 +37,16 @@ from trader.download.domain.company_unlock_notice import IsCompanyUnlockListingN
 from trader.download.infra.company_fact_rows import CompanyFactRowCache, ReadCompanyFactRows
 from trader.download.infra.company_announcement_preparation import ReadCompanyAnnouncementCoverage
 from trader.download.infra.company_document_link_rows import ReadCompanyDocumentLinks
-from trader.download.infra.company_facts_index import CompanyPublicationIdentity, ReadCompanyPublicationIdentity, SQLiteCompanyFactsIndex
+from trader.download.infra.company_facts_index import CompanyInputReceipt, CompanyPublicationIdentity, ReadCompanyPublicationIdentity, SQLiteCompanyFactsIndex
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash, PublishedCompanyFieldResults
 from trader.download.infra.company_field_result_rows import ReadCompanyFactsWithFieldResults
 from trader.download.infra.company_field_recovery import RegisterCompanyMaterialDependencies
-from trader.download.infra.company_financial_publication import CompanyFinancialAdmissionReceipts, PrepareCompanyFinancialAdmissions
+from trader.download.infra.company_financial_publication import (
+    CompanyAdmittedFinancialMaterials, CompanyFinancialAdmissionMatches, CompanyFinancialAdmissionNeedsReceipts,
+    FindCompanyFinancialRevisionConflict,
+    CompanyFinancialAdmissionReceipts, CompanyFinancialConfirmationCodes, IsCompanyFinancialDirectoryEvidence,
+    PrepareCompanyFinancialAdmissions,
+)
 from trader.download.infra.company_material_index import SQLiteCompanyMaterialIndex
 from trader.download.infra.company_normalized_index import CompanyNormalizationBaseline, SQLiteCompanyNormalizedIndex
 from trader.download.infra.company_sync_inputs import SQLiteCompanySyncInputs
@@ -253,10 +260,16 @@ class CompanySyncRuntime:
             self._publish_financial_scoring(selected, query, eligible_codes)
 
         fields = _FieldProducer(self, monotonic, eligible_codes, query)
+        def closed_reports() -> tuple[CompanyFinancialSourceObservation, ...] | None:
+            if self.normalized.cursor(query, scope.codes, scope.cutoff) is not None:
+                return None
+            return self.normalized.latest_financial_observations(query, scope.codes, scope.cutoff)
+
         announcements = CompanyAnnouncementProducer(self.inputs, self.material, self._official_source, scope,
             sqlite_policy=self._sqlite_policy, extraction_hash=self.facts.extraction_hash, io_budget=self._io_budget,
             current_codes=eligible_codes, configuration=self._document_configuration, policies=self._document_policies,
-            wall_clock=self._wall_clock, observe_download=self._observe_download, latest_only=latest_only)
+            wall_clock=self._wall_clock, observe_download=self._observe_download, latest_only=latest_only,
+            financial_documents=CompanyFinancialDocumentWork(closed_reports, eligible_codes, scope, self._financial_revision_proofs))
         annual = CompanyAnnualIncomeProducer(self.inputs, self._annual_source, annual_facts,
             current_codes=eligible_codes, observe_download=self._observe_download)
         producers: tuple[CompanySyncProducer, ...] = (
@@ -374,7 +387,8 @@ class CompanySyncRuntime:
                 sleeper=self._sleeper, transient_retry_seconds=(
                     self._document_configuration.document_transient_retry_seconds if self._document_configuration else None),
                 after_resume=publish_financial_scoring if self._wall_clock is not None else None,
-                family_needed=latest_family_needed if latest_only else None)
+                family_needed=latest_family_needed if latest_only else None,
+                financial_material_pending=lambda: announcements.financial_material_pending(scope))
         except CompanySyncInterrupted:
             return self._stopped(round_id, scope, budget, cancel_requested, monotonic)
         if population_gaps:
@@ -454,18 +468,40 @@ class CompanySyncRuntime:
         with self._session(self.facts.path, check=check, read_only=True) as formal, SqliteTransaction(formal):
             facts = ReadCompanyFactRows(formal, eligible_codes, row_cache=row_cache)
             publication = ReadCompanyPublicationIdentity(formal)
+            signed_material = CompanyAdmittedFinancialMaterials(formal)
         unlock_open = eligible.difference(fact.code for fact in facts if fact.unlock_state is CompanyDataState.COMPLETE)
         retained_unlock_codes: set[str] = set()
         financial_proofs = self._financial_revision_proofs
         identities = tuple(sorted({identity for fact in facts for event in fact.risk_events + fact.positive_events for identity in event.evidence_ids}
             | {review.evidence_id for fact in facts for review in fact.review_reasons if review.evidence_id is not None}
-            | {proof.original.identity for proof in financial_proofs if proof.original.codes[0] in eligible}))
+            | {proof.original.identity for proof in financial_proofs if proof.original.codes[0] in eligible}
+            | {key for code, key in signed_material if code in eligible}))
         with self._session(self.material.path, check=check, read_only=True) as raw, SqliteTransaction(raw):
+            unused_reports: frozenset[int] = frozenset()
+            complete = tuple(fact.code for fact in facts if fact.financial_state is CompanyDataState.COMPLETE)
+            if complete:
+                with self._session(self.facts.path, check=check, read_only=True) as formal, SqliteTransaction(formal):
+                    if ReadCompanyPublicationIdentity(formal) == publication:
+                        unused_reports = ReadUnusedCompanyFinancialInputs(raw, formal, complete, scope.cutoff,
+                            self.facts.extraction_hash, cancel_requested=self._io_budget.stopped if self._io_budget else None)
+            confirmation_codes = CompanyFinancialConfirmationCodes(raw, scope.cutoff) & eligible
             coverage = tuple(tuple(row) for row in raw.run(
-                "SELECT market,start_date,end_date FROM coverage "
+                "SELECT market,start_date,end_date,checked_at FROM coverage "
                 f"WHERE market IN ({','.join('?' for _ in markets)}) ORDER BY market,start_date,end_date",
                 markets,
             )) if markets else ()
+            confirmed = tuple(sorted(confirmation_codes | {code for code, _ in signed_material if code in eligible}))
+            for offset in range(0, len(confirmed), 128):
+                check()
+                batch = confirmed[offset:offset + 128]
+                rows = raw.run("""SELECT c.code,d.source,d.source_key,d.record_hash,d.body_hash,d.body_checked,d.body_retained,d.title,d.id
+                    FROM disclosure_codes c CROSS JOIN disclosures d ON d.id=c.disclosure_id
+                    WHERE d.kind='announcement' AND d.published_at BETWEEN ? AND ?
+                    AND c.code IN (""" + ",".join("?" for _ in batch) + ")",
+                    ((scope.cutoff.date() - timedelta(days=365)).isoformat(), scope.cutoff.isoformat(), *batch))
+                for row in rows:
+                    if row[8] not in unused_reports and IsCompanyFinancialDirectoryEvidence(row[7]):
+                        material.append((row[0], row[1], row[2], row[3], row[4].hex() if row[4] else None, row[5], row[6]))
             for offset in range(0, len(eligible_codes), 128):
                 check()
                 codes = eligible_codes[offset:offset + 128]
@@ -473,12 +509,14 @@ class CompanySyncRuntime:
                     CASE WHEN d.source='cninfo' AND d.body_checked=1 AND d.body_retained=1 THEN
                       EXISTS(SELECT 1 FROM document_extractions x WHERE x.disclosure_id=d.id AND x.record_hash=d.record_hash)
                       AND NOT EXISTS(SELECT 1 FROM disclosure_codes m WHERE m.disclosure_id=d.id AND m.code<>c.code)
-                    ELSE 0 END
+                    ELSE 0 END,d.id
                     FROM disclosure_codes c CROSS JOIN disclosures d ON d.id=c.disclosure_id
                     JOIN company_document_requirements required ON required.disclosure_id=d.id
                     WHERE d.kind='announcement' AND d.published_at>=? AND d.published_at<=?
                     AND c.code IN (""" + ",".join("?" for _ in codes) + ") ORDER BY c.code,d.source,d.source_key",
                     ((scope.cutoff.date() - timedelta(days=365)).isoformat(), scope.cutoff.isoformat(), *codes)):
+                    if row[9] in unused_reports:
+                        continue
                     material.append((row[0], row[1], row[2], row[3], row[4].hex() if isinstance(row[4], bytes) else None, row[5], row[6]))
                     if row[8] and row[0] in unlock_open and IsCompanyUnlockListingNotice(row[7]) and not CompanyDocumentNeedsReview(row[7]):
                         retained_unlock_codes.add(row[0])
@@ -495,7 +533,7 @@ class CompanySyncRuntime:
             unlock_observations = self._unlock_observations(scope, frozenset(retained_unlock_codes))
             if unlock_observations:
                 inputs += (unlock_observations,)
-        if financial_proofs:
+        if financial_proofs or confirmation_codes:
             query = financial_query or ResolveCompanyFinancialScoringQuery(scope.cutoff)
             inputs += (
                 self.normalized.financial_observation_watermark(query, scope.codes, scope.cutoff),
@@ -549,13 +587,13 @@ class CompanySyncRuntime:
         eligible = frozenset(eligible_codes)
         for ratio in self._unlock_observations(scope, eligible):
             unlock_by_code[ratio.code].append(ratio)
-        if self._financial_revision_proofs:
-            observations = self.normalized.latest_financial_observations(financial_query, scope.codes, scope.cutoff)
         with (
             self._session(self.material.path, check=check, read_only=True) as raw,
             self._session(self.facts.path, check=check, read_only=True) as formal,
             SqliteTransaction(raw), SqliteTransaction(formal),
         ):
+            if self._financial_revision_proofs or CompanyFinancialConfirmationCodes(raw, scope.cutoff) & eligible:
+                observations = self.normalized.latest_financial_observations(financial_query, scope.codes, scope.cutoff)
             marker = formal.run("SELECT rules_hash FROM company_field_proof_rule WHERE singleton=1").fetchone()
             published_rules_hash = marker[0] if marker is not None else None
             published = ReadCompanyPublicationIdentity(formal)
@@ -563,6 +601,7 @@ class CompanySyncRuntime:
             all_codes = tuple(sorted(set(eligible_codes) | {row[0] for row in formal.run("SELECT code FROM company_facts ORDER BY code")})) if revalidate else eligible_codes
             facts, published_fields = ReadCompanyFactsWithFieldResults(formal, all_codes, row_cache=row_cache)
             old = {fact.code: fact for fact in facts}
+            signed_codes = {code for code, _ in CompanyAdmittedFinancialMaterials(formal)}
             fields_by_code: dict[str, list[CompanyFieldConclusion]] = defaultdict(list)
             for field in published_fields:
                 fields_by_code[field.code].append(field)
@@ -575,7 +614,7 @@ class CompanySyncRuntime:
                     tuple(item for item in observations if item.financial.code in eligible), scope.cutoff,
                     read_document=self._read_document, check=check, revision_proofs=self._financial_revision_proofs):
                     admissions[admission.report.code] = admission
-            announcement_coverage = ReadCompanyAnnouncementCoverage(raw, eligible_codes, scope.cutoff, check)
+            announcement_coverage = ReadCompanyAnnouncementCoverage(raw, formal, eligible_codes, scope.cutoff, self.facts.extraction_hash, check)
             prepared = []
             for code in all_codes:
                 check()
@@ -587,7 +626,24 @@ class CompanySyncRuntime:
                     and any(item.code == fact.code and item.source_key in event.evidence_ids for item in recovered
                         for event in fact.risk_events + fact.positive_events if event.event_id == field.event_id) for field in current_fields)
                 proof = admissions.get(code)
-                admitted = ApplyCompanyFinancialAdmission(fact, proof, scope.cutoff) if proof is not None else fact
+                admitted = fact
+                if code in signed_codes:
+                    for report in dict.fromkeys((fact.financial, fact.latest_financial)):
+                        if report is None:
+                            continue
+                        disputed = FindCompanyFinancialRevisionConflict(raw, formal, report, scope.cutoff)
+                        if disputed is not None:
+                            admitted = WithdrawCompanyFinancialValues(admitted, report, disputed.original_key, disputed.confirmed_fields, scope.cutoff)
+                receipts: tuple[CompanyInputReceipt, ...] = ()
+                if proof is not None:
+                    admitted = ApplyCompanyFinancialAdmission(admitted, proof, scope.cutoff)
+                    current = next((r for r in (admitted.financial, admitted.latest_financial)
+                        if r is not None and r.report_date == proof.report.report_date), None)
+                    if CompanyFinancialAdmissionMatches(proof, current):
+                        if CompanyFinancialAdmissionNeedsReceipts(formal, proof, self.facts.extraction_hash):
+                            receipts = CompanyFinancialAdmissionReceipts(proof, extraction_hash=self.facts.extraction_hash, published_at=scope.cutoff)
+                        admitted = replace(admitted, review_reasons=tuple(r for r in admitted.review_reasons if not (
+                            r.scope == "financial" and r.reason_code == "revision_pending" and r.evidence_id == proof.revision.original.identity)))
                 item = PrepareCompanyIssuerInputs(raw, formal, admitted, cutoff=scope.cutoff,
                     extraction_hash=self.facts.extraction_hash, event_policy=self._event_policy,
                     read_document=self._read_document, check=check, revalidate=revalidate or needs_recovery_reproof, correct_measurements=code in eligible,
@@ -595,8 +651,7 @@ class CompanySyncRuntime:
                     annual_incomes=annuals, unlock_observations=tuple(unlock_by_code.get(code, ())),
                     field_rules_hash=rules_hash, announcement_coverage=announcement_coverage.get(code),
                     published_fields=PublishedCompanyFieldResults(code, published_rules_hash, published.extraction_hash if published else None, tuple(current_fields)))
-                if proof is not None and admitted != fact:
-                    receipts = CompanyFinancialAdmissionReceipts(proof, extraction_hash=self.facts.extraction_hash, published_at=scope.cutoff)
+                if receipts:
                     item = replace(item, receipts=(*item.receipts, *receipts))
                 prepared.append(item)
         changed = self.normalized.publish_prepared(all_codes, tuple(item.facts for item in prepared),

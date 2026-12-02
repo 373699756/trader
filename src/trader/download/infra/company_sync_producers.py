@@ -5,7 +5,7 @@ from collections.abc import Callable
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from datetime import timedelta
+from datetime import date, timedelta
 
 from trader.download.application.company_sync import CompanyDirectoryResponseReceipt
 from trader.download.application.company_failures import CompanyFailureCode
@@ -21,16 +21,19 @@ from trader.download.domain.company_evidence import (
 from datetime import datetime
 from trader.download.domain.company_sync import (
     CompanyDisclosureDownloadProgress, CompanyDocumentDownloadProgress, CompanyDocumentDownloadTarget,
-    CompanyDownloadIssue, CompanyDownloadOperation, CompanyPledgeSnapshotProgress,
+    CompanyDownloadIssue, CompanyDownloadOperation, CompanyPledgeSnapshotProgress, CompanyUnusedReportProgress,
     CompanySourceDownloadProgress, CompanyStructuredDownloadProgress,
     CompanySyncFamily, CompanySyncPhasePlan, CompanySyncPhaseState, CompanySyncRoundScope, CompanySyncStepResult,
 )
 from trader.download.domain.company_unlock_notice import IsCompanyUnlockListingNotice, IsCompanyUnlockListingRevision
+from trader.download.domain.download_failure import DownloadValidationFailure
 from trader.download.infra.company_disclosure_source import DecodeCninfoDirectoryResponse
 from trader.download.infra.company_disclosure_queries import DISCLOSURE_PAGE_DRIFT
 from trader.download.infra.company_fact_inputs import CompanyCoverageComplete, DecodeCompanyDisclosure
+from trader.download.infra.company_financial_input_use import CompanyFinancialOnlyReportPeriod, ReadUnusedCompanyFinancialInputs
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
 from trader.download.infra.company_field_recovery import ReadCompanyFieldRecovery, ReadRequiredCompanyMaterialDependencies
+from trader.download.infra.company_financial_document_work import CompanyFinancialDirectoryLookup, CompanyFinancialDocumentWork
 from trader.download.infra.company_material_index import SQLiteCompanyMaterialIndex
 from trader.download.infra.company_raw_files import CompanyRawCapacityError
 from trader.download.infra.company_sync_inputs import CompanyRecoveredInput, SQLiteCompanySyncInputs
@@ -128,6 +131,7 @@ class CompanyAnnouncementProducer:
         wall_clock: Callable[[], datetime] | None = None,
         observe_download: Callable[[CompanySourceDownloadProgress], None] | None = None,
         latest_only: bool = False,
+        financial_documents: CompanyFinancialDocumentWork | None = None,
     ) -> None:
         self._inputs, self._material, self._source, self._sqlite_policy = inputs, material, source, sqlite_policy
         self._extraction_hash = extraction_hash
@@ -137,6 +141,7 @@ class CompanyAnnouncementProducer:
         self._next_retry: datetime | None = None
         self._observe_download = observe_download
         self._latest_only = latest_only
+        self._financial_documents = financial_documents
         self._latest_windows: tuple[DisclosurePartition, ...] = ()
         self._latest_coverage_recorded = False
         self._unread_latest_document = False
@@ -288,9 +293,6 @@ class CompanyAnnouncementProducer:
                 if row is None or not isinstance(row["payload_hash"], bytes) or len(row["payload_hash"]) != 32:
                     continue
                 item = DecodeCompanyDisclosure(row)
-                if self._latest_only and all(item.published_at.date() < w.start for w in self._latest_windows
-                                             if w.market == EvidenceMarket(dependency.code)) and self._source.document_payload_hash(item) is None:
-                    continue
                 retry = self._material.document_retry(item, self._policies.standard)
                 if retry is not None and retry.failure != COMPANY_DOCUMENT_OCR_REQUIRED and self._cooling(retry.failure, retry.retry_after):
                     self._unread_latest_document = True
@@ -307,7 +309,7 @@ class CompanyAnnouncementProducer:
                         deferred = required
         return deferred
 
-    def _work(self, scope: CompanySyncRoundScope) -> _RequiredDocument | _NewDocument | DisclosurePartition | None:
+    def _work(self, scope: CompanySyncRoundScope) -> _RequiredDocument | _NewDocument | DisclosurePartition | CompanyFinancialDirectoryLookup | None:
         self._next_retry = None
         self._unread_latest_document = False
         self.freeze_latest_window(scope)
@@ -319,14 +321,47 @@ class CompanyAnnouncementProducer:
         if turn == "directory":
             return partition
         fresh = self._new_document(scope, priority_only=partition is not None or required is not None, prefer_unlock=turn == "unlock")
+        if fresh is not None and turn == "risk" and _risk_priority(fresh.title):
+            return _NewDocument(fresh, partition)
+        financial = self._financial_material(scope)
+        if financial is not None:
+            return _NewDocument(financial, partition) if isinstance(financial, Disclosure) else financial
         if fresh is not None:
             return _NewDocument(fresh, partition)
         return partition if partition is not None else required
+
+    def financial_material_pending(self, scope: CompanySyncRoundScope) -> bool:
+        return self._financial_material(scope) is not None
+
+    def _financial_material(self, scope: CompanySyncRoundScope) -> Disclosure | CompanyFinancialDirectoryLookup | None:
+        if self._financial_documents is None or self._policies is None or self._wall_clock is None:
+            return None
+        if self._financial_documents.settled:
+            self._unread_latest_document |= self._financial_documents.unavailable
+            return None
+        policies = self._policies
+        def can_process(item: Disclosure) -> bool:
+            retry = self._material.document_retry(item, policies.standard)
+            if retry is None or retry.failure == COMPANY_DOCUMENT_OCR_REQUIRED:
+                return True
+            if (self._cooling(retry.failure, retry.retry_after)
+                or (retry.failure == "access_denied" or not IsTransientCompanyDocumentFailure(retry.failure))
+                and self._inputs.task_done(scope.identity, "new_announcement_document", CanonicalDigest((item, policies)))):
+                self._unread_latest_document = True
+                return False
+            return True
+        with self._session(self._material.path) as connection:
+            work = self._financial_documents.next_material(connection, can_process)
+            if self._financial_documents.unavailable:
+                self._unread_latest_document = True
+            return work
 
     def state(self, scope: CompanySyncRoundScope) -> CompanySyncPhaseState:
         if not self._initialized(scope):
             return CompanySyncPhaseState(CanonicalDigest("initialize"), False)
         work = self._work(scope)
+        if isinstance(work, CompanyFinancialDirectoryLookup):
+            return CompanySyncPhaseState(work.identity, True)
         if isinstance(work, _RequiredDocument):
             payload_hash = self._source.document_payload_hash(work.disclosure)
             can_download = work.disclosure.codes[0] in self._current_codes and payload_hash is None
@@ -361,6 +396,8 @@ class CompanyAnnouncementProducer:
         self._emit_download(CompanyDownloadOperation(self._plan.family, "announcement_recover", partition))
         if not self._material.recover_directory_page(partition, page, scope.cutoff, receipt.state_hash):
             return None
+        if self._financial_documents is not None:
+            self._financial_documents.observe_directory(page.rows, window_changed=not page.has_more)
         if self._observe_download is not None:
             # The saved request carries the page number but only the material
             # index knows the accepted prefix of an intermediate recovered page.
@@ -387,6 +424,27 @@ class CompanyAnnouncementProducer:
             self._inputs.complete_task(scope.identity, "announcements", task, 0, CanonicalDigest(windows))
             return CompanySyncStepResult(False, True)
         work = self._work(scope)
+        if isinstance(work, CompanyFinancialDirectoryLookup):
+            operation = CompanyDownloadOperation(self._plan.family, "financial_directory", work.request)
+            self._emit_download(operation)
+            try:
+                rows = self._source.financial_reports(work.request, observed_at=scope.cutoff)
+            except (CompanyInputValidationFailure, CompanySourceFailure, DownloadValidationFailure) as exc:
+                code = CompanyFailureCode(exc)
+                if code != "access_denied" and IsTransientCompanyDocumentFailure(code):
+                    raise
+                self._inputs.complete_task(scope.identity, "financial_directory_failure", work.identity, 0, CanonicalDigest(code))
+                self._emit_download(CompanyDownloadIssue(operation, code, material_accepted=False, action="defer"))
+                return CompanySyncStepResult(False, True, source_calls=1, failure=code, gaps=("financial_original_directory_unverified",))
+            if rows:
+                self._material.register_disclosures(rows)
+                if self._financial_documents is not None:
+                    self._financial_documents.observe_directory(rows)
+            self._inputs.complete_task(work.query_scope(scope.cutoff), "financial_directory", work.identity, len(rows), CanonicalDigest(rows))
+            partition = self._partition(scope)
+            if partition is not None:
+                self._inputs.complete_announcement_turn(scope.identity, CanonicalDigest(partition), chose_unlock=True)
+            return CompanySyncStepResult(False, True, accepted_inputs=len(rows), source_calls=1)
         if isinstance(work, _NewDocument):
             result = self._accept_document(scope, work)
             if work.before_partition is not None:
@@ -412,6 +470,8 @@ class CompanyAnnouncementProducer:
                     self._emit_download(CompanyDownloadIssue(operation, code, material_accepted=False, action="defer", retry_at=retry_at))
                     return CompanySyncStepResult(False, True, failure=code, gaps=("announcement_directory_retry",))
                 raise
+            if self._financial_documents is not None:
+                self._financial_documents.observe_directory(page.rows, window_changed=not page.has_more)
             if partition.query is None and self._material.disclosure_queries(partition) == ():
                 complete = self._material.commit_query_coverage(partition, page, scope.cutoff)
                 if complete:
@@ -461,11 +521,14 @@ class CompanyAnnouncementProducer:
                 delay = max(0.0, (self._next_retry - self._wall_clock()).total_seconds())
                 return CompanySyncStepResult(False, True, gaps=("announcement_retry_pending",), deferred=True,
                     retry_after_seconds=delay)
+            financial_gaps = (("financial_original_unverified",)
+                if self._financial_documents is not None and self._financial_documents.unavailable else ())
             if self._latest_only:
                 # The annual cursor can still have work once today's inputs are exhausted.
                 gap = "latest_announcement_original_unverified" if self._unread_latest_document else "announcement_required_material_not_fully_verified"
-                return CompanySyncStepResult(False, True, deferred=True, gaps=(gap,))
-            return CompanySyncStepResult(True, False, pending_count=None, gaps=("announcement_required_material_not_fully_verified",))
+                return CompanySyncStepResult(False, True, deferred=True, gaps=(gap, *financial_gaps))
+            return CompanySyncStepResult(True, False, pending_count=None,
+                gaps=("announcement_required_material_not_fully_verified", *financial_gaps))
         if document.disclosure.codes[0] not in self._current_codes:
             self._inputs.complete_task(scope.identity, "announcements", "ineligible_document:" + _required_identity(document), 0, _required_identity(document))
             return CompanySyncStepResult(False, True, gaps=("population_members_became_ineligible",))
@@ -500,12 +563,12 @@ class CompanyAnnouncementProducer:
         scope_id = scope.identity
         unlock_window = (today.isoformat(), (today + timedelta(days=180)).isoformat())
         date_only_cutoff = scope.cutoff.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-        with self._session(self._material.path) as connection:
+        with self._session(self._material.path) as connection, SqliteTransaction(connection):
             starts = {w.market: w.start.isoformat() for w in self._latest_windows}
             revision = """EXISTS(SELECT 1 FROM company_material_dependencies m WHERE m.disclosure_id=d.id
                 AND m.code=c.code AND m.record_hash<>d.record_hash)"""
             projection = revision if self._latest_only else "0"
-            selection = "AND (d.published_at>=? OR revised)" if self._latest_only else ""
+            selection = "AND (d.published_at>=? OR revised OR d.title LIKE '%限售%')" if self._latest_only else ""
             bounds = (min(starts.values()),) if self._latest_only else ()
             rows = connection.run(f"""SELECT d.*,c.code,retry.failure AS retry_failure,retry.retry_at,{projection} AS revised FROM disclosures d
                 JOIN disclosure_codes c ON c.disclosure_id=d.id
@@ -520,20 +583,34 @@ class CompanyAnnouncementProducer:
             for row in rows:
                 if row["code"] not in current_codes:
                     continue
-                if self._latest_only and row["published_at"] < starts[EvidenceMarket(row["code"])] and not row["revised"]:
-                    continue
                 title = row["title"]
                 is_risk = _risk_priority(title)
                 is_unlock = _supplemental_unlock(title)
+                older = self._latest_only and row["published_at"] < starts[EvidenceMarket(row["code"])] and not row["revised"]
+                if older and not is_unlock:
+                    continue
                 if not is_risk and not is_unlock and (priority_only or other is not None):
                     continue
                 if is_unlock:
-                    if row["published_at"] == date_only_cutoff or connection.run("""SELECT 1 FROM company_ratio_observation
-                        WHERE scope=? AND component='unlock' AND code=? AND day BETWEEN ? AND ? AND ratio>0 LIMIT 1""",
-                        (scope_id, row["code"], *unlock_window)).fetchone() is None:
+                    days = connection.run("""SELECT day FROM company_ratio_observation
+                        WHERE scope=? AND component='unlock' AND code=? AND day BETWEEN ? AND ? AND ratio>0""",
+                        (scope_id, row["code"], *unlock_window)).fetchall()
+                    if row["published_at"] == date_only_cutoff or not days:
+                        continue
+                    if older and not (any(_mentions_unlock_day(title, date.fromisoformat(day[0])) for day in days)
+                                      or self._source.document_payload_hash(DecodeCompanyDisclosure(row)) is not None):
                         continue
                 if IsCompanyUnlockListingRevision(title) and not CompanyDocumentNeedsReview(title):
                     continue
+                if not self._latest_only and CompanyFinancialOnlyReportPeriod(title) is not None:
+                    with self._session(self._material.facts_path) as formal, SqliteTransaction(formal):
+                        unused = ReadUnusedCompanyFinancialInputs(
+                            connection, formal, (row["code"],), scope.cutoff, self._extraction_hash,
+                            cancel_requested=self._io_budget.stopped if self._io_budget is not None else None,
+                        )
+                    if row["id"] in unused:
+                        self._emit_download(CompanyUnusedReportProgress(row["source"], row["source_key"], row["record_hash"]))
+                        continue
                 item = DecodeCompanyDisclosure(row)
                 failure = row["retry_failure"]
                 if failure and failure != COMPANY_DOCUMENT_OCR_REQUIRED:
@@ -584,7 +661,7 @@ class CompanyAnnouncementProducer:
                 if rejection is not None:
                     self._emit_download(CompanyDownloadIssue(operation, rejection, material_accepted=False, action="stop"))
                     return CompanySyncStepResult(False, False, gaps=(rejection,), failure=rejection)
-            elif not self._material.commit_document(item, extraction, scope.cutoff):
+            elif not self._material.commit_document(item, extraction, self._wall_clock(), cutoff=scope.cutoff):
                 raise ValueError("company_announcement_material_changed")
         except (CompanyDocumentFailure, CompanySourceFailure) as failure:
             if isinstance(work, _RequiredDocument):
@@ -603,6 +680,8 @@ class CompanyAnnouncementProducer:
         self._emit_download(CompanyDocumentDownloadProgress(
             code=target.code, source=target.source, reused=not called, recovered=isinstance(work, _RequiredDocument), official_id=target.official_id,
         ))
+        if self._financial_documents is not None:
+            self._financial_documents.observe_directory((item,))
         return CompanySyncStepResult(False, True, accepted_inputs=1, source_calls=int(called))
 
     def _document_failure(
@@ -642,6 +721,12 @@ __all__ = ["CompanyRatioProducer", "CompanyAnnouncementProducer"]
 
 def _supplemental_unlock(title: str) -> bool:
     return IsCompanyUnlockListingNotice(title) and not CompanyDocumentNeedsReview(title)
+
+
+def _mentions_unlock_day(title: str, day: date) -> bool:
+    return any(value in title for value in (
+        day.isoformat(), f"{day.year}年{day.month}月{day.day}日", day.strftime("%Y年%m月%d日"),
+    ))
 
 
 def _risk_priority(title: str) -> bool:

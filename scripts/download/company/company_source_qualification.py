@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import re
 import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
@@ -20,8 +19,8 @@ from scripts.download.company.company_stock_fields import BuildStockFieldReport,
 from trader.download.application.company_financial_producer import ResolveCompanyFinancialScoringQuery
 from trader.download.domain.company_evidence import CompanyDocument, CompanyLatestFinancialQuery, StructuredCompanyQuery
 from trader.download.domain.company_events import CompanyDataState
-from trader.download.domain.company_financial_report import ExtractCompanyFinancialReport, IsCompanyFinancialReportTitle
-from trader.download.domain.company_source_records import CompanyFinancialMarketPrefix, CompanyFinancialSourceObservation
+from trader.download.domain.company_financial_admission import ReadCompanyOriginalFinancialValues
+from trader.download.domain.company_source_records import CompanyFinancialMarketPrefix, CompanyFinancialSourceObservation, CompanyFinancialSourceValues
 from trader.download.domain.company_sync import CompanySyncFamily, CompanySyncPhasePlan, CompanySyncRoundScope
 from trader.download.infra.company_document_files import CompanyDocumentFiles
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
@@ -29,7 +28,7 @@ from trader.download.infra.company_facts_index import ReadCompanyPublicationIden
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
 from trader.download.infra.company_facts_protocol import DATA_STATES
 from trader.download.infra.company_financial_observations import ReadRoundCompanyFinancialObservations
-from trader.download.infra.company_financial_publication import CompanyFinancialReportValue
+from trader.download.infra.company_financial_publication import IsCompanyFinancialCorrectionForPeriod, IsCompanyFinancialOriginal
 from trader.download.infra.company_financial_series import CompanyLatestFinancialScope, ReadCompanyLatestFinancialSeries
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.serialization.sealing import PublishImmutable
@@ -42,8 +41,6 @@ from trader.recommendation.domain.market.research import LongResearchPolicy
 _MISSING_LIMIT = 128
 _MATERIAL_LIMIT = 8
 _GROUPS = ("neither", "deterioration_only", "loss_only", "both")
-_REVISION_MARKERS = ("更正", "修订", "重述", "更新")
-_ORIGINAL_TITLE = re.compile(r"报告(?:全文|正文)?$")
 _FINANCIAL_EVIDENCE = ("issuer_original", "first_disclosure", "issuer_revision_lineage", "market_population_coverage")
 _RATIO_EVIDENCE = ("exact_numerator", "same_basis_total_shares", "market_and_window_coverage", "absence_semantics")
 COMPANY_SOURCE_AUDIT_RETRY_REASONS = frozenset({
@@ -183,8 +180,6 @@ def _materials(
     check: Callable[[], None],
 ) -> tuple[tuple[_Material, ...], bool]:
     report = observation.financial
-    if report.report_date.month not in (9, 12):
-        return (), False
     rows = collected.run(
         """SELECT d.*,c.code
         FROM disclosures d JOIN disclosure_codes c ON c.disclosure_id=d.id
@@ -197,15 +192,12 @@ def _materials(
     for row in rows:
         check()
         compact = "".join(row["title"].split())
-        if "英文" in compact or not IsCompanyFinancialReportTitle(compact, report.report_date):
+        revision = IsCompanyFinancialCorrectionForPeriod(compact, report.report_date)
+        if "英文" in compact or not (revision or IsCompanyFinancialOriginal(compact, report.report_date)):
             continue
         disclosure = DecodeCompanyDisclosure(row)
         published_at = disclosure.published_at
-        revision = any(marker in compact for marker in _REVISION_MARKERS)
-        if not revision and (
-            _ORIGINAL_TITLE.search(compact) is None
-            or abs((published_at.date() - observation.source_notice_at.date()).days) > 1
-        ):
+        if not revision and abs((published_at.date() - observation.source_notice_at.date()).days) > 1:
             continue
         if len(known) == _MATERIAL_LIMIT:
             return tuple(known), True
@@ -223,18 +215,18 @@ def _materials(
                 body_status = "retained_text_unusable"
             else:
                 body_status = "exact_retained_text"
-                parsed = ExtractCompanyFinancialReport(CompanyDocument(disclosure, text, True))
-                if parsed is not None and parsed.code == report.code and parsed.report_date == report.report_date:
-                    for cell in parsed.cells:
-                        if cell.state != "numeric" or cell.value is None:
+                parsed = ReadCompanyOriginalFinancialValues(report, CompanyDocument(disclosure, text, True), compare_supplier=False)
+                if parsed is not None and not revision:
+                    for (field, source_value), (_, issuer_value) in zip(CompanyFinancialSourceValues(report),
+                        CompanyFinancialSourceValues(parsed), strict=True):
+                        if issuer_value is None:
                             continue
-                        source_value = CompanyFinancialReportValue(report, cell.field)
                         if source_value is None:
-                            numeric_candidates.append(cell.field)
+                            numeric_candidates.append(field)
                         else:
-                            compared.append(cell.field)
-                            if not math.isclose(source_value, cell.value, rel_tol=1e-9, abs_tol=1e-9):
-                                conflicting.append(cell.field)
+                            compared.append(field)
+                            if not math.isclose(source_value, issuer_value, rel_tol=1e-9, abs_tol=1e-9):
+                                conflicting.append(field)
         known.append(
             _Material(
                 disclosure.identity, disclosure.digest, published_at,

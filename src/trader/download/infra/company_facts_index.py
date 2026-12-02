@@ -34,9 +34,9 @@ from trader.download.infra.company_facts_protocol import (
     RequireCompanyTime,
 )
 from trader.download.infra.company_facts_schema import COMPANY_FACTS_SCHEMA
-from trader.download.infra.company_risk_adoption import (
-    COMPANY_RISK_ADOPTION, CompanyRiskAdoptionInputs, CompanyRiskAdoptionWitness, CompanyRiskAdoptionWitnessDigest,
-    ProjectCompanyRiskAdoptions, ReadCompanyRiskAdoptionTime, RestoreCompanyRiskAdoptionWitnesses,
+from trader.download.infra.company_evidence_adoption import (
+    COMPANY_FINANCIAL_ADOPTION, COMPANY_RISK_ADOPTION, CompanyEvidenceAdoptionInputs, CompanyEvidenceAdoptionWitness, CompanyEvidenceAdoptionWitnessDigest,
+    ProjectCompanyEvidenceAdoptions, ReadCompanyEvidenceAdoptionTime, RestoreCompanyEvidenceAdoptionWitnesses,
 )
 from trader.infra.sqlite_connection import (
     EnsureSqliteSchema,
@@ -184,9 +184,9 @@ class SQLiteCompanyFactsIndex:
         normalization: CompanyNormalizationCommit | None = None,
         field_rules_hash: bytes | None = None,
         document_links: Sequence[CompanyPublishedEvidenceLink] = (),
-        seed_witnesses: Sequence[CompanyRiskAdoptionWitness] = (),
+        seed_witnesses: Sequence[CompanyEvidenceAdoptionWitness] = (),
     ) -> CompanyFactsPublication:
-        if (any(item.policy_id.startswith(COMPANY_RISK_ADOPTION) for item in receipts)
+        if (any(item.policy_id.startswith((COMPANY_RISK_ADOPTION, COMPANY_FINANCIAL_ADOPTION)) for item in receipts)
             or seed_witnesses and (not self._seal_file or parent is not None or normalization is not None)):
             raise ValueError("company_risk_adoption_seed_scope_invalid")
         if field_rules_hash is not None and (not isinstance(field_rules_hash, bytes) or len(field_rules_hash) != 32):
@@ -252,13 +252,15 @@ class SQLiteCompanyFactsIndex:
             if parent is not None:
                 at = max(at, parent.published_at)
             if seed_witnesses:
-                RestoreCompanyRiskAdoptionWitnesses(connection, seed_witnesses)
+                RestoreCompanyEvidenceAdoptionWitnesses(connection, seed_witnesses)
                 at = max(at, *(witness.published_at for witness in seed_witnesses))
             if self._seal_file and parent is None and normalization is None:
-                ProjectCompanyRiskAdoptions(connection, facts, self.extraction_hash)
+                ProjectCompanyEvidenceAdoptions(connection, facts, self.extraction_hash)
             if normalization is not None:
-                pending = tuple(item for fact in facts for item in CompanyRiskAdoptionInputs(connection, fact, self.extraction_hash)
-                                if ReadCompanyRiskAdoptionTime(connection, item) is None)
+                receipt_codes = {r.code for r in receipts if r.policy_id.startswith("financial_revision_support:")} - fact_codes
+                proof_facts = (*facts, *ReadCompanyFactRows(connection, sorted(receipt_codes))) if receipt_codes else facts
+                pending = tuple(item for item in CompanyEvidenceAdoptionInputs(connection, proof_facts, self.extraction_hash)
+                                if ReadCompanyEvidenceAdoptionTime(connection, item) is None)
                 if pending:
                     if self._adoption_clock is None:
                         raise ValueError("company_risk_adoption_clock_required")
@@ -266,12 +268,11 @@ class SQLiteCompanyFactsIndex:
                     if stamp.utcoffset() is None or stamp < at:
                         raise ValueError("company_risk_adoption_time_invalid")
                     at = stamp
-                    policy = COMPANY_RISK_ADOPTION + normalization.scope
-                    adopted = tuple(CompanyInputReceipt("cninfo", item.source_key, item.code, item.record, item.signature,
-                        item.body, stamp, "field_attempted", policy) for item in pending)
+                    adopted = tuple(CompanyInputReceipt(item.source, item.source_key, item.code, item.record, item.signature,
+                        item.body, stamp, "field_attempted", item.policy + normalization.scope) for item in pending)
                     connection.run_many("INSERT INTO company_input_receipt VALUES(?,?,?,?,?,?,?,?,?)",
                         ((item.source, item.source_key, item.code, item.record_hash, item.extraction_hash, item.body_hash,
-                          EncodeCompanyTime(stamp), item.outcome, policy) for item in adopted))
+                          EncodeCompanyTime(stamp), item.outcome, item.policy_id) for item in adopted))
                     receipts = (*receipts, *adopted)
             connection.run(
                 "DELETE FROM company_evidence_ref WHERE id NOT IN (SELECT evidence_id FROM company_risk_evidence "
@@ -306,7 +307,7 @@ class SQLiteCompanyFactsIndex:
                     tuple(sorted(financial_observations, key=lambda item: (*item.business_key, item.record_hash))), at,
                 )
                 if seed_witnesses:
-                    identity_inputs = (*identity_inputs, CompanyRiskAdoptionWitnessDigest(seed_witnesses))
+                    identity_inputs = (*identity_inputs, CompanyEvidenceAdoptionWitnessDigest(seed_witnesses))
                 identity = bytes.fromhex(CanonicalDigest(identity_inputs))
                 _write_identity(connection, self.extraction_hash, at, identity)
             committed_identity = ReadCompanyPublicationIdentity(connection)

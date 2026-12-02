@@ -99,6 +99,7 @@ def RunCompanySyncRound(
     sleeper: Callable[[float], None] | None = None,
     transient_retry_seconds: float | None = None,
     family_needed: Callable[[CompanySyncFamily], bool] | None = None,
+    financial_material_pending: Callable[[], bool] | None = None,
 )->CompanySyncRoundResult:
     """Run bounded steps, retain accepted work and never reissue an unconfirmed request.
 
@@ -162,6 +163,10 @@ def RunCompanySyncRound(
                 completed = journal.completed_state(round_id, family)
                 state = producer.state(scope)
                 refresh = completed != state
+            if (family is CompanySyncFamily.ANNOUNCEMENTS and current is not None
+                and current.result.processed_scope_complete and not current.result.can_continue
+                and current.result.failure is None and current.unknown_attempts == 0 and financial_material_pending is not None):
+                refresh = refresh or financial_material_pending()
             if current is not None and not current.result.can_continue and not refresh and family is not pending_family:
                 if "source_budget_exhausted" not in current.result.gaps:
                     continue

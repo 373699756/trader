@@ -16,7 +16,7 @@ from trader.download.infra.company_field_publication import CompanyFieldProofRul
 from trader.download.infra.company_facts_index import CompanyInputReceipt, CompanyPublicationIdentity
 from trader.download.infra.company_facts_protocol import DecodeCompanyLabel, EVIDENCE_SOURCES, RequireCompanyTime
 from trader.download.infra.company_normalized_index import CompanyNormalizationBaseline, ReadCompanyNormalizationReceipts
-from trader.download.infra.company_risk_adoption import ProjectCompanyRiskAdoptions, ReadCompanyRiskAdoptionWitnesses
+from trader.download.infra.company_evidence_adoption import ProjectCompanyEvidenceAdoptions, ReadCompanyEvidenceAdoptionWitnesses
 from trader.download.infra.company_document_link_rows import ReadCompanyDocumentLinks
 from trader.download.infra.company_sync_preparation import PrepareCompanyIssuerInputs
 from trader.infra.sqlite_connection import SqliteConnection, SqliteConnectionOptions, SqliteSession, SqliteTransaction
@@ -102,8 +102,8 @@ def ReadCompanyResearchBaseline(
             prepared_links.extend(link for (_, key), link in links.items() if key in relevant)
         fields = tuple(sorted(revalidated, key=lambda item: (item.code, item.event_id, item.field)))
         receipts = ReadCompanyNormalizationReceipts(formal)
-        risk_adoptions = ReadCompanyRiskAdoptionWitnesses(formal)
-        consumer_facts = ProjectCompanyRiskAdoptions(formal, prepared_facts, original_identity.extraction_hash)
+        evidence_adoptions = ReadCompanyEvidenceAdoptionWitnesses(formal)
+        consumer_facts = ProjectCompanyEvidenceAdoptions(formal, prepared_facts, original_identity.extraction_hash)
         sources = tuple((row[0], DecodeCompanyLabel(EVIDENCE_SOURCES, row[1])) for row in formal.run("SELECT source_key,source FROM company_evidence_ref ORDER BY source_key"))
         if ReadCompanyResearchIdentity(formal) != original_identity:
             raise ValueError("company_normalized_replay_source_changed")
@@ -116,7 +116,7 @@ def ReadCompanyResearchBaseline(
             new_receipts.append(item)
     baseline = CompanyNormalizationBaseline(tuple(prepared_facts), fields, (*receipts, *new_receipts), sources,
         original_identity, CompanyFieldProofRulesHash(), tuple(sorted(prepared_links, key=lambda item: (item.code, item.source, item.link.evidence_id))),
-        risk_adoptions=risk_adoptions)
+        evidence_adoptions=evidence_adoptions)
     return CompanyResearchBaseline(baseline, original_fields, material_reads, consumer_facts)
 
 

@@ -20,6 +20,7 @@ from trader.download.infra.company_announcement_links import LinkCompanyAnnounce
 from trader.download.infra.company_fact_inputs import CompanyCoverageComplete, DecodeCompanyDisclosure
 from trader.download.infra.company_facts_index import CompanyInputReceipt
 from trader.download.infra.company_facts_protocol import EncodeCompanyTime
+from trader.download.infra.company_financial_input_use import ReadUnusedCompanyFinancialInputs
 from trader.download.infra.company_link_codec import DecodeCompanyLink
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import SqliteConnection
@@ -43,7 +44,8 @@ class CompanyAnnouncementCoverage:
 
 
 def ReadCompanyAnnouncementCoverage(
-    collected: SqliteConnection, codes: tuple[str, ...], cutoff: datetime, check: Callable[[], None],
+    collected: SqliteConnection, formal: SqliteConnection, codes: tuple[str, ...], cutoff: datetime,
+    extraction_hash: bytes, check: Callable[[], None],
 ) -> dict[str, CompanyAnnouncementCoverage]:
     """Count required missing bodies per issuer and reuse the market's exact range union in this transaction."""
     start = cutoff.date() - timedelta(days=365)
@@ -56,6 +58,7 @@ def ReadCompanyAnnouncementCoverage(
         covered[market] = CompanyCoverageComplete(ranges, start, cutoff.date())
     pending: Counter[str] = Counter()
     retained: set[str] = set()
+    unused = ReadUnusedCompanyFinancialInputs(collected, formal, codes, cutoff, extraction_hash, cancel_requested=None)
     for offset in range(0, len(codes), 128):
         check()
         batch = codes[offset:offset + 128]
@@ -65,12 +68,12 @@ def ReadCompanyAnnouncementCoverage(
             CROSS JOIN disclosures d ON d.id=c.disclosure_id
             WHERE c.code IN ({slots}) AND d.body_checked=1 AND d.body_retained=1 AND d.published_at<=?""",
             (*batch, cutoff.isoformat())))
-        for code, title in collected.run(f"""SELECT c.code,d.title FROM disclosure_codes c
+        for code, title, identity in collected.run(f"""SELECT c.code,d.title,d.id FROM disclosure_codes c
             CROSS JOIN disclosures d ON d.id=c.disclosure_id
             JOIN company_document_requirements required ON required.disclosure_id=d.id
             WHERE c.code IN ({slots}) AND d.kind='announcement' AND d.published_at>=? AND d.published_at<=?
             AND (d.body_checked=0 OR d.body_retained=0)""", (*batch, start.isoformat(), cutoff.isoformat())):
-            if CompanyDocumentNeedsReview(title) or not (IsCompanyUnlockListingNotice(title) or IsCompanyUnlockListingRevision(title)):
+            if identity not in unused and (CompanyDocumentNeedsReview(title) or not (IsCompanyUnlockListingNotice(title) or IsCompanyUnlockListingRevision(title))):
                 pending[code] += 1
     empty_input_identity = CanonicalDigest(((), cutoff))
     return {code: CompanyAnnouncementCoverage(pending[code], covered[market], code in retained, empty_input_identity)
@@ -87,7 +90,7 @@ def PrepareCompanyAnnouncements(
     """A source receipt validates its exact body, not risk population completeness."""
     check()
     if coverage is None:
-        coverage = ReadCompanyAnnouncementCoverage(collected, (previous.code,), cutoff, check)[previous.code]
+        coverage = ReadCompanyAnnouncementCoverage(collected, formal, (previous.code,), cutoff, extraction_hash, check)[previous.code]
     if not coverage.has_retained_material:
         normalized = NormalizeCompanyAnnouncementFacts(previous, (), cutoff, event_policy, candidates=(),
             pending_count=coverage.pending, directory_complete=coverage.directory_complete,

@@ -209,7 +209,7 @@ def _field_material_source(formal: SqliteConnection, code: str, scope: str, evid
         return formal.run(
             "SELECT 1 FROM company_input_receipt WHERE code=? AND source=? AND source_key=? "
             "AND outcome='field_attempted' AND (policy_id LIKE 'financial_source:%' "
-            "OR policy_id LIKE 'financial_issuer_original:%') LIMIT 1", (code, source, evidence_id),
+            "OR policy_id LIKE 'financial_issuer_original:%' OR policy_id LIKE 'financial_revision_support:%') LIMIT 1", (code, source, evidence_id),
         ).fetchone() is not None
     if scope not in {"risk", "positive"} or source not in EVIDENCE_SOURCES:
         return False
@@ -276,7 +276,7 @@ def RestoreCompanyMaterialDependencies(collected: SqliteConnection, formal: Sqli
                     sources.update(row[0] for row in formal.run(
                         "SELECT DISTINCT source FROM company_input_receipt WHERE code=? AND source_key=? "
                         "AND outcome='field_attempted' AND (policy_id LIKE 'financial_source:%' "
-                        "OR policy_id LIKE 'financial_issuer_original:%')", (code, evidence_id),
+                        "OR policy_id LIKE 'financial_issuer_original:%' OR policy_id LIKE 'financial_revision_support:%')", (code, evidence_id),
                     ))
                 if scope == "positive":
                     sources.update(row[0] for row in formal.run(

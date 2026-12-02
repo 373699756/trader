@@ -53,7 +53,7 @@ def _style(sheet: Worksheet, *, percent: tuple[int, ...] = (), height: int = 25)
 
 
 def WriteCompanyFieldWorkbook(stream: BinaryIO, report: CompanyFieldReport) -> None:
-    """Write the five coverage sheets to an already-open binary stream."""
+    """Write the coverage sheets to an already-open binary stream."""
     book = Workbook()
     book.remove(book["Sheet"])
     total = report.population
@@ -72,6 +72,24 @@ def WriteCompanyFieldWorkbook(stream: BinaryIO, report: CompanyFieldReport) -> N
         ("比例", "分母为零时，比例留空。"),
     ):
         guide.append(row)
+    if audit := report.pledge_register:
+        guide.append(("质押周报统计日", audit.day.isoformat()))
+        guide.append(("中登周报 SHA-256", audit.register_sha256))
+        guide.append(("东方财富股本原件 SHA-256", audit.capital_sha256))
+        guide.append(("质押核对", f"中登 {audit.register_stocks} 股，本轮有比例 {audit.observed_stocks} 股，交集 {audit.register_observations} 股，比例一致 {audit.matching_ratios} 股。同日股本样本 {audit.capital_records} 条，三方交集 {len(audit.rows)} 股。"))
+        guide.append(("显示为零的比例", f"本轮与中登同时显示 0.00% 且中登分列质押余额为正的股票有 {audit.zero_ratios_with_balance} 只。"))
+        guide.append(("质押核对时点", "周报统计日、股本生效日均为本轮质押日。股本只有披露日期，须早于轮次截止日。周报事后读取，未证明截止时可得。"))
+        guide.append(("已质押余额的精度", "中登分列的质押量以万股保留两位，精度为百股。精确已质押股数仍待核对。"))
+        pledge = _sheet(book, "质押原件核对", (("股票代码", 16), ("中登无限售质押（万股）", 27),
+            ("中登有限售质押（万股）", 27), ("中登A股总股本（万股）", 27), ("中登质押比例（%）", 24),
+            ("本轮质押比例（%）", 23), ("股本表总股本（股）", 25), ("股本表A股（股）", 25),
+            ("股本披露日", 18), ("股本公告标识", 32), ("核对结果", 57)))
+        for comparison in audit.rows:
+            pledge.append((comparison.code, float(comparison.registered.unrestricted), float(comparison.registered.restricted),
+                float(comparison.registered.capital), float(comparison.registered.ratio), float(comparison.stored_ratio),
+                comparison.total_shares, comparison.a_shares, comparison.notice_day.isoformat() if comparison.notice_day else None,
+                comparison.notice_id, comparison.result))
+        _style(pledge, height=32)
     _style(guide, height=38)
 
     main = _sheet(book, "来源与正式覆盖", (

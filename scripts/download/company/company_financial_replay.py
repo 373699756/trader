@@ -40,7 +40,7 @@ from trader.download.infra.company_facts_index import CompanyInputReceipt, SQLit
 from trader.download.infra.company_facts_protocol import RequireCompanyTime, DecodeCompanyLabel, EVIDENCE_SOURCES
 from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults
 from trader.download.infra.company_normalized_index import CompanyNormalizationBaseline, CompanyNormalizationBaselineDigest, SQLiteCompanyNormalizedIndex, ReadCompanyNormalizationReceipts
-from trader.download.infra.company_risk_adoption import ProjectCompanyRiskAdoptions, ReadCompanyRiskAdoptionWitnesses
+from trader.download.infra.company_evidence_adoption import ProjectCompanyEvidenceAdoptions, ReadCompanyEvidenceAdoptionWitnesses
 from trader.download.infra.company_document_link_rows import ReadCompanyDocumentLinks
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
 from trader.download.infra.company_financial_observations import ReadCommittedCompanyFinancialReports, ReadCompanyFinancialObservations
@@ -327,7 +327,7 @@ def AuditCompanyNormalizedRound(
         failed = str(exc)
     with SqliteSession(formal_writer.path, options, sqlite_policy=sqlite_policy) as formal:
         current_facts = ReadCompanyFactRows(formal, codes)
-        expected_consumer_facts = ProjectCompanyRiskAdoptions(formal, current_facts, baseline.identity.extraction_hash)
+        expected_consumer_facts = ProjectCompanyEvidenceAdoptions(formal, current_facts, baseline.identity.extraction_hash)
         current_fields = ReadCompanyFieldResults(formal, codes)
         identity = ReadCompanyPublicationIdentity(formal)
         current_receipts = tuple(CompanyInputReceipt(row[0], row[1], row[2], row[3], row[4], row[5], RequireCompanyTime(row[6]), row[7], row[8])
@@ -471,7 +471,7 @@ def AuditCompanyNormalizedSourceStability(
             sources = tuple((row[0],DecodeCompanyLabel(EVIDENCE_SOURCES,row[1])) for row in formal.run("SELECT source_key,source FROM company_evidence_ref ORDER BY source_key"))
             seed = normalized.run("SELECT baseline_digest,source_content_hash,field_rules_hash,complete FROM company_normalization_seed WHERE singleton=1").require_one()
             baseline = CompanyNormalizationBaseline(source_facts,normalized_fields,receipts,sources,source_identity,CompanyFieldProofRulesHash(),
-                ReadCompanyDocumentLinks(normalized, codes), risk_adoptions=ReadCompanyRiskAdoptionWitnesses(formal))
+                ReadCompanyDocumentLinks(normalized, codes), evidence_adoptions=ReadCompanyEvidenceAdoptionWitnesses(formal))
             bound = seed[0] == CompanyNormalizationBaselineDigest(baseline) and seed[1] == source_identity.content_hash and seed[2] == baseline.field_rules_hash and seed[3] == 1
             values_equal = tuple((item.code,item.event_id,item.field,item.value) for item in source_fields) == tuple((item.code,item.event_id,item.field,item.value) for item in normalized_fields)
         stable_view = versions == tuple(connection.run("PRAGMA data_version").require_one()[0] for connection in (raw,formal,normalized))

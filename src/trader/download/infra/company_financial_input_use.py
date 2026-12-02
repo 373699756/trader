@@ -10,13 +10,23 @@ import re
 from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview
 from trader.download.domain.company_events import CompanyDataState
 from trader.download.domain.company_source_records import CompanyFinancialSourceValues
+from trader.download.domain.company_sync import CompanySyncInterrupted
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
 from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
-from trader.download.infra.company_facts_protocol import EVIDENCE_SOURCES
+from trader.download.infra.company_facts_protocol import DATA_STATES, EVIDENCE_SOURCES
 from trader.download.infra.company_financial_observations import ReadCommittedCompanyFinancialReports
+from trader.download.infra.company_financial_publication import (
+    FindCompanyFinancialRevisionConflict, ReadCompanyFinancialIssuerEvidence, ReadCompanyFinancialRevisionNotices,
+)
 from trader.infra.sqlite_connection import SqliteConnection
 
 _QUARTER_REPORT_TITLE = re.compile(r"(20[0-9]{2})年(?:第三季度|三季度|三季)报告(?:全文|正文)?")
+
+
+def CompanyFinancialOnlyReportPeriod(title: str) -> date | None:
+    """Identify a plain, standalone report eligible for the existing financial-use audit."""
+    matched = _QUARTER_REPORT_TITLE.fullmatch("".join(title.split()))
+    return date(int(matched[1]), 9, 30) if matched is not None else None
 
 
 def ReadUnusedCompanyFinancialInputs(
@@ -33,11 +43,15 @@ def ReadUnusedCompanyFinancialInputs(
     parent = ReadCompanyPublicationIdentity(formal)
     if parent is None or parent.extraction_hash != extraction_hash or parent.published_at > observed_at:
         return frozenset()
+    eligible = tuple(row[0] for row in formal.run(
+        "SELECT f.code FROM json_each(?) supplied CROSS JOIN company_facts f ON f.code=supplied.value WHERE f.finance_state=?",
+        (json.dumps(tuple(codes)), DATA_STATES[CompanyDataState.COMPLETE]),
+    ))
     source_version = collected.run("PRAGMA data_version").require_one()[0]
     unused: set[int] = set()
-    for offset in range(0, len(codes), 128):
+    for offset in range(0, len(eligible), 128):
         _check_cancelled(cancel_requested)
-        batch = tuple(codes[offset:offset + 128])
+        batch = eligible[offset:offset + 128]
         current = {
             fact.code: fact.financial
             for fact in ReadCompanyFactRows(formal, batch)
@@ -51,7 +65,17 @@ def ReadUnusedCompanyFinancialInputs(
         }
         reports = ReadCommittedCompanyFinancialReports(formal, tuple(current), parent.published_at, parent.extraction_hash)
         latest = {report.code: report for report in reports}
-        current = {code: report for code, report in current.items() if latest.get(code) == report}
+        for code, report in tuple(current.items()):
+            if latest.get(code) == report:
+                if (not ReadCompanyFinancialRevisionNotices(collected, report, observed_at)
+                    and FindCompanyFinancialRevisionConflict(collected, formal, report, observed_at) is None):
+                    continue
+            elif code in latest and latest[code].report_date >= report.report_date:
+                del current[code]
+                continue
+            issuer = ReadCompanyFinancialIssuerEvidence(collected, formal, report, observed_at, extraction_hash)
+            if issuer is None or issuer.supplier_report != report:
+                del current[code]
         if not current:
             continue
         slots = ",".join("?" for _ in current)
@@ -71,11 +95,9 @@ def ReadUnusedCompanyFinancialInputs(
         )
         for row in rows:
             _check_cancelled(cancel_requested)
-            title = "".join(row[3].split())
-            matched = _QUARTER_REPORT_TITLE.fullmatch(title)
-            if matched is None or CompanyDocumentNeedsReview(row[3]) or row[1] not in EVIDENCE_SOURCES:
+            period = CompanyFinancialOnlyReportPeriod(row[3])
+            if period is None or CompanyDocumentNeedsReview(row[3]) or row[1] not in EVIDENCE_SOURCES:
                 continue
-            period = date(int(matched[1]), 9, 30)
             report = current[row[5]]
             disclosed_at = datetime.fromisoformat(row[4])
             if (period >= report.report_date or period >= disclosed_at.date()
@@ -113,7 +135,7 @@ def _has_formal_use(formal: SqliteConnection, source: str, source_key: str, code
 
 def _check_cancelled(cancel_requested: Callable[[], bool] | None) -> None:
     if cancel_requested is not None and cancel_requested():
-        raise InterruptedError("company_financial_input_use_cancelled")
+        raise CompanySyncInterrupted("company_financial_input_use_cancelled")
 
 
-__all__ = ["ReadUnusedCompanyFinancialInputs"]
+__all__ = ["CompanyFinancialOnlyReportPeriod", "ReadUnusedCompanyFinancialInputs"]

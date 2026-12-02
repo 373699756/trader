@@ -20,7 +20,8 @@ from trader.download.domain.company_financial_admission import (
     CompanyFinancialRevisionProof,
     MatchCompanyFinancialOriginal,
 )
-from trader.download.domain.company_normalization import ApplyCompanyFinancialAdmission
+from trader.download.domain.company_financial_report import IsCompanyFinancialReportTitle
+from trader.download.domain.company_normalization import ApplyCompanyFinancialAdmission, CompanyNormalizationCommit
 from trader.download.domain.company_source_records import (
     CompanyFinancialMissingField,
     CompanyFinancialSourceObservation,
@@ -31,8 +32,10 @@ from trader.download.infra.company_financial_publication import (
     CompanyFinancialAdmissionReceipts,
     PrepareCompanyFinancialAdmissions,
     ReadCompanyFinancialIssuerEvidence,
+    ReadCompanyFinancialRevisionNotices,
 )
 from trader.download.infra.company_financial_observations import WriteCompanyFinancialObservations
+from trader.download.infra.company_evidence_adoption import ProjectCompanyEvidenceAdoptions, ReadCompanyEvidenceAdoptionWitnesses
 from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
 from trader.download.infra.company_source_schema import COMPANY_SOURCE_SCHEMA
 from trader.infra.sqlite_connection import EnsureSqliteSchema, SqliteConnectionOptions, SqliteSession
@@ -53,6 +56,22 @@ def _observation(*, updated_at=AT, notice_at=AT, core=2.0, growth=20.0, net_grow
     )
 
 
+@pytest.mark.parametrize(("title", "period", "matches"), (
+    ("发行人2026年一季度报告", date(2026, 3, 31), True),
+    ("发行人2026年半年度报告", date(2026, 6, 30), True),
+    ("关于2026年三季度报告的更正公告", date(2026, 9, 30), True),
+    ("2025年度报告全文", date(2025, 12, 31), True),
+    ("2026年第三季度报告", date(2026, 6, 30), False),
+    ("2026年第三季度报告", date(2026, 9, 29), False),
+    ("2026年半年度报告摘要", date(2026, 6, 30), False),
+    ("关于2025年年度报告及2026年第一季度报告的更正", date(2026, 3, 31), False),
+    ("关于2026年半年度报告及三季度报告的更正", date(2026, 6, 30), False),
+    ("关于2025、2026年第三季度报告的更正", date(2026, 9, 30), False),
+))
+def test_source_audit_binds_exact_report_period(title, period, matches):
+    assert IsCompanyFinancialReportTitle(title, period) is matches
+
+
 def test_admission_binds_ytd_profits_and_only_independently_proven_ratios():
     supplier = _observation()
     report = MatchCompanyFinancialOriginal(supplier, ReportDocument(_ORIGINAL), _CUTOFF)
@@ -70,6 +89,110 @@ def test_admission_binds_ytd_profits_and_only_independently_proven_ratios():
 
     missing_unit = MatchCompanyFinancialOriginal(supplier, ReportDocument(_ORIGINAL.replace("-16.08%", "-16.08")), _CUTOFF)
     assert missing_unit is not None and missing_unit.net_profit_growth_pct is None
+
+
+@pytest.mark.parametrize(("period", "name", "header", "columns"), (
+    (date(2026, 3, 31), "第一季度", "本报告期  上年同期  本报告期比上年同期增减(%)", "-170  20  -950%"),
+    (date(2026, 6, 30), "半年度", "本报告期  本报告期比上年\n主要会计数据  上年同期\n（1－6月）  同期增减(%)", "-170  20  -950"),
+    (date(2025, 12, 31), "年度", "2025年  2024年  本年比上年增减  2023年", "-170  20  -950%  19"),
+))
+def test_period_reports_bind_current_profit_and_current_end_bps_without_filling_absent_core(period, name, header, columns):
+    supplier = _observation()
+    report = replace(supplier.financial, report_date=period, net_profit_growth_pct=None)
+    supplier = replace(supplier, financial=report, record_hash=CompanyFinancialSourceRecordHash(report, "600001.SH", AT, AT, "CNY"),
+        missing_fields=tuple(CompanyFinancialMissingField(field) for field, value in CompanyFinancialSourceValues(report) if value is None))
+    title = f"{period.year}年{name}报告"
+    end = f"{period.year}年末  {period.year-1}年末" if name == "年度" else "本报告期末  上年度末"
+    document = ReportDocument(f"证券代码：600001\n{title}\n主要会计数据和财务指标\n单位：元 币种：人民币\n{header}\n"
+        f"归属于上市公司股东的净利润  {columns}\n{end}\n归属于上市公司股东的每股净资产（元/股）  9.00  3.00\n", title=title)
+    result = MatchCompanyFinancialOriginal(supplier, document, _CUTOFF)
+    assert result is not None and result.parent_net_profit == -170 and result.net_profit_growth_pct == -950
+    assert result.book_value_per_share == 9 and result.core_net_profit is None
+    assert MatchCompanyFinancialOriginal(supplier, replace(document, text=document.text.replace("单位：元", "单位：万元")), _CUTOFF) is None
+
+
+def test_half_year_ratio_units_belong_to_the_change_column_or_the_roe_row():
+    supplier = _observation()
+    report = replace(supplier.financial, report_date=date(2026, 6, 30), roe_pct=0.19)
+    supplier = replace(supplier, financial=report, record_hash=CompanyFinancialSourceRecordHash(report, "600001.SH", AT, AT, "CNY"))
+    title = "2026年半年度报告"
+    body = (f"证券代码：600001\n{title}\n主要会计数据和财务指标\n单位：元 币种：人民币\n"
+            "本报告期  上年同期  本报告期比上年同期增减(%)\n"
+            "营业总收入  120  100  20\n加权平均净资产收益率（%）  0.19  0.20  减少0.01个百分点\n")
+    checked = MatchCompanyFinancialOriginal(supplier, ReportDocument(body, title=title), _CUTOFF)
+    assert checked is not None and (checked.revenue_growth_pct, checked.roe_pct) == (20.0, 0.19)
+    assert MatchCompanyFinancialOriginal(supplier, ReportDocument(
+        body.replace("增减(%)", "增减").replace("收益率（%）", "收益率"), title=title), _CUTOFF) is None
+    ambiguous = body.replace("营业总收入", "营业收入").replace("收益率（%）", "收益率")
+    assert MatchCompanyFinancialOriginal(supplier, ReportDocument(ambiguous, title=title), _CUTOFF) is None
+
+
+def test_closed_window_and_issuer_correction_confirms_exact_original_without_external_proof(tmp_path):
+    original_body = _ORIGINAL.replace("证券代码：600001", "证券代码：600001  公告编号：2026-012")
+    correction_body = ("证券代码：\n600001  公告编号：\n2026-015\n公司于2026年10月29日披露了2026-012号《2026年第三季度报告》，"
+        "在第二部分“股东信息”中对“股东性质”表述有误，现更正如下。更正前：境内。更正后：境外。除以上更正内容外，原公告其他内容不变。")
+    supplier = _observation()
+    cutoff = _CUTOFF + timedelta(days=3)
+    bodies = {}
+    with SqliteSession(tmp_path / "sources.sqlite3", sqlite_policy=SqlitePolicyFixture()) as collected:
+        EnsureSqliteSchema(collected, COMPANY_SOURCE_SCHEMA, allow_create=True, exact=True)
+        for index, body, title, stamp in (
+            (1, original_body, "2026年第三季度报告", AT),
+            (2, correction_body, "2026年第三季度报告的更正公告", _CUTOFF),
+        ):
+            digest = hashlib.sha256(body.encode()).digest()
+            bodies[digest] = body
+            record = str(index) * 64
+            collected.run("INSERT INTO disclosures VALUES (?,?,?,?,?,?,?,?,?,1,1)",
+                (index, "cninfo", f"issuer-{index}", "announcement", title, stamp.isoformat(), "https://example.org/a", record, digest))
+            collected.run("INSERT INTO disclosure_codes VALUES ('600001',?)", (index,))
+            collected.run("INSERT INTO document_extractions VALUES (?,?,?,'text','pdftotext',NULL,?)",
+                (index, record, b"p"*32, stamp.isoformat()))
+        def prepare():
+            return PrepareCompanyFinancialAdmissions(collected, (supplier,), cutoff, read_document=bodies.__getitem__, check=lambda: None)
+        assert prepare() == ()
+        collected.run("INSERT INTO coverage VALUES ('sse','2026-10-01',?,?)", (cutoff.date().isoformat(), cutoff.isoformat()))
+        proof, = prepare()
+        assert proof.report.parent_net_profit == -170 and proof.revision.confirmation.identity == "issuer-2"
+        adopted_at = cutoff + timedelta(days=2)
+        events = CompanyEventPolicyFixture()
+        writer = SQLiteCompanyFactsIndex(tmp_path / "formal.sqlite3", event_policy=events, sqlite_policy=SqlitePolicyFixture(),
+                                         adoption_clock=lambda: adopted_at)
+        writer.initialize()
+        receipts = CompanyFinancialAdmissionReceipts(proof, extraction_hash=writer.extraction_hash, published_at=cutoff)
+        assert {receipt.source_key for receipt in receipts} == {"issuer-1", "issuer-2"}
+        initial = CompileCompanyFacts(CompanyEvidenceInput(
+            "600001", AT, AT.date() - timedelta(days=365), AT.date(), "fixture", (), True,
+            (), None, (), False, (), False, (),
+        ), events)
+        fact = ApplyCompanyFinancialAdmission(initial, proof, cutoff)
+        parent = writer.publish((fact,), {}, None, cutoff).identity
+        commit = CompanyNormalizationCommit("9"*64, b"g"*32)
+        writer.publish((), {}, parent, cutoff, receipts=receipts, normalization=commit)
+        WriteCompanyFinancialObservations(collected, (supplier,))
+        with SqliteSession(writer.path, SqliteConnectionOptions(read_only=True), sqlite_policy=SqlitePolicyFixture()) as formal:
+            witness, = ReadCompanyEvidenceAdoptionWitnesses(formal)
+            assert witness.published_at == adopted_at
+            projected, = ProjectCompanyEvidenceAdoptions(formal, (fact,), writer.extraction_hash)
+            assert projected.published_at == adopted_at
+            assert ReadCompanyFinancialIssuerEvidence(collected, formal, proof.report, cutoff, writer.extraction_hash) is None
+            assert ReadCompanyFinancialIssuerEvidence(collected, formal, proof.report, adopted_at, writer.extraction_hash) is not None
+        for identity, original_stamp in ((1, AT), (2, _CUTOFF)):
+            collected.run("UPDATE document_extractions SET extracted_at=? WHERE disclosure_id=?", (adopted_at.isoformat(), identity))
+            assert prepare() == ()
+            collected.run("UPDATE document_extractions SET extracted_at=? WHERE disclosure_id=?", (original_stamp.isoformat(), identity))
+        collected.run("UPDATE coverage SET checked_at=?", (adopted_at.isoformat(),))
+        assert prepare() == ()
+        collected.run("UPDATE coverage SET checked_at=?", (cutoff.isoformat(),))
+        for changed in (
+            correction_body.replace("2026-012", "2026-011"), correction_body.replace("股东性质", "每股收益"),
+            correction_body.replace("2026年10月29日", "2026年10月28日"),
+            correction_body.replace("公司于", "本次还将基本每股收益由1.20元更正为-0.30元。公司于"),
+        ):
+            digest = hashlib.sha256(changed.encode()).digest()
+            bodies[digest] = changed
+            collected.run("UPDATE disclosures SET body_hash=? WHERE id=2", (digest,))
+            assert prepare() == ()
 
 
 @pytest.mark.parametrize("case", ("wrong_period_column", "wrong_day", "later_update", "no_update", "wrong_units", "issuer_mismatch"))
@@ -117,10 +240,14 @@ def test_latest_release_can_fill_partial_without_degrading_previous_complete_sco
     assert ApplyCompanyFinancialAdmission(conflicting, proof, _CUTOFF) is conflicting
 
 
-@pytest.mark.parametrize("correction", (
-    "撤回财务报表的公告", "关于更正合并利润表的公告", "关于更正现金流量表的公告", "关于更正财 务信息的公告",
+@pytest.mark.parametrize(("correction", "conflicts"), (
+    ("撤回财务报表的公告", True), ("关于更正合并利润表的公告", True), ("关于更正现金流量表的公告", True),
+    ("关于更正财 务信息的公告", True), ("关于更正2026年半年度财务报表的公告", False),
+    ("关于更正2025年收购资产相关财务报表的公告", True), ("关于更正2025年合并利润表的公告", False),
+    ("关于更正2025年度报告的公告", False), ("关于取消2026年第三季度报告业绩说明会的公告", False),
+    ("关于调整2026年第三季度报告预约披露日期的公告", False),
 ))
-def test_extraction_qualified_issuer_body_requires_closed_directory_and_no_correction(tmp_path, correction):
+def test_extraction_qualified_issuer_body_requires_closed_directory_and_no_correction(tmp_path, correction, conflicts):
     supplier = _observation()
     original = replace(ReportDocument(_ORIGINAL).disclosure, digest="a" * 64)
     body_hash = hashlib.sha256(_ORIGINAL.encode()).digest()
@@ -151,7 +278,9 @@ def test_extraction_qualified_issuer_body_requires_closed_directory_and_no_corre
         collected.run("INSERT INTO disclosures VALUES (2,'cninfo','second','announcement',?,?,'','x',NULL,0,0)",
                       (correction, _CUTOFF.isoformat()))
         collected.run("INSERT INTO disclosure_codes VALUES ('600001',2)")
-        assert prepare(revisions=(revision,)) == ()
+        assert prepare(revisions=(revision,)) == (() if conflicts else (proof,))
+        assert ReadCompanyFinancialRevisionNotices(collected, proof.report, _CUTOFF + timedelta(days=1)) == (
+            {("cninfo", "second")} if conflicts else set())
 
 
 def test_published_issuer_receipt_traces_filled_value_at_official_time(tmp_path):

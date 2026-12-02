@@ -63,7 +63,7 @@ class _Transport:
         HttpConnectionError("fixture"),
         HttpError("http_transport_failed"),
         HttpError("http_compressed_body_invalid"),
-        *[HttpResponse(code, b"") for code in (408, 500, 502, 503, 504)],
+        *[HttpResponse(code, b"") for code in (408, 500, 501, 502, 503, 504, 550, 599)],
     ],
 )
 def test_transient_failure_recovers_same_page_with_independent_request_timeout(transient):

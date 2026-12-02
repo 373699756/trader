@@ -24,7 +24,7 @@ from trader.download.infra.company_financial_observations import (
     ReadCompanyFinancialScoringObservations,
 )
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
-from trader.download.infra.company_risk_adoption import ProjectCompanyRiskAdoptions
+from trader.download.infra.company_evidence_adoption import ProjectCompanyEvidenceAdoptions
 from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
 from trader.download.infra.company_facts_protocol import (
     DATA_STATES, REPURCHASE_PURPOSES, CompanyExtractionHash, CompanyInteger, EncodeCompanyDate, EncodeCompanyTime,
@@ -423,19 +423,20 @@ class SQLiteCompanyEvidenceReader:
                     for offset in range(0, len(codes), 512):
                         check_cancelled()
                         batch = tuple(codes[offset : offset + 512])
-                        captured.extend(ProjectCompanyRiskAdoptions(connection, ReadCompanyFactRows(connection, batch), self._extraction_hash))
+                        captured.extend(ReadCompanyFactRows(connection, batch))
+                    visible = ProjectCompanyEvidenceAdoptions(connection, captured, self._extraction_hash)
                     check_cancelled()
         except sqlite3.Error as exc:
             if cancel_requested is not None and cancel_requested():
                 raise InterruptedError("company_preload_cancelled") from exc
             raise RuntimeError("company_snapshot_unreadable") from exc
         check_cancelled()
-        self._consume_publication(codes, captured, consume, cancel_requested)
+        self._consume_publication(codes, visible, consume, cancel_requested)
 
     @staticmethod
     def _consume_publication(
         codes: Sequence[str],
-        captured: list[CompanyFacts],
+        captured: Sequence[CompanyFacts],
         consume: Callable[[CompanyFacts], None],
         cancel_requested: Callable[[], bool] | None,
     ) -> None:

@@ -4,10 +4,11 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 from trader.download.domain.company_evidence import CompanyFinancial, CompanyInputValidationFailure
-from trader.download.domain.company_events import CompanyDataState
+from trader.download.domain.company_events import CompanyDataState, CompanyReviewReason
+from trader.download.domain.company_descriptions import CompanyReviewDescription
 from trader.download.domain.company_facts import CompanyFacts
 from trader.download.domain.company_financial_admission import CompanyFinancialAdmission
-from trader.download.domain.company_source_records import CompanyFinancialSourceObservation, CompanyFinancialSourceValues
+from trader.download.domain.company_source_records import CompanyFinancialField, CompanyFinancialSourceObservation, CompanyFinancialSourceValues
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +74,22 @@ def ApplyCompanyFinancialAdmission(
     return _select_financial_reports(previous, (*other_reports, report), cutoff)
 
 
+def WithdrawCompanyFinancialValues(
+    facts: CompanyFacts, disputed: CompanyFinancial, evidence_id: str, confirmed_fields: frozenset[CompanyFinancialField], cutoff: datetime,
+) -> CompanyFacts:
+    """Keep the disputed period as latest, with only its independently supported values."""
+    remaining = CompanyFinancial(disputed.code, disputed.report_date, disputed.published_at,
+        *(value if field in confirmed_fields else None for field, value in CompanyFinancialSourceValues(disputed)))
+    latest = remaining if facts.latest_financial == disputed else facts.latest_financial
+    financial = latest if facts.financial == disputed else facts.financial
+    review = CompanyReviewReason("financial", "revision_pending", evidence_id, cutoff, CompanyReviewDescription("revision_pending"))
+    reviews = facts.review_reasons
+    if not any((item.scope, item.reason_code, item.evidence_id) == ("financial", "revision_pending", evidence_id) for item in reviews):
+        reviews = (*reviews, review)
+    return replace(facts, financial=financial, latest_financial=latest, financial_state=CompanyDataState.PARTIAL,
+                   review_reasons=reviews, published_at=cutoff)
+
+
 def _select_financial_reports(
     previous: CompanyFacts,
     reports: tuple[CompanyFinancial, ...],
@@ -89,4 +106,4 @@ def _select_financial_reports(
     return replace(previous, financial=financial, latest_financial=latest, financial_state=state, published_at=cutoff)
 
 
-__all__ = ["ApplyCompanyFinancialAdmission", "CompanyNormalizationCommit", "NormalizeCompanyFinancialFacts"]
+__all__ = ["ApplyCompanyFinancialAdmission", "CompanyNormalizationCommit", "NormalizeCompanyFinancialFacts", "WithdrawCompanyFinancialValues"]

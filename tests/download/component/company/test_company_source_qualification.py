@@ -8,12 +8,13 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 
 from scripts.download.company import company_source_qualification
 from scripts.download.company.company_field_coverage import ReadCompanyFieldReport
 from scripts.download.company.company_field_workbook import WriteCompanyFieldWorkbook
 from scripts.download.company.company_field_audit import AuditCompanyFields
+from scripts.download.company.company_pledge_register_audit import PledgeRegisterFiles
 from scripts.download.company.company_source_qualification import AuditCompanySourceQualification, ProjectCompanySourceQualification
 from scripts.download.company.company_stock_fields import StockFieldReport
 from tests.helpers.recommendation.configuration import CompanyScoringPolicyFixture
@@ -174,6 +175,56 @@ def test_field_workbook_uses_frozen_population_and_keeps_formal_and_source_separ
         finally:
             book.close()
     assert before == [path.read_bytes() for path in databases]
+
+
+@pytest.mark.parametrize(("change", "expected"), (
+    ({}, "同口径分母在披露精度下一致"),
+    ({"TOTAL_SHARES": 22222}, "A股股本与发行人总股本口径不一致或缺值"),
+    ({"TOTAL_SHARES": 19949, "TOTAL_A_SHARES": 19949}, "同日股本与中登A股分母不一致"),
+    ({"NOTICE_DATE": _CUTOFF.date().isoformat()}, "披露日或公告标识不足以证明截止时已披露"),
+    ({"SECUCODE": "600001.SZ"}, "证券身份或有效状态未核实"),
+))
+def test_pledge_workbook_checks_precision_basis_identity_and_cutoff_without_admission(tmp_path, change, expected):
+    paths, _, _ = _inputs(tmp_path)
+    files = PledgeRegisterFiles(tmp_path / "weekly.xlsx", tmp_path / "equity.json")
+    day = _CUTOFF.date() - timedelta(days=1)
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "股票质押信息"
+    sheet.append(("单一股票质押比例(中国结算每周公布)",))
+    sheet.append(())
+    sheet.append((None, "统计日期", "证券代码", "证券简称", "质押笔数(笔)", "无限售股份质押数量(万)",
+                  "有限售股份质押数量(万)", "A股总股本(万)", "质押比例（%）"))
+    sheet.append((None, day.strftime("%Y%m%d"), _CODES[0], "测试", "2", "0.30", "0.00", "2.00", "15.00"))
+    book.save(files.register)
+    book.close()
+    # 20,043 shares rounds to 2.00 万股. The two reported pledge balances have only hundred-share precision.
+    capital = {"SECURITY_CODE": _CODES[0], "SECUCODE": "600001.SH", "END_DATE": day.isoformat(),
+        "NOTICE_DATE": day.isoformat(), "INFO_CODE": "AN20261001001", "IS_USE": "1",
+        "TOTAL_SHARES": 20043, "TOTAL_A_SHARES": 20043} | change
+    payload = {"success": True, "result": {"pages": 1, "count": 1, "data": [capital]}}
+    files.capital.write_text(json.dumps(payload))
+    databases = (paths.company_sync, paths.company_sources, paths.company)
+    before = [path.read_bytes() for path in databases]
+    report = ReadCompanyFieldReport(paths, _CUTOFF, files)
+    audit = report.pledge_register
+    assert audit.matching_ratios == audit.observed_stocks == 1
+    assert audit.rows[0].result == expected
+    assert audit.matching_denominators == int(not change)
+    assert next(m.present for m in report.metrics if m.field == "质押比例" and m.category == "正式完整核验") == 0
+    with BytesIO() as stream:
+        WriteCompanyFieldWorkbook(stream, report)
+        stream.seek(0)
+        result = load_workbook(stream, read_only=True)
+        try:
+            assert list(result["质押原件核对"].values)[1][-1] == expected
+        finally:
+            result.close()
+    capital["END_DATE"] = _CUTOFF.date().isoformat()
+    files.capital.write_text(json.dumps(payload))
+    with pytest.raises(ValueError, match="股本样本生效日期"):
+        ReadCompanyFieldReport(paths, _CUTOFF, files)
+    assert [path.read_bytes() for path in databases] == before
 
 
 @pytest.mark.parametrize("latest", (False, True))

@@ -823,14 +823,10 @@ _TRANSIENT_FAILURES = frozenset(
         "http_transport_error",
         "http_compressed_body_invalid",
         "http_408",
-        "http_500",
-        "http_502",
-        "http_503",
-        "http_504",
         "disclosure_document_parse_timeout",
         "access_denied",
         "rate_limited",
-    }
+    } | {f"http_{status}" for status in range(500, 600)}
 )
 
 

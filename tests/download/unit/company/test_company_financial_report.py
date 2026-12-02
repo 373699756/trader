@@ -64,10 +64,11 @@ def test_cover_page_can_precede_the_unique_security_header_but_native_column_str
     assert ExtractCompanyFinancialReport(ReportDocument("\n".join(BODY.split()))) is None
 
 
-def test_report_request_accepts_only_known_annual_or_third_quarter_dates():
-    assert CompanyFinancialReportRequest("600001", date(2026, 9, 30), AT).disclosed_at == AT
+def test_report_request_accepts_only_disclosed_quarter_ends():
+    for period in (date(2025, 12, 31), date(2026, 3, 31), date(2026, 6, 30), date(2026, 9, 30)):
+        assert CompanyFinancialReportRequest("600001", period, AT).disclosed_at == AT
     with pytest.raises(ValueError):
-        CompanyFinancialReportRequest("600001", date(2026, 6, 30), AT)
+        CompanyFinancialReportRequest("600001", date(2026, 6, 29), AT)
     with pytest.raises(ValueError):
         CompanyFinancialReportRequest("600001", date(2026, 12, 31), AT)
     assert ExtractCompanyFinancialReport(replace(ReportDocument(), checked=False)) is None

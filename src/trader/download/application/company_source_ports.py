@@ -10,6 +10,7 @@ from trader.download.domain.company_evidence import (
     StructuredCompanyPage,StructuredCompanyQuery,
 )
 from trader.download.domain.company_source_records import CompanyFinancialSourcePage
+from trader.download.domain.company_financial_report import CompanyFinancialReportRequest
 
 
 class CompanyFinancialObservationSource(Protocol):
@@ -26,6 +27,7 @@ class CompanyAnnualIncomeSource(Protocol):
 
 
 class CompanyOfficialDocumentSource(Protocol):
+    def financial_reports(self, request: CompanyFinancialReportRequest, *, observed_at: datetime) -> tuple[Disclosure, ...]: ...
     def fetch(self,partition:DisclosurePartition,*,order:Literal["","asc","desc"]="")->DisclosurePage: ...
     def split_queries(self,partition:DisclosurePartition)->tuple[DisclosureQuery,...]: ...
     def document_ready(self,item:Disclosure)->bool: ...

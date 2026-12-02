@@ -8,6 +8,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from trader.download.domain.company_annual_income import CompanyAnnualIncomeRequest
+from trader.download.domain.company_financial_report import CompanyFinancialReportRequest
 from trader.download.domain.company_evidence import DisclosurePartition, DocumentRoute, EvidenceMarket, StructuredCompanyQuery
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 
@@ -58,6 +59,13 @@ class CompanyDocumentDownloadProgress:
 
 
 @dataclass(frozen=True, slots=True)
+class CompanyUnusedReportProgress:
+    source: str
+    official_id: str
+    record_hash: str
+
+
+@dataclass(frozen=True, slots=True)
 class CompanyPledgeSnapshotProgress:
     """The persisted snapshot date selected for subsequent pledge pages."""
 
@@ -88,10 +96,10 @@ class CompanyDownloadOperation:
     family: CompanySyncFamily
     kind: Literal[
         "pledge_snapshot", "structured_page", "announcement_page", "announcement_recover",
-        "document_download", "document_extract", "annual_income",
+        "document_download", "document_extract", "annual_income", "financial_directory",
     ]
     target: (
-        StructuredCompanyQuery | DisclosurePartition | CompanyDocumentDownloadTarget | CompanyAnnualIncomeRequest | None
+        StructuredCompanyQuery | DisclosurePartition | CompanyDocumentDownloadTarget | CompanyAnnualIncomeRequest | CompanyFinancialReportRequest | None
     ) = None
     route: DocumentRoute | None = None
 
@@ -124,7 +132,7 @@ class CompanyDownloadIssue:
 
 CompanySourceDownloadProgress = (
     CompanyStructuredDownloadProgress | CompanyDisclosureDownloadProgress
-    | CompanyDocumentDownloadProgress | CompanyPledgeSnapshotProgress
+    | CompanyDocumentDownloadProgress | CompanyPledgeSnapshotProgress | CompanyUnusedReportProgress
     | CompanyAnnualIncomeDownloadProgress | CompanyDownloadOperation | CompanyDownloadIssue
 )
 
