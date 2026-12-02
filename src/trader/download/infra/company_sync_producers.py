@@ -3,11 +3,11 @@
 import hashlib
 from collections.abc import Callable
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
-from trader.download.application.company_sync import CompanyDirectoryResponseReceipt
+from trader.download.application.company_sync import CompanyDirectoryResponseReceipt, CompanyDocumentRequestIntent
 from trader.download.application.company_failures import CompanyFailureCode
 from trader.download.application.company_source_ports import (
     CompanyOfficialDocumentSource, CompanyRatioSource,
@@ -23,12 +23,14 @@ from trader.download.domain.company_sync import (
     CompanyDisclosureDownloadProgress, CompanyDocumentDownloadProgress, CompanyDocumentDownloadTarget,
     CompanyDownloadIssue, CompanyDownloadOperation, CompanyPledgeSnapshotProgress, CompanyUnusedReportProgress,
     CompanySourceDownloadProgress, CompanyStructuredDownloadProgress,
-    CompanySyncFamily, CompanySyncPhasePlan, CompanySyncPhaseState, CompanySyncRoundScope, CompanySyncStepResult,
+    CompanySourceCancelled, CompanySyncFamily, CompanySyncInterrupted, CompanySyncPhasePlan, CompanySyncPhaseState,
+    CompanySyncRoundScope, CompanySyncStepResult,
 )
 from trader.download.domain.company_unlock_notice import IsCompanyUnlockListingNotice, IsCompanyUnlockListingRevision
 from trader.download.domain.download_failure import DownloadValidationFailure
 from trader.download.infra.company_disclosure_source import DecodeCninfoDirectoryResponse
 from trader.download.infra.company_disclosure_queries import DISCLOSURE_PAGE_DRIFT
+from trader.download.domain.company_sync import CompanySyncRequestHash
 from trader.download.infra.company_fact_inputs import CompanyCoverageComplete, DecodeCompanyDisclosure
 from trader.download.infra.company_financial_input_use import CompanyFinancialOnlyReportPeriod, ReadUnusedCompanyFinancialInputs
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
@@ -36,7 +38,7 @@ from trader.download.infra.company_field_recovery import ReadCompanyFieldRecover
 from trader.download.infra.company_financial_document_work import CompanyFinancialDirectoryLookup, CompanyFinancialDocumentWork
 from trader.download.infra.company_material_index import SQLiteCompanyMaterialIndex
 from trader.download.infra.company_raw_files import CompanyRawCapacityError
-from trader.download.infra.company_sync_inputs import CompanyRecoveredInput, SQLiteCompanySyncInputs
+from trader.download.infra.company_sync_inputs import SQLiteCompanySyncInputs
 from trader.download.infra.company_sync_io import CompanySyncIoBudget
 from trader.infra.http_contracts import HttpResponse
 from trader.infra.serialization.canonical_codec import CanonicalDigest
@@ -115,6 +117,7 @@ class _RequiredDocument:
     body_hash: bytes
     payload_hash: bytes
     for_recommendation: bool
+    retained: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -375,6 +378,108 @@ class CompanyAnnouncementProducer:
             return CompanySyncPhaseState(CanonicalDigest(work), any(EvidenceMarket(code) == work.market for code in self._current_codes))
         return CompanySyncPhaseState(_required_identity(None), False)
 
+    def _document_request_work(
+        self, scope: CompanySyncRoundScope, intent: CompanyDocumentRequestIntent,
+    ) -> _NewDocument | _RequiredDocument | None:
+        """Resolve only the GET and original selected by the reserved producer state."""
+        if self._policies is None:
+            return None
+        required = self._document(scope)
+        if (required is not None and required.disclosure.codes[0] in self._current_codes
+            and _required_identity(required) == intent.state_hash and CompanySyncRequestHash("GET", required.disclosure.url) == intent.request_hash):
+            return required
+        transfer = intent.transfer
+        selector = "" if transfer is None else "AND d.source_key=? AND d.record_hash=? AND c.code=?"
+        parameters = () if transfer is None else (transfer.source_key, transfer.record_hash, transfer.code)
+        with self._session(self._material.path) as connection:
+            rows = connection.run(f"""SELECT d.*,c.code FROM disclosures d JOIN disclosure_codes c ON c.disclosure_id=d.id
+                WHERE d.source='cninfo' AND d.kind='announcement' AND d.published_at>=? AND d.published_at<=?
+                {selector} AND (SELECT COUNT(*) FROM disclosure_codes count WHERE count.disclosure_id=d.id)=1""",
+                ((scope.cutoff.date() - timedelta(days=365)).isoformat(), scope.cutoff.isoformat(), *parameters))
+            codes = frozenset(self._current_codes).intersection(scope.codes)
+            for row in rows:
+                if row["code"] in codes and CompanySyncRequestHash("GET", row["url"]) == intent.request_hash:
+                    item = DecodeCompanyDisclosure(row)
+                    if CanonicalDigest((item, self._policies)) == intent.state_hash:
+                        return _NewDocument(item, None)
+                    if row["body_checked"] and row["body_retained"]:
+                        already_recovered = connection.run("""SELECT x.payload_hash FROM document_extractions x
+                            WHERE x.disclosure_id=? AND x.record_hash=?""", (row["id"], item.digest)).fetchone()
+                        if already_recovered:
+                            adopted = _RequiredDocument(item, row["body_hash"], already_recovered[0], False, retained=True)
+                            if _required_identity(adopted) == intent.state_hash:
+                                return adopted
+        return None
+
+    def recover_document(self, scope: CompanySyncRoundScope, intent: CompanyDocumentRequestIntent) -> CompanySyncStepResult | None:
+        if intent.retry is not None:
+            return None
+        work = self._document_request_work(scope, intent)
+        if work is None:
+            return None
+        item = work.disclosure
+        transfer = intent.transfer
+        try:
+            if transfer is not None and (item.codes[0], item.identity, item.digest) != (transfer.code, transfer.source_key, transfer.record_hash):
+                return None
+            digest = transfer.payload_hash if transfer else self._source.document_payload_hash(item)
+            if isinstance(work, _RequiredDocument):
+                if digest is not None and digest != work.payload_hash:
+                    return None
+                digest = work.payload_hash
+            if digest is None:
+                return None
+            with self._session(self._material.path) as connection:
+                accepted = connection.run("""SELECT d.body_retained FROM disclosures d JOIN document_extractions x
+                    ON x.disclosure_id=d.id AND x.record_hash=d.record_hash JOIN disclosure_codes c ON c.disclosure_id=d.id
+                    WHERE d.source=? AND d.source_key=? AND d.record_hash=? AND c.code=? AND d.body_checked=1
+                    AND length(d.body_hash)=32 AND x.payload_hash=?""",
+                    (item.source, item.identity, item.digest, item.codes[0], digest)).fetchone()
+            if accepted and (isinstance(work, _NewDocument) or work.retained and accepted[0]):
+                if isinstance(work, _RequiredDocument):
+                    if not self._material.accept_required_document(scope, item, work.body_hash, work.payload_hash):
+                        return None
+                    key = _required_identity(work)
+                    self._inputs.complete_task(scope.identity, "announcements", "document:" + key, 1, CanonicalDigest((key, digest.hex())))
+                return CompanySyncStepResult(False, True, accepted_inputs=1)
+            # Only the file is available. Normal dispatch still owns extraction and acceptance.
+            if transfer is not None or isinstance(work, _RequiredDocument):
+                if not self._source.recover_document_transfer(item, transfer.size if transfer else None, digest):
+                    return None
+            return CompanySyncStepResult(False, True, accepted_inputs=0)
+        except CompanySourceCancelled as exc:
+            raise CompanySyncInterrupted("company_sync_document_recovery_interrupted") from exc
+        except CompanyDocumentFailure:
+            return None
+
+    def verify_document(self, scope: CompanySyncRoundScope, intent: CompanyDocumentRequestIntent, *,
+                        attempt_context: Callable[[CompanyDocumentRequestIntent, Callable[[], datetime]],
+                            AbstractContextManager[Callable[[CompanySyncStepResult], bool] | None]]) -> bool:
+        if self._wall_clock is None or self._configuration is None:
+            return False
+        clock = self._wall_clock
+        delay = timedelta(seconds=self._configuration.document_transient_retry_seconds)
+        if intent.retry is not None and clock() < intent.retry.retry_at:
+            return False
+        work = self._document_request_work(scope, intent)
+        if work is None or intent.transfer is not None or isinstance(work, _RequiredDocument) and work.retained:
+            return False
+        with attempt_context(intent, lambda: clock() + delay) as finish:
+            if finish is None:
+                return False
+            try:
+                verified = self._source.verify_document_partial(work.disclosure,
+                    expected_payload_hash=work.payload_hash if isinstance(work, _RequiredDocument) else None)
+            except CompanySourceCancelled as exc:
+                raise CompanySyncInterrupted("company_sync_document_verification_interrupted") from exc
+            except (CompanyDocumentFailure, CompanySourceFailure) as exc:
+                code = CompanyFailureCode(exc)
+                return finish(CompanySyncStepResult(False, False, failure=code,
+                    gaps=(*self.plan.qualification_gaps, "document_verification_failed", code)))
+            if not verified:
+                return False
+            return finish(CompanySyncStepResult(False, True, gaps=self.plan.qualification_gaps))
+
     def recover_directory(
         self, scope: CompanySyncRoundScope, receipt: CompanyDirectoryResponseReceipt,
     ) -> CompanySyncStepResult | None:
@@ -541,10 +646,8 @@ class CompanyAnnouncementProducer:
         if extraction.payload_hash != document.payload_hash or hashlib.sha256(extraction.text.encode()).digest() != document.body_hash:
             self._inputs.complete_task(scope.identity, "announcements", "document:" + _required_identity(document), 0, CanonicalDigest(extraction.payload_hash.hex()))
             return "required_original_hash_mismatch"
-        if not self._material.recover_required_text(item.identity, extraction.text, scope.cutoff):
+        if not self._material.accept_required_document(scope, item, document.body_hash, document.payload_hash, text=extraction.text):
             return "required_original_not_accepted"
-        self._inputs.record_recovered(scope.identity, CompanyRecoveredInput(item.codes[0], item.source,
-            item.identity, item.digest, document.body_hash))
         self._inputs.complete_task(scope.identity, "announcements", "document:" + _required_identity(document), 1,
             CanonicalDigest((_required_identity(document), extraction.payload_hash.hex())))
         return None

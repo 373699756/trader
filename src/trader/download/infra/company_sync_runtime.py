@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import replace
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 from trader.download.application.company_financial_producer import CompanyFinancialProducer, ResolveCompanyFinancialScoringQuery
@@ -85,6 +86,7 @@ class CompanySyncRuntime:
         source_ready: Callable[[], bool] | None = None,
         sleeper: Callable[[float], None] | None = None,
         financial_revision_proofs: tuple[CompanyFinancialRevisionProof, ...] = (),
+        retained_company_source: Path | None = None,
     ) -> None:
         paths = (material.path, facts.path, journal.path)
         if any(path.is_symlink() for path in (*paths, normalized.path, inputs.path)) or any(
@@ -107,6 +109,7 @@ class CompanySyncRuntime:
         self._source_ready = source_ready
         self._sleeper = sleeper
         self._financial_revision_proofs = financial_revision_proofs
+        self._retained_company_source = retained_company_source
         self._execution_scope: CompanySyncRoundScope | None = None
         self._execution_round_id = ""
 
@@ -338,6 +341,9 @@ class CompanySyncRuntime:
         if self._observe_scope is not None:
             self._observe_scope(scope, query)
         self.material.set_population(eligible_codes)
+        if self._retained_company_source is not None:
+            recovered_documents = self.material.recover_published_field_material(self._retained_company_source, scope, check=check)
+            logging.getLogger(__name__).info("从指定留存来源核对并恢复 %d 篇公告原文。", recovered_documents)
         if latest_only:
             announcements.prepare_latest_coverage(scope)
         elif not self.inputs.task_done(scope.identity, "announcements", "initialize"):
@@ -348,7 +354,7 @@ class CompanySyncRuntime:
         if not self.inputs.task_done(scope.identity, "fields", preflight_task):
             recovered = ResumeCompanySyncPendingStep(self.journal, producers, scope, round_id, budget,
                 monotonic=monotonic, cancel_requested=cancel_requested, observe=self._observe,
-                activity=self._activity, recover_directory=announcements.recover_directory)
+                activity=self._activity, recover_directory=announcements.recover_directory, recover_document=announcements.recover_document)
             if recovered:
                 if budget.max_steps == 1:
                     return CompanySyncRoundResult(round_id, scope, (), False, True, "", pause_reason="step_limit")
@@ -385,7 +391,8 @@ class CompanySyncRuntime:
 
             result = RunCompanySyncRound(self.journal, producers, scope, budget, monotonic=monotonic,
                 cancel_requested=cancel_requested, observe=self._observe, activity=self._activity,
-                recover_directory=announcements.recover_directory, source_ready=self._source_ready,
+                recover_directory=announcements.recover_directory, recover_document=announcements.recover_document, source_ready=self._source_ready,
+                verify_document=partial(announcements.verify_document, attempt_context=self.journal.verify_document_request),
                 sleeper=self._sleeper, transient_retry_seconds=(
                     self._document_configuration.document_transient_retry_seconds if self._document_configuration else None),
                 after_resume=publish_financial_scoring if self._wall_clock is not None else None,

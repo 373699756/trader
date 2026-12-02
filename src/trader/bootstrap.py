@@ -218,10 +218,12 @@ def BuildSqlitePolicy(settings: RuntimeSettings) -> SqliteIoPolicy:
 
 def ExecuteSync(
     config_path: Path, target: SyncTarget, *, cancel_requested: Callable[[], bool] = lambda: False,
-    report: SyncProgress | None = None, backfill_announcements: bool = False,
+    report: SyncProgress | None = None, backfill_announcements: bool = False, retained_company_source: Path | None = None,
 ) -> SyncResult:
     if backfill_announcements and target != "company":
         raise ValueError("annual_announcement_backfill_requires_company")
+    if retained_company_source is not None and target != "company":
+        raise ValueError("retained_company_source_requires_company")
     settings = LoadRuntimeSettings(config_path)
     sqlite_policy = BuildSqlitePolicy(settings)
     file_verification = SqliteVerificationCache(settings.runtime_dir / "sqlite-verification")
@@ -253,6 +255,7 @@ def ExecuteSync(
         company=AdaptSyncDatabaseFailures(lambda reference: report.run("company", lambda: ExecuteCompanySync(
             settings, CompanySyncRoundScope(tuple(item.code for item in reference.eligible_universe), clock.now()),
             cancel_requested=cancel_requested, report=report, latest_only=not backfill_announcements,
+            retained_company_source=retained_company_source,
         ))),
         cancelled=cancel_requested,
         failures=report.report_failure,
@@ -1356,7 +1359,7 @@ def _build_publication(
 
 def ExecuteCompanySync(
     settings: RuntimeSettings, scope: CompanySyncRoundScope, *,
-    cancel_requested: Callable[[], bool], report: SyncProgress, latest_only: bool = True,
+    cancel_requested: Callable[[], bool], report: SyncProgress, latest_only: bool = True, retained_company_source: Path | None = None,
 ) -> CompanySyncRoundResult:
     from trader.download.domain.company_sync import COMPANY_SYNC_FAMILIES, CompanySyncBudget, CompanySyncInterrupted
     from trader.download.infra.company_disclosure_source import CninfoMarketDisclosureSource
@@ -1397,8 +1400,7 @@ def ExecuteCompanySync(
         progress.finish(result, time_limit_seconds=configuration.round_timeout_seconds, step_limit=configuration.round_step_limit)
         return result
 
-    def stopped() -> bool:
-        return io_budget.stopped()
+    stopped = io_budget.stopped
 
     with ExitStack() as resources:
         resources.enter_context(ProcessLock(paths.company_raw / "evidence.lock", label="sync company"))
@@ -1412,13 +1414,6 @@ def ExecuteCompanySync(
         documents = CompanyDocumentFiles(paths.company_documents,
             max_text_characters=configuration.extended_document_limits.max_text_characters,
             max_bytes=configuration.temporary_text_capacity_bytes, reserve_bytes=configuration.temporary_disk_reserve_bytes)
-
-        def check_document() -> None:
-            if stopped():
-                raise CompanySyncInterrupted("company_sync_local_interrupted")
-
-        def read_document(body_hash: bytes) -> str:
-            return documents.read(body_hash, check=check_document)
 
         raw_files = CompanyRawFiles(paths.company_raw, capacity=configuration.raw_capacity_bytes,
             analysis_reserve=configuration.raw_analysis_reserve_bytes, free_reserve=configuration.temporary_disk_reserve_bytes,
@@ -1456,6 +1451,7 @@ def ExecuteCompanySync(
             request_interval_seconds=configuration.request_interval_seconds,
             document_limits=configuration.document_limits, extended_document_limits=configuration.extended_document_limits,
             document_policies=policies, text_capability=text,
+            retain_document_response=journal.retain_document_response,
             ocr_engine=CompanyOcrEngine(ocr, timeout_seconds=configuration.document_ocr_timeout_seconds,
                 page_timeout_seconds=configuration.document_ocr_page_timeout_seconds,
                 max_pages=configuration.document_ocr_max_pages, dpi=configuration.document_ocr_dpi,
@@ -1477,7 +1473,8 @@ def ExecuteCompanySync(
             progress.begin_scope(selected)
 
         runtime = CompanySyncRuntime(normalized, facts, material, journal, inputs=inputs,
-            event_policy=event_policy, sqlite_policy=sqlite_policy, read_document=read_document,
+            retained_company_source=retained_company_source,
+            event_policy=event_policy, sqlite_policy=sqlite_policy, read_document=partial(documents.read, check=io_budget.check),
             financial_source=structured, ratio_source=structured, annual_source=structured,
             official_source=official, io_budget=io_budget, sleeper=time.sleep,
             document_configuration=configuration, document_policies=policies, wall_clock=ShanghaiClock(_utc_now).now,

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import sqlite3
+import zlib
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
@@ -22,6 +24,7 @@ from trader.download.domain.company_evidence import (
     DisclosureQuery, DisclosureSecurity, DocumentRetry, EvidenceMarket, Market,
 )
 from trader.download.domain.download_failure import DownloadFailureConfiguration, DownloadFailureRecord
+from trader.download.domain.company_sync import CompanySyncRoundScope
 from trader.download.infra.company_announcement_links import WriteCompanyAnnouncementNumbers
 from trader.download.infra.company_contract_link_rules import WriteCompanyContractLinkRules
 from trader.download.infra.company_disclosure_queries import (
@@ -31,10 +34,13 @@ from trader.download.infra.company_disclosure_queries import (
 )
 from trader.download.infra.company_document_files import CompanyDocumentFiles
 from trader.download.infra.company_document_recovery import RepairCompanyDocumentFiles
+from trader.download.infra.company_evidence_sql import COMPANY_MATERIAL_STATEMENTS
 from trader.download.infra.company_material_cleanup import ReleaseCompanyMaterialFiles
 from trader.download.infra.company_source_schema import COMPANY_SOURCE_SCHEMA
-from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
+from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
+from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity, SQLiteCompanyFactsIndex
 from trader.download.infra.company_field_recovery import RecoverRequiredCompanyText
+from trader.download.infra.company_retained_field_material import ReadRetainedCompanyFieldMaterial
 from trader.download.infra.company_financial_input_use import ReadUnusedCompanyFinancialInputs
 from trader.download.infra.company_link_codec import EncodeCompanyLink
 from trader.download.infra.company_pipeline_queries import (
@@ -42,9 +48,10 @@ from trader.download.infra.company_pipeline_queries import (
     ReplaceCompanyMaterialPopulation,
 )
 from trader.download.infra.company_raw_files import CompanyRawFiles
+from trader.download.infra.company_sync_inputs import CompanyRecoveredInput, RecordRecoveredCompanyInput
 from trader.download.infra.download_failure_diagnostics import WriteDownloadFailure
 from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.infra.sqlite_connection import EnsureSqliteSchema, SqliteConnection, SqliteConnectionOptions, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import EnsureSqliteSchema, SqliteConnection, SqliteConnectionOptions, SqliteSchema, SqliteSession, SqliteTransaction
 from trader.infra.sqlite_policy import SqliteIoPolicy
 
 
@@ -687,6 +694,99 @@ class SQLiteCompanyMaterialIndex:
                 collected, formal, source_key, text, observed_at, self._facts.extraction_hash,
                 self._documents, self._check_cancelled, reserve,
             )
+
+    def accept_required_document(
+        self, scope: CompanySyncRoundScope, item: Disclosure, body_hash: bytes, payload_hash: bytes,
+        *, text: str | None = None,
+    ) -> bool:
+        """Accept the exact required original and queue its field reproof in one source transaction."""
+        self._check_cancelled()
+        if len(item.codes) != 1 or item.codes[0] not in scope.codes:
+            return False
+        code = item.codes[0]
+        reserve = partial(self._raw_files.reserve, self._documents.root, analysis=True) if self._raw_files is not None else None
+        with self._connect() as collected, SqliteTransaction(collected, immediate=True), self._session(
+            self.facts_path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy,
+            cancel_requested=self._cancel_requested,
+        ) as formal, SqliteTransaction(formal):
+            row = collected.run("""SELECT d.*,c.code FROM disclosures d JOIN disclosure_codes c ON c.disclosure_id=d.id
+                JOIN document_extractions x ON x.disclosure_id=d.id AND x.record_hash=d.record_hash
+                WHERE d.source=? AND d.source_key=? AND d.record_hash=? AND c.code=? AND x.payload_hash=?
+                AND EXISTS(SELECT 1 FROM company_material_dependencies m WHERE m.disclosure_id=d.id AND m.code=c.code
+                    AND m.record_hash=d.record_hash AND m.body_hash=? AND (d.body_hash IS NULL OR d.body_hash=m.body_hash)
+                    AND m.extraction_hash=?)""",
+                (item.source, item.identity, item.digest, code, payload_hash, body_hash, self._facts.extraction_hash)).fetchone()
+            if row is None or DecodeCompanyDisclosure(row) != item:
+                return False
+            if text is None and (not row["body_retained"] or not row["body_checked"] or row["body_hash"] != body_hash):
+                return False
+            try:
+                if text is None:
+                    text = self._documents.read(body_hash, check=self._check_cancelled)
+                restored = RecoverRequiredCompanyText(
+                    collected, formal, item.identity, text, scope.cutoff, self._facts.extraction_hash,
+                    self._documents, self._check_cancelled, reserve,
+                )
+            except (FileNotFoundError, EOFError, ValueError, gzip.BadGzipFile, zlib.error):
+                return False
+            RecordRecoveredCompanyInput(collected, scope.identity, CompanyRecoveredInput(code, item.source, item.identity,
+                item.digest, body_hash), material_restored=restored)
+            return True
+
+    def recover_published_field_material(
+        self, retained_source: Path, scope: CompanySyncRoundScope, *, check: Callable[[], None],
+    ) -> int:
+        """Recover explicitly selected prior field sources and queue normal reproof under the company writer lock."""
+        retained_source = retained_source.expanduser().absolute()
+        if (not retained_source.is_file() or any(path.is_symlink() for path in (retained_source, *retained_source.parents))
+            or retained_source.samefile(self.path) or retained_source.samefile(self.facts_path)):
+            raise ValueError("company_retained_source_path_invalid")
+        options = SqliteConnectionOptions(read_only=True, query_only=True)
+        count = 0
+        with (self._session(retained_source, options, sqlite_policy=self._sqlite_policy) as retained,
+              SqliteTransaction(retained), self._session(self.facts_path, options, sqlite_policy=self._sqlite_policy) as formal,
+              SqliteTransaction(formal), self._connect() as collected, SqliteTransaction(collected, immediate=True)):
+            # Use current material and citation tables only. Structured-source cursors and
+            # prior field conclusions stay in the explicitly supplied offline copy.
+            EnsureSqliteSchema(retained, SqliteSchema(COMPANY_MATERIAL_STATEMENTS))
+            if ReadCompanyPublicationIdentity(retained) is None:
+                return 0
+            head = ReadCompanyPublicationIdentity(formal)
+            if head is None or head.extraction_hash != self._facts.extraction_hash:
+                return 0
+            codes = frozenset(row[0] for row in collected.run("SELECT code FROM company_population")).intersection(scope.codes)
+            identity = scope.identity
+            for item, digest in ReadRetainedCompanyFieldMaterial(retained, formal, codes, scope.cutoff, head.extraction_hash, check):
+                current = collected.run("""SELECT d.*,c.code FROM disclosures d
+                    LEFT JOIN disclosure_codes c ON c.disclosure_id=d.id WHERE d.source=? AND d.source_key=?""",
+                    (item.source, item.identity),
+                ).fetchall()
+                code = item.codes[0]
+                if current:
+                    row = current[0]
+                    if (len(current) != 1 or row["code"] != code or DecodeCompanyDisclosure(row) != item
+                        or row["body_hash"] not in (None, digest)
+                        or row["body_hash"] == digest and row["body_checked"] and row["body_retained"]):
+                        continue
+                elif collected.run("""SELECT 1 FROM coverage WHERE market=? AND ? BETWEEN start_date AND end_date LIMIT 1""",
+                    (EvidenceMarket(code), item.published_at.date().isoformat())).fetchone() is not None:
+                    continue
+                try:
+                    body = self._documents.read(digest, check=check)
+                except (FileNotFoundError, EOFError, ValueError, gzip.BadGzipFile, zlib.error):
+                    continue
+                issuers = ExtractCompanyAnnouncementNumbers(body).issuer_codes
+                if issuers and code not in issuers:
+                    continue
+                self._write_disclosures(collected, (item,))
+                collected.run("""UPDATE disclosures SET body_hash=?,body_checked=1,body_retained=1
+                    WHERE source=? AND source_key=? AND record_hash=?""", (digest, item.source, item.identity, item.digest))
+                MarkCompanyDirty(collected, (code,))
+                RecordRecoveredCompanyInput(collected, identity, CompanyRecoveredInput(code, item.source, item.identity, item.digest, digest),
+                    material_restored=True)
+                count += 1
+            check()
+        return count
 
     def commit_document(
         self, item: Disclosure, extraction: CompanyDocumentExtraction, extracted_at: datetime, *, cutoff: datetime | None = None,

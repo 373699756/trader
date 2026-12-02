@@ -1,5 +1,6 @@
 """Finite company processing and business completeness are different conclusions."""
 
+import hashlib
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import Enum
@@ -310,6 +311,10 @@ class CompanySyncResume:
     plans: tuple[CompanySyncPhasePlan, ...]
     max_source_calls: int | None
     source_calls: int
+
+
+def CompanySyncRequestHash(method: str, url: str, body: bytes | None = None) -> str:
+    return CanonicalDigest((method, url, hashlib.sha256(body).hexdigest() if body is not None else None))
 
 
 def CompanySyncRoundIdentity(scope: CompanySyncRoundScope, plans: tuple[CompanySyncPhasePlan, ...]) -> str:

@@ -76,6 +76,7 @@ def BuildParser() -> argparse.ArgumentParser:
     sync = subparsers.add_parser("sync", help="Prepare references, then synchronize history and company.")
     sync.add_argument("target", nargs="?", default="all", choices=("all", "company", "history"))
     sync.add_argument("action", nargs="?", choices=("fill",), help="Use sync company fill to resume annual announcement collection.")
+    sync.add_argument("--retained-company-source", type=Path, metavar="FILE", help="从指定的留存公司来源库只读核对公告原文。")
     subparsers.add_parser(
         "training-reminder-status",
         help="查看已保存的训练到期与提醒状态。",
@@ -107,6 +108,8 @@ def Main(argv: list[str] | None = None) -> int:  # noqa: PLR0911 - explicit CLI 
             parser.error("sync does not accept --profile")
         if args.action == "fill" and args.target != "company":
             parser.error("annual announcement collection requires sync company fill")
+        if args.retained_company_source is not None and args.target != "company":
+            parser.error("--retained-company-source requires sync company")
         from trader.bootstrap import CreateSyncProgress
 
         inherited = os.environ.pop("TRADER_COMMAND_STARTED_MONOTONIC", None)
@@ -205,7 +208,7 @@ def _run_sync(args: argparse.Namespace, progress: SyncProgress) -> int:
     ):
         try:
             result = ExecuteSync(config_path, args.target, cancel_requested=cancelled.is_set, report=progress,
-                                 backfill_announcements=args.action == "fill")
+                                 backfill_announcements=args.action == "fill", retained_company_source=args.retained_company_source)
         except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
             progress(ProgressMessage((ProgressField(f"原因 {type(exc).__name__}"),),
                                      task=ProgressTask("sync", "result", "结果汇总"), state="失败", finished=True))

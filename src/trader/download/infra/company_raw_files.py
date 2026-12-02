@@ -227,7 +227,7 @@ class CompanyRawFiles:
             return _digest_stream(stream)
 
     def complete(
-        self, item: Disclosure, partial: Path, *, check: Callable[[], None] | None = None,
+        self, item: Disclosure, partial: Path, *, check: Callable[[], None] | None = None, expected: tuple[int | None, bytes] | None = None,
     ) -> CompanyLocalDocument:
         with self._lock:
             with OpenRegularFile(partial, maximum_bytes=self._maximum_document_bytes, check=check) as stream:
@@ -235,6 +235,10 @@ class CompanyRawFiles:
                 if b"%PDF-" not in header:
                     raise ValueError("disclosure_document_unreadable")
                 payload_hash = _digest_stream(stream, header)
+                if expected is not None:
+                    size, digest = expected
+                    if payload_hash != digest or size is not None and size != os.fstat(stream.fileno()).st_size:
+                        raise ValueError("company_document_transfer_changed")
                 os.fsync(stream.fileno())
                 stream.verify()
                 target = partial.parent / (payload_hash.hex() + ".pdf")

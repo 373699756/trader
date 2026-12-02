@@ -494,6 +494,8 @@ def test_train_cli_rejects_invalid_strategy_selection(arguments: tuple[str, str]
 @pytest.mark.parametrize("arguments", (
     (), ("history",),
     ("company",), ("company", "fill"),
+    ("company", "--retained-company-source", "archive/company sources.sqlite3"),
+    ("company", "fill", "--retained-company-source", "archive/company sources.sqlite3"),
 ))
 def test_run_script_forwards_retained_sync_commands(tmp_path: Path, arguments: tuple[str, ...]) -> None:
     venv_bin = tmp_path / "venv" / "bin"

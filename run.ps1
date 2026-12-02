@@ -20,6 +20,7 @@ function Show-Usage {
   .\run.ps1 sync history            更新历史，自动续传
   .\run.ps1 sync company            更新每股最新公司字段，自动续传
   .\run.ps1 sync company fill       手动补采年度公告
+  公司同步可追加 --retained-company-source 文件路径，核验并复用留存公告原文。
   .\run.ps1 train                   使用本地历史训练全部档位
   .\run.ps1 train v1,v5             使用本地历史训练指定档位
   .\run.ps1 train tomorrow          训练 Tomorrow 全部档位
@@ -52,9 +53,14 @@ if ($Mode -eq "train" -and $ForwardArgs.Count -gt 0 -and $ForwardArgs[-1] -cin @
     $ForwardArgs = @($ForwardArgs | Select-Object -First ($ForwardArgs.Count - 1))
 }
 if ($Mode -eq "sync") {
-    if ($ForwardArgs.Count -gt 2 -or
-        ($ForwardArgs.Count -eq 2 -and ($ForwardArgs[0] -cne "company" -or $ForwardArgs[1] -cne "fill")) -or
-        ($ForwardArgs.Count -eq 1 -and $ForwardArgs[0] -cnotin @("history", "company"))) {
+    $SyncArgs = $ForwardArgs
+    if ($ForwardArgs.Count -ge 3 -and $ForwardArgs[0] -ceq "company" -and
+        $ForwardArgs[-2] -ceq "--retained-company-source" -and $ForwardArgs[-1]) {
+        $SyncArgs = @($ForwardArgs | Select-Object -First ($ForwardArgs.Count - 2))
+    }
+    if ($SyncArgs.Count -gt 2 -or
+        ($SyncArgs.Count -eq 2 -and ($SyncArgs[0] -cne "company" -or $SyncArgs[1] -cne "fill")) -or
+        ($SyncArgs.Count -eq 1 -and $SyncArgs[0] -cnotin @("history", "company"))) {
         [Console]::Error.WriteLine("用法：.\run.ps1 sync [history|company|company fill]。")
         exit 2
     }

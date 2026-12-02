@@ -47,6 +47,7 @@ from trader.download.infra.company_document_parser import CompanyTextCapability
 from trader.download.infra.company_document_process import CaptureDocumentTool
 from trader.download.infra.company_raw_files import CompanyLocalDocument, CompanyRawFiles
 from trader.infra.atomic_files import AtomicReadJson, AtomicWriteJson
+from trader.infra.regular_file import OpenRegularFile
 from trader.download.infra.company_http import CompanySourceOperation, CheckCompanyResponse, CompanyRequestPacer
 from trader.infra.http_contracts import (
     HttpCancelled,
@@ -101,6 +102,7 @@ class CninfoMarketDisclosureSource:
         pacer: CompanyRequestPacer | None = None,
         text_reserve_bytes: int | None = None,
         ocr_reserve_bytes: int | None = None,
+        retain_document_response: Callable[[Disclosure, int, int, bytes], None] | None = None,
     ) -> None:
         if raw_files is not None and (text_reserve_bytes is None or ocr_reserve_bytes is None or min(text_reserve_bytes, ocr_reserve_bytes) <= 0):
             raise ValueError("company_document_reservations_required")
@@ -123,6 +125,7 @@ class CninfoMarketDisclosureSource:
         self._pacer = pacer
         self._text_reserve_bytes = text_reserve_bytes
         self._ocr_reserve_bytes = ocr_reserve_bytes
+        self._retain_document_response = retain_document_response
 
     @CompanySourceOperation
     def fetch(self, partition: DisclosurePartition, *, order: Literal["", "asc", "desc"] = "") -> DisclosurePage:
@@ -332,6 +335,92 @@ class CninfoMarketDisclosureSource:
         local = self._raw_files.local(item, check=self._document_read_check())
         return local.payload_hash if local is not None else None
 
+    @CompanySourceOperation
+    def recover_document_transfer(self, item: Disclosure, size: int | None, digest: bytes) -> bool:
+        if self._raw_files is None:
+            raise RuntimeError("company_raw_files_required")
+        local = self._raw_files.local(item, check=self._document_read_check())
+        if local is not None:
+            return local.payload_hash == digest and (size is None or local.size == size)
+        directory = self._raw_files.directory(item)
+        try:
+            self._raw_files.complete(item, directory / "download.part", check=self._document_read_check(), expected=(size, digest))
+        except (FileNotFoundError, ValueError):
+            return False
+        return True
+
+    @CompanySourceOperation
+    def verify_document_partial(self, item: Disclosure, *, expected_payload_hash: bytes | None) -> bool:
+        """Independently compare one full GET to the retained bytes without overwriting them."""
+        if self._raw_files is None or self._retain_document_response is None:
+            return False
+        if item.source != "cninfo" or not item.url.startswith("https://static.cninfo.com.cn/finalpage/"):
+            return False
+        directory = self._raw_files.directory(item)
+        path = directory / "download.part"
+        limit = self._extended_document_limits.max_bytes
+        check = self._document_read_check()
+        try:
+            with OpenRegularFile(path, maximum_bytes=limit, check=check) as local:
+                header = local.read(1024)
+                if b"%PDF-" not in header:
+                    return False
+                size = os.fstat(local.fileno()).st_size
+                expected = hashlib.sha256(header)
+                while block := local.read(65536):
+                    expected.update(block)
+                os.fsync(local.fileno())
+            validator = ""
+            metadata_path = directory / "download.json"
+            if metadata_path.exists():
+                with OpenRegularFile(metadata_path, maximum_bytes=8192, check=check) as metadata_file:
+                    metadata = json.loads(metadata_file.read())
+                if not isinstance(metadata, dict) or not isinstance(saved_validator := metadata.get("validator"), str):
+                    return False
+                validator = saved_validator
+        except (FileNotFoundError, ValueError):
+            return False
+        digest = expected.digest()
+        if expected_payload_hash is not None and digest != expected_payload_hash:
+            return False
+        received = 0
+        streamed = hashlib.sha256()
+        completed = False
+        retain = self._retain_document_response
+
+        def headers(status: int, values: tuple[tuple[str, str], ...]) -> None:
+            response = HttpResponse(status, b"", values)
+            CheckCompanyResponse(response)
+            fields = response.headers
+            length = fields.get("Content-Length")
+            if (status != 200 or fields.get("Content-Encoding", "identity") != "identity"
+                or fields.get("Content-Range") is not None or length is not None and length != str(size)
+                or validator and validator not in (fields.get("ETag"), fields.get("Last-Modified"))):
+                raise CompanyDocumentFailure("disclosure_document_verification_mismatch")
+
+        def chunk(data: bytes) -> None:
+            nonlocal received
+            received += len(data)
+            if received > size:
+                raise CompanyDocumentFailure("disclosure_document_verification_mismatch")
+            streamed.update(data)
+
+        def complete() -> None:
+            nonlocal completed
+            if received != size or streamed.digest() != digest:
+                raise CompanyDocumentFailure("disclosure_document_verification_mismatch")
+            retain(item, 200, size, digest)
+            completed = True
+
+        self._pace()
+        self._session.execute(HttpRequest("GET", item.url, self._document_download_timeout,
+            headers=(("Accept-Encoding", "identity"),), deadline=self._monotonic() + self._document_download_timeout,
+            max_response_bytes=limit, cancel_requested=self._cancel_requested, io_timeout_seconds=self._timeout,
+            receive_headers=headers, receive_chunk=chunk, receive_complete=complete))
+        if not completed or not self.recover_document_transfer(item, size, digest):
+            raise CompanyDocumentFailure("disclosure_document_verification_mismatch")
+        return True
+
     def _report_policies(self, item: Disclosure) -> tuple[str, str, str]:
         policy = self._document_policies
         if _financial_layout(item):
@@ -350,14 +439,28 @@ class CninfoMarketDisclosureSource:
         if local is not None:
             return
         directory = self._raw_files.directory(item)
+        transferred: tuple[int, bytes] | None = None
+
+        def retain(status: int, size: int, digest: bytes) -> None:
+            nonlocal transferred
+            if self._retain_document_response is not None:
+                self._retain_document_response(item, status, size, digest)
+                transferred = (size, digest)
+
         with self._raw_files.reserve(directory, self._extended_document_limits.max_bytes + 65536):
             try:
-                self._request(partial(self._transfer_document, item, directory), attempt_limit=attempt_limit)
+                self._request(partial(self._transfer_document, item, directory, retain=retain if self._retain_document_response else None),
+                              attempt_limit=attempt_limit)
             except HttpResponseTooLarge as exc:
                 raise CompanyDocumentFailure("disclosure_document_oversized") from exc
-            self._raw_files.complete(item, directory / "download.part", check=self._document_read_check())
+            try:
+                self._raw_files.complete(item, directory / "download.part", check=self._document_read_check(), expected=transferred)
+            except ValueError as exc:
+                if str(exc) != "company_document_transfer_changed":
+                    raise
+                raise CompanyDocumentFailure("disclosure_document_verification_mismatch") from exc
 
-    def _transfer_document(self, item: Disclosure, directory: Path) -> HttpResponse:
+    def _transfer_document(self, item: Disclosure, directory: Path, *, retain: Callable[[int, int, bytes], None] | None = None) -> HttpResponse:
         partial_path, metadata_path = directory / "download.part", directory / "download.json"
         metadata = AtomicReadJson(metadata_path) if metadata_path.exists() else None
         validator = metadata.get("validator", "") if isinstance(metadata, dict) else ""
@@ -366,9 +469,12 @@ class CninfoMarketDisclosureSource:
         if offset:
             headers += (("Range", f"bytes={offset}-"), ("If-Range", validator))
         expected: int | None = None
+        response_status = 0
+        payload_digest = hashlib.sha256() if retain is not None else None
         with partial_path.open("r+b" if partial_path.exists() else "w+b") as stream:
             def receive_headers(status: int, values: tuple[tuple[str, str], ...]) -> None:
-                nonlocal offset, expected
+                nonlocal offset, expected, response_status
+                response_status = status
                 response = HttpResponse(status, b"", values)
                 if status == 416:
                     stream.seek(0)
@@ -379,6 +485,9 @@ class CninfoMarketDisclosureSource:
                 fields = response.headers
                 if fields.get("Content-Encoding", "identity") != "identity":
                     raise CompanyDocumentFailure("disclosure_document_encoding_unsupported")
+                length = fields.get("Content-Length")
+                if length is not None and re.fullmatch(r"[0-9]+", length) is None:
+                    raise CompanyDocumentFailure("disclosure_document_response_invalid")
                 if status == 206:
                     returned_validator = fields.get("ETag", "")
                     if returned_validator.startswith("W/"):
@@ -396,14 +505,28 @@ class CninfoMarketDisclosureSource:
                         metadata_path.unlink(missing_ok=True)
                         raise HttpConnectionError("company_download_range_changed")
                     expected = int(match[3])
+                    if length is not None and int(length) != expected - offset:
+                        raise HttpConnectionError("company_download_incomplete")
                 elif status == 200:
                     offset = 0
-                    length = fields.get("Content-Length")
-                    expected = int(length) if length and length.isdigit() else None
+                    if fields.get("Content-Range") is not None:
+                        raise CompanyDocumentFailure("disclosure_document_response_invalid")
+                    expected = int(length) if length is not None else None
                 else:
                     raise CompanyDocumentFailure("disclosure_document_response_invalid")
                 if expected is not None and expected > self._extended_document_limits.max_bytes:
                     raise CompanyDocumentFailure("disclosure_document_oversized")
+                if payload_digest is not None and offset:
+                    stream.seek(0)
+                    remaining = offset
+                    check = self._document_read_check()
+                    while remaining:
+                        check()
+                        prefix = stream.read(min(65536, remaining))
+                        if not prefix:
+                            raise HttpConnectionError("company_download_incomplete")
+                        payload_digest.update(prefix)
+                        remaining -= len(prefix)
                 stream.seek(offset)
                 stream.truncate()
                 tag = fields.get("ETag", "")
@@ -415,6 +538,17 @@ class CninfoMarketDisclosureSource:
                 if stream.tell() + len(chunk) > self._extended_document_limits.max_bytes:
                     raise CompanyDocumentFailure("disclosure_document_oversized")
                 stream.write(chunk)
+                if payload_digest is not None:
+                    payload_digest.update(chunk)
+
+            def receive_complete() -> None:
+                size = stream.tell()
+                if not size or expected is not None and size != expected:
+                    raise HttpConnectionError("company_download_incomplete")
+                if retain is not None and payload_digest is not None:
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                    retain(response_status, size, payload_digest.digest())
 
             try:
                 response = self._session.execute(HttpRequest(
@@ -422,7 +556,7 @@ class CninfoMarketDisclosureSource:
                     deadline=self._monotonic() + self._document_download_timeout,
                     max_response_bytes=self._extended_document_limits.max_bytes,
                     cancel_requested=self._cancel_requested, io_timeout_seconds=self._timeout,
-                    receive_headers=receive_headers, receive_chunk=receive_chunk,
+                    receive_headers=receive_headers, receive_chunk=receive_chunk, receive_complete=receive_complete,
                 ))
             finally:
                 stream.flush()

@@ -4,6 +4,7 @@ import hashlib
 import json
 from dataclasses import replace
 from datetime import timedelta
+from functools import partial
 
 import pytest
 
@@ -15,7 +16,7 @@ from trader.download.application.company_financial_producer import BuildCompanyF
 from trader.download.application.company_sync import ResumeCompanySyncPendingStep, RunCompanySyncRound
 from trader.download.domain.company_evidence import BuildCompanyDocumentPolicies, CompanyDocumentExtraction, CompanyDocumentFailure, CompanyRatio, Disclosure, DisclosurePage, DisclosurePartition, StructuredCompanyPage, StructuredCompanyQuery
 from trader.download.domain.company_events import CompanyDataState, CompanyEventStatus, CompanyRiskType
-from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily, CompanySyncStepResult
+from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily, CompanySyncPhaseState, CompanySyncStepResult
 from trader.download.entrypoints.company_evidence_progress import CompanyRoundProgress
 from trader.download.entrypoints.sync_progress import SyncProgress
 from trader.download.infra.company_disclosure_source import CninfoMarketDisclosureSource
@@ -29,7 +30,7 @@ from trader.download.infra.company_facts_protocol import RequireCompanyTime
 from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
 from trader.download.infra.company_sync_producers import CompanyAnnouncementProducer
 from trader.download.infra.terminal_progress import RenderProgress
-from trader.infra.http_contracts import HttpResponse
+from trader.infra.http_contracts import HttpAttempt, HttpRequest, HttpResponse, HttpTimeout
 from trader.infra.http_transport import RequestsHttpTransport
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import SqliteSession
@@ -1119,6 +1120,228 @@ def test_directory_response_recovers_exact_unsettled_slot_without_fetch(
             ))
             assert history[0][0] == "source_attempt_unconfirmed"
             assert "directory_response_recovered:2" in json.loads(history[1][1])
+
+
+@pytest.mark.parametrize("terminal,damage,resumed", (
+    (False, None, False), (True, None, False), (True, None, True), (True, "bytes", False), (True, "receipt", False),
+    (False, "already_adopted", False), (False, "bytes", False),
+))
+def test_verified_pdf_stream_recovers_original_slot_without_another_get(tmp_path, terminal, damage, resumed):
+    runtime, reader, unused, _ = _runtime(tmp_path)
+    unused.close()
+    scope = replace(_SCOPE, families=(CompanySyncFamily.ANNOUNCEMENTS,))
+    runtime.initialize(scope.codes, scope.cutoff)
+    cfg = CompanySyncConfigurationFixture()
+    policies = BuildCompanyDocumentPolicies(cfg, "ocr-test")
+    item = Disclosure("cninfo", "original", scope.codes, "关于收到立案告知书的公告", scope.cutoff,
+                      "https://static.cninfo.com.cn/finalpage/2026-11-17/original.PDF", "a" * 64)
+    runtime.material.register_disclosures((item,))
+    raw = CompanyRawFiles(tmp_path / "raw", capacity=cfg.raw_capacity_bytes, analysis_reserve=cfg.raw_analysis_reserve_bytes,
+                          free_reserve=1, maximum_document_bytes=cfg.extended_document_limits.max_bytes)
+    journal = runtime.journal
+    content = b"%PDF-1.4\nstream receipt\n%%EOF"
+    calls = []
+    if resumed:
+        directory = raw.directory(item)
+        directory.mkdir(parents=True)
+        (directory / "download.part").write_bytes(content[:8])
+        (directory / "download.json").write_text(json.dumps({"validator": '"unchanged"'}))
+
+    def execute(request):
+        calls.append(request.url)
+        if resumed:
+            assert dict(request.headers)["Range"] == "bytes=8-"
+            return HttpResponse(206, content[8:], (("Content-Range", f"bytes 8-{len(content)-1}/{len(content)}"), ("ETag", '"unchanged"')))
+        return HttpResponse(200, content, (("Content-Length", str(len(content))),))
+
+    def interrupt(_attempt):
+        raise RuntimeError("interrupted_before_observation")
+
+    with RequestsHttpTransport(authorize=journal.authorize_request, observe=interrupt, execute_request=execute,
+                               monotonic=lambda: 0) as transport:
+        source = CninfoMarketDisclosureSource(transport, monotonic=lambda: 0, sleeper=lambda _: None, timeout_seconds=1,
+            document_download_timeout_seconds=1, document_parse_timeout_seconds=1, request_interval_seconds=0,
+            document_limits=cfg.document_limits, extended_document_limits=cfg.extended_document_limits,
+            raw_files=raw, text_reserve_bytes=128, ocr_reserve_bytes=128, retain_document_response=journal.retain_document_response)
+        producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, source, scope,
+            sqlite_policy=SqlitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash, configuration=cfg,
+            policies=policies, wall_clock=lambda: scope.cutoff)
+        phase = CompanySyncPhaseState(CanonicalDigest((item, policies)), True)
+        round_id = journal.begin(scope, (producer.plan,), max_source_calls=1)
+        journal.start(round_id, CompanySyncFamily.ANNOUNCEMENTS, phase)
+        with pytest.raises(RuntimeError, match="interrupted_before_observation"):
+            source.download_document(item, attempt_limit=1)
+        if terminal:
+            journal.finish(round_id, CompanySyncFamily.ANNOUNCEMENTS, CompanySyncStepResult(
+                False, False, failure="source_attempt_unconfirmed", gaps=("source_attempt_unconfirmed",)))
+        if damage == "bytes":
+            (raw.directory(item) / "download.part").write_bytes(content.replace(b"receipt", b"corrupt"))
+        elif damage == "receipt":
+            journal.path.with_name(journal.path.name + ".document-response.json").write_text("{}")
+        elif damage == "already_adopted":
+            runtime.material.commit_document(item, CompanyDocumentExtraction(_INVESTIGATION, "text", hashlib.sha256(content).digest(), "test_text"),
+                                             scope.cutoff)
+            (raw.directory(item) / "download.part").unlink()
+        restarted = SQLiteCompanySyncRoundJournal(journal.path, sqlite_policy=SqlitePolicyFixture(),
+                                                   publication_identity=reader.publication_identity)
+        RunCompanySyncRound(restarted, (producer,), scope, CompanySyncBudget(1, 1, 1, 10), monotonic=lambda: 0,
+                            cancel_requested=lambda: False, recover_document=producer.recover_document)
+        result = restarted.family(round_id, CompanySyncFamily.ANNOUNCEMENTS)
+        assert result.source_calls == len(calls) == 1
+        rejected = damage in ("bytes", "receipt")
+        assert result.unknown_attempts == int(rejected)
+        assert result.result.failure == ("source_attempt_unconfirmed" if rejected else None)
+        assert result.accepted_inputs == int(damage == "already_adopted")
+        recovered = raw.local(item)
+        assert (recovered.payload_hash if recovered else None) == (None if damage else hashlib.sha256(content).digest())
+        if not rejected:
+            with SqliteSession(journal.path) as ledger:
+                assert tuple(ledger.run("SELECT observed,status FROM company_sync_request").require_one()) == (1, 206 if resumed else 200)
+
+
+@pytest.mark.parametrize("case", ("same", "changed", "validator", "budget", "window", "unknown", "missing", "crash",
+                                  "retry_429", "retry_503", "retry_timeout", "retry_crash", "retry_budget", "denied"))
+def test_old_observed_get_requires_an_independent_budgeted_matching_full_pdf(tmp_path, case):
+    runtime, _, unused, _ = _runtime(tmp_path)
+    unused.close()
+    family = CompanySyncFamily.ANNOUNCEMENTS
+    scope = replace(_SCOPE, families=(family,))
+    runtime.initialize(scope.codes, scope.cutoff)
+    cfg = CompanySyncConfigurationFixture()
+    policies = BuildCompanyDocumentPolicies(cfg, "ocr-test")
+    journal = runtime.journal
+    item = Disclosure("cninfo", "partial", scope.codes, "关于收到立案告知书的公告", scope.cutoff,
+                      "https://static.cninfo.com.cn/finalpage/2026-11-17/partial.PDF", "a" * 64)
+    runtime.material.register_disclosures((item,))
+    raw = CompanyRawFiles(tmp_path / "raw", capacity=cfg.raw_capacity_bytes, analysis_reserve=cfg.raw_analysis_reserve_bytes,
+                          free_reserve=1, maximum_document_bytes=cfg.extended_document_limits.max_bytes)
+    directory = raw.directory(item)
+    directory.mkdir(parents=True)
+    body = b"%PDF-1.4\noriginal\n%%EOF"
+    part = directory / "download.part"
+    if case != "missing":
+        part.write_bytes(body)
+    (directory / "download.json").write_text(json.dumps({"validator": "old-date"}))
+    calls = []
+    clock = [scope.cutoff]
+
+    def get(request):
+        assert dict(request.headers) == {"Accept-Encoding": "identity"} and request.url == item.url
+        calls.append(request.url)
+        if case.startswith("retry_") and len(calls) == 1:
+            if case == "retry_timeout":
+                raise HttpTimeout("fixture_timeout")
+            return HttpResponse(429 if case == "retry_429" else 503, b"")
+        if case == "denied":
+            return HttpResponse(403, b"")
+        return HttpResponse(200, body.replace(b"original", b"conflict") if case == "changed" else body,
+                            (("Last-Modified", "other-date" if case == "validator" else "old-date"),))
+
+    def observed(attempt):
+        if case == "crash":
+            raise RuntimeError("crash_after_matched_body")
+        journal.observe_attempt(attempt)
+        if case == "retry_crash" and len(calls) == 1:
+            raise RuntimeError("crash_after_observed_failure")
+
+    with RequestsHttpTransport(authorize=journal.authorize_request, observe=observed, execute_request=get,
+                               monotonic=lambda: 0) as transport:
+        source = CninfoMarketDisclosureSource(transport, monotonic=lambda: 0, sleeper=lambda _: None, timeout_seconds=1,
+            document_download_timeout_seconds=1, document_parse_timeout_seconds=1, request_interval_seconds=0,
+            document_limits=cfg.document_limits, extended_document_limits=cfg.extended_document_limits, raw_files=raw,
+            text_reserve_bytes=128, ocr_reserve_bytes=128, retain_document_response=journal.retain_document_response)
+        producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, source, scope, sqlite_policy=SqlitePolicyFixture(),
+            extraction_hash=runtime.facts.extraction_hash, configuration=cfg, policies=policies, wall_clock=lambda: clock[0])
+        maximum = 1 if case == "budget" else 2 if case == "retry_budget" else 8
+        round_id = journal.begin(scope, (producer.plan,), max_source_calls=maximum)
+        journal.start(round_id, family, CompanySyncPhaseState(CanonicalDigest((item, policies)), True))
+        journal.authorize_request(HttpRequest("GET", item.url, 1))
+        if case != "unknown":
+            journal.observe_attempt(HttpAttempt("static.cninfo.com.cn", "GET", 1, len(body), 200, ""))
+        journal.finish(round_id, family, CompanySyncStepResult(False, False, failure="source_attempt_unconfirmed",
+                                                               gaps=("source_attempt_unconfirmed",)))
+
+        def run():
+            return RunCompanySyncRound(journal, (producer,), scope, CompanySyncBudget(1, maximum, 1, 10),
+                monotonic=lambda: 0, cancel_requested=lambda: False, source_ready=lambda: case != "window",
+                recover_document=producer.recover_document,
+                verify_document=partial(producer.verify_document, attempt_context=journal.verify_document_request))
+
+        if case == "crash":
+            with pytest.raises(RuntimeError, match="crash_after_matched_body"):
+                run()
+        if case == "retry_crash":
+            with pytest.raises(RuntimeError, match="crash_after_observed_failure"):
+                run()
+        run()
+        if case.startswith("retry_"):
+            assert not journal.can_refresh(round_id) and not journal.can_refresh(round_id, source_removed=True)
+            assert not journal.can_handoff_backfill(round_id, scope.cutoff + timedelta(days=1), latest_only=True)
+            assert journal.document_request(round_id).retry.retry_at == clock[0] + timedelta(seconds=cfg.document_transient_retry_seconds)
+            run()
+            assert len(calls) == 1 and part.read_bytes() == body
+            clock[0] += timedelta(seconds=cfg.document_transient_retry_seconds)
+            run()
+        if case in ("changed", "validator", "denied"):
+            assert not journal.can_refresh(round_id)
+            run()
+    verified_after_retry = case.startswith("retry_") and case != "retry_budget"
+    expected_calls = 2 if verified_after_retry else int(case in ("same", "crash", "changed", "validator", "denied", "retry_budget"))
+    assert journal.source_calls(round_id) == 1 + expected_calls and len(calls) == expected_calls
+    result = journal.family(round_id, family)
+    assert result.unknown_attempts == int(case == "unknown")
+    if case in ("same", "crash") or verified_after_retry:
+        assert result.result.failure is None and "source_attempt_unconfirmed" not in result.result.gaps
+        assert raw.local(item).payload_hash == hashlib.sha256(body).digest() and not part.exists()
+    else:
+        expected_failure = {"changed": "disclosure_document_verification_mismatch", "validator": "disclosure_document_verification_mismatch",
+                            "retry_budget": "http_503", "denied": "access_denied"}.get(case, "source_attempt_unconfirmed")
+        assert result.result.failure == expected_failure and "source_attempt_unconfirmed" in result.result.gaps
+        assert raw.local(item) is None and (case == "missing" or part.read_bytes() == body)
+
+
+@pytest.mark.parametrize("has_valid", (True, False))
+def test_observed_required_get_recovers_between_text_commit_and_reproof_registration(tmp_path, has_valid):
+    runtime, reader, transport, physical = _runtime(tmp_path)
+    scope = replace(_SCOPE, families=(CompanySyncFamily.ANNOUNCEMENTS,))
+    runtime.initialize(scope.codes, scope.cutoff)
+    runtime.material.set_population(scope.codes)
+    notice = _material(runtime, _INVESTIGATION)
+    body_hash = hashlib.sha256(_INVESTIGATION.encode()).digest()
+    pdf_hash = b"p" * 32
+    if has_valid:
+        receipt = CompanyInputReceipt(notice.source, notice.identity, notice.codes[0], notice.digest,
+            runtime.facts.extraction_hash, body_hash, scope.cutoff, "valid")
+        runtime.normalized.publish_prepared(scope.codes, reader.read(scope.codes), (), (receipt,), (), scope.cutoff,
+            sources=((notice.identity, notice.source),), field_rules_hash=CompanyFieldProofRulesHash())
+    with SqliteSession(runtime.material.path) as collected:
+        collected.run("""INSERT INTO company_material_dependencies SELECT id,?,record_hash,body_hash,?,'risk','conclusion_unverified'
+            FROM disclosures WHERE source_key=?""", (notice.codes[0], runtime.facts.extraction_hash, notice.identity))
+    cfg = CompanySyncConfigurationFixture()
+    source = CninfoMarketDisclosureSource(transport, monotonic=lambda: 0, sleeper=lambda _: None, timeout_seconds=1,
+        document_download_timeout_seconds=1, document_parse_timeout_seconds=1, request_interval_seconds=0,
+        document_limits=cfg.document_limits, extended_document_limits=cfg.extended_document_limits,
+        raw_files=CompanyRawFiles(tmp_path / "raw", capacity=cfg.raw_capacity_bytes, analysis_reserve=cfg.raw_analysis_reserve_bytes,
+            free_reserve=1, maximum_document_bytes=cfg.extended_document_limits.max_bytes), text_reserve_bytes=128, ocr_reserve_bytes=128)
+    producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, source, scope,
+        sqlite_policy=SqlitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash, configuration=cfg,
+        policies=BuildCompanyDocumentPolicies(cfg, "ocr-test"), wall_clock=lambda: scope.cutoff)
+    journal = runtime.journal
+    round_id = journal.begin(scope, (producer.plan,), max_source_calls=1)
+    state_hash = CanonicalDigest((notice, body_hash.hex(), pdf_hash.hex()))
+    journal.start(round_id, CompanySyncFamily.ANNOUNCEMENTS, CompanySyncPhaseState(state_hash, True))
+    with transport:
+        transport.execute(HttpRequest("GET", notice.url, 1))
+    journal.finish(round_id, CompanySyncFamily.ANNOUNCEMENTS, CompanySyncStepResult(
+        False, False, gaps=("source_attempt_unconfirmed",), failure="source_attempt_unconfirmed"))
+    RunCompanySyncRound(journal, (producer,), scope, CompanySyncBudget(1, 1, 1, 10), monotonic=lambda: 0,
+                        cancel_requested=lambda: False, recover_document=producer.recover_document)
+    family = journal.family(round_id, CompanySyncFamily.ANNOUNCEMENTS)
+    assert len(physical) == family.source_calls == 1
+    assert family.accepted_inputs == int(has_valid)
+    assert family.result.failure == (None if has_valid else "source_attempt_unconfirmed")
+    assert len(runtime.inputs.pending_recovered(scope.identity)) == int(has_valid)
+    assert runtime.inputs.task_done(scope.identity, "announcements", "document:" + state_hash) == has_valid
 
 
 @pytest.mark.parametrize("guard", ("other_stock", "multi_stock", "future", "expired", "other_source", "ineligible"))

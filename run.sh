@@ -21,6 +21,7 @@ usage() {
     "  ./run.sh sync history            更新历史，自动续传" \
     "  ./run.sh sync company            更新每股最新公司字段，自动续传" \
     "  ./run.sh sync company fill       手动补采年度公告" \
+    "  公司同步可追加 --retained-company-source 文件路径，核验并复用留存公告原文。" \
     "  ./run.sh train                   使用本地历史训练全部档位" \
     "  ./run.sh train v1,v5             使用本地历史训练指定档位" \
     "  ./run.sh train tomorrow          训练 Tomorrow 全部档位" \
@@ -55,6 +56,9 @@ esac
 
 FORWARD_ARGS=("$@")
 if [[ "$MODE" == "sync" ]]; then
+  if (($# >= 3)) && [[ "$1" == "company" && "${@: -2:1}" == "--retained-company-source" && -n "${!#}" ]]; then
+    set -- "${@:1:$#-2}"
+  fi
   if (($# > 2)) || { (($# == 2)) && [[ "$1" != "company" || "$2" != "fill" ]]; } ||
     { (($# == 1)) && [[ "$1" != "history" && "$1" != "company" ]]; }; then
     printf '%s\n' '用法：./run.sh sync [history|company|company fill]。' >&2

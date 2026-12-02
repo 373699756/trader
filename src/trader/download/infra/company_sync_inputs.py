@@ -29,6 +29,17 @@ class CompanyRecoveredInput:
     body_hash: bytes
 
 
+def RecordRecoveredCompanyInput(
+    connection: SqliteConnection, scope: str, item: CompanyRecoveredInput, *, material_restored: bool = False,
+) -> None:
+    """Queue the exact recovered material in the caller's source transaction."""
+    connection.run(
+        """INSERT INTO company_recovered_input VALUES(?,?,?,?,?,?,0)
+           ON CONFLICT(scope,code,source,source_key,record_hash,body_hash) DO UPDATE SET prepared=0 WHERE ?""",
+        (scope, item.code, item.source, item.source_key, item.record_hash, item.body_hash, int(material_restored)),
+    )
+
+
 class SQLiteCompanySyncInputs:
     def __init__(self, path: Path, *, sqlite_policy: SqliteIoPolicy, io_budget: CompanySyncIoBudget | None = None) -> None:
         self.path, self._sqlite_policy = path, sqlite_policy
@@ -221,8 +232,7 @@ class SQLiteCompanySyncInputs:
 
     def record_recovered(self, scope: str, item: CompanyRecoveredInput) -> None:
         with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
-            connection.run("INSERT OR IGNORE INTO company_recovered_input VALUES(?,?,?,?,?,?,0)",
-                (scope, item.code, item.source, item.source_key, item.record_hash, item.body_hash))
+            RecordRecoveredCompanyInput(connection, scope, item)
 
     def pending_recovered(self, scope: str) -> tuple[CompanyRecoveredInput, ...]:
         with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
@@ -321,4 +331,4 @@ def _annual_request(task: str) -> CompanyAnnualIncomeRequest:
     return CompanyAnnualIncomeRequest(code, tuple(date.fromisoformat(day) for day in days.split(",")))
 
 
-__all__ = ["CompanyRecoveredInput", "SQLiteCompanySyncInputs"]
+__all__ = ["CompanyRecoveredInput", "RecordRecoveredCompanyInput", "SQLiteCompanySyncInputs"]

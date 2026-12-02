@@ -15,6 +15,10 @@ from trader.infra.sqlite_connection import SqliteConnection
 
 
 DIRECTORY_RECOVERY_GAP_PREFIX = "directory_response_recovered:"
+DOCUMENT_RECOVERY_GAP_PREFIX = "document_original_recovered:"
+DOCUMENT_RETRY_AT_PREFIX = "document_verification_retry_at:"
+DOCUMENT_VERIFICATION_ORIGIN_PREFIX = "document_verification_origin:"
+_RECOVERY_PREFIXES = (DIRECTORY_RECOVERY_GAP_PREFIX, DOCUMENT_RECOVERY_GAP_PREFIX)
 
 
 def JournalStrings(value: str) -> tuple[str, ...]:
@@ -72,6 +76,7 @@ class _FamilySteps:
     errors: dict[int, str] = field(default_factory=dict)
     removable: dict[int, tuple[str, ...]] = field(default_factory=dict)
     retry_by_state: dict[str, list[int]] = field(default_factory=dict)
+    verification_steps: dict[int, list[int]] = field(default_factory=dict)
 
     def _remove(self, step: int) -> None:
         self.gaps.subtract(self.removable.pop(step, ()))
@@ -94,8 +99,15 @@ class _FamilySteps:
                 continue
             if family is CompanySyncFamily.ANNOUNCEMENTS:
                 for gap in gaps:
-                    if gap.startswith(DIRECTORY_RECOVERY_GAP_PREFIX):
-                        self._remove(int(gap[len(DIRECTORY_RECOVERY_GAP_PREFIX):]))
+                    if gap.startswith(_RECOVERY_PREFIXES):
+                        original = int(gap.split(":", 1)[1])
+                        self._remove(original)
+                        if gap.startswith(DOCUMENT_RECOVERY_GAP_PREFIX):
+                            for trial in self.verification_steps.pop(original, ()):
+                                self._remove(trial)
+                    elif gap.startswith(DOCUMENT_VERIFICATION_ORIGIN_PREFIX):
+                        self.verification_steps.setdefault(int(gap.split(":", 1)[1]), []).append(step)
+                        self.removable[step] = gaps
             if failure is None and all(gap in self.plan_gaps for gap in gaps):
                 for old in self.retry_by_state.pop(state_hash, ()):
                     self._remove(old)
@@ -125,12 +137,14 @@ class _FamilySteps:
             for gap in ("source_budget_exhausted", "company_raw_capacity_unavailable"):
                 if gap not in gaps:
                     reasons.discard(gap)
-            gaps = tuple(sorted(gap for gap in reasons if not gap.startswith(DIRECTORY_RECOVERY_GAP_PREFIX)))
+            gaps = tuple(sorted(gap for gap in reasons if not gap.startswith(
+                (*_RECOVERY_PREFIXES, DOCUMENT_RETRY_AT_PREFIX, DOCUMENT_VERIFICATION_ORIGIN_PREFIX))))
         unknown = receipts.unknown[family.value]
         can_retry = not unknown and CanRetryJournalRejection(latest.processed_scope_complete, latest.failure, latest.gaps)
+        failure = latest.failure if "document_verification_failed" in latest.gaps else next(iter(self.errors.values()), latest.failure)
         result = CompanySyncStepResult(latest.processed_scope_complete, latest.can_continue or can_retry,
             latest.accepted_inputs, receipts.by_step[(family.value, self.step)], tuple(sorted(self.changed)), gaps,
-            latest.pending_count, next(iter(self.errors.values()), latest.failure), latest.deferred)
+            latest.pending_count, failure, latest.deferred)
         return CompanySyncFamilyResult(family, self.step, self.accepted, receipts.by_family[family.value], result, unknown)
 
 

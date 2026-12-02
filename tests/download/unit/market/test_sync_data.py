@@ -38,15 +38,19 @@ def test_latest_fields_completion_reports_source_nulls_separately_from_history()
     assert projected["latest"]["ready"] and not projected["business_complete"]
 
 
-@pytest.mark.parametrize(("arguments", "expected_backfill"), [(("company",), False), (("company", "fill"), True)])
-def test_company_command_selects_annual_backfill_only_on_request(tmp_path, monkeypatch, arguments, expected_backfill):
+@pytest.mark.parametrize(("arguments", "expected_backfill", "retained_source"), [
+    (("company",), False, None), (("company", "fill"), True, None),
+    (("company", "--retained-company-source", "archive.sqlite3"), False, Path("archive.sqlite3")),
+    (("company", "fill", "--retained-company-source", "archive.sqlite3"), True, Path("archive.sqlite3")),
+])
+def test_company_command_selects_annual_backfill_only_on_request(tmp_path, monkeypatch, arguments, expected_backfill, retained_source):
     from tests.helpers.shared.configuration import RuntimeSettingsFixture
     from trader.entrypoints import cli
 
     selected = []
 
     def execute(_path, target, **options):
-        selected.append((target, options["backfill_announcements"]))
+        selected.append((target, options["backfill_announcements"], options["retained_company_source"]))
         return SyncResult((SyncTaskResult("company", "completed"),))
 
     monkeypatch.setattr(cli, "LoadRuntimeSettings", lambda _path: RuntimeSettingsFixture())
@@ -54,7 +58,7 @@ def test_company_command_selects_annual_backfill_only_on_request(tmp_path, monke
     monkeypatch.setattr("trader.bootstrap.PrepareRuntimeDisk", lambda settings, **_kwargs: settings)
     monkeypatch.setattr("trader.bootstrap.ExecuteSync", execute)
     assert cli.Main(["--config", str(tmp_path / "runtime.json"), "sync", *arguments]) == 0
-    assert selected == [("company", expected_backfill)]
+    assert selected == [("company", expected_backfill, retained_source)]
 
 
 def _history(state="completed", unresolved_price_cells=0):

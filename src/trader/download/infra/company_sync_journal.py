@@ -13,14 +13,19 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from trader.download.application.company_round_progress import CompanyRequestProgress
-from trader.download.application.company_sync import CompanyDirectoryResponseReceipt
+from trader.download.application.company_sync import CompanyDirectoryResponseReceipt, CompanyDocumentRequestIntent, CompanyDocumentTransfer
 from trader.download.domain.company_evidence import CompanyDatabaseIncompatibleError, CompanyDatabaseRole
 from trader.download.infra.company_journal_projection import (
-    CanRetryJournalRejection, CompanyJournalProjection, DIRECTORY_RECOVERY_GAP_PREFIX, JournalStrings,
+    CanRetryJournalRejection, CompanyJournalProjection, DIRECTORY_RECOVERY_GAP_PREFIX, DOCUMENT_RECOVERY_GAP_PREFIX,
+    DOCUMENT_RETRY_AT_PREFIX, DOCUMENT_VERIFICATION_ORIGIN_PREFIX, JournalStrings,
 )
+from trader.download.infra.company_document_transfer import (
+    CompanyDocumentVerificationRetryFailure, ReadCompanyDocumentRequest, RetainCompanyDocumentTransfer,
+)
+from trader.download.domain.company_evidence import Disclosure
 from trader.download.infra.company_disclosure_source import CNINFO_DIRECTORY_URL
 from trader.download.infra.company_sync_io import CompanySyncIoBudget
-from trader.download.domain.company_sync import CompanySyncRoundIdentity
+from trader.download.domain.company_sync import CompanySyncRequestHash, CompanySyncRoundIdentity
 from trader.download.domain.company_sync import (
     CompanySyncFamily, CompanySyncFamilyResult, CompanySyncPhasePlan, CompanySyncPhaseState,
     CompanySyncResume, CompanySyncRoundScope, CompanySyncSourceBudgetExceeded, CompanySyncStepResult,
@@ -99,6 +104,7 @@ class SQLiteCompanySyncRoundJournal:
         self._observe_requests = observe_requests
         self._latest_request_progress: CompanyRequestProgress | None = None
         self._executing: tuple[str, CompanySyncFamily, int] | None = None
+        self._verification: tuple[CompanyDocumentRequestIntent, Callable[[], datetime]] | None = None
         self._writer: SqliteConnection | None = None
         self._writer_thread: int | None = None
         self._writer_identity: tuple[int, int] | None = None
@@ -257,7 +263,8 @@ class SQLiteCompanySyncRoundJournal:
                 "WHERE round_id=? AND family=? ORDER BY step DESC LIMIT 1", (round_id, family)).fetchone()
             if step is None or not step[0] or step[1] or step[2] == "source_attempt_unconfirmed":
                 return False
-            if not source_removed and CanRetryJournalRejection(step[3], step[2], JournalStrings(step[4])):
+            gaps = JournalStrings(step[4])
+            if "document_verification_failed" in gaps or not source_removed and CanRetryJournalRejection(step[3], step[2], gaps):
                 return False
         return True
 
@@ -362,21 +369,95 @@ class SQLiteCompanySyncRoundJournal:
 
     @staticmethod
     def _finish(connection: SqliteConnection, round_id: str, family: str, result: CompanySyncStepResult) -> None:
+        if family == "announcements" and result.failure == "source_attempt_unconfirmed":
+            previous = connection.run("SELECT gaps FROM company_sync_step WHERE round_id=? AND family=? AND complete=0",
+                                      (round_id, family)).require_one()[0]
+            result = replace(result, gaps=(*result.gaps, *(gap for gap in JournalStrings(previous or "[]")
+                if gap.startswith(DOCUMENT_VERIFICATION_ORIGIN_PREFIX))))
         changed = connection.run("""UPDATE company_sync_step SET complete=1,processed=?,can_continue=?,accepted=?,changed_codes=?,gaps=?,pending=?,failure=?,deferred=?
             WHERE round_id=? AND family=? AND complete=0""", (int(result.processed_scope_complete), int(result.can_continue), result.accepted_inputs,
             json.dumps(result.changed_codes), json.dumps(result.gaps), result.pending_count, result.failure, int(result.deferred), round_id, family)).rowcount
         if changed != 1:
             raise ValueError("company_sync_step_acknowledgement_missing")
 
+    def _can_verify_document(self, connection: SqliteConnection, intent: CompanyDocumentRequestIntent) -> bool:
+        if intent.transfer is not None or intent.status not in (200, 206) and intent.retry is None:
+            return False
+        check = self._io_budget.check if self._io_budget is not None else None
+        if ReadCompanyDocumentRequest(connection, intent.round_id, self._document_response_path, check) != intent:
+            return False
+        if intent.retry is not None:
+            return True
+        # An interrupted verification with no observed failure never authorizes a further GET.
+        markers = connection.run("SELECT gaps FROM company_sync_step WHERE round_id=? AND family='announcements' AND step=?",
+                                 (intent.round_id, intent.step)).require_one()[0]
+        return not any(gap.startswith(DOCUMENT_VERIFICATION_ORIGIN_PREFIX) for gap in JournalStrings(markers or "[]"))
+
+    @contextmanager
+    def verify_document_request(
+        self, intent: CompanyDocumentRequestIntent, retry_after: Callable[[], datetime],
+    ) -> Iterator[Callable[[CompanySyncStepResult], bool] | None]:
+        """Only an actual new GET creates its step and consumes its own allowance."""
+        if self._verification is not None:
+            raise ValueError("company_document_verification_already_running")
+        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+            allowed = self._can_verify_document(connection, intent)
+        if not allowed:
+            yield None
+            return
+        family = CompanySyncFamily.ANNOUNCEMENTS
+
+        def finish(result: CompanySyncStepResult) -> bool:
+            if self._executing != (intent.round_id, family, intent.step + 1):
+                return False
+            if result.failure is not None:
+                with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, self._write_transaction(connection):
+                    closed = connection.run("SELECT complete FROM company_sync_step WHERE round_id=? AND family=? AND step=?",
+                                            (intent.round_id, family.value, intent.step + 1)).require_one()[0]
+                    if not closed:
+                        self._finish(connection, intent.round_id, family.value, result)
+                self._executing = None
+            else:
+                current = self.document_request(intent.round_id)
+                if current is None or current.step != intent.step + 1 or current.transfer is None:
+                    raise ValueError("company_document_verification_receipt_missing")
+                self.confirm_document_recovery(current, result)
+            return True
+
+        self._verification = intent, retry_after
+        try:
+            yield finish
+        finally:
+            self._verification = None
+
+    def _start_document_verification(self, connection: SqliteConnection, request: HttpRequest,
+                                     intent: CompanyDocumentRequestIntent) -> tuple[str, CompanySyncFamily, int]:
+        if (request.method != "GET" or request.body is not None or CompanySyncRequestHash("GET", request.url) != intent.request_hash
+            or not self._can_verify_document(connection, intent)):
+            raise ValueError("company_document_verification_intent_changed")
+        family = CompanySyncFamily.ANNOUNCEMENTS
+        previous = connection.run("SELECT complete FROM company_sync_step WHERE round_id=? AND family=? AND step=?",
+                                  (intent.round_id, family.value, intent.step)).require_one()
+        if not previous[0]:
+            self._finish(connection, intent.round_id, family.value, CompanySyncStepResult(False, False,
+                gaps=("source_attempt_unconfirmed",), failure="source_attempt_unconfirmed"))
+        step = intent.step + 1
+        connection.run("""INSERT INTO company_sync_step(round_id,family,step,state_hash,source_required,gaps)
+            VALUES(?,?,?,?,1,?)""", (intent.round_id, family.value, step, intent.state_hash,
+            json.dumps((f"{DOCUMENT_VERIFICATION_ORIGIN_PREFIX}{intent.original_step}",))))
+        return intent.round_id, family, step
+
     def authorize_request(self, request: HttpRequest) -> None:
         executing = self._executing
-        if executing is None:
-            raise ValueError("company_sync_request_outside_source_step")
-        round_id, family, step = executing
         with (
             self._session(self.path, sqlite_policy=self._sqlite_policy) as connection,
             self._write_transaction(connection) as transaction,
         ):
+            if self._verification is not None:
+                executing = self._start_document_verification(connection, request, self._verification[0])
+            if executing is None:
+                raise ValueError("company_sync_request_outside_source_step")
+            round_id, family, step = executing
             row = connection.run("SELECT source_required,complete,state_hash FROM company_sync_step WHERE round_id=? AND family=? AND step=?", (round_id, family.value, step)).require_one()
             if not row[0] or row[1]:
                 raise ValueError("company_sync_request_outside_source_step")
@@ -384,7 +465,7 @@ class SQLiteCompanySyncRoundJournal:
             used, unknown = self._request_counts(connection, round_id)
             if maximum != _UNLIMITED_REQUESTS and used >= maximum:
                 raise CompanySyncSourceBudgetExceeded("company_sync_source_budget_exhausted")
-            request_hash = _request_hash(request.method, request.url, request.body)
+            request_hash = CompanySyncRequestHash(request.method, request.url, request.body)
             host = urlsplit(request.url).hostname or ""
             if family is CompanySyncFamily.ANNOUNCEMENTS and request.method == "POST" and host == _DIRECTORY_HOST:
                 unsettled = connection.run("""
@@ -401,6 +482,7 @@ class SQLiteCompanySyncRoundJournal:
             # The journal owns the one running attempt. Project the committed
             # reservation before the I/O context checks its deadline again.
             transaction.commit()
+            self._executing = executing
             if self._observe_requests is not None:
                 limit = None if maximum == _UNLIMITED_REQUESTS else maximum
                 self._report_requests(CompanyRequestProgress(round_id, limit, used + 1, unknown + 1))
@@ -413,7 +495,7 @@ class SQLiteCompanySyncRoundJournal:
             or not 0 < len(response.content) <= _DIRECTORY_RESPONSE_LIMIT):
             return
         round_id, family, step = executing
-        request_hash = _request_hash(request.method, request.url, request.body)
+        request_hash = CompanySyncRequestHash(request.method, request.url, request.body)
         with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             row = connection.run("""SELECT r.attempt,s.state_hash FROM company_sync_request r
                 JOIN company_sync_step s USING(round_id,family,step)
@@ -469,6 +551,62 @@ class SQLiteCompanySyncRoundJournal:
                 self._report_requests(replace(previous, unknown=previous.unknown - int(not was_observed)))
         self._executing = None
 
+    @property
+    def _document_response_path(self) -> Path:
+        return self.path.with_name(self.path.name + ".document-response.json")
+
+    def retain_document_response(self, item: Disclosure, status: int, size: int, digest: bytes) -> None:
+        executing = self._executing
+        if (executing is None or executing[1] is not CompanySyncFamily.ANNOUNCEMENTS or status not in (200, 206)
+            or item.source != "cninfo" or len(item.codes) != 1 or not item.url.startswith("https://static.cninfo.com.cn/finalpage/")):
+            raise ValueError("company_document_transfer_outside_source_step")
+        round_id, family, step = executing
+        request_hash = CompanySyncRequestHash("GET", item.url)
+        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+            row = connection.run("""SELECT r.attempt,s.state_hash FROM company_sync_request r
+                JOIN company_sync_step s USING(round_id,family,step)
+                WHERE r.round_id=? AND r.family=? AND r.step=? AND r.request_hash=? AND r.observed=0
+                AND s.complete=0 AND r.host='static.cninfo.com.cn' AND r.method='GET'
+                ORDER BY r.attempt DESC LIMIT 1""", (round_id, family.value, step, request_hash)).require_one()
+            transfer = CompanyDocumentTransfer(item.codes[0], item.identity, item.digest, size, digest)
+            RetainCompanyDocumentTransfer(self._document_response_path, CompanyDocumentRequestIntent(
+                round_id, step, row[0], request_hash, row[1], status, transfer,
+            ))
+
+    def document_request(self, round_id: str) -> CompanyDocumentRequestIntent | None:
+        check = self._io_budget.check if self._io_budget is not None else None
+        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+            return ReadCompanyDocumentRequest(connection, round_id, self._document_response_path, check)
+
+    def confirm_document_recovery(self, intent: CompanyDocumentRequestIntent, result: CompanySyncStepResult) -> None:
+        if result.source_calls or result.accepted_inputs not in (0, 1) or not result.can_continue or result.failure is not None:
+            raise ValueError("company_document_recovery_result_invalid")
+        check = self._io_budget.check if self._io_budget is not None else None
+        family = CompanySyncFamily.ANNOUNCEMENTS.value
+        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, self._write_transaction(connection) as tx:
+            if ReadCompanyDocumentRequest(connection, intent.round_id, self._document_response_path, check) != intent:
+                raise ValueError("company_document_recovery_intent_changed")
+            complete, observed, step_gaps = connection.run("""SELECT s.complete,r.observed,s.gaps FROM company_sync_request r
+                JOIN company_sync_step s USING(round_id,family,step) WHERE r.attempt=?""", (intent.attempt,)).require_one()
+            prior = tuple(f"{DOCUMENT_RECOVERY_GAP_PREFIX}{gap[len(DOCUMENT_VERIFICATION_ORIGIN_PREFIX):]}"
+                          for gap in JournalStrings(step_gaps or "[]") if gap.startswith(DOCUMENT_VERIFICATION_ORIGIN_PREFIX))
+            result = replace(result, gaps=(*result.gaps, *prior))
+            previous = self._request_progress(connection, intent.round_id)
+            if not observed:
+                connection.run("UPDATE company_sync_request SET observed=1,status=? WHERE attempt=?", (intent.status, intent.attempt))
+            if complete:
+                connection.run("""INSERT INTO company_sync_step(round_id,family,step,state_hash,source_required)
+                    VALUES(?,?,?,?,0)""", (intent.round_id, family, intent.step + 1, CanonicalDigest((
+                        intent.request_hash, intent.state_hash, intent.attempt,
+                        intent.transfer.payload_hash.hex() if intent.transfer else None,
+                    ))))
+                result = replace(result, gaps=(*result.gaps, f"{DOCUMENT_RECOVERY_GAP_PREFIX}{intent.step}"))
+            self._finish(connection, intent.round_id, family, result)
+            tx.commit()
+            if previous is not None and not observed:
+                self._report_requests(replace(previous, unknown=previous.unknown - 1))
+        self._executing = None
+
     def observe_attempt(self, attempt: HttpAttempt) -> None:
         executing = self._executing
         if executing is None:
@@ -483,6 +621,15 @@ class SQLiteCompanySyncRoundJournal:
                 raise ValueError("company_sync_attempt_identity_mismatch")
             previous = self._request_progress(connection, round_id)
             connection.run("UPDATE company_sync_request SET observed=1,status=?,failure=? WHERE attempt=?", (attempt.status_code, attempt.failure[:160], row[0]))
+            if self._verification is not None and (reason := CompanyDocumentVerificationRetryFailure(attempt.failure)):
+                intent, retry_after = self._verification
+                plan_gaps = connection.run("SELECT gaps FROM company_sync_plan WHERE round_id=? AND family=?",
+                                           (round_id, family.value)).require_one()[0]
+                # The observed failure and its cooldown survive even a crash before the caller returns.
+                self._finish(connection, round_id, family.value, CompanySyncStepResult(False, False, failure=reason, gaps=(
+                    *JournalStrings(plan_gaps), "document_verification_failed", "document_verification_retry_pending", reason,
+                    f"{DOCUMENT_VERIFICATION_ORIGIN_PREFIX}{intent.original_step}",
+                    f"{DOCUMENT_RETRY_AT_PREFIX}{retry_after().isoformat()}")))
             transaction.commit()
             if previous is not None:
                 self._report_requests(replace(previous, unknown=previous.unknown - 1))
@@ -535,10 +682,6 @@ def _validate_unfinished_families(connection: SqliteConnection) -> None:
         _phase_family(family)
 
 
-def _request_hash(method: str, url: str, body: bytes | None) -> str:
-    return CanonicalDigest((method, url, hashlib.sha256(body).hexdigest() if body is not None else None))
-
-
 def _read_directory_receipt(
     path: Path, *, check: Callable[[], None] | None,
 ) -> CompanyDirectoryResponseReceipt | None:
@@ -563,7 +706,7 @@ def _read_directory_receipt(
             return None
         body = base64.b64decode(request_body, validate=True)
         content = base64.b64decode(response_content, validate=True)
-        if (_request_hash("POST", CNINFO_DIRECTORY_URL, body) != request_hash
+        if (CompanySyncRequestHash("POST", CNINFO_DIRECTORY_URL, body) != request_hash
             or not 0 < len(content) <= _DIRECTORY_RESPONSE_LIMIT or hashlib.sha256(content).hexdigest() != content_hash):
             return None
         return CompanyDirectoryResponseReceipt(round_id, step, attempt, request_hash, state_hash, body, content, encoding)

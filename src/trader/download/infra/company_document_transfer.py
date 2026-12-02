@@ -1,0 +1,107 @@
+"""Match a completed PDF stream with its exact fixed-round reservation."""
+
+from collections.abc import Callable
+from datetime import datetime
+import json
+from pathlib import Path
+
+from trader.download.application.company_sync import CompanyDocumentRequestIntent, CompanyDocumentTransfer, CompanyDocumentVerificationRetry
+from trader.download.application.company_failures import IsRetryableCompanySourceFailure
+from trader.download.infra.company_journal_projection import DOCUMENT_RETRY_AT_PREFIX, DOCUMENT_VERIFICATION_ORIGIN_PREFIX, JournalStrings
+from trader.infra.atomic_files import AtomicWriteJson
+from trader.infra.regular_file import OpenRegularFile
+from trader.infra.serialization.canonical_codec import CanonicalDigest
+from trader.infra.sqlite_connection import SqliteConnection
+
+
+def CompanyDocumentVerificationRetryFailure(wire_failure: str) -> str | None:
+    """Return an existing retry category only for an observed transport failure."""
+    reason = {"HttpTimeout": "timeout", "connection_failed": "http_transport_error",
+              "transport_failed": "http_transport_error", "HttpConnectionError": "http_transport_error",
+              "http_429": "rate_limited"}.get(wire_failure, wire_failure)
+    return reason if IsRetryableCompanySourceFailure(reason) else None
+
+
+def RetainCompanyDocumentTransfer(
+    path: Path,
+    intent: CompanyDocumentRequestIntent,
+) -> None:
+    transfer = intent.transfer
+    if transfer is None or intent.status not in (200, 206) or transfer.size <= 0 or len(transfer.payload_hash) != 32:
+        raise ValueError("company_document_transfer_invalid")
+    payload = {
+        "round_id": intent.round_id, "step": intent.step, "attempt": intent.attempt,
+        "request_hash": intent.request_hash, "state_hash": intent.state_hash, "status": intent.status,
+        "code": transfer.code, "source_key": transfer.source_key, "record_hash": transfer.record_hash,
+        "size": transfer.size, "payload_hash": transfer.payload_hash.hex(),
+    }
+    AtomicWriteJson(path, {**payload, "checksum": CanonicalDigest(payload)})
+
+
+def ReadCompanyDocumentRequest(
+    connection: SqliteConnection,
+    round_id: str,
+    path: Path,
+    check: Callable[[], None] | None,
+) -> CompanyDocumentRequestIntent | None:
+    row = connection.run("""SELECT s.step,r.attempt,r.request_hash,s.state_hash,r.observed,r.status,r.failure,s.failure,s.gaps
+        FROM company_sync_step s JOIN company_sync_request r USING(round_id,family,step)
+        JOIN company_sync_round active USING(round_id)
+        WHERE s.round_id=? AND s.family='announcements' AND active.active=1 AND s.source_required=1
+        AND (s.complete=0 OR (s.can_continue=0 AND (s.failure='source_attempt_unconfirmed'
+            OR s.gaps LIKE '%"document_verification_failed"%')))
+        AND s.step=(SELECT MAX(step) FROM company_sync_step WHERE round_id=s.round_id AND family=s.family)
+        AND r.attempt=(SELECT MAX(attempt) FROM company_sync_request WHERE round_id=s.round_id AND family=s.family AND step=s.step)
+        AND r.method='GET' AND r.host='static.cninfo.com.cn'
+        AND NOT EXISTS(SELECT 1 FROM company_sync_request unknown WHERE unknown.round_id=r.round_id
+            AND unknown.observed=0 AND unknown.attempt!=r.attempt)
+        AND NOT EXISTS(SELECT 1 FROM company_sync_step pending WHERE pending.round_id=s.round_id AND pending.complete=0
+            AND (pending.family!=s.family OR pending.step!=s.step))""", (round_id,)).fetchone()
+    if row is None:
+        return None
+    step, attempt, request_hash, state_hash, observed, status, wire_failure, step_failure, gaps = row
+    if observed and (wire_failure or status not in (200, 206)):
+        reason = CompanyDocumentVerificationRetryFailure(wire_failure)
+        if reason is None or step_failure != reason:
+            return None
+        markers = JournalStrings(gaps or "[]")
+        stamps = [gap[len(DOCUMENT_RETRY_AT_PREFIX):] for gap in markers if gap.startswith(DOCUMENT_RETRY_AT_PREFIX)]
+        origins = [gap[len(DOCUMENT_VERIFICATION_ORIGIN_PREFIX):] for gap in markers if gap.startswith(DOCUMENT_VERIFICATION_ORIGIN_PREFIX)]
+        if len(stamps) != 1 or len(origins) != 1:
+            return None
+        retry_at = datetime.fromisoformat(stamps[0])
+        if retry_at.utcoffset() is None:
+            raise ValueError("company_document_verification_retry_clock_invalid")
+        # Retry only an independent verification of an earlier observed successful GET.
+        origin = connection.run("""SELECT s.step FROM company_sync_step s JOIN company_sync_request r USING(round_id,family,step)
+            WHERE s.round_id=? AND s.family='announcements' AND s.step=? AND s.step<? AND s.state_hash=? AND r.request_hash=?
+            AND s.complete=1 AND s.failure='source_attempt_unconfirmed' AND r.observed=1 AND r.failure=''
+            AND r.method='GET' AND r.host='static.cninfo.com.cn' AND r.status IN (200,206)
+            LIMIT 1""", (round_id, int(origins[0]), step, state_hash, request_hash)).fetchone()
+        return None if origin is None else CompanyDocumentRequestIntent(
+            round_id, step, attempt, request_hash, state_hash, status, None, CompanyDocumentVerificationRetry(origin[0], retry_at))
+    if wire_failure or step_failure not in (None, "source_attempt_unconfirmed"):
+        return None
+    try:
+        with OpenRegularFile(path, maximum_bytes=16384, check=check) as stream:
+            payload = json.loads(stream.read())
+        if (not isinstance(payload, dict) or payload.keys() != {
+            "round_id", "step", "attempt", "request_hash", "state_hash", "status",
+            "code", "source_key", "record_hash", "size", "payload_hash", "checksum",
+        } or payload.pop("checksum") != CanonicalDigest(payload)):
+            raise ValueError("company_document_receipt_checksum")
+        if ((payload["round_id"], payload["step"], payload["attempt"], payload["request_hash"], payload["state_hash"])
+            != (round_id, step, attempt, request_hash, state_hash)
+            or type(payload["step"]) is not int or type(payload["attempt"]) is not int
+            or type(payload["status"]) is not int or payload["status"] not in (200, 206) or observed and payload["status"] != status
+            or type(payload["size"]) is not int or payload["size"] <= 0
+            or not all(isinstance(payload[k], str) for k in ("code", "source_key", "record_hash", "payload_hash"))):
+            raise ValueError("company_document_receipt_mismatch")
+        digest = bytes.fromhex(payload["payload_hash"])
+        if len(digest) != 32:
+            raise ValueError("company_document_receipt_digest")
+        transfer = CompanyDocumentTransfer(payload["code"], payload["source_key"], payload["record_hash"], payload["size"], digest)
+        return CompanyDocumentRequestIntent(round_id, step, attempt, request_hash, state_hash, payload["status"], transfer)
+    except (FileNotFoundError, ValueError, KeyError):
+        # An observed GET can be reconciled using an independently sealed exact original.
+        return CompanyDocumentRequestIntent(round_id, step, attempt, request_hash, state_hash, status, None) if observed else None

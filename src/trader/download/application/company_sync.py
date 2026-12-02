@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Protocol
 
 from trader.download.domain.company_sync import (
@@ -51,6 +52,41 @@ CompanyDirectoryRecovery = Callable[
 ]
 
 
+@dataclass(frozen=True, slots=True)
+class CompanyDocumentTransfer:
+    code: str
+    source_key: str
+    record_hash: str
+    size: int
+    payload_hash: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class CompanyDocumentVerificationRetry:
+    original_step: int
+    retry_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class CompanyDocumentRequestIntent:
+    round_id: str
+    step: int
+    attempt: int
+    request_hash: str
+    state_hash: str
+    status: int | None
+    transfer: CompanyDocumentTransfer | None
+    retry: CompanyDocumentVerificationRetry | None = None
+
+    @property
+    def original_step(self) -> int:
+        return self.retry.original_step if self.retry else self.step
+
+
+CompanyDocumentRecovery = Callable[[CompanySyncRoundScope, CompanyDocumentRequestIntent], CompanySyncStepResult | None]
+CompanyDocumentVerification = Callable[[CompanySyncRoundScope, CompanyDocumentRequestIntent], bool]
+
+
 class CompanySyncProducer(Protocol):
     @property
     def plan(self)->CompanySyncPhasePlan: ...
@@ -71,6 +107,8 @@ class CompanySyncRoundJournal(Protocol):
     def finish(self,round_id:str,family:CompanySyncFamily,result:CompanySyncStepResult)->None: ...
     def directory_response(self, round_id: str) -> CompanyDirectoryResponseReceipt | None: ...
     def confirm_directory_recovery(self, receipt: CompanyDirectoryResponseReceipt, result: CompanySyncStepResult) -> None: ...
+    def document_request(self, round_id: str) -> CompanyDocumentRequestIntent | None: ...
+    def confirm_document_recovery(self, intent: CompanyDocumentRequestIntent, result: CompanySyncStepResult) -> None: ...
     def publication_identity(self)->str: ...
 
 
@@ -94,6 +132,8 @@ def RunCompanySyncRound(
     observe:Callable[[CompanySyncFamilyResult],None]|None=None,
     activity: Callable[[CompanySyncFamily], AbstractContextManager[None]] | None = None,
     recover_directory: CompanyDirectoryRecovery | None = None,
+    recover_document: CompanyDocumentRecovery | None = None,
+    verify_document: CompanyDocumentVerification | None = None,
     source_ready: Callable[[], bool] | None = None,
     after_resume: Callable[[CompanySyncRoundScope], None] | None = None,
     sleeper: Callable[[float], None] | None = None,
@@ -110,13 +150,27 @@ def RunCompanySyncRound(
     if tuple(producer.plan.family for producer in producers)!=scope.families:
         raise ValueError("company_sync_producers_invalid")
     round_id=journal.begin(scope,tuple(producer.plan for producer in producers),max_source_calls=budget.max_source_calls)
-    recovered_directory = (
-        not cancel_requested() and monotonic() < budget.deadline
-        and _restore_directory(journal, producers, scope, round_id, recover_directory, activity, observe)
-    )
-    steps = int(recovered_directory)
-    stopped=False
     pause_reason: CompanySyncPauseReason | None = None
+
+    def verify_available(selected: CompanySyncRoundScope, intent: CompanyDocumentRequestIntent) -> bool:
+        nonlocal pause_reason
+        if verify_document is None or cancel_requested() or monotonic() >= budget.deadline:
+            return False
+        if budget.max_source_calls is not None and journal.source_calls(round_id) >= budget.max_source_calls:
+            pause_reason = "request_limit"
+            return False
+        if source_ready is not None and not source_ready():
+            pause_reason = "source_window"
+            return False
+        return verify_document(selected, intent)
+
+    recovered_announcement = (
+        not cancel_requested() and monotonic() < budget.deadline
+        and _restore_announcement(journal, producers, scope, round_id, recover_directory, recover_document, activity, observe,
+                                  verify_available if verify_document is not None else None)
+    )
+    steps = int(recovered_announcement)
+    stopped=False
     pending_family = journal.outstanding_family(round_id)
     if after_resume is not None and pending_family is None and not cancel_requested() and monotonic() < budget.deadline:
         after_resume(scope)
@@ -124,7 +178,7 @@ def RunCompanySyncRound(
     progress = tuple(_FamilyProgress(producer) for producer in ordered_producers)
     for item in progress:
         family = item.producer.plan.family
-        if recovered_directory and family is CompanySyncFamily.ANNOUNCEMENTS:
+        if recovered_announcement and family is CompanySyncFamily.ANNOUNCEMENTS:
             item.steps = 1
             item.result = journal.family(round_id, family)
         elif family not in _RECOMMENDATION_FAMILIES and not cancel_requested() and monotonic() < budget.deadline:
@@ -278,27 +332,43 @@ def _with_plan_gaps(result:CompanySyncStepResult,plan:CompanySyncPhasePlan)->Com
     return replace(result,gaps=gaps)
 
 
-def _restore_directory(
+def _restore_announcement(
     journal: CompanySyncRoundJournal,
     producers: tuple[CompanySyncProducer, ...],
     scope: CompanySyncRoundScope,
     round_id: str,
     recover: CompanyDirectoryRecovery | None,
+    recover_document: CompanyDocumentRecovery | None,
     activity: Callable[[CompanySyncFamily], AbstractContextManager[None]] | None,
     observe: Callable[[CompanySyncFamilyResult], None] | None,
+    verify_document: CompanyDocumentVerification | None = None,
 ) -> bool:
-    if recover is None:
+    if recover is None and recover_document is None:
         return False
-    receipt = journal.directory_response(round_id)
-    if receipt is None:
+    receipt = journal.directory_response(round_id) if recover is not None else None
+    intent = journal.document_request(round_id) if receipt is None and recover_document is not None else None
+    if receipt is None and intent is None:
         return False
     family = CompanySyncFamily.ANNOUNCEMENTS
     producer = next(item for item in producers if item.plan.family is family)
     with activity(family) if activity is not None else nullcontext():
-        result = recover(scope, receipt)
-        if result is None:
+        if receipt is not None and recover is not None:
+            result = recover(scope, receipt)
+            if result is None:
+                return False
+            journal.confirm_directory_recovery(receipt, _with_plan_gaps(result, producer.plan))
+        elif intent is not None and recover_document is not None and (result := recover_document(scope, intent)) is not None:
+            journal.confirm_document_recovery(intent, _with_plan_gaps(result, producer.plan))
+        elif intent is not None:
+            verified = intent.transfer is None and verify_document is not None and verify_document(scope, intent)
+            if not verified:
+                if journal.outstanding(round_id, family) is None:
+                    return False
+                # Keep this exact GET unresolved even if a changed queue now selects a different task.
+                result = CompanySyncStepResult(False, False, gaps=("source_attempt_unconfirmed",), failure="source_attempt_unconfirmed")
+                journal.finish(round_id, family, _with_plan_gaps(result, producer.plan))
+        else:
             return False
-        journal.confirm_directory_recovery(receipt, _with_plan_gaps(result, producer.plan))
     if observe is not None:
         confirmed = journal.family(round_id, family)
         if confirmed is not None:
@@ -372,14 +442,15 @@ def ResumeCompanySyncPendingStep(journal:CompanySyncRoundJournal,producers:tuple
     observe:Callable[[CompanySyncFamilyResult],None]|None=None,
     activity: Callable[[CompanySyncFamily], AbstractContextManager[None]] | None = None,
     recover_directory: CompanyDirectoryRecovery | None = None,
+    recover_document: CompanyDocumentRecovery | None = None,
 )->bool:
     """Reconcile one old intent before a new local prerequisite; never start HTTP."""
     family=journal.outstanding_family(round_id)
-    if family is None and recover_directory is None:
+    if family is None and recover_directory is None and recover_document is None:
         return False
     if cancel_requested() or monotonic()>=budget.deadline:
         raise CompanySyncInterrupted("company_sync_recovery_interrupted")
-    if _restore_directory(journal, producers, scope, round_id, recover_directory, activity, observe):
+    if _restore_announcement(journal, producers, scope, round_id, recover_directory, recover_document, activity, observe):
         return True
     if family is None:
         return False

@@ -235,6 +235,8 @@ class RequestsHttpTransport:
                 for offset in range(0, len(response.content), 65536):
                     self._check(request, deadline)
                     request.receive_chunk(response.content[offset:offset + 65536])
+            if request.receive_complete is not None:
+                request.receive_complete()
             if self._inspect_response is not None:
                 self._inspect_response(request, response)
             return replace(response, content=b"") if request.receive_chunk is not None else response
@@ -305,6 +307,8 @@ class RequestsHttpTransport:
                     raise HttpError("http_compressed_body_invalid")
                 self._check(request, deadline)
                 response = HttpResponse(status, bytes(body), tuple(raw.headers.items()), raw.encoding or "utf-8")
+            if request.receive_complete is not None:
+                request.receive_complete()
             if self._inspect_response is not None:
                 self._inspect_response(request, response)
             return response
