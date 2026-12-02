@@ -243,6 +243,45 @@ def test_clean_download_reuses_the_ledger_but_not_the_previous_round_cursor(tmp_
     assert physical == []
 
 
+def test_removed_source_restarts_with_sealed_facts_old_proof_and_charged_requests(tmp_path):
+    runtime, reader, transport, _ = _runtime(tmp_path)
+    runtime.initialize(_SCOPE.codes, _SCOPE.cutoff)
+    with SqliteSession(runtime.facts.path, sqlite_policy=SqlitePolicyFixture()) as formal:
+        formal.run("UPDATE company_field_proof_rule SET rules_hash=?", (b"p" * 32,))
+    runtime.facts.publish_file()
+    facts = reader.read(_SCOPE.codes)
+    formal_bytes = runtime.facts.path.read_bytes()
+    plans = tuple(CompanySyncPhasePlan(family, CanonicalDigest(family)) for family in _SCOPE.families)
+    previous = runtime.journal.begin(_SCOPE, plans, max_source_calls=10)
+    with transport:
+        for plan in plans:
+            rejected = plan.family is CompanySyncFamily.ANNOUNCEMENTS
+            runtime.journal.start(previous, plan.family, CompanySyncPhaseState(CanonicalDigest(plan), rejected))
+            if rejected:
+                transport.get("https://example.test/observed", timeout=1)
+            runtime.journal.finish(previous, plan.family, CompanySyncStepResult(not rejected, False,
+                failure="http_599" if rejected else None, gaps=("supplier_input_rejected",) if rejected else ()))
+    assert not runtime.journal.can_refresh(previous)
+    runtime.material.path.rename(tmp_path / "archived-source.sqlite3")
+    sidecar = tmp_path / "company_sources.sqlite3-journal"
+    sidecar.touch()
+    with pytest.raises(ValueError, match="requires_archived_sidecars"):
+        runtime.initialize(_SCOPE.codes, _SCOPE.cutoff + timedelta(days=1))
+    assert runtime.journal.unfinished_round().round_id == previous
+    sidecar.unlink()
+    with pytest.raises(CompanySyncRoundRebuildBlocked):
+        runtime.initialize(_SCOPE.codes, _SCOPE.cutoff)
+    assert not runtime.material.path.exists()
+    for _ in range(2):
+        runtime.initialize(_SCOPE.codes, _SCOPE.cutoff + timedelta(days=1))
+    assert runtime.journal.unfinished_round() is None and runtime.journal.source_calls(previous) == 1
+    assert runtime.facts.path.read_bytes() == formal_bytes
+    with SqliteSession(runtime.material.path, sqlite_policy=SqlitePolicyFixture()) as source:
+        assert ReadCompanyFactRows(source, _SCOPE.codes) == facts
+        assert source.run("SELECT field_rules_hash,complete FROM company_normalization_seed").require_one()[:] == (b"p" * 32, 1)
+        assert source.run("SELECT COUNT(*) FROM company_source_page").require_one()[0] == 0
+
+
 def test_candidate_watermark_includes_exact_financial_original_and_authority_digest(tmp_path):
     report_date = _SCOPE.cutoff.date() - timedelta(days=30)
     original = Disclosure("sse", "issuer-report", _SCOPE.codes, "季度报告", _SCOPE.cutoff, "", "a" * 64)

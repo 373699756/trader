@@ -5,8 +5,10 @@ from collections.abc import Iterator, Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from itertools import chain
+from os import link
 from pathlib import Path
 from sqlite3 import Row
+from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo
 
 from trader.download.infra.company_sync_io import CompanySyncIoBudget
@@ -47,6 +49,7 @@ from trader.download.infra.company_financial_observations import (
 from trader.download.infra.company_fact_inputs import BindCompanyEvidenceSource
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
 from trader.download.infra.company_source_schema import COMPANY_SOURCE_SCHEMA
+from trader.infra.atomic_files.json import SyncDirectory
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import (
     EnsureSqliteSchema, SqliteConnection, SqliteConnectionOptions, SqliteSession, SqliteTransaction,
@@ -145,6 +148,50 @@ class SQLiteCompanyNormalizedIndex:
         if self.path.exists():
             with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
                 EnsureSqliteSchema(connection, COMPANY_SOURCE_SCHEMA, exact=True)
+
+    def restore_missing_source(self, publication: CompanyPublicationIdentity, release_previous_round: Callable[[], None]) -> None:
+        """Start empty collection tables with the facts of the verified formal publication."""
+        for suffix in ("-wal", "-shm", "-journal"):
+            sidecar = self.path.with_name(self.path.name + suffix)
+            if sidecar.exists() or sidecar.is_symlink():
+                raise ValueError("company_source_rebuild_requires_archived_sidecars")
+        with TemporaryDirectory(dir=self.path.parent, prefix=".company-source-") as directory:
+            staged = Path(directory) / self.path.name
+            options = SqliteConnectionOptions(journal_mode="DELETE", foreign_keys=True)
+            with (
+                self._session(staged, options, sqlite_policy=self._sqlite_policy) as connection,
+                self._session(self._facts.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as formal,
+                SqliteTransaction(formal),
+            ):
+                EnsureSqliteSchema(connection, COMPANY_SOURCE_SCHEMA, allow_create=True, exact=True)
+                if ReadCompanyPublicationIdentity(formal) != publication:
+                    raise ValueError("company_normalization_source_publication_changed")
+                with SqliteTransaction(connection):
+                    connection.run("PRAGMA defer_foreign_keys=ON")
+                    # Only the current, exact formal schema has passed validation. Its
+                    # commit markers and formal adoption witnesses stay with that owner.
+                    tables = formal.run("SELECT name FROM sqlite_master WHERE type='table' "
+                        "AND name NOT GLOB 'sqlite_*' AND name<>'company_normalization_commit'")
+                    for (table,) in tables:
+                        self._check_cancelled()
+                        name = '"' + table.replace('"', '""') + '"'
+                        if table == "company_input_receipt":
+                            rows = formal.run("SELECT * FROM company_input_receipt WHERE policy_id NOT GLOB ? AND policy_id NOT GLOB ?",
+                                (COMPANY_RISK_ADOPTION + "*", COMPANY_FINANCIAL_ADOPTION + "*"))
+                        else:
+                            rows = formal.run(f"SELECT * FROM {name}")
+                        while batch := rows.fetch_values(self._sqlite_policy.read_window_rows):
+                            self._check_cancelled()
+                            parameters = ",".join("?" for _ in batch[0])
+                            connection.run_many(f"INSERT INTO {name} VALUES({parameters})", batch)
+                    stamp = connection.run("SELECT rules_hash FROM main.company_field_proof_rule WHERE singleton=1").require_one()[0]
+                    connection.run("INSERT INTO company_normalization_seed VALUES(1,?,?,?,?,1,?)",
+                        (publication.content_hash, publication.extraction_hash, EncodeCompanyTime(publication.published_at),
+                         CanonicalDigest(("source_from_publication", _identity_values(publication))), stamp))
+            # The company writer lock serializes recovery. Never replace an existing source.
+            release_previous_round()
+            link(staged, self.path)
+            SyncDirectory(self.path.parent)
 
     def seed(self, baseline: CompanyNormalizationBaseline) -> None:
         """Accept an explicit immutable baseline once; never read or migrate its source database."""

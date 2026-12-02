@@ -141,6 +141,8 @@ class CompanySyncRuntime:
         if baseline is None:
             if publication is None and normalized_publication is None:
                 self._release_scope_for_rebuild(scope)
+            elif publication is not None and not self.material.path.exists():
+                self.normalized.restore_missing_source(publication, lambda: self._release_scope_for_rebuild(scope, source_removed=True))
             elif publication is None or normalized_publication is None:
                 raise ValueError("company_sync_explicit_typed_baseline_required")
         self.material.initialize()
@@ -161,7 +163,7 @@ class CompanySyncRuntime:
         with self._session(path, check=check, read_only=True) as connection:
             return ReadCompanyPublicationIdentity(connection)
 
-    def _release_scope_for_rebuild(self, scope: CompanySyncRoundScope) -> None:
+    def _release_scope_for_rebuild(self, scope: CompanySyncRoundScope, *, source_removed: bool = False) -> None:
         if not self.journal.path.exists():
             return
         unfinished_round = self.journal.unfinished_round()
@@ -169,8 +171,8 @@ class CompanySyncRuntime:
             return
         if scope.cutoff.date() <= unfinished_round.scope.cutoff.date():
             raise CompanySyncRoundRebuildBlocked("company_sync_rebuild_requires_later_scope")
-        if self.journal.can_refresh(unfinished_round.round_id):
-            self.journal.finish_refresh(unfinished_round.round_id)
+        if self.journal.can_refresh(unfinished_round.round_id, source_removed=source_removed):
+            self.journal.finish_refresh(unfinished_round.round_id, source_removed=source_removed)
         elif not self.journal.defer_unconfirmed_directory(unfinished_round.round_id, scope.cutoff):
             raise CompanySyncRoundRebuildBlocked("company_sync_rebuild_requires_previous_scope_reconciliation")
 

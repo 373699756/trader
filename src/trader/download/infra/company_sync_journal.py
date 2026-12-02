@@ -235,14 +235,11 @@ class SQLiteCompanySyncRoundJournal:
             (round_id, plan.family.value, plan.request_hash, json.dumps(plan.qualification_gaps)) for plan in plans if plan.refresh_on_input_change
         ))
 
-    def finish_refresh(self, round_id: str) -> None:
+    def finish_refresh(self, round_id: str, *, source_removed: bool = False) -> None:
         """Explicitly release a terminated round; unknown requests require reconciliation."""
         with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, self._write_transaction(connection):
-            plans = tuple(row[0] for row in connection.run("SELECT family FROM company_sync_plan WHERE round_id=?", (round_id,)))
-            for family in plans:
-                row = connection.run("SELECT complete,can_continue,failure,processed,gaps FROM company_sync_step WHERE round_id=? AND family=? ORDER BY step DESC LIMIT 1", (round_id, family)).fetchone()
-                if row is None or not row[0] or row[1] or row[2] == "source_attempt_unconfirmed" or CanRetryJournalRejection(row[3], row[2], JournalStrings(row[4])):
-                    raise ValueError("company_sync_refresh_requires_terminal_scope")
+            if not self._steps_finished(connection, round_id, source_removed=source_removed):
+                raise ValueError("company_sync_refresh_requires_terminal_scope")
             if connection.run("SELECT 1 FROM company_sync_request WHERE round_id=? AND observed=0 LIMIT 1", (round_id,)).fetchone() is not None:
                 raise ValueError("company_sync_refresh_has_unknown_request")
             connection.run("UPDATE company_sync_round SET active=0 WHERE round_id=? AND active=1", (round_id,))
@@ -251,12 +248,23 @@ class SQLiteCompanySyncRoundJournal:
         with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection):
             return _only_backfill(connection, round_id, next_cutoff, allow_local_step=True, latest_only=latest_only)
 
-    def can_refresh(self, round_id: str) -> bool:
+    @staticmethod
+    def _steps_finished(connection: SqliteConnection, round_id: str, *, source_removed: bool) -> bool:
+        if source_removed and connection.run("SELECT 1 FROM company_sync_step WHERE round_id=? AND complete=0 LIMIT 1", (round_id,)).fetchone():
+            return False
+        for (family,) in connection.run("SELECT family FROM company_sync_plan WHERE round_id=?", (round_id,)):
+            step = connection.run("SELECT complete,can_continue,failure,processed,gaps FROM company_sync_step "
+                "WHERE round_id=? AND family=? ORDER BY step DESC LIMIT 1", (round_id, family)).fetchone()
+            if step is None or not step[0] or step[1] or step[2] == "source_attempt_unconfirmed":
+                return False
+            if not source_removed and CanRetryJournalRejection(step[3], step[2], JournalStrings(step[4])):
+                return False
+        return True
+
+    def can_refresh(self, round_id: str, *, source_removed: bool = False) -> bool:
         with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection):
-            for row in connection.run("SELECT family FROM company_sync_plan WHERE round_id=?", (round_id,)):
-                step = connection.run("SELECT complete,can_continue,failure,processed,gaps FROM company_sync_step WHERE round_id=? AND family=? ORDER BY step DESC LIMIT 1", (round_id, row[0])).fetchone()
-                if step is None or not step[0] or step[1] or step[2] == "source_attempt_unconfirmed" or CanRetryJournalRejection(step[3], step[2], JournalStrings(step[4])):
-                    return False
+            if not self._steps_finished(connection, round_id, source_removed=source_removed):
+                return False
             return connection.run("SELECT 1 FROM company_sync_request WHERE round_id=? AND observed=0 LIMIT 1", (round_id,)).fetchone() is None
 
     def defer_unconfirmed_directory(self, round_id: str, next_cutoff: datetime) -> bool:
