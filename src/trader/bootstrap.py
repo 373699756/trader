@@ -295,7 +295,8 @@ def _prepare_reference(
             report=partial(company_evidence_progress.ReportStPreparation, progress),
         )
         calendar = partial(
-            FetchAkshareCalendar, 30.0, execute=partial(RunIsolatedCall, cancel_requested=cancel_requested)
+            FetchAkshareCalendar, 30.0, observed_on=observed_at.date(),
+            execute=partial(RunIsolatedCall, cancel_requested=cancel_requested), report=report,
         )
         industry_clock = ShanghaiClock(_utc_now).now
         industry_path = reference_root / "industry.sqlite3"

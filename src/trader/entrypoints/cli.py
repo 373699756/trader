@@ -237,12 +237,14 @@ def _report_sync_failure(result: SyncResult, progress: SyncProgress) -> None:
     if result.failure == "preparation_ReferenceDatabaseIncompatibleError":
         _sync_error(progress,
             "sync: ST资格及交易日历参考库 company_st.sqlite3 的结构不兼容，尚未进入下载。"
-            "请退出使用该库的任务，删除下载目录 metadata 下的 company_st.sqlite3 及其"
-            " -wal、-shm、-journal 配套文件，再重新运行原同步命令；程序会重新下载参考资料。",
+            "请先退出使用该库的任务，将下载目录 metadata 下的 company_st.sqlite3 及其"
+            " -wal、-shm、-journal 配套文件一并归档。已有历史库时，请保留与其匹配的旧参考副本，"
+            "重下当天资料不能还原旧发布。没有历史库时，重跑原同步命令即可重新下载参考资料。",
         )
     if result.failure == "preparation_AkshareCalendarTimeoutError":
         _sync_error(progress,
-            "sync: 交易日历准备超时，AkShare/Sina 在30秒内未完成；本轮尚未进入下载，已有断点保留，请稍后重试。",
+            "sync: 交易日历准备超时，新浪在30秒内未完成，AkShare 随包日历也不可用或未覆盖本次日期。"
+            "本轮尚未进入下载，已有断点保留，可重试原命令。",
         )
     for task in result.tasks:
         if task.task == "history" and task.reason == "history_format_requires_rebuild":
