@@ -6,6 +6,7 @@ import threading
 
 import time
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 from datetime import date, datetime, timedelta
@@ -56,6 +57,7 @@ from trader.infra.settings.models import HistoryPreloadSettings
 from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
 
 from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
+from trader.recommendation.infra.persistence.publication_sequence import PublicationSequence
 
 from trader.recommendation.infra.status_projection import RuntimeStatus
 
@@ -74,6 +76,40 @@ from tests.helpers.recommendation.runtime.scheduler import (
     _wait_for,
     noop_research_factory,
 )
+
+
+def test_scheduled_requests_reserve_distinct_pairs_above_restarted_publications(tmp_path):
+    runtime = _round_cleanup_runtime()
+    index = runtime._dependencies.index
+    tomorrow, d25 = Strategy.TOMORROW, Strategy.D25
+    first = freeze(tomorrow, sequence=1)
+    assert index.publish(first, expected_version=None).accepted
+    assert runtime._scheduled_request(tomorrow, NOW, "afternoon").sequence == 3
+    assert runtime._scheduled_request(d25, NOW, "afternoon").sequence == 1
+
+    path = tmp_path / "publication.sqlite3"
+    policy = SqlitePolicyFixture()
+    previous = PublicationSequence(path, sqlite_policy=policy)
+    previous.initialize()
+    assert previous.allocate() == 1
+    restarted = PublicationSequence(path, sqlite_policy=policy)
+    restarted.initialize()
+    odd, even = restarted.allocate(), restarted.allocate()
+    assert odd > 1 and odd % 2 == 1 and even == odd + 1
+    assert index.publish(freeze(tomorrow, sequence=odd), expected_version=first.version).accepted
+    assert index.publish(freeze(d25, sequence=even), expected_version=None).accepted
+
+    barrier = threading.Barrier(4, timeout=5)
+
+    def request(strategy):
+        barrier.wait()
+        return runtime._scheduled_request(strategy, NOW, "afternoon")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        requests = tuple(pool.map(request, (tomorrow, d25) * 4))
+    for strategy in (tomorrow, d25):
+        numbers = sorted(item.sequence for item in requests if item.strategy is strategy)
+        assert numbers == [odd + 2, odd + 4, odd + 6, odd + 8]
 
 
 @pytest.mark.parametrize("failure", ("overlay", "cas", "event", "observer"))
@@ -1823,8 +1859,11 @@ def test_midday_recovery_does_not_queue_duplicate_while_lane_is_running() -> Non
     assert score_lane.pending is False
 
 
-@pytest.mark.parametrize("retained_head", (None, Strategy.TOMORROW, Strategy.D25))
-def test_after_close_current_reuse_requires_a_non_retained_head(retained_head) -> None:
+@pytest.mark.parametrize(
+    ("retained_head", "retained_shadow"),
+    ((None, False), (Strategy.TOMORROW, False), (Strategy.D25, False), (Strategy.TOMORROW, True)),
+)
+def test_after_close_current_reuse_requires_a_non_retained_head(retained_head, retained_shadow) -> None:
     before_close = datetime(2026, 8, 11, 14, 49, 55, tzinfo=SHANGHAI)
     after_close = datetime(2026, 8, 11, 15, 5, tzinfo=SHANGHAI)
     data = DataRefresh()
@@ -1860,6 +1899,9 @@ def test_after_close_current_reuse_requires_a_non_retained_head(retained_head) -
             trade_date=before_close.date(),
             observed_at=before_close,
         )
+        if retained_shadow and strategy is retained_head:
+            versions = (*current.input_versions, ("execution_mode", "shadow"), ("production_authority", "false"))
+            current = replace(current, items=(), input_versions=versions)
         assert index.publish(current, expected_version=None).accepted
     if retained_head is not None:
         gap = ScoredHeadGap(retained_head, before_close.date(), before_close, "model_input_pending")

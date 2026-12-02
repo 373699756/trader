@@ -10,7 +10,7 @@ import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
@@ -19,7 +19,7 @@ import pytest
 
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader import bootstrap
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
 from trader.download.domain.history_sync import HistorySyncConfiguration
 from trader.download.domain.prepared_reference import PreparedReference
@@ -100,7 +100,7 @@ def test_normal_sync_cli_commits_hdd_64_plus_one_and_reuses_the_complete_publica
     )
     codes = tuple(f"{600001 + index:06d}" for index in range(65))
     population = tuple(
-        BaoStockSecurity(code, "离线股份", "main", date(1999, 1, 1), None, "fixture-official")
+        ListedSecurity(code, "离线股份", "main", date(1999, 1, 1), None, "fixture-official")
         for code in codes
     )
     reference = PreparedFixture(_AT, population, open_dates=(_START, _AT.date()))
@@ -211,3 +211,17 @@ def test_normal_sync_cli_commits_hdd_64_plus_one_and_reuses_the_complete_publica
     assert SQLiteReferenceIndex(runtime.data_paths.reference_database, sqlite_policy=sqlite_policy).read() == published_reference
     assert history_calls == [codes, codes]
     assert not runtime.data_paths.company.exists()
+
+    # Company reuses this industry publication after its eligible universe shrinks.
+    later = _AT + timedelta(minutes=1)
+    monkeypatch.setattr(bootstrap, "_utc_now", lambda: later)
+    monkeypatch.setattr(bootstrap, "LoadCurrentAShareUniverse", lambda *_args, **_kwargs: population[:1])
+    monkeypatch.setattr(bootstrap.HistoryStNameSource, "fetch", lambda *_args: reference.st_evidence[:1])
+    messages = []
+    company_reference = bootstrap._prepare_reference(
+        runtime.data_paths.reference, later, None, report=messages.append, cancel_requested=lambda: False,
+        shutdown_timeout_seconds=5, sqlite_policy=sqlite_policy, refresh_industry=False,
+    )
+    assert company_reference.industry_version == published_reference.industry_version
+    assert any("准备完成 1/1 股，缺分类 0 股" in field.text for message in messages for field in message.fields)
+    assert supplier_calls == [] and batches == []

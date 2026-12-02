@@ -12,7 +12,7 @@ from tests.helpers.download.history.history_supplier_router import Baseline, Pri
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture
 from tests.helpers.download.history_fixtures import RunHistoryFixture
 from tests.helpers.shared.configuration import SqlitePolicyFixture
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.historical_industry import BuildHistoricalIndustryPreparation
 from trader.download.domain.industry_evidence import OfficialIndustryEvidence
 from trader.download.infra.history_industry_preparation import PrepareHistoricalIndustries
@@ -24,7 +24,7 @@ from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
 
 _OBSERVED = datetime(2026, 11, 6, 20, tzinfo=ZoneInfo("Asia/Shanghai"))
 _DATES = (date(2026, 1, 5), date(2026, 1, 6), date(2026, 1, 7))
-_SECURITY = BaoStockSecurity("600001", "测试股份", "main", date(2020, 1, 1), None, "fixture")
+_SECURITY = ListedSecurity("600001", "测试股份", "main", date(2020, 1, 1), None, "fixture")
 
 
 def _evidence(

@@ -12,7 +12,7 @@ from trader.download.application.progress_events import (
     DownloadProgressPort, ProgressDetail, QfqNotice, QfqPendingSummary, QfqSummary,
 )
 from trader.download.application.stock_download_progress import StockDownloadProgress
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_supplier_failure import HistorySupplierPendingError
 from trader.download.domain.published_history import PublishedHistoryWindow
 from trader.download.domain.qfq_window import QfqPendingReason, QfqPriceReviewSummary, QfqUpdateResult, QfqWindowIncompleteError
@@ -75,7 +75,7 @@ class QfqDownloadProgress:
     ) -> None:
         self.report(QfqNotice(stage, details, level, state, finished, label, source))
 
-    def record_stock(self, security: BaoStockSecurity, feedback: QfqStockFeedback) -> None:
+    def record_stock(self, security: ListedSecurity, feedback: QfqStockFeedback) -> None:
         self.report(
             StockDownloadProgress(
                 command="sync market",
@@ -102,7 +102,7 @@ class QfqDownloadProgress:
 
     def record_pending(
         self,
-        security: BaoStockSecurity,
+        security: ListedSecurity,
         exc: Exception,
         dates: tuple[date, ...],
         *,
@@ -149,7 +149,7 @@ class QfqDownloadProgress:
             ),
         )
 
-    def record_no_trade_data(self, security: BaoStockSecurity, window: PublishedHistoryWindow) -> None:
+    def record_no_trade_data(self, security: ListedSecurity, window: PublishedHistoryWindow) -> None:
         self.no_trade_data += 1
         self.record_latest(window)
         self.record_stock(

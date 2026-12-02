@@ -17,9 +17,9 @@ from trader.download.domain.baostock_daily import (
     BaoStockDailyFact,
     BaoStockDailySide,
     BaoStockIndustryInterval,
-    BaoStockSecurity,
     BaoStockSourceVersions,
 )
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.history_sync import HistorySupplierContext
 from trader.training.infra.research.historical_industry_evidence import AuditPublishedHistoricalIndustryFacts
@@ -49,7 +49,7 @@ class _Supplier:
     def __init__(self, dates: tuple[date, ...]) -> None:
         self._dates = dates
         self._universe = tuple(
-            BaoStockSecurity(
+            ListedSecurity(
                 f"{index + 1:06d}",
                 f"S{index}",
                 ("main", "chinext", "star")[index % 3],  # type: ignore[arg-type]
@@ -72,7 +72,7 @@ class _Supplier:
             tuple(HistoryStEvidence(item.code, _as_of, "clear") for item in self._universe),
         )
 
-    def fetch_code(self, security: BaoStockSecurity, dates: tuple[date, ...]) -> BaoStockCodeDownload:
+    def fetch_code(self, security: ListedSecurity, dates: tuple[date, ...]) -> BaoStockCodeDownload:
         cells = tuple(
             BaoStockDailyCell(
                 security.code,

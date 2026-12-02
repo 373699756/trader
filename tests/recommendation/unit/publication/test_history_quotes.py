@@ -193,6 +193,34 @@ def test_bounded_month_scan_resumes_all_profiles_without_repeating_the_first_rec
     assert owner.cached_quotes(("600000",))["600000"].price == 11
 
 
+@pytest.mark.parametrize("cancel", (False, True))
+def test_directory_scan_checks_deadline_and_stop_between_profiles_and_resumes(cancel):
+    tick = [0.0]
+    directories = []
+
+    class Reader:
+        def __init__(self, profile):
+            self.profile = profile
+
+        def list_dates(self, strategy, *, limit=31, year=None, month=None):
+            directories.append((self.profile, strategy, month))
+            tick[0] += 4
+            if cancel:
+                owner.stop(wait=False)
+            return ()
+
+    owner = HistoryQuotes(tuple(Reader(profile) for profile in range(4)), lambda *_: pytest.fail("empty month"),
+                          lambda: NOW, lambda: (NOW.date(),), DEFAULT_QUOTE_SESSION_TIMES, monotonic=lambda: tick[0])
+    owner.watch("tab", (HistoryQuoteMonth(NOW.year, 1), HistoryQuoteMonth(NOW.year, 2)))
+    owner.refresh()
+    assert len(directories) == (1 if cancel else 3)
+    for _ in range(6):
+        owner.refresh()
+    assert len(directories) == len(set(directories)) == (1 if cancel else 16)
+    if not cancel:
+        assert owner.diagnostic()[0] == ""
+
+
 def test_partial_month_scan_discards_released_demand_and_cancelled_scan_never_fetches():
     tick = [0.0]
     reads = []

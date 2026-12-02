@@ -29,7 +29,7 @@ from trader.training.domain.tomorrow_probability import TomorrowDiagnosticAssess
 from trader.training.infra.model_bundles.profile_publication import ProfilePublicationLock, PublishStrategyModelFiles
 from trader.training.infra.tcn.settings import TCN_NETWORK_CONTRACT
 from trader.training.infra.tcn.tensors import DecodeTcnNetwork
-from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings, TomorrowAlgorithm
+from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings, TomorrowAlgorithm, TomorrowFitSettings
 from trader.training.infra.tomorrow.dates import PRODUCTION_CALIBRATION_DAYS, TomorrowWindows
 from trader.training.infra.tomorrow.tree import TomorrowTreeScores
 from trader.training.infra.tomorrow.v1.model import LoadTomorrowRanker
@@ -47,6 +47,28 @@ _METADATA_FIELDS = (
     "fitting_dates", "early_stopping_dates", "calibration_dates", "diagnostic", "fit_settings_hash",
 )
 _MODEL_FIELDS = ("logistic", "lightgbm", "tcn", "calibration")
+
+
+class TomorrowTrainingContractMismatch(ValueError):
+    reason = "tomorrow_probability_training_contract_mismatch"
+
+    def __init__(self) -> None:
+        super().__init__(self.reason)
+
+
+@dataclass(frozen=True, slots=True)
+class TomorrowTrainingContract:
+    profile: ScoringProfileId
+    fit_settings_hash: str
+    training_contract_hash: str
+
+    @classmethod
+    def from_settings(cls, settings: TomorrowFitSettings) -> TomorrowTrainingContract:
+        return cls(settings.profile, settings.fitting_identity, settings.identity)
+
+    def check(self, metadata: dict[str, object]) -> None:
+        if self.fit_settings_hash != metadata["fit_settings_hash"] or self.training_contract_hash != metadata["training_contract_hash"]:
+            raise TomorrowTrainingContractMismatch()
 
 
 def TomorrowFeatureNames(profile: ScoringProfileId) -> tuple[str, ...]:
@@ -219,9 +241,8 @@ def LoadTomorrowProbabilityModel(
     if target != published_target:
         return None
     settings = LoadTomorrowFitSettings(project_root, profile)
-    fit_identity = settings.fitting_identity
-    if fit_identity != source["fit_settings_hash"] or settings.identity != source["training_contract_hash"]:
-        raise ValueError("tomorrow_probability_training_contract_mismatch")
+    contract = TomorrowTrainingContract.from_settings(settings)
+    contract.check(metadata)
     training_identity = source["training_contract_hash"]
     snapshot = source["history_snapshot_hash"]
     tree = source["lightgbm"]
@@ -241,7 +262,7 @@ def LoadTomorrowProbabilityModel(
         ),
         lightgbm=tree,
         tcn=None if source["tcn"] is None else _decode_tcn(source["tcn"]),
-        fit_settings_hash=fit_identity,
+        fit_settings_hash=contract.fit_settings_hash,
         early_stopping_dates=_dates(source["early_stopping_dates"]), diagnostic=_diagnostic(source["diagnostic"]),
     )
     windows = TomorrowWindows(settings)
@@ -258,14 +279,16 @@ def LoadTomorrowProbabilityModel(
 
 
 def ReadTomorrowPublicationIdentity(
-    model_root: Path, profile: ScoringProfileId, target: PredictionTarget, *, cancel_requested: Callable[[], bool],
+    model_root: Path, contract: TomorrowTrainingContract, target: PredictionTarget, *, cancel_requested: Callable[[], bool],
 ) -> ModelPublicationIdentity | None:
+    profile = contract.profile
     pair = _read_documents(model_root, profile, include_model=False, cancel_requested=cancel_requested)
     if pair is None:
         return None
     metadata, identity, published_target = _parse_metadata(pair[1], profile)
     if target != published_target:
         return None
+    contract.check(metadata)
     snapshot = metadata["history_snapshot_hash"]
     dates = _dates(metadata["calibration_dates"])
     if (
@@ -392,5 +415,7 @@ __all__ = [
     "PublishTomorrowProbabilityModel",
     "TomorrowProbabilityArtifact",
     "TomorrowProbabilityModelPath",
+    "TomorrowTrainingContractMismatch",
+    "TomorrowTrainingContract",
     "TomorrowFeatureNames",
 ]

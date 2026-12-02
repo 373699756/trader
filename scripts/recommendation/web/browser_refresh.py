@@ -253,7 +253,7 @@ class _NoopResearchRuntime:
 
 
 class _Sealing:
-    def freeze(self, strategy: Strategy, at: datetime, current: object) -> None:
+    def freeze(self, strategy: Strategy, at: datetime, current: object) -> bool:
         raise AssertionError(f"unexpected freeze during interval measurement: {strategy.value}:{at}:{current}")
 
     def freeze_close_fallback(
@@ -264,7 +264,7 @@ class _Sealing:
         *,
         recovery_path: str,
         official_close_version: str,
-    ) -> None:
+    ) -> bool:
         raise AssertionError(
             f"unexpected close fallback: {strategy.value}:{at}:{current}:{recovery_path}:{official_close_version}"
         )

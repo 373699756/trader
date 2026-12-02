@@ -17,7 +17,7 @@ from tests.helpers.download import history_fixtures
 from tests.helpers.download.history.history_sync_progress import _compact_log
 from tests.helpers.download.history.infra.history_sync import NOW, FakeSupplier, ProgressRecorder, _configuration, _download
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_price_coverage import HistoryPriceCoverage
 from trader.download.domain.history_revision import HistoryRevision, HistoryTrainingPoint, HistoryTrainingRow
 from trader.download.entrypoints.history_sync_progress import StderrHistorySyncProgress
@@ -352,7 +352,7 @@ def test_inferred_suspension_preserves_trade_bar_features_but_not_tomorrow_label
 def test_listing_boundaries_are_reported_without_rows_outside_listing(tmp_path, capsys, delisted):
     class NewListing(FakeSupplier):
         def load_context(self, as_of, sessions):
-            security = BaoStockSecurity(
+            security = ListedSecurity(
                 "600001", "fixture", "main", DAYS[0] if delisted else DAYS[1], DAYS[-1] if delisted else None, "test"
             )
             return super().load_context(as_of, sessions, universe=(security,))
@@ -377,7 +377,7 @@ def test_slow_writer_keeps_network_busy_and_checkpoint_waits_for_commit(tmp_path
     class ManySecurities(FakeSupplier):
         def load_context(self, as_of, sessions):
             universe = tuple(
-                BaoStockSecurity(f"{600000 + i}", "fixture", "main", date(2000, 1, 1), None, "test") for i in range(80)
+                ListedSecurity(f"{600000 + i}", "fixture", "main", date(2000, 1, 1), None, "test") for i in range(80)
             )
             return super().load_context(as_of, sessions, universe=universe)
 
@@ -465,7 +465,7 @@ def test_pipeline_reuses_month_connection_and_checkpoints_each_write_batch_once(
     class FortySecurities(FakeSupplier):
         def load_context(self, as_of, sessions):
             universe = tuple(
-                BaoStockSecurity(f"{600000 + i}", "fixture", "main", date(2000, 1, 1), None, "test") for i in range(40)
+                ListedSecurity(f"{600000 + i}", "fixture", "main", date(2000, 1, 1), None, "test") for i in range(40)
             )
             return super().load_context(as_of, sessions, universe=universe)
 
@@ -612,7 +612,7 @@ def test_async_write_failure_never_acknowledges_or_enters_baostock(tmp_path, mon
 def test_price_commit_before_checkpoint_failure_reuses_prices_without_a_fake_request(tmp_path, monkeypatch):
     class OneSecurity(FakeSupplier):
         def load_context(self, as_of, sessions):
-            security = BaoStockSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "test")
+            security = ListedSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "test")
             return super().load_context(as_of, sessions, universe=(security,))
 
     supplier = OneSecurity(DAYS)

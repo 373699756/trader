@@ -15,9 +15,9 @@ from trader.download.domain.baostock_daily import (
     BaoStockCalendar,
     BaoStockDailyCell,
     BaoStockDailySide,
-    BaoStockSecurity,
     BaoStockSourceVersions,
 )
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_sync import HistorySupplierContext
 from trader.download.domain.price_review import PriceReviewRequestBudget
 from trader.download.domain.published_history import (
@@ -76,7 +76,7 @@ def _fingerprints(root: Path) -> dict[str, tuple[str, int]]:
 def _reference(codes=("600001",)):
     return PreparedFixture(
         datetime.combine(DAYS[-1], datetime.min.time(), tzinfo=SHANGHAI),
-        tuple(BaoStockSecurity(code, "fixture", "main", DAYS[0], None, "fixture") for code in codes),
+        tuple(ListedSecurity(code, "fixture", "main", DAYS[0], None, "fixture") for code in codes),
         open_dates=DAYS,
     )
 
@@ -94,12 +94,12 @@ class Supplier:
         assert sessions == self.requested_sessions
         return HistorySupplierContext(
             BaoStockCalendar(self.days),
-            tuple(BaoStockSecurity(code, "fixture", "main", DAYS[0], None, "fixture") for code in self.codes),
+            tuple(ListedSecurity(code, "fixture", "main", DAYS[0], None, "fixture") for code in self.codes),
             BaoStockSourceVersions("fixture", "3.11", ()),
         )
 
     def fetch_window(
-        self, security: BaoStockSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudget | None = None
+        self, security: ListedSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudget | None = None
     ) -> PublishedHistoryWindow:
         self.calls.append((security.code, dates))
         if self.fail:
@@ -121,7 +121,7 @@ def _updater(tmp_path: Path, supplier: Supplier) -> UpdateQfqWindows:
 
 class _IncompleteSupplier(Supplier):
     def fetch_window(
-        self, security: BaoStockSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudget | None = None
+        self, security: ListedSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudget | None = None
     ) -> PublishedHistoryWindow:
         window = super().fetch_window(security, dates, request_budget=request_budget)
         if security.code == "600001":

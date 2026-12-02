@@ -4,14 +4,16 @@
   const ERROR_CODE = "release_contract_mismatch";
 
   function statusPayloadCompatibility(payload) {
+    const temporarilyUnavailable = payload?.status === "degraded" && payload.runtime_version === null
+      && Array.isArray(payload.degraded_reasons) && payload.degraded_reasons.includes("runtime_status_unavailable");
     if (!payload || typeof payload.status !== "string"
       || typeof payload.runtime_started !== "boolean"
-      || typeof payload.runtime_version !== "string" || !payload.runtime_version
+      || (!temporarilyUnavailable && (typeof payload.runtime_version !== "string" || !payload.runtime_version))
       || !payload.strategies || typeof payload.strategies !== "object"
       || Array.isArray(payload.strategies)) {
       return { compatible: false, reason: "status_shape_invalid" };
     }
-    return { compatible: true, reason: "" };
+    return { compatible: true, reason: temporarilyUnavailable ? "runtime_status_unavailable" : "" };
   }
 
   function freezePayloadCompatibility(payload) {

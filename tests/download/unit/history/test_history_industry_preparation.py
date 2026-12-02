@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from tests.helpers.shared.configuration import SqlitePolicyFixture
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_sync import HistorySyncProgress
 from trader.download.infra.cninfo_industry import CninfoIndustryClient
 from trader.download.infra.history_industry_preparation import PrepareHistoricalIndustries
@@ -18,7 +18,7 @@ _OBSERVED_AT = datetime(2026, 11, 6, 20, tzinfo=ZoneInfo("Asia/Shanghai"))
 _FIRST_DATE = date(2020, 1, 1)
 _LAST_DATE = date(2026, 11, 6)
 _UNIVERSE = tuple(
-    BaoStockSecurity(code, "测试股份", "main", date(2000, 1, 1), None, "fixture")
+    ListedSecurity(code, "测试股份", "main", date(2000, 1, 1), None, "fixture")
     for code in ("600001", "600002")
 )
 

@@ -472,7 +472,7 @@ class _ProductionProgress:
 
 
 def _production(command: WorkerCommand) -> tuple[CodeResult, ...]:
-    from trader.download.domain.baostock_daily import BaoStockSecurity
+    from trader.download.domain.security_master import ListedSecurity
     from trader.download.infra.baostock_sync_supplier import BaoStockHistorySupplier, BaoStockRequestPolicy
     from trader.download.infra.download_settings import LoadHistorySyncConfiguration
     from trader.infra.settings.data_paths import DataPaths
@@ -487,7 +487,7 @@ def _production(command: WorkerCommand) -> tuple[CodeResult, ...]:
             configuration.query_interval_seconds, configuration.supplier_retries,
         )
         securities = tuple(
-            BaoStockSecurity(code, code, "star" if code.startswith("688") else "chinext" if code.startswith(("300", "301")) else "main",
+            ListedSecurity(code, code, "star" if code.startswith("688") else "chinext" if code.startswith(("300", "301")) else "main",
                              date(1900, 1, 1), None, "diagnostic_assume_pre_window_listing")
             for code in command.codes
         )

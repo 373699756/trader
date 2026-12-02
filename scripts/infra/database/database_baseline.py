@@ -27,7 +27,7 @@ from zoneinfo import ZoneInfo
 import trader
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
 from trader.download.application.sync_data import SyncData, SyncTarget
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.company_sync import (
     CompanySyncFamily, CompanySyncFamilyResult, CompanySyncRoundResult, CompanySyncRoundScope, CompanySyncStepResult,
 )
@@ -95,7 +95,7 @@ class _Supplier(HistoryFixtureSupplier):
 
     def fetch_window(
         self,
-        security: BaoStockSecurity,
+        security: ListedSecurity,
         dates: tuple[date, ...],
         *,
         request_budget: PriceReviewRequestBudget | None = None,

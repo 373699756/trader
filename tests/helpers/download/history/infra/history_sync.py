@@ -12,9 +12,9 @@ from trader.download.domain.baostock_daily import (
     BaoStockDailyFact,
     BaoStockDailySide,
     BaoStockIndustryInterval,
-    BaoStockSecurity,
     BaoStockSourceVersions,
 )
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_price_qualification import HISTORY_UNIVERSE_CONTRACT
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.history_sync import (
@@ -80,11 +80,11 @@ class FakeSupplier:
         _as_of: date,
         sessions: int,
         *,
-        universe: tuple[BaoStockSecurity, ...] | None = None,
+        universe: tuple[ListedSecurity, ...] | None = None,
     ) -> HistorySupplierContext:
         selected = self.dates[-sessions:]
         selected_universe = universe or tuple(
-            BaoStockSecurity(code, code, "main", date(2000, 1, 1), None, "test") for code in ("600001", "600002")
+            ListedSecurity(code, code, "main", date(2000, 1, 1), None, "test") for code in ("600001", "600002")
         )
         intervals = (
             tuple(
@@ -104,7 +104,7 @@ class FakeSupplier:
 
     def fetch_code(
         self,
-        security: BaoStockSecurity,
+        security: ListedSecurity,
         dates: tuple[date, ...],
     ) -> BaoStockCodeDownload:
         self.calls.append((security.code, dates))
@@ -113,7 +113,7 @@ class FakeSupplier:
         shift = 1.0 if security.code == self.changed_qfq_code else 0.0
         return _download(security.code, dates, shift)
 
-    def fetch_tencent_window(self, security: BaoStockSecurity, dates: tuple[date, ...]) -> PublishedHistoryWindow:
+    def fetch_tencent_window(self, security: ListedSecurity, dates: tuple[date, ...]) -> PublishedHistoryWindow:
         self.events.append("tencent")
         self.calls.append((security.code, dates))
         if security.code == self.fail_code:
@@ -130,13 +130,13 @@ class FakeSupplier:
             tuple(ProjectHistoryCell(cell) for cell in _download(security.code, dates, shift).batch.cells),
         )
 
-    def fetch_baostock_raw(self, security: BaoStockSecurity, dates: tuple[date, ...]) -> BaoStockCodeDownload:
+    def fetch_baostock_raw(self, security: ListedSecurity, dates: tuple[date, ...]) -> BaoStockCodeDownload:
         self.events.append("baostock_raw")
         value = _download(security.code, dates)
         cells = tuple(replace(cell, qfq=None, status="qfq_missing") for cell in value.batch.cells)
         return BaoStockCodeDownload(BaoStockCodeBatch(security.code, cells), value.daily_facts)
 
-    def fetch_baostock_prices(self, security: BaoStockSecurity, dates: tuple[date, ...]) -> BaoStockCodeDownload:
+    def fetch_baostock_prices(self, security: ListedSecurity, dates: tuple[date, ...]) -> BaoStockCodeDownload:
         self.events.append("baostock_prices")
         return self.fetch_code(security, dates)
 
@@ -168,7 +168,7 @@ class _EligibilitySupplier(FakeSupplier):
 
     def load_context(self, as_of, sessions):
         securities = tuple(
-            BaoStockSecurity(code, code, "main", date(2000, 1, 1), None, "test") for code in self.eligible_codes
+            ListedSecurity(code, code, "main", date(2000, 1, 1), None, "test") for code in self.eligible_codes
         )
         context = super().load_context(as_of, sessions, universe=securities)
         return replace(

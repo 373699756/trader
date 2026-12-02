@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_reference import HistoryReferenceSnapshot, HistoryStEvidence
 from trader.download.domain.prepared_reference import PreparedReference
 from trader.download.infra.reference_index import SQLiteReferenceIndex
@@ -15,7 +15,7 @@ from trader.download.infra.reference_index import SQLiteReferenceIndex
 
 def PreparedFixture(
     observed_at: datetime,
-    securities: tuple[BaoStockSecurity, ...] | None = None,
+    securities: tuple[ListedSecurity, ...] | None = None,
     *,
     open_dates: tuple[date, ...] | None = None,
     industry_version: str | None = None,
@@ -24,7 +24,7 @@ def PreparedFixture(
     population = (
         securities
         if securities is not None
-        else (BaoStockSecurity("600001", "测试股份", "main", date(1999, 1, 1), None, "fixture-official"),)
+        else (ListedSecurity("600001", "测试股份", "main", date(1999, 1, 1), None, "fixture-official"),)
     )
     dates = (
         open_dates
@@ -46,13 +46,13 @@ def PublishHistoryReferenceFixture(
     path: Path,
     reference: HistoryReferenceSnapshot,
     *,
-    securities: tuple[BaoStockSecurity, ...] | None = None,
+    securities: tuple[ListedSecurity, ...] | None = None,
     open_dates: tuple[date, ...] | None = None,
 ) -> str:
     day = max(item.checked_on for item in reference.st_evidence)
     observed_at = datetime.combine(day, datetime.min.time(), ZoneInfo("Asia/Shanghai"))
     population = securities or tuple(
-        BaoStockSecurity(item.code, "fixture", "main", date(1990, 1, 1), None, "fixture")
+        ListedSecurity(item.code, "fixture", "main", date(1990, 1, 1), None, "fixture")
         for item in reference.st_evidence
     )
     prepared = replace(

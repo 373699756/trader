@@ -26,7 +26,8 @@ def test_production_tree_has_no_forward_score_validation_owner() -> None:
             SOURCE / "recommendation/infra/status_projection.py",
             SOURCE / "recommendation/application/pipeline/data_source/source_router.py",
             SOURCE / "recommendation/application/ports/runtime.py",
-            SOURCE / "http_api/routes/page_routes.py",
+            SOURCE / "http_api/handlers/product_handler.py",
+            SOURCE / "http_api/response/status_projection.py",
         )
     )
     for retired in (

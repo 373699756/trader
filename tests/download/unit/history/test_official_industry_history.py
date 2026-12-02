@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from tests.helpers.shared.configuration import SqlitePolicyFixture
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra import official_industry_history as history_module
 from trader.download.infra.industry_query_index import IndustrySourceDocument, SQLiteIndustryQueryIndex
 from trader.download.infra.official_industry_history import OfficialIndustryHistory
@@ -27,7 +27,7 @@ _FUTURE = "https://www.capco.org.cn/dataFile/zsxfb/hyfl/hyfljg/future.js"
 _OLDER_PDF = "https://sp.capco.org.cn:82/file/202603/older.pdf"
 _NEWER_PDF = "https://sp.capco.org.cn:82/file/202609/newer.pdf"
 _OBSERVED = datetime(2026, 11, 7, 12, tzinfo=ZoneInfo("Asia/Shanghai"))
-_UNIVERSE = (BaoStockSecurity("000001", "平安银行", "main", date(1991, 4, 3), None, "fixture"),)
+_UNIVERSE = (ListedSecurity("000001", "平安银行", "main", date(1991, 4, 3), None, "fixture"),)
 _CALENDAR = (date(2026, 4, 2), date(2026, 9, 30), date(2026, 10, 8), date(2026, 11, 6))
 
 
@@ -238,7 +238,7 @@ def test_complete_parsed_snapshot_reprojects_scope_without_reparsing_pdf(tmp_pat
     _links, calls, transport = sources
     history = _history(tmp_path, transport)
     history.prepare(_UNIVERSE, _CALENDAR, _OBSERVED)
-    expanded = (*_UNIVERSE, BaoStockSecurity("000002", "范围外证券", "main", date(1991, 1, 29), None, "fixture"))
+    expanded = (*_UNIVERSE, ListedSecurity("000002", "范围外证券", "main", date(1991, 1, 29), None, "fixture"))
     transport.requests.clear()
     result = history.prepare(expanded, _CALENDAR, _OBSERVED)
     assert result.readiness.ready and result.readiness.point_in_time_codes == 2
@@ -293,7 +293,7 @@ def test_new_ipo_absent_from_complete_pdf_stays_missing_without_repeated_parse(t
     _links, calls, transport = sources
     history = _history(tmp_path, transport)
     history.prepare(_UNIVERSE, _CALENDAR, _OBSERVED)
-    expanded = (*_UNIVERSE, BaoStockSecurity("000003", "新上市样本", "main", date(2026, 7, 1), None, "fixture"))
+    expanded = (*_UNIVERSE, ListedSecurity("000003", "新上市样本", "main", date(2026, 7, 1), None, "fixture"))
     transport.requests.clear()
     for _ in range(2):
         result = history.prepare(expanded, _CALENDAR, _OBSERVED)

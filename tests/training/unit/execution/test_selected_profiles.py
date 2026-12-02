@@ -11,6 +11,7 @@ from dataclasses import replace
 from datetime import date
 from multiprocessing import get_context
 from threading import Event
+from types import SimpleNamespace
 
 import pytest
 
@@ -26,6 +27,8 @@ from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.research.close_return.selection import CloseReturnResearchMode
 from trader.training.infra.selected_training import SelectedTrainingRequest, SelectedTrainingAdapter
+from trader.training.infra.tomorrow.training import TomorrowHistoryReads
+from trader.training.domain.d25_assessment import D25ProbabilityAssessment
 from trader.training.domain.tomorrow_probability import TomorrowProbabilityProfileResult, TomorrowProbabilityTrainingResult
 from trader.training.application.selected_training import TrainSelectedProfiles
 from tests.helpers.training.execution.selected_profiles import (
@@ -47,7 +50,7 @@ def test_selected_train_delivers_four_independent_tomorrow_and_d25_heads(tmp_pat
     request = BuildFourProfileRequest(tmp_path, "baseline", monkeypatch, [], [])
     from trader.training.infra import selected_training
 
-    shared_input = object()
+    shared_input = SimpleNamespace(reads=TomorrowHistoryReads())
     monkeypatch.setattr(selected_training, "OpenTomorrowHistoryInput", lambda *_args, **_kwargs: shared_input)
     received = []
 
@@ -68,20 +71,23 @@ def test_selected_train_delivers_four_independent_tomorrow_and_d25_heads(tmp_pat
     fit_profiles = []
     fit_targets = []
 
-    def fit_v1(_index, _directory, _split, _settings, binding, **_resources):
+    def fitted_probability(validation_dates):
+        return SimpleNamespace(assessment=D25ProbabilityAssessment(validation_dates, (), 0, 0, 0, 0, 2, 1, None, None))
+
+    def fit_v1(_index, _directory, split, _settings, binding, **_resources):
         fit_profiles.append("v1")
         fit_targets.append(binding.target.threshold_bps)
-        return object()
+        return fitted_probability(split.validation)
 
     def fit_industry(_samples, request, _checkpoint, *, progress=None):
         fit_profiles.append(request.profile)
         fit_targets.append(request.binding.target.threshold_bps)
-        return object()
+        return fitted_probability(request.split.validation_dates)
 
     monkeypatch.setattr("trader.training.infra.d25.v1.training.FitV1D25Probability", fit_v1)
-    monkeypatch.setattr("trader.training.infra.d25.v1.training.StageD25Probability", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("trader.training.infra.d25.v1.training.StageD25Probability", lambda *_args, **_kwargs: "c" * 64)
     monkeypatch.setattr("trader.training.infra.engine.FitIndustryD25Probability", fit_industry)
-    monkeypatch.setattr("trader.training.infra.engine.StageD25Probability", lambda *_args: None)
+    monkeypatch.setattr("trader.training.infra.engine.StageD25Probability", lambda *_args: "c" * 64)
     targets = LoadPredictionTargets(request.runtime.strategy_config_path)
     targets = replace(targets, v1=replace(targets.v1, tomorrow=PredictionTarget(Strategy.TOMORROW, 600)))
     with ThreadPoolExecutor(max_workers=4) as executor:

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import cast
 from typing import TYPE_CHECKING
 
-from trader.download.domain.baostock_daily import BaoStockBoard, BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity, ListingBoard
 from trader.download.domain.history_price_qualification import QualifyHistoryPairs, QualifyReplacementWindow
 from trader.download.domain.history_revision import HistoryRevision
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
@@ -56,7 +56,7 @@ class HistoryPriceRepair:
             PriceRepairAttempts(connection).fail(code, batch, reason)
 
     def replace(
-        self, security: BaoStockSecurity, dates: tuple[date, ...], incoming: PublishedHistoryWindow,
+        self, security: ListedSecurity, dates: tuple[date, ...], incoming: PublishedHistoryWindow,
         prices: HistoryDirectPrices, sequence: int, *, source: RepairSource = "baostock",
     ) -> None:
         previous = PublishedHistoryWindow(security.code, tuple(ProjectHistoryCell(c) for c in prices.read(security.code, dates)))
@@ -99,7 +99,7 @@ class HistoryPriceRepair:
             if any(row[2:4] != rows[0][2:4] for row in rows) or rows[0][3] not in ("tencent", "baostock"):
                 raise RuntimeError("history_replacement_source_conflict")
             cells = QualifyHistoryPairs(code, dates, window)
-            board = cast(BaoStockBoard, rows[0][2])
+            board = cast(ListingBoard, rows[0][2])
             source = cast(RepairSource, rows[0][3])
             for year in sorted({day.year for day in dates}):
                 partition = prices.writable_month(year, 1)

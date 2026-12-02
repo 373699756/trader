@@ -223,7 +223,14 @@
           ? " · D25 磁盘模型与当前目标不符，重启后该模型将不可用"
           : " · D25 缺少与当前目标匹配的模型";
       }
-      const modelChanged = heads.some((head) => head && head !== mismatch && head.restart_required === true);
+      if (heads.some((head) => head && head.owned && head.strategy === "tomorrow"
+        && head.publication_observation_failure === "tomorrow_probability_training_contract_mismatch")) {
+        els.publicationMeta.textContent += " · Tomorrow 磁盘模型与当前训练设置不符，需要重新训练";
+      }
+      if (heads.some((head) => head && head.owned && head.publication_observation_failure === "publication_busy")) {
+        els.publicationMeta.textContent += " · 模型正在发布，等待发布完成";
+      }
+      const modelChanged = heads.some((head) => head && !head.publication_observation_failure && head.restart_required === true);
       if (modelChanged || statusPayload.market_data && statusPayload.market_data.restart_required === true) {
         els.publicationMeta.textContent += " · 本地资料或模型已有更新，重启后采用";
       }

@@ -17,7 +17,8 @@ import trader.download.infra.history_partition_repack as repack_module
 import trader.training.infra.history.history_training_due as due_module
 import trader.training.infra.history.repack_training_evidence as training_evidence_module
 from tests.helpers.shared.reference_fixtures import PublishHistoryReferenceFixture
-from trader.download.domain.baostock_daily import BaoStockDailyCell, BaoStockDailySide, BaoStockSecurity
+from trader.download.domain.baostock_daily import BaoStockDailyCell, BaoStockDailySide
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_control import (
     HistoryCalendarIdentity,
     HistorySecurityIdentity,
@@ -161,7 +162,7 @@ def _history(tmp_path: Path) -> tuple[Path, Path, HistorySnapshot]:
         reference_path,
         bound_reference,
         securities=tuple(
-            BaoStockSecurity(item.code, item.name, item.board, item.listed_on, item.delisted_on, "fixture")
+            ListedSecurity(item.code, item.name, item.board, item.listed_on, item.delisted_on, "fixture")
             for item in universe.securities
         ),
     )

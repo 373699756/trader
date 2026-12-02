@@ -25,7 +25,7 @@ from trader.infra.http_transport import HttpRequestScope
 from trader.download.application.progress_message import ProgressMessage
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
 from trader.download.application.update_qfq import UpdateQfqWindows
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_supplier_failure import HistorySupplierPendingError
 from trader.download.domain.history_sync import HistorySupplierContext
 from trader.download.domain.price_review import PriceReviewRequestBudget
@@ -61,7 +61,7 @@ class _SampleSupplier:
         return self.context
 
     def fetch_window(
-        self, security: BaoStockSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudget | None = None
+        self, security: ListedSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudget | None = None
     ) -> PublishedHistoryWindow:
         return self.supplier.fetch_window(security, dates, request_budget=request_budget)
 
@@ -312,7 +312,7 @@ def _whole_window_probe(args: argparse.Namespace) -> int:
             return 1
         for code in args.codes:
             observations.clear()
-            security = BaoStockSecurity(code, "capability probe", "main", date(1990, 1, 1), None, "diagnostic")
+            security = ListedSecurity(code, "capability probe", "main", date(1990, 1, 1), None, "diagnostic")
             started = time.monotonic()
             try:
                 window = supplier.fetch_window(security, dates, request_count=2000, allow_interior_padding=True)

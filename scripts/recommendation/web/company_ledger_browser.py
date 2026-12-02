@@ -87,6 +87,7 @@ def Main(arguments: list[str] | None = None) -> int:
 const item = FIXTURE;
 const expected = item.scores.ledger;
 const results = [];
+(async () => {
 for (const profile of ['v2', 'v1', 'legacy']) {
   const snapshot = {strategy: 'd25', input_versions: {score_scale: profile === 'v1' ? 'learned_rank_percentile_0_100' : 'weighted_evidence_quality_0_100'}};
   const current = JSON.parse(JSON.stringify(item));
@@ -98,22 +99,59 @@ for (const profile of ['v2', 'v1', 'legacy']) {
   document.body.append(container);
   const row = container.querySelector('tbody tr');
   const score = row.cells[9].textContent;
+  const scoreLabels = Array.from(row.cells[9].querySelectorAll('b'), node => node.textContent);
   const detail = container.querySelector('article').textContent;
   results.push({profile, columns: row.cells.length, score, detail,
-    ledgerVisible: profile === 'legacy' ? score.includes('无加减分明细') : score.includes(`+${expected.applied_bonus.toFixed(2)}`) && score.includes(`−${expected.applied_risk_penalty.toFixed(2)}`),
+    ledgerVisible: profile === 'legacy' ? score.includes('加减分暂无') : score.includes(`+${expected.applied_bonus.toFixed(2)}`) && score.includes(`−${expected.applied_risk_penalty.toFixed(2)}`),
     drawerVisible: profile === 'legacy' ? detail.includes('未保存加减分账本') : detail.includes('实际加分') && detail.includes('实际扣分'),
     evidenceButton: profile === 'legacy' || !!container.querySelector('[data-company-documents]'),
     finiteLayout: Array.from(container.querySelectorAll('.score-stack span')).every(element => element.getBoundingClientRect().width > 0 && element.scrollWidth <= element.clientWidth + 1),
-    modelDistinct: profile !== 'v1' || score.includes(`本地/模型：${expected.local_score.toFixed(2)}/97.00`) && detail.includes('模型排序分')});
+    modelDistinct: profile !== 'v1' || (scoreLabels.includes('模型 97.00')
+      && scoreLabels.includes(`本地 ${expected.local_score.toFixed(2)}`) && detail.includes('模型排序分'))});
 }
+const detailRoot = document.createElement('article');
+document.body.append(detailRoot);
+const drawer = TraderDetailDrawer.create(detailRoot);
+const snapshot = {strategy: 'd25'};
+const current = structuredClone(item);
+let finishRequest;
+window.fetch = () => new Promise(resolve => {
+  finishRequest = title => resolve({ok: true, json: async () => ({documents: [{title, body_checked: true}]})});
+});
+const button = () => detailRoot.querySelector('[data-company-documents]');
+const text = () => button().nextElementSibling.textContent;
+const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+drawer.render(current, snapshot, 'v2');
+button().click();
+current.scores.local_score += 1;
+drawer.render(current, snapshot, 'v2');
+const pending = button().disabled && text().includes('正在读取');
+finishRequest('原公告');
+await flush();
+current.price += 1;
+drawer.render(current, snapshot, 'v2');
+const restored = text().includes('原公告');
+const rejected = [];
+for (const change of ['evidence', 'code', 'profile']) {
+  button().click();
+  if (change === 'evidence') current.scores.ledger.items.find(entry => entry.evidence_ids?.length).evidence_ids = ['new-id'];
+  if (change === 'code') current.code = '600002';
+  drawer.render(current, snapshot, change === 'profile' ? 'v3' : 'v2');
+  finishRequest('迟到公告');
+  await flush();
+  rejected.push(!button().disabled && text() === '');
+}
+results[0].documentRefresh = pending && restored && rejected.every(Boolean);
 const result = document.createElement('pre'); result.id = 'company-probe';
 result.textContent = JSON.stringify(results.map(({detail, ...rest}) => rest)); document.body.append(result);
+})();
 """.replace("FIXTURE", json.dumps(item, ensure_ascii=False))
     html = (
         "<!doctype html><meta charset='utf-8'><title>Company ledger fixture</title>"
         f"<link rel='stylesheet' href='{(static / 'dashboard.css').as_uri()}'>"
         "<style>body{padding:20px}section{margin-bottom:24px}table{width:1350px;table-layout:fixed}article{width:760px}</style>"
-        f"<script src='{(static / 'render.js').as_uri()}'></script><body><script>{script}</script></body>"
+        f"<script src='{(static / 'render.js').as_uri()}'></script>"
+        f"<script src='{(static / 'detail_drawer.js').as_uri()}'></script><body><script>{script}</script></body>"
     )
     with TemporaryDirectory(prefix="trader-company-browser-") as directory:
         root = Path(directory)
@@ -142,6 +180,7 @@ result.textContent = JSON.stringify(results.map(({detail, ...rest}) => rest)); d
         passed = (
             completed.returncode == 0
             and len(rows) == 3
+            and rows[0].get("documentRefresh") is True
             and all(
                 row["columns"] == 11
                 and all(

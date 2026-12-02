@@ -14,7 +14,8 @@ from pathlib import Path
 from threading import get_ident
 from typing import Literal
 
-from trader.download.domain.baostock_daily import BaoStockDailyCell, BaoStockSecurity
+from trader.download.domain.baostock_daily import BaoStockDailyCell
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_control import HistorySnapshot, HistorySnapshotPartition
 from trader.download.domain.history_price_coverage import HistoryPriceCoverage
 from trader.download.domain.history_price_qualification import QualifyHistoryPairs, QualifyPriceOverlap
@@ -239,14 +240,14 @@ class HistoryDirectPrices:
     def cancel_pending(self) -> None:
         self._activity.cancel()
 
-    def replace_window(self, security: BaoStockSecurity, window: PublishedHistoryWindow, source: Literal["tencent", "baostock"]) -> None:
+    def replace_window(self, security: ListedSecurity, window: PublishedHistoryWindow, source: Literal["tencent", "baostock"]) -> None:
         from trader.download.infra.history_price_repair import HistoryPriceRepair
 
         HistoryPriceRepair(self._root, sqlite_policy=self._sqlite_policy).replace(security, tuple(cell.trade_date for cell in window.cells), window, self, self._sequence, source=source)
 
     def prepare(
         self,
-        security: BaoStockSecurity,
+        security: ListedSecurity,
         task: HistoryDownloadTask,
         window: PublishedHistoryWindow,
         recovery: tuple[BaoStockDailyCell, ...] = (),
@@ -355,7 +356,7 @@ class HistoryDirectPrices:
             for key, revisions in sorted(groups.items())
         )
 
-    def record_missing(self, security: BaoStockSecurity, dates: tuple[date, ...]) -> None:
+    def record_missing(self, security: ListedSecurity, dates: tuple[date, ...]) -> None:
         """Publish explicit gaps once; a later successful batch appends a complete revision."""
         present = {cell.trade_date for cell in self.read(security.code, dates)}
         missing = tuple(day for day in dates if day not in present)

@@ -10,7 +10,7 @@ from pathlib import Path
 from flask import Flask, Response, abort, request
 
 from trader.http_api.route_services import WebServices
-from trader.http_api.routes.page_routes import RegisterRoutes
+from trader.http_api.handlers.product_handler import RegisterRoutes
 from trader.web.static_assets import WebAsset
 
 

@@ -11,7 +11,6 @@ from typing import Protocol
 
 from trader.download.domain.baostock_daily import (
     BaoStockAdjustment,
-    BaoStockBoard,
     BaoStockCalendar,
     BaoStockCodeBatch,
     BaoStockCodeDownload,
@@ -19,11 +18,11 @@ from trader.download.domain.baostock_daily import (
     BaoStockDailyJoinRequest,
     BaoStockDailySide,
     BaoStockDailySpec,
-    BaoStockSecurity,
     BaoStockSourceVersions,
     BaoStockTradingStatus,
     JoinBaostockDailySides,
 )
+from trader.download.domain.security_master import ListedSecurity, ListingBoard
 
 _DAILY_FIELDS = "date,code,open,high,low,close,preclose,volume,amount,adjustflag,turn,tradestatus,pctChg,isST"
 _DAILY_FACT_FIELDS = "date,code,tradestatus,isST"
@@ -156,9 +155,9 @@ class BaoStockRowGateway:
             raise ValueError("BaoStock calendar returned fewer sessions than requested")
         return BaoStockCalendar(tuple(sorted(set(dates)))[-spec.sessions :])
 
-    def fetch_universe(self, spec: BaoStockDailySpec) -> tuple[BaoStockSecurity, ...]:
+    def fetch_universe(self, spec: BaoStockDailySpec) -> tuple[ListedSecurity, ...]:
         rows = ReadBaoStockResultRows(self._sdk.query_stock_basic(), "security_query_failed")
-        securities: list[BaoStockSecurity] = []
+        securities: list[ListedSecurity] = []
         for row in rows:
             if row.get("type") != "1":
                 continue
@@ -171,7 +170,7 @@ class BaoStockRowGateway:
             if listed > spec.source_cutoff:
                 continue
             securities.append(
-                BaoStockSecurity(
+                ListedSecurity(
                     source_code.split(".")[-1],
                     row.get("code_name", ""),
                     board,
@@ -188,7 +187,7 @@ class BaoStockRowGateway:
     def fetch_code_batch(
         self,
         spec: BaoStockDailySpec,
-        security: BaoStockSecurity,
+        security: ListedSecurity,
         calendar: BaoStockCalendar,
     ) -> BaoStockCodeBatch:
         return self.fetch_code_download(spec, security, calendar).batch
@@ -196,7 +195,7 @@ class BaoStockRowGateway:
     def fetch_code_download(
         self,
         spec: BaoStockDailySpec,
-        security: BaoStockSecurity,
+        security: ListedSecurity,
         calendar: BaoStockCalendar,
     ) -> BaoStockCodeDownload:
         expected = calendar.expected_dates(security)
@@ -237,13 +236,13 @@ class BaoStockRowGateway:
     def _qfq_sides(
         self,
         spec: BaoStockDailySpec,
-        security: BaoStockSecurity,
+        security: ListedSecurity,
         expected: tuple[date, ...],
     ) -> tuple[tuple[BaoStockDailySide, ...], int, int, tuple[date, ...]]:
         combined_sides: list[BaoStockDailySide] = []
         unavailable_dates: list[date] = []
         null_rows = future_rows = 0
-        for source_code, dates in QfqSourceWindows(security.source_code, expected):
+        for source_code, dates in QfqSourceWindows(_source_code(security), expected):
             values, _facts, invalid, future, unavailable = self._daily_sides(
                 spec,
                 security,
@@ -263,7 +262,7 @@ class BaoStockRowGateway:
     def fetch_raw_code(
         self,
         spec: BaoStockDailySpec,
-        security: BaoStockSecurity,
+        security: ListedSecurity,
         calendar: BaoStockCalendar,
     ) -> BaoStockCodeDownload:
         """Read raw prices and genuine daily metadata without requesting qfq."""
@@ -292,7 +291,7 @@ class BaoStockRowGateway:
     def fetch_daily_facts(
         self,
         spec: BaoStockDailySpec,
-        security: BaoStockSecurity,
+        security: ListedSecurity,
         calendar: BaoStockCalendar,
         *,
         start_on: date,
@@ -302,7 +301,7 @@ class BaoStockRowGateway:
         if not expected:
             return ()
         result = self._sdk.query_history_k_data_plus(
-            security.source_code,
+            _source_code(security),
             _DAILY_FACT_FIELDS,
             expected[0].isoformat(),
             expected[-1].isoformat(),
@@ -315,7 +314,7 @@ class BaoStockRowGateway:
             trade_date = _date(row.get("date"), "BaoStock daily fact date is missing")
             if (
                 trade_date > spec.source_cutoff
-                or row.get("code") != security.source_code
+                or row.get("code") != _source_code(security)
                 or row.get("tradestatus") not in {"0", "1"}
             ):
                 raise ValueError("BaoStock daily training fact row is invalid")
@@ -328,7 +327,7 @@ class BaoStockRowGateway:
     def _daily_sides(
         self,
         spec: BaoStockDailySpec,
-        security: BaoStockSecurity,
+        security: ListedSecurity,
         query: _DailySideQuery,
     ) -> tuple[tuple[BaoStockDailySide, ...], tuple[BaoStockDailyFact, ...], int, int, tuple[date, ...]]:
         sides: list[BaoStockDailySide] = []
@@ -347,9 +346,9 @@ class BaoStockRowGateway:
         return tuple(sides), tuple(facts), nulls, future, tuple(unavailable)
 
     def _daily_window(
-        self, spec: BaoStockDailySpec, security: BaoStockSecurity, query: _DailySideQuery
+        self, spec: BaoStockDailySpec, security: ListedSecurity, query: _DailySideQuery
     ) -> tuple[tuple[BaoStockDailySide, ...], tuple[BaoStockDailyFact, ...], int, int, tuple[date, ...]]:
-        query_code = query.source_code or security.source_code
+        query_code = query.source_code or _source_code(security)
         result = self._sdk.query_history_k_data_plus(
             query_code,
             _DAILY_FIELDS,
@@ -597,7 +596,12 @@ def _optional_date(value: str | None) -> date | None:
     return None if value is None or not value.strip() else date.fromisoformat(value)
 
 
-def _board(source_code: str) -> BaoStockBoard | None:
+def _source_code(security: ListedSecurity) -> str:
+    market = "sh" if security.exchange == "SSE" else "sz"
+    return f"{market}.{security.code}"
+
+
+def _board(source_code: str) -> ListingBoard | None:
     if source_code.startswith("sh.688") or source_code.startswith("sh.689"):
         return "star"
     if source_code.startswith("sz.300") or source_code.startswith("sz.301"):

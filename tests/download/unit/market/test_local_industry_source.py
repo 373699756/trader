@@ -12,7 +12,7 @@ import pytest
 
 from tests.helpers.shared.configuration import SqlitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
-from trader.download.infra.cninfo_industry import CninfoIndustryClient
+from trader.download.infra.cninfo_industry import CninfoIndustryClient, CninfoIndustryError
 from trader.download.infra.current_industry_publication import CurrentIndustryCache, CurrentIndustryPublication
 from trader.download.infra.industry_query_index import SQLiteIndustryQueryIndex
 from trader.infra.http_contracts import HttpCancelled, HttpResponse, HttpTimeout
@@ -56,6 +56,8 @@ def fixture(tmp_path):
         result = outcomes.get(code)
         if isinstance(result, Exception):
             raise result
+        if isinstance(result, HttpResponse):
+            return result
         if endpoint == "p_public0002":
             return _taxonomy()
         return _response([_change(code)] if result is None else result)
@@ -169,13 +171,14 @@ def test_failed_refresh_keeps_previous_publication_and_finished_code_documents(f
     assert [(endpoint, code) for endpoint, code, _query in calls] == [("p_stock2110", "600002")]
 
 
-def test_new_stock_timeout_reuses_only_still_eligible_industries_with_original_receipts(fixture):
+@pytest.mark.parametrize("outcome", (HttpTimeout("fixture"), [{"unexpected_column": "unusable response"}]))
+def test_new_stock_refresh_failure_reuses_only_still_eligible_industries_with_original_receipts(fixture, outcome):
     source, now, calls, outcomes = fixture
     old = _fetch(source, codes=("600001", "600002"))
     cache = CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy)
     before = cache.snapshot(_AT)
     now[0] += timedelta(hours=1)
-    outcomes["600003"] = HttpTimeout("fixture")
+    outcomes["600003"] = outcome
     result = _fetch(source, now[0], codes=("600002", "600003"))
     assert result == (old[1],)
     assert cache.snapshot(now[0]) == before
@@ -188,7 +191,7 @@ def test_new_stock_timeout_reuses_only_still_eligible_industries_with_original_r
     assert [(endpoint, code) for endpoint, code, _query in calls] == [("p_stock2110", "600003")]
 
 
-@pytest.mark.parametrize("reason", ("short_window", "original_damaged", "forbidden"))
+@pytest.mark.parametrize("reason", ("short_window", "original_damaged", "cached_original_damaged", "forbidden", "query_rejected"))
 def test_failed_refresh_cannot_downgrade_source_evidence_or_required_window(fixture, reason):
     from trader.infra.http_contracts import HttpStatusError
 
@@ -196,12 +199,16 @@ def test_failed_refresh_cannot_downgrade_source_evidence_or_required_window(fixt
     _fetch(source, codes=("600002",))
     now[0] += timedelta(hours=1)
     outcomes["600001"] = HttpStatusError(403) if reason == "forbidden" else HttpTimeout("fixture")
-    if reason == "original_damaged":
+    if reason == "query_rejected":
+        outcomes["600001"] = HttpResponse(200, b'{"resultcode":403}')
+    if reason in {"original_damaged", "cached_original_damaged"}:
         with SqliteSession(source.path) as connection, SqliteTransaction(connection):
             connection.run("UPDATE industry_source_document SET receipt_hash=zeroblob(32) WHERE request_key='cninfo:p_stock2110:600002'")
-    failure = {"original_damaged": ValueError, "forbidden": HttpStatusError, "short_window": HttpTimeout}[reason]
+    codes = ("600002",) if reason == "cached_original_damaged" else ("600001", "600002")
+    failure = {"original_damaged": ValueError, "cached_original_damaged": ValueError,
+               "forbidden": HttpStatusError, "query_rejected": CninfoIndustryError, "short_window": HttpTimeout}[reason]
     with pytest.raises(failure):
-        _fetch(source, now[0], codes=("600001", "600002"), start=_START - timedelta(days=int(reason == "short_window")))
+        _fetch(source, now[0], codes=codes, start=_START - timedelta(days=int(reason == "short_window")))
 
 
 def test_cancelled_preparation_never_publishes_or_requests(fixture):

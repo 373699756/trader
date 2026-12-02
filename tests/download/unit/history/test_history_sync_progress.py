@@ -20,7 +20,7 @@ from trader.download.application.qfq_download_progress import QfqDownloadProgres
 
 from trader.download.infra.progress_projection import FormatStockDownloadProgress
 
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
 
@@ -822,7 +822,7 @@ def test_qfq_write_failure_is_red_but_retry_stays_yellow(monkeypatch) -> None:
     monkeypatch.delenv("NO_COLOR", raising=False)
     stream = _Terminal(True)
     progress = QfqDownloadProgress(date(2026, 10, 13), "test", 2, TerminalDownloadProgress(stream))
-    security = BaoStockSecurity("688058", "宝兰德", "star", date(2019, 1, 1), None, "test")
+    security = ListedSecurity("688058", "宝兰德", "star", date(2019, 1, 1), None, "test")
     progress.record_pending(security, RuntimeError("timeout"), (), action="Tencent下载")
     progress.record_pending(security, OSError("disk_full"), (), action="Tencent下载", failure_level=ProgressLevel.ERROR)
     progress.finish(False)

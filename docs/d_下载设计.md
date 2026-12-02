@@ -132,9 +132,9 @@ company失败沿既有诊断owner生成完整证据块，统一终端呈现：�
 
 | 对象字段 | 类型、单位与空值 | 原始来源及含义 | 写入与实际消费者 |
 | --- | --- | --- | --- |
-| `official_universe` | 有序不可变 `BaoStockSecurity` 元组，1–12000只，代码不重复 | 交易所证券名单；完整总体保留ST及待核者 | 组合根读取；`PrepareReference`排序；发布器保存证券和成员 |
+| `official_universe` | 有序不可变 `ListedSecurity` 元组，1–12000只，代码不重复 | 交易所证券名单；完整总体保留ST及待核者 | 组合根读取；`PrepareReference`排序；发布器保存证券和成员 |
 | `st_evidence` | 与名单逐股对应的 `HistoryStEvidence` 元组，不能缺股或多股 | 新浪名称历史核对；本参考中的`checked_on`为当前上海日期，原供应商证据单独交发布端口 | `PrepareReference`归一化；资格选择、历史参考绑定与正式发布读取 |
-| `checked_at` | 带上海时区偏移的`datetime`，非空 | 本次参考准备观察时点，不代替供应商原检查时间 | 组合根注入；构造校验、身份和持久化使用 |
+| `checked_at` | 带上海时区偏移的`datetime`，非空 | 同一参考内容首次准备的观察时点，原供应商检查时间和历次发布生效时间分别保存 | 组合根注入；构造校验、身份和持久化使用 |
 | `open_dates` | 递增无重复的`date`元组，1–20000日，覆盖观察日 | 已发布同日有效日历或日历来源 | ST通过后准备；history/market按截止日和窗口裁剪 |
 | `industry_version` | `str`或`None` | 当前行业参考的`data_version`；行业准备按既有异常策略不可用时为None | `PrepareReference`取得；参考身份与发布器使用，不伪造行业可用 |
 | `identity` | 构造时计算的摘要字符串，不接受外部赋值 | 证券内容摘要、ST代码/检查日/状态、观察日、日历及行业版本的确定性组合 | 参考版本固定；history控制索引及各下载消费者绑定 |
@@ -269,7 +269,9 @@ history／market失败或取消时，在等待单writer前建立关闭期限，�
 
 ### 3.1 请求、配对和来源
 
-年度库的前复权价格保存本地重建的锚日，价格修订身份和中断恢复工件都绑定该证据。训练与结算读取原始收盘、原始前收、可比收盘及状态。参考发布另存同一上海交易日的实际完成观测，提供指定截止的快照读取。新的观测可积累前瞻证据，历史证券总体仍需独立取证。
+年度库的前复权价格保存本地重建的锚日，价格修订身份和中断恢复工件都绑定该证据。训练与结算读取原始收盘、原始前收、可比收盘及状态。参考发布在切换当前指针的写事务内核对同批 ST 原证据。证据变化时按新资格重新准备行业，最多重试一次。已确认曾 ST 的证券继续排除，未核实状态放行。
+
+当前行业刷新遇到暂时传输故障或新资料无法建立分类时，按本次窗口、有效期和原件凭据复用已发布的当前合格证券行业，保留真实来源及收到时间。无有效行业时参考仍可发布，行业版本为空。参考发布在写事务取得读写排他权、内容校验完成后读取上海时钟，以该时刻作为生效时点。观测与当前指针经同一次提交生效。重复内容复用原身份，保留各次生效顺序。同步返回、当前指针和该时点读取指向同一份内容。跨日完成的采集不生成当日完成观测。历史证券总体仍需独立取证。
 
 先完成ST及其他资格，只为合格股票规划历史日期缺口。腾讯完成这些股票本轮应请求的全批任务并持久确认成功／失败结果后，合并当前窗口内新旧缺口进入BaoStock串行阶段；个股供应商失败允许继续，取消或数据库未安全提交不能进入补缺。补缺派发同样核对ST资格。raw和qfq必须来自同一供应商、相同目标窗口；不按日期拼不同供应商qfq，不缩放或合成价格凑齐窗口。
 
@@ -982,6 +984,7 @@ history已有完整命令中的年度回写及连接关闭等待证据，不能�
 | calendar_version（WR） | calendar_id/content_hash H；first_trade_date/last_trade_date D；session_count INTEGER | PK(calendar_id)，UQ(content_hash)；1–20000日且首日≤末日。参考发布和历史 calendar_binding 绑定 |
 | trading_calendar（WR） | calendar_id H；trade_date D | PK(calendar_id,trade_date)，FK→calendar_version；按版本读取完整市场日历 |
 | reference_publication（WR） | publication_id TEXT；content_hash/calendar_id H；checked_at T；industry_version TEXT?；security_count INTEGER | PK(publication_id)，UQ(content_hash)，calendar_id FK→calendar_version；证券数1–12000。行业不可用时版本为空，不伪造行业齐备 |
+| reference_observation | completed_at T；publication_id TEXT | PK(completed_at)，publication_id FK→reference_publication。同日按截止时间取最近完成观测，倒序写入或同刻不同内容拒绝发布。缺少该表的参考库须先备份，再重新下载 `metadata/company_st.sqlite3` 的证券、ST 和公共日历参考资料及其发布绑定 |
 | reference_member（WR） | publication_id/code TEXT；security_id/st_id H | PK(publication_id,code)；publication FK→reference_publication，(code,security_id)／(code,st_id)分别FK→security／security_st_evidence；保留发布成员的精确身份 |
 | reference_current | singleton INTEGER；publication_id TEXT | PK(singleton=1)，publication FK→reference_publication；一次事务更换当前发布 |
 

@@ -53,7 +53,7 @@ TARGET_PACKAGES = (
     "training/infra/research",
     "training/entrypoints",
     "http_api",
-    "http_api/routes",
+    "http_api/response",
 )
 
 
@@ -380,7 +380,7 @@ def test_http_api_and_presentation_resources_are_partitioned() -> None:
     assert api_root.is_dir()
     assert {path.name for path in api_root.glob("*.py")} >= api_files
     assert (api_root / "response" / "freeze_projection.py").is_file()
-    assert (api_root / "routes" / "page_routes.py").is_file()
+    assert "trader.http_api.response.status_projection" in _imports(api_root / "handlers/product_handler.py")
     assert not any((web_root / "api").glob("*.py"))
     assert not any((web_root / name).exists() for name in api_files | {"routes_v2.py"})
     assert (web_root / "app.py").is_file()

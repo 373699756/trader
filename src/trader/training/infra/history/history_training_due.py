@@ -54,7 +54,8 @@ from trader.training.infra.model_bundles.profile_publication import (
     ReadPublishedProfileIdentities,
 )
 from trader.training.infra.research.close_return.selection import ResearchCloseReturnProfile
-from trader.training.infra.tomorrow.artifact import ReadTomorrowPublicationIdentity
+from trader.training.infra.tomorrow.artifact import ReadTomorrowPublicationIdentity, TomorrowTrainingContract, TomorrowTrainingContractMismatch
+from trader.training.infra.tomorrow.settings import TomorrowFitSettings
 
 
 @dataclass(frozen=True)
@@ -438,10 +439,15 @@ class PublishedTrainingState:
         metadata_cache: BoundedCache[object] | None = None,
         d25_only: bool = False,
         prediction_targets: PredictionTargets | None = None,
+        tomorrow_settings: TomorrowFitSettings | None = None,
         startup_inspections: StartupProfileInspections | None = None,
     ) -> None:
         if prediction_targets is not None and not d25_only:
             raise ValueError("training_publication_requires_current_scoring_targets")
+        if (prediction_targets is None) != (tomorrow_settings is None) or (
+            tomorrow_settings is not None and tomorrow_settings.profile != owned_profile
+        ):
+            raise ValueError("training_publication_tomorrow_settings_mismatch")
         self._sqlite_policy = sqlite_policy
         self._metadata_cache = metadata_cache
         self._history_root = history_root
@@ -451,6 +457,7 @@ class PublishedTrainingState:
         self._owned_profile = owned_profile
         self._strategies = (Strategy.D25,) if d25_only else (Strategy.TOMORROW, Strategy.D25)
         self._targets = prediction_targets
+        self._tomorrow_contract = TomorrowTrainingContract.from_settings(tomorrow_settings) if tomorrow_settings is not None else None
         self._inspect = _inspect_profile if startup_inspections is None else partial(
             _inspect_profile, startup_inspections=startup_inspections,
         )
@@ -654,7 +661,9 @@ class PublishedTrainingState:
                 if not cancelled():
                     with self._lock:
                         self._status = tuple(
-                            self._tomorrow_status(identity if failure is None else item.disk, failure)
+                            self._tomorrow_status(
+                                identity if failure in {None, TomorrowTrainingContractMismatch.reason} else item.disk, failure,
+                            )
                             if item.strategy is Strategy.TOMORROW and item.owned else item for item in self._status
                         )
         finally:
@@ -707,11 +716,16 @@ class PublishedTrainingState:
 
     def _read_tomorrow(self, cancelled: Callable[[], bool]) -> tuple[ModelPublicationIdentity | None, str | None]:
         target = self._tomorrow_target
-        assert target is not None
+        contract = self._tomorrow_contract
+        assert target is not None and contract is not None
         try:
             return ReadTomorrowPublicationIdentity(
-                self._training_root, self._owned_profile, target, cancel_requested=cancelled,
+                self._training_root, contract, target, cancel_requested=cancelled,
             ), None
+        except TomorrowTrainingContractMismatch:
+            return None, TomorrowTrainingContractMismatch.reason
+        except ProfilePublicationBusyError:
+            return None, "publication_busy"
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             return None, f"model_observation:{type(exc).__name__}"
 

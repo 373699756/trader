@@ -17,7 +17,8 @@ from datetime import date
 from threading import Event, Lock
 from typing import cast
 
-from trader.download.domain.baostock_daily import BaoStockDailyCell, BaoStockSecurity
+from trader.download.domain.baostock_daily import BaoStockDailyCell
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_price_coverage import HistoryPriceCoverage
 from trader.download.domain.history_price_qualification import (
     HistoryQfqBasisError, QualifyReplacementWindow, RetainTencentRawFacts,
@@ -158,7 +159,7 @@ class HistoryDownloadFlow:
             except OSError:
                 pass
 
-    def _request_window(self, security: BaoStockSecurity, dates: tuple[date, ...]) -> PublishedHistoryWindow:
+    def _request_window(self, security: ListedSecurity, dates: tuple[date, ...]) -> PublishedHistoryWindow:
         def report(state: str, failure: BaseException | None = None) -> None:
             with self._progress_lock:
                 previous = self._download_progress
@@ -187,7 +188,7 @@ class HistoryDownloadFlow:
         report("finished")
         return result
 
-    def _security(self, code: str) -> BaoStockSecurity:
+    def _security(self, code: str) -> ListedSecurity:
         return next(item for item in self._resources.context.universe if item.code == code)
 
     def _prepare(self, result: _TencentResult) -> HistoryPriceResult:

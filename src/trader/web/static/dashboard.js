@@ -144,6 +144,7 @@
   window.addEventListener("error", (event) => recordBrowserError("error", event.message));
   window.addEventListener("unhandledrejection", (event) => recordBrowserError("unhandledrejection", event.reason));
   let errorDrawer;
+  let detailDrawer;
   let stateRenderer;
   document.addEventListener("DOMContentLoaded", init);
   function init() {
@@ -162,6 +163,7 @@
     Object.assign(els, { resultLayout: document.getElementById("recommendation-layout"), longSidebar: document.getElementById("long-sidebar"), longTitle: document.getElementById("long-panel-title"), longMeta: document.getElementById("long-panel-meta") });
     stateRenderer = statusView.createDashboardStateRenderer(els, state, selection, window.TraderRender);
     errorDrawer = window.TraderErrorDrawer.createErrorDrawer(els, closeDrawer, syncDrawerBackdrop);
+    detailDrawer = window.TraderDetailDrawer.create(els.drawerContent);
     document.querySelectorAll(".strategy-tab").forEach((button) => {
       button.addEventListener("click", () => selectStrategy(button.dataset.strategy));
     });
@@ -199,7 +201,6 @@
     });
     els.observationStageList.addEventListener("click", toggleObservationStage);
     els.drawerClose.addEventListener("click", closeDrawer);
-    els.drawerContent.addEventListener("click", loadCompanyDocuments);
     els.drawerBackdrop.addEventListener("click", () => {
       closeDrawer();
       errorDrawer.close(false);
@@ -247,7 +248,9 @@
     const available = Array.from(document.querySelectorAll(".profile-tab"), (button) => button.dataset.profile);
     if (!available.includes(profile) || profile === state.profile) return;
     const strategy = state.strategy;
+    closeDrawer();
     state.profile = profile;
+    state.statusPayload = null;
     document.querySelectorAll(".profile-tab").forEach((button) => {
       const isSelected = button.dataset.profile === profile;
       button.classList.toggle("is-active", isSelected);
@@ -1030,47 +1033,12 @@
     showDetail(item, payload);
   }
 
-  async function loadCompanyDocuments(event) {
-    const button = event.target.closest("[data-company-documents]");
-    if (!button || !state.selectedCode) return;
-    const code = state.selectedCode;
-    const query = new URLSearchParams(profileQuery());
-    for (const id of JSON.parse(button.dataset.companyDocuments)) query.append("evidence_id", id);
-    button.disabled = true;
-    const result = button.nextElementSibling;
-    result.textContent = "正在读取本地证据…";
-    try {
-      const response = await fetch(`/api/company/${encodeURIComponent(code)}/documents?${query}`, { cache: "no-store" });
-      if (!response.ok) throw new Error("evidence_unavailable");
-      const payload = await response.json();
-      if (state.selectedCode !== code || !button.isConnected) return;
-      result.replaceChildren();
-      for (const document of payload.documents || []) {
-        const line = window.document.createElement("p");
-        const link = window.document.createElement("a");
-        link.textContent = document.title;
-        if (typeof document.url === "string" && /^https?:\/\//.test(document.url)) {
-          link.href = document.url;
-          link.target = "_blank";
-          link.rel = "noopener noreferrer";
-        }
-        line.append(link, ` · ${document.body_checked ? "正文已提取" : "正文待核实"}`);
-        result.append(line);
-      }
-      if (!result.childNodes.length) result.textContent = "本地证据当前不可用；评分仍沿用该记录保存的账本。";
-    } catch (_error) {
-      if (button.isConnected) result.textContent = "本地证据读取失败，可稍后重试。";
-    } finally {
-      if (button.isConnected) button.disabled = false;
-    }
-  }
-
   function showDetail(item, payload) {
     errorDrawer.close(false);
     state.selectedCode = item.code;
     els.drawerCode.textContent = [item.code || "-", item.industry].filter(Boolean).join(" · ");
     els.drawerTitle.textContent = `${item.name || "股票"} 股票详情`;
-    els.drawerContent.innerHTML = window.TraderRender.drawer(item, payload);
+    detailDrawer.render(item, payload, deliveryProfile(payload.strategy));
     els.detailDrawer.classList.add("is-open");
     els.detailDrawer.setAttribute("aria-hidden", "false");
     syncDrawerBackdrop();
@@ -1086,11 +1054,12 @@
     }
     els.drawerCode.textContent = [item.code, item.industry].filter(Boolean).join(" · ");
     els.drawerTitle.textContent = `${item.name || "股票"} 股票详情`;
-    els.drawerContent.innerHTML = window.TraderRender.drawer(item, payload);
+    detailDrawer.render(item, payload, deliveryProfile(payload.strategy));
   }
 
   function closeDrawer() {
     state.selectedCode = "";
+    detailDrawer.clear();
     els.detailDrawer.classList.remove("is-open");
     els.detailDrawer.setAttribute("aria-hidden", "true");
     syncDrawerBackdrop();
@@ -1110,6 +1079,13 @@
       if (!response.ok) throw new Error("运行状态接口暂不可用");
       const compatibility = releaseContract.statusPayloadCompatibility(payload);
       if (!compatibility.compatible) throw releaseContract.mismatchError(compatibility.reason);
+      if (compatibility.reason === "runtime_status_unavailable") {
+        state.statusPayload = payload;
+        els.runtimeStatus.textContent = "状态暂不可读";
+        els.runtimeDot.dataset.state = "warn";
+        renderHealth(payload);
+        return null;
+      }
       const recoveredFromReleaseMismatch = state.releaseMismatch;
       state.releaseMismatch = false;
       state.statusPayload = payload;

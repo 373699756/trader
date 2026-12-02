@@ -12,9 +12,9 @@ from typing import Literal, Protocol, get_args
 from trader.download.domain.baostock_daily import (
     BaoStockCalendar,
     BaoStockIndustryInterval,
-    BaoStockSecurity,
     BaoStockSourceVersions,
 )
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_price_coverage import HistoryPriceCoverage
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.published_history import PublishedHistoryWindow
@@ -152,7 +152,7 @@ class HistoryIndustryReadiness:
 @dataclass(frozen=True)
 class HistorySupplierContext:
     calendar: BaoStockCalendar
-    universe: tuple[BaoStockSecurity, ...]
+    universe: tuple[ListedSecurity, ...]
     source_versions: BaoStockSourceVersions
     industry_intervals: tuple[BaoStockIndustryInterval, ...] = ()
     st_evidence: tuple[HistoryStEvidence, ...] = ()
@@ -496,13 +496,13 @@ class HistoryTwoStageSupplier(Protocol):
 
     def fetch_tencent_window(
         self,
-        security: BaoStockSecurity,
+        security: ListedSecurity,
         dates: tuple[date, ...],
         *,
         request_budget: PriceReviewRequestBudget | None = None,
     ) -> PublishedHistoryWindow: ...
 
-    def fetch_baostock_window(self, security: BaoStockSecurity, dates: tuple[date, ...]) -> PublishedHistoryWindow: ...
+    def fetch_baostock_window(self, security: ListedSecurity, dates: tuple[date, ...]) -> PublishedHistoryWindow: ...
 
 
 __all__ = [

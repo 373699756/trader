@@ -17,7 +17,8 @@ from itertools import islice
 from pathlib import Path
 from typing import Literal, cast
 
-from trader.download.domain.baostock_daily import BaoStockBoard, BaoStockCellStatus
+from trader.download.domain.baostock_daily import BaoStockCellStatus
+from trader.download.domain.security_master import ListingBoard
 from trader.download.domain.history_control import HistorySnapshotPartition
 from trader.download.domain.history_revision import HistoryRevision, HistoryTrainingPoint, HistoryTrainingRow
 from trader.download.domain.published_history import PublishedHistoryCell, ValidatePublishedHistoryCodes
@@ -1361,7 +1362,7 @@ def _decode_training_row(row: tuple[object, ...]) -> HistoryTrainingRow:
     return HistoryTrainingRow(
         code,
         trade_date,
-        cast(BaoStockBoard, board),
+        cast(ListingBoard, board),
         None,
         point,
         cell_status,

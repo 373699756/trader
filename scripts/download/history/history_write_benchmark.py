@@ -29,9 +29,9 @@ from trader.download.domain.baostock_daily import (
     BaoStockDailyFact,
     BaoStockDailySide,
     BaoStockIndustryInterval,
-    BaoStockSecurity,
     BaoStockSourceVersions,
 )
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.current_industry import CurrentIndustryMember, CurrentIndustryReference, CurrentIndustrySnapshot
 from trader.download.domain.history_sync import (
@@ -95,7 +95,7 @@ class HistoryFixtureSupplier:
     def load_context(self, as_of: date, sessions: int) -> HistorySupplierContext:
         checked_on = self.sync_at.date()
         universe = tuple(
-            BaoStockSecurity(f"{600000 + i}", "fixture", "main", date(1990, 1, 1), None, "fixture")
+            ListedSecurity(f"{600000 + i}", "fixture", "main", date(1990, 1, 1), None, "fixture")
             for i in range(self.size)
         )
         return HistorySupplierContext(
@@ -122,7 +122,7 @@ class HistoryFixtureSupplier:
 
     def fetch_tencent_window(
         self,
-        security: BaoStockSecurity,
+        security: ListedSecurity,
         dates: tuple[date, ...],
         *,
         request_budget: PriceReviewRequestBudget | None = None,
@@ -137,7 +137,7 @@ class HistoryFixtureSupplier:
             request_budget.check_deadline()
         return window
 
-    def fetch_baostock_prices(self, security: BaoStockSecurity, dates: tuple[date, ...]) -> BaoStockCodeDownload:
+    def fetch_baostock_prices(self, security: ListedSecurity, dates: tuple[date, ...]) -> BaoStockCodeDownload:
         cells = []
         for day in dates:
             if self.varying_prices:
@@ -155,7 +155,7 @@ class HistoryFixtureSupplier:
             tuple(BaoStockDailyFact(security.code, day, False) for day in dates),
         )
 
-    def fetch_baostock_window(self, security: BaoStockSecurity, dates: tuple[date, ...]) -> PublishedHistoryWindow:
+    def fetch_baostock_window(self, security: ListedSecurity, dates: tuple[date, ...]) -> PublishedHistoryWindow:
         result = self.fetch_baostock_prices(security, dates)
         return PublishedHistoryWindow(security.code, tuple(ProjectHistoryCell(cell) for cell in result.batch.cells))
 

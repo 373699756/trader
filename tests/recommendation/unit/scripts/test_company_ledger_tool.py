@@ -56,7 +56,7 @@ def test_ledger_fixture_builds_with_the_complete_configured_policy(tmp_path: Pat
         return subprocess.CompletedProcess(argv, 0, '<pre id="company-probe">' + json.dumps(rows) + "</pre>", "")
 
     rows = [{
-        "profile": profile, "columns": 11,
+        "profile": profile, "columns": 11, "documentRefresh": True,
         **{name: True for name in ("ledgerVisible", "drawerVisible", "evidenceButton", "finiteLayout", "modelDistinct")},
     } for profile in ("v2", "v1", "legacy")]
     monkeypatch.setenv("TRADER_DIAGNOSTIC_CHROME", "fixture-browser")

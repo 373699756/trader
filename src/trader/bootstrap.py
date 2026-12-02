@@ -23,7 +23,7 @@ from trader.download.application.company_exclusions import PublishCompanyExclusi
 from trader.download.application.download_history import DownloadHistoryUseCase
 from trader.download.application.history_ports import HistorySyncDependencies
 from trader.download.application.prepare_reference import IndustryVersionPort, PrepareReference, ReferencePreparationDependencies, ReferencePreparationSources
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.application.progress_message import ProgressMessage
 from trader.download.entrypoints.sync_progress import SyncProgress
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
@@ -299,7 +299,7 @@ def _prepare_reference(
         )
         industry_clock = ShanghaiClock(_utc_now).now
         industry_path = reference_root / "industry.sqlite3"
-        industries: Callable[[datetime, tuple[BaoStockSecurity, ...], tuple[date, ...]], tuple[IndustryVersionPort, ...]]
+        industries: Callable[[datetime, tuple[ListedSecurity, ...], tuple[date, ...]], tuple[IndustryVersionPort, ...]]
         if refresh_industry:
             industries = CurrentIndustryPublication(
                 industry_path,
@@ -312,7 +312,7 @@ def _prepare_reference(
             ).fetch
         else:
             cached_industry = CurrentIndustryCache(industry_path, sqlite_policy=sqlite_policy)
-            def industries(cut: datetime, eligible: tuple[BaoStockSecurity, ...],
+            def industries(cut: datetime, eligible: tuple[ListedSecurity, ...],
                            calendar: tuple[date, ...]) -> tuple[IndustryVersionPort, ...]:
                 return cached_industry.valid_rows(
                     cut, frozenset(security.code for security in eligible), required_start=calendar[0],
@@ -322,7 +322,7 @@ def _prepare_reference(
             source.fetch,
             partial(publication.calendar, observed_at.date(), fetch=calendar, progress=progress, source="新浪/Akshare"),
             industries,
-            lambda reference, evidence: publication.publish(reference, evidence, completed_at=industry_clock()),
+            partial(publication.publish, completion_clock=industry_clock),
             cancel_requested,
             sources=ReferencePreparationSources("新浪/交易所", "新浪/Akshare", "巨潮" if refresh_industry else "本地行业发布"),
         )
@@ -638,6 +638,7 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
     d25_target = targets.for_profile(profile_id, Strategy.D25)
     paths = settings.data_paths
     from trader.training.infra.tomorrow.artifact import LoadTomorrowProbabilityModel
+    from trader.training.infra.tomorrow.settings import TomorrowFitSettings
 
     tomorrow_predictor: LoadedTomorrowProbabilityModel | None = None
     try:
@@ -753,6 +754,10 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
         ), metadata_cache=workers.market_cache,
         maintenance_path=paths.training_maintenance, owned_profile=profile_id, wall_clock=ShanghaiClock(now).now,
         sqlite_policy=sqlite_policy, d25_only=True, prediction_targets=targets,
+        tomorrow_settings=TomorrowFitSettings(
+            profile_id, training_settings.fit_dates,
+            training_settings if isinstance(training_settings, V1TrainingSettings) else training_settings.fitting,
+        ),
         startup_inspections=configuration.startup_profile_inspections if configuration is not None else None,
         load_expectation=HistoryTrainingExpectationReader(
             partial(ReadIndustrySnapshot, paths.reference, sqlite_policy=sqlite_policy),
@@ -835,6 +840,7 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
             ),
             tomorrow_model_ready=tomorrow_predictor is not None,
             d25_model_ready=loaded_profile is not None,
+            formal_freeze_strategies=authorized_strategies,
             tomorrow_settlement=TomorrowOutcomeSettlementService(market_data, persistence.outcomes).settle,
             d25_settlement=D25OutcomeSettlementService(market_data, persistence.outcomes).settle,
             research_factory=ResearchRuntime,

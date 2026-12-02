@@ -3,7 +3,8 @@
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 
-from trader.download.domain.baostock_daily import BaoStockIndustryInterval, BaoStockSecurity
+from trader.download.domain.baostock_daily import BaoStockIndustryInterval
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_sync import HistoryIndustryReadiness
 from trader.download.domain.industry_evidence import OfficialIndustryEvidence
 from trader.infra.serialization.canonical_codec import CanonicalDigest
@@ -34,7 +35,7 @@ class HistoricalIndustryPreparation:
 
 
 def BuildHistoricalIndustryPreparation(
-    universe: tuple[BaoStockSecurity, ...],
+    universe: tuple[ListedSecurity, ...],
     calendar_dates: tuple[date, ...],
     observed_at: datetime,
     evidence: tuple[OfficialIndustryEvidence, ...],
@@ -107,7 +108,7 @@ def _merge_intervals(intervals: list[BaoStockIndustryInterval]) -> tuple[BaoStoc
 
 
 def _has_coverage(
-    security: BaoStockSecurity,
+    security: ListedSecurity,
     calendar_dates: tuple[date, ...],
     intervals: list[BaoStockIndustryInterval],
 ) -> bool:

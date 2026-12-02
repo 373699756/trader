@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 from scripts.core.reporting import emit_report
-from trader.download.domain.baostock_daily import BaoStockBoard
+from trader.download.domain.security_master import ListingBoard
 from trader.download.domain.history_price_qualification import QualifyHistoryPairs, QualifyReplacementWindow
 from trader.download.domain.history_revision import HistoryRevision
 from trader.download.domain.published_history import PublishedHistoryWindow
@@ -88,7 +88,7 @@ def _profile_repair_year(
     ))
     QualifyReplacementWindow(dates, PublishedHistoryWindow(code, ()), window)
     revisions = tuple(
-        HistoryRevision(sequence, cast(BaoStockBoard, rows[0][2]), cell, None, None, None)
+        HistoryRevision(sequence, cast(ListingBoard, rows[0][2]), cell, None, None, None)
         for cell in QualifyHistoryPairs(code, dates, window) if cell.trade_date.year == year
     )
     if not revisions:

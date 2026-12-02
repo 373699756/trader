@@ -44,7 +44,7 @@ def test_numeric_alignment_rejects_retired_top_level_before_payload_projection(t
 def _publish_industry(history, sqlite_policy):
     from urllib.parse import parse_qs, urlsplit
     from zoneinfo import ZoneInfo
-    from trader.download.domain.baostock_daily import BaoStockSecurity
+    from trader.download.domain.security_master import ListedSecurity
     from trader.download.infra.cninfo_industry import CninfoIndustryClient
     from trader.download.infra.current_industry_publication import CurrentIndustryPublication
     from trader.download.infra.history_snapshot_inspection import LoadPublishedHistorySnapshot
@@ -54,7 +54,7 @@ def _publish_industry(history, sqlite_policy):
     now = datetime.now(ZoneInfo("Asia/Shanghai"))
     standard = "中国上市公司协会上市公司行业分类标准"
     published = LoadPublishedHistorySnapshot(history, sqlite_policy=sqlite_policy)
-    universe = tuple(BaoStockSecurity(item.code, item.code, "main", date(2000, 1, 1), None, "fixture")
+    universe = tuple(ListedSecurity(item.code, item.code, "main", date(2000, 1, 1), None, "fixture")
                      for item in published.universe.securities)
 
     def execute(request):

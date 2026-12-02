@@ -21,9 +21,9 @@ from tests.helpers.training.training_resources import TrainingResourceSettingsFi
 from trader.download.domain.baostock_daily import (
     BaoStockCalendar,
     BaoStockIndustryInterval,
-    BaoStockSecurity,
     BaoStockSourceVersions,
 )
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.history_sync import HistorySupplierContext
 from trader.infra.settings import LoadRuntimeSettings
@@ -64,7 +64,7 @@ class _RecordingProgress:
 
 def _request(tmp_path: Path, *, industry: bool) -> SelectedTrainingRequest:
     days = tuple(date(2024, 1, 1) + timedelta(days=position) for position in range(340))
-    security = BaoStockSecurity("000001", "样本银行", "main", date(1991, 4, 3), None, "fixture")
+    security = ListedSecurity("000001", "样本银行", "main", date(1991, 4, 3), None, "fixture")
     intervals = (
         (BaoStockIndustryInterval(
             security.code, days[-15], days[-14], "capco:J66货币金融服务", "中国上市公司协会上市公司行业分类标准",
@@ -297,9 +297,12 @@ def test_tomorrow_can_read_the_published_prices_before_d25_checks_industry(tmp_p
 
 
 @pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
-def test_selected_strategy_reads_only_its_own_inputs(tmp_path, strategy):
+@pytest.mark.parametrize("sealed", (True, False))
+def test_selected_strategy_reads_only_its_own_inputs(tmp_path, strategy, sealed):
     progress_output = _RecordingProgress()
     request = replace(_request(tmp_path, industry=False), progresses=(progress_output,), strategy=strategy)
+    if not sealed:
+        (request.paths.history / "catalog.sqlite3.sha256").unlink()
     opened = []
 
     def fit_tomorrow(history, _root, *, profiles, prediction_targets, progress, **_resources):
@@ -323,6 +326,13 @@ def test_selected_strategy_reads_only_its_own_inputs(tmp_path, strategy):
         prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path),
     )
     with ThreadPoolExecutor(max_workers=1) as executor:
+        if not sealed:
+            with pytest.raises(RuntimeError, match="history_manifest_unavailable") as failed:
+                TrainSelectedProfiles(adapter, executor)
+            assert str(failed.value.__cause__) == "history_control_invalid"
+            assert "tomorrow" not in opened
+            assert not any(event.stage == "model_fit" for event in progress_output.events)
+            return
         run = TrainSelectedProfiles(adapter, executor)
     assert opened == (["tomorrow"] if strategy is Strategy.TOMORROW else ["industry"])
     if strategy is Strategy.TOMORROW:

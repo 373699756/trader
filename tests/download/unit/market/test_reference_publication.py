@@ -24,7 +24,7 @@ def test_historical_reference_requires_same_session_completed_capture(tmp_path):
     checked_at = _NOW.replace(hour=13)
     completed_at = checked_at + timedelta(minutes=30)
     reference = PreparedFixture(checked_at)
-    publication.publish(reference, reference.st_evidence, completed_at=completed_at)
+    publication.publish(reference, reference.st_evidence, completion_clock=lambda: completed_at)
     assert publication.read_as_of(checked_at + timedelta(minutes=15)) is None
     captured = publication.read_as_of(checked_at.replace(hour=15))
     assert captured is not None and captured.reference == reference
@@ -34,6 +34,58 @@ def test_historical_reference_requires_same_session_completed_capture(tmp_path):
     following = PreparedFixture(checked_at + timedelta(days=1))
     publication.publish(following, following.st_evidence)
     assert publication.read_as_of(checked_at + timedelta(days=1, hours=2)) is None
+
+
+@pytest.mark.parametrize("other_writer", (False, True), ids=("reader", "writer"))
+@pytest.mark.parametrize("hour", (15, 0), ids=("close", "midnight"))
+def test_reference_observation_waits_for_other_readers_and_writers(tmp_path, other_writer, hour):
+    cutoff = _NOW.replace(hour=hour)
+    checked = cutoff - timedelta(seconds=2)
+    path = tmp_path / "reference.sqlite3"
+    policy = replace(SqlitePolicyFixture(), connection_timeout_seconds=0.05)
+    index = SQLiteReferenceIndex(path, sqlite_policy=policy)
+    original = PreparedFixture(checked, open_dates=(checked.date(),))
+    index.publish(original, original.st_evidence, completion_clock=lambda: checked)
+    updated = replace(original, industry_version="new")
+    observed = []
+    now = cutoff - timedelta(seconds=1)
+
+    def clock():
+        observed.append(now)
+        return now
+
+    with SqliteSession(path) as holder, SqliteTransaction(holder, immediate=other_writer):
+        holder.run("SELECT publication_id FROM reference_current").require_one()
+        with pytest.raises(ValueError, match="reference_database_unavailable"):
+            index.publish(updated, updated.st_evidence, completion_clock=clock)
+        assert observed == []
+        assert index.read() == original
+
+    now = cutoff + timedelta(seconds=1)
+    assert index.publish(updated, updated.st_evidence, completion_clock=clock) == updated
+    assert index.read() == updated and observed == [now]
+    if hour == 0:
+        assert index.read_as_of(now) is None
+        assert index.read_as_of(cutoff - timedelta(microseconds=1)).reference == original
+    else:
+        assert index.read_as_of(cutoff).reference == original
+        current = index.read_as_of(now)
+        assert current.reference == updated and current.completed_at == now
+
+
+def test_clock_rollback_cannot_replace_newer_reference_without_same_day_observation(tmp_path):
+    index = SQLiteReferenceIndex(tmp_path / "reference.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    older = PreparedFixture(_NOW, open_dates=(_NOW.date(),))
+    newer_day = _NOW + timedelta(days=1)
+    newer = PreparedFixture(newer_day, open_dates=(newer_day.date(),))
+    index.publish(newer, newer.st_evidence, completion_clock=lambda: newer_day + timedelta(days=1))
+    assert index.read_as_of(newer_day) is None
+    with pytest.raises(ValueError, match="reference_observation_time_conflict"):
+        index.publish(older, older.st_evidence, completion_clock=lambda: _NOW)
+    assert index.read() == newer
+    assert index.read_as_of(_NOW) is None
+    with pytest.raises(ValueError, match="reference_publication_missing"):
+        index.read(older.identity)
 
 
 def test_same_day_calendar_reuse_preserves_reference_and_avoids_supplier(tmp_path):
@@ -175,15 +227,12 @@ def test_old_st_schema_is_not_accepted_as_reference_database(tmp_path):
     assert index.read_st() == reference.st_evidence
 
 
-def test_reference_database_lock_is_not_reported_as_incompatible(tmp_path, monkeypatch):
+def test_reference_database_lock_is_not_reported_as_incompatible(tmp_path):
     path = tmp_path / "company_st.sqlite3"
-    path.touch()
-    index = SQLiteReferenceIndex(path, sqlite_policy=SqlitePolicyFixture())
-
-    def locked(*, write, cancel_requested=None):
-        raise sqlite3.OperationalError("database is locked")
-
-    monkeypatch.setattr(index, "_open", locked)
-    with pytest.raises(ValueError, match="reference_database_unavailable") as failure:
-        index.read_st()
+    index = SQLiteReferenceIndex(path, sqlite_policy=replace(SqlitePolicyFixture(), connection_timeout_seconds=0.05))
+    index.merge_st(PreparedFixture(_NOW).st_evidence)
+    with SqliteSession(path) as holder, SqliteTransaction(holder, exclusive=True):
+        with pytest.raises(ValueError, match="reference_database_unavailable") as failure:
+            index.read_st()
     assert type(failure.value) is ValueError
+    assert isinstance(failure.value.__cause__, sqlite3.OperationalError)

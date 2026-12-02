@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date
 
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_price_qualification import (
     HISTORY_TAIL_CONTRACT,
     HISTORY_UNIVERSE_CONTRACT,
@@ -65,21 +65,21 @@ class HistorySupplierRouter:
 
     def fetch_tencent_window(
         self,
-        security: BaoStockSecurity,
+        security: ListedSecurity,
         dates: tuple[date, ...],
         *,
         request_budget: PriceReviewRequestBudget | None = None,
     ) -> PublishedHistoryWindow:
         return FetchTencentHistoryWindow(self._prices, security, dates, self._calendar, request_budget=request_budget)
 
-    def fetch_baostock_window(self, security: BaoStockSecurity, dates: tuple[date, ...]) -> PublishedHistoryWindow:
+    def fetch_baostock_window(self, security: ListedSecurity, dates: tuple[date, ...]) -> PublishedHistoryWindow:
         result = self._baseline.fetch_code(security, dates)
         return PublishedHistoryWindow(security.code, tuple(ProjectHistoryCell(cell) for cell in result.batch.cells))
 
 
 def FetchTencentHistoryWindow(
     prices: TencentQfqSupplier,
-    security: BaoStockSecurity,
+    security: ListedSecurity,
     dates: tuple[date, ...],
     calendar: tuple[date, ...],
     *,

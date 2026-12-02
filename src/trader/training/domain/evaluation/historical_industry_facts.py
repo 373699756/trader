@@ -11,7 +11,7 @@ from datetime import date, datetime
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from trader.download.domain.baostock_daily import BaoStockBoard
+from trader.download.domain.security_master import ListingBoard
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 
 HistoricalIndustryStatus = Literal["qualified", "historical_data_insufficient"]
@@ -106,7 +106,7 @@ class HistoricalIndustryFact:
 @dataclass(frozen=True)
 class HistoricalIndustryStockWindow:
     code: str
-    board: BaoStockBoard
+    board: ListingBoard
     cohort: HistoricalIndustryCohort
     actual_trade_dates: tuple[date, ...]
 
@@ -176,7 +176,7 @@ class HistoricalIndustryMergeResult:
 @dataclass(frozen=True)
 class HistoricalIndustryStockAudit:
     code: str
-    board: BaoStockBoard
+    board: ListingBoard
     cohort: HistoricalIndustryCohort
     actual_trading_dates: int
     covered_trading_dates: int

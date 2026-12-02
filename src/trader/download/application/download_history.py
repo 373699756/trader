@@ -13,7 +13,7 @@ from trader.download.application.history_ports import (
     HistorySyncDependencies, HistorySyncIoError,
 )
 from trader.download.application.history_progress import PublishHistoryProgress
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_control import HistorySnapshot, HistorySourceIdentity, HistorySyncCheckpoint
 from trader.download.domain.history_download import (
     BuildHistoryControlIdentities, HistoryBatchInput, HistoryDownloadBatch, HistoryDownloadTask,
@@ -399,7 +399,7 @@ class DownloadHistoryUseCase:
             attempted = repaired = 0
             supplier_seconds = price_read_seconds = price_write_seconds = 0.0
 
-            def fetch_repair(security: BaoStockSecurity, dates: tuple[date, ...]) -> PublishedHistoryWindow:
+            def fetch_repair(security: ListedSecurity, dates: tuple[date, ...]) -> PublishedHistoryWindow:
                 nonlocal supplier_seconds
                 started = self.monotonic()
                 try:

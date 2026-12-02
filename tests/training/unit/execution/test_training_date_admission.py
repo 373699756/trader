@@ -12,7 +12,8 @@ from tests.helpers.download.published_history import publish_history_fixture
 from tests.helpers.shared.configuration import SqlitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
-from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockSecurity, BaoStockSourceVersions
+from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockSourceVersions
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.history_sync import HistorySupplierContext
 from trader.infra.settings import LoadRuntimeSettings
@@ -72,7 +73,7 @@ class _Progress:
 
 def test_all_four_profiles_reject_impossible_listing_dates_before_shared_price_scan(tmp_path, monkeypatch):
     days = tuple(date(2018, 1, 1) + timedelta(days=position) for position in range(2000))
-    security = BaoStockSecurity("600001", "样本银行", "main", days[-2], None, "fixture")
+    security = ListedSecurity("600001", "样本银行", "main", days[-2], None, "fixture")
     context = HistorySupplierContext(
         BaoStockCalendar(days), (security,), BaoStockSourceVersions("fixture", "3.11", ()), (),
         (HistoryStEvidence(security.code, days[-1], "clear"),),

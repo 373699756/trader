@@ -17,7 +17,8 @@ import pytest
 from tests.helpers.download.history_fixtures import RunHistoryFixture
 from tests.helpers.download.history.history_supplier_router import Baseline, Prices, _router
 
-from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockDailyCell, BaoStockSecurity, BaoStockSourceVersions
+from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockDailyCell, BaoStockSourceVersions
+from trader.download.domain.security_master import ListedSecurity
 
 from trader.download.domain.history_price_qualification import QualifyPriceOverlap
 
@@ -1214,7 +1215,7 @@ def test_pending_population_changes_preserve_progress_and_publish_current_refere
 
     class Changed(FakeSupplier):
         def load_context(self, as_of, sessions):
-            securities = tuple(BaoStockSecurity(code, code, "main", date(2000, 1, 1), None, "test") for code in codes)
+            securities = tuple(ListedSecurity(code, code, "main", date(2000, 1, 1), None, "test") for code in codes)
             return super().load_context(as_of, sessions, universe=securities)
 
     index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())

@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.historical_industry import HistoricalIndustryPreparation
 from trader.download.domain.history_sync import HistoryIndustryReadiness, HistorySyncProgress, HistorySyncProgressPort
 from trader.download.domain.industry_evidence import OfficialIndustryEvidence
@@ -153,7 +153,7 @@ class OfficialIndustryHistory:
 
     def prepare(
         self,
-        universe: tuple[BaoStockSecurity, ...],
+        universe: tuple[ListedSecurity, ...],
         calendar_dates: tuple[date, ...],
         observed_at: datetime,
         *,
@@ -205,7 +205,7 @@ class OfficialIndustryHistory:
 @dataclass
 class _Preparation:
     owner: OfficialIndustryHistory
-    universe: tuple[BaoStockSecurity, ...]
+    universe: tuple[ListedSecurity, ...]
     calendar: tuple[date, ...]
     observed_at: datetime
     deadline: float

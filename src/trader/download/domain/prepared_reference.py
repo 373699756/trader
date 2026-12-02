@@ -3,15 +3,16 @@
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
-from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockSecurity
+from trader.download.domain.baostock_daily import BaoStockCalendar
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.security_eligibility import IsStSecurityName
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 
 
 def SelectEligibleSecurities(
-    universe: tuple[BaoStockSecurity, ...], st_evidence: tuple[HistoryStEvidence, ...]
-) -> tuple[BaoStockSecurity, ...]:
+    universe: tuple[ListedSecurity, ...], st_evidence: tuple[HistoryStEvidence, ...]
+) -> tuple[ListedSecurity, ...]:
     """Select download securities, excluding known ST while retaining unknown evidence."""
     codes = tuple(item.code for item in universe)
     if (
@@ -30,7 +31,7 @@ def SelectEligibleSecurities(
 
 @dataclass(frozen=True)
 class PreparedReference:
-    official_universe: tuple[BaoStockSecurity, ...]
+    official_universe: tuple[ListedSecurity, ...]
     st_evidence: tuple[HistoryStEvidence, ...]
     checked_at: datetime
     open_dates: tuple[date, ...]
@@ -64,7 +65,7 @@ class PreparedReference:
         )
 
     @property
-    def eligible_universe(self) -> tuple[BaoStockSecurity, ...]:
+    def eligible_universe(self) -> tuple[ListedSecurity, ...]:
         return SelectEligibleSecurities(self.official_universe, self.st_evidence)
 
     def calendar(self, as_of: date, sessions: int) -> BaoStockCalendar:
@@ -90,7 +91,7 @@ class PreparedReferenceObservation:
             raise ValueError("reference_observation_time_invalid")
 
 
-def RecordedHistoryPopulations(reference: PreparedReference) -> tuple[tuple[BaoStockSecurity, ...], ...]:
+def RecordedHistoryPopulations(reference: PreparedReference) -> tuple[tuple[ListedSecurity, ...], ...]:
     """Return the distinct nonempty ST cohorts whose original identities may be recorded."""
     downloaded = reference.eligible_universe
     verified_codes = frozenset(item.code for item in reference.st_evidence if item.status == "clear")

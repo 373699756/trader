@@ -19,7 +19,8 @@ from typing import cast
 
 import polars as pl
 
-from trader.download.domain.baostock_daily import BaoStockBoard, BaoStockCellStatus
+from trader.download.domain.baostock_daily import BaoStockCellStatus
+from trader.download.domain.security_master import ListingBoard
 from trader.download.domain.current_industry import CurrentIndustrySnapshot
 from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
 from trader.download.infra.history_snapshot_inspection import LoadPublishedHistorySnapshot, PublishedHistorySnapshot
@@ -210,6 +211,6 @@ class ParquetHistoryProjection:
                     previous = key
                     point = HistoryTrainingPoint(day, *record[6:]) if record[5] else None
                     yield HistoryTrainingRow(
-                        record[1], day, cast(BaoStockBoard, record[2]), record[3], point,
+                        record[1], day, cast(ListingBoard, record[2]), record[3], point,
                         cast(BaoStockCellStatus | None, record[4]),
                     )

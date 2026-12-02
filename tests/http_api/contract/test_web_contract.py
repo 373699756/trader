@@ -36,6 +36,27 @@ from tests.helpers.shared.web_contract import (
 )
 
 
+def test_status_read_failure_keeps_published_heads_and_recovers():
+    _, queries, stream = _app()
+    fail_once = True
+
+    def status_provider():
+        nonlocal fail_once
+        if fail_once:
+            fail_once = False
+            raise RuntimeError("private status failure")
+        return {"status": "running", "runtime_version": "runtime:test"}
+
+    client = CreateApp(services=UnifiedWebServices(queries, stream, status_provider)).test_client()
+    failed = client.get("/api/status").get_json()
+    assert failed["status"] == "degraded" and failed["runtime_version"] is None
+    assert failed["degraded_reasons"] == ["runtime_status_unavailable"]
+    recovered = client.get("/api/status").get_json()
+    assert recovered["status"] == "running" and recovered["runtime_version"] == "runtime:test"
+    assert failed["strategies"] == recovered["strategies"]
+    assert failed["strategies"]["tomorrow"]["status"] == "ready"
+
+
 def test_status_exposes_actual_fetch_inflight_count_without_private_source_fields():
     _, queries, stream = _app()
     app = CreateApp(services=UnifiedWebServices(queries, stream, lambda: {
@@ -878,18 +899,20 @@ def test_maintenance_status_projects_six_heads_and_restart_identity_without_io(m
     assert payload["market_data"]["reference_publication"]["restart_required"] is True
 
 
-@pytest.mark.parametrize("missing_publication", [False, True])
-def test_observation_failures_are_public_and_clear_on_recovery_without_io(monkeypatch, missing_publication):
+@pytest.mark.parametrize(("missing_publication", "model_failure"), [
+    (False, "model_observation:OSError"), (True, "d25_probability_target_mismatch"),
+    (False, "tomorrow_probability_training_contract_mismatch"), (False, "publication_busy"),
+])
+def test_observation_failures_are_public_and_clear_on_recovery_without_io(monkeypatch, missing_publication, model_failure):
     _, queries, stream = _app()
     failures = {
         source: f"{source}_publication_unavailable" if missing_publication and source != "model"
         else f"{source}_observation:OSError"
         for source in ("history", "reference", "company", "model")
     }
-    if missing_publication:
-        failures["model"] = "d25_probability_target_mismatch"
+    failures["model"] = model_failure
     maintenance = {
-        "profile_id": "v3", "strategy": "d25", "owned": True,
+        "profile_id": "v3", "strategy": "d25" if missing_publication else "tomorrow", "owned": True,
         "publication_observation_failure": failures["model"], "private_path": "must-not-leak",
     }
     reference = {

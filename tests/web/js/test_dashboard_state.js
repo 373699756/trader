@@ -447,6 +447,18 @@ for (const restart of [false, true]) {
   assert(summary.publicationMeta.textContent.includes(restart ? "重启后该模型将不可用" : "缺少与当前目标匹配的模型"));
   assert(!summary.publicationMeta.textContent.includes("重启后采用"));
 }
+for (const [failure, message] of [
+  ["tomorrow_probability_training_contract_mismatch", "需要重新训练"], ["publication_busy", "等待发布完成"],
+]) {
+  const summary = summaryFixture();
+  const payload = { status: "ready", strategy: "tomorrow", trade_date: "2026-10-20", items: [] };
+  const status = { scoring_profile: { maintenance: [{
+    strategy: "tomorrow", owned: true, restart_required: true, publication_observation_failure: failure,
+  }] } };
+  state.renderSummary(summary, payload, [], "closed", null, sandbox.window.TraderSelection, sandbox.window.TraderRender, status);
+  assert(summary.publicationMeta.textContent.includes(message));
+  assert(!summary.publicationMeta.textContent.includes("重启后采用"));
+}
 for (const historical of [false, true]) {
   for (const status of [
     { market_data: { restart_required: true } },
@@ -480,6 +492,15 @@ assert.deepStrictEqual(
   JSON.parse(JSON.stringify(state.freezePayloadCompatibility({ strategy: "tomorrow", items: {} }))),
   { compatible: false, reason: "freeze_shape_invalid" },
 );
+const unreadableStatus = {
+  status: "degraded", runtime_started: true, runtime_version: null, strategies: {},
+  degraded_reasons: ["runtime_status_unavailable"],
+};
+assert.deepStrictEqual(JSON.parse(JSON.stringify(state.statusPayloadCompatibility(unreadableStatus))),
+  { compatible: true, reason: "runtime_status_unavailable" });
+for (const malformed of [{ status: "running" }, { runtime_version: "" }, { degraded_reasons: [] }, { strategies: [] }]) {
+  assert.strictEqual(state.statusPayloadCompatibility({ ...unreadableStatus, ...malformed }).compatible, false);
+}
 assert(patchesSource.includes("draft: null,"), "formal recommendation patches must clear observation drafts");
 assert(
   source.includes("loadRecommendations, loadStatus, applyRecommendationPatch, applyRecommendationBatch, applyOverlayPatch"),

@@ -226,7 +226,9 @@ class FreezePort(Protocol):
         strategy: Strategy,
         at: datetime,
         current: FreezeIdentity | None,
-    ) -> None: ...
+    ) -> bool:
+        """Return whether a formal record was committed or restored."""
+        ...
 
     def freeze_close_fallback(
         self,
@@ -236,7 +238,9 @@ class FreezePort(Protocol):
         *,
         recovery_path: Literal["current", "close_rebuild"],
         official_close_version: str,
-    ) -> None: ...
+    ) -> bool:
+        """Return whether close recovery committed or restored a formal record."""
+        ...
 
 
 class SettlementPort(Protocol):

@@ -6,7 +6,7 @@ import math
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Protocol
 
@@ -56,9 +56,10 @@ class _Watch:
 
 @dataclass
 class _MonthScan:
-    pending: tuple[tuple[int, Strategy, date], ...]
-    position: int
-    codes: set[str]
+    directory_position: int = 0
+    pending: list[tuple[int, Strategy, date]] = field(default_factory=list)
+    position: int = 0
+    codes: set[str] = field(default_factory=set)
 
 
 class HistoryQuotes:
@@ -67,6 +68,9 @@ class HistoryQuotes:
                  sessions: QuoteSessionTimes, settings: HistoryQuoteSettings | None = None,
                  monotonic: Callable[[], float] = time.monotonic) -> None:
         self._records, self._source, self._now = records, source, now
+        self._directories = tuple(
+            (index, strategy) for index in range(len(records)) for strategy in (Strategy.TOMORROW, Strategy.D25)
+        )
         self._open_dates, self._sessions = open_dates, sessions
         self.settings = settings if settings is not None else HistoryQuoteSettings()
         self._monotonic = monotonic
@@ -206,14 +210,15 @@ class HistoryQuotes:
     def _scan_month(self, month: HistoryQuoteMonth, deadline: float) -> frozenset[str] | None:
         scan = self._month_scans.get(month)
         if scan is None:
-            pending = tuple(
-                (index, strategy, day)
-                for index, reader in enumerate(self._records)
-                for strategy in (Strategy.TOMORROW, Strategy.D25)
-                for day in reader.list_dates(strategy, year=month.year, month=month.month)
-            )
-            scan = _MonthScan(pending, 0, set())
+            scan = _MonthScan()
             self._month_scans[month] = scan
+        while scan.directory_position < len(self._directories):
+            if self._stop.is_set() or self._monotonic() >= deadline:
+                return None
+            index, strategy = self._directories[scan.directory_position]
+            dates = self._records[index].list_dates(strategy, year=month.year, month=month.month)
+            scan.pending.extend((index, strategy, day) for day in dates)
+            scan.directory_position += 1
         while scan.position < len(scan.pending):
             if self._stop.is_set() or self._monotonic() >= deadline:
                 return None

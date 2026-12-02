@@ -15,7 +15,7 @@ from typing import Literal, TypeVar
 from zoneinfo import ZoneInfo
 
 from trader.download.application.progress_message import ProgressField, ProgressLevel, ProgressMessage, ProgressState, ProgressTask
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.application.prepare_reference import IndustryDatabaseIncompatibleError
 from trader.download.domain.current_industry import (
     CurrentIndustryGap,
@@ -26,6 +26,7 @@ from trader.download.domain.current_industry import (
 from trader.download.infra.cninfo_industry import (
     CninfoIndustryChange,
     CninfoIndustryClient,
+    CninfoIndustryError,
     ParseCninfoIndustryChanges,
     ParseCninfoIndustryTaxonomy,
     ResolveCninfoIndustryCategory,
@@ -49,6 +50,10 @@ _INDUSTRY_OPERATIONS: tuple[_IndustryOperation, ...] = ("缓存准备/读取", "
 
 class CurrentIndustryDatabaseIncompatibleError(IndustryDatabaseIncompatibleError):
     """The industry download must be recreated using the current source contract."""
+
+
+class _IndustryRefreshIncomplete(ValueError):
+    """The new supplier evidence did not establish a usable classification."""
 
 
 def _now() -> datetime:
@@ -82,13 +87,15 @@ class CurrentIndustryPublication:
             raise HttpCancelled("cninfo_industry_cancelled")
 
     def fetch(
-        self, observed_at: datetime, universe: tuple[BaoStockSecurity, ...], calendar: tuple[date, ...],
+        self, observed_at: datetime, universe: tuple[ListedSecurity, ...], calendar: tuple[date, ...],
     ) -> tuple[SourceObservation, ...]:
         try:
             return self._refresh(observed_at, universe, calendar)
-        except (HttpConnectionError, TimeoutError, HttpStatusError) as exc:
+        except (HttpConnectionError, TimeoutError, HttpStatusError, CninfoIndustryError, _IndustryRefreshIncomplete) as exc:
             self._check()
             if isinstance(exc, HttpStatusError) and exc.status_code not in (408, 429) and exc.status_code < 500:
+                raise
+            if isinstance(exc, CninfoIndustryError) and str(exc) == "cninfo_industry_query_rejected":
                 raise
             cache = CurrentIndustryCache(self.path, self.minimum_rows, sqlite_policy=self.sqlite_policy)
             rows = cache.valid_rows(
@@ -109,7 +116,7 @@ class CurrentIndustryPublication:
     def _refresh(
         self,
         observed_at: datetime,
-        universe: tuple[BaoStockSecurity, ...],
+        universe: tuple[ListedSecurity, ...],
         calendar: tuple[date, ...],
     ) -> tuple[SourceObservation, ...]:
         observed_at = _aware(observed_at)
@@ -136,6 +143,7 @@ class CurrentIndustryPublication:
         cut = max(observed_at, _aware(self.clock()))
         cache = CurrentIndustryCache(self.path, self.minimum_rows, sqlite_policy=self.sqlite_policy)
         previous = feedback.measure("缓存准备/读取", "读取完整发布缓存", lambda: cache.latest(cut))
+        self._check()
         if previous is not None:
             payload = _payload(previous)
             if (
@@ -144,7 +152,7 @@ class CurrentIndustryPublication:
                 and date.fromisoformat(_text(payload, "requested_to")) <= day
                 and cut < _timestamp(payload, "refresh_after")
             ):
-                result = _query_observations(previous, as_of=cut)
+                result = cache.valid_rows(cut, frozenset(codes), required_start=calendar[0], cancel_requested=self.cancel_requested)
                 self._check()
                 feedback.confirmed = len(codes)
                 feedback.publication_reused = len(codes)
@@ -235,7 +243,7 @@ class CurrentIndustryPublication:
                     change = max(supported, key=lambda item: item.changed_on)
                     category = ResolveCninfoIndustryCategory(taxonomy, change)
                     if category is None:
-                        raise ValueError("current_industry_category_unavailable")
+                        raise _IndustryRefreshIncomplete("current_industry_category_unavailable")
                     rows.append(_row_payload(change, category.code, category.name, document))
                 if cached:
                     flush()
@@ -250,7 +258,7 @@ class CurrentIndustryPublication:
             flush()
         self._check()
         if len(rows) < self.minimum_rows:
-            raise ValueError("industry_reference_snapshot_incomplete")
+            raise _IndustryRefreshIncomplete("industry_reference_snapshot_incomplete")
         completed_at = max(observed_at, _aware(self.clock()), *(document.received_at for document in documents))
         payload = {
             "universe": list(codes),
@@ -382,6 +390,10 @@ class CurrentIndustryCache:
     ) -> tuple[SourceObservation, ...]:
         try:
             _snapshot, rows = self._validated_publication(observed_at, cancel_requested, required_start=required_start)
+        except RuntimeError as exc:
+            if cancel_requested():
+                raise HttpCancelled("cninfo_industry_cancelled") from exc
+            raise
         except ValueError as exc:
             if str(exc) in {"current_industry_not_published", "current_industry_publication_expired", "current_industry_window_incomplete"}:
                 return ()

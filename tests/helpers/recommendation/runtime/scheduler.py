@@ -247,13 +247,14 @@ class Sealing:
         self.calls: list[tuple[Strategy, str | None]] = []
         self.close_fallback_calls: list[tuple[Strategy, str, str]] = []
 
-    def freeze(self, strategy: Strategy, at: datetime, current) -> None:
+    def freeze(self, strategy: Strategy, at: datetime, current) -> bool:
         self.calls.append((strategy, current.version if current is not None else None))
         if self._index is None:
-            return
+            return True
         sealed = self._index.seal_for_freeze(strategy, boundary_at=at)
         assert sealed.accepted and sealed.freeze is not None
         assert self._index.commit_formal(CommittedFreezeRecord(sealed.freeze, at, "scheduled"))
+        return True
 
     def freeze_close_fallback(
         self,
@@ -263,7 +264,7 @@ class Sealing:
         *,
         recovery_path: str,
         official_close_version: str,
-    ) -> None:
+    ) -> bool:
         self.close_fallback_calls.append((strategy, recovery_path, official_close_version))
         if self._index is not None:
             sealed = self._index.seal_close_fallback(
@@ -271,6 +272,7 @@ class Sealing:
             )
             assert sealed.accepted and sealed.freeze is not None
             assert self._index.commit_formal(CommittedFreezeRecord(sealed.freeze, at, "close_fallback"))
+        return True
 
 
 class Settlement:

@@ -63,6 +63,7 @@ class RuntimeDependencies:
     d25_model_ready: bool = True
     tomorrow_settlement: Callable[[datetime], object] | None = None
     d25_settlement: Callable[[datetime], object] | None = None
+    formal_freeze_strategies: frozenset[Strategy] = frozenset({Strategy.TOMORROW, Strategy.D25})
 
     @property
     def scored_strategies(self) -> tuple[Strategy, ...]:

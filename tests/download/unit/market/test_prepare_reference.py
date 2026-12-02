@@ -9,7 +9,7 @@ import pytest
 
 from tests.helpers.shared.configuration import SqlitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
-from trader.download.application.prepare_reference import IndustryDatabaseIncompatibleError, PrepareReference, ReferencePreparationDependencies, ReferencePreparationSources
+from trader.download.application.prepare_reference import IndustryDatabaseIncompatibleError, PrepareReference, ReferencePreparationDependencies, ReferencePreparationSources, ReferenceStEvidenceChangedError
 from trader.download.application.sync_data import SyncData
 from trader.download.application.progress_message import ProgressLevel
 from tests.helpers.download.company_round import CompanySyncRoundFixture
@@ -45,9 +45,13 @@ def test_incompatible_industry_reports_its_exact_download_scope_without_stopping
     def incompatible(*_args):
         raise IndustryDatabaseIncompatibleError("industry_database_incompatible")
 
+    def publish(reference, evidence):
+        published.append(reference)
+        return reference
+
     result = PrepareReference(previous.official_universe, _NOW, ReferencePreparationDependencies(
         lambda *_args: previous.st_evidence, lambda: previous.open_dates, incompatible,
-        lambda reference, evidence: published.append(reference), lambda: False,
+        publish, lambda: False,
         _SOURCES,
     ), report=reports.append)
     text = str(reports)
@@ -60,6 +64,112 @@ def test_incompatible_industry_reports_its_exact_download_scope_without_stopping
 class _Industry:
     data_version: str = "fixture-industry"
     received_at: datetime = _NOW
+
+
+@pytest.mark.parametrize("cached_industry", (None, "industry"))
+def test_repeated_reference_content_preserves_each_effective_time(tmp_path, cached_industry):
+    index = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    seed = PreparedFixture(_NOW, open_dates=(_NOW.date(),))
+    history = []
+    for hour, version in ((9, None), (11, "industry"), (14, cached_industry), (15, cached_industry)):
+        at = _NOW.replace(hour=hour)
+        rows = (_Industry(version, _NOW.replace(hour=11)),) if version else ()
+        result = PrepareReference(seed.official_universe, at, ReferencePreparationDependencies(
+            lambda *_args: seed.st_evidence, lambda: seed.open_dates,
+            lambda *_args: rows, lambda ref, evidence: index.publish(ref, evidence, completion_clock=lambda: at),
+            lambda: False, _SOURCES,
+        ))
+        assert result == index.read() and result.industry_version == version
+        history.append((at, result))
+    final = history[1][1] if cached_industry else history[0][1]
+    assert final == history[2][1] == history[3][1]
+    assert history[1][1] != history[0][1]
+    for at, expected in history:
+        observation = index.read_as_of(at)
+        assert observation.completed_at == at and observation.reference == expected
+        assert index.read(expected.identity) == expected
+    for late_at in (history[-2][0], history[-1][0]):
+        with pytest.raises(ValueError, match="reference_observation_time_conflict"):
+            index.publish(history[0 if cached_industry else 1][1], seed.st_evidence, completion_clock=lambda: late_at)
+    assert index.read() == history[-1][1]
+    assert index.read_as_of(history[-1][0]).reference == history[-1][1]
+
+
+@pytest.mark.parametrize("second_conflict", (False, True))
+def test_concurrent_st_checkpoint_requalifies_industry_and_bounds_publication_retries(tmp_path, second_conflict):
+    index = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    stock = PreparedFixture(_NOW).official_universe[0]
+    initial = PreparedFixture(
+        _NOW.replace(hour=9), (stock, replace(stock, code="600002"), replace(stock, code="600003")),
+        open_dates=(_NOW.date(),),
+    )
+    first, second, third = initial.st_evidence
+    initial = replace(initial, st_evidence=(first, second, replace(third, status="unknown")))
+    index.merge_st(initial.st_evidence)
+    index.publish(initial, initial.st_evidence, completion_clock=lambda: initial.checked_at)
+    competing = replace(initial, checked_at=_NOW, industry_version="competing",
+                        st_evidence=(replace(first, status="ever_st"), *initial.st_evidence[1:]))
+    cohorts, calendars = [], []
+
+    def industries(_at, eligible, _dates):
+        nonlocal competing
+        cohorts.append(tuple(item.code for item in eligible))
+        if len(cohorts) == 1:
+            index.merge_st(competing.st_evidence, initial.st_evidence)
+            index.publish(competing, competing.st_evidence, completion_clock=lambda: _NOW)
+            # The stale candidate already exists as the 09:00 publication.
+            return ()
+        if second_conflict:
+            changed = (competing.st_evidence[0], replace(second, status="ever_st"), competing.st_evidence[2])
+            index.merge_st(changed, competing.st_evidence)
+            competing = replace(competing, st_evidence=changed, checked_at=_NOW + timedelta(minutes=1))
+            index.publish(competing, changed, completion_clock=lambda: competing.checked_at)
+        return tuple(_Industry("retry", _NOW) for _ in eligible)
+
+    def calendar():
+        calendars.append(True)
+        return initial.open_dates
+
+    completed = _NOW + timedelta(minutes=2)
+    dependencies = ReferencePreparationDependencies(
+        lambda *_args: initial.st_evidence, calendar, industries,
+        lambda ref, evidence: index.publish(ref, evidence, completion_clock=lambda: completed), lambda: False, _SOURCES,
+    )
+    if second_conflict:
+        with pytest.raises(ReferenceStEvidenceChangedError):
+            PrepareReference(initial.official_universe, _NOW, dependencies)
+        assert index.read() == competing
+    else:
+        result = PrepareReference(initial.official_universe, _NOW, dependencies)
+        assert index.read() == result and result.industry_version == "retry"
+        assert result.st_evidence == competing.st_evidence
+        assert tuple(item.code for item in result.eligible_universe) == ("600002", "600003")
+    assert cohorts == [("600001", "600002", "600003"), ("600002", "600003")]
+    assert calendars == [True]
+    assert index.read(initial.identity) == initial
+    assert index.read_as_of(initial.checked_at).reference == initial
+    assert index.read_as_of(completed).reference == index.read()
+    assert index.read_st() == competing.st_evidence
+
+
+def test_later_st_writer_excludes_stock_after_clear_reference_completed(tmp_path):
+    path = tmp_path / "company_st.sqlite3"
+    first = SQLiteReferenceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    second = SQLiteReferenceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    stock = PreparedFixture(_NOW).official_universe[0]
+    seed = PreparedFixture(_NOW, (stock, replace(stock, code="600002")), open_dates=(_NOW.date(),))
+    first.merge_st(seed.st_evidence)
+    baseline = second.read_st()
+    first.publish(seed, seed.st_evidence, completion_clock=lambda: _NOW)
+    completed = _NOW + timedelta(minutes=1)
+    changed = second.merge_st((replace(baseline[0], status="ever_st"),), baseline)
+    updated = PrepareReference(seed.official_universe, completed, ReferencePreparationDependencies(
+        lambda *_args: changed, lambda: seed.open_dates, lambda *_args: (),
+        lambda ref, evidence: second.publish(ref, evidence, completion_clock=lambda: completed), lambda: False, _SOURCES,
+    ))
+    assert first.read_as_of(_NOW).reference == seed
+    assert updated.eligible_universe == (seed.official_universe[1],)
+    assert first.read() == first.read_as_of(completed).reference == updated
 
 
 @pytest.mark.parametrize("target", ("all", "history", "company"))
@@ -136,6 +246,7 @@ def test_mixed_population_uses_one_st_cut_and_keeps_original_supplier_check_date
     def publish(reference, original):
         calls.append("publish")
         published.append((reference, original))
+        return reference
 
     def record(reference):
         received.append(reference)
@@ -197,9 +308,13 @@ def test_unknown_only_population_still_prepares_download_reference_without_chang
         calls.append("industry")
         return ()
 
+    def publish(reference, original):
+        calls.append((reference.st_evidence, original))
+        return reference
+
     reference = PrepareReference(previous.official_universe, _NOW, ReferencePreparationDependencies(
         lambda *_args: evidence, lambda: previous.open_dates, industry,
-        lambda reference, original: calls.append((reference.st_evidence, original)), lambda: False, _SOURCES,
+        publish, lambda: False, _SOURCES,
     ))
     assert reference.eligible_universe == previous.official_universe
     assert reference.st_evidence == evidence
@@ -275,11 +390,15 @@ def test_industry_progress_explains_degradation_and_still_enters_history_update(
             raise RuntimeError("private supplier payload must not appear in progress")
         return (_Industry(),) if industry_status == "available" else ()
 
+    def publish(reference, evidence):
+        published.append(reference)
+        return reference
+
     dependencies = ReferencePreparationDependencies(
         lambda *_args: expected.st_evidence,
         lambda: expected.open_dates,
         industry,
-        lambda reference, _evidence: published.append(reference),
+        publish,
         lambda: False,
         _SOURCES,
     )
@@ -319,7 +438,7 @@ def test_reference_completion_cut_preserves_the_actual_industry_received_time():
         lambda *_args: expected.st_evidence,
         lambda: expected.open_dates,
         lambda *_args: (_Industry(received_at=received),),
-        lambda *_args: None,
+        lambda reference, _evidence: reference,
         lambda: False,
         _SOURCES,
     )
@@ -336,13 +455,19 @@ def test_reference_across_midnight_allows_sync_without_binding_late_industry_or_
     dependencies = ReferencePreparationDependencies(
         lambda *_args: expected.st_evidence, lambda: expected.open_dates,
         lambda *_args: (_Industry(received_at=completed),),
-        lambda reference, evidence: index.publish(reference, evidence, completed_at=completed),
+        lambda reference, evidence: index.publish(reference, evidence, completion_clock=lambda: completed),
         lambda: False, _SOURCES,
     )
     reference = PrepareReference(expected.official_universe, start, dependencies)
     assert index.read() == reference and reference.checked_at == start
     assert reference.industry_version is None and reference.eligible_universe == expected.eligible_universe
     assert index.read_as_of(start) is None and index.read_as_of(completed) is None
+
+    current = PreparedFixture(completed, open_dates=(completed.date(),))
+    index.publish(current, current.st_evidence, completion_clock=lambda: completed)
+    with pytest.raises(ValueError, match="reference_observation_time_conflict"):
+        index.publish(reference, reference.st_evidence, completion_clock=lambda: completed + timedelta(minutes=1))
+    assert index.read() == index.read_as_of(completed).reference == current
 
 
 def test_partial_industry_preparation_reports_coverage_and_missing_count():
@@ -353,7 +478,7 @@ def test_partial_industry_preparation_reports_coverage_and_missing_count():
         lambda *_args: expected.st_evidence,
         lambda: expected.open_dates,
         lambda *_args: (_Industry(),),
-        lambda *_args: None,
+        lambda reference, _evidence: reference,
         lambda: False,
         _SOURCES,
     )
@@ -370,7 +495,7 @@ def test_reference_logs_use_injected_sources_and_keep_publication_local():
         lambda *_args: expected.st_evidence,
         lambda: expected.open_dates,
         lambda *_args: (_Industry(),),
-        lambda *_args: None,
+        lambda reference, _evidence: reference,
         lambda: False,
         _SOURCES,
     )

@@ -328,17 +328,20 @@ class SqliteTransaction:
 
     def __init__(
         self, connection: SqliteConnection, *, immediate: bool = False,
-        check_commit_retry: Callable[[], None] | None = None,
+        check_commit_retry: Callable[[], None] | None = None, exclusive: bool = False,
     ) -> None:
+        if immediate and exclusive:
+            raise ValueError("sqlite_transaction_mode_conflict")
         self._connection = connection
         self._immediate = immediate
+        self._begin_statement = "BEGIN EXCLUSIVE" if exclusive else "BEGIN IMMEDIATE" if immediate else "BEGIN"
         self._check_commit_retry = check_commit_retry
         self._is_open = False
 
     def begin(self) -> None:
         if self._is_open or self._connection.in_transaction:
             raise ValueError("sqlite_nested_transaction")
-        self._connection.run("BEGIN IMMEDIATE" if self._immediate else "BEGIN")
+        self._connection.run(self._begin_statement)
         self._is_open = True
 
     def commit(self) -> None:

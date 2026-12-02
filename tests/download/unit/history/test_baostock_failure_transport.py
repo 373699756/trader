@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra import baostock_sync_supplier as supplier_module
 from trader.download.infra.baostock_session import LoginBaostock
 from trader.download.infra.download_failure_diagnostics import DownloadFailureDiagnostics
@@ -191,7 +191,7 @@ def test_query_observer_and_final_error_share_the_remote_evidence(tmp_path, monk
     supplier = supplier_module.BaoStockHistorySupplier(_configuration(tmp_path), failures=diagnostics)
     response = supplier_module._Response(failure_reason="qfq_daily_query_failed", failure_evidence=evidence)
     monkeypatch.setattr(supplier, "_request_once", lambda _command, state, _attempt, _timeout: supplier_module._AttemptResult(response, state, response.failure_reason))
-    security = BaoStockSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "fixture")
+    security = ListedSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "fixture")
     try:
         with pytest.raises(RuntimeError, match="qfq_daily_query_failed") as failure:
             supplier.fetch_code(security, (date(2026, 10, 9),))

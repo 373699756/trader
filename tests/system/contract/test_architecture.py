@@ -318,7 +318,7 @@ def test_web_surface_and_fixed_long_tabs_use_unified_routes() -> None:
     assert {"route_services.py"} <= {path.name for path in api.glob("*.py")}
     assert (api / "response" / "freeze_projection.py").is_file()
     assert (api / "handlers" / "product_handler.py").is_file()
-    assert (api / "routes" / "page_routes.py").is_file()
+    assert "trader.http_api.handlers.product_handler" in _imports(web / "app.py")
     assert not any((web / "api").glob("*.py"))
     assert not any(
         (web / name).exists()

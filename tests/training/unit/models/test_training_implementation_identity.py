@@ -49,6 +49,9 @@ def test_changed_download_training_projection_invalidates_implementation_identit
     ("download/infra/history_prices.py", {
         (strategy, profile) for strategy in (Strategy.TOMORROW, Strategy.D25) for profile in SCORING_PROFILE_IDS
     }),
+    ("download/infra/history_snapshot_inspection.py", {
+        (strategy, profile) for strategy in (Strategy.TOMORROW, Strategy.D25) for profile in SCORING_PROFILE_IDS
+    }),
 ))
 def test_only_consuming_heads_change_when_training_source_changes(monkeypatch, source, affected):
     original = Path.read_bytes

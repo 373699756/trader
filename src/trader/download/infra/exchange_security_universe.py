@@ -6,7 +6,7 @@ from typing import cast
 from collections.abc import Callable
 from trader.download.application.progress_message import ProgressField, ProgressLevel, ProgressMessage, ProgressTask
 
-from trader.download.domain.baostock_daily import BaoStockBoard, BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity, ListingBoard
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.download_failure import DownloadValidationFailure
 from trader.download.domain.security_eligibility import IsStSecurityName
@@ -17,7 +17,7 @@ from trader.infra.market_data.observations import ExchangeSecurityMasterListing,
 def LoadCurrentAShareUniverse(
     sse_fetcher: ListingFetcher, szse_fetcher: ListingFetcher, timeout_seconds: float,
     *, source_label: str, report: Callable[[ProgressMessage], None] | None = None,
-) -> tuple[BaoStockSecurity, ...]:
+) -> tuple[ListedSecurity, ...]:
     if not source_label.strip():
         raise ValueError("security_universe_source_invalid")
     task = ProgressTask("参考", "universe", "股票总体")
@@ -55,8 +55,8 @@ def LoadCurrentAShareUniverse(
                 " ".join(f"{exchange}:{board}" for exchange, board in sorted(boards)),
             )
         universe = tuple(
-            BaoStockSecurity(
-                item.code, item.name, cast(BaoStockBoard, item.board), item.listing_date, None, "exchange_security_master"
+            ListedSecurity(
+                item.code, item.name, cast(ListingBoard, item.board), item.listing_date, None, "exchange_security_master"
             )
             for item in sorted(listings, key=lambda item: item.code)
         )
@@ -96,8 +96,8 @@ def _report_failure(
 
 
 def SelectStEligibleUniverse(
-    universe: tuple[BaoStockSecurity, ...], evidence: tuple[HistoryStEvidence, ...]
-) -> tuple[BaoStockSecurity, ...]:
+    universe: tuple[ListedSecurity, ...], evidence: tuple[HistoryStEvidence, ...]
+) -> tuple[ListedSecurity, ...]:
     """Apply the current and historical ST rule to every download population."""
 
     official_codes = {security.code for security in universe}

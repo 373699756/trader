@@ -13,7 +13,7 @@ import pytest
 import trader.download.infra.history_control_index as control_index_module
 import trader.training.infra.history.training_maintenance_index as maintenance_module
 from tests.helpers.shared.reference_fixtures import PublishHistoryReferenceFixture
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_control import (
     HistoryCalendarIdentity,
     HistoryControlState,
@@ -77,7 +77,7 @@ def _publication(index, calendar, universe):
         reference_path,
         REFERENCE,
         securities=tuple(
-            BaoStockSecurity(item.code, item.name, item.board, item.listed_on, item.delisted_on, "fixture")
+            ListedSecurity(item.code, item.name, item.board, item.listed_on, item.delisted_on, "fixture")
             for item in universe.securities
         ),
         open_dates=calendar.open_dates if calendar.open_dates[-1] >= NOW.date() else (*calendar.open_dates, NOW.date()),
@@ -117,7 +117,7 @@ def test_input_batch_rolls_back_reference_and_parents_when_universe_disagrees(tm
         path,
         REFERENCE,
         securities=tuple(
-            BaoStockSecurity(item.code, item.name, item.board, item.listed_on, item.delisted_on, "fixture")
+            ListedSecurity(item.code, item.name, item.board, item.listed_on, item.delisted_on, "fixture")
             for item in universe.securities
         ),
         open_dates=calendar.open_dates,

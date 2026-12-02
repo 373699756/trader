@@ -17,9 +17,9 @@ from trader.download.domain.baostock_daily import (
     BaoStockDailyFact,
     BaoStockDailySide,
     BaoStockIndustryInterval,
-    BaoStockSecurity,
     BaoStockSourceVersions,
 )
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.history_sync import HistorySupplierContext
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture as HistorySyncConfiguration
@@ -55,13 +55,13 @@ class _Supplier:
     def load_context(self, _as_of: date, _sessions: int) -> HistorySupplierContext:
         return HistorySupplierContext(
             BaoStockCalendar(self._dates),
-            (BaoStockSecurity("600001", "样本", "main", date(2000, 1, 1), None, "test"),),
+            (ListedSecurity("600001", "样本", "main", date(2000, 1, 1), None, "test"),),
             BaoStockSourceVersions("test", "3.12", ()),
             (BaoStockIndustryInterval("600001", self._dates[0], None, "银行", "申万"),),
             (HistoryStEvidence("600001", _as_of, "clear"),),
         )
 
-    def fetch_code(self, security: BaoStockSecurity, dates: tuple[date, ...]) -> BaoStockCodeDownload:
+    def fetch_code(self, security: ListedSecurity, dates: tuple[date, ...]) -> BaoStockCodeDownload:
         cells = tuple(
             BaoStockDailyCell(
                 security.code,

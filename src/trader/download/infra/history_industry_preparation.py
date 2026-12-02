@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 import re
 
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.historical_industry import BuildHistoricalIndustryPreparation, HistoricalIndustryPreparation
 from trader.download.domain.history_sync import HistorySyncProgress, HistorySyncProgressPort
 from trader.download.infra.cninfo_industry import CninfoIndustryError, ParseCninfoIndustryChanges
@@ -23,7 +23,7 @@ class _CandidateInspection:
 
 def PrepareHistoricalIndustries(
     index: SQLiteIndustryQueryIndex | None,
-    universe: tuple[BaoStockSecurity, ...],
+    universe: tuple[ListedSecurity, ...],
     calendar_dates: tuple[date, ...],
     observed_at: datetime,
     *,
@@ -64,7 +64,7 @@ def PrepareHistoricalIndustries(
 
 def _inspect_candidate_codes(
     index: SQLiteIndustryQueryIndex | None,
-    universe: tuple[BaoStockSecurity, ...],
+    universe: tuple[ListedSecurity, ...],
     first_date: date,
     last_date: date,
     observed_at: datetime,

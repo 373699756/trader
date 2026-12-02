@@ -7,7 +7,7 @@ from datetime import date, datetime, time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.prepared_reference import PreparedReference
 from trader.download.infra.history_supplier_router import HistorySupplierRouter
 from trader.bootstrap import ExecuteHistorySync
@@ -28,7 +28,7 @@ class _PublishedSupplier:
             population = {item.code: item for item in context.universe}
             for evidence in context.st_evidence:
                 if evidence.code not in population:
-                    population[evidence.code] = BaoStockSecurity(
+                    population[evidence.code] = ListedSecurity(
                         evidence.code, "fixture excluded", "main", date(1990, 1, 1), None, "fixture"
                     )
             checked_on = max((item.checked_on for item in context.st_evidence), default=as_of)

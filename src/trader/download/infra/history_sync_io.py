@@ -19,7 +19,8 @@ from trader.download.application.history_ports import (
     HistorySyncAlreadyRunningError, HistorySyncFailureReport, HistorySyncIoError,
 )
 from trader.download.application.history_progress import PublishHistoryProgress
-from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockDailyCell, BaoStockSecurity
+from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockDailyCell
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_control import HistoryDiskRequirement, HistorySnapshot, HistorySnapshotPartition
 from trader.download.domain.history_download import HistoryBatchInput, HistoryDownloadBatch, HistoryPublication
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus, HistoryPriceGapReason, HistoryPriceGapSummary
@@ -468,7 +469,7 @@ class _HistoryPriceBatch:
         return self.prices.read(code, dates)
 
     def replace_repair(
-        self, security: BaoStockSecurity, dates: tuple[date, ...], incoming: PublishedHistoryWindow, sequence: int,
+        self, security: ListedSecurity, dates: tuple[date, ...], incoming: PublishedHistoryWindow, sequence: int,
     ) -> None:
         self.repair.replace(security, dates, incoming, self.prices, sequence)
 
@@ -485,7 +486,7 @@ class _HistoryPriceBatch:
             self.inputs.calendar.open_dates, retryable_only=False, activity=self.activity,
         )
 
-    def record_missing(self, security: BaoStockSecurity, dates: tuple[date, ...]) -> None:
+    def record_missing(self, security: ListedSecurity, dates: tuple[date, ...]) -> None:
         self.activity.tick()
         self.prices.record_missing(security, dates)
 

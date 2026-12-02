@@ -7,13 +7,13 @@ from datetime import date, timedelta
 import pytest
 
 from tests.helpers.download.qfq import QFQ_TENCENT_OPTIONS
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_supplier_failure import HistorySupplierPendingError
 from trader.download.infra.tencent_qfq_supplier import TencentQfqDependencies, TencentQfqSupplier
 from trader.infra.http_contracts import HttpTimeout
 
 _DAYS = tuple(date(2018, 1, 1) + timedelta(days=i) for i in range(2800) if i % 7 < 5)
-_SECURITY = BaoStockSecurity("600001", "fixture", "main", _DAYS[0], None, "fixture")
+_SECURITY = ListedSecurity("600001", "fixture", "main", _DAYS[0], None, "fixture")
 
 
 class _Response:

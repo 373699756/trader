@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import Literal, cast
 from zoneinfo import ZoneInfo
 
-from trader.download.application.prepare_reference import ReferenceDatabaseIncompatibleError
-from trader.download.domain.baostock_daily import BaoStockBoard, BaoStockSecurity
+from trader.download.application.prepare_reference import ReferenceDatabaseIncompatibleError, ReferenceStEvidenceChangedError
+from trader.download.domain.security_master import ListedSecurity, ListingBoard
 from trader.download.domain.company_evidence import EvidenceSyncProgress
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.prepared_reference import PreparedReference, PreparedReferenceObservation
@@ -40,14 +40,18 @@ class SQLiteReferenceIndex:
 
     @contextmanager
     def _connection(
-        self, *, write: bool = False, cancel_requested: Callable[[], bool] | None = None
+        self, *, mode: Literal["read", "write", "publish"] = "read", cancel_requested: Callable[[], bool] | None = None
     ) -> Iterator[SqliteConnection]:
         if self.path.is_symlink() or self.path.parent.is_symlink():
             raise ValueError("reference_path_unsafe")
+        write = mode != "read"
         if write:
             self.path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            with closing(self._open(write=write, cancel_requested=cancel_requested)) as connection, SqliteTransaction(connection, immediate=write):
+            options = SqliteConnectionOptions(read_only=not write, foreign_keys=True, journal_mode="DELETE" if mode == "publish" else None)
+            with closing(OpenSqliteConnection(
+                self.path, options, cancel_requested=cancel_requested, sqlite_policy=self._sqlite_policy,
+            )) as connection, SqliteTransaction(connection, immediate=mode == "write", exclusive=mode == "publish"):
                 EnsureSqliteSchema(
                     connection,
                     REFERENCE_SCHEMA,
@@ -60,16 +64,6 @@ class SQLiteReferenceIndex:
                 raise ReferenceDatabaseIncompatibleError("reference_database_incompatible") from exc
             raise ValueError("reference_database_unavailable") from exc
 
-    def _open(self, *, write: bool, cancel_requested: Callable[[], bool] | None = None) -> SqliteConnection:
-        # Short reference writes use SQLite's rollback journal and FULL durability.
-        # Avoid repeated WAL creation/checkpointing when each batch closes its handle.
-        return OpenSqliteConnection(
-            self.path,
-            SqliteConnectionOptions(read_only=not write, foreign_keys=True),
-            cancel_requested=cancel_requested,
-            sqlite_policy=self._sqlite_policy,
-        )
-
     def read_st(self) -> tuple[HistoryStEvidence, ...]:
         if not self.path.is_file():
             return ()
@@ -81,7 +75,7 @@ class SQLiteReferenceIndex:
     ) -> tuple[HistoryStEvidence, ...]:
         if len({item.code for item in incoming}) != len(incoming):
             raise ValueError("reference_st_duplicate")
-        with self._connection(write=True) as connection:
+        with self._connection(mode="write") as connection:
             existing = _current_st(connection)
             merged = {item.code: item for item in existing}
             baseline = {item.code: item for item in observed}
@@ -103,8 +97,8 @@ class SQLiteReferenceIndex:
 
     def publish(
         self, reference: PreparedReference, evidence: tuple[HistoryStEvidence, ...], *,
-        completed_at: datetime | None = None,
-    ) -> None:
+        completion_clock: Callable[[], datetime] | None = None,
+    ) -> PreparedReference:
         source = tuple(sorted(evidence, key=lambda item: item.code))
         projected = tuple(replace(item, checked_on=reference.checked_at.date()) for item in source)
         if projected != reference.st_evidence or any(item.checked_on > reference.checked_at.date() for item in source):
@@ -112,20 +106,14 @@ class SQLiteReferenceIndex:
         # A reused permanent exclusion retains its original supplier check date.
         if any(item.status != "ever_st" and item.checked_on != reference.checked_at.date() for item in source):
             raise ValueError("reference_st_publication_stale")
-        if completed_at is not None:
-            if completed_at.utcoffset() is None:
-                raise ValueError("reference_observation_time_invalid")
-            completed_at = completed_at.astimezone(_SHANGHAI)
-            if completed_at.date() == reference.checked_at.date():
-                PreparedReferenceObservation(reference, completed_at)
-            elif completed_at < reference.checked_at:
-                raise ValueError("reference_observation_time_invalid")
-            else:
-                # A capture spanning days can still support current sync, but is not
-                # evidence that either trading day's reference was available in full.
-                completed_at = None
         calendar_hash = EncodeHash(CanonicalDigest(reference.open_dates))
-        with self._connection(write=True) as connection:
+        with self._connection(mode="publish" if completion_clock is not None else "write") as connection:
+            current = {item.code: item for item in _current_st(connection)}
+            checked = tuple(current.get(item.code, item) for item in source)
+            if checked != source:
+                if any(old.status == "ever_st" and new.status != "ever_st" for old, new in zip(source, checked, strict=True)):
+                    raise ValueError("reference_st_publication_conflict")
+                raise ReferenceStEvidenceChangedError(checked)
             existing = connection.run(
                 "SELECT 1 FROM reference_publication WHERE publication_id=?", (reference.identity,)
             ).fetchone()
@@ -133,7 +121,8 @@ class SQLiteReferenceIndex:
                 previous = _read(connection, reference.identity)
                 if previous is None or replace(reference, checked_at=previous.checked_at) != previous:
                     raise ValueError("reference_publication_hash_conflict")
-                return
+                _activate_reference(connection, reference, completion_clock)
+                return previous
             connection.run_many(
                 "INSERT OR IGNORE INTO security VALUES(?,?,?,?,?,?,?,?)",
                 (
@@ -168,7 +157,7 @@ class SQLiteReferenceIndex:
                     tuple(value for day in dates for value in (calendar_hash, EncodeDate(day))),
                 )
             connection.run(
-                "INSERT INTO reference_publication VALUES(?,?,?,?,?,?,?)",
+                "INSERT INTO reference_publication VALUES(?,?,?,?,?,?)",
                 (
                     reference.identity,
                     EncodeHash(reference.identity),
@@ -176,7 +165,6 @@ class SQLiteReferenceIndex:
                     calendar_hash,
                     reference.industry_version,
                     len(reference.official_universe),
-                    EncodeTime(completed_at) if completed_at is not None else None,
                 ),
             )
             connection.run_many(
@@ -193,11 +181,8 @@ class SQLiteReferenceIndex:
             )
             if _read(connection, reference.identity) != reference:
                 raise ValueError("reference_publication_hash_conflict")
-            connection.run(
-                "INSERT INTO reference_current VALUES(1,?) "
-                "ON CONFLICT(singleton) DO UPDATE SET publication_id=excluded.publication_id",
-                (reference.identity,),
-            )
+            _activate_reference(connection, reference, completion_clock)
+            return reference
 
     def read(self, publication_id: str | None = None) -> PreparedReference | None:
         if not self.path.is_file():
@@ -217,8 +202,8 @@ class SQLiteReferenceIndex:
             return None
         with self._connection() as connection:
             observed = connection.run(
-                "SELECT publication_id,completed_at FROM reference_publication "
-                "WHERE completed_at BETWEEN ? AND ? ORDER BY completed_at DESC,publication_id LIMIT 1",
+                "SELECT publication_id,completed_at FROM reference_observation "
+                "WHERE completed_at BETWEEN ? AND ? ORDER BY completed_at DESC LIMIT 1",
                 (EncodeTime(start), EncodeTime(local)),
             ).fetchone()
             if observed is None:
@@ -286,6 +271,39 @@ class SQLiteReferenceIndex:
         return dates
 
 
+def _activate_reference(
+    connection: SqliteConnection, reference: PreparedReference, completion_clock: Callable[[], datetime] | None,
+) -> None:
+    # The content is verified and competing readers and writers have left. The
+    # effective instant and pointer become visible together only if commit succeeds.
+    completed_at = completion_clock() if completion_clock is not None else None
+    if completed_at is not None:
+        if completed_at.utcoffset() is None or completed_at < reference.checked_at:
+            raise ValueError("reference_observation_time_invalid")
+        completed_at = completed_at.astimezone(_SHANGHAI)
+        if completed_at.date() != reference.checked_at.date():
+            completed_at = None
+    current = connection.run(
+        "SELECT p.checked_at FROM reference_current c JOIN reference_publication p USING(publication_id) WHERE c.singleton=1"
+    ).fetchone()
+    if current is not None and DecodeTime(current[0]).date() > reference.checked_at.date():
+        raise ValueError("reference_observation_time_conflict")
+    if completed_at is not None:
+        captured = EncodeTime(completed_at)
+        latest = connection.run(
+            "SELECT completed_at,publication_id FROM reference_observation ORDER BY completed_at DESC LIMIT 1"
+        ).fetchone()
+        if latest is None or captured > latest[0]:
+            connection.run("INSERT INTO reference_observation VALUES(?,?)", (captured, reference.identity))
+        elif captured < latest[0] or latest[1] != reference.identity:
+            raise ValueError("reference_observation_time_conflict")
+    connection.run(
+        "INSERT INTO reference_current VALUES(1,?) "
+        "ON CONFLICT(singleton) DO UPDATE SET publication_id=excluded.publication_id",
+        (reference.identity,),
+    )
+
+
 def _insert_st(connection: SqliteConnection, evidence: tuple[HistoryStEvidence, ...]) -> None:
     connection.run_many(
         "INSERT OR IGNORE INTO security_st_evidence VALUES(?,?,?,?,?)",
@@ -347,10 +365,10 @@ def _read(connection: SqliteConnection, publication_id: str | None) -> PreparedR
         raise ValueError("reference_publication_missing")
     checked_at = DecodeTime(row[1])
     securities = tuple(
-        BaoStockSecurity(
+        ListedSecurity(
             item[0],
             item[1],
-            cast(BaoStockBoard, item[2]),
+            cast(ListingBoard, item[2]),
             DecodeDate(item[3]),
             DecodeDate(item[4]) if item[4] is not None else None,
             item[5],

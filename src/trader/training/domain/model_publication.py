@@ -43,6 +43,7 @@ class HeadTrainingStatus:
         return (
             self.owned
             and self.loaded != self.disk
+            and self.publication_observation_failure != "publication_busy"
             and (self.failure != "publication_busy" or self.disk is not None)
             and (self.disk is not None or self.publication_observation_failure in {None, D25_PROBABILITY_TARGET_MISMATCH})
         )

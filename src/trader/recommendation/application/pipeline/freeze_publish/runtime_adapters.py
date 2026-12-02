@@ -133,13 +133,10 @@ class FreezeAdapter(FreezePort):
             Strategy.D25: d25,
         }
 
-    def freeze(self, strategy: Strategy, at: datetime, current: FreezeIdentity | None) -> None:
+    def freeze(self, strategy: Strategy, at: datetime, current: FreezeIdentity | None) -> bool:
         del at, current
         result = self._freezers[strategy].freeze_scheduled()
-        if result.status in {"scored_head_retained", f"{strategy.value}_closing_evidence_pending"}:
-            raise SealUnavailableError(result.status)
-        if result.status in {"persistence_failed", "index_commit_conflict"}:
-            raise RuntimeError(result.status)
+        return self._formal_record_available(result.status)
 
     def freeze_close_fallback(
         self,
@@ -149,7 +146,7 @@ class FreezeAdapter(FreezePort):
         *,
         recovery_path: Literal["current", "close_rebuild"],
         official_close_version: str,
-    ) -> None:
+    ) -> bool:
         del at
         freezer = self._freezers.get(strategy)
         if freezer is None:
@@ -159,8 +156,15 @@ class FreezeAdapter(FreezePort):
             recovery_path=recovery_path,
             official_close_version=official_close_version,
         )
-        if result.status not in {"frozen", "already_frozen", "shadow_only"}:
-            raise SealUnavailableError(result.status)
+        return self._formal_record_available(result.status)
+
+    @staticmethod
+    def _formal_record_available(status: str) -> bool:
+        if status in {"frozen", "already_frozen"}:
+            return True
+        if status in {"shadow_only", "preview_only"}:
+            return False
+        raise SealUnavailableError(status)
 
 
 __all__ = ["DeepSeekAdapter", "FreezeAdapter"]

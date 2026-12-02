@@ -15,7 +15,7 @@ import pytest
 from tests.helpers.download.qfq import QFQ_CONFIGURATION, QFQ_TENCENT_OPTIONS, publish_windows
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
 from trader.download.application.update_qfq import QfqPairPublicationError, QfqWriterDrainError, UpdateQfqWindows
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.published_history import PublishedHistoryWindow
 from trader.download.domain.qfq_window import (
     QfqPendingReason,
@@ -890,7 +890,7 @@ def test_tencent_decimal_zero_evidence_is_published_and_reused(tmp_path, session
                 close=lambda: None,
             )
 
-    security = BaoStockSecurity("688001", "fixture", "star", DAYS[-sessions], None, "fixture")
+    security = ListedSecurity("688001", "fixture", "star", DAYS[-sessions], None, "fixture")
     supplier = TencentQfqSupplier(
         TencentQfqDependencies(Http, lambda _as_of: (security,), lambda: False),
         QFQ_TENCENT_OPTIONS,

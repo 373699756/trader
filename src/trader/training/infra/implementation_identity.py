@@ -11,7 +11,7 @@ from trader.recommendation.domain.scoring.profile_identity import ScoringProfile
 _SHARED_INPUT = (
     "download/domain/history_control.py", "download/domain/history_revision.py",
     "download/infra/history_control_index.py", "download/infra/history_prices.py", "download/infra/history_reference_index.py",
-    "download/infra/history_snapshot_reader.py",
+    "download/infra/history_snapshot_inspection.py", "download/infra/history_snapshot_reader.py",
     "recommendation/domain/market/models.py", "recommendation/domain/outcomes/prediction_target.py",
     "recommendation/domain/outcomes/tomorrow_target.py", "training/infra/logistic_fitting.py",
 )

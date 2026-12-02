@@ -136,7 +136,7 @@ def test_settlement_keeps_due_stock_outcome_retryable_when_benchmark_is_unavaila
 
     result = _service(_MarketData(), index).settle(NOW, (stale,))
 
-    assert result.benchmark_recorded is False
+    assert result.benchmark_status == "pending"
     assert result.outcome_count == 1
     assert result.retryable_count == 1
     assert index.saved == ()
@@ -150,7 +150,7 @@ def test_equal_weight_benchmark_requires_every_market_return(application_feature
 
     result = _service(_MarketData(), index).settle(NOW, (first, incomplete))
 
-    assert result.benchmark_recorded is False
+    assert result.benchmark_status == "pending"
     assert index.benchmark == ()
 
 

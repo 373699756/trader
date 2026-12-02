@@ -83,7 +83,7 @@ def BuildFourProfileRequest(
 
     history.iter_training_rows = rows
     monkeypatch.setattr(
-        "trader.training.infra.selected_training.SQLiteHistoryTrainingInputSnapshot.open", lambda _p, *, industry_snapshot, sqlite_policy: history
+        "trader.training.infra.selected_training.SQLiteHistoryTrainingInputSnapshot.open", lambda _p, **_options: history
     )
     monkeypatch.setattr("trader.training.infra.selected_training.LoadV1TrainingSettings", lambda _p: _settings())
 

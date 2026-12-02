@@ -13,17 +13,18 @@ from typing import Literal
 from trader.download.domain.baostock_daily import (
     BAOSTOCK_RESEARCH_IDENTITY,
     BaoStockCalendar,
-    BaoStockSecurity,
 )
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_control import (
     HistorySecurityIdentity,
     HistorySnapshot,
 )
 from trader.download.domain.history_revision import HistoryTrainingRow
 from trader.download.domain.current_industry import CurrentIndustrySnapshot
-from trader.download.infra.history_control_index import (
-    HistoryControlError,
-    HistoryControlIndex,
+from trader.download.infra.history_snapshot_inspection import (
+    HistorySnapshotInspectionError,
+    LoadPublishedHistorySnapshot,
+    PublishedHistoryLoader,
 )
 from trader.download.infra.history_snapshot_reader import (
     HistorySnapshotReader,
@@ -111,18 +112,18 @@ class HistoryTrainingInputSnapshot:
 
 
 class HistoryTrainingInputError(RuntimeError):
-    """The published monthly snapshot cannot be used as a complete input."""
+    """The published history snapshot cannot be used as a complete input."""
 
 
 class SQLiteHistoryTrainingInputSnapshot:
-    """Expose one verified published snapshot through the V3 training row contract."""
+    """Provide the verified historical input shared by all four D25 training profiles."""
 
     def __init__(
         self,
         root: Path,
         current_snapshot: HistorySnapshot,
         calendar: BaoStockCalendar,
-        universe: tuple[BaoStockSecurity, ...],
+        universe: tuple[ListedSecurity, ...],
         descriptor: FrozenDailyInputDescriptor, *, industry_snapshot: CurrentIndustrySnapshot, sqlite_policy: SqliteIoPolicy,
     ) -> None:
         self._sqlite_policy = sqlite_policy
@@ -140,16 +141,17 @@ class SQLiteHistoryTrainingInputSnapshot:
 
     @classmethod
     def open(
-        cls, root: Path, *, industry_snapshot: CurrentIndustrySnapshot, sqlite_policy: SqliteIoPolicy,
+        cls,
+        root: Path,
+        *,
+        industry_snapshot: CurrentIndustrySnapshot,
+        sqlite_policy: SqliteIoPolicy,
+        load_snapshot: PublishedHistoryLoader = LoadPublishedHistorySnapshot,
     ) -> SQLiteHistoryTrainingInputSnapshot:
-        history_root = root
-        control = HistoryControlIndex(history_root / "catalog.sqlite3", sqlite_policy=sqlite_policy)
         try:
-            state = control.load_published_state()
-        except HistoryControlError as exc:
+            state = load_snapshot(root, sqlite_policy=sqlite_policy)
+        except HistorySnapshotInspectionError as exc:
             raise HistoryTrainingInputError("history_manifest_unavailable") from exc
-        if state is None:
-            raise HistoryTrainingInputError("history_manifest_unavailable")
         current_snapshot = state.snapshot
         calendar_identity = state.calendar
         universe_identity = state.universe
@@ -167,7 +169,7 @@ class SQLiteHistoryTrainingInputSnapshot:
             frozen=True,
             production_authority=False,
         )
-        return cls(history_root, current_snapshot, calendar, universe, descriptor,
+        return cls(root, current_snapshot, calendar, universe, descriptor,
                    industry_snapshot=industry_snapshot, sqlite_policy=sqlite_policy)
 
     @property
@@ -242,8 +244,8 @@ class SQLiteHistoryTrainingInputSnapshot:
             raise HistoryTrainingInputError("history_snapshot_unavailable") from exc
 
 
-def _security(value: HistorySecurityIdentity) -> BaoStockSecurity:
-    return BaoStockSecurity(
+def _security(value: HistorySecurityIdentity) -> ListedSecurity:
+    return ListedSecurity(
         value.code,
         value.name,
         value.board,

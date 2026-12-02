@@ -5,6 +5,7 @@ from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixtu
 from tests.helpers.training.history_training_due import HistoryTrainingExpectationFixture
 
 import hashlib
+import json
 import shutil
 import threading
 import time
@@ -29,9 +30,9 @@ from trader.download.domain.baostock_daily import (
     BaoStockDailyFact,
     BaoStockDailySide,
     BaoStockIndustryInterval,
-    BaoStockSecurity,
     BaoStockSourceVersions,
 )
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_control import HistoryPublishedControlState, HistorySnapshot, HistorySnapshotPartition
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
 from trader.download.domain.history_reference import HistoryStEvidence
@@ -39,10 +40,12 @@ from trader.download.domain.history_sync import HistorySupplierContext
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture as HistorySyncConfiguration
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
 from trader.download.infra.history_control_index import HistoryControlIndex
+from trader.download.infra.history_snapshot_inspection import HistorySnapshotInspectionError, LoadPublishedHistorySnapshot
 from trader.download.infra.history_snapshot_reader import HistoryPartitionRevisionComparison
 from trader.download.infra.published_history_snapshot import PublishedHistoryReadError, SQLitePublishedHistorySnapshot
 from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
 from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_publication import PublishSqliteFile
 from trader.recommendation.application.ports.market_data import MarketDataUnavailableError
 from trader.recommendation.domain.publication.models import Strategy
 from trader.infra.settings.models import HistoryPreloadSettings
@@ -55,7 +58,7 @@ from trader.training.infra.history.history_training_due import (
     PublishedTrainingState,
     _revised_dates_since_bundle,
 )
-from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
+from trader.training.infra.history.history_training_input import HistoryTrainingInputError, SQLiteHistoryTrainingInputSnapshot
 from trader.training.infra.history.history_training_expectation import HistoryTrainingExpectation
 from trader.training.infra.history.training_maintenance_index import TrainingMaintenanceIndex
 from trader.training.infra.history.training_reminder_status import ReadTrainingReminderStatus
@@ -63,6 +66,7 @@ from trader.training.infra.model_bundles.bundle_snapshot import PublishedHeadBun
 from trader.training.infra.research.close_return.v2_contracts import V2_TRAINING_PROFILE
 from trader.training.infra.research.close_return.v3_contracts import V3_TRAINING_PROFILE
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
+from trader.training.infra.tomorrow.training import OpenTomorrowHistoryInput
 
 NOW = datetime(2026, 9, 10, 20, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
 
@@ -92,7 +96,7 @@ class _Supplier:
     def load_context(self, _as_of: date, sessions: int) -> HistorySupplierContext:
         return HistorySupplierContext(
             BaoStockCalendar(self._dates[-sessions:]),
-            (BaoStockSecurity("600001", "样本", "main", date(2000, 1, 1), None, "test"),),
+            (ListedSecurity("600001", "样本", "main", date(2000, 1, 1), None, "test"),),
             BaoStockSourceVersions("test", "3.12", ()),
             (BaoStockIndustryInterval("600001", date(2000, 1, 1), None, "银行", "test"),),
             (HistoryStEvidence("600001", _as_of, "clear"),),
@@ -154,6 +158,40 @@ def prepared_history(tmp_path_factory: pytest.TempPathFactory):
         return replace(result, history_root=root)
 
     return prepare
+
+
+@pytest.mark.parametrize("seal", ("valid", "missing", "mismatched", "wrong_sequence"))
+def test_training_inputs_require_the_same_sealed_history_catalog(tmp_path, prepared_history, seal):
+    root = tmp_path / "history"
+    days = (date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10))
+    prepared_history(root, days)
+    receipt = root / "catalog.sqlite3.sha256"
+    policy = SqlitePolicyFixture()
+    industry = CurrentIndustrySnapshotFixture(("600001",))
+    if seal == "valid":
+        expected = LoadPublishedHistorySnapshot(root, sqlite_policy=policy).snapshot
+        assert OpenTomorrowHistoryInput(root, sqlite_policy=policy).state.snapshot == expected
+        assert SQLiteHistoryTrainingInputSnapshot.open(root, industry_snapshot=industry, sqlite_policy=policy).published_snapshot == expected
+        return
+    if seal == "missing":
+        receipt.unlink()
+    elif seal == "mismatched":
+        values = json.loads(receipt.read_bytes())
+        values["database_sha256"] = "0" * 64
+        receipt.write_text(json.dumps(values), encoding="utf-8")
+    else:
+        catalog = root / "catalog.sqlite3"
+        with SqliteSession(catalog, sqlite_policy=policy) as connection, SqliteTransaction(connection, immediate=True):
+            connection.run("UPDATE published_snapshot SET sync_sequence=sync_sequence+1 WHERE singleton=1")
+        PublishSqliteFile(catalog, sqlite_policy=policy)
+
+    with pytest.raises(HistorySnapshotInspectionError, match="history_control_invalid"):
+        LoadPublishedHistorySnapshot(root, sqlite_policy=policy)
+    with pytest.raises(RuntimeError, match="history_manifest_unavailable") as tomorrow:
+        OpenTomorrowHistoryInput(root, sqlite_policy=policy)
+    with pytest.raises(HistoryTrainingInputError, match="history_manifest_unavailable") as d25:
+        SQLiteHistoryTrainingInputSnapshot.open(root, industry_snapshot=industry, sqlite_policy=policy)
+    assert str(tomorrow.value.__cause__) == str(d25.value.__cause__) == "history_control_invalid"
 
 
 def test_monthly_training_input_binds_published_snapshot_and_counts_typed_rows(

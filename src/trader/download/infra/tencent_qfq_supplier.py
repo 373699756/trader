@@ -16,10 +16,10 @@ from typing import Literal
 
 from trader.download.domain.baostock_daily import (
     BaoStockCalendar,
-    BaoStockSecurity,
     BaoStockSourceVersions,
     DailyCellStatus,
 )
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_supplier_failure import HistorySupplierPendingError, HistorySupplierPendingReason
 from trader.download.domain.history_sync import HistorySupplierContext, HistorySyncProgress, HistorySyncProgressPort
 from trader.download.domain.published_history import PublishedHistoryCell, PublishedHistorySide, PublishedHistoryWindow
@@ -57,7 +57,7 @@ class TencentQfqOptions:
 @dataclass(frozen=True)
 class TencentQfqDependencies:
     session_factory: Callable[[], AbstractContextManager[HttpTransport]]
-    load_universe: Callable[[date], tuple[BaoStockSecurity, ...]]
+    load_universe: Callable[[date], tuple[ListedSecurity, ...]]
     cancel_requested: Callable[[], bool]
     calendar: Callable[[date, int], BaoStockCalendar] | None = None
     failures: DownloadFailurePort | None = None
@@ -154,7 +154,7 @@ class TencentQfqSupplier:
         self,
         as_of: date,
         sessions: int,
-        universe: tuple[BaoStockSecurity, ...],
+        universe: tuple[ListedSecurity, ...],
         *,
         calendar: BaoStockCalendar | None = None,
     ) -> HistorySupplierContext:
@@ -195,7 +195,7 @@ class TencentQfqSupplier:
 
     def fetch_window(
         self,
-        security: BaoStockSecurity,
+        security: ListedSecurity,
         dates: tuple[date, ...],
         *,
         request_count: int | None = None,
@@ -227,13 +227,14 @@ class TencentQfqSupplier:
 
     def _fetch_window(
         self,
-        security: BaoStockSecurity,
+        security: ListedSecurity,
         dates: tuple[date, ...],
         count: int,
         allow_interior_padding: bool,
         request_budget: PriceReviewRequestBudget | None,
     ) -> PublishedHistoryWindow:
-        symbol = security.source_code.replace(".", "")
+        market = "sh" if security.exchange == "SSE" else "sz"
+        symbol = f"{market}{security.code}"
         query = _WindowQuery(symbol, dates, count, allow_interior_padding)
         with self._dependencies.session_factory() as session:
             raw_download = self._download_side(session, query, "bfq", request_budget)

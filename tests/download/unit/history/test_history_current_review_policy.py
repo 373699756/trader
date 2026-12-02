@@ -12,7 +12,8 @@ from trader.download.application.history_ports import (
     HistoryReviewBusyError, HistoryReviewDeferredError, HistoryReviewPreparation,
     HistorySyncDependencies, HistorySyncFailureReport,
 )
-from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockSecurity, BaoStockSourceVersions
+from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockSourceVersions
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_control import HistorySnapshot, HistorySnapshotPartition
 from trader.download.domain.history_download import BuildHistoryControlIdentities, HistoryBatchInput, HistoryDownloadBatch
 from trader.download.domain.history_reference import HistoryReferenceSnapshot, HistoryStEvidence
@@ -26,7 +27,7 @@ NOW = datetime(2026, 9, 1, 20, tzinfo=ZoneInfo("Asia/Shanghai"))
 def _inputs():
     context = HistorySupplierContext(
         BaoStockCalendar((DAY,)),
-        (BaoStockSecurity("600001", "fixture", "main", DAY, None, "fixture"),),
+        (ListedSecurity("600001", "fixture", "main", DAY, None, "fixture"),),
         BaoStockSourceVersions("fixture", "3.10", ()),
         st_evidence=(HistoryStEvidence("600001", DAY, "clear"),),
         reference_id="fixture",

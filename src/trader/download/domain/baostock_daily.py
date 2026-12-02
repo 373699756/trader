@@ -8,13 +8,13 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Literal, Protocol
 
+from trader.download.domain.security_master import LISTING_BOARDS, ListedSecurity, ListingBoard
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 
 BAOSTOCK_RESEARCH_IDENTITY = "baostock_daily_core"
 BAOSTOCK_SOURCE_CUTOFF = date(2026, 8, 31)
 BAOSTOCK_MAX_SESSIONS = 2000
 
-BaoStockBoard = Literal["main", "chinext", "star"]
 BaoStockAdjustment = Literal["unadjusted", "qfq"]
 BaoStockTradingStatus = Literal["trading", "suspended"]
 BaoStockCellStatus = Literal[
@@ -27,7 +27,6 @@ BaoStockCellStatus = Literal[
 ]
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _CODE = re.compile(r"^[0-9]{6}$")
-_BOARDS: tuple[BaoStockBoard, ...] = ("main", "chinext", "star")
 
 
 
@@ -114,33 +113,6 @@ class BaoStockDailySpec:
 
 
 @dataclass(frozen=True)
-class BaoStockSecurity:
-    code: str
-    name: str
-    board: BaoStockBoard
-    listed_on: date
-    delisted_on: date | None
-    source_version: str
-    content_hash: str = field(init=False)
-
-    def __post_init__(self) -> None:
-        if _CODE.fullmatch(self.code) is None or not self.name.strip() or self.board not in _BOARDS:
-            raise ValueError("BaoStock security identity is invalid")
-        if self.delisted_on is not None and self.delisted_on <= self.listed_on:
-            raise ValueError("BaoStock security delisting date is invalid")
-        if not self.source_version.strip():
-            raise ValueError("BaoStock security source version is required")
-        object.__setattr__(self, "name", self.name.strip())
-        object.__setattr__(self, "source_version", self.source_version.strip())
-        object.__setattr__(self, "content_hash", CanonicalDigest(self))
-
-    @property
-    def source_code(self) -> str:
-        exchange = "sh" if self.board == "star" or self.code.startswith("6") else "sz"
-        return f"{exchange}.{self.code}"
-
-
-@dataclass(frozen=True)
 class BaoStockCalendar:
     open_dates: tuple[date, ...]
     content_hash: str = field(init=False)
@@ -152,7 +124,7 @@ class BaoStockCalendar:
         object.__setattr__(self, "open_dates", values)
         object.__setattr__(self, "content_hash", CanonicalDigest(self))
 
-    def expected_dates(self, security: BaoStockSecurity) -> tuple[date, ...]:
+    def expected_dates(self, security: ListedSecurity) -> tuple[date, ...]:
         return tuple(
             day
             for day in self.open_dates
@@ -318,7 +290,7 @@ class BaoStockCodeDownload:
 class BaoStockTrainingRow:
     code: str
     trade_date: date
-    board: BaoStockBoard
+    board: ListingBoard
     industry: str
     is_st: bool
     unadjusted: BaoStockDailySide
@@ -327,7 +299,7 @@ class BaoStockTrainingRow:
     def __post_init__(self) -> None:
         if (
             _CODE.fullmatch(self.code) is None
-            or self.board not in _BOARDS
+            or self.board not in LISTING_BOARDS
             or not self.industry.strip()
             or self.unadjusted.code != self.code
             or self.qfq.code != self.code
@@ -448,7 +420,6 @@ __all__ = [
     "BAOSTOCK_RESEARCH_IDENTITY",
     "BAOSTOCK_SOURCE_CUTOFF",
     "BaoStockAdjustment",
-    "BaoStockBoard",
     "BaoStockCalendar",
     "BaoStockCellStatus",
     "BaoStockCodeBatch",
@@ -459,7 +430,6 @@ __all__ = [
     "BaoStockDailySide",
     "BaoStockDailySpec",
     "BaoStockIndustryInterval",
-    "BaoStockSecurity",
     "BaoStockSourceVersions",
     "BaoStockTradingStatus",
     "BaoStockTrainingRow",

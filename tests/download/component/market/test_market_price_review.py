@@ -13,7 +13,8 @@ import pytest
 from tests.helpers.shared.configuration import SqlitePolicyFixture
 from tests.helpers.download.qfq import QFQ_CONFIGURATION, qfq_window
 from trader.download.application.update_qfq import UpdateQfqWindows
-from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockSecurity, BaoStockSourceVersions
+from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockSourceVersions
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_sync import HistorySupplierContext
 from trader.download.domain.price_repair import PriceIssue
 from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewConfiguration, PriceReviewRequestBudget
@@ -47,12 +48,12 @@ class _Supplier:
     def load_qfq_context(self, as_of: date, sessions: int) -> HistorySupplierContext:
         return HistorySupplierContext(
             BaoStockCalendar(self.days),
-            tuple(BaoStockSecurity(code, "fixture", "main", _DAYS[0], None, "fixture") for code in self.codes),
+            tuple(ListedSecurity(code, "fixture", "main", _DAYS[0], None, "fixture") for code in self.codes),
             _VERSIONS,
         )
 
     def fetch_window(
-        self, security: BaoStockSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudget | None = None
+        self, security: ListedSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudget | None = None
     ) -> PublishedHistoryWindow:
         self.calls.append((security.code, dates, request_budget is not None))
         if request_budget is not None:
@@ -505,7 +506,7 @@ def test_cooling_probe_removal_is_disabled_by_default(tmp_path: Path) -> None:
     updater.v2.replace_paired_windows(updater.v3, (window,), f"baostock:{_SOURCE}", QFQ_CONFIGURATION, calendar=supplier.days, completed_day=_DAYS[14])
 
     class _Repair:
-        def fetch_baostock_window(self, security: BaoStockSecurity, dates: tuple[date, ...]) -> PublishedHistoryWindow:
+        def fetch_baostock_window(self, security: ListedSecurity, dates: tuple[date, ...]) -> PublishedHistoryWindow:
             return supplier.fetch_window(security, dates)
 
     supplier.days = _DAYS[:16]

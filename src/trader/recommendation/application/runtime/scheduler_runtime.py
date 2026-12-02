@@ -870,8 +870,9 @@ class SchedulerRuntime:
         current_sequence = current.sequence if current is not None else 0
         with self._lock:
             sequence = self._sequences[strategy] + 1
-            while sequence <= current_sequence:
-                sequence += 2
+            if sequence <= current_sequence:
+                # Skip complete request pairs already covered by the publication sequence.
+                sequence += 2 * (1 + (current_sequence - sequence) // 2)
             self._sequences[strategy] = sequence + 1
         deadline_time = wall_time(15, 0)
         review_deadline = datetime.combine(observed_at.date(), deadline_time, tzinfo=SHANGHAI)
@@ -954,19 +955,11 @@ class SchedulerRuntime:
         self._record_failure("publish", reason, strategy)
 
     def _after_close_recovery_strategies(self, observed_at: datetime) -> tuple[Strategy, ...]:
-        strategies = list(self._missing_after_close_scored_strategies(observed_at))
+        strategies = list(self._close_control.missing_formal_strategies(observed_at.date()))
         long_current = self._dependencies.index.snapshot(Strategy.LONG).current
         if not isinstance(long_current, LongProjection) or long_current.trade_date != observed_at.date():
             strategies.append(Strategy.LONG)
         return tuple(strategies)
-
-    def _missing_after_close_scored_strategies(self, observed_at: datetime) -> tuple[Strategy, ...]:
-        return tuple(
-            strategy
-            for strategy in self._dependencies.scored_strategies
-            if (formal := self._dependencies.index.snapshot(strategy).formal) is None
-            or formal.trade_date != observed_at.date()
-        )
 
     def _due_strategies(
         self,

@@ -8,7 +8,7 @@ from trader.infra.sqlite_verification_cache import SqliteVerificationCache
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Protocol
 
 from trader.download.domain.history_control import (
     HistoryCalendarIdentity,
@@ -38,6 +38,10 @@ class PublishedHistorySnapshot:
     source: HistorySourceIdentity
     calendar: HistoryCalendarIdentity
     universe: HistoryUniverseIdentity
+
+
+class PublishedHistoryLoader(Protocol):
+    def __call__(self, root: Path, *, sqlite_policy: SqliteIoPolicy) -> PublishedHistorySnapshot: ...
 
 
 def InspectHistorySnapshot(root: Path, *, verify_partitions: bool = False, sqlite_policy: SqliteIoPolicy) -> HistorySnapshotStatus:
@@ -123,6 +127,7 @@ def _status(
 
 
 __all__ = [
+    "PublishedHistoryLoader",
     "PublishedHistorySnapshot",
     "HistorySnapshotInspectionError",
     "InspectHistorySnapshot",

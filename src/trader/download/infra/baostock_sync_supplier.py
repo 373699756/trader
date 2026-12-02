@@ -27,8 +27,8 @@ from trader.download.domain.baostock_daily import (
     BaoStockCalendar,
     BaoStockCodeDownload,
     BaoStockDailySpec,
-    BaoStockSecurity,
 )
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_sync import (
     BAOSTOCK_PREPARATION_INTERVAL_SECONDS,
     HistorySupplierContext,
@@ -52,12 +52,12 @@ from trader.download.infra.baostock_session import (
 class _LoadContext:
     as_of: date
     sessions: int
-    universe: tuple[BaoStockSecurity, ...]
+    universe: tuple[ListedSecurity, ...]
 
 
 @dataclass(frozen=True)
 class _FetchCode:
-    security: BaoStockSecurity
+    security: ListedSecurity
     dates: tuple[date, ...]
     raw_only: bool = False
 
@@ -242,20 +242,20 @@ class BaoStockHistorySupplier:
         as_of: date,
         sessions: int,
         *,
-        universe: tuple[BaoStockSecurity, ...],
+        universe: tuple[ListedSecurity, ...],
     ) -> HistorySupplierContext:
         response = self._request(_LoadContext(as_of, sessions, universe))
         if response.context is None:
             raise RuntimeError(response.failure_reason or "supplier_context_failed")
         return response.context
 
-    def fetch_code(self, security: BaoStockSecurity, dates: tuple[date, ...]) -> BaoStockCodeDownload:
+    def fetch_code(self, security: ListedSecurity, dates: tuple[date, ...]) -> BaoStockCodeDownload:
         response = self._request(_FetchCode(security, dates))
         if response.download is None:
             raise RuntimeError(response.failure_reason or "supplier_query_failed")
         return response.download
 
-    def fetch_raw_code(self, security: BaoStockSecurity, dates: tuple[date, ...]) -> BaoStockCodeDownload:
+    def fetch_raw_code(self, security: ListedSecurity, dates: tuple[date, ...]) -> BaoStockCodeDownload:
         response = self._request(_FetchCode(security, dates, raw_only=True))
         if response.download is None:
             raise RuntimeError(response.failure_reason or "supplier_query_failed")

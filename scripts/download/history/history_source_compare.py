@@ -21,9 +21,9 @@ from zoneinfo import ZoneInfo
 from trader.bootstrap import OpenExternalHttp
 from trader.download.domain.baostock_daily import (
     BaoStockCalendar,
-    BaoStockSecurity,
     BaoStockSourceVersions,
 )
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_sync import HistorySupplierContext
 from trader.download.domain.price_review import PriceReviewRequestBudget
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
@@ -57,13 +57,13 @@ class _ComparisonSupplier:
     def load_context(self, _as_of: date, _sessions: int) -> HistorySupplierContext:
         return self.context
 
-    def fetch_tencent_window(self, security: BaoStockSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudget | None = None) -> PublishedHistoryWindow:
+    def fetch_tencent_window(self, security: ListedSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudget | None = None) -> PublishedHistoryWindow:
         if self.tencent_first:
             return FetchTencentHistoryWindow(self.prices, security, dates, self.context.calendar.open_dates, request_budget=request_budget)
         batch = self.baseline.fetch_code(security, dates).batch
         return PublishedHistoryWindow(security.code, tuple(ProjectHistoryCell(cell) for cell in batch.cells))
 
-    def fetch_baostock_window(self, security: BaoStockSecurity, dates: tuple[date, ...]) -> PublishedHistoryWindow:
+    def fetch_baostock_window(self, security: ListedSecurity, dates: tuple[date, ...]) -> PublishedHistoryWindow:
         result = self.baseline.fetch_code(security, dates)
         return PublishedHistoryWindow(security.code, tuple(ProjectHistoryCell(cell) for cell in result.batch.cells))
 
@@ -81,7 +81,7 @@ def _compare(root: Path, codes: tuple[str, ...], sessions: int, timeout: float, 
     if len(dates) != sessions:
         raise ValueError("comparison_calendar_insufficient")
     universe = tuple(
-        BaoStockSecurity(item.code, item.name, item.board, item.listed_on, item.delisted_on, "bounded-comparison")
+        ListedSecurity(item.code, item.name, item.board, item.listed_on, item.delisted_on, "bounded-comparison")
         for item in selected
     )
     results: list[dict[str, object]] = []

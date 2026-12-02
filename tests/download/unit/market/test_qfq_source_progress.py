@@ -10,7 +10,7 @@ from trader.download.application.progress_events import QfqNotice, QfqSummary
 from trader.download.application.stock_download_progress import StockDownloadProgress
 from trader.download.infra.progress_projection import FormatStockDownloadProgress, ProjectingDownloadProgress
 from trader.download.entrypoints.sync_progress import SyncProgress
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.qfq_planning import QfqPlanningSnapshot, QfqPlanningState
 from trader.download.domain.qfq_window import QfqWindowSnapshot, QfqWindowState
 
@@ -34,7 +34,7 @@ def test_qfq_application_emits_unformatted_facts_for_the_output_adapter():
 def test_market_stock_label_follows_the_actual_action_without_changing_task_key(action):
     messages = []
     progress = QfqDownloadProgress(date(2026, 11, 6), "tencent-newfqkline:digest", 1, ProjectingDownloadProgress(messages.append))
-    security = BaoStockSecurity("600001", "测试股份", "main", date(2000, 1, 1), None, "fixture")
+    security = ListedSecurity("600001", "测试股份", "main", date(2000, 1, 1), None, "fixture")
 
     progress.record_stock(security, QfqStockFeedback(action, "合格", 1, 1, 1, 1))
 
@@ -54,7 +54,7 @@ def test_complete_local_plan_reports_verified_original_provider_without_requesti
     messages = []
     current_source = source.removeprefix("baostock:")
     progress = QfqDownloadProgress(DAYS[-1], current_source, 1, ProjectingDownloadProgress(messages.append))
-    security = BaoStockSecurity("600001", "测试股份", "main", DAYS[0], None, "fixture")
+    security = ListedSecurity("600001", "测试股份", "main", DAYS[0], None, "fixture")
     dates = DAYS[-updater.configuration.maximum_sessions:]
     v2 = QfqWindowSnapshot((QfqWindowState(security.code, source, dates, True, dates[0], dates[-1]),))
     v3_dates = dates[-updater.configuration.v3_sessions:]

@@ -6,13 +6,21 @@ from datetime import date, datetime
 from typing import Protocol
 
 from trader.download.application.progress_message import ProgressField, ProgressLevel, ProgressMessage, ProgressTask, ProgressState
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.prepared_reference import PreparedReference, SelectEligibleSecurities
 
 
 class ReferenceDatabaseIncompatibleError(ValueError):
     """The reference repository does not satisfy the current storage contract."""
+
+
+class ReferenceStEvidenceChangedError(ValueError):
+    """A concurrent ST checkpoint superseded the evidence used to prepare this reference."""
+
+    def __init__(self, evidence: tuple[HistoryStEvidence, ...]) -> None:
+        super().__init__("reference_st_evidence_changed")
+        self.evidence = evidence
 
 
 class IndustryDatabaseIncompatibleError(ValueError):
@@ -40,16 +48,16 @@ class ReferencePreparationSources:
 
 @dataclass(frozen=True)
 class ReferencePreparationDependencies:
-    st_evidence: Callable[[tuple[BaoStockSecurity, ...], date], tuple[HistoryStEvidence, ...]]
+    st_evidence: Callable[[tuple[ListedSecurity, ...], date], tuple[HistoryStEvidence, ...]]
     calendar: Callable[[], tuple[date, ...]]
-    industries: Callable[[datetime, tuple[BaoStockSecurity, ...], tuple[date, ...]], tuple[IndustryVersionPort, ...]]
-    publish: Callable[[PreparedReference, tuple[HistoryStEvidence, ...]], object]
+    industries: Callable[[datetime, tuple[ListedSecurity, ...], tuple[date, ...]], tuple[IndustryVersionPort, ...]]
+    publish: Callable[[PreparedReference, tuple[HistoryStEvidence, ...]], PreparedReference]
     cancelled: Callable[[], bool]
     sources: ReferencePreparationSources
 
 
 def PrepareReference(
-    universe: tuple[BaoStockSecurity, ...],
+    universe: tuple[ListedSecurity, ...],
     observed_at: datetime,
     dependencies: ReferencePreparationDependencies,
     *,
@@ -63,17 +71,47 @@ def PrepareReference(
     if dependencies.cancelled():
         raise RuntimeError("reference_preparation_cancelled")
     population = tuple(sorted(universe, key=lambda item: item.code))
-    evidence = tuple(
-        replace(item, checked_on=observed_at.date()) for item in sorted(source_evidence, key=lambda item: item.code)
-    )
-    eligible = SelectEligibleSecurities(population, evidence)
-    if not eligible:
-        raise ValueError("sync_population_empty")
-    _report(report, "交易日历", "检查有效缓存或请求来源", source=dependencies.sources.calendar, state="开始")
-    calendar = dependencies.calendar()
-    _report(report, "交易日历", f"交易日 {len(calendar)} 日", source=dependencies.sources.calendar, state="完成")
-    if dependencies.cancelled():
-        raise RuntimeError("reference_preparation_cancelled")
+    calendar = None
+    retried = False
+    while True:
+        evidence = tuple(
+            replace(item, checked_on=observed_at.date()) for item in sorted(source_evidence, key=lambda item: item.code)
+        )
+        eligible = SelectEligibleSecurities(population, evidence)
+        if not eligible:
+            raise ValueError("sync_population_empty")
+        if calendar is None:
+            _report(report, "交易日历", "检查有效缓存或请求来源", source=dependencies.sources.calendar, state="开始")
+            calendar = dependencies.calendar()
+            _report(report, "交易日历", f"交易日 {len(calendar)} 日", source=dependencies.sources.calendar, state="完成")
+        if dependencies.cancelled():
+            raise RuntimeError("reference_preparation_cancelled")
+        industries = _prepare_industries(observed_at, eligible, calendar, dependencies, report)
+        completed_at = max(observed_at, *(item.received_at for item in industries)) if industries else observed_at
+        reference = PreparedReference(population, evidence, completed_at, calendar, industries[0].data_version if industries else None)
+        if dependencies.cancelled():
+            raise RuntimeError("reference_preparation_cancelled")
+        _report(report, "参考发布", "开始保存证券、ST资格及交易日历", source="本地", state="开始")
+        try:
+            published = dependencies.publish(reference, source_evidence)
+        except ReferenceStEvidenceChangedError as exc:
+            if retried or any(item.checked_on > observed_at.date() for item in exc.evidence):
+                raise
+            retried = True
+            source_evidence = exc.evidence
+            _report(report, "ST资格", "准备期间ST证据已更新，重新核对资格和行业", ProgressLevel.WARNING, source="本地")
+            continue
+        _report(report, "参考发布", "保存证券、ST资格及交易日历", ProgressLevel.SUCCESS, source="本地", state="完成")
+        return published
+
+
+def _prepare_industries(
+    observed_at: datetime,
+    eligible: tuple[ListedSecurity, ...],
+    calendar: tuple[date, ...],
+    dependencies: ReferencePreparationDependencies,
+    report: Callable[[ProgressMessage], None] | None,
+) -> tuple[IndustryVersionPort, ...]:
     _report(report, "当前行业", "开始准备，完成后继续下载", source=dependencies.sources.industry, state="开始")
     try:
         industries = dependencies.industries(observed_at, eligible, calendar)
@@ -105,20 +143,7 @@ def PrepareReference(
             source=dependencies.sources.industry,
             state="完成",
         )
-    completed_at = max(observed_at, *(item.received_at for item in industries)) if industries else observed_at
-    reference = PreparedReference(
-        population,
-        evidence,
-        completed_at,
-        calendar,
-        industries[0].data_version if industries else None,
-    )
-    if dependencies.cancelled():
-        raise RuntimeError("reference_preparation_cancelled")
-    _report(report, "参考发布", "开始保存证券、ST资格及交易日历", source="本地", state="开始")
-    dependencies.publish(reference, source_evidence)
-    _report(report, "参考发布", "保存证券、ST资格及交易日历", ProgressLevel.SUCCESS, source="本地", state="完成")
-    return reference
+    return industries
 
 
 def _report(
@@ -140,5 +165,5 @@ def _report(
 __all__ = [
     "IndustryDatabaseIncompatibleError",
     "IndustryVersionPort", "PrepareReference", "ReferenceDatabaseIncompatibleError", "ReferencePreparationDependencies",
-    "ReferencePreparationSources",
+    "ReferencePreparationSources", "ReferenceStEvidenceChangedError",
 ]

@@ -7,7 +7,7 @@ from typing import cast
 import pytest
 
 from tests.helpers.download.history.baostock_gateway import _Result
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_sync import HistorySyncProgress
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture as HistorySyncConfiguration
 from trader.download.infra.baostock_gateway import BaoStockRowResult
@@ -97,7 +97,7 @@ def test_price_attempt_deadline_survives_pages_but_resets_for_each_retry(tmp_pat
 
     monkeypatch.setattr(supplier, "_request_once", request)
     monkeypatch.setattr(supplier, "close", lambda: None)
-    security = BaoStockSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "fixture")
+    security = ListedSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "fixture")
     with pytest.raises(RuntimeError, match="supplier_price_total_timeout") as caught:
         supplier.fetch_code(security, (date(2026, 10, 9),))
     assert [number for number, _, _ in attempts] == [1, 2, 3, 4]
@@ -187,8 +187,8 @@ def test_price_poll_deadline_stops_pages_and_allows_next_stock(tmp_path, monkeyp
     starts = []
     processes = []
     days = (date(2026, 10, 9),)
-    security = BaoStockSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "fixture")
-    next_security = BaoStockSecurity("600002", "fixture", "main", date(2000, 1, 1), None, "fixture")
+    security = ListedSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "fixture")
+    next_security = ListedSecurity("600002", "fixture", "main", date(2000, 1, 1), None, "fixture")
     vendor_lock = ProcessLock(tmp_path / "vendor.lock")
     supplier = BaoStockHistorySupplier(
         HistorySyncConfiguration(history_root=tmp_path / "history", reference_root=tmp_path / "reference", supplier_retries=3),
@@ -408,7 +408,7 @@ def test_supplier_keeps_context_and_price_request_policies_separate(tmp_path, mo
     monkeypatch.setattr(supplier, "_request_once", fail)
     with pytest.raises(RuntimeError, match="supplier_failed"):
         supplier.load_context(date(2026, 10, 9), 2000, universe=())
-    security = BaoStockSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "fixture")
+    security = ListedSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "fixture")
     with pytest.raises(RuntimeError, match="supplier_failed"):
         supplier.fetch_code(security, (date(2026, 10, 9),))
 
@@ -434,7 +434,7 @@ def test_price_timeout_restarts_session_with_bounded_retries(tmp_path, monkeypat
     ), failures=lambda context, exc: failures.append((context, str(exc))), monotonic=clock, sleep=clock.sleep,
        price_total_seconds=45.0, progress=recorder)
     attempts, starts, closes = [], [], []
-    security = BaoStockSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "fixture")
+    security = ListedSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "fixture")
     days = (date(2026, 10, 9),)
 
     def request(command, state, attempt, timeout):
@@ -482,7 +482,7 @@ def test_late_success_is_discarded_before_retrying_with_a_fresh_price_deadline(t
 
     clock = _Clock()
     attempts, failures, closes = [], [], []
-    security = BaoStockSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "fixture")
+    security = ListedSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "fixture")
     days = (date(2026, 10, 9),)
     late, valid = _download(security.code, days, 1), _download(security.code, days, 2)
     supplier = BaoStockHistorySupplier(
@@ -527,7 +527,7 @@ def test_price_retry_backoff_is_cancelled_without_starting_another_attempt(tmp_p
 
     monkeypatch.setattr(supplier, "_request_once", fail)
     monkeypatch.setattr(supplier, "close", lambda: None)
-    security = BaoStockSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "fixture")
+    security = ListedSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "fixture")
     with pytest.raises(RuntimeError, match="supplier_cancelled"):
         supplier.fetch_code(security, (date(2026, 10, 9),))
     assert attempts == [1] and clock.value == pytest.approx(0.2)
@@ -633,7 +633,7 @@ def test_price_failure_restarts_only_an_unhealthy_supplier_session(
 
     monkeypatch.setattr(supplier, "_request_once", fail)
     monkeypatch.setattr(supplier, "close", close)
-    security = BaoStockSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "fixture")
+    security = ListedSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "fixture")
 
     with pytest.raises(RuntimeError, match="query"):
         supplier.fetch_code(security, (date(2026, 10, 9),))
@@ -656,7 +656,7 @@ def test_worker_context_keeps_official_universe_without_querying_baostock_indust
     from trader.download.infra import baostock_sync_supplier as supplier_module
 
     dates = (date(2026, 10, 8), date(2026, 10, 9))
-    universe = (BaoStockSecurity("302132", "fixture", "chinext", dates[0], None, "exchange_security_master"),)
+    universe = (ListedSecurity("302132", "fixture", "chinext", dates[0], None, "exchange_security_master"),)
     calls: list[str] = []
 
     class Sdk(_Sdk):

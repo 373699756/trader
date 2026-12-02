@@ -6,6 +6,7 @@ import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal
 
 from trader.recommendation.application.ports.outcomes import (
     OutcomeEvidenceConflictError,
@@ -21,13 +22,16 @@ from trader.recommendation.domain.outcomes.evaluation import CanonicalOutcomeEva
 from trader.recommendation.domain.outcomes.models import BenchmarkConstituentReturn, BenchmarkReturn, OutcomeHorizons
 
 
+_BenchmarkStatus = Literal["existing", "recorded", "pending"]
+
+
 @dataclass(frozen=True)
 class SettlementResult:
     target_count: int
     outcome_count: int
     completed_count: int
     retryable_count: int
-    benchmark_recorded: bool
+    benchmark_status: _BenchmarkStatus
 
 
 class OutcomeSettlementService:
@@ -52,17 +56,21 @@ class OutcomeSettlementService:
 
     def settle(self, now: datetime, market_features: Sequence[FeatureSnapshot]) -> SettlementResult:
         local = ShanghaiNow(now)
-        known = self._targets.benchmark_return(local.date().isoformat())
-        benchmark = self._equal_weight_benchmark(local.date().isoformat(), market_features) if known is None else None
-        if benchmark is not None:
-            self._writer.record_benchmark_return(benchmark, observed_at=now)
+        current_date = local.date().isoformat()
+        benchmark_status: _BenchmarkStatus = "existing"
+        if self._targets.benchmark_return(current_date) is None:
+            benchmark = self._equal_weight_benchmark(current_date, market_features)
+            if benchmark is None:
+                benchmark_status = "pending"
+            else:
+                self._writer.record_benchmark_return(benchmark, observed_at=now)
+                benchmark_status = "recorded"
         targets = tuple(self._targets.pending_outcome_targets(limit=self._target_limit))
         if not targets:
-            return SettlementResult(0, 0, 0, 0, benchmark is not None)
+            return SettlementResult(0, 0, 0, 0, benchmark_status)
         codes = tuple(dict.fromkeys(target.stock_code for target in targets))
         histories = self._market_data.read_outcome_bars(codes, now)
         outcomes = []
-        current_date = local.date().isoformat()
         for target in targets:
             elapsed = self._session_distance(target.recommend_date, current_date)
             if elapsed is None:
@@ -98,7 +106,7 @@ class OutcomeSettlementService:
             len(outcomes),
             sum(item.status == "complete" for item in outcomes),
             sum(item.is_retryable for item in outcomes),
-            benchmark is not None,
+            benchmark_status,
         )
 
     def _equal_weight_benchmark(
@@ -160,6 +168,8 @@ class OutcomeSettlementAdapter:
             raise SettlementUnavailableError("settlement_evidence_conflict") from exc
         if result.retryable_count:
             raise SettlementUnavailableError("settlement_outcomes_incomplete")
+        if result.benchmark_status == "pending":
+            raise SettlementUnavailableError("settlement_inputs_pending")
 
 
 __all__ = [

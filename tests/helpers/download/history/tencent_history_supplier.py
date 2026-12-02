@@ -2,13 +2,13 @@ from __future__ import annotations
 import json
 from datetime import date, timedelta
 from tests.helpers.download.qfq import QFQ_TENCENT_OPTIONS
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.tencent_qfq_supplier import TencentQfqDependencies, TencentQfqSupplier
 from trader.infra.http_contracts import HttpTimeout
 
 DAY = date(2026, 10, 9)
 
-SECURITY = BaoStockSecurity("600001", "fixture", "main", date(2020, 1, 1), None, "fixture")
+SECURITY = ListedSecurity("600001", "fixture", "main", date(2020, 1, 1), None, "fixture")
 
 ROW = [DAY.isoformat(), "10", "10.5", "11", "9.5", "100", {}, "1.2", "20", "0", "0"]
 

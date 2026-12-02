@@ -18,7 +18,7 @@ import pytest
 
 from scripts.download.history.history_fallback import FallbackHistoryClient
 from tests.helpers.shared.reference_fixtures import PreparedFixture
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra import tushare_records as tushare_records_module
 from trader.download.infra.exchange_security_master import ExchangeSecurityMasterClient
 from tests.helpers.download.market_client import TushareClientFixture as TushareClient
@@ -309,7 +309,7 @@ def _service(
         # Explicit fixture population; the production reader never derives references from quotes.
         population = (
             tuple(
-                BaoStockSecurity(
+                ListedSecurity(
                     q.code,
                     q.name,
                     "star" if q.code.startswith("688") else "chinext" if q.code.startswith(("300", "301")) else "main",

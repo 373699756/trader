@@ -3,11 +3,13 @@ from __future__ import annotations
 from tests.helpers.shared.configuration import SqlitePolicyFixture
 
 import threading
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
+from tests.helpers.recommendation.publication.freeze_identity import freeze
 from tests.helpers.recommendation.runtime.scheduler import (
     DataRefresh,
     FixedClock,
@@ -21,6 +23,7 @@ from tests.helpers.recommendation.runtime.scheduler import (
 )
 from trader.infra.shutdown import ShutdownDeadline
 from trader.infra.workers import BoundedExecutor
+from trader.recommendation.application.outcome_settlement import OutcomeSettlementAdapter, OutcomeSettlementService
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
 from trader.recommendation.application.pipeline.freeze_publish.freeze_coordinator import (
     FreezeRuntimeIdentity,
@@ -39,8 +42,11 @@ from trader.recommendation.application.runtime.cadence import PipelineTask, Sche
 from trader.recommendation.application.runtime.runtime_dependencies import RuntimeDependencies
 from trader.recommendation.application.runtime.schedule import SHANGHAI, SchedulePoint
 from trader.recommendation.application.runtime.scheduler_runtime import SchedulerRuntime
+from trader.recommendation.domain.outcomes.models import BenchmarkReturn
+from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, FormalScoredFreeze
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
+from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
 
 WAIT_IDLE_SECONDS = 10.0
 
@@ -136,6 +142,7 @@ def test_close_recovery_retries_downstream_without_recollecting(tmp_path: Path, 
             assert settlement.calls == []
         if failure in {"commit", "commit_after"}:
             assert index.is_sealed(Strategy.TOMORROW, at.date())
+            assert (Strategy.TOMORROW.value, "seal:persistence_failed") in runtime.status().strategy_error_codes
         before = tuple(builds)
         clock.current = at + timedelta(milliseconds=999)
         runtime.submit_due(clock.current)
@@ -269,30 +276,7 @@ def test_close_receipt_lifetime_and_fast_handoff(tmp_path: Path, monkeypatch, tr
         )
         for strategy in (Strategy.TOMORROW, Strategy.D25)
     )
-    runtime = SchedulerRuntime(
-        RuntimeDependencies(
-            control_pool=BoundedExecutor(
-                worker_count=2,
-                urgent_worker_count=1,
-                queue_capacity=4,
-                thread_name_prefix="test-control",
-            ),
-            clock=clock,
-            calendar=TradingCalendar(),
-            cadence=cadence,
-            data=data,
-            freezes=Freezes(),
-            reviews=SharedReviews(),
-            index=index,
-            observer=AsyncFreezeObserver((), capacity=4, thread_name="test-close-transition"),
-            sealing=FreezeAdapter(*freezers),
-            settlement=settlement,
-            research_factory=noop_research_factory,
-            publish_freeze=lambda _event: None,
-        ),
-        config_version="runtime-current",
-        shutdown_timeout_seconds=2.0,
-    )
+    runtime = _close_runtime(clock, cadence, index, FreezeAdapter(*freezers), settlement, data)
     if transition == "fast_handoff":
         lane = runtime._task_lanes[PipelineTask.CLOSE_QUOTES]  # noqa: SLF001
         offer = lane.offer
@@ -335,3 +319,190 @@ def test_close_receipt_lifetime_and_fast_handoff(tmp_path: Path, monkeypatch, tr
         assert len(settlement.calls) == expected
     finally:
         runtime.stop(ShutdownDeadline.start(2))
+
+
+def _close_runtime(
+    clock, cadence, index, sealing, settlement, data, *, formal_strategies=frozenset({Strategy.TOMORROW, Strategy.D25}),
+):
+    return SchedulerRuntime(
+        RuntimeDependencies(
+            control_pool=BoundedExecutor(
+                worker_count=2,
+                urgent_worker_count=1,
+                queue_capacity=4,
+                thread_name_prefix="test-control",
+            ),
+            clock=clock,
+            calendar=TradingCalendar(),
+            cadence=cadence,
+            data=data,
+            freezes=Freezes(),
+            reviews=SharedReviews(),
+            index=index,
+            observer=AsyncFreezeObserver((), capacity=4, thread_name="test-close-transition"),
+            sealing=sealing,
+            settlement=settlement,
+            formal_freeze_strategies=formal_strategies,
+            research_factory=noop_research_factory,
+            publish_freeze=lambda _event: None,
+        ),
+        config_version="runtime-current",
+        shutdown_timeout_seconds=2.0,
+    )
+
+
+@pytest.mark.parametrize("scenario", ("missing", "eligible", "shadow", "restore_conflict"))
+def test_freeze_point_follows_formal_record_and_preserves_close_recovery(tmp_path, scenario):
+    close = datetime(2026, 8, 11, 15, 0, tzinfo=SHANGHAI)
+    clock, index = FixedClock(close), UnifiedFreezeIndex()
+    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records.initialize()
+    tomorrow, d25 = Strategy.TOMORROW, Strategy.D25
+    original = CommittedFreezeRecord(FormalScoredFreeze(freeze(d25)), close, "scheduled")
+    records.commit(original)
+    if scenario == "eligible":
+        assert index.publish(freeze(tomorrow), expected_version=None).accepted
+    if scenario == "restore_conflict":
+        records.commit(CommittedFreezeRecord(FormalScoredFreeze(freeze(tomorrow)), close, "scheduled"))
+        other = CommittedFreezeRecord(FormalScoredFreeze(freeze(tomorrow, sequence=3)), close, "scheduled")
+        assert index.restore_formal(other)
+    sealing = FreezeAdapter(*(
+        ScoredFreezeCoordinator(
+            index, records, clock, runtime_identity=FreezeRuntimeIdentity("config-current", "strategy-current"),
+            strategy=strategy, production_authority=strategy is d25 or scenario != "shadow",
+        )
+        for strategy in (tomorrow, d25)
+    ))
+    settlement, data = Settlement(), DataRefresh()
+    runtime = _close_runtime(
+        clock, _cadence(close - timedelta(seconds=1)), index, sealing, settlement, data,
+        formal_strategies=frozenset({d25} if scenario == "shadow" else {tomorrow, d25}),
+    )
+    key = SchedulePointKey(close.date().isoformat(), SchedulePoint.AFTERNOON_FREEZE, tomorrow.value)
+    runtime.start()
+    try:
+        runtime.submit_due(close)
+        assert runtime.wait_idle(WAIT_IDLE_SECONDS)
+        status = runtime.status()
+        assert index.snapshot(d25).formal == records.load(d25, close.date()) == original
+        assert status.freeze_completed_count == (2 if scenario == "eligible" else 1)
+        if scenario == "missing":
+            assert status.cadence.schedule_points[key].status is SchedulePointStatus.MISSED
+            assert (tomorrow.value, "seal:no_eligible_freeze") in status.strategy_error_codes
+            assert records.load(tomorrow, close.date()) is None
+            clock.current += timedelta(seconds=1)
+            runtime.submit_due(clock.current)
+            assert runtime.wait_idle(WAIT_IDLE_SECONDS)
+            restored = records.load(tomorrow, close.date())
+            assert restored is not None and restored.commit_kind == "close_fallback"
+            assert index.snapshot(tomorrow).formal == restored
+            assert index.snapshot(d25).formal == original
+        elif scenario == "restore_conflict":
+            assert status.cadence.schedule_points[key].status is SchedulePointStatus.RETRY_WAIT
+            assert (tomorrow.value, "seal:index_restore_conflict") in status.strategy_error_codes
+            assert index.snapshot(tomorrow).formal == other
+            assert records.load(tomorrow, close.date()).freeze.sequence == 1
+        else:
+            assert status.cadence.schedule_points[key].status is SchedulePointStatus.COMPLETED
+            assert status.seal_failure_count == 0
+            record = records.load(tomorrow, close.date())
+            if scenario == "eligible":
+                assert record is not None and record.commit_kind == "scheduled"
+            else:
+                assert record is None and index.snapshot(tomorrow).formal is None
+                clock.current = close + timedelta(minutes=10)
+                runtime.submit_due(clock.current)
+                assert runtime.wait_idle(WAIT_IDLE_SECONDS)
+                assert settlement.calls == [clock.current]
+                assert not any(req.strategy is tomorrow and req.phase == "close_fallback" for req in data.requests)
+    finally:
+        assert runtime.stop(ShutdownDeadline.start(2)).completed
+
+
+@pytest.mark.parametrize("has_shadow_snapshot", (False, True))
+def test_after_close_start_settles_with_shadow_head(has_shadow_snapshot):
+    at = datetime(2026, 8, 11, 15, 10, tzinfo=SHANGHAI)
+    clock, index = FixedClock(at), UnifiedFreezeIndex()
+    tomorrow, d25 = Strategy.TOMORROW, Strategy.D25
+    formal = CommittedFreezeRecord(FormalScoredFreeze(freeze(d25)), at, "scheduled")
+    assert index.restore_formal(formal)
+    if has_shadow_snapshot:
+        source = freeze(tomorrow)
+        versions = (*source.input_versions, ("execution_mode", "shadow"), ("production_authority", "false"))
+        shadow = replace(source, items=(), input_versions=versions)
+        assert index.publish(shadow, expected_version=None).accepted
+    data, settlement, sealing = DataRefresh(), Settlement(), Sealing(index)
+    runtime = _close_runtime(
+        clock, _cadence(at), index, sealing, settlement, data,
+        formal_strategies=frozenset({tomorrow, d25} if has_shadow_snapshot else {d25}),
+    )
+    runtime.start()
+    try:
+        for _ in range(3):
+            runtime.submit_due(clock.current)
+            assert runtime.wait_idle(WAIT_IDLE_SECONDS)
+            clock.current += timedelta(seconds=10)
+        assert len(settlement.calls) == 1
+        assert not sealing.close_fallback_calls
+        assert not any(req.strategy is tomorrow and req.phase == "close_fallback" for req in data.requests)
+        assert index.snapshot(tomorrow).formal is None
+        assert index.snapshot(d25).formal == formal
+    finally:
+        assert runtime.stop(ShutdownDeadline.start(2)).completed
+
+
+@pytest.mark.parametrize("existing", (False, True))
+def test_close_settlement_waits_for_benchmark_independently_of_due_targets(tmp_path, application_feature_factory, existing):
+    at = datetime(2026, 8, 11, 15, 10, tzinfo=SHANGHAI)
+    clock, index = FixedClock(at), UnifiedFreezeIndex()
+    policy = SqlitePolicyFixture()
+    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=policy)
+    records.initialize()
+    evidence = SQLiteOutcomeEvidenceIndex(tmp_path, records, sqlite_policy=policy)
+    trade_date = at.date().isoformat()
+    if existing:
+        evidence.record_benchmark_return(BenchmarkReturn(trade_date, 1.25), observed_at=at)
+
+    class ClosingMarket:
+        def __init__(self):
+            self.fetch_count = 0
+
+        def fetch_market_features(self, observed_at, *, force):
+            self.fetch_count += 1
+            assert force and not existing
+            quoted_at = at.replace(hour=14, minute=59) if self.fetch_count <= 2 else observed_at
+            return (application_feature_factory("600001", quoted_at),)
+
+        def read_outcome_bars(self, codes, observed_at):
+            pytest.fail("no frozen outcome targets in this evidence store")
+
+    market = ClosingMarket()
+    settlement = OutcomeSettlementAdapter(
+        market,
+        OutcomeSettlementService(market, evidence, evidence, session_distance=lambda start, end: 0),
+    )
+    runtime = _close_runtime(clock, _cadence(at), index, Sealing(index), settlement, DataRefresh())
+    key = SchedulePointKey(trade_date, SchedulePoint.CLOSE_QUOTES, "-")
+    runtime.start()
+    try:
+        runtime.submit_due(at)
+        assert runtime.wait_idle(WAIT_IDLE_SECONDS)
+        for attempt in range(1, 2 if existing else 4):
+            clock.current += timedelta(seconds=10)
+            runtime.submit_due(clock.current)
+            assert runtime.wait_idle(WAIT_IDLE_SECONDS)
+            if not existing and attempt < 3:
+                status = runtime.status()
+                assert status.cadence.schedule_points[key].status is SchedulePointStatus.RETRY_WAIT
+                assert status.settlement_completed_count == 0
+                assert status.recent_errors[-1].code == "settlement:settlement_inputs_pending"
+                assert evidence.benchmark_return(trade_date) is None
+        assert runtime.status().cadence.schedule_points[key].status is SchedulePointStatus.COMPLETED
+        clock.current += timedelta(seconds=10)
+        runtime.submit_due(clock.current)
+        assert runtime.wait_idle(WAIT_IDLE_SECONDS)
+        assert runtime.status().settlement_completed_count == 1
+        assert market.fetch_count == (0 if existing else 3)
+        assert evidence.benchmark_return(trade_date) == BenchmarkReturn(trade_date, 1.25 if existing else 3.0)
+    finally:
+        assert runtime.stop(ShutdownDeadline.start(2)).completed

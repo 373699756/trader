@@ -22,7 +22,7 @@ from trader.download.application.qfq_download_progress import (
     QfqFailureCode,
     QfqStockFeedback,
 )
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_sync import HistorySupplierContext
 from trader.download.domain.history_supplier_failure import HistorySupplierPendingError
 from trader.download.domain.history_price_qualification import QualifyReplacementWindow, RetainTencentRawFacts
@@ -121,16 +121,16 @@ class QfqWindowPort(Protocol):
 class QfqSupplierPort(Protocol):
     def load_qfq_context(self, as_of: date, sessions: int) -> HistorySupplierContext: ...
 
-    def fetch_window(self, security: BaoStockSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudget | None = None) -> PublishedHistoryWindow: ...
+    def fetch_window(self, security: ListedSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudget | None = None) -> PublishedHistoryWindow: ...
 
 
 class QfqRepairSupplierPort(Protocol):
-    def fetch_baostock_window(self, security: BaoStockSecurity, dates: tuple[date, ...]) -> PublishedHistoryWindow: ...
+    def fetch_baostock_window(self, security: ListedSecurity, dates: tuple[date, ...]) -> PublishedHistoryWindow: ...
 
 
 @dataclass(frozen=True)
 class _DownloadPlan:
-    security: BaoStockSecurity
+    security: ListedSecurity
     dates: tuple[date, ...]
     reuse_previous: bool
     observed_on: date
@@ -144,7 +144,7 @@ class _DownloadPlan:
 
 @dataclass(frozen=True)
 class _DownloadJob:
-    security: BaoStockSecurity
+    security: ListedSecurity
     dates: tuple[date, ...]
     previous: PublishedHistoryWindow
     source: str
@@ -544,7 +544,7 @@ class UpdateQfqWindows:
 
     def _prepare_plan(
         self,
-        security: BaoStockSecurity,
+        security: ListedSecurity,
         dates: tuple[date, ...],
         progress: QfqDownloadProgress,
         planning: QfqPlanningSnapshot,
@@ -953,7 +953,7 @@ class UpdateQfqWindows:
         checked_dates = tuple(day for day in observed_dates if day not in retained_confirmed)
         return _DownloadedWindow(window, self._observed_nontrading(window, job.source, job.observed_on, previous=job.nontrading, observed_dates=checked_dates))
 
-    def _fetch(self, security: BaoStockSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudget | None = None) -> PublishedHistoryWindow:
+    def _fetch(self, security: ListedSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudget | None = None) -> PublishedHistoryWindow:
         if self.cancel_requested():
             raise RuntimeError("qfq cancelled")
         window = self.supplier.fetch_window(security, dates, request_budget=request_budget) if request_budget is not None else self.supplier.fetch_window(security, dates)
@@ -994,6 +994,6 @@ class UpdateQfqWindows:
         return tuple(result)
 
     @staticmethod
-    def _validate_window(security: BaoStockSecurity, dates: tuple[date, ...], window: PublishedHistoryWindow) -> None:
+    def _validate_window(security: ListedSecurity, dates: tuple[date, ...], window: PublishedHistoryWindow) -> None:
         if window.code != security.code or tuple(cell.trade_date for cell in window.cells) != dates:
             raise RuntimeError("qfq_window_identity_or_calendar_invalid")

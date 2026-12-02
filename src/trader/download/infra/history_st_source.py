@@ -12,7 +12,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import date
 
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.history_sync import HistoryStCheckFailure, HistoryStCheckProgress, HistoryStEligibilitySummary
 from trader.download.domain.security_eligibility import IsMissingNameHistory, IsStSecurityName
@@ -74,7 +74,7 @@ class HistoryStNameSource:
         self._monotonic, self._sleep = monotonic, sleeper
         self._observed: tuple[HistoryStEvidence, ...] = ()
 
-    def fetch(self, universe: tuple[BaoStockSecurity, ...], as_of: date) -> tuple[HistoryStEvidence, ...]:
+    def fetch(self, universe: tuple[ListedSecurity, ...], as_of: date) -> tuple[HistoryStEvidence, ...]:
         self._check_cancel()
         self._observed = self._index.read_st()
         evidence = {item.code: item for item in self._observed}
@@ -130,7 +130,7 @@ class HistoryStNameSource:
 
     def _fill_checks(
         self,
-        pending: tuple[BaoStockSecurity, ...],
+        pending: tuple[ListedSecurity, ...],
         next_security: int,
         futures: dict[Future[_StCheckResult], str],
         as_of: date,
@@ -168,7 +168,7 @@ class HistoryStNameSource:
 
     @staticmethod
     def _summary(
-        universe: tuple[BaoStockSecurity, ...], evidence: dict[str, HistoryStEvidence]
+        universe: tuple[ListedSecurity, ...], evidence: dict[str, HistoryStEvidence]
     ) -> HistoryStEligibilitySummary:
         current = tuple(evidence[item.code] for item in universe)
         return HistoryStEligibilitySummary(

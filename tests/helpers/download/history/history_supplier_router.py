@@ -7,8 +7,8 @@ from trader.download.domain.baostock_daily import (
     BaoStockCodeBatch,
     BaoStockCodeDownload,
     BaoStockDailyFact,
-    BaoStockSecurity,
 )
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryCell, PublishedHistoryWindow
 from trader.download.infra.history_supplier_router import HistorySupplierRouter
@@ -67,9 +67,9 @@ class StSource:
         return tuple(HistoryStEvidence(item.code, as_of, "clear") for item in universe)
 
 
-def _current_universe(*codes: str) -> tuple[BaoStockSecurity, ...]:
+def _current_universe(*codes: str) -> tuple[ListedSecurity, ...]:
     return tuple(
-        BaoStockSecurity(
+        ListedSecurity(
             code,
             code,
             "chinext" if code.startswith(("300", "301", "302")) else "main",
@@ -84,7 +84,7 @@ def _current_universe(*codes: str) -> tuple[BaoStockSecurity, ...]:
 def _router(
     baseline: Baseline,
     prices: Prices,
-    universe: tuple[BaoStockSecurity, ...] | None = None,
+    universe: tuple[ListedSecurity, ...] | None = None,
 ) -> HistorySupplierRouter:
     selected = universe or _current_universe("600001", "600002")
     prices.dates = baseline.dates

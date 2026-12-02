@@ -5,7 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockDailyCell, BaoStockDailySpec, BaoStockSecurity
+from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockDailyCell, BaoStockDailySpec
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryCell, PublishedHistoryWindow
 
 from trader.download.infra.baostock_gateway import BaoStockRowGateway, ParseBaoStockDailySide, QfqSourceWindows, ReadBaoStockResultRows
@@ -33,7 +34,7 @@ def test_sparse_sdk_range_projects_prices_and_facts_to_the_same_dates():
     gateway = BaoStockRowGateway(sdk, python_version="fixture", dependency_versions=())
     result = gateway.fetch_code_download(
         BaoStockDailySpec(sessions=2, source_cutoff=dates[-1]),
-        BaoStockSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "fixture"),
+        ListedSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "fixture"),
         BaoStockCalendar(dates),
     )
     assert tuple(cell.trade_date for cell in result.batch.cells) == dates
@@ -46,7 +47,7 @@ def test_sparse_sdk_range_projects_prices_and_facts_to_the_same_dates():
 def test_sparse_cross_year_queries_are_bounded_and_dense_history_is_not_fragmented():
     sdk = SparseRangeSdk()
     gateway = BaoStockRowGateway(sdk, python_version="fixture", dependency_versions=())
-    security = BaoStockSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "fixture")
+    security = ListedSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "fixture")
     dates = (date(2018, 9, 8), date(2026, 9, 10))
     result = gateway.fetch_code_download(
         BaoStockDailySpec(sessions=2, source_cutoff=dates[-1]), security, BaoStockCalendar(dates)
@@ -78,7 +79,7 @@ def test_sparse_projection_does_not_hide_genuinely_out_of_range_rows():
     with pytest.raises(RuntimeError, match="supplier_daily_window_conflict"):
         gateway.fetch_code_download(
             BaoStockDailySpec(sessions=2, source_cutoff=dates[-1]),
-            BaoStockSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "fixture"),
+            ListedSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "fixture"),
             BaoStockCalendar(dates),
         )
 
@@ -195,7 +196,7 @@ def test_gateway_uses_real_historical_code_for_qfq_before_code_identity_change()
     gateway = BaoStockRowGateway(sdk, python_version="3.14.0")
     spec = BaoStockDailySpec(sessions=2)
     calendar = BaoStockCalendar((date(2019, 6, 5), date(2019, 6, 6)))
-    security = BaoStockSecurity("001914", "招商积余", "main", date(1994, 9, 28), None, "fixture")
+    security = ListedSecurity("001914", "招商积余", "main", date(1994, 9, 28), None, "fixture")
 
     batch = gateway.fetch_code_download(spec, security, calendar).batch
 

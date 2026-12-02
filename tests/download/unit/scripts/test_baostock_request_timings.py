@@ -122,7 +122,7 @@ def test_production_probe_uses_real_typed_supplier_boundary_and_isolated_paths(
 ) -> None:
     from types import SimpleNamespace
 
-    from trader.download.domain.baostock_daily import BaoStockSecurity
+    from trader.download.domain.security_master import ListedSecurity
     from trader.download.infra import baostock_sync_supplier, download_settings
 
     dates = (date(2026, 11, 5), date(2026, 11, 6))
@@ -147,7 +147,7 @@ def test_production_probe_uses_real_typed_supplier_boundary_and_isolated_paths(
 
         def load_context(self, as_of, sessions, *, universe):
             assert sessions == 2
-            assert all(isinstance(security, BaoStockSecurity) for security in universe)
+            assert all(isinstance(security, ListedSecurity) for security in universe)
             calls.append("calendar")
             return SimpleNamespace(calendar=SimpleNamespace(open_dates=dates))
 

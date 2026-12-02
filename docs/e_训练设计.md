@@ -79,6 +79,8 @@ Tomorrow在打开历史、准备模型、构建样本、拟合、校准、验证
 
 ### 3.1 原始历史与参考
 
+Tomorrow 和 D25 在正常训练入口持有历史输入锁，通过下载侧的正式快照读取器核验 `catalog.sqlite3.sha256`，并核对当前发布序号及其绑定的快照。联合训练在同一次持锁作业内复用本次验读结果。缺少封签、摘要不符或指针与快照不一致时，训练在拟合前报告 `history_manifest_unavailable`，保留 `history_control_invalid` 原因。年度价格分区按其各自的读取合同验读。
+
 数据库：`data/history/catalog.sqlite3` 保存发布/日历/总体身份，年度 `data/history/prices_<year>.sqlite3` 的 `daily_price_revision`、`daily_price_observation` 提供对应版本价格；行业从 `data/metadata/industry.sqlite3` 的最新有效完整发布只读固定，不再使用历史发布绑定的行业区间。`HistoryTrainingRow`、`HistoryTrainingPoint` 是读取后形成的程序对象，不是数据库表名。路径以 `config/runtime.json` 的 `data_dir=data` 举例。
 
 | 数据库/对象 | 字段 | 中文意思及训练作用 |
@@ -521,6 +523,8 @@ P53候选仅由既有`training_alignment`worker的`--scheduling-candidate`显式
 C后台可在原内部worker命令追加`--scheduling-candidate fixed|long_task_first|borrowing --scheduling-evidence <证据>`，其它历史、四档、样本复用与工件复用参数沿用[第9.1节](#91-三种负载与可复用的测量入口)。HDD/SSD需各自比较全作业关键路径、数值/质量、资源峰值与取消收尾；实际执行哪台PC及暂停条件统一按g第4.5节，不因一台待验阻塞另一台。单个fixture或单档回归不签四档性能。当前只有隔离候选与功能证据，production_enabled/performance_evidence保持false；C后台达标后，C沿原P53记录完成唯一生产owner及全部消费者的原子切换。
 
 ## 7. 缓存、复用、检查与工件发布
+
+Tomorrow 的轻量发布观察与启动加载共用本档拟合设置和训练合同摘要判定。观察只读取有界元数据。发布锁忙时等待下次观察，合同不符时提示重新训练，合同有效且磁盘出现新模型时提示重启采用。
 
 正常复用检查当前结构、字段、维度、封存元数据和身份，不重算下载全库内容或每次做整文件摘要。完整内容审计单独显式运行。训练、早停、校准、评价的隔离、标签成熟、特征顺序和目标对齐必须保留。
 

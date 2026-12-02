@@ -44,6 +44,7 @@ from trader.training.infra.d25.v1 import models as v1_models
 from trader.training.infra.research.close_return.v3_contracts import V3_TRAINING_PROFILE
 from trader.training.infra.history.history_training_due import PublishedTrainingState
 from trader.training.infra.history.profile_inspection import StartupProfileInspections
+from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
 from trader.training.infra.d25.artifact import (
     D25ProbabilityArtifact, D25ProbabilityBinding, LoadD25ScoringProfile, StageD25Probability,
 )
@@ -169,6 +170,7 @@ def test_production_observation_tracks_probability_changes_and_absence_without_r
         return PublishedTrainingState(
             tmp_path / "history", tmp_path, publications, owned_profile="v3", d25_only=True,
             prediction_targets=LoadPredictionTargets(RuntimeSettingsFixture().strategy_config_path),
+            tomorrow_settings=LoadTomorrowFitSettings(RuntimeSettingsFixture().project_root, "v3"),
             maintenance_path=tmp_path / "maintenance.sqlite3", load_expectation=HistoryTrainingExpectationFixture,
             wall_clock=lambda: datetime(2026, 11, 25, tzinfo=ZoneInfo("Asia/Shanghai")), sqlite_policy=SqlitePolicyFixture(),
         )
@@ -234,6 +236,7 @@ def test_tomorrow_observation_uses_the_loaded_target_and_keeps_startup_model(tmp
     state = PublishedTrainingState(
         tmp_path / "history", tmp_path, (loaded.publication,), owned_profile="v3", d25_only=True,
         prediction_targets=LoadPredictionTargets(RuntimeSettingsFixture().strategy_config_path),
+        tomorrow_settings=LoadTomorrowFitSettings(project, "v3"),
         maintenance_path=tmp_path / "maintenance.sqlite3",
         load_expectation=HistoryTrainingExpectationFixture,
         wall_clock=lambda: datetime(2026, 11, 25, tzinfo=ZoneInfo("Asia/Shanghai")), sqlite_policy=SqlitePolicyFixture(),
@@ -242,9 +245,41 @@ def test_tomorrow_observation_uses_the_loaded_target_and_keeps_startup_model(tmp
     def head():
         return next(item for item in state.status() if item.owned and item.strategy is Strategy.TOMORROW)
     assert head().loaded == head().disk == loaded.publication and not head().restart_required
+    with ProfilePublicationLock(tmp_path / "v3"):
+        state.observe_publication(lambda: False)
+    assert head().disk == loaded.publication and head().publication_observation_failure == "publication_busy"
+    assert not head().restart_required
+    def metadata_only(path, *, maximum_bytes):
+        assert path.name == "metadata.json"
+        return ReadRegularFile(path, maximum_bytes=maximum_bytes)
+
+    monkeypatch.setattr("trader.training.infra.tomorrow.artifact.ReadRegularFile", metadata_only)
     changed = PublishTomorrowProbabilityModel(tmp_path, replace(artifact, calibration_intercept=0.1))
-    state.observe_publication(lambda: False)
+    with monkeypatch.context() as observation:
+        observation.setattr(
+            "trader.training.infra.tomorrow.settings.LaneTrainingImplementationIdentity",
+            lambda *_args: pytest.fail("a metadata poll must use the contract fixed at startup"),
+        )
+        state.observe_publication(lambda: False)
     assert head().loaded == loaded.publication and head().disk.model_hash == changed and head().restart_required
+    with ProfilePublicationLock(tmp_path / "v3"):
+        state.observe_publication(lambda: False)
+    assert head().disk.model_hash == changed and head().publication_observation_failure == "publication_busy"
+    assert not head().restart_required
+    settings = LoadTomorrowFitSettings(project, "v3")
+    stale = replace(settings, fit_dates=settings.fit_dates + 1)
+    PublishTomorrowProbabilityModel(tmp_path, replace(
+        artifact, fit_settings_hash=stale.fitting_identity, training_contract_hash=stale.identity,
+    ))
+    state.observe_publication(lambda: False)
+    assert head().loaded == loaded.publication and head().disk is None
+    assert head().publication_observation_failure == "tomorrow_probability_training_contract_mismatch"
+    assert not head().restart_required
+    state.refresh()
+    assert head().disk is None and not head().restart_required
+    PublishTomorrowProbabilityModel(tmp_path, artifact)
+    state.observe_publication(lambda: False)
+    assert head().disk == loaded.publication and head().publication_observation_failure is None
     PublishTomorrowProbabilityModel(tmp_path, replace(artifact, target=PredictionTarget(Strategy.TOMORROW, 600)))
     state.observe_publication(lambda: False)
     assert head().disk is None and head().restart_required

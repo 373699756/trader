@@ -11,7 +11,7 @@ from collections.abc import Callable, Generator, Iterator
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass, replace
 from datetime import date, datetime
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 from threading import Event
 from threadpoolctl import ThreadpoolController
@@ -20,6 +20,7 @@ from trader.download.domain.history_revision import HistoryTrainingRow
 from trader.download.domain.current_industry import CurrentIndustrySnapshot
 from trader.download.infra.history_control_index import HistoryMaintenanceLock
 from trader.download.infra.history_partition_repack import RequireHistoryRepackIdle
+from trader.download.infra.history_snapshot_inspection import LoadPublishedHistorySnapshot, PublishedHistoryLoader
 from trader.infra.settings import RuntimeSettings
 from trader.infra.settings.data_paths import DataPaths
 from trader.recommendation.domain.publication.models import Strategy
@@ -169,7 +170,7 @@ class SelectedTrainingAdapter:
         RequireHistoryRepackIdle(paths.history)
 
     def _fit_tomorrow(
-        self, request: SelectedTrainingRequest,
+        self, request: SelectedTrainingRequest, load_snapshot: PublishedHistoryLoader,
     ) -> tuple[tuple[TomorrowProbabilityProfileResult, ...], TomorrowHistoryReads]:
         if request.strategy is Strategy.D25 or isinstance(self.prediction_targets, CloseReturnResearchMode):
             return (), TomorrowHistoryReads()
@@ -186,7 +187,7 @@ class SelectedTrainingAdapter:
         opening = TrainingProgress("input_read", "started", 0, 1, strategy=Strategy.TOMORROW)
         for progress in progresses.values():
             progress.publish(opening)
-        history = OpenTomorrowHistoryInput(request.paths.history, sqlite_policy=self.sqlite_policy)
+        history = OpenTomorrowHistoryInput(request.paths.history, sqlite_policy=self.sqlite_policy, load_snapshot=load_snapshot)
         opened = TrainingProgress("input_read", "completed", 1, 1, strategy=Strategy.TOMORROW)
         for progress in progresses.values():
             progress.publish(opened)
@@ -200,7 +201,7 @@ class SelectedTrainingAdapter:
     def run_tomorrow_only(self) -> SelectedTrainingRun[SelectedProfileResult]:
         with ExitStack() as scope:
             self._hold_inputs(scope)
-            tomorrow, reads = self._fit_tomorrow(self.request)
+            tomorrow, reads = self._fit_tomorrow(self.request, LoadPublishedHistorySnapshot)
         return SelectedTrainingRun(
             (), reads.scans, reads.rows, tomorrow_scan_passes=reads.scans, tomorrow_rows_read=reads.rows,
             timing=self._measurements.snapshot(), tomorrow_probability=tomorrow,
@@ -218,7 +219,8 @@ class SelectedTrainingAdapter:
         scope = ExitStack()
         try:
             self._hold_inputs(scope)
-            tomorrow, reads = self._fit_tomorrow(request)
+            load_snapshot = cache(LoadPublishedHistorySnapshot)
+            tomorrow, reads = self._fit_tomorrow(request, load_snapshot)
             try:
                 industry = self.load_industry_snapshot(self.clock())
             except InterruptedError:
@@ -228,7 +230,7 @@ class SelectedTrainingAdapter:
                     raise SelectedD25IndustryUnavailable(tomorrow, reads.scans, reads.rows) from exc
                 raise
             history = SQLiteHistoryTrainingInputSnapshot.open(
-                paths.history, industry_snapshot=industry, sqlite_policy=self.sqlite_policy,
+                paths.history, industry_snapshot=industry, sqlite_policy=self.sqlite_policy, load_snapshot=load_snapshot,
             )
             factory = _TrainingTaskFactory(
                 request, history, scope, self._measurements, sqlite_policy=self.sqlite_policy,

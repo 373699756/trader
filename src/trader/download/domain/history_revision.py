@@ -7,11 +7,11 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from trader.download.domain.baostock_daily import (
-    BaoStockBoard,
     BaoStockCellStatus,
     BaoStockDailyCell,
     BaoStockTrainingRow,
 )
+from trader.download.domain.security_master import ListingBoard
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 
 MAX_HISTORY_TRAINING_WINDOW_SESSIONS = 251
@@ -20,7 +20,7 @@ MAX_HISTORY_TRAINING_WINDOW_SESSIONS = 251
 @dataclass(frozen=True)
 class HistoryRevision:
     first_seen_sequence: int
-    board: BaoStockBoard
+    board: ListingBoard
     cell: BaoStockDailyCell
     is_st: bool | None
     industry: str | None
@@ -142,7 +142,7 @@ class HistoryTrainingRow:
 
     code: str
     trade_date: date
-    board: BaoStockBoard
+    board: ListingBoard
     industry: str | None
     point: HistoryTrainingPoint | None
     cell_status: BaoStockCellStatus | None = None

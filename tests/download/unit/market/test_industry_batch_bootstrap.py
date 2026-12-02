@@ -10,7 +10,7 @@ import pytest
 from tests.helpers.shared.configuration import SqlitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader import bootstrap
-from trader.download.domain.baostock_daily import BaoStockSecurity
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.current_industry_publication import CurrentIndustryPublication
 from trader.download.application.sync_data import SyncTarget
 from trader.infra.disk_types import DiskKind, DiskMedium, DiskProfile
@@ -39,7 +39,7 @@ def test_reference_uses_hdd_batch_and_preserves_population_and_publication(
 
     def industry(
         self: CurrentIndustryPublication, at: datetime,
-        universe: tuple[BaoStockSecurity, ...], calendar: tuple[date, ...],
+        universe: tuple[ListedSecurity, ...], calendar: tuple[date, ...],
     ) -> tuple[SourceObservation, ...]:
         assert at == now and universe == reference.eligible_universe and calendar == reference.open_dates
         batches.append(self.source_batch_rows)

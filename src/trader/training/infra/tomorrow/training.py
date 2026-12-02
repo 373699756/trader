@@ -19,9 +19,10 @@ import lightgbm as lgb
 import numpy as np
 from numpy.typing import NDArray
 
-from trader.download.domain.history_control import HistoryPublishedControlState
 from trader.download.domain.history_revision import HistoryTrainingRow
-from trader.download.infra.history_control_index import HistoryControlError, HistoryControlIndex
+from trader.download.infra.history_snapshot_inspection import (
+    HistorySnapshotInspectionError, LoadPublishedHistorySnapshot, PublishedHistoryLoader, PublishedHistorySnapshot,
+)
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader, HistorySnapshotReadError
 from trader.infra.sqlite_policy import SqliteIoPolicy
 from trader.infra.serialization.canonical import ContentHash
@@ -143,7 +144,7 @@ class TomorrowHistoryReads:
 class TomorrowHistoryInput:
     """A price-only input pinned by the selected training operation's history lock."""
 
-    state: HistoryPublishedControlState
+    state: PublishedHistorySnapshot
     reader: HistorySnapshotReader
     reads: TomorrowHistoryReads = field(default_factory=TomorrowHistoryReads)
 
@@ -174,14 +175,13 @@ class TomorrowHistoryInput:
                 yield row
 
 
-def OpenTomorrowHistoryInput(root: Path, *, sqlite_policy: SqliteIoPolicy) -> TomorrowHistoryInput:
-    control = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=sqlite_policy)
+def OpenTomorrowHistoryInput(
+    root: Path, *, sqlite_policy: SqliteIoPolicy, load_snapshot: PublishedHistoryLoader = LoadPublishedHistorySnapshot,
+) -> TomorrowHistoryInput:
     try:
-        state = control.load_published_state()
-    except HistoryControlError as exc:
+        state = load_snapshot(root, sqlite_policy=sqlite_policy)
+    except HistorySnapshotInspectionError as exc:
         raise RuntimeError("history_manifest_unavailable") from exc
-    if state is None:
-        raise RuntimeError("history_manifest_unavailable")
     return TomorrowHistoryInput(state, HistorySnapshotReader(root, sqlite_policy=sqlite_policy))
 
 

@@ -4,7 +4,7 @@ import threading
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from trader.recommendation.application.ports.runtime import (
@@ -35,9 +35,14 @@ from trader.recommendation.application.runtime.schedule_requests import (
 )
 from trader.recommendation.application.runtime.trading_session import SessionGuard, StaleSessionError
 from trader.recommendation.domain.publication.freeze_identity import (
+    IsPreviewFreeze,
+    IsShadowFreeze,
     ScoredFreeze,
 )
 from trader.recommendation.domain.publication.models import Strategy
+
+
+_FREEZE_WRITE_FAILURES = frozenset({"persistence_failed", "index_commit_conflict", "index_restore_conflict"})
 
 
 @dataclass(frozen=True)
@@ -67,13 +72,25 @@ class CloseControlCoordinator:
         with self._lock:
             self._close_input = None
 
+    def missing_formal_strategies(self, trade_date: date) -> tuple[Strategy, ...]:
+        missing = []
+        for strategy in self._dependencies.scored_strategies:
+            if strategy not in self._dependencies.formal_freeze_strategies:
+                continue
+            snapshot = self._dependencies.index.snapshot(strategy)
+            if snapshot.formal is not None and snapshot.formal.trade_date == trade_date:
+                continue
+            current = snapshot.current
+            if isinstance(current, ScoredFreeze) and current.trade_date == trade_date and (
+                IsPreviewFreeze(current) or (snapshot.head_gap is None and IsShadowFreeze(current))
+            ):
+                continue
+            missing.append(strategy)
+        return tuple(missing)
+
     def process_close_recovery(self, scheduled: ScheduledPipelineTask) -> None:
         at = scheduled.scheduled_at
-        missing = tuple(
-            strategy
-            for strategy in self._dependencies.scored_strategies
-            if (formal := self._dependencies.index.snapshot(strategy).formal) is None or formal.trade_date != at.date()
-        )
+        missing = self.missing_formal_strategies(at.date())
         with self._lock:
             close_input = self._close_input
         if missing and (close_input is None or close_input.completed_at.date() != at.date()):
@@ -128,7 +145,7 @@ class CloseControlCoordinator:
             return
         try:
             with SessionGuard(request.session):
-                self._dependencies.sealing.freeze_close_fallback(
+                formal_available = self._dependencies.sealing.freeze_close_fallback(
                     request.strategy,
                     request.observed_at,
                     current,
@@ -137,13 +154,15 @@ class CloseControlCoordinator:
                 )
         except StaleSessionError:
             return
-        except SealUnavailableError:
-            self._hooks.failure("seal", "close_fallback_unavailable", request.strategy)
+        except SealUnavailableError as exc:
+            reason = str(exc)
+            self._hooks.failure("seal", reason if reason in _FREEZE_WRITE_FAILURES else "close_fallback_unavailable", request.strategy)
         except Exception as exc:
             self._hooks.failure("seal", f"close_fallback_unexpected:{type(exc).__name__}", request.strategy)
         else:
-            with self._lock:
-                self._hooks.success("seal", request.strategy)
+            if formal_available:
+                with self._lock:
+                    self._hooks.success("seal", request.strategy)
 
     def submit_freeze(
         self,
@@ -182,21 +201,25 @@ class CloseControlCoordinator:
                 ):
                     # No eligible session input: release the normal freeze point so
                     # close recovery can build a fresh, explicitly labelled fallback.
-                    missed = True
-                    return
-                self._dependencies.sealing.freeze(strategy, at, current)
+                    raise SealUnavailableError("no_eligible_freeze")
+                formal_available = self._dependencies.sealing.freeze(strategy, at, current)
         except StaleSessionError:
             return
         except SealUnavailableError as exc:
             reason = str(exc)
-            missed = reason in {"scored_head_retained", f"{strategy.value}_closing_evidence_pending"}
-            self._hooks.failure("seal", reason if missed else "freeze_unavailable", strategy)
+            missed = reason in {"no_eligible_freeze", "scored_head_retained", f"{strategy.value}_closing_evidence_pending"}
+            if not missed and reason not in _FREEZE_WRITE_FAILURES and reason not in {
+                "before_freeze", "different_boundary", "runtime_identity_mismatch",
+            }:
+                reason = "freeze_unavailable"
+            self._hooks.failure("seal", reason, strategy)
         except Exception as exc:
             self._hooks.failure("seal", f"freeze_unexpected:{type(exc).__name__}", strategy)
         else:
             success = True
-            with self._lock:
-                self._hooks.success("seal", strategy)
+            if formal_available:
+                with self._lock:
+                    self._hooks.success("seal", strategy)
         finally:
             self._finish_control(key, success=success)
             try:

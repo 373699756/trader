@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import cast
 
-from trader.download.domain.baostock_daily import BaoStockBoard, BaoStockDailyCell, BaoStockDailySide
+from trader.download.domain.baostock_daily import BaoStockDailyCell, BaoStockDailySide
+from trader.download.domain.security_master import ListingBoard
 from trader.download.domain.history_revision import HistoryRevision
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryCell, PublishedHistorySide
 from trader.download.infra.price_columns import PRICE_COLUMNS, PriceCellFromColumns, PriceColumnValues, PriceValues
@@ -29,7 +30,7 @@ def PublishedCellFromPriceColumns(row: tuple[object, ...]) -> PublishedHistoryCe
     return PriceCellFromColumns(cast(str, row[1]), cast(int, row[0]), cast(PriceValues, row[2:]), already_validated=True)
 
 
-def _columns(row: tuple[object, ...]) -> tuple[PublishedHistoryCell, int, BaoStockBoard, str, str]:
+def _columns(row: tuple[object, ...]) -> tuple[PublishedHistoryCell, int, ListingBoard, str, str]:
     if len(row) != 6 + len(PRICE_COLUMNS):
         raise ValueError("history_revision_column_count_invalid")
     day, code, revision_id, sequence, board = row[:5]
@@ -44,7 +45,7 @@ def _columns(row: tuple[object, ...]) -> tuple[PublishedHistoryCell, int, BaoSto
     ):
         raise ValueError("history_revision_fields_invalid")
     prices = PriceCellFromColumns(code, day, cast(PriceValues, row[5:-1]))
-    return prices, sequence, cast(BaoStockBoard, board), revision_id, DecodeHash(row[-1])
+    return prices, sequence, cast(ListingBoard, board), revision_id, DecodeHash(row[-1])
 
 
 def _side(value: PublishedHistorySide | None) -> BaoStockDailySide | None:
