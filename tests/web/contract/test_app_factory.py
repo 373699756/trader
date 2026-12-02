@@ -119,10 +119,11 @@ def test_dashboard_uses_only_packaged_assets_and_fixed_long_groups() -> None:
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is required")
-def test_dashboard_state_contract() -> None:
+@pytest.mark.parametrize("script", ("test_dashboard_state.js", "test_dashboard_stream_polling.js"))
+def test_dashboard_state_contract(script: str) -> None:
     # This bounds the test process, including cold Node.js startup under parallel test load.
     result = subprocess.run(
-        ["node", str(ROOT / "tests/web/js/test_dashboard_state.js"), str(ROOT / "src/trader/web/static/dashboard.js")],
+        ["node", str(ROOT / "tests/web/js" / script)],
         check=False,
         capture_output=True,
         text=True,

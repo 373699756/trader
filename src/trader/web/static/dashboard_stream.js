@@ -140,8 +140,11 @@
     function startPolling() {
       if (state.pollTimer) return;
       state.pollTimer = window.setInterval(() => {
-        loadStatus().then((status) => {
-          if (status && !state.date && !state.releaseMismatch) loadRecommendations("poll");
+        const selectionId = state.selectionSequence;
+        loadStatus().then(() => {
+          if (state.pollTimer && selectionId === state.selectionSequence && !state.date && !state.releaseMismatch) {
+            loadRecommendations("poll");
+          }
         });
       }, FALLBACK_POLL_MS);
     }
