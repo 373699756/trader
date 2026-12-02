@@ -1155,7 +1155,7 @@ reference、catalog和market在原owner的完整schema中核对；company正式�
 | 当前资料库／表 | 当前owner及恢复语义 |
 | --- | --- |
 | `company_sources.sqlite3` 的正式类型工作表及 `company_normalization_seed`／`company_round_page`／`company_round_member`／`company_round_intent`／`company_round_generation` | 原始分页、观测身份及持久提交意图。闭合批次的D25评分观测由同一发布事务复制关联观测与专用凭据。 |
-| 同库的 `company_source_page`／`company_ratio_observation`／`company_pledge_day` | 分页观察与冻结质押快照日。市场覆盖和总股本分母在独立证据核对后才能生成正式值。 |
+| 同库的 `company_source_page`／`company_ratio_observation`／`company_pledge_day` | 质押和解禁依供应商日期、证券代码严格升序验页，再筛选合格股。原始页末日期和代码与接纳进度同事务保存，续传从该边界核对。空市场页保留空末键。市场覆盖和总股本分母仍需独立核验。缺少页末键列的公司来源库不兼容，需备份后重新下载 `company/company_sources.sqlite3` 对应来源资料。 |
 | 同库；company_annual_income_observation／company_source_task／company_recovered_input | 年度观察、实际输入完成回执及原来源／证券／记录／正文hash绑定的精确恢复结果；本地字段输入水位不包含其自身完成回执，不形成循环重刷 |
 | company_sync.sqlite3；company_sync_round／company_sync_code／company_sync_plan／company_sync_local_plan | 固定代码／截止时点、来源计划和不可重置的来源请求限额；本地规则及实际输入变化独立记录，不另开来源预算 |
 | 同库；company_sync_step／company_sync_request | 执行意图、已确认步骤、物理HTTP预占及观察结果；unknown不退还预算，不因进程重启重发。该库是恢复／消耗证据，不在资料删除重下范围内 |

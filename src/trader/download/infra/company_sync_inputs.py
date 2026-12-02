@@ -111,19 +111,31 @@ class SQLiteCompanySyncInputs:
         _query(query, cutoff)
         if (page.component != query.component or page.page != query.page or page.financials
             or query.expected_rows is not None and page.total != query.expected_rows
+            or page.pages != max(1, (page.total + 499) // 500)
+            or page.row_count != len(page.ratios)
+            or page.row_count != min(500, page.total - query.received_rows)
             or any(not query.start <= item.day <= query.end for item in page.ratios)):
             raise ValueError("company_ratio_source_page_mismatch")
         with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
-            row = connection.run("SELECT MAX(page),pages,total FROM company_source_page WHERE scope=? AND component=?", (scope, query.component)).require_one()
-            if page.page != (row[0] or 0) + 1 or row[0] is not None and (page.pages, page.total) != (row[1], row[2]):
+            row = connection.run(
+                "SELECT page,pages,total,last_day,last_code FROM company_source_page "
+                "WHERE scope=? AND component=? ORDER BY page DESC LIMIT 1", (scope, query.component),
+            ).fetchone()
+            if page.page != (1 if row is None else row[0] + 1) or row is not None and (page.pages, page.total) != (row[1], row[2]):
                 raise ValueError("company_ratio_source_pagination_changed")
+            previous = None if row is None or row[3] is None else (row[3], row[4])
             for item in page.ratios:
+                key = (item.day.isoformat(), item.code)
+                if previous is not None and key <= previous:
+                    raise ValueError("company_ratio_source_key_order_invalid")
+                previous = key
                 if eligible_codes is not None and item.code not in eligible_codes:
                     continue
-                if connection.run("SELECT 1 FROM company_ratio_observation WHERE scope=? AND component=? AND code=? AND day=?", (scope, query.component, item.code, item.day.isoformat())).fetchone() is not None:
-                    raise ValueError("company_ratio_source_duplicate_member")
                 connection.run("INSERT INTO company_ratio_observation VALUES(?,?,?,?,?)", (scope, query.component, item.code, item.day.isoformat(), item.ratio_pct))
-            connection.run("INSERT INTO company_source_page VALUES(?,?,?,?,?,?,?)", (scope, query.component, page.page, page.pages, page.total, page.row_count, CanonicalDigest(page)))
+            last_day, last_code = previous if previous is not None else (None, None)
+            connection.run("INSERT INTO company_source_page VALUES(?,?,?,?,?,?,?,?,?)", (
+                scope, query.component, page.page, page.pages, page.total, page.row_count, CanonicalDigest(page), last_day, last_code,
+            ))
 
     def ratios(self, scope: str, component: str) -> tuple[CompanyRatio, ...]:
         with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:

@@ -9,7 +9,7 @@ from tests.download.component.company.test_company_sync_round import _SCOPE
 from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.shared.configuration import SqlitePolicyFixture
 from trader.download.application.company_financial_producer import BuildCompanyFinancialRoundQuery
-from trader.download.domain.company_evidence import CompanyDatabaseIncompatibleError, CompanyDatabaseRole, CompanyInputValidationFailure, Disclosure, DisclosurePage, DisclosurePartition, DisclosureQuery, StructuredCompanyPage, StructuredCompanyQuery
+from trader.download.domain.company_evidence import CompanyDatabaseIncompatibleError, CompanyDatabaseRole, CompanyInputValidationFailure, CompanyRatio, Disclosure, DisclosurePage, DisclosurePartition, DisclosureQuery, StructuredCompanyPage, StructuredCompanyQuery
 from trader.download.domain.company_financial_admission import CompanyFinancialRevisionProof
 from trader.download.domain.company_source_records import CompanyFinancialSourcePage
 from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily, CompanySyncPhasePlan, CompanySyncPhaseState, CompanySyncRoundRebuildBlocked, CompanySyncStepResult
@@ -87,6 +87,29 @@ def _runtime(tmp_path, *, observe_scope=None, financial_revision_proofs=()):
         official_source=source, observe_scope=observe_scope,
         financial_revision_proofs=financial_revision_proofs)
     return runtime, reader, transport, physical
+
+
+@pytest.mark.parametrize("component", ["pledge", "unlock"])
+def test_ratio_resume_checks_raw_page_boundary_before_population_filter(tmp_path, component):
+    path = tmp_path / "company_sources.sqlite3"
+    policy = SqlitePolicyFixture()
+    inputs = SQLiteCompanySyncInputs(path, sqlite_policy=policy)
+    inputs.initialize()
+    cutoff = _SCOPE.cutoff
+    day = cutoff.date()
+    query = StructuredCompanyQuery(component, day, day)
+    first = tuple(CompanyRatio(str(600000 + index), day, 1.0) for index in range(500))
+    missing = CompanyRatio("600500", day, 2.0)
+    eligible = (first[0].code, missing.code)
+    inputs.accept_ratios("round", query, StructuredCompanyPage(component, 1, 2, 501, ratios=first), cutoff, eligible_codes=eligible)
+    cursor = inputs.ratio_cursor("round", query, cutoff)
+    with pytest.raises(ValueError, match="company_ratio_source_key_order_invalid"):
+        inputs.accept_ratios("round", cursor, StructuredCompanyPage(component, 2, 2, 501, ratios=(first[-1],)), cutoff, eligible_codes=eligible)
+    resumed = SQLiteCompanySyncInputs(path, sqlite_policy=policy)
+    assert resumed.ratio_cursor("round", query, cutoff) == cursor
+    resumed.accept_ratios("round", cursor, StructuredCompanyPage(component, 2, 2, 501, ratios=(missing,)), cutoff, eligible_codes=eligible)
+    assert resumed.ratio_cursor("round", query, cutoff) is None
+    assert resumed.ratios("round", component) == (first[0], missing)
 
 
 def test_local_field_watermark_reacts_to_proof_inputs_and_coverage_only(tmp_path):

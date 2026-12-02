@@ -39,6 +39,9 @@ COMPANY_SOURCE_SCHEMA = SqliteSchema((
     """CREATE TABLE company_source_page (
       scope TEXT NOT NULL,component TEXT NOT NULL,page INTEGER NOT NULL,pages INTEGER NOT NULL,
       total INTEGER NOT NULL,raw_count INTEGER NOT NULL,decoded_hash TEXT NOT NULL,
+      last_day TEXT,last_code TEXT,
+      CHECK((raw_count=0 AND last_day IS NULL AND last_code IS NULL)
+         OR (raw_count>0 AND last_day IS NOT NULL AND last_code IS NOT NULL)),
       PRIMARY KEY(scope,component,page)
     ) WITHOUT ROWID""",
     """CREATE TABLE company_ratio_observation (
