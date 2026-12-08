@@ -528,6 +528,7 @@ class MarketFeatureService:
         )
 
     def refresh_industry_heat(self, observed_at: datetime) -> Sequence[FeatureSnapshot]:
+        self.history.require_projection()
         # Every accepted full-market build already computes industry statistics
         # over that same population. Reading it preserves research, source age and
         # expiry, and cannot overwrite a newer market publication after a race.

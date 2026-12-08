@@ -125,6 +125,8 @@ def test_startup_does_not_open_refresh_before_static_eligibility_finishes(fail_s
     def initializing(reference, observed_at):
         with pytest.raises(MarketDataPendingError):
             service.fetch_market_feature_batch(NOW)
+        with pytest.raises(MarketDataPendingError):
+            service.refresh_industry_heat(NOW)
         observed_pending.append(True)
         assert gateway.calls == 0
         if fail_static:
@@ -146,9 +148,15 @@ def test_startup_does_not_open_refresh_before_static_eligibility_finishes(fail_s
         with pytest.raises(MarketDataUnavailableError) as failure:
             service.fetch_market_feature_batch(NOW)
         assert not isinstance(failure.value, MarketDataPendingError)
+        with pytest.raises(MarketDataUnavailableError) as heat_failure:
+            service.refresh_industry_heat(NOW)
+        assert type(heat_failure.value) is type(failure.value)
+        assert str(heat_failure.value) == str(failure.value)
         assert gateway.calls == 0
     else:
-        assert service.fetch_market_feature_batch(NOW).features
+        assert service.refresh_industry_heat(NOW) == ()
+        features = service.fetch_market_feature_batch(NOW).features
+        assert features and service.refresh_industry_heat(NOW) == features
         assert gateway.calls == 1
 
 
