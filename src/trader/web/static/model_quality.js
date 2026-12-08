@@ -124,10 +124,13 @@
 
   function render(els, state) {
     const historical = Boolean(state.date);
-    els.modelPanel.hidden = state.strategy === "long";
-    if (els.modelPanel.hidden) return;
+    els.modelOverviewButton.hidden = historical || state.strategy === "long";
+    if (els.modelOverviewButton.hidden && els.modelDialog.open) els.modelDialog.close();
+    if (state.strategy === "long") {
+      els.listModel.hidden = true;
+      return;
+    }
     const rows = Array.isArray(state.statusPayload?.model_overview) ? state.statusPayload.model_overview : noRows;
-    els.modelOverview.hidden = historical;
     if (!historical) {
       const previous = renderedOverviews.get(els.modelRows);
       if (previous?.rows !== rows || previous.strategy !== state.strategy || previous.profile !== state.profile) {

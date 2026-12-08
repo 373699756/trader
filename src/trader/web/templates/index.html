@@ -43,6 +43,7 @@
         </strong>
         <span><i id="runtimeDot" class="status-dot" data-state="idle"></i><b id="runtimeStatus">未启动</b></span>
         <span>推送 <b id="streamStatus">连接中</b></span>
+        <button id="modelOverviewButton" class="runtime-issue-button model-trigger" type="button" aria-haspopup="dialog" aria-controls="modelDialog" hidden>八档模型状态</button>
         <button id="errorDetailsButton" class="runtime-issue-button observation-trigger" type="button" aria-controls="observationDrawer" aria-expanded="false">
           <b id="healthBadge">观察</b>
         </button>
@@ -119,28 +120,6 @@
         </div>
       </section>
 
-      <section id="modelPanel" class="model-panel" aria-label="模型与预测时间" hidden>
-        <details id="modelOverview" class="model-overview" open>
-          <summary><strong>八档模型状态</strong><span id="modelHistoryDate"></span></summary>
-          <div class="model-table-scroll">
-            <div class="model-comparison" role="table" aria-label="当前服务实际加载的模型">
-              <div class="model-row model-columns" role="row">
-                <span role="columnheader">模型</span><span role="columnheader">训练后调过概率吗</span>
-                <span role="columnheader">过去表现</span><span role="columnheader">训练资料截至</span>
-                <span role="columnheader">训练完成（北京时间）</span>
-              </div>
-              <div id="modelRows" role="rowgroup"></div>
-            </div>
-          </div>
-        </details>
-        <section id="listModel" class="list-model" aria-labelledby="listModelTitle" hidden>
-          <h2 id="listModelTitle">本榜使用的模型</h2>
-          <p id="listModelVerdict"></p>
-          <p id="listModelTimes"></p>
-          <details id="modelEvidence"><summary>查看验证依据与训练记录</summary><dl id="modelFacts" class="model-facts"></dl></details>
-        </section>
-      </section>
-
       <section id="recommendation-layout" class="recommendation-layout" aria-label="推荐列表">
         <aside id="long-sidebar" class="long-sidebar" aria-label="长期研究分组" hidden>
           <header class="long-panel-heading">
@@ -173,9 +152,40 @@
         </section>
       </section>
 
+      <section id="listModel" class="list-model" aria-labelledby="listModelTitle" hidden>
+        <h2 id="listModelTitle">本榜使用的模型</h2>
+        <p id="listModelVerdict"></p>
+        <p id="listModelTimes"></p>
+        <details id="modelEvidence"><summary>查看验证依据与训练记录</summary><dl id="modelFacts" class="model-facts"></dl></details>
+      </section>
+
       <section id="outcomeSummary" class="outcome-summary" aria-label="推荐与关注后续统计" hidden></section>
 
     </main>
+
+    <dialog id="modelDialog" class="model-dialog" aria-labelledby="modelDialogTitle">
+      <header class="drawer-header">
+        <div>
+          <h2 id="modelDialogTitle">八档模型状态</h2>
+          <span id="modelHistoryDate"></span>
+        </div>
+        <form method="dialog">
+          <button type="submit" class="icon-button" aria-label="关闭八档模型状态" autofocus>
+            <svg class="lucide-icon" aria-hidden="true"><use href="{{ url_for('static', filename='lucide.svg') }}#x"></use></svg>
+          </button>
+        </form>
+      </header>
+      <div class="model-table-scroll">
+        <div class="model-comparison" role="table" aria-label="当前服务实际加载的模型">
+          <div class="model-row model-columns" role="row">
+            <span role="columnheader">模型</span><span role="columnheader">训练后调过概率吗</span>
+            <span role="columnheader">过去表现</span><span role="columnheader">训练资料截至</span>
+            <span role="columnheader">训练完成（北京时间）</span>
+          </div>
+          <div id="modelRows" role="rowgroup"></div>
+        </div>
+      </div>
+    </dialog>
 
     <div id="drawerBackdrop" class="drawer-backdrop" hidden></div>
     <aside id="detailDrawer" class="detail-drawer" aria-hidden="true" aria-labelledby="drawerTitle">

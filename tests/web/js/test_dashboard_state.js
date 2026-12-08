@@ -65,7 +65,7 @@ const modelQualityPath = path.join(path.dirname(dashboardPath), "model_quality.j
 vm.runInNewContext(fs.readFileSync(modelQualityPath, "utf8"), sandbox, { filename: modelQualityPath });
 {
   const elements = Object.fromEntries([
-    "modelPanel", "modelOverview", "modelRows", "modelHistoryDate", "listModel", "listModelTitle",
+    "modelDialog", "modelOverviewButton", "modelRows", "modelHistoryDate", "listModel", "listModelTitle",
     "listModelVerdict", "listModelTimes", "modelFacts",
   ].map((key) => [key, { classList: { toggle() {} }, querySelectorAll() { return []; } }]));
   const quality = {
@@ -102,7 +102,7 @@ vm.runInNewContext(fs.readFileSync(modelQualityPath, "utf8"), sandbox, { filenam
   state.date = payload.trade_date;
   state.payload = { ...payload, historical: true, model_quality: null };
   paint();
-  assert(elements.modelOverview.hidden);
+  assert(elements.modelOverviewButton.hidden);
   assert(elements.listModelVerdict.textContent.includes("历史冻结没有记录"));
   assert(!elements.modelFacts.innerHTML.includes("0.30000"));
   state.payload.model_quality = { ...quality, calibration: { method: "fitted", raw_slope: 1, slope: 1 } };
@@ -114,7 +114,7 @@ vm.runInNewContext(fs.readFileSync(modelQualityPath, "utf8"), sandbox, { filenam
   assert(elements.listModel.hidden);
   state.strategy = "long";
   paint();
-  assert(elements.modelPanel.hidden);
+  assert(elements.listModel.hidden && elements.modelOverviewButton.hidden);
   state.date = "";
   state.strategy = "tomorrow";
   state.profile = "v2";
@@ -129,7 +129,7 @@ vm.runInNewContext(fs.readFileSync(modelQualityPath, "utf8"), sandbox, { filenam
   }] };
   paint();
   assert(elements.listModel.hidden);
-  assert(!elements.modelOverview.hidden);
+  assert(!elements.modelOverviewButton.hidden);
   assert(elements.modelRows.innerHTML.includes("验证用模型调过 · 原斜率为负"));
   assert(elements.modelRows.innerHTML.includes("复用已有模型"));
   assert(elements.modelRows.innerHTML.includes("06:10:00"));

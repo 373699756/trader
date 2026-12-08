@@ -157,7 +157,7 @@
       "strategyDescription", "inputQualityPanel", "inputQualityStatus", "inputQualityMeta", "inputQualityBlockers", "inputQualityDegradations", "inputQualityStages", "funnelStatus", "funnelStages", "funnelMeta",
       "inputQualityStrategy", "inputQualityScoreTime", "healthBadge", "errorDetailsButton",
       "recommendationTable", "tableColumns", "tableHead", "tableBody", "outcomeSummary", "sixSeatStatus", "sixSeatMeta",
-      "modelPanel", "modelOverview", "modelHistoryDate", "modelRows", "listModel", "listModelTitle",
+      "modelDialog", "modelOverviewButton", "modelHistoryDate", "modelRows", "listModel", "listModelTitle",
       "listModelVerdict", "listModelTimes", "modelEvidence", "modelFacts",
       "longScopeTabs", "longIndustryTabs", "longStockHeader", "longStockContext",
       "detailDrawer", "drawerBackdrop", "drawerCode", "drawerTitle", "drawerContent", "drawerClose",
@@ -196,6 +196,7 @@
       if (!els.datePicker.contains(event.target)) closeDateCalendar(false);
     });
     els.refreshButton.addEventListener("click", () => loadRecommendations("manual"));
+    els.modelOverviewButton.addEventListener("click", () => els.modelDialog.showModal());
     [els.tableBody].forEach((body) => {
       body.addEventListener("click", selectRow);
       body.addEventListener("keydown", (event) => {
@@ -209,7 +210,7 @@
       errorDrawer.close(false);
     });
     document.addEventListener("keydown", (event) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || els.modelDialog.open) return;
       closeDateCalendar(true);
       closeDrawer();
       errorDrawer.close(true);
@@ -873,14 +874,14 @@
   }
 
   function renderModelPanel() {
-    if (!els.modelPanel) return;
+    if (!els.listModel) return;
     if (window.TraderModelQuality) {
       window.TraderModelQuality.render(els, state);
       return;
     }
-    els.modelPanel.hidden = state.strategy === "long";
-    els.modelOverview.hidden = true;
-    els.listModel.hidden = false;
+    els.modelOverviewButton.hidden = true;
+    if (els.modelDialog.open) els.modelDialog.close();
+    els.listModel.hidden = state.strategy === "long";
     els.listModelTitle.textContent = "模型状态暂不可读";
     els.listModelVerdict.textContent = "模型说明页面加载失败。可刷新页面重试。";
     els.modelEvidence.hidden = true;
@@ -1177,7 +1178,11 @@
     els.sixSeatMeta.textContent = "请刷新页面";
     state.releaseMismatch = true;
     state.statusPayload = null;
-    if (els.modelPanel) els.modelPanel.hidden = true;
+    if (els.listModel) {
+      els.listModel.hidden = true;
+      els.modelOverviewButton.hidden = true;
+      if (els.modelDialog.open) els.modelDialog.close();
+    }
     state.runtimePhase = "";
     window.TraderRender.rememberDiagnostic(
       diagnostics.runtimeDiagnostics,
