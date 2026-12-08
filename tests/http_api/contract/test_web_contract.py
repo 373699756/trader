@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime
 from threading import RLock
 
 import pytest
@@ -853,11 +853,18 @@ def test_http_reads_do_not_invoke_external_io() -> None:
         assert client.get(path).status_code == 200
 
 
-def test_overview_shows_eight_loaded_heads_and_their_separate_attempt_and_calendar_age():
+@pytest.mark.parametrize(("trained_at", "training_expected", "training_lag"), (
+    ("2026-12-07T17:00:00+00:00", "2026-12-07", 1),  # Shanghai Tuesday, after Monday's close.
+    ("2026-12-05T11:00:00+08:00", "2026-12-04", 0),  # Weekend after Friday's close.
+    ("2026-12-10T11:00:00+08:00", None, None),  # Beyond the published calendar.
+))
+def test_overview_shows_eight_loaded_heads_and_their_separate_attempt_and_calendar_age(
+    trained_at, training_expected, training_lag,
+):
     _, queries, stream = _app()
-    days = tuple(date(2026, 12, day) for day in (2, 3, 4, 7, 8))
+    days = tuple(date(2026, 12, day) for day in (2, 3, 4, 7, 8, 9))
     quality = ModelQuality(
-        NOW, days[0], days[0], ProbabilityCalibration("fixed_negative", -0.18, 0.0, 1.0, 4, 2, 0.5, False),
+        datetime.fromisoformat(trained_at), days[2], days[0], ProbabilityCalibration("fixed_negative", -0.18, 0.0, 1.0, 4, 2, 0.5, False),
         days[0], days[0], 4, 0.3, 0.25, True,
     )
     attempt = TrainingAttempt(NOW, days[2], "failed", "private path must-not-leak")
@@ -868,17 +875,18 @@ def test_overview_shows_eight_loaded_heads_and_their_separate_attempt_and_calend
             loaded = ModelPublicationIdentity(profile, strategy, "a" * 64, "b" * 64, days[0], "c" * 64, "d" * 64,
                                               quality=quality)
             heads.append(HeadTrainingStatus(profile, strategy, loaded, None, loaded=loaded, owned=True, latest_attempt=attempt))
-        rows = BuildModelOverview(tuple(heads), days[2], days, days[-1])
+        rows = BuildModelOverview(tuple(heads), days[4], days, days[-1])
         lanes[profile] = UnifiedWebServices(queries, stream, lambda: {}, profile_id=profile, model_overview=lambda rows=rows: rows)
     status = CreateApp(services=ProfiledWebServices(lanes, "v2")).test_client().get("/api/status").get_json()
     overview = status["model_overview"]
     assert len({(row["profile_id"], row["strategy"]) for row in overview}) == 8
     for row in overview:
-        assert row["loaded"]["quality"]["trained_at"] == NOW.isoformat()
+        assert row["loaded"]["quality"]["trained_at"] == trained_at
         assert row["loaded"]["quality"]["calibration"]["raw_slope"] == -0.18
         assert row["latest_attempt"]["source_cutoff"] == "2026-12-04" and row["latest_attempt"]["status"] == "failed"
         assert row["latest_attempt"]["reason"] is None
-        assert row["expected_history_cutoff"] == "2026-12-07" and row["lag_sessions"] == 2
+        assert row["expected_history_cutoff"] == "2026-12-08" and row["lag_sessions"] == 2
+        assert row["training_expected_cutoff"] == training_expected and row["training_lag_sessions"] == training_lag
 
 
 def test_maintenance_status_projects_six_heads_and_restart_identity_without_io(monkeypatch):

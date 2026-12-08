@@ -55,4 +55,6 @@ def ProjectModelOverview(row: ModelOverviewRow) -> dict[str, object]:
         "local_history_cutoff": row.local_history_cutoff.isoformat() if row.local_history_cutoff else None,
         "expected_history_cutoff": row.expected_history_cutoff.isoformat() if row.expected_history_cutoff else None,
         "lag_sessions": row.lag_sessions,
+        "training_expected_cutoff": row.training_expected_cutoff.isoformat() if row.training_expected_cutoff else None,
+        "training_lag_sessions": row.training_lag_sessions,
     }

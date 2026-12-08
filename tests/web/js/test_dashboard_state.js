@@ -65,56 +65,68 @@ const modelQualityPath = path.join(path.dirname(dashboardPath), "model_quality.j
 vm.runInNewContext(fs.readFileSync(modelQualityPath, "utf8"), sandbox, { filename: modelQualityPath });
 {
   const elements = Object.fromEntries([
-    "modelDialog", "modelOverviewButton", "modelRows", "modelHistoryDate", "listModel", "listModelTitle",
-    "listModelVerdict", "listModelTimes", "modelFacts",
-  ].map((key) => [key, { classList: { toggle() {} }, querySelectorAll() { return []; } }]));
+    "listModel", "listModelTitle", "listModelVerdict", "listModelTimes", "modelFacts", "modelTimeFacts",
+  ].map((key) => [key, { classList: { toggle() {} } }]));
   const quality = {
     calibration: { method: "fixed_negative", raw_slope: -0.18, slope: 1, rows: 10, positive_rows: 3 },
-    trained_at: "2026-12-07T16:00:00+08:00", source_cutoff: "2026-12-04", label_cutoff: "2026-11-27",
+    trained_at: "2026-12-08T01:30:00+08:00", source_cutoff: "2026-12-04", label_cutoff: "2026-11-27",
     validation_start: "2026-11-02", validation_end: "2026-11-27", scored_rows: 99,
     coverage_complete: true, brier: 0.3, baseline_brier: 0.2,
   };
   const row = {
-    profile_id: "v3", strategy: "d25", loaded: { model_hash: "one", quality }, lag_sessions: 1,
-    local_history_cutoff: "2026-12-07", expected_history_cutoff: "2026-12-08",
+    profile_id: "v3", strategy: "d25", loaded: { model_hash: "one", quality },
+    lag_sessions: 0, training_expected_cutoff: "2026-12-07", training_lag_sessions: 1,
+    local_history_cutoff: "2026-12-04", expected_history_cutoff: "2026-12-08",
     latest_attempt: { status: "failed", source_cutoff: "2026-12-07", finished_at: "2026-12-08T04:00:00+08:00" },
   };
   const payload = {
-    strategy: "d25", scoring_profile: "v3", trade_date: "2026-12-07", model_hash: "one", model_quality: quality,
-    model_adopted_at: "2026-12-07T14:56:00+08:00", generated_at: "2026-12-07T15:00:00+08:00",
-    quote_as_of: "2026-12-07T14:59:52+08:00", prediction_target: { threshold_bps: 100 },
-    prediction_dates: ["2026-12-09", "2026-12-10", "2026-12-11", "2026-12-14"],
+    strategy: "d25", scoring_profile: "v3", trade_date: "2026-12-08", status: "ready",
+    freeze_version: "freeze:d25:2026-12-08:formal:1", model_hash: "one", model_quality: quality,
+    model_adopted_at: "2026-12-08T14:56:00+08:00", generated_at: "2026-12-08T15:00:00+08:00",
+    quote_as_of: "2026-12-08T14:59:52+08:00", prediction_target: { threshold_bps: 100 },
+    prediction_dates: ["2026-12-10", "2026-12-11", "2026-12-14", "2026-12-15"],
   };
   const state = { date: "", strategy: "d25", profile: "v3", statusPayload: { model_overview: [row] }, payload };
   const paint = () => sandbox.window.TraderModelQuality.render(elements, state);
   paint();
-  assert.strictEqual((elements.modelRows.innerHTML.match(/role="rowheader"/g) || []).length, 8);
-  assert(elements.modelRows.innerHTML.includes("本档最新训练记录"));
-  assert(elements.modelRows.innerHTML.includes("达标率一致（30.00%）"));
-  assert(!elements.modelRows.innerHTML.includes("首次采用"));
-  assert(elements.modelHistoryDate.textContent.includes("行情资料落后"));
-  assert(elements.listModelVerdict.textContent.includes("训练后调过概率"));
-  assert(elements.listModelVerdict.textContent.includes("不如只看历史达标率准"));
-  assert(elements.listModelVerdict.textContent.includes("早 1 个交易日"));
+  assert(!elements.listModel.hidden);
+  assert(elements.listModelTitle.textContent.includes("D25 · V3"));
+  assert(elements.listModelVerdict.textContent.includes("概率调过"));
+  assert(elements.listModelVerdict.textContent.includes("预测误差更小"));
+  assert.match(elements.listModelTimes.textContent, /比当时应有行情落后\s*1\s*个交易日/);
   assert(elements.modelFacts.innerHTML.includes("0.30000"));
-  assert(elements.modelFacts.innerHTML.includes("达标率一致（30.00%）"));
-  assert(elements.listModelTimes.textContent.includes("2026-12-14"));
-  state.date = payload.trade_date;
-  state.payload = { ...payload, historical: true, model_quality: null };
+  assert(elements.modelFacts.innerHTML.includes("-0.18"));
+  assert(elements.modelTimeFacts.innerHTML.includes("14:59:52"));
+  assert(elements.modelTimeFacts.innerHTML.includes("2026-12-14"));
+  state.payload = { strategy: "d25", scoring_profile: "v3", status: "not_ready",
+    draft: { freeze_version: "draft-1", model_hash: "draft-model", model_quality: quality } };
   paint();
-  assert(elements.modelOverviewButton.hidden);
-  assert(elements.listModelVerdict.textContent.includes("历史冻结没有记录"));
+  assert(elements.listModelTitle.textContent.includes("观察草稿"));
+  assert(elements.modelFacts.innerHTML.includes("0.30000"));
+  assert(!elements.listModelTimes.textContent.includes("落后 1 个交易日"));
+  state.payload = { ...payload, model_hash: "older", head_availability: { status: "retained" } };
+  paint();
+  assert(elements.listModelTitle.textContent.includes("上次有效榜"));
+  assert(!elements.listModelTimes.textContent.includes("比当时应有行情落后"));
+  state.date = payload.trade_date;
+  state.payload = { ...payload, historical: true, model_hash: null, model_quality: null };
+  paint();
+  assert.match(elements.listModelVerdict.textContent, /未记录|没有记录|缺少/);
   assert(!elements.modelFacts.innerHTML.includes("0.30000"));
+  assert(!elements.modelTimeFacts.innerHTML.includes("04:00:00"));
+  assert(!elements.listModelTimes.textContent.includes("1 个交易日"));
+  state.payload.model_hash = "historical";
   state.payload.model_quality = { ...quality, calibration: { method: "fitted", raw_slope: 1, slope: 1 } };
   paint();
-  assert(elements.listModelVerdict.textContent.includes("沿用原训练结果"));
+  assert(elements.modelFacts.innerHTML.includes("0.30000"));
+  assert(!elements.listModelVerdict.textContent.includes("概率调过"));
   assert(!elements.listModelVerdict.textContent.includes("最近训练失败"));
   state.profile = "v1";
   paint();
   assert(elements.listModel.hidden);
   state.strategy = "long";
   paint();
-  assert(elements.listModel.hidden && elements.modelOverviewButton.hidden);
+  assert(elements.listModel.hidden);
   state.date = "";
   state.strategy = "tomorrow";
   state.profile = "v2";
@@ -128,12 +140,15 @@ vm.runInNewContext(fs.readFileSync(modelQualityPath, "utf8"), sandbox, { filenam
     } },
   }] };
   paint();
-  assert(elements.listModel.hidden);
-  assert(!elements.modelOverviewButton.hidden);
-  assert(elements.modelRows.innerHTML.includes("验证用模型调过 · 原斜率为负"));
-  assert(elements.modelRows.innerHTML.includes("复用已有模型"));
-  assert(elements.modelRows.innerHTML.includes("06:10:00"));
-  assert(elements.modelRows.innerHTML.includes("4 个已结算席位中 2 个达标"));
+  assert(!elements.listModel.hidden);
+  assert(elements.listModelTitle.textContent.includes("Tomorrow · V2"));
+  assert(elements.listModelTitle.textContent.includes("当前加载的模型"));
+  assert(elements.modelFacts.innerHTML.includes("4 个已结算席位中 2 个达标"));
+  assert(elements.modelTimeFacts.innerHTML.includes("06:10:00"));
+  assert(!elements.modelTimeFacts.innerHTML.includes("14:59:52"));
+  state.profile = "v5";
+  paint();
+  assert(!elements.modelFacts.innerHTML.includes("4 个已结算席位中 2 个达标"));
 }
 vm.runInNewContext(fs.readFileSync(selectionPath, "utf8"), sandbox, { filename: selectionPath });
 vm.runInNewContext(fs.readFileSync(longGroupsPath, "utf8"), sandbox, { filename: longGroupsPath });
