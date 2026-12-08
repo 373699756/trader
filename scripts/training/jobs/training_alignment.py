@@ -776,7 +776,7 @@ def _load_artifact_evidence(
                 "input_hash": artifact.history_snapshot_hash, "model_hash": tomorrow.identity,
             })
             values[(profile, "tomorrow")] = (
-                artifact.calibration_intercept, artifact.calibration_slope,
+                *artifact.calibration_evidence.weights,
                 _lightgbm_fingerprint_model(artifact.lightgbm) if artifact.lightgbm is not None else
                 asdict(artifact.logistic) if artifact.logistic is not None else
                 asdict(artifact.tcn) if artifact.tcn is not None else None,
@@ -801,7 +801,7 @@ def _load_artifact_evidence(
             "probability_model_hash": publication.probability_hash,
         })
         values[(profile, "d25")] = (
-            d25.calibration,
+            d25.calibration.weights,
             tuple(
                 (key, _lightgbm_fingerprint_model(model.tree) if isinstance(model, D25TreeModel) else asdict(model))
                 for key, model in d25.industry_models

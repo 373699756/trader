@@ -17,14 +17,16 @@ from trader.infra.sqlite_connection import SqliteConnectionOptions
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.web import CreateApp
 from trader.http_api.route_services import UnifiedWebServices
+from trader.http_api.response.freeze_projection import SerializeEvent
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
-from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
+from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex, UnifiedProfilePair
 from trader.recommendation.application.pipeline.freeze_publish.freeze_events import HistoricalFreezeObservation
 from trader.recommendation.application.ports.freeze_records import FreezeRecordUnavailableError
-from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord
+from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, FreezeOverlay
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.publication.model_use import ModelUse, PredictionDates
 from trader.recommendation.domain.publication.historical_pipeline import HistoricalPipelineAudit, HistoricalStageStatus
 from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes, CommittedRecordFromBytes
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
@@ -33,6 +35,8 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.infra.persistence.freeze_trace_index import SQLiteFreezeTraceIndex, _observation_from_bytes
 from trader.recommendation.infra.persistence.historical_freeze_codec import HistoricalRecordFromBytes
 from trader.training.application.research_audit import CommittedResearchAudit, HistoricalResearchAudit, HasCompleteResearchEvidence
+from trader.training.domain.model_quality import ModelQuality
+from trader.training.domain.probability_calibration import ProbabilityCalibration
 
 _FIXTURE = Path(__file__).parents[3] / "fixtures/recommendation/history_553e9cc0.json"
 
@@ -200,7 +204,82 @@ def test_real_history_get_preserves_missing_statistics_as_unknown(tmp_path):
     assert body["selection_diagnostics"] is None
     assert body["coverage"]["selected_count"] == 1
     assert body["items"][0]["rank"] == 1
+    assert body["model_quality"] is None and body["prediction_dates"] == []
     assert path.read_bytes() == before
+
+
+def test_fixed_slope_and_weak_validation_follow_ranked_seats_into_formal_history(tmp_path):
+    template = record(Strategy.D25)
+    at = template.freeze.observed_at
+    calendar = (at.date(), *(at.date() + timedelta(days=n) for n in (1, 2, 3, 6, 7)))
+    assert PredictionDates(Strategy.TOMORROW, at.date(), calendar) == calendar[1:2]
+    assert PredictionDates(Strategy.D25, at.date(), calendar[:-1]) == ()
+    model = ModelUse(
+        "b" * 64, ModelQuality(
+            at - timedelta(days=1), at.date() - timedelta(days=2), at.date() - timedelta(days=7),
+            ProbabilityCalibration("fixed_negative", -0.18, -1.2, 1.0, 100, 25, 0.25, False),
+            at.date() - timedelta(days=30), at.date() - timedelta(days=7), 100, 0.26, 0.20, True,
+        ), at, at, template.freeze.items[0].quote.source_time, PredictionDates(Strategy.D25, at.date(), calendar),
+    )
+    first = replace(template.freeze, input_versions=(("score_model", f"fixture:{model.model_hash}"),), model_use=model)
+    index = UnifiedFreezeIndex()
+    drafts = UnifiedFreezeDraftIndex()
+
+    def publish_batch(candidate, expected):
+        overlay = FreezeOverlay(candidate.strategy, candidate.trade_date, candidate.version, candidate.observed_at,
+                                tuple(item.quote for item in candidate.items), sequence=1)
+        pair = UnifiedProfilePair("v3", index, (candidate,), (overlay,), (expected,))
+        return UnifiedFreezeIndex.publish_scored_batch((pair,))
+
+    assert publish_batch(first, None).accepted
+    later = at + timedelta(minutes=1)
+    competing = replace(first, observed_at=later, sequence=first.sequence + 1,
+                        model_use=replace(model, generated_at=later, adopted_at=later))
+    assert publish_batch(competing, first.version).reason == "cas_mismatch"
+    adopted = index.model_adopted_at(Strategy.D25, model.model_hash)
+    assert adopted == at
+    next_round = replace(competing, model_use=replace(model, generated_at=later, adopted_at=adopted))
+    assert drafts.publish(next_round).accepted
+    second = publish_batch(next_round, first.version)
+    assert second.accepted and second.events[0][1][0].projection is next_round
+    streamed = SerializeEvent(UnifiedFreezeEventStream().publish_batch(2, second.events))["profiles"]["v3"]["d25"]
+    assert streamed["model_hash"] == model.model_hash and streamed["model_adopted_at"] == at.isoformat()
+    assert streamed["generated_at"] == later.isoformat()
+    assert index.snapshot(Strategy.D25).current is drafts.snapshot(Strategy.D25)
+    hybrid = replace(next_round, stage="hybrid", sequence=next_round.sequence + 1, parent_version=next_round.version)
+    overlay = FreezeOverlay(Strategy.D25, hybrid.trade_date, hybrid.version, later, (hybrid.items[0].quote,), sequence=1)
+    reviewed = index.publish_scored(hybrid, overlay, expected_version=next_round.version)
+    assert reviewed.accepted and reviewed.event.projection is hybrid
+    assert index.snapshot(Strategy.D25).current.model_use is next_round.model_use
+    close = at.replace(hour=15, minute=0)
+    seal = index.seal_for_freeze(Strategy.D25, boundary_at=close)
+    assert seal.accepted and seal.freeze.model_use.adopted_at == at
+    assert seal.freeze.model_use.generated_at == later
+    assert seal.freeze.items == first.items
+    saved = CommittedFreezeRecord(seal.freeze, close, "scheduled")
+    assert CommittedRecordFromBytes(CommittedRecordBytes(saved)) == saved
+    restarted = UnifiedFreezeIndex()
+    assert restarted.restore_formal(saved)
+    assert restarted.model_adopted_at(Strategy.D25, model.model_hash) == at
+    history = SQLiteFreezeRecords(tmp_path / "history.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    history.initialize()
+    history.commit(saved)
+
+    class Clock:
+        def now(self):
+            return close + timedelta(days=1)
+
+    queries = UnifiedFreezeQueries(UnifiedFreezeIndex(), UnifiedFreezeDraftIndex(), history, Clock())
+    client = CreateApp(services=UnifiedWebServices(queries, UnifiedFreezeEventStream(), lambda: {})).test_client()
+    body = client.get(f"/api/freezes/d25/history?date={at.date().isoformat()}").get_json()
+    assert body["frozen"] and body["items"][0]["rank"] == 1
+    assert body["prediction_dates"] == [d.isoformat() for d in calendar[2:]]
+    assert body["model_quality"]["calibration"]["method"] == "fixed_negative"
+    assert body["model_hash"] == model.model_hash
+    assert body["model_quality"] == streamed["model_quality"]
+    assert body["model_quality"]["brier"] > body["model_quality"]["baseline_brier"]
+    assert body["model_adopted_at"] == at.isoformat() and body["generated_at"] == later.isoformat()
+    assert body["quote_as_of"] == model.quote_as_of.isoformat()
 
 
 def test_historical_row_identity_mismatch_is_rejected_without_quarantine(tmp_path):

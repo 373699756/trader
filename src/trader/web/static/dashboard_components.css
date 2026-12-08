@@ -3,6 +3,53 @@
   min-width: 0;
 }
 
+.model-panel {
+  margin: 0 18px 12px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.model-panel[hidden], .model-panel [hidden] { display: none; }
+.model-panel summary { cursor: pointer; }
+.model-panel summary:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.model-overview > summary { padding: 8px 12px; }
+.model-overview > summary span { margin-left: 12px; color: var(--muted); font-size: 12px; }
+.model-table-scroll { overflow-x: auto; }
+.model-comparison { min-width: 720px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.model-row {
+  display: grid;
+  grid-template-columns: minmax(90px, .8fr) minmax(126px, 1fr) minmax(218px, 1.8fr) minmax(145px, 1fr) minmax(145px, 1.25fr);
+  gap: 8px;
+  align-items: baseline;
+  padding: 4px 12px;
+  border-top: 1px solid var(--line);
+}
+.model-row.is-selected { box-shadow: inset 2px 0 var(--blue); background: var(--info-bg); }
+.model-entry > summary { display: block; }
+.model-entry > summary:hover { background: var(--info-bg); }
+.model-entry [role="rowheader"]::before { display: inline-block; margin-right: 5px; content: "▸"; color: var(--muted); }
+.model-entry[open] [role="rowheader"]::before { content: "▾"; }
+.model-entry > .model-facts { padding: 8px 12px; background: var(--surface); }
+.model-columns, .model-row small { color: var(--muted); }
+.model-row small { display: inline-block; margin-inline-start: 4px; font-size: inherit; }
+.model-row small.model-seats, .model-row small.model-diagnostic, .model-row small.model-note { display: block; margin-inline-start: 0; }
+.model-warn, .model-row small.model-warn { color: var(--amber); }
+.list-model { padding: 10px 12px; border-top: 1px solid var(--line); }
+.model-overview[hidden] + .list-model { border-top: 0; }
+.list-model h2 { margin: 0 0 4px; font-size: 14px; }
+.list-model p { margin: 3px 0; line-height: 1.5; }
+.list-model p + p, .list-model details { font-size: 12px; color: var(--muted); }
+.list-model summary { width: fit-content; color: var(--blue); }
+.model-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px 16px;
+  margin: 9px 0 0;
+}
+.model-facts dt { font-weight: 600; }
+.model-facts dd { margin: 2px 0; color: var(--text); overflow-wrap: anywhere; }
+
 .recommendation-layout {
   width: 100%;
   min-width: 0;

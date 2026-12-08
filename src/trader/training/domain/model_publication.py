@@ -1,14 +1,24 @@
 """Immutable model provenance and per-head maintenance observations."""
 
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from typing import Literal
 
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.training_due import TrainingDueState
+from trader.training.domain.model_quality import ModelQuality
 
 
 D25_PROBABILITY_TARGET_MISMATCH = "d25_probability_target_mismatch"
+
+
+@dataclass(frozen=True, slots=True)
+class TrainingAttempt:
+    finished_at: datetime
+    source_cutoff: date | None
+    status: Literal["trained", "reused", "failed", "cancelled"]
+    reason: str | None
 
 
 @dataclass(frozen=True)
@@ -21,6 +31,7 @@ class ModelPublicationIdentity:
     training_history_hash: str
     training_run_hash: str
     probability_hash: str | None = None
+    quality: ModelQuality | None = field(default=None, compare=False)
 
     @property
     def probability_ready(self) -> bool:
@@ -37,6 +48,7 @@ class HeadTrainingStatus:
     loaded: ModelPublicationIdentity | None = None
     owned: bool = False
     publication_observation_failure: str | None = None
+    latest_attempt: TrainingAttempt | None = None
 
     @property
     def restart_required(self) -> bool:
@@ -49,4 +61,4 @@ class HeadTrainingStatus:
         )
 
 
-__all__ = ["D25_PROBABILITY_TARGET_MISMATCH", "ModelPublicationIdentity", "HeadTrainingStatus"]
+__all__ = ["D25_PROBABILITY_TARGET_MISMATCH", "ModelPublicationIdentity", "HeadTrainingStatus", "TrainingAttempt"]

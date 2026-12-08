@@ -47,8 +47,11 @@ from trader.recommendation.domain.evidence.review import ReviewOutcome, RiskFact
 from trader.recommendation.domain.market.models import Board, Evidence
 from trader.recommendation.domain.publication.freeze_identity import FormalScoredFreeze, VisibleScoredSeats
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.publication.model_use import LoadedForecastModel
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.domain.selection.execution_cost import ExecutionCostPolicy
+from trader.training.domain.model_quality import ModelQuality
+from trader.training.domain.probability_calibration import ProbabilityCalibration
 
 
 @pytest.mark.parametrize("native_type", (TomorrowNativeInput, D25NativeInput))
@@ -296,10 +299,19 @@ def test_non_trading_day_real_adapters_predict_and_register_review_after_15(appl
             },
         )
     clock = [observed_at]
+    signal = context.market_trade_date
+    calendar = tuple(signal + timedelta(days=offset) for offset in (0, 3, 4, 5, 6, 7))
+    quality = ModelQuality(
+        observed_at - timedelta(days=1), signal, signal, ProbabilityCalibration(
+            "fixed_negative", -0.18, -1.2, 1.0, 100, 25, 0.25, False,
+        ), signal - timedelta(days=20), signal, 100, 0.26, 0.20, True,
+    )
     adapter = build_cycle_fixture(
         _Market(tuple(features)),
         config_version="preview-adapter-fixture",
-        freeze_build=replace(_freeze_build(now=lambda: clock[0]), model_scoring=router),
+        freeze_build=replace(_freeze_build(now=lambda: clock[0]), model_scoring=router,
+                             loaded_models=(LoadedForecastModel(strategy, predictor.model_hash, quality),),
+                             open_dates=lambda: calendar),
     )
     request = replace(
         _request(observed_at, strategy=strategy, phase="before_close"),
@@ -312,6 +324,9 @@ def test_non_trading_day_real_adapters_predict_and_register_review_after_15(appl
     local = adapter.freezes.build_local(request)
     assert local is not None and local.preview_context is context
     assert local.trade_date == observed_at.date() and local.observed_at == observed_at
+    assert local.model_use.quality is quality
+    assert local.model_use.quote_as_of == context.market_as_of
+    assert local.model_use.prediction_dates == (calendar[1:2] if strategy is Strategy.TOMORROW else calendar[2:])
     assert predictor.codes and set(predictor.codes).issubset({feature.quote.code for feature in features})
     projection = adapter.freezes.projection(local.version)
     assert projection is not None and projection.phase == "before_close"
@@ -331,6 +346,7 @@ def test_non_trading_day_real_adapters_predict_and_register_review_after_15(appl
     accepted = adapter.freezes.register_review(projection, result)
     assert accepted is not None and accepted.preview_context is context
     assert accepted.stage == "hybrid" and accepted.parent_version == local.version
+    assert accepted.model_use is local.model_use
     assert tuple(item.code for item in VisibleScoredSeats(accepted)) == tuple(
         item.code for item in VisibleScoredSeats(local)
     )

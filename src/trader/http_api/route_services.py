@@ -12,6 +12,7 @@ from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFIL
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget, PredictionTargets
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.application.history_quotes import HistoryQuotes
+from trader.recommendation.domain.publication.model_overview import ModelOverviewRow
 
 StatusProvider = Callable[[], dict[str, object]]
 
@@ -29,6 +30,7 @@ class UnifiedWebServices:
     status_provider: StatusProvider
     config: WebApiConfig = WebApiConfig()
     profile_id: str = "v2"
+    model_overview: Callable[[], tuple[ModelOverviewRow, ...]] | None = None
 
     def __post_init__(self) -> None:
         if self.profile_id not in SCORING_PROFILE_IDS:

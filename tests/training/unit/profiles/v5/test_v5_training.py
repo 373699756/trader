@@ -10,6 +10,8 @@ from shutil import copytree
 from types import SimpleNamespace
 
 from dataclasses import replace
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 
 from importlib.util import find_spec
@@ -36,6 +38,7 @@ from trader.training.infra.d25.artifact import (
     D25ProbabilityArtifact, D25ProbabilityBinding, HasD25Probability, StageD25Probability,
 )
 from trader.training.infra.d25.calibration import D25ProbabilityCalibrationError
+from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.d25.model_document import ReadD25ModelDocument
 from trader.training.infra.d25.v5.probability import D25TcnModel
@@ -128,7 +131,7 @@ def test_v5_d25_calibration_failure_writes_utility_and_keeps_existing_calibrated
     )
 
     def reject_calibration(*_args, **_kwargs):
-        raise D25ProbabilityCalibrationError("d25_probability_calibration_not_monotone")
+        raise D25ProbabilityCalibrationError("d25_probability_calibration_labels_insufficient")
 
     monkeypatch.setattr("trader.training.infra.engine.FitIndustryD25Probability", reject_calibration)
     train_root = tmp_path / "train"
@@ -148,9 +151,9 @@ def test_v5_d25_calibration_failure_writes_utility_and_keeps_existing_calibrated
     )
     result = RunProfileTraining(request, sqlite_policy=SqlitePolicyFixture())
     assert result.status == "blocked"
-    assert result.heads[0].diagnostic.causes[-1].code == "d25_probability_calibration_not_monotone"
+    assert result.heads[0].diagnostic.causes[-1].code == "d25_probability_calibration_labels_insufficient"
     assert result.heads[0].utility_model_published and result.heads[0].probability_calibration_failed
-    assert result.heads[0].model_hash and result.heads[0].probability_model_hash is None
+    assert result.heads[0].model_hash and result.heads[0].probability is None
     assert {path.relative_to(train_root).as_posix() for path in train_root.rglob("*.json")} == {
         "v5/d25/model.json", "v5/d25/metadata.json",
     }
@@ -169,12 +172,14 @@ def test_v5_d25_calibration_failure_writes_utility_and_keeps_existing_calibrated
     assert plan is not None
     staged = copytree(directory, tmp_path / "staged")
     StageD25Probability(staged, D25ProbabilityArtifact(
-        "v5", binding, features, plan.fitting_dates, plan.calibration_dates, (0.0, 1.0),
+        "v5", binding, features, plan.fitting_dates, plan.calibration_dates,
+        ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 2, 1, 0.5, False),
         ((industry, D25TcnModel(
             fixture_weights.transformer_means, fixture_weights.transformer_scales,
             fixture_weights.dropout, fixture_weights.weights, fixture_weights.architecture,
         )),),
         D25ProbabilityAssessment(plan.validation_dates, (), 0, 0, 0, 0, 2, 1, None, None),
+        datetime(2026, 12, 8, tzinfo=ZoneInfo("Asia/Shanghai")),
     ))
     PublishStrategyModelDirectory(profile_root, Strategy.D25, staged)
     assert HasD25Probability(profile_root, "v5", features, binding)
@@ -182,7 +187,7 @@ def test_v5_d25_calibration_failure_writes_utility_and_keeps_existing_calibrated
     changed = replace(settings, fitting=replace(settings.fitting, minimum_industry_training_rows=11))
     repeated = RunProfileTraining(replace(request, settings=changed), sqlite_policy=SqlitePolicyFixture())
     assert repeated.status == "blocked"
-    assert repeated.heads[0].diagnostic.causes[-1].code == "d25_probability_calibration_not_monotone"
+    assert repeated.heads[0].diagnostic.causes[-1].code == "d25_probability_calibration_labels_insufficient"
     assert not repeated.heads[0].utility_model_published and repeated.heads[0].probability_calibration_failed
     assert {path.name: path.read_bytes() for path in directory.iterdir()} == previous
 

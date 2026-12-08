@@ -7,6 +7,7 @@ import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, closing, contextmanager, nullcontext
 from dataclasses import dataclass, field
+from datetime import datetime
 from functools import partial
 from importlib.metadata import version
 from pathlib import Path
@@ -18,6 +19,7 @@ from trader.download.domain.history_revision import HistoryTrainingRow
 from trader.download.infra.history_control_index import HistoryMaintenanceLock
 from trader.download.infra.history_partition_repack import RequireHistoryRepackIdle
 from trader.infra.serialization.canonical import ContentHash
+from trader.infra.clock.utc import UtcNow
 from trader.infra.sqlite_policy import SqliteIoPolicy
 from trader.recommendation.domain.market.v1.features import LEARNED_RANK_FEATURE_IDS
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
@@ -176,6 +178,7 @@ class LearnedRankTrainingAdapter:
     execution_observer: TrainingExecutionObserver | None
     strategies: tuple[Strategy, ...] = (Strategy.TOMORROW, Strategy.D25)
     d25_target: PredictionTarget | None = None
+    clock: Callable[[], datetime] = UtcNow
 
     @contextmanager
     def open(self) -> Iterator[learned_rank_training.LearnedRankTrainingSessionPort]:
@@ -230,7 +233,7 @@ class _PinnedLearnedRankSession(_LearnedRankInspection):
             self.model_root, pair, stage_d25=partial(StageD25Probability, artifact=probability),
         )
         assert identity is not None
-        return D25ProbabilityReceipt(identity, probability.assessment)
+        return probability.receipt(identity)
 
 
 @dataclass(frozen=True)
@@ -336,6 +339,7 @@ class _LearnedRankFitter:
                     LearnedRankMetadataHash(final.training_contract_hash, final.split, final.final_fit),
                 ),
                 compute_threads=self.compute_threads, cancel_requested=self.adapter.cancel_requested,
+                clock=self.adapter.clock,
             )
             CheckV1Cancellation(self.adapter.cancel_requested)
             self.fitted_models.d25_probability = artifact
@@ -401,6 +405,7 @@ def RunV1Training(
     execution_observer: TrainingExecutionObserver | None = None,
     strategies: tuple[Strategy, ...] = (Strategy.TOMORROW, Strategy.D25),
     d25_target: PredictionTarget | None = None,
+    clock: Callable[[], datetime] = UtcNow,
 ) -> learned_rank_training.V1TrainingResult:
     """Hold the pinned source and all disposable resources for the application run."""
     if type(compute_threads) is not int or compute_threads < 1:
@@ -410,7 +415,7 @@ def RunV1Training(
     return learned_rank_training.TrainLearnedRank(LearnedRankTrainingAdapter(
         input_factory, model_root, sample_root, sample_settings, history_root, settings,
         progress, cancel_requested, aligned_rows, memory_admission, sqlite_policy, cpu_admission,
-        compute_threads, execution_options, execution_observer, strategies, d25_target,
+        compute_threads, execution_options, execution_observer, strategies, d25_target, clock,
     ))
 
 

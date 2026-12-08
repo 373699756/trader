@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from datetime import date, datetime
 
 from trader.recommendation.application.ports.loaded_profile import (
     ModelScoreBatch,
@@ -17,8 +18,21 @@ from trader.recommendation.application.ports.loaded_profile import (
     ScoringProfileRuntimeStatus,
 )
 from trader.recommendation.domain.market.models import FeatureSnapshot
+from trader.recommendation.application.ports.runtime import TradingCalendarUnavailableError
+from trader.recommendation.domain.publication.model_overview import BuildModelOverview, ModelOverviewRow
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.model_publication import HeadTrainingStatus
+
+
+def ReadModelOverview(
+    heads: Callable[[], tuple[HeadTrainingStatus, ...]], local_cutoff: Callable[[], date | None],
+    open_dates: Callable[[], tuple[date, ...]], now: Callable[[], datetime],
+) -> tuple[ModelOverviewRow, ...]:
+    try:
+        dates = open_dates()
+    except TradingCalendarUnavailableError:
+        dates = ()
+    return BuildModelOverview(heads(), local_cutoff(), dates, now().date())
 
 
 @dataclass(frozen=True)
@@ -57,4 +71,4 @@ class PublishedModelScoringService:
         return replace(status, maintenance=self.maintenance()) if status is not None and self.maintenance else status
 
 
-__all__ = ["PublishedModelScoringService"]
+__all__ = ["PublishedModelScoringService", "ReadModelOverview"]

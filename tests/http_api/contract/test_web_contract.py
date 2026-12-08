@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from datetime import date
 from threading import RLock
 
 import pytest
@@ -22,8 +23,11 @@ from trader.recommendation.domain.publication.freeze_identity import CommittedFr
 from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes
 from trader.recommendation.infra.persistence.historical_freeze_codec import HistoricalRecordFromBytes
 from trader.recommendation.domain.publication.models import RecommendationAction, ScoredHeadGap, Strategy
+from trader.recommendation.domain.publication.model_overview import BuildModelOverview
 from trader.recommendation.domain.scoring.profile_identity import TOMORROW_PROBABILITY_SCORE_SCALE
-from trader.training.domain.model_publication import HeadTrainingStatus, ModelPublicationIdentity
+from trader.training.domain.model_publication import HeadTrainingStatus, ModelPublicationIdentity, TrainingAttempt
+from trader.training.domain.model_quality import ModelQuality
+from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.infra.history.history_training_projection import ProjectHeadTrainingStatus
 from trader.web import CreateApp
 from tests.helpers.shared.web_contract import (
@@ -847,6 +851,34 @@ def test_http_reads_do_not_invoke_external_io() -> None:
         "/api/status",
     ):
         assert client.get(path).status_code == 200
+
+
+def test_overview_shows_eight_loaded_heads_and_their_separate_attempt_and_calendar_age():
+    _, queries, stream = _app()
+    days = tuple(date(2026, 12, day) for day in (2, 3, 4, 7, 8))
+    quality = ModelQuality(
+        NOW, days[0], days[0], ProbabilityCalibration("fixed_negative", -0.18, 0.0, 1.0, 4, 2, 0.5, False),
+        days[0], days[0], 4, 0.3, 0.25, True,
+    )
+    attempt = TrainingAttempt(NOW, days[2], "failed", "private path must-not-leak")
+    lanes = {}
+    for profile in ("v1", "v2", "v3", "v5"):
+        heads = []
+        for strategy in (Strategy.TOMORROW, Strategy.D25):
+            loaded = ModelPublicationIdentity(profile, strategy, "a" * 64, "b" * 64, days[0], "c" * 64, "d" * 64,
+                                              quality=quality)
+            heads.append(HeadTrainingStatus(profile, strategy, loaded, None, loaded=loaded, owned=True, latest_attempt=attempt))
+        rows = BuildModelOverview(tuple(heads), days[2], days, days[-1])
+        lanes[profile] = UnifiedWebServices(queries, stream, lambda: {}, profile_id=profile, model_overview=lambda rows=rows: rows)
+    status = CreateApp(services=ProfiledWebServices(lanes, "v2")).test_client().get("/api/status").get_json()
+    overview = status["model_overview"]
+    assert len({(row["profile_id"], row["strategy"]) for row in overview}) == 8
+    for row in overview:
+        assert row["loaded"]["quality"]["trained_at"] == NOW.isoformat()
+        assert row["loaded"]["quality"]["calibration"]["raw_slope"] == -0.18
+        assert row["latest_attempt"]["source_cutoff"] == "2026-12-04" and row["latest_attempt"]["status"] == "failed"
+        assert row["latest_attempt"]["reason"] is None
+        assert row["expected_history_cutoff"] == "2026-12-07" and row["lag_sessions"] == 2
 
 
 def test_maintenance_status_projects_six_heads_and_restart_identity_without_io(monkeypatch):

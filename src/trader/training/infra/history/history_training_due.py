@@ -33,6 +33,7 @@ from trader.training.domain.training_input_identity import BuildTrainingInputHas
 from trader.training.infra.history.history_training_expectation import HistoryTrainingExpectation
 from trader.training.infra.history.profile_inspection import StartupProfileInspections
 from trader.training.domain.model_publication import D25_PROBABILITY_TARGET_MISMATCH, HeadTrainingStatus, ModelPublicationIdentity
+from trader.training.infra.training_attempts import ReadTrainingAttempt
 from trader.training.domain.training_due import (
     CalculateTrainingCacheInvalidationDates,
     CalculateTrainingDue,
@@ -620,8 +621,18 @@ class PublishedTrainingState:
             tomorrow_identity, failure = self._read_tomorrow(cancelled)
             results.append(self._tomorrow_status(tomorrow_identity, failure))
         if not cancelled():
+            results = [self._with_attempt(item) for item in results]
             with self._lock:
                 self._status = tuple(results)
+
+    def _with_attempt(self, item: HeadTrainingStatus) -> HeadTrainingStatus:
+        if not item.owned:
+            return item
+        try:
+            attempt = ReadTrainingAttempt(self._training_root, item.profile_id, item.strategy)
+        except (ValueError, OSError):
+            attempt = None
+        return replace(item, latest_attempt=attempt)
 
     def _profiles(self) -> tuple[TrainedProfileContract, ...]:
         profiles: tuple[ScoringProfileId, ...] = ("v2", "v3", "v5") if self._owned_profile == "v5" else ("v2", "v3")
@@ -666,6 +677,12 @@ class PublishedTrainingState:
                             )
                             if item.strategy is Strategy.TOMORROW and item.owned else item for item in self._status
                         )
+            if not cancelled():
+                with self._lock:
+                    current = self._status
+                updated = tuple(self._with_attempt(item) for item in current)
+                with self._lock:
+                    self._status = updated
         finally:
             self._initialization_lock.release()
 

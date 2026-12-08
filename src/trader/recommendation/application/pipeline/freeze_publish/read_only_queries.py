@@ -44,6 +44,7 @@ from trader.recommendation.domain.publication.freeze_identity import (
 from trader.recommendation.domain.publication.historical_pipeline import HistoricalPipelineAudit
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord, HistoricalFreezeSnapshot
 from trader.recommendation.domain.publication.models import ScoredHeadGap, Strategy
+from trader.recommendation.domain.publication.model_use import ModelUse
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.domain.publication.score_ledger import ScoreLedger
 
@@ -181,6 +182,7 @@ class FreezeDraftView:
     input_versions: tuple[tuple[str, str], ...]
     items: tuple[FreezeItemView, ...]
     top_scores: tuple[FreezeItemView, ...] = ()
+    model_use: ModelUse | None = None
 
 
 @dataclass(frozen=True)
@@ -212,6 +214,7 @@ class FreezeView:
     preview_context: PreviewContext | None = field(default=None, kw_only=True)
     head_gap: ScoredHeadGap | None = field(default=None, kw_only=True)
     publication_sequence: int | None = field(default=None, kw_only=True)
+    model_use: ModelUse | None = field(default=None, kw_only=True)
 
     @property
     def projection_version(self) -> str | None:
@@ -492,6 +495,7 @@ def _observation_draft(freeze: ScoredFreeze, classified_industries: Mapping[str,
         freeze.input_versions,
         top_scores,
         top_scores,
+        freeze.model_use,
     )
 
 
@@ -569,6 +573,7 @@ def _scored_view(freeze: ScoredFreeze | HistoricalFreezeSnapshot, now: datetime,
         pipeline=freeze.pipeline,
         preview_context=freeze.preview_context if isinstance(freeze, ScoredFreeze) else None,
         publication_sequence=freeze.sequence if isinstance(freeze, ScoredFreeze) else None,
+        model_use=freeze.model_use,
     )
 
 

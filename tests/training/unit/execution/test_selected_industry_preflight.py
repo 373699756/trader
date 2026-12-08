@@ -42,6 +42,7 @@ from trader.training.infra.history.history_training_input import SQLiteHistoryTr
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.research.close_return.selection import CloseReturnResearchMode
 from trader.training.infra.selected_training import SelectedTrainingAdapter, SelectedTrainingRequest
+from trader.training.infra.training_attempts import ReadTrainingAttempt
 
 _ROOT = Path(__file__).resolve().parents[4]
 
@@ -290,10 +291,99 @@ def test_tomorrow_can_read_the_published_prices_before_d25_checks_industry(tmp_p
     assert tuple(head.profile for head in blocked.value.tomorrow_probability) == ("v1", "v3")
     assert (blocked.value.history_scan_passes, blocked.value.history_rows_read) == (1, 1)
     assert all(head.result.ready for head in blocked.value.tomorrow_probability)
+    for profile in request.profiles:
+        previous = ReadTrainingAttempt(request.paths.models, profile, Strategy.TOMORROW)
+        failed = ReadTrainingAttempt(request.paths.models, profile, Strategy.D25)
+        assert previous.status == "trained" and failed.reason == "d25_industry_input_unavailable"
+        assert failed.status == "failed" and failed.source_cutoff == previous.source_cutoff
     assert progresses[0].events == [started, completed]
     assert progresses[1].events == [
         started, completed, TrainingProgress("model_fit", "running", 0, 1, strategy=Strategy.TOMORROW),
     ]
+
+
+def test_tomorrow_cancel_preserves_each_completed_attempt_and_its_own_finish_time(tmp_path):
+    profiles = ("v1", "v2", "v3", "v5")
+    request = replace(
+        _request(tmp_path, industry=False), profiles=profiles, progresses=tuple(_Progress() for _ in profiles),
+        strategy=Strategy.TOMORROW,
+    )
+    now = _CURRENT_INDUSTRY.observed_at
+    before_cancel = {}
+
+    def fit(history, root, *, progress, **_resources):
+        nonlocal now
+        for profile, stage, state, expected in (
+            ("v1", "artifact_publish", "completed", "trained"), ("v2", "model_reuse", "completed", "reused"),
+            ("v3", "model_calibration", "failed", "failed"),
+        ):
+            now += timedelta(seconds=1)
+            progress(profile, TrainingProgress(stage, state, int(state == "completed"), 1, strategy=Strategy.TOMORROW))
+            attempt = ReadTrainingAttempt(root, profile, Strategy.TOMORROW)
+            assert attempt.status == expected and attempt.finished_at == now and attempt.source_cutoff == history.source_cutoff
+            before_cancel[profile] = attempt
+        now += timedelta(seconds=1)
+        raise InterruptedError("tomorrow_probability_training_cancelled")
+
+    adapter = SelectedTrainingAdapter(
+        request, sqlite_policy=SqlitePolicyFixture(), load_industry_snapshot=lambda _: _CURRENT_INDUSTRY,
+        clock=lambda: now, train_tomorrow=fit, prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path),
+    )
+    with pytest.raises(InterruptedError):
+        adapter.run_tomorrow_only()
+    for profile, completed in before_cancel.items():
+        assert ReadTrainingAttempt(request.paths.models, profile, Strategy.TOMORROW) == completed
+    assert before_cancel["v3"].reason is None
+    remaining = ReadTrainingAttempt(request.paths.models, "v5", Strategy.TOMORROW)
+    assert remaining.status == "cancelled" and remaining.finished_at == now
+    assert ReadTrainingAttempt(request.paths.models, "v5", Strategy.D25) is None
+
+
+def test_attempt_write_failure_keeps_successful_training_result(tmp_path, monkeypatch, caplog):
+    request = replace(_request(tmp_path, industry=False), strategy=Strategy.TOMORROW)
+
+    def write_fails(*_args):
+        raise OSError("fixture_write_failed")
+
+    def fit(history, _root, *, profiles, prediction_targets, progress, **_resources):
+        progress("v1", TrainingProgress("artifact_publish", "completed", 1, 1, strategy=Strategy.TOMORROW))
+        return (TomorrowProbabilityProfileResult(
+            prediction_targets.for_profile("v1", Strategy.TOMORROW), "v1",
+            TomorrowProbabilityTrainingResult(history.snapshot_hash, "b" * 64, "lambdarank"),
+        ),)
+
+    monkeypatch.setattr(selected_training, "WriteTrainingAttempt", write_fails)
+    adapter = SelectedTrainingAdapter(
+        request, sqlite_policy=SqlitePolicyFixture(), load_industry_snapshot=lambda _: _CURRENT_INDUSTRY,
+        clock=lambda: _CURRENT_INDUSTRY.observed_at, train_tomorrow=fit,
+        prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path),
+    )
+    result = adapter.run_tomorrow_only()
+    assert result.tomorrow_probability[0].result.ready
+    assert "训练回执写入失败" in caplog.text
+
+
+def test_final_failure_reason_keeps_the_original_failure_time(tmp_path):
+    request = replace(_request(tmp_path, industry=False), strategy=Strategy.TOMORROW)
+    failed_at = _CURRENT_INDUSTRY.observed_at
+    now = failed_at
+
+    def fit(history, _root, *, prediction_targets, progress, **_resources):
+        nonlocal now
+        progress("v1", TrainingProgress("model_fit", "failed", 0, 1, strategy=Strategy.TOMORROW))
+        now += timedelta(minutes=15)
+        return (TomorrowProbabilityProfileResult(
+            prediction_targets.for_profile("v1", Strategy.TOMORROW), "v1",
+            TomorrowProbabilityTrainingResult(history.snapshot_hash, None, None, failure="tomorrow_fit_failed"),
+        ),)
+
+    adapter = SelectedTrainingAdapter(
+        request, sqlite_policy=SqlitePolicyFixture(), load_industry_snapshot=lambda _: _CURRENT_INDUSTRY,
+        clock=lambda: now, train_tomorrow=fit, prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path),
+    )
+    assert not adapter.run_tomorrow_only().tomorrow_probability[0].result.ready
+    attempt = ReadTrainingAttempt(request.paths.models, "v1", Strategy.TOMORROW)
+    assert attempt.finished_at == failed_at and attempt.reason == "tomorrow_fit_failed"
 
 
 @pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
@@ -330,6 +420,9 @@ def test_selected_strategy_reads_only_its_own_inputs(tmp_path, strategy, sealed)
             with pytest.raises(RuntimeError, match="history_manifest_unavailable") as failed:
                 TrainSelectedProfiles(adapter, executor)
             assert str(failed.value.__cause__) == "history_control_invalid"
+            attempt = ReadTrainingAttempt(request.paths.models, "v1", strategy)
+            assert attempt.status == "failed" and attempt.reason == "history_manifest_unavailable"
+            assert attempt.source_cutoff is None
             assert "tomorrow" not in opened
             assert not any(event.stage == "model_fit" for event in progress_output.events)
             return

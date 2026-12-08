@@ -127,6 +127,7 @@
   if (streamDependencyMissing) {
     diagnostics.browserErrors.push("dependency_missing:TraderDashboardStream");
   }
+  if (!window.TraderModelQuality) diagnostics.browserErrors.push("dependency_missing:TraderModelQuality");
   const streamController = (window.TraderDashboardStream || fallbackDashboardStream()).create({
     state, els, patches, formatters, diagnostics, patchToPaintSamples,
     loadRecommendations, loadStatus, applyRecommendationPatch, applyRecommendationBatch, applyOverlayPatch,
@@ -156,12 +157,14 @@
       "strategyDescription", "inputQualityPanel", "inputQualityStatus", "inputQualityMeta", "inputQualityBlockers", "inputQualityDegradations", "inputQualityStages", "funnelStatus", "funnelStages", "funnelMeta",
       "inputQualityStrategy", "inputQualityScoreTime", "healthBadge", "errorDetailsButton",
       "recommendationTable", "tableColumns", "tableHead", "tableBody", "outcomeSummary", "sixSeatStatus", "sixSeatMeta",
+      "modelPanel", "modelOverview", "modelHistoryDate", "modelRows", "listModel", "listModelTitle",
+      "listModelVerdict", "listModelTimes", "modelEvidence", "modelFacts",
       "longScopeTabs", "longIndustryTabs", "longStockHeader", "longStockContext",
       "detailDrawer", "drawerBackdrop", "drawerCode", "drawerTitle", "drawerContent", "drawerClose",
       "observationDrawer", "observationErrorContent", "observationDrawerClose", "observationDrawerTitle", "observationErrorCount", "observationStageList",
     ]) els[id] = document.getElementById(id);
     Object.assign(els, { resultLayout: document.getElementById("recommendation-layout"), longSidebar: document.getElementById("long-sidebar"), longTitle: document.getElementById("long-panel-title"), longMeta: document.getElementById("long-panel-meta") });
-    stateRenderer = statusView.createDashboardStateRenderer(els, state, selection, window.TraderRender);
+    stateRenderer = statusView.createDashboardStateRenderer(els, state, selection, window.TraderRender, renderModelPanel);
     errorDrawer = window.TraderErrorDrawer.createErrorDrawer(els, closeDrawer, syncDrawerBackdrop);
     detailDrawer = window.TraderDetailDrawer.create(els.drawerContent);
     document.querySelectorAll(".strategy-tab").forEach((button) => {
@@ -474,6 +477,7 @@
   }
 
   function updateDatePickerButton() {
+    renderModelPanel();
     if (!els.datePickerLabel) return;
     els.datePickerLabel.textContent = state.date;
     els.datePickerLabel.hidden = !state.date;
@@ -512,6 +516,7 @@
   }
 
   async function loadRecommendations(reason) {
+    renderModelPanel();
     const requestId = ++state.requestSequence;
     const strategy = state.strategy;
     const selectedDate = state.date;
@@ -552,6 +557,7 @@
         state.payload = payload;
         state.projectionVersion = patches.projectionVersion(payload);
         if (["overlay", "history_overlay"].includes(reason) && patchLiveRows(previous, payload)) {
+          renderModelPanel();
           renderOutcomeSummary(payload);
           statusView.renderSummary(
             els,
@@ -866,7 +872,22 @@
     }
   }
 
+  function renderModelPanel() {
+    if (!els.modelPanel) return;
+    if (window.TraderModelQuality) {
+      window.TraderModelQuality.render(els, state);
+      return;
+    }
+    els.modelPanel.hidden = state.strategy === "long";
+    els.modelOverview.hidden = true;
+    els.listModel.hidden = false;
+    els.listModelTitle.textContent = "模型状态暂不可读";
+    els.listModelVerdict.textContent = "模型说明页面加载失败。可刷新页面重试。";
+    els.modelEvidence.hidden = true;
+  }
+
   function renderPayload(payload) {
+    renderModelPanel();
     payload = longGroups.displayPayload(payload);
     state.projectionVersion = patches.projectionVersion(payload);
     const items = Array.isArray(payload.items) ? payload.items : [], historical = payload.historical === true;
@@ -1081,6 +1102,7 @@
       if (!compatibility.compatible) throw releaseContract.mismatchError(compatibility.reason);
       if (compatibility.reason === "runtime_status_unavailable") {
         state.statusPayload = payload;
+        renderModelPanel();
         els.runtimeStatus.textContent = "状态暂不可读";
         els.runtimeDot.dataset.state = "warn";
         renderHealth(payload);
@@ -1089,6 +1111,7 @@
       const recoveredFromReleaseMismatch = state.releaseMismatch;
       state.releaseMismatch = false;
       state.statusPayload = payload;
+      renderModelPanel();
       const running = Boolean(payload.runtime_started);
       const previousPhase = state.runtimePhase;
       state.runtimePhase = typeof payload.phase === "string" ? payload.phase : "";
@@ -1130,6 +1153,7 @@
         return null;
       }
       state.statusPayload = null;
+      renderModelPanel();
       els.runtimeStatus.textContent = "状态不可用";
       els.runtimeDot.dataset.state = "error";
       renderHealth({
@@ -1153,6 +1177,7 @@
     els.sixSeatMeta.textContent = "请刷新页面";
     state.releaseMismatch = true;
     state.statusPayload = null;
+    if (els.modelPanel) els.modelPanel.hidden = true;
     state.runtimePhase = "";
     window.TraderRender.rememberDiagnostic(
       diagnostics.runtimeDiagnostics,
@@ -1375,6 +1400,7 @@
   }
 
   function refreshOverlaySummary(payload) {
+    renderModelPanel();
     const items = Array.isArray(payload.items) ? payload.items : [];
     const recommendations = selection.visibleRecommendations(payload);
     const observationState = selection.observationDisplayState(payload, state.runtimePhase, state.statusPayload);

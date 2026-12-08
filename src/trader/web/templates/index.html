@@ -21,6 +21,7 @@
     <script defer src="{{ web_asset('status_health.js') }}"></script>
     <script defer src="{{ web_asset('error_drawer.js') }}"></script>
     <script defer src="{{ web_asset('detail_drawer.js') }}"></script>
+    <script defer src="{{ web_asset('model_quality.js') }}"></script>
     <script defer src="{{ web_asset('status_view.js') }}"></script>
     <script defer src="{{ web_asset('release_contract.js') }}"></script>
     <script defer src="{{ web_asset('dashboard_stream.js') }}"></script>
@@ -116,6 +117,28 @@
             </section>
           </div>
         </div>
+      </section>
+
+      <section id="modelPanel" class="model-panel" aria-label="模型与预测时间" hidden>
+        <details id="modelOverview" class="model-overview" open>
+          <summary><strong>八档模型状态</strong><span id="modelHistoryDate"></span></summary>
+          <div class="model-table-scroll">
+            <div class="model-comparison" role="table" aria-label="当前服务实际加载的模型">
+              <div class="model-row model-columns" role="row">
+                <span role="columnheader">模型</span><span role="columnheader">训练后调过概率吗</span>
+                <span role="columnheader">过去表现</span><span role="columnheader">训练资料截至</span>
+                <span role="columnheader">训练完成（北京时间）</span>
+              </div>
+              <div id="modelRows" role="rowgroup"></div>
+            </div>
+          </div>
+        </details>
+        <section id="listModel" class="list-model" aria-labelledby="listModelTitle" hidden>
+          <h2 id="listModelTitle">本榜使用的模型</h2>
+          <p id="listModelVerdict"></p>
+          <p id="listModelTimes"></p>
+          <details id="modelEvidence"><summary>查看验证依据与训练记录</summary><dl id="modelFacts" class="model-facts"></dl></details>
+        </section>
       </section>
 
       <section id="recommendation-layout" class="recommendation-layout" aria-label="推荐列表">

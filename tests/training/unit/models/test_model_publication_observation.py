@@ -14,6 +14,7 @@ from tests.helpers.training.profiles.v3.profile import _publish_profile
 from tests.helpers.shared.configuration import RuntimeSettingsFixture, SqlitePolicyFixture
 from trader.infra.cache import BoundedLruCache
 from trader.training.domain.d25_assessment import D25ProbabilityAssessment
+from trader.training.domain.probability_calibration import ProbabilityCalibration
 from tests.helpers.training.history_training_due import HistoryTrainingExpectationFixture
 from trader.download.domain.baostock_daily import BaoStockCalendar
 from trader.infra.regular_file import ReadRegularFile
@@ -136,9 +137,11 @@ def test_production_observation_tracks_probability_changes_and_absence_without_r
     width = len(features)
     artifact = D25ProbabilityArtifact(
         "v3", D25ProbabilityBinding(target, utility.model_hash, utility.training_history_hash, utility.metadata_hash),
-        features, (date(2026, 8, 1),), (date(2026, 8, 2),), (0.0, 1.0),
+        features, (date(2026, 8, 1),), (date(2026, 8, 2),),
+        ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 2, 1, 0.5, False),
         (("银行", D25LogisticModel((0.0,) * width, (1.0,) * width, 0.0, (0.1,) * width)),),
         D25ProbabilityAssessment((date(2026, 8, 3),), (), 0, 0, 0, 0, 2, 1, None, None),
+        datetime(2026, 9, 10, tzinfo=ZoneInfo("Asia/Shanghai")),
     )
 
     def publish(model):
@@ -179,7 +182,7 @@ def test_production_observation_tracks_probability_changes_and_absence_without_r
     state.initialize()
     initial = next(item for item in state.status() if item.owned and item.strategy is Strategy.D25)
     assert initial.disk == initial.loaded and not initial.restart_required
-    publish(replace(artifact, calibration=(0.2, 1.0)))
+    publish(replace(artifact, calibration=replace(artifact.calibration, intercept=0.2)))
     state.observe_publication(lambda: False)
     updated = next(item for item in state.status() if item.owned and item.strategy is Strategy.D25)
     assert updated.loaded == initial.loaded and updated.disk != initial.disk and updated.restart_required
@@ -254,7 +257,9 @@ def test_tomorrow_observation_uses_the_loaded_target_and_keeps_startup_model(tmp
         return ReadRegularFile(path, maximum_bytes=maximum_bytes)
 
     monkeypatch.setattr("trader.training.infra.tomorrow.artifact.ReadRegularFile", metadata_only)
-    changed = PublishTomorrowProbabilityModel(tmp_path, replace(artifact, calibration_intercept=0.1))
+    changed = PublishTomorrowProbabilityModel(
+        tmp_path, replace(artifact, calibration_evidence=replace(artifact.calibration_evidence, intercept=0.1)),
+    )
     with monkeypatch.context() as observation:
         observation.setattr(
             "trader.training.infra.tomorrow.settings.LaneTrainingImplementationIdentity",

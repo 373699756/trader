@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.clock.utc import UtcNow
 from dataclasses import field
 
 import logging
@@ -13,7 +14,8 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 from functools import cache, partial
 from pathlib import Path
-from threading import Event
+from threading import Event, Lock
+from typing import Literal
 from threadpoolctl import ThreadpoolController
 
 from trader.download.domain.history_revision import HistoryTrainingRow
@@ -26,6 +28,7 @@ from trader.infra.settings.data_paths import DataPaths
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.application.learned_rank_training import V1TrainingResult
+from trader.training.application.error_diagnostics import CaptureTrainingError
 from trader.training.application.resources import TrainingExecutionObserver, TrainingFanoutSettings, TrainingMemoryAdmission, TrainingSampleSettings
 from trader.training.application.selected_training import (
     SelectedD25IndustryUnavailable,
@@ -44,6 +47,9 @@ from trader.infra.shutdown import ShutdownDeadline
 from trader.training.domain.v1.training_plan import BuildLearnedRankReadDates
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTargets
 from trader.training.domain.tomorrow_probability import TomorrowProbabilityProfileResult
+from trader.training.domain.model_publication import TrainingAttempt
+from trader.training.application.profile_training import TrainingRunResult
+from trader.training.infra.training_attempts import WriteTrainingAttempt
 from trader.training.infra.engine import FitSelectedProfile, InspectSelectedProfile, ProfileTrainingRequest
 from trader.training.infra.execution_timing import TrainingExecutionMeasurements
 from trader.training.infra.history.aligned_training_rows import AlignmentReadDates, AlignTrainingRows
@@ -110,6 +116,39 @@ class SelectedTrainingRequest:
     strategy: Strategy | None = field(default=None, kw_only=True)
 
 
+@dataclass
+class _SelectedAttempts:
+    root: Path
+    clock: Callable[[], datetime]
+    source_cutoff: date | None = None
+    finished: dict[tuple[ScoringProfileId, Strategy], TrainingAttempt] = field(default_factory=dict)
+    lock: Lock = field(default_factory=Lock)
+
+    def record(
+        self, profile: ScoringProfileId, strategy: Strategy,
+        status: Literal["trained", "reused", "failed", "cancelled"], reason: str | None = None,
+        *, observed_cutoff: date | None = None, pending_only: bool = False,
+    ) -> None:
+        with self.lock:
+            key = (profile, strategy)
+            previous = self.finished.get(key)
+            if previous and (
+                pending_only or previous.status in ("trained", "reused")
+                or previous.status == status and (previous.reason == reason or reason is None)
+            ):
+                return
+            # A final result can supply the reason missing from a failure progress event.
+            at = previous.finished_at if previous and previous.status == status else self.clock()
+            attempt = TrainingAttempt(at, observed_cutoff or self.source_cutoff, status, reason)
+            self.finished[key] = attempt
+            try:
+                WriteTrainingAttempt(self.root, profile, strategy, attempt)
+            except OSError as exc:
+                logging.getLogger(__name__).warning(
+                    "%s %s 训练回执写入失败（%s）", profile.upper(), strategy.value, type(exc).__name__,
+                )
+
+
 @dataclass(frozen=True)
 class SelectedTrainingAdapter:
     request: SelectedTrainingRequest
@@ -119,8 +158,10 @@ class SelectedTrainingAdapter:
     train_tomorrow: TomorrowTrainer | None = field(default=None, kw_only=True)
     prediction_targets: PredictionTargets | CloseReturnResearchMode = field(kw_only=True)
     _measurements: TrainingExecutionMeasurements = field(init=False)
+    _attempts: _SelectedAttempts = field(init=False)
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "_attempts", _SelectedAttempts(self.request.paths.models, self.clock))
         if self.request.strategy is Strategy.LONG:
             raise ValueError("long has no training")
         if isinstance(self.prediction_targets, CloseReturnResearchMode):
@@ -160,14 +201,50 @@ class SelectedTrainingAdapter:
 
     @property
     def on_outcome(self) -> Callable[[SelectedTrainingOutcome[SelectedProfileResult]], None] | None:
-        return self.request.on_outcome
+        return self._report_d25 if isinstance(self.prediction_targets, PredictionTargets) else self.request.on_outcome
+
+    def _report_d25(self, outcome: SelectedTrainingOutcome[SelectedProfileResult]) -> None:
+        result = outcome.result
+        reasons: tuple[str, ...] = ()
+        cutoff = None
+        if isinstance(result, TrainingRunResult):
+            reasons = tuple(reason for head in result.heads for reason in head.failure_reasons)
+            cutoff = next((item.source_cutoff for head in result.heads for item in head.date_coverage), None)
+        elif result is not None:
+            reasons = result.failure_reasons
+            cutoff = next((item.source_cutoff for item in result.date_coverage), None)
+        self._attempts.record(
+            outcome.profile, Strategy.D25, "cancelled" if outcome.cancelled else
+            "failed" if result is None or result.status != "engineering_ready" else "reused" if result.reused else "trained",
+            next(iter(reasons), outcome.failure), observed_cutoff=cutoff,
+        )
+        if self.request.on_outcome is not None:
+            self.request.on_outcome(outcome)
 
     def _hold_inputs(self, scope: ExitStack) -> None:
         paths = self.request.paths
         scope.enter_context(HistoryMaintenanceLock(paths.history.with_name(".history.lock")))
         for profile in sorted(self.request.profiles):
             scope.enter_context(HistoryMaintenanceLock(paths.models / f".{profile}.training.lock"))
-        RequireHistoryRepackIdle(paths.history)
+        scope.enter_context(self._record_attempts())
+
+    @contextmanager
+    def _record_attempts(self) -> Iterator[None]:
+        # Admitted runs hold the profile locks until failure receipts and cleanup finish.
+        self._attempts.finished.clear()
+        self._attempts.source_cutoff = None
+        try:
+            RequireHistoryRepackIdle(self.request.paths.history)
+            yield
+        except (OSError, RuntimeError, ValueError) as exc:
+            if isinstance(self.prediction_targets, PredictionTargets):
+                cause = CaptureTrainingError(exc).causes[0]
+                reason = cause.error_type if cause.code == "training_operation_failed" else cause.code
+                status: Literal["failed", "cancelled"] = "cancelled" if isinstance(exc, InterruptedError) else "failed"
+                for profile in self.profiles:
+                    for strategy in ((self.strategy,) if self.strategy else (Strategy.TOMORROW, Strategy.D25)):
+                        self._attempts.record(profile, strategy, status, reason, pending_only=True)
+            raise
 
     def _fit_tomorrow(
         self, request: SelectedTrainingRequest, load_snapshot: PublishedHistoryLoader,
@@ -182,20 +259,31 @@ class SelectedTrainingAdapter:
         }
 
         def report(profile: ScoringProfileId, event: TrainingProgress) -> None:
+            if event.state == "completed" and event.stage in ("artifact_publish", "model_reuse"):
+                self._attempts.record(profile, Strategy.TOMORROW, "reused" if event.stage == "model_reuse" else "trained")
+            elif event.state == "failed":
+                self._attempts.record(profile, Strategy.TOMORROW, "failed")
             progresses[profile].publish(event)
 
         opening = TrainingProgress("input_read", "started", 0, 1, strategy=Strategy.TOMORROW)
         for progress in progresses.values():
             progress.publish(opening)
         history = OpenTomorrowHistoryInput(request.paths.history, sqlite_policy=self.sqlite_policy, load_snapshot=load_snapshot)
+        self._attempts.source_cutoff = history.source_cutoff
         opened = TrainingProgress("input_read", "completed", 1, 1, strategy=Strategy.TOMORROW)
         for progress in progresses.values():
             progress.publish(opened)
         result = train(
             history, request.paths.models, profiles=request.profiles, prediction_targets=self.prediction_targets,
             project_root=request.runtime.project_root, cancelled=request.cancelled,
-            cpu_budget=request.cpu_budget, memory=request.memory_admission, progress=report,
+            cpu_budget=request.cpu_budget, memory=request.memory_admission, progress=report, clock=self.clock,
         )
+        for head in result:
+            fitted = head.result
+            self._attempts.record(
+                head.profile, Strategy.TOMORROW, "failed" if not fitted.ready else "reused" if fitted.reused else "trained",
+                fitted.failure,
+            )
         return result, history.reads
 
     def run_tomorrow_only(self) -> SelectedTrainingRun[SelectedProfileResult]:
@@ -216,8 +304,7 @@ class SelectedTrainingAdapter:
             return stopped.is_set() or self.request.cancelled()
 
         request = replace(request, cancelled=cancelled)
-        scope = ExitStack()
-        try:
+        with ExitStack() as scope:
             self._hold_inputs(scope)
             load_snapshot = cache(LoadPublishedHistorySnapshot)
             tomorrow, reads = self._fit_tomorrow(request, load_snapshot)
@@ -232,17 +319,22 @@ class SelectedTrainingAdapter:
             history = SQLiteHistoryTrainingInputSnapshot.open(
                 paths.history, industry_snapshot=industry, sqlite_policy=self.sqlite_policy, load_snapshot=load_snapshot,
             )
+            self._attempts.source_cutoff = history.snapshot.source_cutoff
             factory = _TrainingTaskFactory(
                 request, history, scope, self._measurements, sqlite_policy=self.sqlite_policy,
-                prediction_targets=self.prediction_targets,
+                prediction_targets=self.prediction_targets, clock=self.clock,
             )
-            yield _SelectedTrainingSession(request, history, factory, self._measurements, stopped, tomorrow, reads)
-        except SelectedTrainingDrainError as exc:
-            cleanup = CloseAfterFutures(scope.pop_all().close, exc.pending)
-            exc.pending = (cleanup,)
-            raise
-        finally:
-            scope.close()
+            try:
+                yield _SelectedTrainingSession(request, history, factory, self._measurements, stopped, tomorrow, reads)
+            except SelectedTrainingDrainError as exc:
+                held = scope.pop_all()
+
+                def finish_drain(failure: SelectedTrainingDrainError = exc) -> None:
+                    held.__exit__(type(failure), failure, failure.__traceback__)
+
+                cleanup = CloseAfterFutures(finish_drain, exc.pending)
+                exc.pending = (cleanup,)
+                raise
 
 
 @dataclass
@@ -345,6 +437,7 @@ class _TrainingTaskFactory:
 
     sqlite_policy: SqliteIoPolicy = field(kw_only=True)
     prediction_targets: PredictionTargets | CloseReturnResearchMode = field(kw_only=True)
+    clock: Callable[[], datetime] = field(default=UtcNow, kw_only=True)
 
     def prepare(
         self, profile: ScoringProfileId, progress: TrainingProgressPort
@@ -401,6 +494,7 @@ class _TrainingTaskFactory:
             sqlite_policy=self.sqlite_policy,
             strategies=strategies,
             d25_target=d25_target,
+            clock=self.clock,
         )
         return SelectedTrainingTask("v1", dates, partial(_run_v1, execute))
 
@@ -454,6 +548,7 @@ class _TrainingTaskFactory:
                 execution_observer=self.measurements,
                 d25_target=d25_target,
                 cancel_requested=selection.cancelled,
+                clock=self.clock,
             ), sqlite_policy=self.sqlite_policy,
         )
         if reused is not None:

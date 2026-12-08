@@ -22,7 +22,7 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.recommendation.domain.scoring.residualization import TRAINED_HEAD_EXPOSURE_CONTRACT, ExposureContract
 from trader.training.domain.model_publication import ModelPublicationIdentity
-from trader.training.infra.d25.model_document import D25MetadataIntegrityError, ReadD25MetadataDocument, ReadD25ModelDocument
+from trader.training.infra.d25.model_document import D25MetadataContractError, D25MetadataIntegrityError, ReadD25MetadataDocument, ReadD25ModelDocument
 from trader.training.infra.model_bundles.contracts import TrainedAlgorithm, TrainedProfileContract
 from trader.training.domain.final_fit import BuildFinalFitDatePlan, FINAL_FIT_CONTRACT, FinalFitDatePlan
 from trader.download.domain.baostock_daily import BaoStockCalendar
@@ -243,6 +243,8 @@ def LoadHeadBundle(
             metadata = ReadD25MetadataDocument(metadata_path)
         except D25MetadataIntegrityError as exc:
             raise ModelBundleIntegrityError(str(exc)) from exc
+        except D25MetadataContractError as exc:
+            raise ModelBundleContractError(str(exc)) from exc
         return DecodeHeadBundle(ReadD25ModelDocument(path).utility, metadata.utility, strategy, profile)
     return DecodeHeadBundle(json.loads(path.read_text(encoding="utf-8")),
                             json.loads(metadata_path.read_text(encoding="utf-8")), strategy, profile)

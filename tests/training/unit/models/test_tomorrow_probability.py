@@ -1,10 +1,12 @@
 import json
 import math
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
+from itertools import cycle
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
@@ -30,6 +32,7 @@ from trader.training.infra.tomorrow.training import TrainTomorrowProbability, _c
 _ROOT = Path(__file__).resolve().parents[4]
 _TARGET = PredictionTarget(Strategy.TOMORROW, 500)
 _HIGHER_TARGET = PredictionTarget(Strategy.TOMORROW, 600)
+_TRAINED_AT = datetime(2026, 11, 29, 15, tzinfo=timezone(timedelta(hours=8)))
 
 def _row(day: date, code: str, close: float, *, opening: float = 100, preclose: float = 100) -> HistoryTrainingRow:
     return HistoryTrainingRow(
@@ -75,8 +78,15 @@ def test_label_preserves_exact_hit_and_unknown_or_suspension() -> None:
     )), _TARGET) is TomorrowCloseGain.PENDING
 
 
-def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("opposing_slopes", [False, True])
+def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path: Path, monkeypatch, opposing_slopes) -> None:
     pytest.importorskip("torch")
+    if opposing_slopes:
+        slopes = cycle((-0.25, 0.8, 1.3, -0.125))
+        monkeypatch.setattr(
+            "trader.training.infra.probability_calibration.FitBinaryLogistic",
+            lambda *_args: (0.2, np.array([next(slopes)])),
+        )
     first = date(2023, 1, 2)
     dates = tuple(first + timedelta(days=index) for index in range(1051))
     codes = tuple(f"{prefix}{index:03d}" for prefix in ("300", "600") for index in range(1, 9))
@@ -103,7 +113,8 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
                 yield row
 
     history = SimpleNamespace(
-        open_dates=dates, universe_count=len(codes), snapshot_hash="a" * 64, iter_training_rows=rows, listing_intervals=(),
+        open_dates=dates, source_cutoff=dates[-1], universe_count=len(codes), snapshot_hash="a" * 64,
+        iter_training_rows=rows, listing_intervals=(),
     )
     targets = LoadPredictionTargets(_ROOT / "config/strategy.json")
     config = json.loads((_ROOT / "config/training.json").read_text(encoding="utf-8"))
@@ -115,6 +126,7 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
     arguments = dict(
         profiles=SCORING_PROFILE_IDS, prediction_targets=targets, project_root=tmp_path,
         cancelled=lambda: False, cpu_budget=budget, memory=TrainingMemoryBudget(120 * 1024**2),
+        clock=lambda: _TRAINED_AT,
         progress=lambda profile, event: progress[profile].append(event),
     )
     fitted = TrainTomorrowProbability(history, tmp_path, **arguments)
@@ -135,11 +147,24 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
         assert head.result.assessment_brier is not None and 0 <= head.result.assessment_brier <= 1
         model = LoadTomorrowProbabilityModel(tmp_path, head.profile, _TARGET, project_root=tmp_path)
         assert model is not None and model.identity == head.result.model_identity
+        assert model.publication.quality is not None
+        assert model.publication.quality.trained_at == _TRAINED_AT
+        assert model.publication.quality.source_cutoff == dates[-1]
+        assert model.publication.quality.calibration == head.result.calibration_evidence
+        assert model.publication.quality.baseline_brier == head.result.diagnostic.baseline_brier
         assert model.artifact.profile == head.profile
         assert model.artifact.fitting_dates[-1] < model.artifact.calibration_dates[0]
         assert len(model.artifact.fitting_dates) == LoadTomorrowFitSettings(_ROOT, head.profile).fit_dates
         assert model.artifact.calibration_dates == dates[-21:-1]
         diagnostic = model.artifact.diagnostic
+        if opposing_slopes:
+            for evidence in (diagnostic.calibration_evidence, model.artifact.calibration_evidence):
+                if evidence.method == "fixed_negative":
+                    assert evidence.raw_slope < 0 and evidence.slope == 1
+                    assert evidence.mean_probability == pytest.approx(evidence.positive_rows / evidence.rows, abs=1e-12)
+                else:
+                    assert evidence.method == "fitted" and evidence.slope == evidence.raw_slope
+            assert diagnostic.calibration_evidence.method != model.artifact.calibration_evidence.method
         assert diagnostic.calibration_dates[-1] < diagnostic.assessment_dates[0]
         assert diagnostic.model_identity != head.result.model_identity
         assert diagnostic.fitting_dates != model.artifact.fitting_dates
@@ -237,14 +262,14 @@ def test_training_respects_memory_admission_and_cancellation(tmp_path: Path) -> 
     first = date(2023, 1, 2)
     dates = tuple(first + timedelta(days=index) for index in range(801))
     # Reserve/check must run before touching the reader or creating the artifact.
-    history = SimpleNamespace(open_dates=dates, universe_count=6, snapshot_hash="a" * 64)
+    history = SimpleNamespace(open_dates=dates, source_cutoff=dates[-1], universe_count=6, snapshot_hash="a" * 64)
     budget = TrainingCpuBudget(2, TrainingResourceSettingsFixture().cpu)
     targets = LoadPredictionTargets(_ROOT / "config/strategy.json")
     progress = []
     blocked, = TrainTomorrowProbability(
         history, tmp_path, profiles=("v3",), prediction_targets=targets, project_root=_ROOT,
         cancelled=lambda: False, cpu_budget=budget, memory=TrainingMemoryBudget(1),
-        progress=lambda _profile, event: progress.append(event),
+        progress=lambda _profile, event: progress.append(event), clock=lambda: _TRAINED_AT,
     )
     assert blocked.result.failure == "tomorrow_probability_memory_budget_insufficient"
     assert [(event.stage, event.state) for event in progress] == [
@@ -253,7 +278,7 @@ def test_training_respects_memory_admission_and_cancellation(tmp_path: Path) -> 
     with pytest.raises(InterruptedError, match="training_cancelled"):
         TrainTomorrowProbability(
             history, tmp_path, profiles=("v3",), prediction_targets=targets, project_root=_ROOT,
-            cancelled=lambda: True, cpu_budget=budget, memory=TrainingMemoryBudget(2**20),
+            cancelled=lambda: True, cpu_budget=budget, memory=TrainingMemoryBudget(2**20), clock=lambda: _TRAINED_AT,
         )
     assert LoadTomorrowProbabilityModel(tmp_path, "v3", _TARGET, project_root=_ROOT) is None
 
@@ -296,11 +321,11 @@ def test_short_input_blocks_before_scanning_and_hard_capacity_isolated(tmp_path)
         scans.append(selected)
         yield from ()
 
-    history = SimpleNamespace(open_dates=dates, universe_count=2, snapshot_hash="a" * 64, iter_training_rows=rows)
+    history = SimpleNamespace(open_dates=dates, source_cutoff=dates[-1], universe_count=2, snapshot_hash="a" * 64, iter_training_rows=rows)
     resources = dict(
         prediction_targets=LoadPredictionTargets(_ROOT / "config/strategy.json"), project_root=_ROOT,
         cancelled=lambda: False, cpu_budget=TrainingCpuBudget(2, TrainingResourceSettingsFixture().cpu),
-        memory=TrainingMemoryBudget(2 * 825 * 360),
+        memory=TrainingMemoryBudget(2 * 825 * 360), clock=lambda: _TRAINED_AT,
     )
     heads = TrainTomorrowProbability(history, tmp_path, profiles=("v1", "v2", "v3"), **resources)
     assert [head.result.failure for head in heads] == [

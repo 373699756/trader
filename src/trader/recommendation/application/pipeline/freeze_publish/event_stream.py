@@ -25,6 +25,7 @@ from trader.recommendation.domain.publication.freeze_identity import (
 )
 from trader.recommendation.domain.publication.historical_pipeline import HistoricalPipelineAudit
 from trader.recommendation.domain.publication.models import ScoredHeadGap, Strategy
+from trader.recommendation.domain.publication.model_use import ModelUse
 from trader.recommendation.domain.publication.preview import PreviewContext
 
 ResyncReason = Literal[
@@ -54,6 +55,7 @@ class FreezeReplacementPatch:
     pipeline: RecommendationPipelineStatus | HistoricalPipelineAudit | None = None
     preview_context: PreviewContext | None = None
     publication_sequence: int = field(kw_only=True)
+    model_use: ModelUse | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -301,6 +303,7 @@ def _freeze_payload(event: FreezeCommitted, *, profile: str | None = None) -> Fr
             freeze.pipeline,
             freeze.preview_context,
             publication_sequence=freeze.sequence,
+            model_use=freeze.model_use,
         )
     return FreezeEventPayload(
         event.strategy,

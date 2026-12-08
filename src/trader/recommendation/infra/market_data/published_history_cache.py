@@ -559,6 +559,13 @@ class PublishedHistoryCache:
                 self._outcome_disk_snapshot_hash = outcome
                 self._publication_observation_failure = None if identity is not None else "history_publication_unavailable"
 
+    def confirmed_data_cutoff(self) -> date | None:
+        with self._lock:
+            if (self._manifest is None or self._publication_observation_failure is not None
+                or self._disk_snapshot_hash != self._manifest.snapshot_hash):
+                return None
+            return self._manifest.data_cutoff
+
     def status(self) -> PublishedHistoryStatus:
         with self._lock:
             manifest = self._manifest

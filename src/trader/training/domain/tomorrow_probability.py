@@ -1,12 +1,13 @@
 """Reports for independently fitted next-close probability models."""
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from math import isfinite
 from typing import Literal
 
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.training.domain.probability_calibration import ProbabilityCalibration
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +23,8 @@ class TomorrowDiagnosticAssessment:
     hits: int
     seats: int
     unsettled: int
+    calibration_evidence: ProbabilityCalibration
+    baseline_brier: float
 
     def __post_init__(self) -> None:
         days = self.fitting_dates + self.early_stopping_dates + self.calibration_dates + self.assessment_dates
@@ -31,6 +34,7 @@ class TomorrowDiagnosticAssessment:
             or days != tuple(sorted(set(days)))
             or any(type(n) is not int for n in (self.rows, self.positive_rows, self.hits, self.seats, self.unsettled))
             or self.rows < 1 or not 0 <= self.positive_rows <= self.rows or not isfinite(self.brier) or not 0 <= self.brier <= 1
+            or not 0 <= self.baseline_brier <= 1
             or min(self.hits, self.unsettled) < 0 or self.hits + self.unsettled > self.seats
         ):
             raise ValueError("tomorrow_diagnostic_assessment_invalid")
@@ -60,6 +64,9 @@ class TomorrowProbabilityTrainingResult:
     calibration_dates: tuple[date, ...] = ()
     window_shortfall: TomorrowWindowShortfall | None = None
     reused: bool = False
+    calibration_evidence: ProbabilityCalibration | None = None
+    source_cutoff: date | None = None
+    trained_at: datetime | None = None
 
     @property
     def ready(self) -> bool:

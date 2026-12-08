@@ -752,7 +752,9 @@ def BuildScoredHybrid(
             scoring_profile=local_versions.get("scoring_profile"),
         ),
     )
-    return ScoredReviewProjection(replace(freeze, input_versions=projection.local.input_versions), stages)
+    return ScoredReviewProjection(
+        replace(freeze, input_versions=projection.local.input_versions, model_use=projection.local.model_use), stages,
+    )
 
 
 def _scored_freeze(

@@ -28,7 +28,8 @@ from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.research.close_return.selection import CloseReturnResearchMode
 from trader.training.infra.selected_training import SelectedTrainingRequest, SelectedTrainingAdapter
 from trader.training.infra.tomorrow.training import TomorrowHistoryReads
-from trader.training.domain.d25_assessment import D25ProbabilityAssessment
+from trader.training.domain.d25_assessment import D25ProbabilityAssessment, D25ProbabilityReceipt
+from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.domain.tomorrow_probability import TomorrowProbabilityProfileResult, TomorrowProbabilityTrainingResult
 from trader.training.application.selected_training import TrainSelectedProfiles
 from tests.helpers.training.execution.selected_profiles import (
@@ -50,7 +51,7 @@ def test_selected_train_delivers_four_independent_tomorrow_and_d25_heads(tmp_pat
     request = BuildFourProfileRequest(tmp_path, "baseline", monkeypatch, [], [])
     from trader.training.infra import selected_training
 
-    shared_input = SimpleNamespace(reads=TomorrowHistoryReads())
+    shared_input = SimpleNamespace(reads=TomorrowHistoryReads(), source_cutoff=date(2026, 9, 9))
     monkeypatch.setattr(selected_training, "OpenTomorrowHistoryInput", lambda *_args, **_kwargs: shared_input)
     received = []
 
@@ -72,14 +73,18 @@ def test_selected_train_delivers_four_independent_tomorrow_and_d25_heads(tmp_pat
     fit_targets = []
 
     def fitted_probability(validation_dates):
-        return SimpleNamespace(assessment=D25ProbabilityAssessment(validation_dates, (), 0, 0, 0, 0, 2, 1, None, None))
+        assessment = D25ProbabilityAssessment(validation_dates, (), 0, 0, 0, 0, 2, 1, None, None)
+        calibration = ProbabilityCalibration("fitted", 0.8, 0.0, 0.8, 2, 1, 0.5, False)
+        return SimpleNamespace(receipt=lambda identity: D25ProbabilityReceipt(
+            identity, assessment, calibration, _CURRENT_INDUSTRY.observed_at,
+        ))
 
     def fit_v1(_index, _directory, split, _settings, binding, **_resources):
         fit_profiles.append("v1")
         fit_targets.append(binding.target.threshold_bps)
         return fitted_probability(split.validation)
 
-    def fit_industry(_samples, request, _checkpoint, *, progress=None):
+    def fit_industry(_samples, request, _checkpoint, *, progress=None, clock):
         fit_profiles.append(request.profile)
         fit_targets.append(request.binding.target.threshold_bps)
         return fitted_probability(request.split.validation_dates)

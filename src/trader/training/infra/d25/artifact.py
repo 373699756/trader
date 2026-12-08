@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, fields, replace
-from datetime import date
+from datetime import date, datetime, timedelta
 from importlib.util import find_spec
 from pathlib import Path
 import numpy as np
@@ -17,8 +17,11 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ParseScoringProfile, ScoringProfileId
 from trader.recommendation.domain.scoring.residualization import ExposureContract
-from trader.training.infra.d25.artifact_values import D25ArtifactNumber, D25ArtifactObject, D25ArtifactVector
+from trader.training.infra.d25.artifact_values import D25ArtifactNumber, D25ArtifactObject
 from trader.training.domain.d25_assessment import D25ProbabilityAssessment, D25ProbabilityReceipt
+from trader.training.domain.model_quality import ModelQuality
+from trader.training.domain.probability_calibration import ProbabilityCalibration
+from trader.training.infra.probability_calibration import DecodeProbabilityCalibration, EncodeProbabilityCalibration
 from trader.training.infra.d25.calibration import CalibratedD25Probabilities
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.d25.model_document import (
@@ -45,7 +48,7 @@ from trader.training.infra.tcn.manifest import SEQUENCE_FEATURE_IDS
 _MAX_BYTES = 128 * 1024**2
 _ALGORITHMS = {"v1": V1_ALGORITHM, "v2": V2_ALGORITHM, "v3": V3_ALGORITHM, "v5": V5_ALGORITHM}
 _KEYS = {"profile", "algorithm", "target", "features", "utility_hash", "input_hash", "utility_metadata_hash", "implementation_hash", "fitting_dates",
-         "calibration_dates", "calibration", "models", "assessment"}
+         "calibration_dates", "calibration", "models", "assessment", "trained_at"}
 
 
 D25Model = D25TreeModel | D25LogisticModel | D25TcnModel
@@ -80,9 +83,13 @@ class D25ProbabilityArtifact:
     features: tuple[str, ...]
     fitting_dates: tuple[date, ...]
     calibration_dates: tuple[date, ...]
-    calibration: tuple[float, float]
+    calibration: ProbabilityCalibration
     industry_models: tuple[tuple[str, D25Model], ...]
     assessment: D25ProbabilityAssessment
+    trained_at: datetime
+
+    def receipt(self, identity: str) -> D25ProbabilityReceipt:
+        return D25ProbabilityReceipt(identity, self.assessment, self.calibration, self.trained_at)
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,7 +142,7 @@ class _D25Predictor:
             for start in range(0, len(selected), 256):
                 batch = selected[start : start + 256]
                 scores = model(batch)
-                probabilities = CalibratedD25Probabilities(scores, self.artifact.calibration)
+                probabilities = CalibratedD25Probabilities(scores, self.artifact.calibration.weights)
                 for item, score, probability in zip(batch, scores, probabilities, strict=True):
                     event_scores[item.code] = float(score), float(probability)
         combined: list[ModelPrediction] = []
@@ -183,7 +190,8 @@ def StageD25Probability(model_directory: Path, artifact: D25ProbabilityArtifact)
         "implementation_hash": LaneTrainingImplementationIdentity(Strategy.D25, artifact.profile),
         "fitting_dates": tuple(day.isoformat() for day in artifact.fitting_dates),
         "calibration_dates": tuple(day.isoformat() for day in artifact.calibration_dates),
-        "calibration": artifact.calibration,
+        "calibration": EncodeProbabilityCalibration(artifact.calibration),
+        "trained_at": artifact.trained_at.isoformat(),
         "models": tuple((industry, _model_document(model)) for industry, model in artifact.industry_models),
         "assessment": {
             **asdict(artifact.assessment),
@@ -231,7 +239,7 @@ def ReadD25ProbabilityReceipt(
         artifact, identity = _read(profile_root, profile, feature_ids, binding)
     except (OSError, ValueError, TypeError):
         return None
-    return D25ProbabilityReceipt(identity, artifact.assessment)
+    return artifact.receipt(identity)
 
 
 def LoadD25ScoringProfile(
@@ -278,10 +286,19 @@ def LoadD25ScoringProfile(
         else:
             models[industry] = LoadD25TcnScorer(model, len(utility.feature_ids))
     predictor = _D25Predictor(utility, artifact, identity, models)
+    training = documents.metadata.utility["training_input"]
+    if not isinstance(training, dict) or not isinstance(training.get("source_cutoff"), str):
+        raise D25ProbabilityModelInvalidError("d25_training_source_cutoff_invalid")
+    assessment = artifact.assessment
+    quality = ModelQuality(
+        artifact.trained_at, date.fromisoformat(training["source_cutoff"]), publication.label_cutoff,
+        artifact.calibration, assessment.validation_dates[0], assessment.validation_dates[-1],
+        assessment.scored_rows, assessment.brier, assessment.baseline_brier, assessment.unavailable_reason is None,
+    )
     return replace(
         loaded_profile,
         heads={Strategy.D25: replace(head, predictor=predictor)},
-        publications=(documents.metadata.scoring_identity(publication, target),),
+        publications=(replace(documents.metadata.scoring_identity(publication, target), quality=quality),),
     )
 
 
@@ -356,8 +373,14 @@ def _decode(
     ):
         raise ValueError("d25_probability_artifact_contract_mismatch")
     fitting, calibration = _dates(doc["fitting_dates"]), _dates(doc["calibration_dates"])
-    intercept, slope = D25ArtifactVector(doc["calibration"], 2)
-    if fitting[-1] >= calibration[0] or slope <= 0:
+    coefficients = DecodeProbabilityCalibration(doc["calibration"])
+    timestamp = doc["trained_at"]
+    if not isinstance(timestamp, str):
+        raise ValueError("d25_probability_trained_at_invalid")
+    trained_at = datetime.fromisoformat(timestamp)
+    if trained_at.utcoffset() != timedelta(hours=8):
+        raise ValueError("d25_probability_trained_at_invalid")
+    if fitting[-1] >= calibration[0]:
         raise ValueError("d25_probability_calibration_invalid")
     models = doc["models"]
     if not isinstance(models, list) or not models:
@@ -374,7 +397,7 @@ def _decode(
     if calibration[-1] >= assessment.validation_dates[0]:
         raise ValueError("d25_probability_assessment_dates_overlap")
     return D25ProbabilityArtifact(
-        profile, binding, features, fitting, calibration, (intercept, slope), tuple(parsed), assessment,
+        profile, binding, features, fitting, calibration, coefficients, tuple(parsed), assessment, trained_at,
     ), identity
 
 

@@ -8,7 +8,7 @@ from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.recommendation.domain.publication.freeze_identity import FreezeStage, PredictionTargetSuffix
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord, HistoricalFreezeSnapshot
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.infra.persistence.freeze_record_codec import DecodeFreezeItem, DecodeFreezePipeline, DecodeSelectionDiagnostics
+from trader.recommendation.infra.persistence.freeze_record_codec import DecodeFreezeItem, DecodeFreezePipeline, DecodeModelUse, DecodeSelectionDiagnostics
 
 
 def HistoricalRecordFromBytes(payload: bytes) -> HistoricalFreezeRecord:
@@ -21,7 +21,7 @@ def HistoricalRecordFromBytes(payload: bytes) -> HistoricalFreezeRecord:
         raise ValueError("historical record unknown fields")
     allowed = {"strategy", "trade_date", "sequence", "observed_at", "stage", "parent_version", "input_versions",
                "config_version", "strategy_version", "items", "filter_aggregates", "degraded_reasons", "selection_diagnostics",
-               "population_count", "rejected_count", "pipeline", "is_formal", "schema_version", "fusion_version"}
+               "population_count", "rejected_count", "pipeline", "is_formal", "schema_version", "fusion_version", "model_use"}
     if set(saved) - allowed:
         raise ValueError("historical freeze unknown fields")
     freeze_hash = _text(raw, "freeze_hash")
@@ -45,6 +45,9 @@ def HistoricalRecordFromBytes(payload: bytes) -> HistoricalFreezeRecord:
     coordinate_identity = f"freeze:{strategy.value}:{trade_date.isoformat()}:{stage}:{sequence}"
     input_versions = _pairs(saved, "input_versions")
     versions = dict(input_versions)
+    model_use = DecodeModelUse(saved["model_use"]) if "model_use" in saved else None
+    if model_use is not None:
+        model_use.verify(strategy, trade_date, versions.get("score_model", ""))
     prediction_suffix = PredictionTargetSuffix(strategy, versions.get("prediction_target"), versions.get("scoring_profile"))
     if freeze_version not in {
         coordinate_identity + prediction_suffix + (":formal" if saved.get("is_formal") is True else ""),
@@ -70,6 +73,7 @@ def HistoricalRecordFromBytes(payload: bytes) -> HistoricalFreezeRecord:
         _optional_count(saved.get("population_count")), _optional_count(saved.get("rejected_count")),
         DecodeSelectionDiagnostics(saved.get("selection_diagnostics")), pipeline,
         _optional_boolean(saved.get("is_formal")), freeze_version, freeze_hash,
+        model_use,
     )
     return HistoricalFreezeRecord(snapshot, committed_at, _text(raw, "commit_kind"), record_hash, version, payload)
 

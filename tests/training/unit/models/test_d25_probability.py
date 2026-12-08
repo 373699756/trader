@@ -3,9 +3,10 @@ import shutil
 from collections.abc import Iterator
 from contextlib import closing
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import cast
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pytest
@@ -23,7 +24,7 @@ from trader.training.domain.production_diagnostic_dates import BuildProductionDi
 from trader.training.domain.v1.learned_rank import BuildLearnedRankDateSplit
 from trader.training.entrypoints.profile_training import ProjectLearnedRankTrainingResult
 from trader.training.infra.d25.calibration import (
-    AssessD25Probabilities, CalibratedD25Probabilities, D25ProbabilityCalibrationError,
+    AssessD25Probabilities, CalibrateD25Probability, CalibratedD25Probabilities, D25ProbabilityCalibrationError,
 )
 from trader.training.infra.d25.labels import D25HitLabel, VerifiedD25Close
 from trader.training.infra.d25.artifact import (
@@ -39,7 +40,7 @@ from trader.training.infra.d25.training import (
     D25IndustryFitRequest,
     FitIndustryD25Probability,
 )
-from trader.training.infra.d25.v1.probability import FitV1D25Probability, _calibrate_probability
+from trader.training.infra.d25.v1.probability import FitV1D25Probability
 from trader.training.infra.d25.tree import D25TreeModel
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.fitting_settings import LightGBMFittingParameters, RidgeFittingParameters
@@ -141,15 +142,16 @@ def test_v1_production_fit_builds_d25_probabilities_from_raw_history_rows(
     target = PredictionTarget(Strategy.D25, 50)
     if nonfinite_slope:
         monkeypatch.setattr(
-            "trader.training.infra.d25.calibration.FitBinaryLogistic",
+            "trader.training.infra.probability_calibration.FitBinaryLogistic",
             lambda *args: (float("nan"), np.array([float("nan")])),
         )
 
+    now = datetime(2026, 12, 8, 3, 10, tzinfo=ZoneInfo("Asia/Shanghai"))
     def run():
         return RunV1Training(
             VerifiedHistory, model_root, history_root=tmp_path / "history", sample_root=tmp_path / "samples",
             settings=_settings(), sample_settings=TrainingSampleSettingsFixture(), sqlite_policy=SqlitePolicyFixture(),
-            strategies=(Strategy.D25,), d25_target=target,
+            strategies=(Strategy.D25,), d25_target=target, clock=lambda: now,
         )
 
     result = run()
@@ -163,6 +165,11 @@ def test_v1_production_fit_builds_d25_probabilities_from_raw_history_rows(
     assert result.probability and result.probability.assessment.scored_rows > 0
     assert result.probability.assessment.validation_dates == result.heads[0].split.validation
     projected = ProjectLearnedRankTrainingResult(result)["heads"][0]
+    assert projected["probability_trained_at"] == now.isoformat()
+    assert loaded.publications[0].quality is not None and loaded.publications[0].quality.trained_at == now
+    if nonfinite_slope:
+        assert projected["probability_calibration"]["method"] == "fixed_nonfinite"
+        assert loaded.publications[0].quality.calibration.raw_slope is None
     assert projected["scoring_model_hash"] == loaded.heads[Strategy.D25].predictor.model_hash
     assert projected["probability_model_hash"] == result.probability.probability_hash
     assert projected["ranking_source"] == "d25_event_lambdarank_raw_percentile"
@@ -173,15 +180,15 @@ def test_v1_production_fit_builds_d25_probabilities_from_raw_history_rows(
 @pytest.mark.parametrize("slope", (0.0, float("nan"), float("inf"), float("-inf")))
 def test_v1_fixed_slope_matches_calibration_hit_rate(monkeypatch, slope: float) -> None:
     monkeypatch.setattr(
-        "trader.training.infra.d25.calibration.FitBinaryLogistic",
+        "trader.training.infra.probability_calibration.FitBinaryLogistic",
         lambda *args: (1.5, np.array([slope])),
     )
     scores, labels = np.arange(4), np.array([0, 0, 1, 0])
-    weights = _calibrate_probability(scores, labels, lambda: None)
-    assert weights[1] == 1.0
-    assert CalibratedD25Probabilities(scores, weights).mean() == pytest.approx(0.25, abs=1e-12)
+    fitted = CalibrateD25Probability("v1", scores, labels, lambda: None)
+    assert fitted.slope == 1.0
+    assert CalibratedD25Probabilities(scores, fitted.weights).mean() == pytest.approx(0.25, abs=1e-12)
     with pytest.raises(D25ProbabilityCalibrationError, match="labels_insufficient"):
-        _calibrate_probability(scores, np.ones(4), lambda: None)
+        CalibrateD25Probability("v1", scores, np.ones(4), lambda: None)
 
 
 @pytest.mark.parametrize("reverse_calibration", (False, True))
@@ -218,9 +225,9 @@ def test_v1_binary_lambdarank_uses_mature_close_labels_and_reloads(
             compute_threads=1, cancel_requested=lambda: False,
         )
     if reverse_calibration:
-        assert model.calibration[1] == 1.0
+        assert model.calibration.slope == 1.0 and model.calibration.method == "fixed_negative"
     else:
-        assert model.calibration[1] > 0
+        assert model.calibration.slope > 0 and model.calibration.method == "fitted"
     assert model.fitting_dates[-1] < model.calibration_dates[0]
     profile = model_root / "v1"
     staged = tmp_path / "staged"
@@ -229,7 +236,7 @@ def test_v1_binary_lambdarank_uses_mature_close_labels_and_reloads(
     assert StageD25Probability(staged, model) == identity
     assert not HasD25Probability(profile, "v1", model.features, model.binding)
     with pytest.raises(ValueError, match="publication_identity_conflict"):
-        StageD25Probability(staged, replace(model, calibration=(0.1, model.calibration[1])))
+        StageD25Probability(staged, replace(model, calibration=replace(model.calibration, intercept=0.1)))
     with pytest.raises(ValueError, match="utility_hash_mismatch"):
         StageD25Probability(staged, replace(model, binding=replace(binding, utility_hash="f" * 64)))
     PublishStrategyModelDirectory(profile, Strategy.D25, staged)
@@ -320,7 +327,7 @@ def test_d25_industry_models_fit_the_new_event_with_separate_utility_identity(
         samples.add_final(
             TrainingSample(
                 f"{600000 + position:06d}", day, "main", industry, 1e7,
-                (float(label * 2 - 1),) * width, (None,) * 6, label,
+                (float(label * 2 - 1),) * width, (None,) * 6, 1 - label if day in split.calibration_dates else label,
             )
             for day in (*split.fitting_dates, *split.calibration_dates, *split.validation_dates)
             for position, label in enumerate(labels)
@@ -348,7 +355,7 @@ def test_d25_industry_models_fit_the_new_event_with_separate_utility_identity(
     document = EncodeD25ModelDocument(D25ModelDocument({"content_hash": artifact.binding.utility_hash}))
     (directory / "model.json").write_text(json.dumps(document), encoding="utf-8")
     (directory / "metadata.json").write_text(json.dumps(EncodeD25MetadataDocument({})), encoding="utf-8")
-    assert artifact.calibration[1] > 0
+    assert artifact.calibration.slope == 1.0 and artifact.calibration.method == "fixed_negative"
     identity = StageD25Probability(directory, artifact)
     assert len(identity) == 64
     receipt = ReadD25ProbabilityReceipt(profile_root, profile_id, artifact.features, artifact.binding)

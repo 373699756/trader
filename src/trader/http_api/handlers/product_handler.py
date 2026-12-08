@@ -9,6 +9,7 @@ from flask import Blueprint, Flask, Response, jsonify, render_template, request
 
 from trader.http_api.freeze_sse import FreezeEventResponse
 from trader.http_api.response.freeze_projection import SerializeError, SerializeFreezeView
+from trader.http_api.response.model_quality import ProjectModelOverview
 from trader.http_api.response.status_projection import SerializeRuntimeStatus
 from trader.http_api.route_services import ProfiledWebServices, UnifiedWebServices, WebServices
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedSubscriberLimitError
@@ -254,7 +255,13 @@ def _status(services: WebServices | None) -> RouteResponse:
     stream = lane.events.status()
     views = {strategy: _current_view(services, lane, strategy) for strategy in Strategy}
     profiles = tuple(services.profiles) if isinstance(services, ProfiledWebServices) else (profile_id,)
-    return jsonify(SerializeRuntimeStatus(runtime, profile_id, profiles, views, stream))
+    payload = SerializeRuntimeStatus(runtime, profile_id, profiles, views, stream)
+    lanes = services.profiles.values() if isinstance(services, ProfiledWebServices) else (lane,)
+    payload["model_overview"] = [
+        ProjectModelOverview(row) for profile_lane in lanes if profile_lane.model_overview is not None
+        for row in profile_lane.model_overview()
+    ]
+    return jsonify(payload)
 
 
 def _events(services: WebServices | None) -> RouteResponse:

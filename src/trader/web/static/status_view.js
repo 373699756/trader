@@ -10,7 +10,7 @@
     runtimeErrorRows,
   } = window.TraderStatusHealth;
 
-  function createDashboardStateRenderer(els, state, selection, render) {
+  function createDashboardStateRenderer(els, state, selection, render, renderModelPanel) {
     const renderTableState = (message, columns, body) => {
       (body || els.tableBody).innerHTML = `<tr><td class="table-state" colspan="${columns || 10}">${render.escapeHtml(message)}</td></tr>`;
     };
@@ -24,6 +24,7 @@
       // Recommendation conclusions are rendered with the list and funnel, not as runtime errors.
     };
     const renderLoadingState = () => {
+      renderModelPanel?.();
       if (els.outcomeSummary) els.outcomeSummary.hidden = true;
       els.sixSeatStatus.textContent = "待评分";
       els.sixSeatMeta.textContent = "推荐 — · 关注 — · 回避 —";
@@ -61,6 +62,7 @@
       els.sixSeatStatus.textContent = "无历史榜单";
       els.sixSeatMeta.textContent = "推荐 0 · 关注 0 · 回避 0";
       state.payload = null;
+      renderModelPanel?.();
       state.projectionVersion = "";
       els.inputQualityStatus.textContent = "—";
       els.inputQualityMeta.textContent = "所选历史快照不重算评分输入";

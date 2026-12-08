@@ -9,7 +9,8 @@ from trader.training.application.profile_training import TrainingRunResult
 from trader.training.application.learned_rank_training import V1TrainingResult
 from trader.training.application.training_diagnostics import TrainingOperationIssue
 from trader.training.domain.training_date_coverage import TrainingDateCoverage
-from trader.training.domain.d25_assessment import D25ProbabilityAssessment
+from trader.training.domain.d25_assessment import D25ProbabilityAssessment, D25ProbabilityReceipt
+from trader.training.infra.probability_calibration import EncodeProbabilityCalibration
 from trader.download.domain.current_industry import CurrentIndustrySnapshot
 from trader.training.domain.training_input_identity import TRAINING_INDUSTRY_POLICY
 from trader.training.entrypoints.report_output import ProjectTrainingError
@@ -34,6 +35,15 @@ def _probability_assessment(assessment: D25ProbabilityAssessment | None) -> dict
     }
 
 
+def _event_evidence(receipt: D25ProbabilityReceipt | None) -> dict[str, object]:
+    return {
+        "probability_model_hash": receipt.probability_hash if receipt else None,
+        "probability_trained_at": receipt.trained_at.isoformat() if receipt else None,
+        "probability_calibration": EncodeProbabilityCalibration(receipt.calibration) if receipt else None,
+        "probability_assessment": _probability_assessment(receipt.assessment if receipt else None),
+    }
+
+
 def ProjectProfileTrainingResult(profile: ScoringProfileId, result: TrainingRunResult) -> dict[str, object]:
     return {
         "profile": profile,
@@ -49,10 +59,9 @@ def ProjectProfileTrainingResult(profile: ScoringProfileId, result: TrainingRunR
                 "diagnostic": ProjectTrainingError(head.diagnostic) if head.diagnostic is not None else None,
                 "model_hash": head.model_hash,
                 "utility_model_published": head.utility_model_published,
-                "probability_model_hash": head.probability_model_hash,
-                "probability_assessment": _probability_assessment(head.probability_assessment),
-                "scoring_model_hash": ContentHash((head.model_hash, head.probability_model_hash))
-                if head.probability_model_hash and head.utility_model_published else None,
+                **_event_evidence(head.probability),
+                "scoring_model_hash": ContentHash((head.model_hash, head.probability.probability_hash))
+                if head.probability and head.utility_model_published else None,
                 "probability_calibration_failed": head.probability_calibration_failed,
                 "report_hash": head.report_hash,
                 "training_rows": head.training_rows,
@@ -131,13 +140,10 @@ def ProjectLearnedRankTrainingResult(result: V1TrainingResult) -> dict[str, obje
                 "status": "engineering_ready",
                 "model_hash": head.content_hash,
                 "utility_model_published": True,
-                "probability_model_hash": result.probability.probability_hash
-                if result.probability and head.strategy.value == "d25" else None,
+                **_event_evidence(result.probability if head.strategy.value == "d25" else None),
                 "scoring_model_hash": ContentHash((head.content_hash, result.probability.probability_hash))
                 if result.probability and head.strategy.value == "d25" else None,
                 "ranking_source": "d25_event_lambdarank_raw_percentile"
-                if result.probability and head.strategy.value == "d25" else None,
-                "probability_assessment": _probability_assessment(result.probability.assessment)
                 if result.probability and head.strategy.value == "d25" else None,
                 "report_hash": ContentHash(
                     (head.diagnostic.content_hash, head.split, head.validation, head.final_fit)

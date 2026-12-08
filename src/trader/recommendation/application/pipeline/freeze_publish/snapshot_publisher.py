@@ -110,6 +110,24 @@ class UnifiedFreezeIndex:
         self._formal: dict[Strategy, CommittedFreezeRecord] = {}
         self._closed: dict[Strategy, tuple[date, datetime]] = {}
         self._head_gaps: dict[Strategy, ScoredHeadGap] = {}
+        self._model_adoptions: dict[Strategy, tuple[str, datetime]] = {}
+
+    def model_adopted_at(self, strategy: Strategy, model_hash: str) -> datetime | None:
+        with self._lock:
+            previous = self._model_adoptions.get(strategy)
+            return previous[1] if previous is not None and previous[0] == model_hash else None
+
+    def _adoption_rejection(self, freeze: FreezeIdentity) -> str | None:
+        if isinstance(freeze, ScoredFreeze) and freeze.model_use is not None:
+            previous = self.model_adopted_at(freeze.strategy, freeze.model_use.model_hash)
+            if previous is not None and previous != freeze.model_use.adopted_at:
+                return "cas_mismatch"
+        return None
+
+    def _set_current(self, identity: FreezeIdentity) -> None:
+        self._current[identity.strategy] = identity
+        if isinstance(identity, ScoredFreeze) and identity.model_use is not None:
+            self._model_adoptions[identity.strategy] = identity.model_use.model_hash, identity.model_use.adopted_at
 
     def publish(
         self,
@@ -129,10 +147,10 @@ class UnifiedFreezeIndex:
             closed = self._closed.get(identity.strategy)
             if closed is not None and closed[0] == identity.trade_date:
                 return UnifiedFreezePublishResult(False, "freeze_closed")
-            rejection = _identity_rejection(current, identity, expected_version)
+            rejection = _identity_rejection(current, identity, expected_version) or self._adoption_rejection(identity)
             if rejection is not None:
                 return UnifiedFreezePublishResult(False, rejection)
-            self._current[identity.strategy] = identity
+            self._set_current(identity)
             self._head_gaps.pop(identity.strategy, None)
             if current is not None and identity.trade_date > current.trade_date:
                 self._seals.pop(identity.strategy, None)
@@ -167,10 +185,10 @@ class UnifiedFreezeIndex:
                     initial_overlay,
                     expected_version,
                 )
-            )
+            ) or self._adoption_rejection(freeze)
             if rejection is not None:
                 return UnifiedFreezePublishResult(False, rejection)
-            self._current[freeze.strategy] = freeze
+            self._set_current(freeze)
             self._overlays[freeze.strategy] = initial_overlay
             self._head_gaps.pop(freeze.strategy, None)
             if current is not None and freeze.trade_date > current.trade_date:
@@ -275,7 +293,7 @@ class UnifiedFreezeIndex:
                     overlay,
                     expected_version,
                 )
-            )
+            ) or self._adoption_rejection(freeze)
             if rejection is not None:
                 return rejection
         return None
@@ -287,7 +305,7 @@ class UnifiedFreezeIndex:
     ) -> None:
         for freeze, overlay in zip(freezes, overlays, strict=True):
             current = self._current.get(freeze.strategy)
-            self._current[freeze.strategy] = freeze
+            self._set_current(freeze)
             self._overlays[freeze.strategy] = overlay
             self._head_gaps.pop(freeze.strategy, None)
             if current is not None and freeze.trade_date > current.trade_date:
@@ -477,7 +495,7 @@ class UnifiedFreezeIndex:
             seal = self._seals.get(record.strategy)
             if seal is None or seal.freeze.version != record.freeze.version:
                 return False
-            self._current[record.strategy] = record.freeze
+            self._set_current(record.freeze)
             self._overlays.pop(record.strategy, None)
             self._head_gaps.pop(record.strategy, None)
             self._formal[record.strategy] = record
@@ -500,7 +518,7 @@ class UnifiedFreezeIndex:
                 and (existing.version != record.version or existing.payload_hash != record.payload_hash)
             ):
                 return False
-            self._current[record.strategy] = record.freeze
+            self._set_current(record.freeze)
             self._overlays.pop(record.strategy, None)
             self._head_gaps.pop(record.strategy, None)
             self._formal[record.strategy] = record
@@ -522,6 +540,9 @@ class UnifiedFreezeIndex:
         degraded_reasons: tuple[str, ...] = (),
         input_versions: tuple[tuple[str, str], ...] = (),
     ) -> UnifiedFreezeSealResult:
+        rejection = self._adoption_rejection(freeze)
+        if rejection is not None:
+            return UnifiedFreezeSealResult(False, rejection)
         formal = FormalScoredFreeze(
             freeze,
             degraded_reasons=degraded_reasons,

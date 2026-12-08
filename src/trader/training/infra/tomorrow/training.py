@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import math
 from collections import deque
 from collections.abc import Callable, Generator, Iterable
 from contextlib import closing
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from functools import partial
 from importlib.util import find_spec
@@ -53,9 +54,10 @@ from trader.training.domain.tomorrow_probability import (
     TomorrowWindow, TomorrowWindowShortfall,
 )
 from trader.training.domain.v1.learned_rank import V1TrainingSettings
+from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.history.aligned_training_rows import AlignTrainingFacts, AlignmentReadDates
-from trader.training.infra.logistic_fitting import FitBinaryLogistic
+from trader.training.infra.probability_calibration import FitProbabilityCalibration
 from trader.training.infra.memory_admission import TrainingMemoryRequestExceedsBudget
 from trader.training.infra.fitting_settings import LightGBMFittingParameters, RidgeFittingParameters
 from trader.training.infra.ranking import DailyBinaryRankRows
@@ -128,6 +130,8 @@ class _PendingFit:
     target: PredictionTarget
     settings: TomorrowFitSettings
     dates: TomorrowDateWindows
+    source_cutoff: date
+    clock: Callable[[], datetime]
 
     @property
     def profile(self) -> ScoringProfileId:
@@ -151,6 +155,10 @@ class TomorrowHistoryInput:
     @property
     def snapshot_hash(self) -> str:
         return self.state.snapshot.content_hash
+
+    @property
+    def source_cutoff(self) -> date:
+        return self.state.snapshot.data_cutoff
 
     @property
     def open_dates(self) -> tuple[date, ...]:
@@ -197,6 +205,7 @@ class TomorrowTrainer(Protocol):
         cancelled: Callable[[], bool],
         cpu_budget: TrainingCpuBudget,
         memory: TrainingMemoryAdmission,
+        clock: Callable[[], datetime],
         progress: _ProfileProgress | None = None,
     ) -> tuple[TomorrowProbabilityProfileResult, ...]: ...
 
@@ -211,6 +220,7 @@ def TrainTomorrowProbability(
     cancelled: Callable[[], bool],
     cpu_budget: TrainingCpuBudget,
     memory: TrainingMemoryAdmission,
+    clock: Callable[[], datetime],
     progress: _ProfileProgress | None = None,
 ) -> tuple[TomorrowProbabilityProfileResult, ...]:
     def check() -> None:
@@ -234,6 +244,8 @@ def TrainTomorrowProbability(
                 history.snapshot_hash, current.identity, current.artifact.algorithm, diagnostic=current.artifact.diagnostic,
                 fitting_dates=current.artifact.fitting_dates, early_stopping_dates=current.artifact.early_stopping_dates,
                 calibration_dates=current.artifact.calibration_dates, reused=True,
+                calibration_evidence=current.artifact.calibration_evidence,
+                trained_at=current.artifact.trained_at, source_cutoff=current.artifact.source_cutoff,
             )
             results[profile] = TomorrowProbabilityProfileResult(target, profile, result)
             reporter.stage("training_preparation", "completed")
@@ -246,7 +258,7 @@ def TrainTomorrowProbability(
         else:
             try:
                 settings = LoadTomorrowFitSettings(project_root, profile)
-                request = _PendingFit(target, settings, TomorrowWindows(settings))
+                request = _PendingFit(target, settings, TomorrowWindows(settings), history.source_cutoff, clock)
             except (OSError, ValueError) as exc:
                 result = _training_failure(history.snapshot_hash, exc)
                 results[profile] = TomorrowProbabilityProfileResult(target, profile, result)
@@ -651,15 +663,18 @@ def _partitions(samples: _Samples, dates: TomorrowDateWindows, calibration_end: 
 
 def _calibrate(
     samples: _Samples, fitted: _FittedHead, span: tuple[int, int], check: Callable[[], None],
-) -> tuple[float, float]:
+    profile: ScoringProfileId, role: str,
+) -> ProbabilityCalibration:
     calibration_rows, calibration_labels = _observed_rows(samples, samples.rows(*span))
     _require_labels(calibration_labels)
     calibration_scores = fitted.scores(calibration_rows)
-    intercept, weights = FitBinaryLogistic(calibration_scores[:, None], calibration_labels, 0.001, check)
-    slope = float(weights[0])
-    if not math.isfinite(slope) or slope <= 0:
-        raise ValueError("tomorrow_calibration_not_monotone")
-    return intercept, slope
+    result = FitProbabilityCalibration(calibration_scores, calibration_labels, check)
+    if result.method != "fitted":
+        logging.getLogger(__name__).warning(
+            "Tomorrow %s %s校准固定斜率为 1，原始斜率 %s，原因 %s，按校准期命中率重算截距",
+            profile.upper(), role, result.raw_slope, result.method,
+        )
+    return result
 
 
 def _train(
@@ -675,13 +690,16 @@ def _train(
     fitted = _fit_head(samples, diagnosis.fitting, diagnosis.early, request.settings, check, threads)
     progress.stage("model_fit", "completed")
     progress.stage("model_calibration", "started")
-    intercept, slope = _calibrate(samples, fitted, diagnosis.calibration, check)
+    diagnostic_calibration = _calibrate(samples, fitted, diagnosis.calibration, check, request.profile, "诊断")
+    intercept, slope = diagnostic_calibration.weights
     progress.stage("model_calibration", "completed")
     assessment = samples.rows(assessment_begin, end)
     assessment_labels_all = samples.labels[assessment]
     progress.stage("model_evaluation", "started", validation_rows=len(assessment_labels_all))
     assessed = np.isfinite(assessment_labels_all)
     assessment_labels = assessment_labels_all[assessed]
+    fitting_labels = samples.labels[samples.rows(*diagnosis.fitting)]
+    training_rate = float(np.nanmean(fitting_labels))
     probabilities = _sigmoid(intercept + slope * fitted.scores(samples.features[assessment]))
     hits, seats, unsettled = _seat_hits(probabilities, samples, assessment_begin, end)
     diagnostic = TomorrowDiagnosticAssessment(
@@ -694,22 +712,24 @@ def _train(
         signal_dates[slice(*diagnosis.calibration)], signal_dates[assessment_begin:end],
         len(assessment_labels), int(assessment_labels.sum()),
         float(np.mean(np.square(probabilities[assessed] - assessment_labels))), hits, seats, unsettled,
+        diagnostic_calibration, float(np.mean(np.square(training_rate - assessment_labels))),
     )
     progress.stage("model_evaluation", "completed", validation_rows=len(assessment_labels_all))
     del fitted
     check()
     progress.stage("final_model_refit", "started")
     fitted = _fit_head(samples, production.fitting, production.early, request.settings, check, threads)
-    intercept, slope = _calibrate(samples, fitted, production.calibration, check)
+    calibration = _calibrate(samples, fitted, production.calibration, check, request.profile, "生产")
     progress.stage("final_model_refit", "completed")
     fitted_dates = signal_dates[slice(*production.fitting)]
     calibrated_dates = signal_dates[slice(*production.calibration)]
     early_dates = signal_dates[slice(*production.early)]
     artifact = TomorrowProbabilityArtifact(
         request.profile, request.target, snapshot_hash, request.settings.identity, fitted_dates, calibrated_dates,
-        intercept, slope, fitted.logistic, fitted.tree, fitted.tcn,
+        calibration, fitted.logistic, fitted.tree, fitted.tcn,
         fit_settings_hash=request.settings.fitting_identity,
         early_stopping_dates=early_dates, diagnostic=diagnostic,
+        source_cutoff=request.source_cutoff, trained_at=request.clock(),
     )
     check()
     progress.stage("artifact_publish", "started")
@@ -718,6 +738,7 @@ def _train(
     return TomorrowProbabilityTrainingResult(
         snapshot_hash, identity, artifact.algorithm,
         diagnostic=diagnostic, fitting_dates=fitted_dates, calibration_dates=calibrated_dates, early_stopping_dates=early_dates,
+        calibration_evidence=calibration, trained_at=artifact.trained_at, source_cutoff=artifact.source_cutoff,
     )
 
 

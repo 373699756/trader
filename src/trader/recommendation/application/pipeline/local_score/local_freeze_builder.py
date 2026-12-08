@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from functools import partial
+from itertools import chain
 
 from trader.recommendation.application.pipeline.data_source.input_assembly import (
     BuildModelScoringContext as _model_scoring_context,
@@ -56,6 +57,7 @@ from trader.recommendation.application.ports.runtime import (
     FreezeBuilderPort,
     FreezeUnavailableError,
     ResearchIntent,
+    TradingCalendarUnavailableError,
 )
 from trader.recommendation.application.ports.scoring import D25NativeInput, TomorrowNativeInput
 from trader.recommendation.application.ports.scoring_inputs import AcceptedScoringInputs, ScoringInputIdentity
@@ -69,6 +71,7 @@ from trader.recommendation.domain.publication.freeze_identity import (
     ScoredFreeze,
 )
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.publication.model_use import LoadedForecastModel, ModelUse, PredictionDates
 
 
 _BuildResearchAudit = Callable[[ScoredFreeze], ResearchAuditIdentity | None]
@@ -84,6 +87,9 @@ class FreezeBuildDependencies:
     model_scoring: ModelScoringPort | None = None
     local_scoring: LocalScoringPort | None = None
     research_audit_preparer: Callable[[ScoredLocalProjection], _BuildResearchAudit] | None = None
+    loaded_models: tuple[LoadedForecastModel, ...] = field(default=(), kw_only=True)
+    model_adopted_at: Callable[[Strategy, str], datetime | None] = field(default=lambda strategy, model_hash: None, kw_only=True)
+    open_dates: Callable[[], tuple[date, ...]] | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -123,6 +129,9 @@ class LocalFreezeBuilder(FreezeBuilderPort):
         self._lock = threading.RLock()
         self._drafts: dict[str, _RetainedDraft] = {}
         self._next_sequence = dependencies.next_sequence
+        self._publications = {item.strategy: item for item in dependencies.loaded_models}
+        self._model_adopted_at = dependencies.model_adopted_at
+        self._open_dates = dependencies.open_dates
 
     def has_local_draft(self, strategy: Strategy, trade_date: date) -> bool:
         draft = self._draft_index.snapshot(strategy)
@@ -208,6 +217,7 @@ class LocalFreezeBuilder(FreezeBuilderPort):
             started_monotonic=batch.started_monotonic,
             local=replace(
                 projection.local,
+                model_use=self._model_use(projection),
                 input_versions=(
                     *projection.local.input_versions,
                     ("session_generation", str(batch.quality_identity.generation)),
@@ -256,6 +266,27 @@ class LocalFreezeBuilder(FreezeBuilderPort):
             )
             self._trim_research_sources()
         return freeze
+
+    def _model_use(self, projection: ScoredLocalProjection) -> ModelUse | None:
+        source = projection.native_input
+        publication = self._publications.get(source.strategy)
+        if (
+            publication is None or projection.score_model_version is None
+            or projection.score_model_version.rsplit(":", 1)[-1] != publication.model_hash
+        ):
+            return None
+        signal = source.preview_context.market_trade_date if source.preview_context else source.trade_date
+        try:
+            calendar = self._open_dates() if self._open_dates is not None else ()
+        except TradingCalendarUnavailableError:
+            calendar = ()
+        generated = ShanghaiNow(self._now())
+        adopted = self._model_adopted_at(source.strategy, publication.model_hash) or generated
+        latest_quote = max(f.quote.source_time for f in chain(source.market_features, source.candidate_features))
+        return ModelUse(
+            publication.model_hash, publication.quality, generated, adopted, latest_quote,
+            PredictionDates(source.strategy, signal, calendar),
+        )
 
     def input_quality_status(self) -> tuple[InputQualityStatus, ...]:
         return self._inputs.input_quality_status()

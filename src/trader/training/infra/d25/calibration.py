@@ -2,11 +2,14 @@
 
 from collections.abc import Callable
 from datetime import date
+import logging
 
 import numpy as np
 
-from trader.training.infra.logistic_fitting import FitBinaryLogistic
 from trader.training.domain.d25_assessment import D25ProbabilityAssessment
+from trader.training.domain.probability_calibration import ProbabilityCalibration
+from trader.training.infra.probability_calibration import FitProbabilityCalibration
+from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 
 
 class D25ProbabilityCalibrationError(ValueError):
@@ -17,14 +20,19 @@ def HasD25ProbabilityLabels(labels: np.ndarray) -> bool:
     return bool(np.any(labels == 0) and np.any(labels == 1))
 
 
-def CalibrateD25Probability(scores: np.ndarray, labels: np.ndarray, check: Callable[[], None]) -> tuple[float, float]:
+def CalibrateD25Probability(
+    profile: ScoringProfileId, scores: np.ndarray, labels: np.ndarray, check: Callable[[], None],
+) -> ProbabilityCalibration:
     if not HasD25ProbabilityLabels(labels):
         raise D25ProbabilityCalibrationError("d25_probability_calibration_labels_insufficient")
-    intercept, slopes = FitBinaryLogistic(scores[:, None], labels, 0.001, check)
-    slope = float(slopes[0])
-    if not np.isfinite(slope) or slope <= 0:
-        raise D25ProbabilityCalibrationError("d25_probability_calibration_not_monotone")
-    return intercept, slope
+    calibration = FitProbabilityCalibration(scores, labels, check)
+    if calibration.method != "fitted":
+        logging.getLogger(__name__).warning(
+            "D25 %s 达标概率固定斜率为 1；原始斜率 %s，校准 %d 行，达标 %d 行，平均预测概率 %.6f",
+            profile.upper(), calibration.raw_slope if calibration.raw_slope is not None else "非有限值",
+            calibration.rows, calibration.positive_rows, calibration.mean_probability,
+        )
+    return calibration
 
 
 def CalibratedD25Probabilities(scores: np.ndarray, calibration: tuple[float, float]) -> np.ndarray:

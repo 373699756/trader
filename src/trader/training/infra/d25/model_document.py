@@ -23,6 +23,10 @@ class D25MetadataIntegrityError(ValueError):
     """The published D25 metadata does not match its content identity."""
 
 
+class D25MetadataContractError(ValueError):
+    """The metadata document does not describe the current D25 publication."""
+
+
 @dataclass(frozen=True, slots=True)
 class D25ModelDocument:
     utility: Mapping[str, object]
@@ -98,8 +102,10 @@ def ReadD25MetadataDocument(path: Path) -> D25MetadataDocument:
 
 
 def DecodeD25MetadataDocument(value: object) -> D25MetadataDocument:
-    if not isinstance(value, dict) or "probability_publication" not in value:
+    if not isinstance(value, dict):
         raise ValueError("trained-head metadata fields are invalid")
+    if "probability_publication" not in value:
+        raise D25MetadataContractError("trained-head metadata fields are invalid")
     body = dict(value)
     identity: object = body.pop("content_hash", None)
     if not isinstance(identity, str) or ContentHash(body) != identity:

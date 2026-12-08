@@ -39,7 +39,9 @@ from trader.recommendation.domain.publication.historical_pipeline import (
     HistoricalStageStatus,
 )
 from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
+from trader.recommendation.domain.publication.model_use import ModelUse
 from trader.recommendation.infra.persistence.score_ledger_codec import DecodeScoreLedger
+from trader.training.infra.model_quality import DecodeModelQuality
 
 _Json: TypeAlias = str | int | float | bool | None | list["_Json"] | dict[str, "_Json"]
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -71,7 +73,7 @@ _FREEZE_FIELDS = frozenset(
         "selection_diagnostics",
     }
 )
-_FREEZE_OPTIONAL_FIELDS = frozenset({"population_count", "rejected_count", "pipeline", "is_formal"})
+_FREEZE_OPTIONAL_FIELDS = frozenset({"population_count", "rejected_count", "pipeline", "is_formal", "model_use"})
 _ITEM_FIELDS = frozenset(
     {
         "code",
@@ -178,6 +180,7 @@ def CommittedRecordFromBytes(payload: bytes) -> CommittedFreezeRecord:
         selection_diagnostics=DecodeSelectionDiagnostics(freeze_raw.get("selection_diagnostics")),
         pipeline=DecodeFreezePipeline(freeze_raw.get("pipeline")),
         is_formal=_boolean(freeze_raw, "is_formal") if "is_formal" in freeze_raw else False,
+        model_use=DecodeModelUse(freeze_raw["model_use"]) if "model_use" in freeze_raw else None,
     )
     persisted_version = _text(value, "freeze_version")
     if persisted_version != freeze.version:
@@ -196,6 +199,18 @@ def CommittedRecordFromBytes(payload: bytes) -> CommittedFreezeRecord:
     if canonical != CommittedRecordBytes(record):
         raise ValueError("formal freeze payload is not the complete canonical structure")
     return record
+
+
+def DecodeModelUse(raw: object) -> ModelUse:
+    value = _object(raw, "freeze model use", required=frozenset({
+        "model_hash", "quality", "generated_at", "adopted_at", "quote_as_of", "prediction_dates",
+    }))
+    return ModelUse(
+        _text(value, "model_hash"), DecodeModelQuality(value["quality"]),
+        _shanghai_datetime(_text(value, "generated_at")), _shanghai_datetime(_text(value, "adopted_at")),
+        _shanghai_datetime(_text(value, "quote_as_of")),
+        tuple(date.fromisoformat(day) for day in _strings(value["prediction_dates"], "prediction_dates")),
+    )
 
 
 def DecodeFreezeItem(raw: object) -> FreezeItem:

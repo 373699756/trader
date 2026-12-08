@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from datetime import datetime
+
+from trader.http_api.response.model_quality import ProjectModelQuality
 
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import (
     FreezeBatchPayload,
@@ -33,6 +36,7 @@ from trader.recommendation.domain.publication.historical_pipeline import (
     HistoricalStageStatus,
 )
 from trader.recommendation.domain.publication.models import ScoredHeadGap, Strategy
+from trader.recommendation.domain.publication.model_use import ModelUse
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.domain.publication.score_ledger import ScoreLedgerPayload
 
@@ -61,6 +65,7 @@ def SerializeFreezeView(view: FreezeView, *, configured_target: PredictionTarget
         "projection_version": view.projection_version,
         "content_hash": view.content_hash,
         "observed_at": _time(view.observed_at),
+        **_model_use_fields(view.model_use),
         "data_age_seconds": view.data_age_seconds,
         "stage": view.stage,
         "frozen": view.frozen,
@@ -121,6 +126,7 @@ def SerializeFreezeView(view: FreezeView, *, configured_target: PredictionTarget
                 "freeze_version": view.draft.freeze_version,
                 "content_hash": view.draft.content_hash,
                 "observed_at": _time(view.draft.observed_at),
+                **_model_use_fields(view.draft.model_use),
                 "input_versions": dict(view.draft.input_versions),
                 "items": [SerializeFreezeItem(item) for item in view.draft.items],
                 "top_scores": [SerializeFreezeItem(item) for item in view.draft.top_scores],
@@ -128,6 +134,17 @@ def SerializeFreezeView(view: FreezeView, *, configured_target: PredictionTarget
             if view.draft is not None
             else None
         ),
+    }
+
+
+def _model_use_fields(model: ModelUse | None) -> dict[str, object]:
+    return {
+        "model_hash": model.model_hash if model else None,
+        "model_quality": ProjectModelQuality(asdict(model.quality)) if model else None,
+        "model_adopted_at": _time(model.adopted_at) if model else None,
+        **({"generated_at": _time(model.generated_at)} if model else {}),
+        "quote_as_of": _time(model.quote_as_of) if model else None,
+        "prediction_dates": [day.isoformat() for day in model.prediction_dates] if model else [],
     }
 
 
@@ -522,6 +539,7 @@ def _serialize_freeze_replacement(
         "current_trade_date": payload.trade_date,
         "phase": payload.stage,
         "published_at": _time(replacement.observed_at),
+        **_model_use_fields(replacement.model_use),
         "strategy_version": replacement.strategy_version,
         "input_versions": dict(replacement.input_versions),
         **_prediction_fields(replacement.input_versions),

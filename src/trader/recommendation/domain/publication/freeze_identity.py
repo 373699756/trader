@@ -10,7 +10,7 @@ from functools import cached_property
 from typing import Literal, TypeAlias, Protocol
 from zoneinfo import ZoneInfo
 
-from trader.infra.serialization.canonical_codec import CanonicalDigest
+from trader.infra.serialization.canonical_codec import CanonicalDigest, EncodeCanonicalValue
 from trader.recommendation.domain.evidence.pipeline import PIPELINE_STAGES, PipelineStageSnapshot, RecommendationPipelineStatus
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.market.research import ResearchComponentCoverage
@@ -19,6 +19,7 @@ from trader.recommendation.domain.publication.historical_pipeline import (
     HistoricalStageSnapshot,
 )
 from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
+from trader.recommendation.domain.publication.model_use import ModelUse
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.domain.publication.score_ledger import ScoreLedger, ScoreLedgerPayload
 from trader.recommendation.domain.outcomes.prediction_target import ParsePredictionTargetIdentity
@@ -249,6 +250,7 @@ class ScoredFreeze:
     pipeline: RecommendationPipelineStatus | HistoricalPipelineAudit | None = None
     is_formal: bool = field(default=False, kw_only=True)
     preview_context: PreviewContext | None = field(default=None, kw_only=True)
+    model_use: ModelUse | None = field(default=None, kw_only=True)
     version: str = field(init=False)
 
     @cached_property
@@ -275,6 +277,9 @@ class ScoredFreeze:
         if self.stage not in {"local", "hybrid"}:
             raise ValueError("freeze stage is invalid")
         versions = _preview_input_versions(self, _normalize_versions(self.input_versions))
+        if self.model_use is not None:
+            signal = self.preview_context.market_trade_date if self.preview_context else self.trade_date
+            self.model_use.verify(self.strategy, signal, dict(versions).get("score_model", ""))
         _require_identity(self.config_version, "config version")
         _require_identity(self.strategy_version, "strategy version")
         items = tuple(sorted(self.items, key=lambda item: item.code))
@@ -624,6 +629,7 @@ def FormalScoredFreeze(
         pipeline=freeze.pipeline,
 
         is_formal=True,
+        model_use=freeze.model_use,
     )
 
 
@@ -651,6 +657,8 @@ def _scored_payload(
         "degraded_reasons": list(reasons),
     }
     payload["is_formal"] = freeze.is_formal
+    if freeze.model_use is not None:
+        payload["model_use"] = EncodeCanonicalValue(freeze.model_use)
     if freeze.preview_context is not None:
         payload["preview_context"] = {
             "run_id": freeze.preview_context.run_id,

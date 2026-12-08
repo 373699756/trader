@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from itertools import count
 
 from trader.recommendation.application.long_runtime import LongRuntime
@@ -34,6 +34,7 @@ from trader.recommendation.application.ports.read_only_queries import ResearchAu
 from trader.recommendation.domain.publication.freeze_identity import (
     ScoredFreeze,
 )
+from trader.recommendation.domain.publication.model_use import LoadedForecastModel
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,8 @@ class CycleFixtureDependencies:
     research_audit_preparer: Callable[
         [ScoredLocalProjection], Callable[[ScoredFreeze], ResearchAuditIdentity | None]
     ] | None = None
+    loaded_models: tuple[LoadedForecastModel, ...] = ()
+    open_dates: Callable[[], tuple[date, ...]] | None = None
 
 
 @dataclass(frozen=True)
@@ -81,6 +84,8 @@ def build_cycle_fixture(
             freeze_build.model_scoring,
             freeze_build.local_scoring,
             freeze_build.research_audit_preparer,
+            loaded_models=freeze_build.loaded_models,
+            open_dates=freeze_build.open_dates,
             monotonic=freeze_build.monotonic,
             next_sequence=count(1, 2).__next__,
         ),

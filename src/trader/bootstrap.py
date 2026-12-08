@@ -153,7 +153,8 @@ from trader.recommendation.infra.runtime.publication_persistence import BuildPub
 from trader.recommendation.infra.runtime.application_system import ApplicationSystem, RuntimeWorkerResources
 from trader.recommendation.infra.runtime.initialization import FixedCacheTtl as _fixed_cache_ttl
 from trader.recommendation.infra.runtime.profiled_application import ProfiledApplicationSystem
-from trader.recommendation.infra.runtime.startup_readiness import WarnMissingLocalData
+from trader.recommendation.infra.runtime.startup_readiness import ReportLoadedModels, WarnMissingLocalData
+from trader.recommendation.application.pipeline.local_score.model_capability import ReadModelOverview
 from trader.recommendation.infra.scoring import profile_factory
 from trader.recommendation.infra.scoring.cost_settings import LoadExecutionCostPolicy
 from trader.recommendation.infra.scoring.profile_factory import LoadProductionD25Profile, ScoringModelsUnavailableError
@@ -751,11 +752,9 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
     review_client = DeepSeekHttpClient(post=HttpRequestScope(OpenExternalHttp).post)
     reviewer = DeepSeekReviewer.from_context(context, persistence.budget, review_client, review_cache)
     policy = policy_settings.BuildRecommendationPolicy(context.strategy, quote_sessions=context.cadence_policy.sessions)
+    loaded_publications, forecast_models = ReportLoadedModels(loaded_profile, tomorrow_predictor)
     model_publications = PublishedTrainingState(
-        paths.history, paths.models, (
-            *(loaded_profile.publications if loaded_profile else ()),
-            *((tomorrow_predictor.publication,) if tomorrow_predictor is not None else ()),
-        ), metadata_cache=workers.market_cache,
+        paths.history, paths.models, loaded_publications, metadata_cache=workers.market_cache,
         maintenance_path=paths.training_maintenance, owned_profile=profile_id, wall_clock=ShanghaiClock(now).now,
         sqlite_policy=sqlite_policy, d25_only=True, prediction_targets=targets,
         tomorrow_settings=TomorrowFitSettings(
@@ -817,6 +816,9 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
             local_scoring,
             PrepareResearchAuditFactory,
             monotonic=time.monotonic,
+            loaded_models=forecast_models,
+            model_adopted_at=publication.tomorrow_index.model_adopted_at,
+            open_dates=calendar.open_dates,
             next_sequence=lambda: run_scope.next_sequence(
                 lambda: persistence.sequence.allocate(width=2, minimum=publication.tomorrow_index.next_scored_sequence)
             ),
@@ -926,6 +928,8 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
         lambda: _runtime_status(scheduler, reviewer, market_data.health, model_scoring.status()),
         WebApiConfig(settings.pipeline.publish_heartbeat_seconds, settings.api.web_snapshot_retention_seconds),
         profile_id,
+        partial(ReadModelOverview, model_publications.status, market_data.history.confirmed_data_cutoff,
+                calendar.open_dates, ShanghaiClock(now).now),
     )
     app = CreateApp(services=web_services)
     return ApplicationSystem(

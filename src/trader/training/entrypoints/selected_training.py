@@ -48,6 +48,7 @@ from trader.training.infra.history.history_training_due import EvaluateAllHistor
 from trader.training.infra.history.history_training_expectation import HistoryTrainingExpectation
 from trader.training.infra.model_bundles.contracts import TrainedProfileContract
 from trader.training.infra.history.history_training_projection import ProjectHeadTrainingStatus
+from trader.training.infra.probability_calibration import EncodeProbabilityCalibration
 from trader.training.infra.research.close_return.selection import ResearchCloseReturnProfile
 from trader.training.infra.selected_training import (
     SelectedTrainingRequest,
@@ -426,6 +427,11 @@ def _project_tomorrow(head: TomorrowProbabilityProfileResult) -> dict[str, objec
         "reused": result.reused,
         "history_snapshot_hash": result.history_snapshot_hash,
         "model_identity": result.model_identity,
+        "trained_at": result.trained_at.isoformat() if result.trained_at is not None else None,
+        "source_cutoff": result.source_cutoff.isoformat() if result.source_cutoff is not None else None,
+        "calibration_evidence": (
+            EncodeProbabilityCalibration(result.calibration_evidence) if result.calibration_evidence is not None else None
+        ),
         "algorithm": result.algorithm,
         "failure": result.failure,
         "window_shortfall": None if result.window_shortfall is None else {
@@ -444,6 +450,8 @@ def _project_tomorrow(head: TomorrowProbabilityProfileResult) -> dict[str, objec
             "calibration_dates": [day.isoformat() for day in diagnostic.calibration_dates],
             "assessment_dates": [day.isoformat() for day in diagnostic.assessment_dates],
             "rows": diagnostic.rows, "positive_rows": diagnostic.positive_rows, "brier": diagnostic.brier,
+            "baseline_brier": diagnostic.baseline_brier,
+            "calibration_evidence": EncodeProbabilityCalibration(diagnostic.calibration_evidence),
             "daily_close_proxy": {"hits": diagnostic.hits, "seats": diagnostic.seats, "unsettled": diagnostic.unsettled},
         },
         "assessment_rows": result.assessment_rows,

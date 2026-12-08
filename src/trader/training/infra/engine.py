@@ -24,7 +24,7 @@ import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import date, datetime
 from importlib.metadata import version
 from pathlib import Path
 from typing import Protocol, cast
@@ -42,6 +42,7 @@ from trader.download.infra.history_partition_repack import (
     RequireHistoryRepackIdle,
 )
 from trader.infra.serialization.canonical import ContentHash
+from trader.infra.clock.utc import UtcNow
 from trader.recommendation.domain.market.history_alignment import HISTORY_ALIGNMENT_CONTRACT
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
@@ -166,6 +167,7 @@ class ProfileTrainingRequest:
     memory_capacity_bytes: int | None = field(default=None, kw_only=True)
     execution_observer: TrainingExecutionObserver | None = field(default=None, kw_only=True)
     d25_target: PredictionTarget | None = field(default=None, kw_only=True)
+    clock: Callable[[], datetime] = field(default=UtcNow, kw_only=True)
     cancel_requested: Callable[[], bool] | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
@@ -555,6 +557,7 @@ class _ProfileFittingAdapter:
                             probability_request,
                             checkpoint,
                             progress=request.progress.publish if request.progress is not None else None,
+                            clock=request.clock,
                         )
                     except D25ProbabilityCalibrationError as exc:
                         published = False
@@ -575,8 +578,7 @@ class _ProfileFittingAdapter:
                         ), False)
                     checkpoint()
                     result = replace(
-                        result, probability_model_hash=StageD25Probability(staging, artifact),
-                        probability_assessment=artifact.assessment,
+                        result, probability=artifact.receipt(StageD25Probability(staging, artifact)),
                     )
             return PreparedTrainingHead(result, staging is not None)
 
@@ -1034,8 +1036,7 @@ def _reuse_profile(history: _TrainingInputSnapshot, request: ProfileTrainingRequ
                 final_fit=model.final_fit,
                 diagnostic_plan=model.diagnostic_plan,
                 utility_model_published=True,
-                probability_model_hash=receipt.probability_hash if receipt is not None else None,
-                probability_assessment=receipt.assessment if receipt is not None else None,
+                probability=receipt,
             ), bundle.training_contract_hash)
         )
     return InspectProfileReuse(_read_profile_source(history, request), tuple(heads))

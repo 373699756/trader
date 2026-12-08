@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from functools import partial
 import numpy as np
 
+from trader.infra.clock.shanghai import ShanghaiClock
+from trader.infra.clock.utc import UtcNow
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.training_progress import (
@@ -46,6 +48,7 @@ def FitIndustryD25Probability(
     check: Callable[[], None],
     *,
     progress: Callable[[TrainingProgress], None] | None = None,
+    clock: Callable[[], datetime] = UtcNow,
 ) -> D25ProbabilityArtifact:
     models: list[tuple[str, D25Model]] = []
     fitted_dates: set[date] = set()
@@ -131,7 +134,7 @@ def FitIndustryD25Probability(
     if progress is not None:
         progress(TrainingProgress("model_calibration", "started", 0, 1, strategy=Strategy.D25))
     try:
-        weights = CalibrateD25Probability(scores[:position], labels[:position], check)
+        calibration = CalibrateD25Probability(request.profile, scores[:position], labels[:position], check)
     except ValueError:
         if progress is not None:
             progress(TrainingProgress("model_calibration", "failed", 0, 1, strategy=Strategy.D25))
@@ -140,14 +143,14 @@ def FitIndustryD25Probability(
         progress(TrainingProgress("model_calibration", "completed", 1, 1, strategy=Strategy.D25))
     sample_rows, labeled_rows = samples.d25_validation_counts()
     assessment = AssessD25Probabilities(
-        validation_scores[:validation_position], validation_labels[:validation_position], weights,
+        validation_scores[:validation_position], validation_labels[:validation_position], calibration.weights,
         validation_dates=request.split.validation_dates, scored_dates=validation_dates, sample_rows=sample_rows,
         labeled_rows=labeled_rows, training_rows=training_rows, training_positive_rows=training_positive_rows,
     )
     return D25ProbabilityArtifact(
         request.profile, request.binding, request.contract.feature_manifest.names,
         tuple(sorted(fitted_dates)), tuple(sorted(calibration_dates)),
-        weights, tuple(models), assessment,
+        calibration, tuple(models), assessment, ShanghaiClock(clock).now(),
     )
 
 

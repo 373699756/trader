@@ -2,7 +2,9 @@
 
 import math
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
+
+from trader.training.domain.probability_calibration import ProbabilityCalibration
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,3 +55,5 @@ class D25ProbabilityAssessment:
 class D25ProbabilityReceipt:
     probability_hash: str
     assessment: D25ProbabilityAssessment
+    calibration: ProbabilityCalibration
+    trained_at: datetime

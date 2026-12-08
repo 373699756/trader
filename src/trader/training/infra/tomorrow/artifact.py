@@ -6,7 +6,7 @@ import json
 import math
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from datetime import date
+from datetime import date, datetime
 from itertools import islice
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -25,7 +25,10 @@ from trader.recommendation.domain.outcomes.prediction_target import ParsePredict
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.model_publication import ModelPublicationIdentity
+from trader.training.domain.model_quality import ModelQuality
+from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.domain.tomorrow_probability import TomorrowDiagnosticAssessment
+from trader.training.infra.probability_calibration import DecodeProbabilityCalibration, EncodeProbabilityCalibration
 from trader.training.infra.model_bundles.profile_publication import ProfilePublicationLock, PublishStrategyModelFiles
 from trader.training.infra.tcn.settings import TCN_NETWORK_CONTRACT
 from trader.training.infra.tcn.tensors import DecodeTcnNetwork
@@ -45,6 +48,7 @@ _MAX_METADATA_BYTES = 1024 * 1024
 _METADATA_FIELDS = (
     "profile", "algorithm", "target", "features", "history_snapshot_hash", "training_contract_hash",
     "fitting_dates", "early_stopping_dates", "calibration_dates", "diagnostic", "fit_settings_hash",
+    "source_cutoff", "trained_at", "calibration_evidence",
 )
 _MODEL_FIELDS = ("logistic", "lightgbm", "tcn", "calibration")
 
@@ -83,14 +87,15 @@ class TomorrowProbabilityArtifact:
     training_contract_hash: str
     fitting_dates: tuple[date, ...]
     calibration_dates: tuple[date, ...]
-    calibration_intercept: float
-    calibration_slope: float
+    calibration_evidence: ProbabilityCalibration
     logistic: LogisticTomorrowModel | None
     lightgbm: str | None
     tcn: TomorrowTcnModel | None = None
     fit_settings_hash: str = field(kw_only=True)
     early_stopping_dates: tuple[date, ...] = field(kw_only=True)
     diagnostic: TomorrowDiagnosticAssessment = field(kw_only=True)
+    source_cutoff: date = field(kw_only=True)
+    trained_at: datetime = field(kw_only=True)
 
     def __post_init__(self) -> None:
         ordered = self.fitting_dates + self.early_stopping_dates + self.calibration_dates
@@ -104,8 +109,7 @@ class TomorrowProbabilityArtifact:
             or len(self.calibration_dates) != PRODUCTION_CALIBRATION_DAYS
             or self.diagnostic.assessment_dates[-1] != self.calibration_dates[-1]
             or len(self.early_stopping_dates) != len(self.diagnostic.early_stopping_dates)
-            or not math.isfinite(self.calibration_intercept)
-            or not math.isfinite(self.calibration_slope) or self.calibration_slope <= 0
+            or self.source_cutoff <= self.calibration_dates[-1] or self.trained_at.utcoffset() is None
             or (self.logistic is not None) != (self.profile == "v3")
             or (self.lightgbm is not None) != (self.profile in {"v1", "v2"})
             or (self.tcn is not None) != (self.profile == "v5")
@@ -128,7 +132,11 @@ class LoadedTomorrowProbabilityModel:
     @property
     def publication(self) -> ModelPublicationIdentity:
         artifact = self.artifact
-        return _publication_identity(artifact.profile, self.identity, artifact.calibration_dates, artifact.history_snapshot_hash)
+        return _publication_identity(
+            artifact.profile, self.identity, artifact.history_snapshot_hash,
+            _quality(artifact.trained_at, artifact.source_cutoff, artifact.calibration_dates,
+                     artifact.calibration_evidence, artifact.diagnostic),
+        )
 
     def predict_probability(self, features: tuple[float, ...]) -> float:
         return self.predict_probabilities((features,))[0]
@@ -154,7 +162,8 @@ class LoadedTomorrowProbabilityModel:
         else:
             assert self.booster is not None
             scores = TomorrowTreeScores(self.booster, matrix)
-        logits = self.artifact.calibration_intercept + self.artifact.calibration_slope * scores
+        calibration = self.artifact.calibration_evidence
+        logits = calibration.intercept + calibration.slope * scores
         if len(logits) != len(rows) or not np.all(np.isfinite(logits)):
             raise ValueError("tomorrow_prediction_invalid")
         return tuple(float(value) for value in np.exp(-np.logaddexp(0.0, -logits)))
@@ -170,6 +179,9 @@ def _document(artifact: TomorrowProbabilityArtifact) -> dict[str, object]:
         "target": artifact.target.identity,
         "features": TomorrowFeatureNames(artifact.profile),
         "history_snapshot_hash": artifact.history_snapshot_hash,
+        "trained_at": artifact.trained_at.isoformat(),
+        "source_cutoff": artifact.source_cutoff.isoformat(),
+        "calibration_evidence": EncodeProbabilityCalibration(artifact.calibration_evidence),
         "training_contract_hash": artifact.training_contract_hash,
         "fit_settings_hash": artifact.fit_settings_hash,
         "fitting_dates": tuple(day.isoformat() for day in artifact.fitting_dates),
@@ -183,6 +195,8 @@ def _document(artifact: TomorrowProbabilityArtifact) -> dict[str, object]:
             "assessment_dates": tuple(day.isoformat() for day in diagnostic.assessment_dates),
             "rows": diagnostic.rows, "positive_rows": diagnostic.positive_rows, "brier": diagnostic.brier,
             "hits": diagnostic.hits, "seats": diagnostic.seats, "unsettled": diagnostic.unsettled,
+            "calibration_evidence": EncodeProbabilityCalibration(diagnostic.calibration_evidence),
+            "baseline_brier": diagnostic.baseline_brier,
         },
         "logistic": None if logistic is None else {
             "intercept": logistic.intercept, "weights": logistic.weights,
@@ -197,7 +211,7 @@ def _document(artifact: TomorrowProbabilityArtifact) -> dict[str, object]:
                 "dropout": tcn.dropout, "weights": tuple(asdict(tensor) for tensor in tcn.tensors),
             },
         },
-        "calibration": (artifact.calibration_intercept, artifact.calibration_slope),
+        "calibration": artifact.calibration_evidence.weights,
     }
 
 
@@ -248,15 +262,16 @@ def LoadTomorrowProbabilityModel(
     tree = source["lightgbm"]
     linear = source["logistic"]
     calibration = _numbers(source["calibration"])
+    evidence = DecodeProbabilityCalibration(source["calibration_evidence"])
     if (
         not isinstance(snapshot, str) or not isinstance(training_identity, str)
-        or (tree is not None and not isinstance(tree, str)) or len(calibration) != 2
+        or (tree is not None and not isinstance(tree, str)) or calibration != evidence.weights
         or (linear is not None and (not isinstance(linear, dict) or set(linear) != {"intercept", "weights", "means", "scales"}))
     ):
         raise ValueError("tomorrow_probability_artifact_invalid")
     artifact = TomorrowProbabilityArtifact(
         profile, target, snapshot, training_identity, _dates(source["fitting_dates"]), _dates(source["calibration_dates"]),
-        *calibration,
+        evidence,
         logistic=None if linear is None else LogisticTomorrowModel(
             _number(linear["intercept"]), _numbers(linear["weights"]), _numbers(linear["means"]), _numbers(linear["scales"]),
         ),
@@ -264,6 +279,7 @@ def LoadTomorrowProbabilityModel(
         tcn=None if source["tcn"] is None else _decode_tcn(source["tcn"]),
         fit_settings_hash=contract.fit_settings_hash,
         early_stopping_dates=_dates(source["early_stopping_dates"]), diagnostic=_diagnostic(source["diagnostic"]),
+        trained_at=_trained_at(source["trained_at"]), source_cutoff=_source_cutoff(source["source_cutoff"]),
     )
     windows = TomorrowWindows(settings)
     if (
@@ -296,15 +312,30 @@ def ReadTomorrowPublicationIdentity(
         or len(dates) != PRODUCTION_CALIBRATION_DAYS or dates != tuple(sorted(set(dates)))
     ):
         raise ValueError("tomorrow_probability_artifact_invalid")
-    return _publication_identity(profile, identity, dates, snapshot)
+    quality = _quality(
+        _trained_at(metadata["trained_at"]), _source_cutoff(metadata["source_cutoff"]), dates,
+        DecodeProbabilityCalibration(metadata["calibration_evidence"]), _diagnostic(metadata["diagnostic"]),
+    )
+    return _publication_identity(profile, identity, snapshot, quality)
+
+
+def _quality(
+    trained_at: datetime, source_cutoff: date, dates: tuple[date, ...],
+    calibration: ProbabilityCalibration, diagnostic: TomorrowDiagnosticAssessment,
+) -> ModelQuality:
+    return ModelQuality(
+        trained_at, source_cutoff, dates[-1], calibration, diagnostic.assessment_dates[0], diagnostic.assessment_dates[-1],
+        diagnostic.rows, diagnostic.brier, diagnostic.baseline_brier, True, diagnostic.calibration_evidence,
+        diagnostic.hits, diagnostic.seats, diagnostic.unsettled,
+    )
 
 
 def _publication_identity(
-    profile: ScoringProfileId, identity: str, fitted: tuple[date, ...], history_snapshot_hash: str,
+    profile: ScoringProfileId, identity: str, history_snapshot_hash: str, quality: ModelQuality,
 ) -> ModelPublicationIdentity:
     return ModelPublicationIdentity(
-        profile, Strategy.TOMORROW, identity, identity, fitted[-1], history_snapshot_hash, identity,
-        probability_hash=identity,
+        profile, Strategy.TOMORROW, identity, identity, quality.label_cutoff, history_snapshot_hash, identity,
+        probability_hash=identity, quality=quality,
     )
 
 
@@ -395,16 +426,32 @@ def _dates(values: object) -> tuple[date, ...]:
     return tuple(date.fromisoformat(value) for value in values)
 
 
+def _source_cutoff(value: object) -> date:
+    if not isinstance(value, str):
+        raise ValueError("tomorrow_probability_source_cutoff_invalid")
+    return date.fromisoformat(value)
+
+
+def _trained_at(value: object) -> datetime:
+    if not isinstance(value, str):
+        raise ValueError("tomorrow_probability_trained_at_invalid")
+    trained_at = datetime.fromisoformat(value)
+    if trained_at.utcoffset() is None:
+        raise ValueError("tomorrow_probability_trained_at_invalid")
+    return trained_at
+
+
 def _diagnostic(value: object) -> TomorrowDiagnosticAssessment:
     if not isinstance(value, dict) or set(value) != {
         "model_identity", "fitting_dates", "early_stopping_dates", "calibration_dates", "assessment_dates",
-        "rows", "positive_rows", "brier", "hits", "seats", "unsettled",
+        "rows", "positive_rows", "brier", "hits", "seats", "unsettled", "baseline_brier", "calibration_evidence",
     } or not isinstance(value["model_identity"], str):
         raise ValueError("tomorrow_diagnostic_assessment_invalid")
     return TomorrowDiagnosticAssessment(
         value["model_identity"], _dates(value["fitting_dates"]), _dates(value["early_stopping_dates"]),
         _dates(value["calibration_dates"]), _dates(value["assessment_dates"]), value["rows"], value["positive_rows"],
         _number(value["brier"]), value["hits"], value["seats"], value["unsettled"],
+        DecodeProbabilityCalibration(value["calibration_evidence"]), _number(value["baseline_brier"]),
     )
 
 
