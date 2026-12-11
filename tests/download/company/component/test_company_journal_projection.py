@@ -8,6 +8,8 @@ import os
 from threading import Event
 from time import monotonic
 import sqlite3
+import subprocess
+import sys
 
 import pytest
 
@@ -19,6 +21,32 @@ from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJou
 from trader.download.infra.company_sync_io import CompanySyncIoBudget
 from trader.infra.http_contracts import HttpAttempt, HttpRequest
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
+
+
+def test_startup_recovers_hot_journal_and_keeps_committed_request(tmp_path):
+    path = tmp_path / "journal.sqlite3"
+    journal = SQLiteCompanySyncRoundJournal(path, sqlite_policy=SQLitePolicyFixture(), publication_identity=lambda: "")
+    journal.initialize()
+    family = CompanySyncFamily.ANNOUNCEMENTS
+    scope = replace(SYNC_SCOPE, families=(family,))
+    round_id = journal.begin(scope, (CompanySyncPhasePlan(family, "b" * 64),), max_source_calls=1)
+    journal.start(round_id, family, CompanySyncPhaseState("a" * 64, True))
+    journal.authorize_request(HttpRequest("POST", "https://example.test/directory", 1))
+    # Spill dirty pages and exit without giving SQLite a chance to roll back.
+    crash = """
+import os, sqlite3, sys
+connection = sqlite3.connect(sys.argv[1])
+connection.execute("PRAGMA cache_size=2")
+connection.execute("UPDATE company_sync_request SET observed=1, request_hash=zeroblob(262144)")
+os._exit(0)
+"""
+    subprocess.run([sys.executable, "-c", crash, str(path)], check=True, timeout=10)
+    with pytest.raises(sqlite3.OperationalError):
+        journal.unfinished_round()
+    journal.validate_existing()
+    assert journal.unfinished_round().round_id == round_id
+    assert journal.source_calls(round_id) == 1
+    assert journal.outstanding_has_unobserved_request(round_id, family)
 
 
 @pytest.mark.parametrize("mode", ("wal", "released", "cancelled", "diagnostic"))

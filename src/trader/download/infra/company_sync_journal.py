@@ -174,7 +174,8 @@ class SQLiteCompanySyncRoundJournal:
 
     def validate_existing(self) -> None:
         if self.path.exists():
-            with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+            # The sync owner must let SQLite roll back an interrupted transaction before reading the ledger.
+            with self._session(self.path, SQLiteConnectionOptions(query_only=True), sqlite_policy=self._sqlite_policy) as connection:
                 EnsureSQLiteSchema(connection, _SCHEMA, validate=_validate_unfinished_families, exact=True)
 
     def unfinished_round(self) -> CompanySyncResume | None:
