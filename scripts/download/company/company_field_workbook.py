@@ -86,7 +86,7 @@ def WriteCompanyFieldWorkbook(stream: BinaryIO, report: CompanyFieldReport) -> N
             ("股本披露日", 18), ("股本公告标识", 32), ("核对结果", 57)))
         for comparison in audit.rows:
             pledge.append((comparison.code, float(comparison.registered.unrestricted), float(comparison.registered.restricted),
-                float(comparison.registered.capital), float(comparison.registered.ratio), float(comparison.stored_ratio),
+                float(comparison.registered.capital), float(comparison.registered.ratio), float(comparison.observed_ratio),
                 comparison.total_shares, comparison.a_shares, comparison.notice_day.isoformat() if comparison.notice_day else None,
                 comparison.notice_id, comparison.result))
         _style(pledge, height=32)

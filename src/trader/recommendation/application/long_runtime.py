@@ -71,7 +71,8 @@ class LongRuntime:
             raise ValueError("long quote maximum age must be finite and positive")
         self._items = _validate_items(items)
         self._quote_sessions = dependencies.quote_sessions
-        self._groups = _group_ownership(self._items, groups)
+        self._group_by_code = _group_ownership(self._items, groups)
+        self._groups = tuple(groups)
         self._codes = tuple(item.code for item in self._items)
         self._quotes = dependencies.quotes
         self._index = dependencies.index
@@ -219,6 +220,7 @@ class LongRuntime:
                     ("watchlist", self._watchlist_version),
                 ),
                 items=items,
+                groups=self._groups,
             )
             expected = self._index.snapshot(Strategy.LONG).current
             published = self._index.publish(
@@ -285,7 +287,7 @@ class LongRuntime:
                 projection_items.append(
                     LongProjectionItem(
                         item.code,
-                        self._groups[item.code],
+                        self._group_by_code[item.code],
                         f"missing:{self._watchlist_version}",
                         name=item.name,
                         industry=item.industry,
@@ -302,7 +304,7 @@ class LongRuntime:
             projection_items.append(
                 _projection_item(
                     item,
-                    self._groups[item.code],
+                    self._group_by_code[item.code],
                     quote,
                     available_status,
                     trade_date,

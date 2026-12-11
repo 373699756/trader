@@ -71,12 +71,13 @@ class SQLiteReferenceIndex:
             return _current_st(connection)
 
     def merge_st(
-        self, incoming: tuple[HistoryStEvidence, ...], observed: tuple[HistoryStEvidence, ...] = ()
+        self, incoming: tuple[HistoryStEvidence, ...], observed: tuple[HistoryStEvidence, ...] = (),
+        *, requested_codes_only: bool = False,
     ) -> tuple[HistoryStEvidence, ...]:
         if len({item.code for item in incoming}) != len(incoming):
             raise ValueError("reference_st_duplicate")
         with self._connection(mode="write") as connection:
-            existing = _current_st(connection)
+            existing = _current_st(connection, tuple(item.code for item in incoming) if requested_codes_only else None)
             merged = {item.code: item for item in existing}
             baseline = {item.code: item for item in observed}
             changed = []
@@ -327,17 +328,20 @@ def _evidence(row: sqlite3.Row) -> HistoryStEvidence:
     return item
 
 
-def _current_st(connection: SqliteConnection) -> tuple[HistoryStEvidence, ...]:
-    evidence = tuple(
-        _evidence(row)
-        for row in connection.run(
-            "SELECT e.code,e.checked_date,e.st_status,e.content_hash,e.st_id "
-            "FROM security_st_current c JOIN security_st_evidence e ON c.code=e.code AND c.st_id=e.st_id ORDER BY c.code"
-        )
+def _current_st(connection: SqliteConnection, codes: tuple[str, ...] | None = None) -> tuple[HistoryStEvidence, ...]:
+    projection = (
+        "SELECT e.code,e.checked_date,e.st_status,e.content_hash,e.st_id "
+        "FROM security_st_current c JOIN security_st_evidence e ON c.code=e.code AND c.st_id=e.st_id"
     )
-    if len(evidence) != connection.run("SELECT COUNT(*) FROM security_st_current").require_one()[0]:
-        raise ValueError("reference_st_member_missing")
-    return evidence
+    evidence: list[HistoryStEvidence] = []
+    batches = ((),) if codes is None else tuple(codes[start:start + 256] for start in range(0, len(codes), 256))
+    for batch in batches:
+        where = " WHERE c.code IN (" + ",".join("?" for _ in batch) + ")" if batch else ""
+        rows = tuple(_evidence(row) for row in connection.run(projection + where + " ORDER BY c.code", batch))
+        if len(rows) != connection.run("SELECT COUNT(*) FROM security_st_current c" + where, batch).require_one()[0]:
+            raise ValueError("reference_st_member_missing")
+        evidence.extend(rows)
+    return tuple(evidence)
 
 
 def _incoming_wins(

@@ -9,7 +9,7 @@ from decimal import Decimal
 from trader.recommendation.application.ports.outcomes import D25OutcomeEvidencePort, D25SettlementMarketData
 from trader.recommendation.domain.outcomes.models import D25RecommendationOutcome
 from trader.recommendation.domain.outcomes.prediction_target import EvaluatePredictionTarget, ParsePredictionTargetIdentity
-from trader.recommendation.domain.outcomes.tomorrow_target import TomorrowCloseGain
+from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.models import Strategy
 
 
@@ -42,7 +42,7 @@ class D25OutcomeSettlementService:
             if item.signal_raw_close != Decimal(str(target.anchor_raw_price)):
                 continue
             label = EvaluatePredictionTarget(contract, item.signal_close, item.closes)
-            if label is not TomorrowCloseGain.PENDING:
+            if label is not TargetOutcome.PENDING:
                 results.append(D25RecommendationOutcome(target, item, label, observed_at))
         if results:
             self.outcomes.save_d25_outcomes(results)

@@ -29,7 +29,7 @@ from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.domain.tomorrow_probability import TomorrowDiagnosticAssessment
 from trader.training.infra.probability_calibration import DecodeProbabilityCalibration, EncodeProbabilityCalibration
-from trader.training.infra.model_bundles.profile_publication import ProfilePublicationLock, PublishStrategyModelFiles
+from trader.training.infra.model_bundles.profile_publication import ProfilePublicationLock, PublishStrategyModelFiles, RecoverStrategyPublication
 from trader.training.infra.tcn.settings import TCN_NETWORK_CONTRACT
 from trader.training.infra.tcn.tensors import DecodeTcnNetwork
 from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings, TomorrowAlgorithm, TomorrowFitSettings
@@ -245,13 +245,8 @@ def LoadTomorrowProbabilityModel(
         return None
     model_text, metadata_text = pair
     assert model_text is not None
-    model: object = json.loads(model_text)
     metadata, identity, published_target = _parse_metadata(metadata_text, profile)
-    if not isinstance(model, dict) or set(model) != set(_MODEL_FIELDS):
-        raise ValueError("tomorrow_probability_artifact_invalid")
-    source = {**model, **{key: metadata[key] for key in _METADATA_FIELDS}}
-    if ContentHash(source) != identity:
-        raise ValueError("tomorrow_probability_artifact_contract_mismatch")
+    source = _verified_document(model_text, metadata, identity)
     if target != published_target:
         return None
     settings = LoadTomorrowFitSettings(project_root, profile)
@@ -292,6 +287,24 @@ def LoadTomorrowProbabilityModel(
         identity, artifact, None if tree is None else _load_tree(tree, profile),
         None if artifact.tcn is None else LoadTomorrowNetwork(artifact.tcn),
     )
+
+
+def _verified_document(model_text: bytes, metadata: dict[str, object], identity: str) -> dict[str, object]:
+    model: object = json.loads(model_text)
+    if not isinstance(model, dict) or set(model) != set(_MODEL_FIELDS):
+        raise ValueError("tomorrow_probability_artifact_invalid")
+    source = {**model, **{key: metadata[key] for key in _METADATA_FIELDS}}
+    if ContentHash(source) != identity:
+        raise ValueError("tomorrow_probability_artifact_contract_mismatch")
+    return source
+
+
+def RecoverTomorrowProbabilityModel(model_root: Path, profile: ScoringProfileId) -> None:
+    def validate(directory: Path) -> None:
+        metadata, identity, _ = _parse_metadata(ReadRegularFile(directory / "metadata.json", maximum_bytes=_MAX_METADATA_BYTES), profile)
+        _verified_document(ReadRegularFile(directory / "model.json", maximum_bytes=_MAX_MODEL_BYTES), metadata, identity)
+
+    RecoverStrategyPublication(model_root / profile, Strategy.TOMORROW, validate)
 
 
 def ReadTomorrowPublicationIdentity(
@@ -458,6 +471,7 @@ def _diagnostic(value: object) -> TomorrowDiagnosticAssessment:
 __all__ = [
     "LoadedTomorrowProbabilityModel",
     "LoadTomorrowProbabilityModel",
+    "RecoverTomorrowProbabilityModel",
     "ReadTomorrowPublicationIdentity",
     "PublishTomorrowProbabilityModel",
     "TomorrowProbabilityArtifact",

@@ -909,7 +909,7 @@ def _live_browser(url: str) -> dict[str, object]:
                     for (const scope of document.querySelectorAll('#longScopeTabs button[data-scope]')) {
                       scope.click();
                       const groups = window.TraderLongGroups.normalized(
-                        {strategy: 'long', long_groups: window.TraderLongWatchlistData.groups}, scope.dataset.scope);
+                        current, scope.dataset.scope);
                       for (const group of groups) {
                         const button = Array.from(document.querySelectorAll('#longIndustryTabs button[data-group]'))
                           .find(item => item.dataset.group === group.key);

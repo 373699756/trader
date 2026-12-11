@@ -49,6 +49,7 @@ class HistoryOptions:
     history_preload_profiles: tuple[ScoringProfileId, ...] = ('v1', 'v2', 'v3')
     history_preload_context_candidate: str = 'baseline'
     baseline_checkout: Path | None = None
+    st_checkpoint_comparison: bool = False
     history_publication_profile: bool = False
     qfq_database: Path | None = None
     capability_universe_size: int = 5453

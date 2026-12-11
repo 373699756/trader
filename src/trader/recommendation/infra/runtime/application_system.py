@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Generic, TypeVar
 
 from trader.infra.cache import BoundedLruCache
@@ -59,7 +61,7 @@ class ApplicationSystem(Generic[ResearchTraceT, OutcomeEvidenceT, WebServicesT, 
     settings: RuntimeSettings
     strategy: StrategySettings
     watchlist: LongWatchlist
-    app: ApplicationT
+    create_app: Callable[[], ApplicationT]
     supervisor: RuntimeSupervisor
     scheduler: SchedulerRuntime
     records: FreezeRecordPort
@@ -86,6 +88,10 @@ class ApplicationSystem(Generic[ResearchTraceT, OutcomeEvidenceT, WebServicesT, 
     run_scope: RecommendationRunScope
     owns_shared_resources: bool = True
     history_runtimes: tuple[AuxiliaryRuntimeResource, ...] = ()
+
+    @cached_property
+    def app(self) -> ApplicationT:
+        return self.create_app()
 
     @property
     def profile_id(self) -> ScoringProfileId:

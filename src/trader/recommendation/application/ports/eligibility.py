@@ -6,12 +6,18 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Protocol
 
+from trader.recommendation.application.ports.market_data import MarketDataUnavailableError
+
 from trader.recommendation.domain.market.eligibility import (
     IssuerEligibilityFact,
     IssuerEligibilityFreeze,
     IssuerEligibilitySnapshot,
     IssuerEligibilityView,
 )
+
+
+class CompanyExclusionsUnavailableError(MarketDataUnavailableError):
+    """The permanent issuer evidence has not been read successfully."""
 
 
 class IssuerEligibilityPort(Protocol):
@@ -28,4 +34,4 @@ class IssuerEligibilityPort(Protocol):
     def status(self) -> IssuerEligibilitySnapshot: ...
 
 
-__all__ = ["IssuerEligibilityPort"]
+__all__ = ["CompanyExclusionsUnavailableError", "IssuerEligibilityPort"]

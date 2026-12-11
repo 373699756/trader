@@ -184,6 +184,7 @@ def test_v5_d25_calibration_failure_writes_utility_and_keeps_existing_calibrated
     PublishStrategyModelDirectory(profile_root, Strategy.D25, staged)
     assert HasD25Probability(profile_root, "v5", features, binding)
     previous = {path.name: path.read_bytes() for path in directory.iterdir()}
+    directory.rename(train_root / (".v5.d25.replaced." + "a" * 32))
     changed = replace(settings, fitting=replace(settings.fitting, minimum_industry_training_rows=11))
     repeated = RunProfileTraining(replace(request, settings=changed), sqlite_policy=SqlitePolicyFixture())
     assert repeated.status == "blocked"

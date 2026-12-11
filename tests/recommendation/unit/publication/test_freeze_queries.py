@@ -224,6 +224,7 @@ def test_history_reads_dedicated_quotes_and_marks_retained_sources() -> None:
     stale = queries.history(Strategy.TOMORROW, record.trade_date)
     assert stale.items[0].price == 11.0
     assert stale.items[0].quote_status == "retained"
+    assert stale.top_scores == stale.items
     assert stale.items[0].anchor_to_now_pct == pytest.approx((11.0 / 10.25 - 1) * 100)
     assert stale.etag != before.etag
 

@@ -13,8 +13,8 @@
   }
 
   function staticFallbackPayload(reason) {
-    return displayPayload({
-      status: "not_ready",
+    return {
+      status: staticData.items.length ? "ready" : "not_ready",
       strategy: "long",
       trade_date: null,
       current_trade_date: null,
@@ -26,16 +26,11 @@
       phase: "current",
       frozen: false,
       degraded_reasons: [reason || "long_current_unavailable"],
-      items: [],
-    });
-  }
-
-  function displayPayload(payload) {
-    if (!payload || payload.strategy !== "long") return payload;
-    const liveByCode = new Map((Array.isArray(payload.items) ? payload.items : []).map((item) => [item.code, item]));
-    const items = staticData.items.map((item, index) => {
-      const live = liveByCode.get(item.code) || {};
-      return {
+      snapshot_id: `long-watchlist:${staticData.watchlist_version || "static"}`,
+      strategy_version: staticData.watchlist_version,
+      stale: true,
+      long_groups: staticData.groups,
+      items: staticData.items.map((item, index) => ({
         rank: index + 1,
         code: item.code,
         name: item.name,
@@ -58,27 +53,7 @@
         scores: { local_score: 0, deepseek_score: null, deepseek_risk_penalty: 0, final_score: 0 },
         risks: [],
         review: null,
-        ...live,
-        action: "observe",
-        action_reason: live.action_reason || "fixed_long_watchlist",
-        name: live.name || item.name,
-        industry: live.industry || item.industry,
-        selection_date: live.selection_date || item.selected_on || null,
-        selection_price: live.selection_price || item.selection_price,
-      };
-    });
-    return {
-      ...payload,
-      status: items.length ? "ready" : "not_ready",
-      snapshot_id: payload.snapshot_id || `long-watchlist:${staticData.watchlist_version || "static"}`,
-      trade_date: payload.trade_date || payload.current_trade_date || "",
-      phase: payload.phase || "current",
-      published_at: payload.published_at || null,
-      strategy_version: payload.strategy_version || staticData.watchlist_version || "long_watchlist_static",
-      fusion_mode: payload.fusion_mode || "local_degraded",
-      stale: payload.stale !== false,
-      long_groups: staticData.groups,
-      items,
+      })),
     };
   }
 
@@ -235,7 +210,6 @@
   }
 
   window.TraderLongGroups = Object.freeze({
-    displayPayload,
     emptyMessage,
     groupAveragePct,
     normalized,

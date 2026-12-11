@@ -223,6 +223,22 @@ def test_current_and_events_keep_equal_tomorrow_thresholds_in_independent_profil
         response.close()
 
 
+def test_date_directory_distinguishes_failure_empty_month_and_recovery(monkeypatch) -> None:
+    app, queries, _ = _app()
+    client = app.test_client()
+    url = "/api/freezes/tomorrow/dates?year=2026&month=8"
+    def fail(*_args, **_kwargs):
+        raise OSError("temporary")
+    with monkeypatch.context() as fault:
+        fault.setattr(queries._history, "list_dates", fail)
+        response = client.get(url)
+        assert response.status_code == 503
+        assert response.get_json()["error"]["code"] == "history_dates_unavailable"
+    assert client.get(url).get_json()["dates"] == ["2026-08-08"]
+    empty = client.get("/api/freezes/tomorrow/dates?year=2026&month=7")
+    assert empty.status_code == 200 and empty.get_json()["dates"] == []
+
+
 def test_unified_freeze_routes_validate_strategy_date_and_etag() -> None:
     app, _, _ = _app()
     client = app.test_client()
@@ -540,6 +556,8 @@ def test_long_http_projection_is_current_only_and_has_no_scoring_or_freeze_field
     assert payload["score_status"] == "not_applicable"
     assert payload["publication_id"]
     assert payload["coverage"] == {"item_count": 1, "available_quote_count": 1}
+    assert payload["long_groups"][0]["name"] == "半导体设备"
+    assert payload["long_groups"][0]["codes"] == ["600001"]
     assert set(payload).isdisjoint({"frozen", "frozen_at", "freeze_kind", "top_scores", "selection_diagnostics"})
     assert set(payload["items"][0]).isdisjoint({"rank", "selection_rank", "scores", "score_status"})
     assert payload["items"][0]["selection_anchor"] == {"date": NOW.date().isoformat(), "price": 10.0}

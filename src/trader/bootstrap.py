@@ -9,8 +9,8 @@ import logging
 import time
 import threading
 from collections.abc import Callable
-from contextlib import ExitStack, suppress
-from dataclasses import dataclass, replace
+from contextlib import ExitStack
+from dataclasses import replace
 from datetime import date, datetime
 from functools import partial
 from pathlib import Path
@@ -77,10 +77,10 @@ from trader.infra.isolated_call import RunIsolatedCall
 from trader.infra.isolated_http import IsolatedHttpExecutor
 from trader.infra.process_lock import ProcessLock
 from trader.infra.serialization.canonical import ContentHash
+from trader.recommendation.infra.settings.company import LoadCompanyEventPolicy
 from trader.recommendation.infra.settings.loading import (
     LoadLongWatchlist, LoadPredictionTargets, LoadProfileStrategySettings, LoadStrategySettings,
 )
-from trader.recommendation.infra.settings.models import LongWatchlist, StrategySettings
 from trader.entrypoints.configuration_report import ValidatedConfiguration
 from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
 from trader.infra.disk_probe import DiskProbe
@@ -121,7 +121,6 @@ from trader.recommendation.application.runtime.scheduler_runtime import Schedule
 from trader.recommendation.application.runtime.source_lanes import SourceLaneScheduler
 from trader.recommendation.application.quote_population import ReadQuotePopulation
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.selection.execution_cost import ExecutionCostPolicy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
 from trader.recommendation.infra import policy_settings
@@ -261,6 +260,16 @@ def ExecuteSync(
         cancelled=cancel_requested,
         failures=report.report_failure,
     ).execute(target)
+
+
+def ValidateSyncConfiguration(settings: RuntimeSettings, target: SyncTarget) -> None:
+    from trader.download.infra.download_settings import LoadCompanySyncConfiguration
+
+    if target in ("all", "history"):
+        LoadHistorySyncConfiguration(settings.project_root, settings.data_paths)
+    if target in ("all", "company"):
+        LoadCompanySyncConfiguration(settings.project_root)
+        LoadCompanyEventPolicy(settings.strategy_config_path)
 
 
 def CreateCompanyEligibilityReader(path: Path, event_policy: company_events.CompanyEventPolicy, *, sqlite_policy: SqliteIoPolicy) -> CompanyEligibility:
@@ -606,15 +615,6 @@ def ExecuteResearchEvidence(
     raise TypeError("unsupported research evidence command")
 
 
-@dataclass(frozen=True)
-class _RecommendationConfiguration:
-    runtime: RuntimeSettings
-    strategy: StrategySettings
-    watchlist: LongWatchlist
-    cost_policy: ExecutionCostPolicy
-    startup_profile_inspections: StartupProfileInspections | None
-
-
 def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires runtime resource owners
     config_path: str | Path,
     *,
@@ -625,7 +625,7 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
     recommendation_rounds: RecommendationRounds | None = None,
     publication_lock: threading.RLock | None = None,
     freeze_events: UnifiedFreezeEventStream | None = None,
-    configuration: _RecommendationConfiguration | None = None,
+    configuration: composition_inputs.RecommendationConfiguration | None = None,
 ) -> ApplicationSystem[SQLiteFreezeTraceIndex, SQLiteOutcomeEvidenceIndex, UnifiedWebServices, Flask]:
     settings = configuration.runtime if configuration is not None else LoadRuntimeSettings(config_path)
     sqlite_policy = BuildSqlitePolicy(settings)
@@ -725,11 +725,6 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
             monotonic=time.monotonic,
         )
     )
-    if shared_inputs is None and owns_shared_runtime:
-        with suppress(RuntimeError):
-            eligibility.record_manual_blacklist(
-                strategy.hard_filters.blacklist_codes, now(), effective_config_version
-            )
     market_data = _build_market_data(
         context,
         calendar,
@@ -873,6 +868,9 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
     )
 
     def initialize_published_inputs(cancelled: Callable[[], bool]) -> None:
+        eligibility.load_for_preload()
+        if shared_inputs is None and owns_shared_runtime:
+            eligibility.record_manual_blacklist(strategy.hard_filters.blacklist_codes, now(), effective_config_version)
         profile_version = (
             ContentHash(tuple((strategy.value, head.predictor.model_hash) for strategy, head in loaded_profile.heads.items()))
             if loaded_profile is not None else model_failure
@@ -931,12 +929,11 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
         partial(ReadModelOverview, model_publications.status, market_data.history.confirmed_data_cutoff,
                 calendar.open_dates, ShanghaiClock(now).now),
     )
-    app = CreateApp(services=web_services)
     return ApplicationSystem(
         settings=settings,
         strategy=strategy,
         watchlist=watchlist,
-        app=app,
+        create_app=partial(CreateApp, services=web_services),
         supervisor=supervisor,
         scheduler=scheduler,
         records=persistence.records,
@@ -975,7 +972,7 @@ def BuildProfiledSystem(
     default_profile = "v2" if "v2" in profiles else profiles[0]
     strategies = LoadProfileStrategySettings(settings.strategy_config_path, profiles)
     default_strategy = next(strategy for strategy in strategies if strategy.scoring_profile == default_profile)
-    configuration = _RecommendationConfiguration(
+    configuration = composition_inputs.RecommendationConfiguration(
         settings, default_strategy, LoadLongWatchlist(settings.long_watchlist_path),
         LoadExecutionCostPolicy(settings.config_path.parent),
         StartupProfileInspections() if len(profiles) > 1 else None,
@@ -1298,7 +1295,7 @@ def _build_publication(
     freeze_events: UnifiedFreezeEventStream | None, sqlite_policy: SqliteIoPolicy,
 ) -> composition_inputs.RuntimePublicationContext:
     settings, records, market_data = context.settings, dependencies.records, dependencies.market_data
-    tomorrow_freezes = UnifiedFreezeIndex(transaction_lock=publication_lock)
+    freeze_index = UnifiedFreezeIndex(transaction_lock=publication_lock)
     freeze_drafts = UnifiedFreezeDraftIndex()
     freeze_events = freeze_events or UnifiedFreezeEventStream(
         history_size=settings.api.sse_history_size,
@@ -1310,7 +1307,7 @@ def _build_publication(
         None, dependencies.outcomes, market_data.references, market_data.research
     )
     freeze_queries = read_only_queries.UnifiedFreezeQueries(
-        tomorrow_freezes, freeze_drafts, records, clock, query_sources
+        freeze_index, freeze_drafts, records, clock, query_sources
     )
     research_trace = SQLiteFreezeTraceIndex(
         settings.data_paths.research(context.strategy.scoring_profile),
@@ -1324,7 +1321,7 @@ def _build_publication(
     )
     freezer = partial(
         freeze_coordinator.ScoredFreezeCoordinator,
-        tomorrow_freezes,
+        freeze_index,
         records,
         clock,
         runtime_identity=freeze_coordinator.FreezeRuntimeIdentity(
@@ -1334,13 +1331,13 @@ def _build_publication(
     )
     return composition_inputs.RuntimePublicationContext(
         records,
-        tomorrow_freezes,
+        freeze_index,
         freeze_drafts,
         research_trace,
         LongRuntime(
             LongRuntimeDependencies(
                 market_data,
-                tomorrow_freezes,
+                freeze_index,
                 context.now,
                 freeze_events.publish_projection,
                 context.owns_shared_runtime,
@@ -1384,7 +1381,7 @@ def ExecuteCompanySync(
     if scope.families != COMPANY_SYNC_FAMILIES:
         raise ValueError("company_sync_full_scope_required")
     configuration = LoadCompanySyncConfiguration(settings.project_root)
-    event_policy = LoadStrategySettings(settings.strategy_config_path).company_scoring.events
+    event_policy = LoadCompanyEventPolicy(settings.strategy_config_path)
     sqlite_policy, paths = BuildSqlitePolicy(settings), settings.data_paths
     cutoff = ShanghaiClock(lambda: scope.cutoff).now()
     duration = configuration.round_timeout_seconds

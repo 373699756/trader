@@ -8,7 +8,7 @@ from datetime import date, datetime
 from functools import partial
 import numpy as np
 
-from trader.infra.clock.shanghai import ShanghaiClock
+from trader.infra.clock.shanghai import InShanghaiTime
 from trader.infra.clock.utc import UtcNow
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.recommendation.domain.publication.models import Strategy
@@ -150,7 +150,7 @@ def FitIndustryD25Probability(
     return D25ProbabilityArtifact(
         request.profile, request.binding, request.contract.feature_manifest.names,
         tuple(sorted(fitted_dates)), tuple(sorted(calibration_dates)),
-        calibration, tuple(models), assessment, ShanghaiClock(clock).now(),
+        calibration, tuple(models), assessment, InShanghaiTime(clock()),
     )
 
 

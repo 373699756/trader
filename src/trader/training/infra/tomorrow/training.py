@@ -38,7 +38,7 @@ from trader.recommendation.domain.market.v5.features import (
     SEQUENCE_STEPS,
 )
 from trader.recommendation.domain.outcomes.prediction_target import EvaluatePredictionTarget, PredictionTarget, PredictionTargets
-from trader.recommendation.domain.outcomes.tomorrow_target import TomorrowCloseGain
+from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.application.resources import TrainingMemoryAdmission
@@ -65,6 +65,7 @@ from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.tomorrow.artifact import (
     LoadTomorrowProbabilityModel,
     PublishTomorrowProbabilityModel,
+    RecoverTomorrowProbabilityModel,
     TomorrowProbabilityArtifact,
     TomorrowFeatureNames,
 )
@@ -236,6 +237,12 @@ def TrainTomorrowProbability(
         reporter.stage("training_preparation", "started")
         target = prediction_targets.for_profile(profile, Strategy.TOMORROW)
         try:
+            RecoverTomorrowProbabilityModel(model_root, profile)
+        except (OSError, RuntimeError, ValueError) as exc:
+            results[profile] = TomorrowProbabilityProfileResult(target, profile, _training_failure(history.snapshot_hash, exc))
+            reporter.fail()
+            continue
+        try:
             current = LoadTomorrowProbabilityModel(model_root, profile, target, project_root=project_root)
         except (OSError, RuntimeError, ValueError):
             current = None
@@ -369,10 +376,10 @@ def _failed(snapshot_hash: str, reason: str) -> TomorrowProbabilityTrainingResul
 
 def _label(
     current: HistoryTrainingRow, following: HistoryTrainingRow | None, target: PredictionTarget,
-) -> TomorrowCloseGain:
+) -> TargetOutcome:
     left = current.point
     if following is None or left is None or left.raw_close_price is None:
-        return TomorrowCloseGain.PENDING
+        return TargetOutcome.PENDING
     if following.cell_status == "supplier_marked_suspended":
         return EvaluatePredictionTarget(target, Decimal(str(left.raw_close_price)), (None,), confirmed_suspended=True)
     right = following.point
@@ -381,7 +388,7 @@ def _label(
         or left.qfq_close_price is None or right.qfq_close_price is None
         or left.qfq_reconstruction_anchor is not None or right.qfq_reconstruction_anchor is not None
     ):
-        return TomorrowCloseGain.PENDING
+        return TargetOutcome.PENDING
     return EvaluatePredictionTarget(
         target, Decimal(str(left.qfq_close_price)), (Decimal(str(right.qfq_close_price)),),
         next_raw_reference=None if right.raw_preclose is None else Decimal(str(right.raw_preclose)),
@@ -489,8 +496,8 @@ def _collect_samples(
                 if written >= cap:
                     raise ValueError("tomorrow_history_population_exceeds_manifest")
                 features[written] = vector
-                labels[written] = np.nan if outcome is TomorrowCloseGain.PENDING else float(outcome is TomorrowCloseGain.HIT)
-                pending += int(outcome is TomorrowCloseGain.PENDING)
+                labels[written] = np.nan if outcome is TargetOutcome.PENDING else float(outcome is TargetOutcome.HIT)
+                pending += int(outcome is TargetOutcome.PENDING)
                 codes[written] = int(row.code)
                 boards[written] = _BOARDS.index(row.board)
                 written += 1

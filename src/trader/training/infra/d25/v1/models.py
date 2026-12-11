@@ -48,12 +48,12 @@ from trader.training.domain.final_fit import FinalFitDatePlan
 from trader.training.domain.training_dates import MAX_TRAINING_SESSIONS
 from trader.training.infra.d25.model_document import (
     D25MetadataIntegrityError, D25ModelDocument, D25ModelPair, EncodeD25MetadataDocument,
-    EncodeD25ModelDocument, ReadD25MetadataDocument, ReadD25ModelPair,
+    EncodeD25ModelDocument, ReadD25MetadataDocument, ReadD25ModelPair, VerifyD25BackupProbability,
 )
 from trader.training.infra.model_bundles.bundle_codec import ModelBundleContractError, ModelBundleIntegrityError
 from trader.training.infra.model_bundles.profile_publication import (
     InspectProfileWorkspace, ProfilePublicationLock, PublishStrategyModelDirectory, RecoverProfilePublication,
-    RequireProfilePublicationReady,
+    RecoverStrategyPublication, RequireProfilePublicationReady,
 )
 from trader.training.infra.model_bundles.composition import SingleHeadCombiner
 from trader.training.infra.learned_rank_settings import ParseV1TrainingSettings
@@ -346,6 +346,17 @@ def PublishLearnedRankPair(
 
 def RecoverLearnedRankPublication(model_root: Path, *, strategies: tuple[Strategy, ...] = _STRATEGIES) -> None:
     """Explicit training restores an interrupted V1 pair without promoting staged models."""
+    if strategies == (Strategy.D25,):
+        def validate(directory: Path) -> None:
+            pair = _read_d25_directory(directory)
+            head, = pair.heads
+            VerifyD25BackupProbability(
+                directory, feature_ids=LEARNED_RANK_FEATURE_IDS, utility_hash=head.content_hash, input_hash=pair.training_input_hash,
+                metadata_hash=LearnedRankMetadataHash(pair.contract_hash, head.split, head.final_fit),
+            )
+
+        RecoverStrategyPublication(model_root / "v1", Strategy.D25, validate)
+        return
     RecoverProfilePublication(
         model_root / "v1", lambda path: _read_pair_directory(path, strategies), strategies=strategies,
     )

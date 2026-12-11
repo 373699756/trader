@@ -9,7 +9,7 @@ import logging
 import sqlite3
 import threading
 from calendar import monthrange
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -240,7 +240,7 @@ class SQLiteFreezeRecords:
                 rows = connection.run(
                     query + "AND p.trade_date BETWEEN ? AND ? ORDER BY p.trade_date DESC", (profile, first, last),
                 ).fetchall()
-        return tuple(DecodeDate(row["trade_date"]) for row in rows)
+        return _freeze_dates(rows)
 
     def load(self, strategy: Strategy, trade_date: date) -> CommittedFreezeRecord | None:
         identity = self._cache_identity("published_recommendation_view", strategy, trade_date.isoformat())
@@ -325,7 +325,7 @@ class SQLiteFreezeRecords:
                         "ORDER BY trade_date DESC LIMIT ?",
                         (strategy.value, 366 if self._cache is not None else limit),
                     ).fetchall()
-            dates = tuple(DecodeDate(row["trade_date"]) for row in rows)
+            dates = _freeze_dates(rows)
             if self._cache is not None:
                 self._cache.put(identity, _FreezeDates(dates), data_version="freeze_dates", source_time=self._wall_clock())
             return dates if month_start is not None else dates[:limit]
@@ -343,7 +343,32 @@ class SQLiteFreezeRecords:
                 "AND trade_date>? ORDER BY trade_date LIMIT ?",
                 (strategy.value, EncodeDate(after) if after is not None else 0, limit),
             ).fetchall()
-        return tuple(DecodeDate(row["trade_date"]) for row in rows)
+        return _freeze_dates(rows)
+
+    def recent_history_hashes(
+        self, strategy: Strategy, *, limit: int, grouped_profile: ScoringProfileId | None = None,
+    ) -> tuple[tuple[date, bytes], ...]:
+        """Read the identities behind the recent outcome window without opening its payloads."""
+        if not 1 <= limit <= 366:
+            raise ValueError("freeze date limit must be between 1 and 366")
+        if not self._database.exists():
+            return ()
+        with self._lock, self._history_connection() as connection:
+            if grouped_profile is None:
+                rows = connection.run(
+                    "SELECT trade_date,record_hash FROM freeze_record WHERE strategy=? AND status='committed' "
+                    "ORDER BY trade_date DESC LIMIT ?", (strategy.value, limit),
+                ).fetchall()
+            else:
+                rows = connection.run(
+                    "SELECT p.trade_date,f.record_hash FROM tomorrow_profile_day p JOIN freeze_record f USING(freeze_id) "
+                    "WHERE p.profile=? AND p.trade_date=f.trade_date AND f.status='committed' ORDER BY p.trade_date DESC LIMIT ?",
+                    (grouped_profile, limit),
+                ).fetchall()
+        hashes = tuple(row["record_hash"] for row in rows)
+        if any(not isinstance(digest, bytes) or len(digest) != 32 for digest in hashes):
+            raise FreezeRecordUnavailableError("freeze record hash invalid")
+        return tuple(zip(_freeze_dates(rows), hashes, strict=True))
 
     def _cache_identity(self, dataset: str, strategy: Strategy, trade_date: str) -> CacheIdentity:
         return CacheIdentity(
@@ -400,6 +425,13 @@ class SQLiteFreezeRecords:
             digest = row["record_hash"]
             raise InvalidFreezeRecordError(str(exc), digest.hex() if isinstance(digest, bytes) else "invalid") from exc
         return record
+
+
+def _freeze_dates(rows: Sequence[sqlite3.Row]) -> tuple[date, ...]:
+    try:
+        return tuple(DecodeDate(row["trade_date"]) for row in rows)
+    except ValueError as exc:
+        raise FreezeRecordUnavailableError("freeze record date invalid") from exc
 
 
 def _verify_row_identity(row: sqlite3.Row, record: CommittedFreezeRecord | HistoricalFreezeRecord) -> None:

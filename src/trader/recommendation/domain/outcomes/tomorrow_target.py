@@ -1,16 +1,10 @@
 """The price event predicted by Tomorrow and verified at settlement."""
 
 from decimal import Decimal
-from enum import Enum
+from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 
 
 TOMORROW_CLOSE_GAIN_TARGET = "next_close_gain_at_least_5_percent"
-
-
-class TomorrowCloseGain(str, Enum):
-    HIT = "hit"
-    MISS = "miss"
-    PENDING = "pending"
 
 
 def EvaluateTomorrowCloseGain(
@@ -21,18 +15,18 @@ def EvaluateTomorrowCloseGain(
     next_raw_reference: Decimal | None = None,
     next_raw_close: Decimal | None = None,
     threshold_bps: int = 500,
-) -> TomorrowCloseGain:
+) -> TargetOutcome:
     """Classify comparable closes without rounding either price or the return.
 
     The caller supplies prices on a verified common basis and confirms any
     suspension from the target session. Missing evidence remains pending.
     """
     if signal_close is None or not signal_close.is_finite() or signal_close <= 0:
-        return TomorrowCloseGain.PENDING
+        return TargetOutcome.PENDING
     if confirmed_suspended:
-        return TomorrowCloseGain.MISS
+        return TargetOutcome.MISS
     if next_close is None or not next_close.is_finite() or next_close <= 0:
-        return TomorrowCloseGain.PENDING
+        return TargetOutcome.PENDING
 
     hit = _meets_threshold(signal_close, next_close, threshold_bps)
     if next_raw_reference is not None and next_raw_close is not None and (
@@ -42,8 +36,8 @@ def EvaluateTomorrowCloseGain(
         or next_raw_close <= 0
         or _meets_threshold(next_raw_reference, next_raw_close, threshold_bps) != hit
     ):
-        return TomorrowCloseGain.PENDING
-    return TomorrowCloseGain.HIT if hit else TomorrowCloseGain.MISS
+        return TargetOutcome.PENDING
+    return TargetOutcome.HIT if hit else TargetOutcome.MISS
 
 
 def _meets_threshold(signal_close: Decimal, next_close: Decimal, threshold_bps: int) -> bool:

@@ -16,7 +16,7 @@ from trader.recommendation.domain.outcomes.prediction_target import (
     EvaluatePredictionTarget,
     ParsePredictionTargetIdentity,
 )
-from trader.recommendation.domain.outcomes.tomorrow_target import TomorrowCloseGain
+from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 
 
 def OutcomeHorizons(strategy: Strategy) -> tuple[int, ...]:
@@ -145,7 +145,7 @@ class TomorrowCloseEvidence:
 class TomorrowRecommendationOutcome:
     target: OutcomeTarget
     evidence: TomorrowCloseEvidence
-    label: TomorrowCloseGain
+    label: TargetOutcome
     settled_at: datetime
 
     def __post_init__(self) -> None:
@@ -154,7 +154,7 @@ class TomorrowRecommendationOutcome:
             or self.target.prediction_target is None
             or self.target.stock_code != self.evidence.code
             or self.target.recommend_date != self.evidence.signal_date.isoformat()
-            or self.label is TomorrowCloseGain.PENDING
+            or self.label is TargetOutcome.PENDING
         ):
             raise ValueError("Tomorrow outcome is not terminal or does not match its target")
 
@@ -183,7 +183,7 @@ class D25CloseEvidence:
 class D25RecommendationOutcome:
     target: OutcomeTarget
     evidence: D25CloseEvidence
-    label: TomorrowCloseGain
+    label: TargetOutcome
     settled_at: datetime
 
     def __post_init__(self) -> None:
@@ -193,7 +193,7 @@ class D25RecommendationOutcome:
             or self.target.stock_code != self.evidence.code
             or self.target.recommend_date != self.evidence.signal_date.isoformat()
             or Decimal(str(self.target.anchor_raw_price)) != self.evidence.signal_raw_close
-            or self.label is TomorrowCloseGain.PENDING
+            or self.label is TargetOutcome.PENDING
             or self.label is not EvaluatePredictionTarget(target, self.evidence.signal_close, self.evidence.closes)
         ):
             raise ValueError("D25 outcome is not terminal or does not match its target")

@@ -96,7 +96,7 @@ class ScoredFreezeEntry:
     selected: bool
     rank: int
     candidate_score: float | None
-    candidate_rank: int
+    candidate_input_position: int
     board_rank: int
     local_risk_facts: tuple[RiskFact, ...]
     deepseek_risk_facts: tuple[RiskFact, ...]
@@ -569,7 +569,7 @@ def _action_entry(fused: FusedScoredEvaluation, policy: ScoredFreezePolicy) -> S
         selected=False,
         rank=0,
         candidate_score=evaluation.candidate_score,
-        candidate_rank=evaluation.candidate_rank,
+        candidate_input_position=evaluation.candidate_input_position,
         board_rank=evaluation.board_rank,
         local_risk_facts=evaluation.local_risk_facts,
         deepseek_risk_facts=fused.deepseek_risk_facts,
@@ -776,7 +776,7 @@ def _freeze_entry_identity(item: ScoredFreezeEntry) -> dict[str, object]:
         "rank": item.rank,
         "selection_rank": item.selection_rank,
         "candidate_score": item.candidate_score,
-        "candidate_rank": item.candidate_rank,
+        "candidate_rank": item.candidate_input_position,
         "board_rank": item.board_rank,
         "local_risk_facts": item.local_risk_facts,
         "deepseek_risk_facts": item.deepseek_risk_facts,

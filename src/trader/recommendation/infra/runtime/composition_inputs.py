@@ -32,6 +32,17 @@ from trader.recommendation.infra.persistence.freeze_trace_index import SQLiteFre
 from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
 from trader.recommendation.infra.persistence.publication_sequence import PublicationSequence
 from trader.recommendation.infra.runtime.application_system import RuntimeWorkerResources
+from trader.recommendation.domain.selection.execution_cost import ExecutionCostPolicy
+from trader.training.infra.history.profile_inspection import StartupProfileInspections
+
+
+@dataclass(frozen=True)
+class RecommendationConfiguration:
+    runtime: RuntimeSettings
+    strategy: StrategySettings
+    watchlist: LongWatchlist
+    cost_policy: ExecutionCostPolicy
+    startup_profile_inspections: StartupProfileInspections | None
 
 
 @dataclass(frozen=True)
@@ -90,6 +101,7 @@ class RuntimePublicationDependencies:
 
 
 __all__ = [
+    "RecommendationConfiguration",
     "RuntimeBuildContext",
     "RuntimePersistenceContext",
     "RuntimePublicationContext",

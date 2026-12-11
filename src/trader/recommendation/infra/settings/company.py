@@ -1,9 +1,10 @@
 """Strict configuration boundary for company event and score policies."""
 
 from collections.abc import Mapping
+from pathlib import Path
 
 from trader.download.domain.company_events import CompanyEventPolicy
-from trader.infra.settings.parser import Boolean, Integer, Number, RequireExactKeys
+from trader.infra.settings.parser import Boolean, Integer, Number, ReadJsonObject, RequireExactKeys, RequireMapping
 from trader.recommendation.domain.scoring.company import CompanyScoringPolicy
 
 
@@ -40,13 +41,22 @@ def ParseCompanyScoringPolicy(raw: Mapping[str, object]) -> CompanyScoringPolicy
         risk_points=_triple(raw, "risk_points"),
         tomorrow_sessions=Integer(raw, "tomorrow_sessions", minimum=1),
         d25_sessions=Integer(raw, "d25_sessions", minimum=1),
-        events=CompanyEventPolicy(
-            share_thresholds=_triple(raw, "share_thresholds"),
-            contract_thresholds=_triple(raw, "contract_thresholds"),
-            risk_days=Integer(raw, "risk_days", minimum=1),
-            reduction_tail_days=Integer(raw, "reduction_tail_days", minimum=1),
-            unlock_days=Integer(raw, "unlock_days", minimum=1),
-        ),
+        events=_parse_company_events(raw),
+    )
+
+
+def LoadCompanyEventPolicy(strategy_config_path: Path) -> CompanyEventPolicy:
+    document = ReadJsonObject(strategy_config_path.resolve().with_name("scoring.json"))
+    return _parse_company_events(RequireMapping(document, "company_scoring"))
+
+
+def _parse_company_events(raw: Mapping[str, object]) -> CompanyEventPolicy:
+    return CompanyEventPolicy(
+        share_thresholds=_triple(raw, "share_thresholds"),
+        contract_thresholds=_triple(raw, "contract_thresholds"),
+        risk_days=Integer(raw, "risk_days", minimum=1),
+        reduction_tail_days=Integer(raw, "reduction_tail_days", minimum=1),
+        unlock_days=Integer(raw, "unlock_days", minimum=1),
     )
 
 

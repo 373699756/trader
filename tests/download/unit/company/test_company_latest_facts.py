@@ -6,12 +6,36 @@ from datetime import timedelta
 import pytest
 
 from tests.helpers.download.company import company_evidence as fixtures
-from trader.download.domain.company_events import CompanyDataState
+from trader.download.domain.company_events import CompanyDataState, CompanyReviewReason
+from trader.download.domain.company_announcement_normalization import NormalizeCompanyAnnouncementFacts
+from trader.download.domain.company_descriptions import CompanyReviewDescription
 from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview, CompanyDocumentRiskRelevant
 from trader.download.domain.company_evidence import CompanyDocument, CompanyEvidenceInput, CompanyRatio
 from trader.download.domain.company_facts import CompileCompanyFacts
 
 from trader.download.domain.company_event_extraction import IsCompanyRepurchaseShareholderTable
+from tests.helpers.download.company_resources import SQLiteCompanyEvidenceReaderFixture, SQLiteCompanyFactsIndexFixture
+
+
+def test_revision_review_uses_first_detection_and_survives_formal_roundtrip(tmp_path):
+    source = _unlock_source()
+    policy = fixtures.CompanyEventPolicy()
+    at = source.published_at + timedelta(minutes=1)
+    original = CompanyReviewReason("risk", "revision_pending", "rep123", source.published_at,
+        CompanyReviewDescription("revision_pending"))
+    previous = replace(CompileCompanyFacts(source, policy), review_reasons=(original,))
+    newer = replace(original, detected_at=at, summary="同来源公告内容变化，正式修订关系尚未核实")
+    def normalize(reviews):
+        return NormalizeCompanyAnnouncementFacts(previous, (), at, policy, candidates=(), pending_count=0,
+            directory_complete=False, input_identity="fixture", revision_reviews=reviews).facts
+
+    result = normalize((newer, original))
+    assert result == normalize((original, newer)) == normalize((newer,))
+    assert tuple(item for item in result.review_reasons if item.evidence_id == original.evidence_id) == (original,)
+    writer = SQLiteCompanyFactsIndexFixture(tmp_path / "company.sqlite3")
+    writer.initialize()
+    writer.publish((result,), {"rep123": "cninfo"}, None, at)
+    assert SQLiteCompanyEvidenceReaderFixture(writer.path).read((result.code,)) == (result,)
 
 
 @pytest.mark.parametrize("title", (

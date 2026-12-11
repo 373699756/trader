@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from trader.download.domain.history_revision import HistoryTrainingRow
 from trader.recommendation.domain.outcomes.prediction_target import EvaluatePredictionTarget, PredictionTarget
-from trader.recommendation.domain.outcomes.tomorrow_target import TomorrowCloseGain
+from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 
 
 def VerifiedD25Close(row: HistoryTrainingRow) -> float | None:
@@ -27,6 +27,6 @@ def D25HitLabel(
         Decimal(str(signal_close)) if signal_close is not None else None,
         tuple(Decimal(str(close)) if close is not None else None for close in future_closes),
     )
-    if result is TomorrowCloseGain.PENDING:
+    if result is TargetOutcome.PENDING:
         return None
-    return int(result is TomorrowCloseGain.HIT)
+    return int(result is TargetOutcome.HIT)

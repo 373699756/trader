@@ -125,7 +125,7 @@ class ScoredStockEvaluation:
     candidate_missing_ratio: float | None = None
     candidate_components: Mapping[str, float] = field(default_factory=lambda: MappingProxyType({}))
     candidate_score: float | None = None
-    candidate_rank: int = 0
+    candidate_input_position: int = 0
     candidate_audit_rank: int = 0
     candidate_audit_pruning_reason: str = ""
     local_components: Mapping[str, float] = field(default_factory=lambda: MappingProxyType({}))

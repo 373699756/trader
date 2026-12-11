@@ -3,6 +3,7 @@ from __future__ import annotations
 from tests.helpers.shared.configuration import SqlitePolicyFixture
 
 import json
+from hashlib import sha256
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -10,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from tests.helpers.recommendation.publication.freeze_identity import NOW, freeze
+from tests.helpers.recommendation.publication.freeze_queries import _freeze as history_freeze
 from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
 from trader.recommendation.domain.publication.freeze_identity import (
     CommittedFreezeRecord,
@@ -18,6 +20,7 @@ from trader.recommendation.domain.publication.freeze_identity import (
 )
 from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
 from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes
+from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
 from trader.recommendation.infra.persistence.historical_freeze_codec import HistoricalRecordFromBytes
 from trader.recommendation.infra.persistence.outcome_evidence_index import (
     SQLiteOutcomeEvidenceIndex,
@@ -48,9 +51,37 @@ class _Freezes:
         record = self.load(strategy, trade_date)
         return HistoricalRecordFromBytes(CommittedRecordBytes(record)) if record is not None else None
 
+    def recent_history_hashes(self, strategy, *, limit):
+        return tuple((day, sha256(CommittedRecordBytes(self.record)).digest()) for day in self.list_dates(strategy, limit=limit))
+
 
 def _index(tmp_path: Path, record: CommittedFreezeRecord | None = None):
     return SQLiteOutcomeEvidenceIndex(tmp_path, _Freezes(record), sqlite_policy=SqlitePolicyFixture())
+
+
+def test_repeat_summary_reuses_verified_seats_and_sees_another_writers_publication(tmp_path, monkeypatch):
+    policy = SqlitePolicyFixture()
+    path = tmp_path / "freezes.sqlite3"
+    writer = SQLiteFreezeRecords(path, sqlite_policy=policy)
+    writer.initialize()
+    reader = SQLiteFreezeRecords(path, sqlite_policy=policy)
+    index = SQLiteOutcomeEvidenceIndex(tmp_path, reader, sqlite_policy=policy)
+    reads = []
+    original = reader.load_history
+
+    def counted(strategy, trade_date):
+        reads.append(trade_date)
+        return original(strategy, trade_date)
+
+    monkeypatch.setattr(reader, "load_history", counted)
+    for day in range(1, 4):
+        snapshot = history_freeze(trade_date=NOW.date() + timedelta(days=day))
+        writer.commit(CommittedFreezeRecord(snapshot, snapshot.observed_at, "scheduled"))
+        summaries = index.summaries(Strategy.TOMORROW)
+        assert summaries[0].sample_count == day
+        reads.clear()
+        assert index.summaries(Strategy.TOMORROW) == summaries
+        assert reads == []
 
 
 def _outcome(

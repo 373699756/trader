@@ -1,6 +1,9 @@
 """Ambiguous or unowned publication residues stay untouched during explicit recovery."""
 
+import os
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -13,6 +16,8 @@ from trader.training.infra.model_bundles.profile_publication import (
 )
 from trader.training.infra.research.close_return.v3_contracts import V3_TRAINING_PROFILE
 from tests.helpers.training.profiles.v3.profile import _publish_profile
+from tests.helpers.training.tomorrow_probability import TomorrowV3ArtifactFixture
+from trader.training.infra.tomorrow.artifact import LoadTomorrowProbabilityModel, PublishTomorrowProbabilityModel, RecoverTomorrowProbabilityModel
 
 
 def _pair(root: Path) -> None:
@@ -134,3 +139,59 @@ def test_recovery_validates_model_content_before_restoring_the_previous_pair(tmp
         RecoverProfileBundles(root, V3_TRAINING_PROFILE)
     assert not root.exists()
     assert before == {path.relative_to(previous): path.read_bytes() for path in previous.rglob("*.json")}
+
+
+def _interrupt_tomorrow_publish(model_root, project_root):
+    from trader.training.infra.model_bundles import profile_publication
+
+    replace_directory = os.replace
+
+    def stop_after_rename(source, target):
+        replace_directory(source, target)
+        if target.name.startswith(".v3.tomorrow.replaced."):
+            os._exit(79)
+
+    profile_publication.os.replace = stop_after_rename
+    PublishTomorrowProbabilityModel(Path(model_root), TomorrowV3ArtifactFixture(Path(project_root)))
+
+
+def test_explicit_recovery_after_strategy_publisher_hard_exit(tmp_path):
+    project = Path(__file__).resolve().parents[4]
+    artifact = TomorrowV3ArtifactFixture(project)
+    old_identity = PublishTomorrowProbabilityModel(tmp_path, artifact)
+    sibling = tmp_path / "v3/d25"
+    sibling.mkdir()
+    (sibling / "model.json").write_bytes(b"sibling")
+    completed = subprocess.run([
+        sys.executable, "-c",
+        "from tests.training.unit.models.test_publication_recovery import _interrupt_tomorrow_publish; "
+        "import sys; _interrupt_tomorrow_publish(*sys.argv[1:])", str(tmp_path), str(project),
+    ], cwd=project, env={**os.environ, "PYTHONPATH": str(project / "src")}, timeout=45, check=False)
+    assert completed.returncode == 79
+    assert LoadTomorrowProbabilityModel(tmp_path, "v3", artifact.target, project_root=project) is None
+    RecoverTomorrowProbabilityModel(tmp_path, "v3")
+    RecoverTomorrowProbabilityModel(tmp_path, "v3")
+    loaded = LoadTomorrowProbabilityModel(tmp_path, "v3", artifact.target, project_root=project)
+    assert loaded is not None and loaded.identity == old_identity
+    assert (sibling / "model.json").read_bytes() == b"sibling"
+
+
+@pytest.mark.parametrize("damage", ("ambiguous", "invalid", "link"))
+def test_strategy_recovery_rejects_ambiguous_or_invalid_backup_without_replacement(tmp_path, damage):
+    artifact = TomorrowV3ArtifactFixture(Path(__file__).resolve().parents[4])
+    PublishTomorrowProbabilityModel(tmp_path, artifact)
+    head = tmp_path / "v3/tomorrow"
+    backup = tmp_path / (".v3.tomorrow.replaced." + "a" * 32)
+    head.rename(backup)
+    if damage == "ambiguous":
+        shutil.copytree(backup, tmp_path / (".v3.tomorrow.replaced." + "b" * 32))
+    elif damage == "invalid":
+        (backup / "model.json").write_text("{}", encoding="utf-8")
+    else:
+        backup.rename(tmp_path / "elsewhere")
+        backup.symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    with pytest.raises(ValueError):
+        RecoverTomorrowProbabilityModel(tmp_path, "v3")
+    with pytest.raises(ValueError, match="unresolved previous strategy"):
+        PublishTomorrowProbabilityModel(tmp_path, artifact)
+    assert not head.exists() and backup.exists()

@@ -47,6 +47,8 @@ class FreezeRecordPort(Protocol):
 
     def load_history(self, strategy: Strategy, trade_date: date) -> HistoricalFreezeRecord | None: ...
 
+    def recent_history_hashes(self, strategy: Strategy, *, limit: int) -> tuple[tuple[date, bytes], ...]: ...
+
     def list_dates(
         self,
         strategy: Strategy,

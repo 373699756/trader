@@ -244,7 +244,6 @@ const state = {
   tableColumnCount: sandbox.window.TraderRender.tableColumnCount,
   tableRows: sandbox.window.TraderRender.tableRows,
   longGroupAveragePct: sandbox.window.TraderLongGroups.groupAveragePct,
-  longGroupDisplayPayload: sandbox.window.TraderLongGroups.displayPayload,
   longGroupStaticFallbackPayload: sandbox.window.TraderLongGroups.staticFallbackPayload,
   longGroupNormalized: sandbox.window.TraderLongGroups.normalized,
   longGroupRenderBar: sandbox.window.TraderLongGroups.renderBar,
@@ -506,13 +505,9 @@ const previousQuerySelector = sandbox.document.querySelector;
 sandbox.document.querySelector = () => ({ content: "v1" });
 assert.strictEqual(sandbox.window.TraderDashboardTest.configuredScoringProfile(), "v1");
 sandbox.document.querySelector = previousQuerySelector;
-const configuredLongDetail = state.longGroupDisplayPayload(state.longGroupStaticFallbackPayload("pending"));
+const configuredLongDetail = state.longGroupStaticFallbackPayload("pending");
 assert.strictEqual(state.detailItem(configuredLongDetail, "600001").name, "配置名称");
 assert.strictEqual(state.detailItem(configuredLongDetail, "600001").action, "observe");
-assert.strictEqual(
-  state.longGroupDisplayPayload({ strategy: "long", items: [{ code: "600001", price: 15.25 }] }).items[0].price,
-  15.25,
-);
 const scoreOnlySummary = summaryFixture();
 state.renderSummary(
   scoreOnlySummary,
@@ -1408,6 +1403,8 @@ assert.strictEqual(longStaticFallback.score_status, "not_applicable");
 assert.strictEqual(longStaticFallback.items.length, 1);
 assert.strictEqual(longStaticFallback.items[0].code, "600001");
 assert.strictEqual(longStaticFallback.items[0].price, null);
+assert.match(state.snapshotNotice(longStaticFallback).message, /随包长期名单/);
+assert.match(state.snapshotNotice(state.longGroupStaticFallbackPayload("long_api_pending")).message, /正在读取服务名单/);
 assert.deepStrictEqual(
   JSON.parse(JSON.stringify(longStaticFallback.degraded_reasons)),
   ["long_api_unavailable"],
@@ -1995,28 +1992,22 @@ assert.match(
 );
 assert.strictEqual(sandbox.window.TraderLongGroups.scopeLabel("chokepoint"), "卡脖子行业");
 assert.strictEqual(sandbox.window.TraderLongGroups.scopeLabel("future_growth"), "高成长赛道");
-const liveLongPayload = state.longGroupDisplayPayload({
-  strategy: "long",
-  status: "ready",
-  items: [{ code: "600001", name: "实时名称", industry: "", price: 12.3, market_cap: 5000000000 }],
-  long_groups: [],
-});
-assert.strictEqual(liveLongPayload.items[0].name, "实时名称");
-assert.strictEqual(liveLongPayload.items[0].industry, "配置行业");
-assert.strictEqual(liveLongPayload.items[0].market_cap, 5000000000);
-assert.strictEqual(liveLongPayload.items[0].selection_date, "2026-10-31");
-assert.strictEqual(liveLongPayload.items[0].selection_price, 10);
-sandbox.window.TraderLongWatchlistData.items = [];
-sandbox.window.TraderLongWatchlistData.groups = [];
-const emptyLongPayload = state.longGroupDisplayPayload({
-  strategy: "long",
-  status: "ready",
-  items: [{ code: "600001", name: "旧运行快照" }],
-  long_groups: [{ name: "旧分组", category: "chokepoint", codes: ["600001"] }],
-});
-assert.deepStrictEqual(emptyLongPayload.items, []);
-assert.deepStrictEqual(emptyLongPayload.long_groups, []);
-assert.strictEqual(emptyLongPayload.status, "not_ready");
+const onlineLong = sandbox.window.TraderDashboardTest.normalizeFreezePayload({
+  strategy: "long", status: "ready", publication_id: "loaded-watchlist",
+  items: [{ code: "600003", name: "新增成员", observation_reason: "fixed_long_watchlist",
+    selection_anchor: { date: "2026-12-01", price: 12 } }],
+  long_groups: [{ name: "新分组", codes: ["600003"] }],
+}, "long", "", "current");
+assert.strictEqual(onlineLong.snapshot_id, "loaded-watchlist");
+assert.strictEqual(onlineLong.items.length, 1);
+assert.strictEqual(onlineLong.items[0].code, "600003");
+assert.strictEqual(onlineLong.items[0].selection_price, 12);
+assert.strictEqual(onlineLong.long_groups[0].name, "新分组");
+const unavailableLong = sandbox.window.TraderDashboardTest.normalizeFreezePayload({
+  strategy: "long", status: "not_ready", items: [], long_groups: [],
+}, "long", "", "current");
+assert.strictEqual(unavailableLong.status, "not_ready");
+assert.strictEqual(unavailableLong.items.length, 0);
 
 const payload = {
   status: "ready",
@@ -2908,6 +2899,32 @@ async function verifyLongCurrentQuote() {
   assert.strictEqual(state.freezePayloadCompatibility({ ...raw, strategy: "d25", frozen: false }).compatible, true);
 }
 
+async function verifyHistoricalSettlementRefresh() {
+  const dashboard = sandbox.window.TraderDashboardTest;
+  const ui = dashboard.state;
+  Object.assign(ui, { profile: "v3", strategy: "tomorrow", date: "2026-07-26", payload: null,
+    view: "current", selectedDateAvailability: "available" });
+  const painted = [];
+  dashboard.configureBatchTest((payload) => painted.push(payload), () => {});
+  const pending = { code: "600001", quote: { price: 10, status: "live" }, tomorrow_outcome: "pending" };
+  const raw = { status: "ready", strategy: ui.strategy, trade_date: ui.date, scoring_profile: ui.profile,
+    view: "history", frozen: true, freeze_version: "history", items: [pending] };
+  const headers = [];
+  const responses = [
+    { ok: true, status: 200, json: async () => raw, headers: { get: () => '"pending"' } },
+    { ok: true, status: 200, json: async () => ({ ...raw, items: [{ ...pending, quote: { price: 10, status: "retained" },
+      tomorrow_outcome: "hit", actual_return_pct: 5 }] }), headers: { get: () => '"settled"' } },
+    { status: 304 },
+  ];
+  sandbox.fetch = async (_url, options) => { headers.push(options.headers["If-None-Match"]); return responses.shift(); };
+  for (let poll = 0; poll < 3; poll++) await dashboard.loadRecommendations("history_overlay");
+  assert.deepStrictEqual(headers, [undefined, '"pending"', '"settled"']);
+  assert.deepStrictEqual(painted.map(({ items }) => [items[0].quote_status, items[0].tomorrow_outcome]), [
+    ["live", "pending"], ["retained", "hit"],
+  ]);
+  assert.strictEqual(painted[1].items[0].actual_return_pct, 5);
+}
+
 function verifyTodayNavigation() {
   const dashboard = sandbox.window.TraderDashboardTest;
   const ui = dashboard.state;
@@ -2989,7 +3006,7 @@ function verifyClosedStreamCannotDeliverOrDisconnectItsReplacement() {
   assert.deepStrictEqual(resyncs, ["stream_reconnected"], "refetch the official batch after reconnecting");
 }
 
-verifyAtomicBatchCache().then(verifyLongCurrentQuote).then(() => {
+verifyAtomicBatchCache().then(verifyLongCurrentQuote).then(verifyHistoricalSettlementRefresh).then(() => {
   verifyClosedStreamCannotDeliverOrDisconnectItsReplacement();
   verifyTodayNavigation();
   console.log("dashboard state contract passed");

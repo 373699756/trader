@@ -50,19 +50,21 @@ def FittingMemoryCapacity(settings: TrainingMemorySettings) -> int:
         capacity = min(capacity, max(settings.minimum_available_bytes, available - settings.reserve_bytes))
     except (OSError, ValueError, StopIteration):
         pass
-    for limit in _cgroup_limits():
-        capacity = min(capacity, max(1, limit - settings.reserve_bytes))
+    for remaining in _cgroup_headroom():
+        capacity = min(capacity, max(1, remaining - settings.reserve_bytes))
     return capacity
 
 
-def _cgroup_limits() -> tuple[int, ...]:
+def _cgroup_headroom() -> tuple[int, ...]:
     if sys.platform != "linux":
         return ()
     try:
         values = []
         for scope in ReadTrainingCgroupScopes("memory"):
             names = ("memory.max", "memory.high") if scope.unified else ("memory.limit_in_bytes",)
+            usage_name = "memory.current" if scope.unified else "memory.usage_in_bytes"
             for directory in scope.directories:
+                limits: list[int] = []
                 for name in names:
                     path = directory / name
                     if not path.is_file():
@@ -72,7 +74,12 @@ def _cgroup_limits() -> tuple[int, ...]:
                         continue
                     if not text.isdecimal():
                         raise ValueError("training_memory_limit_invalid")
-                    values.append(int(text))
+                    limits.append(int(text))
+                if limits:
+                    usage = (directory / usage_name).read_text(encoding="ascii").strip()
+                    if not usage.isdecimal():
+                        raise ValueError("training_memory_usage_invalid")
+                    values.append(max(0, min(limits) - int(usage)))
         return tuple(values)
     except (OSError, ValueError, IndexError) as exc:
         raise ValueError("training_memory_limit_unavailable") from exc

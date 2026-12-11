@@ -424,7 +424,7 @@ D25 共享源扫描失败时中止本次 D25 执行，已进入拟合的缓存�
 | `cpu.native_threads` | 2，整数≥1，线程 | 环境变量及全作业原生库基线，实际不超过总预约容量 |
 | `cpu.profile_threads.v1/v2/v3` | 各2，整数≥1，线程 | D25 三档各自请求的拟合 CPU，D25 V5 从 `tcn.compute_threads` 读取；Tomorrow 组预约 `cpu.native_threads`，V5 拟合另受 `tcn.compute_threads` 限制 |
 | `memory.maximum_bytes` | 3221225472，整数≥1，字节 | 拟合预约上限，不是RSS硬隔离 |
-| `memory.reserve_bytes` | 1610612736，整数≥0，字节 | 当前宿主MemAvailable及每个可见cgroup限制减去此预留 |
+| `memory.reserve_bytes` | 1610612736，整数≥0，字节 | 当前宿主 MemAvailable 及各级 cgroup 当下可用余量分别扣除此预留 |
 | `memory.minimum_available_bytes` | 268435456，整数1–maximum_bytes，字节 | 宿主低水位延续原行为；不抬高更紧的cgroup限制 |
 | `fanout.batch_rows` | 256，整数≥1，行 | 公共历史流每次取数/派发行数 |
 | `fanout.queue_batches` | 2，整数≥1，批/档 | 每档独立队列容量；另外有一个接收中批次及公共派发批次 |
@@ -475,7 +475,7 @@ D25 共享源扫描失败时中止本次 D25 执行，已进入拟合的缓存�
 
 Linux cgroup路径由training内部`ReadTrainingCgroupScopes`唯一解析，CPU和内存共用membership、mountinfo、挂载根及可见父级，支持v1/v2和挂载路径转义；不受无关bind mount影响，不越过可见挂载根猜测宿主限制。CPU无法核验仍按1核保守运行；内存约束无法映射、读取或解析时抛出`training_memory_limit_unavailable`并保留原因，不退回宿主3GiB预算。内存容量和预约都要求正整数，拒绝bool、小数及非有限值。
 
-内存v1读取`memory.limit_in_bytes`，v2读取`memory.max`及`memory.high`，沿可见父级按每个有限限制减去配置预留（默认仍1.5GiB），再收紧现有拟合预算；没有启用控制器或明确无限值不增加限制。`memory.high`用于保守预算，不是硬隔离，语义见[Linux cgroup v2文档](https://docs.kernel.org/admin-guide/cgroup-v2.html)；v1字段见[Linux内存控制器文档](https://docs.kernel.org/admin-guide/cgroup-v1/memory.html)。预约顺序、安全常量和调度策略不因资源配置接线而改变；线程/RSS峰值及性能由C唯一后台按[g第4.5节](g_施工进度.md#45-codexc后台承接原d全部性能实测)实测。
+内存 v1 将 `memory.limit_in_bytes` 与本级 `memory.usage_in_bytes` 配对，v2 将 `memory.max` 和 `memory.high` 与本级 `memory.current` 配对。创建作业预算时，在每个有限层级扣去当下占用和配置预留（默认 1.5 GiB），再收紧现有拟合预算；没有启用控制器或明确无限值不增加限制。`memory.high`用于保守预算，不是硬隔离，语义见[Linux cgroup v2文档](https://docs.kernel.org/admin-guide/cgroup-v2.html)；v1字段见[Linux内存控制器文档](https://docs.kernel.org/admin-guide/cgroup-v1/memory.html)。预约顺序、安全常量和调度策略不因资源配置接线而改变；线程/RSS峰值及性能由C唯一后台按[g第4.5节](g_施工进度.md#45-codexc后台承接原d全部性能实测)实测。
 
 测量必须分别输出请求、授权和实际原生线程数，预约等待、持CPU等内存时长、实际并行区间、取消至归还时间和最终在途数。`model_fit` 心跳把多种等待放在同一阶段，不能据该阶段总时长反推CPU或内存等待各占多少；现有作业计量按第6.4节分开报告预约与队列区间。
 
@@ -649,7 +649,9 @@ V5大行业的 `tcn-batches-*`目录仅包含只读拟合缓存 `training/early_
 
 ### 7.3 双头模型目录发布的中断恢复
 
-本节适用于显式双头收益研究的独立工作目录。独立研究可在持有档位训练锁和发布锁时核对同一格式的上一组。正常训练按当前策略分别发布，服务加载保持只读。
+正常训练按所选策略在发布锁内恢复。正式策略目录缺失时，只接纳唯一的 `.<profile>.<strategy>.replaced.<32位小写十六进制标识>` 备份。验证固定文件、策略模型与元数据后移回原路径。证据歧义或损坏时保留现场。正式策略与其备份并存时，正式模型仍可读，该策略下一次替换需先解决遗留备份。
+
+下列成对恢复规则适用于显式双头收益研究的独立工作目录。独立研究可在持有档位训练锁和发布锁时核对同一格式的上一组。正常训练按当前策略分别发布，服务加载保持只读。
 
 研究档位目录缺失时，只接受唯一的`.<profile>.previous.<32位小写十六进制标识>`。先核对受管路径、两头固定文件和实际模型内容及同组身份，再将上一组目录整体移回。研究训练的`.bundle-staging.<8位受管标识>`可以随上一组目录保留，只允许普通目录和固定模型文件。发现未知条目、符号链接、多份旧目录、半套旧头或模型损坏时保留现场并明确失败。
 

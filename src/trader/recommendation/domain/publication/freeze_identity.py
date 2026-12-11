@@ -20,6 +20,7 @@ from trader.recommendation.domain.publication.historical_pipeline import (
 )
 from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
 from trader.recommendation.domain.publication.model_use import ModelUse
+from trader.recommendation.domain.publication.long_groups import LongGroupDefinition
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.domain.publication.score_ledger import ScoreLedger, ScoreLedgerPayload
 from trader.recommendation.domain.outcomes.prediction_target import ParsePredictionTargetIdentity
@@ -427,6 +428,7 @@ class LongProjection:
     observed_at: datetime
     input_versions: tuple[tuple[str, str], ...]
     items: tuple[LongProjectionItem, ...]
+    groups: tuple[LongGroupDefinition, ...] = field(default=(), kw_only=True)
     version: str = field(init=False)
     strategy: Strategy = field(init=False, default=Strategy.LONG)
 

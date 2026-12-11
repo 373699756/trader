@@ -181,7 +181,7 @@ def Main(argv: list[str] | None = None) -> int:  # noqa: PLR0911 - explicit CLI 
 
 
 def _run_sync(args: argparse.Namespace, progress: SyncProgress) -> int:
-    from trader.bootstrap import ExecuteSync, PrepareRuntimeDisk, ValidateConfiguration
+    from trader.bootstrap import ExecuteSync, PrepareRuntimeDisk, ValidateSyncConfiguration
     from trader.download.entrypoints.company_result_feedback import FormatCompanySyncSummary
     from trader.download.entrypoints.sync_projection import ProjectSyncResult, ProjectSyncTerminalState
 
@@ -192,7 +192,7 @@ def _run_sync(args: argparse.Namespace, progress: SyncProgress) -> int:
         config_path = _absolute_config_path(args.config)
         runtime = LoadRuntimeSettings(config_path)
         runtime = PrepareRuntimeDisk(runtime, choose=True, report_line=progress.report_disk)
-        ValidateConfiguration(runtime, None)
+        ValidateSyncConfiguration(runtime, args.target)
     except (OSError, RuntimeError, ValueError) as exc:
         progress(ProgressMessage((ProgressField(f"原因 {type(exc).__name__}"),), task=task, state="失败", finished=True))
         if company_only:

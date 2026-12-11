@@ -125,7 +125,7 @@ def test_standard_observation_matches_loaded_identity_without_reading_model_payl
 def test_production_observation_tracks_probability_changes_and_absence_without_reloading(tmp_path, monkeypatch):
     import shutil
     from trader.training.infra.d25 import model_document
-    from trader.training.infra.model_bundles.profile_publication import PublishStrategyModelDirectory
+    from trader.training.infra.model_bundles.profile_publication import PublishStrategyModelDirectory, RecoverProfileBundles
 
     profile = StandardD25Profile("v3")
     _publish_profile(tmp_path, profile)
@@ -155,7 +155,21 @@ def test_production_observation_tracks_probability_changes_and_absence_without_r
         if staging.exists():
             shutil.rmtree(staging)
 
+    head = root / "d25"
+    backup = tmp_path / (".v3.d25.replaced." + "1" * 32)
+    for unrelated in (
+        replace(artifact.binding, input_hash="b" * 64),
+        replace(artifact.binding, utility_metadata_hash="b" * 64),
+    ):
+        publish(replace(artifact, binding=unrelated))
+        head.rename(backup)
+        with pytest.raises(ValueError, match="d25_probability_publication_identity_conflict"):
+            RecoverProfileBundles(root, profile)
+        assert not head.exists()
+        backup.rename(head)
     publish(artifact)
+    head.rename(backup)
+    RecoverProfileBundles(root, profile)
     reads = []
     def read(path, *, maximum_bytes):
         reads.append(path.name)

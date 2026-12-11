@@ -63,6 +63,19 @@ from tests.helpers.recommendation.publication.freeze_records import (
 )
 
 
+def test_corrupt_trade_date_marks_history_directory_unavailable(tmp_path: Path) -> None:
+    path = tmp_path / "freeze.sqlite3"
+    records = SQLiteFreezeRecords(path, sqlite_policy=SqlitePolicyFixture())
+    records.initialize()
+    records.commit(record())
+    with SqliteSession(path) as connection, SqliteTransaction(connection):
+        connection.run("UPDATE freeze_record SET trade_date=999999999")
+    with pytest.raises(FreezeRecordUnavailableError, match="date invalid"):
+        records.list_dates(Strategy.TOMORROW)
+    with pytest.raises(FreezeRecordUnavailableError, match="date invalid"):
+        records.recent_history_hashes(Strategy.TOMORROW, limit=31)
+
+
 def test_eleven_stage_audit_restarts_and_has_identical_get_sse_projections(tmp_path: Path) -> None:
     class Clock:
         def now(self) -> datetime:

@@ -168,6 +168,13 @@ def _serialize_long_view(view: FreezeView) -> dict[str, object]:
         },
         "degraded_reasons": list(view.degraded_reasons),
         "items": [_serialize_long_item(item) for item in view.items],
+        "long_groups": [
+            {"name": group.name, "category": group.category, "codes": list(group.codes), "count": len(group.codes),
+             "source": group.source, "source_section": group.source_section,
+             "sections": [{"source_section": section.source_section, "codes": list(section.codes)}
+                          for section in group.sections]}
+            for group in view.long_groups
+        ],
     }
 
 

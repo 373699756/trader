@@ -12,7 +12,7 @@ from trader.recommendation.application.ports.outcomes import (
 )
 from trader.recommendation.domain.outcomes.models import TomorrowRecommendationOutcome
 from trader.recommendation.domain.outcomes.prediction_target import EvaluatePredictionTarget, ParsePredictionTargetIdentity
-from trader.recommendation.domain.outcomes.tomorrow_target import TomorrowCloseGain
+from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,7 +49,7 @@ class TomorrowOutcomeSettlementService:
                 next_raw_reference=item.next_raw_reference,
                 next_raw_close=item.next_raw_close,
             )
-            if label is not TomorrowCloseGain.PENDING:
+            if label is not TargetOutcome.PENDING:
                 results.append(TomorrowRecommendationOutcome(target, item, label, observed_at))
         if results:
             self.outcomes.save_tomorrow_outcomes(results)

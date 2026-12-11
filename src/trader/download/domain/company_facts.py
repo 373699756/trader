@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 
@@ -78,6 +79,22 @@ class CompanyFacts:
             raise ValueError("company_facts_duplicate_events")
 
 
+def NormalizeCompanyReviewReasons(
+    reviews: Sequence[CompanyReviewReason], previous: tuple[CompanyReviewReason, ...],
+) -> tuple[CompanyReviewReason, ...]:
+    """One review per persisted key, with its earliest detection and public description."""
+    first_detected: dict[tuple[str, str, str], datetime] = {}
+    for item in (*reviews, *previous):
+        key = item.scope, item.evidence_id or "", item.reason_code
+        if key not in first_detected or item.detected_at < first_detected[key]:
+            first_detected[key] = item.detected_at
+    current = {(item.scope, item.evidence_id or "", item.reason_code) for item in reviews}
+    return tuple(
+        CompanyReviewReason(scope, reason, evidence or None, first_detected[scope, evidence, reason], CompanyReviewDescription(reason))
+        for scope, evidence, reason in sorted(current)
+    )
+
+
 def FinalizeCompanyFacts(
     facts: CompanyFacts,
     snapshot: CompanyEvidenceInput,
@@ -91,7 +108,7 @@ def FinalizeCompanyFacts(
         positive_events=ApplyCompanyAnnualIncome(
             facts.code, linked.positives, snapshot.annual_incomes, snapshot.published_at, financials=snapshot.financials,
         ),
-        review_reasons=linked.reviews,
+        review_reasons=NormalizeCompanyReviewReasons(linked.reviews, previous.review_reasons if previous else ()),
         announcement_state=CompanyDataState.COMPLETE if snapshot.announcement_complete
         and not any(review.scope == "risk" for review in linked.reviews) else CompanyDataState.PARTIAL,
     )
@@ -156,23 +173,6 @@ def CompileCompanyFacts(
                        and not any(item.startswith("pledge:") for item in source.failures))
     unlock_schedule, unlock_checked_at, unlock_coverage_end, unlock_state = _unlock_snapshot(source, policy, previous)
     risk_complete = source.announcement_complete and not any(item.scope == "risk" for item in reviews)
-    if previous is not None:
-        reviews = [
-            replace(item, detected_at=old.detected_at)
-            if (
-                old := next(
-                    (
-                        old
-                        for old in previous.review_reasons
-                        if (old.scope, old.reason_code, old.evidence_id)
-                        == (item.scope, item.reason_code, item.evidence_id)
-                    ),
-                    None,
-                )
-            )
-            else item
-            for item in reviews
-        ]
     pending = sum(
         not item.checked and not item.terminal_failure and CompanyDocumentNeedsReview(item.disclosure.title) for item in source.announcements
     )
@@ -204,12 +204,7 @@ def CompileCompanyFacts(
             for item in extraction.positives
             if item.last_disclosed_at.date() >= source.window_start
         ),
-        tuple(
-            sorted(
-                {replace(item, summary=CompanyReviewDescription(item.reason_code)) for item in reviews},
-                key=lambda item: (item.scope, item.evidence_id or "", item.reason_code),
-            )
-        ),
+        NormalizeCompanyReviewReasons(reviews, previous.review_reasons if previous else ()),
         pending,
         source.window_start,
         source.window_end,

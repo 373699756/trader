@@ -39,7 +39,7 @@ class _RegisteredBalance:
 class PledgeRegisterComparison:
     code: str
     registered: _RegisteredBalance
-    stored_ratio: Decimal
+    observed_ratio: Decimal
     total_shares: int | None
     a_shares: int | None
     notice_day: date | None
@@ -80,8 +80,8 @@ def _displayed(value: object) -> Decimal:
 
 
 def _read_register(content: bytes, day: date) -> dict[str, _RegisteredBalance]:
-    with ZipFile(BytesIO(content)) as archive:
-        entries = archive.infolist()
+    with ZipFile(BytesIO(content)) as workbook_zip:
+        entries = workbook_zip.infolist()
         if len(entries) > 128 or sum(x.file_size for x in entries) > 16 * 1024 * 1024:
             raise ValueError("中登质押周报展开后超限")
     book = load_workbook(BytesIO(content), read_only=True)

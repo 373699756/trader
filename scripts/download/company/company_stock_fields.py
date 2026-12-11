@@ -223,6 +223,14 @@ def BuildStockFieldReport(
             "d25_reader_report_fresh_at_audit": FinancialReportIsFresh(ProjectCompanyFinancialReport(reader_financial, request.observed_at),
                 request.observed_at, maximum_age_days=maximum_age_days) if reader_financial else None,
         })
+    field_uses: dict[str, str] = dict(_FINANCIAL_USES.items())
+    field_uses.update({
+        "pledge,unlock_schedule,risk_events": "risk_subject_to_coverage_and_time",
+        "announcement_coverage": "action_restriction",
+        "annual_revenue": "basis_for_qualifying_operating_contract_measurements",
+        "positive_events": "extra_company_reward_enabled" if request.scoring.enabled else "extra_company_reward_disabled",
+        "event_field_evidence": "publication_and_audit",
+    })
     return {
         "round_id": round_id, "source_cutoff": scope.cutoff.isoformat(), "reader_checked_at": request.observed_at.isoformat(),
         "publication_hash": version, "extraction_hash": publication.extraction_hash.hex(),
@@ -231,11 +239,6 @@ def BuildStockFieldReport(
         "reader_at_source_cutoff": len(at_cutoff), "reader_at_audit": len(visible),
         "formal_read_mode": "current_sealed_publication", "issuer_latest_check": "not_independently_performed",
         "decision_or_seat_effect": "unmeasured", "service_adoption": "unmeasured",
-        "field_uses": {**_FINANCIAL_USES,
-                       "pledge,unlock_schedule,risk_events": "risk_subject_to_coverage_and_time",
-                       "announcement_coverage": "action_restriction",
-                       "annual_revenue": "basis_for_qualifying_operating_contract_measurements",
-                       "positive_events": "extra_company_reward_enabled" if request.scoring.enabled else "extra_company_reward_disabled",
-                       "event_field_evidence": "publication_and_audit"},
+        "field_uses": field_uses,
         "stocks": results,
     }

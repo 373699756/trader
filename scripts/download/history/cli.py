@@ -63,6 +63,7 @@ def BuildParser(
         history_preload_profiles=('v1', 'v2', 'v3'),
         history_preload_context_candidate='baseline',
         baseline_checkout=None,
+        st_checkpoint_comparison=False,
         history_publication_profile=False,
         qfq_database=None,
         capability_universe_size=5453,
@@ -140,6 +141,8 @@ def BuildParser(
         parser.add_argument('--history-preload-context-candidate', choices=PRELOAD_CONTEXT_CANDIDATES, default='baseline')
     if action_identity in ("history-write","download-performance",):
         parser.add_argument('--baseline-checkout', type=Path, help='isolated checkout for history-write, download-performance or database-baseline comparisons')
+    if action_identity == "download-performance":
+        parser.add_argument("--st-checkpoint-comparison", action="store_true", help="对照全量与按变化证券键提交的 ST 检查点")
     if action_identity in ("history-write",):
         parser.add_argument('--history-publication-profile', action='store_true', help='history-write: profile isolated publication; optional history-root replays published files, no network')
     if action_identity in ("qfq-sqlite","download-failures",):
@@ -216,6 +219,7 @@ def ParseOptions(args: argparse.Namespace) -> HistoryOptions:
         history_preload_profiles=tuple(args.history_preload_profiles),
         history_preload_context_candidate=args.history_preload_context_candidate,
         baseline_checkout=ExternalPath(args.baseline_checkout, "--baseline-checkout"),
+        st_checkpoint_comparison=args.st_checkpoint_comparison,
         history_publication_profile=args.history_publication_profile,
         qfq_database=args.qfq_database.expanduser().resolve() if args.qfq_database is not None else None,
         capability_universe_size=args.capability_universe_size,
@@ -237,6 +241,8 @@ def ParseOptions(args: argparse.Namespace) -> HistoryOptions:
     )
     if not math.isfinite(options.command_timeout_seconds) or not 0 < options.command_timeout_seconds <= 7200:
         raise ValueError("command timeout must be positive and must not exceed 7200 seconds")
+    if options.st_checkpoint_comparison and options.baseline_checkout is not None:
+        raise ValueError("ST checkpoint comparison includes both candidates")
     if options.percentage_unit_audit:
         budget = options.audit_budget_seconds if options.audit_budget_seconds is not None else 15.0
         if (options.price_field_audit or options.audit_checkpoint is not None or not math.isfinite(budget)

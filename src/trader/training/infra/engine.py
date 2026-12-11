@@ -353,6 +353,9 @@ class _ProfileTrainingAdapter:
             self.history, target_matches = _reopen_expected_snapshot(
                 self.history, self.request.expected_history_snapshot_hash, sqlite_policy=self.sqlite_policy,
             )
+            if target_matches and self.cache is None:
+                # Direct runs have no selected-profile preflight to restore the last publication.
+                RecoverProfileBundles(self.request.train_root, self.request.profile)
             return _read_profile_source(self.history, self.request, target_matches=target_matches)
 
     def date_upper_bounds(self, plan: ProfileTrainingPlan) -> tuple[TrainingDateCoverage, ...]:
@@ -1000,8 +1003,7 @@ def _has_d25_probability(
 
 
 def _reuse_profile(history: _TrainingInputSnapshot, request: ProfileTrainingRequest) -> TrainingRunResult | None:
-    if request.d25_target is None and len(request.profile.heads) > 1:
-        RecoverProfileBundles(request.train_root, request.profile)
+    RecoverProfileBundles(request.train_root, request.profile)
     try:
         bundles = InspectPublishedProfileBundles(request.train_root, request.profile)
     except (OSError, ValueError, RuntimeError):

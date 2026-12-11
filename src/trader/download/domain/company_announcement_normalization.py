@@ -9,7 +9,7 @@ from trader.download.domain.company_event_extraction import (
 )
 from trader.download.domain.company_events import CompanyDataState, CompanyEventPolicy, CompanyReviewReason
 from trader.download.domain.company_evidence import CompanyDocument, CompanyEvidenceInput
-from trader.download.domain.company_facts import CompanyFacts, CompileCompanyFacts, FinalizeCompanyFacts
+from trader.download.domain.company_facts import CompanyFacts, CompileCompanyFacts, FinalizeCompanyFacts, NormalizeCompanyReviewReasons
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,13 +68,8 @@ def NormalizeCompanyAnnouncementFacts(
     compiled = FinalizeCompanyFacts(compiled, snapshot, linked, previous)
     old_reviews = tuple(item for item in previous.review_reasons if item.scope not in {"risk", "positive"})
     combined = tuple(item for item in compiled.review_reasons if item.scope in {"risk", "positive"}) + tuple(reviews)
-    # Preserve the original detection time rather than refreshing unchanged gaps.
-    combined = tuple(replace(item, detected_at=old.detected_at) if (
-        old := next((old for old in previous.review_reasons
-            if (old.scope, old.reason_code, old.evidence_id) == (item.scope, item.reason_code, item.evidence_id)), None)
-    ) is not None else item for item in combined)
     result = replace(previous, risk_events=linked.risks, positive_events=compiled.positive_events,
-        review_reasons=tuple(sorted(set((*old_reviews, *combined)), key=lambda item: (item.scope, item.evidence_id or "", item.reason_code))),
+        review_reasons=NormalizeCompanyReviewReasons((*old_reviews, *combined), previous.review_reasons),
         pending_document_count=pending_count, announcement_state=CompanyDataState.PARTIAL,
         announcement_coverage_start=snapshot.window_start if directory_complete else previous.announcement_coverage_start,
         announcement_coverage_end=snapshot.window_end if directory_complete else previous.announcement_coverage_end,

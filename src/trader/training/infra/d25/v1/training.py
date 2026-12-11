@@ -126,8 +126,7 @@ class _LearnedRankInspection:
         CheckV1Cancellation(self.cancel_requested)
 
     def read_pair(self) -> LearnedRankFinalPair | None:
-        if self.source.strategies != (Strategy.D25,):
-            RecoverLearnedRankPublication(self.model_root, strategies=self.source.strategies)
+        RecoverLearnedRankPublication(self.model_root, strategies=self.source.strategies)
         try:
             pair = ReadLearnedRankPair(self.model_root, strategies=self.source.strategies)
         except InterruptedError:

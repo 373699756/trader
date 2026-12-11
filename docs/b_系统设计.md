@@ -15,6 +15,8 @@
 
 荐股、History 和 Company 都先读取证券名称和 ST 状态。确认当前或曾 ST 及退市按合同排除。unknown 通过 ST 门并保留未核实标记，后续资格独立生效。荐股从已发布本地资料读状态，放行中的未知与业务排除分别计数。
 
+荐股启动须先读完已发布的永久排除凭据。首次读取失败时标记资格资料暂不可用，后台按既有观察间隔重试受影响的档位，成功后才采用本轮报价总体。成功读到空集时正常继续。
+
 `train`只调用`bootstrap.ExecuteSelectedTraining`，读取已经发布的本地资料。缺资料时提示用户手动执行`./run.sh sync history`。`train`或`train <档位列表>`选择两个策略，`train tomorrow`和`train d25`选择对应策略的全部档位，`train v3 tomorrow`和`train v5 d25`按模型目录顺序先选档位，再选策略。Bash和PowerShell入口转发到同一个CLI，线程和磁盘资源继续由组合根准备。
 
 `run.sh sync`先准备公共参考，再依次更新history和company；`sync history|company`用于单项更新。日常公司字段使用`sync company`更新至本次截止，较早年度公告仅由显式的`sync company fill`沿原材料及断点补采；单项公司同步读取本地行业发布，不触发全市场行业刷新。Shell与PowerShell启动器使用相同的精简命令范围，训练支持`train [档位列表] [tomorrow|d25]`；训练JSON／诊断文件参数在环境准备前拒绝，独立`trader-cli`继续提供这两项能力。历史／行情手动补缺、定向范围及专属辅助字段扫描已从启动器、CLI、组合根及业务执行链删除；普通同步的自动缺价处理、断点和有界停牌复核保留。完成条件及限制以d第1章为准。
@@ -563,6 +565,8 @@ flowchart TD
 
 ### 7.5 long_watchlist.json：名单元素结构
 
+在线页面使用 Long 当前接口返回的成员、选择锚点和分组，并保留服务的就绪状态。等待服务或读取失败且无可用在线快照时，页面标明正在展示随包名单。
+
 来源：`config/long_watchlist.json`，由`LoadLongWatchlist`解析，`LongRuntime`以watchlist_version消费。当前166个items、56个groups；实际成员值保留在该文件，不复制一份名单。启动生效，不参与短线模型/TopK/冻结。
 
 | 路径模式 | 中文、类型/单位、当前值约定与约束 |
@@ -620,7 +624,7 @@ Long报价按第3章的时段合同判断有效年龄：午休扣除休市交集
 | `/api/freezes/current` | 全部启用档位双策略批次 | 在同一锁内捕获不可变引用，再投影 |
 | `/api/freezes/<strategy>/current` | 单个只读视图 | 不拼接成新批次 |
 | `/api/freezes/<strategy>/history?date=YYYY-MM-DD` | 精确日期正式历史 | 通过只读用例，HTTP 不直接读库 |
-| `/api/freezes/<strategy>/dates?year=YYYY&month=MM` | 指定年月的正式日期目录；不传年月时仍返回最近日期 | HTTP只读查询；年月必须同时提供；Long 无历史，日期为空 |
+| `/api/freezes/<strategy>/dates?year=YYYY&month=MM` | 指定年月的正式日期目录；不传年月时返回最近日期，读取失败返回服务暂不可用 | HTTP只读查询；年月必须同时提供；Long 无历史，日期为空 |
 | `GET /api/company/<code>/documents` | 查询股票已发布的公告凭据，可选 profile，用重复的 evidence_id 传入 1–32 个凭据 | 返回凭据标识、标题、链接、披露时间及正文核验状态。查询参数非法返回 400，资料通道不可用返回 503 |
 | `PUT /api/freezes/history/watches/<viewer>`、同路径 `DELETE` | 登记或释放本标签页要查看的历史月份 | PUT 的 months 至多两个去重月份，HTTP 只登记需求，后台负责行情采集。租期和状态码见第8.1节 |
 | `/api/status` | 内存状态和诊断摘要 | 不读库、文件或网络 |

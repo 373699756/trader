@@ -198,6 +198,7 @@ def _compare(baseline: Path, runtime_config: Path = TOOL_ROOT / "config/runtime.
 def Main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline-checkout", type=Path)
+    parser.add_argument("--st-checkpoint-comparison", action="store_true")
     parser.add_argument("--runtime-config", type=Path, default=TOOL_ROOT / "config/runtime.json")
     parser.add_argument("--rounds", type=int, choices=(1, 3), default=3)
     args = parser.parse_args()
@@ -205,6 +206,11 @@ def Main() -> int:
     from trader.infra.settings import LoadRuntimeSettings
     settings = LoadRuntimeSettings(args.runtime_config)
     sqlite_policy = BuildSqlitePolicy(settings)
+    if args.st_checkpoint_comparison:
+        from scripts.download.history.st_checkpoint_comparison import CompareStCheckpoints
+
+        emit_report(CompareStCheckpoints(sqlite_policy))
+        return 0
     if args.baseline_checkout is not None:
         emit_report(_compare(args.baseline_checkout, args.runtime_config))
         return 0

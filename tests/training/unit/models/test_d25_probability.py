@@ -173,6 +173,8 @@ def test_v1_production_fit_builds_d25_probabilities_from_raw_history_rows(
     assert projected["scoring_model_hash"] == loaded.heads[Strategy.D25].predictor.model_hash
     assert projected["probability_model_hash"] == result.probability.probability_hash
     assert projected["ranking_source"] == "d25_event_lambdarank_raw_percentile"
+    d25_directory = model_root / "v1" / "d25"
+    d25_directory.rename(model_root / (".v1.d25.replaced." + "a" * 32))
     repeated = run()
     assert repeated.reused and repeated.probability == result.probability
 

@@ -19,6 +19,7 @@ from trader.infra.process_lock import ProcessLock, ProcessLockError
 from trader.infra.cache_contracts import BoundedCache
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.model_publication import ModelPublicationIdentity
+from trader.training.infra.d25.model_document import VerifyD25BackupProbability
 from trader.training.infra.model_bundles.bundle_codec import ModelBundleContractError, TrainedHeadModelBundle
 from trader.training.infra.model_bundles.bundle_snapshot import (
     InspectPublishedHeadBundle, LoadedPublishedHeadBundle, ReadPublishedHeadIdentity,
@@ -97,10 +98,51 @@ def RecoverProfileBundles(
     profile_root: Path, profile: TrainedProfileContract, *, timeout_seconds: float = 2.0
 ) -> None:
     """Training restores the previous pair before deciding whether it can be reused."""
+    if tuple(head.strategy for head in profile.heads) == (Strategy.D25,):
+        def validate(directory: Path) -> None:
+            bundle = InspectPublishedHeadBundle(directory, Strategy.D25, profile)
+            VerifyD25BackupProbability(
+                directory, feature_ids=profile.head_for_strategy(Strategy.D25).feature_manifest.names,
+                utility_hash=bundle.model_hash, input_hash=bundle.training_input_hash, metadata_hash=bundle.metadata_hash,
+            )
+
+        RecoverStrategyPublication(profile_root, Strategy.D25, validate, timeout_seconds=timeout_seconds)
+        return
     RecoverProfilePublication(
         profile_root, lambda path: _inspect_profile_directory(path, profile), timeout_seconds=timeout_seconds,
         strategies=tuple(head.strategy for head in profile.heads),
     )
+
+
+def RecoverStrategyPublication(
+    profile_root: Path, strategy: Strategy, validate: Callable[[Path], object], *, timeout_seconds: float = 2.0,
+) -> None:
+    """Explicit training restores only a verified previous generation of its own head."""
+    if strategy not in _PAIRED_STRATEGIES:
+        raise ValueError("model publication requires a scored strategy")
+    if not profile_root.parent.exists():
+        return
+    with ProfilePublicationLock(profile_root, timeout_seconds):
+        prefix = f".{profile_root.name}.{strategy.value}.replaced."
+        backups = tuple(profile_root.parent.glob(f"{prefix}*"))
+        if not backups:
+            return
+        destination = profile_root / strategy.value
+        if profile_root.is_symlink() or not profile_root.is_dir() or destination.is_symlink():
+            raise ValueError("model publication recovery directory is invalid")
+        if destination.exists():
+            return
+        if len(backups) != 1:
+            raise ValueError("model publication recovery has ambiguous previous directories")
+        backup = backups[0]
+        suffix = backup.name.removeprefix(prefix)
+        if len(suffix) != 32 or any(character not in "0123456789abcdef" for character in suffix):
+            raise ValueError("model publication recovery has an unrecognized previous directory")
+        _inspect_model_files(backup)
+        validate(backup)
+        os.replace(backup, destination)
+        _fsync_directory(profile_root)
+        _fsync_directory(profile_root.parent)
 
 
 def ClearProfileStaging(
@@ -114,10 +156,13 @@ def ClearProfileStaging(
             shutil.rmtree(staging)
 
 
-def RequireProfilePublicationReady(profile_root: Path) -> None:
+def RequireProfilePublicationReady(profile_root: Path, *, strategies: tuple[Strategy, ...] = _PAIRED_STRATEGIES) -> None:
     """While holding the publication lock, reject unresolved previous generations."""
     if next(profile_root.parent.glob(f".{profile_root.name}.previous.*"), None) is not None:
         raise ValueError("model publication has an unresolved previous directory")
+    for strategy in strategies:
+        if next(profile_root.parent.glob(f".{profile_root.name}.{strategy.value}.replaced.*"), None) is not None:
+            raise ValueError("model publication has an unresolved previous strategy directory")
 
 
 def PublishStrategyModelFiles(profile_root: Path, strategy: Strategy, model_text: str, metadata_text: str) -> None:
@@ -151,6 +196,7 @@ def PublishStrategyModelDirectory(
         if validate is not None:
             validate(publication)
         with ProfilePublicationLock(profile_root, timeout_seconds):
+            RequireProfilePublicationReady(profile_root, strategies=(strategy,))
             if profile_root.is_symlink() or (profile_root.exists() and not profile_root.is_dir()):
                 raise ValueError("model publication strategy parent is invalid")
             if not profile_root.exists():
@@ -418,5 +464,6 @@ __all__ = [
     "PublishStrategyModelFiles",
     "RecoverProfileBundles",
     "RecoverProfilePublication",
+    "RecoverStrategyPublication",
     "RequireProfilePublicationReady",
 ]

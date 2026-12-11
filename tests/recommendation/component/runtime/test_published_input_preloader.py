@@ -11,6 +11,7 @@ from tests.helpers.recommendation.market.candidate_history_tail import NOW, Hist
 from trader.infra.shutdown import ShutdownDeadline
 
 from trader.recommendation.application.ports.market_data import MarketDataPendingError
+from trader.recommendation.application.ports.eligibility import CompanyExclusionsUnavailableError
 
 
 
@@ -55,6 +56,34 @@ def test_preloader_finishes_after_one_read_and_new_process_adopts_changed_identi
         restarted = _cache(source)
         restarted.initialize(cancelled=lambda: False)
         assert restarted.status().snapshot_hash == "b" * 64
+    finally:
+        assert preloader.stop(wait=True, deadline=ShutdownDeadline.start(2)).completed
+
+
+def test_preloader_retries_only_profiles_waiting_for_permanent_evidence():
+    first = _cache(HistoryInput(61, 1, ("600001",)))
+    second = _cache(HistoryInput(61, 1, ("600002",)))
+    recovered = threading.Event()
+    calls = []
+
+    def load_first(cancelled):
+        calls.append("first")
+        if calls.count("first") == 1:
+            raise CompanyExclusionsUnavailableError("company_exclusions_unavailable")
+        first.initialize(cancelled=cancelled)
+        recovered.set()
+
+    def load_second(cancelled):
+        calls.append("second")
+        second.initialize(cancelled=cancelled)
+
+    preloader = PublishedInputPreloader(first, initialize=load_first, observation_interval_seconds=0.01)
+    preloader.register(second, load_second)
+    preloader.start()
+    try:
+        assert recovered.wait(2)
+        assert calls == ["first", "second", "first"]
+        assert first.status().maintenance_state == second.status().maintenance_state == "ready"
     finally:
         assert preloader.stop(wait=True, deadline=ShutdownDeadline.start(2)).completed
 

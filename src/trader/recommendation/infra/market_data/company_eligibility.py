@@ -16,6 +16,7 @@ from trader.download.application.company_exclusions import PublishCompanyExclusi
 from trader.download.domain.company_exclusions import CompanyExclusion, CompanyExclusionReason, CompanyExclusionSource
 from trader.infra.shutdown import ShutdownDeadline, ShutdownStep
 from trader.infra.workers import ManagedWorkerExecutor
+from trader.recommendation.application.ports.eligibility import CompanyExclusionsUnavailableError
 from trader.recommendation.domain.market.eligibility import (
     IssuerEligibilityFact,
     IssuerEligibilityFactHash,
@@ -54,7 +55,7 @@ class CompanyEligibility:
         self._monotonic = monotonic
         self._lock = RLock()
         self._write_lock = Lock()
-        self._initialized = False
+        self._read_attempted = False
         self._facts: dict[tuple[str, IssuerEligibilityReason, str], IssuerEligibilityFact] = {}
         self._pending: dict[tuple[str, IssuerEligibilityReason, str], CompanyExclusion] = {}
         self._ordered: tuple[IssuerEligibilityFact, ...] | None = None
@@ -74,13 +75,13 @@ class CompanyEligibility:
         self._last_error: str | None = None
 
     def _initialize(self) -> None:
-        if self._initialized:
+        if self._read_attempted:
             return
-        self._initialized = True
         try:
             facts = self._publication.read()
             reasons = {value: key for key, value in _REASONS.items()}
             sources = {value: key for key, value in _SOURCES.items()}
+            loaded = self._facts.copy()
             for item in facts:
                 fact = IssuerEligibilityFact(
                     item.code,
@@ -90,11 +91,29 @@ class CompanyEligibility:
                     sources[item.source],
                     item.evidence_hash.hex(),
                 )
-                self._facts[fact.identity] = fact
+                if fact.identity in loaded and loaded[fact.identity] != fact:
+                    raise ValueError("company_exclusion_evidence_conflict")
+                loaded[fact.identity] = fact
         except (OSError, RuntimeError, ValueError, sqlite3.Error):
             self._integrity_ok = False
             self._last_error = "company_exclusions_unavailable"
             self._errors += 1
+        else:
+            self._facts = loaded
+            self._ordered = None
+            self._view = None
+            self._integrity_ok = True
+            if self._last_error == "company_exclusions_unavailable":
+                self._last_error = None
+        self._read_attempted = True
+
+    def load_for_preload(self) -> None:
+        with self._lock:
+            if not self._integrity_ok:
+                self._read_attempted = False
+            self._initialize()
+            if not self._integrity_ok:
+                raise CompanyExclusionsUnavailableError("company_exclusions_unavailable")
 
     def record(self, facts: Sequence[IssuerEligibilityFact]) -> int:
         with self._lock:
@@ -256,6 +275,9 @@ class CompanyEligibility:
         if observed_at.tzinfo is None or observed_at.utcoffset() is None:
             raise ValueError("issuer eligibility observation time must be timezone-aware")
         with self._lock:
+            self._initialize()
+            if not self._integrity_ok:
+                raise CompanyExclusionsUnavailableError("company_exclusions_unavailable")
             if (
                 self._view is not None
                 and (self._valid_from is None or self._valid_from <= observed_at)
@@ -286,8 +308,9 @@ class CompanyEligibility:
         return tuple(ResolveIssuerEligibility((fact,), fact.code, observed_at) for fact in self.view(observed_at).facts)
 
     def filter_codes(self, codes: Sequence[str], observed_at: datetime) -> tuple[str, ...]:
-        excluded = self.view(observed_at).reasons
-        if not self._integrity_ok:
+        try:
+            excluded = self.view(observed_at).reasons
+        except CompanyExclusionsUnavailableError:
             return ()
         return tuple(code for code in dict.fromkeys(codes) if code not in excluded)
 

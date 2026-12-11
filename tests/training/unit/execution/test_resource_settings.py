@@ -142,10 +142,10 @@ def test_cpu_and_memory_configuration_remain_below_actual_machine_limits(monkeyp
     assert (TrainingCpuBudget(16, cpu).capacity, TrainingCpuBudget(4, cpu).capacity) == (7, 2)
     assert TrainingCpuBudget(1, cpu).native_threads == 1
     memory = replace(loaded.memory, maximum_bytes=10_000, reserve_bytes=1024, minimum_available_bytes=256)
-    monkeypatch.setattr(memory_admission, "_cgroup_limits", lambda: (2500, 2000))
+    monkeypatch.setattr(memory_admission, "_cgroup_headroom", lambda: (2500, 2000))
     monkeypatch.setattr(Path, "read_text", lambda *_args, **_kwargs: "MemAvailable: 8 kB\n")
     assert FittingMemoryCapacity(memory) == 976
-    monkeypatch.setattr(memory_admission, "_cgroup_limits", lambda: ())
+    monkeypatch.setattr(memory_admission, "_cgroup_headroom", lambda: ())
     monkeypatch.setattr(Path, "read_text", lambda *_args, **_kwargs: "MemAvailable: 1 kB\n")
     assert FittingMemoryCapacity(memory) == 256
 

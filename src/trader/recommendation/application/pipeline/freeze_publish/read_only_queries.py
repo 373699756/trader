@@ -28,7 +28,8 @@ from trader.recommendation.domain.evidence.pipeline import RecommendationPipelin
 from trader.recommendation.domain.market.models import MarketQuote, ModelIndustryReference
 from trader.recommendation.domain.market.research import ResearchComponentCoverage
 from trader.recommendation.domain.outcomes.prediction_target import ParsePredictionTargetIdentity
-from trader.recommendation.domain.outcomes.tomorrow_target import TomorrowCloseGain
+from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
+from trader.recommendation.domain.publication.long_groups import LongGroupDefinition
 from trader.recommendation.domain.publication.freeze_identity import (
     CommittedFreezeRecord,
     FreezeItem,
@@ -92,7 +93,7 @@ class OutcomeTierSummary:
 @dataclass(frozen=True)
 class TargetOutcomeView:
     code: str
-    label: TomorrowCloseGain
+    label: TargetOutcome
     actual_return_pct: float | None
 
 
@@ -169,8 +170,8 @@ class FreezeItemView:
     selection_date: date | None = None
     selection_price: float | None = None
     selection_to_now_pct: float | None = None
-    tomorrow_outcome: TomorrowCloseGain | None = None
-    d25_outcome: TomorrowCloseGain | None = None
+    tomorrow_outcome: TargetOutcome | None = None
+    d25_outcome: TargetOutcome | None = None
     actual_return_pct: float | None = None
 
 
@@ -181,8 +182,11 @@ class FreezeDraftView:
     observed_at: datetime
     input_versions: tuple[tuple[str, str], ...]
     items: tuple[FreezeItemView, ...]
-    top_scores: tuple[FreezeItemView, ...] = ()
     model_use: ModelUse | None = None
+
+    @property
+    def top_scores(self) -> tuple[FreezeItemView, ...]:
+        return self.items
 
 
 @dataclass(frozen=True)
@@ -208,17 +212,21 @@ class FreezeView:
     etag: str | None
     draft: FreezeDraftView | None = None
     selection_diagnostics: SelectionDiagnostics | None = None
-    top_scores: tuple[FreezeItemView, ...] = ()
     pipeline: RecommendationPipelineStatus | HistoricalPipelineAudit | None = None
     outcome_summaries: tuple[OutcomeTierSummary, ...] = ()
     preview_context: PreviewContext | None = field(default=None, kw_only=True)
     head_gap: ScoredHeadGap | None = field(default=None, kw_only=True)
     publication_sequence: int | None = field(default=None, kw_only=True)
     model_use: ModelUse | None = field(default=None, kw_only=True)
+    long_groups: tuple[LongGroupDefinition, ...] = field(default=(), kw_only=True)
 
     @property
     def projection_version(self) -> str | None:
         return self.etag
+
+    @property
+    def top_scores(self) -> tuple[FreezeItemView, ...]:
+        return self.items if self.score_status == "scored" else ()
 
 
 class UnifiedFreezeQueries:
@@ -381,7 +389,7 @@ class UnifiedFreezeQueries:
                         settled_items.append(item)
                         continue
                     outcome = outcomes.get(item.code)
-                    label = outcome.label if outcome is not None else TomorrowCloseGain.PENDING
+                    label = outcome.label if outcome is not None else TargetOutcome.PENDING
                     actual_return_pct = outcome.actual_return_pct if outcome is not None else None
                     if target.strategy is Strategy.TOMORROW:
                         item = replace(item, tomorrow_outcome=label, actual_return_pct=actual_return_pct)
@@ -425,7 +433,7 @@ class UnifiedFreezeQueries:
         limit: int = 31,
         year: int | None = None,
         month: int | None = None,
-    ) -> tuple[date, ...]:
+    ) -> tuple[date, ...] | None:
         if strategy is Strategy.LONG:
             return ()
         if (year is None) != (month is None):
@@ -433,7 +441,7 @@ class UnifiedFreezeQueries:
         try:
             return self._history.list_dates(strategy, limit=limit, year=year, month=month)
         except (FreezeRecordError, OSError):
-            return ()
+            return None
 
 
 def _current_scored(
@@ -484,7 +492,7 @@ def _current_draft(freeze: ScoredFreeze | None, strategy: Strategy, now: datetim
 
 
 def _observation_draft(freeze: ScoredFreeze, classified_industries: Mapping[str, str]) -> FreezeDraftView:
-    top_scores = tuple(
+    items = tuple(
         replace(_scored_item(item, None, classified_industry=classified_industries.get(item.code)), rank=rank)
         for rank, item in enumerate(VisibleScoredSeats(freeze), start=1)
     )
@@ -493,8 +501,7 @@ def _observation_draft(freeze: ScoredFreeze, classified_industries: Mapping[str,
         None,
         freeze.observed_at,
         freeze.input_versions,
-        top_scores,
-        top_scores,
+        items,
         freeze.model_use,
     )
 
@@ -512,7 +519,7 @@ def _scored_view(freeze: ScoredFreeze | HistoricalFreezeSnapshot, now: datetime,
     overlay_quotes = view_input.quotes
     view = view_input.view
     formal = view_input.formal
-    top_scores = tuple(
+    items = tuple(
         replace(
             _scored_item(
                 item,
@@ -524,7 +531,6 @@ def _scored_view(freeze: ScoredFreeze | HistoricalFreezeSnapshot, now: datetime,
         )
         for rank, item in enumerate(VisibleScoredSeats(freeze), start=1)
     )
-    items = top_scores
     if isinstance(freeze, HistoricalFreezeSnapshot):
         selected = tuple(item for item in freeze.items if item.selected)
         coverage: FreezeCoverage | HistoricalFreezeCoverage = HistoricalFreezeCoverage(
@@ -541,7 +547,8 @@ def _scored_view(freeze: ScoredFreeze | HistoricalFreezeSnapshot, now: datetime,
     etag = _classified_etag(_etag(freeze.version, view_input.overlay_version), view_input.classified_industries)
     if view == "history":
         quote_identity = [
-            (code, quote.price, quote.pct_change, quote.source, quote.source_time.isoformat(), quote.data_version)
+            (code, quote.price, quote.pct_change, quote.amount, quote.turnover_rate, quote.market_cap,
+             quote.source, quote.source_time.isoformat(), quote.data_version)
             for code, quote in sorted(overlay_quotes.items())
         ]
         digest = hashlib.sha256(
@@ -569,7 +576,6 @@ def _scored_view(freeze: ScoredFreeze | HistoricalFreezeSnapshot, now: datetime,
         items,
         etag,
         selection_diagnostics=freeze.selection_diagnostics,
-        top_scores=top_scores,
         pipeline=freeze.pipeline,
         preview_context=freeze.preview_context if isinstance(freeze, ScoredFreeze) else None,
         publication_sequence=freeze.sequence if isinstance(freeze, ScoredFreeze) else None,
@@ -688,6 +694,7 @@ def _long_current(snapshot: UnifiedFreezeSnapshot, now: datetime) -> FreezeView:
         degraded,
         items,
         projection.version,
+        long_groups=projection.groups,
     )
 
 

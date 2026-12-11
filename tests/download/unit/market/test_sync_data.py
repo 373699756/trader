@@ -25,6 +25,35 @@ from trader.infra.sqlite_connection import SqliteSession
 _NOW = datetime(2026, 10, 16, tzinfo=ZoneInfo("Asia/Shanghai"))
 
 
+@pytest.mark.parametrize("target", ("history", "company"))
+def test_sync_command_validates_download_without_training_or_ranking_configuration(tmp_path, monkeypatch, capsys, target):
+    from tests.helpers.shared.cold_start import _empty_config
+    from trader.entrypoints.cli import Main
+
+    path = _empty_config(tmp_path)
+    path.with_name("training.json").unlink()
+    path.with_name("selection.json").unlink()
+    calls = []
+
+    def execute(_path, target, **options):
+        calls.append(target)
+        return SyncResult((SyncTaskResult(target, "completed"),))
+
+    monkeypatch.setattr("trader.bootstrap.ExecuteSync", execute)
+    monkeypatch.setattr("trader.bootstrap.PrepareRuntimeDisk", lambda runtime, **options: runtime)
+    assert Main(["--config", str(path), "sync", target]) == 0
+    capsys.readouterr()
+    required_section = "scoring.json" if target == "company" else "download.json"
+    path.with_name(required_section).write_text("{}", encoding="utf-8")
+    assert Main(["--config", str(path), "sync", target]) == 2
+    output = capsys.readouterr().out
+    if target == "company":
+        assert "配置或环境检查未通过" in output
+    else:
+        assert json.loads(output)["failure"] == "configuration_invalid"
+    assert calls == [target]
+
+
 def test_latest_fields_completion_reports_source_nulls_separately_from_history():
     company = CompanySyncRoundFixture(_NOW, families=(
         CompanySyncFamilyFixture(CompanySyncFamily.ANNOUNCEMENTS, complete=False, can_continue=True),
@@ -54,7 +83,7 @@ def test_company_command_selects_annual_backfill_only_on_request(tmp_path, monke
         return SyncResult((SyncTaskResult("company", "completed"),))
 
     monkeypatch.setattr(cli, "LoadRuntimeSettings", lambda _path: RuntimeSettingsFixture())
-    monkeypatch.setattr("trader.bootstrap.ValidateConfiguration", lambda *_args: {})
+    monkeypatch.setattr("trader.bootstrap.ValidateSyncConfiguration", lambda *_args: {})
     monkeypatch.setattr("trader.bootstrap.PrepareRuntimeDisk", lambda settings, **_kwargs: settings)
     monkeypatch.setattr("trader.bootstrap.ExecuteSync", execute)
     assert cli.Main(["--config", str(tmp_path / "runtime.json"), "sync", *arguments]) == 0
@@ -288,7 +317,7 @@ def test_company_terminal_reason_reaches_projection_and_cli(
 
     runtime = RuntimeSettingsFixture()
     monkeypatch.setattr(cli, "LoadRuntimeSettings", lambda _: runtime)
-    monkeypatch.setattr("trader.bootstrap.ValidateConfiguration", lambda *_: {})
+    monkeypatch.setattr("trader.bootstrap.ValidateSyncConfiguration", lambda *_: {})
     monkeypatch.setattr("trader.bootstrap.PrepareRuntimeDisk", lambda settings, **_: settings)
     monkeypatch.setattr("trader.bootstrap.ExecuteSync", lambda *_, **__: result)
     messages = []
@@ -343,7 +372,7 @@ def _assert_cli_summary(tmp_path, monkeypatch, capsys, result, status, state, ex
 
     runtime = RuntimeSettingsFixture()
     monkeypatch.setattr(cli, "LoadRuntimeSettings", lambda _path: runtime)
-    monkeypatch.setattr("trader.bootstrap.ValidateConfiguration", lambda *_args: {})
+    monkeypatch.setattr("trader.bootstrap.ValidateSyncConfiguration", lambda *_args: {})
     monkeypatch.setattr("trader.bootstrap.PrepareRuntimeDisk", lambda settings, **_kwargs: settings)
     monkeypatch.setattr("trader.bootstrap.ExecuteSync", lambda *_args, **_kwargs: result)
     messages = []

@@ -34,6 +34,9 @@ def test_changed_download_training_projection_invalidates_implementation_identit
 
 
 @pytest.mark.parametrize(("source", "affected"), (
+    ("recommendation/domain/outcomes/target_outcome.py", {
+        (strategy, profile) for strategy in (Strategy.TOMORROW, Strategy.D25) for profile in SCORING_PROFILE_IDS
+    }),
     ("training/infra/tomorrow/v3/model.py", {(Strategy.TOMORROW, "v3")}),
     ("training/infra/d25/v2/probability.py", {(Strategy.D25, "v2")}),
     ("training/infra/history/aligned_training_rows.py", {(Strategy.TOMORROW, "v5")} | {

@@ -9,6 +9,7 @@ import threading
 from collections.abc import Callable
 
 from trader.infra.shutdown import ShutdownDeadline, ShutdownStep
+from trader.recommendation.application.ports.eligibility import CompanyExclusionsUnavailableError
 from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
 
 _LOGGER = logging.getLogger(__name__)
@@ -82,16 +83,24 @@ class PublishedInputPreloader:
             detail="published input preload remains active" if alive else "",
         )
 
-    def _run(self) -> None:
-        if self._cancel.is_set():
-            return
-        for history, initialize in self._profiles:
+    def _load_profiles(
+        self, profiles: list[tuple[PublishedHistoryCache, Callable[[Callable[[], bool]], None]]],
+    ) -> list[tuple[PublishedHistoryCache, Callable[[Callable[[], bool]], None]]]:
+        pending = []
+        for history, initialize in profiles:
             if self._cancel.is_set():
-                return
+                break
             try:
                 initialize(self._cancel.is_set)
+            except CompanyExclusionsUnavailableError:
+                history.record_maintenance("failed", "company_exclusions_unavailable", stage="startup_preload")
+                pending.append((history, initialize))
             except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
                 history.record_maintenance("failed", type(exc).__name__, stage="startup_preload")
+        return pending
+
+    def _run(self) -> None:
+        pending = self._load_profiles(self._profiles)
         # Every profile's fixed scoring input precedes slow maintenance. These
         # observations must not close a successfully initialized input gate.
         for observe_startup in self._startup_observers:
@@ -101,7 +110,9 @@ class PublishedInputPreloader:
                 observe_startup(self._cancel.is_set)
             except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
                 _LOGGER.error("启动维护观察失败: category=%s", type(exc).__name__)
-        while self._observers and not self._cancel.wait(self._observation_interval):
+        while (pending or self._observers) and not self._cancel.wait(self._observation_interval):
+            if pending:
+                pending = self._load_profiles(pending)
             for observe in self._observers:
                 if self._cancel.is_set():
                     return

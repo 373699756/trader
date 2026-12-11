@@ -53,6 +53,8 @@ class _FreezeRecords:
 
 
 def _app():
+    from trader.recommendation.domain.publication.long_groups import LongGroupDefinition
+
     index = UnifiedFreezeIndex()
     freeze = _freeze()
     assert index.publish(freeze, expected_version=None).accepted
@@ -78,6 +80,7 @@ def _app():
                 selection_to_now_pct=23.0,
             ),
         ),
+        groups=(LongGroupDefinition("半导体设备", "chokepoint", ("600001",)),),
     )
     assert index.publish(long_projection, expected_version=None).accepted
     queries = UnifiedFreezeQueries(index, UnifiedFreezeDraftIndex(), _FreezeRecords(), _Clock())

@@ -110,7 +110,7 @@ def test_dashboard_uses_only_packaged_assets_and_fixed_long_groups() -> None:
     assert "低价潜力股" in groups
     assert "staticFallbackPayload" in groups
     assert "longGroups.staticFallbackPayload" in dashboard
-    assert 'setNotice("实时行情暂不可用，固定长期名单仍可查看", "warn")' in dashboard
+    assert "服务名单暂不可用，当前显示随包长期名单" in client.get("/static/dashboard_patches.js").get_data(as_text=True)
     assert client.get("/static/long_watchlist_data.js").status_code == 200
     assert client.get("/static/release_contract.js").status_code == 200
     assert client.get("/static/dashboard_stream.js").status_code == 200

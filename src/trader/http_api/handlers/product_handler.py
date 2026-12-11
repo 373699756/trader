@@ -197,6 +197,8 @@ def _dates(services: WebServices | None, strategy_name: str) -> RouteResponse:
         year=selected_month[0] if selected_month is not None else None,
         month=selected_month[1] if selected_month is not None else None,
     )
+    if dates is None:
+        return _error("history_dates_unavailable", "Historical freeze dates are unavailable.", 503)
     response = jsonify(
         {
 

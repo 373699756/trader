@@ -20,6 +20,7 @@ from trader.infra.workers import BoundedExecutor
 from trader.recommendation.domain.market.eligibility import IssuerEligibilityReason
 
 from trader.recommendation.infra.market_data.company_eligibility import CompanyEligibility
+from trader.recommendation.application.ports.eligibility import CompanyExclusionsUnavailableError
 
 from tests.helpers.recommendation.runtime.issuer_eligibility_index import (
     AT,
@@ -92,6 +93,34 @@ def test_failed_persistence_keeps_immediate_restriction(tmp_path, monkeypatch):
     assert index.filter_codes(("600001",), AT) == ()
     assert index.status().persistence_error_count == 1
     assert index.status().pending_persistence_count == 1
+
+
+def test_failed_initial_read_blocks_admission_until_background_preload_recovers(tmp_path, monkeypatch):
+    path = tmp_path / "company.sqlite3"
+    _reader(path).record((_fact(),))
+    index = _reader(path)
+    reads = 0
+    original = index._publication.read
+
+    def read():
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            raise OSError("temporarily unavailable")
+        return original()
+
+    monkeypatch.setattr(index._publication, "read", read)
+    with pytest.raises(CompanyExclusionsUnavailableError):
+        index.load_for_preload()
+    with pytest.raises(CompanyExclusionsUnavailableError):
+        index.exclusions(AT)
+    assert index.filter_codes(("600001", "600002"), AT) == ()
+    assert reads == 1
+    index.load_for_preload()
+    assert index.status().integrity_ok
+    assert index.view(AT).st_excluded_codes == {"600001"}
+    assert index.filter_codes(("600001", "600002"), AT) == ("600002",)
+    assert reads == 2
 
 
 def test_failed_write_is_retried_even_when_the_fact_is_already_in_memory(tmp_path, monkeypatch):

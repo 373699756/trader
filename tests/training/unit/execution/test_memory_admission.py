@@ -44,10 +44,14 @@ def test_capacity_honors_mounted_controller_and_tightest_visible_parent(monkeypa
         ),
     }
     name = "memory.max" if unified else "memory.limit_in_bytes"
+    usage = "memory.current" if unified else "memory.usage_in_bytes"
     files.update({
         f"/fixture/user/job/{name}": str(4 * _GIB),
-        f"/fixture/user/{name}": str(2 * _GIB),
+        f"/fixture/user/job/{usage}": str(_GIB // 4),
+        f"/fixture/user/{name}": str(4 * _GIB),
+        f"/fixture/user/{usage}": str(2 * _GIB),
         f"/fixture/{name}": "max" if unified else str(2**63 - 4096),
+        f"/fixture/{usage}": str(3 * _GIB),
     })
     _memory_files(monkeypatch, files)
     assert FittingMemoryCapacity(RESOURCE_SETTINGS.memory) == _GIB // 2
@@ -61,11 +65,12 @@ def test_unified_high_limit_is_a_conservative_budget_bound(monkeypatch, limit, e
         "/proc/self/mountinfo": "1 0 0:1 / /fixture rw - cgroup2 cgroup rw\n",
         "/fixture/job/memory.max": "max",
         "/fixture/memory.high": limit,
+        "/fixture/memory.current": "0",
     })
     assert FittingMemoryCapacity(RESOURCE_SETTINGS.memory) == expected
 
 
-@pytest.mark.parametrize("failure", ("membership", "mount", "mapping", "malformed", "unreadable"))
+@pytest.mark.parametrize("failure", ("membership", "mount", "mapping", "malformed", "unreadable", "missing_usage", "invalid_usage"))
 def test_unknown_memory_constraints_fail_before_creating_a_fitting_budget(monkeypatch, failure):
     files = {
         "/proc/meminfo": "MemAvailable: 8388608 kB\n",
@@ -81,6 +86,10 @@ def test_unknown_memory_constraints_fail_before_creating_a_fitting_budget(monkey
         files["/proc/self/mountinfo"] = "1 0 0:1 /another /fixture rw - cgroup2 cgroup rw\n"
     elif failure == "malformed":
         files["/fixture/job/memory.max"] = "unknown"
+    elif failure in {"missing_usage", "invalid_usage"}:
+        files["/fixture/job/memory.max"] = str(4 * _GIB)
+        if failure == "invalid_usage":
+            files["/fixture/job/memory.current"] = "-1"
     else:
         files["/fixture/job/memory.max"] = PermissionError("fixture unreadable")
     _memory_files(monkeypatch, files)

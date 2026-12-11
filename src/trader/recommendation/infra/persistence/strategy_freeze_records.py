@@ -93,6 +93,16 @@ class StrategyFreezeRecords:
         shared = self.shared_history.list_settlement_dates(strategy, after=after, limit=limit)
         return tuple(sorted({*profile, *grouped, *shared}))[:limit]
 
+    def recent_history_hashes(self, strategy: Strategy, *, limit: int) -> tuple[tuple[date, bytes], ...]:
+        profile = self.profile_records.recent_history_hashes(strategy, limit=limit)
+        if strategy is not Strategy.TOMORROW:
+            return profile
+        grouped = self.grouped_tomorrow.recent_history_hashes(strategy, limit=limit, grouped_profile=self.profile)
+        shared = self.shared_history.recent_history_hashes(strategy, limit=limit)
+        # Preserve the same precedence as load_history when sources overlap.
+        by_date = dict((*grouped, *profile, *shared))
+        return tuple(sorted(by_date.items(), reverse=True)[:limit])
+
     def tomorrow_settlement_records(self, trade_date: date) -> tuple[CommittedFreezeRecord, ...]:
         record = LoadSettlementRecord(self.profile_records, Strategy.TOMORROW, trade_date)
         records = () if record is None else (record,)

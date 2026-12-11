@@ -514,7 +514,7 @@ def _evaluation(
         features=feature,
         disposition=disposition,
         candidate_score=local_score,
-        candidate_rank=index + 1,
+        candidate_input_position=index + 1,
         local_components={"test": local_base_score if local_base_score is not None else local_score},
         local_base_score=local_base_score if local_base_score is not None else local_score,
         local_risk_penalty=local_risk_penalty,

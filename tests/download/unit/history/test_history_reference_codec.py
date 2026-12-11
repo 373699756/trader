@@ -375,6 +375,31 @@ def test_st_checkpoints_cache_clear_and_permanently_keep_ever_st(tmp_path):
     assert len(calls) == 3 and "600001" in calls[-1]
 
 
+def test_changed_key_checkpoint_returns_ever_st_committed_after_warm_read(tmp_path, monkeypatch):
+    from scripts.download.history.st_checkpoint_comparison import _ChangedCodeCheckpoints
+    from trader.infra.workers import InjectedExecutor
+
+    day = date(2026, 10, 9)
+    path = tmp_path / "company_st.sqlite3"
+    writer = SQLiteReferenceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    clear = HistoryStEvidence("600001", day, "clear")
+    permanent = replace(clear, status="ever_st")
+    writer.merge_st((clear,))
+    reader = _ChangedCodeCheckpoints(path, sqlite_policy=SqlitePolicyFixture())
+    read = reader.read_st
+
+    def read_before_concurrent_commit():
+        snapshot = read()
+        writer.merge_st((permanent,), snapshot)
+        return snapshot
+
+    monkeypatch.setattr(reader, "read_st", read_before_concurrent_commit)
+    source = HistoryStNameSource(reader, lambda: pytest.fail("unexpected supplier call"), InjectedExecutor(None),
+                                 lambda: False, report=lambda *_: None)
+    assert source.fetch(_current_universe("600001"), day) == (permanent,)
+    assert writer.read_st() == (permanent,)
+
+
 def test_missing_reference_fails_closed_for_training(tmp_path):
     from trader.download.infra.history_snapshot_reader import HistorySnapshotReadError
 

@@ -17,10 +17,13 @@ class ShanghaiClock:
     value: Callable[[], datetime]
 
     def now(self) -> datetime:
-        current = self.value()
-        if current.tzinfo is None or current.utcoffset() is None:
-            raise ValueError("business clock must be timezone-aware")
-        return current.astimezone(_SHANGHAI)
+        return InShanghaiTime(self.value())
 
 
-__all__ = ["ShanghaiClock"]
+def InShanghaiTime(value: datetime) -> datetime:
+    if value.utcoffset() is None:
+        raise ValueError("business clock must be timezone-aware")
+    return value.astimezone(_SHANGHAI)
+
+
+__all__ = ["InShanghaiTime", "ShanghaiClock"]

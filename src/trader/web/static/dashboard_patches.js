@@ -391,6 +391,12 @@
       return { message: notReady.notice, level: notReady.level };
     }
     const reasons = Array.isArray(payload.degraded_reasons) ? payload.degraded_reasons : [];
+    if (payload.strategy === "long" && reasons.includes("long_api_pending")) {
+      return { level: "warning", message: "正在读取服务名单，暂显示随包长期名单" };
+    }
+    if (payload.strategy === "long" && reasons.includes("long_api_unavailable")) {
+      return { level: "warning", message: "服务名单暂不可用，当前显示随包长期名单" };
+    }
     const presentation = window.TraderRender.scorePresentation(payload);
     const degraded = reasons.length ? reasonLabels(reasons, payload.frozen === true, payload) : "";
     if (presentation.preview) {

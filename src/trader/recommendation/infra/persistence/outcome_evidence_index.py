@@ -38,7 +38,7 @@ from trader.recommendation.domain.outcomes.models import (
     TomorrowRecommendationOutcome,
 )
 from trader.recommendation.domain.outcomes.prediction_target import ComparableCloseReturn, ParsePredictionTargetIdentity
-from trader.recommendation.domain.outcomes.tomorrow_target import TomorrowCloseGain
+from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord
 
 
@@ -65,6 +65,8 @@ class SQLiteOutcomeEvidenceIndex:
         self._freezes = freezes
         self._tomorrow_settlement_records = tomorrow_settlement_records or self._profile_tomorrow_records
         self._lock = threading.RLock()
+        self._summary_lock = threading.Lock()
+        self._sample_windows: dict[Strategy, _SummarySamples] = {}
         self._initialized = False
         self._tomorrow_initialized = False
         self._tomorrow_scan_after: date | None = None
@@ -98,7 +100,13 @@ class SQLiteOutcomeEvidenceIndex:
 
         if limit < 1:
             raise ValueError("summary limit must be positive")
-        identities, sample_counts, targets = _summary_samples(self._freezes, strategy, limit)
+        with self._summary_lock:
+            hashes = self._freezes.recent_history_hashes(strategy, limit=limit)
+            samples = self._sample_windows.get(strategy)
+            if samples is None or samples.hashes != hashes:
+                samples = _summary_samples(self._freezes, strategy, hashes)
+                self._sample_windows[strategy] = samples
+        identities, sample_counts, targets = samples.identities, samples.counts, samples.targets
         if strategy is Strategy.TOMORROW and self._tomorrow_database != self._database:
             completed = {
                 **_summary_returns(
@@ -123,7 +131,7 @@ class SQLiteOutcomeEvidenceIndex:
                         summaries.append(
                             OutcomeTierSummary(
                                 tier, horizon, sample_count, len(values), 0, None,
-                                target, sum(value is TomorrowCloseGain.HIT for value in values),
+                                target, sum(value is TargetOutcome.HIT for value in values),
                             )
                         )
                         continue
@@ -422,20 +430,28 @@ _TOMORROW_TIERS: tuple[_SummaryTier, ...] = ("recommend", "selected")
 _SummaryIdentities = dict[tuple[str, str], tuple[tuple[_SummaryTier, ...], str | None]]
 
 
+@dataclass(frozen=True, slots=True)
+class _SummarySamples:
+    hashes: tuple[tuple[date, bytes], ...]
+    identities: _SummaryIdentities
+    counts: dict[_SummaryKey, int]
+    targets: tuple[str | None, ...]
+
+
 def _summary_horizons(strategy: Strategy, target: str | None) -> tuple[int, ...]:
     return (5,) if strategy is Strategy.D25 and target is not None else OutcomeHorizons(strategy)
 
 
 def _summary_samples(
-    freezes: FreezeRecordPort, strategy: Strategy, limit: int
-) -> tuple[_SummaryIdentities, dict[_SummaryKey, int], tuple[str | None, ...]]:
+    freezes: FreezeRecordPort, strategy: Strategy, hashes: tuple[tuple[date, bytes], ...],
+) -> _SummarySamples:
     identities: _SummaryIdentities = {}
     sample_counts: dict[_SummaryKey, int] = {}
     targets: list[str | None] = []
-    for trade_date in freezes.list_dates(strategy, limit=limit):
+    for trade_date, digest in hashes:
         record = freezes.load_history(strategy, trade_date)
-        if record is None:
-            continue
+        if record is None or _sha256(record.record_bytes) != digest:
+            raise OutcomeEvidenceConflictError("freeze history changed during summary read")
         target = dict(record.freeze.input_versions).get("prediction_target")
         if target not in targets:
             targets.append(target)
@@ -453,15 +469,15 @@ def _summary_samples(
                 for horizon in _summary_horizons(strategy, target):
                     key = (tier, horizon, target)
                     sample_counts[key] = sample_counts.get(key, 0) + 1
-    return identities, sample_counts, tuple(targets) if targets else (None,)
+    return _SummarySamples(hashes, identities, sample_counts, tuple(targets) if targets else (None,))
 
 
 def _summary_returns(
     database: Path, strategy: Strategy,
     identities: _SummaryIdentities, *,
     sqlite_policy: SqliteIoPolicy,
-) -> dict[_SummaryKey, list[float | TomorrowCloseGain]]:
-    completed: dict[_SummaryKey, list[float | TomorrowCloseGain]] = {}
+) -> dict[_SummaryKey, list[float | TargetOutcome]]:
+    completed: dict[_SummaryKey, list[float | TargetOutcome]] = {}
     if not database.is_file() or not identities:
         return completed
     for snapshot_id, code, horizon, record_hash, record_bytes in _summary_rows(database, strategy, identities, sqlite_policy=sqlite_policy):
@@ -506,12 +522,12 @@ def _outcome_document(payload: bytes, record_hash: bytes, target: str | None) ->
     return value
 
 
-def _outcome_label(document: dict[str, object]) -> TomorrowCloseGain:
+def _outcome_label(document: dict[str, object]) -> TargetOutcome:
     try:
-        label = TomorrowCloseGain(document["label"])
+        label = TargetOutcome(document["label"])
     except (KeyError, TypeError, ValueError) as exc:
         raise OutcomeEvidenceConflictError("outcome summary label is invalid") from exc
-    if label is TomorrowCloseGain.PENDING:
+    if label is TargetOutcome.PENDING:
         raise OutcomeEvidenceConflictError("outcome summary must contain mature evidence")
     return label
 
@@ -535,7 +551,7 @@ def _actual_return(document: dict[str, object], strategy: Strategy) -> float | N
     return float(realized_return * 100) if realized_return is not None else None
 
 
-def _summary_value(payload: bytes, record_hash: bytes, target: str | None) -> float | TomorrowCloseGain | None:
+def _summary_value(payload: bytes, record_hash: bytes, target: str | None) -> float | TargetOutcome | None:
     value = _outcome_document(payload, record_hash, target)
     if target is not None and ParsePredictionTargetIdentity(target) is not None:
         return _outcome_label(value)

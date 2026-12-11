@@ -13,7 +13,7 @@ from trader.recommendation.domain.outcomes.prediction_target import (
     ParsePredictionTargetIdentity,
     PredictionTarget,
 )
-from trader.recommendation.domain.outcomes.tomorrow_target import TomorrowCloseGain
+from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
@@ -51,11 +51,11 @@ def test_inclusive_target_uses_exact_prices_and_requires_complete_window():
     tomorrow = PredictionTarget(Strategy.TOMORROW, 500)
     d25 = PredictionTarget(Strategy.D25, 100)
     closes = tuple(map(Decimal, ("100", "101", "101", "102")))
-    assert EvaluatePredictionTarget(tomorrow, signal, (Decimal("105"),)) is TomorrowCloseGain.HIT
-    assert EvaluatePredictionTarget(tomorrow, signal, (Decimal("104.9999"),)) is TomorrowCloseGain.MISS
-    assert EvaluatePredictionTarget(d25, signal, closes) is TomorrowCloseGain.HIT
-    assert EvaluatePredictionTarget(d25, signal, (*closes[:3], Decimal("101.9999"))) is TomorrowCloseGain.MISS
-    assert EvaluatePredictionTarget(d25, signal, (*closes[:3], None)) is TomorrowCloseGain.PENDING
-    assert EvaluatePredictionTarget(d25, signal, closes[:3]) is TomorrowCloseGain.PENDING
+    assert EvaluatePredictionTarget(tomorrow, signal, (Decimal("105"),)) is TargetOutcome.HIT
+    assert EvaluatePredictionTarget(tomorrow, signal, (Decimal("104.9999"),)) is TargetOutcome.MISS
+    assert EvaluatePredictionTarget(d25, signal, closes) is TargetOutcome.HIT
+    assert EvaluatePredictionTarget(d25, signal, (*closes[:3], Decimal("101.9999"))) is TargetOutcome.MISS
+    assert EvaluatePredictionTarget(d25, signal, (*closes[:3], None)) is TargetOutcome.PENDING
+    assert EvaluatePredictionTarget(d25, signal, closes[:3]) is TargetOutcome.PENDING
     assert ParsePredictionTargetIdentity(tomorrow.identity) == tomorrow
     assert ParsePredictionTargetIdentity(d25.identity) == d25

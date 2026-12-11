@@ -219,7 +219,12 @@
     window.addEventListener("pagehide", () => {
       fetch(`/api/freezes/history/watches/${encodeURIComponent(historyViewer)}`, { method: "DELETE", keepalive: true }).catch(() => {});
     });
-    window.setInterval(updateHistoryWatch, 30000);
+    window.setInterval(() => {
+      updateHistoryWatch();
+      if (document.visibilityState !== "hidden" && !els.dateCalendar.hidden && state.calendarDatesAvailability !== "loading") {
+        refreshCalendarDates();
+      }
+    }, 30000);
     prefetchStrategies();
     connectStream();
     window.setInterval(loadStatus, 15000);
@@ -382,7 +387,7 @@
     els.dateCalendar.hidden = false;
     updateHistoryWatch();
     els.datePickerButton.setAttribute("aria-expanded", "true");
-    if (state.calendarDatesAvailability === "unknown") refreshCalendarDates();
+    refreshCalendarDates();
   }
 
   function closeDateCalendar(restoreFocus) {
@@ -458,7 +463,9 @@
       button.dataset.tradeDate = cell.date;
       button.textContent = cell.day;
       button.disabled = !cell.hasFreeze || state.calendarDatesAvailability !== "available";
-      button.setAttribute("aria-label", cell.hasFreeze ? `${cell.date}，有冻结记录` : `${cell.date}，无冻结记录`);
+      const availability = state.calendarDatesAvailability === "available"
+        ? (cell.hasFreeze ? "有冻结记录" : "无冻结记录") : "冻结记录待查询";
+      button.setAttribute("aria-label", `${cell.date}，${availability}`);
       button.setAttribute("aria-pressed", String(cell.selected));
       els.dateCalendarGrid.append(button);
     }
@@ -552,26 +559,8 @@
         state.selectedDateAvailability = "available";
       }
       if (state.payload !== payload) {
-        const previous = state.payload;
         state.payload = payload;
-        state.projectionVersion = patches.projectionVersion(payload);
-        if (["overlay", "history_overlay"].includes(reason) && patchLiveRows(previous, payload)) {
-          renderModelPanel();
-          renderOutcomeSummary(payload);
-          statusView.renderSummary(
-            els,
-            payload,
-            payload.items || [],
-            selection.observationDisplayState(payload, state.runtimePhase, state.statusPayload),
-            payload.items && payload.items[0],
-            selection,
-            window.TraderRender,
-            state.statusPayload,
-          );
-          updateQuoteAge();
-        } else {
-          renderPayload(payload);
-        }
+        renderPayload(payload);
       }
     } catch (error) {
       if (requestId !== state.requestSequence) return;
@@ -592,7 +581,6 @@
         const fallback = longGroups.staticFallbackPayload("long_api_unavailable");
         state.payload = fallback;
         renderPayload(fallback);
-        stateRenderer.setNotice("实时行情暂不可用，固定长期名单仍可查看", "warn");
       } else {
         stateRenderer.renderTableState("推荐快照读取失败");
         stateRenderer.setNotice(error instanceof Error ? error.message : "推荐快照读取失败", "error");
@@ -619,7 +607,7 @@
         ? `/api/freezes/${encodeURIComponent(strategy)}/history?date=${encodeURIComponent(selectedDate)}${query ? `&${query}` : ""}`
         : `/api/freezes/${encodeURIComponent(strategy)}/current${query ? `?${query}` : ""}`;
       const headers = {};
-      if (!selectedDate && state.etags.has(key)) headers["If-None-Match"] = state.etags.get(key);
+      if (cachedAtRequest && state.etags.has(key)) headers["If-None-Match"] = state.etags.get(key);
       diagnostics.recommendationRequests += 1;
       const response = await fetch(endpoint, {
         headers,
@@ -649,6 +637,7 @@
       if (!selectedDate && latest && latest !== cachedAtRequest) return latest;
       const etag = response.headers.get("ETag");
       if (etag) state.etags.set(key, etag);
+      else state.etags.delete(key);
       state.payloads.set(key, payload);
       return payload;
     })();
@@ -761,7 +750,7 @@
       : null;
     return {
       ...raw,
-      snapshot_id: raw.freeze_version,
+      snapshot_id: raw.publication_id || raw.freeze_version,
       requested_date: historical ? raw.trade_date : null,
       current_trade_date: historical ? null : raw.trade_date,
       historical,
@@ -803,7 +792,7 @@
       source: quote.source,
       source_time: quote.source_time,
       quote_status: quote.status,
-      action: item.action,
+      action: item.action || (item.observation_reason ? "observe" : undefined),
       tomorrow_outcome: item.tomorrow_outcome || null,
       d25_outcome: item.d25_outcome || null,
       actual_return_pct: item.actual_return_pct,
@@ -884,7 +873,6 @@
 
   function renderPayload(payload) {
     renderModelPanel();
-    payload = longGroups.displayPayload(payload);
     state.projectionVersion = patches.projectionVersion(payload);
     const items = Array.isArray(payload.items) ? payload.items : [], historical = payload.historical === true;
     const availability = !historical ? payload.head_availability : null;
@@ -1011,40 +999,10 @@
       ? "推荐与关注的后续统计暂不可用"
       : `近 31 个冻结交易日 · 推荐与关注分别统计\n${lines.join("\n") || "暂无可统计样本"}`;
   }
-  function patchLiveRows(previous, payload) {
-    if (!previous || !payload || previous.snapshot_id !== payload.snapshot_id) return false;
-    if (previous.historical !== payload.historical) return false;
-    if (payload.historical !== true) return false;
-    const before = Array.isArray(previous.items) ? previous.items : [];
-    const after = Array.isArray(payload.items) ? payload.items : [];
-    if (before.length !== after.length) return false;
-    const existingRows = new Map(
-      Array.from(els.tableBody.querySelectorAll("tr[data-code]")).map((row) => [row.dataset.code, row]),
-    );
-    if (existingRows.size !== after.length) return false;
-    const beforeByCode = new Map(before.map((item) => [item.code, item]));
-    for (const item of after) {
-      const prior = beforeByCode.get(item.code);
-      const currentRow = existingRows.get(item.code);
-      if (!prior || !currentRow) return false;
-      if (
-        prior.price === item.price
-        && prior.pct_change === item.pct_change
-        && prior.source_time === item.source_time
-        && prior.quote_data_version === item.quote_data_version
-      ) continue;
-      const holder = document.createElement("tbody");
-      holder.innerHTML = window.TraderRender.row(item, payload.historical === true);
-      if (!holder.firstElementChild) return false;
-      holder.firstElementChild.dataset.rowIdentity = rowIdentity(payload, item.code);
-      currentRow.replaceWith(holder.firstElementChild);
-    }
-    return true;
-  }
   function selectRow(event) {
     const row = event.target.closest("tr[data-code]");
     if (!row || !state.payload) return;
-    const payload = longGroups.displayPayload(state.payload);
+    const payload = state.payload;
     const item = selection.detailItem(payload, row.dataset.code);
     if (!item) return;
     showDetail(item, payload);

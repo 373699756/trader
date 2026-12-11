@@ -560,7 +560,7 @@ def RankFilteredCandidates(references: ScoredCandidateReferences) -> ScoredCandi
             if candidates_by_board is None else
             ProjectBoardPolicy(cross_section, request.policy.strategy, policy, candidates_by_board[board])
         )
-        reserves[board] = _rank_board_candidates(
+        reserves[board] = _eligible_board_codes(
             enriched,
             policy,
             request,
@@ -675,7 +675,7 @@ def _filter_features(
     return _FilteredFeatures(MappingProxyType(result), issuer_eligible_count, input_ready_count)
 
 
-def _rank_board_candidates(
+def _eligible_board_codes(
     features: Sequence[FeatureSnapshot],
     policy: BoardStrategyPolicy,
     request: ScoredSelectionRequest,
@@ -699,14 +699,13 @@ def _rank_board_candidates(
 
 
 def _score_board_candidates(
-    ranked_codes: Sequence[str],
+    eligible_codes: Sequence[str],
     policy: BoardStrategyPolicy,
     request: ScoredSelectionRequest,
     evaluations: dict[str, ScoredStockEvaluation],
 ) -> tuple[str, ...]:
-    selected = tuple(ranked_codes)
     selected_codes: list[str] = []
-    for candidate_rank, code in enumerate(selected, start=1):
+    for candidate_input_position, code in enumerate(eligible_codes, start=1):
         if code in request.execution_gate_reasons:
             evaluations[code] = replace(
                 evaluations[code],
@@ -719,7 +718,7 @@ def _score_board_candidates(
         current = evaluations[code]
         evaluations[code] = replace(
             current,
-            candidate_rank=candidate_rank,
+            candidate_input_position=candidate_input_position,
             local_components=local.components,
             local_base_score=local.base_score,
             local_risk_penalty=0.0,

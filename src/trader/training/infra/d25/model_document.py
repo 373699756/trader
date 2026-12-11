@@ -140,3 +140,23 @@ def ReadD25ModelPair(directory: Path) -> D25ModelPair:
         ReadD25ModelDocument(directory / "model.json"),
         ReadD25MetadataDocument(directory / "metadata.json"),
     )
+
+
+def VerifyD25BackupProbability(
+    directory: Path, *, feature_ids: tuple[str, ...], utility_hash: str, input_hash: str, metadata_hash: str,
+) -> None:
+    pair = ReadD25ModelPair(directory)
+    probability, publication = pair.model.probability, pair.metadata.probability_publication
+    if probability is None and publication is None:
+        return
+    if probability is None or publication is None or set(probability) != {"identity", "artifact"}:
+        raise ValueError("d25_probability_publication_missing")
+    artifact = probability["artifact"]
+    if (
+        not isinstance(artifact, dict) or artifact.get("profile") != pair.metadata.utility.get("profile_id")
+        or artifact.get("target") != publication.target.identity or artifact.get("features") != list(feature_ids)
+        or artifact.get("utility_hash") != utility_hash or artifact.get("input_hash") != input_hash
+        or artifact.get("utility_metadata_hash") != metadata_hash
+        or probability["identity"] != publication.model_hash or ContentHash(artifact) != publication.model_hash
+    ):
+        raise ValueError("d25_probability_publication_identity_conflict")

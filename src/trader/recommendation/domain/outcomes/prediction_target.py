@@ -10,8 +10,8 @@ from fractions import Fraction
 from trader.recommendation.domain.outcomes.tomorrow_target import (
     TOMORROW_CLOSE_GAIN_TARGET,
     EvaluateTomorrowCloseGain,
-    TomorrowCloseGain,
 )
+from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 
@@ -81,11 +81,11 @@ def EvaluatePredictionTarget(
     confirmed_suspended: bool = False,
     next_raw_reference: Decimal | None = None,
     next_raw_close: Decimal | None = None,
-) -> TomorrowCloseGain:
+) -> TargetOutcome:
     """Judge an event using already-qualified closes on a common price basis."""
     if target.strategy is Strategy.TOMORROW:
         if len(future_closes) != 1:
-            return TomorrowCloseGain.PENDING
+            return TargetOutcome.PENDING
         return EvaluateTomorrowCloseGain(
             signal_close,
             future_closes[0],
@@ -96,8 +96,8 @@ def EvaluatePredictionTarget(
         )
     actual_return = ComparableCloseReturn(signal_close, future_closes, sessions=4)
     if actual_return is None:
-        return TomorrowCloseGain.PENDING
-    return TomorrowCloseGain.HIT if actual_return * 10_000 >= target.threshold_bps else TomorrowCloseGain.MISS
+        return TargetOutcome.PENDING
+    return TargetOutcome.HIT if actual_return * 10_000 >= target.threshold_bps else TargetOutcome.MISS
 
 
 def ComparableCloseReturn(

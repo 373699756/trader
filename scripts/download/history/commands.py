@@ -224,6 +224,7 @@ def BuildCommands(
         commands = (DiagnosticCommand(
             "download_performance",
             (python_executable, "-m", "scripts.download.history.download_performance")
+            + (("--st-checkpoint-comparison",) if options.st_checkpoint_comparison else ())
             + (
                 ("--baseline-checkout", str(options.baseline_checkout)) if options.baseline_checkout is not None else ()
             ),

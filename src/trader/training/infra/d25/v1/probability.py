@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from trader.infra.clock.shanghai import ShanghaiClock
+from trader.infra.clock.shanghai import InShanghaiTime
 from trader.infra.clock.utc import UtcNow
 from trader.recommendation.domain.market.v1.features import LEARNED_RANK_FEATURE_IDS
 from trader.recommendation.domain.publication.models import Strategy
@@ -74,5 +74,5 @@ def FitV1D25Probability(
     return D25ProbabilityArtifact(
         "v1", binding, LEARNED_RANK_FEATURE_IDS,
         fitting_dates, calibration_dates, calibrated, (("", D25TreeModel(tree.model_to_string())),), assessment,
-        ShanghaiClock(clock).now(),
+        InShanghaiTime(clock()),
     )

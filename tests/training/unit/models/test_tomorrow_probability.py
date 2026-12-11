@@ -13,7 +13,7 @@ from tests.helpers.training.training_resources import TrainingResourceSettingsFi
 from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
 from trader.download.domain.published_history import PublishedHistoryCell, PublishedHistorySide, PublishedHistoryWindow
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
-from trader.recommendation.domain.outcomes.tomorrow_target import TomorrowCloseGain
+from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
@@ -63,19 +63,19 @@ def test_label_preserves_exact_hit_and_unknown_or_suspension() -> None:
     following_day = day + timedelta(days=1)
     current = _row(day, "600001", 100)
     threshold = _row(following_day, current.code, 105)
-    assert _label(current, threshold, _TARGET) is TomorrowCloseGain.HIT
-    assert _label(current, threshold, _HIGHER_TARGET) is TomorrowCloseGain.MISS
-    assert _label(current, _row(following_day, current.code, 104.9999), _TARGET) is TomorrowCloseGain.MISS
-    assert _label(current, None, _TARGET) is TomorrowCloseGain.PENDING
-    assert _label(current, replace(threshold, cell_status="supplier_marked_suspended"), _TARGET) is TomorrowCloseGain.MISS
-    assert _label(current, replace(threshold, cell_status="tencent_inferred_suspended"), _TARGET) is TomorrowCloseGain.PENDING
+    assert _label(current, threshold, _TARGET) is TargetOutcome.HIT
+    assert _label(current, threshold, _HIGHER_TARGET) is TargetOutcome.MISS
+    assert _label(current, _row(following_day, current.code, 104.9999), _TARGET) is TargetOutcome.MISS
+    assert _label(current, None, _TARGET) is TargetOutcome.PENDING
+    assert _label(current, replace(threshold, cell_status="supplier_marked_suspended"), _TARGET) is TargetOutcome.MISS
+    assert _label(current, replace(threshold, cell_status="tencent_inferred_suspended"), _TARGET) is TargetOutcome.PENDING
     assert threshold.point is not None
     assert _label(current, replace(threshold, point=replace(
         threshold.point, qfq_reconstruction_anchor=following_day,
-    )), _TARGET) is TomorrowCloseGain.PENDING
+    )), _TARGET) is TargetOutcome.PENDING
     assert _label(current, replace(threshold, point=replace(
         threshold.point, raw_preclose=101,
-    )), _TARGET) is TomorrowCloseGain.PENDING
+    )), _TARGET) is TargetOutcome.PENDING
 
 
 @pytest.mark.parametrize("opposing_slopes", [False, True])
@@ -197,6 +197,7 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
         assert any(event.state == "running" and event.completed_units > 0 for event in events)
         events.clear()
 
+    (tmp_path / "v3/tomorrow").rename(tmp_path / (".v3.tomorrow.replaced." + "a" * 32))
     reused = TrainTomorrowProbability(history, tmp_path, **arguments)
     assert len(reads) == 2
     for cold, hot in zip(fitted, reused, strict=True):
