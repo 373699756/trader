@@ -131,4 +131,7 @@ _DETAILS: Mapping[str, Callable[[DiagnosticResult, Mapping[str, object], dict[st
 
 
 def ProjectDetails(result: DiagnosticResult, source: Mapping[str, object], payload: dict[str, object]) -> None:
-    _DETAILS.get(result.name, ProjectSummary)(result, source, payload)
+    if result.name == "download_performance" and source.get("findings"):
+        ProjectSummaryWithFindings(result, source, payload)
+    else:
+        _DETAILS.get(result.name, ProjectSummary)(result, source, payload)

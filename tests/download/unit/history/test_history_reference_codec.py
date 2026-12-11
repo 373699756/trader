@@ -400,6 +400,48 @@ def test_changed_key_checkpoint_returns_ever_st_committed_after_warm_read(tmp_pa
     assert writer.read_st() == (permanent,)
 
 
+def test_st_checkpoint_comparison_accepts_baseline_self_comparison(monkeypatch):
+    from scripts.download.history import st_checkpoint_comparison as comparison
+
+    monkeypatch.setattr(comparison, "_ChangedCodeCheckpoints", SQLiteReferenceIndex)
+    monkeypatch.setattr(comparison, "_measure", lambda *_: {})
+    report = comparison.CompareStCheckpoints(SqlitePolicyFixture())
+
+    assert report["status"] == "passed" and report["findings"] == []
+    assert len(report["summary"]["alternating_pairs"]) == 5
+    expected = {"unknown": ("clear", 1), "ever_st": ("ever_st", 0), "clear": ("clear", 0)}
+    cases = {case["concurrent_status"]: case for case in report["summary"]["concurrent_cases"]}
+    assert cases.keys() == expected.keys()
+    for status, (final_status, calls) in expected.items():
+        case = cases[status]
+        baseline = case["full_checkpoints"]
+        assert case["changed_keys"] == baseline and case["differing_fields"] == []
+        assert baseline["source_fixture_calls"] == calls and baseline["returned"] == baseline["persisted"]
+        assert {item["code"]: item["status"] for item in baseline["returned"]} == {"600001": "ever_st", "600002": final_status}
+
+
+def test_st_checkpoint_comparison_refuses_timing_if_another_writers_evidence_is_lost(monkeypatch):
+    from scripts.download.history import st_checkpoint_comparison as comparison
+
+    class DiscardsCommitReceipt(SQLiteReferenceIndex):
+        def merge_st(self, incoming, observed=(), *, requested_codes_only=False):
+            super().merge_st(incoming, observed, requested_codes_only=requested_codes_only)
+            return incoming
+
+    monkeypatch.setattr(comparison, "_ChangedCodeCheckpoints", DiscardsCommitReceipt)
+    monkeypatch.setattr(comparison, "_measure", lambda *_: pytest.fail("incorrect candidate must not be timed"))
+    report = comparison.CompareStCheckpoints(SqlitePolicyFixture())
+
+    assert report["status"] == "failed" and report["summary"]["alternating_pairs"] == []
+    cases = {case["concurrent_status"]: case for case in report["summary"]["concurrent_cases"]}
+    assert "persisted" in cases["unknown"]["differing_fields"]
+    assert "source_fixture_calls" in cases["ever_st"]["differing_fields"]
+    assert "source_fixture_calls" in cases["clear"]["differing_fields"]
+    assert len(report["findings"]) == 3
+    assert all(item["severity"] == "error" and item["code"] == "st_checkpoint_concurrency_mismatch" and item["evidence"]
+               for item in report["findings"])
+
+
 def test_missing_reference_fails_closed_for_training(tmp_path):
     from trader.download.infra.history_snapshot_reader import HistorySnapshotReadError
 

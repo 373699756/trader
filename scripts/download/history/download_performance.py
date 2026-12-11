@@ -209,8 +209,9 @@ def Main() -> int:
     if args.st_checkpoint_comparison:
         from scripts.download.history.st_checkpoint_comparison import CompareStCheckpoints
 
-        emit_report(CompareStCheckpoints(sqlite_policy))
-        return 0
+        comparison = CompareStCheckpoints(sqlite_policy)
+        emit_report(comparison)
+        return 0 if comparison["status"] == "passed" else 1
     if args.baseline_checkout is not None:
         emit_report(_compare(args.baseline_checkout, args.runtime_config))
         return 0
