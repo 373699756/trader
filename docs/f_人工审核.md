@@ -2,6 +2,37 @@
 
 本文记录问题、反例和待确认事项，沿用原问题编号。修复安排、状态与回执统一见[施工进度](g_施工进度.md)。评分、运行、供数与工件的合同分别见 c、b、d、e。
 
+## 23. 全工程架构、业务边界、性能与命名复核（2026-12-11）
+
+审查基线为 `Afuture@5806dfa8`。按三项业务、组合根、HTTP 与桌面看板追踪正常调用和失败路径。优先保留下载的已发布资料、训练的独立模型、荐股的冻结结果这三条边界。下面按对业务的影响排列，既有问题沿用原编号。
+
+### 优先修复的业务问题
+
+| 优先级 | 当前行为和证据 | 建议与验收条件 |
+| --- | --- | --- |
+| P1 · 永久排除证据首次读取失败后，本进程持续漏用 | 读取前即设为已初始化。用一只静态名称正常、已有退市风险证据的股票，将读端设置为首次抛出 OSError、下次返回有效证据。连续三次调用真实资格视图与报价总体选择函数，来源只读一次，三次均将该股纳入报价总体，状态为完整性失败。相同输入首次读成功时，三次均排除。该反例验证到报价总体，后续选席另有独立条件。[资格读取](../src/trader/recommendation/infra/market_data/company_eligibility.py#L76) · [报价总体](../src/trader/recommendation/domain/market/eligibility.py#L375) | 由后台有界重试并一次发布完整资格快照，首次失败与有效空集分别表示。验证故障后恢复、恢复前保留最近有效证据，以及真正 unknown 仍带未核实标记通过 ST 门。 |
+| P1 · 单策略模型发布硬退出恢复（原 385） | 正式策略目录移走与新目录就位之间有中断窗口。恢复检查档位父目录存在就返回，遗漏策略的唯一合法备份。重新核对当前代码仍命中该路径，硬退出的隔离复现见第 17 节。[策略切换](../src/trader/training/infra/model_bundles/profile_publication.py#L301) · [恢复](../src/trader/training/infra/model_bundles/profile_publication.py#L69) | 在发布锁内按策略检查和验证备份，验证此中断点重启后原模型可加载、相邻策略身份一致，并覆盖备份歧义。 |
+| P2 · Long 展示名单与运行名单分离 | 页面按随包名单遍历，在线响应只用于按代码补值，分组也取随包数据。Node 夹具给生产展示函数传入仅有一只新增股票的响应，显示 166 只且缺少输入股票。输入空的 `not_ready` 响应也变为 `ready`。[展示函数](../src/trader/web/static/long_groups.js#L33) · [运行名单合同](b_系统设计.md#75-long_watchlistjson名单元素结构) | 正常响应按服务当前采用的名单、分组和就绪状态展示。分别验新增、删除、改组和离线展示时的来源标记。 |
+| P2 · 历史榜单同一席位的状态分叉 | 内存历史夹具中，同一响应同一股票在 `items` 显示 `retained`、在 `top_scores` 显示 `live`。历史报价与结算分别只替换前一数组。另用生产页面的行刷新函数保持价格与时间不动，改为已命中、实际上涨 5% 和保留行情，函数报告处理成功，实际重绘零行。[历史读用例](../src/trader/recommendation/application/pipeline/freeze_publish/read_only_queries.py#L358) · [行更新](../src/trader/web/static/dashboard.js#L1014) | 同一席位的行情与结算只投影一次，两数组按各自顺序输出。历史表最多六席，可按行的完整展示内容更新。验收静价下结算、报价过期和两个数组的同股一致性。 |
+| P2 · 冻结日期读失败显示为“本月没有冻结记录” | 读目录异常被转成空元组，HTTP 正常返回空日期，浏览器采用成功空月份文案，用户无法区分故障与确实无冻结。[日期查询](../src/trader/recommendation/application/pipeline/freeze_publish/read_only_queries.py#L433) · [日历展示](../src/trader/web/static/dashboard.js#L469) | 返回可识别的读取失败，复用页面暂不可用状态，验证真正空月份、暂时失败及恢复。 |
+| P2 · 下载启动依赖全套训练配置 | `sync history` 调用全工程配置校验，第一步加载 V5 训练设置。配置隔离副本仅缺 `training.json`，保留真实 CLI 和配置解析，替代磁盘选择及下载执行，结果退出码 2、`configuration_invalid`、下载执行零次。[下载入口](../src/trader/entrypoints/cli.py#L189) · [全量校验](../src/trader/bootstrap.py#L392) | 下载入口按目标组装所需配置，显式 `validate-config` 继续检查全工程。分别验训练配置损坏时下载仍可启动、下载配置损坏时按项报错。 |
+
+**P2 · 同一组公司公告事实可生成不同内容摘要。** 对同一股票、范围、原因和公告证据，数据库读回的标准说明与新采集的说明可以不同。领域归并按整个对象去重，再按不含说明的业务键排序，持久层则按业务键只留一行。将同一输入交给正式归并函数，五个独立进程只改变 Python 哈希种子，事实摘要出现两种结果。发布身份包含这组事实。建议归并、持久化和计算摘要统一使用业务键，保留首次发现时间，验证不同种子及落库读回的结果一致。本次复现的是领域事实摘要。[归并](../src/trader/download/domain/company_announcement_normalization.py#L71) · [唯一约束](../src/trader/download/infra/company_facts_schema.py#L111) · [发布身份输入](../src/trader/download/infra/company_facts_index.py#L303)
+
+### 性能证据与测量优先级
+
+- **历史页持续重复读库，优先测。** 活跃历史页每 3 秒轮询。每次查询所选冻结后又枚举最近最多 31 个日期，逐日打开只读连接、校验结构并解码冻结以生成摘要。按 31 日齐全、每分钟完成 20 次请求算，单标签约有 620 次摘要记录加载，另有所选日与结算读取。这是调用次数推算。建议按冻结与结算变动刷新摘要，在同份历史上比较连接数、解码次数、请求 p95 和 HDD I/O，并核对新结算及时可见。[页面轮询](../src/trader/web/static/dashboard.js#L227) · [摘要枚举](../src/trader/recommendation/infra/persistence/outcome_evidence_index.py#L435) · [单日读取](../src/trader/recommendation/infra/persistence/freeze_records.py#L279)
+- **下载 ST 检查点已有组件成本基线。** 既有五组 1,024 股 SQLite 夹具中，冷查发生 17 次写事务、锁内核验 8,704 行，累计持写锁中位约 5.85 秒。同日热查供应商请求为零，仍有一次写事务核验 1,024 行。按变化键处理值得沿原队列对照，验最终证据和并发完成顺序，再看同介质整机收益。[原实测及待验项](g_施工进度.md#45-codexc后台承接原d全部性能实测)
+- **训练内存准入应验证共享父级额度。** 当前用 cgroup 上限减预留量，未读取该层当前占用。当主机内存富余、父级上限 4 GiB、同组已占 3 GiB、预留 1.5 GiB 时，该项可放行 2.5 GiB，父级实际余量只有 1 GiB。此为公式反例。用隔离的 v1/v2 层级验证共享占用、避免与本进程已有预约重复扣减，再测内存压力。[容量计算](../src/trader/training/infra/memory_admission.py#L45)
+- **多档服务重复创建 Web 应用。** 默认四档各构建一份 Flask 应用，组合后再创建一份对外应用。每次均读静态资源、计算摘要并加载模板。可使档位装配只返回业务服务，对外应用统一创建一次。影响范围是启动与常驻资源，尚无整机耗时或 RSS 对照。[档位装配](../src/trader/bootstrap.py#L934) · [对外应用](../src/trader/bootstrap.py#L1042) · [资源加载](../src/trader/web/app.py#L28)
+
+### 命名、职责与验证边界
+
+- `_rank_board_candidates` 检查评分输入与可靠性后按股票代码排序，`candidate_rank` 实际记录遍历序号。真正的板内本地分排名在 `_rank_local_candidates`。建议前者用 `_eligible_board_codes`，在追踪展示区分“候选处理顺序”和“板内排名”。[候选代码](../src/trader/recommendation/domain/selection/scored_selection.py#L678) · [板内排名](../src/trader/recommendation/domain/selection/scored_selection.py#L846)
+- D25 的训练标签和历史收益字段都使用 `TomorrowCloseGain` 表示命中、未中、待结算。共享结果类型可称 `TargetOutcome`，两个策略继续分别计算各自的目标窗口。[D25 训练标签](../src/trader/training/infra/d25/labels.py#L30) · [历史字段](../src/trader/recommendation/application/pipeline/freeze_publish/read_only_queries.py#L173)
+- 八项定向合同中，产品依赖方向、导入时无环、领域外部 I/O 与时钟、交付层供应商依赖、源码行数和公共类名唯一性通过。执行资源所有权检查发现两处 D25 构建 `ShanghaiClock`，宜在组合根统一注入已就绪的时钟。职责命名检查发现质押审计脚本的 `stored_ratio` 和 `archive`，可按其含义改为登记比例及 ZIP 文件对象。此类调整优先级低于上述业务恢复问题。[D25 时钟](../src/trader/training/infra/d25/training.py#L153) · [V1 时钟](../src/trader/training/infra/d25/v1/probability.py#L77) · [质押审计](../scripts/download/company/company_pledge_register_audit.py#L42)
+- 本次采用静态调用追踪、定向合同和内存／临时配置夹具。全量回归、真实桌面、整机性能、正式训练和发布仍以各自既有专项证据为准。
+
 ## 21. 全工程架构、运行行为与桌面看板复核（2026-12-01）
 
 审查基线为 `Afuture@9e03c00c`。从已提交源码的隔离副本核对下载、训练、荐股、组合根、HTTP、浏览器和验收工具。工作区另有并行的公司资料改动，本节结论针对上述提交。三大业务的依赖方向、导入时无环、领域层 I/O 与时钟约束、组合根与执行资源所有权、交付层供应商依赖、源码行数以及 Web 工厂共 9 项定向检查通过。现有业务划分可以保留，优先修复不同入口对“已发布”和“已完成”的判断。
