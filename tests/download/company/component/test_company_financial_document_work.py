@@ -4,6 +4,7 @@ from datetime import date, timedelta
 import pytest
 
 from tests.helpers.download.company.announcement_material import CommitAnnouncement
+from tests.helpers.download.company.normalized_round import FinancialObservation, FinancialPage
 from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
 from tests.helpers.download.configuration import CompanySyncConfigurationFixture
@@ -11,6 +12,7 @@ from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.company_sync import RunCompanySyncRound
 from trader.download.domain.company_evidence import (
     BuildCompanyDocumentPolicies, CompanyDocumentExtraction, CompanyFinancial, CompanySourceFailure, Disclosure, DisclosurePage,
+    StructuredCompanyQuery,
 )
 from trader.download.domain.company_source_records import (
     CompanyFinancialMissingField, CompanyFinancialSourceObservation, CompanyFinancialSourceRecordHash,
@@ -35,6 +37,50 @@ def _observation(code, missing=True):
 def _document(key, title, code="600001", days=20):
     return Disclosure("cninfo", key, (code,), title, SYNC_SCOPE.cutoff - timedelta(days=days),
                       f"https://static.cninfo.com.cn/{key}.PDF", (key * 64)[:64])
+
+
+def test_lagging_supplier_batch_does_not_reopen_a_superseded_period_without_independent_use(tmp_path):
+    runtime, _, _, physical = BuildCompanyRuntime(tmp_path)
+    first = SYNC_SCOPE
+    runtime.initialize(first.codes, first.cutoff)
+    query = StructuredCompanyQuery("financial", first.cutoff.date() - timedelta(days=365), first.cutoff.date())
+    current = FinancialObservation(at=first.cutoff - timedelta(days=20), cutoff=first.cutoff)
+    runtime.normalized.accept(query, FinancialPage(current), first.codes, first.cutoff)
+    runtime.normalized.normalize(query, first.codes, first.cutoff)
+    runtime.normalized.publish_normalized(query, first.codes, first.cutoff)
+    scope = replace(first, cutoff=first.cutoff + timedelta(days=1))
+    later = StructuredCompanyQuery("financial", scope.cutoff.date() - timedelta(days=365), scope.cutoff.date())
+    original = _document("a", "2026年半年度报告", days=85)
+    old = FinancialObservation(at=original.published_at, period=date(2026, 6, 30), cutoff=scope.cutoff, eps=None)
+    runtime.normalized.accept(later, FinancialPage(old), scope.codes, scope.cutoff)
+    reports = runtime.normalized.latest_financial_observations(later, scope.codes, scope.cutoff)
+    assert reports == (old,)
+    work = CompanyFinancialDocumentWork(lambda: reports, scope.codes, scope, ())
+    config = CompanySyncConfigurationFixture()
+    producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, runtime._official_source, scope,
+        sqlite_policy=SQLitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash, configuration=config,
+        policies=BuildCompanyDocumentPolicies(config, "ocr", text_identity="plain"), wall_clock=lambda: scope.cutoff,
+        financial_documents=work)
+    assert producer._financial_material(scope) is None
+    assert work.settled and not work.unavailable and not work.blocked
+    runtime.material.register_disclosures((original,))
+    work.observe_directory((original,))
+    assert producer._financial_material(scope) is None
+    with SQLiteSession(runtime.material.path) as raw:
+        assert raw.run("SELECT COUNT(*) FROM company_document_requirements").require_one()[0] == 0
+        assert raw.run("SELECT body_checked FROM disclosures").require_one()[0] == 0
+        raw.run("INSERT INTO document_announcement_numbers "
+                "SELECT id,record_hash,?,'2026-15',0,'number-rule' FROM disclosures", (b"x" * 32,))
+    work.observe_directory((original,))
+    assert producer._financial_material(scope) == original
+    with SQLiteSession(runtime.material.path) as raw:
+        raw.run("DELETE FROM document_announcement_numbers")
+    work.observe_directory((original,))
+    assert producer._financial_material(scope) is None
+    correction = CommitAnnouncement(runtime, "更正半年度报告有关内容。" * 10, key="change", title="2026年半年度报告更正公告")
+    work.observe_directory((correction,))
+    assert producer._financial_material(scope) == original
+    assert not physical
 
 
 @pytest.mark.parametrize("latest_only", (True, False))

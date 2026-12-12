@@ -244,6 +244,25 @@ def ReadCompanyFinancialScoringObservations(
     return tuple(next(iter(reports.values())) for reports in selections.values() if len(reports) == 1)
 
 
+def HasVisibleCompanyFinancialScoringReceipt(
+    connection: SQLiteConnection,
+    observation: CompanyFinancialSourceObservation,
+    cutoff: datetime,
+    extraction_hash: bytes,
+) -> bool:
+    """Check a specific batch row even when a later period wins scoring selection."""
+    row = connection.run(
+        _SCORING_RECEIPT_SELECTION + " AND r.code=? AND r.record_hash=? AND r.policy_id GLOB ?"
+        " AND r.published_at<=? ORDER BY r.published_at LIMIT 1",
+        (extraction_hash, observation.financial.code, observation.record_hash,
+         COMPANY_FINANCIAL_SCORING_POLICY_PREFIX + "*", EncodeCompanyTime(cutoff)),
+    ).fetchone()
+    if row is None:
+        return False
+    recorded = _decode(row)
+    return recorded.business_key == observation.business_key and recorded.observed_at <= RequireCompanyTime(row[17])
+
+
 def ReadCompanyFinancialScoringScopeObservations(
     connection: SQLiteConnection,
     scope: str,
@@ -302,5 +321,5 @@ __all__ = [
     "COMPANY_FINANCIAL_OBSERVATIONS_SCHEMA", "WriteCompanyFinancialObservations", "ReadCompanyFinancialObservation", "ReadCompanyFinancialObservations",
     "ReadRoundCompanyFinancialObservations", "ReadRoundLatestCompanyFinancialObservations", "ReadRoundCompanyFinancialBatch",
     "ReadCommittedCompanyFinancialReports", "ReadCompanyFinancialScoringObservations", "ReadCompanyFinancialScoringScopeObservations",
-    "CountCompanyFinancialScoringObservations",
+    "CountCompanyFinancialScoringObservations", "HasVisibleCompanyFinancialScoringReceipt",
 ]

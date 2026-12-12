@@ -28,8 +28,10 @@ from trader.download.domain.company_field_results import CompanyFieldConclusion
 from trader.download.domain.company_normalization import ApplyCompanyFinancialAdmission, WithdrawCompanyFinancialValues
 from trader.download.domain.company_source_records import CompanyFinancialSourceObservation
 from trader.download.infra.company_financial_document_work import CompanyFinancialDocumentWork
-from trader.download.infra.company_financial_input_use import ReadUnusedCompanyFinancialInputs
-from trader.download.infra.company_financial_observations import ReadCompanyFinancialScoringObservations
+from trader.download.infra.company_financial_input_use import ReadUnusedCompanyFinancialInputs, ReadUnusedCompanyFinancialTargets
+from trader.download.infra.company_financial_observations import (
+    HasVisibleCompanyFinancialScoringReceipt, ReadCompanyFinancialScoringObservations,
+)
 from trader.download.domain.company_sync import (
     CompanyLatestSnapshot, CompanySourceDownloadProgress, CompanySyncBudget, CompanySyncFamily, CompanySyncFamilyResult, CompanySyncPauseReason,
     CompanySyncInterrupted, CompanySyncPhasePlan, CompanySyncPhaseState,
@@ -498,11 +500,36 @@ class CompanySyncRuntime:
         scope = result.scope
         batch = self.normalized.financial_batch(query, scope.codes, scope.cutoff)
         observations = self.normalized.latest_financial_observations(query, scope.codes, scope.cutoff)
-        records = {item.financial.code: item.record_hash for item in observations}
         visible_at = self._wall_clock() if self._wall_clock else scope.cutoff
-        with self._session(self.facts.path, read_only=True, check=self._io_budget.check if self._io_budget else lambda: None) as formal, SQLiteTransaction(formal):
+        check = self._io_budget.check if self._io_budget else lambda: None
+        with self._session(self.facts.path, read_only=True, check=check) as formal, SQLiteTransaction(formal):
             published = ReadCompanyFinancialScoringObservations(formal, scope.codes, visible_at, self.facts.extraction_hash)
-        matched = sum(records.get(item.observation.financial.code) == item.observation.record_hash for item in published)
+            latest_by_code = {item.observation.financial.code: item.observation for item in published}
+            matched = 0
+            older = []
+            for item in observations:
+                actual = latest_by_code.get(item.financial.code)
+                if actual is None:
+                    continue
+                if actual.record_hash == item.record_hash:
+                    matched += 1
+                elif actual.financial.report_date > item.financial.report_date:
+                    older.append(item)
+            if older:
+                # A provider can return an older period after a newer one was
+                # published. Verify both receipts without changing D25's choice.
+                with self._session(self.material.path, read_only=True, check=check) as raw, SQLiteTransaction(raw):
+                    retired = ReadUnusedCompanyFinancialTargets(
+                        raw, formal, older, scope.cutoff, self.facts.extraction_hash,
+                        cancel_requested=self._io_budget.stopped if self._io_budget else None,
+                    )
+                confirmed_reports = {fact.code: fact.latest_financial for fact in ReadCompanyFactRows(formal, tuple(sorted(retired)))}
+                for item in older:
+                    check()
+                    code = item.financial.code
+                    if (confirmed_reports.get(code) == latest_by_code[code].financial
+                        and HasVisibleCompanyFinancialScoringReceipt(formal, item, visible_at, self.facts.extraction_hash)):
+                        matched += 1
         latest_announcements = evidence is not None and "financial_original_unverified" not in evidence
         confirmed = (requested == scope and batch.pages_complete and matched == batch.latest_observed_stocks
             and self._ratio_inputs_closed(scope) and evidence is not None and bool(result.publication_hash)

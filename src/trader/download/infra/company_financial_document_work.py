@@ -53,6 +53,8 @@ class CompanyFinancialDocumentWork:
         self._proved = {(p.original.codes[0], p.report_date, p.source_record_hash): p.original
                         for p in proofs if p.checked_through == scope.cutoff}
         self._targets: dict[str, CompanyFinancialSourceObservation] | None = None
+        self._unused: set[str] = set()
+        self._changed: set[str] = set()
         self._latest: dict[str, CompanyFinancialSourceObservation] = {}
         self._correction_codes: set[str] = set()
         self._correction_versions: dict[str, str] = {}
@@ -84,6 +86,7 @@ class CompanyFinancialDocumentWork:
                 self._refresh_corrections = True
                 self._settled = False
             elif any(code in self._targets for code in item.codes):
+                self._changed.update(item.codes)
                 self._settled = False
 
     def next_material(
@@ -92,6 +95,7 @@ class CompanyFinancialDocumentWork:
         can_process: Callable[[Disclosure], bool],
         *,
         has_receipt: Callable[[Disclosure, bytes], bool] | None = None,
+        unused_targets: Callable[[tuple[CompanyFinancialSourceObservation, ...]], frozenset[str]] | None = None,
     ) -> Disclosure | CompanyFinancialDirectoryLookup | None:
         if self._settled:
             return None
@@ -121,7 +125,22 @@ class CompanyFinancialDocumentWork:
                     self._correction_codes.add(row[0])
                     self._correction_versions[row[2]] = row[3]
             self._refresh_corrections = False
+            self._unused.clear()
+            self._changed.update(self._targets)
         if not self._targets:
+            self._settled = True
+            return None
+        # The supplier's latest row in this batch can predate a confirmed
+        # report. Check before either looking up a directory or reading a body.
+        if self._changed:
+            candidates = tuple(item for code, item in self._targets.items() if code in self._changed
+                               and code not in self._correction_codes and (*item.business_key, item.record_hash) not in self._proved)
+            self._unused.difference_update(self._changed)
+            if candidates and unused_targets is not None:
+                self._unused.update(unused_targets(candidates))
+            self._changed.clear()
+        active = tuple(code for code in self._targets if code not in self._unused)
+        if not active:
             self._settled = True
             return None
         originals: set[str] = set()
@@ -134,7 +153,7 @@ class CompanyFinancialDocumentWork:
             WHERE d.source='cninfo' AND d.kind='announcement' AND d.published_at BETWEEN ? AND ?
               AND (SELECT COUNT(*) FROM disclosure_codes m WHERE m.disclosure_id=d.id)=1
             ORDER BY d.published_at DESC, d.source_key""",
-            (json.dumps(tuple(self._targets)), (cutoff.date() - timedelta(days=365)).isoformat(), cutoff.isoformat()))
+            (json.dumps(active), (cutoff.date() - timedelta(days=365)).isoformat(), cutoff.isoformat()))
         for row in rows:
             target = self._targets[row["code"]]
             code, period = target.business_key
@@ -170,8 +189,9 @@ class CompanyFinancialDocumentWork:
                 if not isinstance(body, bytes) or len(body) != 32 or has_receipt is None or not has_receipt(item, body):
                     self._blocked = True
                 self.unavailable = True
-        for target in self._targets.values():
-            code, period = target.business_key
+        for code in active:
+            target = self._targets[code]
+            period = target.financial.report_date
             if not target.missing_fields and code not in self._correction_codes:
                 if code not in originals:
                     self.unavailable = True

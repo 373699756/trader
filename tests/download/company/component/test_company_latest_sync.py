@@ -1,23 +1,56 @@
 """Current inputs can finish independently while directory backfill keeps its cursor."""
 
 from dataclasses import replace
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 
 from tests.helpers.download.company.announcement_material import CommitAnnouncement, DISCLOSURE_DETAIL
+from tests.helpers.download.company.normalized_round import FinancialObservation, FinancialPage
 from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
+from tests.helpers.download.company_round import CompanySyncRoundFixture
 from tests.helpers.download.configuration import CompanySyncConfigurationFixture
 from trader.download.application.company_financial_producer import BuildCompanyFinancialRoundQuery
 from trader.download.domain.company_document_demand import IsCompanyResearchNotice
 from trader.download.domain.company_evidence import (
-    BuildCompanyDocumentPolicies, CompanySourceFailure, Disclosure, DisclosurePage, DisclosurePartition,
+    BuildCompanyDocumentPolicies, CompanySourceFailure, Disclosure, DisclosurePage, DisclosurePartition, StructuredCompanyQuery,
 )
 from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily
 from trader.download.infra.company_sync_producers import CompanyAnnouncementProducer
 from trader.download.infra.company_sync_runtime import _FieldProducer
 from trader.infra.sqlite_connection import SQLiteSession
+
+
+def test_older_supplier_batch_needs_its_own_receipt_and_visible_newer_report(tmp_path):
+    runtime, reader, _, requests = BuildCompanyRuntime(tmp_path)
+    codes, first = SYNC_SCOPE.codes, SYNC_SCOPE.cutoff
+    next_day = first + timedelta(days=1)
+    runtime.initialize(codes, first)
+    query = StructuredCompanyQuery("financial", first.date() - timedelta(days=365), first.date())
+    current = FinancialObservation(at=first - timedelta(days=10), cutoff=first)
+    older = FinancialObservation(period=date(2026, 6, 30), at=first - timedelta(days=90), cutoff=next_day, eps=None)
+    index = runtime.normalized
+    index.accept(query, FinancialPage(current), codes, first)
+    index.normalize(query, codes, first)
+    index.publish_normalized(query, codes, first)
+    assert index.publish_financial_scoring(query, codes, first, eligible_codes=codes, available_at=first)
+    query = StructuredCompanyQuery("financial", next_day.date() - timedelta(days=365), next_day.date())
+    index.accept(query, FinancialPage(older), codes, next_day)
+    result = CompanySyncRoundFixture(next_day)
+
+    def matched(visible):
+        runtime._wall_clock = lambda: visible
+        snapshot, _ = runtime._input_snapshot(result, result.scope, query, ())
+        assert snapshot.financial_observed_stocks == 1 and snapshot.financial_missing_values == 1
+        return snapshot.financial_published_stocks
+
+    published = next_day + timedelta(minutes=1)
+    assert matched(next_day) == 0
+    assert index.publish_financial_scoring(query, codes, next_day, eligible_codes=codes, available_at=published)
+    assert matched(next_day) == 0 and matched(published) == 1
+    assert reader.read(codes)[0].latest_financial == current.financial
+    assert not requests
 
 
 def test_latest_refresh_uses_new_same_day_cutoff_and_keeps_backfill_cursor(tmp_path, monkeypatch):

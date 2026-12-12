@@ -8,12 +8,13 @@ import json
 
 from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview
 from trader.download.domain.company_events import CompanyDataState, ContractMeasurements
+from trader.download.domain.company_facts import CompanyFacts
 from trader.download.domain.company_financial_report import CompanyFinancialTitlePeriods
-from trader.download.domain.company_source_records import CompanyFinancialSourceValues
+from trader.download.domain.company_source_records import CompanyFinancialSourceObservation, CompanyFinancialSourceValues
 from trader.download.domain.company_sync import CompanySyncInterrupted
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
-from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
-from trader.download.infra.company_facts_protocol import DATA_STATES, EVIDENCE_SOURCES
+from trader.download.infra.company_facts_index import CompanyPublicationIdentity, ReadCompanyPublicationIdentity
+from trader.download.infra.company_facts_protocol import DATA_STATES, EVIDENCE_SOURCES, EncodeCompanyDate
 from trader.download.infra.company_financial_observations import ReadCommittedCompanyFinancialReports
 from trader.download.infra.company_financial_publication import (
     FindCompanyFinancialRevisionConflict, IsCompanyFinancialDirectoryEvidence, IsCompanyFinancialOriginal,
@@ -29,6 +30,132 @@ def CompanyFinancialOnlyReportPeriod(title: str) -> date | None:
         return None
     period = next(iter(periods))
     return period if IsCompanyFinancialOriginal(title, period) else None
+
+
+def _confirmed_reports(
+    collected: SQLiteConnection,
+    formal: SQLiteConnection,
+    batch: Sequence[str],
+    observed_at: datetime,
+    parent: CompanyPublicationIdentity,
+) -> tuple[CompanyFacts, ...]:
+    facts = tuple(
+        fact for fact in ReadCompanyFactRows(formal, batch)
+        if fact.financial_state is CompanyDataState.COMPLETE
+        and fact.financial is not None and fact.financial == fact.latest_financial
+        and fact.financial.published_at <= fact.published_at <= parent.published_at
+        and fact.financial.report_date <= observed_at.date()
+        and all(value is not None for _, value in CompanyFinancialSourceValues(fact.financial))
+    )
+    reports = ReadCommittedCompanyFinancialReports(formal, tuple(fact.code for fact in facts), parent.published_at, parent.extraction_hash)
+    latest = {report.code: report for report in reports}
+    confirmed = []
+    for fact in facts:
+        report = fact.financial
+        assert report is not None
+        if latest.get(fact.code) == report:
+            if (not ReadCompanyFinancialRevisionNotices(collected, report, observed_at)
+                and FindCompanyFinancialRevisionConflict(collected, formal, report, observed_at) is None):
+                confirmed.append(fact)
+                continue
+        elif fact.code in latest and latest[fact.code].report_date >= report.report_date:
+            continue
+        issuer = ReadCompanyFinancialIssuerEvidence(collected, formal, report, observed_at, parent.extraction_hash)
+        if issuer is not None and issuer.supplier_report == report:
+            confirmed.append(fact)
+    return tuple(confirmed)
+
+
+def _can_retire_period(collected: SQLiteConnection, fact: CompanyFacts, period: date,
+                       disclosed_at: datetime, observed_at: datetime) -> bool:
+    report = fact.financial
+    if (report is None or period >= report.report_date or period >= disclosed_at.date()
+        or disclosed_at > report.published_at):
+        return False
+    if period.month == 12 and any(
+        isinstance(event.measurements, ContractMeasurements)
+        and event.measurements.reference_report_date in (None, period)
+        for event in fact.positive_events
+    ):
+        return False
+    return not _has_revision(collected, fact.code, period, observed_at)
+
+
+_STANDALONE = """
+    (SELECT COUNT(*) FROM disclosure_codes m WHERE m.disclosure_id=d.id)=1
+    AND NOT EXISTS(SELECT 1 FROM company_material_dependencies m WHERE m.disclosure_id=d.id)
+    AND NOT EXISTS(SELECT 1 FROM company_field_repairs r WHERE r.disclosure_id=d.id AND r.state<>'complete')
+    AND NOT EXISTS(SELECT 1 FROM document_link_candidates l WHERE l.source=d.source AND l.source_key=d.source_key)
+    AND NOT EXISTS(SELECT 1 FROM document_contract_link_rules l WHERE l.source=d.source AND l.source_key=d.source_key)
+    AND NOT EXISTS(SELECT 1 FROM document_supersessions s WHERE s.disclosure_id=d.id OR s.replacement_id=d.id)
+    AND NOT EXISTS(SELECT 1 FROM document_announcement_numbers n WHERE n.disclosure_id=d.id)"""
+
+
+def _has_document_use(collected: SQLiteConnection, formal: SQLiteConnection, source: str, key: str, code: str) -> bool:
+    return (source not in EVIDENCE_SOURCES or collected.run(
+        "SELECT 1 FROM document_link_candidates WHERE instr(payload,?)>0 LIMIT 1",
+        (json.dumps(key, ensure_ascii=False),),
+    ).fetchone() is not None or _has_formal_use(formal, source, key, code))
+
+
+def ReadUnusedCompanyFinancialTargets(
+    collected: SQLiteConnection,
+    formal: SQLiteConnection,
+    targets: Sequence[CompanyFinancialSourceObservation],
+    observed_at: datetime,
+    extraction_hash: bytes,
+    *,
+    cancel_requested: Callable[[], bool] | None,
+) -> frozenset[str]:
+    """Check the latest row per issuer in a lagging batch, including originals not yet indexed."""
+    _check_cancelled(cancel_requested)
+    selected = {item.financial.code: item for item in targets}
+    if not selected or len(selected) != len(targets):
+        return frozenset()
+    periods = {code: EncodeCompanyDate(item.financial.report_date) for code, item in selected.items()
+               if item.observed_at <= observed_at and (item.source_updated_at is None
+                   or item.source_updated_at.date() == item.source_notice_at.date())}
+    eligible = tuple(row[0] for row in formal.run(
+        """SELECT f.code FROM json_each(?) requested CROSS JOIN company_facts f ON f.code=requested.key
+           WHERE f.finance_state=? AND f.report_date>requested.value""",
+        (json.dumps(periods), DATA_STATES[CompanyDataState.COMPLETE]),
+    ))
+    if not eligible:
+        return frozenset()
+    parent = ReadCompanyPublicationIdentity(formal)
+    if parent is None or parent.extraction_hash != extraction_hash or parent.published_at > observed_at:
+        return frozenset()
+    source_version = collected.run("PRAGMA data_version").require_one()[0]
+    unused: set[str] = set()
+    for offset in range(0, len(eligible), 128):
+        _check_cancelled(cancel_requested)
+        for fact in _confirmed_reports(collected, formal, eligible[offset:offset + 128], observed_at, parent):
+            _check_cancelled(cancel_requested)
+            item = selected[fact.code]
+            period = item.financial.report_date
+            if fact.financial is None or not _can_retire_period(collected, fact, period, item.source_notice_at, observed_at):
+                continue
+            rows = collected.run(
+                f"""SELECT d.source,d.source_key,d.title,d.published_at,({_STANDALONE}) FROM disclosure_codes c
+                    JOIN disclosures d ON d.id=c.disclosure_id
+                    WHERE c.code=? AND d.kind='announcement' AND d.published_at BETWEEN ? AND ? AND instr(d.title,'年')>0""",
+                (fact.code, period.isoformat(), observed_at.isoformat()),
+            )
+            for source, key, title, stamp, standalone in rows:
+                if not IsCompanyFinancialOriginal(title, period):
+                    continue
+                disclosed_at = datetime.fromisoformat(stamp)
+                if (not standalone or CompanyFinancialOnlyReportPeriod(title) != period
+                    or disclosed_at.date() != item.source_notice_at.date() or disclosed_at > fact.financial.published_at
+                    or _has_document_use(collected, formal, source, key, fact.code)):
+                    break
+            else:
+                unused.add(fact.code)
+    _check_cancelled(cancel_requested)
+    if (ReadCompanyPublicationIdentity(formal) != parent
+        or collected.run("PRAGMA data_version").require_one()[0] != source_version):
+        return frozenset()
+    return frozenset(unused)
 
 
 def ReadUnusedCompanyFinancialInputs(
@@ -71,37 +198,7 @@ def ReadUnusedCompanyFinancialInputs(
     for offset in range(0, len(eligible), 128):
         _check_cancelled(cancel_requested)
         batch = eligible[offset:offset + 128]
-        facts = ReadCompanyFactRows(formal, batch)
-        annual_references = {
-            (fact.code, event.measurements.reference_report_date)
-            for fact in facts
-            for event in fact.positive_events
-            if isinstance(event.measurements, ContractMeasurements)
-        }
-        current = {
-            fact.code: fact.financial
-            for fact in facts
-            if fact.financial_state is CompanyDataState.COMPLETE
-            and fact.financial is not None and fact.financial == fact.latest_financial
-            and fact.financial.published_at <= fact.published_at <= parent.published_at
-            and fact.published_at <= observed_at
-            and fact.financial.report_date <= observed_at.date()
-            and fact.financial.published_at <= observed_at
-            and all(value is not None for _, value in CompanyFinancialSourceValues(fact.financial))
-        }
-        reports = ReadCommittedCompanyFinancialReports(formal, tuple(current), parent.published_at, parent.extraction_hash)
-        latest = {report.code: report for report in reports}
-        for code, report in tuple(current.items()):
-            if latest.get(code) == report:
-                if (not ReadCompanyFinancialRevisionNotices(collected, report, observed_at)
-                    and FindCompanyFinancialRevisionConflict(collected, formal, report, observed_at) is None):
-                    continue
-            elif code in latest and latest[code].report_date >= report.report_date:
-                del current[code]
-                continue
-            issuer = ReadCompanyFinancialIssuerEvidence(collected, formal, report, observed_at, extraction_hash)
-            if issuer is None or issuer.supplier_report != report:
-                del current[code]
+        current = {fact.code: fact for fact in _confirmed_reports(collected, formal, batch, observed_at, parent)}
         if not current:
             continue
         slots = ",".join("?" for _ in current)
@@ -110,35 +207,15 @@ def ReadUnusedCompanyFinancialInputs(
             "JOIN company_document_requirements q ON q.disclosure_id=d.id "
             "JOIN disclosure_codes c ON c.disclosure_id=d.id "
             f"WHERE c.code IN ({slots}) AND d.kind='announcement' AND d.published_at<=? "
-            "AND (SELECT COUNT(*) FROM disclosure_codes m WHERE m.disclosure_id=d.id)=1 "
-            "AND NOT EXISTS(SELECT 1 FROM company_material_dependencies m WHERE m.disclosure_id=d.id) "
-            "AND NOT EXISTS(SELECT 1 FROM company_field_repairs r WHERE r.disclosure_id=d.id AND r.state<>'complete') "
-            "AND NOT EXISTS(SELECT 1 FROM document_link_candidates l WHERE l.source=d.source AND l.source_key=d.source_key) "
-            "AND NOT EXISTS(SELECT 1 FROM document_contract_link_rules l WHERE l.source=d.source AND l.source_key=d.source_key) "
-            "AND NOT EXISTS(SELECT 1 FROM document_supersessions s WHERE s.disclosure_id=d.id OR s.replacement_id=d.id) "
-            "AND NOT EXISTS(SELECT 1 FROM document_announcement_numbers n WHERE n.disclosure_id=d.id)",
+            f"AND {_STANDALONE}",
             (*current, observed_at.isoformat()),
         )
         for row in rows:
             _check_cancelled(cancel_requested)
             period = CompanyFinancialOnlyReportPeriod(row[3])
-            if period is None or row[1] not in EVIDENCE_SOURCES:
+            if period is None or not _can_retire_period(collected, current[row[5]], period, datetime.fromisoformat(row[4]), observed_at):
                 continue
-            report = current[row[5]]
-            disclosed_at = datetime.fromisoformat(row[4])
-            if (period >= report.report_date or period >= disclosed_at.date()
-                or disclosed_at > report.published_at):
-                continue
-            if period.month == 12 and ((report.code, period) in annual_references or (report.code, None) in annual_references):
-                continue
-            if _has_revision(collected, report.code, period, observed_at):
-                continue
-            if collected.run(
-                "SELECT 1 FROM document_link_candidates WHERE instr(payload,?)>0 LIMIT 1",
-                (json.dumps(row[2], ensure_ascii=False),),
-            ).fetchone() is not None:
-                continue
-            if _has_formal_use(formal, row[1], row[2], row[5]):
+            if _has_document_use(collected, formal, row[1], row[2], row[5]):
                 continue
             unused.add(row[0])
     _check_cancelled(cancel_requested)
@@ -186,4 +263,4 @@ def _check_cancelled(cancel_requested: Callable[[], bool] | None) -> None:
         raise CompanySyncInterrupted("company_financial_input_use_cancelled")
 
 
-__all__ = ["CompanyFinancialOnlyReportPeriod", "ReadUnusedCompanyFinancialInputs"]
+__all__ = ["CompanyFinancialOnlyReportPeriod", "ReadUnusedCompanyFinancialInputs", "ReadUnusedCompanyFinancialTargets"]

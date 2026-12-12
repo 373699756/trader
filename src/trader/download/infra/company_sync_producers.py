@@ -32,10 +32,13 @@ from trader.download.domain.download_failure import DownloadValidationFailure
 from trader.download.infra.company_disclosure_source import DecodeCninfoDirectoryResponse
 from trader.download.infra.company_disclosure_queries import DISCLOSURE_PAGE_DRIFT
 from trader.download.domain.company_sync import CompanySyncRequestHash
+from trader.download.domain.company_source_records import CompanyFinancialSourceObservation
 from trader.download.infra.company_announcement_preparation import IsCompanyAnnouncementDirectoryComplete
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
 from trader.download.infra.company_facts_protocol import EncodeCompanyTime
-from trader.download.infra.company_financial_input_use import CompanyFinancialOnlyReportPeriod, ReadUnusedCompanyFinancialInputs
+from trader.download.infra.company_financial_input_use import (
+    CompanyFinancialOnlyReportPeriod, ReadUnusedCompanyFinancialInputs, ReadUnusedCompanyFinancialTargets,
+)
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
 from trader.download.infra.company_field_recovery import ReadCompanyFieldRecovery, ReadRequiredCompanyMaterialDependencies
 from trader.download.infra.company_financial_document_work import CompanyFinancialDirectoryLookup, CompanyFinancialDocumentWork
@@ -388,15 +391,24 @@ class CompanyAnnouncementProducer:
                 self._unread_latest_document = True
                 return False
             return True
-        with self._session(self._material.path) as connection, ExitStack() as sessions:
+        with self._session(self._material.path) as connection, SQLiteTransaction(connection), ExitStack() as sessions:
             formal: SQLiteConnection | None = None
 
-            def has_receipt(item: Disclosure, body: bytes) -> bool:
+            def publication() -> SQLiteConnection:
                 nonlocal formal
                 if formal is None:
                     formal = sessions.enter_context(self._session(self._material.facts_path))
                     sessions.enter_context(SQLiteTransaction(formal))
-                return formal.run("""SELECT 1 FROM company_input_receipt r
+                return formal
+
+            def unused_targets(targets: tuple[CompanyFinancialSourceObservation, ...]) -> frozenset[str]:
+                return ReadUnusedCompanyFinancialTargets(
+                    connection, publication(), targets, scope.cutoff, self._extraction_hash,
+                    cancel_requested=self._io_budget.stopped if self._io_budget is not None else None,
+                )
+
+            def has_receipt(item: Disclosure, body: bytes) -> bool:
+                return publication().run("""SELECT 1 FROM company_input_receipt r
                     JOIN company_publication p ON p.singleton=1 AND p.extraction_hash=r.extraction_hash
                     WHERE r.code=? AND r.source=? AND r.source_key=? AND r.record_hash=? AND r.body_hash=?
                     AND r.extraction_hash=? AND r.outcome='valid'
@@ -404,7 +416,9 @@ class CompanyAnnouncementProducer:
                     (item.codes[0], item.source, item.identity, item.digest, body, self._extraction_hash,
                      EncodeCompanyTime(item.published_at), EncodeCompanyTime(scope.cutoff))).fetchone() is not None
 
-            return self._financial_documents.next_material(connection, can_process, has_receipt=has_receipt)
+            return self._financial_documents.next_material(
+                connection, can_process, has_receipt=has_receipt, unused_targets=unused_targets,
+            )
 
     def state(self, scope: CompanySyncRoundScope) -> CompanySyncPhaseState:
         if not self._initialized(scope):
