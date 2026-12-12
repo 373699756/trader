@@ -6,7 +6,7 @@ import sys
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import date
-from typing import NoReturn
+from typing import NoReturn, cast
 from unittest.mock import Mock
 
 import numpy as np
@@ -75,6 +75,13 @@ def test_partition_checks_precede_fitting_and_do_not_consume_prediction_outcomes
         FitStudyScores("v1", Strategy.D25, "logistic", fit, early, _matrix(13, blind=True), check=_check)
     with pytest.raises(StudyAlgorithmUnavailableError, match="study_unsettled_labels"):
         FitStudyScores("v1", Strategy.D25, "logistic", _matrix(0, blind=True), early, prediction, check=_check)
+    for algorithm in ("logistic_daily_zscore", "logistic_daily_percentile"):
+        with pytest.raises(StudyAlgorithmUnavailableError, match="study_unsettled_labels"):
+            FitStudyScores("v1", Strategy.D25, algorithm, fit, _matrix(7, blind=True), prediction, check=_check)
+        for invalid in (-2, 2):
+            malformed = replace(fit, labels=np.array([0, 1, invalid, 1], dtype=np.int8))
+            with pytest.raises(StudyAlgorithmUnavailableError, match="study_unsettled_labels"):
+                FitStudyScores("v1", Strategy.D25, algorithm, malformed, early, prediction, check=_check)
     with pytest.raises(StudyAlgorithmUnavailableError, match="study_coordinates_invalid"):
         replace(fit, dates=fit.dates[::-1])
     with pytest.raises(StudyAlgorithmUnavailableError, match="study_feature_shape_invalid"):
@@ -344,7 +351,7 @@ def test_kronos_requires_verified_frozen_local_evidence_before_invoking_the_enco
         (replace(model, encoder_sha256="b" * 64), "artifact_untrusted"),
         (replace(model, last_pretraining_day=None), "cutoff_unverified"),
         (replace(model, last_pretraining_day=10), "cutoff_unverified"),
-        (replace(model, evidence=True), "resources_unverified"),
+        (replace(model, evidence=cast(KronosEvidence, True)), "resources_unverified"),
     ):
         with pytest.raises(StudyAlgorithmUnavailableError, match=code):
             FitStudyScores("v5", Strategy.TOMORROW, "kronos_mini", fit, early, prediction, check=_check, kronos=candidate)

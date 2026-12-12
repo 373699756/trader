@@ -27,7 +27,7 @@ from trader.training.domain.evaluation.study_selection import (
 )
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.research.study_algorithms import (
-    FitStudyScores, FrozenKronosMini, StudyAlgorithmUnavailableError, StudyAlgorithms, StudyMatrix,
+    DAILY_LOGISTIC_ALGORITHMS, FitStudyScores, FrozenKronosMini, StudyAlgorithmUnavailableError, StudyAlgorithms, StudyMatrix,
 )
 from trader.training.infra.research.study_calibration import CalibrateStudyScores
 from trader.training.infra.research.study_features import BuildStudyPopulation
@@ -167,6 +167,7 @@ class StudyFitRunner:
         history_seconds = feature_seconds = 0.0
         dates = split.dates
         data = _matrix(len(dates) * source.universe_size, candidate)
+        daily = candidate.algorithm in DAILY_LOGISTIC_ALGORITHMS
         spreads: list[LocalWeights] = []
         weights = None
         calendar_indices = {day: index for index, day in enumerate(source.calendar)}
@@ -197,6 +198,8 @@ class StudyFitRunner:
                         raise StudyAlgorithmUnavailableError("study_local_weights_unavailable")
             start = cursor
             blind = expected >= split.evaluation[0]
+            calibrating = split.calibration[0] <= expected < split.evaluation[0]
+            keep_unlabelled = calibrating or (daily and expected <= split.fitting[-1])
             positions: list[tuple[int, float | None] | None] = []
             for item in population.rows:
                 row = item.security
@@ -206,14 +209,13 @@ class StudyFitRunner:
                     continue
                 if blind:
                     positions.append((cursor - calibration_end, item.local_score))
-                else:
-                    hit = row.hit(candidate.target)
-                    if hit is None:
-                        continue
+                elif (hit := row.hit(candidate.target)) is not None:
                     data.labels[cursor] = int(hit)
                     realized = row.realized(candidate.target.strategy)
                     if realized is not None:
                         data.returns_pct[cursor] = realized
+                elif not keep_unlabelled:
+                    continue
                 data.features[cursor] = item.features
                 data.dates[cursor] = index
                 data.regimes[cursor] = population.regime
@@ -221,6 +223,10 @@ class StudyFitRunner:
                     data.industries[cursor] = industries.setdefault(row.industry, len(industries))
                 cursor += 1
             if start == cursor and not blind:
+                raise StudyAlgorithmUnavailableError("study_required_date_without_model_rows")
+            if keep_unlabelled and not np.any(data.labels[start:cursor] >= 0):
+                if calibrating:
+                    raise StudyAlgorithmUnavailableError("study_calibration_dates_incomplete")
                 raise StudyAlgorithmUnavailableError("study_required_date_without_model_rows")
             if expected == split.fitting[-1]:
                 fit_end = cursor
@@ -262,7 +268,7 @@ class StudyFitRunner:
             raise StudyAlgorithmUnavailableError("study_scores_invalid")
         boundary = calibration_end - early_end
         raw_calibration = scores[:boundary]
-        present = ~np.isnan(raw_calibration)
+        present = np.isfinite(raw_calibration) & (calibration_labels >= 0)
         if len(np.unique(prediction.dates[:boundary][present])) != len(split.calibration):
             raise StudyAlgorithmUnavailableError("study_calibration_dates_incomplete")
         raw = scores[boundary:]
@@ -272,7 +278,8 @@ class StudyFitRunner:
         timings = StudyTimings(
             history_seconds, feature_seconds, scored - scoring, self._monotonic() - scored, self._cpu_time() - cpu_start,
         )
+        training_labels = fitting.labels[fitting.labels >= 0] if daily else fitting.labels
         return CalibrationReceipt(
             calibrated.method, calibrated.raw_slope, calibrated.slope, calibrated.constant, calibrated.rows,
-            fit_end, early_end - fit_end, float(np.mean(fitting.labels)), tuple(coefficients), weights, timings,
+            len(training_labels), early_end - fit_end, float(np.mean(training_labels)), tuple(coefficients), weights, timings,
         ), tuple(_forecast(day, raw, calibrated.probabilities, candidate) for day in evaluation)

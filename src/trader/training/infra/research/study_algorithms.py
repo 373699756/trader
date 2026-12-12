@@ -25,7 +25,7 @@ Features: TypeAlias = NDArray[np.float32]
 Scores: TypeAlias = NDArray[np.float64]
 Check: TypeAlias = Callable[[], None]
 _Collector: TypeAlias = Callable[[StudyCoefficients], None]
-_DAILY = ("logistic_daily_zscore", "logistic_daily_percentile")
+DAILY_LOGISTIC_ALGORITHMS = ("logistic_daily_zscore", "logistic_daily_percentile")
 SEQUENCE_WIDTH = SEQUENCE_STEPS * len(SEQUENCE_CHANNELS)
 
 
@@ -88,7 +88,7 @@ def StudyAlgorithms(profile: ScoringProfileId, strategy: Strategy) -> tuple[str,
         raise StudyAlgorithmUnavailableError("study_strategy_invalid")
     tomorrow = strategy is Strategy.TOMORROW
     if profile == "v1":
-        return ("logistic", "logistic_interactions", "elastic_net", "logistic_experts", *_DAILY)
+        return ("logistic", "logistic_interactions", "elastic_net", "logistic_experts", *DAILY_LOGISTIC_ALGORITHMS)
     if profile == "v2":
         return ("lightgbm", "lightgbm_recent", "catboost") + (
             ("tree_equal", "tree_oos", "tree_auxiliary") if tomorrow else ("lightgbm_market", "catboost_market")
@@ -114,7 +114,7 @@ def FitStudyScores(
     check()
     if algorithm not in StudyAlgorithms(profile, strategy):
         raise StudyAlgorithmUnavailableError("study_algorithm_invalid")
-    _validate_splits(profile, strategy, fitting, early, prediction, check)
+    _validate_splits(profile, strategy, algorithm, fitting, early, prediction, check)
     if algorithm == "logistic_interactions":
         base = TOMORROW_FEATURE_NAMES if strategy is Strategy.TOMORROW else LEARNED_RANK_FEATURE_IDS
         if (
@@ -144,7 +144,7 @@ def FitStudyScores(
 
 
 def _validate_splits(
-    profile: ScoringProfileId, strategy: Strategy,
+    profile: ScoringProfileId, strategy: Strategy, algorithm: str,
     fitting: StudyMatrix, early: StudyMatrix, prediction: StudyMatrix, check: Check,
 ) -> None:
     shape = fitting.features.shape[1:]
@@ -166,7 +166,9 @@ def _validate_splits(
     ):
         raise StudyAlgorithmUnavailableError("study_date_overlap")
     for part in (fitting, early):
-        if np.any((part.labels != 0) & (part.labels != 1)):
+        # Only the daily transforms need unlabelled fitting rows as same-day context.
+        minimum = -1 if part is fitting and algorithm in DAILY_LOGISTIC_ALGORITHMS else 0
+        if np.any((part.labels < minimum) | (part.labels > 1)):
             raise StudyAlgorithmUnavailableError("study_unsettled_labels")
     if not _both_labels(fitting.labels):
         raise StudyAlgorithmUnavailableError("study_single_class")
@@ -254,6 +256,21 @@ def _cross_section(x: Scores, algorithm: str) -> None:
         x /= np.where(spread > 1e-9, spread, 1.0)
 
 
+def _settled_design(design: Scores, labels: NDArray[np.int8], check: Check) -> tuple[Scores, Scores]:
+    """Compact the private design in place, keeping at most one extra batch of feature rows."""
+    settled = labels >= 0
+    if settled.all():
+        return design, labels.astype(np.float64)
+    cursor = 0
+    for start in range(0, len(labels), LOGISTIC_BATCH_ROWS):
+        check()
+        rows = slice(start, start + LOGISTIC_BATCH_ROWS)
+        count = int(np.count_nonzero(settled[rows]))
+        design[cursor:cursor + count] = design[rows][settled[rows]]
+        cursor += count
+    return design[:cursor], labels[settled].astype(np.float64)
+
+
 def _logistic(
     algorithm: str, fitting: StudyMatrix, prediction: Features,
     prediction_dates: NDArray[np.int32], check: Check, collect: _Collector | None,
@@ -272,16 +289,23 @@ def _logistic(
             np.multiply(x[:, left], x[:, right], out=x[:, index])
         return x
 
+    daily = algorithm in DAILY_LOGISTIC_ALGORITHMS
     x = design(fitting.features)
-    if algorithm in _DAILY:
+    if daily:
         for rows in _day_slices(fitting.dates):
             check()
+            if not np.any(fitting.labels[rows] >= 0):
+                raise StudyAlgorithmUnavailableError("study_required_date_without_model_rows")
             _cross_section(x[rows], algorithm)
     means, scales = x.mean(axis=0), x.std(axis=0)
     scales[scales < 1e-9] = 1
     x -= means
     x /= scales
-    y = fitting.labels.astype(np.float64)
+    # Future label availability must not affect either the daily transform or the fitting-period scale.
+    if daily:
+        x, y = _settled_design(x, fitting.labels, check)
+    else:
+        y = fitting.labels.astype(np.float64)
     if algorithm == "elastic_net":
         intercept, weights = _elastic_net(x, y, check)
     else:
@@ -290,13 +314,13 @@ def _logistic(
         regime = int(fitting.regimes[0]) if algorithm == "logistic_experts" else None
         collect(StudyCoefficients(regime, tuple(float(weight) for weight in weights)))
     output = np.empty(len(prediction), dtype=np.float64)
-    batches = _day_slices(prediction_dates) if algorithm in _DAILY else (
+    batches = _day_slices(prediction_dates) if daily else (
         slice(start, start + LOGISTIC_BATCH_ROWS) for start in range(0, len(output), LOGISTIC_BATCH_ROWS)
     )
     for rows in batches:
         check()
         values = design(prediction[rows])
-        if algorithm in _DAILY:
+        if daily:
             _cross_section(values, algorithm)
         output[rows] = (values - means) / scales @ weights + intercept
     return output
