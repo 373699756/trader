@@ -256,6 +256,24 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
         assert scan.sample_progress.completed_days == scan.sample_progress.total_days == days
         assert scan.sample_progress.processed_rows == days * len(codes)
         assert scan.sample_progress.warmup_rows == (61 * len(codes) if head.profile == "v5" else 0)
+        prefix = [
+            event.sample_progress for event in events
+            if event.sample_progress is not None and event.sample_progress.alignment is not None
+        ]
+        batches = [event for event in events if event.fit_detail is not None]
+        if head.profile == "v5":
+            assert all(item.completed_days == item.processed_rows == 0 and item.total_days == days for item in prefix)
+            aligned = prefix[-1].alignment
+            assert aligned.completed_days == aligned.total_days == len(dates) - days
+            assert aligned.last_date == dates[-days - 1] and aligned.processed_rows == aligned.total_days * len(codes)
+            for stage in ("model_fit", "final_model_refit"):
+                updates = [event.fit_detail for event in batches if event.stage == stage]
+                assert {detail.epoch for detail in updates} == set(range(1, 11))
+                assert all(detail.total_epochs == 10 and detail.training_rows == 61 * len(codes) for detail in updates)
+                assert updates[0].completed_batches == 0
+                assert updates[-1].completed_batches == updates[-1].total_batches > 0
+        else:
+            assert not prefix and not batches
         assert any(event.state == "running" and event.completed_units > 0 for event in events)
         events.clear()
 
@@ -340,6 +358,18 @@ def test_sequence_ends_on_the_previous_trading_day() -> None:
     last_close_return = TomorrowFeatureNames("v5").index("sequence_59_close_return")
     assert samples.features[0, last_close_return] == pytest.approx(0.2)
     assert samples.labels[0] == 1
+
+
+def test_pre_window_alignment_checks_cancellation_without_a_progress_listener() -> None:
+    dates = tuple(date(2024, 1, 1) + timedelta(days=index) for index in range(66))
+    rows = iter(_row(day, "600001", 100) for day in dates)
+
+    def cancel() -> None:
+        raise InterruptedError("cancel alignment")
+
+    with pytest.raises(InterruptedError, match="cancel alignment"):
+        _collect_samples(rows, dates[3:], 1, cancel, _TARGET, warmup=61, alignment_calendar=dates)
+    assert next(rows).trade_date < dates[3]
 
 
 def test_training_respects_memory_admission_and_cancellation(tmp_path: Path) -> None:

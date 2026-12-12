@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Literal, Protocol
 
 from trader.recommendation.domain.publication.models import Strategy
@@ -106,6 +107,27 @@ class TrainingValidationProgress:
 
 
 @dataclass(frozen=True)
+class TrainingAlignmentProgress:
+    """Completed source days before the model's sample window."""
+
+    completed_days: int
+    total_days: int
+    processed_rows: int
+    last_date: date | None = None
+
+    def __post_init__(self) -> None:
+        if (
+            any(type(value) is not int for value in (self.completed_days, self.total_days, self.processed_rows))
+            or not 0 <= self.completed_days <= self.total_days or self.total_days == 0
+            or self.processed_rows < self.completed_days
+            or self.last_date is not None and type(self.last_date) is not date
+            or (self.completed_days == 0) != (self.last_date is None)
+            or (self.completed_days == 0) != (self.processed_rows == 0)
+        ):
+            raise ValueError("training_alignment_progress_invalid")
+
+
+@dataclass(frozen=True)
 class TrainingSampleProgress:
     completed_days: int
     total_days: int
@@ -113,6 +135,7 @@ class TrainingSampleProgress:
     warmup_rows: int = 0
     phase: Literal["warmup", "generation"] = "warmup"
     pending_samples: int = 0
+    alignment: TrainingAlignmentProgress | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if (
@@ -121,6 +144,10 @@ class TrainingSampleProgress:
             ))
             or self.completed_days > self.total_days or self.warmup_rows > self.processed_rows
             or self.phase not in {"warmup", "generation"}
+            or self.alignment is not None and (
+                not isinstance(self.alignment, TrainingAlignmentProgress)
+                or self.completed_days or self.processed_rows or self.pending_samples or self.phase != "warmup"
+            )
         ):
             raise ValueError("training_sample_progress_invalid")
 
@@ -184,6 +211,7 @@ class CancellableTrainingProgress:
 
 __all__ = [
     "CancellableTrainingProgress",
+    "TrainingAlignmentProgress",
     "TrainingFitCounts",
     "TrainingFitDetail",
     "TrainingFitPhase",

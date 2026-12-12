@@ -34,6 +34,30 @@ def test_changed_download_training_projection_invalidates_implementation_identit
         TrainingImplementationIdentity.cache_clear()
 
 
+def test_required_lane_sources_cover_every_specialized_module(monkeypatch):
+    root = Path(__file__).resolve().parents[4] / "src/trader/training/infra"
+    original = Path.read_bytes
+    observed = set()
+
+    def read(path):
+        observed.add(path)
+        return original(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read)
+    LaneTrainingImplementationIdentity.cache_clear()
+    try:
+        for strategy in (Strategy.TOMORROW, Strategy.D25):
+            for profile in SCORING_PROFILE_IDS:
+                observed.clear()
+                LaneTrainingImplementationIdentity(strategy, profile)
+                required = set((root / strategy.value / profile).glob("*.py"))
+                if strategy is Strategy.D25:
+                    required.update((root / "model_bundles").glob("*.py"))
+                assert required <= observed
+    finally:
+        LaneTrainingImplementationIdentity.cache_clear()
+
+
 @pytest.mark.parametrize(("source", "affected"), (
     ("recommendation/domain/outcomes/target_outcome.py", {
         (strategy, profile) for strategy in (Strategy.TOMORROW, Strategy.D25) for profile in SCORING_PROFILE_IDS

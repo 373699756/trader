@@ -54,6 +54,7 @@ from trader.training.infra.engine import FitSelectedProfile, InspectSelectedProf
 from trader.training.infra.execution_timing import TrainingExecutionMeasurements
 from trader.training.infra.history.aligned_training_rows import AlignmentReadDates, AlignTrainingRows
 from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
+from trader.training.infra.implementation_identity import PrepareLaneTrainingImplementation
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.learned_rank_settings import LoadV1TrainingSettings
 from trader.training.infra.d25.v1.training import InspectV1Training, InspectV1TrainingDates, RunV1Training
@@ -155,6 +156,7 @@ class SelectedTrainingAdapter:
     load_industry_snapshot: Callable[[datetime], CurrentIndustrySnapshot] = field(kw_only=True)
     clock: Callable[[], datetime] = field(kw_only=True)
     train_tomorrow: TomorrowTrainerPort | None = field(default=None, kw_only=True)
+    prefetch_history: Callable[[Callable[[], bool], Path], None] | None = field(default=None, kw_only=True)
     prediction_targets: PredictionTargets = field(kw_only=True)
     _measurements: TrainingExecutionMeasurements = field(init=False)
     _attempts: _SelectedAttempts = field(init=False)
@@ -223,6 +225,24 @@ class SelectedTrainingAdapter:
         for profile in sorted(self.request.profiles):
             scope.enter_context(HistoryMaintenanceLock(paths.models / f".{profile}.training.lock"))
         scope.enter_context(self._record_attempts())
+        # Pin both strategies before a lengthy Tomorrow fit. Later D25 preparation
+        # must use the same process's cached identities even if sources move.
+        for profile, strategy in self._selected_heads():
+            if self.cancelled():
+                raise InterruptedError("selected_training_cancelled")
+            try:
+                PrepareLaneTrainingImplementation(strategy, profile)
+            except InterruptedError:
+                raise
+            except OSError as exc:
+                reason = "missing" if isinstance(exc, FileNotFoundError) else "unreadable"
+                raise RuntimeError(f"{strategy.value}_{profile}_implementation_source_{reason}") from exc
+
+    def _selected_heads(self) -> Iterator[tuple[ScoringProfileId, Strategy]]:
+        strategies = (self.strategy,) if self.strategy else (Strategy.TOMORROW, Strategy.D25)
+        for profile in self.profiles:
+            for strategy in strategies:
+                yield profile, strategy
 
     @contextmanager
     def _record_attempts(self) -> Iterator[None]:
@@ -236,9 +256,8 @@ class SelectedTrainingAdapter:
             cause = CaptureTrainingError(exc).causes[0]
             reason = cause.error_type if cause.code == "training_operation_failed" else cause.code
             status: Literal["failed", "cancelled"] = "cancelled" if isinstance(exc, InterruptedError) else "failed"
-            for profile in self.profiles:
-                for strategy in ((self.strategy,) if self.strategy else (Strategy.TOMORROW, Strategy.D25)):
-                    self._attempts.record(profile, strategy, status, reason, pending_only=True)
+            for profile, strategy in self._selected_heads():
+                self._attempts.record(profile, strategy, status, reason, pending_only=True)
             raise
 
     def _fit_tomorrow(
@@ -263,7 +282,10 @@ class SelectedTrainingAdapter:
         opening = TrainingProgress("input_read", "started", 0, 1, strategy=Strategy.TOMORROW)
         for progress in progresses.values():
             progress.publish(opening)
-        history = OpenTomorrowHistoryInput(request.paths.history, sqlite_policy=self.sqlite_policy, load_snapshot=load_snapshot)
+        history = OpenTomorrowHistoryInput(
+            request.paths.history, sqlite_policy=self.sqlite_policy, load_snapshot=load_snapshot,
+            prefetch_training_file=partial(self.prefetch_history, request.cancelled) if self.prefetch_history else None,
+        )
         self._attempts.source_cutoff = history.source_cutoff
         opened = TrainingProgress("input_read", "completed", 1, 1, strategy=Strategy.TOMORROW)
         for progress in progresses.values():

@@ -110,9 +110,13 @@ class _ReferenceVersion:
 
 
 class HistorySnapshotReader:
-    def __init__(self, root: Path, *, sqlite_policy: SQLiteIoPolicy, verification_cache: SQLiteVerificationCache | None = None) -> None:
+    def __init__(
+        self, root: Path, *, sqlite_policy: SQLiteIoPolicy, verification_cache: SQLiteVerificationCache | None = None,
+        prefetch_training_file: Callable[[Path], None] | None = None,
+    ) -> None:
         self._sqlite_policy = sqlite_policy
         self._verification_cache = verification_cache
+        self._prefetch_training_file = prefetch_training_file
         self._root = root
         self._verified: dict[tuple[str, int], _VerifiedPartition] = {}
         self._file_verifications: dict[str, VerifiedSQLitePublication] = {}
@@ -502,9 +506,20 @@ class HistorySnapshotReader:
         processed_rows = 0
         selected = tuple(item for item in snapshot.partitions if _reference_month(item) in expected_months)
         for position, reference in enumerate(selected):
+            path = reference.relative_path
+            previous = self._file_verifications.get(path)
             partition = self._published_partition(reference)
             completed_month = False
             try:
+                # First verification already reads the file sequentially. A later
+                # scan reuses that proof after the previous scan released its pages.
+                if (
+                    self._prefetch_training_file is not None
+                    and previous is not None and self._file_verifications[path] is previous
+                    and (position == 0 or selected[position - 1].relative_path != path)
+                    and position + 1 < len(selected) and selected[position + 1].relative_path == path
+                ):
+                    self._prefetch_training_file(self._root / path)
                 with closing(
                     cast(
                         Generator[HistoryTrainingRow, None, None],
@@ -522,6 +537,8 @@ class HistorySnapshotReader:
                         if progress is not None and processed_rows % 512 == 0:
                             progress(processed_rows)
                 completed_month = True
+            except InterruptedError:
+                raise
             except (HistoryPricePartitionError, OSError, ValueError) as exc:
                 raise HistorySnapshotReadError("history training partition read failed") from exc
             finally:

@@ -43,10 +43,14 @@ class TomorrowTcnModel:
 def FitTomorrowTcn(
     features: np.ndarray, labels: np.ndarray, parameters: TcnFittingParameters,
     check: Callable[[], None], threads: int,
+    *, report: Callable[[int, int, int], None] | None = None,
 ) -> tuple[TomorrowTcnModel, FittedBinaryTcn]:
     if parameters.epochs != 10:
         raise ValueError("tomorrow_probability_v5_requires_10_epochs")
-    fitted = FitBinaryTcn(TrainingSampleMatrix(features, labels), parameters, min(threads, parameters.compute_threads), check)
+    fitted = FitBinaryTcn(
+        TrainingSampleMatrix(features, labels), parameters, min(threads, parameters.compute_threads),
+        check, report=report,
+    )
     return TomorrowTcnModel(
         tuple(fitted.means), tuple(fitted.scales), parameters.dropout,
         fitted.network.tensors(), parameters.architecture,

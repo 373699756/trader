@@ -46,9 +46,15 @@ def AlignTrainingFacts(
     rows: Iterable[HistoryTrainingRow],
     calendar: Sequence[date],
     listing_intervals: tuple[tuple[str, date, date | None], ...],
+    *,
+    start: date | None = None,
+    on_prefix_day: Callable[[date, int], None] | None = None,
 ) -> Generator[AlignedTrainingFact, None, None]:
-    """Preserve original target evidence alongside the aligned OHLCV sequence input."""
-    yield from _align(rows, calendar, listing_intervals, True, AlignedTrainingFact)
+    """Seed the leading session state before projecting source evidence and OHLCV inputs."""
+    yield from _align(
+        rows, calendar, listing_intervals, True, AlignedTrainingFact,
+        start=start, on_prefix_day=on_prefix_day,
+    )
 
 
 def _align(
@@ -57,6 +63,9 @@ def _align(
     listing_intervals: tuple[tuple[str, date, date | None], ...],
     require_ohlcv: bool,
     project: Callable[[HistoryTrainingRow | None, HistoryTrainingRow], _Projected],
+    *,
+    start: date | None = None,
+    on_prefix_day: Callable[[date, int], None] | None = None,
 ) -> Generator[_Projected, None, None]:
     """Keep absent sessions in each known stock's timeline without future filling.
 
@@ -82,7 +91,9 @@ def _align(
             if observed_row.code in observed:
                 raise ValueError("history_alignment_duplicate_row")
             observed[observed_row.code] = observed_row
-        for code in sorted(facts.keys() | observed.keys()):
+        prefix = start is not None and day < start
+        codes = facts.keys() | observed.keys()
+        for code in codes if prefix else sorted(codes):
             lifetime = lifetimes.get(code)
             if lifetime is not None and (day < lifetime[0] or (lifetime[1] is not None and day >= lifetime[1])):
                 previous.pop(code, None)
@@ -97,11 +108,12 @@ def _align(
                 aligned = None
             if aligned is not None:
                 previous[code] = aligned
-                point = _training_point(day, row.point, aligned)
             else:
                 previous.pop(code, None)
-                point = None
             facts[code] = row
+            if prefix:
+                continue
+            point = _training_point(day, row.point, aligned) if aligned is not None else None
             yield project(source, replace(
                 row,
                 point=point,
@@ -109,6 +121,8 @@ def _align(
                 if aligned is not None and aligned.kind == "estimated"
                 else row.cell_status,
             ))
+        if prefix and on_prefix_day is not None:
+            on_prefix_day(day, len(observed))
         current = next(groups, None)
     if current is not None:
         raise ValueError("history_alignment_row_outside_calendar")

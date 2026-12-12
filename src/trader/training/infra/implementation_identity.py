@@ -3,10 +3,11 @@
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
+from stat import S_ISREG
 from collections.abc import Iterable
 
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 
 _SHARED_INPUT = (
     "download/domain/history_control.py", "download/domain/history_revision.py",
@@ -29,6 +30,8 @@ _D25 = (
     "training/infra/d25/model_fields.py",
     "training/domain/d25_assessment.py", "training/infra/training_industry_metadata.py",
     "training/infra/d25/calibration.py", "training/infra/d25/labels.py", "training/infra/d25/model_document.py",
+    "training/infra/model_bundles/__init__.py", "training/infra/model_bundles/contracts.py",
+    "training/infra/model_bundles/profile_publication.py",
 )
 _D25_STANDARD = (
     "training/domain/profile_training.py", "training/application/profile_training.py",
@@ -56,29 +59,34 @@ def _digest(root: Path, files: Iterable[Path]) -> str:
     return digest.hexdigest()
 
 
-@lru_cache(maxsize=8)
-def LaneTrainingImplementationIdentity(strategy: Strategy, profile: ScoringProfileId) -> str:
-    """Hash the strategy/profile owner and the sources that affect its input or fitted model."""
+def _lane_sources(root: Path, strategy: Strategy, profile: ScoringProfileId) -> tuple[Path, ...]:
+    # Directory globs silently omit a source removed after its module was imported.
     if strategy not in {Strategy.TOMORROW, Strategy.D25}:
         raise ValueError("strategy_has_no_training_implementation")
-    root = Path(__file__).resolve().parents[2]
+    if profile not in SCORING_PROFILE_IDS:
+        raise ValueError("profile_has_no_training_implementation")
     dependencies = list(_SHARED_INPUT)
     if strategy is Strategy.TOMORROW:
         dependencies.extend(_TOMORROW)
+        dependencies.append(f"training/infra/tomorrow/{profile}/model.py")
         if profile in {"v2", "v3"}:
             dependencies.append("training/infra/tomorrow/tree.py")
+        if profile == "v5":
+            dependencies.append("training/infra/tomorrow/v5/samples.py")
     else:
         dependencies.extend(_D25)
-        dependencies.extend(
-            str(path.relative_to(root)) for path in (root / "training/infra/model_bundles").glob("*.py")
-        )
+        dependencies.append(f"training/infra/d25/{profile}/probability.py")
         if profile == "v1":
             dependencies.extend((
                 "recommendation/domain/market/v1/features.py", "training/application/learned_rank_training.py",
                 "training/domain/v1/training_plan.py", "training/infra/sample_schema.py",
+                "training/infra/d25/v1/model.py", "training/infra/d25/v1/samples.py", "training/infra/d25/v1/training.py",
             ))
         else:
             dependencies.extend(_D25_STANDARD)
+            dependencies.append(f"training/infra/d25/{profile}/contracts.py")
+            if profile == "v3":
+                dependencies.append("training/infra/d25/v3/fitting.py")
     if profile == "v1":
         dependencies.extend(_V1_SETTINGS)
     else:
@@ -93,8 +101,23 @@ def LaneTrainingImplementationIdentity(strategy: Strategy, profile: ScoringProfi
             dependencies.extend((
                 "recommendation/domain/market/history_alignment.py", "training/infra/history/aligned_training_rows.py",
             ))
-    lane = root / "training/infra" / strategy.value / profile
-    return _digest(root, [*(root / name for name in dependencies), *lane.glob("*.py")])
+    return tuple(root / name for name in dependencies)
+
+
+@lru_cache(maxsize=8)
+def LaneTrainingImplementationIdentity(strategy: Strategy, profile: ScoringProfileId) -> str:
+    """Hash the strategy/profile owner and the sources that affect its input or fitted model."""
+    root = Path(__file__).resolve().parents[2]
+    return _digest(root, _lane_sources(root, strategy, profile))
+
+
+def PrepareLaneTrainingImplementation(strategy: Strategy, profile: ScoringProfileId) -> None:
+    """Check required sources even on a later run in a process with a warm identity cache."""
+    root = Path(__file__).resolve().parents[2]
+    for path in _lane_sources(root, strategy, profile):
+        if not S_ISREG(path.stat().st_mode):
+            raise OSError("training_implementation_source_not_regular")
+    LaneTrainingImplementationIdentity(strategy, profile)
 
 
 @lru_cache(maxsize=1)
@@ -108,4 +131,4 @@ def TrainingImplementationIdentity() -> str:
     return _digest(root, (*files, *(root / name for name in _SHARED_INPUT)))
 
 
-__all__ = ["LaneTrainingImplementationIdentity", "TrainingImplementationIdentity"]
+__all__ = ["LaneTrainingImplementationIdentity", "PrepareLaneTrainingImplementation", "TrainingImplementationIdentity"]

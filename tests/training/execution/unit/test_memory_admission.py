@@ -10,7 +10,8 @@ from threading import Event
 import pytest
 
 from trader.training.infra.cpu_admission import TrainingCpuBudget
-from trader.training.infra.memory_admission import FittingMemoryCapacity, TrainingMemoryBudget
+from trader.training.infra.history import read_ahead
+from trader.training.infra.memory_admission import FittingMemoryCapacity, TrainingMemoryBudget, TrainingReadHeadroom
 
 RESOURCE_SETTINGS = TrainingResourceSettingsFixture()
 _GIB = 1024**3
@@ -55,6 +56,38 @@ def test_capacity_honors_mounted_controller_and_tightest_visible_parent(monkeypa
     })
     _memory_files(monkeypatch, files)
     assert FittingMemoryCapacity(RESOURCE_SETTINGS.memory) == _GIB // 2
+    assert TrainingReadHeadroom(RESOURCE_SETTINGS.memory) == _GIB // 2
+
+
+@pytest.mark.parametrize("available", (None, "MemAvailable: 2048 kB\n"))
+def test_prefetch_never_uses_the_minimum_fitting_reservation(monkeypatch, available):
+    files = {"/proc/self/cgroup": "", "/proc/self/mountinfo": ""}
+    if available is not None:
+        files["/proc/meminfo"] = available
+    _memory_files(monkeypatch, files)
+    assert TrainingReadHeadroom(RESOURCE_SETTINGS.memory) == 0
+
+
+def test_second_read_is_optional_but_cancellation_is_not(tmp_path, monkeypatch):
+    path = tmp_path / "prices.sqlite3"
+    path.write_bytes(b"input")
+    reads = []
+
+    def prefetch(_path, check):
+        reads.append("started")
+        check()
+        reads.append("finished")
+
+    monkeypatch.setattr(read_ahead, "PrefetchHistoryPricePages", prefetch)
+    limits = iter((1, 10, 0, 10, 10, 10))
+    monkeypatch.setattr(read_ahead, "TrainingReadHeadroom", lambda _: next(limits))
+    for seconds in (0, 2, 91, 0):
+        read_ahead.PrefetchTrainingHistory(
+            RESOURCE_SETTINGS.memory, lambda: False, path, clock=iter((0, seconds)).__next__,
+        )
+    assert reads == ["started", "started", "started", "finished"]
+    with pytest.raises(InterruptedError):
+        read_ahead.PrefetchTrainingHistory(RESOURCE_SETTINGS.memory, iter((False, True)).__next__, path)
 
 
 @pytest.mark.parametrize("limit,expected", (("max", 3 * _GIB), (str(2 * _GIB), _GIB // 2), ("0", 1)))

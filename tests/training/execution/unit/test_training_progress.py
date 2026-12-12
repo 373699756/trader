@@ -127,11 +127,22 @@ def test_validation_is_an_actual_running_phase_after_all_models_are_fitted(capsy
     output.publish(update)
     lines = _compact(capsys.readouterr().err).splitlines()
     assert len(lines) == 1 and "明日·验证 00:00:00 | 处理中 | 验证 0/ 100行" in lines[0]
+    assert "有效模型 3" in lines[0]
     output._emit_heartbeat(36)
     assert "明日·验证 00:00:30 | 等待 | 验证 0/ 100行" in _compact(capsys.readouterr().err)
     clock.now = 12
     output.publish(replace(update, state="completed", validation=TrainingValidationProgress(100, 100)))
     assert "明日·验证 00:00:06 | 完成 | 验证 100/ 100行" in _compact(capsys.readouterr().err)
+
+
+def test_tomorrow_evaluation_reports_rows_without_inventing_a_model_count(capsys):
+    output = TrainingProgressPrinter(monotonic=_MutableClock(), command_label="train·V5")
+    output.publish(TrainingProgress(
+        "model_evaluation", "completed", 1, 1, strategy=Strategy.TOMORROW,
+        validation=TrainingValidationProgress(100, 100),
+    ))
+    line = _compact(capsys.readouterr().err)
+    assert "验证 100/ 100行" in line and "有效模型" not in line
 
 
 def test_each_validation_head_and_original_stage_starts_its_own_clock_without_batch_flooding(capsys) -> None:

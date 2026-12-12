@@ -14,6 +14,7 @@ from trader.download.domain.history_revision import HistoryTrainingRow
 from trader.download.domain.baostock_daily import BaoStockCalendar
 from trader.training.application.tomorrow_training import ProductionTrainingWindow
 from trader.training.application.training_progress import (
+    TrainingAlignmentProgress,
     TrainingProgress,
     TrainingSampleDiagnostics,
     TrainingSampleProgress,
@@ -189,6 +190,31 @@ def test_shared_progress_keeps_waiting_sample_visible_without_overwriting_fit(ca
     output._emit_heartbeat(36)
     text = "".join(line.strip() for line in capsys.readouterr().err.splitlines())
     assert "拟合" in text and "未推进 00:00:30" in text and "共享扫描" not in text
+
+
+def test_tomorrow_alignment_advances_the_heartbeat_without_advancing_the_sample_window(capsys):
+    clock = [0.0]
+    output = TrainingProgressPrinter(monotonic=lambda: clock[0], command_label="train·V5")
+    sample = TrainingSampleProgress(0, 173, 0, alignment=TrainingAlignmentProgress(0, 1827, 0))
+    event = TrainingProgress(
+        "history_conversion", "started", 0, 173, strategy=Strategy.TOMORROW, sample_progress=sample,
+    )
+    output.publish(event)
+    capsys.readouterr()
+    clock[0] = 29
+    aligned = TrainingAlignmentProgress(1529, 1827, 5000000, date(2024, 12, 31))
+    output.publish(replace(event, state="running", sample_progress=replace(sample, alignment=aligned)))
+    text = "".join(line.strip() for line in capsys.readouterr().err.splitlines())
+    assert "前置对齐 1529/1827交易日" in text and "截至2024-12-31 已读5000000行" in text
+    assert "本档输入处理 0/173交易日" in text and "等待本档窗口" not in text
+    output._emit_heartbeat(59)
+    assert "未推进 00:00:30" in "".join(line.strip() for line in capsys.readouterr().err.splitlines())
+    clock[0] = 64
+    output.publish(replace(
+        event, state="running", completed_units=1, sample_progress=TrainingSampleProgress(1, 173, 10, 10),
+    ))
+    text = "".join(line.strip() for line in capsys.readouterr().err.splitlines())
+    assert "前置对齐" not in text and "本档输入处理 1/173交易日" in text and "预热输入 10行" in text
 
 
 def test_same_day_rows_are_progress_and_unfinished_percentage_never_rounds_to_100(capsys):

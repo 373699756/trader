@@ -8,7 +8,7 @@ from trader.recommendation.domain.market.history_alignment import AlignMarketSes
 from trader.recommendation.domain.market.v5.features import CalculatePriceVolumeSequence, PriceVolumePoint
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
-from trader.training.infra.history.aligned_training_rows import AlignTrainingRows
+from trader.training.infra.history.aligned_training_rows import AlignTrainingFacts, AlignTrainingRows
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 from trader.training.infra.sample_builder import _finalize_sample_day, _PendingSample
 
@@ -63,6 +63,27 @@ def test_training_alignment_does_not_compress_missing_stock_sessions():
     assert stock[2].point.qfq_close_price == 12
     with pytest.raises(ValueError, match="source_day_missing"):
         tuple(AlignTrainingRows((rows[0], rows[-1]), days))
+
+
+def test_v5_prefix_preserves_valuation_missing_sources_and_listing_boundaries():
+    days = tuple(date(2026, 10, 19) + timedelta(days=n) for n in range(5))
+    rows = tuple(
+        HistoryTrainingRow(code, day, "main", None, HistoryTrainingPoint(day, 10.0, 50.0, 10.0, 11.0, 9.0, 5.0), "complete")
+        for index, day in enumerate(days)
+        for code in ("600001", "600002", "600003")
+        if code != "600001" or index == 0
+    )
+    intervals = (("600003", days[0], days[1]),)
+    expected = tuple(fact for fact in AlignTrainingFacts(rows, days, intervals) if fact.aligned.trade_date >= days[3])
+    prefix = []
+    actual = tuple(AlignTrainingFacts(
+        rows, days, intervals, start=days[3], on_prefix_day=lambda day, count: prefix.append((day, count)),
+    ))
+    assert actual == expected
+    assert prefix == [(days[0], 3), (days[1], 2), (days[2], 2)]
+    assert actual[0].source is None and actual[0].aligned.point.qfq_close_price == 10.0
+    with pytest.raises(ValueError, match="source_day_missing"):
+        tuple(AlignTrainingFacts((r for r in rows if r.trade_date != days[1]), days, intervals, start=days[3]))
 
 
 def test_v5_zero_flow_session_has_a_real_position_in_the_sequence():

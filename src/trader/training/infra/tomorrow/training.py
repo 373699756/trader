@@ -45,6 +45,8 @@ from trader.recommendation.domain.scoring.profile_identity import (
 )
 from trader.training.application.resources import TrainingMemoryAdmissionPort
 from trader.training.application.training_progress import (
+    TrainingAlignmentProgress,
+    TrainingFitDetail,
     TrainingProgress,
     TrainingProgressState,
     TrainingStage,
@@ -188,12 +190,15 @@ class TomorrowHistoryInput:
 
 def OpenTomorrowHistoryInput(
     root: Path, *, sqlite_policy: SQLiteIoPolicy, load_snapshot: PublishedHistoryLoaderPort = LoadPublishedHistorySnapshot,
+    prefetch_training_file: Callable[[Path], None] | None = None,
 ) -> TomorrowHistoryInput:
     try:
         state = load_snapshot(root, sqlite_policy=sqlite_policy)
     except HistorySnapshotInspectionError as exc:
         raise RuntimeError("history_manifest_unavailable") from exc
-    return TomorrowHistoryInput(state, HistorySnapshotReader(root, sqlite_policy=sqlite_policy))
+    return TomorrowHistoryInput(state, HistorySnapshotReader(
+        root, sqlite_policy=sqlite_policy, prefetch_training_file=prefetch_training_file,
+    ))
 
 
 class TomorrowTrainerPort(Protocol):
@@ -401,19 +406,19 @@ def _label(
 def _input_days(
     rows: Iterable[HistoryTrainingRow], calendar: tuple[date, ...], start: date, sequence: bool,
     listing_intervals: tuple[tuple[str, date, date | None], ...], check: Callable[[], None],
+    on_prefix_day: Callable[[date, int], None],
 ) -> Iterable[tuple[date, dict[str, HistoryTrainingRow], tuple[HistoryTrainingRow, ...]]]:
     if sequence:
-        aligned = AlignTrainingFacts(rows, calendar, listing_intervals)
+        aligned = AlignTrainingFacts(rows, calendar, listing_intervals, start=start, on_prefix_day=on_prefix_day)
         for day, facts in groupby(aligned, key=lambda fact: fact.aligned.trade_date):
             check()
-            if day >= start:
-                source = {}
-                points = []
-                for fact in facts:
-                    if fact.source is not None:
-                        source[fact.source.code] = fact.source
-                    points.append(fact.aligned)
-                yield day, source, tuple(points)
+            source = {}
+            points = []
+            for fact in facts:
+                if fact.source is not None:
+                    source[fact.source.code] = fact.source
+                points.append(fact.aligned)
+            yield day, source, tuple(points)
     else:
         for day, stock_rows in groupby(rows, key=lambda row: row.trade_date):
             source = {}
@@ -437,25 +442,43 @@ def _collect_samples(
     listing_intervals: tuple[tuple[str, date, date | None], ...] = (),
     progress: Callable[[TrainingProgress], None] | None = None,
 ) -> _Samples:
-    def report(state: TrainingProgressState, phase: Literal["warmup", "generation"]) -> None:
+    def report(
+        state: TrainingProgressState, phase: Literal["warmup", "generation"],
+        alignment: TrainingAlignmentProgress | None = None,
+    ) -> None:
         if progress is not None:
             sample_progress = TrainingSampleProgress(
-                read_days, len(calendar), processed_rows, warmup_rows, phase, pending,
+                read_days, len(calendar), processed_rows, warmup_rows, phase, pending, alignment=alignment,
             )
             progress(TrainingProgress(
                 "history_conversion", state, read_days, len(calendar), written,
                 Strategy.TOMORROW, sample_progress=sample_progress,
             ))
 
+    read_dates = alignment_calendar or calendar
+    prefix_total = sum(day < calendar[0] for day in read_dates) if warmup and progress is not None else 0
+    prefix_days = prefix_rows = 0
+
+    def on_prefix_day(day: date, row_count: int) -> None:
+        nonlocal prefix_days, prefix_rows
+        check()
+        if progress is not None:
+            prefix_days += 1
+            prefix_rows += row_count
+            report("running", "warmup", TrainingAlignmentProgress(prefix_days, prefix_total, prefix_rows, day))
+
     read_days = processed_rows = warmup_rows = 0
     written = pending = missing_features = 0
-    report("started", "warmup" if warmup else "generation")
+    report(
+        "started", "warmup" if warmup else "generation",
+        TrainingAlignmentProgress(0, prefix_total, 0) if prefix_total else None,
+    )
     columns = TomorrowFeatureNames("v5") if warmup else TOMORROW_FEATURE_NAMES
     features = np.empty((cap, len(columns)), dtype=np.float32 if warmup else np.float64)
     labels: _FloatArray = np.empty(cap, dtype=np.float64)
     codes: _IntArray = np.empty(cap, dtype=np.int64)
     boards: _IntArray = np.empty(cap, dtype=np.int64)
-    grouped = iter(_input_days(rows, alignment_calendar or calendar, calendar[0], bool(warmup), listing_intervals, check))
+    grouped = iter(_input_days(rows, read_dates, calendar[0], bool(warmup), listing_intervals, check, on_prefix_day))
     group = next(grouped, None)
     previous: tuple[HistoryTrainingRow, ...] = ()
     previous_aligned: tuple[HistoryTrainingRow, ...] = ()
@@ -590,6 +613,7 @@ def _rank_rows(samples: _Samples, start: int, end: int) -> DailyBinaryRankRows:
 def _fit_head(
     samples: _Samples, fitting: tuple[int, int], early: tuple[int, int],
     settings: TomorrowFitSettings, check: Callable[[], None], threads: int,
+    progress: _Progress, stage: Literal["model_fit", "final_model_refit"],
 ) -> _FittedHead:
     parameters = settings.parameters
     if settings.profile == "v3":
@@ -609,7 +633,13 @@ def _fit_head(
         linear = FitTomorrowLogistic(features, labels, parameters.l2_penalty, check)
         return _FittedHead(lambda values: TomorrowLogisticScores(linear, values), logistic=linear)
 
-    model, fitted = FitTomorrowTcn(features, labels, parameters, check, threads)
+    def report(epoch: int, completed: int, total: int) -> None:
+        detail = TrainingFitDetail("full_market", len(labels), "training", epoch, parameters.epochs, completed, total)
+        progress.publish(TrainingProgress(stage, "running", 0, 1, strategy=Strategy.TOMORROW, fit_detail=detail))
+
+    model, fitted = FitTomorrowTcn(
+        features, labels, parameters, check, threads, report=report if progress.notify is not None else None,
+    )
     return _FittedHead(fitted.logits, tcn=model)
 
 
@@ -698,7 +728,9 @@ def _train(
     diagnosis = _partitions(samples, dates, assessment_begin - dates.embargo, dates.calibration)
     production = _partitions(samples, dates, end, PRODUCTION_CALIBRATION_DAYS)
     _require_window(samples, assessment_begin, end, "assessment", "tomorrow_assessment_dates_incomplete")
-    fitted = _fit_head(samples, diagnosis.fitting, diagnosis.early, request.settings, check, threads)
+    fitted = _fit_head(
+        samples, diagnosis.fitting, diagnosis.early, request.settings, check, threads, progress, "model_fit",
+    )
     progress.stage("model_fit", "completed")
     progress.stage("model_calibration", "started")
     diagnostic_calibration = _calibrate(samples, fitted, diagnosis.calibration, check, request.profile, "诊断")
@@ -734,7 +766,9 @@ def _train(
     del fitted
     check()
     progress.stage("final_model_refit", "started")
-    fitted = _fit_head(samples, production.fitting, production.early, request.settings, check, threads)
+    fitted = _fit_head(
+        samples, production.fitting, production.early, request.settings, check, threads, progress, "final_model_refit",
+    )
     calibration = _calibrate(samples, fitted, production.calibration, check, request.profile, "生产")
     progress.stage("final_model_refit", "completed")
     fitted_dates = signal_dates[slice(*production.fitting)]

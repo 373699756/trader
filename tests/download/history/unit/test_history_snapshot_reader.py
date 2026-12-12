@@ -98,11 +98,16 @@ def test_training_stream_releases_pages_after_each_annual_file(
 
     monkeypatch.setattr(HistoryPricePartition, "iter_training_rows", consuming)
     monkeypatch.setattr(HistoryPricePartition, "release_read_pages", releasing)
-    rows = tuple(HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).iter_training_rows(
-        snapshot, dates, ("600001",), industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)),
-    ))
+    reads = []
+    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture(), prefetch_training_file=reads.append)
+    industry = CurrentIndustrySnapshotFixture(("600001",))
+    rows = tuple(reader.iter_training_rows(snapshot, dates, ("600001",), industry_snapshot=industry))
     assert len(rows) == 2
     assert events == list(expected_events)
+    assert not reads
+    assert tuple(reader.iter_training_rows(snapshot, dates, ("600001",), industry_snapshot=industry)) == rows
+    assert reads == ([tmp_path / snapshot.partitions[0].relative_path] if dates[0].year == dates[1].year else [])
+    assert events == list(expected_events) * 2
 
 
 def test_training_stream_early_close_releases_open_annual_file(tmp_path: Path, monkeypatch) -> None:
@@ -116,12 +121,18 @@ def test_training_stream_early_close_releases_open_annual_file(tmp_path: Path, m
         release(self)
 
     monkeypatch.setattr(HistoryPricePartition, "release_read_pages", releasing)
-    stream = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).iter_training_rows(
-        snapshot, dates, ("600001",), industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)),
-    )
+    def cancel(_path):
+        raise InterruptedError("training_cancelled")
+
+    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture(), prefetch_training_file=cancel)
+    industry = CurrentIndustrySnapshotFixture(("600001",))
+    stream = reader.iter_training_rows(snapshot, dates, ("600001",), industry_snapshot=industry)
     assert next(stream).trade_date == dates[0]
     stream.close()
     assert released == [8]
+    with pytest.raises(InterruptedError, match="training_cancelled"):
+        next(reader.iter_training_rows(snapshot, dates, ("600001",), industry_snapshot=industry))
+    assert released == [8, 8]
 
 
 def test_training_stream_reports_invalid_projected_field_as_snapshot_error(tmp_path: Path) -> None:

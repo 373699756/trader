@@ -354,11 +354,13 @@ def ExecuteSelectedTraining(
 
     scoring_profiles = ParseProfileSelection(",".join(scoring_profiles))
     prediction_targets = LoadPredictionTargets(runtime.strategy_config_path)
-    resources = LoadTrainingResourceSettings(runtime.project_root, runtime.disk_medium or DiskProbe().inspect(runtime.data_paths.root).kind)
+    medium = runtime.disk_medium or DiskProbe().inspect(runtime.data_paths.root).kind
+    resources = LoadTrainingResourceSettings(runtime.project_root, medium)
     cpu_budget = TrainingCpuBudget(AvailableTrainingCpus(), resources.cpu)
     ConfigureTrainingResources(cpu_budget.native_threads)
 
     from trader.training.entrypoints.selected_training import RunSelectedTraining
+    from trader.training.infra.history.read_ahead import PrefetchTrainingHistory
     from trader.training.infra.selected_training import ResolveTrainingLocations, SelectedTrainingAdapter
     from trader.training.infra.tomorrow.training import TrainTomorrowProbability
     from trader.training.infra.memory_admission import FittingMemoryCapacity, TrainingMemoryBudget
@@ -381,6 +383,7 @@ def ExecuteSelectedTraining(
         prepare_training=partial(SelectedTrainingAdapter, sqlite_policy=sqlite_policy,
                                  load_industry_snapshot=industry_reader, clock=ShanghaiClock(_utc_now).now,
                                  prediction_targets=prediction_targets,
+                                 prefetch_history=partial(PrefetchTrainingHistory, resources.memory) if medium == "hdd" else None,
                                  train_tomorrow=TrainTomorrowProbability),
         load_expectation=HistoryTrainingExpectationReader(
             industry_reader, partial(LoadD25TrainingSettings, runtime.project_root), lambda: cpu_budget.profile_threads,

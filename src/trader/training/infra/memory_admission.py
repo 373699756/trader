@@ -42,14 +42,28 @@ class TrainingMemoryBudget:
                 self._condition.notify_all()
 
 
-def FittingMemoryCapacity(settings: TrainingMemorySettings) -> int:
-    capacity = settings.maximum_bytes
+def _available_memory() -> int | None:
     try:
         lines = Path("/proc/meminfo").read_text(encoding="ascii").splitlines()
-        available = next(int(line.split()[1]) * 1024 for line in lines if line.startswith("MemAvailable:"))
-        capacity = min(capacity, max(settings.minimum_available_bytes, available - settings.reserve_bytes))
+        return next(int(line.split()[1]) * 1024 for line in lines if line.startswith("MemAvailable:"))
     except (OSError, ValueError, StopIteration):
-        pass
+        return None
+
+
+def TrainingReadHeadroom(settings: TrainingMemorySettings) -> int:
+    """Use only measured spare memory for optional file pages, without the fitting floor."""
+    available = _available_memory()
+    if available is None:
+        return 0
+    remaining = min((available, *_cgroup_headroom()))
+    return min(settings.maximum_bytes, max(0, remaining - settings.reserve_bytes))
+
+
+def FittingMemoryCapacity(settings: TrainingMemorySettings) -> int:
+    capacity = settings.maximum_bytes
+    available = _available_memory()
+    if available is not None:
+        capacity = min(capacity, max(settings.minimum_available_bytes, available - settings.reserve_bytes))
     for remaining in _cgroup_headroom():
         capacity = min(capacity, max(1, remaining - settings.reserve_bytes))
     return capacity

@@ -19,6 +19,7 @@ from trader.infra.shutdown import ShutdownStep
 from trader.infra.signal_cancellation import ManualCancellationScope
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.training_progress import (
+    TrainingAlignmentProgress,
     TrainingProgress,
     TrainingStage,
     TrainingFitPhase,
@@ -301,7 +302,12 @@ class TrainingProgressPrinter:
     def _count(self, progress: TrainingProgress) -> str:
         if progress.sample_progress is not None:
             value = progress.sample_progress
-            return "本档输入处理 " + _day_count(value)
+            window = "本档输入处理 " + _day_count(value)
+            alignment = value.alignment
+            if alignment is not None:
+                through = f" 截至{alignment.last_date}" if alignment.last_date is not None else ""
+                return f"前置对齐 {_day_count(alignment)}{through} 已读{alignment.processed_rows}行；{window}"
+            return window
         validation = progress.validation
         if validation is not None:
             return f"验证 {validation.completed_rows:>7}/{validation.total_rows:>7}行"
@@ -367,7 +373,7 @@ class TrainingProgressPrinter:
                                 stage_width=36)
         details = [self._count(progress)]
         sample = progress.sample_progress
-        if sample is not None:
+        if sample is not None and sample.alignment is None:
             if self._input_progress is not None:
                 details.append(f"共享扫描 {_day_count(self._input_progress)} {self._input_progress.processed_rows}行")
             details.append("等待本档窗口" if sample.processed_rows == 0 else "预热" if sample.phase == "warmup" else "生成")
@@ -389,9 +395,9 @@ class TrainingProgressPrinter:
                     details.append(f"D25标签缺失{diagnostic.missing_d25}")
             if progress.state == "completed" and sample.completed_days < sample.total_days:
                 details.append(f"输入缺日 {sample.total_days - sample.completed_days}")
-        elif progress.stage == "history_conversion":
+        elif sample is None and progress.stage == "history_conversion":
             details.append(f"生成 {progress.produced_units}样本行")
-        if progress.validation is not None:
+        if progress.validation is not None and progress.stage != "model_evaluation":
             details.append(f"有效模型 {progress.produced_units}")
         elif progress.stage == "sample_cache" and progress.state == "completed":
             details.append("复用完整样本" if progress.produced_units else "需要生成样本")
@@ -424,7 +430,7 @@ def _write_line(line: str) -> None:
     sys.stderr.flush()
 
 
-def _day_count(value: TrainingSampleProgress) -> str:
+def _day_count(value: TrainingSampleProgress | TrainingAlignmentProgress) -> str:
     if value.total_days == 0:
         return "交易日总量未知"
     # Avoid rounding an unfinished large window up to 100.0%.
@@ -445,6 +451,16 @@ def _fit_counts_position(progress: TrainingProgress) -> tuple[int, int, int] | N
     return None if counts is None else (counts.processed, counts.fitted, counts.skipped)
 
 
+def _sample_position(sample: TrainingSampleProgress | None) -> tuple[int, int, int, int] | None:
+    if sample is None:
+        return None
+    alignment = sample.alignment
+    return (
+        sample.completed_days, sample.processed_rows,
+        alignment.completed_days if alignment else 0, alignment.processed_rows if alignment else 0,
+    )
+
+
 def _has_advanced(previous: TrainingProgress | None, current: TrainingProgress) -> bool:
     if previous is None:
         return True
@@ -455,8 +471,7 @@ def _has_advanced(previous: TrainingProgress | None, current: TrainingProgress) 
         != (None if current.validation is None else current.validation.completed_rows)
         or _fit_position(previous.fit_detail) != _fit_position(current.fit_detail)
         or _fit_counts_position(previous) != _fit_counts_position(current)
-        or (None if previous.sample_progress is None else (previous.sample_progress.processed_rows, previous.sample_progress.completed_days))
-        != (None if current.sample_progress is None else (current.sample_progress.processed_rows, current.sample_progress.completed_days))
+        or _sample_position(previous.sample_progress) != _sample_position(current.sample_progress)
         or current.state == "completed" and previous.state != "completed"
     )
 

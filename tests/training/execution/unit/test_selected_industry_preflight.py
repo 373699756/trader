@@ -39,6 +39,7 @@ from trader.training.infra import selected_training
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.execution_timing import TrainingExecutionMeasurements
 from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
+from trader.training.infra.implementation_identity import LaneTrainingImplementationIdentity
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 
 from trader.training.infra.selected_training import SelectedTrainingAdapter, SelectedTrainingRequest
@@ -253,6 +254,50 @@ def test_selected_profiles_freeze_one_clock_and_current_industry_load_for_the_ru
     assert tuple(member.code for member in adopted[0].members) == ("000001",)
 
 
+def test_d25_source_moved_during_tomorrow_is_pinned_until_the_next_run(tmp_path, monkeypatch):
+    request = _request(tmp_path, industry=True)
+    source = _ROOT / "src/trader/training/infra/d25/v1/probability.py"
+    moved = False
+    original_stat, original_read = Path.stat, Path.read_bytes
+
+    def stat(path, **kwargs):
+        if path == source and moved:
+            raise FileNotFoundError(2, "fixture source moved", str(path))
+        return original_stat(path, **kwargs)
+
+    def read(path):
+        if path == source:
+            path.stat()
+        return original_read(path)
+
+    def fit_tomorrow(*_args, **_kwargs):
+        nonlocal moved
+        assert not moved
+        moved = True
+        return ()
+
+    adapter = SelectedTrainingAdapter(
+        request, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _: _CURRENT_INDUSTRY,
+        clock=lambda: _CURRENT_INDUSTRY.observed_at, train_tomorrow=fit_tomorrow,
+        prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path),
+    )
+    monkeypatch.setattr(Path, "stat", stat)
+    monkeypatch.setattr(Path, "read_bytes", read)
+    LaneTrainingImplementationIdentity.cache_clear()
+    try:
+        with adapter.open():
+            assert moved and LaneTrainingImplementationIdentity(Strategy.D25, "v1")
+        reason = "d25_v1_implementation_source_missing"
+        with pytest.raises(RuntimeError, match=reason) as failure, adapter.open():
+            pytest.fail("missing D25 source must stop before Tomorrow fitting")
+        assert isinstance(failure.value.__cause__, FileNotFoundError)
+        for strategy in (Strategy.TOMORROW, Strategy.D25):
+            attempt = ReadTrainingAttempt(request.paths.models, "v1", strategy)
+            assert attempt.status == "failed" and attempt.reason == reason and attempt.source_cutoff is None
+    finally:
+        LaneTrainingImplementationIdentity.cache_clear()
+
+
 def test_tomorrow_can_read_the_published_prices_before_d25_checks_industry(tmp_path, monkeypatch):
     progresses = (_RecordingProgress(), _RecordingProgress())
     request = replace(_request(tmp_path, industry=False), profiles=("v1", "v3"), progresses=progresses)
@@ -391,9 +436,17 @@ def test_final_failure_reason_keeps_the_original_failure_time(tmp_path):
 
 @pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
 @pytest.mark.parametrize("sealed", (True, False))
-def test_selected_strategy_reads_only_its_own_inputs(tmp_path, strategy, sealed):
+def test_selected_strategy_reads_only_its_own_inputs(tmp_path, strategy, sealed, monkeypatch):
     progress_output = _RecordingProgress()
     request = replace(_request(tmp_path, industry=False), progresses=(progress_output,), strategy=strategy)
+    prepared = []
+    prepare = selected_training.PrepareLaneTrainingImplementation
+
+    def prepare_selected(head, profile):
+        prepared.append((head, profile))
+        prepare(head, profile)
+
+    monkeypatch.setattr(selected_training, "PrepareLaneTrainingImplementation", prepare_selected)
     if not sealed:
         (request.paths.history / "catalog.sqlite3.sha256").unlink()
     opened = []
@@ -430,6 +483,7 @@ def test_selected_strategy_reads_only_its_own_inputs(tmp_path, strategy, sealed)
             assert not any(event.stage == "model_fit" for event in progress_output.events)
             return
         run = TrainSelectedProfiles(adapter, executor)
+    assert prepared == [(strategy, "v1")]
     assert opened == (["tomorrow"] if strategy is Strategy.TOMORROW else ["industry"])
     if strategy is Strategy.TOMORROW:
         assert tuple(head.profile for head in run.tomorrow_probability) == request.profiles
