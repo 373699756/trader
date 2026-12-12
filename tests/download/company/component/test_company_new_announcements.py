@@ -740,8 +740,11 @@ def test_raw_quota_rejection_reports_the_reservation_before_network_dispatch(tmp
     assert str(tmp_path) not in line
 
 
-@pytest.mark.parametrize("failure", ("temporary", "repeated", "unavailable", "directory_timeout", "directory_599"))
-def test_same_round_document_and_directory_cooldowns_keep_other_work_and_clear_recovered_errors(tmp_path, failure):
+@pytest.mark.parametrize(("failure", "delay"), (
+    ("temporary", 900.0), ("repeated", 5.0), ("unavailable", 900.0),
+    ("directory_timeout", 900.0), ("directory_599", 5.0),
+))
+def test_same_round_document_and_directory_cooldowns_keep_other_work_and_clear_recovered_errors(tmp_path, failure, delay):
     from trader.download.domain.company_evidence import CompanySourceFailure
 
     runtime, _, _, _ = BuildCompanyRuntime(tmp_path)
@@ -775,17 +778,33 @@ def test_same_round_document_and_directory_cooldowns_keep_other_work_and_clear_r
             rows = (item,) if partition.start <= item.published_at.date() <= partition.end else ()
             return DisclosurePage(rows, len(rows), False)
 
-    config = CompanySyncConfigurationFixture()
+    config = replace(CompanySyncConfigurationFixture(), document_transient_retry_seconds=delay)
     policies = BuildCompanyDocumentPolicies(config, "ocr-test", text_identity="text-test")
-    producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, Source(), scope,
-        sqlite_policy=SQLitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash, configuration=config,
-        policies=policies, wall_clock=lambda: scope.cutoff + timedelta(seconds=clock[0]))
+
     def sleep(seconds):
-        assert pages and downloads
+        assert delay == 5 and pages and downloads
         clock[0] += seconds
         assert clock[0] <= 5 * config.document_transient_retry_seconds
-    result = RunCompanySyncRound(runtime.journal, (producer,), scope, CompanySyncBudget(None, None, None, float("inf")),
-        monotonic=lambda: clock[0], cancel_requested=lambda: False, sleeper=sleep, transient_retry_seconds=config.document_transient_retry_seconds)
+
+    def run():
+        producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, Source(), scope,
+            sqlite_policy=SQLitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash, configuration=config,
+            policies=policies, wall_clock=lambda: scope.cutoff + timedelta(seconds=clock[0]))
+        return RunCompanySyncRound(runtime.journal, (producer,), scope, CompanySyncBudget(None, None, None, float("inf")),
+            monotonic=lambda: clock[0], cancel_requested=lambda: False, sleeper=sleep, transient_retry_seconds=delay)
+
+    result = run()
+    if failure in ("temporary", "directory_timeout"):
+        original = result.round_id
+        assert result.needs_retry and clock[0] == 0 and downloads == [0] and len(pages) == 2
+        assert result.families[0].result.retry_after_seconds == delay
+        clock[0] = delay / 2
+        early = run()
+        assert early.round_id == original and early.families[0].result.retry_after_seconds == delay / 2
+        assert downloads == [0] and len(pages) == 2
+        clock[0] = delay
+        result = run()
+        assert result.round_id == original
     family, = result.families
     with SQLiteSession(runtime.material.path) as connection:
         checked = connection.run("SELECT body_checked FROM disclosures WHERE source_key=?", (item.identity,)).require_one()[0]

@@ -3,10 +3,20 @@
 from dataclasses import replace
 from datetime import timedelta
 
+import pytest
+
+from tests.helpers.download.company.announcement_material import CommitAnnouncement, DISCLOSURE_DETAIL
 from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
-from trader.download.domain.company_evidence import Disclosure, DisclosurePage, DisclosurePartition
+from tests.helpers.download.configuration import CompanySyncConfigurationFixture
+from trader.download.application.company_financial_producer import BuildCompanyFinancialRoundQuery
+from trader.download.domain.company_document_demand import IsCompanyResearchNotice
+from trader.download.domain.company_evidence import (
+    BuildCompanyDocumentPolicies, CompanySourceFailure, Disclosure, DisclosurePage, DisclosurePartition,
+)
 from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily
+from trader.download.infra.company_sync_producers import CompanyAnnouncementProducer
+from trader.download.infra.company_sync_runtime import _FieldProducer
 from trader.infra.sqlite_connection import SQLiteSession
 
 
@@ -55,6 +65,138 @@ def test_latest_refresh_uses_new_same_day_cutoff_and_keeps_backfill_cursor(tmp_p
             return page
 
         monkeypatch.setattr(runtime._official_source, "fetch", fetch)
-        runtime.run(SYNC_SCOPE.codes, following_day.scope.cutoff, budget, monotonic=lambda: 0,
-                    cancel_requested=lambda: False)
+        fill = runtime.run(SYNC_SCOPE.codes, following_day.scope.cutoff + timedelta(minutes=1), budget,
+                           monotonic=lambda: 0, cancel_requested=lambda: False)
         assert resumed == [2] and runtime.material.pending_partitions(window) == ()
+        assert fill.inputs_settled and fill.partial_evidence and not fill.needs_retry
+
+
+@pytest.mark.parametrize("title", (
+    "关于回购公司股份进展暨股东减持计划的公告",
+    "关于首次回购公司股份的更正公告",
+    "关于终止回购股份方案的公告",
+    "关于解除违规担保的公告",
+    "关于签订重大合同及诉讼事项的公告",
+))
+def test_mixed_or_uncertain_titles_never_move_to_research(title):
+    assert not IsCompanyResearchNotice(title)
+
+
+def test_research_notice_stays_required_when_scored_or_linked(tmp_path):
+    runtime, _, _, requests = BuildCompanyRuntime(tmp_path)
+    scope = SYNC_SCOPE
+    runtime.initialize(scope.codes, scope.cutoff)
+    config = CompanySyncConfigurationFixture()
+    notice = Disclosure("cninfo", "repurchase", scope.codes, "关于首次回购公司股份的公告",
+                        scope.cutoff, "https://example.test/repurchase.pdf", "a" * 64)
+    runtime.material.register_disclosures((notice,))
+
+    def candidate(defer):
+        producer = CompanyAnnouncementProducer(
+            runtime.inputs, runtime.material, runtime._official_source, scope, sqlite_policy=runtime._sqlite_policy,
+            extraction_hash=runtime.facts.extraction_hash, configuration=config,
+            policies=BuildCompanyDocumentPolicies(config, "ocr", text_identity="text"),
+            wall_clock=lambda: scope.cutoff, latest_only=True, defer_research=defer,
+        )
+        producer.freeze_latest_window(scope)
+        return producer._new_document(scope, priority_only=False, prefer_unlock=False)
+
+    assert candidate(False) == notice and candidate(True) is None
+    with SQLiteSession(runtime.material.path) as raw:
+        raw.run("INSERT INTO document_announcement_numbers "
+                "SELECT id,record_hash,?,'2026-01',0,'number-rule' FROM disclosures WHERE source_key=?",
+                (b"x" * 32, notice.identity))
+    assert candidate(True) == notice
+    assert not requests
+
+
+def test_latest_only_postpones_research_and_fill_still_requires_it(tmp_path, monkeypatch):
+    runtime, reader, transport, requests = BuildCompanyRuntime(tmp_path)
+    scope = SYNC_SCOPE
+    runtime._document_configuration = CompanySyncConfigurationFixture()
+    runtime._document_policies = BuildCompanyDocumentPolicies(runtime._document_configuration, "ocr", text_identity="text")
+    runtime._wall_clock = lambda: scope.cutoff
+    runtime._defer_research = True
+    notice = Disclosure("cninfo", "repurchase", scope.codes, "关于首次回购公司股份的公告",
+                        scope.cutoff, "https://example.test/repurchase.pdf", "a" * 64)
+    original_fetch = runtime._official_source.fetch
+
+    def fetch(partition, *, order):
+        original_fetch(partition, order=order)
+        rows = (notice,) if partition.end == scope.cutoff.date() else ()
+        return DisclosurePage(rows, len(rows), False)
+
+    def sync(latest):
+        return runtime.run(scope.codes, scope.cutoff, CompanySyncBudget(None, None, None, float("inf")),
+                           monotonic=lambda: 0, cancel_requested=lambda: False, latest_only=latest)
+
+    monkeypatch.setattr(runtime._official_source, "fetch", fetch)
+    with transport:
+        runtime.initialize(scope.codes, scope.cutoff)
+        result = sync(True)
+        assert result.partial_evidence and result.inputs_settled
+        assert not result.needs_retry and not result.business_complete
+        announcement = next(item for item in result.families if item.family is CompanySyncFamily.ANNOUNCEMENTS)
+        assert "research_material_deferred" in announcement.result.gaps
+        assert reader.read(scope.codes)[0].pending_document_count == 1
+        assert runtime.material.pending_registered_documents(scope.codes, scope.cutoff) == 1
+        previous = len(requests)
+        assert not sync(True).needs_retry and len(requests) == previous
+        # A real body failure during fill must remain actionable even after queue traversal.
+        calls = []
+
+        def denied(item, *, attempt_limit):
+            calls.append(item.identity)
+            raise CompanySourceFailure("access_denied")
+
+        monkeypatch.setattr(runtime._official_source, "document_payload_hash", lambda item: None)
+        monkeypatch.setattr(runtime._official_source, "document_ready", lambda item: False)
+        monkeypatch.setattr(runtime._official_source, "download_document", denied)
+        fill = sync(False)
+        assert calls == [notice.identity]
+        assert fill.needs_retry and not fill.inputs_settled
+
+
+def test_local_pass_rechecks_only_changed_issuers_after_confirmed_snapshot(tmp_path, monkeypatch):
+    runtime, reader, transport, requests = BuildCompanyRuntime(tmp_path)
+    scope = replace(SYNC_SCOPE, codes=("600001", "600002", "600003"))
+    producer = _FieldProducer(runtime, lambda: 0, scope.codes, BuildCompanyFinancialRoundQuery(scope.cutoff))
+
+    def prepare():
+        producer.state(scope)
+        return producer.advance(scope, cancel_requested=lambda: False, deadline=10)
+
+    with transport:
+        runtime.initialize(scope.codes, scope.cutoff)
+        runtime.material.set_population(scope.codes)
+        contract = ("证券代码：600001 公告编号：2026-105\n本公司已签订正式合同，合同已生效。"
+                    "合同金额人民币1亿元（不含税）。本合同的金额与公司2025年度经审计的营业收入进行比较。")
+        CommitAnnouncement(runtime, contract + DISCLOSURE_DETAIL, key="contract", title="关于签订重大合同的公告")
+        assert prepare().accepted_inputs == 3
+        baseline = prepare()
+        assert baseline.pending_count > 0
+        original = reader.read(scope.codes)[0]
+        notice = Disclosure("cninfo", "one-issuer", ("600002",), "关于立案调查的公告",
+                            scope.cutoff, "https://example.test/one.pdf", "1" * 64)
+        runtime.material.register_disclosures((notice,))
+        publish = runtime.normalized.publish_prepared
+
+        def fail(*args, **kwargs):
+            raise ValueError("test_publication_interrupted")
+
+        monkeypatch.setattr(runtime.normalized, "publish_prepared", fail)
+        with pytest.raises(ValueError, match="test_publication_interrupted"):
+            prepare()
+        with SQLiteSession(runtime.material.path) as raw:
+            assert [row[0] for row in raw.run("SELECT code FROM company_dirty_codes")] == ["600002"]
+        monkeypatch.setattr(runtime.normalized, "publish_prepared", publish)
+        assert prepare().accepted_inputs == 3
+        prepare()
+        runtime.material.register_disclosures((replace(notice, identity="second", digest="2" * 64),))
+        result = prepare()
+        assert result.accepted_inputs == 1 and result.changed_codes == ("600002",)
+        assert result.pending_count == baseline.pending_count and reader.read(scope.codes)[0] == original
+        assert [fact.pending_document_count for fact in reader.read(scope.codes)] == [0, 2, 0]
+        with SQLiteSession(runtime.material.path) as raw:
+            assert raw.run("SELECT COUNT(*) FROM company_dirty_codes").require_one()[0] == 0
+    assert not requests

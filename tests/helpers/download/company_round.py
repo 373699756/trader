@@ -22,8 +22,11 @@ def CompanySyncRoundFixture(
     families: tuple[CompanySyncFamilyResult, ...] | None = None,
     cancelled: bool = False, budget_exhausted: bool = False,
 ) -> CompanySyncRoundResult:
+    if families is None:
+        families = tuple(CompanySyncFamilyFixture(family) for family in COMPANY_SYNC_FAMILIES)
     return CompanySyncRoundResult(
-        round_id="a" * 64, scope=CompanySyncRoundScope(codes, observed_at),
-        families=families if families is not None else tuple(CompanySyncFamilyFixture(family) for family in COMPANY_SYNC_FAMILIES),
+        round_id="a" * 64, scope=CompanySyncRoundScope(codes, observed_at), families=families,
         cancelled=cancelled, budget_exhausted=budget_exhausted, publication_hash="b" * 64,
+        inputs_settled=not cancelled and not budget_exhausted and len(families) == len(COMPANY_SYNC_FAMILIES)
+        and all(item.result.business_complete for item in families),
     )

@@ -11,7 +11,7 @@ from trader.download.domain.company_descriptions import CompanyReviewDescription
 from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
 from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview, CompanyDocumentRiskRelevant
 from trader.download.domain.company_events import CompanyDataState, CompanyEventPolicy, CompanyEvidenceLink, CompanyReviewReason
-from trader.download.domain.company_evidence import CompanyDocument, CompanyRatio, EvidenceMarket
+from trader.download.domain.company_evidence import CompanyDocument, CompanyRatio, DisclosurePartition, EvidenceMarket
 from trader.download.domain.company_facts import CompanyFacts
 from trader.download.domain.company_reduction_scope import IsCompanyJudicialReductionNotice
 from trader.download.domain.company_regulatory_warning import IsCompanyRegulatorWarningNotice
@@ -43,6 +43,22 @@ class CompanyAnnouncementCoverage:
     empty_input_identity: str
 
 
+def IsCompanyAnnouncementDirectoryComplete(
+    collected: SQLiteConnection, window: DisclosurePartition, cutoff: datetime
+) -> bool:
+    """Use closed historical days and the exact current observation, never a later check."""
+    day = cutoff.date().isoformat()
+    instant = cutoff.isoformat()
+    ranges = collected.run(
+        """SELECT start_date,end_date FROM coverage
+        WHERE market=? AND end_date>=? AND start_date<=? AND checked_at<=?
+          AND ((end_date<? AND substr(checked_at,1,10)>end_date) OR (end_date=? AND checked_at=?))
+        ORDER BY start_date,end_date""",
+        (window.market, window.start.isoformat(), window.end.isoformat(), instant, day, day, instant),
+    ).fetchall()
+    return CompanyCoverageComplete(ranges, window.start, window.end)
+
+
 def ReadCompanyAnnouncementCoverage(
     collected: SQLiteConnection, formal: SQLiteConnection, codes: tuple[str, ...], cutoff: datetime,
     extraction_hash: bytes, check: Callable[[], None],
@@ -53,9 +69,8 @@ def ReadCompanyAnnouncementCoverage(
     covered = {}
     for market in sorted(set(markets.values())):
         check()
-        ranges = collected.run("SELECT start_date,end_date FROM coverage WHERE market=? ORDER BY start_date,end_date",
-            (market,)).fetchall()
-        covered[market] = CompanyCoverageComplete(ranges, start, cutoff.date())
+        window = DisclosurePartition(market, start, cutoff.date())
+        covered[market] = IsCompanyAnnouncementDirectoryComplete(collected, window, cutoff)
     pending: Counter[str] = Counter()
     retained: set[str] = set()
     unused = ReadUnusedCompanyFinancialInputs(collected, formal, codes, cutoff, extraction_hash, cancel_requested=None)
@@ -245,5 +260,9 @@ def _prepare_unlock_events(
 
 
 __all__ = [
-    "CompanyAnnouncementCoverage", "CompanyAnnouncementPreparation", "PrepareCompanyAnnouncements", "ReadCompanyAnnouncementCoverage",
+    "CompanyAnnouncementCoverage",
+    "CompanyAnnouncementPreparation",
+    "IsCompanyAnnouncementDirectoryComplete",
+    "PrepareCompanyAnnouncements",
+    "ReadCompanyAnnouncementCoverage",
 ]

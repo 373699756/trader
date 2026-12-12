@@ -115,8 +115,17 @@ _ROUND_REASON_EXPLANATIONS = {
     "latest_requested_cutoff_pending": "正从上次断点续传，尚未更新到本次截止时刻",
     "latest_announcement_window_pending": "本次增量公告仍待核对",
     "latest_announcement_original_unverified": "本次增量公告有未能读取的原件，相关字段保留待核",
+    "financial_original_unverified": "财报原件或更正资料待核",
+    "research_material_deferred": "研究资料可通过 sync company fill 补充",
+    "announcement_required_material_not_fully_verified": "公告必要材料的业务证据仍待核",
+    "annual_income_disclosure_unverified": "尚无合同披露前有效的年度营收依据",
+    "annual_income_reference_year_unverified": "合同引用的营收年度待核",
+    "annual_income_outside_window": "合同引用年报超出本轮查询窗口",
+    "annual_income_value_or_version_unverified": "年度营收值或对应披露版本待核",
     "latest_financial_publication_pending": "部分最新来源报告仍待正式采用",
     "latest_current_inputs_pending": "最新来源批次或正式字段仍待核对",
+    "company_publication_pending": "本轮未取得正式发布凭据",
+    "company_round_incomplete": "本轮仍需核对资料范围和正式发布凭据",
     "announcement_directory_retry": "本页目录已暂缓，继续处理其他可用目录和公告正文",
     "population_members_became_ineligible": "原轮次中部分股票已不符合当前资格",
     "new_population_members_wait_for_refresh": "新增合格股票等待下一轮次",
@@ -158,9 +167,9 @@ def BuildCompanyRoundFinishMessage(
         checkpoint = "已有断点保留" if result.round_id else "本轮断点未核对"
         summary = ProgressField(f"{reason}，{checkpoint}", ProgressLevel.WARNING)
         state = "取消" if result.cancelled else "暂停"
-    elif result.latest is not None and result.latest.ready:
-        summary, state = ProgressField("最新字段检查完成，保留各字段的来源和核验状态"), "完成"
-    elif result.business_complete:
+    elif result.partial_evidence:
+        summary, state = ProgressField("本轮完成，资料部分待核"), "完成"
+    elif not result.needs_retry:
         summary, state = ProgressField("本轮处理完成"), "完成"
     elif result.processing_complete:
         summary, state = ProgressField("本次调度结束，正式资料仍待补证"), "待补证"
@@ -186,7 +195,7 @@ def BuildCompanyRoundFinishMessage(
 def ProjectCompanyRoundFamilyStatus(family: CompanySyncFamilyResult, result: CompanySyncRoundResult) -> ProgressState:
     """Project a family outcome without promoting progress to business completeness."""
     step = family.result
-    if step.failure == "source_attempt_unconfirmed":
+    if step.failure == "source_attempt_unconfirmed" or family.unknown_attempts:
         return "阻塞"
     if step.failure:
         return "失败"
@@ -211,6 +220,9 @@ def FormatCompanySyncSummary(result: SyncResult, state: ProgressState) -> str:
             return heading
         return f"{heading}\n原因：{_summary_failure(reason)}。"
 
+    partial = company.partial_evidence
+    if state == "完成" and partial:
+        status = "本轮完成，资料部分待核"
     if state == "暂停" or company.pause_reason is not None:
         status = f"{status}（{ExplainCompanySyncPause(company.pause_reason)}）"
     heading = f"公司同步：{status}，范围 {len(company.scope.codes):,} 股"
@@ -228,23 +240,37 @@ def FormatCompanySyncSummary(result: SyncResult, state: ProgressState) -> str:
             if batch is not None:
                 lines.append(f"{label}来源已接纳 {batch.accepted_pages}/{batch.expected_pages} 页，"
                              f"{batch.accepted_rows:,} 条，正式字段按各自凭据核验。")
-        lines.append("新增公告检查" + ("完成" if latest.announcement_complete else "待续") + "，年度补采断点保留。")
+        announcement = "完成" if latest.announcement_complete else "结束，原件待核" if partial else "待续"
+        lines.append(f"新增公告检查{announcement}，年度补采断点保留。")
     failures: list[str] = []
     pending: list[str] = []
+    evidence: list[str] = []
     for family in company.families:
         step = family.result
         label = _SUMMARY_FAMILIES.get(family.family.value, _LABELS.get(family.family.value, family.family.value))
         if step.failure is not None:
             failures.append(f"{label}：{_summary_failure(step.failure)}")
+        if step.retry_after_seconds is not None and not result.cancelled:
+            lines.append(f"{label}已保存断点，约 {step.retry_after_seconds:.0f} 秒后可重跑原命令续传。")
         if step.pending_count:
-            pending.append(f"{label} {step.pending_count:,} 项")
-        elif step.failure is None and not step.business_complete and latest is None:
+            items = evidence if step.failure is None and family.work_gap is None else pending
+            items.append(f"{label} {step.pending_count:,} 项")
+        elif step.failure is None and family.work_gap is not None and latest is None:
             pending.append(label)
     if failures:
         lines.append("异常：" + "。".join(failures) + "。")
+    elif task is not None and task.reason is not None:
+        reason = ExplainCompanyRoundReason(task.reason.rsplit(":", 1)[-1])
+        if reason is not None:
+            lines.append("待续原因：" + reason + "。")
     if pending and not result.cancelled:
-        label = "仍待补证" if latest is not None and latest.ready else "待处理"
-        lines.append(label + "：" + "、".join(pending) + "。")
+        lines.append("待处理：" + "、".join(pending) + "。")
+    if evidence and not result.cancelled:
+        lines.append("仍待补证：" + "、".join(evidence) + "。")
+    if partial:
+        gaps = tuple(dict.fromkeys(gap for family in company.families for gap in family.result.gaps))
+        if gaps:
+            lines.append("待核原因：" + "。".join(_summary_failure(gap) for gap in gaps) + "。")
     lines.append(_request_totals(company))
     return "\n".join(lines)
 
@@ -282,11 +308,13 @@ def _source_status(step: CompanySyncStepResult | None) -> str:
 
 
 def _formal_summary(company: CompanySyncRoundResult) -> str:
+    if not company.publication_hash:
+        return "正式库：本轮发布状态未核对。"
+    if not company.inputs_settled:
+        return "正式库：已有发布摘要，本轮发布仍待核对。"
     if company.business_complete:
         return "正式库：本轮资料已核实。"
-    if company.publication_hash:
-        return "正式库：已确认发布，业务资料仍有缺口。"
-    return "正式库：本轮发布状态未核对。"
+    return "正式库：已确认发布，业务资料仍有缺口。"
 
 
 def _summary_failure(code: str) -> str:

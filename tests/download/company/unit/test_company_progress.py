@@ -626,7 +626,7 @@ def test_terminal_and_company_summary_show_pending_units_without_claiming_full_c
     assert capsys.readouterr().out.splitlines() == [
         "公司同步：待继续，范围 4,402 股",
         "来源库：财务采集处理结束、质押采集处理结束、解禁采集处理结束、公告有异常、年度营收采集处理结束。",
-        "正式库：已确认发布，业务资料仍有缺口。", "异常：公告：请求超时。",
+        "正式库：已有发布摘要，本轮发布仍待核对。", "异常：公告：请求超时。",
         "待处理：公告 26 项、字段核验 3 项。", "请求账本：已占用 0 次，未确认 0 次。",
     ]
 
@@ -659,7 +659,7 @@ def test_cancelled_terminal_and_summary_report_unknown_counts_without_claiming_z
     assert capsys.readouterr().out.splitlines() == [
         "公司同步：取消，范围 2 股",
         "来源库：财务采集待核、质押未核对、解禁未核对、公告未核对、年度营收未核对。",
-        "正式库：已确认发布，业务资料仍有缺口。",
+        "正式库：已有发布摘要，本轮发布仍待核对。",
         "请求账本：本轮总数未核对。",
     ]
 

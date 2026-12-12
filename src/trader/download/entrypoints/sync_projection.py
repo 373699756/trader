@@ -36,7 +36,8 @@ def ProjectSyncTerminalState(result: SyncResult) -> ProgressState:
     if not companies:
         return "等待"
     steps = tuple(family.result for company in companies for family in company.families)
-    if any(step.failure == "source_attempt_unconfirmed" for step in steps):
+    if any(item.unknown_attempts or item.result.failure == "source_attempt_unconfirmed"
+           for company in companies for item in company.families):
         return "阻塞"
     if any(company.budget_exhausted for company in companies):
         return "暂停"
@@ -60,6 +61,9 @@ def _task(task: SyncTaskResult) -> dict[str, object]:
                 "requested_codes": len(company.scope.codes),
                 "processing_complete": company.processing_complete,
                 "business_complete": company.business_complete,
+                "inputs_settled": company.inputs_settled,
+                "partial_evidence": company.partial_evidence,
+                "needs_retry": company.needs_retry,
                 "paused": company.paused,
                 "budget_exhausted": company.budget_exhausted,
                 "publication_hash": company.publication_hash,
@@ -76,6 +80,7 @@ def _task(task: SyncTaskResult) -> dict[str, object]:
                         "business_complete": item.result.business_complete,
                         "can_continue": item.result.can_continue,
                         "pending_count": item.result.pending_count,
+                        "retry_after_seconds": item.result.retry_after_seconds,
                         "changed_codes": len(item.result.changed_codes),
                         "gaps": item.result.gaps,
                         "failure": item.result.failure,

@@ -822,7 +822,7 @@ def _family_progress_fields(family: CompanySyncFamilyResult) -> tuple[ProgressFi
         f"{family.family.value} {accepted}，"
         f"本族请求预算已占用{CompanyProgressQuantity(family.source_calls)}，未知{CompanyProgressQuantity(family.unknown_attempts)}")
     if family.result.retry_after_seconds is not None:
-        return progress, ProgressField(f"冷却{family.result.retry_after_seconds:g}秒后自动复核，可随时取消")
+        return progress, ProgressField(f"冷却{family.result.retry_after_seconds:g}秒后可复核，可随时取消")
     if family.family is CompanySyncFamily.ANNUAL_INCOME and family.result.business_complete and family.accepted_inputs == 0:
         return progress, ProgressField("本轮无待处理的合同营收任务。")
     return (progress,)

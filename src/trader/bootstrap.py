@@ -76,7 +76,7 @@ from trader.infra.isolated_call import RunIsolatedCall
 from trader.infra.isolated_http import IsolatedHttpExecutor
 from trader.infra.process_lock import ProcessLock
 from trader.infra.serialization.canonical import ContentHash
-from trader.recommendation.infra.settings.company import LoadCompanyEventPolicy
+from trader.recommendation.infra.settings.company import LoadCompanyScoringPolicy
 from trader.recommendation.infra.settings.loading import (
     LoadLongWatchlist, LoadPredictionTargets, LoadProfileStrategySettings, LoadStrategySettings,
 )
@@ -267,7 +267,7 @@ def ValidateSyncConfiguration(settings: RuntimeSettings, target: SyncTarget) -> 
         LoadHistorySyncConfiguration(settings.project_root, settings.data_paths)
     if target in ("all", "company"):
         LoadCompanySyncConfiguration(settings.project_root)
-        LoadCompanyEventPolicy(settings.strategy_config_path)
+        LoadCompanyScoringPolicy(settings.strategy_config_path)
 
 
 def CreateCompanyEligibilityReader(path: Path, event_policy: company_events.CompanyEventPolicy, *, sqlite_policy: SQLiteIoPolicy) -> CompanyEligibility:
@@ -1373,7 +1373,8 @@ def ExecuteCompanySync(
     if scope.families != COMPANY_SYNC_FAMILIES:
         raise ValueError("company_sync_full_scope_required")
     configuration = LoadCompanySyncConfiguration(settings.project_root)
-    event_policy = LoadCompanyEventPolicy(settings.strategy_config_path)
+    company_policy = LoadCompanyScoringPolicy(settings.strategy_config_path)
+    event_policy = company_policy.events
     sqlite_policy, paths = BuildSQLitePolicy(settings), settings.data_paths
     cutoff = ShanghaiClock(lambda: scope.cutoff).now()
     duration = configuration.round_timeout_seconds
@@ -1473,7 +1474,7 @@ def ExecuteCompanySync(
             ),
             policies=CompanySyncPolicies(
                 event_policy=event_policy, sqlite_policy=sqlite_policy, document_configuration=configuration,
-                document_policies=policies,
+                document_policies=policies, defer_research=not company_policy.enabled,
             ),
             observers=CompanySyncObservers(
                 scope=begin_scope, family=progress.observe_family, activity=progress.activity,

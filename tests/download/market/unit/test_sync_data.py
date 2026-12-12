@@ -56,15 +56,88 @@ def test_sync_command_validates_download_without_training_or_ranking_configurati
 
 def test_latest_fields_completion_reports_source_nulls_separately_from_history():
     company = CompanySyncRoundFixture(_NOW, families=(
-        CompanySyncFamilyFixture(CompanySyncFamily.ANNOUNCEMENTS, complete=False, can_continue=True),
+        *[CompanySyncFamilyFixture(family) for family in COMPANY_SYNC_FAMILIES if family != CompanySyncFamily.FIELDS],
+        CompanySyncFamilyFixture(CompanySyncFamily.FIELDS, pending_count=2, gaps=("field_proof_incomplete",)),
     ))
     latest = CompanyLatestSnapshot(_NOW, 1, 1, 2, None, None, True, True)
-    company = replace(company, latest=latest)
-    result = SyncResult((SyncTaskResult("company", "completed", company=company),))
+    company = replace(company, latest=latest, inputs_settled=True)
+    result = SyncData(lambda: PreparedFixture(_NOW), lambda _: _history(), lambda _: company, lambda: False).execute("company")
+    assert result.exit_code == 0 and company.partial_evidence
     rendered = FormatCompanySyncSummary(result, "完成")
     projected = ProjectSyncResult(result)["tasks"][0]
     assert "D25正式可读 1 股，来源空值 2 项" in rendered and "年度补采断点保留" in rendered
     assert projected["latest"]["ready"] and not projected["business_complete"]
+
+
+@pytest.mark.parametrize("latest", (None, CompanyLatestSnapshot(_NOW, 1, 1, 0, None, None, True, True)))
+def test_qualified_fields_alone_never_certify_inventory_or_publication(latest):
+    company = replace(CompanySyncRoundFixture(_NOW), latest=latest, inputs_settled=False)
+    assert company.business_complete and company.needs_retry and not company.partial_evidence
+    result = SyncData(lambda: PreparedFixture(_NOW), lambda _: _history(), lambda _: company, lambda: False).execute("company")
+    assert result.exit_code == 1 and not ProjectSyncResult(result)["tasks"][0]["inputs_settled"]
+    assert "本轮资料已核实" not in FormatCompanySyncSummary(result, "待补证")
+
+
+@pytest.mark.parametrize("latest_only", (True, False))
+def test_settled_company_evidence_gaps_finish_but_do_not_certify_fields(latest_only):
+    families = (
+        CompanySyncFamilyFixture(CompanySyncFamily.FINANCIAL, gaps=("latest_financial_population_unverified",)),
+        CompanySyncFamilyFixture(CompanySyncFamily.PLEDGE, gaps=("pledge_total_share_denominator_unverified",)),
+        CompanySyncFamilyFixture(CompanySyncFamily.UNLOCK),
+        CompanySyncFamilyFixture(CompanySyncFamily.ANNOUNCEMENTS, gaps=(
+            "latest_announcement_original_unverified" if latest_only else "announcement_required_material_not_fully_verified",
+            "financial_original_unverified",
+        )),
+        CompanySyncFamilyFixture(CompanySyncFamily.ANNUAL_INCOME, pending_count=2, gaps=("annual_income_outside_window",)),
+        CompanySyncFamilyFixture(CompanySyncFamily.FIELDS, pending_count=3, gaps=("field_proof_incomplete",)),
+    )
+    latest = CompanyLatestSnapshot(_NOW, 1, 1, 2, None, None, False, False) if latest_only else None
+    company = replace(CompanySyncRoundFixture(_NOW, families=families), inputs_settled=True, latest=latest)
+    result = SyncData(lambda: PreparedFixture(_NOW), lambda _: _history(), lambda _: company, lambda: False).execute("all")
+    assert result.exit_code == 0 and result.tasks[-1].reason is None
+    projected = ProjectSyncResult(result)["tasks"][-1]
+    assert projected["status"] == "completed" and projected["partial_evidence"] and not projected["needs_retry"]
+    assert projected["processing_complete"] and projected["inputs_settled"] and not projected["business_complete"]
+    rendered = FormatCompanySyncSummary(result, "完成")
+    assert "本轮完成，资料部分待核" in rendered and "字段核验 3 项" in rendered
+    assert "财报原件或更正资料待核" in rendered and "待处理" not in rendered and "待续" not in rendered
+    assert replace(company, inputs_settled=False).needs_retry
+    assert replace(company, publication_hash="").needs_retry
+    assert replace(company, budget_exhausted=True).needs_retry
+    assert replace(company, cancelled=True).needs_retry
+    if latest is not None:
+        assert replace(company, latest=replace(latest, financial_published_stocks=0)).needs_retry
+        assert replace(company, latest=replace(latest, announcement_complete=True, ready=False)).needs_retry
+
+
+@pytest.mark.parametrize(("pending", "gap", "failure", "unknown", "reason"), (
+    (None, "financial_original_unverified", None, 0, "inventory_not_checked"),
+    (1, "financial_original_unverified", None, 0, "pending"),
+    (0, "financial_original_unverified", None, 1, "source_attempt_unconfirmed"),
+    (0, "financial_original_unverified", None, None, "source_attempt_unconfirmed"),
+    (0, "financial_original_unverified", "timeout", 0, "timeout"),
+    (0, "announcement_retry_pending", None, 0, "announcement_retry_pending"),
+    (0, "unexpected_gap", None, 0, "unexpected_gap"),
+))
+def test_earlier_qualification_gaps_do_not_hide_unfinished_announcement_work(pending, gap, failure, unknown, reason):
+    announcement = CompanySyncFamilyFixture(
+        CompanySyncFamily.ANNOUNCEMENTS,
+        pending_count=pending,
+        gaps=(gap,),
+        failure=failure,
+        source_calls=1,
+    )
+    company = replace(CompanySyncRoundFixture(_NOW, families=(
+        CompanySyncFamilyFixture(CompanySyncFamily.FINANCIAL, gaps=("latest_financial_population_unverified",)),
+        CompanySyncFamilyFixture(CompanySyncFamily.PLEDGE),
+        CompanySyncFamilyFixture(CompanySyncFamily.UNLOCK),
+        replace(announcement, unknown_attempts=unknown),
+        CompanySyncFamilyFixture(CompanySyncFamily.ANNUAL_INCOME),
+        CompanySyncFamilyFixture(CompanySyncFamily.FIELDS),
+    )), inputs_settled=True)
+    result = SyncData(lambda: PreparedFixture(_NOW), lambda _: _history(), lambda _: company, lambda: False).execute("company")
+    assert result.exit_code == 1 and result.tasks[0].reason == f"announcements:{reason}"
+    assert company.needs_retry and not company.partial_evidence
 
 
 @pytest.mark.parametrize(("arguments", "expected_backfill", "retained_source"), [

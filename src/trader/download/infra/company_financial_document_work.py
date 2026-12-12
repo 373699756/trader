@@ -58,16 +58,23 @@ class CompanyFinancialDocumentWork:
         self._correction_versions: dict[str, str] = {}
         self._refresh_corrections = True
         self.unavailable = False
+        self._blocked = False
         self._settled = False
 
     @property
     def settled(self) -> bool:
         return self._settled
 
+    @property
+    def blocked(self) -> bool:
+        """Distinguish an unresolved request or body from exhausted source evidence."""
+        return self._blocked
+
     def observe_directory(self, rows: tuple[Disclosure, ...], *, window_changed: bool = False) -> None:
         if self._targets is None:
             return
         if window_changed and self._correction_codes:
+            self._refresh_corrections = True
             self._settled = False
         for item in rows:
             previous = self._correction_versions.get(item.identity)
@@ -83,10 +90,13 @@ class CompanyFinancialDocumentWork:
         self,
         connection: SQLiteConnection,
         can_process: Callable[[Disclosure], bool],
+        *,
+        has_receipt: Callable[[Disclosure, bytes], bool] | None = None,
     ) -> Disclosure | CompanyFinancialDirectoryLookup | None:
         if self._settled:
             return None
         self.unavailable = False
+        self._blocked = False
         if self._targets is None:
             reports = self._read_reports()
             if reports is None:
@@ -136,27 +146,36 @@ class CompanyFinancialDocumentWork:
             proved = self._proved.get((code, period, target.record_hash))
             if original and item != proved and item.published_at.date() != target.source_notice_at.date():
                 continue
-            if not target.missing_fields and item != proved:
-                if code not in self._correction_codes:
-                    continue
-                if original and not CompanyFinancialRevisionWindow(connection, code, period, cutoff):
-                    continue
+            if not target.missing_fields and item != proved and code not in self._correction_codes:
+                continue
             if original:
                 originals.add(code)
+                # A correction creates an immediate need for the original. A complete
+                # revision window is still required to admit it as issuer evidence.
+                if (code in self._correction_codes and item != proved
+                    and not CompanyFinancialRevisionWindow(connection, code, period, cutoff)):
+                    self.unavailable = True
             if correction:
                 corrections.add((code, item.published_at.date().isoformat()))
             if not row["body_checked"]:
                 if can_process(item):
                     return item
+                self._blocked = True
+                self.unavailable = True
                 pending_body = True
             elif not row["body_retained"]:
+                # Cleanup releases only the file, keeping its hash. Without the
+                # matching publication receipt, a missing body is still a gap.
+                body = row["body_hash"]
+                if not isinstance(body, bytes) or len(body) != 32 or has_receipt is None or not has_receipt(item, body):
+                    self._blocked = True
                 self.unavailable = True
         for target in self._targets.values():
-            if not target.missing_fields:
-                if target.financial.code not in originals:
+            code, period = target.business_key
+            if not target.missing_fields and code not in self._correction_codes:
+                if code not in originals:
                     self.unavailable = True
                 continue
-            code, period = target.business_key
             anchors = []
             if code not in originals:
                 anchors.append(target.source_notice_at)
@@ -171,6 +190,7 @@ class CompanyFinancialDocumentWork:
                 work = CompanyFinancialDirectoryLookup(CompanyFinancialReportRequest(code, period, anchor), target.record_hash)
                 if connection.run("SELECT 1 FROM company_source_task WHERE scope=? AND family='financial_directory_failure' AND task=?",
                                   (self._scope_id, work.identity)).fetchone() is not None:
+                    self._blocked = True
                     self.unavailable = True
                     continue
                 if connection.run("SELECT 1 FROM company_source_task WHERE scope=? AND family='financial_directory' AND task=?",

@@ -156,7 +156,15 @@ class SQLiteCompanyMaterialIndex:
         with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
             ReplaceCompanyMaterialPopulation(connection, codes)
 
-    def register_partition(self, partition: DisclosurePartition, observed_at: datetime, *, retain_started_edge: bool = False) -> None:
+    def register_partition(
+        self,
+        partition: DisclosurePartition,
+        observed_at: datetime,
+        *,
+        retain_started_edge: bool = False,
+        daily: bool = False,
+    ) -> None:
+        """Seed uncovered dates only. Daily discovery and annual backfill share existing cursors."""
         if observed_at.utcoffset() is None or partition.start < observed_at.date() - timedelta(days=365) or partition.end > observed_at.date():
             raise ValueError("company_material_partition_window_invalid")
         with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
@@ -170,7 +178,15 @@ class SQLiteCompanyMaterialIndex:
                     connection.run("DELETE FROM disclosure_query_contracts WHERE market=? AND start_date=? AND end_date=?", key)
                     connection.run("DELETE FROM partitions WHERE market=? AND start_date=? AND end_date=?", key)
                 _reopen_intraday_coverage(connection, partition.market, partition.start, partition.end)
-            self._add_partition(connection, partition.market, partition.start, partition.end)
+            if partition.start == partition.end == observed_at.date():
+                _reopen_intraday_coverage(
+                    connection,
+                    partition.market,
+                    partition.start,
+                    partition.end,
+                    before=observed_at,
+                )
+            self._add_partition(connection, partition.market, partition.start, partition.end, daily=daily)
 
     def recheck_prior_intraday(self, markets: tuple[Market, ...], day: date, *, since: date | None = None) -> None:
         """Withdraw provisional prior-day coverage before the new scope checks fields."""
@@ -218,26 +234,37 @@ class SQLiteCompanyMaterialIndex:
                 raise InterruptedError("company_sync_cancelled") from exc
             raise RuntimeError("company_evidence_persistence_unavailable") from exc
 
-    def _add_partition(self, connection: SQLiteConnection, market: str, start: date, end: date) -> None:
+    def _add_partition(
+        self,
+        connection: SQLiteConnection,
+        market: str,
+        start: date,
+        end: date,
+        *,
+        daily: bool = False,
+    ) -> None:
         # Seed only dates with no durable owner. Existing child ranges prevent
         # restart/audit from recreating their already covered parent range.
         ranges = connection.run(
             "SELECT start_date,end_date FROM partitions WHERE market=? AND start_date<=? AND end_date>=? ORDER BY start_date,end_date",
             (market, end.isoformat(), start.isoformat()),
         ).fetchall()
+        gaps: list[tuple[date, date]] = []
         cursor = start
         for row in ranges:
             left, right = date.fromisoformat(row[0]), date.fromisoformat(row[1])
             if left > cursor:
-                connection.run(
-                    "INSERT OR IGNORE INTO partitions(market,start_date,end_date) VALUES(?,?,?)",
-                    (market, cursor.isoformat(), (left - timedelta(days=1)).isoformat()),
-                )
+                gaps.append((cursor, left - timedelta(days=1)))
             cursor = max(cursor, right + timedelta(days=1))
         if cursor <= end:
-            connection.run(
-                "INSERT OR IGNORE INTO partitions(market,start_date,end_date) VALUES(?,?,?)",
-                (market, cursor.isoformat(), end.isoformat()),
+            gaps.append((cursor, end))
+        if daily:
+            days = (first + timedelta(days=i) for first, last in gaps for i in range((last - first).days + 1))
+            gaps = [(day, day) for day in days]
+        if gaps:
+            connection.run_many(
+                "INSERT INTO partitions(market,start_date,end_date) VALUES(?,?,?)",
+                ((market, first.isoformat(), last.isoformat()) for first, last in gaps),
             )
 
     def split_partition(self, partition: DisclosurePartition, observed_at: datetime) -> tuple[DisclosurePartition, ...]:
@@ -934,18 +961,29 @@ class SQLiteCompanyMaterialIndex:
             )
 
 
-def _reopen_intraday_coverage(connection: SQLiteConnection, market: Market, start: date, end: date) -> None:
-    # A day sampled before midnight needs a fresh, complete source enumeration.
+def _reopen_intraday_coverage(
+    connection: SQLiteConnection,
+    market: Market,
+    start: date,
+    end: date,
+    *,
+    before: datetime | None = None,
+) -> None:
+    # A split is a recovery strategy for a single enumeration. A completed
+    # intraday sample needs a new market query at the next observation.
+    limit = before.isoformat() if before is not None else (end + timedelta(days=1)).isoformat()
     rows = connection.run("""SELECT c.market,c.start_date,c.end_date FROM coverage c
         JOIN partitions p USING(market,start_date,end_date) WHERE c.market=? AND c.start_date=c.end_date
-        AND c.end_date BETWEEN ? AND ? AND substr(c.checked_at,1,10)=c.end_date AND p.is_complete=1""",
-        (market, start.isoformat(), end.isoformat())).fetchall()
+        AND c.end_date BETWEEN ? AND ? AND substr(c.checked_at,1,10)=c.end_date AND p.is_complete=1
+        AND c.checked_at<?""",
+        (market, start.isoformat(), end.isoformat(), limit)).fetchall()
     for row in rows:
         key = (row[0], row[1], row[2])
-        for table in ("partitions", "disclosure_queries"):
-            connection.run(f"""UPDATE {table} SET next_page=1,expected_rows=NULL,received_rows=0,is_complete=0,failure=''
-                WHERE market=? AND start_date=? AND end_date=?""", key)
-        for table in ("partition_rows", "disclosure_query_rows", "partition_retries", "coverage"):
+        connection.run("""UPDATE partitions SET next_page=1,expected_rows=NULL,received_rows=0,
+            is_complete=0,checked_at=NULL,failure='' WHERE market=? AND start_date=? AND end_date=?""", key)
+        connection.run("""DELETE FROM disclosure_query_contracts
+            WHERE market=? AND start_date=? AND end_date=? AND scope<>''""", key)
+        for table in ("partition_rows", "disclosure_queries", "partition_retries", "coverage"):
             connection.run(f"DELETE FROM {table} WHERE market=? AND start_date=? AND end_date=?", key)
     if rows:
         MarkCompanyMarketDirty(connection, market)

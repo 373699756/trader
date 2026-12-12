@@ -45,9 +45,10 @@ def ParseCompanyScoringPolicy(raw: Mapping[str, object]) -> CompanyScoringPolicy
     )
 
 
-def LoadCompanyEventPolicy(strategy_config_path: Path) -> CompanyEventPolicy:
+def LoadCompanyScoringPolicy(strategy_config_path: Path) -> CompanyScoringPolicy:
+    """Read the event rules and the bonus switch from one configuration snapshot."""
     document = ReadJsonObject(strategy_config_path.resolve().with_name("scoring.json"))
-    return _parse_company_events(RequireMapping(document, "company_scoring"))
+    return ParseCompanyScoringPolicy(RequireMapping(document, "company_scoring"))
 
 
 def _parse_company_events(raw: Mapping[str, object]) -> CompanyEventPolicy:

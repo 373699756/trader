@@ -122,44 +122,11 @@ class SyncData:
             )
         company = self.company(reference)
         stopped = self.cancelled() or company.cancelled
+        reason = "task:cancelled" if stopped else company.retry_reason
         return SyncTaskResult(
-            task, "cancelled" if stopped else "pending" if company.needs_retry else "completed",
-            reason="task:cancelled" if stopped else _company_reason(company), company=company,
+            task, "cancelled" if stopped else "pending" if reason else "completed",
+            reason=reason, company=company,
         )
-
-
-def _company_reason(result: CompanySyncRoundResult) -> str | None:
-    if not result.needs_retry:
-        return None
-    if result.budget_exhausted:
-        return "company_round_budget_exhausted"
-    if result.latest is not None:
-        for family in result.families:
-            if family.result.failure is not None:
-                return f"{family.family.value}:{family.result.failure}"
-            if family.unknown_attempts:
-                return f"{family.family.value}:source_attempt_unconfirmed"
-        if result.scope.cutoff != result.latest.requested_cutoff:
-            return "latest_requested_cutoff_pending"
-        if not result.latest.announcement_complete:
-            if any("latest_announcement_original_unverified" in family.result.gaps for family in result.families):
-                return "latest_announcement_original_unverified"
-            return "latest_announcement_window_pending"
-        if result.latest.financial_observed_stocks != result.latest.financial_published_stocks:
-            return "latest_financial_publication_pending"
-        return "latest_current_inputs_pending"
-    for family in result.families:
-        if family.result.failure is not None:
-            return f"{family.family.value}:{family.result.failure}"
-        if family.result.gaps:
-            return f"{family.family.value}:{family.result.gaps[0]}"
-        if family.result.pending_count is None:
-            return f"{family.family.value}:inventory_not_checked"
-        if family.result.pending_count:
-            return f"{family.family.value}:pending"
-        if not family.result.processed_scope_complete:
-            return f"{family.family.value}:incomplete"
-    return "company_round_incomplete"
 
 
 __all__ = ["SyncData", "SyncDatabaseError", "SyncResult", "SyncTarget", "SyncTaskResult"]

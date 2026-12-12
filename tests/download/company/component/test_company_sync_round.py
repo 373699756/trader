@@ -203,7 +203,7 @@ def test_fixed_source_budget_exhaustion_still_runs_local_fields_and_does_not_ref
     assert FormatCompanySyncSummary(SyncResult((SyncTaskResult("company", "pending", company=result),)), "暂停").splitlines() == [
         "公司同步：暂停（固定轮次的来源请求额度已用完），范围 1 股，断点已保留",
         "来源库：财务请求额度用尽、质押采集处理结束、解禁采集处理结束、公告采集处理结束、年度营收采集处理结束。",
-        "正式库：已确认发布，业务资料仍有缺口。",
+        "正式库：已有发布摘要，本轮发布仍待核对。",
         "待处理：财务。",
         "请求账本：已占用 1 次，未确认 0 次。",
     ]
@@ -597,6 +597,51 @@ def test_actual_http_status_controls_cooldown_and_only_same_cursor_clears_its_fa
     family = result.families[0]
     assert result.business_complete is retry and (family.result.failure is None) is retry
     assert len(physical) == (3 if retry else 1) and clock[0] == (5 if retry else 0)
+
+
+@pytest.mark.parametrize("delay", (5, 900))
+def test_only_durable_long_cooldown_yields_after_other_families_finish(tmp_path, delay):
+    journal, producers, _, physical, calls, transport = _resources(tmp_path)
+    announcement = next(p for p in producers if p.plan.family is CompanySyncFamily.ANNOUNCEMENTS)
+    clock = [0.0]
+
+    def advance(scope, **kwargs):
+        if clock[0] < delay:
+            return CompanySyncStepResult(
+                False,
+                True,
+                gaps=("announcement_retry_pending",),
+                deferred=True,
+                retry_after_seconds=delay - clock[0],
+            )
+        return CompanySyncStepResult(True, False, pending_count=0)
+
+    def sleep(seconds):
+        assert "fields" in calls and "annual_income" in calls
+        clock[0] += seconds
+
+    def run():
+        return RunCompanySyncRound(
+            journal,
+            producers,
+            SYNC_SCOPE,
+            CompanySyncBudget(None, None, None, float("inf")),
+            monotonic=lambda: clock[0],
+            cancel_requested=lambda: False,
+            sleeper=sleep,
+        )
+
+    announcement.advance = advance
+    with transport:
+        result = run()
+        if delay == 900:
+            assert clock[0] == 0 and result.needs_retry and not result.paused
+            assert "fields" in calls and "annual_income" in calls
+            task = SyncTaskResult("company", "pending", result.retry_reason, result)
+            assert "900 秒后可重跑原命令续传" in FormatCompanySyncSummary(SyncResult((task,)), "待继续")
+            clock[0] = delay
+            result = run()
+        assert len(physical) == 2 and clock[0] == delay and result.business_complete
 
 
 @pytest.mark.parametrize("failure", ("http_transport_error", "http_599"))

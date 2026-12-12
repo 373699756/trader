@@ -3,6 +3,7 @@ from datetime import date, timedelta
 
 import pytest
 
+from tests.helpers.download.company.announcement_material import CommitAnnouncement
 from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
 from tests.helpers.download.configuration import CompanySyncConfigurationFixture
@@ -15,7 +16,9 @@ from trader.download.domain.company_source_records import (
     CompanyFinancialMissingField, CompanyFinancialSourceObservation, CompanyFinancialSourceRecordHash,
 )
 from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily
-from trader.download.infra.company_financial_document_work import CompanyFinancialDocumentWork
+from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity
+from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
+from trader.download.infra.company_financial_document_work import CompanyFinancialDirectoryLookup, CompanyFinancialDocumentWork
 from trader.download.infra.company_sync_producers import CompanyAnnouncementProducer
 from trader.infra.sqlite_connection import SQLiteSession
 
@@ -108,6 +111,85 @@ def test_new_period_correction_reopens_settled_full_report_only_for_matching_iss
         runtime.material.register_disclosures((revised,))
         work.observe_directory((revised,))
         assert work.next_material(raw, lambda _: True) is None
+
+
+def test_correction_fetches_missing_original_before_revision_coverage_is_complete(tmp_path):
+    runtime, _, _, physical = BuildCompanyRuntime(tmp_path)
+    scope = SYNC_SCOPE
+    runtime.initialize(scope.codes, scope.cutoff)
+    target = _observation(scope.codes[0], missing=False)
+    CommitAnnouncement(runtime, "原第三季度报告部分内容有误。" * 10, key="correction", title="2026年第三季度报告更正公告")
+    work = CompanyFinancialDocumentWork(lambda: (target,), scope.codes, scope, ())
+    original = _document("a", "2026年第三季度报告")
+    with SQLiteSession(runtime.material.path) as raw:
+        lookup = work.next_material(raw, lambda _: True)
+        assert isinstance(lookup, CompanyFinancialDirectoryLookup)
+        assert (lookup.request.code, lookup.request.report_date) == target.business_key
+        assert lookup.request.disclosed_at == target.source_notice_at
+        runtime.material.register_disclosures((original,))
+        work.observe_directory((original,))
+        assert work.next_material(raw, lambda _: False) is None
+        assert work.blocked and not work.settled
+        assert work.next_material(raw, lambda _: True) == original
+        assert not work.blocked
+        extraction = CompanyDocumentExtraction("发行人原始第三季度报告。" * 10, "text", b"b" * 32, "text")
+        assert runtime.material.commit_document(original, extraction, scope.cutoff)
+        work.observe_directory((original,))
+        assert work.next_material(raw, lambda _: True) is None
+        assert work.settled and work.unavailable and not work.blocked
+        assert work.next_material(raw, lambda _: True) is None
+        assert raw.run("SELECT COUNT(*) FROM coverage").require_one()[0] == 0
+    assert not physical
+
+
+@pytest.mark.parametrize("failed", (False, True))
+def test_exhausted_original_lookup_is_distinct_from_failed_lookup(tmp_path, failed):
+    runtime, _, _, physical = BuildCompanyRuntime(tmp_path)
+    scope = SYNC_SCOPE
+    runtime.initialize(scope.codes, scope.cutoff)
+    target = _observation(scope.codes[0], missing=False)
+    CommitAnnouncement(runtime, "原第三季度报告部分内容有误。" * 10, key="correction", title="2026年第三季度报告更正公告")
+    with SQLiteSession(runtime.material.path) as raw:
+        work = CompanyFinancialDocumentWork(lambda: (target,), scope.codes, scope, ())
+        lookup = work.next_material(raw, lambda _: True)
+        assert isinstance(lookup, CompanyFinancialDirectoryLookup)
+        family = "financial_directory_failure" if failed else "financial_directory"
+        key = scope.identity if failed else lookup.query_scope(scope.cutoff)
+        runtime.inputs.complete_task(key, family, lookup.identity, 0, "a" * 64)
+        resumed = CompanyFinancialDocumentWork(lambda: (target,), scope.codes, scope, ())
+        assert resumed.next_material(raw, lambda _: True) is None
+        assert resumed.settled and resumed.unavailable and resumed.blocked is failed
+    assert not physical
+
+
+def test_released_original_only_settles_with_matching_formal_body_receipt(tmp_path):
+    runtime, _, _, physical = BuildCompanyRuntime(tmp_path)
+    scope = SYNC_SCOPE
+    runtime.initialize(scope.codes, scope.cutoff)
+    target = _observation(scope.codes[0])
+    original = CommitAnnouncement(runtime, "第三季度报告原文。" * 12, key="q3", title="2026年第三季度报告", days=20)
+    with SQLiteSession(runtime.material.path) as raw, SQLiteSession(runtime.facts.path) as formal:
+        body = raw.run("SELECT body_hash FROM disclosures").require_one()[0]
+        parent = ReadCompanyPublicationIdentity(formal)
+    receipt = CompanyInputReceipt(original.source, original.identity, scope.codes[0], original.digest,
+        runtime.facts.extraction_hash, body, scope.cutoff)
+    runtime.facts.publish((), {}, parent, scope.cutoff, receipts=(receipt,), field_rules_hash=CompanyFieldProofRulesHash())
+    runtime.material.clean_material(scope.cutoff)
+    with SQLiteSession(runtime.material.path) as raw:
+        assert tuple(raw.run("SELECT body_checked,body_retained,body_hash FROM disclosures").require_one()) == (1, 0, body)
+    config = CompanySyncConfigurationFixture()
+    for blocked in (False, True):
+        if blocked:
+            with SQLiteSession(runtime.facts.path) as formal:
+                formal.run("UPDATE company_input_receipt SET body_hash=? WHERE source_key=?", (b"x" * 32, original.identity))
+        work = CompanyFinancialDocumentWork(lambda: (target,), scope.codes, scope, ())
+        producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, runtime._official_source, scope,
+            sqlite_policy=SQLitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash, configuration=config,
+            policies=BuildCompanyDocumentPolicies(config, "ocr", text_identity="plain"), wall_clock=lambda: scope.cutoff,
+            financial_documents=work)
+        assert not producer.financial_material_pending(scope)
+        assert work.settled and work.unavailable and work.blocked is blocked
+    assert not physical
 
 
 def test_closed_annual_directory_reopens_for_later_financial_batch_and_599_retries(tmp_path):

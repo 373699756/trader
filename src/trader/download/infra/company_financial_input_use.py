@@ -5,10 +5,10 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from datetime import date, datetime
 import json
-import re
 
 from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview
-from trader.download.domain.company_events import CompanyDataState
+from trader.download.domain.company_events import CompanyDataState, ContractMeasurements
+from trader.download.domain.company_financial_report import CompanyFinancialTitlePeriods
 from trader.download.domain.company_source_records import CompanyFinancialSourceValues
 from trader.download.domain.company_sync import CompanySyncInterrupted
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
@@ -16,17 +16,19 @@ from trader.download.infra.company_facts_index import ReadCompanyPublicationIden
 from trader.download.infra.company_facts_protocol import DATA_STATES, EVIDENCE_SOURCES
 from trader.download.infra.company_financial_observations import ReadCommittedCompanyFinancialReports
 from trader.download.infra.company_financial_publication import (
-    FindCompanyFinancialRevisionConflict, ReadCompanyFinancialIssuerEvidence, ReadCompanyFinancialRevisionNotices,
+    FindCompanyFinancialRevisionConflict, IsCompanyFinancialDirectoryEvidence, IsCompanyFinancialOriginal,
+    ReadCompanyFinancialIssuerEvidence, ReadCompanyFinancialRevisionNotices,
 )
 from trader.infra.sqlite_connection import SQLiteConnection
-
-_QUARTER_REPORT_TITLE = re.compile(r"(20[0-9]{2})年(?:第三季度|三季度|三季)报告(?:全文|正文)?")
 
 
 def CompanyFinancialOnlyReportPeriod(title: str) -> date | None:
     """Identify a plain, standalone report eligible for the existing financial-use audit."""
-    matched = _QUARTER_REPORT_TITLE.fullmatch("".join(title.split()))
-    return date(int(matched[1]), 9, 30) if matched is not None else None
+    periods = CompanyFinancialTitlePeriods(title)
+    if len(periods) != 1 or CompanyDocumentNeedsReview(title):
+        return None
+    period = next(iter(periods))
+    return period if IsCompanyFinancialOriginal(title, period) else None
 
 
 def ReadUnusedCompanyFinancialInputs(
@@ -43,18 +45,42 @@ def ReadUnusedCompanyFinancialInputs(
     parent = ReadCompanyPublicationIdentity(formal)
     if parent is None or parent.extraction_hash != extraction_hash or parent.published_at > observed_at:
         return frozenset()
+    source_version = collected.run("PRAGMA data_version").require_one()[0]
+    # Only a registered original can be retired. Avoid validating every
+    # issuer's financial history when the queue contains unrelated notices.
+    candidates: set[str] = set()
+    rows = collected.run(
+        """SELECT c.code,d.title FROM json_each(?) selected
+           CROSS JOIN disclosure_codes c ON c.code=selected.value
+           CROSS JOIN company_document_requirements q ON q.disclosure_id=c.disclosure_id
+           CROSS JOIN disclosures d ON d.id=q.disclosure_id
+           WHERE d.kind='announcement' AND d.published_at<=? AND instr(d.title,'年')>0""",
+        (json.dumps(tuple(codes)), observed_at.isoformat()),
+    )
+    for code, title in rows:
+        _check_cancelled(cancel_requested)
+        if code not in candidates and CompanyFinancialOnlyReportPeriod(title) is not None:
+            candidates.add(code)
+    if not candidates:
+        return frozenset()
     eligible = tuple(row[0] for row in formal.run(
         "SELECT f.code FROM json_each(?) supplied CROSS JOIN company_facts f ON f.code=supplied.value WHERE f.finance_state=?",
-        (json.dumps(tuple(codes)), DATA_STATES[CompanyDataState.COMPLETE]),
+        (json.dumps(sorted(candidates)), DATA_STATES[CompanyDataState.COMPLETE]),
     ))
-    source_version = collected.run("PRAGMA data_version").require_one()[0]
     unused: set[int] = set()
     for offset in range(0, len(eligible), 128):
         _check_cancelled(cancel_requested)
         batch = eligible[offset:offset + 128]
+        facts = ReadCompanyFactRows(formal, batch)
+        annual_references = {
+            (fact.code, event.measurements.reference_report_date)
+            for fact in facts
+            for event in fact.positive_events
+            if isinstance(event.measurements, ContractMeasurements)
+        }
         current = {
             fact.code: fact.financial
-            for fact in ReadCompanyFactRows(formal, batch)
+            for fact in facts
             if fact.financial_state is CompanyDataState.COMPLETE
             and fact.financial is not None and fact.financial == fact.latest_financial
             and fact.financial.published_at <= fact.published_at <= parent.published_at
@@ -96,12 +122,16 @@ def ReadUnusedCompanyFinancialInputs(
         for row in rows:
             _check_cancelled(cancel_requested)
             period = CompanyFinancialOnlyReportPeriod(row[3])
-            if period is None or CompanyDocumentNeedsReview(row[3]) or row[1] not in EVIDENCE_SOURCES:
+            if period is None or row[1] not in EVIDENCE_SOURCES:
                 continue
             report = current[row[5]]
             disclosed_at = datetime.fromisoformat(row[4])
             if (period >= report.report_date or period >= disclosed_at.date()
                 or disclosed_at > report.published_at):
+                continue
+            if period.month == 12 and ((report.code, period) in annual_references or (report.code, None) in annual_references):
+                continue
+            if _has_revision(collected, report.code, period, observed_at):
                 continue
             if collected.run(
                 "SELECT 1 FROM document_link_candidates WHERE instr(payload,?)>0 LIMIT 1",
@@ -117,6 +147,24 @@ def ReadUnusedCompanyFinancialInputs(
         return frozenset()
     _check_cancelled(cancel_requested)
     return frozenset(unused)
+
+
+def _has_revision(collected: SQLiteConnection, code: str, period: date, observed_at: datetime) -> bool:
+    """Keep a prior original when a visible correction could refer to that period."""
+    rows = collected.run(
+        """SELECT d.title FROM disclosure_codes c JOIN disclosures d ON d.id=c.disclosure_id
+           WHERE c.code=? AND d.kind='announcement' AND d.published_at BETWEEN ? AND ?""",
+        (code, period.isoformat(), observed_at.isoformat()),
+    )
+    for (title,) in rows:
+        periods = CompanyFinancialTitlePeriods(title)
+        if periods and period not in periods:
+            continue
+        # A notice naming several reports cannot establish that an earlier
+        # report is standalone, even when it is not a single-period correction.
+        if len(periods) > 1 or IsCompanyFinancialDirectoryEvidence(title) and not IsCompanyFinancialOriginal(title, period):
+            return True
+    return False
 
 
 def _has_formal_use(formal: SQLiteConnection, source: str, source_key: str, code: str) -> bool:

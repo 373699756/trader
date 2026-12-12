@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-import re
 
 from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview, CompanyDocumentOutsideSubjectScope
 from trader.download.domain.company_evidence import (
@@ -13,6 +12,7 @@ from trader.download.domain.company_evidence import (
     Market,
 )
 from trader.download.domain.company_unlock_notice import IsCompanyUnlockListingNotice, IsCompanyUnlockListingRevision
+from trader.download.infra.company_financial_publication import IsCompanyFinancialDirectoryEvidence
 import hashlib
 from pathlib import Path
 from trader.infra.sqlite_connection import SQLiteConnection
@@ -27,6 +27,10 @@ def _requires_document(title: str) -> bool:
     return CompanyDocumentNeedsReview(title) or IsCompanyUnlockListingNotice(title) or IsCompanyUnlockListingRevision(title)
 
 
+def _retire_requirement(kind: str, title: str) -> bool:
+    return kind != "announcement" or not _requires_document(title) and not IsCompanyFinancialDirectoryEvidence(title)
+
+
 def PrepareCompanyPipelineQueries(connection: SQLiteConnection) -> None:
     connection.run(
         "INSERT OR IGNORE INTO disclosure_query_contracts SELECT market,start_date,end_date,'',30,'all_announcements' FROM partitions"
@@ -38,12 +42,22 @@ def PrepareCompanyPipelineQueries(connection: SQLiteConnection) -> None:
     saved = connection.run("SELECT work_policy_id FROM company_work_policy WHERE singleton=1").fetchone()
     if saved is not None and saved[0] == work_policy:
         return
-    connection.run("DELETE FROM company_document_requirements")
+    # Preserve already requested financial material across a policy refresh.
+    # Merely observing a report in the directory does not request its body.
+    last_id = 0
+    while required := connection.run("""SELECT d.id,d.kind,d.title FROM company_document_requirements r
+        JOIN disclosures d ON d.id=r.disclosure_id WHERE r.disclosure_id>? ORDER BY r.disclosure_id LIMIT 512""",
+        (last_id,)).fetchall():
+        last_id = required[-1][0]
+        connection.run_many(
+            "DELETE FROM company_document_requirements WHERE disclosure_id=?",
+            ((row[0],) for row in required if _retire_requirement(row[1], row[2])),
+        )
     connection.run("DELETE FROM company_document_exclusions")
     rows = connection.run("SELECT id,title FROM disclosures WHERE kind='announcement'")
     while batch := rows.fetchmany(512):
         connection.run_many(
-            "INSERT INTO company_document_requirements VALUES(?)",
+            "INSERT OR IGNORE INTO company_document_requirements VALUES(?)",
             ((row[0],) for row in batch if _requires_document(row[1])),
         )
         connection.run_many(
@@ -133,13 +147,7 @@ def IndexCompanyDocument(connection: SQLiteConnection, rows: Sequence[Disclosure
     )
     connection.run_many(
         "DELETE FROM company_document_requirements WHERE disclosure_id IN (SELECT id FROM disclosures WHERE source=? AND source_key=?)",
-        (
-            (item.source, item.identity)
-            for item in rows
-            if item.kind != "announcement" or (
-                not _requires_document(item.title) and re.search(r"20[0-9]{2}年(?:年度|第三季度|三季度|三季)报告", item.title) is None
-            )
-        ),
+        ((item.source, item.identity) for item in rows if _retire_requirement(item.kind, item.title)),
     )
 
 

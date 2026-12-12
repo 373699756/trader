@@ -3,7 +3,7 @@
 import hashlib
 from collections.abc import Callable
 from collections.abc import Iterator
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
@@ -13,6 +13,7 @@ from trader.download.application.company_source_ports import (
     CompanyOfficialDocumentSource, CompanyRatioSource,
 )
 from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview, CompanyDocumentRiskRelevant
+from trader.download.domain.company_document_demand import IsCompanyResearchNotice
 from trader.download.domain.company_evidence import (
     COMPANY_DOCUMENT_OCR_REQUIRED, CompanyDocumentExtraction, DocumentRoute,
     CompanyInputValidationFailure, CompanyDocumentFailure, CompanyDocumentPolicies, CompanySourceFailure, IsTransientCompanyDocumentFailure,
@@ -31,7 +32,9 @@ from trader.download.domain.download_failure import DownloadValidationFailure
 from trader.download.infra.company_disclosure_source import DecodeCninfoDirectoryResponse
 from trader.download.infra.company_disclosure_queries import DISCLOSURE_PAGE_DRIFT
 from trader.download.domain.company_sync import CompanySyncRequestHash
-from trader.download.infra.company_fact_inputs import CompanyCoverageComplete, DecodeCompanyDisclosure
+from trader.download.infra.company_announcement_preparation import IsCompanyAnnouncementDirectoryComplete
+from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
+from trader.download.infra.company_facts_protocol import EncodeCompanyTime
 from trader.download.infra.company_financial_input_use import CompanyFinancialOnlyReportPeriod, ReadUnusedCompanyFinancialInputs
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
 from trader.download.infra.company_field_recovery import ReadCompanyFieldRecovery, ReadRequiredCompanyMaterialDependencies
@@ -135,6 +138,7 @@ class CompanyAnnouncementProducer:
         observe_download: Callable[[CompanySourceDownloadProgress], None] | None = None,
         latest_only: bool = False,
         financial_documents: CompanyFinancialDocumentWork | None = None,
+        defer_research: bool = False,
     ) -> None:
         self._inputs, self._material, self._source, self._sqlite_policy = inputs, material, source, sqlite_policy
         self._extraction_hash = extraction_hash
@@ -144,6 +148,8 @@ class CompanyAnnouncementProducer:
         self._next_retry: datetime | None = None
         self._observe_download = observe_download
         self._latest_only = latest_only
+        self._defer_research = latest_only and defer_research
+        self._research_deferred = False
         self._financial_documents = financial_documents
         self._latest_windows: tuple[DisclosurePartition, ...] = ()
         self._latest_coverage_recorded = False
@@ -189,7 +195,39 @@ class CompanyAnnouncementProducer:
                     self._material.recheck_prior_intraday((window.market,), window.end, since=window.start)
 
     def latest_inputs_complete(self, scope: CompanySyncRoundScope) -> bool:
-        return self.latest_inputs_settled(scope) and not self._unread_latest_document
+        return self.latest_inputs_settled(scope) and not self._unread_latest_document and not self._missing_financial()
+
+    def _missing_financial(self) -> bool:
+        return self._financial_documents is not None and self._financial_documents.unavailable
+
+    def settled_evidence(self, scope: CompanySyncRoundScope) -> tuple[str, ...] | None:
+        """Recount dispatchable work and verify the actual window before reporting zero tasks."""
+        if self._configuration is None or self._policies is None or self._wall_clock is None:
+            if self._material.pending_registered_documents(self._current_codes, scope.cutoff):
+                return None
+            with self._session(self._material.path) as connection:
+                if ReadRequiredCompanyMaterialDependencies(connection, self._extraction_hash):
+                    return None
+        if self._latest_only:
+            if not self.latest_inputs_settled(scope):
+                return None
+        else:
+            if not self._initialized(scope) or self._work(scope) is not None or self._next_retry is not None:
+                return None
+            with self._session(self._material.path) as connection, SQLiteTransaction(connection):
+                for window in self._partitions:
+                    if not IsCompanyAnnouncementDirectoryComplete(connection, window, scope.cutoff):
+                        return None
+        if self._unread_latest_document or (self._financial_documents is not None and self._financial_documents.blocked):
+            return None
+        gaps = []
+        if self._missing_financial():
+            gaps.append("financial_original_unverified")
+            if self._latest_only:
+                gaps.append("latest_announcement_original_unverified")
+        if self._research_deferred:
+            gaps.append("research_material_deferred")
+        return tuple(gaps)
 
     def latest_inputs_settled(self, scope: CompanySyncRoundScope) -> bool:
         """A later cutoff may proceed when only a recorded unavailable original remains."""
@@ -198,12 +236,9 @@ class CompanyAnnouncementProducer:
         self.freeze_latest_window(scope)
         if self._work(scope) is not None or self._next_retry is not None:
             return False
-        with self._session(self._material.path) as connection:
-            for w in self._latest_windows:
-                ranges = connection.run("""SELECT start_date,end_date FROM coverage WHERE market=?
-                    AND end_date>=? AND start_date<=? AND (end_date<? OR checked_at>=?) ORDER BY start_date,end_date""",
-                    (w.market, w.start.isoformat(), w.end.isoformat(), w.end.isoformat(), scope.cutoff.isoformat())).fetchall()
-                if not CompanyCoverageComplete(ranges, w.start, w.end):
+        with self._session(self._material.path) as connection, SQLiteTransaction(connection):
+            for window in self._latest_windows:
+                if not IsCompanyAnnouncementDirectoryComplete(connection, window, scope.cutoff):
                     return False
         if not self._latest_coverage_recorded:
             for window in self._latest_windows:
@@ -315,6 +350,7 @@ class CompanyAnnouncementProducer:
     def _work(self, scope: CompanySyncRoundScope) -> _RequiredDocument | _NewDocument | DisclosurePartition | CompanyFinancialDirectoryLookup | None:
         self._next_retry = None
         self._unread_latest_document = False
+        self._research_deferred = False
         self.freeze_latest_window(scope)
         required = self._document(scope)
         if required is not None and required.for_recommendation:
@@ -340,7 +376,6 @@ class CompanyAnnouncementProducer:
         if self._financial_documents is None or self._policies is None or self._wall_clock is None:
             return None
         if self._financial_documents.settled:
-            self._unread_latest_document |= self._financial_documents.unavailable
             return None
         policies = self._policies
         def can_process(item: Disclosure) -> bool:
@@ -353,11 +388,23 @@ class CompanyAnnouncementProducer:
                 self._unread_latest_document = True
                 return False
             return True
-        with self._session(self._material.path) as connection:
-            work = self._financial_documents.next_material(connection, can_process)
-            if self._financial_documents.unavailable:
-                self._unread_latest_document = True
-            return work
+        with self._session(self._material.path) as connection, ExitStack() as sessions:
+            formal: SQLiteConnection | None = None
+
+            def has_receipt(item: Disclosure, body: bytes) -> bool:
+                nonlocal formal
+                if formal is None:
+                    formal = sessions.enter_context(self._session(self._material.facts_path))
+                    sessions.enter_context(SQLiteTransaction(formal))
+                return formal.run("""SELECT 1 FROM company_input_receipt r
+                    JOIN company_publication p ON p.singleton=1 AND p.extraction_hash=r.extraction_hash
+                    WHERE r.code=? AND r.source=? AND r.source_key=? AND r.record_hash=? AND r.body_hash=?
+                    AND r.extraction_hash=? AND r.outcome='valid'
+                    AND r.published_at BETWEEN ? AND p.published_at AND p.published_at<=?""",
+                    (item.codes[0], item.source, item.identity, item.digest, body, self._extraction_hash,
+                     EncodeCompanyTime(item.published_at), EncodeCompanyTime(scope.cutoff))).fetchone() is not None
+
+            return self._financial_documents.next_material(connection, can_process, has_receipt=has_receipt)
 
     def state(self, scope: CompanySyncRoundScope) -> CompanySyncPhaseState:
         if not self._initialized(scope):
@@ -514,18 +561,20 @@ class CompanyAnnouncementProducer:
         if not self._initialized(scope):
             self.prepare_latest_coverage(scope)
             windows = self._partitions
-            task, other_task = "initialize", "initialize_latest"
+            task = "initialize"
             if self._latest_only:
-                task, other_task = other_task, task
+                task = "initialize_latest"
                 today = scope.cutoff.date()
                 windows = (tuple(DisclosurePartition(w.market, today, today) for w in self._latest_windows)
                            + tuple(DisclosurePartition(w.market, w.start, today - timedelta(days=1))
                                    for w in self._latest_windows if w.start < today))
-            other_initialized = self._inputs.task_done(scope.identity, "announcements", other_task)
             for initial_partition in windows:
-                self._material.register_partition(initial_partition, scope.cutoff, retain_started_edge=not self._latest_only)
-                if initial_partition.start == initial_partition.end == scope.cutoff.date() and not other_initialized:
-                    self._material.restart_partition(initial_partition)
+                self._material.register_partition(
+                    initial_partition,
+                    scope.cutoff,
+                    retain_started_edge=not self._latest_only,
+                    daily=self._latest_only,
+                )
             self._inputs.complete_task(scope.identity, "announcements", task, 0, CanonicalDigest(windows))
             return CompanySyncStepResult(False, True)
         work = self._work(scope)
@@ -630,7 +679,7 @@ class CompanyAnnouncementProducer:
                 if self._financial_documents is not None and self._financial_documents.unavailable else ())
             if self._latest_only:
                 # The annual cursor can still have work once today's inputs are exhausted.
-                gap = "latest_announcement_original_unverified" if self._unread_latest_document else "announcement_required_material_not_fully_verified"
+                gap = "latest_announcement_original_unverified" if self._unread_latest_document or financial_gaps else "announcement_required_material_not_fully_verified"
                 return CompanySyncStepResult(False, True, deferred=True, gaps=(gap, *financial_gaps))
             return CompanySyncStepResult(True, False, pending_count=None,
                 gaps=("announcement_required_material_not_fully_verified", *financial_gaps))
@@ -662,6 +711,8 @@ class CompanyAnnouncementProducer:
             return None
         alternate: Disclosure | None = None
         other: Disclosure | None = None
+        unused_reports: frozenset[int] | None = None
+        protected: frozenset[str] | None = None
         today = scope.cutoff.date()
         scope_id = scope.identity
         unlock_window = (today.isoformat(), (today + timedelta(days=180)).isoformat())
@@ -671,7 +722,8 @@ class CompanyAnnouncementProducer:
             revision = """EXISTS(SELECT 1 FROM company_material_dependencies m WHERE m.disclosure_id=d.id
                 AND m.code=c.code AND m.record_hash<>d.record_hash)"""
             projection = revision if self._latest_only else "0"
-            selection = "AND (d.published_at>=? OR revised OR d.title LIKE '%限售%')" if self._latest_only else ""
+            selection = ("AND (d.published_at>=? OR revised OR retry.failure IS NOT NULL OR d.title LIKE '%限售%')"
+                         if self._latest_only else "")
             bounds = (min(starts.values()),) if self._latest_only else ()
             rows = connection.run(f"""SELECT d.*,c.code,retry.failure AS retry_failure,retry.retry_at,{projection} AS revised FROM disclosures d
                 JOIN disclosure_codes c ON c.disclosure_id=d.id
@@ -690,7 +742,7 @@ class CompanyAnnouncementProducer:
                 is_risk = _risk_priority(title)
                 is_unlock = _supplemental_unlock(title)
                 older = self._latest_only and row["published_at"] < starts[EvidenceMarket(row["code"])] and not row["revised"]
-                if older and not is_unlock:
+                if older and not is_unlock and not row["retry_failure"]:
                     continue
                 if not is_risk and not is_unlock and (priority_only or other is not None):
                     continue
@@ -705,14 +757,22 @@ class CompanyAnnouncementProducer:
                         continue
                 if IsCompanyUnlockListingRevision(title) and not CompanyDocumentNeedsReview(title):
                     continue
-                if not self._latest_only and CompanyFinancialOnlyReportPeriod(title) is not None:
-                    with self._session(self._material.facts_path) as formal, SQLiteTransaction(formal):
-                        unused = ReadUnusedCompanyFinancialInputs(
-                            connection, formal, (row["code"],), scope.cutoff, self._extraction_hash,
-                            cancel_requested=self._io_budget.stopped if self._io_budget is not None else None,
-                        )
-                    if row["id"] in unused:
+                if CompanyFinancialOnlyReportPeriod(title) is not None:
+                    if unused_reports is None:
+                        with self._session(self._material.facts_path) as formal, SQLiteTransaction(formal):
+                            unused_reports = ReadUnusedCompanyFinancialInputs(
+                                connection, formal, tuple(sorted(current_codes)), scope.cutoff, self._extraction_hash,
+                                cancel_requested=self._io_budget.stopped if self._io_budget is not None else None,
+                            )
+                    if row["id"] in unused_reports:
                         self._emit_download(CompanyUnusedReportProgress(row["source"], row["source_key"], row["record_hash"]))
+                        continue
+                if (self._defer_research and not is_risk and not is_unlock and not row["revised"]
+                    and not row["retry_failure"] and IsCompanyResearchNotice(title)):
+                    if protected is None:
+                        protected = self._protected_research_codes(connection)
+                    if row["code"] not in protected:
+                        self._research_deferred = True
                         continue
                 item = DecodeCompanyDisclosure(row)
                 failure = row["retry_failure"]
@@ -731,6 +791,29 @@ class CompanyAnnouncementProducer:
                 elif other is None:
                     other = item
         return alternate or other
+
+    def _protected_research_codes(self, collected: SQLiteConnection) -> frozenset[str]:
+        """Keep prior cases, material dependencies and unfinished transfers on the current path."""
+        codes = {row[0] for row in collected.run("""
+            SELECT code FROM company_material_dependencies
+            UNION SELECT code FROM company_field_repairs WHERE state<>'complete'
+            UNION SELECT c.code FROM disclosure_codes c JOIN disclosures d ON d.id=c.disclosure_id
+                JOIN document_tasks t ON t.source=d.source AND t.source_key=d.source_key
+                WHERE d.body_checked=0
+            UNION SELECT c.code FROM disclosure_codes c JOIN document_announcement_numbers n USING(disclosure_id)
+            UNION SELECT c.code FROM disclosure_codes c JOIN disclosures d ON d.id=c.disclosure_id
+                JOIN document_link_candidates l ON l.source=d.source AND l.source_key=d.source_key
+            UNION SELECT c.code FROM disclosure_codes c JOIN disclosures d ON d.id=c.disclosure_id
+                JOIN document_contract_link_rules l ON l.source=d.source AND l.source_key=d.source_key
+            UNION SELECT code FROM document_supersessions
+        """)}
+        with self._session(self._material.facts_path) as formal, SQLiteTransaction(formal):
+            codes.update(row[0] for row in formal.run("""
+                SELECT code FROM company_risk_event UNION SELECT code FROM company_positive_event
+                UNION SELECT code FROM company_review WHERE evidence_id IS NOT NULL
+                UNION SELECT code FROM company_document_link
+            """))
+        return frozenset(codes)
 
     def _accept_document(
         self, scope: CompanySyncRoundScope, work: _NewDocument | _RequiredDocument,

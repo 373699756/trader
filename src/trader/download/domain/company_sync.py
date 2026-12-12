@@ -25,6 +25,32 @@ class CompanySyncFamily(str,Enum):
 
 COMPANY_SYNC_FAMILIES = tuple(CompanySyncFamily)
 
+# These gaps can remain after the source inventory and publication have both
+# been reconciled. A new or misplaced reason must keep the command pending.
+_EVIDENCE_GAPS = {
+    CompanySyncFamily.FINANCIAL: (
+        "latest_financial_population_unverified",
+        "financial_first_disclosure_revision_unverified",
+    ),
+    CompanySyncFamily.PLEDGE: ("pledge_total_share_denominator_unverified", "pledge_population_coverage_unverified"),
+    CompanySyncFamily.UNLOCK: ("unlock_total_share_denominator_unverified", "unlock_population_coverage_unverified"),
+    CompanySyncFamily.ANNOUNCEMENTS: (
+        "persistent_risk_initial_state_unverified",
+        "issuer_revision_relationship_unverified",
+        "announcement_required_material_not_fully_verified",
+        "latest_announcement_original_unverified",
+        "financial_original_unverified",
+        "research_material_deferred",
+    ),
+    CompanySyncFamily.ANNUAL_INCOME: (
+        "annual_income_disclosure_unverified",
+        "annual_income_reference_year_unverified",
+        "annual_income_outside_window",
+        "annual_income_value_or_version_unverified",
+    ),
+    CompanySyncFamily.FIELDS: ("field_proof_incomplete",),
+}
+
 
 @dataclass(frozen=True, slots=True)
 class CompanyStructuredDownloadProgress:
@@ -249,6 +275,22 @@ class CompanySyncFamilyResult:
             or self.source_calls is not None and self.unknown_attempts is not None and self.unknown_attempts > self.source_calls):
             raise ValueError("company_sync_family_counts_invalid")
 
+    @property
+    def work_gap(self) -> str | None:
+        """Keep field and annual proof counts distinct from actionable work."""
+        step = self.result
+        for gap in step.gaps:
+            if gap not in _EVIDENCE_GAPS[self.family]:
+                return gap
+        if step.pending_count is None:
+            return "inventory_not_checked"
+        proof_count = self.family in (CompanySyncFamily.FIELDS, CompanySyncFamily.ANNUAL_INCOME) and bool(step.gaps)
+        if step.pending_count and not proof_count:
+            return "pending"
+        if not step.processed_scope_complete:
+            return "incomplete"
+        return None
+
 
 CompanySyncPauseReason = Literal["deadline", "step_limit", "request_limit", "source_window"]
 
@@ -277,11 +319,13 @@ class CompanySyncRoundResult:
     publication_hash:str
     pause_reason: CompanySyncPauseReason | None = None
     latest: CompanyLatestSnapshot | None = None
+    inputs_settled: bool = False
 
     def __post_init__(self)->None:
         families=tuple(item.family for item in self.families)
         if (families != tuple(family for family in CompanySyncFamily if family in families)
             or type(self.cancelled) is not bool or type(self.budget_exhausted) is not bool
+            or type(self.inputs_settled) is not bool
             or self.pause_reason is not None and (self.cancelled or not self.budget_exhausted)):
             raise ValueError("company_sync_round_result_invalid")
 
@@ -297,7 +341,55 @@ class CompanySyncRoundResult:
 
     @property
     def needs_retry(self)->bool:
-        return not (self.latest.ready if self.latest is not None else self.business_complete)
+        return self.retry_reason is not None
+
+    @property
+    def partial_evidence(self) -> bool:
+        return not self.needs_retry and not self.business_complete
+
+    @property
+    def retry_reason(self) -> str | None:
+        """Return the actionable stop reason, independently of evidence quality."""
+        if self.cancelled:
+            return "task:cancelled"
+        if self.budget_exhausted:
+            return "company_round_budget_exhausted"
+        for item in self.families:
+            if item.result.failure is not None:
+                return f"{item.family.value}:{item.result.failure}"
+            if item.unknown_attempts != 0 or item.source_calls is None:
+                return f"{item.family.value}:source_attempt_unconfirmed"
+            if item.accepted_inputs is None:
+                return f"{item.family.value}:accepted_input_count_unconfirmed"
+            if item.result.retry_after_seconds is not None and "announcement_retry_pending" in item.result.gaps:
+                return f"{item.family.value}:announcement_retry_pending"
+        latest = self.latest
+        if latest is not None:
+            if self.scope.cutoff != latest.requested_cutoff:
+                return "latest_requested_cutoff_pending"
+            if latest.financial_observed_stocks != latest.financial_published_stocks:
+                return "latest_financial_publication_pending"
+            if latest.announcement_complete and not latest.ready:
+                return "latest_current_inputs_pending"
+            if not latest.announcement_complete:
+                original_missing = any(
+                    "latest_announcement_original_unverified" in item.result.gaps
+                    for item in self.families if item.family is CompanySyncFamily.ANNOUNCEMENTS
+                )
+                if not original_missing:
+                    return "latest_announcement_window_pending"
+                if not self.inputs_settled:
+                    return "latest_announcement_original_unverified"
+        for item in self.families:
+            if (gap := item.work_gap) is not None:
+                return f"{item.family.value}:{gap}"
+        if self.scope.families != COMPANY_SYNC_FAMILIES or not self.processing_complete:
+            return "company_round_incomplete"
+        if not self.publication_hash:
+            return "company_publication_pending"
+        if not self.inputs_settled:
+            return "latest_current_inputs_pending" if latest is not None else "company_round_incomplete"
+        return None
 
     @property
     def paused(self)->bool:

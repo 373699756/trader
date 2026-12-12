@@ -33,6 +33,7 @@ _RECOMMENDATION_FAMILIES = frozenset({
     CompanySyncFamily.ANNOUNCEMENTS,
     CompanySyncFamily.FIELDS,
 })
+_MAX_IDLE_RETRY_SECONDS = 30.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -299,14 +300,24 @@ def RunCompanySyncRound(
                 stopped=True
                 break
         if not advanced:
-            waits = [item.retry_at for item in progress if item.retry_at is not None
+            waits = [(item.retry_at, item) for item in progress if item.retry_at is not None
                 and (budget.steps_per_family is None or item.steps < budget.steps_per_family)]
             if stopped or not waits or sleeper is None:
                 break
             if budget.max_steps is not None and steps >= budget.max_steps:
                 pause_reason = "step_limit"
                 break
-            wake_at = min(min(waits), budget.deadline)
+            next_retry, pending = min(waits, key=lambda entry: entry[0])
+            wake_at = min(next_retry, budget.deadline)
+            # Only the directory/document owner persists its next attempt.
+            # Other source cooldowns must survive here in the running process.
+            if (len(waits) == 1 and pending.result is not None
+                and pending.result.family is CompanySyncFamily.ANNOUNCEMENTS
+                and pending.result.result.deferred and "announcement_retry_pending" in pending.result.result.gaps
+                and wake_at - monotonic() > _MAX_IDLE_RETRY_SECONDS):
+                retry = replace(pending.result.result, retry_after_seconds=max(0.0, next_retry - monotonic()))
+                pending.result = replace(pending.result, result=retry)
+                break
             while (remaining := wake_at - monotonic()) > 0 and not cancel_requested():
                 sleeper(min(remaining, 0.5))
         pass_progress = progress
