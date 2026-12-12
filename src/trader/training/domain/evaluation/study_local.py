@@ -64,7 +64,10 @@ def ConstrainedLocalWeights(history: tuple[LocalWeights, ...]) -> LocalWeights |
 
 
 def LocalStudyScores(
-    rows: tuple[StudySecurity, ...], candidate: StudyCandidate, fitted: LocalWeights | None,
+    rows: tuple[StudySecurity, ...],
+    candidate: StudyCandidate,
+    fitted: LocalWeights | None,
+    supplement: tuple[float | None, ...] | None,
 ) -> tuple[tuple[str, float], ...]:
     if candidate.profile != "v1" or candidate.local_rule == "probability":
         return ()
@@ -79,21 +82,19 @@ def LocalStudyScores(
         weights = (0, 0, 1)
     elif candidate.local_rule == "no_close_location":
         weights = (weights[0] / sum(weights[:2]), weights[1] / sum(weights[:2]), 0)
-    extras = {"with_industry": "industry_strength", "with_financial": "roe_pct"}
-    supplement: dict[str, float] = {}
-    if candidate.local_rule in extras:
-        values = ComputeStudyFactors(rows, (extras[candidate.local_rule],))
-        covered = tuple((row.code, item[0]) for row, item in zip(rows, values, strict=True) if item[0] is not None)
+    extra_ranks: dict[str, float] = {}
+    if supplement is not None:
+        covered = tuple((row.code, value) for row, value in zip(rows, supplement, strict=True) if value is not None)
         if not covered:
             return ()
         ranked = AverageRankPercentiles(tuple(value for _, value in covered), scale=100)
-        supplement = {code: rank for (code, _), rank in zip(covered, ranked, strict=True)}
+        extra_ranks = {code: rank for (code, _), rank in zip(covered, ranked, strict=True)}
     result = []
     for row in LocalStudyRanks(rows):
         total = fsum(weight * value for weight, value in zip(weights, row.predictors, strict=True))
-        if supplement:
-            if row.code not in supplement:
+        if extra_ranks:
+            if row.code not in extra_ranks:
                 continue
-            total = 0.8 * total + 0.2 * supplement[row.code]
+            total = 0.8 * total + 0.2 * extra_ranks[row.code]
         result.append((row.code, RoundScore(total - (0 if candidate.local_rule == "no_risk" else row.risk))))
     return tuple(result)

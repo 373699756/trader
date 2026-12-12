@@ -43,7 +43,7 @@ from trader.download.infra.cninfo_headers import CninfoIndustryHeaders
 from trader.download.infra.baostock_sync_supplier import BaoStockHistorySupplier, BaoStockRequestPolicy
 from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
 from trader.download.infra.current_industry_publication import CurrentIndustryCache, CurrentIndustryPublication
-from trader.download.infra.download_settings import LoadHistorySyncConfiguration
+from trader.download.infra.download_settings import LoadDownloadFailureConfiguration, LoadHistorySyncConfiguration
 from trader.download.infra.exchange_security_master import FetchSseListings, FetchSzseListings
 from trader.download.infra.exchange_security_universe import LoadCurrentAShareUniverse
 from trader.download.infra.history_st_source import HistoryStNameSource
@@ -390,7 +390,6 @@ def ExecuteSelectedTraining(
 
 
 def ValidateConfiguration(runtime: RuntimeSettings, profile: ScoringProfileId | None) -> ValidatedConfiguration:
-    from trader.download.infra.download_settings import LoadDownloadFailureConfiguration
     from trader.training.infra.learned_rank_settings import LoadV1TrainingSettings
     from trader.training.infra.research_settings import LoadEvaluationCostScenarios, LoadResearchSettings
     from trader.training.infra.tcn.settings import TcnFittingParameters
@@ -532,14 +531,16 @@ def ExecuteResearchEvidence(
         from trader.training.infra.implementation_identity import TrainingImplementationIdentity
         from trader.training.infra.research.study_fit import StudyFitRunner
         from trader.training.infra.research.study_history import StudyHistory
+        from trader.training.infra.research.study_kronos import LocalKronosMini
 
+        kronos = LocalKronosMini(command.kronos) if command.kronos is not None else None
         plan = LoadResearchPlan(config_dir, strategy_config_path)
         budget = TrainingMemoryBudget(FittingMemoryCapacity(LoadTrainingResourceSettings(config_dir.parent, "unknown").memory))
         history = StudyHistory(
             command.evidence_dir, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested,
             company_policy=LoadCompanyScoringPolicy(strategy_config_path).events,
         )
-        runner = StudyFitRunner(history, budget, monotonic=time.monotonic, cpu_time=time.process_time)
+        runner = StudyFitRunner(history, budget, monotonic=time.monotonic, cpu_time=time.process_time, kronos=kronos)
         return ExecuteDailyStudy(
             command, plan, history, runner, capacity_bytes=budget.capacity_bytes,
             implementation_hash=TrainingImplementationIdentity(), monotonic=time.monotonic, cancel_requested=cancel_requested,
@@ -579,9 +580,8 @@ def ExecuteResearchEvidence(
         from trader.training.application.terminal_holdout_execution import ExecuteTerminalHoldout, InspectTerminalHoldout
         from trader.training.infra.research.terminal_holdout_inputs import TerminalHoldoutInputFiles
 
-        record = command.parent_artifact_dir / "terminal_opened.json"
-        parents = command_evidence.TerminalHoldoutParentsReader(command.parent_artifact_dir, record)
-        source = TerminalHoldoutInputFiles(command.evidence_dir, record, cancel_requested=cancel_requested)
+        parents = command_evidence.TerminalHoldoutParentsReader(command.parent_artifact_dir, command.openings)
+        source = TerminalHoldoutInputFiles(command.evidence_dir, command.openings, cancel_requested=cancel_requested)
         plan = LoadResearchPlan(config_dir, strategy_config_path)
         if command.output_dir is None:
             return InspectTerminalHoldout(parents, source, plan, now=ShanghaiClock(_utc_now).now, cancel_requested=cancel_requested)

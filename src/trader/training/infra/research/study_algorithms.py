@@ -10,13 +10,13 @@ import numpy as np
 from numpy.typing import NDArray
 from threadpoolctl import threadpool_limits
 
-from trader.infra.serialization.fields import IsSha256Text
 from trader.recommendation.domain.market.factors import AverageRankPercentiles
 from trader.recommendation.domain.market.tomorrow_probability import TOMORROW_FEATURE_NAMES
 from trader.recommendation.domain.market.v1.features import LEARNED_RANK_FEATURE_IDS
 from trader.recommendation.domain.market.v5.features import SEQUENCE_CHANNELS, SEQUENCE_STEPS
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.training.application.research_commands import KronosEvidence
 from trader.training.domain.evaluation.study_coefficients import StudyCoefficients
 from trader.training.domain.evaluation.study_schedule import INTERACTION_FACTORS, INTERACTION_PAIRS, LOGISTIC_BATCH_ROWS
 from trader.training.infra.logistic_fitting import FitBinaryLogistic
@@ -29,7 +29,7 @@ _DAILY = ("logistic_daily_zscore", "logistic_daily_percentile")
 SEQUENCE_WIDTH = SEQUENCE_STEPS * len(SEQUENCE_CHANNELS)
 
 
-class StudyAlgorithmUnavailable(ValueError):
+class StudyAlgorithmUnavailableError(ValueError):
     """The requested candidate lacks evidence or a working offline runtime."""
 
 
@@ -47,9 +47,9 @@ class StudyMatrix:
 
     def __post_init__(self) -> None:
         if self.features.ndim != 2 or self.features.shape[1] == 0 or self.features.dtype != np.float32:
-            raise StudyAlgorithmUnavailable("study_features_invalid")
+            raise StudyAlgorithmUnavailableError("study_features_invalid")
         if len(self.factor_names) > self.features.shape[1] or len(set(self.factor_names)) != len(self.factor_names):
-            raise StudyAlgorithmUnavailable("study_factor_names_invalid")
+            raise StudyAlgorithmUnavailableError("study_factor_names_invalid")
         shape = (len(self.features),)
         # Inspect only metadata here. The prediction outcomes are never model inputs.
         for column, dtype in (
@@ -57,12 +57,12 @@ class StudyMatrix:
             (self.industries, np.int32), (self.regimes, np.int8),
         ):
             if column.shape != shape or column.dtype != dtype:
-                raise StudyAlgorithmUnavailable("study_column_invalid")
+                raise StudyAlgorithmUnavailableError("study_column_invalid")
         if (
             np.any(self.dates[1:] < self.dates[:-1]) or np.any(self.industries < -1)
             or np.any((self.regimes < -1) | (self.regimes > 1))
         ):
-            raise StudyAlgorithmUnavailable("study_coordinates_invalid")
+            raise StudyAlgorithmUnavailableError("study_coordinates_invalid")
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,22 +71,21 @@ class FrozenKronosMini:
 
     encoder: Callable[[Features], Features]
     artifact_digest: str
-    trusted_digest: str
+    evidence: KronosEvidence
     last_pretraining_day: int | None
-    resource_check_passed: bool
 
     def verify(self, first_fit_day: int) -> None:
-        if not IsSha256Text(self.trusted_digest) or self.artifact_digest != self.trusted_digest:
-            raise StudyAlgorithmUnavailable("kronos_artifact_untrusted")
+        if not isinstance(self.evidence, KronosEvidence):
+            raise StudyAlgorithmUnavailableError("kronos_resources_unverified")
+        if self.artifact_digest != self.evidence.encoder_sha256:
+            raise StudyAlgorithmUnavailableError("kronos_artifact_untrusted")
         if type(self.last_pretraining_day) is not int or self.last_pretraining_day >= first_fit_day:
-            raise StudyAlgorithmUnavailable("kronos_cutoff_unverified")
-        if self.resource_check_passed is not True:
-            raise StudyAlgorithmUnavailable("kronos_resources_unverified")
+            raise StudyAlgorithmUnavailableError("kronos_cutoff_unverified")
 
 
 def StudyAlgorithms(profile: ScoringProfileId, strategy: Strategy) -> tuple[str, ...]:
     if strategy is not Strategy.TOMORROW and strategy is not Strategy.D25:
-        raise StudyAlgorithmUnavailable("study_strategy_invalid")
+        raise StudyAlgorithmUnavailableError("study_strategy_invalid")
     tomorrow = strategy is Strategy.TOMORROW
     if profile == "v1":
         return ("logistic", "logistic_interactions", "elastic_net", "logistic_experts", *_DAILY)
@@ -102,7 +101,7 @@ def StudyAlgorithms(profile: ScoringProfileId, strategy: Strategy) -> tuple[str,
         return ("tcn", "tcn_multiscale", "tcn_attention", "tcn_regime", "kronos_mini") + (
             ("tcn_auxiliary",) if tomorrow else ()
         )
-    raise StudyAlgorithmUnavailable("study_profile_invalid")
+    raise StudyAlgorithmUnavailableError("study_profile_invalid")
 
 
 def FitStudyScores(
@@ -114,7 +113,7 @@ def FitStudyScores(
     """Return uncalibrated logits or rank scores in original row order. Missing coverage stays NaN."""
     check()
     if algorithm not in StudyAlgorithms(profile, strategy):
-        raise StudyAlgorithmUnavailable("study_algorithm_invalid")
+        raise StudyAlgorithmUnavailableError("study_algorithm_invalid")
     _validate_splits(profile, strategy, fitting, early, prediction, check)
     if algorithm == "logistic_interactions":
         base = TOMORROW_FEATURE_NAMES if strategy is Strategy.TOMORROW else LEARNED_RANK_FEATURE_IDS
@@ -122,23 +121,23 @@ def FitStudyScores(
             fitting.features.shape[1] != len(base) + len(fitting.factor_names)
             or not set(INTERACTION_FACTORS).issubset(fitting.factor_names)
         ):
-            raise StudyAlgorithmUnavailable("study_interaction_columns_missing")
+            raise StudyAlgorithmUnavailableError("study_interaction_columns_missing")
     if algorithm == "kronos_mini":
         if kronos is None:
-            raise StudyAlgorithmUnavailable("kronos_artifact_missing")
+            raise StudyAlgorithmUnavailableError("kronos_artifact_missing")
         kronos.verify(int(fitting.dates[0]))
     try:
         with threadpool_limits(limits=1, user_api="blas"):
             scores = _scores(profile, strategy, algorithm, fitting, early, prediction, check, kronos, collect_coefficients)
-    except (StudyAlgorithmUnavailable, InterruptedError, TimeoutError):
+    except (StudyAlgorithmUnavailableError, InterruptedError, TimeoutError):
         raise
     except (ImportError, OSError) as exc:
-        raise StudyAlgorithmUnavailable("study_runtime_unavailable") from exc
+        raise StudyAlgorithmUnavailableError("study_runtime_unavailable") from exc
     except (ValueError, RuntimeError, FloatingPointError, np.linalg.LinAlgError) as exc:
-        raise StudyAlgorithmUnavailable("study_fit_failed") from exc
+        raise StudyAlgorithmUnavailableError("study_fit_failed") from exc
     check()
     if scores.shape != (len(prediction.features),) or np.isinf(scores).any():
-        raise StudyAlgorithmUnavailable("study_scores_invalid")
+        raise StudyAlgorithmUnavailableError("study_scores_invalid")
     if strategy is Strategy.D25:
         scores[prediction.industries < 0] = np.nan
     return scores
@@ -150,27 +149,27 @@ def _validate_splits(
 ) -> None:
     shape = fitting.features.shape[1:]
     if profile == "v5" and shape[0] < SEQUENCE_WIDTH:
-        raise StudyAlgorithmUnavailable("study_feature_shape_invalid")
+        raise StudyAlgorithmUnavailableError("study_feature_shape_invalid")
     for part in (fitting, early, prediction):
         if part.features.shape[1:] != shape or not len(part.features):
-            raise StudyAlgorithmUnavailable("study_partition_invalid")
+            raise StudyAlgorithmUnavailableError("study_partition_invalid")
         if part.factor_names != fitting.factor_names:
-            raise StudyAlgorithmUnavailable("study_partition_factor_mismatch")
+            raise StudyAlgorithmUnavailableError("study_partition_factor_mismatch")
         for start in range(0, len(part.features), 4096):
             check()
             if not np.isfinite(part.features[start:start + 4096]).all():
-                raise StudyAlgorithmUnavailable("study_features_nonfinite")
+                raise StudyAlgorithmUnavailableError("study_features_nonfinite")
     horizon = 5 if strategy is Strategy.D25 else 1
     if (
         int(fitting.dates[-1]) + horizon >= early.dates[0]
         or int(early.dates[-1]) + horizon >= prediction.dates[0]
     ):
-        raise StudyAlgorithmUnavailable("study_date_overlap")
+        raise StudyAlgorithmUnavailableError("study_date_overlap")
     for part in (fitting, early):
         if np.any((part.labels != 0) & (part.labels != 1)):
-            raise StudyAlgorithmUnavailable("study_unsettled_labels")
+            raise StudyAlgorithmUnavailableError("study_unsettled_labels")
     if not _both_labels(fitting.labels):
-        raise StudyAlgorithmUnavailable("study_single_class")
+        raise StudyAlgorithmUnavailableError("study_single_class")
 
 
 def _both_labels(labels: NDArray[np.int8]) -> bool:
@@ -208,7 +207,7 @@ def _scores(
                 from trader.training.infra.research.study_trees import TreeScores
                 part = TreeScores(algorithm, subset, prediction.features[focus], check)
             if not np.isfinite(part).all():
-                raise StudyAlgorithmUnavailable("study_scores_invalid")
+                raise StudyAlgorithmUnavailableError("study_scores_invalid")
             output[focus] = part
             del subset
         return output
@@ -224,9 +223,18 @@ def _scores(
     try:
         from trader.training.infra.research.study_networks import NetworkScores
     except (ImportError, OSError) as exc:
-        raise StudyAlgorithmUnavailable("study_torch_unavailable") from exc
+        raise StudyAlgorithmUnavailableError("study_torch_unavailable") from exc
     industries = prediction.industries if profile == "v5" and strategy is Strategy.D25 else None
-    return NetworkScores(algorithm, fitting, prediction.features, prediction.regimes, check, kronos, industries)
+    return NetworkScores(
+        algorithm,
+        fitting,
+        prediction.features,
+        prediction.regimes,
+        prediction.dates,
+        check,
+        kronos,
+        industries,
+    )
 
 
 def _day_slices(dates: NDArray[np.int32]) -> Iterator[slice]:
@@ -321,7 +329,7 @@ def TomorrowAuxiliaryTargets(fitting: StudyMatrix) -> tuple[NDArray[np.int8], ND
     """The excess target uses the same-day eligible fitting universe mean as a market proxy."""
     gains = fitting.returns_pct
     if not np.isfinite(gains).all():
-        raise StudyAlgorithmUnavailable("study_auxiliary_returns_missing")
+        raise StudyAlgorithmUnavailableError("study_auxiliary_returns_missing")
     groups = DailyGroups(fitting.dates)
     starts = np.cumsum((0, *groups[:-1]))
     means = np.add.reduceat(gains.astype(np.float64), starts) / groups

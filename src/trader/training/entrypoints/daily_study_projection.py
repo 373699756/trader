@@ -5,12 +5,13 @@ from __future__ import annotations
 from datetime import date
 from statistics import fmean
 
+from trader.infra.serialization.canonical_codec import EncodeCanonicalValue
 from trader.training.application.daily_study import DailyStudyReport, StudyExecution
 from trader.training.domain.evaluation.frozen_baseline import BASELINE_SEATS
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.domain.evaluation.study_metrics import CandidateMetrics, SegmentMetrics
 from trader.training.domain.evaluation.study_schedule import INTERACTION_PAIRS
-from trader.training.domain.evaluation.study_selection import HeatDay, StudyCount, SumCounts
+from trader.training.domain.evaluation.study_selection import CompanyExclusions, HeatDay, SelectionDay, StudyCount, SumCounts
 from trader.training.entrypoints.baseline_projection import ProjectBaselineTraining, ProjectBaselineValidation
 from trader.training.entrypoints.factor_study_projection import ProjectFactorStudy
 from trader.training.entrypoints.history_qualification_projection import ProjectHistoryQualification
@@ -24,10 +25,28 @@ def _counts(count: StudyCount) -> dict[str, object]:
     }
 
 
+def _company_exclusions(days: tuple[CompanyExclusions | None, ...]) -> dict[str, object] | None:
+    observed = tuple(day for day in days if day is not None)
+    if not observed:
+        return None
+    reasons = sorted({reason for day in observed for reason, _ in day.by_reason})
+    return {
+        **_counts(SumCounts(tuple(day.total for day in observed))),
+        "evidence_days": len(observed),
+        "by_reason": {
+            reason.value: _counts(SumCounts(tuple(
+                count for day in observed for risk, count in day.by_reason if risk is reason
+            )))
+            for reason in reasons
+        },
+    }
+
+
 def _heat(days: tuple[HeatDay, ...]) -> dict[str, object] | None:
     if not days:
         return None
     return {
+        "pre_heat_company_exclusions": _company_exclusions(tuple(day.company_exclusions for day in days)),
         "before": _counts(SumCounts(tuple(day.before for day in days))),
         "rejected": _counts(SumCounts(tuple(day.rejected for day in days))),
         "retained": _counts(SumCounts(tuple(day.retained for day in days))),
@@ -35,6 +54,7 @@ def _heat(days: tuple[HeatDay, ...]) -> dict[str, object] | None:
         "missing_structure": sum(day.missing_structure for day in days),
         "daily": [{
             "trade_date": day.trade_date.isoformat(), "before": _counts(day.before),
+            "pre_heat_company_exclusions": _company_exclusions((day.company_exclusions,)),
             "rejected": _counts(day.rejected), "retained": _counts(day.retained),
             "missing_change": day.missing_change, "missing_structure": day.missing_structure,
         } for day in days],
@@ -53,13 +73,30 @@ def _segment(row: SegmentMetrics) -> dict[str, object]:
     }
 
 
+def _seat_comparison(days: tuple[SelectionDay, ...]) -> dict[str, object]:
+    entrants = tuple(day.entrants for day in days if day.entrants is not None)
+    replaced = tuple(day.replaced for day in days if day.replaced is not None)
+    common = tuple(day for day in days if day.common_hits is not None and day.common_control_hits is not None)
+    common_rows = tuple(day.common_rows for day in days if day.common_rows is not None)
+    return {
+        "entrants": _counts(SumCounts(entrants)) if entrants else None,
+        "replaced": _counts(SumCounts(replaced)) if replaced else None,
+        "net_seat_hits": sum(item.hits for item in entrants) - sum(item.hits for item in replaced)
+        if entrants and replaced and not any(item.pending for item in (*entrants, *replaced)) else None,
+        "common_population": {
+            "rows": sum(common_rows),
+            "mature_days": len(common),
+            "hits": sum(day.common_hits for day in common if day.common_hits is not None) if common else None,
+            "control_hits": sum(day.common_control_hits for day in common if day.common_control_hits is not None)
+            if common else None,
+        } if common_rows else None,
+    }
+
+
 def _metrics(metrics: CandidateMetrics) -> dict[str, object]:
     days = metrics.days
     mature = tuple(day for day in days if not day.selected.pending)
-    entrants = tuple(day.entrants for day in days if day.entrants is not None)
-    replaced = tuple(day.replaced for day in days if day.replaced is not None)
     limited = tuple(day.action_limited for day in days if day.action_limited is not None)
-    common = tuple(day for day in days if day.common_hits is not None and day.common_control_hits is not None)
     return {
         "issues": list(metrics.issues),
         "paired_probability_rows": metrics.paired_probability_rows,
@@ -83,23 +120,19 @@ def _metrics(metrics: CandidateMetrics) -> dict[str, object]:
         "mean_hits": fmean(day.selected.hits for day in mature) if mature else None,
         "days_with_hits": [sum(day.selected.hits == n for day in mature) for n in range(BASELINE_SEATS + 1)],
         "selected": _counts(SumCounts(tuple(day.selected for day in days))),
-        "entrants": _counts(SumCounts(entrants)) if entrants else None,
-        "replaced": _counts(SumCounts(replaced)) if replaced else None,
-        "net_seat_hits": sum(item.hits for item in entrants) - sum(item.hits for item in replaced)
-        if entrants and replaced and not any(item.pending for item in (*entrants, *replaced)) else None,
+        **_seat_comparison(days),
         "weak_structure_action_only_no_refill": _counts(SumCounts(limited)) if limited else None,
-        "common_population": {
-            "mature_days": len(common),
-            "hits": sum(day.common_hits for day in common if day.common_hits is not None),
-            "control_hits": sum(day.common_control_hits for day in common if day.common_control_hits is not None),
-        } if common else None,
         "missing_features": _counts(SumCounts(tuple(day.missing_features for day in days))),
+        "pre_heat_company_exclusions": _company_exclusions(tuple(day.company_exclusions for day in days)),
         "additional_company_vetoes": _counts(SumCounts(tuple(day.company_vetoes for day in days))),
         "model_unavailable": _counts(SumCounts(tuple(day.model_unavailable for day in days))),
         "board_limited": _counts(SumCounts(tuple(day.board_limited for day in days))),
         "lower_rank": _counts(SumCounts(tuple(day.lower_rank for day in days))),
         "daily": [{
             "trade_date": day.trade_date.isoformat(), "regime": day.regime,
+            **_seat_comparison((day,)),
+            "pre_heat_company_exclusions": _company_exclusions((day.company_exclusions,)),
+            "additional_company_vetoes": _counts(day.company_vetoes),
             "selected": day.selected.count, "hits": day.selected.hits, "pending": day.selected.pending,
             "precision_at_6": day.selected.hits / BASELINE_SEATS if not day.selected.pending else None,
             "first_hit": day.first_hit, "top_three_hits": day.top_three_hits, "severe_losses": day.severe_losses,
@@ -144,17 +177,35 @@ def _execution(item: StudyExecution) -> dict[str, object]:
     }
 
 
+def _observed_input_hash(report: DailyStudyReport) -> str:
+    # The published digest uses the same fixed coverage key as the qualification report.
+    observations = []
+    for day in report.qualification.days:
+        observation = EncodeCanonicalValue(day)
+        if not isinstance(observation, dict) or not isinstance(coverage := observation["coverage"], dict):
+            raise TypeError("study_coverage_encoding_invalid")
+        coverage["archive_only"] = coverage.pop("history_only")
+        observations.append(observation)
+    return CanonicalResearchHash((report.source_hash, observations))
+
+
 def ProjectDailyStudy(report: DailyStudyReport) -> dict[str, object]:
     training = report.training
+    kronos = report.kronos
     return {
         "status": "daily_study_completed" if report.complete else "historical_data_insufficient",
         "study": report.kind, "scope": "published_daily_close_proxy", "fit_requested": report.fit_requested,
         "registration_hash": report.registration_hash, "implementation_hash": report.implementation_hash,
         "confirmation_registration_hash": report.confirmation_hash,
-        "observed_input_hash": CanonicalResearchHash((report.source_hash, report.qualification.days)),
+        "observed_input_hash": _observed_input_hash(report),
         "history_snapshot_hash": report.source_hash, "plan_hash": report.plan_hash,
         "dates": [day.isoformat() for day in report.dates], "costs_bps": [20, 50, 100],
         "memory_capacity_bytes": report.capacity_bytes, "scan_estimate_bytes": report.scan_bytes,
+        "kronos_evidence": {
+            "encoder_sha256": kronos.encoder_sha256, "cutoff": kronos.cutoff.isoformat(),
+            "probe_sha256": kronos.probe_sha256, "cpu_seconds": kronos.cpu_seconds,
+            "peak_rss_bytes": kronos.peak_rss_bytes, "disk_bytes": kronos.disk_bytes,
+        } if kronos else None,
         "gaps": list(report.gaps), "qualification": ProjectHistoryQualification(report.qualification),
         "training": ProjectBaselineTraining(training),
         "observed_models": [{

@@ -38,6 +38,10 @@ class TerminalPreparedInputsPort(Protocol):
 
 
 class TerminalMetadataPort(Protocol):
+    def check_unopened(self, parents: tuple[TerminalHoldoutParentState, TerminalHoldoutParentState]) -> None:
+        """Reject previously used dates without accessing outcome files."""
+        ...
+
     def inspect(self) -> TerminalHoldoutEvidence:
         """Read bounded metadata, without opening any outcomes."""
         ...
@@ -99,6 +103,7 @@ def InspectTerminalHoldout(
                 if parent.registration is None:
                     raise ValueError("terminal_registration_missing")
                 parent.registration.validate_before_read(inspected_at)
+        holdout_source.check_unopened(states)
         evidence = holdout_source.inspect()
         evidence.validate(plan, states)
         for partition, parent in zip((evidence.tomorrow, evidence.d25), states, strict=True):
@@ -157,6 +162,8 @@ class ExecuteTerminalHoldout:
 
                 with self._memory.reserve(prepared.memory_bytes, heartbeat):
                     self._check_cancel()
+                    if self._parents.read() != preflight.parents:
+                        raise ValueError("terminal_parents_changed_during_admission")
                     tomorrow_rows, d25_rows = prepared.open_once()
                     self._check_cancel()
                     return self._evaluate(tomorrow_rows, d25_rows, tomorrow_parent, d25_parent, evidence_hash=evidence.content_hash)

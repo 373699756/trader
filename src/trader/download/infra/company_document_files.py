@@ -4,16 +4,15 @@ from __future__ import annotations
 
 import gzip
 import hashlib
-import os
 import shutil
 import stat
-import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from pathlib import Path
 from threading import Lock
 
 from trader.infra.regular_file import OpenRegularFile
+from trader.infra.serialization.sealing import PublishImmutable
 
 
 class CompanyDocumentFiles:
@@ -72,7 +71,9 @@ class CompanyDocumentFiles:
                     raise RuntimeError("company_temporary_space_exhausted")
                 reservation = reserve(len(payload)) if reserve is not None else nullcontext()
                 with reservation:
-                    self._write(target, payload)
+                    if not PublishImmutable(target, payload):
+                        # A concurrent writer won. Only pin a verified original.
+                        self.read(digest, check=check)
             self._pins[digest] = self._pins.get(digest, 0) + 1
         try:
             yield digest
@@ -83,20 +84,6 @@ class CompanyDocumentFiles:
                     self._pins[digest] = remaining
                 else:
                     del self._pins[digest]
-
-    def _write(self, target: Path, payload: bytes) -> None:
-        temporary: Path | None = None
-        try:
-            with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".pending-", delete=False) as stream:
-                temporary = Path(stream.name)
-                stream.write(payload)
-                stream.flush()
-                os.fsync(stream.fileno())
-            # Publishing must never replace an unexpectedly appeared original.
-            os.link(temporary, target)
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
 
     def read(self, digest: bytes, *, check: Callable[[], None] | None = None) -> str:
         path = self._path(digest)

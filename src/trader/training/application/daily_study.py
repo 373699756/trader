@@ -11,7 +11,7 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.training.application.factor_study import ExecuteFactorStudy, FactorStudyReport
-from trader.training.application.research_commands import DailyStudyCommand
+from trader.training.application.research_commands import DailyStudyCommand, KronosEvidence
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
 from trader.training.domain.evaluation.baseline_training import BaselineTraining
 from trader.training.domain.evaluation.history_qualification import (
@@ -40,6 +40,9 @@ class StudyHistoryPort(Protocol):
 
 
 class StudyRunnerPort(Protocol):
+    @property
+    def kronos_evidence(self) -> KronosEvidence | None: ...
+
     def algorithms(self, profile: ScoringProfileId, strategy: Strategy) -> tuple[str, ...]: ...
 
     def audit(self, day: StudyDay, candidate: StudyCandidate, check: Callable[[], None]) -> StudyInputCoverage: ...
@@ -86,6 +89,7 @@ class DailyStudyReport:
     gaps: tuple[str, ...]
     fit_requested: bool
     confirmation_hash: str | None
+    kronos: KronosEvidence | None = None
 
     @property
     def complete(self) -> bool:
@@ -208,6 +212,9 @@ def _execute_family(
         required = StudyWorkspaceBytes(source.universe_size, (len(dates) + command.folds - 1) // command.folds, candidate)
         # All folds retain compact forecasts for the paired evaluation until this arm finishes.
         required += source.universe_size * (len(dates) - len(dates) // command.folds) * 720
+        if candidate.algorithm == "kronos_mini" and (probe := runner.kronos_evidence) is not None:
+            # Include the measured CPU encoder peak and the bounded read and deserialization buffers.
+            required += probe.peak_rss_bytes + 2 * probe.disk_bytes
         reason = None
         if not splits:
             reason = "study_history_too_short"
@@ -267,9 +274,17 @@ def ExecuteDailyStudy(
         if min(len(development), len(confirmation)) < command.folds:
             raise ValueError("study_confirmation_split_invalid")
     capacity = min(3 * 1024**3, capacity_bytes)
+    kronos = runner.kronos_evidence
+    if (kronos is None) != (command.kronos is None) or (
+        kronos is not None and command.kronos is not None and (
+            kronos.encoder_sha256 != command.kronos.encoder_sha256 or kronos.cutoff != command.kronos.cutoff
+            or kronos.probe_sha256 != command.kronos.probe_sha256
+        )
+    ):
+        raise ValueError("kronos_registration_mismatch")
     identity = CanonicalResearchHash((
         command.kind, dates, development, confirmation, families, command.features, command.folds, command.fit,
-        plan.content_hash, source.snapshot_hash, implementation_hash, diagnostics, capacity,
+        plan.content_hash, source.snapshot_hash, implementation_hash, diagnostics, capacity, kronos,
     ))
     confirmation_hash = None
     controls = tuple(family[0] for family in families) if command.kind == "models" and not command.fit else ()
@@ -356,5 +371,5 @@ def ExecuteDailyStudy(
     check()
     return DailyStudyReport(
         command.kind, identity, implementation_hash, source.snapshot_hash, plan.content_hash, dates, capacity, scan,
-        qualification, factors, diagnostics, tuple(results), tuple(dict.fromkeys(gaps)), command.fit, confirmation_hash,
+        qualification, factors, diagnostics, tuple(results), tuple(dict.fromkeys(gaps)), command.fit, confirmation_hash, kronos,
     )

@@ -56,12 +56,17 @@ class CapabilityEvidencePublisher:
 
 
 class TerminalHoldoutParentsReader:
-    def __init__(self, root: Path, opening_path: Path) -> None:
+    def __init__(self, root: Path, openings: Path) -> None:
         self._root = root
-        self._opening_path = opening_path
+        self._openings = openings
 
     def read(self) -> tuple[TerminalHoldoutParentState, TerminalHoldoutParentState]:
-        if self._opening_path.exists() or self._opening_path.is_symlink():
+        # An existing consumption record is conclusive even if it cannot be decoded.
+        try:
+            (self._root / "terminal_opened.json").lstat()
+        except FileNotFoundError:
+            pass
+        else:
             raise TerminalHoldoutAlreadyOpenedError("terminal_holdout_already_opened")
         path = self._root / "terminal_parents.json"
         encoded = ReadRegularFile(path, maximum_bytes=256 * 1024)
@@ -75,11 +80,13 @@ class TerminalHoldoutParentsReader:
         states = []
         for strategy in ("tomorrow", "d25"):
             item = RequireMapping(raw, strategy)
-            RequireExactKeys(
-                item, {"candidate_status", "parent_hash", "candidate_hash", "failure_reasons", "date_split", "profile_id", "registration"},
-                "terminal_parent",
-            )
             status = Text(item, "candidate_status")
+            keys = {"candidate_status", "parent_hash", "candidate_hash", "failure_reasons", "date_split", "profile_id", "registration"}
+            if status == "historical_candidate_ready":
+                keys.add("opening_path_hash")
+                if item.get("opening_path_hash") != CanonicalResearchHash(self._openings.resolve().as_posix()):
+                    raise ValueError("terminal_opening_path_unverified")
+            RequireExactKeys(item, keys, "terminal_parent")
             reasons = item["failure_reasons"]
             if (
                 status not in {"historical_candidate_ready", "historical_daily_close_proxy_validated",

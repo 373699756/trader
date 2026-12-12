@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from argparse import Namespace
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
 from scripts.download.history import repack
+from tests.helpers.shared.configuration import RuntimeSettingsFixture
+from trader.infra import settings
 
 
 @pytest.mark.parametrize(
@@ -49,15 +52,28 @@ def test_repack_requires_the_selected_action_completion_state(monkeypatch, tmp_p
     coordinator = Mock()
     for method in (coordinator.build, coordinator.activate, coordinator.rollback, coordinator.finalize):
         method.return_value = status
-    monkeypatch.setattr(repack, "_coordinator", lambda _args, _action: coordinator)
+    expected_runtime = RuntimeSettingsFixture()
+    load_runtime = Mock(return_value=expected_runtime)
+    monkeypatch.setattr(settings, "LoadRuntimeSettings", load_runtime)
+
+    def build_coordinator(args: Namespace, selected_action: str, runtime: settings.RuntimeSettings) -> Mock:
+        assert args.source == tmp_path / "history"
+        assert args.target == tmp_path / "history-repacked"
+        assert selected_action == action
+        assert runtime is expected_runtime
+        return coordinator
+
+    monkeypatch.setattr(repack, "_coordinator", build_coordinator)
     arguments = ["--source", str(tmp_path / "history"), "--target", str(tmp_path / "history-repacked")]
+    arguments.extend(("--runtime-config", str(tmp_path / "runtime.json")))
     if action == "finalize":
         arguments.extend(("--training-root", str(tmp_path / "training"), "--memory-evidence", str(tmp_path / "memory.json")))
 
     outcome = repack.Run("history-repack-" + action, arguments)
+    load_runtime.assert_called_once_with(tmp_path / "runtime.json")
     assert outcome.exit_code == expected_code
     assert "schema_version" not in outcome.payload
     assert outcome.payload["state"] == state
     assert outcome.payload["status"] == ("passed" if expected_code == 0 else "failed")
-    assert sum(method.call_count for method in (coordinator.build, coordinator.activate, coordinator.rollback, coordinator.finalize)) == 1
+    assert [call[0] for call in coordinator.method_calls] == [action]
     assert not tuple(tmp_path.iterdir())

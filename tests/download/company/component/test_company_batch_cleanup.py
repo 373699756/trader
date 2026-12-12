@@ -5,12 +5,14 @@ import hashlib
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 import sqlite3
 
 from tests.helpers.download.company import company_evidence as fixtures
 from trader.download.domain.company_evidence import CompanySyncConfiguration, DisclosurePage, DisclosurePartition
+from trader.infra.serialization import sealing
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from tests.helpers.download.company_resources import CompanyDocumentFilesFixture as CompanyDocumentFiles, SQLiteCompanyEvidenceReaderFixture as SQLiteCompanyEvidenceReader
 
@@ -162,6 +164,50 @@ def test_invalid_retained_body_is_rejected_without_replacing_original(tmp_path, 
     assert (path.stat().st_ino, path.stat().st_mtime_ns, path.read_bytes()) == (
         before.st_ino, before.st_mtime_ns, payload,
     )
+
+
+@pytest.mark.parametrize("matches_digest", [True, False])
+def test_body_race_verifies_the_winner_without_overwriting_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, matches_digest: bool
+) -> None:
+    files = CompanyDocumentFiles(tmp_path / "text", reserve_bytes=1)
+    raw = _CASE.encode()
+    digest = hashlib.sha256(raw).digest()
+    target = files.root / digest.hex()[:2] / (digest.hex() + ".txt.gz")
+    winner = gzip.compress(raw if matches_digest else b"wrong-body", compresslevel=9, mtime=1)
+    link = sealing.os.link
+
+    def race(temporary: Path, destination: Path) -> None:
+        destination.write_bytes(winner)
+        link(temporary, destination)
+
+    monkeypatch.setattr(sealing.os, "link", race)
+    if matches_digest:
+        assert files.write(_CASE) == digest
+    else:
+        with pytest.raises(ValueError, match="company_document_integrity_invalid"):
+            files.write(_CASE)
+    assert target.read_bytes() == winner
+    assert list(target.parent.iterdir()) == [target]
+
+
+def test_body_interrupted_before_publication_leaves_no_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    files = CompanyDocumentFiles(tmp_path / "text", reserve_bytes=1)
+    pending: list[Path] = []
+
+    def interrupt(_descriptor: int) -> None:
+        pending.extend(files.root.glob("*/*"))
+        raise InterruptedError("interrupted before publication")
+
+    monkeypatch.setattr(sealing.os, "fsync", interrupt)
+    with pytest.raises(InterruptedError):
+        files.write(_CASE)
+    assert not tuple(files.root.glob("*/*"))
+    # A hard exit skips finally. Recovery must recognize the same temporary name.
+    orphan, = pending
+    orphan.touch()
+    files.release(frozenset())
+    assert not orphan.exists()
 
 
 def test_nested_body_preparation_pins_material_until_last_context_exits(tmp_path):

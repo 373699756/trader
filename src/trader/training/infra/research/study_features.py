@@ -136,7 +136,6 @@ def BuildStudyPopulation(
     regime = 1 if mean >= 1 else -1 if mean <= -1 else 0
     if not rows:
         return StudyPopulation((), regime, vetoes)
-    local = dict(LocalStudyScores(rows, candidate, local_weights))
     d25 = candidate.target.strategy is Strategy.D25
     sequences: dict[str, tuple[float, ...]] = {}
     if candidate.profile == "v5":
@@ -155,6 +154,16 @@ def BuildStudyPopulation(
         computed = ComputeStudyFactors(population, candidate.factors[start:start + 4], positions=positions)
         for dest, factor_values in zip(extras, computed, strict=True):
             dest.extend(factor_values)
+    # Rank retained stocks using the same pre-heat industry context as the model.
+    extra = {"with_industry": "industry_strength", "with_financial": "roe_pct"}.get(candidate.local_rule)
+    supplement = None
+    if extra is not None:
+        if extra in candidate.factors:
+            column = candidate.factors.index(extra)
+            supplement = tuple(values[column] for values in extras)
+        else:
+            supplement = tuple(value for (value,) in ComputeStudyFactors(population, (extra,), positions=positions))
+    local = dict(LocalStudyScores(rows, candidate, local_weights, supplement))
     result = []
     for index, (row, additions) in enumerate(zip(rows, extras, strict=True)):
         if index % 128 == 0:

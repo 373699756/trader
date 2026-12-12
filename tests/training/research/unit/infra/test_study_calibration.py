@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from trader.training.infra import probability_calibration
-from trader.training.infra.research.study_algorithms import StudyAlgorithmUnavailable
+from trader.training.infra.research.study_algorithms import StudyAlgorithmUnavailableError
 from trader.training.infra.research.study_calibration import CalibrateStudyScores
 
 
@@ -57,19 +57,19 @@ def test_invalid_calibration_inputs_and_absent_predictions_are_not_silently_fill
     scores = np.arange(120, dtype=np.float64)
     labels = np.tile(np.array([0, 1], dtype=np.int8), 60)
     evaluation = np.array([0.0, 1.0])
-    with pytest.raises(StudyAlgorithmUnavailable, match="rows_insufficient"):
+    with pytest.raises(StudyAlgorithmUnavailableError, match="rows_insufficient"):
         CalibrateStudyScores(method, scores[:2], labels[:2], evaluation, _check)
-    with pytest.raises(StudyAlgorithmUnavailable, match="single_class"):
+    with pytest.raises(StudyAlgorithmUnavailableError, match="single_class"):
         CalibrateStudyScores(method, scores, np.zeros_like(labels), evaluation, _check)
-    with pytest.raises(StudyAlgorithmUnavailable, match="uncovered"):
+    with pytest.raises(StudyAlgorithmUnavailableError, match="uncovered"):
         CalibrateStudyScores(method, scores, labels, np.array([np.nan]), _check)
-    with pytest.raises(StudyAlgorithmUnavailable, match="inputs_invalid"):
+    with pytest.raises(StudyAlgorithmUnavailableError, match="inputs_invalid"):
         CalibrateStudyScores(method, scores, labels, np.array([np.inf, 1.0]), _check)
-    with pytest.raises(StudyAlgorithmUnavailable, match="inputs_invalid"):
+    with pytest.raises(StudyAlgorithmUnavailableError, match="inputs_invalid"):
         CalibrateStudyScores(method, scores, -labels, evaluation, _check)
     with pytest.raises(InterruptedError):
         CalibrateStudyScores(method, scores, labels, evaluation, Mock(side_effect=InterruptedError))
     for invalid in (np.nan, np.inf, -np.inf):
         scores[0] = invalid
-        with pytest.raises(StudyAlgorithmUnavailable, match="inputs_invalid"):
+        with pytest.raises(StudyAlgorithmUnavailableError, match="inputs_invalid"):
             CalibrateStudyScores(method, scores, labels, evaluation, _check)

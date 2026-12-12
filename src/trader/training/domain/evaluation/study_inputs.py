@@ -8,6 +8,7 @@ from decimal import Decimal
 from math import isfinite
 from typing import TYPE_CHECKING
 
+from trader.download.domain.company_events import CompanyRiskType
 from trader.download.domain.history_revision import HistoryTrainingPoint
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
@@ -33,8 +34,12 @@ class StudySecurity:
     tomorrow_raw_return_pct: float | None = None
     limit_history_pct: tuple[float | None, ...] = ()
     turnover_history_pct: tuple[float | None, ...] = ()
+    company_exclusions: tuple[CompanyRiskType, ...] = ()
+    announcements_visible: bool = False
 
     def __post_init__(self) -> None:
+        if self.company_exclusions and (self.eligible or len(set(self.company_exclusions)) != len(self.company_exclusions)):
+            raise ValueError("study_company_exclusions_invalid")
         if not self.history or len(self.history) > 252 or any(
             value is not None and (not isfinite(value) or value < -100)
             for value in (self.tomorrow_return_pct, self.d25_return_pct, self.tomorrow_raw_return_pct)

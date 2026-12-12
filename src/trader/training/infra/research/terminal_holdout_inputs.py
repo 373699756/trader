@@ -11,6 +11,7 @@ from contextlib import ExitStack, contextmanager
 from datetime import date
 from pathlib import Path
 
+from trader.infra.atomic_files.json import SyncDirectory
 from trader.infra.serialization.sealing import PublishImmutable
 from trader.infra.regular_file import OpenRegularFile, ReadRegularFile, RegularFileStream
 from trader.infra.settings.parser import Boolean, Integer, Number, RequireExactKeys, RequireMapping, Text
@@ -18,17 +19,87 @@ from trader.training.application.terminal_holdout_execution import ResearchCance
 from trader.training.domain.evaluation.terminal_inputs import (
     EstimateTerminalWorkingSet, TerminalHoldoutEvidence, TerminalHoldoutPartition, TerminalInputFootprint,
 )
-from trader.training.domain.evaluation.terminal_holdout import TerminalHoldoutRow, TerminalStrategy, ValidateTerminalRanking
+from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
+from trader.training.domain.evaluation.research_registration import ResearchNotReadyError
+from trader.training.domain.evaluation.terminal_holdout import (
+    TerminalHoldoutParentState, TerminalHoldoutRow, TerminalStrategy, ValidateTerminalRanking,
+)
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.infra.research.registration_codec import DecodeResearchPredictionTarget, DecodeStateRegistration
 from typing import cast
 
 
+_MAX_OPENINGS = 256
+_PartitionDates = tuple[tuple[TerminalStrategy, tuple[date, ...]], ...]
+
+
+def _check_receipt(path: Path, profile: ScoringProfileId, requested: _PartitionDates) -> None:
+    record = _object(json.loads(ReadRegularFile(path, maximum_bytes=1024 * 1024)))
+    RequireExactKeys(record, {"profile_id", "partitions", "evidence_hash", "content_hash"}, "terminal_opening")
+    partitions = RequireMapping(record, "partitions")
+    if (
+        record["profile_id"] != profile or not partitions or set(partitions) - {"tomorrow", "d25"}
+        or re.fullmatch(r"[0-9a-f]{64}", Text(record, "evidence_hash")) is None
+        or record["content_hash"] != CanonicalResearchHash((profile, partitions, record["evidence_hash"]))
+    ):
+        raise ValueError("terminal_opening_invalid")
+    for strategy, days in partitions.items():
+        if not isinstance(days, list) or not 1 <= len(days) <= 20_000 or any(not isinstance(day, str) for day in days):
+            raise ValueError("terminal_opening_dates_invalid")
+        prior = tuple(date.fromisoformat(day) for day in days)
+        if prior != tuple(sorted(set(prior))):
+            raise ValueError("terminal_opening_dates_invalid")
+        prior_dates = set(prior)
+        if any(name == strategy and not prior_dates.isdisjoint(dates) for name, dates in requested):
+            raise TerminalHoldoutAlreadyOpenedError("terminal_holdout_already_opened")
+
+
 class TerminalHoldoutInputFiles:
-    def __init__(self, root: Path, opening_path: Path, *, cancel_requested: Callable[[], bool] | None = None) -> None:
+    def __init__(self, root: Path, openings: Path, *, cancel_requested: Callable[[], bool] | None = None) -> None:
         self._root = root
-        self._opening_path = opening_path
+        self._openings = openings
         self._cancel = cancel_requested
+
+    def check_unopened(self, parents: tuple[TerminalHoldoutParentState, TerminalHoldoutParentState]) -> None:
+        profile = parents[0].profile_id
+        if profile is None or parents[1].profile_id != profile:
+            raise ValueError("terminal_strategy_profile_pair_mismatch")
+        strategies: tuple[TerminalStrategy, ...] = ("tomorrow", "d25")
+        requested = tuple(
+            (strategy, parent.date_split.terminal_holdout_dates)
+            for strategy, parent in zip(strategies, parents, strict=True)
+            if parent.ready and parent.date_split is not None
+        )
+        self._next_opening(profile, requested)
+
+    def _next_opening(self, profile: ScoringProfileId, requested: _PartitionDates) -> Path:
+        # All competing combinations, including an individual strategy and a pair,
+        # contend for the same next receipt. A scan never creates a file or directory.
+        root = self._openings / profile
+        try:
+            if root.resolve() != root or not requested:
+                raise ValueError("terminal_opening_location_invalid")
+            names: set[str] = set()
+            try:
+                entries = os.scandir(root)
+            except FileNotFoundError:
+                return root / "1.json"
+            with entries:
+                for count, entry in enumerate(entries, 1):
+                    if count > _MAX_OPENINGS + 8:
+                        raise ValueError("terminal_opening_limit")
+                    if not re.fullmatch(r"\.\d+\.json\.[a-z0-9_]+\.tmp", entry.name):
+                        names.add(entry.name)
+            if len(names) >= _MAX_OPENINGS or names != {f"{number}.json" for number in range(1, len(names) + 1)}:
+                raise ValueError("terminal_opening_history_incomplete")
+            for index in range(1, len(names) + 1):
+                self._check()
+                _check_receipt(root / f"{index}.json", profile, requested)
+            return root / f"{len(names) + 1}.json"
+        except ResearchCancelledError:
+            raise
+        except (OSError, ValueError) as exc:
+            raise ResearchNotReadyError("terminal_opening_history_unverified") from exc
 
     def _check(self) -> None:
         if self._cancel is not None and self._cancel():
@@ -72,24 +143,40 @@ class TerminalHoldoutInputFiles:
         streams: Mapping[TerminalStrategy, RegularFileStream],
     ) -> tuple[tuple[TerminalHoldoutRow, ...], tuple[TerminalHoldoutRow, ...]]:
         self._check()
-        if self.inspect() != evidence:
-            raise ValueError("terminal metadata changed after admission")
-        for stream in streams.values():
-            stream.verify()
-        marker = self._opening_path
-        if marker.is_symlink():
-            raise TerminalHoldoutAlreadyOpenedError("terminal_holdout_already_opened")
-        opening = json.dumps({"evidence_hash": evidence.content_hash, "strategies": strategies}, sort_keys=True)
-        if not PublishImmutable(marker, opening + "\n"):
-            raise TerminalHoldoutAlreadyOpenedError("terminal_holdout_already_opened")
-        # The exclusive link and its fsynced content precede every outcome read.
-        # Sync the containing directory too where Python exposes directory handles.
-        if os.name == "posix":
-            descriptor = os.open(marker.parent, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(descriptor)
-            finally:
-                os.close(descriptor)
+        profile = evidence.tomorrow.profile_id
+        if evidence.d25.profile_id != profile:
+            raise ValueError("terminal_strategy_profile_pair_mismatch")
+        requested = tuple(
+            (part.strategy, part.trade_dates) for part in (evidence.tomorrow, evidence.d25) if part.strategy in strategies
+        )
+        partitions = {name: [day.isoformat() for day in dates] for name, dates in requested}
+        evidence_hash = evidence.content_hash
+        opening = json.dumps({
+            "profile_id": profile, "partitions": partitions, "evidence_hash": evidence_hash,
+            "content_hash": CanonicalResearchHash((profile, partitions, evidence_hash)),
+        }, sort_keys=True)
+        marker = self._next_opening(profile, requested)
+        # Persist every newly created directory entry, including a new data root.
+        ancestor = self._openings.parent.parent
+        while not ancestor.exists() and ancestor != ancestor.parent:
+            ancestor = ancestor.parent
+
+        def verify_inputs() -> None:
+            if self.inspect() != evidence:
+                raise ValueError("terminal metadata changed after admission")
+            for stream in streams.values():
+                stream.verify()
+            self._check()
+
+        if not PublishImmutable(marker, opening + "\n", before_publish=verify_inputs):
+            # Recheck the winning claim to distinguish overlap from an unrelated writer.
+            self._next_opening(profile, requested)
+            raise ResearchNotReadyError("terminal_opening_busy")
+        for directory in marker.parents:
+            SyncDirectory(directory)
+            if directory == ancestor:
+                break
+        self._check()
         tomorrow = self._read(evidence.tomorrow, streams["tomorrow"]) if "tomorrow" in strategies else ()
         d25 = self._read(evidence.d25, streams["d25"]) if "d25" in strategies else ()
         return tomorrow, d25

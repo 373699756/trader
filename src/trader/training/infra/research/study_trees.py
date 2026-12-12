@@ -16,7 +16,7 @@ from trader.training.infra.fitting_settings import LightGBMFittingParameters
 from trader.training.infra.logistic_fitting import FitBinaryLogistic
 from trader.training.infra.ranking import DailyBinaryRankRows, FitDailyBinaryRanker
 from trader.training.infra.research.study_algorithms import (
-    Check, DailyGroups, Features, Scores, StudyAlgorithmUnavailable, StudyMatrix, TomorrowAuxiliaryTargets,
+    Check, DailyGroups, Features, Scores, StudyAlgorithmUnavailableError, StudyMatrix, TomorrowAuxiliaryTargets,
 )
 from trader.training.infra.sample_index import TrainingSampleMatrix
 
@@ -31,7 +31,7 @@ def _tree_operation(operation: Callable[_Inputs, Scores]) -> Callable[_Inputs, S
         try:
             return operation(*args, **kwargs)
         except lgb.basic.LightGBMError as exc:
-            raise StudyAlgorithmUnavailable("study_lightgbm_failed") from exc
+            raise StudyAlgorithmUnavailableError("study_lightgbm_failed") from exc
 
     return run
 
@@ -59,7 +59,7 @@ def _lightgbm(
     recent: bool = False, regression: bool = False, industry: bool = False,
 ) -> _Predictor:
     if not regression and (np.all(labels == 0) or np.all(labels == 1)):
-        raise StudyAlgorithmUnavailable("study_tree_single_class")
+        raise StudyAlgorithmUnavailableError("study_tree_single_class")
     if not (recent or regression or industry):
         _, predictor = FitD25LightGBM(TrainingSampleMatrix(fitting.features, labels), _TREE, 1, check)
 
@@ -83,7 +83,7 @@ def _lightgbm(
         x = np.column_stack((x[present], fitting.industries[present].astype(np.float32)))
         y = labels[present]
         if not np.any(y == 0) or not np.any(y == 1):
-            raise StudyAlgorithmUnavailable("study_industry_sample_missing")
+            raise StudyAlgorithmUnavailableError("study_industry_sample_missing")
     model = lgb.train(
         {**_parameters(), "objective": "regression" if regression else "binary"},
         lgb.Dataset(x, label=y, weight=weights, categorical_feature=[x.shape[1] - 1] if industry else "auto"),
@@ -99,7 +99,7 @@ def _catboost(
     try:
         from catboost import CatBoostClassifier, CatBoostError, FeaturesData
     except (ImportError, OSError, ValueError) as exc:
-        raise StudyAlgorithmUnavailable("study_catboost_unavailable") from exc
+        raise StudyAlgorithmUnavailableError("study_catboost_unavailable") from exc
 
     class StopCheck:
         def after_iteration(self, _info: object) -> bool:
@@ -118,7 +118,7 @@ def _catboost(
         present = fitting.industries >= 0
         x, y, fit_industries = x[present], y[present], fitting.industries[present]
         if not np.any(y == 0) or not np.any(y == 1):
-            raise StudyAlgorithmUnavailable("study_industry_sample_missing")
+            raise StudyAlgorithmUnavailableError("study_industry_sample_missing")
     model = CatBoostClassifier(
         iterations=_TREE.boosting_rounds, learning_rate=_TREE.learning_rate, depth=_TREE.max_depth,
         task_type="CPU", thread_count=1, random_seed=_TREE.seed, loss_function="Logloss",
@@ -138,7 +138,7 @@ def _catboost(
         return tuple(results)
     except CatBoostError as exc:
         check()
-        raise StudyAlgorithmUnavailable("study_catboost_fit_failed") from exc
+        raise StudyAlgorithmUnavailableError("study_catboost_fit_failed") from exc
 
 
 @_tree_operation
@@ -157,7 +157,7 @@ def _combination_weight(primary: Scores, alternative: Scores, labels: NDArray[np
     delta = primary - alternative
     denominator = float(delta @ delta)
     if denominator == 0:
-        raise StudyAlgorithmUnavailable("study_tree_weights_unidentified")
+        raise StudyAlgorithmUnavailableError("study_tree_weights_unidentified")
     return float(np.clip((labels - alternative) @ delta / denominator, 0, 1))
 
 
@@ -196,7 +196,7 @@ def MarketTreeScores(
 
 def Relevance(strategy: Strategy, returns_pct: Features) -> NDArray[np.int8]:
     if not np.isfinite(returns_pct).all():
-        raise StudyAlgorithmUnavailable("study_grade_returns_missing")
+        raise StudyAlgorithmUnavailableError("study_grade_returns_missing")
     # Each exact band edge belongs to the higher grade. D25 uses its own four-close mean.
     edges = (-5, 0, 3, 5, 8) if strategy is Strategy.TOMORROW else (-5, 0, 0.5, 1, 3)
     return np.searchsorted(edges, returns_pct, side="right").astype(np.int8)

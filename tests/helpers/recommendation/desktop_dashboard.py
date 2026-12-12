@@ -116,7 +116,10 @@ class _PreviewBrowserFixtures:
         self._state: Literal["waiting_inputs", "running", "ready", "failed"] = "waiting_inputs"
         self._error: str | None = None
         self._published_count = 0
-        self._indexes = {profile: UnifiedFreezeIndex() for profile in ("v1", "v2", "v3", "v5")}
+        transaction_lock = threading.RLock()
+        self._indexes = {
+            profile: UnifiedFreezeIndex(transaction_lock=transaction_lock) for profile in ("v1", "v2", "v3", "v5")
+        }
         completed_items = tuple(
             replace(item, quote=replace(item.quote, source_time=self.context.market_as_of))
             if item.quote is not None
@@ -183,6 +186,7 @@ class _PreviewBrowserFixtures:
     def _status(self) -> dict[str, object]:
         return {
             "status": "running",
+            "runtime_version": "runtime:browser-preview",
             "runtime_started": True,
             "phase": "after_close",
             "run_mode": "preview",
@@ -327,10 +331,12 @@ def _run(
                     _execute(
                         base,
                         f"""
-                    return ['status', 'freezes/d25/dates', 'freezes/d25/current'].every((path) =>
-                      performance.getEntriesByType('resource').some((entry) =>
-                        entry.name.includes('/api/' + path) && entry.name.includes('profile={profile}')))
-                      && document.querySelectorAll('#table-body tr[data-code]').length === 2;
+                    const selected = document.querySelector('.profile-tab[aria-selected=true]');
+                    const rows = document.querySelectorAll('#table-body tr[data-code]');
+                    return selected?.dataset.profile === '{profile}'
+                      && performance.getEntriesByType('resource').some(entry =>
+                        new URL(entry.name).pathname === '/api/freezes/current')
+                      && Array.from(rows, row => row.dataset.code).join(',') === '600010,600002';
                 """,
                     )
                 ),
@@ -358,8 +364,8 @@ def _run(
             "v2 profile selection",
         )
         publish_empty_draft()
-        _execute(base, 'document.querySelector(".strategy-tab[data-strategy=d25]").click(); return true;')
         _execute(base, 'document.querySelector(".strategy-tab[data-strategy=tomorrow]").click(); return true;')
+        _execute(base, 'document.querySelector("#refresh-button").click(); return true;')
         _wait(
             lambda: _execute(base, 'return document.querySelector("#table-body .tier-tag")?.textContent;') == "回避",
             "avoided scored rows",
@@ -481,7 +487,11 @@ def _preview_acceptance(
         lambda: _integer(_execute(base, 'return document.querySelectorAll("#table-body tr[data-code]").length;')) == 1,
         "preview SSE rows",
     )
-    sse = _execute(base, "return window.TraderDashboardDiagnostics.snapshot().recommendationPatchesApplied;")
+    # A first publication after not_ready requires confirmation from the complete HTTP batch.
+    delivery = _execute(base, "return window.TraderDashboardDiagnostics.snapshot();")
+    if not isinstance(delivery, dict):
+        raise RuntimeError("preview delivery diagnostics unavailable")
+    confirmations = delivery["resyncReasons"].get("unsequenced_current", 0)
     fixture.set_state("ready")
     refresh()
     _wait(lambda: publication_text() == "测试预览 · 已完成", "preview completed status")
@@ -540,8 +550,9 @@ def _preview_acceptance(
     learned_rank = next((item for item in profiles if isinstance(item, dict) and item.get("profile") == "v1"), {})
     shadow = next((item for item in profiles if isinstance(item, dict) and item.get("profile") == "v5"), {})
     passed = (
-        isinstance(sse, int)
-        and sse >= 1
+        delivery["incrementalSseBytes"] > 0
+        and confirmations >= 1
+        and delivery["recommendationPatchesApplied"] == 0
         and before == after
         and isinstance(before, str)
         and bool(before)
@@ -558,7 +569,9 @@ def _preview_acceptance(
         "browser": browser_name,
         "preview": {
             "profiles": profiles,
-            "sse_patches": sse,
+            "sse_patches": delivery["recommendationPatchesApplied"],
+            "sse_bytes": delivery["incrementalSseBytes"],
+            "resync_reasons": delivery["resyncReasons"],
             "refresh_version_unchanged": before == after,
             "published_count": fixture.published_count,
             "event_counts": fixture.event_counts,
@@ -802,7 +815,6 @@ def _close_chain(base: str | ChromeSession, output_dir: Path) -> dict[str, objec
 def _browser_services() -> tuple[ProfiledWebServices, Callable[[], None]]:
     index = UnifiedFreezeIndex()
     drafts = UnifiedFreezeDraftIndex()
-    freezes: dict[Strategy, ScoredFreeze] = {}
     for strategy, codes in (
         (Strategy.TOMORROW, ("600009", "600001")),
         (Strategy.D25, ("600010", "600002")),
@@ -825,9 +837,8 @@ def _browser_services() -> tuple[ProfiledWebServices, Callable[[], None]]:
             (),
             pipeline=_browser_pipeline(),
         )
-        freezes[strategy] = freeze
-    if not drafts.publish(freezes[Strategy.D25]).accepted:
-        raise RuntimeError("browser d25 draft publication failed")
+        if not drafts.publish(freeze).accepted:
+            raise RuntimeError(f"browser {strategy.value} draft publication failed")
     long_projection = LongProjection(
         _NOW.date(),
         1,
@@ -853,19 +864,12 @@ def _browser_services() -> tuple[ProfiledWebServices, Callable[[], None]]:
     )
     if not index.publish(long_projection, expected_version=None).accepted:
         raise RuntimeError("browser long fixture publication failed")
-    status_calls = 0
     empty_draft_published = False
 
     def status_provider() -> dict[str, object]:
-        nonlocal status_calls
-        status_calls += 1
-        if status_calls == 2:
-            result = drafts.publish(freezes[Strategy.TOMORROW])
-            if not result.accepted:
-                raise RuntimeError(f"browser tomorrow draft publication failed: {result.reason}")
-        input_quality = _browser_input_quality(empty=empty_draft_published) if status_calls >= 2 else {}
         return {
             "status": "running",
+            "runtime_version": "runtime:browser",
             "runtime_started": True,
             "phase": "before_close",
             "deepseek": {"enabled": False},
@@ -884,7 +888,7 @@ def _browser_services() -> tuple[ProfiledWebServices, Callable[[], None]]:
                 },
             },
             "scheduler": {
-                "input_quality": input_quality,
+                "input_quality": _browser_input_quality(empty=empty_draft_published),
                 "lanes": [
                     {"strategy": "tomorrow", "running": True, "pending": True},
                     {"strategy": "d25", "running": True, "pending": True},
@@ -1123,7 +1127,8 @@ def _viewport(base: str | ChromeSession, output_dir: Path, width: int, height: i
           board_industry_alignment: getComputedStyle(rows[0].cells[3]).textAlign,
           market_value_alignments: Array.from(rows[0].cells).slice(4, 9)
             .map((cell) => getComputedStyle(cell).textAlign),
-          score_labels_absent: !/本地|风险复核|最终/.test(rows[0]?.cells[9].textContent || ''),
+          scores: rows.map((row) => Array.from(row.cells[9].querySelectorAll('.score-stack b'),
+            (label) => label.textContent)),
           reason_alignment: [getComputedStyle(document.querySelector('.reason-heading')).textAlign,
             getComputedStyle(rows[0].cells[10]).textAlign],
           browser_errors: window.TraderDashboardDiagnostics.snapshot().browserErrors,
@@ -1175,12 +1180,12 @@ def _viewport_passed(result: dict[str, object]) -> bool:
         and result.get("tiers") == ["回避", "回避"]
         and result.get("current_columns") == 11
         and result.get("headers_centered") is True
-        and result.get("column_widths") == ["131px", "161px"]
+        and result.get("column_widths") == ["120px", "136px"]
         and result.get("stock_only") is True
         and result.get("classified_industry") is True
         and result.get("board_industry_alignment") == "left"
         and result.get("market_value_alignments") == ["center"] * 5
-        and result.get("score_labels_absent") is True
+        and result.get("scores") == [["最终 74.25", "本地 74.25"], ["最终 72.00", "本地 72.00"]]
         and result.get("reason_alignment") == ["center", "center"]
         and result.get("browser_errors") == []
     )

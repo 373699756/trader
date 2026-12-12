@@ -52,5 +52,5 @@ def test_v1_cli_and_diagnostics_require_its_own_model_artifacts(tmp_path: Path) 
     report = PerformanceRun(BuildBootstrapConfig(tmp_path), scoring_profile="v1")
     assert report["status"] == "failed"
     assert report["failures"] == ["model_unavailable"]
-    assert report["profile_results"] == {"v1": {"status": "unverified", "reason": "missing"}}
+    assert report["profile_results"] == {"v1": {"status": "unverified", "reason": "d25_target_model_missing"}}
     assert report["measurements"] == {} and report["network_calls"] == 0

@@ -46,7 +46,7 @@ def _coverage(row: HistoryCoverage, reference_observed: bool) -> dict[str, objec
             "official_listed": row.official,
             "matched_codes": row.matched,
             "official_only": row.official - row.matched,
-            "archive_only": row.archive_only,
+            "archive_only": row.history_only,
             "identity_conflicts": row.identity_conflicts,
             "identity_coverage": _rate(row.matched - row.identity_conflicts, row.official),
         } if reference_observed else None,

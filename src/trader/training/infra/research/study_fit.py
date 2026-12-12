@@ -11,20 +11,28 @@ import numpy as np
 
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.publication.models import Strategy
+from trader.training.application.research_commands import KronosEvidence
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
 from trader.training.domain.evaluation.study_coefficients import StudyCoefficients
 from trader.training.domain.evaluation.study_local import ConstrainedLocalWeights, LocalStudyRanks, LocalWeights, MeasureLocalSpread
 from trader.training.domain.evaluation.study_inputs import StudyDay, StudyHeatPasses
 from trader.training.domain.evaluation.study_run import CalibrationReceipt, StudyInputCoverage, StudyRun, StudyTimings
 from trader.training.domain.evaluation.study_schedule import StudyCandidate, StudySplit
-from trader.training.domain.evaluation.study_selection import StudyForecast, StudyRealization, StudySignal
+from trader.training.domain.evaluation.study_selection import (
+    CompanyExclusions,
+    MeasureCompanyExclusions,
+    StudyForecast,
+    StudyRealization,
+    StudySignal,
+)
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.research.study_algorithms import (
-    FitStudyScores, FrozenKronosMini, StudyAlgorithmUnavailable, StudyAlgorithms, StudyMatrix,
+    FitStudyScores, FrozenKronosMini, StudyAlgorithmUnavailableError, StudyAlgorithms, StudyMatrix,
 )
 from trader.training.infra.research.study_calibration import CalibrateStudyScores
 from trader.training.infra.research.study_features import BuildStudyPopulation
 from trader.training.infra.research.study_history import StudyHistory
+from trader.training.infra.research.study_kronos import LocalKronosMini
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 
 
@@ -45,6 +53,7 @@ class _PredictionDay:
     positions: tuple[tuple[int, float | None] | None, ...]
     company_vetoes: tuple[str, ...]
     weak_structure: tuple[str, ...]
+    company_exclusions: CompanyExclusions | None
 
 
 def _matrix(size: int, candidate: StudyCandidate) -> StudyMatrix:
@@ -81,7 +90,7 @@ def _forecast(
         signals.append(StudySignal(code, board, industry, float(raw[index]), float(probabilities[index]), local))
     return StudyForecast(
         day.trade_date, day.regime, tuple(signals), day.outcomes, tuple(row.code for row in day.outcomes),
-        day.population, tuple(missing), day.company_vetoes, day.weak_structure,
+        day.population, tuple(missing), day.company_vetoes, day.weak_structure, day.company_exclusions,
     )
 
 
@@ -89,13 +98,17 @@ class StudyFitRunner:
     def __init__(
         self, source: StudyHistory, budget: TrainingMemoryBudget, *,
         monotonic: Callable[[], float], cpu_time: Callable[[], float],
-        fit: StudyFitterPort = FitStudyScores, kronos: FrozenKronosMini | None = None,
+        fit: StudyFitterPort = FitStudyScores, kronos: LocalKronosMini | None = None,
     ) -> None:
         self._source = source
         self._budget = budget
         self._fit = fit
         self._kronos = kronos
         self._monotonic, self._cpu_time = monotonic, cpu_time
+
+    @property
+    def kronos_evidence(self) -> KronosEvidence | None:
+        return self._kronos.evidence if self._kronos is not None else None
 
     @staticmethod
     def algorithms(profile: ScoringProfileId, strategy: Strategy) -> tuple[str, ...]:
@@ -118,8 +131,6 @@ class StudyFitRunner:
         check()
         if not splits or any(not (split.fitting and split.early and split.calibration and split.evaluation) for split in splits):
             raise ValueError("study_splits_missing")
-        if candidate.algorithm == "kronos_mini" and self._kronos is None:
-            return StudyRun((), (), "kronos_artifact_missing")
         if candidate.algorithm in {"lambdarank_graded", "tree_auxiliary", "tcn_auxiliary"} and (
             candidate.target.threshold_bps != (500 if candidate.target.strategy is Strategy.TOMORROW else 100)
         ):
@@ -127,25 +138,29 @@ class StudyFitRunner:
         forecasts: list[StudyForecast] = []
         receipts: list[CalibrationReceipt] = []
         try:
-            if candidate.algorithm == "kronos_mini" and self._kronos is not None:
-                for split in splits:
-                    self._kronos.verify(self._source.calendar.index(split.fitting[0]))
             with self._budget.reserve(required, check):
+                kronos = None
+                if candidate.algorithm == "kronos_mini":
+                    if candidate.profile != "v5" or self._kronos is None:
+                        return StudyRun((), (), "kronos_artifact_missing")
+                    first_fit = min(split.fitting[0] for split in splits)
+                    kronos = self._kronos.load(self._source.calendar, first_fit, check)
+                    kronos.verify(self._source.calendar.index(first_fit))
                 for split in splits:
                     check()
-                    receipt, days = self._fold(candidate, split, check)
+                    receipt, days = self._fold(candidate, split, check, kronos)
                     receipts.append(receipt)
                     forecasts.extend(days)
         except ResearchCancelledError:
             raise
-        except StudyAlgorithmUnavailable as exc:
+        except StudyAlgorithmUnavailableError as exc:
             return StudyRun((), (), str(exc))
         except MemoryError:
             return StudyRun((), (), "study_memory_unavailable")
         return StudyRun(tuple(forecasts), tuple(receipts))
 
     def _fold(
-        self, candidate: StudyCandidate, split: StudySplit, check: Callable[[], None],
+        self, candidate: StudyCandidate, split: StudySplit, check: Callable[[], None], kronos: FrozenKronosMini | None,
     ) -> tuple[CalibrationReceipt, tuple[StudyForecast, ...]]:
         source = self._source
         cpu_start = self._cpu_time()
@@ -179,7 +194,7 @@ class StudyFitRunner:
                 if expected == split.fitting[-1]:
                     weights = ConstrainedLocalWeights(tuple(spreads))
                     if weights is None:
-                        raise StudyAlgorithmUnavailable("study_local_weights_unavailable")
+                        raise StudyAlgorithmUnavailableError("study_local_weights_unavailable")
             start = cursor
             blind = expected >= split.evaluation[0]
             positions: list[tuple[int, float | None] | None] = []
@@ -206,7 +221,7 @@ class StudyFitRunner:
                     data.industries[cursor] = industries.setdefault(row.industry, len(industries))
                 cursor += 1
             if start == cursor and not blind:
-                raise StudyAlgorithmUnavailable("study_required_date_without_model_rows")
+                raise StudyAlgorithmUnavailableError("study_required_date_without_model_rows")
             if expected == split.fitting[-1]:
                 fit_end = cursor
             if expected == split.early[-1]:
@@ -224,11 +239,12 @@ class StudyFitRunner:
                     tuple(positions), population.company_vetoes,
                     tuple(item.security.code for item in population.rows if not StudyHeatPasses(item.security, "F"))
                     if candidate.group == "E" else (),
+                    MeasureCompanyExclusions(day, candidate.target),
                 ))
             started = self._monotonic()
             feature_seconds += started - decoded
         if cursor == calibration_end:
-            raise StudyAlgorithmUnavailable("study_no_evaluation_coverage")
+            raise StudyAlgorithmUnavailableError("study_no_evaluation_coverage")
         fitting, early = _slice(data, 0, fit_end), _slice(data, fit_end, early_end)
         calibration_labels = data.labels[early_end:calibration_end].copy()
         # Neither the calibration labels nor evaluation outcomes are passed to the scorer.
@@ -239,16 +255,16 @@ class StudyFitRunner:
         scoring = self._monotonic()
         scores = self._fit(
             candidate.profile, candidate.target.strategy, candidate.algorithm, fitting, early, prediction, check=check,
-            kronos=self._kronos, collect_coefficients=coefficients.append,
+            kronos=kronos, collect_coefficients=coefficients.append,
         )
         scored = self._monotonic()
         if scores.shape != (len(prediction.features),) or scores.dtype != np.float64 or np.isinf(scores).any():
-            raise StudyAlgorithmUnavailable("study_scores_invalid")
+            raise StudyAlgorithmUnavailableError("study_scores_invalid")
         boundary = calibration_end - early_end
         raw_calibration = scores[:boundary]
         present = ~np.isnan(raw_calibration)
         if len(np.unique(prediction.dates[:boundary][present])) != len(split.calibration):
-            raise StudyAlgorithmUnavailable("study_calibration_dates_incomplete")
+            raise StudyAlgorithmUnavailableError("study_calibration_dates_incomplete")
         raw = scores[boundary:]
         calibrated = CalibrateStudyScores(
             candidate.calibration, raw_calibration[present], calibration_labels[present], raw, check,

@@ -138,6 +138,24 @@ def test_v5_missing_sequence_does_not_change_other_d25_residuals() -> None:
     assert _population(candidate, primary, other).rows[0].features != reference
 
 
+@pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
+def test_local_industry_ranks_use_the_same_pre_heat_strength_as_model_features(strategy: Strategy) -> None:
+    first = _security("600001", change=1)
+    hot = _security("600002", change=9)
+    second = replace(_security("600003", change=3), industry="other")
+    candidate = replace(_candidate("v1", strategy, "industry_strength"), local_rule="with_industry")
+    # Industry C averages 5% before heat, but only 1% after it. The other industry is at 3%.
+    rows = _population(candidate, first, hot, second).rows
+    assert tuple(row.security for row in rows) == (first, second)
+    assert tuple(row.features[-1] for row in rows if row.features) == (100, 0)
+    standalone = _population(replace(candidate, factors=()), first, hot, second).rows
+    assert tuple(row.local_score for row in standalone) == tuple(row.local_score for row in rows)
+    momentum = 60 if strategy is Strategy.TOMORROW else 75
+    assert tuple(row.local_score for row in rows) == pytest.approx((
+        0.8 * momentum / 2 + 20 - 5, 0.8 * (100 - momentum / 2) - 5,
+    ))
+
+
 @pytest.mark.parametrize(("strategy", "momentum"), ((Strategy.TOMORROW, 60.0), (Strategy.D25, 75.0)))
 def test_local_proxy_ranks_after_heat_and_charges_volatility_once(strategy: Strategy, momentum: float) -> None:
     fast = _security("600001", change=-1, slope=2)

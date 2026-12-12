@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable, Iterable
 from dataclasses import replace
+from datetime import date
 from typing import NoReturn
 from unittest.mock import Mock
 
@@ -13,6 +14,7 @@ import pytest
 
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.training.application.research_commands import KronosEvidence
 from trader.training.domain.evaluation.study_coefficients import StudyCoefficients
 from trader.training.domain.evaluation.study_factors import STUDY_FACTOR_NAMES
 from trader.training.domain.evaluation.study_schedule import (
@@ -20,9 +22,12 @@ from trader.training.domain.evaluation.study_schedule import (
 )
 from trader.training.infra.research import study_algorithms, study_trees
 from trader.training.infra.research.study_algorithms import (
-    DailyGroups, FitStudyScores, FrozenKronosMini, StudyAlgorithmUnavailable, StudyAlgorithms, StudyMatrix,
+    DailyGroups, FitStudyScores, FrozenKronosMini, StudyAlgorithmUnavailableError, StudyAlgorithms, StudyMatrix,
     TomorrowAuxiliaryTargets,
 )
+
+
+_PROBE = KronosEvidence("a" * 64, date(2020, 1, 1), "b" * 64, 0.1, 1024, 512)
 
 
 def _matrix(day: int, *, sequence: bool = False, blind: bool = False) -> StudyMatrix:
@@ -41,7 +46,7 @@ def _check() -> None:
     pass
 
 
-def test_registry_keeps_auxiliary_targets_and_blends_out_of_d25() -> None:
+def test_d25_excludes_auxiliary_targets_and_blends() -> None:
     for strategy in (Strategy.TOMORROW, Strategy.D25):
         assert StudyAlgorithms("v1", strategy)[0] == "logistic"
         assert StudyAlgorithms("v2", strategy)[0] == "lightgbm"
@@ -52,9 +57,9 @@ def test_registry_keeps_auxiliary_targets_and_blends_out_of_d25() -> None:
     assert "rankglu" in StudyAlgorithms("v3", Strategy.D25)
     assert not set(StudyAlgorithms("v2", Strategy.D25)) & {"tree_oos", "tree_equal", "tree_auxiliary"}
     assert "tcn_auxiliary" not in StudyAlgorithms("v5", Strategy.D25)
-    with pytest.raises(StudyAlgorithmUnavailable, match="study_algorithm_invalid"):
+    with pytest.raises(StudyAlgorithmUnavailableError, match="study_algorithm_invalid"):
         FitStudyScores("v5", Strategy.D25, "tcn_auxiliary", _matrix(0), _matrix(7), _matrix(14), check=_check)
-    with pytest.raises(StudyAlgorithmUnavailable, match="study_strategy_invalid"):
+    with pytest.raises(StudyAlgorithmUnavailableError, match="study_strategy_invalid"):
         StudyAlgorithms("v1", Strategy.LONG)
 
 
@@ -64,19 +69,19 @@ def test_partition_checks_precede_fitting_and_do_not_consume_prediction_outcomes
     prediction = _matrix(14, blind=True)
     native = Mock(return_value=(0.0, np.ones(6)))
     monkeypatch.setattr(study_algorithms, "FitBinaryLogistic", native)
-    with pytest.raises(StudyAlgorithmUnavailable, match="study_date_overlap"):
+    with pytest.raises(StudyAlgorithmUnavailableError, match="study_date_overlap"):
         FitStudyScores("v1", Strategy.D25, "logistic", fit, _matrix(6), prediction, check=_check)
-    with pytest.raises(StudyAlgorithmUnavailable, match="study_date_overlap"):
+    with pytest.raises(StudyAlgorithmUnavailableError, match="study_date_overlap"):
         FitStudyScores("v1", Strategy.D25, "logistic", fit, early, _matrix(13, blind=True), check=_check)
-    with pytest.raises(StudyAlgorithmUnavailable, match="study_unsettled_labels"):
+    with pytest.raises(StudyAlgorithmUnavailableError, match="study_unsettled_labels"):
         FitStudyScores("v1", Strategy.D25, "logistic", _matrix(0, blind=True), early, prediction, check=_check)
-    with pytest.raises(StudyAlgorithmUnavailable, match="study_coordinates_invalid"):
+    with pytest.raises(StudyAlgorithmUnavailableError, match="study_coordinates_invalid"):
         replace(fit, dates=fit.dates[::-1])
-    with pytest.raises(StudyAlgorithmUnavailable, match="study_feature_shape_invalid"):
+    with pytest.raises(StudyAlgorithmUnavailableError, match="study_feature_shape_invalid"):
         FitStudyScores("v5", Strategy.D25, "tcn", fit, early, prediction, check=_check)
     with pytest.raises(InterruptedError):
         FitStudyScores("v1", Strategy.D25, "logistic", fit, early, prediction, check=Mock(side_effect=InterruptedError))
-    with pytest.raises(StudyAlgorithmUnavailable, match="study_interaction_columns_missing"):
+    with pytest.raises(StudyAlgorithmUnavailableError, match="study_interaction_columns_missing"):
         FitStudyScores("v1", Strategy.D25, "logistic_interactions", fit, early, prediction, check=_check)
     native.assert_not_called()
     scores = FitStudyScores("v1", Strategy.D25, "logistic", fit, early, prediction, check=_check)
@@ -118,7 +123,7 @@ def test_five_named_interactions_survive_reordered_factors_in_a_combined_arm(
         native.call_args.args[0][:, -5:], (expected - expected.mean(axis=0)) / expected.std(axis=0),
     )
     inconsistent = replace(prediction, factor_names=tuple(reversed(names)))
-    with pytest.raises(StudyAlgorithmUnavailable, match="study_partition_factor_mismatch"):
+    with pytest.raises(StudyAlgorithmUnavailableError, match="study_partition_factor_mismatch"):
         FitStudyScores("v1", strategy, "logistic_interactions", fitting, early, inconsistent, check=_check)
     native.assert_called_once()
 
@@ -134,7 +139,7 @@ def test_workspace_accounts_for_the_five_extra_design_columns_only_in_the_intera
 
 
 @pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
-def test_v5_workspace_covers_dense_storage_and_rejects_excess_calibration_history(strategy: Strategy) -> None:
+def test_v5_workspace_covers_dense_arrays_and_rejects_excess_calibration_history(strategy: Strategy) -> None:
     target = PredictionTarget(strategy, 500 if strategy is Strategy.TOMORROW else 100)
     candidate = StudyCandidate("v5", target, "tcn", 250, ())
     sizes = [StudyWorkspaceBytes(4400, 20, replace(candidate, window=window)) for window in (61, 120, 250)]
@@ -192,7 +197,7 @@ def test_kronos_context_is_gathered_in_batches_before_transform_fitting(monkeypa
         np.zeros(n, dtype=np.int32), np.zeros(n, dtype=np.int8),
     )
     encoder = Mock(side_effect=lambda history: history[:, -1, :2])
-    model = FrozenKronosMini(encoder, "a" * 64, "a" * 64, 9, True)
+    model = FrozenKronosMini(encoder, "a" * 64, _PROBE, 9)
 
     def inspect(batches: Iterable[np.ndarray], auxiliary: int, check: Callable[[], None]) -> NoReturn:
         values = tuple(batches)
@@ -256,22 +261,22 @@ def test_auxiliary_targets_use_the_fitting_day_universe_and_exact_edges() -> Non
     assert strong.tolist() == [0, 1, 0, 0]
     assert downside.tolist() == [1, 0, 0, 0]
     assert excess.tolist() == [-6.5, 6.5, -1, 1]
-    with pytest.raises(StudyAlgorithmUnavailable, match="auxiliary_returns_missing"):
+    with pytest.raises(StudyAlgorithmUnavailableError, match="auxiliary_returns_missing"):
         TomorrowAuxiliaryTargets(_matrix(0, blind=True))
     left, right = np.array([0.8, 0.2]), np.array([0.2, 0.8])
     assert study_trees._combination_weight(left, right, np.array([1, 0], dtype=np.int8)) == 1
     assert study_trees._combination_weight(left, right, np.array([0, 1], dtype=np.int8)) == 0
-    with pytest.raises(StudyAlgorithmUnavailable, match="weights_unidentified"):
+    with pytest.raises(StudyAlgorithmUnavailableError, match="weights_unidentified"):
         study_trees._combination_weight(left, left, fitting.labels[:2])
 
 
 def test_missing_optional_dependency_is_local_to_the_selected_candidate(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "catboost", None)
-    with pytest.raises(StudyAlgorithmUnavailable, match="study_catboost_unavailable"):
+    with pytest.raises(StudyAlgorithmUnavailableError, match="study_catboost_unavailable"):
         FitStudyScores("v2", Strategy.TOMORROW, "catboost", _matrix(0), _matrix(7), _matrix(14, blind=True), check=_check)
     assert StudyAlgorithms("v1", Strategy.D25)[0] == "logistic"
     monkeypatch.setattr(study_trees, "FitD25LightGBM", Mock(side_effect=study_trees.lgb.basic.LightGBMError("invalid")))
-    with pytest.raises(StudyAlgorithmUnavailable, match="study_lightgbm_failed"):
+    with pytest.raises(StudyAlgorithmUnavailableError, match="study_lightgbm_failed"):
         FitStudyScores("v2", Strategy.TOMORROW, "lightgbm", _matrix(0), _matrix(7), _matrix(14, blind=True), check=_check)
 
 
@@ -331,7 +336,7 @@ def test_ranking_labels_and_pairs_respect_day_boundaries() -> None:
 
 def test_kronos_requires_verified_frozen_local_evidence_before_invoking_the_encoder() -> None:
     encoder = Mock()
-    model = FrozenKronosMini(encoder, "a" * 64, "a" * 64, 9, True)
+    model = FrozenKronosMini(encoder, "a" * 64, _PROBE, 9)
     model.verify(10)
     fit, early, prediction = (_matrix(day, sequence=True, blind=day == 30) for day in (10, 20, 30))
     for candidate, code in (
@@ -339,9 +344,9 @@ def test_kronos_requires_verified_frozen_local_evidence_before_invoking_the_enco
         (replace(model, artifact_digest="b" * 64), "artifact_untrusted"),
         (replace(model, last_pretraining_day=None), "cutoff_unverified"),
         (replace(model, last_pretraining_day=10), "cutoff_unverified"),
-        (replace(model, resource_check_passed=False), "resources_unverified"),
+        (replace(model, evidence=True), "resources_unverified"),
     ):
-        with pytest.raises(StudyAlgorithmUnavailable, match=code):
+        with pytest.raises(StudyAlgorithmUnavailableError, match=code):
             FitStudyScores("v5", Strategy.TOMORROW, "kronos_mini", fit, early, prediction, check=_check, kronos=candidate)
     encoder.assert_not_called()
 

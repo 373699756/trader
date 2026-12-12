@@ -64,8 +64,12 @@ def test_replay_keeps_price_basis_rejection_when_completed_model_inputs_are_merg
             not replay.scoring.is_input_eligible(strategy, feature)
             for strategy in (Strategy.TOMORROW, Strategy.D25) for feature in blocked
         )
+        batch = replay.scoring.score(Strategy.TOMORROW, blocked)
+        assert batch is not None and not batch.predictions
+        assert set(batch.missing_codes) == {feature.quote.code for feature in blocked}
         restored = replay._build(replay.quotes)
         assert all(feature.model_history_quality.failure is None for feature in restored)
+        assert all(replay.scoring.is_input_eligible(Strategy.TOMORROW, feature) for feature in restored)
     finally:
         cache.stop()
 
@@ -306,10 +310,10 @@ def test_continuous_chain_keeps_instances_and_fingerprints_while_counting_real_w
         assert [head["result_hash"] for head in current["heads"]] == [
             head["result_hash"] for head in cold["profiles"][0]["heads"]
         ]
-        if profile != "v1":
-            assert all(head["predictor_batches"] == 0 for head in current["heads"])
-        else:
-            assert all(head["predictor_batches"] > 0 for head in current["heads"])
+        # Tomorrow scores each quote batch. D25 cross-sectional models reuse identical inputs.
+        assert {head["strategy"]: head["predictor_batches"] for head in current["heads"]} == {
+            "tomorrow": 1, "d25": int(profile == "v1"),
+        }
         assert round_["wall_ms"] >= current["wall_ms"] >= sum(current["stage_ms"].values())
     for scenario in ("observation_time", "delivery_time", "quote_time"):
         for round_ in report["scenarios"][scenario]["rounds"]:

@@ -11,11 +11,12 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 
-def PublishImmutable(path: Path, rendered: str) -> bool:
-    """Create ``path`` with ``rendered`` unless it already exists.
+def PublishImmutable(path: Path, rendered: str | bytes, *, before_publish: Callable[[], None] | None = None) -> bool:
+    """Publish UTF-8 text or exact bytes unless the destination already exists.
 
     Returns True when this call created the file. A concurrent writer that wins the
     race keeps its content and this call returns False, so the caller verifies the
@@ -25,18 +26,19 @@ def PublishImmutable(path: Path, rendered: str) -> bool:
     if path.exists():
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    is_binary = isinstance(rendered, bytes)
+    # Binary publishers recover interrupted temporary files by this prefix.
+    prefix = ".pending-" if is_binary else f".{path.name}."
+    descriptor, temporary_name = tempfile.mkstemp(prefix=prefix, suffix=".tmp", dir=path.parent)
     temporary = Path(temporary_name)
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        with os.fdopen(descriptor, "wb" if is_binary else "w", encoding=None if is_binary else "utf-8") as handle:
             handle.write(rendered)
             handle.flush()
             os.fsync(handle.fileno())
-        try:
-            os.link(temporary, path)
-        except FileExistsError:
-            return False
-        return True
+        if before_publish is not None:
+            before_publish()
+        return _link_once(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -44,8 +46,7 @@ def PublishImmutable(path: Path, rendered: str) -> bool:
 def PublishImmutableFile(path: Path, source: Path) -> bool:
     """Copy ``source`` to ``path`` unless ``path`` already exists.
 
-    Mirrors :func:`publish_immutable` for artifacts published as a whole file rather
-    than as canonical JSON text.
+    Mirrors :func:`PublishImmutable` for artifacts supplied as a whole file.
     """
 
     if path.exists():
@@ -57,11 +58,7 @@ def PublishImmutableFile(path: Path, source: Path) -> bool:
     try:
         shutil.copyfile(source, temporary)
         _flush_file(temporary)
-        try:
-            os.link(temporary, path)
-        except FileExistsError:
-            return False
-        return True
+        return _link_once(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -80,6 +77,14 @@ def ReplaceFile(path: Path, rendered: str) -> None:
     except BaseException:
         _discard(temporary_name)
         raise
+
+
+def _link_once(temporary: Path, path: Path) -> bool:
+    try:
+        os.link(temporary, path)
+    except FileExistsError:
+        return False
+    return True
 
 
 def _flush_file(path: Path) -> None:

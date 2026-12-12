@@ -15,20 +15,20 @@ from trader.training.domain.evaluation.factor_diagnostics import PopulationPears
 from trader.training.domain.evaluation.study_inputs import StudySecurity
 
 
-class _MissingInput(Exception):
+class _MissingInputError(Exception):
     """A formula needs an unobserved or undefined operand."""
 
 
 def _value(value: float | None) -> float:
     if value is None or not math.isfinite(value):
-        raise _MissingInput
+        raise _MissingInputError
     return value
 
 
 def _positive(value: float | None) -> float:
     result = _value(value)
     if result <= 0:
-        raise _MissingInput
+        raise _MissingInputError
     return result
 
 
@@ -65,7 +65,7 @@ class SignalWindow:
 
     def point(self, lag: int = 0) -> HistoryTrainingPoint:
         if lag >= len(self.row.history) or (point := self.row.history[-1 - lag]) is None:
-            raise _MissingInput
+            raise _MissingInputError
         return point
 
     def close(self, lag: int = 0) -> float:
@@ -99,7 +99,7 @@ class SignalWindow:
         if not lag:
             return _positive(self.row.turnover_pct)
         if lag >= len(self.row.turnover_history_pct):
-            raise _MissingInput
+            raise _MissingInputError
         return _positive(self.row.turnover_history_pct[-1 - lag])
 
     def high(self, lag: int = 0) -> float:
@@ -116,7 +116,7 @@ class SignalWindow:
         opening, close = _positive(point.raw_open), _positive(point.raw_close_price)
         high, low = _positive(point.raw_high), _positive(point.raw_low)
         if not low <= min(opening, close) <= max(opening, close) <= high:
-            raise _MissingInput
+            raise _MissingInputError
         return opening, close, high, low
 
     def body(self, lag: int = 0) -> float:
@@ -127,7 +127,7 @@ class SignalWindow:
         close = _positive(point.raw_close_price)
         high, low = _positive(point.raw_high), _positive(point.raw_low)
         if not low <= close <= high:
-            raise _MissingInput
+            raise _MissingInputError
         return _ratio(close - low, high - low) * 100
 
     def shadow(self, upper: bool) -> float:
@@ -140,14 +140,14 @@ class SignalWindow:
     def amplitude(self, lag: int = 0) -> float:
         high, low = self.high(lag), self.low(lag)
         if low > high:
-            raise _MissingInput
+            raise _MissingInputError
         return 100 * (high - low) / self.close(lag + 1)
 
     def true_range(self, lag: int = 0) -> float:
         previous = self.close(lag + 1)
         high, low = self.high(lag), self.low(lag)
         if low > high:
-            raise _MissingInput
+            raise _MissingInputError
         return 100 * max(high - low, abs(high - previous), abs(low - previous)) / previous
 
     def volatility(self, days: int, lag: int = 1) -> float:
@@ -159,7 +159,7 @@ class SignalWindow:
     def limit_price(self, lag: int = 0, *, lower: bool = False) -> Decimal:
         # The applicable rule must be supplied for that exact session. No board defaults.
         if lag and lag >= len(self.row.limit_history_pct):
-            raise _MissingInput
+            raise _MissingInputError
         pct = _positive(self.row.limit_history_pct[-1 - lag] if lag else self.row.limit_pct)
         reference = Decimal(str(_positive(self.point(lag).raw_preclose)))
         multiplier = Decimal(1) + Decimal(str(pct)) / (-100 if lower else 100)
@@ -191,7 +191,7 @@ class DailyFormula:
     def value(self, row: StudySecurity) -> float | None:
         try:
             return _value(self.calculate(SignalWindow(row)))
-        except _MissingInput:
+        except _MissingInputError:
             return None
 
 

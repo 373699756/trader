@@ -108,9 +108,9 @@ def test_d25_keeps_each_period_in_order_and_binds_it_to_the_frozen_seat(tmp_path
     ))
     day = BaselineFreezeReader(tmp_path, sqlite_policy=policy).read("v3", Strategy.D25, D25, DAY).day
     assert day is not None and not day.complete
-    stored = records.load_history(Strategy.D25, DAY)
-    assert stored is not None and stored.freeze.pipeline is not None
-    assert day.stage_snapshots and day.stage_snapshots == stored.freeze.pipeline.stage_snapshots
+    reloaded = records.load_history(Strategy.D25, DAY)
+    assert reloaded is not None and reloaded.freeze.pipeline is not None
+    assert day.stage_snapshots and day.stage_snapshots == reloaded.freeze.pipeline.stage_snapshots
     assert all(seat.d25_returns_pct is None for seat in day.seats[:4])
     assert day.seats[4] == BaselineSeat(
         0.5, TargetOutcome.HIT, 1.0, Board.STAR, "688005", (-8.0, 0.0, 4.0, 8.0), RecommendationAction.OBSERVE,

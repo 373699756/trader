@@ -154,6 +154,9 @@ class TomorrowProbabilityCapability:
 
 
 def BuildQuoteFeatures(feature: FeatureSnapshot) -> tuple[float, ...] | None:
+    quality = feature.model_history_quality
+    if quality is not None and quality.failure == "history_price_basis_unavailable":
+        return None
     quote = feature.quote
     return BuildTomorrowFeatures(
         quote.open_price, quote.high, quote.low, quote.price, quote.volume, BoardForSnapshot(feature)

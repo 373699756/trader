@@ -16,7 +16,7 @@ class HistoryCoverage:
     _: KW_ONLY
     official: int = 0
     matched: int = 0
-    archive_only: int = 0
+    history_only: int = 0
     identity_conflicts: int = 0
     not_yet_listed: int = 0
     delisted: int = 0
@@ -46,7 +46,7 @@ class HistoryCoverage:
 
     def __post_init__(self) -> None:
         counts = (
-            self.listed, self.complete, self.eligible, self.official, self.matched, self.archive_only,
+            self.listed, self.complete, self.eligible, self.official, self.matched, self.history_only,
             self.identity_conflicts, self.not_yet_listed, self.delisted, self.outside_listing,
             self.st_unknown, self.st_excluded, self.suspended, self.inferred_suspended, self.raw_missing,
             self.qfq_missing, self.unknown_missing, self.no_row, self.reconstructed, self.preclose_missing,
@@ -60,7 +60,7 @@ class HistoryCoverage:
                 self.complete + self.suspended + self.inferred_suspended + self.raw_missing
                 + self.qfq_missing + self.unknown_missing + self.no_row
             )
-            or self.matched > self.official or self.matched + self.archive_only > self.listed
+            or self.matched > self.official or self.matched + self.history_only > self.listed
             or self.identity_conflicts > self.matched or self.st_unknown + self.st_excluded > self.listed
             or self.eligible + self.reconstructed > self.complete
             or max(self.preclose_missing, self.one_price_limit) > self.complete
@@ -90,8 +90,8 @@ class HistoryDayQualification:
                 raise ValueError("study_history_source_identity_invalid")
         counts = self.coverage
         if (
-            self.reference_hash is None and (counts.official or counts.matched or counts.archive_only)
-            or self.reference_hash is not None and counts.matched + counts.archive_only != counts.listed
+            self.reference_hash is None and (counts.official or counts.matched or counts.history_only)
+            or self.reference_hash is not None and counts.matched + counts.history_only != counts.listed
             or self.industry_hash is None and counts.industry_visible
             or self.industry_hash is not None and self.industry_issue is not None
             or self.company_hash is None and (counts.financial_visible or counts.announcements_visible)
@@ -118,7 +118,7 @@ def AggregateHistoryQualification(days: tuple[HistoryDayQualification, ...]) -> 
         eligible=sum(row.eligible for row in rows),
         official=sum(row.official for row in rows),
         matched=sum(row.matched for row in rows),
-        archive_only=sum(row.archive_only for row in rows),
+        history_only=sum(row.history_only for row in rows),
         identity_conflicts=sum(row.identity_conflicts for row in rows),
         not_yet_listed=sum(row.not_yet_listed for row in rows),
         delisted=sum(row.delisted for row in rows),
@@ -149,7 +149,7 @@ def AggregateHistoryQualification(days: tuple[HistoryDayQualification, ...]) -> 
     # Current daily publications do not retain the complete historical 15:00 decision inputs.
     reasons = ["intraday_anchor_not_proven", "historical_qfq_vintage_not_proven", "historical_limit_regime_not_proven"]
     reasons.extend(sorted({day.company_issue for day in days if day.company_issue is not None}))
-    mismatch = totals.official != totals.matched or totals.archive_only or totals.identity_conflicts
+    mismatch = totals.official != totals.matched or totals.history_only or totals.identity_conflicts
     if not days or mismatch or any(day.reference_hash is None or not day.coverage.official for day in days):
         reasons.append("historical_universe_not_proven")
     if mismatch:

@@ -9,13 +9,11 @@ pending counts separately from the scope-dependent publication identities.
 
 from __future__ import annotations
 
-from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
 import hashlib
 from pathlib import Path
 import shutil
-import sqlite3
 import time
 from unittest.mock import patch
 from urllib.parse import urlsplit
@@ -36,6 +34,10 @@ from trader.download.infra.company_sync_producers import CompanyAnnouncementProd
 from trader.download.infra.company_sync_runtime import _FieldProducer
 from trader.infra.http_contracts import HttpAttempt, HttpRequest, HttpResponse
 from trader.infra.serialization.canonical_codec import CanonicalDigest
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
+
+
+_READ_ONLY = SQLiteConnectionOptions(read_only=True, timeout_seconds=2)
 
 
 class _BeforeNetwork(Exception):
@@ -43,10 +45,9 @@ class _BeforeNetwork(Exception):
 
 
 def _pages(seed: Path, later: Path, partition: DisclosurePartition, count: int) -> tuple[DisclosurePage, ...]:
-    with closing(sqlite3.connect(later.as_uri() + "?mode=ro", uri=True, timeout=2)) as source:
-        source.row_factory = sqlite3.Row
-        source.execute("ATTACH DATABASE ? AS start", (seed.as_uri() + "?mode=ro",))
-        rows = tuple(DecodeCompanyDisclosure(row) for row in source.execute("""
+    with SQLiteSession(later, _READ_ONLY) as source:
+        source.run("ATTACH DATABASE ? AS start", (seed.as_uri() + "?mode=ro",))
+        rows = tuple(DecodeCompanyDisclosure(row) for row in source.run("""
             SELECT d.*,p.code FROM main.partition_rows p
             JOIN main.disclosures d ON d.source='cninfo' AND d.source_key=p.source_key
             WHERE p.market=? AND p.start_date=? AND p.end_date=?
@@ -75,13 +76,13 @@ def _copy_field_seed(seed: Path, later: Path, output: Path) -> None:
 def _published_rows(path: Path) -> str:
     """Compare business rows separately from generation records bound to the prepared scope."""
     digest = hashlib.sha256()
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
-        for table, in db.execute("""SELECT name FROM sqlite_master WHERE type='table'
+    with SQLiteSession(path, _READ_ONLY) as db:
+        for table, in db.run("""SELECT name FROM sqlite_master WHERE type='table'
                 AND name NOT IN ('company_normalization_commit','company_publication') ORDER BY name"""):
             if not table.isidentifier():
                 raise ValueError("fill_measurement_unexpected_table")
             digest.update(table.encode())
-            for row in sorted(repr(row) for row in db.execute(f'SELECT * FROM "{table}"')):
+            for row in sorted(repr(tuple(row)) for row in db.run(f'SELECT * FROM "{table}"')):
                 digest.update(row.encode())
     return digest.hexdigest()
 
@@ -102,9 +103,8 @@ def MeasureCompanyFieldChanges(seed: Path, later: Path, output: Path) -> dict[st
     partition = next(p for p in runtime.material.pending_partitions(window) if p.page == 1)
     empty = next(p for p in runtime.material.pending_partitions(DisclosurePartition("szse", window.start, day))
                  if p.page == 1 and p.start == partition.start and p.end == partition.end)
-    with closing(sqlite3.connect(later.as_uri() + "?mode=ro", uri=True, timeout=2)) as source:
-        source.row_factory = sqlite3.Row
-        rows = tuple(DecodeCompanyDisclosure(row) for row in source.execute("""
+    with SQLiteSession(later, _READ_ONLY) as source:
+        rows = tuple(DecodeCompanyDisclosure(row) for row in source.run("""
             SELECT d.*,c.code FROM disclosures d JOIN disclosure_codes c ON c.disclosure_id=d.id
             WHERE d.source='cninfo' AND d.kind='announcement' AND d.published_at>=? AND d.published_at<?
               AND c.code LIKE '6%' AND (SELECT COUNT(*) FROM disclosure_codes m WHERE m.disclosure_id=d.id)=1
@@ -113,9 +113,8 @@ def MeasureCompanyFieldChanges(seed: Path, later: Path, output: Path) -> dict[st
         raise ValueError("fill_measurement_insufficient_rows")
     ratios = {r.code for r in runtime.inputs.ratios(scope.identity, "unlock")
               if day <= r.day <= day + timedelta(days=180) and r.ratio_pct > 0}
-    with closing(sqlite3.connect(runtime.material.path.as_uri() + "?mode=ro", uri=True, timeout=2)) as source:
-        source.row_factory = sqlite3.Row
-        original = next(DecodeCompanyDisclosure(row) for row in source.execute("""
+    with SQLiteSession(runtime.material.path, _READ_ONLY) as source:
+        original = next(DecodeCompanyDisclosure(row) for row in source.run("""
             SELECT d.*,c.code FROM disclosures d JOIN disclosure_codes c ON c.disclosure_id=d.id
             JOIN document_extractions x ON x.disclosure_id=d.id AND x.record_hash=d.record_hash
             WHERE d.source='cninfo' AND d.body_retained=1 AND d.published_at>=?

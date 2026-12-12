@@ -15,7 +15,7 @@ from torch.nn import functional as functional
 
 from trader.training.domain.evaluation.study_schedule import KRONOS_FEATURE_LIMIT, TCN_BATCH_ROWS
 from trader.training.infra.research.study_algorithms import (
-    SEQUENCE_WIDTH, Check, DailyGroups, Features, FrozenKronosMini, Scores, StudyAlgorithmUnavailable, StudyMatrix,
+    SEQUENCE_WIDTH, Check, DailyGroups, Features, FrozenKronosMini, Scores, StudyAlgorithmUnavailableError, StudyMatrix,
     TomorrowAuxiliaryTargets,
 )
 from trader.training.infra.research.study_trees import HeadPairs
@@ -34,6 +34,7 @@ class _SequenceRows:
 
     features: Features
     regimes: NDArray[np.int8]
+    dates: NDArray[np.int32]
     indices: NDArray[np.intp] | None
 
     def __len__(self) -> int:
@@ -42,6 +43,29 @@ class _SequenceRows:
     def positions(self, start: int) -> slice | NDArray[np.intp]:
         batch = slice(start, min(start + _TCN.batch_size, len(self)))
         return batch if self.indices is None else self.indices[batch]
+
+    def context(
+        self,
+        start: int,
+        algorithm: str,
+        kronos: FrozenKronosMini | None,
+        check: Check,
+    ) -> Features:
+        positions = self.positions(start)
+        features, regimes = self.features[positions], self.regimes[positions]
+        if algorithm != "kronos_mini":
+            return _context(algorithm, features, regimes, kronos, check)
+        # Only the external encoder is split by signal day. Keep the original optimizer batch and row order.
+        dates = self.dates[positions]
+        if dates[0] == dates[-1]:
+            return _context(algorithm, features, regimes, kronos, check)
+        parts = []
+        offset = 0
+        for count in DailyGroups(dates):
+            day = slice(offset, offset + count)
+            parts.append(_context(algorithm, features[day], regimes[day], kronos, check))
+            offset += count
+        return np.vstack(parts)
 
 
 class RankGLU(nn.Module):
@@ -84,8 +108,14 @@ class MultiScaleTcn(nn.Module):
 
 
 def NetworkScores(
-    algorithm: str, fitting: StudyMatrix, prediction: Features, regimes: NDArray[np.int8],
-    check: Check, kronos: FrozenKronosMini | None, industries: NDArray[np.int32] | None,
+    algorithm: str,
+    fitting: StudyMatrix,
+    prediction: Features,
+    regimes: NDArray[np.int8],
+    dates: NDArray[np.int32],
+    check: Check,
+    kronos: FrozenKronosMini | None,
+    industries: NDArray[np.int32] | None,
 ) -> Scores:
     with PreserveTcnRuntime(), torch.random.fork_rng(devices=[]), torch.device("cpu"):
         ConfigureTcnRuntime(training=True, compute_threads=1)
@@ -94,8 +124,8 @@ def NetworkScores(
             return _rank_glu(fitting, prediction, check)
         if industries is None:
             return _sequence_scores(
-                algorithm, fitting, _SequenceRows(fitting.features, fitting.regimes, None),
-                _SequenceRows(prediction, regimes, None), check, kronos,
+                algorithm, fitting, _SequenceRows(fitting.features, fitting.regimes, fitting.dates, None),
+                _SequenceRows(prediction, regimes, dates, None), check, kronos,
             )
         output = np.full(len(prediction), np.nan, dtype=np.float64)
         for key in np.unique(industries):
@@ -111,18 +141,18 @@ def NetworkScores(
             focus = np.flatnonzero(industries == key)
             torch.random.default_generator.manual_seed(_TCN.seed)
             part = _sequence_scores(
-                algorithm, fitting, _SequenceRows(fitting.features, fitting.regimes, selected),
-                _SequenceRows(prediction, regimes, focus), check, kronos,
+                algorithm, fitting, _SequenceRows(fitting.features, fitting.regimes, fitting.dates, selected),
+                _SequenceRows(prediction, regimes, dates, focus), check, kronos,
             )
             if not np.isfinite(part).all():
-                raise StudyAlgorithmUnavailable("study_scores_invalid")
+                raise StudyAlgorithmUnavailableError("study_scores_invalid")
             output[focus] = part
         return output
 
 
 def _step(loss: torch.Tensor, optimizer: torch.optim.Optimizer) -> None:
     if not torch.isfinite(loss):
-        raise StudyAlgorithmUnavailable("study_network_nonfinite")
+        raise StudyAlgorithmUnavailableError("study_network_nonfinite")
     optimizer.zero_grad(set_to_none=True)
     loss.backward()
     optimizer.step()
@@ -155,7 +185,7 @@ def _rank_glu(fitting: StudyMatrix, prediction: Features, check: Check) -> Score
             _step(loss, optimizer)
             updates += 1
         if not updates:
-            raise StudyAlgorithmUnavailable("study_rank_pairs_missing")
+            raise StudyAlgorithmUnavailableError("study_rank_pairs_missing")
     output = np.empty(len(prediction), dtype=np.float64)
     model.eval()
     with torch.inference_mode():
@@ -171,10 +201,10 @@ def _context(
 ) -> Features:
     check()
     if len(x) > _TCN.batch_size:
-        raise StudyAlgorithmUnavailable("study_sequence_batch_too_large")
+        raise StudyAlgorithmUnavailableError("study_sequence_batch_too_large")
     if algorithm == "kronos_mini":
         if kronos is None:
-            raise StudyAlgorithmUnavailable("kronos_artifact_missing")
+            raise StudyAlgorithmUnavailableError("kronos_artifact_missing")
         history = x[:, -SEQUENCE_WIDTH:].reshape(-1, 60, 6)
         with torch.inference_mode():
             encoded = kronos.encoder(history.copy())
@@ -182,7 +212,7 @@ def _context(
             encoded.ndim != 2 or encoded.shape[0] != len(x) or not 1 <= encoded.shape[1] <= KRONOS_FEATURE_LIMIT
             or encoded.dtype != np.float32 or not np.isfinite(encoded).all()
         ):
-            raise StudyAlgorithmUnavailable("kronos_features_invalid")
+            raise StudyAlgorithmUnavailableError("kronos_features_invalid")
         return np.column_stack((encoded, x))
     if algorithm == "tcn_regime":
         return np.column_stack((np.eye(3, dtype=np.float32)[regimes + 1], x))
@@ -203,19 +233,15 @@ def _sequence_scores(
             output[rows] = fitted.logits(prediction.features[rows])
         return output
 
-    def batch(rows: _SequenceRows, start: int) -> Features:
-        positions = rows.positions(start)
-        return _context(algorithm, rows.features[positions], rows.regimes[positions], kronos, check)
-
-    first = batch(training, 0)
+    first = training.context(0, algorithm, kronos, check)
     width = first.shape[1]
     auxiliary = width - SEQUENCE_WIDTH
 
     def batches(rows: _SequenceRows, start: int = 0) -> Iterator[Features]:
         for offset in range(start, len(rows), batch_size):
-            values = batch(rows, offset)
+            values = rows.context(offset, algorithm, kronos, check)
             if values.shape[1] != width:
-                raise StudyAlgorithmUnavailable("kronos_width_changed")
+                raise StudyAlgorithmUnavailableError("kronos_width_changed")
             yield values
 
     means, scales = FitTcnBatchTransforms(chain((first,), batches(training, batch_size)), auxiliary, check)

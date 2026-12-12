@@ -49,6 +49,7 @@ class _Data:
     calendar = _CALENDAR
     snapshot_hash = "d" * 64
     universe_size = 8
+    pending_date: date | None = None
 
     def __init__(self):
         self.read = []
@@ -58,6 +59,8 @@ class _Data:
         for day in dates:
             assert day <= _LAST
             rows = tuple(_row(day, i, Board.MAIN if i < 4 else Board.STAR, 9 if i == 1 else 5) for i in range(8))
+            if day == self.pending_date:
+                rows = tuple(replace(row, tomorrow_return_pct=None) for row in rows)
             yield StudyDay(day, rows, HistoryDayQualification(day, HistoryCoverage(8, 8, 8)))
 
 
@@ -254,7 +257,9 @@ def test_inconsistent_or_future_points_cannot_supply_an_anchor_or_determinate_la
                  HistoryDayQualification(_LAST, HistoryCoverage(1, 1, 0)))
 
 
-def test_explicit_48_arm_comparison_reranks_against_matching_controls(source, monkeypatch, capsys):
+@pytest.mark.parametrize("pending", (False, True))
+def test_explicit_48_arm_comparison_reranks_against_matching_controls(source, monkeypatch, capsys, pending):
+    source.pending_date = _LAST if pending else None
     executed = []
     def synthetic_run(self, candidate, splits, required, check):
         check()
@@ -280,6 +285,23 @@ def test_explicit_48_arm_comparison_reranks_against_matching_controls(source, mo
     assert len(executed) == len(set(executed)) == len(report["results"]) == 48
     control, _, expanded = report["results"][:3]
     assert control["heat_group"] == "B" and control["inference"] is None
-    assert expanded["heat_group"] == "C" and expanded["metrics"]["entrants"]["hits"] == 2
+    assert expanded["heat_group"] == "C" and expanded["metrics"]["entrants"]["hits"] == (1 if pending else 2)
     assert expanded["metrics"]["replaced"]["rows"] == 2
+    metrics = expanded["metrics"]
+    days = metrics["daily"]
+    assert all(day["entrants"] is None and day["common_population"] is None for day in control["metrics"]["daily"])
+    assert all(day["pre_heat_company_exclusions"] is None for day in days)
+    for key in ("entrants", "replaced"):
+        for field in ("rows", "hits", "pending"):
+            assert sum(day[key][field] for day in days) == metrics[key][field]
+    assert all(day["common_population"]["rows"] == 7 for day in days)
+    if pending:
+        assert days[-1]["net_seat_hits"] is metrics["net_seat_hits"] is None
+        assert days[-1]["entrants"]["pending"] == days[-1]["replaced"]["pending"] == 1
+        assert days[-1]["common_population"] == {"rows": 7, "hits": None, "control_hits": None, "mature_days": 0}
+    else:
+        assert sum(day["net_seat_hits"] for day in days) == metrics["net_seat_hits"]
+    for field in ("rows", "hits", "control_hits", "mature_days"):
+        known = (day["common_population"][field] for day in days)
+        assert sum(value for value in known if value is not None) == metrics["common_population"][field]
     assert not expanded["development_passed"] and not report["return_validation_passed"]

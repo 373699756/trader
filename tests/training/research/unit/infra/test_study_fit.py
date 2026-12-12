@@ -14,6 +14,7 @@ from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.training.application.research_commands import KronosEvidence
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
 from trader.training.domain.evaluation.history_qualification import HistoryCoverage, HistoryDayQualification
 from trader.training.domain.evaluation.study_coefficients import StudyCoefficients
@@ -23,6 +24,7 @@ from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.research.study_algorithms import FrozenKronosMini, StudyMatrix
 from trader.training.infra.research.study_fit import StudyFitRunner
 from trader.training.infra.research.study_history import StudyHistory
+from trader.training.infra.research.study_kronos import LocalKronosMini
 
 _CALENDAR = tuple(date(2024, 1, 1) + timedelta(days=i) for i in range(206))
 _SPLIT = StudySplit(_CALENDAR[65:67], _CALENDAR[72:74], _CALENDAR[79:199], _CALENDAR[204:])
@@ -141,15 +143,19 @@ def test_missing_partition_is_rejected_before_reading_market_rows() -> None:
 def test_untrusted_kronos_never_opens_history_or_invokes_injected_scorer() -> None:
     source, scorer = _source(), Mock()
     candidate = replace(_CANDIDATE, profile="v5", algorithm="kronos_mini", window=61)
-    frozen = FrozenKronosMini(Mock(), "a" * 64, "a" * 64, 64, True)
+    evidence = KronosEvidence("a" * 64, _CALENDAR[64], "b" * 64, 0.1, 1024, 512)
+    frozen = FrozenKronosMini(Mock(), "a" * 64, evidence, 64)
     for encoder, reason in (
         (None, "kronos_artifact_missing"),
         (replace(frozen, last_pretraining_day=None), "kronos_cutoff_unverified"),
         (replace(frozen, last_pretraining_day=65), "kronos_cutoff_unverified"),
-        (replace(frozen, resource_check_passed=False), "kronos_resources_unverified"),
-        (replace(frozen, trusted_digest="b" * 64), "kronos_artifact_untrusted"),
+        (replace(frozen, evidence=None), "kronos_resources_unverified"),
+        (replace(frozen, artifact_digest="b" * 64), "kronos_artifact_untrusted"),
     ):
-        runner = StudyFitRunner(source, TrainingMemoryBudget(_LIMIT), monotonic=lambda: 1.0, cpu_time=lambda: 0.1, fit=scorer, kronos=encoder)
+        local = Mock(spec=LocalKronosMini) if encoder is not None else None
+        if local is not None:
+            local.load.return_value = encoder
+        runner = StudyFitRunner(source, TrainingMemoryBudget(_LIMIT), monotonic=lambda: 1.0, cpu_time=lambda: 0.1, fit=scorer, kronos=local)
         assert runner.run(candidate, (_SPLIT,), _LIMIT, Mock()).unavailable == reason
     source.days.assert_not_called()
     scorer.assert_not_called()

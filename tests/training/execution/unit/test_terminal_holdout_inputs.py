@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import multiprocessing
 import os
 import shutil
 import errno
@@ -38,6 +39,18 @@ from tests.helpers.training.research.registrations import (
 )
 
 _CONFIG = Path(__file__).resolve().parents[4] / "config"
+_OPENINGS = Path("data/research/terminal_holdout")
+_FIRST_OPENING = _OPENINGS / "v2/1.json"
+
+
+def _cli_config(root: Path) -> Path:
+    config = root / "project/config"
+    shutil.copytree(_CONFIG, config)
+    path = config / "runtime.json"
+    settings = json.loads(path.read_text())
+    settings["data_dir"] = str(root / "data")
+    path.write_text(json.dumps(settings))
+    return path
 
 
 def _split(fit_dates=750):
@@ -79,6 +92,8 @@ def _seal_parents(root, parents):
             "date_split": EncodePointInTimeDateSplit(parent.date_split) if parent.date_split is not None else None,
             "profile_id": parent.profile_id,
             "registration": RegistrationPayloadFixture(parent.registration) if parent.registration is not None else None,
+            **({"opening_path_hash": CanonicalResearchHash((root.parent / _OPENINGS).resolve().as_posix())}
+               if parent.ready else {}),
         }
         for strategy, parent in zip(("tomorrow", "d25"), parents.values, strict=True)
     }
@@ -127,7 +142,7 @@ def _inputs(root, parents, *, config_dir=_CONFIG, vary_state=False, metadata_onl
             "state_registration": RegistrationPayloadFixture(state),
         }
     (root / "plan.json").write_text(json.dumps(manifest), encoding="utf-8")
-    return TerminalHoldoutInputFiles(root, root / "opened.json"), plan
+    return TerminalHoldoutInputFiles(root, root.parent / _OPENINGS), plan
 
 
 def _open(holdout_source, evidence, strategies):
@@ -235,7 +250,7 @@ def test_admission_rejection_reads_no_outcomes_and_preserves_the_unopened_partit
             ).execute()
     assert access.read_calls == []
     access.assert_closed()
-    assert not (tmp_path / "inputs/opened.json").exists()
+    assert not (tmp_path / _FIRST_OPENING).exists()
     assert not (tmp_path / "out").exists()
     _assert_full_budget_available(budget)
 
@@ -262,7 +277,7 @@ def test_registration_drift_is_rejected_before_opening_terminal_rows(tmp_path, m
         _use_case(parents, holdout_source, TerminalConclusionPublisher(tmp_path / "out"), plan).execute()
 
     assert access.read_calls == [] and access.descriptors == []
-    assert not (root / "opened.json").exists()
+    assert not (tmp_path / _FIRST_OPENING).exists()
 
 
 @pytest.mark.parametrize("failure_at", ["none", "decode", "evaluation", "publication", "cancel_after_read"])
@@ -297,12 +312,12 @@ def test_terminal_reservation_and_descriptors_are_released_after_every_post_open
             use_case.execute()
     assert access.read_calls
     access.assert_closed()
-    assert (tmp_path / "inputs/opened.json").is_file()
+    assert (tmp_path / _FIRST_OPENING).is_file()
     _assert_full_budget_available(budget)
-    marker = (tmp_path / "inputs/opened.json").read_bytes()
+    marker = (tmp_path / _FIRST_OPENING).read_bytes()
     with pytest.raises(TerminalHoldoutAlreadyOpenedError):
         _open(holdout_source, holdout_source.inspect(), ("tomorrow", "d25"))
-    assert (tmp_path / "inputs/opened.json").read_bytes() == marker
+    assert (tmp_path / _FIRST_OPENING).read_bytes() == marker
 
 
 @pytest.mark.parametrize("replacement", ["rows", "plan"])
@@ -325,20 +340,64 @@ def test_descriptor_or_metadata_replacement_during_admission_is_rejected_before_
             prepared.open_once()
     assert access.read_calls == []
     access.assert_closed()
-    assert not (tmp_path / "inputs/opened.json").exists()
+    assert not (tmp_path / _FIRST_OPENING).exists()
 
 
-def test_terminal_inputs_are_typed_and_a_restart_cannot_reopen_them(tmp_path):
+def test_parent_change_during_admission_does_not_consume_the_partition(tmp_path, monkeypatch):
+    parents = _Parents()
+    source, plan = _inputs(tmp_path / "inputs", parents)
+    access = _observe_outcome_reads(monkeypatch)
+    initial = parents.values
+    changed = (replace(initial[0], candidate_hash="e" * 64), initial[1])
+    readings = iter((initial, changed))
+    monkeypatch.setattr(parents, "read", lambda: next(readings))
+    with pytest.raises(ValueError, match="terminal_parents_changed_during_admission"):
+        _use_case(parents, source, TerminalConclusionPublisher(tmp_path / "out"), plan).execute()
+    access.assert_closed()
+    assert not access.read_calls and not (tmp_path / _OPENINGS).exists()
+
+
+def test_cancel_during_receipt_sync_does_not_open_or_read_outcomes(tmp_path, monkeypatch):
+    _inputs(tmp_path / "inputs", _Parents())
+    cancelled = False
+    source = TerminalHoldoutInputFiles(tmp_path / "inputs", tmp_path / _OPENINGS, cancel_requested=lambda: cancelled)
+    access = _observe_outcome_reads(monkeypatch)
+    sync = os.fsync
+
+    def cancel_after_sync(descriptor):
+        nonlocal cancelled
+        sync(descriptor)
+        cancelled = True
+
+    monkeypatch.setattr(os, "fsync", cancel_after_sync)
+    with pytest.raises(ResearchCancelledError):
+        _open(source, source.inspect(), ("tomorrow", "d25"))
+    assert not access.read_calls and not (tmp_path / _FIRST_OPENING).exists()
+    access.assert_closed()
+
+
+def test_terminal_inputs_are_typed_and_a_restart_cannot_reopen_them(tmp_path, monkeypatch):
+    from trader.training.infra.research import terminal_holdout_inputs
+
+    synced = []
+    sync = terminal_holdout_inputs.SyncDirectory
+
+    def record_sync(path):
+        sync(path)
+        synced.append(path)
+
+    monkeypatch.setattr(terminal_holdout_inputs, "SyncDirectory", record_sync)
     holdout_source, _plan = _inputs(tmp_path / "inputs", _Parents())
     evidence = holdout_source.inspect()
     tomorrow, d25 = _open(holdout_source, evidence, ("tomorrow", "d25"))
+    assert synced == list((tmp_path / _FIRST_OPENING).parents)[:5]
     assert len(tomorrow) == len(d25) == 200
     assert tomorrow[0].actual_net_excess_returns == (0.018, 0.015, 0.01)
     assert len(d25[0].horizon_net_excess_returns) == 4
-    marker = (tmp_path / "inputs/opened.json").read_bytes()
+    marker = (tmp_path / _FIRST_OPENING).read_bytes()
     with pytest.raises(TerminalHoldoutAlreadyOpenedError):
-        _open(TerminalHoldoutInputFiles(tmp_path / "inputs", tmp_path / "inputs/opened.json"), evidence, ("tomorrow", "d25"))
-    assert (tmp_path / "inputs/opened.json").read_bytes() == marker
+        _open(TerminalHoldoutInputFiles(tmp_path / "inputs", tmp_path / _OPENINGS), evidence, ("tomorrow", "d25"))
+    assert (tmp_path / _FIRST_OPENING).read_bytes() == marker
 
 
 def test_concurrent_terminal_opening_has_only_one_reader(tmp_path, monkeypatch):
@@ -359,6 +418,77 @@ def test_concurrent_terminal_opening_has_only_one_reader(tmp_path, monkeypatch):
     assert access.read_calls.count(tmp_path / "inputs/tomorrow.jsonl") == 201
     assert access.read_calls.count(tmp_path / "inputs/d25.jsonl") == 201
     access.assert_closed()
+
+
+def _open_in_process(root, strategies, barrier, result):
+    source = TerminalHoldoutInputFiles(root / "inputs", root / _OPENINGS)
+    with result, source.prepare(source.inspect(), strategies) as prepared:
+        barrier.wait(timeout=20)
+        try:
+            result.send(tuple(len(rows) for rows in prepared.open_once()))
+        except TerminalHoldoutAlreadyOpenedError:
+            result.send((0, 0))
+
+
+def test_partial_and_paired_processes_cannot_both_read_the_same_strategy(tmp_path):
+    _inputs(tmp_path / "inputs", _Parents())
+    context = multiprocessing.get_context("spawn")
+    barrier = context.Barrier(2)
+    with ExitStack() as resources:
+        readers = []
+        workers = []
+        for strategies in (("tomorrow",), ("tomorrow", "d25")):
+            reader, writer = context.Pipe(duplex=False)
+            readers.append(resources.enter_context(reader))
+            worker = context.Process(target=_open_in_process, args=(tmp_path, strategies, barrier, writer))
+            with writer:
+                worker.start()
+            workers.append(worker)
+        try:
+            for worker in workers:
+                worker.join(timeout=30)
+                assert worker.exitcode == 0
+            results = [reader.recv() for reader in readers]
+            assert results in ([(200, 0), (0, 0)], [(0, 0), (200, 200)])
+            assert list((tmp_path / _FIRST_OPENING).parent.iterdir()) == [tmp_path / _FIRST_OPENING]
+        finally:
+            for worker in workers:
+                if worker.is_alive():
+                    worker.terminate()
+                    worker.join(timeout=5)
+                worker.close()
+
+
+def test_opening_is_scoped_to_consumed_strategy_and_intersecting_dates(tmp_path):
+    parents = _Parents()
+    source, _plan = _inputs(tmp_path / "inputs", parents)
+    evidence = source.inspect()
+    _open(source, evidence, ("tomorrow",))
+    original = (tmp_path / _FIRST_OPENING).read_bytes()
+    first, second = parents.values
+    dates = first.date_split.terminal_holdout_dates
+    shifted = replace(first.date_split, terminal_holdout_dates=dates[1:] + (dates[-1] + timedelta(days=1),))
+    with pytest.raises(TerminalHoldoutAlreadyOpenedError):
+        source.check_unopened((replace(first, candidate_hash="e" * 64, date_split=shifted), second))
+    _, d25 = _open(source, evidence, ("d25",))
+    assert len(d25) == 200
+    assert (tmp_path / _FIRST_OPENING).read_bytes() == original
+    with pytest.raises(TerminalHoldoutAlreadyOpenedError):
+        _open(source, evidence, ("d25",))
+
+
+@pytest.mark.parametrize("name", ("1.json", "2.json"))
+def test_preflight_rejects_damaged_or_incomplete_opening_history(tmp_path, name, monkeypatch):
+    parents = _Parents()
+    source, plan = _inputs(tmp_path / "inputs", parents)
+    receipt = tmp_path / _OPENINGS / "v2" / name
+    receipt.parent.mkdir(parents=True)
+    receipt.write_bytes(b"{}")
+    access = _observe_outcome_reads(monkeypatch)
+    with pytest.raises(ValueError, match="terminal_opening_history_unverified"):
+        _use_case(parents, source, TerminalConclusionPublisher(tmp_path / "out"), plan).execute()
+    assert access.descriptors == access.read_calls == []
+    assert receipt.read_bytes() == b"{}"
 
 
 @pytest.mark.parametrize("corruption", ["digest", "daily_state", "d25_return_filter"])
@@ -383,12 +513,12 @@ def test_invalid_content_burns_the_partition_and_a_second_attempt_reads_no_rows(
         _use_case(parents, holdout_source, TerminalConclusionPublisher(tmp_path / "out"), plan).execute()
     assert access.read_calls
     access.assert_closed()
-    marker = (tmp_path / "inputs/opened.json").read_bytes()
+    marker = (tmp_path / _FIRST_OPENING).read_bytes()
     read_count = len(access.read_calls)
     with pytest.raises(TerminalHoldoutAlreadyOpenedError):
         _open(holdout_source, holdout_source.inspect(), ("tomorrow", "d25"))
     assert len(access.read_calls) == read_count
-    assert (tmp_path / "inputs/opened.json").read_bytes() == marker
+    assert (tmp_path / _FIRST_OPENING).read_bytes() == marker
     assert not (tmp_path / "out").exists()
 
 
@@ -398,7 +528,7 @@ def test_missing_outcome_file_is_rejected_before_consuming_the_opening(tmp_path)
     (tmp_path / "inputs/tomorrow.jsonl").unlink()
     with pytest.raises(FileNotFoundError):
         _open(holdout_source, evidence, ("tomorrow", "d25"))
-    assert not (tmp_path / "inputs/opened.json").exists()
+    assert not (tmp_path / _FIRST_OPENING).exists()
 
 
 @pytest.mark.parametrize("conflict", ["plan", "parent", "dates", "missing_split", "reused_dates", "embargo"])
@@ -425,12 +555,12 @@ def test_terminal_prerequisites_reject_before_opening_missing_rows(tmp_path, con
     (tmp_path / "inputs/tomorrow.jsonl").unlink()
     with pytest.raises(ValueError):
         _use_case(parents, holdout_source, TerminalConclusionPublisher(tmp_path / "out"), plan).execute()
-    assert not (tmp_path / "inputs/opened.json").exists()
+    assert not (tmp_path / _FIRST_OPENING).exists()
     assert not (tmp_path / "out").exists()
 
 
 def test_blocked_parents_publish_idempotently_without_inspecting_or_opening_inputs(tmp_path):
-    holdout_source = TerminalHoldoutInputFiles(tmp_path / "missing-inputs", tmp_path / "parents/opened.json")
+    holdout_source = TerminalHoldoutInputFiles(tmp_path / "missing-inputs", tmp_path / _OPENINGS)
     publisher = TerminalConclusionPublisher(tmp_path / "out")
     use_case = _use_case(_Parents("historical_data_insufficient"), holdout_source, publisher, LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json"))
     first = use_case.execute()
@@ -448,10 +578,10 @@ def test_daily_close_proxy_cannot_read_or_open_point_in_time_holdout(tmp_path):
     )
     parent_root = tmp_path / "parents"
     _seal_parents(parent_root, parents)
-    marker = parent_root / "opened.json"
+    marker = tmp_path / _OPENINGS
     holdout_source = TerminalHoldoutInputFiles(tmp_path / "missing-inputs", marker)
     conclusion = _use_case(
-        TerminalHoldoutParentsReader(parent_root, marker), holdout_source,
+        TerminalHoldoutParentsReader(parent_root, tmp_path / _OPENINGS), holdout_source,
         TerminalConclusionPublisher(tmp_path / "out"), LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json"),
     ).execute()
 
@@ -474,14 +604,14 @@ def test_mixed_ready_and_blocked_parent_profiles_are_rejected_without_consuming_
     ))
     parent_root = tmp_path / "parents"
     _seal_parents(parent_root, parents)
-    parent_port = TerminalHoldoutParentsReader(parent_root, tmp_path / "inputs/opened.json") if parent_source == "reader" else parents
+    parent_port = TerminalHoldoutParentsReader(parent_root, tmp_path / _OPENINGS) if parent_source == "reader" else parents
     access = _observe_outcome_reads(monkeypatch)
     (tmp_path / "inputs/tomorrow.jsonl").unlink()
     (tmp_path / "inputs/d25.jsonl").unlink()
     with pytest.raises(ValueError, match="terminal_strategy_profile_pair_mismatch"):
         _use_case(parent_port, holdout_source, TerminalConclusionPublisher(tmp_path / "out"), plan).execute()
     assert access.read_calls == access.descriptors == []
-    assert not (tmp_path / "inputs/opened.json").exists()
+    assert not (tmp_path / _FIRST_OPENING).exists()
     assert not (tmp_path / "out").exists()
 
 
@@ -494,7 +624,7 @@ def test_a_blocked_strategy_with_the_same_profile_preserves_the_qualified_strate
     ))
     parent_root = tmp_path / "parents"
     _seal_parents(parent_root, parents)
-    parent_port = TerminalHoldoutParentsReader(parent_root, tmp_path / "inputs/opened.json")
+    parent_port = TerminalHoldoutParentsReader(parent_root, tmp_path / _OPENINGS)
     access = _observe_outcome_reads(monkeypatch)
     (tmp_path / "inputs/d25.jsonl").unlink()
     conclusion = _use_case(parent_port, holdout_source, TerminalConclusionPublisher(tmp_path / "out"), plan).execute()
@@ -503,7 +633,7 @@ def test_a_blocked_strategy_with_the_same_profile_preserves_the_qualified_strate
     assert access.read_calls.count(tmp_path / "inputs/tomorrow.jsonl") == 201
     assert (tmp_path / "inputs/d25.jsonl") not in access.read_calls
     access.assert_closed()
-    assert json.loads((tmp_path / "inputs/opened.json").read_text())["strategies"] == ["tomorrow"]
+    assert set(json.loads((tmp_path / _FIRST_OPENING).read_text())["partitions"]) == {"tomorrow"}
 
 
 @pytest.mark.parametrize("profile_id", ["v1", "v2", "v3", "v5"])
@@ -523,7 +653,7 @@ def test_ready_bootstrap_consumes_real_fixture_rows_and_only_publication_can_rep
     holdout_source, _plan = _inputs(tmp_path / "inputs", parents, config_dir=config_dir, vary_state=True)
     parent_root, output = tmp_path / "parents", tmp_path / "out"
     _seal_parents(parent_root, parents)
-    command = HoldoutCommand(parent_root, tmp_path / "inputs", output)
+    command = HoldoutCommand(parent_root, tmp_path / "inputs", output, tmp_path / "data")
     conclusion = ExecuteResearchEvidence(
         command, config_dir=config_dir, strategy_config_path=config_dir / "strategy.json",
         sqlite_policy=SQLitePolicyFixture(), cancel_requested=lambda: False,
@@ -552,6 +682,7 @@ def test_ready_bootstrap_consumes_real_fixture_rows_and_only_publication_can_rep
 def test_cli_reopening_has_a_specific_error_even_after_a_burned_read(tmp_path, capsys, failed_first_read):
     from trader.entrypoints.cli import Main
 
+    config = _cli_config(tmp_path)
     parents = _Parents()
     _inputs(tmp_path / "inputs", parents)
     parent_root = tmp_path / "parents"
@@ -561,29 +692,40 @@ def test_cli_reopening_has_a_specific_error_even_after_a_burned_read(tmp_path, c
 
     def run(evidence, output):
         return Main([
-            "--config", str(_CONFIG / "runtime.json"), "research-terminal-holdout",
+            "--config", str(config), "research-terminal-holdout",
             "--parent-artifact-dir", str(parent_root), "--evidence-dir", str(evidence),
             "--output-dir", str(output),
         ])
 
+    assert run(tmp_path / "inputs", tmp_path / _OPENINGS / "v2") == 2
+    assert json.loads(capsys.readouterr().out)["error_code"] == "invalid_parent_artifacts"
+    assert not (tmp_path / _OPENINGS).exists()
     assert run(tmp_path / "inputs", tmp_path / "output") == (2 if failed_first_read else 1)
     first = json.loads(capsys.readouterr().out)
     assert first["production_authority"] is False
     if failed_first_read:
         assert first["error_code"] == "invalid_parent_artifacts"
-    marker = (parent_root / "terminal_opened.json").read_bytes()
+    marker = (tmp_path / _FIRST_OPENING).read_bytes()
+    assert not (parent_root / "terminal_opened.json").exists()
+    shutil.copytree(parent_root, tmp_path / "copied-parents")
+    parent_root = tmp_path / "copied-parents"
+    assert Main([
+        "--config", str(config), "research-terminal-holdout", "--preflight",
+        "--parent-artifact-dir", str(parent_root), "--evidence-dir", str(tmp_path / "inputs"),
+    ]) == 2
+    assert json.loads(capsys.readouterr().out)["error_code"] == "terminal_holdout_already_opened"
     assert run(tmp_path / "different-inputs", tmp_path / "different-output") == 2
     second = json.loads(capsys.readouterr().out)
     assert second["error_code"] == "terminal_holdout_already_opened"
     assert second["production_authority"] is False
-    assert (parent_root / "terminal_opened.json").read_bytes() == marker
+    assert (tmp_path / _FIRST_OPENING).read_bytes() == marker
     assert not (tmp_path / "different-inputs").exists()
     assert not (tmp_path / "different-output").exists()
 
 
 def _preflight_args(root: Path) -> list[str]:
     return [
-        "--config", str(_CONFIG / "runtime.json"), "research-terminal-holdout", "--preflight",
+        "--config", str(_cli_config(root)), "research-terminal-holdout", "--preflight",
         "--parent-artifact-dir", str(root / "parents"), "--evidence-dir", str(root / "inputs"),
     ]
 
@@ -612,9 +754,10 @@ def test_preflight_cli_checks_only_declared_metadata_and_never_consumes_a_partit
             ))
     _seal_parents(tmp_path / "parents", parents)
     access = _observe_outcome_reads(monkeypatch)
-    before = {file: file.read_bytes() for file in tmp_path.glob("*/*.json")}
+    args = _preflight_args(tmp_path)
+    before = {file: file.read_bytes() for file in tmp_path.rglob("*") if file.is_file()}
     for _ in range(2):
-        assert Main(_preflight_args(tmp_path)) == (0 if scope == "both" else 1)
+        assert Main(args) == (0 if scope == "both" else 1)
         payload = json.loads(capsys.readouterr().out)
         assert payload["status"] == status
         assert payload["scope"] == "terminal_metadata_only"
@@ -679,16 +822,20 @@ def test_preflight_rejects_drift_future_registration_and_cancellation_before_acc
     with pytest.raises(ValueError, match="sealed parents"):
         inspect()
     assert access.descriptors == access.read_calls == []
-    assert not (tmp_path / "inputs/opened.json").exists()
+    assert not (tmp_path / _FIRST_OPENING).exists()
 
 
-@pytest.mark.parametrize("conflict", ["missing_split", "null_ready_split", "overlapping_dates", "opened"])
+@pytest.mark.parametrize("conflict", ["missing_split", "null_ready_split", "overlapping_dates", "opened", "unbound", "other_root"])
 def test_parent_codec_requires_the_complete_current_sealed_date_split(tmp_path, conflict):
     root = tmp_path / "parents"
     _seal_parents(root, _Parents())
     path = root / "terminal_parents.json"
     payload = json.loads(path.read_text())
-    if conflict == "missing_split":
+    if conflict == "unbound":
+        del payload["tomorrow"]["opening_path_hash"]
+    elif conflict == "other_root":
+        payload["tomorrow"]["opening_path_hash"] = CanonicalResearchHash("another-root")
+    elif conflict == "missing_split":
         del payload["tomorrow"]["date_split"]
     elif conflict == "null_ready_split":
         payload["tomorrow"]["date_split"] = None
@@ -701,7 +848,7 @@ def test_parent_codec_requires_the_complete_current_sealed_date_split(tmp_path, 
     payload["content_hash"] = CanonicalResearchHash(payload)
     path.write_text(json.dumps(payload))
     with pytest.raises(ValueError):
-        TerminalHoldoutParentsReader(root, root / "terminal_opened.json").read()
+        TerminalHoldoutParentsReader(root, tmp_path / _OPENINGS).read()
     assert not (root / "terminal_opened.json").exists()
 
 
@@ -722,9 +869,9 @@ def test_terminal_codecs_reject_named_pipes_without_waiting_for_a_writer(tmp_pat
     os.mkfifo(path)
     with pytest.raises(ValueError, match="regular_file_required"):
         if kind == "parents":
-            TerminalHoldoutParentsReader(parent_root, parent_root / "terminal_opened.json").read()
+            TerminalHoldoutParentsReader(parent_root, tmp_path / _OPENINGS).read()
         elif kind == "plan":
             holdout_source.inspect()
         else:
             _open(holdout_source, evidence, ("tomorrow", "d25"))
-    assert not (tmp_path / "inputs/opened.json").exists()
+    assert not (tmp_path / _FIRST_OPENING).exists()

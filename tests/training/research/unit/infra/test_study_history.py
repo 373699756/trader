@@ -6,8 +6,10 @@ import json
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import pytest
 
 from tests.helpers.download.company.company_score_ledger import BuildCompanyFacts
@@ -21,6 +23,13 @@ from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixtu
 from trader.download.domain.baostock_daily import (
     BaoStockCalendar, BaoStockDailyCell, BaoStockDailySide, BaoStockSourceVersions,
 )
+from trader.download.domain.company_events import (
+    CompanyEventStatus,
+    CompanyRiskEvent,
+    CompanyRiskType,
+    CompanySeverityBasis,
+    CompanySubject,
+)
 from trader.download.domain.company_source_records import CompanyFinancialScoringObservation
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.history_sync import HistorySupplierContext
@@ -31,10 +40,17 @@ from trader.download.infra.history_snapshot_inspection import HistorySnapshotIns
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
+from trader.training.application.daily_study import DailyStudyReport, StudyExecution
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
 from trader.training.domain.evaluation.history_qualification import AggregateHistoryQualification
+from trader.training.domain.evaluation.study_metrics import MeasureCandidate
+from trader.training.domain.evaluation.study_schedule import StudyCandidate, StudySplit
+from trader.training.domain.evaluation.study_selection import ObserveHeat
+from trader.training.entrypoints.daily_study_projection import ProjectDailyStudy
 from trader.training.entrypoints.history_qualification_projection import ProjectHistoryQualification
 from trader.infra.sqlite_publication import SqlitePublicationError
+from trader.training.infra.memory_admission import TrainingMemoryBudget
+from trader.training.infra.research.study_fit import StudyFitRunner
 from trader.training.infra.research.study_history import StudyHistory, _company
 
 _DATES = tuple(date(2026, 11, day) for day in (2, 3, 4, 5, 6, 9, 10, 11, 12))
@@ -135,7 +151,7 @@ def test_gaps_suspensions_and_reconstructed_closes_do_not_shift_the_window(tmp_p
     assert totals.eligible == 4 and totals.one_price_limit == 1
 
 
-def test_same_day_market_and_archive_populations_have_distinct_denominators(tmp_path: Path) -> None:
+def test_same_day_market_and_history_populations_have_distinct_denominators(tmp_path: Path) -> None:
     stocks = (
         _STOCK, replace(_STOCK, code="600002"), replace(_STOCK, code="600003", listed_on=_DATES[2]),
         replace(_STOCK, code="600004", delisted_on=_DATES[1]), replace(_STOCK, code="600005"),
@@ -155,7 +171,7 @@ def test_same_day_market_and_archive_populations_have_distinct_denominators(tmp_
                           completion_clock=lambda: _close(day) + timedelta(seconds=index))
     first, second, third = _reader(tmp_path).days(_DATES[:3])
     counts = first.qualification.coverage
-    assert (counts.listed, counts.official, counts.matched, counts.archive_only) == (4, 3, 2, 2)
+    assert (counts.listed, counts.official, counts.matched, counts.history_only) == (4, 3, 2, 2)
     assert counts.st_excluded == counts.no_row == counts.not_yet_listed == counts.eligible == 1
     assert first.rows[0].eligible and not first.rows[1].eligible
     assert second.qualification.reference_hash is None and second.rows[1].eligible
@@ -184,6 +200,8 @@ def test_only_timely_industry_and_formally_published_company_inputs_are_visible(
     assert first.rows[0].company == () and first.rows[0].industry is None
     assert second.rows[0].industry == industry.members[0].reference.industry_id
     assert second.qualification.coverage.announcements_visible == 1
+    exclusions = ObserveHeat(second, PredictionTarget(Strategy.TOMORROW, 500), "B").company_exclusions
+    assert exclusions is not None and exclusions.total.count == 0
     assert dict(second.rows[0].company)["pledge_ratio_pct"] == 0
     assert "basic_eps" not in dict(second.rows[0].company)
     later = CompanyFinancialScoringObservation(AdmissionObservation(), at + timedelta(seconds=1))
@@ -191,6 +209,79 @@ def test_only_timely_industry_and_formally_published_company_inputs_are_visible(
         _company(facts, later, at, CompanyEventPolicyFixture())
     available = _company(facts, replace(later, available_at=at), at, CompanyEventPolicyFixture())
     assert available.financial and dict(available.values)["book_value_per_share"] == 9.0
+
+
+def test_announcements_from_a_locked_stock_do_not_prove_zero_eligible_exclusions(tmp_path: Path) -> None:
+    stocks = (_STOCK, replace(_STOCK, code="600002"))
+    _publish(tmp_path, (_cell(_DATES[0], 110, locked=True), _cell(_DATES[0], code="600002")), securities=stocks)
+    at = _close(_DATES[0])
+    writer = SQLiteCompanyFactsIndexFixture(tmp_path / "company/company_published.sqlite3")
+    writer.initialize()
+    writer.publish((BuildCompanyFacts(at=at),), {}, None, at)
+    day, = _reader(tmp_path).days(_DATES[:1])
+    coverage = day.qualification.coverage
+    assert coverage.announcements_visible == coverage.eligible == coverage.one_price_limit == 1
+    assert not day.rows[0].eligible and day.rows[1].eligible
+    assert ObserveHeat(day, PredictionTarget(Strategy.TOMORROW, 500), "B").company_exclusions is None
+
+
+def test_pre_heat_company_risks_keep_outcomes_separate_from_selected_stocks(tmp_path: Path) -> None:
+    dates = tuple(day for i in range(34) if (day := date(2026, 9, 7) + timedelta(days=i)).weekday() < 5)[:24]
+    stocks = (_STOCK, replace(_STOCK, code="600002"), replace(_STOCK, code="600003"))
+    _publish(tmp_path, tuple(
+        _cell(day, 105 if idx % 2 and stock.code != "600003" else 100, code=stock.code)
+        for idx, day in enumerate(dates) for stock in stocks
+    ), securities=stocks, dates=dates)
+    at = _close(dates[-2])
+    fraud = CompanyRiskEvent(
+        "fraud", CompanyRiskType.FINANCIAL_FRAUD, 4, CompanySubject.ISSUER, CompanySeverityBasis.HARD,
+        None, at, at, at, CompanyEventStatus.ONGOING, None, None, "财务造假", ("first",),
+    )
+    events = (
+        fraud,
+        replace(fraud, event_id="second-fraud", evidence_ids=("second",)),
+        replace(fraud, event_id="delisting", risk_type=CompanyRiskType.FORCED_DELISTING, evidence_ids=("third",)),
+    )
+    writer = SQLiteCompanyFactsIndexFixture(tmp_path / "company/company_published.sqlite3")
+    writer.initialize()
+    writer.publish((replace(BuildCompanyFacts(at=at), risk_events=events),), dict.fromkeys(
+        ("first", "second", "third"), "cninfo",
+    ), None, at)
+    reader = _reader(tmp_path)
+    candidate = StudyCandidate("v2", PredictionTarget(Strategy.TOMORROW, 500), "lightgbm", 750, ())
+    split = StudySplit(dates[:1], dates[1:2], dates[2:22], dates[22:])
+    before, *evaluation = reader.days(dates[-3:])
+    assert before.rows[0].eligible and not before.rows[0].company_exclusions
+    assert ObserveHeat(before, candidate.target, "B").company_exclusions is None
+    heat = tuple(ObserveHeat(day, candidate.target, "B") for day in evaluation)
+    assert all(day.before.count == 2 for day in heat)
+    assert evaluation[-1].qualification.coverage.announcements_visible == 0
+    # Calibration includes the as-yet unaffected stock. Only the last two dates have exclusions.
+    scores = np.array([1.0, 1.0, -1.0] * 20 + [1.0, -1.0] * 2)
+    runner = StudyFitRunner(
+        reader, TrainingMemoryBudget(1024**2), monotonic=lambda: 0, cpu_time=lambda: 0, fit=Mock(return_value=scores),
+    )
+    run = runner.run(candidate, (split,), 1024**2, lambda: None)
+    assert run.unavailable is None
+    assert all(day.eligible == ("600002", "600003") for day in run.forecasts)
+    metrics = MeasureCandidate(candidate, run, candidate, None, (split,), dates, (0.002, 0.005, 0.01))
+    assert all(day.selected.count == 2 and day.company_vetoes.count == 0 for day in metrics.days)
+    report = DailyStudyReport(
+        "heat", "a" * 64, "b" * 64, reader.snapshot_hash, "c" * 64, split.evaluation, 1024**2, 0,
+        AggregateHistoryQualification(tuple(day.qualification for day in evaluation)), None, None,
+        (StudyExecution(candidate, (split,), 1024**2, heat, None, metrics=metrics),), (), True, None,
+    )
+    output = json.dumps(ProjectDailyStudy(report))
+    assert _STOCK.code not in output
+    result = json.loads(output)["results"][0]
+    expected = {"rows": 2, "hits": 1, "pending": 1, "mature_hit_rate": 1}
+    for section in (result["heat"], result["metrics"]):
+        assert section["pre_heat_company_exclusions"] == {
+            **expected, "evidence_days": 2, "by_reason": {"financial_fraud": expected, "forced_delisting": expected},
+        }
+        first, second = (day["pre_heat_company_exclusions"] for day in section["daily"])
+        assert first["hits"] == 1 and first["pending"] == 0
+        assert second["pending"] == 1 and second["mature_hit_rate"] is None
 
 
 def test_long_history_is_bounded_and_dates_or_publication_changes_are_rejected(
@@ -251,7 +342,7 @@ def test_concurrent_publication_rebuilds_only_a_still_unconsumed_date(tmp_path: 
         next(source)
 
 
-def test_missing_archive_and_cancellation_do_not_create_any_files(tmp_path: Path) -> None:
+def test_missing_history_and_cancellation_do_not_create_any_files(tmp_path: Path) -> None:
     with pytest.raises(HistorySnapshotInspectionError, match="history_snapshot_unavailable"):
         _reader(tmp_path)
     with pytest.raises(ResearchCancelledError):

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+from math import isfinite
 from pathlib import Path
+import re
 from typing import TYPE_CHECKING, Literal, TypeAlias
 
 if TYPE_CHECKING:
@@ -61,6 +63,17 @@ class HoldoutCommand:
     parent_artifact_dir: Path
     evidence_dir: Path
     output_dir: Path | None
+    data_root: Path
+
+    @property
+    def openings(self) -> Path:
+        return self.data_root / "research" / "terminal_holdout"
+
+    def __post_init__(self) -> None:
+        root = self.openings
+        for directory in (self.parent_artifact_dir, self.evidence_dir, self.output_dir):
+            if directory is not None and (directory == root or root in directory.parents or directory in root.parents):
+                raise ValueError("terminal_opening_directory_overlap")
 
 
 @dataclass(frozen=True)
@@ -68,6 +81,48 @@ class BaselineCommand:
     evidence_dir: Path
     diagnostics: Path | None
     dates: tuple[date, ...]
+
+
+def _valid_pins(encoder: str, probe: str) -> bool:
+    return all(isinstance(pin, str) and re.fullmatch(r"[0-9a-f]{64}", pin) for pin in (encoder, probe))
+
+
+@dataclass(frozen=True)
+class KronosRequest:
+    encoder: Path
+    encoder_sha256: str
+    cutoff: date
+    probe: Path
+    probe_sha256: str
+
+    def __post_init__(self) -> None:
+        if (
+            not self.encoder.is_absolute() or not self.probe.is_absolute() or self.encoder == self.probe
+            or not _valid_pins(self.encoder_sha256, self.probe_sha256)
+            or type(self.cutoff) is not date
+        ):
+            raise ValueError("kronos_request_invalid")
+
+
+@dataclass(frozen=True)
+class KronosEvidence:
+    """Independent pins and verified measurements for one CPU batch."""
+
+    encoder_sha256: str
+    cutoff: date
+    probe_sha256: str
+    cpu_seconds: float
+    peak_rss_bytes: int
+    disk_bytes: int
+
+    def __post_init__(self) -> None:
+        if (
+            not _valid_pins(self.encoder_sha256, self.probe_sha256) or type(self.cutoff) is not date
+            or type(self.cpu_seconds) not in (int, float) or not isfinite(self.cpu_seconds) or self.cpu_seconds <= 0
+            or type(self.peak_rss_bytes) is not int or self.peak_rss_bytes <= 0
+            or type(self.disk_bytes) is not int or not 0 < self.disk_bytes <= 128 * 1024**2
+        ):
+            raise ValueError("kronos_resources_unverified")
 
 
 @dataclass(frozen=True)
@@ -85,6 +140,15 @@ class DailyStudyCommand:
     diagnostics: Path | None = None
     confirm_days: int = 0
     trials: tuple[str, ...] = ()
+    kronos: KronosRequest | None = None
+
+    def __post_init__(self) -> None:
+        requested = (
+            self.kind == "models" and self.fit is True and "v5" in self.profiles
+            and "kronos_mini" in (self.trials or self.algorithms) and not (self.trials and self.algorithms)
+        )
+        if requested != (self.kronos is not None):
+            raise ValueError("kronos_request_mismatch")
 
 
 @dataclass(frozen=True)

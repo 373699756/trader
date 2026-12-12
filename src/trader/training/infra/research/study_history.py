@@ -154,7 +154,7 @@ class _Company:
     financial: bool = False
     announcements: bool = False
     after_cutoff: bool = False
-    hard_risk: bool = False
+    exclusions: tuple[CompanyRiskType, ...] = ()
 
 
 def _company(
@@ -201,11 +201,11 @@ def _company(
             ("official_investigation_history", float(CompanyRiskType.OFFICIAL_INVESTIGATION in risks)),
             ("forced_delisting_risk", float(CompanyRiskType.FORCED_DELISTING in risks)),
         ))
-    hard_risk = any(risk in risks for risk in (
+    exclusions = tuple(risk for risk in (
         CompanyRiskType.FINANCIAL_FRAUD, CompanyRiskType.MAJOR_ILLEGAL, CompanyRiskType.FUND_OCCUPATION,
         CompanyRiskType.ILLEGAL_GUARANTEE, CompanyRiskType.FORCED_DELISTING,
-    ))
-    return _Company(tuple(values), financial, complete, late, hard_risk)
+    ) if risk in risks)
+    return _Company(tuple(values), financial, complete, late, exclusions)
 
 
 class StudyHistory:
@@ -349,7 +349,6 @@ class StudyHistory:
                 self._check()
             company = companies.get(item.code, _Company())
             counts["financial"] += company.financial
-            counts["announcements"] += company.announcements
             counts["late"] += company.after_cutoff
             member = industry.member(item.code) if industry is not None else None
             industry_id = (
@@ -363,7 +362,7 @@ class StudyHistory:
         eligible = sum(row.eligible for row in rows)
         coverage = HistoryCoverage(
             listed=len(listed), complete=counts["complete"], eligible=eligible,
-            official=len(reference.official), matched=counts["matched"], archive_only=counts["archive_only"],
+            official=len(reference.official), matched=counts["matched"], history_only=counts["history_only"],
             identity_conflicts=counts["conflict"], not_yet_listed=not_yet_listed,
             delisted=len(universe) - len(listed) - not_yet_listed,
             outside_listing=len(history[-1].keys() - {item.code for item in listed}),
@@ -374,7 +373,7 @@ class StudyHistory:
             reconstructed=counts["reconstructed"], preclose_missing=counts["preclose_missing"],
             one_price_limit=counts["one_price"], limit_available=sum(row.limit_pct is not None for row in rows),
             industry_visible=sum(row.industry is not None for row in rows),
-            financial_visible=counts["financial"], announcements_visible=counts["announcements"],
+            financial_visible=counts["financial"], announcements_visible=sum(row.announcements_visible for row in rows),
             company_after_cutoff=counts["late"],
             tomorrow_priced=sum(row.tomorrow_return_pct is not None for row in rows if row.eligible),
             tomorrow_raw_comparable=sum(row.tomorrow_raw_return_pct is not None for row in rows if row.eligible),
@@ -401,7 +400,7 @@ class StudyHistory:
         official = reference.official.get(code)
         conflict = official is not None and (official.board != item.board or official.listed_on != item.listed_on)
         counts["matched"] += official is not None
-        counts["archive_only"] += reference.identity is not None and official is None
+        counts["history_only"] += reference.identity is not None and official is None
         counts["conflict"] += conflict
         excluded = code in reference.excluded
         counts["excluded_st"] += excluded
@@ -428,9 +427,9 @@ class StudyHistory:
                 _return_pct(point.raw_preclose, (point.raw_close_price,), 1),
             )
         counts["one_price"] += one_price
-        eligible = (
+        otherwise_eligible = (
             point is not None and bool(point.raw_preclose) and bool(point.raw_volume) and bool(point.raw_amount)
-            and not one_price and not excluded and not conflict and not company.hard_risk
+            and not one_price and not excluded and not conflict
             and BoardForCode(code) is board and (reference.identity is None or official is not None)
             and (official is None or "退" not in official.name)
             and (item.listed_on < self.calendar[0] or index - first >= 5)
@@ -442,7 +441,10 @@ class StudyHistory:
                 for position, prices in enumerate(future, start=index + 1)
             ))
         return StudySecurity(
-            code=code, board=board, history=points, industry=industry, eligible=eligible,
+            code=code, board=board, history=points, industry=industry,
+            eligible=otherwise_eligible and not company.exclusions,
+            company_exclusions=company.exclusions if otherwise_eligible else (),
+            announcements_visible=company.announcements,
             tomorrow_return_pct=labels.tomorrow, d25_return_pct=labels.d25, confirmed_suspended=labels.suspended,
             turnover_pct=turnovers[-1], company=company.values,
             tomorrow_raw_return_pct=labels.raw, turnover_history_pct=turnovers,

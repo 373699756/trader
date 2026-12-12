@@ -10,7 +10,7 @@ from threadpoolctl import threadpool_limits
 from trader.training.domain.evaluation.study_schedule import CALIBRATIONS, StudyCalibrationDays
 from trader.training.infra.d25.calibration import CalibratedD25Probabilities
 from trader.training.infra.probability_calibration import FitProbabilityCalibration
-from trader.training.infra.research.study_algorithms import StudyAlgorithmUnavailable
+from trader.training.infra.research.study_algorithms import StudyAlgorithmUnavailableError
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,20 +30,20 @@ def CalibrateStudyScores(
     """The caller enforces distinct calendar sessions and passes only covered calibration rows."""
     check()
     if method not in CALIBRATIONS:
-        raise StudyAlgorithmUnavailable("study_calibration_method_invalid")
+        raise StudyAlgorithmUnavailableError("study_calibration_method_invalid")
     if (
         scores.ndim != 1 or labels.shape != scores.shape or evaluation.ndim != 1
         or scores.dtype != np.float64 or labels.dtype != np.int8 or evaluation.dtype != np.float64
         or not np.isfinite(scores).all() or not np.isin(labels, (0, 1)).all() or np.isinf(evaluation).any()
     ):
-        raise StudyAlgorithmUnavailable("study_calibration_inputs_invalid")
+        raise StudyAlgorithmUnavailableError("study_calibration_inputs_invalid")
     if len(labels) < StudyCalibrationDays(method):
-        raise StudyAlgorithmUnavailable("study_calibration_rows_insufficient")
+        raise StudyAlgorithmUnavailableError("study_calibration_rows_insufficient")
     if not np.any(labels == 0) or not np.any(labels == 1):
-        raise StudyAlgorithmUnavailable("study_calibration_single_class")
+        raise StudyAlgorithmUnavailableError("study_calibration_single_class")
     covered = np.isfinite(evaluation)
     if not np.any(covered):
-        raise StudyAlgorithmUnavailable("study_evaluation_uncovered")
+        raise StudyAlgorithmUnavailableError("study_evaluation_uncovered")
     probabilities = np.full(len(evaluation), np.nan, dtype=np.float64)
     if method == "isotonic":
         knots, fitted = _isotonic(scores, labels, check)
@@ -55,7 +55,7 @@ def CalibrateStudyScores(
             calibration = FitProbabilityCalibration(scores, labels, check)
         probabilities[covered] = CalibratedD25Probabilities(evaluation[covered], calibration.weights)
     except (ValueError, FloatingPointError, np.linalg.LinAlgError) as exc:
-        raise StudyAlgorithmUnavailable("study_calibration_fit_failed") from exc
+        raise StudyAlgorithmUnavailableError("study_calibration_fit_failed") from exc
     check()
     return StudyCalibration(
         probabilities, method, calibration.raw_slope, calibration.slope, calibration.constant_scores, calibration.rows,

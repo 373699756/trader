@@ -231,11 +231,13 @@ def test_scoring_and_download_contracts_do_not_reintroduce_retired_behavior() ->
         "新股不要求上市前有数据",
         "| 拟合窗口（交易日） | 750 | 1000 | 750 | 61 |",
         "LightGBM",
-        "Ridge",
-        "正常训练按当前策略分别发布，服务加载保持只读",
-        "先核对受管路径、两头固定文件和实际模型内容及同组身份，再将上一组目录整体移回",
-        "半套旧头或模型损坏时保留现场并明确失败",
-        "production_authority",
+        "D25 各档只训练达标模型",
+        "样本唯一的标签列是可空的 `target_d25_hit`",
+        "正常训练按所选策略在发布锁内恢复",
+        "验证固定文件、策略模型与元数据后移回原路径",
+        "证据歧义或损坏时保留现场",
+        "服务加载保持只读，不在观察或推断时执行恢复",
+        "工程可读、预测诊断合格、收益验证通过和人工允许生产是四种独立结论",
     ):
         assert invariant in training
     for retired in ("Today模型头", "三个生产头", "download --mode", "train-v3 --sessions"):
@@ -259,7 +261,7 @@ def test_strategy_document_follows_the_end_to_end_stock_selection_chain() -> Non
         "## 4. 第3层：实时行情采集与批次锁定",
         "## 5. 第4层：动态过滤",
         "## 6. 第5层：市场总体和特征",
-        "## 7. 第6层：模型预测、净效用与四档差异",
+        "## 7. 第6层：达标预测与四档差异",
         "## 8. 第7层：本地评分",
         "## 9. 第8层：本地风险只扣一次",
         "## 10. 第9层：固定六席",
@@ -362,7 +364,8 @@ def test_d25_means_one_future_t2_to_t5_rising_stock_signal() -> None:
         "D25 取 D+2 至 D+5 四期各自相对同一信号日收盘的累计涨跌幅算术均值",
         "T+2、T+3、T+4、T+5",
         "D25 等第五个交易日价格发布后核验四期",
-        "D25 在选席前还要求独立预测的超额收益扣除成本后为正",
+        "D25 每档只拟合本档达标目标",
+        "实际成本后收益、风险和回撤沿用第15章独立验收",
         "Tomorrow/D25×V1/V2/V3/V5 共八个评分组合",
     ):
         assert required in content

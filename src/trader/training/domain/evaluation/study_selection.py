@@ -8,6 +8,7 @@ from datetime import date
 from math import fsum, isfinite, log, log2
 from statistics import fmean
 
+from trader.download.domain.company_events import CompanyRiskType
 from trader.recommendation.domain.market.factors import AverageRankPercentiles, RoundScore
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
@@ -39,6 +40,27 @@ def SumCounts(parts: tuple[StudyCount, ...]) -> StudyCount:
 
 
 @dataclass(frozen=True, slots=True)
+class CompanyExclusions:
+    """Count a security once, even when several distinct risk reasons apply."""
+
+    total: StudyCount
+    by_reason: tuple[tuple[CompanyRiskType, StudyCount], ...]
+
+
+def MeasureCompanyExclusions(day: StudyDay, target: PredictionTarget) -> CompanyExclusions | None:
+    if day.qualification.company_hash is None:
+        return None
+    excluded = tuple((row.company_exclusions, row.hit(target)) for row in day.rows if row.company_exclusions)
+    if not excluded and not any(row.eligible and row.announcements_visible for row in day.rows):
+        return None
+    reasons = sorted({reason for risks, _ in excluded for reason in risks})
+    return CompanyExclusions(
+        CountLabels(tuple(hit for _, hit in excluded)),
+        tuple((reason, CountLabels(tuple(hit for risks, hit in excluded if reason in risks))) for reason in reasons),
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class HeatDay:
     trade_date: date
     before: StudyCount
@@ -46,6 +68,7 @@ class HeatDay:
     retained: StudyCount
     missing_change: int
     missing_structure: int
+    company_exclusions: CompanyExclusions | None
 
 
 def ObserveHeat(day: StudyDay, target: PredictionTarget, group: str) -> HeatDay:
@@ -66,7 +89,7 @@ def ObserveHeat(day: StudyDay, target: PredictionTarget, group: str) -> HeatDay:
         (kept if StudyHeatPasses(row, group) else rejected).append(row.hit(target))
     return HeatDay(
         day.trade_date, CountLabels(tuple(row.hit(target) for row in rows)), CountLabels(tuple(rejected)),
-        CountLabels(tuple(kept)), missing_change, missing_structure,
+        CountLabels(tuple(kept)), missing_change, missing_structure, MeasureCompanyExclusions(day, target),
     )
 
 
@@ -98,6 +121,7 @@ class StudyForecast:
     missing_factors: tuple[str, ...]
     company_vetoes: tuple[str, ...]
     weak_structure: tuple[str, ...] = ()
+    company_exclusions: CompanyExclusions | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,6 +207,8 @@ class SelectionDay:
     turnover: float | None
     seat_probability: float | None
     action_limited: StudyCount | None = None
+    company_exclusions: CompanyExclusions | None = None
+    common_rows: int | None = None
 
 
 def EvaluateStudyDay(
@@ -230,15 +256,17 @@ def EvaluateStudyDay(
     ) if benchmark is not None and len(observed) == len(selected) else ()
     scores = {item.code: item.probability for item in day.signals if item.code in selected_scores}
     entrants = replaced = None
-    common_hits = common_control_hits = None
+    common_rows = common_hits = common_control_hits = None
     if control is not None:
-        if day.trade_date != control.trade_date or day.outcomes != control.outcomes:
+        if (day.trade_date != control.trade_date or day.outcomes != control.outcomes
+                or day.company_exclusions != control.company_exclusions):
             raise ValueError("study_paired_input_mismatch")
         reference = RankStudySignals(control_candidate, control.signals)
         original = reference.selected
         entrants = count(tuple(code for code in selected if code not in original))
         replaced = count(tuple(code for code in original if code not in selected))
         common = scores.keys() & set(reference.ordered)
+        common_rows = len(common)
         if common:
             new_seats = RankStudySignals(candidate, tuple(item for item in day.signals if item.code in common)).selected
             old_seats = RankStudySignals(control_candidate, tuple(item for item in control.signals if item.code in common)).selected
@@ -274,6 +302,8 @@ def EvaluateStudyDay(
         len(set(selected) - previous) / BASELINE_SEATS if previous is not None else None,
         fmean(scores[code] for code in selected) if selected else None,
         count(tuple(code for code in selected if code in day.weak_structure)) if candidate.group == "E" else None,
+        company_exclusions=day.company_exclusions,
+        common_rows=common_rows,
     )
 
 

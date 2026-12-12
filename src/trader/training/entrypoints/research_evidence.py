@@ -21,6 +21,7 @@ from trader.training.application.research_commands import (
     DailyStudyCommand,
     HoldoutCommand,
     IndustryAuditCommand,
+    KronosRequest,
     QualificationCommand,
     ResearchEvidenceCommand,
     SelectionCommand,
@@ -88,6 +89,11 @@ def AddResearchEvidenceParsers(subparsers: argparse._SubParsersAction) -> None:
                 parser.add_argument("--confirm-days", type=int, default=0, help="reserve trailing development days for combinations")
                 parser.add_argument("--window", type=int, help="registered fitting sessions for the selected profile")
                 parser.add_argument("--training-diagnostics", type=Path)
+                parser.add_argument("--kronos-encoder", type=Path, help="trusted local CPU TorchScript with tokenizer")
+                parser.add_argument("--kronos-sha256", help="independently pinned encoder SHA-256")
+                parser.add_argument("--kronos-cutoff", type=date.fromisoformat, help="last day of pretraining data")
+                parser.add_argument("--kronos-probe", type=Path, help="external CPU, peak RSS and disk measurements")
+                parser.add_argument("--kronos-probe-sha256", help="independently pinned measurement SHA-256")
         elif name == "research-baseline":
             parser.add_argument("--evidence-dir", type=Path, help="absolute data root, defaults to configured data")
             parser.add_argument("--training-diagnostics", type=Path, help="existing joint train --diagnostics file")
@@ -99,7 +105,7 @@ def AddResearchEvidenceParsers(subparsers: argparse._SubParsersAction) -> None:
             parser.add_argument("--artifact-dir", type=Path, required=True)
         elif name == "research-terminal-holdout":
             parser.add_argument("--parent-artifact-dir", type=Path, required=True)
-            parser.add_argument("--evidence-dir", type=Path, required=True, help="sealed terminal inputs and durable opening record")
+            parser.add_argument("--evidence-dir", type=Path, required=True, help="sealed terminal inputs")
             action = parser.add_mutually_exclusive_group(required=True)
             action.add_argument("--output-dir", type=Path)
             action.add_argument("--preflight", action="store_true", help="validate registration and metadata without opening rows")
@@ -158,11 +164,22 @@ def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_r
         diagnostics = args.training_diagnostics
         if diagnostics is not None and not diagnostics.is_absolute():
             raise ValueError("diagnostics path must be absolute")
-        return DailyStudyCommand(
+        kronos = None
+        inputs = (args.kronos_encoder, args.kronos_sha256, args.kronos_cutoff, args.kronos_probe, args.kronos_probe_sha256)
+        if any(value is not None for value in inputs):
+            if None in inputs:
+                raise ValueError("kronos_request_incomplete")
+            kronos = KronosRequest(*inputs)
+        study = DailyStudyCommand(
             "models", root.resolve(), dates, count, features,
             ParseProfileSelection(args.profiles), tuple(args.algorithms or ()), args.fit, args.window, args.folds, diagnostics,
-            args.confirm_days, tuple(args.trials or ()),
+            args.confirm_days, tuple(args.trials or ()), kronos,
         )
+        if kronos is not None:
+            for path in (kronos.encoder, kronos.probe):
+                if ExternalPath(path, project_root=project_root, option="Kronos") != path:
+                    raise ValueError("kronos_path_invalid")
+        return study
     if args.command == "research-baseline":
         root = data_root if args.evidence_dir is None else args.evidence_dir.expanduser()
         if not root.is_absolute() or args.evidence_dir is not None and not root.is_dir():
@@ -213,11 +230,11 @@ def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_r
         if args.preflight:
             if _overlap(parent, evidence) or args.output != "-":
                 raise ValueError("preflight requires separate inputs and stdout")
-            return HoldoutCommand(parent, evidence, None)
+            return HoldoutCommand(parent, evidence, None, data_root)
         output = ExternalPath(args.output_dir, project_root=project_root, option="--output-dir")
         if any(_overlap(first, second) for first, second in ((parent, output), (parent, evidence), (evidence, output))):
             raise ValueError("terminal parent, evidence and output directories must be separate")
-        return HoldoutCommand(parent, evidence, output)
+        return HoldoutCommand(parent, evidence, output, data_root)
     raise ValueError("unknown research evidence command")
 
 
@@ -288,11 +305,13 @@ def _validate_output_separation(command: ResearchEvidenceCommand, summary: Path 
         if _overlap(command.runtime_dir, command.artifact_dir):
             raise ValueError("H1 input and artifact directories must be separate")
     elif isinstance(command, HoldoutCommand):
-        roots = (command.parent_artifact_dir, command.evidence_dir)
+        roots = (command.parent_artifact_dir, command.evidence_dir, command.data_root)
         if command.output_dir is not None:
             roots += (command.output_dir,)
     elif isinstance(command, (BaselineCommand, DailyStudyCommand)):
         roots = (command.evidence_dir,)
+        if isinstance(command, DailyStudyCommand) and command.kronos is not None:
+            roots += (command.kronos.encoder, command.kronos.probe)
         if command.diagnostics is not None and summary == command.diagnostics.resolve():
             raise ValueError("baseline report must be separate from training diagnostics")
     elif isinstance(command, (SelectionCommand, CompanyReplayCommand)):
