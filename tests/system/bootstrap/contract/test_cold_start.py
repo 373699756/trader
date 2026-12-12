@@ -11,12 +11,15 @@ from tests.helpers.recommendation.publication.freeze_records import BuildCommitt
 from tests.helpers.shared.bootstrap import LoadD25Fixture, TomorrowPredictor
 from tests.helpers.shared.cold_start import BuildColdStartConfig
 from tests.helpers.training.profiles.v3.profile import _publish_profile
+from tests.helpers.training.tomorrow_probability import TomorrowV3ModelFixture
 from trader.bootstrap import BuildProfiledSystem, BuildSystem
 from trader.recommendation.application.pipeline.local_score.model_router import ModelScoringRouter
 from trader.recommendation.application.pipeline.local_score.unavailable_model import UnavailableModelCapability
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
+from trader.training.infra.tomorrow import settings as tomorrow_settings
+from trader.training.infra.tomorrow.probability_model import PublishTomorrowProbabilityModel
 
 
 @pytest.mark.parametrize(
@@ -119,6 +122,40 @@ def test_changing_one_tomorrow_target_does_not_disable_other_profiles(tmp_path, 
     for profile in ("v1", "v2", "v3", "v5"):
         payload = client.get(f"/api/status?profile={profile}").get_json()
         assert payload["scoring_profile"]["heads"]["tomorrow"]["is_enable"] is (profile != "v1")
+
+
+@pytest.mark.parametrize(("profile", "error"), (("v2", FileNotFoundError), ("v3", PermissionError)))
+def test_unreadable_tomorrow_source_isolated_at_startup_and_observation(tmp_path, monkeypatch, profile, error):
+    config = BuildColdStartConfig(tmp_path)
+    models = tmp_path / "data/train"
+    _publish_profile(models, V3_D25_PROFILE)
+    PublishTomorrowProbabilityModel(models, TomorrowV3ModelFixture(tmp_path))
+    identity = tomorrow_settings.LaneTrainingImplementationIdentity
+
+    def read_source(strategy, selected):
+        if selected == profile:
+            raise error("training source unavailable")
+        return identity(strategy, selected)
+
+    with monkeypatch.context() as startup:
+        startup.setattr(tomorrow_settings, "LaneTrainingImplementationIdentity", read_source)
+        system = BuildProfiledSystem(config, profiles=("v2", "v3"))
+    client = system.app.test_client()
+
+    def check_status():
+        scoring = client.get(f"/api/status?profile={profile}").get_json()["scoring_profile"]
+        assert not scoring["heads"]["tomorrow"]["is_enable"]
+        head = next(row for row in scoring["maintenance"] if row["owned"] and row["strategy"] == "tomorrow")
+        assert head["publication_observation_failure"] == f"model_observation:{error.__name__}"
+        assert head["disk"] is None and head["loaded"] is None and not head["restart_required"]
+        heads = client.get("/api/status?profile=v3").get_json()["scoring_profile"]["heads"]
+        assert heads["d25"]["is_enable"]
+        assert heads["tomorrow"]["is_enable"] is (profile != "v3")
+
+    check_status()
+    for initialize in system.systems[0].input_preloader._startup_observers:
+        initialize(lambda: False)
+    check_status()
 
 
 def test_partial_or_corrupt_profile_keeps_web_readable_with_classified_model_failure(tmp_path, monkeypatch):

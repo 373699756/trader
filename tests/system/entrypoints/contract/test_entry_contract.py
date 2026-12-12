@@ -350,7 +350,34 @@ def test_run_script_without_arguments_still_starts_the_dashboard(tmp_path: Path)
     assert completed.stdout == f"server:--config {config}\n"
 
 
-def test_run_script_repairs_a_moved_virtual_environment_before_starting(tmp_path: Path) -> None:
+@pytest.mark.parametrize("arguments", [(), ("sync", "history"), ("train", "v5", "d25")])
+def test_run_script_invokes_installed_command_only_once(tmp_path: Path, arguments: tuple[str, ...]) -> None:
+    venv_bin = tmp_path / "venv" / "bin"
+    venv_bin.mkdir(parents=True)
+    executable = venv_bin / "python3"
+    _write_fake_entrypoint(executable, f'if [[ "$1" == "-m" ]]; then exit 98; fi\nexec "{sys.executable}" "$@"')
+    _write_fake_entrypoint(venv_bin / "uname", "printf 'Darwin\\n'")
+    entry = venv_bin / ("trader-cli" if arguments else "trader-server")
+    calls = tmp_path / "calls"
+    entry.write_text(
+        f"#!{executable}\nimport sys\nwith open({str(calls)!r}, 'a') as log:\n"
+        "    print(*sys.argv[1:], file=log)\nraise SystemExit(0 if '--help' in sys.argv else 17)\n",
+        encoding="utf-8",
+    )
+    entry.chmod(0o755)
+    config = tmp_path / "runtime.json"
+    result = subprocess.run(
+        ("bash", str(ROOT / "run.sh"), *arguments),
+        env={**os.environ, "VENV_DIR": str(venv_bin.parent), "TRADER_CONFIG": str(config),
+             "PATH": f"{venv_bin}:{os.environ['PATH']}", "PIP_NO_INDEX": "1", "FORCE_INSTALL_DEPS": "0"},
+        text=True, capture_output=True, timeout=10, check=False,
+    )
+    assert result.returncode == 17, result.stderr
+    assert calls.read_text().splitlines() == [" ".join(("--config", str(config), *arguments))]
+
+
+@pytest.mark.parametrize("old_interpreter_exists", (False, True))
+def test_run_script_repairs_a_moved_virtual_environment_before_starting(tmp_path: Path, old_interpreter_exists: bool) -> None:
     venv_bin = tmp_path / "venv" / "bin"
     venv_bin.mkdir(parents=True)
     python = venv_bin / "python3"
@@ -367,7 +394,11 @@ if [[ "$*" == *"-m pip install"* ]]; then
 fi
 exit 99""",
     )
-    server.write_text("#!/missing/moved-venv/python\n", encoding="utf-8")
+    previous = tmp_path / "old" / "bin" / "python3"
+    if old_interpreter_exists:
+        previous.parent.mkdir(parents=True)
+        _write_fake_entrypoint(previous, "exit 0")
+    server.write_text(f"#!{previous}\n", encoding="utf-8")
     server.chmod(0o755)
     newer = (ROOT / "pyproject.toml").stat().st_mtime + 10.0
     os.utime(server, (newer, newer))

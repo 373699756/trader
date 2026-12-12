@@ -20,8 +20,8 @@
     const setLongControls = (enabled) => {
       if (dom.longScopeTabs) dom.longScopeTabs.hidden = !enabled;
     };
-    const setNotice = (message, level) => {
-      // Recommendation conclusions are rendered with the list and funnel, not as runtime errors.
+    const setNotice = (message) => {
+      dom.publicationStatus.title = message;
     };
     const renderLoadingState = () => {
       renderModelPanel?.();
@@ -43,6 +43,7 @@
       dom.inputQualityStrategy.textContent = selection.strategyLabel(state.strategy);
       dom.inputQualityScoreTime.textContent = "等待本轮评分完成";
       dom.publicationStatus.textContent = "未就绪";
+      dom.publicationMeta.title = "";
       dom.publicationMeta.textContent = "等待当前策略快照";
       dom.budgetStatus.textContent = "—";
       dom.budgetMeta.textContent = "等待当前策略预算状态";
@@ -79,6 +80,7 @@
       dom.inputQualityStrategy.textContent = selection.strategyLabel(strategy);
       dom.inputQualityScoreTime.textContent = "所选历史日期不重算评分";
       dom.publicationStatus.textContent = "历史只读";
+      dom.publicationMeta.title = "";
       dom.publicationMeta.textContent = "所选日期无正式快照";
       dom.budgetStatus.textContent = "—";
       dom.budgetMeta.textContent = "历史日期无可用预算状态";
@@ -600,20 +602,35 @@
   }
 
   function renderPublicationStatus(dom, payload, statusPayload) {
+    dom.publicationMeta.title = "";
     const preview = payload && payload.run_mode === "preview" ? payload
       : payload && payload.historical !== true && payload.strategy !== "long"
         && statusPayload && statusPayload.run_mode === "preview" ? statusPayload : null;
+    const gap = payload?.historical || payload?.view === "history" ? null : payload?.head_availability;
+    if (gap) {
+      const retained = gap.status === "retained";
+      const source = retained && payload.observed_at
+        ? ` · 原榜 ${window.TraderRender.formatDateTime(payload.observed_at)}` : "";
+      const reason = window.TraderRender.reasonLabels([gap.reason]).join("、");
+      const failure = gap.failed_at ? ` · 失败于 ${window.TraderRender.formatDateTime(gap.failed_at)}` : "";
+      const mode = preview ? "测试预览 · " : window.TraderRender.scorePresentation(payload).shadow ? "Shadow · " : "";
+      dom.publicationStatus.textContent = mode + (retained ? "本轮失败，保留上次榜单" : "本轮评分暂不可用");
+      dom.publicationMeta.textContent = reason + source + failure;
+      dom.publicationMeta.title = dom.publicationMeta.textContent;
+      return;
+    }
     if (preview) {
       const states = { waiting_inputs: "等待输入", running: "计算中", ready: "已完成", failed: "已阻塞" };
       const runStatus = statusPayload && statusPayload.run_mode === "preview"
         && (preview === statusPayload || payload.input_versions?.preview_run_id === statusPayload.preview_run_id)
         ? statusPayload : null;
-      const state = states[runStatus && runStatus.preview_state]
-        || (payload && payload.run_mode === "preview" && payload.status === "ready" ? "已完成" : "等待输入");
+      // The complete batch can arrive before the next status poll for this preview.
+      const complete = payload.run_mode === "preview" && payload.status === "ready" && runStatus?.preview_state !== "failed";
+      const state = complete ? "已完成" : states[runStatus?.preview_state] || "等待输入";
       dom.publicationStatus.textContent = `测试预览 · ${state}`;
       const generated = preview.generated_at || preview.preview_started_at;
       const shadow = window.TraderRender.scorePresentation(payload).shadow ? " · Shadow 观察" : "";
-      const error = runStatus && runStatus.preview_error;
+      const error = !complete && runStatus?.preview_error;
       dom.publicationMeta.textContent = `数据 ${preview.market_trade_date} 收盘 · ${preview.generated_at ? "计算" : "开始"} ${window.TraderRender.formatDateTime(generated)}${shadow} · 不冻结、不计入业绩${error ? ` · 阻塞：${error}` : ""}`;
       return;
     }

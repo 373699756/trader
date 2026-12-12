@@ -464,7 +464,14 @@ class PublishedTrainingState:
         self._owned_profile = owned_profile
         self._strategies = (Strategy.D25,)
         self._targets = prediction_targets
-        self._tomorrow_contract = TomorrowTrainingContract.from_settings(tomorrow_settings) if tomorrow_settings is not None else None
+        self._tomorrow_contract: TomorrowTrainingContract | None = None
+        self._tomorrow_contract_failure: str | None = None
+        if tomorrow_settings is not None:
+            try:
+                self._tomorrow_contract = TomorrowTrainingContract.from_settings(tomorrow_settings)
+            except OSError as exc:
+                # A later poll cannot establish which training sources this process started with.
+                self._tomorrow_contract_failure = f"model_observation:{type(exc).__name__}"
         self._inspect = _inspect_profile if startup_inspections is None else partial(
             _inspect_profile, startup_inspections=startup_inspections,
         )
@@ -490,7 +497,9 @@ class PublishedTrainingState:
             )
             for profile_id in profile_ids
             for strategy in self._strategies
-        ) + ((self._tomorrow_status(None, "publication_not_observed"),) if self._tomorrow_target is not None else ())
+        )
+        if self._tomorrow_target is not None:
+            self._status += (self._tomorrow_status(None, self._tomorrow_contract_failure or "publication_not_observed"),)
 
     def initialize(self, cancel_requested: Callable[[], bool] | None = None) -> None:
         cancelled = cancel_requested if cancel_requested is not None else lambda: False
@@ -690,6 +699,8 @@ class PublishedTrainingState:
         return (identity,), None
 
     def _read_tomorrow(self, cancelled: Callable[[], bool]) -> tuple[ModelPublicationIdentity | None, str | None]:
+        if self._tomorrow_contract_failure is not None:
+            return None, self._tomorrow_contract_failure
         target = self._tomorrow_target
         contract = self._tomorrow_contract
         assert target is not None and contract is not None

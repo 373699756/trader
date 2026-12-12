@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 VENV_DIR="${VENV_DIR:-$ROOT_DIR/.venv}"
 CONFIG_PATH="${TRADER_CONFIG:-$ROOT_DIR/config/runtime.json}"
 MODE=""
@@ -139,14 +139,31 @@ else
   ENTRYPOINT="$VENV_DIR/bin/trader-cli"
 fi
 
-NEEDS_INSTALL=0
-if [[ ! -x "$ENTRYPOINT" || "$ROOT_DIR/pyproject.toml" -nt "$ENTRYPOINT" || "${FORCE_INSTALL_DEPS:-0}" == "1" ]]; then
-  NEEDS_INSTALL=1
-elif ! "$ENTRYPOINT" --help >/dev/null 2>&1; then
-  NEEDS_INSTALL=1
-fi
+entrypoint_ready() {
+  local header interpreter
+  [[ -x "$ENTRYPOINT" && ! "$ROOT_DIR/pyproject.toml" -nt "$ENTRYPOINT" && "${FORCE_INSTALL_DEPS:-0}" != "1" ]] || return 1
+  IFS= read -r header < "$ENTRYPOINT" || return 1
+  case "$header" in
+    "#!"*/bin/python3)
+      interpreter="${header:2}"
+      [[ "${interpreter%/*}" -ef "$VENV_DIR/bin" ]] || return 1
+      ;;
+    *) "$ENTRYPOINT" --help >/dev/null 2>&1; return ;;
+  esac
+  # Check the editable install without importing the entire command twice.
+  "$VENV_DIR/bin/python3" -c '
+import importlib.util
+import os
+import sys
+package = importlib.util.find_spec("trader")
+if package is None or not package.origin or not os.path.samefile(package.origin, sys.argv[1]):
+    raise SystemExit(1)
+if not all(importlib.util.find_spec(name) for name in ("flask", "werkzeug")):
+    raise SystemExit(1)
+' "$ROOT_DIR/src/trader/__init__.py"
+}
 
-if ((NEEDS_INSTALL)); then
+if ! entrypoint_ready; then
   # pip 25.1.1 can raise InvalidVersion: '' while resolving extras on Python 3.14.
   if "$VENV_DIR/bin/python3" -c 'import pip, sys; raise SystemExit(not (sys.version_info[:2] == (3, 14) and int(pip.__version__.split(".", 1)[0]) < 26))'; then
     if [[ "$MODE" == "sync" || "$MODE" == "train" ]]; then

@@ -34,6 +34,15 @@
   };
   const CACHE_MAX_AGE_MS = configuredSnapshotRetentionMs();
   const HISTORY_REFRESH_MS = 3000;
+  const READ_TIMEOUT_MS = 8000;
+  let viewReads;
+  let calendarRead;
+  let statusRead;
+
+  function readOptions(controller) {
+    const timeout = AbortSignal.timeout(READ_TIMEOUT_MS);
+    return { cache: "no-store", signal: controller ? AbortSignal.any([controller.signal, timeout]) : timeout };
+  }
   const selection = window.TraderSelection;
   const longGroups = window.TraderLongGroups;
   const formatters = window.TraderDashboardFormatters;
@@ -47,6 +56,7 @@
   const dom = {};
   const historyViewer = window.crypto?.randomUUID?.() || `history-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   let historyWatchPending = false;
+  let historyWatchNeedsRelease = false;
   let historyWatchSequence = 0;
 
   function updateHistoryWatch() {
@@ -60,14 +70,18 @@
     }
     const sequence = ++historyWatchSequence;
     if (historyWatchPending) return;
+    if (!months.size && !historyWatchNeedsRelease) return;
+    // Even a timed-out PUT may have reached the server. Only a confirmed DELETE clears it.
+    historyWatchNeedsRelease = true;
     historyWatchPending = true;
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 8000);
+    const timeout = window.setTimeout(() => controller.abort(), READ_TIMEOUT_MS);
     const url = `/api/freezes/history/watches/${encodeURIComponent(historyViewer)}`;
     fetch(url, months.size ? {
       method: "PUT", signal: controller.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ months: [...months.values()] }),
     } : { method: "DELETE", signal: controller.signal, keepalive: true }).then((response) => {
-      if (!response.ok && months.size) throw new Error("历史行情登记失败");
+      if (!response.ok) throw new Error("历史行情登记失败");
+      if (!months.size) historyWatchNeedsRelease = false;
     }).catch(() => {
       if (state.date) stateRenderer.setNotice("历史行情预取暂不可用，稍后自动重试", "warn");
     }).finally(() => {
@@ -217,9 +231,10 @@
       errorDrawer.close(true);
     });
 
-    initializeStrategy();
+    showProfile();
     document.addEventListener("visibilitychange", updateHistoryWatch);
     window.addEventListener("pagehide", () => {
+      if (!historyWatchNeedsRelease) return;
       fetch(`/api/freezes/history/watches/${encodeURIComponent(historyViewer)}`, { method: "DELETE", keepalive: true }).catch(() => {});
     });
     window.setInterval(() => {
@@ -228,7 +243,6 @@
         refreshCalendarDates();
       }
     }, 30000);
-    prefetchStrategies();
     connectStream();
     window.setInterval(loadStatus, 15000);
     window.setInterval(updateQuoteAge, 1000);
@@ -247,18 +261,15 @@
     const expanded = stage.classList.toggle("is-expanded");
     button.setAttribute("aria-expanded", String(expanded));
   }
-  async function initializeStrategy() {
-    const selectionId = state.selectionSequence;
-    await loadStatus();
-    if (selectionId !== state.selectionSequence) return;
-    await selectStrategy("tomorrow");
+  function showProfile() {
+    const visible = selectStrategy(state.strategy);
+    loadStatus();
+    return visible;
   }
 
-  async function selectProfile(profile) {
+  function selectProfile(profile) {
     const available = Array.from(document.querySelectorAll(".profile-tab"), (button) => button.dataset.profile);
     if (!available.includes(profile) || profile === state.profile) return;
-    const strategy = state.strategy;
-    closeDrawer();
     state.profile = profile;
     state.statusPayload = null;
     document.querySelectorAll(".profile-tab").forEach((button) => {
@@ -267,16 +278,25 @@
       button.setAttribute("aria-selected", isSelected ? "true" : "false");
     });
     state.payload = null;
-    state.inflight.clear();
     state.lastEventId = 0;
-    state.projectionVersion = "";
-    state.selectionSequence += 1;
-    state.requestSequence += 1;
-    const selectionId = state.selectionSequence;
-    stateRenderer.renderLoadingState();
+    showProfile();
     streamController.connect();
-    await loadStatus();
-    if (state.profile === profile && state.selectionSequence === selectionId) await selectStrategy(strategy);
+  }
+
+  function resetVisibleSnapshot() {
+    calendarRead?.abort();
+    viewReads?.abort();
+    viewReads = new AbortController();
+    // One current batch belongs to all profiles and strategies, including during navigation.
+    for (const key of state.inflight.keys()) {
+      if (key !== "current_batch") state.inflight.delete(key);
+    }
+    state.payload = null;
+    state.projectionVersion = "";
+    dom.refreshButton.classList.remove("is-busy");
+    closeDrawer();
+    errorDrawer.close(false);
+    stateRenderer.renderLoadingState();
   }
 
   async function selectStrategy(strategy) {
@@ -288,15 +308,11 @@
     const selectionId = ++state.selectionSequence;
     state.requestSequence += 1;
     state.strategy = nextStrategy;
-    updateHistoryWatch();
-    state.payload = null;
-    state.projectionVersion = "";
+    if (selectedDate) updateHistoryWatch();
     if (nextStrategy !== "long") {
       state.longScope = "chokepoint";
       state.longGroup = "";
     }
-    closeDrawer();
-    errorDrawer.close(false);
     statusView.setObservationTriggerAvailability(dom, nextStrategy);
     dom.datePickerButton.disabled = true;
     dom.dateControl.hidden = nextStrategy === "long";
@@ -307,17 +323,21 @@
       button.classList.toggle("is-active", isSelected);
       button.setAttribute("aria-selected", isSelected ? "true" : "false");
     });
-    stateRenderer.renderLoadingState();
     const provisionalDate = selection.resolveStrategyDate(previousStrategy, nextStrategy, selectedDate, null);
     state.date = provisionalDate.date;
     state.selectedDateAvailability = provisionalDate.availability;
+    resetVisibleSnapshot();
     const selectedMonth = monthFromDate(provisionalDate.date || selection.shanghaiDate());
     state.calendarYear = selectedMonth.year;
     state.calendarMonth = selectedMonth.month;
     updateDatePickerButton();
-    state.calendarDatesAvailability = "loading";
-    renderCalendar();
+    state.calendarDates = [];
+    state.calendarDatesAvailability = state.date ? "loading" : "unknown";
     if ((previousStrategy === "long") !== (nextStrategy === "long")) streamController.connect();
+    if (!state.date) {
+      dom.datePickerButton.disabled = state.strategy === "long";
+      return loadRecommendations("strategy");
+    }
     const dates = await loadDates(nextStrategy, selectionId, state.calendarYear, state.calendarMonth);
     if (selectionId !== state.selectionSequence) return;
     state.calendarDates = dates || [];
@@ -332,15 +352,15 @@
       stateRenderer.renderMissingHistoricalDate(nextStrategy, resolved.date);
       return;
     }
-    const key = recommendationKey(state.strategy, state.date, state.view);
-    state.payload = displayableCachedPayload(key, state.strategy, state.date, state.view);
-    if (state.payload) renderPayload(state.payload);
     await loadRecommendations("strategy");
   }
 
   async function loadDates(strategy, selectionId, year, month) {
     if (strategy === "long") return [];
     const requestId = ++state.calendarRequestSequence;
+    calendarRead?.abort();
+    const controller = new AbortController();
+    calendarRead = controller;
     try {
       const query = freezeProfileQuery(strategy);
       const params = new URLSearchParams({ year: String(year), month: String(month).padStart(2, "0") });
@@ -348,7 +368,7 @@
         const profile = new URLSearchParams(query).get("profile");
         if (profile) params.set("profile", profile);
       }
-      const response = await fetch(`/api/freezes/${encodeURIComponent(strategy)}/dates?${params.toString()}`, { cache: "no-store" });
+      const response = await fetch(`/api/freezes/${encodeURIComponent(strategy)}/dates?${params.toString()}`, readOptions(controller));
       const payload = await response.json();
       if (!response.ok) throw new Error("历史日期接口请求失败");
       if (selectionId !== state.selectionSequence || requestId !== state.calendarRequestSequence || strategy !== state.strategy) return null;
@@ -360,7 +380,7 @@
       const monthPrefix = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-`;
       return Array.from(new Set(payload.dates.filter((value) => typeof value === "string" && value.startsWith(monthPrefix))));
     } catch (_error) {
-      if (selectionId === state.selectionSequence && strategy === state.strategy) {
+      if (!controller.signal.aborted && selectionId === state.selectionSequence && strategy === state.strategy) {
         stateRenderer.setNotice("历史日期暂不可用，正在直接读取所选日期", "warn");
       }
       return null;
@@ -525,7 +545,8 @@
   }
 
   async function loadRecommendations(reason) {
-    renderModelPanel();
+    if (reason === "date") resetVisibleSnapshot();
+    else renderModelPanel();
     const requestId = ++state.requestSequence;
     const strategy = state.strategy;
     const selectedDate = state.date;
@@ -557,21 +578,26 @@
     }
     try {
       const payload = await requestRecommendations(strategy, selectedDate, view);
-      if (requestId !== state.requestSequence) return;
+      if (requestId !== state.requestSequence || state.releaseMismatch) return;
       if (selectedDate) {
         state.selectedDateAvailability = "available";
       }
       if (state.payload !== payload) {
         state.payload = payload;
         renderPayload(payload);
+      } else if (selectedDate) {
+        statusView.renderPublicationStatus(dom, payload, state.statusPayload);
+        stateRenderer.setNotice(dom.publicationMeta.textContent);
       }
     } catch (error) {
-      if (requestId !== state.requestSequence) return;
+      if (requestId !== state.requestSequence || state.releaseMismatch) return;
       if (releaseContract.isMismatchError(error)) {
         renderReleaseMismatch(error.reason);
         return;
       }
       if (selectedDate && selection.isSnapshotNotFound(error)) {
+        state.payloads.delete(key);
+        state.etags.delete(key);
         state.selectedDateAvailability = "missing";
         stateRenderer.renderMissingHistoricalDate(strategy, selectedDate);
         return;
@@ -579,6 +605,7 @@
       const latest = displayableCachedPayload(key, strategy, selectedDate, view) || cached;
       if (latest) {
         state.payload = latest;
+        if (selectedDate) dom.publicationMeta.textContent = "刷新失败，保留所选日期的上次结果";
         stateRenderer.setNotice("后台刷新失败，显示最近已加载快照", "warn");
       } else if (strategy === "long" && !selectedDate) {
         const fallback = longGroups.staticFallbackPayload("long_api_unavailable");
@@ -612,10 +639,7 @@
       const headers = {};
       if (cachedAtRequest && state.etags.has(key)) headers["If-None-Match"] = state.etags.get(key);
       diagnostics.recommendationRequests += 1;
-      const response = await fetch(endpoint, {
-        headers,
-        cache: "no-store",
-      });
+      const response = await fetch(endpoint, { ...readOptions(viewReads), headers });
       if (response.status === 304) {
         diagnostics.recommendationNotModified += 1;
         const cached = state.payloads.get(key);
@@ -623,6 +647,7 @@
         throw new Error("推荐快照缓存不可用");
       }
       const rawPayload = await response.json();
+      if (state.inflight.get(key) !== request) throw new Error("快照请求已取消");
       if (!response.ok) {
         const error = new Error(rawPayload.error && rawPayload.error.message ? rawPayload.error.message : "接口请求失败");
         error.code = rawPayload.error && rawPayload.error.code ? rawPayload.error.code : "";
@@ -636,6 +661,11 @@
       diagnostics.fullResponseBytes += formatters.utf8Bytes(JSON.stringify(payload));
       if (payload.strategy !== strategy) throw new Error("推荐快照策略不匹配");
       if (!cacheIdentityValid(payload, strategy, selectedDate, view)) throw new Error("推荐快照身份不匹配");
+      if (selectedDate && payload.status === "not_ready") {
+        const error = new Error("历史快照暂不可读");
+        if (payload.degraded_reasons?.includes("formal_freeze_unavailable")) error.code = "snapshot_not_found";
+        throw error;
+      }
       const latest = state.payloads.get(key);
       if (!selectedDate && latest && latest !== cachedAtRequest) return latest;
       const etag = response.headers.get("ETag");
@@ -659,7 +689,7 @@
     const before = new Map(state.payloads);
     const request = (async () => {
       diagnostics.recommendationRequests += 1;
-      const response = await fetch("/api/freezes/current", { cache: "no-store" });
+      const response = await fetch("/api/freezes/current", readOptions());
       const raw = await response.json();
       if (!response.ok || !raw.profiles) {
         throw new Error("整批推荐快照读取失败");
@@ -859,12 +889,6 @@
     return payload.trade_date === payload.current_trade_date && viewMatches;
   }
 
-  function prefetchStrategies() {
-    for (const strategy of ["tomorrow", "d25"]) {
-      requestRecommendations(strategy, "", state.view).catch(() => {});
-    }
-  }
-
   function renderModelPanel() {
     if (!dom.listModel || state.releaseMismatch) return;
     if (window.TraderModelQuality) {
@@ -917,15 +941,14 @@
       const notReady = patches.notReadyMessage(payload, readinessStatus);
       const unavailable = availability && availability.status === "unavailable";
       stateRenderer.renderTableState(unavailable ? "本轮评分暂不可用" : notReady.message, window.TraderRender.tableColumnCount(payload));
-      stateRenderer.setNotice(
-        unavailable ? window.TraderRender.reasonLabels([availability.reason]).join("、") : notReady.notice,
-        unavailable ? "warn" : notReady.level,
-      );
+      stateRenderer.setNotice(unavailable ? dom.publicationMeta.textContent : notReady.notice);
       updateQuoteAge();
       return;
     }
     if (recommendations.length === 0) {
-      const emptyMessage = payload.strategy === "long"
+      const emptyMessage = availability?.status === "retained"
+        ? "本轮评分未完成，上次榜单没有入选股票"
+        : payload.strategy === "long"
         ? longGroups.emptyMessage(payload, state.longScope)
         : historical || payload.frozen
           ? patches.frozenEmptyMessage(payload)
@@ -938,16 +961,9 @@
     } else {
       dom.tableBody.innerHTML = window.TraderRender.tableRows(recommendations, payload);
     }
-    const notice = patches.snapshotNotice(
-      payload,
-      statusView.recommendationReadinessStatus(payload, state.statusPayload),
-    );
-    if (availability && availability.status === "retained") {
-      const reason = window.TraderRender.reasonLabels([availability.reason]).join("、");
-      stateRenderer.setNotice(`本轮评分未完成，保留上一份结果。${reason}`, "warn");
-    } else {
-      stateRenderer.setNotice(notice.message, notice.level);
-    }
+    stateRenderer.setNotice(availability ? dom.publicationMeta.textContent : patches.snapshotNotice(
+      payload, statusView.recommendationReadinessStatus(payload, state.statusPayload),
+    ).message);
     stampRowIdentities(payload);
     updateQuoteAge();
   }
@@ -963,8 +979,10 @@
     }
     const presentation = window.TraderRender.scorePresentation(payload);
     const shadow = presentation.shadow;
-    dom.sixSeatStatus.textContent = payload.status === "not_ready" && recommendations.length === 0
-      ? "待评分" : recommendations.length ? `${recommendations.length} / 6 只` : "合法空榜";
+    dom.sixSeatStatus.textContent = payload.head_availability?.status === "unavailable" ? "本轮不可用"
+      : payload.status === "not_ready" && !recommendations.length ? "待评分"
+      : recommendations.length ? `${recommendations.length} / 6 只`
+      : payload.head_availability?.status === "retained" ? "上次空榜" : "合法空榜";
     const summary = presentation.preview
       ? `测试预览${shadow ? " · Shadow 仅观察" : ""} · 推荐 ${counts.recommend} · 关注 ${counts.watch} · 回避 ${counts.avoid}`
       : shadow
@@ -1048,12 +1066,23 @@
     dom.drawerBackdrop.hidden = !open;
   }
 
-  async function loadStatus() {
-    const requestedProfile = state.profile;
+  function loadStatus() {
+    if (statusRead?.profile === state.profile) return statusRead.promise;
+    statusRead?.controller.abort();
+    const controller = new AbortController();
+    const promise = requestStatus(state.profile, controller).finally(() => {
+      if (statusRead?.controller === controller) statusRead = null;
+    });
+    statusRead = { profile: state.profile, controller, promise };
+    return promise;
+  }
+
+  async function requestStatus(requestedProfile, controller) {
+    const snapshot = state.payload;
     try {
-      const response = await fetch(`/api/status${profileQuery() ? `?${profileQuery()}` : ""}`, { cache: "no-store" });
+      const response = await fetch(`/api/status${profileQuery() ? `?${profileQuery()}` : ""}`, readOptions(controller));
       const payload = await response.json();
-      if (requestedProfile !== state.profile) return null;
+      if (controller.signal.aborted || requestedProfile !== state.profile) return null;
       if (!response.ok) throw new Error("运行状态接口暂不可用");
       const compatibility = releaseContract.statusPayloadCompatibility(payload);
       if (!compatibility.compatible) throw releaseContract.mismatchError(compatibility.reason);
@@ -1078,33 +1107,26 @@
       const health = renderHealth(payload);
       dom.runtimeDot.dataset.state = health.level === "normal" ? running ? "ok" : "warn" : health.level === "error" ? "error" : "warn";
       statusView.renderBudgetSummary(dom, payload.deepseek_budget, state.payload, payload.deepseek);
-      reconcileRecommendationIdentity(payload);
-      if (state.payload && (previousPhase !== state.runtimePhase || state.payload.status === "not_ready")) {
+      // Only the selected date's own read can clear its refresh failure.
+      if (!state.date && state.payload && (previousPhase !== state.runtimePhase || state.payload.status === "not_ready")) {
         renderPayload(state.payload);
-      } else if (state.payload) {
+      } else if (!state.date && state.payload) {
         statusView.renderSummary(
           dom, state.payload, selection.visibleRecommendations(state.payload),
           selection.observationDisplayState(state.payload, state.runtimePhase, state.statusPayload),
           selection.visibleRecommendations(state.payload)[0], selection, window.TraderRender, state.statusPayload,
         );
       }
-      const observationState = selection.observationDisplayState(state.payload, state.runtimePhase, state.statusPayload);
-      if (
-        state.payload
-        && state.payload.status === "not_ready"
-        && !state.date
-        && ["open", "warming"].includes(observationState)
-      ) {
-        loadRecommendations("status_not_ready");
-      }
       updateQuoteAge();
       if (recoveredFromReleaseMismatch) {
         connectStream();
         if (!state.date) loadRecommendations("release_recovered");
+      } else if (snapshot === state.payload) {
+        reconcileRecommendationIdentity(payload);
       }
       return payload;
     } catch (error) {
-      if (requestedProfile !== state.profile) return null;
+      if (controller.signal.aborted || requestedProfile !== state.profile) return null;
       if (releaseContract.isMismatchError(error)) {
         renderReleaseMismatch(error.reason);
         return null;
@@ -1166,11 +1188,18 @@
   }
 
   function reconcileRecommendationIdentity(statusPayload) {
-    if (state.date || !state.payload || !statusPayload || !statusPayload.strategies) return;
-    const current = statusPayload.strategies[state.strategy];
-    if (!current || !current.projection_version
-      || current.projection_version === state.payload.projection_version) return;
-    loadRecommendations("status_identity");
+    if (state.date || state.releaseMismatch) return;
+    const current = statusPayload.strategies?.[state.strategy];
+    if (!current) return;
+    if (state.strategy !== "long" && state.inflight.has("current_batch")) return;
+    const visible = state.payload;
+    if (!visible || current.status !== visible.status || current.trade_date !== visible.trade_date
+      || (current.projection_version && current.projection_version !== visible.projection_version)) {
+      return loadRecommendations("status_identity");
+    }
+    if (visible.status === "not_ready" && ["open", "warming"].includes(
+      selection.observationDisplayState(visible, state.runtimePhase, statusPayload),
+    )) return loadRecommendations("status_not_ready");
   }
 
   function updateQuoteAge() {

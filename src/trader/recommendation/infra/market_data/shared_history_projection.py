@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -139,10 +140,20 @@ class SharedHistoryProjection:
                 self._load_projection(progress)
             except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
                 self._record_failure(exc)
-            finally:
-                _LOGGER.info("历史预读结束，耗时 %.3f 秒", self._monotonic() - progress.started)
+            elapsed = self._monotonic() - progress.started
             for profile in self._profiles:
                 profile.record_projection_observation()
+        summary = (
+            f"历史预读结束，耗时 {elapsed:.3f} 秒｜扫描 {self._scan_count} 次，处理 {self._window_count} 股"
+            f"｜读取 {self._read_seconds:.3f} 秒，对齐 {self._alignment_seconds:.3f} 秒"
+            f"（扩窗 {self._extension_requests} 次，{self._extension_rows} 行）"
+            f"｜特征计算 {self._derivation_seconds:.3f} 秒，发布 {self._publication_seconds:.3f} 秒"
+        )
+        try:
+            print(summary, file=sys.stderr, flush=True)
+        except (OSError, ValueError):
+            # A closed terminal must not turn a completed projection into a failed preload.
+            _LOGGER.info("%s", summary)
 
     def _record_failure(self, exc: Exception) -> None:
         reason = type(exc).__name__

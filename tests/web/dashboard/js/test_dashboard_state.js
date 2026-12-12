@@ -28,6 +28,8 @@ source = source.trimEnd();
 assert(source.endsWith(suffix), "dashboard.js must retain its IIFE boundary");
 
 const sandbox = {
+  AbortController,
+  AbortSignal,
   URLSearchParams,
   TextEncoder,
   console,
@@ -35,6 +37,7 @@ const sandbox = {
     addEventListener() {},
     createElement() { return {}; },
     querySelectorAll(selector) {
+      if (selector === ".strategy-tab") return [];
       assert.strictEqual(selector, ".profile-tab");
       return ["v1", "v5"].map((profile) => ({ dataset: { profile } }));
     },
@@ -50,6 +53,8 @@ const sandbox = {
   },
   window: {
     addEventListener() {},
+    setTimeout,
+    clearTimeout,
     TraderLongWatchlistData: {
       watchlist_version: "test-watchlist",
       items: [{
@@ -191,7 +196,9 @@ vm.runInNewContext(source.replace(suffix, `
   window.TraderDashboardTest = Object.freeze({
     normalizeFreezePayload, configuredScoringProfile, state,
     applyRecommendationBatch, requestRecommendations, loadRecommendations,
+    showProfile, loadStatus, reconcileRecommendationIdentity, updateHistoryWatch,
     selectCurrentDate, toggleDateCalendar, updateDatePickerButton,
+    publicationMeta: () => dom.publicationMeta.textContent,
     renderSettlementTest(payload) {
       const elements = { sixSeatStatus: {}, sixSeatMeta: {}, outcomeSummary: {} };
       const previous = Object.fromEntries(Object.keys(elements).map((key) => [key, dom[key]]));
@@ -211,7 +218,12 @@ vm.runInNewContext(source.replace(suffix, `
       renderPayload = paint;
       requestRecommendationResync = resync;
       dom.refreshButton = { classList: { add() {}, remove() {} } };
-      stateRenderer = { renderTableState() {}, setNotice() {} };
+      Object.assign(dom, { dateCalendar: { hidden: true }, datePickerButton: {}, dateControl: {},
+        strategyDescription: {}, errorDetailsButton: {}, publicationMeta: {}, publicationStatus: {} });
+      closeDrawer = () => {};
+      errorDrawer = { close() {} };
+      stateRenderer = { renderLoadingState() {}, renderTableState() {}, setLongControls() {}, setNotice() {},
+        renderMissingHistoricalDate() { state.payload = null; } };
     },
   });
 })();`), sandbox, { filename: dashboardPath });
@@ -1249,6 +1261,29 @@ assert.strictEqual(emptyTomorrowElements.quoteAge.textContent, "1分 5秒");
 assert.strictEqual(emptyTomorrowElements.inputQualityScoreTime.textContent, "评分于 11:19:00 完成");
 assert.strictEqual(emptyTomorrowElements.publicationStatus.textContent, "实时滚动");
 assert.strictEqual(emptyTomorrowElements.publicationMeta.textContent, "明天 15:00 固化");
+const retainedHead = {
+  status: "ready", strategy: "tomorrow", observed_at: "2026-08-14T14:30:00+08:00", items: [],
+  head_availability: { status: "retained", reason: "model_scoring_deadline", failed_at: "2026-08-14T14:33:00+08:00" },
+};
+state.renderPublicationStatus(emptyTomorrowElements, retainedHead, {});
+assert.match(emptyTomorrowElements.publicationStatus.textContent, /保留上次榜单/);
+assert.match(emptyTomorrowElements.publicationMeta.textContent, /模型评分超时.*14:30:00.*14:33:00/);
+assert.strictEqual(emptyTomorrowElements.publicationMeta.title, emptyTomorrowElements.publicationMeta.textContent);
+state.renderPublicationStatus(emptyTomorrowElements, { ...retainedHead, view: "history" }, {});
+assert.strictEqual(emptyTomorrowElements.publicationStatus.textContent, "历史只读");
+state.renderPublicationStatus(emptyTomorrowElements, {
+  ...retainedHead, status: "not_ready", head_availability: { ...retainedHead.head_availability, status: "unavailable" },
+}, {});
+assert.strictEqual(emptyTomorrowElements.publicationStatus.textContent, "本轮评分暂不可用");
+assert.match(emptyTomorrowElements.publicationMeta.textContent, /模型评分超时/);
+assert.doesNotMatch(emptyTomorrowElements.publicationMeta.textContent, /原榜/);
+const previewResult = { ...retainedHead, head_availability: null, run_mode: "preview",
+  input_versions: { preview_run_id: "first" }, generated_at: retainedHead.observed_at };
+const previewStatus = { run_mode: "preview", preview_run_id: "first", preview_state: "running" };
+state.renderPublicationStatus(emptyTomorrowElements, previewResult, previewStatus);
+assert.strictEqual(emptyTomorrowElements.publicationStatus.textContent, "测试预览 · 已完成");
+state.renderPublicationStatus(emptyTomorrowElements, previewResult, { ...previewStatus, preview_state: "failed" });
+assert.strictEqual(emptyTomorrowElements.publicationStatus.textContent, "测试预览 · 已阻塞");
 state.renderPublicationStatus(
   emptyTomorrowElements,
   { status: "ready", strategy: "d25", frozen: true },
@@ -2200,10 +2235,6 @@ assert(
   streamSource.includes("if (!state.date && eventMatchesCurrent(payload) && applyRecommendationPatch(payload))"),
   "unrelated strategy events must not apply freeze patches",
 );
-assert(
-  source.includes("current.projection_version === state.payload.projection_version"),
-  "status reconciliation must compare the API projection identity after a lost event",
-);
 
 const merged = state.mergePatchItems(payload.items, patch.upserts, new Set(patch.removed_codes));
 assert.deepStrictEqual(
@@ -2859,6 +2890,44 @@ async function verifyAtomicBatchCache() {
   await dashboard.loadRecommendations("manual");
   assert.strictEqual(ui.payload.input_versions.preview_run_id, "preview-c", "new preview process resets its own counter");
   assert.strictEqual(dashboard.applyRecommendationBatch(newRun), false);
+
+  ui.payloads.clear();
+  ui.payload = null;
+  const requested = [];
+  let finishStatus;
+  sandbox.fetch = async (url, options) => {
+    requested.push(url);
+    assert(options.signal instanceof AbortSignal);
+    if (url.startsWith("/api/status")) return new Promise((resolve) => { finishStatus = resolve; });
+    return complete(httpBatch(10));
+  };
+  const visible = dashboard.showProfile();
+  const pendingStatus = dashboard.loadStatus();
+  assert.deepStrictEqual(requested, ["/api/freezes/current", "/api/status?profile=v1"]);
+  await Promise.race([visible, new Promise((resolve) => setImmediate(resolve))]);
+  assert.strictEqual(ui.payload.snapshot_id, "v1-tomorrow-10");
+  assert.strictEqual(requested.length, 2, "one batch paints the current view without a date directory or status reply");
+  ui.profile = "v5";
+  finishStatus(complete({}));
+  assert.strictEqual(await pendingStatus, null, "a status reply from another profile must be discarded");
+
+  ui.payload = null;
+  ui.payloads.clear();
+  sandbox.fetch = async () => ({ ok: false, json: async () => ({}) });
+  await dashboard.loadRecommendations("strategy");
+  assert.strictEqual(ui.payload, null);
+  sandbox.fetch = async () => complete(httpBatch(11));
+  const status = (value) => ({ strategies: { tomorrow: value } });
+  await dashboard.reconcileRecommendationIdentity(status(httpBatch(11).profiles.v5.tomorrow));
+  assert.strictEqual(ui.payload.snapshot_id, "v5-tomorrow-11", "status recovers a failed initial batch without SSE");
+  sandbox.fetch = async () => complete(httpBatch(12));
+  await dashboard.reconcileRecommendationIdentity(status(httpBatch(12).profiles.v5.tomorrow));
+  assert.strictEqual(ui.payload.snapshot_id, "v5-tomorrow-12", "status repairs a lost projection event");
+  sandbox.fetch = async () => complete(empty);
+  await dashboard.reconcileRecommendationIdentity(status(empty.profiles.v5.tomorrow));
+  assert.strictEqual(ui.payload.status, "not_ready", "a missing formal close replaces the intraday view");
+  assert.strictEqual(ui.payload.snapshot_id, null);
+  assert.strictEqual(dashboard.reconcileRecommendationIdentity(status(empty.profiles.v5.tomorrow)), undefined);
 }
 
 async function verifyLongCurrentQuote() {
@@ -2906,6 +2975,70 @@ async function verifyHistoricalSettlementRefresh() {
     ["live", "pending"], ["retained", "hit"],
   ]);
   assert.strictEqual(painted[1].items[0].actual_return_pct, 5);
+
+  const unavailable = (reason) => ({
+    ok: true, status: 200, headers: { get: () => null },
+    json: async () => ({ ...raw, status: "not_ready", items: [], frozen: false, degraded_reasons: [reason] }),
+  });
+  const key = "v3:tomorrow:2026-07-26";
+  sandbox.fetch = async () => unavailable("history_unavailable");
+  await dashboard.loadRecommendations("history_overlay");
+  assert.strictEqual(ui.payload, painted[1]);
+  assert.strictEqual(ui.etags.get(key), '"settled"');
+  assert.match(dashboard.publicationMeta(), /刷新失败/);
+  sandbox.fetch = async () => ({ status: 304 });
+  await dashboard.loadRecommendations("history_overlay");
+  assert.strictEqual(dashboard.publicationMeta(), "不会改变正式记录");
+  sandbox.fetch = async () => unavailable("formal_freeze_unavailable");
+  await dashboard.loadRecommendations("history_overlay");
+  assert.strictEqual(ui.selectedDateAvailability, "missing");
+  assert(!ui.payload && !ui.payloads.has(key) && !ui.etags.has(key));
+  ui.selectedDateAvailability = "available";
+
+  ui.projectionVersion = "old";
+  ui.date = "2026-07-27";
+  let complete, oldSignal;
+  sandbox.fetch = (_url, options) => new Promise((resolve) => {
+    complete = resolve;
+    oldSignal = options.signal;
+  });
+  const late = dashboard.loadRecommendations("date");
+  assert.strictEqual(ui.payload, null, "status updates must not repaint the previous date");
+  assert.strictEqual(ui.projectionVersion, "");
+  ui.date = "2026-07-28";
+  sandbox.fetch = async () => ({ ok: false, status: 503, json: async () => ({}) });
+  await dashboard.loadRecommendations("date");
+  assert(oldSignal.aborted);
+  complete({ ok: true, status: 200, json: async () => ({ ...raw, trade_date: "2026-07-27" }), headers: { get: () => null } });
+  await late;
+  assert(!ui.payloads.has("v3:tomorrow:2026-07-27"));
+  assert.strictEqual(ui.payload, null, "a failed new selection cannot revive the old list");
+  assert.strictEqual(painted.length, 2);
+  ui.payload = painted.at(-1);
+  ui.date = "";
+  await dashboard.loadRecommendations("date");
+  assert.strictEqual(ui.payload, null, "returning to today also clears the history");
+}
+
+async function verifyHistoryWatchRelease() {
+  const dashboard = sandbox.window.TraderDashboardTest;
+  const calls = [];
+  sandbox.fetch = async (_url, options) => {
+    calls.push(options.method);
+    return { ok: calls.length !== 2 };
+  };
+  const tick = async (date) => {
+    dashboard.state.date = date;
+    dashboard.updateHistoryWatch();
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  await tick("");
+  assert.deepStrictEqual(calls, [], "viewing only today's batch needs no month registration or release");
+  await tick("2026-07-26");
+  await tick("");
+  await tick("");
+  await tick("");
+  assert.deepStrictEqual(calls, ["PUT", "DELETE", "DELETE"], "retry a failed release, then stop");
 }
 
 function verifyTodayNavigation() {
@@ -2989,7 +3122,7 @@ function verifyClosedStreamCannotDeliverOrDisconnectItsReplacement() {
   assert.deepStrictEqual(resyncs, ["stream_reconnected"], "refetch the official batch after reconnecting");
 }
 
-verifyAtomicBatchCache().then(verifyLongCurrentQuote).then(verifyHistoricalSettlementRefresh).then(() => {
+verifyAtomicBatchCache().then(verifyLongCurrentQuote).then(verifyHistoricalSettlementRefresh).then(verifyHistoryWatchRelease).then(() => {
   verifyClosedStreamCannotDeliverOrDisconnectItsReplacement();
   verifyTodayNavigation();
   console.log("dashboard state contract passed");

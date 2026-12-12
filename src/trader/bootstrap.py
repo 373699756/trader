@@ -834,14 +834,14 @@ def BuildProfiledSystem(
         round_timeout_seconds=settings.pipeline.round_timeout_seconds,
         publish_batch_event=freeze_events.publish_batch,
     )
-    primary = BuildSystem(
+    build_profile = partial(
+        BuildSystem,
         config_path,
-        runtime_scope=default_profile,
         recommendation_rounds=rounds,
         publication_lock=publication_lock,
         freeze_events=freeze_events,
-        configuration=configuration,
     )
+    primary = build_profile(runtime_scope=default_profile, configuration=configuration)
     shared = composition_inputs.SharedRecommendationInputs(
         primary.workers,
         primary.market_data,
@@ -851,20 +851,14 @@ def BuildProfiledSystem(
         primary.run_scope,
         primary.eligibility,
     )
-    build_secondary = partial(
-        BuildSystem,
-        config_path,
-        owns_shared_runtime=False,
-        shared_inputs=shared,
-        recommendation_rounds=rounds,
-        publication_lock=publication_lock,
-        freeze_events=freeze_events,
-    )
     systems = [primary]
     for strategy in strategies:
         if strategy.scoring_profile != default_profile:
-            systems.append(build_secondary(
-                runtime_scope=strategy.scoring_profile, configuration=replace(configuration, strategy=strategy),
+            systems.append(build_profile(
+                runtime_scope=strategy.scoring_profile,
+                configuration=replace(configuration, strategy=strategy),
+                owns_shared_runtime=False,
+                shared_inputs=shared,
             ))
     web_profiles = {system.profile_id: system.web_services for system in systems}
     history_settings = LoadHistoryQuoteSettings(settings.project_root / "config/history_quotes.json")
