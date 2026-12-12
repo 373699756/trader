@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from trader.recommendation.domain.scoring.profile_identity import LEARNED_RANK_SCORE_SCALE
 from trader.training.domain.evaluation.terminal_holdout import (
     EvaluateTerminalHoldout,
     TerminalHoldoutEvaluation,
@@ -29,8 +30,8 @@ class D25TerminalHoldoutService:
         registration = self._parent.registration
         event_rank_model_hash = (
             registration.candidate_components[0].model_hash
-            if self._parent.profile_id == "v1" and registration is not None and registration.strategy == "d25"
-            and registration.profile_id == "v1" else None
+            if registration is not None and registration.profile_id == self._parent.profile_id
+            and registration.candidate_score_scale == LEARNED_RANK_SCORE_SCALE else None
         )
         return EvaluateTerminalHoldout(
             TerminalHoldoutEvaluation(

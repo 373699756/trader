@@ -26,8 +26,8 @@ from trader.training.infra.d25.model_document import D25MetadataContractError, D
 from trader.training.infra.model_bundles.contracts import TrainedAlgorithm, TrainedProfileContract
 from trader.training.domain.final_fit import BuildFinalFitDatePlan, FINAL_FIT_CONTRACT, FinalFitDatePlan
 from trader.download.domain.baostock_daily import BaoStockCalendar
+from trader.training.domain.profile_training import BuildProfileDiagnosticPlan
 from trader.training.domain.production_diagnostic_dates import (
-    BuildProductionDiagnosticDatePlan,
     PRODUCTION_DIAGNOSTIC_CONTRACT,
     ProductionDiagnosticDatePlan,
 )
@@ -271,7 +271,7 @@ def DecodeHeadBundle(
             for _, item in industries
         ):
             raise ValueError("V5 model architecture conflicts with training configuration")
-    dependencies = _dependencies(metadata, profile.algorithm)
+    dependencies = _dependencies(metadata, profile)
     evaluation_contract = RECENT_PREDICTION_EVALUATION_CONTRACT
     training_input = _decode_group_document(
         metadata.get("training_input"), strategy, profile, report=False, evaluation_contract=evaluation_contract,
@@ -505,10 +505,9 @@ def _recent_diagnostic_plan(
     value: dict[str, object], calendar_dates: tuple[date, ...], plan: FinalFitDatePlan,
     profile: TrainedProfileContract,
 ) -> ProductionDiagnosticDatePlan:
-    expected = BuildProductionDiagnosticDatePlan(
+    expected = BuildProfileDiagnosticPlan(
         calendar_dates, source_cutoff=plan.source_cutoff, fit_sessions=len(plan.fit_dates),
-        early_stopping_sessions=20 if profile.algorithm in {"lightgbm", "tcn"} else 0,
-        history_sessions=profile.history_sessions, history_excludes_signal=profile.algorithm == "tcn",
+        algorithm=profile.algorithm, event_ranker=profile.has_event_ranker, history_sessions=profile.history_sessions,
     )
     expected_dates = {
         "fitting": [day.isoformat() for day in expected.fitting_dates],
@@ -768,12 +767,9 @@ def _exposure_contract(payload: dict[str, object]) -> ExposureContract:
     return TRAINED_HEAD_EXPOSURE_CONTRACT
 
 
-def _dependencies(payload: dict[str, object], algorithm: TrainedAlgorithm) -> tuple[tuple[str, str], ...]:
+def _dependencies(payload: dict[str, object], profile: TrainedProfileContract) -> tuple[tuple[str, str], ...]:
     raw = payload.get("dependencies")
-    expected = (
-        {"numpy", "lightgbm"} if algorithm == "lightgbm" else {"numpy", "torch"} if algorithm == "tcn" else {"numpy"}
-    )
-    if not isinstance(raw, dict) or set(raw) != expected:
+    if not isinstance(raw, dict) or set(raw) != set(profile.dependency_names):
         raise ValueError("trained-head dependency identity is invalid")
     values = tuple(sorted((str(name), str(value)) for name, value in raw.items()))
     if any(not value for _, value in values):

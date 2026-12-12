@@ -24,7 +24,10 @@ from trader.recommendation.infra.persistence.freeze_record_codec import Committe
 from trader.recommendation.infra.persistence.historical_freeze_codec import HistoricalRecordFromBytes
 from trader.recommendation.domain.publication.models import RecommendationAction, ScoredHeadGap, Strategy
 from trader.recommendation.domain.publication.model_overview import BuildModelOverview
-from trader.recommendation.domain.scoring.profile_identity import TOMORROW_PROBABILITY_SCORE_SCALE
+from trader.recommendation.domain.scoring.profile_identity import (
+    TOMORROW_PROBABILITY_SCORE_SCALE,
+    WEIGHTED_EVIDENCE_SCORE_SCALE,
+)
 from trader.training.domain.model_publication import HeadTrainingStatus, ModelPublicationIdentity, TrainingAttempt
 from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.probability_calibration import ProbabilityCalibration
@@ -180,14 +183,21 @@ def test_current_and_events_keep_equal_tomorrow_thresholds_in_independent_profil
         events[profile] = ()
         if threshold is not None:
             target = PredictionTarget(Strategy.TOMORROW, threshold)
-            current = replace(source, input_versions=(
-                ("prediction_target", target.identity),
-                ("scoring_profile", profile),
-                ("score_scale", TOMORROW_PROBABILITY_SCORE_SCALE),
-                ("score_model", "artifact"),
-                ("score_model_id", "artifact"),
-                ("score_contract_hash", "artifact"),
-            ))
+            item = replace(
+                source.items[0], model_diagnostics=None, tomorrow_probability=0.31415 if profile == "v1" else None,
+            )
+            current = replace(
+                source,
+                items=(item,),
+                input_versions=(
+                    ("prediction_target", target.identity),
+                    ("scoring_profile", profile),
+                    ("score_scale", WEIGHTED_EVIDENCE_SCORE_SCALE if profile == "v1" else TOMORROW_PROBABILITY_SCORE_SCALE),
+                    ("score_model", "artifact"),
+                    ("score_model_id", "artifact"),
+                    ("score_contract_hash", "artifact"),
+                ),
+            )
             assert index.publish(current, expected_version=None).accepted
             events[profile] = (BuildFreezeCommitted(current),)
         lanes[profile] = UnifiedWebServices(
@@ -204,6 +214,11 @@ def test_current_and_events_keep_equal_tomorrow_thresholds_in_independent_profil
         assert batch[profile]["tomorrow"]["scoring_profile"] == profile
     assert batch["v1"]["tomorrow"]["freeze_version"] != batch["v2"]["tomorrow"]["freeze_version"]
     assert batch["v3"]["tomorrow"]["freeze_version"] is None
+    scores = batch["v1"]["tomorrow"]["items"][0]["scores"]
+    assert scores["final"] == scores["local"] == 84.0
+    assert scores["target_probability"] == 0.31415
+    assert scores["predicted_net_excess_pct"] is None
+    assert "target_probability" not in batch["v2"]["tomorrow"]["items"][0]["scores"]
 
     stream.publish_batch(1, tuple(events.items()))
     stream.publish_committed(events["v5"][0], profile="v5")
@@ -212,6 +227,10 @@ def test_current_and_events_keep_equal_tomorrow_thresholds_in_independent_profil
         iterator = iter(response.response)
         next(iterator)
         event_batch = json.loads(next(iterator).decode().split("data: ", 1)[1])["profiles"]
+        patch = event_batch["v1"]["tomorrow"]["upserts"][0]["scores"]
+        assert patch["final_score"] == patch["local_score"] == scores["final"]
+        assert patch["target_probability"] == scores["target_probability"]
+        assert patch["predicted_net_excess_pct"] is None
         assert event_batch["v2"]["tomorrow"]["scoring_profile"] == "v2"
         assert event_batch["v2"]["tomorrow"]["prediction_target"]["threshold_bps"] == 500
         assert "tomorrow" not in event_batch["v3"]

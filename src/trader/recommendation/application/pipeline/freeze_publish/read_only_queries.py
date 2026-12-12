@@ -654,7 +654,7 @@ def _scored_item(
         estimated_cost_pct=model.estimated_cost_pct if model is not None else None,
         predicted_net_excess_pct=model.predicted_net_excess_pct if model is not None else None,
         model_disagreement_pct=model.model_disagreement_pct if model is not None else None,
-        target_probability=model.target_probability if model is not None else None,
+        target_probability=item.target_probability,
         classified_industry=classified_industry,
     )
 

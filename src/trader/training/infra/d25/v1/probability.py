@@ -1,4 +1,4 @@
-"""D25 V1 grouped LambdaRank on the matured D25 hit event."""
+"""D25 V1 market-wide L2 logistic regression on the matured D25 hit event."""
 
 from collections.abc import Callable
 from contextlib import ExitStack
@@ -14,8 +14,7 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.v1.learned_rank import LearnedRankDateSplit, V1TrainingSettings
 from trader.training.infra.d25.artifact import D25ProbabilityArtifact, D25ProbabilityBinding
 from trader.training.infra.d25.calibration import AssessD25Probabilities, CalibrateD25Probability
-from trader.training.infra.d25.tree import D25TreeModel
-from trader.training.infra.d25.v1.fitting import FitD25LearnedRankClassifier
+from trader.training.infra.d25.v1.model import FitD25Logistic
 from trader.training.infra.d25.v1.samples import LearnedRankMatrixRequest, LearnedRankSampleIndex
 from trader.training.infra.ranking import CheckV1Cancellation
 
@@ -27,28 +26,27 @@ def FitV1D25Probability(
     settings: V1TrainingSettings,
     binding: D25ProbabilityBinding,
     *,
-    compute_threads: int,
     cancel_requested: Callable[[], bool] | None,
     clock: Callable[[], datetime] = UtcNow,
 ) -> D25ProbabilityArtifact:
     with ExitStack() as resources:
-        fit, early, calibration = samples.read_matrices(
+        fit, calibration = samples.read_matrices(
             tuple(LearnedRankMatrixRequest(days, Strategy.D25, True) for days in (
-                split.fitting, split.early_stopping, split.calibration,
+                split.fitting, split.calibration,
             )), directory, resources, cancel_requested=cancel_requested,
         )
         if any(tuple(sorted(set(matrix.dates))) != dates for matrix, dates in (
-            (fit, split.fitting), (early, split.early_stopping), (calibration, split.calibration),
+            (fit, split.fitting), (calibration, split.calibration),
         )):
             raise ValueError("d25_probability_v1_dates_incomplete")
-        tree = FitD25LearnedRankClassifier(
-            fit, early, settings, compute_threads=compute_threads, cancel_requested=cancel_requested,
+        if len(fit.targets) < settings.minimum_training_rows:
+            raise ValueError("d25_probability_training_rows_insufficient")
+        model, logits = FitD25Logistic(
+            fit.features, fit.targets, settings.ridge_penalty, lambda: CheckV1Cancellation(cancel_requested),
         )
-        scores = np.asarray(tree.predict(calibration.features, raw_score=True, num_threads=compute_threads))
+        scores = logits(calibration.features)
         calibrated = CalibrateD25Probability("v1", scores, calibration.targets, lambda: CheckV1Cancellation(cancel_requested))
         training_rows, training_positive = len(fit.targets), int(fit.targets.sum())
-        fitting_dates = tuple(sorted(set((*fit.dates, *early.dates))))
-        calibration_dates = tuple(sorted(set(calibration.dates)))
     sample_rows, labeled_rows = samples.d25_validation_counts(split.validation)
     scores = np.empty(0)
     labels = np.empty(0)
@@ -64,7 +62,7 @@ def FitV1D25Probability(
             for start in range(0, len(labels), 4096):
                 CheckV1Cancellation(cancel_requested)
                 batch = slice(start, start + 4096)
-                scores[batch] = tree.predict(validation.features[batch], raw_score=True, num_threads=compute_threads)
+                scores[batch] = logits(validation.features[batch])
             scored_dates.update(validation.dates)
         assessment = AssessD25Probabilities(
             scores, labels, calibrated.weights, validation_dates=split.validation, scored_dates=scored_dates,
@@ -73,6 +71,6 @@ def FitV1D25Probability(
         )
     return D25ProbabilityArtifact(
         "v1", binding, LEARNED_RANK_FEATURE_IDS,
-        fitting_dates, calibration_dates, calibrated, (("", D25TreeModel(tree.model_to_string())),), assessment,
+        split.fitting, split.calibration, calibrated, (("", model),), assessment,
         InShanghaiTime(clock()),
     )

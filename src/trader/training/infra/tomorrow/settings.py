@@ -31,21 +31,28 @@ class TomorrowFitSettings:
     parameters: V1TrainingSettings | ModelFittingParameters
 
     @property
+    def ranker(self) -> LightGBMFittingParameters:
+        if not isinstance(self.parameters, RidgeFittingParameters) or self.parameters.event_ranker is None:
+            raise ValueError("tomorrow_v3_event_ranker_parameters_missing")
+        return self.parameters.event_ranker
+
+    @property
     def fitting_identity(self) -> str:
         parameters = self.parameters
         effective: tuple[object, ...]
-        if isinstance(parameters, (V1TrainingSettings, LightGBMFittingParameters)):
+        if isinstance(parameters, V1TrainingSettings):
             effective = (
-                parameters.learning_rate, parameters.max_depth, parameters.num_leaves, parameters.minimum_leaf_rows,
-                parameters.boosting_rounds, parameters.maximum_bins, parameters.histogram_pool_mib, parameters.seed,
+                parameters.ridge_penalty, parameters.calibration_dates, parameters.validation_dates,
+                parameters.embargo_dates, parameters.minimum_training_rows,
             )
-            if isinstance(parameters, V1TrainingSettings):
-                effective += (
-                    parameters.early_stopping_dates, parameters.calibration_dates, parameters.validation_dates,
-                    parameters.embargo_dates, parameters.minimum_training_rows, parameters.early_stopping_rounds,
-                )
-        elif isinstance(parameters, RidgeFittingParameters):
-            effective = (parameters.penalty,)
+        elif isinstance(parameters, (LightGBMFittingParameters, RidgeFittingParameters)):
+            tree = parameters if isinstance(parameters, LightGBMFittingParameters) else self.ranker
+            effective = (
+                tree.learning_rate, tree.max_depth, tree.num_leaves, tree.minimum_leaf_rows,
+                tree.boosting_rounds, tree.maximum_bins, tree.histogram_pool_mib, tree.seed,
+            )
+            if isinstance(parameters, RidgeFittingParameters):
+                effective += (tree.early_stopping_rounds,)
         else:
             effective = (
                 parameters.architecture, parameters.dropout, parameters.learning_rate, parameters.weight_decay,

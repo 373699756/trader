@@ -70,6 +70,8 @@ def test_complete_cache_reopens_read_only_and_input_change_rebuilds(tmp_path):
         assert tuple(samples._connection.run("PRAGMA temp_store").fetchone()) == (1,)
     for name, filename in (
         ("sample-fit-abcdefgh", "training-features.bin"),
+        ("sample-fit-12345678", "validation-features.bin"),
+        ("sample-fit-87654321", "validation-labels.bin"),
         ("sample-shared-abcdefgh", "common-features.bin"),
     ):
         workspace = tmp_path / name

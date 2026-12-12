@@ -1,36 +1,44 @@
-"""Tomorrow V1 full-market grouped ranking."""
+"""Tomorrow V1 scaled L2 Logistic classifier."""
 
+import math
 from collections.abc import Callable
+from dataclasses import dataclass
 
-import lightgbm as lgb
 import numpy as np
 
 from trader.recommendation.domain.market.tomorrow_probability import TOMORROW_FEATURE_NAMES
-from trader.training.domain.v1.learned_rank import V1TrainingSettings
-from trader.training.infra.ranking import DailyBinaryRankRows, FitDailyBinaryRanker
-from trader.training.infra.tomorrow.tree import LoadTomorrowTree
+from trader.training.infra.logistic_fitting import FitBinaryLogistic
 
-ALGORITHM = "lambdarank"
+ALGORITHM = "l2_logistic"
 
 
-def FitTomorrowRanker(
-    fitting: DailyBinaryRankRows, early: DailyBinaryRankRows, settings: V1TrainingSettings,
-    check: Callable[[], None], threads: int,
-) -> lgb.Booster:
-    if len(fitting.labels) < settings.minimum_training_rows:
-        raise ValueError("tomorrow_ranker_training_rows_insufficient")
-    if not np.any(fitting.labels > 0) or not np.any(fitting.labels == 0):
-        raise ValueError("tomorrow_partition_requires_both_labels")
+@dataclass(frozen=True, slots=True)
+class LogisticTomorrowModel:
+    intercept: float
+    weights: tuple[float, ...]
+    means: tuple[float, ...]
+    scales: tuple[float, ...]
 
-    def cancelled() -> bool:
-        check()
-        return False
-
-    return FitDailyBinaryRanker(
-        fitting, early, settings, compute_threads=threads, cancel_requested=cancelled,
-        feature_names=TOMORROW_FEATURE_NAMES,
-    )
+    def __post_init__(self) -> None:
+        width = len(TOMORROW_FEATURE_NAMES)
+        if (
+            len(self.weights) != width or len(self.means) != width or len(self.scales) != width
+            or not all(math.isfinite(value) for value in (self.intercept, *self.weights, *self.means, *self.scales))
+            or any(value <= 0 for value in self.scales)
+        ):
+            raise ValueError("tomorrow_logistic_model_invalid")
 
 
-def LoadTomorrowRanker(tree: str) -> lgb.Booster:
-    return LoadTomorrowTree(tree, "lambdarank")
+def FitTomorrowLogistic(
+    features: np.ndarray, labels: np.ndarray, penalty: float, check: Callable[[], None],
+) -> LogisticTomorrowModel:
+    means = features.mean(axis=0) if len(features) else np.zeros(features.shape[1])
+    scales = features.std(axis=0) if len(features) else np.ones(features.shape[1])
+    scales = np.where(scales > 1e-9, scales, 1.0)
+    intercept, weights = FitBinaryLogistic((features - means) / scales, labels, penalty, check)
+    return LogisticTomorrowModel(intercept, tuple(weights), tuple(means), tuple(scales))
+
+
+def TomorrowLogisticScores(model: LogisticTomorrowModel, features: np.ndarray) -> np.ndarray:
+    normalized = (features - np.asarray(model.means)) / np.asarray(model.scales)
+    return np.asarray(normalized @ np.asarray(model.weights) + model.intercept, dtype=np.float64)

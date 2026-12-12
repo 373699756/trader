@@ -16,5 +16,5 @@ def _sequence_eligible(feature: FeatureSnapshot) -> bool:
 
 
 V5_D25_PLAN = CrossSectionalScoringPlan(
-    "v5", sequence_eligible=_sequence_eligible, rank_predictions=True, parallel_industries=True,
+    "v5", sequence_eligible=_sequence_eligible, parallel_industries=True,
 )

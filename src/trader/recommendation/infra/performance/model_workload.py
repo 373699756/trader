@@ -59,7 +59,7 @@ class _MeasuredTomorrowPredictor:
     def predict_probability(self, features: tuple[float, ...]) -> float:
         return self._predictor.predict_probability(features)
 
-    def predict_probabilities(self, rows: tuple[tuple[float, ...], ...]) -> tuple[float, ...]:
+    def predict_probabilities(self, rows: tuple[tuple[float, ...], ...]) -> tuple[float | None, ...]:
         if not rows:
             return self._predictor.predict_probabilities(rows)
         started = time.perf_counter()

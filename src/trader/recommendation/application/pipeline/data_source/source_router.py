@@ -63,7 +63,6 @@ from trader.recommendation.application.pipeline.quality_check.pipeline_status im
 )
 from trader.recommendation.application.pipeline.stage_output import MeasuredOutput, PipelineStageOutput
 from trader.recommendation.application.ports.loaded_profile import ModelScoringPort
-from trader.recommendation.domain.scoring.profile_identity import TOMORROW_PROBABILITY_SCORE_SCALE
 from trader.recommendation.application.ports.long import LongRefreshRequest
 from trader.recommendation.application.ports.market_data import (
     FullMarketFeatureBatch,
@@ -273,7 +272,7 @@ class MarketInputCoordinator(DataRefreshPort):
         if status is None:
             raise DataRefreshUnavailableError("model_scoring_unavailable")
         heads = tuple(status.heads.values())
-        shared = any(head.score_scale == TOMORROW_PROBABILITY_SCORE_SCALE for head in heads)
+        shared = any(head.predicts_tomorrow_gain for head in heads)
         disabled = tuple(head for head in heads if not head.is_enabled)
         if disabled and (not shared or len(disabled) == len(heads)):
             reason = next(iter(disabled[0].historical_failure_reasons), "production_model_unavailable")

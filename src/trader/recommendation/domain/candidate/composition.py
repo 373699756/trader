@@ -8,8 +8,6 @@ from types import MappingProxyType
 
 from trader.recommendation.domain.market.factors import WeightedScore
 
-WEIGHTED_EVIDENCE_SCORE_SCALE = "weighted_evidence_quality_0_100"
-
 
 @dataclass(frozen=True)
 class LocalScoreResult:
@@ -24,4 +22,4 @@ def Compose(components: Mapping[str, float], weights: Mapping[str, float]) -> Lo
     return LocalScoreResult(components=components, base_score=WeightedScore(components, weights))
 
 
-__all__ = ["LocalScoreResult", "WEIGHTED_EVIDENCE_SCORE_SCALE", "Compose"]
+__all__ = ["LocalScoreResult", "Compose"]

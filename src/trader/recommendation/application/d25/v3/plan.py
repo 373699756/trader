@@ -1,4 +1,4 @@
-"""Runtime feature and local-score ranking choices for the V3 D25 head."""
+"""Five-factor inputs for the V3 D25 event ranker and industry return model."""
 
 from trader.recommendation.application.pipeline.local_score.model_scoring import CrossSectionalScoringPlan
 

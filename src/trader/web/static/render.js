@@ -297,18 +297,23 @@
       && ["learned_rank_percentile_0_100", "model_prediction_percentile_0_100"].includes(versions.score_scale));
     const tomorrowProbability = Boolean(snapshot && snapshot.strategy === "tomorrow"
       && versions.score_scale === "tomorrow_close_gain_probability_0_100");
+    const localScore = versions.score_scale === "weighted_evidence_quality_0_100";
+    const localTomorrow = Boolean(localScore && snapshot.strategy === "tomorrow" && snapshot.prediction_target);
     const d25Probability = Boolean(snapshot && snapshot.strategy === "d25" && snapshot.prediction_target);
-    const timing = tomorrowProbability ? tomorrowProbabilityTiming(snapshot, item) : null;
+    const timing = tomorrowProbability || localTomorrow ? tomorrowProbabilityTiming(snapshot, item) : null;
+    const probabilityLabel = timing
+      ? ({ intraday: "盘中达标预估", close: "收盘达标概率", unknown: "达标预估（时点待核）" })[timing] : null;
     return {
       learnedRank,
       tomorrowProbability,
       modelOrder: learnedRank || tomorrowProbability,
-      localScore: versions.score_scale === "weighted_evidence_quality_0_100",
+      localScore,
       timing,
+      probabilityLabel,
       d25Probability,
       shadow: Boolean(snapshot && snapshot.strategy !== "long" && versions.execution_mode === "shadow"),
       preview: Boolean(snapshot && snapshot.run_mode === "preview"),
-      finalLabel: tomorrowProbability ? ({ intraday: "盘中达标预估", close: "收盘达标概率", unknown: "达标预估（时点待核）" })[timing]
+      finalLabel: tomorrowProbability ? probabilityLabel
         : learnedRank ? "模型排序分" : "最终评分",
     };
   }
@@ -317,6 +322,7 @@
     const presentation = scorePresentation(snapshot);
     const scoreLabel = presentation.tomorrowProbability
       ? `模型排序分 / ${presentation.finalLabel}`
+      : presentation.probabilityLabel ? `${presentation.finalLabel} / ${presentation.probabilityLabel}`
       : presentation.d25Probability ? `${presentation.finalLabel} / 达标概率`
       : presentation.learnedRank ? "本地评分 / 模型排名" : "最终评分 / 加减分";
     return {
@@ -412,13 +418,14 @@
       : presentation.learnedRank ? ' title="模型分是同轮排名百分位"' : "";
     const d25Probability = presentation.d25Probability
       || (snapshot && snapshot.strategy === "d25" && hasValue(scores.target_probability));
-    const d25Value = hasValue(scores.target_probability) ? valuePercent(scores.target_probability * 100) : "-";
+    const targetValue = hasValue(scores.target_probability) ? valuePercent(scores.target_probability * 100) : "-";
     const finalScore = number(scores.final_score, 2);
-    const scoreLabel = presentation.learnedRank || presentation.tomorrowProbability ? "模型" : "最终";
+    const scoreLabel = presentation.modelOrder ? "模型" : "最终";
     const score = `<b${rankTitle}>${scoreLabel} ${finalScore}</b>`;
-    const primary = presentation.tomorrowProbability
-      ? `${score} · <b>${presentation.finalLabel} ${finalScore}${finalScore === "-" ? "" : "%"}</b>`
-      : `${score}${d25Probability ? ` · <b>达标 ${d25Value}</b>` : ""}`;
+    const probability = presentation.tomorrowProbability ? valuePercent(scores.final_score) || "-" : targetValue;
+    const primary = presentation.probabilityLabel
+      ? `${score} · <b>${presentation.probabilityLabel} ${probability}</b>`
+      : `${score}${d25Probability ? ` · <b>达标 ${targetValue}</b>` : ""}`;
     const local = `<b>本地 ${number(scores.local_score, 2)}</b>`;
     const ledger = scores.ledger;
     if (!ledger) {
@@ -598,7 +605,7 @@
       ["评分版本", hasValue(scoreVersion) ? scoreVersion : null],
       ["本地评分", valueNumber(scores.local_score, 2)],
       ["模型相对信号分", valueNumber(scores.model_signal_score, 2)],
-      ["达标概率", !presentation.tomorrowProbability && hasValue(scores.target_probability)
+      [presentation.probabilityLabel || "达标概率", !presentation.tomorrowProbability && hasValue(scores.target_probability)
         ? valuePercent(scores.target_probability * 100) : null],
       ["预测超额收益", valuePct(scores.predicted_excess_return_pct)],
       ["估算交易成本", valuePct(scores.estimated_cost_pct)],
@@ -608,6 +615,9 @@
       ["旧版DeepSeek风险扣分", Number(scores.deepseek_risk_penalty) > 0 ? number(scores.deepseek_risk_penalty, 2) : null],
     ];
     const scoreParts = [detailGrid(scoreValues)];
+    if (presentation.localScore && presentation.probabilityLabel) {
+      scoreParts.push(note("席位按本地评分排序，达标概率仅供参考。", "muted"));
+    }
     if (presentation.timing === "intraday") {
       scoreParts.push(note("盘中预估使用报价时点的量价。模型按完整日线训练，当前缺少同时段历史校准证据。", "muted"));
     } else if (presentation.timing === "unknown") {

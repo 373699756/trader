@@ -1,4 +1,4 @@
-"""Input contract for the V3 Tomorrow logistic classifier."""
+"""Input contract for the V3 daily grouped Tomorrow ranker."""
 
 from trader.recommendation.application.pipeline.local_score.tomorrow_probability import (
     BuildQuoteFeatures,

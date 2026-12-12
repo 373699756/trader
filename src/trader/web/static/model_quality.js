@@ -63,7 +63,7 @@
     return `${slopes}。${observed}。` + (calibration.method === "fitted" ? "" : "调整时重算了截距，让平均预测概率与这个达标率一致。");
   }
 
-  function qualityFacts(quality, strategy) {
+  function qualityFacts(quality, strategy, profile) {
     if (!quality) return [["验证依据", "没有可展示的校准和验证记录。"]];
     const facts = [["概率校准", calibrationFigures(quality.calibration)]];
     if (quality.diagnostic_calibration) {
@@ -80,6 +80,9 @@
       const settled = quality.seats - quality.unsettled;
       const rate = settled ? `（${(100 * quality.hits / settled).toFixed(1)}%）` : "";
       facts.push(["验证用模型选席", `${settled} 个已结算席位中 ${quality.hits} 个达标${rate}，${quality.unsettled} 席待结算`]);
+    } else if (strategy === "tomorrow" && profile === "v1"
+      && quality.seats === null && quality.hits === null && quality.unsettled === null) {
+      facts.push(["验证用模型选席", "不适用。验证样本缺少选席所需的本地评分，无法统计席位命中率。"]);
     }
     return facts;
   }
@@ -154,7 +157,7 @@
         : row?.loaded ? "当前模型没有记录校准和验证依据。" : row ? "本档尚未加载模型。" : "暂未取得本档模型状态。";
     dom.listModelVerdict.classList.toggle("model-warn", !quality || quality.calibration?.method !== "fitted"
       || !hasComparison(quality) || quality.brier >= quality.baseline_brier);
-    writeFacts(dom.modelFacts, qualityFacts(quality, state.strategy));
+    writeFacts(dom.modelFacts, qualityFacts(quality, state.strategy, identified));
 
     const reference = row?.expected_history_cutoff;
     let summary = `训练完成：${trainingTime(quality?.trained_at, reference)}　｜　训练资料截至：${shortDate(quality?.source_cutoff, reference)}`;

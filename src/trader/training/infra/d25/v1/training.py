@@ -337,8 +337,7 @@ class _LearnedRankFitter:
                     target, final.content_hash, self.training_input_hash,
                     LearnedRankMetadataHash(final.training_contract_hash, final.split, final.final_fit),
                 ),
-                compute_threads=self.compute_threads, cancel_requested=self.adapter.cancel_requested,
-                clock=self.adapter.clock,
+                cancel_requested=self.adapter.cancel_requested, clock=self.adapter.clock,
             )
             CheckV1Cancellation(self.adapter.cancel_requested)
             self.fitted_models.d25_probability = artifact

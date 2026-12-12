@@ -126,6 +126,8 @@ def _diagnostic_documents(
     else:
         parameters.update({"ridge_intercept": 0.0, "ridge_coefficients": [0.1] * width})
         dependencies = {"numpy": "2.0.0"}
+        if profile.has_event_ranker:
+            dependencies["lightgbm"] = "4.7.0"
     model = _hash({"industries": {industry: parameters}})
     targets = (
         ("target_t2", "target_t3", "target_t4", "target_t5", "target_d25_aggregate")
@@ -213,7 +215,7 @@ def _documents(
     fit_sessions = 1_000 if profile.profile_id == "v2" else 750
     diagnostic = BuildProductionDiagnosticDatePlan(
         calendar, source_cutoff=source_cutoff, fit_sessions=fit_sessions,
-        early_stopping_sessions=20 if profile.algorithm == "lightgbm" else 0,
+        early_stopping_sessions=20 if profile.algorithm == "lightgbm" or profile.has_event_ranker else 0,
         history_sessions=profile.history_sessions,
     )
     final = BuildFinalFitDatePlan(

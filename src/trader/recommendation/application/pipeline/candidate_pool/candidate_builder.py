@@ -17,7 +17,6 @@ from trader.recommendation.application.ports.loaded_profile import ModelScoringP
 from trader.recommendation.domain.candidate.filters import QuoteFreshnessBasis
 from trader.recommendation.domain.market.models import FeatureSnapshot
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import TOMORROW_PROBABILITY_SCORE_SCALE
 from trader.recommendation.domain.selection.scored_selection import ScoredCandidatePlan
 
 SCORED_STRATEGIES = (Strategy.TOMORROW, Strategy.D25)
@@ -137,7 +136,7 @@ def RequiresProfileHistoryWindow(model_scoring: ModelScoringPort | None, strateg
         return True
     status = model_scoring.status()
     head = status.heads.get(strategy) if status is not None else None
-    return head is None or head.score_scale != TOMORROW_PROBABILITY_SCORE_SCALE
+    return head is None or not head.predicts_tomorrow_gain
 
 
 def FindModelEligibleCodes(

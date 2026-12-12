@@ -16,6 +16,8 @@ from trader.recommendation.domain.market.tomorrow_probability import (
     TOMORROW_SEQUENCE_FEATURE_NAMES,
 )
 from trader.recommendation.domain.market.v5.features import SEQUENCE_CHANNELS, SEQUENCE_STEPS, ModelPriceVolumeSequence
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.publication.preview import PreviewContext
 
 
@@ -31,6 +33,36 @@ class _RecordingPredictor:
     def predict_probabilities(self, rows: tuple[tuple[float, ...], ...]) -> tuple[float, ...]:
         self.batches.append(rows)
         return tuple(self.predict_probability(row) for row in rows)
+
+
+@pytest.mark.parametrize("invalid", (None, False, True, float("nan"), float("inf"), -0.01, 1.01))
+def test_v1_tomorrow_omits_only_invalid_probabilities(application_feature_factory, monkeypatch, invalid):
+    base = application_feature_factory("600000", EVALUATED_AT)
+    quote = replace(base.quote, open_price=10.0, high=12.0, low=9.0, price=11.0, volume=2_000_000.0)
+    features = tuple(replace(base, quote=replace(quote, code=code)) for code in ("600002", "600001", "600000"))
+    predictor = _RecordingPredictor()
+    monkeypatch.setattr(predictor, "predict_probabilities", lambda rows: (0.0, invalid, 1.0))
+    target = PredictionTarget(Strategy.TOMORROW, 500)
+    batch = TomorrowProbabilityCapability(V1_TOMORROW_PLAN, predictor, target).score(features)
+    assert batch.missing_codes == ("600001",)
+    assert tuple((item.code, item.probability) for item in batch.predictions) == (("600000", 0.0), ("600002", 1.0))
+    assert tuple(batch.diagnostics) == ("600000", "600002")
+
+
+def test_tomorrow_probability_batch_errors_still_block_scoring(application_feature_factory, monkeypatch):
+    base = application_feature_factory("600000", EVALUATED_AT)
+    quote = replace(base.quote, open_price=10.0, high=12.0, low=9.0, price=11.0, volume=2_000_000.0)
+    feature = replace(base, quote=quote)
+    predictor = _RecordingPredictor()
+    v1 = TomorrowProbabilityCapability(V1_TOMORROW_PLAN, predictor)
+    monkeypatch.setattr(predictor, "predict_probabilities", lambda rows: (None,))
+    with pytest.raises(ValueError, match="probability"):
+        TomorrowProbabilityCapability(V2_TOMORROW_PLAN, predictor).score((feature,))
+    with pytest.raises(ValueError, match="wrong batch size"):
+        v1.score((feature, replace(feature, quote=replace(feature.quote, code="600001"))))
+    monkeypatch.setattr(predictor, "predict_probabilities", lambda rows: (None, 0.25))
+    with pytest.raises(ValueError, match="batch identity"):
+        v1.score((feature, feature))
 
 
 @pytest.mark.parametrize("profile", ("v1", "v2", "v3", "v5"))

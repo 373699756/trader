@@ -56,14 +56,15 @@ def test_company_replay_compares_fixed_seats_and_rebuilds_risk_denominator(appli
     assert risk_rows["688002"].selection_reason == "candidate_input_unavailable"
     assert risk_rows["688002"].rank is None and risk_rows["688002"].action is None
 
-    assert financial.seats[0].code == "600001"
-    assert financial.seats[0].company_coverage.announcements == "known_clear"
-    assert financial.seats[0].local_score > risk_rows["600001"].local_score
+    assert tuple(item.code for item in financial.seats) == tuple(item.code for item in baseline.seats)
+    improved = next(item for item in financial.seats if item.code == "600001")
+    assert improved.company_coverage.announcements == "known_clear"
+    assert improved.local_score > risk_rows["600001"].local_score
     assert "600000" in {row.code for row in financial.seats}
     assert financial.decision.cost_reference == baseline.decision.cost_reference
     assert combined.decision.cost_reference == risk.decision.cost_reference
     assert {row.code for row in combined.seats} == {row.code for row in risk.seats}
-    assert combined.seats[0].local_score == financial.seats[0].local_score
+    assert next(item for item in combined.seats if item.code == "600001").local_score == improved.local_score
     assert tuple(row.code for row in combined.decision.rows) == tuple(row.code for row in baseline.decision.rows)
     assert inputs.baseline.market_features[0].values.get("latest_disclosed_report_loss") != 1.0
 
@@ -89,8 +90,10 @@ def test_only_financial_replay_arms_receive_supplier_scores(application_feature_
     ).arms
     assert original.decision == risk.decision
     assert financial.decision == combined.decision
-    assert report.code in {row.code for row in original.seats}
-    assert report.code not in {row.code for row in financial.seats}
+    assert tuple(item.code for item in financial.seats) == tuple(item.code for item in original.seats)
+    before = next(item for item in original.seats if item.code == report.code)
+    after = next(item for item in financial.seats if item.code == report.code)
+    assert after.local_score < before.local_score
 
 
 @pytest.mark.parametrize(("sealed_offset", "adopted_offset", "used"), [
@@ -129,7 +132,9 @@ def test_d25_close_fallback_uses_financial_scores_available_by_close(
     base_seats = tuple(item.code for item in control.local.items)
     seats = tuple(item.code for item in scored.local.items)
     assert report.code in base_seats
-    assert (report.code not in seats) is used
+    assert seats == base_seats
+    original = next(item for item in control.selection.evaluations if item.code == report.code)
+    assert (row.local_score < original.local_score) is used
     if not used:
         assert scored.local.items == control.local.items
 

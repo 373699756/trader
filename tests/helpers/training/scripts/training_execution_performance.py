@@ -104,14 +104,20 @@ def BuildBenchmarkRun(
                 "profile": profile, "strategy": "tomorrow", "target": _TOMORROW_TARGET,
                 "input_hash": BenchmarkDigest("history"), "model_hash": BenchmarkDigest(mode + profile + ":tomorrow"),
             })
+            proxy = (
+                {"hits": None, "seats": None, "unsettled": None}
+                if profile == "v1" else {"hits": 3, "seats": 6, "unsettled": 0}
+            )
             tomorrow.append({
                 "profile": profile, "target": _TOMORROW_TARGET, "threshold_bps": 500, "ready": True,
+                "ranking_source": "local_score" if profile == "v1" else "target_probability",
                 "history_snapshot_hash": BenchmarkDigest("history"), "model_identity": BenchmarkDigest(mode + profile + ":tomorrow"),
                 "assessment_rows": 100, "assessment_positive_rows": 25, "assessment_brier": 0.2,
-                "assessment_daily_close_proxy": {"hits": 3, "seats": 6, "unsettled": 0}, "reused": reused,
+                "assessment_daily_close_proxy": dict(proxy), "reused": reused,
                 "diagnostic": {"model_identity": BenchmarkDigest(mode + profile + ":diagnostic"),
                                "rows": 100, "positive_rows": 25, "brier": 0.2,
-                               "daily_close_proxy": {"hits": 3, "seats": 6, "unsettled": 0}},
+                               "seat_assessment_unavailable_reason": "local_score_unavailable" if profile == "v1" else None,
+                               "daily_close_proxy": proxy},
             })
     return {
         "complete": True,

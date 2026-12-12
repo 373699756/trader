@@ -31,7 +31,7 @@ _FITTING_WORKSPACE_FILES: tuple[tuple[str, frozenset[str], str], ...] = (
         "sample-fit-*",
         frozenset(
             f"{partition}-{component}.bin"
-            for partition in ("training", "early_stopping", "calibration")
+            for partition in ("training", "early_stopping", "calibration", "validation")
             for component in ("features", "labels")
         ),
         "training_sample_cache_unknown_matrix_workspace",

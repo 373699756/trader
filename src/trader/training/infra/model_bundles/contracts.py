@@ -8,6 +8,7 @@ from typing import Literal
 from trader.recommendation.domain.market.feature_contracts import FeatureVectorManifest
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.training.domain.profile_training import UsesD25EventRanker
 
 TrainedTargetColumn = Literal["target_t1", "target_d25_aggregate"]
 TrainedAlgorithm = Literal["lightgbm", "ridge", "tcn"]
@@ -56,6 +57,18 @@ class TrainedProfileContract:
             or (self.profile_id, self.algorithm) not in {("v2", "lightgbm"), ("v3", "ridge"), ("v5", "tcn")}
         ):
             raise ValueError("trained profile contract is invalid")
+
+    @property
+    def has_event_ranker(self) -> bool:
+        return UsesD25EventRanker(self.profile_id, tuple(head.strategy for head in self.heads))
+
+    @property
+    def dependency_names(self) -> tuple[str, ...]:
+        if self.algorithm == "lightgbm" or self.has_event_ranker:
+            return ("numpy", "lightgbm")
+        if self.algorithm == "tcn":
+            return ("numpy", "torch")
+        return ("numpy",)
 
     def head_for_strategy(self, strategy: Strategy) -> TrainedHeadContract:
         try:

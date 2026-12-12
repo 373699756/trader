@@ -21,9 +21,11 @@ from trader.training.infra.d25.artifact import (
     D25ProbabilityArtifact,
     D25ProbabilityBinding,
 )
-from trader.training.infra.d25.calibration import AssessD25Probabilities, CalibrateD25Probability, HasD25ProbabilityLabels
+from trader.training.infra.d25.calibration import (
+    AssessD25Probabilities, CalibrateD25Probability, HasD25ProbabilityLabels, ReportD25Calibration,
+)
 from trader.training.infra.d25.v2.probability import FitD25Lightgbm
-from trader.training.infra.d25.v3.probability import FitD25Logistic
+from trader.training.infra.d25.v3.fitting import FitV3D25Probability
 from trader.training.infra.d25.v5.probability import FitD25Tcn
 from trader.training.infra.model_bundles.contracts import TrainedHeadContract
 from trader.training.infra.fitting_settings import LightGBMFittingParameters, ModelFittingParameters
@@ -32,7 +34,7 @@ from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, Traini
 
 
 @dataclass(frozen=True, slots=True)
-class D25IndustryFitRequest:
+class D25EventFitRequest:
     profile: ScoringProfileId
     contract: TrainedHeadContract
     split: ProductionDiagnosticDatePlan
@@ -42,14 +44,16 @@ class D25IndustryFitRequest:
     binding: D25ProbabilityBinding
 
 
-def FitIndustryD25Probability(
+def FitD25Probability(
     samples: SQLiteTrainingSampleIndex,
-    request: D25IndustryFitRequest,
+    request: D25EventFitRequest,
     check: Callable[[], None],
     *,
     progress: Callable[[TrainingProgress], None] | None = None,
     clock: Callable[[], datetime] = UtcNow,
 ) -> D25ProbabilityArtifact:
+    if request.profile == "v3":
+        return FitV3D25Probability(samples, request, check, progress=progress, clock=clock)
     models: list[tuple[str, D25Model]] = []
     fitted_dates: set[date] = set()
     calibration_dates: set[date] = set()
@@ -131,16 +135,8 @@ def FitIndustryD25Probability(
         raise ValueError("d25_probability_industry_labels_insufficient")
     if tuple(sorted(fitted_dates)) != request.split.fitting_dates or tuple(sorted(calibration_dates)) != request.split.calibration_dates:
         raise ValueError("d25_probability_dates_incomplete")
-    if progress is not None:
-        progress(TrainingProgress("model_calibration", "started", 0, 1, strategy=Strategy.D25))
-    try:
+    with ReportD25Calibration(progress):
         calibration = CalibrateD25Probability(request.profile, scores[:position], labels[:position], check)
-    except ValueError:
-        if progress is not None:
-            progress(TrainingProgress("model_calibration", "failed", 0, 1, strategy=Strategy.D25))
-        raise
-    if progress is not None:
-        progress(TrainingProgress("model_calibration", "completed", 1, 1, strategy=Strategy.D25))
     sample_rows, labeled_rows = samples.d25_validation_counts()
     assessment = AssessD25Probabilities(
         validation_scores[:validation_position], validation_labels[:validation_position], calibration.weights,
@@ -162,4 +158,4 @@ def _fit_industry(
         return FitD25Lightgbm(training, parameters, threads, check)
     if isinstance(parameters, TcnFittingParameters):
         return FitD25Tcn(training, parameters, threads, check, report=report)
-    return FitD25Logistic(training, parameters, check)
+    raise ValueError("d25_industry_probability_parameters_invalid")

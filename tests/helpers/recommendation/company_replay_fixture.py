@@ -43,9 +43,14 @@ from trader.recommendation.domain.selection.execution_cost import ExecutionCostP
 class _D25Predictor(_ProductionPredictor):
     def __init__(self, profile: ScoringProfileId) -> None:
         self.profile_id = profile
+        if profile == "v3":
+            self.model_id = "d25_industry_ridge_and_lambdarank"
 
     def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
-        return tuple(replace(prediction, target_probability=0.60) for prediction in super().predict(inputs))
+        return tuple(
+            replace(prediction, target_probability=0.60, rank_raw=0.2 if self.profile_id == "v3" else None)
+            for prediction in super().predict(inputs)
+        )
 
 
 def _with_financial(feature: FeatureSnapshot, score: float) -> FeatureSnapshot:

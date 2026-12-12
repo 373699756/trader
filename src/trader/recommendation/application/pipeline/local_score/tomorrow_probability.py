@@ -24,7 +24,7 @@ from trader.recommendation.domain.outcomes.tomorrow_target import TOMORROW_CLOSE
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import (
     ScoringProfileId,
-    TOMORROW_PROBABILITY_SCORE_SCALE,
+    TomorrowScoreScale,
 )
 
 @dataclass(frozen=True, slots=True)
@@ -82,16 +82,27 @@ class TomorrowProbabilityCapability:
             vectors.append(vector)
         self._check_deadline(deadline)
         probabilities = self._predict_probabilities(predictor, tuple(vectors), deadline)
-        predictions = tuple(
-            TomorrowProbability(code, probability)
-            for code, probability in zip(codes, probabilities, strict=True)
-        )
+        if len(probabilities) != len(codes):
+            raise ValueError("Tomorrow model returned the wrong batch size")
+        predictions: list[TomorrowProbability] = []
+        for code, probability in zip(codes, probabilities, strict=True):
+            if self.plan.profile_id == "v1" and (
+                not isinstance(probability, (float, int)) or isinstance(probability, bool)
+                or not 0.0 <= probability <= 1.0
+            ):
+                if len(code) != 6 or not code.isdigit():
+                    raise ValueError("prediction code is invalid")
+                missing.append(code)
+                continue
+            if probability is None:
+                raise ValueError("Tomorrow probability must be between zero and one")
+            predictions.append(TomorrowProbability(code, probability))
         return ModelScoreBatch(
             predictor.identity,
             {prediction.code: prediction for prediction in predictions},
-            predictions,
-            tuple(missing),
-            score_scale=TOMORROW_PROBABILITY_SCORE_SCALE,
+            tuple(predictions),
+            tuple(sorted(missing)),
+            score_scale=TomorrowScoreScale(self.plan.profile_id),
             score_model_id=predictor.identity if self.target is not None else TOMORROW_CLOSE_GAIN_TARGET,
             score_contract_hash=predictor.identity,
             prediction_target=self.target,
@@ -102,11 +113,11 @@ class TomorrowProbabilityCapability:
         predictor: TomorrowProbabilityPredictor,
         rows: tuple[tuple[float, ...], ...],
         deadline: float | None,
-    ) -> tuple[float, ...]:
+    ) -> tuple[float | None, ...]:
         batch_size = self.plan.batch_size
         if batch_size is None:
             return predictor.predict_probabilities(rows) if rows else ()
-        probabilities: list[float] = []
+        probabilities: list[float | None] = []
         for start in range(0, len(rows), batch_size):
             self._check_deadline(deadline)
             batch = rows[start:start + batch_size]
@@ -138,7 +149,7 @@ class TomorrowProbabilityCapability:
             monitoring_mode="automatic_t1_outcome_settlement",
             automatic_model_update=False,
             loss_probability_status="not_modeled",
-            score_scale=TOMORROW_PROBABILITY_SCORE_SCALE,
+            score_scale=TomorrowScoreScale(self.plan.profile_id),
         )
 
 

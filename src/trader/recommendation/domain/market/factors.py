@@ -135,8 +135,8 @@ def WeightedScore(values: Mapping[str, float], weights: Mapping[str, float]) -> 
     return Clamp(sum(Clamp(values[name]) * weights[name] for name in weights))
 
 
-def AverageRankPercentiles(values: Sequence[float]) -> tuple[float, ...]:
-    """Return stable 0-1 average-rank percentiles aligned with the input."""
+def AverageRankPercentiles(values: Sequence[float], *, scale: float = 1.0) -> tuple[float, ...]:
+    """Return average ranks on [0, scale], aligned with the input."""
 
     parsed = tuple(float(value) for value in values)
     if any(not math.isfinite(value) for value in parsed):
@@ -144,7 +144,7 @@ def AverageRankPercentiles(values: Sequence[float]) -> tuple[float, ...]:
     if not parsed:
         return ()
     if len(parsed) == 1:
-        return (0.5,)
+        return (scale / 2.0,)
 
     order = sorted(range(len(parsed)), key=parsed.__getitem__)
     ranks = [0.0] * len(parsed)
@@ -154,7 +154,8 @@ def AverageRankPercentiles(values: Sequence[float]) -> tuple[float, ...]:
         while end < len(order) and parsed[order[end]] == parsed[order[index]]:
             end += 1
         average_rank = (index + end - 1) / 2.0
-        percentile = average_rank / (len(parsed) - 1)
+        # Scale before division so a half-cent score such as 23/160 * 100 stays 14.375.
+        percentile = scale * average_rank / (len(parsed) - 1)
         for position in order[index:end]:
             ranks[position] = percentile
         index = end

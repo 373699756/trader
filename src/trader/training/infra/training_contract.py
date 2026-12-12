@@ -32,11 +32,7 @@ def BuildTrainingContractHash(
         {
             "implementation_identity": LaneTrainingImplementationIdentity(Strategy.D25, profile.profile_id)
             if len(profile.heads) == 1 and contract.strategy is Strategy.D25 else TrainingImplementationIdentity(),
-            "dependencies": {"numpy": version("numpy"), "lightgbm": version("lightgbm")}
-            if profile.algorithm == "lightgbm"
-            else {"numpy": version("numpy"), "torch": version("torch")}
-            if profile.algorithm == "tcn"
-            else {"numpy": version("numpy")},
+            "dependencies": {name: version(name) for name in profile.dependency_names},
             "profile_id": profile.profile_id,
             "history_sessions": profile.history_sessions,
             "feature_day_axis": HISTORY_ALIGNMENT_CONTRACT,
@@ -62,7 +58,7 @@ def BuildTrainingContractHash(
             "final_fit_contract": FINAL_FIT_CONTRACT,
             "industry_policy": TRAINING_INDUSTRY_POLICY,
             "model_parameters": FittingParameterDocument(fitting)
-            if isinstance(fitting, TcnFittingParameters)
+            if isinstance(fitting, TcnFittingParameters) or profile.has_event_ranker
             else {"ridge_penalty": fitting.penalty}
             if not isinstance(fitting, LightGBMFittingParameters)
             else {

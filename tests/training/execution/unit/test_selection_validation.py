@@ -52,7 +52,7 @@ def _evidence(
         "dataset_hash": "a" * 64,
         "dataset_manifest_hash": "b" * 64,
         "candidate_recall_hash": "c" * 64,
-        "profile_model_id": {"v1": "lambdarank_ridge", "v2": "lightgbm", "v3": "ridge", "v5": "tcn"}[profile_id],
+        "profile_model_id": f"{profile_id}_{strategy}_model",
         "profile_model_hash": "d" * 64,
         "pooled_ridge_model_id": "pooled_ridge",
         "pooled_ridge_model_hash": "e" * 64,
@@ -88,8 +88,8 @@ def _evidence(
             production = {
                 "eligible": True,
                 "target_probability": (90 - index) / 100,
-                "ranking_score": 90 - index if strategy == "d25" and profile_id in {"v1", "v5"} else None,
-                "event_rank_model_hash": "e" * 64 if strategy == "d25" and profile_id == "v1" else None,
+                "ranking_score": 90 - index if strategy == "d25" and profile_id != "v1" else None,
+                "event_rank_model_hash": "e" * 64 if strategy == "d25" and profile_id == "v3" else None,
                 "predicted_net_excess_return": 0.018 if strategy == "d25" else None,
             }
             rows.append(
@@ -178,12 +178,23 @@ def test_registered_profile_strategy_runs_the_real_bootstrap_and_cli_report(tmp_
     assert all("production_control" not in item.variant_id for item in execution.inference)
     contract = expected["selection_contract"]
     if strategy == "tomorrow":
-        assert contract["score"] == "target_probability_unrounded"
+        assert contract["score"] == (
+            "risk_adjusted_local_score_round_half_up_2dp" if profile_id == "v1" else "target_probability_unrounded"
+        )
+        assert contract["candidate_score_scale"] == contract["control_score_scale"] == (
+            "weighted_evidence_quality_0_100" if profile_id == "v1" else "tomorrow_close_gain_probability_0_100"
+        )
         assert contract["production_preselection"] == "eligible_probability_and_no_local_hard_veto"
     else:
         assert contract["score"] == (
-            "model_percentile_round_half_up_2dp" if profile_id in {"v1", "v5"} else "risk_adjusted_local_score_round_half_up_2dp"
+            "model_percentile_round_half_up_2dp" if profile_id != "v1" else "risk_adjusted_local_score_round_half_up_2dp"
         )
+        assert contract["candidate_score_scale"] == contract["control_score_scale"] == {
+            "v1": "weighted_evidence_quality_0_100",
+            "v2": "model_prediction_percentile_0_100",
+            "v3": "learned_rank_percentile_0_100",
+            "v5": "model_prediction_percentile_0_100",
+        }[profile_id]
         assert contract["production_preselection"] == "eligible_probability_and_positive_cost_adjusted_utility"
     registration = execution.specification.registration
     assert registration is not None and contract["prediction_target"] == registration.prediction_target.identity

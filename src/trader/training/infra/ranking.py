@@ -7,6 +7,9 @@ import lightgbm as lgb
 import numpy as np
 
 from trader.training.domain.v1.learned_rank import V1TrainingSettings
+from trader.training.infra.fitting_settings import LightGBMFittingParameters
+
+RankerSettings = V1TrainingSettings | LightGBMFittingParameters
 
 
 def CheckV1Cancellation(cancel_requested: Callable[[], bool] | None) -> None:
@@ -15,7 +18,7 @@ def CheckV1Cancellation(cancel_requested: Callable[[], bool] | None) -> None:
 
 
 def TrainRankDatasets(
-    training: lgb.Dataset, validation: lgb.Dataset | None, settings: V1TrainingSettings,
+    training: lgb.Dataset, validation: lgb.Dataset | None, settings: RankerSettings,
     parameters: dict[str, object], rounds: int, cancel_requested: Callable[[], bool] | None,
 ) -> lgb.Booster:
     def cancellation_callback(_environment: lgb.callback.CallbackEnv) -> None:
@@ -41,7 +44,7 @@ class DailyBinaryRankRows:
 
 
 def FitDailyBinaryRanker(
-    fitting: DailyBinaryRankRows, early: DailyBinaryRankRows, settings: V1TrainingSettings,
+    fitting: DailyBinaryRankRows, early: DailyBinaryRankRows, settings: RankerSettings,
     *, compute_threads: int, cancel_requested: Callable[[], bool] | None,
     feature_names: tuple[str, ...] | None = None,
 ) -> lgb.Booster:
@@ -60,7 +63,7 @@ def FitDailyBinaryRanker(
     )
 
 
-def RankerParameters(settings: V1TrainingSettings, compute_threads: int) -> dict[str, object]:
+def RankerParameters(settings: RankerSettings, compute_threads: int) -> dict[str, object]:
     return {
         "objective": "lambdarank",
         "metric": "ndcg",

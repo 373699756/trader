@@ -70,9 +70,8 @@ def _target(target: SelectionEvidenceTarget, value: float) -> SelectionTargetEvi
 def _production(strategy: SelectionStrategy, profile_id: ScoringProfileId, score: float) -> ProductionSelectionEvidence:
     if strategy == "tomorrow":
         return ProductionSelectionEvidence(True, score / 100, None, None)
-    rank = score if profile_id in {"v1", "v5"} else None
-    return ProductionSelectionEvidence(True, score / 100 if profile_id == "v1" else 0.64, rank, 0.01,
-                                       "e" * 64 if profile_id == "v1" else None)
+    rank = score if profile_id != "v1" else None
+    return ProductionSelectionEvidence(True, score / 100, rank, 0.01, "e" * 64 if profile_id == "v3" else None)
 
 
 def _rows(strategy: SelectionStrategy = "tomorrow", profile_id: ScoringProfileId = "v2") -> tuple[PairedSelectionRow, ...]:
@@ -131,12 +130,12 @@ def test_production_control_and_chain_use_the_profile_ranking_and_local_gates_wi
     target = "tomorrow" if strategy == "tomorrow" else "mean_t2_t5"
     control = next(result for result in report.results if result.variant.arm == "production_control" and result.variant.target == target)
     production = next(result for result in report.results if result.variant.arm == "production_chain" and result.variant.target == target)
-    if strategy == "tomorrow":
+    if strategy == "tomorrow" and profile_id != "v1":
         assert control.days[0].fixed_codes == ("600006", "600008", "600000", "600001", "600002", "600003")
         assert control.days[0].selected_codes == ("600006", "600001", "600002", "600003")
         assert production.days[0].fixed_codes == ("600008", "600006", "600005", "600004", "600003", "600002")
         assert production.days[0].selected_codes == ("600006", "600005", "600003", "600002")
-    elif profile_id in {"v1", "v5"}:
+    elif profile_id != "v1":
         assert control.days[0].fixed_codes == ("600006", "600007", "600008", "600000", "600001", "600002")
         assert control.days[0].selected_codes == ("600006", "600001", "600002")
         assert production.days[0].fixed_codes == ("600008", "600007", "600006", "600005", "600004", "600003")
@@ -171,23 +170,27 @@ def test_every_production_profile_uses_half_up_local_action_threshold(profile_id
             assert result.days[0].selected_codes == (("600000",) if selected else ())
 
 
-def test_tomorrow_production_requires_real_probability_but_not_positive_utility() -> None:
+@pytest.mark.parametrize("profile_id", ["v1", "v2", "v3", "v5"])
+def test_tomorrow_production_requires_real_probability_but_not_positive_utility(profile_id: ScoringProfileId) -> None:
     probabilities = (0.750041, 0.750049, 0.60, 0.50, 0.40, 0.0, 0.99, None, 1.0)
+    local_scores = (90.005, 90.014, 89.0, 88.0, 87.0, 86.0, 99.0, 99.0, 99.0)
     rows = tuple(
         replace(
             row,
+            rule_score=local_scores[index],
             profile_production=ProductionSelectionEvidence(index != 6, p, None, None),
             control_production=ProductionSelectionEvidence(index != 6, p, None, None),
             target_evidence=(_target("t1", -0.01),),
             local_hard_veto=index == 8,
             capacity_sufficient=True,
         )
-        for index, (row, p) in enumerate(zip(_rows(), probabilities, strict=True))
+        for index, (row, p) in enumerate(zip(_rows("tomorrow", profile_id), probabilities, strict=True))
     )
-    report = EvaluatePairedSelectionExperiment(_specification(), rows)
+    report = EvaluatePairedSelectionExperiment(_specification(profile_id=profile_id), rows)
+    first_two = ("600000", "600001") if profile_id == "v1" else ("600001", "600000")
     for result in report.results:
         if result.variant.arm in {"production_control", "production_chain"}:
-            assert result.days[0].fixed_codes == ("600001", "600000", "600002", "600003", "600004", "600005")
+            assert result.days[0].fixed_codes == (*first_two, "600002", "600003", "600004", "600005")
             assert result.days[0].selected_codes == result.days[0].fixed_codes
         elif result.variant.arm == "rule_model_gate" and result.variant.selection_mode == "model_gate_then_fixed_top6":
             assert result.days[0].fixed_codes == ()
@@ -219,8 +222,8 @@ def test_d25_production_keeps_independent_cost_gate_across_research_exits(profil
 @pytest.mark.parametrize(
     "profile_id,evidence",
     (
-        ("v1", ProductionSelectionEvidence(True, 0.75, None, 0.01)),
-        ("v2", ProductionSelectionEvidence(True, 0.75, 80.0, 0.01)),
+        ("v1", ProductionSelectionEvidence(True, 0.75, 80.0, 0.01)),
+        ("v2", ProductionSelectionEvidence(True, 0.75, None, 0.01)),
         ("v3", ProductionSelectionEvidence(True, 0.75, None, None)),
         ("v5", ProductionSelectionEvidence(True, None, 80.0, 0.01)),
     ),
@@ -236,12 +239,56 @@ def test_d25_refuses_incomplete_or_wrong_profile_production_evidence(
 
 
 @pytest.mark.parametrize("arm", ["candidate", "control"])
-def test_d25_v1_rejects_an_unregistered_event_rank_for_either_arm(arm: str) -> None:
-    first, *rest = _rows("d25", "v1")
+def test_d25_v3_rejects_an_unregistered_event_rank_for_either_arm(arm: str) -> None:
+    first, *rest = _rows("d25", "v3")
     wrong = replace(first.profile_production, event_rank_model_hash="9" * 64)
     first = replace(first, profile_production=wrong) if arm == "candidate" else replace(first, control_production=wrong)
     with pytest.raises(ValueError, match="registered event LambdaRank"):
-        EvaluatePairedSelectionExperiment(_specification("d25", profile_id="v1"), (first, *rest))
+        EvaluatePairedSelectionExperiment(_specification("d25", profile_id="v3"), (first, *rest))
+
+
+@pytest.mark.parametrize("profile_id", ["v2", "v5"])
+@pytest.mark.parametrize("arm", ["candidate", "control"])
+def test_d25_rejects_probability_percentiles_in_reversed_order(profile_id: ScoringProfileId, arm: str) -> None:
+    first, *rest = _rows("d25", profile_id)
+    wrong = replace(first.profile_production, ranking_score=0.0)
+    first = replace(first, profile_production=wrong) if arm == "candidate" else replace(first, control_production=wrong)
+    with pytest.raises(ValueError, match="daily probability order"):
+        EvaluatePairedSelectionExperiment(_specification("d25", profile_id=profile_id), (first, *rest))
+
+
+def test_d25_v3_compares_event_ranking_to_preregistered_logistic_probability_ranking() -> None:
+    spec = _specification("d25", profile_id="v3")
+    assert spec.registration is not None
+    event, utility = spec.registration.candidate_components
+    logistic = replace(event, family="logistic", model_hash="9" * 64)
+    registration = replace(
+        spec.registration, changed_factor="d25_probability_algorithm", control_components=(logistic, utility),
+    )
+    spec = replace(spec, registration=registration)
+    rows = tuple(
+        replace(
+            row,
+            profile_production=replace(row.profile_production, target_probability=1.0),
+            control_production=ProductionSelectionEvidence(True, 0.8 + index / 100, 12.5 * index, 0.01),
+        )
+        for index, row in enumerate(_rows("d25", "v3"))
+    )
+    report = EvaluatePairedSelectionExperiment(spec, rows)
+    control, candidate = report.results[:2]
+    assert control.days[0].fixed_codes == tuple(f"600{index:03d}" for index in reversed(range(3, 9)))
+    assert candidate.days[0].fixed_codes == tuple(f"600{index:03d}" for index in range(6))
+    with pytest.raises(ValueError, match="exclusive to the D25 V3 LambdaRank model"):
+        EvaluatePairedSelectionExperiment(spec, _rows("d25", "v3"))
+    mismatched = replace(rows[0].control_production, predicted_net_excess_return=-0.01)
+    with pytest.raises(ValueError, match="same cost-adjusted utility"):
+        EvaluatePairedSelectionExperiment(spec, (replace(rows[0], control_production=mismatched), *rows[1:]))
+    ineligible = replace(rows[0].control_production, eligible=False)
+    with pytest.raises(ValueError, match="same eligibility"):
+        EvaluatePairedSelectionExperiment(spec, (replace(rows[0], control_production=ineligible), *rows[1:]))
+    tied = replace(rows[0].control_production, target_probability=rows[1].control_production.target_probability)
+    with pytest.raises(ValueError, match="daily probability order"):
+        EvaluatePairedSelectionExperiment(spec, (replace(rows[0], control_production=tied), *rows[1:]))
 
 
 @pytest.mark.parametrize("profile_id", ["v1", "v2", "v3", "v5"])

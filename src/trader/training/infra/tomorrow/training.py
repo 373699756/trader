@@ -40,7 +40,9 @@ from trader.recommendation.domain.market.v5.features import (
 from trader.recommendation.domain.outcomes.prediction_target import EvaluatePredictionTarget, PredictionTarget, PredictionTargets
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.recommendation.domain.scoring.profile_identity import (
+    TOMORROW_PROBABILITY_SCORE_SCALE, ScoringProfileId, TomorrowScoreScale,
+)
 from trader.training.application.resources import TrainingMemoryAdmission
 from trader.training.application.training_progress import (
     TrainingProgress,
@@ -72,9 +74,9 @@ from trader.training.infra.tomorrow.artifact import (
 from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings, TomorrowFitSettings
 from trader.training.infra.tomorrow.dates import PRODUCTION_CALIBRATION_DAYS, TomorrowDateWindows, TomorrowWindows
 from trader.training.infra.tomorrow.tree import TomorrowTreeScores
-from trader.training.infra.tomorrow.v1.model import FitTomorrowRanker
+from trader.training.infra.tomorrow.v1.model import FitTomorrowLogistic, LogisticTomorrowModel, TomorrowLogisticScores
 from trader.training.infra.tomorrow.v2.model import FitTomorrowClassifier
-from trader.training.infra.tomorrow.v3.model import FitTomorrowLogistic, LogisticTomorrowModel, TomorrowLogisticScores
+from trader.training.infra.tomorrow.v3.model import FitTomorrowRanker
 from trader.training.infra.tomorrow.v5.model import FitTomorrowTcn, TomorrowTcnModel
 from trader.training.infra.tomorrow.v5.samples import AppendTomorrowSequencePoints, CompletedTomorrowSequence
 
@@ -448,7 +450,7 @@ def _collect_samples(
     read_days = processed_rows = warmup_rows = 0
     written = pending = missing_features = 0
     report("started", "warmup" if warmup else "generation")
-    columns = TomorrowFeatureNames("v5" if warmup else "v3")
+    columns = TomorrowFeatureNames("v5") if warmup else TOMORROW_FEATURE_NAMES
     features = np.empty((cap, len(columns)), dtype=np.float32 if warmup else np.float64)
     labels: _FloatArray = np.empty(cap, dtype=np.float64)
     codes: _IntArray = np.empty(cap, dtype=np.int64)
@@ -590,10 +592,10 @@ def _fit_head(
     settings: TomorrowFitSettings, check: Callable[[], None], threads: int,
 ) -> _FittedHead:
     parameters = settings.parameters
-    if isinstance(parameters, V1TrainingSettings):
+    if isinstance(parameters, RidgeFittingParameters):
         fit_rows = _rank_rows(samples, *fitting)
         early_rows = _rank_rows(samples, *early)
-        tree = FitTomorrowRanker(fit_rows, early_rows, parameters, check, threads)
+        tree = FitTomorrowRanker(fit_rows, early_rows, settings.ranker, check, threads)
         return _FittedHead(lambda values: TomorrowTreeScores(tree, values), tree=tree.model_to_string())
 
     features, labels = _observed_rows(samples, samples.rows(*fitting))
@@ -601,8 +603,10 @@ def _fit_head(
     if isinstance(parameters, LightGBMFittingParameters):
         tree = FitTomorrowClassifier(features, labels, parameters, threads, check)
         return _FittedHead(lambda values: TomorrowTreeScores(tree, values), tree=tree.model_to_string())
-    if isinstance(parameters, RidgeFittingParameters):
-        linear = FitTomorrowLogistic(features, labels, parameters.penalty, check)
+    if isinstance(parameters, V1TrainingSettings):
+        if len(labels) < parameters.minimum_training_rows:
+            raise ValueError("tomorrow_logistic_training_rows_insufficient")
+        linear = FitTomorrowLogistic(features, labels, parameters.ridge_penalty, check)
         return _FittedHead(lambda values: TomorrowLogisticScores(linear, values), logistic=linear)
 
     model, fitted = FitTomorrowTcn(features, labels, parameters, check, threads)
@@ -708,7 +712,12 @@ def _train(
     fitting_labels = samples.labels[samples.rows(*diagnosis.fitting)]
     training_rate = float(np.nanmean(fitting_labels))
     probabilities = _sigmoid(intercept + slope * fitted.scores(samples.features[assessment]))
-    hits, seats, unsettled = _seat_hits(probabilities, samples, assessment_begin, end)
+    # Daily price samples lack the local evidence and risk inputs needed for V1 seats.
+    hits, seats, unsettled = (
+        _seat_hits(probabilities, samples, assessment_begin, end)
+        if TomorrowScoreScale(request.profile) == TOMORROW_PROBABILITY_SCORE_SCALE
+        else (None, None, None)
+    )
     diagnostic = TomorrowDiagnosticAssessment(
         ContentHash((
             request.settings.identity, request.target, snapshot_hash, signal_dates[slice(*diagnosis.fitting)],

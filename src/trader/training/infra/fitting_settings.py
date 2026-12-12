@@ -28,6 +28,7 @@ class LightGBMFittingParameters:
 class RidgeFittingParameters:
     minimum_industry_training_rows: int
     penalty: float
+    event_ranker: LightGBMFittingParameters | None = None
 
 
 ModelFittingParameters = LightGBMFittingParameters | RidgeFittingParameters | TcnFittingParameters
@@ -46,9 +47,11 @@ def LoadIndustryFittingSettings(
     document = ReadTrainingConfiguration(project_root / "config" / "training.json")
     profile = ProfileMapping(document.get("profiles"), profile_id, "training.profiles")
     common_keys = {"fit_dates", "minimum_industry_training_rows"}
-    if profile_id == "v2":
-        RequireExactKeys(profile, common_keys | {"lightgbm"}, "training.v2")
-        model = RequireMapping(profile, "lightgbm")
+    if profile_id in {"v2", "v3"}:
+        key = "lightgbm" if profile_id == "v2" else "lambdarank"
+        fields = {key} if profile_id == "v2" else {key, "ridge"}
+        RequireExactKeys(profile, common_keys | fields, f"training.{profile_id}")
+        model = RequireMapping(profile, key)
         RequireExactKeys(
             model,
             {
@@ -62,9 +65,9 @@ def LoadIndustryFittingSettings(
                 "histogram_pool_mib",
                 "seed",
             },
-            "training.v2.lightgbm",
+            f"training.{profile_id}.{key}",
         )
-        fitting: ModelFittingParameters = LightGBMFittingParameters(
+        tree = LightGBMFittingParameters(
             Integer(profile, "minimum_industry_training_rows", minimum=1),
             Number(model, "learning_rate", minimum=0.000001),
             Integer(model, "max_depth", minimum=1),
@@ -76,16 +79,15 @@ def LoadIndustryFittingSettings(
             Integer(model, "histogram_pool_mib", minimum=1),
             Integer(model, "seed", minimum=0),
         )
-    elif profile_id == "v5":
+        fitting: ModelFittingParameters = tree
+        if profile_id == "v3":
+            ridge = RequireMapping(profile, "ridge")
+            RequireExactKeys(ridge, {"penalty"}, "training.v3.ridge")
+            fitting = RidgeFittingParameters(
+                tree.minimum_industry_training_rows, Number(ridge, "penalty", minimum=0.000001), tree,
+            )
+    else:
         RequireExactKeys(profile, common_keys | {"tcn"}, "training.v5")
         model = RequireMapping(profile, "tcn")
         fitting = ParseTcnParameters(model, Integer(profile, "minimum_industry_training_rows", minimum=1))
-    else:
-        RequireExactKeys(profile, common_keys | {"ridge"}, "training.v3")
-        model = RequireMapping(profile, "ridge")
-        RequireExactKeys(model, {"penalty"}, "training.v3.ridge")
-        fitting = RidgeFittingParameters(
-            Integer(profile, "minimum_industry_training_rows", minimum=1),
-            Number(model, "penalty", minimum=0.000001),
-        )
     return Integer(profile, "fit_dates", minimum=61 if profile_id == "v5" else 1), fitting

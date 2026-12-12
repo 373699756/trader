@@ -17,7 +17,9 @@ from trader.infra.signal_cancellation import ManualCancellation, ManualCancellat
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.workers import ManagedWorkerExecutor, WorkerFutureExecutor
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
+from trader.recommendation.domain.scoring.profile_identity import (
+    SCORING_PROFILE_IDS, TOMORROW_PROBABILITY_SCORE_SCALE, ScoringProfileId, TomorrowScoreScale,
+)
 from trader.training.application.resources import TrainingFanoutSettings, TrainingMemoryAdmission, TrainingSampleSettings
 from trader.training.application.selected_training import SelectedD25IndustryUnavailable, SelectedProfileResult, SelectedTrainingOutcome, SelectedTrainingPort, SelectedTrainingRun, TrainSelectedProfiles, TrainingLocations
 from trader.training.entrypoints.profile_training import (
@@ -486,6 +488,7 @@ def _finish_command(
 def _project_tomorrow(head: TomorrowProbabilityProfileResult) -> dict[str, object]:
     result = head.result
     diagnostic = result.diagnostic
+    probability_ranking = TomorrowScoreScale(head.profile) == TOMORROW_PROBABILITY_SCORE_SCALE
     return {
         "target": head.target.identity,
         "threshold_bps": head.target.threshold_bps,
@@ -500,6 +503,7 @@ def _project_tomorrow(head: TomorrowProbabilityProfileResult) -> dict[str, objec
             EncodeProbabilityCalibration(result.calibration_evidence) if result.calibration_evidence is not None else None
         ),
         "algorithm": result.algorithm,
+        "ranking_source": "target_probability" if probability_ranking else "local_score",
         "failure": result.failure,
         "window_shortfall": None if result.window_shortfall is None else {
             "partition": result.window_shortfall.partition, "required_days": result.window_shortfall.required_days,
@@ -519,6 +523,7 @@ def _project_tomorrow(head: TomorrowProbabilityProfileResult) -> dict[str, objec
             "rows": diagnostic.rows, "positive_rows": diagnostic.positive_rows, "brier": diagnostic.brier,
             "baseline_brier": diagnostic.baseline_brier,
             "calibration_evidence": EncodeProbabilityCalibration(diagnostic.calibration_evidence),
+            "seat_assessment_unavailable_reason": None if probability_ranking else "local_score_unavailable",
             "daily_close_proxy": {"hits": diagnostic.hits, "seats": diagnostic.seats, "unsettled": diagnostic.unsettled},
         },
         "assessment_rows": result.assessment_rows,

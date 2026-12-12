@@ -94,7 +94,9 @@ _ITEM_FIELDS = frozenset(
         "research_coverage",
     }
 )
-_ITEM_OPTIONAL_FIELDS = frozenset({"name", "industry", "quote", "model_diagnostics", "risk_details", "score_ledger"})
+_ITEM_OPTIONAL_FIELDS = frozenset({
+    "name", "industry", "quote", "model_diagnostics", "tomorrow_probability", "risk_details", "score_ledger",
+})
 _DOWNSIDE_FIELDS = frozenset({"status", "reasons", "atr20_pct", "intraday_reversal_atr", "historical_drawdown_pct"})
 _RESEARCH_FIELDS = frozenset({"evidence_count", "structured_risk_fact_count", "review_eligible"})
 _MODEL_DIAGNOSTIC_FIELDS = frozenset(
@@ -240,6 +242,7 @@ def DecodeFreezeItem(raw: object) -> FreezeItem:
         review_outcome=_optional_text(value.get("review_outcome")),
         research_coverage=_research_coverage_from_json(value.get("research_coverage")),
         model_diagnostics=_model_diagnostics_from_json(value.get("model_diagnostics")),
+        tomorrow_probability=_optional_number(value.get("tomorrow_probability")),
     )
 
 

@@ -10,6 +10,7 @@ from trader.training.domain.evaluation.terminal_holdout import (
     EvaluateTerminalHoldout,
     TerminalHoldoutEvaluation,
     TerminalHoldoutRow,
+    TerminalStrategy,
     ValidateTerminalRanking,
 )
 
@@ -70,7 +71,7 @@ def test_terminal_holdout_validates_positive_candidate_against_local_baseline() 
     assert len(report.content_hash) == 64
 
 
-@pytest.mark.parametrize("profile", ["v1", "v5"])
+@pytest.mark.parametrize("profile", ["v3", "v5"])
 def test_model_ranking_metrics_use_target_probability_instead_of_utility(profile: ScoringProfileId) -> None:
     rows = tuple(replace(row, predicted_net_excess_return=-row.predicted_net_excess_return) for row in _rows())
     report = EvaluateTerminalHoldout(TerminalHoldoutEvaluation(
@@ -82,22 +83,46 @@ def test_model_ranking_metrics_use_target_probability_instead_of_utility(profile
     assert report.metrics.top_bottom_quintile_spread > 0
 
 
-@pytest.mark.parametrize("profile", ["v2", "v3"])
-def test_d25_local_score_profiles_reject_an_independent_ranking_score(profile: ScoringProfileId) -> None:
-    row = replace(_rows(1)[0], ranking_score=99.0)
+@pytest.mark.parametrize("strategy", ["tomorrow", "d25"])
+def test_v1_requires_the_local_score_even_when_probability_disagrees(strategy: TerminalStrategy) -> None:
+    row = replace(_rows(1)[0], target_probability=0.99)
+    ValidateTerminalRanking(strategy, "v1", row)
     with pytest.raises(ValueError, match="local-score profile ranking mismatch"):
-        ValidateTerminalRanking("d25", profile, row)
+        ValidateTerminalRanking(strategy, "v1", replace(row, ranking_score=99.0))
 
 
-def test_terminal_v1_refuses_a_return_rank_even_with_a_valid_percentile() -> None:
+@pytest.mark.parametrize("profile", ["v2", "v3", "v5"])
+def test_d25_model_percentile_can_differ_from_local_score(profile: ScoringProfileId) -> None:
+    row = replace(_rows(1)[0], ranking_score=99.0, event_rank_model_hash="a" * 64 if profile == "v3" else None)
+    ValidateTerminalRanking("d25", profile, row)
+    with pytest.raises(ValueError, match="rounded to two decimals"):
+        ValidateTerminalRanking("d25", profile, replace(row, ranking_score=98.999))
+
+
+@pytest.mark.parametrize("profile", ["v2", "v5"])
+def test_terminal_d25_probability_order_is_checked_within_each_day(profile: ScoringProfileId) -> None:
+    first, second = _rows(1)[:2]
+    rows = tuple(
+        replace(row, horizon_net_excess_returns=(0.01,) * 4, baseline_horizon_net_excess_returns=(0.0,) * 4)
+        for row in (first, second, replace(first, trade_date=first.trade_date + timedelta(days=1), ranking_score=90.0))
+    )
+    evaluation = TerminalHoldoutEvaluation("d25", "d25_research", "b" * 64, "c" * 64, rows, profile_id=profile)
+    assert EvaluateTerminalHoldout(evaluation).status == "historical_data_insufficient"
+    for probability in (0.50, 0.49):
+        mismatched = replace(rows[1], target_probability=probability)
+        with pytest.raises(ValueError, match="daily probability order"):
+            EvaluateTerminalHoldout(replace(evaluation, rows=(rows[0], mismatched, rows[2])))
+
+
+def test_terminal_v3_refuses_a_return_rank_even_with_a_valid_percentile() -> None:
     row = replace(_rows(1)[0], ranking_score=98.0, event_rank_model_hash="a" * 64)
     with pytest.raises(ValueError, match="registered event LambdaRank"):
         EvaluateTerminalHoldout(TerminalHoldoutEvaluation(
-            "d25", "d25_research", "b" * 64, "c" * 64, (row,), profile_id="v1", event_rank_model_hash="d" * 64,
+            "d25", "d25_research", "b" * 64, "c" * 64, (row,), profile_id="v3", event_rank_model_hash="d" * 64,
         ))
 
 
-@pytest.mark.parametrize("profile", ["v1", "v2", "v3", "v5"])
+@pytest.mark.parametrize("profile", ["v2", "v3", "v5"])
 def test_tomorrow_ranking_keeps_the_raw_probability(profile: ScoringProfileId) -> None:
     probability = 0.753421
     row = replace(_rows(1)[0], target_probability=probability, ranking_score=100.0 * probability)

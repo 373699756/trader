@@ -13,8 +13,20 @@ from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.recommendation.domain.market.factors import RoundScore
 from trader.training.domain.evaluation.baseline import PopulationSpearman
 from trader.training.domain.evaluation.point_in_time_dataset import PointInTimeDateSplit
-from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
-from trader.training.domain.evaluation.research_registration import CandidateResearchRegistration
+from trader.recommendation.domain.scoring.profile_identity import (
+    D25ScoreScale,
+    LEARNED_RANK_SCORE_SCALE,
+    MODEL_PREDICTION_RANK_SCORE_SCALE,
+    SCORING_PROFILE_IDS,
+    TOMORROW_PROBABILITY_SCORE_SCALE,
+    WEIGHTED_EVIDENCE_SCORE_SCALE,
+    ScoringProfileId,
+    TomorrowScoreScale,
+)
+from trader.training.domain.evaluation.research_registration import (
+    CandidateResearchRegistration,
+    ValidateDailyProbabilityRanks,
+)
 from trader.training.domain.evaluation.paired_statistics import (
     PairedMovingBlockStatistics,
     PreregisteredBootstrapPlan,
@@ -114,15 +126,16 @@ class TerminalHoldoutRow:
 
 
 def ValidateTerminalRanking(strategy: TerminalStrategy, profile_id: ScoringProfileId, row: TerminalHoldoutRow) -> None:
-    if strategy == "d25" and profile_id == "v1":
+    scale = TomorrowScoreScale(profile_id) if strategy == "tomorrow" else D25ScoreScale(profile_id)
+    if scale == LEARNED_RANK_SCORE_SCALE:
         if row.event_rank_model_hash is None or _SHA256.fullmatch(row.event_rank_model_hash) is None:
-            raise ValueError("terminal D25 V1 event ranking identity missing")
+            raise ValueError("terminal D25 V3 event ranking identity missing")
     elif row.event_rank_model_hash is not None:
-        raise ValueError("terminal event rank identity is exclusive to D25 V1")
-    if strategy == "tomorrow":
+        raise ValueError("terminal event rank identity is exclusive to D25 V3")
+    if scale == TOMORROW_PROBABILITY_SCORE_SCALE:
         if row.ranking_score != 100.0 * row.target_probability:
             raise ValueError("terminal Tomorrow ranking differs from the unrounded target probability")
-    elif profile_id in {"v2", "v3"}:
+    elif scale == WEIGHTED_EVIDENCE_SCORE_SCALE:
         if row.ranking_score != row.local_score:
             raise ValueError("terminal local-score profile ranking mismatch")
     elif row.ranking_score != RoundScore(row.ranking_score):
@@ -334,7 +347,9 @@ def EvaluateTerminalHoldout(evaluation: TerminalHoldoutEvaluation) -> TerminalHo
     for row in ordered:
         ValidateTerminalRanking(evaluation.strategy, evaluation.profile_id, row)
         if row.event_rank_model_hash != evaluation.event_rank_model_hash:
-            raise ValueError("terminal D25 V1 ranking differs from registered event LambdaRank")
+            raise ValueError("terminal D25 V3 ranking differs from registered event LambdaRank")
+    if evaluation.strategy == "d25" and D25ScoreScale(evaluation.profile_id) == MODEL_PREDICTION_RANK_SCORE_SCALE:
+        ValidateDailyProbabilityRanks((row.trade_date, row.target_probability, row.ranking_score) for row in ordered)
     if evaluation.strategy == "d25" and any(
         len(item.horizon_net_excess_returns) != 4 or len(item.baseline_horizon_net_excess_returns) != 4
         for item in ordered

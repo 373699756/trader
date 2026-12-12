@@ -149,6 +149,20 @@ vm.runInNewContext(fs.readFileSync(modelQualityPath, "utf8"), sandbox, { filenam
   state.profile = "v5";
   paint();
   assert(!elements.modelFacts.innerHTML.includes("4 个已结算席位中 2 个达标"));
+  const tomorrowRow = state.statusPayload.model_overview[0];
+  state.profile = "v1";
+  state.statusPayload.model_overview = [{ ...tomorrowRow, profile_id: "v1",
+    loaded: { model_hash: "one", quality: { ...tomorrowRow.loaded.quality, hits: null, seats: null, unsettled: null } },
+  }];
+  paint();
+  assert.match(elements.modelFacts.innerHTML, /不适用.*缺少选席所需的本地评分/);
+  assert.doesNotMatch(elements.modelFacts.innerHTML, /0 个达标/);
+  state.date = payload.trade_date;
+  state.payload = { strategy: "tomorrow", scoring_profile: "v1", trade_date: state.date,
+    historical: true, model_hash: "earlier", model_quality: tomorrowRow.loaded.quality };
+  paint();
+  assert.match(elements.modelFacts.innerHTML, /4 个已结算席位中 2 个达标/);
+  assert.doesNotMatch(elements.modelFacts.innerHTML, /不适用/);
 }
 vm.runInNewContext(fs.readFileSync(selectionPath, "utf8"), sandbox, { filename: selectionPath });
 vm.runInNewContext(fs.readFileSync(longGroupsPath, "utf8"), sandbox, { filename: longGroupsPath });
@@ -451,11 +465,33 @@ assert.match(state.drawer({ ...intradayItem, anchor_source_time: "2026-08-13T10:
 assert.match(state.drawer(nextCloseItem, { ...unconfirmedSnapshot, run_mode: "preview",
   market_trade_date: "2026-08-14", market_as_of: "2026-08-14T15:00:00+08:00" }), /收盘达标概率/);
 
+const localTomorrow = { ...nextCloseSnapshot, scoring_profile: "v1",
+  input_versions: { ...nextCloseSnapshot.input_versions, score_scale: "weighted_evidence_quality_0_100" } };
+const localItem = { ...targetItem, scores: { ...targetItem.scores, final_score: 81 } };
+assert.match(sandbox.window.TraderRender.tableDefinition(localTomorrow).head, /最终评分 \/ 收盘达标概率/);
+assert.match(state.tableRows([localItem], localTomorrow), /最终 81\.00<\/b> · <b>收盘达标概率 64\.32%/);
+assert.match(state.tableRows([{ ...localItem, scores: { final_score: 81 } }], localTomorrow), /收盘达标概率 -<\/b>/);
+const localDetail = state.drawer(localItem, { ...localTomorrow, historical: true });
+assert.match(localDetail, /最终评分<\/span><strong>81\.00/);
+assert.match(localDetail, /收盘达标概率<\/span><strong>64\.32%/);
+assert.match(localDetail, /席位按本地评分排序/);
+assert.doesNotMatch(localDetail, /81\.00%|模型排序分|按模型达标预估排序/);
+const liveLocal = { ...localTomorrow, input_versions: { score_scale: "weighted_evidence_quality_0_100" } };
+const liveLocalItem = { ...localItem, anchor_source_time: intradayItem.anchor_source_time };
+assert.match(state.drawer(liveLocalItem, liveLocal), /盘中达标预估[\s\S]*64\.32%[\s\S]*缺少同时段历史校准证据/);
+const priorDetail = state.drawer(nextCloseItem, { ...nextCloseSnapshot, scoring_profile: "v1", historical: true });
+assert.match(priorDetail, /收盘达标概率<\/span><strong>64\.32%/);
+assert.doesNotMatch(priorDetail, /席位按本地评分排序/);
+const recovered = { scoring_profile: "v1", historical: true, phase: "close_fallback",
+  frozen: true, degraded_reasons: ["deepseek_pending"] };
+assert.match(state.snapshotNotice({ ...localTomorrow, ...recovered }).message, /按本地评分排序.*按本地评分固化/);
+assert.match(state.snapshotNotice({ ...nextCloseSnapshot, ...recovered }).message, /模型排序.*保留已固定的模型排序/);
+
 const d25Target = { strategy: "d25", threshold_bps: 125 };
 for (const [profile, scale, finalScore, scoreLabel, visibleLabel] of [
-  ["v1", "learned_rank_percentile_0_100", 93.37, "模型排序分", "模型"],
-  ["v2", "weighted_evidence_quality_0_100", 81, "最终评分", "最终"],
-  ["v3", "weighted_evidence_quality_0_100", 81, "最终评分", "最终"],
+  ["v1", "weighted_evidence_quality_0_100", 81, "最终评分", "最终"],
+  ["v2", "model_prediction_percentile_0_100", 93.37, "模型排序分", "模型"],
+  ["v3", "learned_rank_percentile_0_100", 93.37, "模型排序分", "模型"],
   ["v5", "model_prediction_percentile_0_100", 93.37, "模型排序分", "模型"],
 ]) {
   const d25Snapshot = { strategy: "d25", scoring_profile: profile, prediction_target: d25Target,
@@ -478,6 +514,15 @@ assert.match(state.tableRows([noAdjustment], nextCloseSnapshot), /基础 81\.00 
 const oldD25 = { ...v5Snapshot, strategy: "d25" };
 assert.match(sandbox.window.TraderRender.tableDefinition(oldD25).head, /本地评分 \/ 模型排名/);
 assert.match(state.tableRows([v5Item], oldD25), /<b title="模型分是同轮排名百分位">模型 95\.00<\/b>/);
+for (const [profile, scale, label] of [
+  ["v1", "learned_rank_percentile_0_100", "模型排序分"],
+  ["v2", "weighted_evidence_quality_0_100", "最终评分"],
+  ["v3", "weighted_evidence_quality_0_100", "最终评分"],
+]) {
+  const historical = { strategy: "d25", historical: true, scoring_profile: profile,
+    prediction_target: d25Target, input_versions: { score_scale: scale } };
+  assert.strictEqual(sandbox.window.TraderRender.scorePresentation(historical).finalLabel, label);
+}
 
 const settledItem = { ...targetItem, tomorrow_outcome: "hit", actual_return_pct: 5 };
 const settledSnapshot = { ...nextCloseSnapshot, historical: true, items: [settledItem], outcome_summaries: [

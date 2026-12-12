@@ -339,6 +339,63 @@ class SQLiteTrainingSampleIndex:
         return int(row[0]), int(row[1])
 
     @contextmanager
+    def d25_market_data(
+        self,
+        contract: TrainedHeadContract,
+        partition: TrainingSplitName,
+        dates: tuple[date, ...],
+        check: Callable[[], None],
+        *,
+        industries: frozenset[str] | None = None,
+    ) -> Iterator[tuple[TrainingSampleMatrix, tuple[int, ...]]]:
+        """Read the event rows in date/code order, spanning industry and fetch boundaries."""
+        if partition == "holdout":
+            raise ValueError("training_holdout_is_sealed")
+        if not dates or tuple(sorted(set(dates))) != dates:
+            raise ValueError("d25_probability_market_dates_invalid")
+        counts = self.industry_counts(contract, d25_probability=True)
+        eligible = (item for item in counts if industries is None or item.industry in industries)
+        if partition == "training":
+            rows = sum(item.training for item in eligible)
+        elif partition == "early_stopping":
+            rows = sum(item.early_stopping for item in eligible)
+        elif partition == "calibration":
+            rows = sum(item.calibration for item in eligible)
+        else:
+            rows = sum(item.validation for item in eligible)
+        width = len(contract.feature_positions)
+        with ExitStack() as resources:
+            directory = None
+            if rows * (width + 1) * 8 > self.sample_settings.matrix_memory_bytes:
+                directory = Path(resources.enter_context(TemporaryDirectory(prefix="sample-fit-", dir=self.workspace)))
+            matrix = _empty_matrix(rows, width, partition, directory, resources)
+            groups = dict.fromkeys(dates, 0)
+            position = 0
+            batches = self._iter_batches(contract, partition, industry=None, batch_size=256, d25_probability=True)
+            resources.callback(batches.close)
+            for batch in batches:
+                check()
+                selected = (
+                    [i for i, industry in enumerate(batch.industries) if industry in industries]
+                    if industries is not None else slice(None)
+                )
+                labels = batch.labels[selected]
+                end = position + len(labels)
+                if end > rows:
+                    raise ValueError("d25_probability_market_counts_changed")
+                matrix.features[position:end] = batch.features[selected]
+                matrix.labels[position:end] = labels
+                for day, industry in zip(batch.trade_dates, batch.industries, strict=True):
+                    if industries is None or industry in industries:
+                        if day not in groups:
+                            raise ValueError("d25_probability_market_dates_invalid")
+                        groups[day] += 1
+                position = end
+            if position != rows or (partition != "validation" and not all(groups.values())):
+                raise ValueError("d25_probability_market_counts_changed")
+            yield matrix, tuple(groups.values())
+
+    @contextmanager
     def d25_probability_training_data(
         self, counts: TrainingIndustryCounts, contract: TrainedHeadContract, check: Callable[[], None],
     ) -> Iterator[tuple[TrainingSampleMatrix, frozenset[date]]]:
@@ -573,7 +630,7 @@ class SQLiteTrainingSampleIndex:
         industry: str | None,
         batch_size: int,
         d25_probability: bool = False,
-    ) -> Iterator[TrainingSampleBatch]:
+    ) -> Generator[TrainingSampleBatch, None, None]:
         if not 1 <= batch_size <= 256:
             raise ValueError("training batch size must be within 1..256")
         if split_name == "holdout":

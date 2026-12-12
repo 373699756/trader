@@ -104,8 +104,8 @@ def _inputs(root, parents, *, config_dir=_CONFIG, vary_state=False):
                 False, False, False, False, -0.1, -0.1, False, False, 10_000, 10_000, True,
                 (0.02, 0.02, 0.02, 0.02) if strategy == "d25" else (),
                 (0.01, 0.01, 0.01, 0.01) if strategy == "d25" else (),
-                ranking_score=50.0, local_score=50.0, target_probability=0.5,
-                event_rank_model_hash="e" * 64 if strategy == "d25" and parent.profile_id == "v1" else None,
+                ranking_score=50.0, local_score=50.0, target_probability=0.9 if parent.profile_id == "v1" else 0.5,
+                event_rank_model_hash="e" * 64 if strategy == "d25" and parent.profile_id == "v3" else None,
             )
             payload = asdict(row)
             payload["trade_date"] = day.isoformat()
@@ -235,17 +235,25 @@ def test_admission_rejection_reads_no_outcomes_and_preserves_the_unopened_partit
     _assert_full_budget_available(budget)
 
 
-def test_different_target_is_rejected_before_opening_terminal_rows(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("conflict", "reason"), (
+    ("target", "terminal_prediction_target_differs_from_registration"),
+    ("unbound_score_scale", "terminal_profile_or_registration_mismatch"),
+))
+def test_registration_drift_is_rejected_before_opening_terminal_rows(tmp_path, monkeypatch, conflict, reason):
     parents = _Parents()
     root = tmp_path / "inputs"
     holdout_source, plan = _inputs(root, parents)
     manifest = root / "plan.json"
     payload = json.loads(manifest.read_text())
-    payload["tomorrow"]["prediction_target"] = "next_close_gain_at_least_501_bps"
+    if conflict == "target":
+        payload["tomorrow"]["prediction_target"] = "next_close_gain_at_least_501_bps"
+    else:
+        # The same V2 model family once used local scores instead of probability percentiles.
+        payload["d25"]["registration_hash"] = CanonicalResearchHash(parents.values[1].registration)
     manifest.write_text(json.dumps(payload))
     access = _observe_outcome_reads(monkeypatch)
 
-    with pytest.raises(ValueError, match="terminal_prediction_target_differs_from_registration"):
+    with pytest.raises(ValueError, match=reason):
         _use_case(parents, holdout_source, TerminalConclusionPublisher(tmp_path / "out"), plan).execute()
 
     assert access.read_calls == [] and access.descriptors == []

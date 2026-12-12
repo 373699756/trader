@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+from trader.recommendation.domain.scoring.profile_identity import (
+    D25ScoreScale,
+    MODEL_RANK_SCORE_SCALES,
+    TOMORROW_PROBABILITY_SCORE_SCALE,
+    TomorrowScoreScale,
+)
 from trader.training.application.selection_execution import SelectionResearchExecution
 from trader.training.domain.evaluation.selection_experiment import SelectionExperimentResult
 from trader.training.domain.evaluation.selection_statistics import SelectionInference
@@ -10,9 +16,10 @@ from trader.training.domain.evaluation.selection_statistics import SelectionInfe
 def ProjectSelectionValidation(execution: SelectionResearchExecution) -> dict[str, object]:
     spec, report = execution.specification, execution.report
     tomorrow = spec.strategy == "tomorrow"
+    scale = TomorrowScoreScale(spec.profile_id) if tomorrow else D25ScoreScale(spec.profile_id)
     score = (
-        "target_probability_unrounded" if tomorrow else
-        "model_percentile_round_half_up_2dp" if spec.profile_id in {"v1", "v5"} else
+        "target_probability_unrounded" if scale == TOMORROW_PROBABILITY_SCORE_SCALE else
+        "model_percentile_round_half_up_2dp" if scale in MODEL_RANK_SCORE_SCALES else
         "risk_adjusted_local_score_round_half_up_2dp"
     )
     return {
@@ -42,6 +49,8 @@ def ProjectSelectionValidation(execution: SelectionResearchExecution) -> dict[st
             "pipeline_stages": list(spec.pipeline_stages),
             "population": "full_eligible_population",
             "score": score,
+            "candidate_score_scale": spec.registration.candidate_score_scale if spec.registration else None,
+            "control_score_scale": spec.registration.control_score_scale if spec.registration else None,
             "production_preselection": (
                 "eligible_probability_and_no_local_hard_veto" if tomorrow else
                 "eligible_probability_and_positive_cost_adjusted_utility"

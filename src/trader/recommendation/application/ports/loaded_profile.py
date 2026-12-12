@@ -9,12 +9,15 @@ from datetime import date
 from types import MappingProxyType
 from typing import Literal, Protocol
 
-from trader.recommendation.domain.candidate.composition import WEIGHTED_EVIDENCE_SCORE_SCALE
 from trader.recommendation.domain.market.models import FeatureSnapshot
 from trader.recommendation.domain.market.v5.features import ModelPriceVolumeSequence
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.outcomes.tomorrow_target import TOMORROW_CLOSE_GAIN_TARGET
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId, TOMORROW_PROBABILITY_SCORE_SCALE
+from trader.recommendation.domain.scoring.profile_identity import (
+    ScoringProfileId,
+    WEIGHTED_EVIDENCE_SCORE_SCALE,
+)
 from trader.recommendation.domain.scoring.residualization import ExposureContract
 from trader.training.domain.model_publication import HeadTrainingStatus, ModelPublicationIdentity
 
@@ -172,7 +175,7 @@ class ModelScoreBatch:
     def __post_init__(self) -> None:
         diagnostics = dict(self.diagnostics)
         prediction_codes = tuple(item.code for item in self.predictions)
-        forecasts_probability = self.score_scale == TOMORROW_PROBABILITY_SCORE_SCALE
+        forecasts_probability = _predicts_tomorrow_gain(self.prediction_target, self.score_model_id)
         if (
             not self.model_version
             or len(prediction_codes) != len(set(prediction_codes))
@@ -345,6 +348,16 @@ class ScoringHeadRuntimeStatus:
     training_label_cutoff: date | None = None
     prediction_inflight_count: int = 0
     prediction_target: PredictionTarget | None = None
+
+    @property
+    def predicts_tomorrow_gain(self) -> bool:
+        return _predicts_tomorrow_gain(self.prediction_target, self.model_id)
+
+
+def _predicts_tomorrow_gain(target: PredictionTarget | None, model_id: str | None) -> bool:
+    if target is not None:
+        return target.strategy is Strategy.TOMORROW
+    return model_id == TOMORROW_CLOSE_GAIN_TARGET
 
 
 @dataclass(frozen=True)

@@ -313,7 +313,7 @@ def _require_industry_coverage(
         raise ProfileTrainingOperationError("history_industry_coverage_insufficient")
     for anchors in (
         split.fitting_dates,
-        *((split.early_stopping_dates,) if source.algorithm in {"lightgbm", "tcn"} else ()),
+        *((split.early_stopping_dates,) if split.early_stopping_dates else ()),
         split.calibration_dates,
         split.validation_dates,
     ):

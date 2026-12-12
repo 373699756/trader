@@ -6,6 +6,8 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import lightgbm as lgb
+import numpy as np
 import pytest
 
 from tests.helpers.training.configuration import V1TrainingSettingsFixture
@@ -50,7 +52,7 @@ from trader.training.infra.d25.artifact import (
     D25ProbabilityArtifact, D25ProbabilityBinding, LoadD25ScoringProfile, StageD25Probability,
 )
 from trader.training.infra.d25.contracts import StandardD25Profile
-from trader.training.infra.d25.v3.probability import D25LogisticModel
+from trader.training.infra.d25.tree import D25TreeModel
 from trader.training.infra.d25.model_document import D25_MAXIMUM_METADATA_BYTES
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 
@@ -135,11 +137,16 @@ def test_production_observation_tracks_probability_changes_and_absence_without_r
     target = PredictionTarget(Strategy.D25, 100)
     features = profile.head_for_strategy(Strategy.D25).feature_manifest.names
     width = len(features)
+    tree = lgb.train(
+        {"objective": "lambdarank", "min_data_in_leaf": 1, "min_data_in_bin": 1, "num_threads": 1, "verbosity": -1},
+        lgb.Dataset(np.arange(4 * width).reshape(4, width).astype(float), label=[0, 1, 0, 1], group=[2, 2]),
+        num_boost_round=1,
+    )
     artifact = D25ProbabilityArtifact(
         "v3", D25ProbabilityBinding(target, utility.model_hash, utility.training_history_hash, utility.metadata_hash),
         features, (date(2026, 8, 1),), (date(2026, 8, 2),),
         ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 2, 1, 0.5, False),
-        (("银行", D25LogisticModel((0.0,) * width, (1.0,) * width, 0.0, (0.1,) * width)),),
+        (("", D25TreeModel(tree.model_to_string())),),
         D25ProbabilityAssessment((date(2026, 8, 3),), (), 0, 0, 0, 0, 2, 1, None, None),
         datetime(2026, 9, 10, tzinfo=ZoneInfo("Asia/Shanghai")),
     )

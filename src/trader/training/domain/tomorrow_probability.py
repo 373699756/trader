@@ -20,9 +20,9 @@ class TomorrowDiagnosticAssessment:
     rows: int
     positive_rows: int
     brier: float
-    hits: int
-    seats: int
-    unsettled: int
+    hits: int | None
+    seats: int | None
+    unsettled: int | None
     calibration_evidence: ProbabilityCalibration
     baseline_brier: float
 
@@ -32,9 +32,13 @@ class TomorrowDiagnosticAssessment:
             len(self.model_identity) != 64 or any(c not in "0123456789abcdef" for c in self.model_identity)
             or not self.fitting_dates or not self.calibration_dates or not self.assessment_dates
             or days != tuple(sorted(set(days)))
-            or any(type(n) is not int for n in (self.rows, self.positive_rows, self.hits, self.seats, self.unsettled))
+            or type(self.rows) is not int or type(self.positive_rows) is not int
             or self.rows < 1 or not 0 <= self.positive_rows <= self.rows or not isfinite(self.brier) or not 0 <= self.brier <= 1
             or not 0 <= self.baseline_brier <= 1
+        ):
+            raise ValueError("tomorrow_diagnostic_assessment_invalid")
+        if any(value is not None for value in (self.hits, self.seats, self.unsettled)) and (
+            type(self.hits) is not int or type(self.seats) is not int or type(self.unsettled) is not int
             or min(self.hits, self.unsettled) < 0 or self.hits + self.unsettled > self.seats
         ):
             raise ValueError("tomorrow_diagnostic_assessment_invalid")
@@ -85,16 +89,16 @@ class TomorrowProbabilityTrainingResult:
         return self.diagnostic.brier if self.diagnostic is not None else None
 
     @property
-    def assessment_hits(self) -> int:
-        return self.diagnostic.hits if self.diagnostic is not None else 0
+    def assessment_hits(self) -> int | None:
+        return self.diagnostic.hits if self.diagnostic is not None else None
 
     @property
-    def assessment_seats(self) -> int:
-        return self.diagnostic.seats if self.diagnostic is not None else 0
+    def assessment_seats(self) -> int | None:
+        return self.diagnostic.seats if self.diagnostic is not None else None
 
     @property
-    def assessment_unsettled(self) -> int:
-        return self.diagnostic.unsettled if self.diagnostic is not None else 0
+    def assessment_unsettled(self) -> int | None:
+        return self.diagnostic.unsettled if self.diagnostic is not None else None
 
 
 @dataclass(frozen=True, slots=True)

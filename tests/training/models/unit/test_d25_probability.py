@@ -28,7 +28,6 @@ from trader.training.infra.d25.calibration import (
 )
 from trader.training.infra.d25.labels import D25HitLabel, VerifiedD25Close
 from trader.training.infra.d25.artifact import (
-    BuildV1EventRankReplayCandidate,
     D25ProbabilityBinding,
     HasD25Probability,
     LoadD25ScoringProfile,
@@ -37,11 +36,12 @@ from trader.training.infra.d25.artifact import (
 )
 from trader.training.infra.d25.model_document import D25ModelDocument, EncodeD25MetadataDocument, EncodeD25ModelDocument
 from trader.training.infra.d25.training import (
-    D25IndustryFitRequest,
-    FitIndustryD25Probability,
+    D25EventFitRequest,
+    FitD25Probability,
 )
 from trader.training.infra.d25.v1.probability import FitV1D25Probability
 from trader.training.infra.d25.tree import D25TreeModel
+from trader.training.infra.d25.v1.model import D25LogisticModel
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.fitting_settings import LightGBMFittingParameters, RidgeFittingParameters
 from trader.training.infra.d25.v1.samples import LearnedRankCandidate, LearnedRankPendingDay, LearnedRankSampleIndex
@@ -55,6 +55,15 @@ _TARGET = PredictionTarget(Strategy.D25, 100)
 _OTHER = PredictionTarget(Strategy.D25, 150)
 _BINDING = D25ProbabilityBinding(_TARGET, "a" * 64, "b" * 64, "c" * 64)
 _CALENDAR = tuple(date(2024, 1, 1) + timedelta(days=index) for index in range(320))
+
+
+def test_partial_logistic_prediction_keeps_finite_peers_and_strict_assessment() -> None:
+    scores = np.array([np.nan, -np.inf, np.inf, 0.0, -1e4, 1e4])
+    probabilities = CalibratedD25Probabilities(scores, (0.0, 1.0), allow_missing=True)
+    assert np.isnan(probabilities[:3]).all()
+    assert probabilities[3:].tolist() == [0.5, 0.0, 1.0]
+    with pytest.raises(ValueError, match="prediction_nonfinite"):
+        CalibratedD25Probabilities(scores, (0.0, 1.0))
 
 
 def test_d25_exact_binary_label_requires_four_prices() -> None:
@@ -172,7 +181,7 @@ def test_v1_production_fit_builds_d25_probabilities_from_raw_history_rows(
         assert loaded.publications[0].quality.calibration.raw_slope is None
     assert projected["scoring_model_hash"] == loaded.heads[Strategy.D25].predictor.model_hash
     assert projected["probability_model_hash"] == result.probability.probability_hash
-    assert projected["ranking_source"] == "d25_event_lambdarank_raw_percentile"
+    assert projected["ranking_source"] == "local_score"
     d25_directory = model_root / "v1" / "d25"
     d25_directory.rename(model_root / (".v1.d25.replaced." + "a" * 32))
     repeated = run()
@@ -194,8 +203,8 @@ def test_v1_fixed_slope_matches_calibration_hit_rate(monkeypatch, slope: float) 
 
 
 @pytest.mark.parametrize("reverse_calibration", (False, True))
-def test_v1_binary_lambdarank_uses_mature_close_labels_and_reloads(
-    tmp_path: Path, monkeypatch, reverse_calibration: bool,
+def test_v1_logistic_uses_mature_close_labels_and_reloads(
+    tmp_path: Path, reverse_calibration: bool,
 ) -> None:
     settings = _settings()
     model_root = tmp_path / "models"
@@ -224,7 +233,7 @@ def test_v1_binary_lambdarank_uses_mature_close_labels_and_reloads(
             samples.add_day(LearnedRankPendingDay(day, position, candidates), include_t1=False, d25_target=_TARGET)
         model = FitV1D25Probability(
             samples, tmp_path / "matrices", split, settings, binding,
-            compute_threads=1, cancel_requested=lambda: False,
+            cancel_requested=lambda: False,
         )
     if reverse_calibration:
         assert model.calibration.slope == 1.0 and model.calibration.method == "fixed_negative"
@@ -246,29 +255,13 @@ def test_v1_binary_lambdarank_uses_mature_close_labels_and_reloads(
     loaded = LoadD25ScoringProfile(model_root, "v1", _TARGET)
     current = loaded.heads[Strategy.D25].predictor
     previous = utility.heads[Strategy.D25].predictor
-    inputs = (ModelInput("600000", (0.0,) * 10), ModelInput("600011", (11.0,) * 10))
+    inputs = (ModelInput("600005", (5.0,) * 10), ModelInput("600006", (6.0,) * 10))
     old = previous.predict(inputs)
-    from lightgbm import Booster
-
-    native = Booster.predict
-    calls = []
-
-    def counted(booster, *args, **kwargs):
-        calls.append(booster)
-        return native(booster, *args, **kwargs)
-
-    monkeypatch.setattr(Booster, "predict", counted)
     predictions = cast(tuple[ModelPrediction, ...], current.predict(inputs))
-    assert len(calls) == 2
-    event = calls[-1]
-    calls.clear()
-    replay = BuildV1EventRankReplayCandidate(loaded).heads[Strategy.D25].predictor
-    assert replay.model_hash == current.model_hash
-    assert replay.predict(()) == current.predict(()) == ()
-    assert tuple(replay.predict(inputs)) == predictions
-    assert calls == [event]
+    assert current.model_id == "learned_rank_and_l2_logistic"
+    assert current.predict(()) == ()
     with pytest.raises(ValueError, match="unique codes"):
-        replay.predict((inputs[0], inputs[0]))
+        current.predict((inputs[0], inputs[0]))
     probabilities = tuple(item.target_probability for item in predictions)
     if reverse_calibration:
         population = tuple(ModelInput(str(600000 + i), (float(i),) * 10) for i in range(12))
@@ -278,12 +271,8 @@ def test_v1_binary_lambdarank_uses_mature_close_labels_and_reloads(
     else:
         assert probabilities[0] is not None and 0 < probabilities[0] < 0.5
         assert probabilities[1] is not None and 0.5 < probabilities[1] < 1
-    tree = model.industry_models[0][1]
-    assert isinstance(tree, D25TreeModel)
-    ranks = Booster(model_str=tree.tree).predict(
-        np.asarray([item.alpha_features for item in inputs]), num_threads=1, raw_score=True,
-    )
-    assert tuple(item.rank_raw for item in predictions) == pytest.approx(ranks)
+    assert isinstance(model.industry_models[0][1], D25LogisticModel)
+    assert all(item.rank_raw is None for item in predictions)
     assert tuple(item.predicted_excess_return for item in predictions) == tuple(item.predicted_excess_return for item in old)
     assert current.model_hash != previous.model_hash
     with pytest.raises(ValueError, match="artifact_contract_mismatch"):
@@ -293,24 +282,54 @@ def test_v1_binary_lambdarank_uses_mature_close_labels_and_reloads(
         LoadD25ScoringProfile(model_root, "v1", _TARGET)
 
 
-@pytest.mark.parametrize("profile_id", ("v2", "v3", "v5"))
+def test_v3_ranker_groups_complete_days_across_industries_and_sql_batches(tmp_path: Path) -> None:
+    contract = StandardD25Profile("v3").heads[0]
+    width = len(contract.feature_positions)
+    split = BuildProductionDiagnosticDatePlan(
+        _CALENDAR, source_cutoff=_CALENDAR[-1], fit_sessions=2, early_stopping_sessions=20, history_sessions=61,
+    )
+    with SQLiteTrainingSampleIndex(
+        tmp_path / "samples.sqlite3", contract.feature_manifest.names,
+        sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture(matrix_memory_bytes=1),
+    ) as samples:
+        samples.add_final(
+            TrainingSample(
+                f"{600000 + i:06d}", day, "main", "A" if i % 2 else "B", 1e7,
+                (float(i),) * width, (None,) * 6, i % 2 if i < count else None,
+            )
+            for day, count in zip(split.fitting_dates, (257, 5), strict=True)
+            for i in reversed(range(count + 1))
+        )
+        samples.prepare_for_model_fitting(split)
+        with samples.d25_market_data(contract, "training", split.fitting_dates, lambda: None) as (data, groups):
+            assert groups == (257, 5)
+            assert data.features[:, 0].tolist() == [*range(257), *range(5)]
+            assert data.labels.tolist() == [int(value) % 2 for value in data.features[:, 0]]
+        with pytest.raises(ValueError, match="training_holdout_is_sealed"), samples.d25_market_data(
+            contract, "holdout", split.fitting_dates, lambda: None,
+        ):
+            pytest.fail("sealed data was opened")
+        assert not tuple(tmp_path.glob("sample-fit-*"))
+
+
+@pytest.mark.parametrize(("profile_id", "single_class"), (("v2", False), ("v3", False), ("v5", False), ("v3", True)))
 def test_d25_industry_models_fit_the_new_event_with_separate_utility_identity(
-    tmp_path: Path, profile_id: ScoringProfileId,
+    tmp_path: Path, profile_id: ScoringProfileId, single_class: bool,
 ) -> None:
     contract = StandardD25Profile(profile_id).heads[0]
     width = len(contract.feature_positions)
     split = BuildProductionDiagnosticDatePlan(
-        _CALENDAR, source_cutoff=_CALENDAR[-1], fit_sessions=10, early_stopping_sessions=0, history_sessions=61,
+        _CALENDAR, source_cutoff=_CALENDAR[-1], fit_sessions=10, early_stopping_sessions=20 if profile_id == "v3" else 0, history_sessions=61,
     )
     industry = "capco:J66货币金融服务"
     labels = (0,) * 8 + (1,) * 8
 
     parameters = {
         "v2": LightGBMFittingParameters(10, 0.1, 3, 7, 2, 8, 3, 63, 16, 7),
-        "v3": RidgeFittingParameters(10, 0.001),
+        "v3": RidgeFittingParameters(10, 0.001, LightGBMFittingParameters(10, 0.1, 3, 7, 2, 8, 3, 63, 16, 7)),
         "v5": TcnFittingParametersFixture(minimum_industry_training_rows=10, epochs=10),
     }[profile_id]
-    request = D25IndustryFitRequest(profile_id, contract, split, parameters, (industry,), 1, _BINDING)
+    request = D25EventFitRequest(profile_id, contract, split, parameters, (industry,), 1, _BINDING)
     if profile_id == "v5":
         pytest.importorskip("torch")
     from trader.training.infra.tcn.network import PreserveTcnRuntime
@@ -329,9 +348,10 @@ def test_d25_industry_models_fit_the_new_event_with_separate_utility_identity(
         samples.add_final(
             TrainingSample(
                 f"{600000 + position:06d}", day, "main", industry, 1e7,
-                (float(label * 2 - 1),) * width, (None,) * 6, 1 - label if day in split.calibration_dates else label,
+                (float(label * 2 - 1),) * width, (None,) * 6,
+                (0 if single_class else 1 - label) if day in split.calibration_dates else label,
             )
-            for day in (*split.fitting_dates, *split.calibration_dates, *split.validation_dates)
+            for day in (*split.fitting_dates, *split.early_stopping_dates, *split.calibration_dates, *split.validation_dates)
             for position, label in enumerate(labels)
         )
         samples.add_final((
@@ -342,13 +362,23 @@ def test_d25_industry_models_fit_the_new_event_with_separate_utility_identity(
         ))
         samples.prepare_for_model_fitting(split)
         with PreserveTcnRuntime():
-            artifact = FitIndustryD25Probability(samples, request, lambda: None, progress=updates.append)
+            if single_class:
+                with pytest.raises(D25ProbabilityCalibrationError, match="calibration_labels_insufficient"):
+                    FitD25Probability(samples, request, lambda: None, progress=updates.append)
+                assert [event.state for event in updates if event.stage == "model_calibration"] == ["started", "failed"]
+                assert not tuple(tmp_path.glob("sample-fit-*"))
+                return
+            artifact = FitD25Probability(samples, request, lambda: None, progress=updates.append)
         assert not tuple(tmp_path.glob("sample-fit-*"))
         with pytest.raises(InterruptedError, match="training_cancelled"):
-            FitIndustryD25Probability(samples, request, cancelled)
+            FitD25Probability(samples, request, cancelled)
         assert not tuple(tmp_path.glob("sample-fit-*"))
     assert (updates[-1].stage, updates[-1].state) == ("model_calibration", "completed")
     assert any(event.stage == "event_model_fit" and event.completed_units == 1 for event in updates)
+    if profile_id == "v3":
+        assert artifact.industry_models[0][0] == ""
+        assert isinstance(artifact.industry_models[0][1], D25TreeModel)
+        assert artifact.fitting_dates == (*split.fitting_dates, *split.early_stopping_dates)
     if profile_id == "v5":
         assert {event.fit_detail.epoch for event in updates if event.fit_detail and event.fit_detail.phase == "training"} == set(range(1, 11))
     profile_root = tmp_path / "models" / profile_id

@@ -1,4 +1,4 @@
-"""Rank a fixed complete population with the V1 D25 model capability."""
+"""Compute V1 probability and cost diagnostics over the fixed D25 population."""
 
 from __future__ import annotations
 
@@ -26,13 +26,13 @@ from trader.recommendation.domain.market.factors import PercentileReference, Rou
 from trader.recommendation.domain.market.models import FeatureSnapshot
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import LEARNED_RANK_SCORE_SCALE
+from trader.recommendation.domain.scoring.profile_identity import D25ScoreScale
 from trader.recommendation.domain.scoring.utility_scoring import PercentileRanks
 from trader.recommendation.domain.selection.execution_cost import ExecutionCostPolicy
 
 
 class LearnedRankScoringService:
-    """Keep rank percentiles independent of the existing local action/risk score."""
+    """Provide model admission diagnostics while D25 seats use local scores."""
 
     history_required_sessions = 251
 
@@ -52,6 +52,7 @@ class LearnedRankScoringService:
         self._predictor = cast(LearnedRankPredictorPort, self._head.predictor)
         self._strategy = strategy
         self._prediction_target = prediction_target
+        self._score_scale = D25ScoreScale(profile.profile_id, utility_only=prediction_target is None)
         self._cost_policy = cost_policy
         self._content_hash = content_hash
         self._monotonic = monotonic
@@ -68,7 +69,7 @@ class LearnedRankScoringService:
                 "completed_daily_251",
                 self._predictor.model_hash,
                 self._predictor.feature_ids,
-                LEARNED_RANK_SCORE_SCALE,
+                self._score_scale,
                 cost_policy,
             )
         )
@@ -164,12 +165,23 @@ class LearnedRankScoringService:
             self._cumulative_prediction_ms += self._prediction_ms
         if deadline is not None and self._monotonic() >= deadline:
             raise ModelScoringDeadlineError("learned_rank_deadline_exceeded")
-        if tuple(item.code for item in predictions) != population_codes or any(
-            item.rank_raw is None or self._prediction_target is not None and item.target_probability is None
-            for item in predictions
-        ):
-            raise ValueError("learned rank predictor returned an incomplete population")
-        ranks = PercentileRanks(tuple(cast(float, item.rank_raw) for item in predictions))
+        if tuple(item.code for item in predictions) != population_codes:
+            raise ValueError("V1 predictor returned an incomplete population")
+        # Keep the cost reference fixed even if individual Logistic predictions are missing.
+        eligible = tuple(
+            (feature, item)
+            for feature, item in zip(population, predictions, strict=True)
+            if self._prediction_target is None or (
+                item.target_probability is not None and not isinstance(item.target_probability, bool)
+                and 0.0 <= item.target_probability <= 1.0
+            )
+        )
+        signals = tuple(
+            item.target_probability if self._prediction_target is not None else item.rank_raw for _, item in eligible
+        )
+        if (population and not eligible) or any(value is None for value in signals):
+            raise ValueError("V1 predictor returned an incomplete population")
+        ranks = PercentileRanks(cast(tuple[float, ...], signals), scale=100.0)
         references = {
             board: PercentileReference(
                 tuple(
@@ -183,24 +195,24 @@ class LearnedRankScoringService:
             for board in {item.quote.board for item in population}
         }
         diagnostics: dict[str, ModelDiagnostics] = {}
-        for feature, prediction, rank in zip(population, predictions, ranks, strict=True):
+        for (feature, prediction), rank in zip(eligible, ranks, strict=True):
             cost = self._cost_policy.estimate(
                 references[feature.quote.board].rank(cast(float, feature.optional_value("qfq_amihud_20d")))
             )
             diagnostics[prediction.code] = ModelDiagnostics(
-                RoundScore(100.0 * rank),
+                RoundScore(rank),
                 prediction.predicted_excess_return * 100.0,
                 cost * 100.0,
                 (prediction.predicted_excess_return - cost) * 100.0,
                 target_probability=prediction.target_probability,
             )
         requested = frozenset(requested_codes)
-        selected = tuple(item for item in predictions if item.code in requested)
+        selected = tuple(item for _, item in eligible if item.code in requested)
         batch = ModelScoreBatch(
             self.model_version,
             {item.code: diagnostics[item.code] for item in selected},
             selected,
-            tuple(sorted(requested - set(population_codes))),
+            tuple(sorted(requested - diagnostics.keys())),
             cost_reference_version="learned-rank-cost:"
             + self._content_hash(
                 (
@@ -208,7 +220,7 @@ class LearnedRankScoringService:
                     tuple((item.quote.board.value, item.optional_value("qfq_amihud_20d")) for item in population),
                 )
             ),
-            score_scale=LEARNED_RANK_SCORE_SCALE,
+            score_scale=self._score_scale,
             score_model_id=self._predictor.model_id,
             score_contract_hash=self._contract_hash,
             production_authority=self._head.evidence.production_authority,
@@ -219,9 +231,9 @@ class LearnedRankScoringService:
                     self.model_version,
                     context.population_identity if context else "",
                     inputs,
-                    tuple(item.rank_raw for item in predictions),
+                    tuple((item.code, signal) for (_, item), signal in zip(eligible, signals, strict=True)),
                 )
-            ),
+            ) if self._prediction_target is None else None,
         )
         if deadline is not None and self._monotonic() >= deadline:
             raise ModelScoringDeadlineError("learned_rank_deadline_exceeded")
@@ -248,7 +260,7 @@ class LearnedRankScoringService:
             training_anchor=evidence.training_anchor,
             runtime_anchor=evidence.runtime_anchor,
             point_in_time_parity=evidence.point_in_time_parity,
-            score_scale=LEARNED_RANK_SCORE_SCALE,
+            score_scale=self._score_scale,
             production_authority=evidence.production_authority,
             prediction_target=self._prediction_target,
             training_label_cutoff=evidence.training_label_cutoff,

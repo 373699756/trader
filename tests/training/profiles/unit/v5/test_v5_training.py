@@ -133,7 +133,7 @@ def test_v5_d25_calibration_failure_writes_utility_and_keeps_existing_calibrated
     def reject_calibration(*_args, **_kwargs):
         raise D25ProbabilityCalibrationError("d25_probability_calibration_labels_insufficient")
 
-    monkeypatch.setattr("trader.training.infra.engine.FitIndustryD25Probability", reject_calibration)
+    monkeypatch.setattr("trader.training.infra.engine.FitD25Probability", reject_calibration)
     train_root = tmp_path / "train"
     contract = StandardD25Profile("v5")
     target = PredictionTarget(Strategy.D25, 100)

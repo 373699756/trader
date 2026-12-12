@@ -22,7 +22,9 @@ from trader.recommendation.application.pipeline.freeze_publish.snapshot_publishe
 from trader.recommendation.application.pipeline.local_score.model_router import ModelScoringRouter
 from trader.recommendation.application.pipeline.local_score.tomorrow_probability import TomorrowProbabilityCapability
 from trader.recommendation.application.ports.freeze_records import FreezeRecordConflictError, FreezeRecordUnavailableError
+from trader.recommendation.application.ports.scoring import TomorrowNativeInput
 from trader.recommendation.application.tomorrow_outcome_settlement import TomorrowOutcomeSettlementService
+from trader.recommendation.application.tomorrow.v1.plan import V1_TOMORROW_PLAN
 from trader.recommendation.application.tomorrow.v2.plan import V2_TOMORROW_PLAN
 from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
 from trader.recommendation.domain.market.models import Board, Evidence
@@ -32,8 +34,8 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.outcomes.tomorrow_target import TOMORROW_CLOSE_GAIN_TARGET
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import TOMORROW_PROBABILITY_SCORE_SCALE
-from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes
+from trader.recommendation.domain.scoring.profile_identity import TOMORROW_PROBABILITY_SCORE_SCALE, WEIGHTED_EVIDENCE_SCORE_SCALE
+from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes, CommittedRecordFromBytes
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords, _GROUPED_SCHEMA
 from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
 from trader.recommendation.infra.persistence.strategy_freeze_records import StrategyFreezeRecords
@@ -232,6 +234,50 @@ def test_scoring_uses_shared_probability_to_rank_without_a_net_return_gate(appli
     assert [item.final_score for item in ranked] == pytest.approx([30.0, 20.0, 10.0])
     assert all(item.model_diagnostics is None for item in ranked)
     assert dict(projection.local.input_versions)["prediction_target"] == TOMORROW_CLOSE_GAIN_TARGET
+
+
+def test_v1_local_order_keeps_probability_separate_through_formal_freeze(application_feature_factory):
+    class Predictor:
+        identity = "c" * 64
+
+        def predict_probabilities(self, rows):
+            assert len(rows) == 4
+            return (0, 0.8, 0.99, None)
+
+    close = EVALUATED_AT.replace(hour=15, minute=0)
+    features = []
+    for index, score in enumerate((93.0, 93.0, 81.0, 100.0)):
+        feature = _verified_feature(application_feature_factory(f"60000{index}", close))
+        features.append(replace(
+            feature, quote=replace(feature.quote, volume=1_000_000.0),
+            values={**feature.values, "entry_quality": score},
+            model_history_quality=ModelHistoryQuality("history_window_insufficient"),
+        ))
+    policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
+    weights = {
+        board: {name: float(name == "entry_quality") for name in components}
+        for board, components in policy.board_local_strategy_weights[Strategy.TOMORROW].items()
+    }
+    policy = replace(policy, board_local_strategy_weights={**policy.board_local_strategy_weights, Strategy.TOMORROW: weights})
+    capability = TomorrowProbabilityCapability(V1_TOMORROW_PLAN, Predictor(), PredictionTarget(Strategy.TOMORROW, 500))
+    scorer = ModelScoringRouter("v1", {Strategy.TOMORROW: capability})
+    closing = tuple(reversed(features))
+    native = TomorrowNativeInput(
+        trade_date=close.date(), phase="close_fallback", evaluated_at=close,
+        data_version="close-input", config_version="test-config", preselect_max_age_seconds=30, score_max_age_seconds=30,
+        market_features=closing, candidate_features=closing, requested_codes=tuple(item.quote.code for item in closing),
+    )
+    local = BuildScoredLocal(native, policy, sequence=1, runtime=ScoredProjectionInputs(model_scoring=scorer)).local
+    assert dict(local.input_versions)["score_scale"] == WEIGHTED_EVIDENCE_SCORE_SCALE
+    formal = CommittedFreezeRecord(replace(local, is_formal=True), close, "close_fallback")
+    restored = CommittedRecordFromBytes(CommittedRecordBytes(formal))
+    ranked = sorted((item for item in restored.freeze.items if item.selected), key=lambda item: item.rank)
+    assert [item.code for item in ranked] == ["600000", "600001", "600002"]
+    assert [item.target_probability for item in ranked] == [0.0, 0.8, 0.99]
+    assert [item.final_score for item in ranked] == [93.0, 93.0, 81.0]
+    assert all(item.final_score == item.local_score and item.model_diagnostics is None for item in ranked)
+    with pytest.raises(ValueError, match="valid seat probabilities"):
+        replace(local, items=tuple(replace(item, tomorrow_probability=None) for item in ranked))
 
 
 def test_close_allows_final_quote_compilation_but_rejects_late_company_evidence(application_feature_factory):

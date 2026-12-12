@@ -29,6 +29,15 @@ for (const quality of [action, null]) {
   assert.equal(message, "本地评分未达到观察线，未产生推荐或观察项");
 }
 
+const tomorrowLocal = {
+  strategy: "tomorrow", scoring_profile: "v1", prediction_target: { threshold_bps: 500 },
+  input_versions: { score_scale: "weighted_evidence_quality_0_100" },
+  selection_diagnostics: { empty_reason: "score_below_observation_floor", maximum_final_score: 70,
+    observation_floor: 72, executable_threshold: 78 },
+};
+assert.match(emptyRecommendationMessage(tomorrowLocal, 0, action), /最高分 70\.00，距离正式线 8\.00/);
+assert.match(emptyRecommendationMessage(tomorrowLocal, 0, null), /最高评分 70\.00，低于观察门槛 72\.00/);
+
 for (const [profile, scale] of [
   ["v1", "weighted_evidence_quality_0_100"],
   ["v2", "model_prediction_percentile_0_100"],

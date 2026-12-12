@@ -58,7 +58,7 @@ def test_ledger_fixture_builds_with_the_complete_configured_policy(tmp_path: Pat
     rows = [{
         "profile": profile, "columns": 11, "documentRefresh": True,
         **{name: True for name in ("ledgerVisible", "drawerVisible", "evidenceButton", "finiteLayout", "modelDistinct")},
-    } for profile in ("v2", "v1", "legacy")]
+    } for profile in ("v1", "v2", "v3", "v5", "tomorrow_v1", "legacy")]
     monkeypatch.setenv("TRADER_DIAGNOSTIC_CHROME", "fixture-browser")
     monkeypatch.setattr(company_ledger_browser, "LoadRuntimeSettings", load)
     monkeypatch.setattr(company_ledger_browser, "LoadStrategySettings", strategy)

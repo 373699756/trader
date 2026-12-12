@@ -24,6 +24,12 @@ from trader.recommendation.domain.scoring.company import (
     CompanyAdjustments,
     ScoreLedgerInput,
 )
+from trader.recommendation.domain.scoring.profile_identity import (
+    SCORING_PROFILE_IDS,
+    WEIGHTED_EVIDENCE_SCORE_SCALE,
+    D25ScoreScale,
+    TomorrowScoreScale,
+)
 from trader.infra.settings import LoadRuntimeSettings
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
 
@@ -83,16 +89,32 @@ def Main(arguments: list[str] | None = None) -> int:
         "review_outcome": "applied",
         "scores": {"local_score": ledger.local_score, "final_score": ledger.local_score, "ledger": ScoreLedgerPayload(ledger)},
     }
+    score_scales: dict[str, str] = {profile: D25ScoreScale(profile) for profile in SCORING_PROFILE_IDS}
+    score_scales["tomorrow_v1"] = TomorrowScoreScale("v1")
+    score_scales["legacy"] = WEIGHTED_EVIDENCE_SCORE_SCALE
     script = """
 const item = FIXTURE;
 const expected = item.scores.ledger;
 const results = [];
 (async () => {
-for (const profile of ['v2', 'v1', 'legacy']) {
-  const snapshot = {strategy: 'd25', input_versions: {score_scale: profile === 'v1' ? 'learned_rank_percentile_0_100' : 'weighted_evidence_quality_0_100'}};
+for (const [profile, score_scale] of Object.entries(SCORE_SCALES)) {
+  const tomorrow = profile === 'tomorrow_v1';
+  const snapshot = {strategy: tomorrow ? 'tomorrow' : 'd25', input_versions: {score_scale}};
   const current = JSON.parse(JSON.stringify(item));
-  if (profile === 'v1') current.scores.final_score = 97;
-  if (profile === 'legacy') delete current.scores.ledger;
+  if (profile === 'legacy') {
+    delete current.scores.ledger;
+  } else if (tomorrow) {
+    snapshot.scoring_profile = 'v1';
+    snapshot.prediction_target = {strategy: 'tomorrow', threshold_bps: 500};
+    snapshot.trade_date = '2026-10-27';
+    snapshot.observed_at = '2026-10-27T10:00:00+08:00';
+    current.scores.target_probability = 0;
+  } else {
+    snapshot.scoring_profile = profile;
+    snapshot.prediction_target = {strategy: 'd25', threshold_bps: 125};
+    current.scores.target_probability = 0.6432;
+    if (profile !== 'v1') current.scores.final_score = 97;
+  }
   const container = document.createElement('section');
   const table = TraderRender.currentTable(snapshot);
   container.innerHTML = `<table><colgroup>${table.columns}</colgroup><thead>${table.head}</thead><tbody>${TraderRender.tableRows([current], snapshot)}</tbody></table><article>${TraderRender.drawer(current, snapshot)}</article>`;
@@ -106,8 +128,12 @@ for (const profile of ['v2', 'v1', 'legacy']) {
     drawerVisible: profile === 'legacy' ? detail.includes('未保存加减分账本') : detail.includes('实际加分') && detail.includes('实际扣分'),
     evidenceButton: profile === 'legacy' || !!container.querySelector('[data-company-documents]'),
     finiteLayout: Array.from(container.querySelectorAll('.score-stack span')).every(element => element.getBoundingClientRect().width > 0 && element.scrollWidth <= element.clientWidth + 1),
-    modelDistinct: profile !== 'v1' || (scoreLabels.includes('模型 97.00')
-      && scoreLabels.includes(`本地 ${expected.local_score.toFixed(2)}`) && detail.includes('模型排序分'))});
+    modelDistinct: profile === 'legacy' || (scoreLabels.includes(tomorrow ? '盘中达标预估 0.00%' : '达标 64.32%')
+      && scoreLabels.includes(`本地 ${expected.local_score.toFixed(2)}`)
+      && (!tomorrow || detail.includes('席位按本地评分排序'))
+      && (snapshot.scoring_profile === 'v1'
+        ? scoreLabels.includes(`最终 ${expected.local_score.toFixed(2)}`) && detail.includes('最终评分')
+        : scoreLabels.includes('模型 97.00') && detail.includes('模型排序分')))});
 }
 const detailRoot = document.createElement('article');
 document.body.append(detailRoot);
@@ -145,7 +171,7 @@ results[0].documentRefresh = pending && restored && rejected.every(Boolean);
 const result = document.createElement('pre'); result.id = 'company-probe';
 result.textContent = JSON.stringify(results.map(({detail, ...rest}) => rest)); document.body.append(result);
 })();
-""".replace("FIXTURE", json.dumps(item, ensure_ascii=False))
+""".replace("FIXTURE", json.dumps(item, ensure_ascii=False)).replace("SCORE_SCALES", json.dumps(score_scales))
     html = (
         "<!doctype html><meta charset='utf-8'><title>Company ledger fixture</title>"
         f"<link rel='stylesheet' href='{(static / 'dashboard.css').as_uri()}'>"
@@ -179,7 +205,7 @@ result.textContent = JSON.stringify(results.map(({detail, ...rest}) => rest)); d
         rows = json.loads(unescape(match[1])) if match is not None else []
         passed = (
             completed.returncode == 0
-            and len(rows) == 3
+            and [row["profile"] for row in rows] == list(score_scales)
             and rows[0].get("documentRefresh") is True
             and all(
                 row["columns"] == 11

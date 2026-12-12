@@ -50,7 +50,6 @@ from trader.recommendation.application.ports.loaded_profile import (
     ModelScoringPort,
 )
 from trader.recommendation.application.ports.scoring import ScoredNativeInput
-from trader.recommendation.domain.candidate.composition import WEIGHTED_EVIDENCE_SCORE_SCALE
 from trader.recommendation.domain.candidate.filters import ApplyFilters, DefaultFilterRules
 from trader.recommendation.domain.evidence.pipeline import PipelineStage, PipelineStageSnapshot
 from trader.recommendation.domain.evidence.review import DeepSeekReview, ReviewOutcome
@@ -88,7 +87,12 @@ from trader.recommendation.domain.risk.scored_fusion import (
     SelectScoredReviewCandidates,
     ValidateScoredFreezeReviews,
 )
-from trader.recommendation.domain.scoring.profile_identity import MODEL_SELECTION_SCORE_SCALES, TOMORROW_PROBABILITY_SCORE_SCALE
+from trader.recommendation.domain.scoring.profile_identity import (
+    D25ScoreScale,
+    MODEL_SELECTION_SCORE_SCALES,
+    TomorrowScoreScale,
+    WEIGHTED_EVIDENCE_SCORE_SCALE,
+)
 from trader.recommendation.domain.selection.scored_selection import (
     ApplySelectionRisks,
     FilteredCandidateInputs,
@@ -236,7 +240,7 @@ def BuildScoredLocal(
     profile_status = model_scoring.status() if model_scoring is not None else None
     head_status = profile_status.heads.get(native_input.strategy) if profile_status is not None else None
     model_rank = head_status is not None and head_status.score_scale in MODEL_SELECTION_SCORE_SCALES
-    predicts_close_gain = head_status is not None and head_status.score_scale == TOMORROW_PROBABILITY_SCORE_SCALE
+    predicts_close_gain = head_status is not None and head_status.predicts_tomorrow_gain
     target = head_status.prediction_target if head_status is not None else None
     requires_close_event = predicts_close_gain or target is not None
     if runtime.quality_batch is None:
@@ -332,6 +336,13 @@ def BuildScoredLocal(
     ) and (
         model_batch is None or model_batch.production_authority
     )
+    if head_status is not None and requires_close_event:
+        expected_scale = (
+            TomorrowScoreScale(head_status.profile_id) if strategy is Strategy.TOMORROW
+            else D25ScoreScale(head_status.profile_id)
+        )
+        if head_status.score_scale != expected_scale or model_batch is None or model_batch.score_scale != expected_scale:
+            raise ValueError(f"{strategy.value}_ranking_source_mismatch")
     if model_rank and (model_batch is None or model_batch.score_scale not in MODEL_SELECTION_SCORE_SCALES):
         raise ValueError("model_rank_unavailable")
     if predicts_close_gain and prediction_inputs and model_batch is not None and not model_batch.diagnostics:
@@ -430,7 +441,7 @@ def BuildScoredLocal(
         native_input.evaluated_at,
         strategy,
     )
-    if model_rank or not production_authority:
+    if model_rank or predicts_close_gain or not production_authority:
         ranked = {
             item.code: replace(
                 item,
@@ -546,7 +557,7 @@ def BuildScoredLocal(
                 prediction_target=target,
                 scoring_profile=(
                     head_status.profile_id
-                    if strategy is Strategy.TOMORROW and target is not None and head_status is not None else None
+                    if predicts_close_gain and head_status is not None and (target is not None or not model_rank) else None
                 ),
             ),
         ),
@@ -765,7 +776,7 @@ def _scored_freeze(
     execution_versions: tuple[tuple[str, str], ...] = ()
     if not context.production_authority:
         execution_versions = (("production_authority", "false"), ("execution_mode", "shadow"))
-    elif context.score_scale in MODEL_SELECTION_SCORE_SCALES:
+    elif context.score_scale in MODEL_SELECTION_SCORE_SCALES or context.prediction_target is not None:
         execution_versions = (("production_authority", "true"), ("execution_mode", "production"))
     return ScoredFreeze(
         strategy=context.strategy,
@@ -791,7 +802,7 @@ def _scored_freeze(
                     "prediction_target",
                     context.prediction_target.identity
                     if context.prediction_target is not None
-                    else TOMORROW_CLOSE_GAIN_TARGET if context.score_scale == TOMORROW_PROBABILITY_SCORE_SCALE else None,
+                    else TOMORROW_CLOSE_GAIN_TARGET if context.score_model_id == TOMORROW_CLOSE_GAIN_TARGET else None,
                 ),
                 ("scoring_profile", context.scoring_profile),
                 (f"{context.strategy.value}_close_evidence", context.official_close_evidence),
@@ -806,7 +817,7 @@ def _scored_freeze(
         items=tuple(
             _freeze_item(
                 item,
-                strategy=context.strategy,
+                score_scale=context.score_scale,
                 review_eligible=item.code in epoch.review_candidate_codes,
                 model_diagnostics=(context.model_diagnostics or {}).get(item.code),
                 downside=downside_assessments[item.code],
@@ -825,7 +836,7 @@ def _scored_freeze(
 def _freeze_item(
     entry: ScoredFreezeEntry,
     *,
-    strategy: Strategy,
+    score_scale: str,
     review_eligible: bool,
     model_diagnostics: ModelDiagnostics | TomorrowProbability | None,
     downside: DownsideAssessment,
@@ -833,6 +844,11 @@ def _freeze_item(
     reason = entry.freeze_skip_reason or entry.action_reason or "not_selected"
     return FreezeItem(
         score_ledger=entry.score_ledger,
+        tomorrow_probability=(
+            model_diagnostics.probability
+            if isinstance(model_diagnostics, TomorrowProbability) and score_scale == WEIGHTED_EVIDENCE_SCORE_SCALE
+            else None
+        ),
         code=entry.code,
         action=entry.action,
         selected=entry.selected,
@@ -893,10 +909,7 @@ def _selection_diagnostics(
     policy = context.freeze_policy
     selected = tuple(item for item in epoch.entries if item.selected)
     maximum_final_score = max((item.score.final_score for item in epoch.entries), default=None)
-    maximum_action_score = (
-        max((item.score.local_score for item in epoch.entries), default=None)
-        if context.score_scale == TOMORROW_PROBABILITY_SCORE_SCALE else maximum_final_score
-    )
+    maximum_action_score = max((item.score.local_score for item in epoch.entries), default=None)
     observation_floor = max(0.0, policy.executable_threshold - policy.observation_margin)
     empty_reason = None
     if context.no_positive_model_utility:

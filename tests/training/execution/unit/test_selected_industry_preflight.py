@@ -42,6 +42,7 @@ from trader.training.infra.history.history_training_input import SQLiteHistoryTr
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.research.close_return.selection import CloseReturnResearchMode
 from trader.training.infra.selected_training import SelectedTrainingAdapter, SelectedTrainingRequest
+from trader.training.infra.tomorrow.settings import TomorrowAlgorithm
 from trader.training.infra.training_attempts import ReadTrainingAttempt
 
 _ROOT = Path(__file__).resolve().parents[4]
@@ -273,7 +274,7 @@ def test_tomorrow_can_read_the_published_prices_before_d25_checks_industry(tmp_p
         progress("v3", TrainingProgress("model_fit", "running", 0, 1, strategy=Strategy.TOMORROW))
         return tuple(TomorrowProbabilityProfileResult(
             prediction_targets.for_profile(profile, Strategy.TOMORROW), profile,
-            TomorrowProbabilityTrainingResult(history.snapshot_hash, "b" * 64, "lambdarank"),
+            TomorrowProbabilityTrainingResult(history.snapshot_hash, "b" * 64, TomorrowAlgorithm(profile)),
         ) for profile in profiles)
 
     def load(_now):
@@ -349,7 +350,7 @@ def test_attempt_write_failure_keeps_successful_training_result(tmp_path, monkey
         progress("v1", TrainingProgress("artifact_publish", "completed", 1, 1, strategy=Strategy.TOMORROW))
         return (TomorrowProbabilityProfileResult(
             prediction_targets.for_profile("v1", Strategy.TOMORROW), "v1",
-            TomorrowProbabilityTrainingResult(history.snapshot_hash, "b" * 64, "lambdarank"),
+            TomorrowProbabilityTrainingResult(history.snapshot_hash, "b" * 64, TomorrowAlgorithm("v1")),
         ),)
 
     monkeypatch.setattr(selected_training, "WriteTrainingAttempt", write_fails)
@@ -402,7 +403,7 @@ def test_selected_strategy_reads_only_its_own_inputs(tmp_path, strategy, sealed)
         progress("v1", TrainingProgress("model_fit", "running", 0, 1, strategy=Strategy.TOMORROW))
         return tuple(TomorrowProbabilityProfileResult(
             prediction_targets.for_profile(profile, Strategy.TOMORROW), profile,
-            TomorrowProbabilityTrainingResult(history.snapshot_hash, "b" * 64, "lambdarank"),
+            TomorrowProbabilityTrainingResult(history.snapshot_hash, "b" * 64, TomorrowAlgorithm(profile)),
         ) for profile in profiles)
 
     def load(_now):

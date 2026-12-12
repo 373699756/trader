@@ -13,8 +13,21 @@ from typing import Literal
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.recommendation.domain.evidence.pipeline import PIPELINE_STAGE_ORDER
 from trader.recommendation.domain.market.factors import RoundScore
-from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
-from trader.training.domain.evaluation.research_registration import CandidateResearchRegistration, ResearchNotReadyError
+from trader.recommendation.domain.scoring.profile_identity import (
+    D25ScoreScale,
+    LEARNED_RANK_SCORE_SCALE,
+    MODEL_PREDICTION_RANK_SCORE_SCALE,
+    MODEL_RANK_SCORE_SCALES,
+    SCORING_PROFILE_IDS,
+    TOMORROW_PROBABILITY_SCORE_SCALE,
+    ScoringProfileId,
+    TomorrowScoreScale,
+)
+from trader.training.domain.evaluation.research_registration import (
+    CandidateResearchRegistration,
+    ResearchNotReadyError,
+    ValidateDailyProbabilityRanks,
+)
 from trader.training.domain.evaluation.baseline import PopulationSpearman
 from trader.training.domain.evaluation.constrained_oracle import (
     ConstrainedOracle,
@@ -250,7 +263,8 @@ class PairedSelectionSpecification:
         object.__setattr__(
             self, "partition_hash", CanonicalDigest((self.date_split.content_hash, self.partition, dates))
         )
-        object.__setattr__(self, "content_hash", CanonicalDigest(self))
+        registration_hash = self.registration.content_hash if self.registration is not None else None
+        object.__setattr__(self, "content_hash", CanonicalDigest((self, registration_hash)))
 
 
 @dataclass(frozen=True)
@@ -531,6 +545,8 @@ def _validate_rows(
         raise ValueError("paired selection rows do not match the preregistered date set")
     if len({(row.trade_date, row.code) for row in rows}) != len(rows):
         raise ValueError("paired selection rows must be unique by date and code")
+    candidate_scale = registration.candidate_score_scale
+    control_scale = registration.control_score_scale
     for row in rows:
         if row.severe_loss != (row.mae_atr20 <= (-1.5 if specification.strategy == "tomorrow" else -2.5)):
             raise ValueError("selection severe-loss label must match strategy MAE/ATR20 units")
@@ -538,31 +554,49 @@ def _validate_rows(
         expected = ("t1",) if specification.strategy == "tomorrow" else (*_D25_HORIZONS, "predefined_exit")
         if targets != expected:
             raise ValueError("paired selection target evidence does not match the strategy")
-        for evidence in (row.profile_production, row.control_production):
-            _validate_production_evidence(specification, evidence)
-        if specification.strategy == "d25" and specification.profile_id == "v1":
-            for evidence, components in (
-                (row.profile_production, registration.candidate_components),
-                (row.control_production, registration.control_components),
-            ):
-                expected_hash = components[0].model_hash if evidence.ranking_score is not None else None
-                if evidence.event_rank_model_hash != expected_hash:
-                    raise ValueError("D25 V1 ranking must come from the registered event LambdaRank")
+        candidate, control = row.profile_production, row.control_production
+        _validate_production_evidence(
+            candidate, registration.strategy, candidate_scale, registration.candidate_components[0].model_hash,
+        )
+        _validate_production_evidence(
+            control, registration.strategy, control_scale, registration.control_components[0].model_hash,
+        )
+        if (
+            registration.changed_factor == "d25_probability_algorithm"
+            and candidate.predicted_net_excess_return is not None
+            and control.predicted_net_excess_return is not None
+        ):
+            if candidate.eligible != control.eligible:
+                raise ValueError("D25 probability comparison must use the same eligibility")
+            if candidate.predicted_net_excess_return != control.predicted_net_excess_return:
+                raise ValueError("D25 probability comparison must use the same cost-adjusted utility")
+    if candidate_scale == MODEL_PREDICTION_RANK_SCORE_SCALE:
+        ValidateDailyProbabilityRanks(
+            (row.trade_date, row.profile_production.target_probability, row.profile_production.ranking_score)
+            for row in rows
+        )
+    if control_scale == MODEL_PREDICTION_RANK_SCORE_SCALE:
+        ValidateDailyProbabilityRanks(
+            (row.trade_date, row.control_production.target_probability, row.control_production.ranking_score)
+            for row in rows
+        )
 
 
 def _validate_production_evidence(
-    specification: PairedSelectionSpecification, evidence: ProductionSelectionEvidence,
+    evidence: ProductionSelectionEvidence, strategy: SelectionStrategy, score_scale: str, event_model_hash: str,
 ) -> None:
-    if evidence.event_rank_model_hash is not None and (
-        specification.strategy != "d25" or specification.profile_id != "v1"
-    ):
-        raise ValueError("event rank model identity is exclusive to D25 V1")
-    if specification.strategy == "tomorrow":
+    if score_scale == LEARNED_RANK_SCORE_SCALE:
+        expected_hash = event_model_hash if evidence.ranking_score is not None else None
+        if evidence.event_rank_model_hash != expected_hash:
+            raise ValueError("D25 V3 ranking must come from the registered event LambdaRank")
+    elif evidence.event_rank_model_hash is not None:
+        raise ValueError("event rank model identity is exclusive to the D25 V3 LambdaRank model")
+    if strategy == "tomorrow":
         if evidence.ranking_score is not None or evidence.predicted_net_excess_return is not None:
-            raise ValueError("Tomorrow production evidence must use its target probability alone")
+            raise ValueError("Tomorrow production evidence cannot provide a separate model rank or utility")
         return
     has_prediction = evidence.target_probability is not None
-    requires_rank = specification.profile_id in {"v1", "v5"}
+    requires_rank = score_scale in MODEL_RANK_SCORE_SCALES
     if (evidence.predicted_net_excess_return is not None) != has_prediction or (
         (evidence.ranking_score is not None) != (has_prediction and requires_rank)
     ):
@@ -692,10 +726,13 @@ def _ranking_value(row: PairedSelectionRow, variant: SelectionExperimentVariant)
         if not _passes_model_gate(row, variant):
             return None
         evidence = _production_evidence(row, variant)
-        if variant.target == "tomorrow":
+        scale = (
+            TomorrowScoreScale(variant.profile_id) if variant.target == "tomorrow" else D25ScoreScale(variant.profile_id)
+        )
+        if scale == TOMORROW_PROBABILITY_SCORE_SCALE:
             probability = evidence.target_probability
             return probability * 100.0 if probability is not None else None
-        if variant.profile_id in {"v1", "v5"}:
+        if scale in MODEL_RANK_SCORE_SCALES:
             return evidence.ranking_score
         return RoundScore(row.rule_score)
     if variant.arm in {"rule_only", "rule_model_gate"}:

@@ -1,4 +1,4 @@
-"""Runtime feature and local-score ranking choices for the V2 D25 head."""
+"""Extended momentum features for the V2 D25 probability model."""
 
 from trader.recommendation.application.pipeline.local_score.model_scoring import CrossSectionalScoringPlan
 

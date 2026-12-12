@@ -29,6 +29,7 @@ from trader.recommendation.domain.scoring.profile_identity import (
     MODEL_RANK_SCORE_SCALES,
     SCORING_PROFILE_IDS,
     TOMORROW_PROBABILITY_SCORE_SCALE,
+    WEIGHTED_EVIDENCE_SCORE_SCALE,
 )
 
 FreezeStage = Literal["local", "hybrid"]
@@ -197,9 +198,21 @@ class FreezeItem:
     model_diagnostics: FreezeModelDiagnostics | None = None
     risk_details: tuple[FreezeRiskDisclosure, ...] = ()
     score_ledger: ScoreLedger | None = None
+    tomorrow_probability: float | None = None
+
+    @property
+    def target_probability(self) -> float | None:
+        if self.model_diagnostics is not None:
+            return self.model_diagnostics.target_probability
+        return self.tomorrow_probability
 
     def __post_init__(self) -> None:
         _require_code(self.code)
+        if self.tomorrow_probability is not None and (
+            self.model_diagnostics is not None or isinstance(self.tomorrow_probability, bool)
+            or not 0 <= self.tomorrow_probability <= 1
+        ):
+            raise ValueError("invalid Tomorrow probability on freeze item")
         _validate_optional_score(self.candidate_score, "candidate_score")
         _validate_score(self.local_score, "local_score")
         _validate_score(self.final_score, "final_score")
@@ -301,13 +314,25 @@ class ScoredFreeze:
         if target_identity is not None and (target is None or target.strategy is not self.strategy):
             raise ValueError("freeze prediction target is incompatible with the strategy")
         score_scale = model_versions.get("score_scale")
+        local_tomorrow = (
+            self.strategy is Strategy.TOMORROW and target is not None and score_scale == WEIGHTED_EVIDENCE_SCORE_SCALE
+        )
+        if local_tomorrow:
+            if (
+                model_versions.get("scoring_profile") != "v1"
+                or any(item.tomorrow_probability is None for item in selected)
+                or any(item.final_score != item.local_score for item in items)
+            ):
+                raise ValueError("Tomorrow local ranking requires V1 local scores and valid seat probabilities")
+        elif any(item.tomorrow_probability is not None for item in items):
+            raise ValueError("independent Tomorrow probabilities require local ranking")
         model_rank = score_scale in MODEL_RANK_SCORE_SCALES
         if model_rank:
             score_model_id = model_versions.get("score_model_id")
             is_learned_rank_model = score_model_id == "learned_rank" or (
                 self.strategy is Strategy.D25
                 and target is not None
-                and score_model_id == "learned_rank_and_lambdarank"
+                and score_model_id in {"learned_rank_and_lambdarank", "d25_industry_ridge_and_lambdarank"}
             )
             if (
                 (dict(versions).get("execution_mode"), dict(versions).get("production_authority"))
@@ -319,7 +344,7 @@ class ScoredFreeze:
                 )
             ):
                 raise ValueError("model rank freezes require a complete execution and model identity")
-        elif score_scale == TOMORROW_PROBABILITY_SCORE_SCALE:
+        elif score_scale == TOMORROW_PROBABILITY_SCORE_SCALE or local_tomorrow:
             if (
                 self.strategy is not Strategy.TOMORROW
                 or target is None
@@ -868,6 +893,8 @@ def _freeze_item_payload(item: FreezeItem) -> dict[str, _Json]:
     ]
     if item.model_diagnostics is not None:
         payload["model_diagnostics"] = _model_diagnostics_payload(item.model_diagnostics)
+    if item.tomorrow_probability is not None:
+        payload["tomorrow_probability"] = float(item.tomorrow_probability)
     return payload
 
 
@@ -908,7 +935,7 @@ def _model_diagnostics_payload(value: FreezeModelDiagnostics) -> dict[str, _Json
         "estimated_cost_pct": value.estimated_cost_pct,
         "predicted_net_excess_pct": value.predicted_net_excess_pct,
         "model_disagreement_pct": value.model_disagreement_pct,
-        **({"target_probability": value.target_probability} if value.target_probability is not None else {}),
+        **({"target_probability": float(value.target_probability)} if value.target_probability is not None else {}),
     }
 
 

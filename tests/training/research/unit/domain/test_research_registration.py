@@ -12,17 +12,19 @@ from tests.helpers.training.research.registrations import (
     CandidateRegistrationFixture, RegistrationPayloadFixture, StateRegistrationFixture,
 )
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-from trader.training.domain.evaluation.research_registration import ResearchParameter, ResearchStateRule, ResearchStrategy
+from trader.training.domain.evaluation.research_registration import ResearchModelFamily, ResearchParameter, ResearchStateRule, ResearchStrategy
 from trader.training.domain.evaluation.terminal_holdout import (
     EvaluateTerminalHoldout, TerminalHoldoutEvaluation, TerminalHoldoutRow,
 )
 from trader.training.infra.research.registration_codec import DecodeCandidateRegistration, DecodeStateRegistration
 
 
-@pytest.mark.parametrize("profile_id", ["v1", "v2", "v3", "v5"])
+@pytest.mark.parametrize("profile_id,family", [
+    ("v1", "logistic"), ("v2", "lightgbm"), ("v3", "lambdarank"), ("v5", "tcn"),
+])
 @pytest.mark.parametrize("strategy", ["tomorrow", "d25"])
 def test_all_profile_strategy_registrations_round_trip_without_changing_hash(
-    profile_id: ScoringProfileId, strategy: ResearchStrategy,
+    profile_id: ScoringProfileId, family: ResearchModelFamily, strategy: ResearchStrategy,
 ) -> None:
     registration = CandidateRegistrationFixture(profile_id, strategy, fit_dates=61 if profile_id == "v5" else 750)
     decoded = DecodeCandidateRegistration(RegistrationPayloadFixture(registration))
@@ -30,14 +32,50 @@ def test_all_profile_strategy_registrations_round_trip_without_changing_hash(
     assert decoded.content_hash == registration.content_hash
     assert decoded.profile_id == profile_id and decoded.strategy == strategy
     assert all(type(parameter.value) is float for parameter in decoded.parameters)
-    assert decoded.candidate_components[0].role == "target_probability"
-    if profile_id == "v1" and strategy == "d25":
-        assert tuple((item.role, item.family) for item in decoded.candidate_components) == (("target_probability", "lambdarank"), ("utility", "ridge"))
-    if profile_id == "v3":
-        assert decoded.candidate_components[0].family == "logistic"
+    probability, *utilities = decoded.candidate_components
+    assert (probability.role, probability.family) == ("target_probability", family)
+    if strategy == "tomorrow":
+        assert not utilities
+    else:
+        utility_family = "ridge" if profile_id in {"v1", "v3"} else family
+        assert [(item.role, item.family) for item in utilities] == [("utility", utility_family)]
     if profile_id == "v5":
         assert decoded.candidate_components[0].sequence_length == 60
         assert decoded.candidate_components[0].epochs == 10
+
+
+@pytest.mark.parametrize("profile_id,family", [("v1", "lambdarank"), ("v3", "logistic")])
+def test_tomorrow_registration_rejects_a_mismatched_event_model(
+    profile_id: ScoringProfileId, family: ResearchModelFamily,
+) -> None:
+    registration = CandidateRegistrationFixture(profile_id, "tomorrow")
+    wrong = replace(registration.candidate_components[0], family=family)
+    with pytest.raises(ValueError, match="research_profile_components_mismatch"):
+        replace(registration, candidate_components=(wrong,))
+    with pytest.raises(ValueError, match="research_profile_components_mismatch"):
+        replace(registration, control_components=(wrong,))
+
+
+@pytest.mark.parametrize("profile_id,family", [("v1", "lambdarank"), ("v3", "logistic")])
+def test_probability_comparison_requires_registration_and_an_identical_utility_model(
+    profile_id: ScoringProfileId, family: ResearchModelFamily,
+) -> None:
+    registration = CandidateRegistrationFixture(profile_id, "d25")
+    event, utility = registration.candidate_components
+    control = replace(event, family=family, model_hash="a" * 64)
+    with pytest.raises(ValueError, match="research_profile_components_mismatch"):
+        replace(registration, control_components=(control, utility))
+    comparison = replace(registration, changed_factor="d25_probability_algorithm", control_components=(control, utility))
+    assert DecodeCandidateRegistration(RegistrationPayloadFixture(comparison)) == comparison
+    assert comparison.content_hash != registration.content_hash
+    for components in (
+        (control, replace(utility, model_hash="b" * 64)),
+        (replace(control, feature_hash="f" * 64), utility),
+        (replace(control, model_hash=event.model_hash), utility),
+        registration.candidate_components,
+    ):
+        with pytest.raises(ValueError, match="research_probability_control_mismatch"):
+            replace(comparison, control_components=components)
 
 
 def test_registered_targets_have_a_canonical_strategy_identity() -> None:

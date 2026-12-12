@@ -33,7 +33,6 @@ from trader.recommendation.application.ports.loaded_profile import (
     ScoringHeadRuntimeStatus,
 )
 from trader.recommendation.application.runtime.schedule import ShanghaiNow
-from trader.recommendation.domain.candidate.composition import WEIGHTED_EVIDENCE_SCORE_SCALE
 from trader.recommendation.domain.candidate.filters import BoardForSnapshot
 from trader.recommendation.domain.market.factors import PercentileReference, RoundScore
 from trader.recommendation.domain.market.feature_contracts import (
@@ -45,7 +44,12 @@ from trader.recommendation.domain.market.feature_contracts import (
 from trader.recommendation.domain.market.models import Board, FeatureSnapshot, ModelIndustryReference
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import MODEL_PREDICTION_RANK_SCORE_SCALE, ScoringProfileId
+from trader.recommendation.domain.scoring.profile_identity import (
+    D25ScoreScale,
+    LEARNED_RANK_SCORE_SCALE,
+    MODEL_RANK_SCORE_SCALES,
+    ScoringProfileId,
+)
 from trader.recommendation.domain.scoring.residualization import ExposureContract, ResidualizeExposure
 from trader.recommendation.domain.scoring.utility_scoring import PercentileRanks
 from trader.recommendation.domain.selection.execution_cost import ExecutionCostPolicy
@@ -60,12 +64,11 @@ _TStage = TypeVar("_TStage")
 
 @dataclass(frozen=True)
 class CrossSectionalScoringPlan:
-    """Input requirements and ranking choice owned by a cross-sectional head."""
+    """Input requirements and execution choices for a cross-sectional head."""
 
     profile_id: ScoringProfileId
     supports_extended_momentum: bool = False
     sequence_eligible: Callable[[FeatureSnapshot], bool] | None = None
-    rank_predictions: bool = False
     parallel_industries: bool = False
 
 
@@ -290,6 +293,7 @@ class ProductionModelScoringService:
         self._strategy = strategy
         self._plan = plan
         self._prediction_target = prediction_target
+        self._score_scale = D25ScoreScale(plan.profile_id, utility_only=prediction_target is None)
         self._cost_policy = cost_policy
         self._predictor = predictor
         self._required_momentum_horizons = frozenset(
@@ -365,11 +369,7 @@ class ProductionModelScoringService:
             training_anchor=evidence.training_anchor,
             runtime_anchor=evidence.runtime_anchor,
             point_in_time_parity=evidence.point_in_time_parity,
-            score_scale=(
-                MODEL_PREDICTION_RANK_SCORE_SCALE
-                if self._plan.rank_predictions
-                else WEIGHTED_EVIDENCE_SCORE_SCALE
-            ),
+            score_scale=self._score_scale,
             production_authority=evidence.production_authority,
             prediction_target=self._prediction_target,
         )
@@ -633,7 +633,7 @@ class ProductionModelScoringService:
             costs,
             missing_codes,
             cost_reference.version,
-            ranked=self._plan.rank_predictions,
+            score_scale=self._score_scale,
             production_authority=self._evidence.production_authority,
             prediction_target=self._prediction_target,
         )
@@ -784,29 +784,32 @@ def _score_predictions(
     missing_codes: tuple[str, ...],
     cost_reference_version: str,
     *,
-    ranked: bool = False,
+    score_scale: str,
     production_authority: bool = True,
     prediction_target: PredictionTarget | None = None,
 ) -> ModelScoreBatch:
     if prediction_target is not None and any(item.target_probability is None for item in predictions):
         raise ValueError("D25 prediction is missing its configured target probability")
-    signals = tuple(
-        item.target_probability if item.target_probability is not None else item.predicted_excess_return
-        for item in predictions
-    )
+    if score_scale == LEARNED_RANK_SCORE_SCALE:
+        if any(item.rank_raw is None for item in predictions):
+            raise ValueError("D25 event rank prediction is missing its raw score")
+        signals = tuple(cast(float, item.rank_raw) for item in predictions)
+    elif prediction_target is not None:
+        signals = tuple(cast(float, item.target_probability) for item in predictions)
+    else:
+        signals = tuple(item.predicted_excess_return for item in predictions)
     score_identity = (
         {
-            "score_scale": MODEL_PREDICTION_RANK_SCORE_SCALE,
             "score_model_id": model_version.split(":", 1)[0],
             "score_contract_hash": hashlib.sha256(
-                repr(("v5_model_prediction_rank", model_version)).encode()
+                repr((score_scale, model_version)).encode()
             ).hexdigest(),
             "rank_population_version": "model-prediction-population:"
             + hashlib.sha256(
                 repr(tuple((item.code, signal) for item, signal in zip(predictions, signals, strict=True))).encode()
             ).hexdigest(),
         }
-        if ranked
+        if score_scale in MODEL_RANK_SCORE_SCALES
         else {}
     )
     if not predictions:
@@ -816,6 +819,7 @@ def _score_predictions(
             (),
             missing_codes,
             cost_reference_version,
+            score_scale=score_scale,
             production_authority=production_authority,
             prediction_target=prediction_target,
             **score_identity,
@@ -823,7 +827,7 @@ def _score_predictions(
     utilities = tuple(
         prediction.predicted_excess_return - cost for prediction, cost in zip(predictions, costs, strict=True)
     )
-    prediction_scores = _relative_prediction_scores(signals)
+    prediction_scores = PercentileRanks(signals, scale=100.0)
     diagnostics: dict[str, ModelDiagnostics] = {}
     for prediction, cost, utility, score in zip(
         predictions,
@@ -849,6 +853,7 @@ def _score_predictions(
         predictions,
         missing_codes,
         cost_reference_version,
+        score_scale=score_scale,
         production_authority=production_authority,
         prediction_target=prediction_target,
         **score_identity,
@@ -960,10 +965,6 @@ def _fact_revisions(
         )
         for fact_id in required_fact_ids
     )
-
-
-def _relative_prediction_scores(values: tuple[float, ...]) -> tuple[float, ...]:
-    return tuple(100.0 * rank for rank in PercentileRanks(values))
 
 
 def _model_feature_vector(

@@ -30,11 +30,11 @@ from trader.training.infra.d25.model_document import (
 )
 from trader.training.infra.d25.tree import D25TreeModel
 from trader.training.infra.d25.v1.model import ALGORITHM as V1_ALGORITHM
-from trader.training.infra.d25.v1.model import DecodeD25Ranker, LoadD25RankerScorer
+from trader.training.infra.d25.v1.model import D25LogisticModel, DecodeD25Logistic, LoadD25LogisticScorer
 from trader.training.infra.d25.v2.probability import ALGORITHM as V2_ALGORITHM
 from trader.training.infra.d25.v2.probability import DecodeD25Classifier, LoadD25ClassifierScorer
 from trader.training.infra.d25.v3.probability import ALGORITHM as V3_ALGORITHM
-from trader.training.infra.d25.v3.probability import D25LogisticModel, DecodeD25Logistic, LoadD25LogisticScorer
+from trader.training.infra.d25.v3.probability import DecodeD25Ranker, LoadD25RankerScorer
 from trader.training.infra.d25.v5.probability import ALGORITHM as V5_ALGORITHM
 from trader.training.infra.d25.v5.probability import D25TcnModel, DecodeD25Tcn, EncodeD25Tcn, LoadD25TcnScorer
 from trader.training.infra.implementation_identity import LaneTrainingImplementationIdentity
@@ -123,9 +123,13 @@ class _D25Predictor:
 
     @property
     def industry_ids(self) -> tuple[str, ...]:
+        if self.profile_id == "v3" and isinstance(self.utility, TrainedHeadPredictor):
+            return self.utility.industry_ids
         return tuple(sorted(self.models))
 
     def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
+        if isinstance(self.utility, LearnedRankPredictor):
+            return self._with_events(inputs, self.utility.predict_utility(inputs))
         return self._with_events(inputs, self.utility.predict(inputs))
 
     def _with_events(
@@ -133,7 +137,7 @@ class _D25Predictor:
     ) -> tuple[ModelPrediction, ...]:
         grouped: dict[str, list[ModelInput]] = {}
         for item in inputs:
-            industry = "" if self.profile_id == "v1" else item.industry
+            industry = "" if self.profile_id in {"v1", "v3"} else item.industry
             if industry in self.models:
                 grouped.setdefault(industry, []).append(item)
         event_scores: dict[str, tuple[float, float]] = {}
@@ -142,8 +146,12 @@ class _D25Predictor:
             for start in range(0, len(selected), 256):
                 batch = selected[start : start + 256]
                 scores = model(batch)
-                probabilities = CalibratedD25Probabilities(scores, self.artifact.calibration.weights)
+                probabilities = CalibratedD25Probabilities(
+                    scores, self.artifact.calibration.weights, allow_missing=self.profile_id == "v1",
+                )
                 for item, score, probability in zip(batch, scores, probabilities, strict=True):
+                    if self.profile_id == "v1" and not 0.0 <= probability <= 1.0:
+                        continue
                     event_scores[item.code] = float(score), float(probability)
         combined: list[ModelPrediction] = []
         for prediction in predictions:
@@ -153,27 +161,10 @@ class _D25Predictor:
                 continue
             score, probability = event
             combined.append(replace(
-                prediction, rank_raw=score if self.profile_id == "v1" else prediction.rank_raw,
+                prediction, rank_raw=score if self.profile_id == "v3" else None,
                 target_probability=probability,
             ))
         return tuple(combined)
-
-
-class _V1EventRankReplayPredictor(_D25Predictor):
-    def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
-        if not isinstance(self.utility, LearnedRankPredictor):
-            raise ValueError("v1_event_rank_replay_requires_learned_rank_utility")
-        return self._with_events(inputs, self.utility.predict_utility(inputs))
-
-
-def BuildV1EventRankReplayCandidate(profile: LoadedScoringProfile) -> LoadedScoringProfile:
-    """Opt-in offline replay that omits the discarded independent return rank."""
-    head = profile.heads[Strategy.D25]
-    current = head.predictor
-    if profile.profile_id != "v1" or not isinstance(current, _D25Predictor):
-        raise ValueError("v1_event_rank_replay_requires_published_d25_v1")
-    candidate = _V1EventRankReplayPredictor(current.utility, current.artifact, current.probability_hash, current.models)
-    return replace(profile, heads={**profile.heads, Strategy.D25: replace(head, predictor=candidate)})
 
 
 def StageD25Probability(model_directory: Path, artifact: D25ProbabilityArtifact) -> str:
@@ -272,14 +263,14 @@ def LoadD25ScoringProfile(
         artifact, identity = _read_probability(documents, profile, features, binding)
     except ValueError as exc:
         raise D25ProbabilityModelInvalidError(str(exc)) from exc
-    if isinstance(utility, TrainedHeadPredictor) and any(
+    if profile != "v3" and isinstance(utility, TrainedHeadPredictor) and any(
         industry not in utility.industry_ids for industry, _model in artifact.industry_models
     ):
         raise D25ProbabilityModelInvalidError("d25_probability_utility_industry_mismatch")
     models: dict[str, Callable[[Sequence[ModelInput]], np.ndarray]] = {}
     for industry, model in artifact.industry_models:
         if isinstance(model, D25TreeModel):
-            load = LoadD25RankerScorer if artifact.profile == "v1" else LoadD25ClassifierScorer
+            load = LoadD25RankerScorer if artifact.profile == "v3" else LoadD25ClassifierScorer
             models[industry] = load(model, len(artifact.features))
         elif isinstance(model, D25LogisticModel):
             models[industry] = LoadD25LogisticScorer(model)
@@ -391,7 +382,7 @@ def _decode(
             raise ValueError("d25_probability_model_invalid")
         parsed.append((row[0], _decode_model(row[1], profile, len(features))))
     industries = tuple(key for key, _ in parsed)
-    if industries != tuple(sorted(set(industries))) or (industries != ("",) if profile == "v1" else "" in industries):
+    if industries != tuple(sorted(set(industries))) or (industries != ("",) if profile in {"v1", "v3"} else "" in industries):
         raise ValueError("d25_probability_industries_invalid")
     assessment = _assessment(doc["assessment"])
     if calibration[-1] >= assessment.validation_dates[0]:
@@ -403,7 +394,7 @@ def _decode(
 
 def _decode_model(value: object, profile: ScoringProfileId, width: int) -> D25Model:
     decoders: dict[ScoringProfileId, Callable[[object, int], D25Model]] = {
-        "v1": DecodeD25Ranker, "v2": DecodeD25Classifier, "v3": DecodeD25Logistic, "v5": DecodeD25Tcn,
+        "v1": DecodeD25Logistic, "v2": DecodeD25Classifier, "v3": DecodeD25Ranker, "v5": DecodeD25Tcn,
     }
     return decoders[profile](value, width)
 

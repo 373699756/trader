@@ -3,6 +3,9 @@
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import lightgbm as lgb
+import numpy as np
+
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.tomorrow_probability import TomorrowDiagnosticAssessment
@@ -10,7 +13,6 @@ from trader.training.domain.probability_calibration import ProbabilityCalibratio
 from trader.training.infra.tomorrow.artifact import TomorrowProbabilityArtifact, TomorrowFeatureNames
 from trader.training.infra.tomorrow.dates import PRODUCTION_CALIBRATION_DAYS, TomorrowWindows
 from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
-from trader.training.infra.tomorrow.v3.model import LogisticTomorrowModel
 
 
 def TomorrowV3ArtifactFixture(project_root: Path) -> TomorrowProbabilityArtifact:
@@ -20,16 +22,29 @@ def TomorrowV3ArtifactFixture(project_root: Path) -> TomorrowProbabilityArtifact
     assess_begin = len(days) - windows.assessment
     diag_cal_end = assess_begin - windows.embargo
     diag_cal_begin = diag_cal_end - windows.calibration
-    production_fit_end = len(days) - PRODUCTION_CALIBRATION_DAYS - windows.embargo
-    width = len(TomorrowFeatureNames("v3"))
+    diag_early_end = diag_cal_begin - windows.embargo
+    production_early_end = len(days) - PRODUCTION_CALIBRATION_DAYS - windows.embargo
+    production_fit_end = production_early_end - windows.early - windows.embargo
+    names = TomorrowFeatureNames("v3")
+    tree = lgb.train(
+        {"objective": "lambdarank", "min_data_in_leaf": 1, "min_data_in_bin": 1, "num_threads": 1, "verbosity": -1},
+        lgb.Dataset(
+            np.arange(4 * len(names), dtype=float).reshape(4, len(names)),
+            label=[0, 1, 0, 1], group=[2, 2], feature_name=list(names),
+        ),
+        num_boost_round=1,
+    )
     calibration = ProbabilityCalibration("fitted", 1.0, 0., 1.0, 2, 1, 0.5, False)
     return TomorrowProbabilityArtifact(
         "v3", PredictionTarget(Strategy.TOMORROW, 500), "a" * 64, settings.identity,
         days[production_fit_end - windows.fitting:production_fit_end], days[-PRODUCTION_CALIBRATION_DAYS:],
-        calibration, LogisticTomorrowModel(0., (0.1,) * width, (0.,) * width, (1.,) * width), None,
+        calibration, None, tree.model_to_string(),
         source_cutoff=days[-1] + timedelta(days=1), trained_at=datetime(2026, 1, 1, tzinfo=timezone(timedelta(hours=8))),
-        fit_settings_hash=settings.fitting_identity, early_stopping_dates=(), diagnostic=TomorrowDiagnosticAssessment(
-            "d" * 64, days[:windows.fitting], (), days[diag_cal_begin:diag_cal_end], days[assess_begin:], 1, 0, 0.2, 0, 1, 0,
+        fit_settings_hash=settings.fitting_identity,
+        early_stopping_dates=days[production_early_end - windows.early:production_early_end],
+        diagnostic=TomorrowDiagnosticAssessment(
+            "d" * 64, days[:windows.fitting], days[diag_early_end - windows.early:diag_early_end],
+            days[diag_cal_begin:diag_cal_end], days[assess_begin:], 1, 0, 0.2, 0, 1, 0,
             calibration, 0.25,
         ),
     )

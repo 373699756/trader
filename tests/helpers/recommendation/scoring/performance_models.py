@@ -34,8 +34,16 @@ class _Predictor:
 
 
 class _D25FixturePredictor(_Predictor):
+    def __init__(self, base):
+        super().__init__(base)
+        if self.profile_id == "v3":
+            self.model_id = "d25_industry_ridge_and_lambdarank"
+
     def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
-        return tuple(replace(item, target_probability=0.75) for item in super().predict(inputs))
+        return tuple(
+            replace(item, rank_raw=source.alpha_features[0] if self.profile_id == "v3" else None, target_probability=0.75)
+            for item, source in zip(super().predict(inputs), inputs, strict=True)
+        )
 
 
 class _TomorrowFixturePredictor:

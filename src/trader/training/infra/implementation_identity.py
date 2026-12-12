@@ -31,6 +31,7 @@ _D25 = (
     "training/infra/d25/calibration.py", "training/infra/d25/labels.py", "training/infra/d25/model_document.py",
 )
 _D25_STANDARD = (
+    "training/domain/profile_training.py", "training/application/profile_training.py",
     "recommendation/domain/market/feature_contracts.py", "recommendation/domain/scoring/residualization.py",
     "training/domain/final_fit.py", "training/domain/label_benchmark.py", "training/domain/production_diagnostic_dates.py",
     "training/infra/d25/training.py", "training/infra/engine.py", "training/infra/model_fitting.py",
@@ -39,7 +40,7 @@ _D25_STANDARD = (
     "training/infra/sample_schema.py", "training/infra/sample_sequences.py", "training/infra/training_contract.py",
     "training/infra/training_settings.py",
 )
-_RANKING = ("training/domain/v1/learned_rank.py", "training/infra/learned_rank_settings.py", "training/infra/ranking.py")
+_V1_SETTINGS = ("training/domain/v1/learned_rank.py", "training/infra/learned_rank_settings.py")
 _TCN = (
     "training/infra/price_volume.py", "recommendation/domain/market/v5/features.py",
     "training/infra/tcn/binary_fitting.py", "training/infra/tcn/configuration.py", "training/infra/tcn/manifest.py",
@@ -65,7 +66,7 @@ def LaneTrainingImplementationIdentity(strategy: Strategy, profile: ScoringProfi
     dependencies = list(_SHARED_INPUT)
     if strategy is Strategy.TOMORROW:
         dependencies.extend(_TOMORROW)
-        if profile in {"v1", "v2"}:
+        if profile in {"v2", "v3"}:
             dependencies.append("training/infra/tomorrow/tree.py")
     else:
         dependencies.extend(_D25)
@@ -81,11 +82,13 @@ def LaneTrainingImplementationIdentity(strategy: Strategy, profile: ScoringProfi
         else:
             dependencies.extend(_D25_STANDARD)
     if profile == "v1":
-        dependencies.extend(_RANKING)
+        dependencies.extend(_V1_SETTINGS)
     else:
         dependencies.append("training/infra/fitting_settings.py")
-    if strategy is Strategy.D25 and profile in {"v1", "v2"}:
+    if strategy is Strategy.D25 and profile in {"v2", "v3"}:
         dependencies.append("training/infra/d25/tree.py")
+    if profile == "v3" or (strategy is Strategy.D25 and profile == "v1"):
+        dependencies.append("training/infra/ranking.py")
     if profile == "v5":
         dependencies.extend(_TCN)
         if strategy is Strategy.D25:

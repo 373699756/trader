@@ -23,7 +23,9 @@ from trader.recommendation.domain.market.tomorrow_probability import (
 from trader.recommendation.domain.market.v5.features import SEQUENCE_CONTRACT
 from trader.recommendation.domain.outcomes.prediction_target import ParsePredictionTargetIdentity, PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.recommendation.domain.scoring.profile_identity import (
+    TOMORROW_PROBABILITY_SCORE_SCALE, ScoringProfileId, TomorrowScoreScale,
+)
 from trader.training.domain.model_publication import ModelPublicationIdentity
 from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.probability_calibration import ProbabilityCalibration
@@ -33,11 +35,11 @@ from trader.training.infra.model_bundles.profile_publication import ProfilePubli
 from trader.training.infra.tcn.settings import TCN_NETWORK_CONTRACT
 from trader.training.infra.tcn.tensors import DecodeTcnNetwork
 from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings, TomorrowAlgorithm, TomorrowFitSettings
-from trader.training.infra.tomorrow.dates import PRODUCTION_CALIBRATION_DAYS, TomorrowWindows
+from trader.training.infra.tomorrow.dates import PRODUCTION_CALIBRATION_DAYS, TomorrowEarlyStoppingDays, TomorrowWindows
 from trader.training.infra.tomorrow.tree import TomorrowTreeScores
-from trader.training.infra.tomorrow.v1.model import LoadTomorrowRanker
+from trader.training.infra.tomorrow.v1.model import LogisticTomorrowModel, TomorrowLogisticScores
 from trader.training.infra.tomorrow.v2.model import LoadTomorrowClassifier
-from trader.training.infra.tomorrow.v3.model import LogisticTomorrowModel, TomorrowLogisticScores
+from trader.training.infra.tomorrow.v3.model import LoadTomorrowRanker
 from trader.training.infra.tomorrow.v5.model import LoadTomorrowNetwork, TomorrowTcnModel
 
 if TYPE_CHECKING:
@@ -108,10 +110,12 @@ class TomorrowProbabilityArtifact:
             or len(self.fitting_dates) != len(self.diagnostic.fitting_dates)
             or len(self.calibration_dates) != PRODUCTION_CALIBRATION_DAYS
             or self.diagnostic.assessment_dates[-1] != self.calibration_dates[-1]
+            or len(self.early_stopping_dates) != TomorrowEarlyStoppingDays(self.profile)
             or len(self.early_stopping_dates) != len(self.diagnostic.early_stopping_dates)
+            or not _seat_counts_match_profile(self.profile, self.diagnostic)
             or self.source_cutoff <= self.calibration_dates[-1] or self.trained_at.utcoffset() is None
-            or (self.logistic is not None) != (self.profile == "v3")
-            or (self.lightgbm is not None) != (self.profile in {"v1", "v2"})
+            or (self.logistic is not None) != (self.profile == "v1")
+            or (self.lightgbm is not None) != (self.profile in {"v2", "v3"})
             or (self.tcn is not None) != (self.profile == "v5")
             or self.lightgbm == ""
         ):
@@ -139,9 +143,12 @@ class LoadedTomorrowProbabilityModel:
         )
 
     def predict_probability(self, features: tuple[float, ...]) -> float:
-        return self.predict_probabilities((features,))[0]
+        probability = self.predict_probabilities((features,))[0]
+        if probability is None:
+            raise ValueError("tomorrow_prediction_invalid")
+        return probability
 
-    def predict_probabilities(self, rows: tuple[tuple[float, ...], ...]) -> tuple[float, ...]:
+    def predict_probabilities(self, rows: tuple[tuple[float, ...], ...]) -> tuple[float | None, ...]:
         if not rows:
             return ()
         width = len(TomorrowFeatureNames(self.artifact.profile))
@@ -164,9 +171,19 @@ class LoadedTomorrowProbabilityModel:
             scores = TomorrowTreeScores(self.booster, matrix)
         calibration = self.artifact.calibration_evidence
         logits = calibration.intercept + calibration.slope * scores
-        if len(logits) != len(rows) or not np.all(np.isfinite(logits)):
+        if logits.shape != (len(rows),):
             raise ValueError("tomorrow_prediction_invalid")
-        return tuple(float(value) for value in np.exp(-np.logaddexp(0.0, -logits)))
+        finite = np.isfinite(logits)
+        if np.all(finite):
+            return tuple(float(value) for value in np.exp(-np.logaddexp(0.0, -logits)))
+        if self.artifact.profile != "v1":
+            raise ValueError("tomorrow_prediction_invalid")
+        # Preserve the original indices. Infinite logits cannot stand in for 0% or 100%.
+        probabilities: list[float | None] = [None] * len(rows)
+        values = np.exp(-np.logaddexp(0.0, -logits[finite]))
+        for index, value in zip(np.flatnonzero(finite), values, strict=True):
+            probabilities[index] = float(value)
+        return tuple(probabilities)
 
 
 def _document(artifact: TomorrowProbabilityArtifact) -> dict[str, object]:
@@ -245,7 +262,7 @@ def LoadTomorrowProbabilityModel(
         return None
     model_text, metadata_text = pair
     assert model_text is not None
-    metadata, identity, published_target = _parse_metadata(metadata_text, profile)
+    metadata, identity, published_target, diagnostic = _parse_metadata(metadata_text, profile)
     source = _verified_document(model_text, metadata, identity)
     if target != published_target:
         return None
@@ -273,12 +290,12 @@ def LoadTomorrowProbabilityModel(
         lightgbm=tree,
         tcn=None if source["tcn"] is None else _decode_tcn(source["tcn"]),
         fit_settings_hash=contract.fit_settings_hash,
-        early_stopping_dates=_dates(source["early_stopping_dates"]), diagnostic=_diagnostic(source["diagnostic"]),
+        early_stopping_dates=_dates(source["early_stopping_dates"]), diagnostic=diagnostic,
         trained_at=_trained_at(source["trained_at"]), source_cutoff=_source_cutoff(source["source_cutoff"]),
     )
     windows = TomorrowWindows(settings)
     if (
-        len(artifact.fitting_dates) != windows.fitting or len(artifact.early_stopping_dates) != windows.early
+        len(artifact.fitting_dates) != windows.fitting
         or len(artifact.diagnostic.calibration_dates) != windows.calibration
         or len(artifact.diagnostic.assessment_dates) != windows.assessment
     ):
@@ -301,7 +318,8 @@ def _verified_document(model_text: bytes, metadata: dict[str, object], identity:
 
 def RecoverTomorrowProbabilityModel(model_root: Path, profile: ScoringProfileId) -> None:
     def validate(directory: Path) -> None:
-        metadata, identity, _ = _parse_metadata(ReadRegularFile(directory / "metadata.json", maximum_bytes=_MAX_METADATA_BYTES), profile)
+        encoded = ReadRegularFile(directory / "metadata.json", maximum_bytes=_MAX_METADATA_BYTES)
+        metadata, identity, _, _ = _parse_metadata(encoded, profile)
         _verified_document(ReadRegularFile(directory / "model.json", maximum_bytes=_MAX_MODEL_BYTES), metadata, identity)
 
     RecoverStrategyPublication(model_root / profile, Strategy.TOMORROW, validate)
@@ -314,7 +332,7 @@ def ReadTomorrowPublicationIdentity(
     pair = _read_documents(model_root, profile, include_model=False, cancel_requested=cancel_requested)
     if pair is None:
         return None
-    metadata, identity, published_target = _parse_metadata(pair[1], profile)
+    metadata, identity, published_target, diagnostic = _parse_metadata(pair[1], profile)
     if target != published_target:
         return None
     contract.check(metadata)
@@ -327,7 +345,7 @@ def ReadTomorrowPublicationIdentity(
         raise ValueError("tomorrow_probability_artifact_invalid")
     quality = _quality(
         _trained_at(metadata["trained_at"]), _source_cutoff(metadata["source_cutoff"]), dates,
-        DecodeProbabilityCalibration(metadata["calibration_evidence"]), _diagnostic(metadata["diagnostic"]),
+        DecodeProbabilityCalibration(metadata["calibration_evidence"]), diagnostic,
     )
     return _publication_identity(profile, identity, snapshot, quality)
 
@@ -352,9 +370,13 @@ def _publication_identity(
     )
 
 
+def _seat_counts_match_profile(profile: ScoringProfileId, diagnostic: TomorrowDiagnosticAssessment) -> bool:
+    return (diagnostic.seats is not None) == (TomorrowScoreScale(profile) == TOMORROW_PROBABILITY_SCORE_SCALE)
+
+
 def _parse_metadata(
     encoded: bytes, profile: ScoringProfileId,
-) -> tuple[dict[str, object], str, PredictionTarget]:
+) -> tuple[dict[str, object], str, PredictionTarget, TomorrowDiagnosticAssessment]:
     metadata: object = json.loads(encoded)
     if not isinstance(metadata, dict) or set(metadata) != {"identity", *_METADATA_FIELDS}:
         raise ValueError("tomorrow_probability_artifact_invalid")
@@ -368,7 +390,17 @@ def _parse_metadata(
         or target is None or target.strategy is not Strategy.TOMORROW or target.identity != target_identity
     ):
         raise ValueError("tomorrow_probability_artifact_contract_mismatch")
-    return dict(metadata), identity, target
+    diagnostic = metadata["diagnostic"]
+    early = TomorrowEarlyStoppingDays(profile)
+    if (
+        not isinstance(diagnostic, dict) or len(_dates(metadata["early_stopping_dates"])) != early
+        or len(_dates(diagnostic.get("early_stopping_dates"))) != early
+    ):
+        raise ValueError("tomorrow_probability_artifact_date_windows_invalid")
+    assessment = _diagnostic(diagnostic)
+    if not _seat_counts_match_profile(profile, assessment):
+        raise ValueError("tomorrow_probability_artifact_invalid")
+    return dict(metadata), identity, target, assessment
 
 
 def _read_documents(
@@ -400,7 +432,7 @@ def _read_documents(
 
 
 def _load_tree(tree: str, profile: ScoringProfileId) -> lgb.Booster:
-    return LoadTomorrowRanker(tree) if profile == "v1" else LoadTomorrowClassifier(tree)
+    return LoadTomorrowRanker(tree) if profile == "v3" else LoadTomorrowClassifier(tree)
 
 
 def _decode_tcn(value: object) -> TomorrowTcnModel:

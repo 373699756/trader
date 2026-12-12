@@ -642,10 +642,7 @@ def _serialize_freeze_patch_item(item: FreezeItem, *, rank: int) -> dict[str, ob
             "deepseek_risk_penalty": components.get("deepseek_risk_penalty"),
             "final_score": item.final_score,
             "model_signal_score": model.signal_score if model is not None else None,
-            **(
-                {"target_probability": model.target_probability}
-                if model is not None and model.target_probability is not None else {}
-            ),
+            **({"target_probability": item.target_probability} if item.target_probability is not None else {}),
             "predicted_excess_return_pct": model.predicted_excess_return_pct if model is not None else None,
             "estimated_cost_pct": model.estimated_cost_pct if model is not None else None,
             "predicted_net_excess_pct": model.predicted_net_excess_pct if model is not None else None,

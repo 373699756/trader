@@ -19,15 +19,20 @@ from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFIL
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
 from trader.recommendation.infra.market_data.aligned_history_bars import BuildAlignedHistoryBars
 from trader.recommendation.infra.market_data.published_history_cache import _model_sequences
+from trader.training.entrypoints.selected_training import _project_tomorrow
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.tomorrow.artifact import (
     LoadTomorrowProbabilityModel,
     PublishTomorrowProbabilityModel,
+    ReadTomorrowPublicationIdentity,
     TomorrowFeatureNames,
+    TomorrowTrainingContract,
 )
 from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
 from trader.training.infra.tomorrow.training import TrainTomorrowProbability, _collect_samples, _label
+from trader.training.infra.tomorrow.v1.model import FitTomorrowLogistic
+from trader.training.infra.tomorrow.v3.model import FitTomorrowRanker
 
 _ROOT = Path(__file__).resolve().parents[4]
 _TARGET = PredictionTarget(Strategy.TOMORROW, 500)
@@ -118,7 +123,23 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
     )
     targets = LoadPredictionTargets(_ROOT / "config/strategy.json")
     config = json.loads((_ROOT / "config/training.json").read_text(encoding="utf-8"))
-    next(profile for profile in config["profiles"] if profile["profile"] == "v1")["calibration_dates"] = 12
+    next(profile for profile in config["profiles"] if profile["profile"] == "v1").update(
+        calibration_dates=12, ridge_penalty=13.,
+    )
+    next(profile for profile in config["profiles"] if profile["profile"] == "v3")["lambdarank"]["boosting_rounds"] = 9
+    penalties = []
+    rank_groups = []
+
+    def fit_logistic(features, labels, penalty, check):
+        penalties.append(penalty)
+        return FitTomorrowLogistic(features, labels, penalty, check)
+
+    def fit_ranker(fitting, early, settings, check, threads):
+        rank_groups.append((fitting.groups, early.groups, settings.boosting_rounds))
+        return FitTomorrowRanker(fitting, early, settings, check, threads)
+
+    monkeypatch.setattr("trader.training.infra.tomorrow.training.FitTomorrowLogistic", fit_logistic)
+    monkeypatch.setattr("trader.training.infra.tomorrow.training.FitTomorrowRanker", fit_ranker)
     (tmp_path / "config").mkdir()
     (tmp_path / "config/training.json").write_text(json.dumps(config), encoding="utf-8")
     budget = TrainingCpuBudget(2, TrainingResourceSettingsFixture().cpu)
@@ -132,7 +153,9 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
     fitted = TrainTomorrowProbability(history, tmp_path, **arguments)
     assert len(reads) == 2
     assert tuple(head.profile for head in fitted) == SCORING_PROFILE_IDS
-    assert tuple(head.result.algorithm for head in fitted) == ("lambdarank", "lightgbm_binary", "l2_logistic", "tcn_bce"), fitted
+    assert tuple(head.result.algorithm for head in fitted) == ("l2_logistic", "lightgbm_binary", "lambdarank", "tcn_bce"), fitted
+    assert penalties == [13., 13.]
+    assert rank_groups == [((len(codes),) * 750, (len(codes),) * 20, 9)] * 2
     assert len({head.result.model_identity for head in fitted}) == 4
     for head in fitted:
         assert head.result.pending_labels == head.result.missing_features == int(head.profile == "v2")
@@ -143,7 +166,7 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
         assert metadata["target"] == _TARGET.identity
         assert metadata["identity"] == head.result.model_identity
         assert head.result.ready
-        assert head.result.assessment_seats == 6 * 20
+        assert head.result.assessment_seats == (None if head.profile == "v1" else 6 * 20)
         assert head.result.assessment_brier is not None and 0 <= head.result.assessment_brier <= 1
         model = LoadTomorrowProbabilityModel(tmp_path, head.profile, _TARGET, project_root=tmp_path)
         assert model is not None and model.identity == head.result.model_identity
@@ -157,6 +180,20 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
         assert len(model.artifact.fitting_dates) == LoadTomorrowFitSettings(_ROOT, head.profile).fit_dates
         assert model.artifact.calibration_dates == dates[-21:-1]
         diagnostic = model.artifact.diagnostic
+        projected = _project_tomorrow(head)
+        assert projected["ranking_source"] == ("local_score" if head.profile == "v1" else "target_probability")
+        projected_diagnostic = projected["diagnostic"]
+        assert isinstance(projected_diagnostic, dict)
+        assert projected["assessment_daily_close_proxy"] == projected_diagnostic["daily_close_proxy"]
+        assert projected_diagnostic["seat_assessment_unavailable_reason"] == (
+            "local_score_unavailable" if head.profile == "v1" else None
+        )
+        observed = ReadTomorrowPublicationIdentity(
+            tmp_path, TomorrowTrainingContract.from_settings(LoadTomorrowFitSettings(tmp_path, head.profile)),
+            _TARGET, cancel_requested=lambda: False,
+        )
+        assert observed is not None and observed.quality is not None and observed.quality == model.publication.quality
+        assert observed.quality.seats == head.result.assessment_seats
         if opposing_slopes:
             for evidence in (diagnostic.calibration_evidence, model.artifact.calibration_evidence):
                 if evidence.method == "fixed_negative":
@@ -170,9 +207,34 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
         assert diagnostic.fitting_dates != model.artifact.fitting_dates
         assert model.publication.label_cutoff == dates[-2]
         if head.profile == "v1":
+            assert projected["assessment_daily_close_proxy"] == {"hits": None, "seats": None, "unsettled": None}
+            assert observed.quality.hits is observed.quality.unsettled is None
+            with pytest.raises(ValueError, match="tomorrow_diagnostic_assessment_invalid"):
+                replace(diagnostic, hits=0)
+            with pytest.raises(ValueError, match="tomorrow_probability_artifact_invalid"):
+                replace(model.artifact, diagnostic=replace(diagnostic, hits=0, seats=0, unsettled=0))
             assert len(diagnostic.calibration_dates) == 12
-            assert len(model.artifact.early_stopping_dates) == 20
-            assert model.artifact.fitting_dates[-1] < model.artifact.early_stopping_dates[0]
+            assert diagnostic.early_stopping_dates == model.artifact.early_stopping_dates == ()
+            assert model.artifact.logistic is not None and model.booster is None
+            with pytest.raises(ValueError, match="tomorrow_probability_artifact_invalid"):
+                replace(model.artifact, profile="v3")
+            with pytest.raises(ValueError, match="tomorrow_probability_artifact_invalid"):
+                replace(
+                    model.artifact,
+                    early_stopping_dates=(model.artifact.fitting_dates[-1] + timedelta(days=1),),
+                    diagnostic=replace(diagnostic, early_stopping_dates=(diagnostic.fitting_dates[-1] + timedelta(days=1),)),
+                )
+        if head.profile == "v3":
+            assert model.artifact.logistic is None and model.booster is not None
+            assert model.booster.dump_model()["objective"].startswith("lambdarank")
+            for partition in (diagnostic, model.artifact):
+                assert len(partition.early_stopping_dates) == 20
+                assert partition.fitting_dates[-1] < partition.early_stopping_dates[0]
+                assert partition.early_stopping_dates[-1] < partition.calibration_dates[0]
+            with pytest.raises(ValueError, match="tomorrow_probability_artifact_invalid"):
+                replace(model.artifact, profile="v1")
+            with pytest.raises(ValueError, match="tomorrow_probability_artifact_invalid"):
+                replace(model.artifact, early_stopping_dates=(), diagnostic=replace(diagnostic, early_stopping_dates=()))
         zero = (0.0,) * len(TomorrowFeatureNames(head.profile))
         batch = model.predict_probabilities((zero, zero))
         assert all(0 <= value <= 1 for value in batch)
@@ -218,6 +280,27 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
         ] for events in progress.values()
     )
 
+    for profile, old_algorithm in (("v1", "lambdarank"), ("v3", "l2_logistic")):
+        metadata_path = tmp_path / profile / "tomorrow" / "metadata.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        contract = TomorrowTrainingContract.from_settings(LoadTomorrowFitSettings(tmp_path, profile))
+        counts = dict.fromkeys(("hits", "seats", "unsettled"), 0 if profile == "v1" else None)
+        tampered = {**metadata, "diagnostic": {**metadata["diagnostic"], **counts}}
+        metadata_path.write_text(json.dumps(tampered), encoding="utf-8")
+        with pytest.raises(ValueError, match="tomorrow_probability_artifact_invalid"):
+            ReadTomorrowPublicationIdentity(tmp_path, contract, _TARGET, cancel_requested=lambda: False)
+        for partition in (metadata, metadata["diagnostic"]):
+            original = partition["early_stopping_dates"]
+            partition["early_stopping_dates"] = [] if profile == "v3" else ["2023-01-01"]
+            metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+            with pytest.raises(ValueError, match="tomorrow_probability_artifact_date_windows_invalid"):
+                ReadTomorrowPublicationIdentity(tmp_path, contract, _TARGET, cancel_requested=lambda: False)
+            partition["early_stopping_dates"] = original
+        metadata["algorithm"] = old_algorithm
+        metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+        with pytest.raises(ValueError, match="tomorrow_probability_artifact_contract_mismatch"):
+            ReadTomorrowPublicationIdentity(tmp_path, contract, _TARGET, cancel_requested=lambda: False)
+
     assert LoadTomorrowProbabilityModel(tmp_path, "v2", _HIGHER_TARGET, project_root=_ROOT) is None
     tree_model = LoadTomorrowProbabilityModel(tmp_path, "v2", _TARGET, project_root=_ROOT)
     assert tree_model is not None
@@ -261,7 +344,7 @@ def test_sequence_ends_on_the_previous_trading_day() -> None:
 
 def test_training_respects_memory_admission_and_cancellation(tmp_path: Path) -> None:
     first = date(2023, 1, 2)
-    dates = tuple(first + timedelta(days=index) for index in range(801))
+    dates = tuple(first + timedelta(days=index) for index in range(826))
     # Reserve/check must run before touching the reader or creating the artifact.
     history = SimpleNamespace(open_dates=dates, source_cutoff=dates[-1], universe_count=6, snapshot_hash="a" * 64)
     budget = TrainingCpuBudget(2, TrainingResourceSettingsFixture().cpu)
@@ -335,7 +418,8 @@ def test_short_input_blocks_before_scanning_and_hard_capacity_isolated(tmp_path)
     assert scans == [dates[-826:]]
     history.open_dates = dates[-800:]
     scans.clear()
-    head, = TrainTomorrowProbability(history, tmp_path, profiles=("v3",), **resources)
-    assert head.result.failure == "tomorrow_insufficient_training_dates" and not scans
-    assert (head.result.window_shortfall.required_days, head.result.window_shortfall.available_days) == (801, 800)
-    assert not (tmp_path / "v3" / "tomorrow" / "model.json").exists()
+    heads = TrainTomorrowProbability(history, tmp_path, profiles=("v1", "v3"), **resources)
+    for head, required in zip(heads, (801, 826), strict=True):
+        assert head.result.failure == "tomorrow_insufficient_training_dates" and not scans
+        assert (head.result.window_shortfall.required_days, head.result.window_shortfall.available_days) == (required, 800)
+        assert not (tmp_path / head.profile / "tomorrow" / "model.json").exists()

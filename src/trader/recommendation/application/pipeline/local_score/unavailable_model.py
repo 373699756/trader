@@ -10,14 +10,9 @@ from trader.recommendation.application.ports.loaded_profile import (
     ModelScoringContext,
     ScoringHeadRuntimeStatus,
 )
-from trader.recommendation.domain.candidate.composition import WEIGHTED_EVIDENCE_SCORE_SCALE
 from trader.recommendation.domain.market.models import FeatureSnapshot
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
-from trader.recommendation.domain.scoring.profile_identity import (
-    LEARNED_RANK_SCORE_SCALE,
-    MODEL_PREDICTION_RANK_SCORE_SCALE,
-    ScoringProfileId,
-)
+from trader.recommendation.domain.scoring.profile_identity import D25ScoreScale, ScoringProfileId
 
 
 @dataclass(frozen=True)
@@ -53,13 +48,7 @@ class UnavailableModelCapability:
             monitoring_mode="automatic_t1_outcome_settlement",
             automatic_model_update=False,
             loss_probability_status="not_modeled",
-            score_scale=(
-                LEARNED_RANK_SCORE_SCALE
-                if self.profile_id == "v1"
-                else MODEL_PREDICTION_RANK_SCORE_SCALE
-                if self.profile_id == "v5"
-                else WEIGHTED_EVIDENCE_SCORE_SCALE
-            ),
+            score_scale=D25ScoreScale(self.profile_id, utility_only=self.prediction_target is None),
             production_authority=True,
             prediction_target=self.prediction_target,
         )

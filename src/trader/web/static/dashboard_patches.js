@@ -431,10 +431,11 @@
     if (presentation.shadow) {
       return {
         level: payload.stale || degraded ? "warning" : "idle",
-        message: `Shadow · ${presentation.learnedRank ? "模型排序" : "本地评分"}仅供观察，尚无生产授权，不计入正式推荐业绩${payload.stale ? " · 行情已过期" : ""}${degraded ? ` · 降级：${degraded}` : ""}`,
+        message: `Shadow · ${presentation.modelOrder ? "模型排序" : "本地评分"}仅供观察，尚无生产授权，不计入正式推荐业绩${payload.stale ? " · 行情已过期" : ""}${degraded ? ` · 降级：${degraded}` : ""}`,
       };
     }
-    const unreviewed = presentation.learnedRank ? "模型排序，未使用风险复核" : "仅本地评分";
+    const unreviewed = presentation.modelOrder ? "模型排序，未使用风险复核"
+      : presentation.probabilityLabel ? "按本地评分排序，未使用风险复核" : "仅本地评分";
     if (payload.historical === true) {
       const kind = payload.phase === "close_fallback"
         ? `收盘补算结果（${unreviewed}）`
@@ -477,7 +478,7 @@
     }
     return {
       level: degraded ? "warning" : "ok",
-      message: `快照 ${window.TraderRender.formatTime(payload.published_at)} · ${presentation.learnedRank ? "模型排序" : window.TraderRender.fusionModeLabel(payload.fusion_mode)}${degraded ? ` · 降级：${degraded}` : ""}`,
+      message: `快照 ${window.TraderRender.formatTime(payload.published_at)} · ${presentation.modelOrder ? "模型排序" : window.TraderRender.fusionModeLabel(payload.fusion_mode)}${degraded ? ` · 降级：${degraded}` : ""}`,
     };
   }
 
@@ -487,7 +488,7 @@
 
   function frozenReasonLabel(value, snapshot) {
     const reason = String(value || "");
-    if (window.TraderRender.scorePresentation(snapshot).learnedRank
+    if (window.TraderRender.scorePresentation(snapshot).modelOrder
       && ["deepseek_pending", "deepseek_deferred_until_afternoon", "model_unavailable"].includes(reason)) {
       return "风险复核未生效，保留已固定的模型排序与动作";
     }

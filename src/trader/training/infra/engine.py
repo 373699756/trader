@@ -68,7 +68,7 @@ from trader.training.infra.d25.artifact import (
 )
 from trader.training.infra.d25.calibration import D25ProbabilityCalibrationError
 from trader.training.infra.d25.model_document import D25ModelDocument, EncodeD25MetadataDocument, EncodeD25ModelDocument
-from trader.training.infra.d25.training import D25IndustryFitRequest, FitIndustryD25Probability
+from trader.training.infra.d25.training import D25EventFitRequest, FitD25Probability
 from trader.training.infra.fitting_resources import ReserveTrainingFittingResources, TrainingFittingReservation
 from trader.training.infra.model_bundles.bundle_snapshot import (
     MakeBundleStagingDirectory,
@@ -444,7 +444,12 @@ class _ProfileTrainingAdapter:
         if request.d25_target is not None:
             counts = samples.industry_counts(request.contracts[0], d25_probability=True)
             width = len(request.contracts[0].feature_positions)
-            event_matrix_bytes = max((item.training for item in counts), default=0) * (width + 1) * 8
+            event_rows = (
+                sum(item.training + item.early_stopping for item in counts)
+                if request.profile.has_event_ranker
+                else max((item.training for item in counts), default=0)
+            )
+            event_matrix_bytes = event_rows * (width + 1) * 8
             calibration_bytes = sum(item.calibration for item in counts) * 64
             validation_bytes = sum(item.validation for item in counts) * 64
             if isinstance(request.settings.fitting, TcnFittingParameters):
@@ -543,7 +548,7 @@ class _ProfileFittingAdapter:
                         if request.cancel_requested is not None and request.cancel_requested():
                             raise InterruptedError("d25_probability_training_cancelled")
 
-                    probability_request = D25IndustryFitRequest(
+                    probability_request = D25EventFitRequest(
                         request.profile.profile_id,
                         contract,
                         self.plan.split,
@@ -555,7 +560,7 @@ class _ProfileFittingAdapter:
                         ),
                     )
                     try:
-                        artifact = FitIndustryD25Probability(
+                        artifact = FitD25Probability(
                             self.samples,
                             probability_request,
                             checkpoint,
@@ -704,6 +709,7 @@ def _prepare_locked_split(
             fit_sessions=settings.fit_dates,
             history_sessions=profile.history_sessions,
             algorithm=profile.algorithm,
+            event_ranker=profile.has_event_ranker,
         )
     except ValueError as exc:
         return None, _reason(exc)
@@ -893,13 +899,7 @@ def _metadata_document(
             "order": list(TRAINED_HEAD_EXPOSURE_CONTRACT.order),
         },
         "algorithm": context.profile.algorithm,
-        "dependencies": (
-            {"lightgbm": version("lightgbm"), "numpy": version("numpy")}
-            if context.profile.algorithm == "lightgbm"
-            else {"torch": version("torch"), "numpy": version("numpy")}
-            if context.profile.algorithm == "tcn"
-            else {"numpy": version("numpy")}
-        ),
+        "dependencies": {name: version(name) for name in context.profile.dependency_names},
         "training_input": training_input,
         "validation_report": report,
         "industry_sample_counts": BuildIndustrySampleCountsDocument(fitted),

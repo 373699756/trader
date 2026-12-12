@@ -5,13 +5,21 @@ from __future__ import annotations
 import math
 import re
 from bisect import bisect_left, bisect_right
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from itertools import groupby, pairwise
 from typing import Literal
 
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
-from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
+from trader.recommendation.domain.scoring.profile_identity import (
+    D25ScoreScale,
+    MODEL_PREDICTION_RANK_SCORE_SCALE,
+    SCORING_PROFILE_IDS,
+    ScoringProfileId,
+    TomorrowScoreScale,
+)
 
 _HASH = re.compile(r"[0-9a-f]{64}")
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,95}")
@@ -22,6 +30,22 @@ ResearchModelFamily = Literal["lambdarank", "lightgbm", "logistic", "ridge", "tc
 
 class ResearchNotReadyError(ValueError):
     """Required preregistration or qualified evidence is absent before a read."""
+
+
+def ValidateDailyProbabilityRanks(observations: Iterable[tuple[date, float | None, float | None]]) -> None:
+    """Check one date-ordered arm against its recorded percentiles, even for partial coverage."""
+    for _, daily in groupby(observations, key=lambda observation: observation[0]):
+        pairs: list[tuple[float, float]] = []
+        for _, probability, score in daily:
+            if probability is None and score is None:
+                continue
+            if probability is None or score is None:
+                raise ValueError("D25 probability and percentile must be paired")
+            pairs.append((probability, score))
+        pairs.sort()
+        for (lower, lower_score), (higher, higher_score) in pairwise(pairs):
+            if lower_score > higher_score or (lower == higher and lower_score != higher_score):
+                raise ValueError("D25 percentile conflicts with daily probability order")
 
 
 @dataclass(frozen=True)
@@ -53,9 +77,9 @@ def ValidateResearchComponents(
 ) -> None:
     if strategy not in {"tomorrow", "d25"} or profile_id not in SCORING_PROFILE_IDS:
         raise ValueError("research_profile_components_mismatch")
-    probability_families = ("lambdarank", "lightgbm", "logistic", "tcn")
+    probability_families = {"v1": "logistic", "v2": "lightgbm", "v3": "lambdarank", "v5": "tcn"}
     expected: tuple[tuple[str, str], ...] = (
-        ("target_probability", probability_families[SCORING_PROFILE_IDS.index(profile_id)]),
+        ("target_probability", probability_families[profile_id]),
     )
     d25_utility = {
         "v1": (("utility", "ridge"),),
@@ -122,11 +146,39 @@ class CandidateResearchRegistration:
         if any(_HASH.fullmatch(value) is None for value in hashes):
             raise ValueError("research_registration_receipt_invalid")
         ValidateResearchComponents(self.strategy, self.profile_id, self.candidate_components)
-        ValidateResearchComponents(self.strategy, self.profile_id, self.control_components)
+        if self.changed_factor == "d25_probability_algorithm":
+            self._validate_probability_control()
+        else:
+            ValidateResearchComponents(self.strategy, self.profile_id, self.control_components)
+
+    def _validate_probability_control(self) -> None:
+        """Compare the two event algorithms with the same inputs and independent utility model."""
+        if self.strategy != "d25" or self.profile_id not in {"v1", "v3"} or len(self.control_components) != 2:
+            raise ValueError("research_probability_control_mismatch")
+        candidate, utility = self.candidate_components
+        control, control_utility = self.control_components
+        if (
+            control.role != "target_probability"
+            or control.family != ("lambdarank" if self.profile_id == "v1" else "logistic")
+            or control.feature_hash != candidate.feature_hash
+            or control.model_hash == candidate.model_hash
+            or control_utility != utility
+        ):
+            raise ValueError("research_probability_control_mismatch")
+
+    @property
+    def candidate_score_scale(self) -> str:
+        return TomorrowScoreScale(self.profile_id) if self.strategy == "tomorrow" else D25ScoreScale(self.profile_id)
+
+    @property
+    def control_score_scale(self) -> str:
+        if self.changed_factor == "d25_probability_algorithm" and self.profile_id == "v3":
+            return MODEL_PREDICTION_RANK_SCORE_SCALE
+        return self.candidate_score_scale
 
     @property
     def content_hash(self) -> str:
-        return CanonicalDigest(self)
+        return CanonicalDigest((self, self.candidate_score_scale, self.control_score_scale))
 
     def validate_before_read(self, at: datetime) -> None:
         if at.tzinfo is None or at.utcoffset() is None or self.registered_at > at:
@@ -228,5 +280,6 @@ class ResearchStateRegistration:
 __all__ = [
     "CandidateResearchRegistration", "ResearchComponentRole", "ResearchModelComponent", "ResearchModelFamily",
     "ResearchNotReadyError", "ResearchParameter",
-    "ResearchStateDay", "ResearchStateRegistration", "ResearchStateRule", "ResearchStrategy", "ValidateResearchComponents",
+    "ResearchStateDay", "ResearchStateRegistration", "ResearchStateRule", "ResearchStrategy",
+    "ValidateDailyProbabilityRanks", "ValidateResearchComponents",
 ]

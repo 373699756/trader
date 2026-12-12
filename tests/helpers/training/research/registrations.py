@@ -29,7 +29,10 @@ def CandidateRegistrationFixture(
         60 if profile_id == "v5" else 0, 10 if profile_id == "v5" else 0,
     )
     probability_families: dict[ScoringProfileId, ResearchModelFamily] = {
-        "v1": "lambdarank", "v2": "lightgbm", "v3": "logistic", "v5": "tcn",
+        "v1": "logistic",
+        "v2": "lightgbm",
+        "v3": "lambdarank",
+        "v5": "tcn",
     }
     probability = ResearchModelComponent(
         "target_probability", probability_families[profile_id], model_hash if strategy == "tomorrow" else "e" * 64,

@@ -69,6 +69,11 @@ class ProfileTrainingPlan:
     run_id: str
 
 
+def UsesD25EventRanker(profile_id: ScoringProfileId, strategies: tuple[Strategy, ...]) -> bool:
+    """Only the standalone D25 head fits an event model alongside its utility model."""
+    return profile_id == "v3" and strategies == (Strategy.D25,)
+
+
 def BuildProfileDiagnosticPlan(
     calendar: tuple[date, ...],
     *,
@@ -76,12 +81,13 @@ def BuildProfileDiagnosticPlan(
     fit_sessions: int,
     history_sessions: int,
     algorithm: Literal["lightgbm", "ridge", "tcn"],
+    event_ranker: bool,
 ) -> ProductionDiagnosticDatePlan:
     return BuildProductionDiagnosticDatePlan(
         calendar,
         source_cutoff=source_cutoff,
         fit_sessions=fit_sessions,
-        early_stopping_sessions=20 if algorithm in {"lightgbm", "tcn"} else 0,
+        early_stopping_sessions=20 if event_ranker or algorithm in {"lightgbm", "tcn"} else 0,
         history_sessions=history_sessions,
         history_excludes_signal=algorithm == "tcn",
     )
@@ -94,6 +100,7 @@ def BuildProfileTrainingPlan(source: ProfileTrainingSource) -> ProfileTrainingPl
         fit_sessions=source.fit_sessions,
         history_sessions=source.history_sessions,
         algorithm=source.algorithm,
+        event_ranker=UsesD25EventRanker(source.profile_id, tuple(head.strategy for head in source.heads)),
     )
     position = source.calendar.index(source.source_cutoff)
     if any(position < head.maturity_sessions for head in source.heads):
@@ -141,4 +148,5 @@ __all__ = [
     "ProfileTrainingPlan",
     "ProfileTrainingSource",
     "ProfileTrainingDateRequirements",
+    "UsesD25EventRanker",
 ]

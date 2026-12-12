@@ -27,6 +27,7 @@ from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.research.close_return.selection import CloseReturnResearchMode
 from trader.training.infra.selected_training import SelectedTrainingRequest, SelectedTrainingAdapter
+from trader.training.infra.tomorrow.settings import TomorrowAlgorithm
 from trader.training.infra.tomorrow.training import TomorrowHistoryReads
 from trader.training.domain.d25_assessment import D25ProbabilityAssessment, D25ProbabilityReceipt
 from trader.training.domain.probability_calibration import ProbabilityCalibration
@@ -58,11 +59,11 @@ def test_selected_train_delivers_four_independent_tomorrow_and_d25_heads(tmp_pat
     def train_tomorrow(history, models, *, profiles, prediction_targets, **_resources):
         assert history is shared_input and models == request.paths.models
         results = []
-        for profile, algorithm in zip(profiles, ("lambdarank", "lightgbm_binary", "l2_logistic", "tcn_bce"), strict=True):
+        for profile in profiles:
             target = prediction_targets.for_profile(profile, Strategy.TOMORROW)
             received.append(target.threshold_bps)
             results.append(TomorrowProbabilityProfileResult(
-                target, profile, TomorrowProbabilityTrainingResult("a" * 64, "b" * 64, algorithm),
+                target, profile, TomorrowProbabilityTrainingResult("a" * 64, "b" * 64, TomorrowAlgorithm(profile)),
             ))
         return tuple(results)
 
@@ -91,7 +92,7 @@ def test_selected_train_delivers_four_independent_tomorrow_and_d25_heads(tmp_pat
 
     monkeypatch.setattr("trader.training.infra.d25.v1.training.FitV1D25Probability", fit_v1)
     monkeypatch.setattr("trader.training.infra.d25.v1.training.StageD25Probability", lambda *_args, **_kwargs: "c" * 64)
-    monkeypatch.setattr("trader.training.infra.engine.FitIndustryD25Probability", fit_industry)
+    monkeypatch.setattr("trader.training.infra.engine.FitD25Probability", fit_industry)
     monkeypatch.setattr("trader.training.infra.engine.StageD25Probability", lambda *_args: "c" * 64)
     targets = LoadPredictionTargets(request.runtime.strategy_config_path)
     targets = replace(targets, v1=replace(targets.v1, tomorrow=PredictionTarget(Strategy.TOMORROW, 600)))

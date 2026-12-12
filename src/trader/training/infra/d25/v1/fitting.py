@@ -23,7 +23,7 @@ from trader.training.domain.v1.learned_rank import (
 )
 from trader.training.domain.final_fit import FinalFitDatePlan
 from trader.training.infra.d25.v1.samples import LearnedRankMatrix
-from trader.training.infra.ranking import CheckV1Cancellation, DailyBinaryRankRows, DailyRankWeights, FitDailyBinaryRanker, RankerParameters, TrainRankDatasets
+from trader.training.infra.ranking import CheckV1Cancellation, DailyRankWeights, RankerParameters, TrainRankDatasets
 from trader.training.application.training_progress import TrainingProgress, TrainingProgressPort, TrainingFitCounts, TrainingValidationProgress
 
 _CHUNK_ROWS = 8192
@@ -204,21 +204,6 @@ def _fit_ranker(
     )
     return TrainRankDatasets(
         training, validation, settings, RankerParameters(settings, compute_threads), rounds, cancel_requested,
-    )
-
-
-def FitD25LearnedRankClassifier(
-    fitting: LearnedRankMatrix, early: LearnedRankMatrix, settings: V1TrainingSettings,
-    *, compute_threads: int, cancel_requested: Callable[[], bool] | None,
-) -> lgb.Booster:
-    if len(fitting.targets) < settings.minimum_training_rows or not (
-        np.any(fitting.targets == 1) and np.any(fitting.targets == 0)
-    ):
-        raise ValueError("d25_probability_ranker_labels_insufficient")
-    return FitDailyBinaryRanker(
-        DailyBinaryRankRows(fitting.features, fitting.targets, fitting.groups),
-        DailyBinaryRankRows(early.features, early.targets, early.groups), settings,
-        compute_threads=compute_threads, cancel_requested=cancel_requested,
     )
 
 
