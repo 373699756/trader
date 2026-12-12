@@ -71,7 +71,6 @@ class CompanyReplayDecision:
     sequence: int
     freeze_content_hash: str
     model_identity: str | None
-    cost_reference: str | None
     rank_population: str | None
     rows: tuple[CompanyReplayRow, ...]
 
@@ -148,7 +147,6 @@ def ProjectCompanyReplayDecision(projection: ScoredLocalProjection) -> CompanyRe
         projection.local.sequence,
         projection.local.content_hash,
         projection.score_model_version,
-        projection.cost_reference_version,
         projection.rank_population_version,
         tuple(rows),
     )
@@ -200,8 +198,8 @@ def ReplayCompanyDecisions(
     ):
         raise ValueError("company replay model changed during evaluation")
     if (
-        (financial.cost_reference, financial.rank_population) != (original.cost_reference, original.rank_population)
-        or (combined.cost_reference, combined.rank_population) != (risk.cost_reference, risk.rank_population)
+        financial.rank_population != original.rank_population
+        or combined.rank_population != risk.rank_population
     ):
         raise ValueError("company replay financial overlay changed the model population")
     if not (_same_qualification(original, financial) and _same_qualification(risk, combined)):

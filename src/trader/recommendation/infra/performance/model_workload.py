@@ -23,7 +23,6 @@ from trader.recommendation.application.pipeline.final_selection.freeze_projectio
 )
 from trader.recommendation.application.pipeline.policy import RecommendationPolicy
 from trader.recommendation.application.ports.loaded_profile import (
-    ModelDiagnostics,
     LoadedScoringProfile,
     ModelComputationStageStatus,
     ModelComputationStatus,
@@ -37,9 +36,8 @@ from trader.recommendation.domain.market.tomorrow_probability import TomorrowPro
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-from trader.recommendation.domain.selection.execution_cost import ExecutionCostPolicy
 from trader.recommendation.infra.performance.process_memory import PerformanceMemorySample
-from trader.recommendation.infra.scoring.profile_factory import BuildDiagnosticProfileScoring, BuildProfileScoring
+from trader.recommendation.infra.scoring.profile_factory import BuildProfileScoring
 
 
 class _MeasuredTomorrowPredictor:
@@ -86,7 +84,6 @@ class PerformanceProfileWorkload:
     policy: RecommendationPolicy
     features: tuple[FeatureSnapshot, ...]
     config_version: str
-    cost_policy: ExecutionCostPolicy
     tomorrow_predictor: TomorrowProbabilityPredictor | None = None
     tomorrow_target: PredictionTarget | None = None
     d25_target: PredictionTarget | None = None
@@ -98,17 +95,12 @@ class PerformanceProfileWorkload:
 
     @property
     def strategies(self) -> tuple[Strategy, ...]:
-        if self.tomorrow_predictor is not None or Strategy.TOMORROW in self.profile.heads:
+        if self.tomorrow_predictor is not None:
             return Strategy.TOMORROW, Strategy.D25
         return (Strategy.D25,)
 
     def scoring(self) -> ModelScoringPort:
         history_sessions = max(feature.history_days for feature in self.features)
-        if self.tomorrow_target is None and self.d25_target is None:
-            return BuildDiagnosticProfileScoring(
-                self.profile.profile_id, self.profile, history_sessions=history_sessions,
-                model_failure="", cost_policy=self.cost_policy, maintenance=None,
-            )
         if self.tomorrow_target is None or self.d25_target is None:
             raise ValueError("production workload requires both prediction targets")
         return BuildProfileScoring(
@@ -116,7 +108,6 @@ class PerformanceProfileWorkload:
             self.profile,
             history_sessions=history_sessions,
             model_failure="",
-            cost_policy=self.cost_policy,
             maintenance=None,
             tomorrow_predictor=self._tomorrow_meter,
             tomorrow_target=self.tomorrow_target,
@@ -148,7 +139,6 @@ class PerformanceHeadMeasurement:
     strategy: Strategy
     input_count: int
     predicted_count: int
-    positive_utility_count: int
     predictor_calls: int
     cache_hits: int
     result_hash: str
@@ -179,7 +169,6 @@ class PerformanceScenarioMeasurement:
                     "strategy": head.strategy.value,
                     "input_count": head.input_count,
                     "predicted_count": head.predicted_count,
-                    "positive_utility_count": head.positive_utility_count,
                     "predictor_calls": head.predictor_calls,
                     "cache_hits": head.cache_hits,
                     "result_hash": head.result_hash,
@@ -384,19 +373,9 @@ def _observation(execution: _HeadExecution) -> PerformanceHeadMeasurement:
     head, before, after = execution.head, execution.before, execution.after
     if execution.batch is not None:
         predicted = len(execution.batch.predictions)
-        positive = sum(
-            value.predicted_net_excess_pct > 0
-            for value in execution.batch.diagnostics.values()
-            if isinstance(value, ModelDiagnostics)
-        )
         result_hash = ContentHash(execution.batch.predictions)
     elif execution.projection is not None:
         predicted = len(execution.projection.model_diagnostics)
-        positive = sum(
-            value.predicted_net_excess_pct > 0
-            for _code, value in execution.projection.model_diagnostics
-            if isinstance(value, ModelDiagnostics)
-        )
         result_hash = ContentHash(
             tuple((item.code, item.final_score, item.action.value) for item in execution.projection.local.items)
         )
@@ -407,7 +386,6 @@ def _observation(execution: _HeadExecution) -> PerformanceHeadMeasurement:
         head.native.strategy,
         len(head.native.candidate_features),
         predicted,
-        positive,
         after.predictor_batch_count - before.predictor_batch_count,
         after.cache_hit_count - before.cache_hit_count,
         result_hash,
@@ -429,9 +407,7 @@ def _profile_head(head: _HeadWorkload) -> PerformanceHeadMeasurement:
     counts = {
         "lightgbm_predict_calls": 0,
         "tcn_predict_calls": 0,
-        "ridge_batch_evaluations": 0,
         "model_row_builds": 0,
-        "cost_reference_builds": 0,
     }
     for entry in profiler.getstats():
         code = entry.code
@@ -440,14 +416,10 @@ def _profile_head(head: _HeadWorkload) -> PerformanceHeadMeasurement:
         filename = code.co_filename.replace("\\", "/")
         if code is Booster.predict.__code__:
             counts["lightgbm_predict_calls"] += entry.callcount
-        elif filename.endswith("/profile/v5/network.py") and code.co_name == "predict":
+        elif filename.endswith("/training/infra/tcn/network.py") and code.co_name == "predict":
             counts["tcn_predict_calls"] += entry.callcount
-        elif filename.endswith("/model_bundles/predictor.py") and code.co_name == "_predict_ridge_batch":
-            counts["ridge_batch_evaluations"] += entry.callcount
         elif filename.endswith("/local_score/model_scoring.py") and code.co_name == "_eligible_rows":
             counts["model_row_builds"] += entry.callcount
-        elif filename.endswith("/local_score/model_scoring.py") and code.co_name == "_build_cost_reference":
-            counts["cost_reference_builds"] += entry.callcount
     return replace(measured, native_calls=tuple(counts.items()))
 
 

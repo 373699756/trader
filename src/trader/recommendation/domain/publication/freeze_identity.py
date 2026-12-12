@@ -25,6 +25,8 @@ from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.domain.publication.score_ledger import ScoreLedger, ScoreLedgerPayload
 from trader.recommendation.domain.outcomes.prediction_target import ParsePredictionTargetIdentity
 from trader.recommendation.domain.scoring.profile_identity import (
+    D25_MODEL_IDS,
+    D25ScoreScale,
     LEARNED_RANK_SCORE_SCALE,
     MODEL_RANK_SCORE_SCALES,
     SCORING_PROFILE_IDS,
@@ -199,12 +201,13 @@ class FreezeItem:
     risk_details: tuple[FreezeRiskDisclosure, ...] = ()
     score_ledger: ScoreLedger | None = None
     tomorrow_probability: float | None = None
+    d25_probability: float | None = None
 
     @property
     def target_probability(self) -> float | None:
         if self.model_diagnostics is not None:
             return self.model_diagnostics.target_probability
-        return self.tomorrow_probability
+        return self.tomorrow_probability if self.tomorrow_probability is not None else self.d25_probability
 
     def __post_init__(self) -> None:
         _require_code(self.code)
@@ -213,6 +216,11 @@ class FreezeItem:
             or not 0 <= self.tomorrow_probability <= 1
         ):
             raise ValueError("invalid Tomorrow probability on freeze item")
+        if self.d25_probability is not None and (
+            self.model_diagnostics is not None or self.tomorrow_probability is not None
+            or isinstance(self.d25_probability, bool) or not 0 <= self.d25_probability <= 1
+        ):
+            raise ValueError("invalid D25 probability on freeze item")
         _validate_optional_score(self.candidate_score, "candidate_score")
         _validate_score(self.local_score, "local_score")
         _validate_score(self.final_score, "final_score")
@@ -326,13 +334,30 @@ class ScoredFreeze:
                 raise ValueError("Tomorrow local ranking requires V1 local scores and valid seat probabilities")
         elif any(item.tomorrow_probability is not None for item in items):
             raise ValueError("independent Tomorrow probabilities require local ranking")
+        score_model_id = model_versions.get("score_model_id")
+        profile = next((key for key, value in D25_MODEL_IDS.items() if value == score_model_id), None)
+        if profile is not None:
+            if (
+                self.strategy is not Strategy.D25
+                or target is None
+                or score_scale != D25ScoreScale(profile)
+                or not model_versions.get("score_model", "").startswith(f"{score_model_id}:")
+                or not model_versions.get("score_contract_hash")
+                or any(item.d25_probability is None for item in selected)
+                or any(item.model_diagnostics is not None for item in items)
+                or (profile == "v1" and any(item.final_score != item.local_score for item in items))
+            ):
+                raise ValueError("D25 ranking requires a matching model, score scale and valid seat probabilities")
+        elif any(item.d25_probability is not None for item in items):
+            raise ValueError("D25 seat probabilities require a D25 target model")
         model_rank = score_scale in MODEL_RANK_SCORE_SCALES
         if model_rank:
-            score_model_id = model_versions.get("score_model_id")
             is_learned_rank_model = score_model_id == "learned_rank" or (
                 self.strategy is Strategy.D25
                 and target is not None
-                and score_model_id in {"learned_rank_and_lambdarank", "d25_industry_ridge_and_lambdarank"}
+                and score_model_id in {
+                    "learned_rank_and_lambdarank", "d25_industry_ridge_and_lambdarank", D25_MODEL_IDS["v3"],
+                }
             )
             if (
                 (dict(versions).get("execution_mode"), dict(versions).get("production_authority"))
@@ -895,6 +920,8 @@ def _freeze_item_payload(item: FreezeItem) -> dict[str, _Json]:
         payload["model_diagnostics"] = _model_diagnostics_payload(item.model_diagnostics)
     if item.tomorrow_probability is not None:
         payload["tomorrow_probability"] = float(item.tomorrow_probability)
+    if item.d25_probability is not None:
+        payload["d25_probability"] = float(item.d25_probability)
     return payload
 
 

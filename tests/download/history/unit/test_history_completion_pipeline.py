@@ -30,8 +30,10 @@ from trader.download.infra.history_download_index import HistoryDownloadIndex
 from trader.download.infra.history_prices import HistoryPricePartition, HistoryPriceWriteSession
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
 from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
-from trader.training.infra.research.close_return.v2_contracts import V2_TRAINING_PROFILE
-from trader.training.infra.research.close_return.v3_contracts import V3_TRAINING_PROFILE
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.publication.models import Strategy
+from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
+from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 from trader.training.infra.sample_builder import _SampleBuildState
 
 DAYS = (date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10))
@@ -280,7 +282,7 @@ def test_short_tencent_response_reports_actual_price_rows():
 class _SampleSink:
     def record_day(self, day, candidates, missing):
         assert isinstance(day, date)
-        assert len(missing) == 5 and all(0 <= count <= candidates for count in missing)
+        assert len(missing) == 4 and all(0 <= count <= candidates for count in missing)
 
     def add_final(self, samples):
         assert not samples
@@ -294,13 +296,13 @@ def _sample_state(profile, days):
         calendar_positions={day: i for i, day in enumerate(days)},
         readable_dates=frozenset(days),
         allowed_codes=frozenset(("600001",)),
-        include_t1=True,
+        d25_target=PredictionTarget(Strategy.D25, 100),
     )
 
 
-@pytest.mark.parametrize("profile", [V2_TRAINING_PROFILE, V3_TRAINING_PROFILE])
+@pytest.mark.parametrize("profile", [V2_D25_PROFILE, V3_D25_PROFILE])
 @pytest.mark.parametrize("explicit_suspension", [True, False])
-def test_unaligned_price_gap_resets_features_and_never_shifts_tomorrow(profile, explicit_suspension):
+def test_unaligned_price_gap_resets_features_and_preserves_d25_positions(profile, explicit_suspension):
     days = tuple(date(2025, 1, 1) + timedelta(days=i) for i in range(profile.history_sessions + 2))
     state = _sample_state(profile, days)
     for day in days[:-2]:
@@ -309,17 +311,15 @@ def test_unaligned_price_gap_resets_features_and_never_shifts_tomorrow(profile, 
     if explicit_suspension:
         state.accept(HistoryTrainingRow("600001", days[-2], "main", "industry", None))
     state.accept(
-        HistoryTrainingRow("600001", days[-1], "main", "industry", HistoryTrainingPoint(days[-1], 11.0, 1000.0))
+        HistoryTrainingRow("600001", days[-1], "main", "industry", HistoryTrainingPoint(days[-1], 11.0, 1000.0, raw_close_price=11.0), "complete")
     )
     assert len(state.rolling_codes["600001"].points) == 1
-    assert candidate.future_returns[0] is None
-    assert candidate.future_returns[1] == pytest.approx(0.1)
-    assert candidate.future_returns[2:] == [None] * 3
+    assert candidate.future_d25_closes == [11.0, None, None, None]
     assert not state.pending_days[-1].samples
 
 
-@pytest.mark.parametrize("profile", [V2_TRAINING_PROFILE, V3_TRAINING_PROFILE])
-def test_inferred_suspension_preserves_trade_bar_features_but_not_tomorrow_label(profile):
+@pytest.mark.parametrize("profile", [V2_D25_PROFILE, V3_D25_PROFILE])
+def test_inferred_suspension_preserves_trade_bar_features_and_d25_positions(profile):
     days = tuple(date(2025, 1, 1) + timedelta(days=i) for i in range(profile.history_sessions + 2))
     state = _sample_state(profile, days)
     for day in days[:-2]:
@@ -336,12 +336,11 @@ def test_inferred_suspension_preserves_trade_bar_features_but_not_tomorrow_label
         )
     )
     state.accept(
-        HistoryTrainingRow("600001", days[-1], "main", "industry", HistoryTrainingPoint(days[-1], 11.0, 1000.0))
+        HistoryTrainingRow("600001", days[-1], "main", "industry", HistoryTrainingPoint(days[-1], 11.0, 1000.0, raw_close_price=11.0), "complete")
     )
     assert len(state.rolling_codes["600001"].points) == profile.history_sessions
     assert state.pending_days[-1].samples["600001"].trade_date == days[-1]
-    assert candidate.future_returns[0] is None
-    assert candidate.future_returns[1] == pytest.approx(0.1)
+    assert candidate.future_d25_closes == [11.0, None, None, None]
 
 
 @pytest.mark.parametrize("delisted", [False, True])

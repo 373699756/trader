@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, BuildTestProfile
+from tests.helpers.recommendation.scoring_helpers import BuildCrossSectionalScorer, BuildTestProfile
 from tests.helpers.recommendation.runtime.input_runtime import PolicyFixture
 from tests.helpers.recommendation.scoring.tomorrow_production_model import BuildModelFeature
 from tests.helpers.recommendation.publication.tomorrow_projection import EVALUATED_AT, _native_input, _verified_feature
@@ -41,7 +41,6 @@ from trader.recommendation.domain.publication.freeze_identity import (
     VisibleScoredSeats,
 )
 from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
-from trader.recommendation.domain.selection.execution_cost import ExecutionCostPolicy
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
 
 
@@ -116,7 +115,7 @@ def _model_router(strategy, *, production_authority=True):
         profile,
         heads={strategy: replace(head, evidence=replace(head.evidence, production_authority=production_authority))},
     )
-    service = BuildUtilityScorer(profile, strategy, cost_policy=ExecutionCostPolicy(0.002, 1.0))
+    service = BuildCrossSectionalScorer(profile, strategy)
     return ModelScoringRouter("v5", {strategy: service}), predictor
 
 

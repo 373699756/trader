@@ -1,4 +1,4 @@
-"""Four real profile workers share one synthetic history scan and retain independent pairs."""
+"""Four real profile workers share one synthetic history scan and retain independent D25 models."""
 
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
@@ -19,10 +19,11 @@ from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.application.resources import TrainingProfileThreads
 from trader.training.infra.execution_options import TrainingExecutionOptions
-from trader.training.infra.research.close_return.selection import CloseReturnResearchMode
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.infra.settings.loading import LoadPredictionTargets
 from trader.training.infra.selected_training import SelectedTrainingRequest, SelectedTrainingAdapter
 from trader.training.application.selected_training import TrainSelectedProfiles
-from trader.training.infra.training_settings import LoadD25TrainingSettings, LoadProfileTrainingSettings
+from trader.training.infra.training_settings import LoadD25TrainingSettings
 from tests.helpers.training.configuration import TcnFittingParametersFixture
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -94,22 +95,17 @@ def BuildFourProfileRequest(
                 result,
                 fitting=TcnFittingParametersFixture(
                     minimum_industry_training_rows=10,
-                    epochs=2,
-                    early_stopping_rounds=2,
                 ),
             )
         fitting = replace(result.fitting, minimum_industry_training_rows=10)
-        if profile == "v2":
-            fitting = replace(fitting, boosting_rounds=12, early_stopping_rounds=3, minimum_leaf_rows=5)
+        if profile in {"v2", "v3"}:
+            fitting = replace(fitting, boosting_rounds=12, minimum_leaf_rows=5)
         return replace(result, fitting=fitting)
 
     monkeypatch.setattr(
-        "trader.training.infra.selected_training.LoadProfileTrainingSettings", partial(settings, LoadProfileTrainingSettings),
-    )
-    monkeypatch.setattr(
         "trader.training.infra.selected_training.LoadD25TrainingSettings", partial(settings, LoadD25TrainingSettings),
     )
-    candidate = execution_case == "combined"
+    candidate = execution_case == "resources"
     cpu_settings = TrainingResourceSettingsFixture().cpu
     if candidate:
         cpu_settings = replace(cpu_settings, native_threads=1, profile_threads=TrainingProfileThreads(1, 1, 1))
@@ -124,7 +120,8 @@ def BuildFourProfileRequest(
         fanout_settings=TrainingResourceSettingsFixture().fanout,
         sample_settings=TrainingSampleSettingsFixture(),
         memory_capacity_bytes=3 * 1024**3,
-        execution_options=TrainingExecutionOptions(*(candidate for _ in range(5))),
+        execution_options=TrainingExecutionOptions(candidate, candidate),
+        strategy=Strategy.D25,
     )
 
 
@@ -132,7 +129,7 @@ def BuildFourProfileRequest(
     scope="module",
     params=(
         pytest.param("baseline", marks=pytest.mark.xdist_group(name="four-profile-seed-baseline")),
-        pytest.param("combined", marks=pytest.mark.xdist_group(name="four-profile-seed-combined")),
+        pytest.param("resources", marks=pytest.mark.xdist_group(name="four-profile-seed-resources")),
     ),
 )
 def four_profile_seed(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Iterator[FourProfileSeed]:
@@ -146,14 +143,14 @@ def four_profile_seed(request: pytest.FixtureRequest, tmp_path_factory: pytest.T
     with pytest.MonkeyPatch.context() as patches:
         selection = BuildFourProfileRequest(directory, execution_case, patches, scans, tcn_threads)
         with ThreadPoolExecutor(max_workers=4) as executor:
-            result = TrainSelectedProfiles(SelectedTrainingAdapter(selection, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
+            result = TrainSelectedProfiles(SelectedTrainingAdapter(selection, prediction_targets=LoadPredictionTargets(selection.runtime.strategy_config_path), sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
         assert len(scans) == result.history_scan_passes == 1
         assert tuple(item.profile for item in result.outcomes) == selection.profiles
         assert all(item.failure is None and item.result.status == "engineering_ready" for item in result.outcomes), result
-        assert len(tuple(selection.paths.models.rglob("model.json"))) == 8
-        assert 1 <= selection.cpu_budget.peak_reserved_threads <= (3 if execution_case == "combined" else 1)
-        assert all("[num_threads: 1]" in head.rank_model for head in result.outcomes[0].result.heads)
-        assert tcn_threads == [2 if execution_case == "combined" else 1]
+        assert len(tuple(selection.paths.models.rglob("model.json"))) == 4
+        assert 1 <= selection.cpu_budget.peak_reserved_threads <= (3 if execution_case == "resources" else 1)
+        assert result.outcomes[0].result.probability.model_count == 1
+        assert tcn_threads == [2 if execution_case == "resources" else 1]
         assert torch.get_num_threads() == original_threads
         assert torch.are_deterministic_algorithms_enabled() == original_deterministic
         assert result.timing is not None

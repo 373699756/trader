@@ -16,12 +16,13 @@ from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
 from trader.infra.settings import LoadRuntimeSettings
+from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.resources import TrainingProfileThreads
 from trader.training.application.selected_training import SelectedTrainingRun, TrainingLocations
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.execution_options import TrainingExecutionOptions
 from trader.training.infra.memory_admission import TrainingMemoryBudget
-from trader.training.infra.research.close_return.selection import CloseReturnResearchMode
+from trader.recommendation.infra.settings.loading import LoadPredictionTargets
 from trader.training.infra.selected_training import SelectedTrainingRequest, SelectedTrainingAdapter
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -41,6 +42,7 @@ def _request(tmp_path, resources):
         fanout_settings=resources.fanout,
         sample_settings=resources.samples,
         memory_capacity_bytes=1024,
+        strategy=Strategy.D25,
     )
 
 
@@ -70,7 +72,7 @@ def test_cpu_selection_and_cancelled_scope_restore_functions_and_environment(tmp
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         with pytest.raises(InterruptedError, match="fixture cancellation") if cancelled else nullcontext():
-            with candidates.UseTrainingExecutionCandidate("combined", cpu) as experiment:
+            with candidates.UseTrainingExecutionCandidate("resources", cpu) as experiment:
                 current = candidates.training_configuration.LoadTrainingResourceSettings(ROOT, "hdd")
                 assert current.cpu.native_threads == (resources.cpu.native_threads if cpu == "baseline" else 1)
                 assert current.cpu.profile_threads == expected_threads
@@ -79,12 +81,12 @@ def test_cpu_selection_and_cancelled_scope_restore_functions_and_environment(tmp
                 assert (current.memory, current.fanout, current.samples) == (resources.memory, resources.fanout, resources.samples)
                 assert (candidates.training_configuration.LoadTrainingResourceSettings is loader) is (cpu == "baseline")
                 request = _request(tmp_path, current)
-                assert candidates.training_entrypoint.TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=policy, load_industry_snapshot=lambda _: _INDUSTRY, clock=lambda: _INDUSTRY.observed_at), pool) is outcome
+                assert candidates.training_entrypoint.TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path), sqlite_policy=policy, load_industry_snapshot=lambda _: _INDUSTRY, clock=lambda: _INDUSTRY.observed_at), pool) is outcome
                 assert requests[-1] is not request
                 assert request.execution_options == TrainingExecutionOptions()
-                assert requests[-1].execution_options == TrainingExecutionOptions(True, True, True, True, True)
+                assert requests[-1].execution_options == TrainingExecutionOptions(True, True)
                 projection = candidates.ProjectTrainingExecutionExperiment(experiment)
-                assert projection["execution"] == "combined" and projection["cpu"] == cpu
+                assert projection["execution"] == "resources" and projection["cpu"] == cpu
                 assert projection["production_enabled"] is projection["performance_evidence"] is False
                 assert len(projection["candidate_source_hash"]) == 64
                 assert projection["runs"] == [{
@@ -108,10 +110,6 @@ def test_cpu_selection_and_cancelled_scope_restore_functions_and_environment(tmp
 @pytest.mark.parametrize(("execution", "expected"), (
     ("baseline", TrainingExecutionOptions()),
     ("resources", TrainingExecutionOptions(memory_first=True, release_cpu_before_publish=True)),
-    ("ram_matrices", TrainingExecutionOptions(shared_matrix_memory=True)),
-    ("shared_validation", TrainingExecutionOptions(shared_validation=True)),
-    ("normalized_tcn", TrainingExecutionOptions(normalized_tcn_batches=True)),
-    ("combined", TrainingExecutionOptions(True, True, True, True, True)),
 ))
 def test_only_explicit_execution_candidate_options_are_injected(tmp_path, monkeypatch, execution, expected):
     request = _request(tmp_path, TrainingResourceSettingsFixture())
@@ -125,7 +123,7 @@ def test_only_explicit_execution_candidate_options_are_injected(tmp_path, monkey
 
     monkeypatch.setattr(candidates.training_entrypoint, "TrainSelectedProfiles", train)
     with ThreadPoolExecutor(max_workers=1) as pool, candidates.UseTrainingExecutionCandidate(execution, "baseline") as experiment:
-        assert candidates.training_entrypoint.TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _: _INDUSTRY, clock=lambda: _INDUSTRY.observed_at), pool) is outcome
+        assert candidates.training_entrypoint.TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path), sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _: _INDUSTRY, clock=lambda: _INDUSTRY.observed_at), pool) is outcome
         assert requests[-1].execution_options == expected
         assert request.execution_options == TrainingExecutionOptions()
         if execution == "baseline":
@@ -153,7 +151,7 @@ def test_unknown_candidate_is_rejected_without_patching(execution, cpu, failure)
 
 def test_candidate_cannot_patch_process_globals_from_worker_thread():
     def enter():
-        with candidates.UseTrainingExecutionCandidate("combined", "three_single"):
+        with candidates.UseTrainingExecutionCandidate("resources", "three_single"):
             pytest.fail("worker entered process-wide experiment")
 
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -164,9 +162,9 @@ def test_candidate_cannot_patch_process_globals_from_worker_thread():
 @pytest.mark.parametrize("inputs_only", (False, True))
 @pytest.mark.parametrize(("execution", "cpu"), (
     ("baseline", "baseline"),
-    ("combined", "baseline"),
+    ("resources", "baseline"),
     ("baseline", "two_plus_one"),
-    ("normalized_tcn", "three_single"),
+    ("resources", "three_single"),
 ))
 def test_alignment_requires_training_mode_and_forwards_only_explicit_candidates(
     tmp_path, monkeypatch, inputs_only, execution, cpu,

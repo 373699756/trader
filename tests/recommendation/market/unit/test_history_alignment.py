@@ -6,17 +6,11 @@ import pytest
 from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
 from trader.recommendation.domain.market.history_alignment import AlignMarketSession, MarketDailyObservation
 from trader.recommendation.domain.market.v5.features import CalculatePriceVolumeSequence, PriceVolumePoint
-from trader.training.domain.label_benchmark import ObservedTrainingBenchmark
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.publication.models import Strategy
 from trader.training.infra.history.aligned_training_rows import AlignTrainingRows
-from trader.training.infra.research.close_return.v3_contracts import V3_TRAINING_PROFILE
+from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 from trader.training.infra.sample_builder import _finalize_sample_day, _PendingSample
-
-
-def test_observed_training_benchmark_never_fills_missing_or_accepts_invalid_returns():
-    assert ObservedTrainingBenchmark((None, None)) is None
-    assert ObservedTrainingBenchmark((0.2, None, -0.1)) == pytest.approx(0.05)
-    with pytest.raises(ValueError, match="non_finite"):
-        ObservedTrainingBenchmark((0.1, float("nan")))
 
 
 def test_forward_valuation_preserves_dates_and_never_promotes_estimates_to_labels():
@@ -82,53 +76,17 @@ def test_v5_zero_flow_session_has_a_real_position_in_the_sequence():
     assert len(sequence.values) == 360
 
 
-def test_d25_survives_unavailable_t1_and_other_stocks_keep_observed_targets():
+def test_d25_hit_labels_use_only_the_four_observed_closes_and_preserve_the_feature_population():
     first = _PendingSample(
-        "600001",
-        date(2026, 10, 19),
-        0,
-        "main",
-        "industry",
-        1000,
-        (0.1, 0.1, 0.1, 0.2, 0.3, 0.4),
-        10,
-        [None, 0.2, 0.3, 0.4, 0.5],
+        "600001", date(2026, 10, 19), 251, "main", "bank", 1000,
+        (0.1, 0.1, 0.1, 0.2, 0.3, 0.4), 10.0, [10.0, 10.1, 10.1, 10.2],
     )
-    second = replace(first, code="600002", future_returns=[0.1, 0.1, 0.2, 0.3, 0.4])
-    samples = _finalize_sample_day((first, second), V3_TRAINING_PROFILE)
-    assert len(samples) == 2
-    assert samples[0].targets[0] is None
-    assert samples[1].targets[0] == 0.0
-    assert samples[0].targets[-1] == pytest.approx(0.05)
-    assert samples[1].targets[-1] == pytest.approx(-0.05)
-
-
-def test_horizon_benchmarks_use_observed_returns_without_changing_feature_exposures():
-    first = _PendingSample(
-        "600001",
-        date(2026, 10, 19),
-        0,
-        "main",
-        "industry",
-        1000,
-        (0.1, 0.1, 0.1, 0.2, 0.3, 0.4),
-        10,
-        [0.1, 0.2, 0.3, 0.4, 0.5],
-    )
-    second = replace(first, code="600002", future_returns=[0.2, None, 0.4, 0.5, 0.6])
-    third = replace(first, code="600003", future_returns=[None, 0.4, 0.5, 0.6, 0.7])
-    samples = _finalize_sample_day((first, second, third), V3_TRAINING_PROFILE)
-    assert len(samples) == 3
-    assert samples[0].targets == pytest.approx((-0.05, -0.1, -0.1, -0.1, -0.1, -0.1))
-    assert samples[1].targets[0] == pytest.approx(0.05)
-    assert samples[1].targets[1] is None and samples[1].targets[-1] is None
-    assert samples[2].targets[0] is None and samples[2].targets[-1] == pytest.approx(0.1)
+    second = replace(first, code="600002", future_d25_closes=[10.0, 10.1, 10.1, 10.0])
+    third = replace(first, code="600003", future_d25_closes=[10.0, None, 10.1, 10.2])
+    target = PredictionTarget(Strategy.D25, 100)
+    samples = _finalize_sample_day((first, second, third), V3_D25_PROFILE, target)
+    assert tuple(sample.d25_hit for sample in samples) == (1, 0, None)
     complete = _finalize_sample_day(
-        (
-            first,
-            replace(second, future_returns=first.future_returns),
-            replace(third, future_returns=first.future_returns),
-        ),
-        V3_TRAINING_PROFILE,
+        (first, second, replace(third, future_d25_closes=first.future_d25_closes)), V3_D25_PROFILE, target
     )
     assert tuple(sample.features for sample in samples) == tuple(sample.features for sample in complete)

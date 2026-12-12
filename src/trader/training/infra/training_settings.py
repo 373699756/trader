@@ -13,7 +13,6 @@ from trader.infra.settings.parser import (
     RequireExactKeys,
     RequireMapping,
 )
-from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.v1.learned_rank import V1TrainingSettings
 from trader.training.infra.d25.contracts import StandardD25Profile
@@ -30,7 +29,6 @@ class ProfileTrainingSettings:
     history_sessions: int
     momentum_horizons: tuple[int, ...]
     market_state_momentum_horizons: tuple[int, ...]
-    tomorrow_feature_ids: tuple[str, ...]
     d25_feature_ids: tuple[str, ...]
     fitting: ModelFittingParameters
 
@@ -40,7 +38,7 @@ class ProfileTrainingSettings:
             or self.momentum_horizons != profile.momentum_horizons
             or self.market_state_momentum_horizons != profile.market_state_momentum_horizons
             or any(
-                (self.tomorrow_feature_ids if head.strategy is Strategy.TOMORROW else self.d25_feature_ids)
+                self.d25_feature_ids
                 != tuple(name for name in head.feature_manifest.names if not name.startswith("sequence_"))
                 for head in profile.heads
             )
@@ -48,20 +46,7 @@ class ProfileTrainingSettings:
             raise ValueError("training input settings do not match the profile feature contract")
 
 
-def LoadProfileTrainingSettings(project_root: Path, profile_id: ScoringProfileId) -> ProfileTrainingSettings:
-    """Read the inputs for explicit paired close-return diagnostics."""
-    return _load_profile_training_settings(project_root, profile_id, paired=True)
-
-
 def LoadD25TrainingSettings(project_root: Path, profile_id: ScoringProfileId) -> ProfileTrainingSettings:
-    settings = _load_profile_training_settings(project_root, profile_id, paired=False)
-    settings.require_profile(StandardD25Profile(profile_id))
-    return settings
-
-
-def _load_profile_training_settings(
-    project_root: Path, profile_id: ScoringProfileId, *, paired: bool,
-) -> ProfileTrainingSettings:
     fit_dates, fitting = LoadIndustryFittingSettings(project_root, profile_id)
     features = ReadJsonObject(project_root / "config" / "features.json")
     RequireExactKeys(features, {"model_contracts", "factor_index", "factor_contract", "news_signal"}, "features")
@@ -72,8 +57,8 @@ def _load_profile_training_settings(
         f"features.model_contracts.{profile_id}",
     )
     heads = RequireMapping(inputs, "heads")
-    RequireExactKeys(heads, {"tomorrow", "d25"}, f"features.model_contracts.{profile_id}.heads")
-    return ProfileTrainingSettings(
+    RequireExactKeys(heads, {"d25"}, f"features.model_contracts.{profile_id}.heads")
+    settings = ProfileTrainingSettings(
         fit_dates,
         Integer(inputs, "history_sessions", minimum=61),
         _positive_integer_tuple(
@@ -84,10 +69,11 @@ def _load_profile_training_settings(
             f"features.model_contracts.{profile_id}.market_state_momentum_horizons",
             allow_empty=True,
         ),
-        _feature_ids(heads.get("tomorrow"), f"features.model_contracts.{profile_id}.heads.tomorrow") if paired else (),
         _feature_ids(heads.get("d25"), f"features.model_contracts.{profile_id}.heads.d25"),
         fitting,
     )
+    settings.require_profile(StandardD25Profile(profile_id))
+    return settings
 
 
 def _positive_integer_tuple(raw: object, label: str, *, allow_empty: bool = False) -> tuple[int, ...]:
@@ -118,4 +104,4 @@ def LoadRuntimeTrainingSettings(
     return LoadD25TrainingSettings(project_root, profile_id)
 
 
-__all__ = ["ProfileTrainingSettings", "LoadD25TrainingSettings", "LoadProfileTrainingSettings", "LoadRuntimeTrainingSettings"]
+__all__ = ["ProfileTrainingSettings", "LoadD25TrainingSettings", "LoadRuntimeTrainingSettings"]

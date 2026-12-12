@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import pytest
 
-from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, BuildTestProfile
+from tests.helpers.recommendation.scoring_helpers import BuildCrossSectionalScorer, BuildTestProfile
 
 from tests.helpers.recommendation.scoring.tomorrow_production_model import NOW, BuildModelFeature, TomorrowModelPredictor
 
@@ -23,7 +23,6 @@ from trader.recommendation.domain.scoring.profile_identity import MODEL_PREDICTI
 
 from trader.recommendation.domain.scoring.residualization import TRAINED_HEAD_EXPOSURE_CONTRACT
 
-from trader.recommendation.domain.selection.execution_cost import ExecutionCostPolicy
 
 from trader.recommendation.infra.scoring.profile_factory import LoadProductionD25Profile, ScoringModelsUnavailableError
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
@@ -33,12 +32,12 @@ from tests.helpers.recommendation.selection.v5_model_filtering import (
 )
 
 
-@pytest.mark.parametrize("prediction", (0.02, 0.0, -0.01))
-def test_v5_sequence_prediction_cost_once_and_missing_input_closes_admission(application_feature_factory, prediction):
+@pytest.mark.parametrize("prediction", (0.02, 0.0, 1.0))
+def test_v5_sequence_prediction_and_missing_input_closes_admission(application_feature_factory, prediction):
     predictor = SequencePredictor()
     predictor.predicted = prediction
-    service = BuildUtilityScorer(
-        BuildTestProfile(predictor), Strategy.TOMORROW, cost_policy=ExecutionCostPolicy(0.002, 1.0)
+    service = BuildCrossSectionalScorer(
+        BuildTestProfile(predictor), Strategy.TOMORROW
     )
     base = BuildModelFeature(application_feature_factory("600000", NOW), offset=0, amihud=1)
     dates = tuple(NOW.date() - timedelta(days=61 - i) for i in range(61))
@@ -47,7 +46,7 @@ def test_v5_sequence_prediction_cost_once_and_missing_input_closes_admission(app
     assert service.is_input_eligible(feature)
     batch = service.score((feature,))
     diagnostic = batch.diagnostics[feature.quote.code]
-    assert diagnostic.predicted_net_excess_pct == pytest.approx(prediction * 100 - diagnostic.estimated_cost_pct)
+    assert diagnostic.target_probability == prediction
     assert batch.score_scale == MODEL_PREDICTION_RANK_SCORE_SCALE
     assert diagnostic.signal_score == 50.0
     assert batch.score_model_id == "v5_industry_tcn"
@@ -72,8 +71,8 @@ def test_v5_missing_optional_runtime_is_classified_without_loading_other_models(
 
 def test_v5_inference_batches_are_bounded_and_report_actual_calls(application_feature_factory):
     predictor = SequencePredictor()
-    service = BuildUtilityScorer(
-        BuildTestProfile(predictor), Strategy.TOMORROW, cost_policy=ExecutionCostPolicy(0.002, 1.0)
+    service = BuildCrossSectionalScorer(
+        BuildTestProfile(predictor), Strategy.TOMORROW
     )
     dates = tuple(NOW.date() - timedelta(days=61 - i) for i in range(61))
     features = tuple(
@@ -100,10 +99,9 @@ def test_v5_late_batch_does_not_publish_a_result(application_feature_factory):
             return output
 
     predictor = _LatePredictor()
-    service = BuildUtilityScorer(
+    service = BuildCrossSectionalScorer(
         BuildTestProfile(predictor),
         Strategy.TOMORROW,
-        cost_policy=ExecutionCostPolicy(0.002, 1.0),
         monotonic=lambda: clock[0],
     )
     dates = tuple(NOW.date() - timedelta(days=61 - i) for i in range(61))
@@ -120,7 +118,7 @@ def test_v5_late_batch_does_not_publish_a_result(application_feature_factory):
 @pytest.mark.parametrize(
     "invalid_input", ("missing_sequence", "wrong_code", "same_day", "missing_auxiliary", "history_failure", "industry")
 )
-def test_v5_ineligible_peer_cannot_change_cost_population_or_receive_prediction(
+def test_v5_ineligible_peer_cannot_change_rank_population_or_receive_prediction(
     application_feature_factory, invalid_input
 ):
     class IndustryPredictor(SequencePredictor):
@@ -129,8 +127,8 @@ def test_v5_ineligible_peer_cannot_change_cost_population_or_receive_prediction(
         predicted = 0.0025
 
     predictor = IndustryPredictor()
-    service = BuildUtilityScorer(
-        BuildTestProfile(predictor), Strategy.TOMORROW, cost_policy=ExecutionCostPolicy(0.002, 1.0)
+    service = BuildCrossSectionalScorer(
+        BuildTestProfile(predictor), Strategy.TOMORROW
     )
     dates = tuple(NOW.date() - timedelta(days=61 - i) for i in range(61))
     industry = ModelIndustryReference("capco:C39", "中国上市公司协会上市公司行业分类标准", NOW.date(), "fixture", "industry")
@@ -162,12 +160,11 @@ def test_v5_ineligible_peer_cannot_change_cost_population_or_receive_prediction(
     mixed = service.score((candidate, peer), context=ModelScoringContext(population_features=(candidate, peer)))
     assert mixed.predictions == baseline.predictions
     assert mixed.diagnostics == baseline.diagnostics
-    assert mixed.cost_reference_version == baseline.cost_reference_version
     assert mixed.missing_codes == (peer.quote.code,)
-    assert mixed.diagnostics[candidate.quote.code].predicted_net_excess_pct < 0
+    assert mixed.diagnostics[candidate.quote.code].target_probability == predictor.predicted
     no_reference = service.score((candidate,), context=ModelScoringContext(population_features=(peer,)))
-    assert not no_reference.predictions
-    assert no_reference.missing_codes == (candidate.quote.code,)
+    assert no_reference.predictions == baseline.predictions
+    assert no_reference.missing_codes == ()
 
 
 @pytest.mark.parametrize("profile_id", ("v2", "v3", "v5"))
@@ -183,7 +180,7 @@ def test_model_status_and_nonempty_empty_missing_batches_keep_explicit_authority
         profile,
         heads={Strategy.TOMORROW: replace(head, evidence=replace(head.evidence, production_authority=authority))},
     )
-    service = BuildUtilityScorer(profile, Strategy.TOMORROW, cost_policy=ExecutionCostPolicy(0.002, 1.0))
+    service = BuildCrossSectionalScorer(profile, Strategy.TOMORROW)
     dates = tuple(NOW.date() - timedelta(days=61 - i) for i in range(61))
     feature = replace(
         BuildModelFeature(application_feature_factory("600000", NOW), offset=0, amihud=1),

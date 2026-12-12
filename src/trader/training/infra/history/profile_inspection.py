@@ -8,11 +8,27 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-from trader.training.infra.model_bundles.bundle_snapshot import PublishedHeadBundle
+from trader.training.domain.model_publication import ModelPublicationIdentity
+from trader.training.infra.d25.artifact import D25ProbabilityBinding, ReadD25Metadata
 from trader.training.infra.model_bundles.contracts import TrainedProfileContract
 from trader.training.infra.model_bundles.profile_publication import (
-    InspectPublishedProfileBundles, ProfilePublicationBusyError, ProfilePublicationLock,
+    ProfilePublicationBusyError, ProfilePublicationLock,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class D25Publication:
+    binding: D25ProbabilityBinding
+    identity: ModelPublicationIdentity
+
+
+def InspectD25Publication(root: Path, profile: TrainedProfileContract) -> tuple[D25Publication, ...]:
+    if root.name != profile.profile_id:
+        raise ValueError("d25_publication_path_mismatch")
+    published = ReadD25Metadata(root.parent, profile.profile_id, cancel_requested=lambda: False)
+    if published is None:
+        raise FileNotFoundError(root / "d25")
+    return (D25Publication(*published),)
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,7 +36,7 @@ class _VerifiedProfile:
     root: Path
     generation: tuple[tuple[int, ...], ...]
     contract: TrainedProfileContract
-    heads: tuple[PublishedHeadBundle, ...]
+    heads: tuple[D25Publication, ...]
 
 
 class StartupProfileInspections:
@@ -30,10 +46,10 @@ class StartupProfileInspections:
         self._verified: dict[ScoringProfileId, _VerifiedProfile] = {}
         self._locks = {"v2": threading.Lock(), "v3": threading.Lock()}
 
-    def inspect(self, root: Path, profile: TrainedProfileContract) -> tuple[PublishedHeadBundle, ...]:
+    def inspect(self, root: Path, profile: TrainedProfileContract) -> tuple[D25Publication, ...]:
         if (os.name != "posix" or profile.profile_id not in self._locks
                 or tuple(head.directory_name for head in profile.heads) != ("d25",)):
-            return InspectPublishedProfileBundles(root, profile)
+            return InspectD25Publication(root, profile)
         if not root.parent.is_dir():
             raise FileNotFoundError(root)
         deadline = time.monotonic() + 2.0
@@ -47,18 +63,13 @@ class StartupProfileInspections:
 
     def _inspect(
         self, root: Path, profile: TrainedProfileContract, deadline: float,
-    ) -> tuple[PublishedHeadBundle, ...]:
+    ) -> tuple[D25Publication, ...]:
         with ProfilePublicationLock(root, max(0.0, deadline - time.monotonic())):
             generation = _generation(root)
             cached = self._verified.get(profile.profile_id)
             if cached is not None and cached.root == root and cached.contract == profile and cached.generation == generation:
                 return cached.heads
-        loaded = InspectPublishedProfileBundles(root, profile, timeout_seconds=max(0.0, deadline - time.monotonic()))
-        heads = tuple(PublishedHeadBundle(
-            item.model_path, item.strategy, item.training_input_hash, item.source_identity_hash, item.label_cutoff,
-            item.training_contract_hash, item.model_hash, item.report_hash, item.training_input_document_hash,
-            item.metadata_hash, item.training_run_hash, price_snapshot_hash=item.price_snapshot_hash,
-        ) for item in loaded)
+        heads = InspectD25Publication(root, profile)
         with ProfilePublicationLock(root, max(0.0, deadline - time.monotonic())):
             if _generation(root) != generation:
                 raise ProfilePublicationBusyError("model publication changed during startup inspection")

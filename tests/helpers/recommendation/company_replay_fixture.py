@@ -11,7 +11,7 @@ from tests.helpers.recommendation.publication.tomorrow_projection import (
     _with_model_features,
 )
 from tests.helpers.recommendation.runtime.input_runtime import PolicyFixture
-from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, BuildTestProfile
+from tests.helpers.recommendation.scoring_helpers import BuildCrossSectionalScorer, BuildTestProfile
 from trader.recommendation.application.pipeline.dynamic_filter.filter_executor import (
     FilterFeatureCandidates,
     ScoredSelectionIdentity,
@@ -36,15 +36,13 @@ from trader.recommendation.domain.market.models import Board, FeatureSnapshot
 from trader.recommendation.domain.market.research import ResearchComponentCoverage
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-from trader.recommendation.domain.selection.execution_cost import ExecutionCostPolicy
+from trader.recommendation.domain.scoring.profile_identity import D25_MODEL_IDS, ScoringProfileId
 
 
 class _D25Predictor(_ProductionPredictor):
     def __init__(self, profile: ScoringProfileId) -> None:
         self.profile_id = profile
-        if profile == "v3":
-            self.model_id = "d25_industry_ridge_and_lambdarank"
+        self.model_id = D25_MODEL_IDS[profile]
 
     def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
         return tuple(
@@ -130,10 +128,9 @@ def BuildCompanyReplayCase(
     )
 
     def runtime() -> ScoredProjectionInputs:
-        scorer = BuildUtilityScorer(
+        scorer = BuildCrossSectionalScorer(
             BuildTestProfile(_D25Predictor(profile), strategy),
             strategy,
-            cost_policy=ExecutionCostPolicy(0.002, 1.0),
             prediction_target=PredictionTarget(strategy, 100),
         )
         return ScoredProjectionInputs(

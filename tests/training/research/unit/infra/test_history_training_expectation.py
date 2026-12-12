@@ -10,20 +10,20 @@ import pytest
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from trader.training.application.resources import TrainingProfileThreads
 from trader.training.infra.history.history_training_expectation import HistoryTrainingExpectationReader
-from trader.training.infra.research.close_return.v2_contracts import V2_TRAINING_PROFILE
-from trader.training.infra.research.close_return.v3_contracts import V3_TRAINING_PROFILE
-from trader.training.infra.research.close_return.v5_contracts import V5_TRAINING_PROFILE
+from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
+from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
+from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
 from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.training_contract import BuildTrainingContractHash
-from trader.training.infra.training_settings import LoadProfileTrainingSettings
+from trader.training.infra.training_settings import LoadD25TrainingSettings
 
 _ROOT = Path(__file__).resolve().parents[5]
 _NOW = datetime(2026, 11, 8, tzinfo=ZoneInfo("Asia/Shanghai"))
 
 
-@pytest.mark.parametrize("profile", (V2_TRAINING_PROFILE, V3_TRAINING_PROFILE, V5_TRAINING_PROFILE))
+@pytest.mark.parametrize("profile", (V2_D25_PROFILE, V3_D25_PROFILE, V5_D25_PROFILE))
 def test_expected_contracts_keep_real_settings_and_profile_threads(profile):
-    settings = LoadProfileTrainingSettings(_ROOT, profile.profile_id)
+    settings = LoadD25TrainingSettings(_ROOT, profile.profile_id)
     threads = TrainingProfileThreads(1, 3, 4)
     industry = CurrentIndustrySnapshotFixture(("600001",), observed_at=_NOW)
     reader = HistoryTrainingExpectationReader(lambda _at: industry, lambda _profile: settings, lambda: threads)
@@ -42,7 +42,7 @@ def test_expected_contracts_keep_real_settings_and_profile_threads(profile):
 @pytest.mark.parametrize("offset", (-1, 7 * 24 * 60 * 60))
 def test_expected_inputs_do_not_reuse_future_or_expired_industry(offset):
     industry = CurrentIndustrySnapshotFixture(("600001",), observed_at=_NOW)
-    settings = LoadProfileTrainingSettings(_ROOT, "v3")
+    settings = LoadD25TrainingSettings(_ROOT, "v3")
     reader = HistoryTrainingExpectationReader(lambda _at: industry, lambda _profile: settings, lambda: TrainingProfileThreads(1, 2, 3))
     with pytest.raises(ValueError, match="current_industry_snapshot_expired"):
-        reader.read(V3_TRAINING_PROFILE, _NOW + timedelta(seconds=offset))
+        reader.read(V3_D25_PROFILE, _NOW + timedelta(seconds=offset))

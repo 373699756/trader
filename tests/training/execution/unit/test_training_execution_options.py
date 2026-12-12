@@ -23,7 +23,7 @@ def _parse(tmp_path: Path, action: str, arguments: tuple[str, ...] = ()) -> Trai
 
 
 @pytest.mark.parametrize(
-    "candidate", ("baseline", "resources", "ram_matrices", "shared_validation", "normalized_tcn", "combined")
+    "candidate", ("baseline", "resources")
 )
 def test_alignment_execution_choices_are_parsed_and_only_explicit_experiments_are_forwarded(
     tmp_path: Path, candidate: str
@@ -68,9 +68,9 @@ def test_alignment_defaults_retain_the_existing_worker_arguments(tmp_path: Path)
 
 def test_alignment_can_forward_execution_and_cpu_experiments_together(tmp_path: Path) -> None:
     command, = BuildCommands(_parse(tmp_path, "training-alignment", (
-        "--execution-candidate", "combined", "--cpu-candidate", "two_plus_one",
+        "--execution-candidate", "resources", "--cpu-candidate", "two_plus_one",
     )), python_executable="/python3")
-    assert command.argv[command.argv.index("--execution-candidate") + 1] == "combined"
+    assert command.argv[command.argv.index("--execution-candidate") + 1] == "resources"
     assert command.argv[command.argv.index("--cpu-candidate") + 1] == "two_plus_one"
 
 
@@ -84,7 +84,7 @@ def test_public_training_parser_rejects_unknown_execution_and_cpu_choices(
 
 
 @pytest.mark.parametrize("arguments", (
-    ("--execution-candidate", "combined"),
+    ("--execution-candidate", "resources"),
     ("--cpu-candidate", "three_single"),
     ("--training-benchmark-rounds", "2"),
 ))
@@ -99,10 +99,10 @@ def test_performance_experiments_require_an_explicit_baseline_checkout(
 def test_performance_accepts_explicit_candidates_and_bounded_round_counts(tmp_path: Path, rounds: int) -> None:
     options = _parse(tmp_path, "training-performance", (
         "--baseline-checkout", str(tmp_path / "baseline"),
-        "--execution-candidate", "normalized_tcn", "--cpu-candidate", "three_single",
+        "--execution-candidate", "resources", "--cpu-candidate", "three_single",
         "--training-benchmark-rounds", str(rounds),
     ))
-    assert options.execution_candidate == "normalized_tcn"
+    assert options.execution_candidate == "resources"
     assert options.cpu_candidate == "three_single"
     assert options.training_benchmark_rounds == rounds
     assert options.baseline_checkout == tmp_path / "baseline"
@@ -132,7 +132,7 @@ def test_performance_command_building_delegates_without_rewriting_baseline_argum
 
     options = _parse(tmp_path, "training-performance", (
         "--baseline-checkout", str(tmp_path / "baseline"),
-        "--execution-candidate", "combined", "--cpu-candidate", "two_plus_one",
+        "--execution-candidate", "resources", "--cpu-candidate", "two_plus_one",
         "--training-benchmark-rounds", "3",
     ))
     expected = (DiagnosticCommand("baseline", ("/python3", "baseline-worker"), 180.0),)

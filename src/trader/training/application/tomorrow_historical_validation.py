@@ -10,9 +10,9 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Literal, Protocol
 
-from trader.recommendation.application.ports.loaded_profile import ModelInput, ModelPredictorPort
+from trader.recommendation.application.ports.loaded_profile import ModelInput
+from trader.recommendation.domain.market.factors import AverageRankPercentiles
 from trader.recommendation.domain.market.feature_contracts import TOMORROW_MODEL_FEATURE_MANIFEST
-from trader.recommendation.domain.scoring.utility_scoring import PercentileRanks
 from trader.training.domain.evaluation.historical_screening import HISTORICAL_SCREENING_SPEC, HistoricalScreeningSpec
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.domain.evaluation.shadow_calibration import (
@@ -293,12 +293,43 @@ class TomorrowHistoricalRiskValidationOutcome:
             raise ValueError("Historical risk outcome model binding is invalid")
 
 
+@dataclass(frozen=True, slots=True)
+class HistoricalReturnPrediction:
+    """Parent return estimate used only by the historical Tomorrow risk experiment."""
+
+    code: str
+    predicted_excess_return: float
+
+    def __post_init__(self) -> None:
+        if (
+            len(self.code) != 6
+            or not self.code.isdigit()
+            or isinstance(self.predicted_excess_return, bool)
+            or not isinstance(self.predicted_excess_return, (int, float))
+            or not math.isfinite(self.predicted_excess_return)
+        ):
+            raise ValueError("Invalid Tomorrow historical return prediction")
+
+
+class HistoricalReturnPredictor(Protocol):
+    @property
+    def model_id(self) -> str: ...
+
+    @property
+    def model_hash(self) -> str: ...
+
+    @property
+    def feature_ids(self) -> tuple[str, ...]: ...
+
+    def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[HistoricalReturnPrediction, ...]: ...
+
+
 class TomorrowHistoricalRiskEvidence(Protocol):
     def tomorrow_historical_risk_rows(self, spec: HistoricalScreeningSpec) -> Sequence[TomorrowHistoricalRiskRow]: ...
 
 
 class TomorrowHistoricalRiskValidationService:
-    def __init__(self, evidence: TomorrowHistoricalRiskEvidence, predictor: ModelPredictorPort) -> None:
+    def __init__(self, evidence: TomorrowHistoricalRiskEvidence, predictor: HistoricalReturnPredictor) -> None:
         self._evidence = evidence
         self._predictor = predictor
 
@@ -362,7 +393,7 @@ def EvaluateHistoricalSelectedDays(
 
 def EvaluateHistoricalRiskProbability(
     rows: tuple[TomorrowHistoricalRiskRow, ...],
-    predictor: ModelPredictorPort,
+    predictor: HistoricalReturnPredictor,
     spec: TomorrowHistoricalRiskValidationSpec = TOMORROW_HISTORICAL_RISK_VALIDATION_SPEC,
 ) -> TomorrowHistoricalRiskValidationReport:
     return BuildHistoricalRiskProbability(rows, predictor, spec).report
@@ -370,7 +401,7 @@ def EvaluateHistoricalRiskProbability(
 
 def BuildHistoricalRiskProbability(
     rows: tuple[TomorrowHistoricalRiskRow, ...],
-    predictor: ModelPredictorPort,
+    predictor: HistoricalReturnPredictor,
     spec: TomorrowHistoricalRiskValidationSpec = TOMORROW_HISTORICAL_RISK_VALIDATION_SPEC,
 ) -> TomorrowHistoricalRiskValidationOutcome:
     """Fit, calibrate, and test severe-loss probability on sealed historical dates only."""
@@ -469,12 +500,14 @@ def BuildHistoricalRiskProbability(
 
 def _risk_features(
     rows: tuple[TomorrowHistoricalRiskRow, ...],
-    predictor: ModelPredictorPort,
+    predictor: HistoricalReturnPredictor,
     spec: TomorrowHistoricalRiskValidationSpec,
 ) -> tuple[tuple[tuple[date, tuple[float, ...]], ...], tuple[float, ...]]:
     positions = tuple(_MODEL_FEATURE_IDS.index(item) for item in predictor.feature_ids)
     inputs = tuple(ModelInput(row.code, tuple(row.alpha_features[position] for position in positions)) for row in rows)
     predictions = predictor.predict(inputs)
+    if any(not isinstance(item, HistoricalReturnPrediction) for item in predictions):
+        raise ValueError("Tomorrow historical risk requires return estimates")
     if tuple(item.code for item in predictions) != tuple(item.code for item in inputs):
         raise ValueError("Historical risk predictor returned mismatched rows")
     grouped: dict[date, list[int]] = defaultdict(list)
@@ -483,7 +516,7 @@ def _risk_features(
     costs = [0.0] * len(rows)
     scores = [0.0] * len(rows)
     for indices in grouped.values():
-        ranks = PercentileRanks(tuple(rows[index].amihud_20d for index in indices))
+        ranks = AverageRankPercentiles(tuple(rows[index].amihud_20d for index in indices))
         utilities = tuple(
             predictions[index].predicted_excess_return - _PRIMARY_COST * (1.0 + rank)
             for index, rank in zip(indices, ranks, strict=True)
@@ -509,7 +542,7 @@ def _risk_features(
 
 
 def _insufficient_report(
-    predictor: ModelPredictorPort,
+    predictor: HistoricalReturnPredictor,
     rows: tuple[TomorrowHistoricalRiskRow, ...],
     spec: TomorrowHistoricalRiskValidationSpec,
     reason: str | None = None,
@@ -540,7 +573,7 @@ def _positive_utility_scores(values: tuple[float, ...]) -> tuple[float, ...]:
     result = [0.0] * len(values)
     if not positive:
         return tuple(result)
-    ranks = PercentileRanks(tuple(values[index] for index in positive))
+    ranks = AverageRankPercentiles(tuple(values[index] for index in positive))
     for index, rank in zip(positive, ranks, strict=True):
         result[index] = 100.0 * rank
     return tuple(result)
@@ -574,6 +607,8 @@ def _expected_calibration_error(probabilities: tuple[float, ...], targets: tuple
 __all__ = [
     "TOMORROW_HISTORICAL_RISK_VALIDATION_SPEC",
     "TomorrowHistoricalRiskEvidence",
+    "HistoricalReturnPrediction",
+    "HistoricalReturnPredictor",
     "TomorrowHistoricalRiskModelSnapshot",
     "TomorrowHistoricalRiskValidationOutcome",
     "TomorrowHistoricalRiskValidationReport",

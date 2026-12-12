@@ -68,7 +68,7 @@ def test_scoring_reuse_tracks_complete_inputs_and_matches_original(scoring_cache
     elif change == "policy":
         policy = replace(policy, strategy_version="changed-policy")
     elif change == "model_gate":
-        gates = {features[0].quote.code: "model_net_utility_nonpositive"}
+        gates = {features[0].quote.code: "production_model_features_missing"}
     elif change == "candidate_company":
         assert directed.company_context is not None
         corrected = replace(directed, company_context=replace(directed.company_context, coverage_current=True))

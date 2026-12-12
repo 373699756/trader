@@ -25,6 +25,7 @@ from trader.recommendation.infra.persistence.historical_freeze_codec import Hist
 from trader.recommendation.domain.publication.models import RecommendationAction, ScoredHeadGap, Strategy
 from trader.recommendation.domain.publication.model_overview import BuildModelOverview
 from trader.recommendation.domain.scoring.profile_identity import (
+    D25_MODEL_IDS,
     TOMORROW_PROBABILITY_SCORE_SCALE,
     WEIGHTED_EVIDENCE_SCORE_SCALE,
 )
@@ -200,6 +201,22 @@ def test_current_and_events_keep_equal_tomorrow_thresholds_in_independent_profil
             )
             assert index.publish(current, expected_version=None).accepted
             events[profile] = (BuildFreezeCommitted(current),)
+            if profile == "v1":
+                d25 = replace(
+                    source, strategy=Strategy.D25,
+                    items=(replace(source.items[0], model_diagnostics=None, d25_probability=0.0),),
+                    input_versions=(
+                        ("prediction_target", PredictionTarget(Strategy.D25, 100).identity),
+                        ("score_scale", WEIGHTED_EVIDENCE_SCORE_SCALE),
+                        ("score_model", f"{D25_MODEL_IDS[profile]}:{'a' * 64}"),
+                        ("score_model_id", D25_MODEL_IDS[profile]),
+                        ("score_contract_hash", "b" * 64),
+                        ("execution_mode", "production"),
+                        ("production_authority", "true"),
+                    ),
+                )
+                assert index.publish(d25, expected_version=None).accepted
+                events[profile] += (BuildFreezeCommitted(d25),)
         lanes[profile] = UnifiedWebServices(
             UnifiedFreezeQueries(index, UnifiedFreezeDraftIndex(), WebFreezeRecords(), WebContractClock()),
             stream, lambda: {}, profile_id=profile,
@@ -217,9 +234,16 @@ def test_current_and_events_keep_equal_tomorrow_thresholds_in_independent_profil
     scores = batch["v1"]["tomorrow"]["items"][0]["scores"]
     assert scores["final"] == scores["local"] == 84.0
     assert scores["target_probability"] == 0.31415
-    assert scores["predicted_net_excess_pct"] is None
+    assert "predicted_net_excess_pct" not in scores
     assert "target_probability" not in batch["v2"]["tomorrow"]["items"][0]["scores"]
 
+    retired = {
+        "predicted_net_excess_pct", "predicted_excess_return_pct", "estimated_cost_pct", "model_disagreement_pct",
+        "model_signal_score",
+    }
+    d25_scores = batch["v1"]["d25"]["items"][0]["scores"]
+    assert d25_scores["target_probability"] == 0.0 and d25_scores["final"] == d25_scores["local"]
+    assert retired.isdisjoint(d25_scores)
     stream.publish_batch(1, tuple(events.items()))
     stream.publish_committed(events["v5"][0], profile="v5")
     response = client.get("/api/events?profile=v2&cursor=0", buffered=False)
@@ -230,7 +254,10 @@ def test_current_and_events_keep_equal_tomorrow_thresholds_in_independent_profil
         patch = event_batch["v1"]["tomorrow"]["upserts"][0]["scores"]
         assert patch["final_score"] == patch["local_score"] == scores["final"]
         assert patch["target_probability"] == scores["target_probability"]
-        assert patch["predicted_net_excess_pct"] is None
+        assert "predicted_net_excess_pct" not in patch
+        d25_patch = event_batch["v1"]["d25"]["upserts"][0]["scores"]
+        assert d25_patch["target_probability"] == 0.0 and d25_patch["final_score"] == d25_patch["local_score"]
+        assert retired.isdisjoint(d25_patch)
         assert event_batch["v2"]["tomorrow"]["scoring_profile"] == "v2"
         assert event_batch["v2"]["tomorrow"]["prediction_target"]["threshold_bps"] == 500
         assert "tomorrow" not in event_batch["v3"]

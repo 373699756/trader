@@ -12,31 +12,24 @@ from trader.training.infra.tcn.settings import TcnFittingParameters
 
 @dataclass(frozen=True)
 class LightGBMFittingParameters:
-    minimum_industry_training_rows: int
+    minimum_industry_training_rows: int | None
     learning_rate: float
     max_depth: int
     num_leaves: int
     minimum_leaf_rows: int
     boosting_rounds: int
-    early_stopping_rounds: int
+    early_stopping_rounds: int | None
     maximum_bins: int
     histogram_pool_mib: int
     seed: int
 
 
-@dataclass(frozen=True)
-class RidgeFittingParameters:
-    minimum_industry_training_rows: int
-    penalty: float
-    event_ranker: LightGBMFittingParameters | None = None
-
-
-ModelFittingParameters = LightGBMFittingParameters | RidgeFittingParameters | TcnFittingParameters
+ModelFittingParameters = LightGBMFittingParameters | TcnFittingParameters
 
 
 def FittingParameterDocument(parameters: ModelFittingParameters) -> dict[str, object]:
     """Project fitting identity at the persisted contract boundary."""
-    return asdict(parameters)
+    return {name: value for name, value in asdict(parameters).items() if value is not None}
 
 
 def LoadIndustryFittingSettings(
@@ -49,7 +42,9 @@ def LoadIndustryFittingSettings(
     common_keys = {"fit_dates", "minimum_industry_training_rows"}
     if profile_id in {"v2", "v3"}:
         key = "lightgbm" if profile_id == "v2" else "lambdarank"
-        fields = {key} if profile_id == "v2" else {key, "ridge"}
+        fields = {key}
+        if profile_id == "v3":
+            common_keys.remove("minimum_industry_training_rows")
         RequireExactKeys(profile, common_keys | fields, f"training.{profile_id}")
         model = RequireMapping(profile, key)
         RequireExactKeys(
@@ -60,32 +55,25 @@ def LoadIndustryFittingSettings(
                 "num_leaves",
                 "minimum_leaf_rows",
                 "boosting_rounds",
-                "early_stopping_rounds",
                 "maximum_bins",
                 "histogram_pool_mib",
                 "seed",
-            },
+            } | ({"early_stopping_rounds"} if profile_id == "v3" else set()),
             f"training.{profile_id}.{key}",
         )
         tree = LightGBMFittingParameters(
-            Integer(profile, "minimum_industry_training_rows", minimum=1),
+            Integer(profile, "minimum_industry_training_rows", minimum=1) if profile_id == "v2" else None,
             Number(model, "learning_rate", minimum=0.000001),
             Integer(model, "max_depth", minimum=1),
             Integer(model, "num_leaves", minimum=2),
             Integer(model, "minimum_leaf_rows", minimum=1),
             Integer(model, "boosting_rounds", minimum=1),
-            Integer(model, "early_stopping_rounds", minimum=1),
+            Integer(model, "early_stopping_rounds", minimum=1) if profile_id == "v3" else None,
             Integer(model, "maximum_bins", minimum=2),
             Integer(model, "histogram_pool_mib", minimum=1),
             Integer(model, "seed", minimum=0),
         )
         fitting: ModelFittingParameters = tree
-        if profile_id == "v3":
-            ridge = RequireMapping(profile, "ridge")
-            RequireExactKeys(ridge, {"penalty"}, "training.v3.ridge")
-            fitting = RidgeFittingParameters(
-                tree.minimum_industry_training_rows, Number(ridge, "penalty", minimum=0.000001), tree,
-            )
     else:
         RequireExactKeys(profile, common_keys | {"tcn"}, "training.v5")
         model = RequireMapping(profile, "tcn")

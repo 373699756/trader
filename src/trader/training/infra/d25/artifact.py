@@ -1,33 +1,35 @@
-"""Publish and bind a D25 event model to its independent utility model."""
+"""Fit evidence, publication and inference for one D25 target probability model."""
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, fields, replace
+from dataclasses import asdict, dataclass, field, fields
 from datetime import date, datetime, timedelta
 from importlib.util import find_spec
 from pathlib import Path
+from types import MappingProxyType
+
 import numpy as np
 
-from trader.infra.serialization.canonical import ContentHash
-from trader.infra.serialization.sealing import ReplaceFile
-from trader.recommendation.application.ports.loaded_profile import LoadedScoringProfile, ModelInput, ModelPrediction
-from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.download.domain.current_industry import CurrentIndustrySnapshot
+from trader.infra.serialization.fields import IsSha256Text
+from trader.recommendation.application.ports.loaded_profile import (
+    HeadRuntime, LoadedScoringProfile, ModelInput, ModelPrediction, ProfileEvidence,
+)
+from trader.recommendation.domain.market.v1.features import LEARNED_RANK_FEATURE_IDS
+from trader.recommendation.domain.outcomes.prediction_target import ParsePredictionTargetIdentity, PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import ParseScoringProfile, ScoringProfileId
-from trader.recommendation.domain.scoring.residualization import ExposureContract
-from trader.training.infra.d25.artifact_values import D25ArtifactNumber, D25ArtifactObject
+from trader.recommendation.domain.scoring.profile_identity import D25_MODEL_IDS, ParseScoringProfile, ScoringProfileId
+from trader.recommendation.domain.scoring.residualization import ExposureContract, TRAINED_HEAD_EXPOSURE_CONTRACT
 from trader.training.domain.d25_assessment import D25ProbabilityAssessment, D25ProbabilityReceipt
+from trader.training.domain.model_publication import D25_PROBABILITY_TARGET_MISMATCH, ModelPublicationIdentity
 from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.probability_calibration import ProbabilityCalibration
-from trader.training.infra.probability_calibration import DecodeProbabilityCalibration, EncodeProbabilityCalibration
+from trader.training.domain.training_input_identity import BuildTrainingInputHash
+from trader.training.infra.d25.artifact_values import D25ArtifactNumber, D25ArtifactObject
 from trader.training.infra.d25.calibration import CalibratedD25Probabilities
 from trader.training.infra.d25.contracts import StandardD25Profile
-from trader.training.infra.d25.model_document import (
-    D25MetadataIntegrityError, D25ModelPair, D25ProbabilityPublication, EncodeD25MetadataDocument,
-    EncodeD25ModelDocument, ReadD25ModelPair,
-)
+from trader.training.infra.d25.model_document import D25ModelDocuments, EncodeD25ModelDocuments, ReadD25ModelDocuments
 from trader.training.infra.d25.tree import D25TreeModel
 from trader.training.infra.d25.v1.model import ALGORITHM as V1_ALGORITHM
 from trader.training.infra.d25.v1.model import D25LogisticModel, DecodeD25Logistic, LoadD25LogisticScorer
@@ -38,40 +40,51 @@ from trader.training.infra.d25.v3.probability import DecodeD25Ranker, LoadD25Ran
 from trader.training.infra.d25.v5.probability import ALGORITHM as V5_ALGORITHM
 from trader.training.infra.d25.v5.probability import D25TcnModel, DecodeD25Tcn, EncodeD25Tcn, LoadD25TcnScorer
 from trader.training.infra.implementation_identity import LaneTrainingImplementationIdentity
-from trader.training.infra.model_bundles.bundle_codec import DecodeHeadBundle, ModelBundleIntegrityError
-from trader.training.infra.model_bundles.predictor import TrainedHeadPredictor
-from trader.training.infra.model_bundles.profile import BuildTrainedScoringProfile
-from trader.training.infra.model_bundles.profile_publication import ProfilePublicationLock
-from trader.training.infra.d25.v1.models import DecodeV1D25Utility, LearnedRankPredictor
+from trader.training.infra.model_bundles.profile_publication import (
+    ProfilePublicationLock, PublishStrategyModelFiles, RecoverStrategyPublication,
+)
+from trader.training.infra.probability_calibration import DecodeProbabilityCalibration, EncodeProbabilityCalibration
 from trader.training.infra.tcn.manifest import SEQUENCE_FEATURE_IDS
+from trader.training.infra.training_industry_metadata import ParseTrainingIndustrySnapshot, ProjectTrainingIndustrySnapshot
 
-_MAX_BYTES = 128 * 1024**2
 _ALGORITHMS = {"v1": V1_ALGORITHM, "v2": V2_ALGORITHM, "v3": V3_ALGORITHM, "v5": V5_ALGORITHM}
-_KEYS = {"profile", "algorithm", "target", "features", "utility_hash", "input_hash", "utility_metadata_hash", "implementation_hash", "fitting_dates",
-         "calibration_dates", "calibration", "models", "assessment", "trained_at"}
-
+_KEYS = {
+    "profile", "algorithm", "target", "features", "input_hash", "training_contract_hash", "training_run_hash",
+    "source_cutoff", "label_cutoff", "price_snapshot_hash", "industry_content_hash", "industry_snapshot",
+    "implementation_hash", "fitting_dates", "calibration_dates", "calibration", "assessment", "trained_at",
+}
 
 D25Model = D25TreeModel | D25LogisticModel | D25TcnModel
 
 
 class D25ProbabilityModelMissingError(FileNotFoundError):
-    """A current utility model exists without a trained event model."""
+    """No D25 model has been published at the requested location."""
 
 
 class D25ProbabilityModelInvalidError(ValueError):
-    """The current D25 event model does not match its declared publication."""
+    """The published generation cannot be used for the requested D25 target."""
 
 
 @dataclass(frozen=True, slots=True)
 class D25ProbabilityBinding:
     target: PredictionTarget
-    utility_hash: str
     input_hash: str
-    utility_metadata_hash: str
+    training_contract_hash: str
+    source_cutoff: date
+    label_cutoff: date
+    price_snapshot_hash: str
+    industry_content_hash: str
+    training_run_hash: str
+    # A refreshed publication with identical groupings keeps its semantic input identity.
+    industry_snapshot: CurrentIndustrySnapshot = field(compare=False)
 
     def __post_init__(self) -> None:
-        if self.target.strategy is not Strategy.D25 or not all(
-            _valid_hash(value) for value in (self.utility_hash, self.input_hash, self.utility_metadata_hash)
+        if (
+            self.target.strategy is not Strategy.D25
+            or not IsSha256Text(self.training_contract_hash) or not IsSha256Text(self.training_run_hash)
+            or self.industry_snapshot.content_hash != self.industry_content_hash
+            or BuildTrainingInputHash(self.price_snapshot_hash, self.industry_content_hash) != self.input_hash
+            or (self.source_cutoff - self.label_cutoff).days < 5
         ):
             raise ValueError("d25_probability_identity_invalid")
 
@@ -89,14 +102,13 @@ class D25ProbabilityArtifact:
     trained_at: datetime
 
     def receipt(self, identity: str) -> D25ProbabilityReceipt:
-        return D25ProbabilityReceipt(identity, self.assessment, self.calibration, self.trained_at)
+        return D25ProbabilityReceipt(identity, self.assessment, self.calibration, self.trained_at, len(self.industry_models))
 
 
 @dataclass(frozen=True, slots=True)
 class _D25Predictor:
-    utility: LearnedRankPredictor | TrainedHeadPredictor
     artifact: D25ProbabilityArtifact
-    probability_hash: str
+    model_hash: str
     models: Mapping[str, Callable[[Sequence[ModelInput]], np.ndarray]]
 
     @property
@@ -105,132 +117,109 @@ class _D25Predictor:
 
     @property
     def model_id(self) -> str:
-        return f"{self.utility.model_id}_and_{_ALGORITHMS[self.profile_id]}"
-
-    @property
-    def model_hash(self) -> str:
-        return ContentHash((self.utility.model_hash, self.probability_hash))
+        return D25_MODEL_IDS[self.profile_id]
 
     @property
     def feature_ids(self) -> tuple[str, ...]:
-        return self.utility.feature_ids
+        if self.profile_id == "v5":
+            return self.artifact.features[:-len(SEQUENCE_FEATURE_IDS)]
+        return self.artifact.features
 
     @property
     def exposure_contract(self) -> ExposureContract:
-        if not isinstance(self.utility, TrainedHeadPredictor):
-            raise ValueError("V1 does not use industry residualization")
-        return self.utility.exposure_contract
+        return TRAINED_HEAD_EXPOSURE_CONTRACT
 
     @property
     def industry_ids(self) -> tuple[str, ...]:
-        if self.profile_id == "v3" and isinstance(self.utility, TrainedHeadPredictor):
-            return self.utility.industry_ids
-        return tuple(sorted(self.models))
+        return tuple(industry for industry in self.models if industry)
 
     def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
-        if isinstance(self.utility, LearnedRankPredictor):
-            return self._with_events(inputs, self.utility.predict_utility(inputs))
-        return self._with_events(inputs, self.utility.predict(inputs))
-
-    def _with_events(
-        self, inputs: Sequence[ModelInput], predictions: Sequence[ModelPrediction],
-    ) -> tuple[ModelPrediction, ...]:
+        if len({item.code for item in inputs}) != len(inputs):
+            raise ValueError("D25 model inputs require unique codes")
         grouped: dict[str, list[ModelInput]] = {}
         for item in inputs:
+            if len(item.alpha_features) != len(self.feature_ids) or self.profile_id != "v1" and not item.industry:
+                raise ValueError("d25_probability_model_input_invalid")
             industry = "" if self.profile_id in {"v1", "v3"} else item.industry
-            if industry in self.models:
-                grouped.setdefault(industry, []).append(item)
-        event_scores: dict[str, tuple[float, float]] = {}
+            if industry not in self.models:
+                raise ValueError("d25_probability_industry_model_missing")
+            grouped.setdefault(industry, []).append(item)
+        predictions: dict[str, ModelPrediction] = {}
         for industry, selected in grouped.items():
             model = self.models[industry]
             for start in range(0, len(selected), 256):
                 batch = selected[start : start + 256]
                 scores = model(batch)
-                probabilities = CalibratedD25Probabilities(
-                    scores, self.artifact.calibration.weights, allow_missing=self.profile_id == "v1",
-                )
+                probabilities = CalibratedD25Probabilities(scores, self.artifact.calibration.weights, allow_missing=True)
                 for item, score, probability in zip(batch, scores, probabilities, strict=True):
-                    if self.profile_id == "v1" and not 0.0 <= probability <= 1.0:
-                        continue
-                    event_scores[item.code] = float(score), float(probability)
-        combined: list[ModelPrediction] = []
-        for prediction in predictions:
-            event = event_scores.get(prediction.code)
-            if event is None:
-                combined.append(prediction)
-                continue
-            score, probability = event
-            combined.append(replace(
-                prediction, rank_raw=score if self.profile_id == "v3" else None,
-                target_probability=probability,
-            ))
-        return tuple(combined)
+                    predictions[item.code] = ModelPrediction(
+                        item.code, target_probability=float(probability) if 0 <= probability <= 1 else None,
+                        rank_raw=float(score) if self.profile_id == "v3" and np.isfinite(score) else None,
+                    )
+        return tuple(predictions[item.code] for item in inputs)
 
 
-def StageD25Probability(model_directory: Path, artifact: D25ProbabilityArtifact) -> str:
-    """Attach the calibrated model before publishing the enclosing D25 directory."""
+def PublishD25Probability(model_root: Path, artifact: D25ProbabilityArtifact) -> str:
+    """Validate the exact numerical document and its evidence before the atomic switch."""
     binding = artifact.binding
-    document = {
+    metadata = {
         "profile": artifact.profile,
         "algorithm": _ALGORITHMS[artifact.profile],
         "target": binding.target.identity,
         "features": artifact.features,
-        "utility_hash": binding.utility_hash,
         "input_hash": binding.input_hash,
-        "utility_metadata_hash": binding.utility_metadata_hash,
+        "training_contract_hash": binding.training_contract_hash,
+        "training_run_hash": binding.training_run_hash,
+        "source_cutoff": binding.source_cutoff.isoformat(),
+        "label_cutoff": binding.label_cutoff.isoformat(),
+        "price_snapshot_hash": binding.price_snapshot_hash,
+        "industry_content_hash": binding.industry_content_hash,
+        "industry_snapshot": ProjectTrainingIndustrySnapshot(binding.industry_snapshot),
         "implementation_hash": LaneTrainingImplementationIdentity(Strategy.D25, artifact.profile),
         "fitting_dates": tuple(day.isoformat() for day in artifact.fitting_dates),
         "calibration_dates": tuple(day.isoformat() for day in artifact.calibration_dates),
         "calibration": EncodeProbabilityCalibration(artifact.calibration),
         "trained_at": artifact.trained_at.isoformat(),
-        "models": tuple((industry, _model_document(model)) for industry, model in artifact.industry_models),
-        "assessment": {
-            **asdict(artifact.assessment),
-            "validation_dates": [day.isoformat() for day in artifact.assessment.validation_dates],
-            "scored_dates": [day.isoformat() for day in artifact.assessment.scored_dates],
-        },
+        "assessment": asdict(artifact.assessment),
     }
-    identity = ContentHash(document)
-    rendered = json.dumps({"identity": identity, "artifact": document}, allow_nan=False, separators=(",", ":"))
-    if len(rendered.encode()) > _MAX_BYTES:
-        raise ValueError("d25_probability_artifact_too_large")
-    probability = D25ArtifactObject(json.loads(rendered), {"identity", "artifact"})
-    _decode(probability, artifact.profile, artifact.features, binding)
-    staged = ReadD25ModelPair(model_directory)
-    _require_bound_utility(staged.model.utility, artifact.profile, binding)
-    if staged.model.probability is not None:
-        _, existing = _read_probability(staged, artifact.profile, artifact.features, binding)
-        if existing != identity:
-            raise ValueError("d25_probability_publication_identity_conflict")
-    else:
-        model = EncodeD25ModelDocument(replace(staged.model, probability=probability))
-        metadata = EncodeD25MetadataDocument(staged.metadata.utility, D25ProbabilityPublication(binding.target, identity))
-        ReplaceFile(model_directory / "model.json", json.dumps(model, allow_nan=False, separators=(",", ":")))
-        ReplaceFile(model_directory / "metadata.json", json.dumps(metadata, allow_nan=False, separators=(",", ":")))
-    return identity
+    documents = EncodeD25ModelDocuments(
+        metadata, tuple((industry, _model_document(model)) for industry, model in artifact.industry_models),
+    )
+    _, publication, _ = _decode(documents, artifact.profile, binding.target)
+    assert documents.model is not None
+    PublishStrategyModelFiles(model_root / artifact.profile, Strategy.D25, documents.model, documents.metadata)
+    return publication.model_hash
 
 
-def HasD25Probability(
-    profile_root: Path, profile: ScoringProfileId, feature_ids: tuple[str, ...], binding: D25ProbabilityBinding,
-) -> bool:
-    return ReadD25ProbabilityIdentity(profile_root, profile, feature_ids, binding) is not None
+def RecoverD25ProbabilityModel(model_root: Path, profile: ScoringProfileId) -> None:
+    def validate(directory: Path) -> None:
+        _decode(ReadD25ModelDocuments(directory, include_model=True), profile, None)
 
-
-def ReadD25ProbabilityIdentity(
-    profile_root: Path, profile: ScoringProfileId, feature_ids: tuple[str, ...], binding: D25ProbabilityBinding,
-) -> str | None:
-    receipt = ReadD25ProbabilityReceipt(profile_root, profile, feature_ids, binding)
-    return receipt.probability_hash if receipt is not None else None
+    RecoverStrategyPublication(model_root / ParseScoringProfile(profile), Strategy.D25, validate)
 
 
 def ReadD25ProbabilityReceipt(
-    profile_root: Path, profile: ScoringProfileId, feature_ids: tuple[str, ...], binding: D25ProbabilityBinding,
+    model_root: Path, profile: ScoringProfileId, binding: D25ProbabilityBinding,
 ) -> D25ProbabilityReceipt | None:
+    """Reuse requires the complete validated model and matching semantic inputs."""
     try:
-        artifact, identity = _read(profile_root, profile, feature_ids, binding)
-    except (OSError, ValueError, TypeError):
+        _, publication, artifact = _read(model_root, profile, binding.target, include_model=True)
+    except (D25ProbabilityModelMissingError, D25ProbabilityModelInvalidError):
         return None
-    return artifact.receipt(identity)
+    if artifact is None or artifact.binding != binding:
+        return None
+    return artifact.receipt(publication.model_hash)
+
+
+def ReadD25Metadata(
+    model_root: Path, profile: ScoringProfileId, *, cancel_requested: Callable[[], bool],
+) -> tuple[D25ProbabilityBinding, ModelPublicationIdentity] | None:
+    """Read verified input and publication identities in one metadata observation."""
+    try:
+        binding, publication, _ = _read(model_root, profile, None, include_model=False, cancel_requested=cancel_requested)
+    except D25ProbabilityModelMissingError:
+        return None
+    return binding, publication
 
 
 def LoadD25ScoringProfile(
@@ -238,58 +227,28 @@ def LoadD25ScoringProfile(
 ) -> LoadedScoringProfile:
     if profile == "v5" and find_spec("torch") is None:
         raise ImportError("D25 V5 requires torch")
-    profile_root = model_root / profile
-    documents = _read_pair(profile_root)
-    try:
-        if profile == "v1":
-            loaded_profile = DecodeV1D25Utility(documents)
-        else:
-            if profile == "v5":
-                from trader.training.infra.tcn.network import ConfigureTcnRuntime
+    _, publication, artifact = _read(model_root, profile, target, include_model=True)
+    assert artifact is not None
+    if profile == "v5":
+        from trader.training.infra.tcn.network import ConfigureTcnRuntime
 
-                ConfigureTcnRuntime(training=False)
-            bundle = DecodeHeadBundle(documents.model.utility, documents.metadata.utility, Strategy.D25, StandardD25Profile(profile))
-            loaded_profile = BuildTrainedScoringProfile(profile, (bundle,))
-    except D25MetadataIntegrityError as exc:
-        raise ModelBundleIntegrityError(str(exc)) from exc
-    head = loaded_profile.heads[Strategy.D25]
-    utility = head.predictor
-    if not isinstance(utility, (LearnedRankPredictor, TrainedHeadPredictor)):
-        raise ValueError("d25_probability_requires_current_utility_model")
-    publication, = loaded_profile.publications
-    features = (*utility.feature_ids, *(feature.value for feature in SEQUENCE_FEATURE_IDS)) if profile == "v5" else utility.feature_ids
-    binding = D25ProbabilityBinding(target, utility.model_hash, publication.training_history_hash, publication.metadata_hash)
-    try:
-        artifact, identity = _read_probability(documents, profile, features, binding)
-    except ValueError as exc:
-        raise D25ProbabilityModelInvalidError(str(exc)) from exc
-    if profile != "v3" and isinstance(utility, TrainedHeadPredictor) and any(
-        industry not in utility.industry_ids for industry, _model in artifact.industry_models
-    ):
-        raise D25ProbabilityModelInvalidError("d25_probability_utility_industry_mismatch")
+        ConfigureTcnRuntime(training=False)
     models: dict[str, Callable[[Sequence[ModelInput]], np.ndarray]] = {}
     for industry, model in artifact.industry_models:
         if isinstance(model, D25TreeModel):
-            load = LoadD25RankerScorer if artifact.profile == "v3" else LoadD25ClassifierScorer
+            load = LoadD25RankerScorer if profile == "v3" else LoadD25ClassifierScorer
             models[industry] = load(model, len(artifact.features))
         elif isinstance(model, D25LogisticModel):
             models[industry] = LoadD25LogisticScorer(model)
         else:
-            models[industry] = LoadD25TcnScorer(model, len(utility.feature_ids))
-    predictor = _D25Predictor(utility, artifact, identity, models)
-    training = documents.metadata.utility["training_input"]
-    if not isinstance(training, dict) or not isinstance(training.get("source_cutoff"), str):
-        raise D25ProbabilityModelInvalidError("d25_training_source_cutoff_invalid")
-    assessment = artifact.assessment
-    quality = ModelQuality(
-        artifact.trained_at, date.fromisoformat(training["source_cutoff"]), publication.label_cutoff,
-        artifact.calibration, assessment.validation_dates[0], assessment.validation_dates[-1],
-        assessment.scored_rows, assessment.brier, assessment.baseline_brier, assessment.unavailable_reason is None,
+            models[industry] = LoadD25TcnScorer(model, len(artifact.features) - len(SEQUENCE_FEATURE_IDS))
+    predictor = _D25Predictor(artifact, publication.model_hash, MappingProxyType(models))
+    evidence = ProfileEvidence(
+        "historical_unavailable", ("point_in_time_parity_unverified",), "manual_user_override",
+        training_anchor="15:00_close_proxy", training_label_cutoff=publication.label_cutoff,
     )
-    return replace(
-        loaded_profile,
-        heads={Strategy.D25: replace(head, predictor=predictor)},
-        publications=(replace(documents.metadata.scoring_identity(publication, target), quality=quality),),
+    return LoadedScoringProfile(
+        profile, {Strategy.D25: HeadRuntime(Strategy.D25, predictor, evidence)}, publications=(publication,),
     )
 
 
@@ -306,90 +265,102 @@ def _model_document(model: D25Model) -> dict[str, object]:
 
 
 def _read(
-    profile_root: Path, profile: ScoringProfileId, features: tuple[str, ...], binding: D25ProbabilityBinding,
-) -> tuple[D25ProbabilityArtifact, str]:
-    if ParseScoringProfile(profile_root.name) != profile:
-        raise ValueError("d25_probability_profile_path_mismatch")
-    return _read_probability(_read_pair(profile_root), profile, features, binding)
-
-
-def _read_pair(profile_root: Path) -> D25ModelPair:
-    if not profile_root.parent.exists():
-        raise FileNotFoundError(profile_root)
-    with ProfilePublicationLock(profile_root):
-        if profile_root.is_symlink():
-            raise ValueError("d25_probability_directory_invalid")
-        try:
-            return ReadD25ModelPair(profile_root / Strategy.D25.value)
-        except D25MetadataIntegrityError as exc:
-            raise ModelBundleIntegrityError(str(exc)) from exc
-
-
-def _read_probability(
-    documents: D25ModelPair, profile: ScoringProfileId, features: tuple[str, ...], binding: D25ProbabilityBinding,
-) -> tuple[D25ProbabilityArtifact, str]:
-    _require_bound_utility(documents.model.utility, profile, binding)
-    metadata, probability = documents.metadata.probability_publication, documents.model.probability
-    if metadata is None and probability is None:
+    model_root: Path, profile: ScoringProfileId, target: PredictionTarget | None, *, include_model: bool,
+    cancel_requested: Callable[[], bool] | None = None,
+) -> tuple[D25ProbabilityBinding, ModelPublicationIdentity, D25ProbabilityArtifact | None]:
+    if cancel_requested is not None and cancel_requested():
+        raise InterruptedError("model_publication_observation_cancelled")
+    profile_root = model_root / ParseScoringProfile(profile)
+    if not model_root.exists():
         raise D25ProbabilityModelMissingError("d25_probability_artifact_missing")
-    if metadata is None or probability is None or metadata.target != binding.target:
-        raise ValueError("d25_probability_artifact_contract_mismatch")
-    artifact, identity = _decode(probability, profile, features, binding)
-    if identity != metadata.model_hash:
-        raise ValueError("d25_probability_publication_identity_conflict")
-    return artifact, identity
+    try:
+        with ProfilePublicationLock(profile_root, 2.0 if include_model else 1.0, cancel_requested=cancel_requested):
+            if profile_root.is_symlink():
+                raise ValueError("d25_probability_directory_invalid")
+            documents = ReadD25ModelDocuments(profile_root / Strategy.D25.value, include_model=include_model)
+        if cancel_requested is not None and cancel_requested():
+            raise InterruptedError("model_publication_observation_cancelled")
+        decoded = _decode(documents, profile, target)
+        if cancel_requested is not None and cancel_requested():
+            raise InterruptedError("model_publication_observation_cancelled")
+        return decoded
+    except FileNotFoundError as exc:
+        raise D25ProbabilityModelMissingError("d25_probability_artifact_missing") from exc
+    except D25ProbabilityModelInvalidError:
+        raise
+    except (ValueError, NotADirectoryError, RecursionError, OverflowError) as exc:
+        raise D25ProbabilityModelInvalidError("d25_probability_artifact_invalid_retrain_required") from exc
 
 
-def _require_bound_utility(
-    utility: Mapping[str, object], profile: ScoringProfileId, binding: D25ProbabilityBinding,
-) -> None:
-    key = "head_content_hash" if profile == "v1" else "content_hash"
-    if utility.get(key) != binding.utility_hash:
-        raise ValueError("d25_probability_utility_hash_mismatch")
+def _text(document: Mapping[str, object], name: str) -> str:
+    value = document[name]
+    if not isinstance(value, str):
+        raise ValueError("d25_probability_metadata_field_invalid")
+    return value
 
 
 def _decode(
-    encoded: object, profile: ScoringProfileId, features: tuple[str, ...], binding: D25ProbabilityBinding,
-) -> tuple[D25ProbabilityArtifact, str]:
-    package = D25ArtifactObject(encoded, {"identity", "artifact"})
-    identity = package["identity"]
-    doc = D25ArtifactObject(package["artifact"], _KEYS)
+    documents: D25ModelDocuments, profile: ScoringProfileId, target: PredictionTarget | None,
+) -> tuple[D25ProbabilityBinding, ModelPublicationIdentity, D25ProbabilityArtifact | None]:
+    doc, model_hash, metadata_hash = documents.decode_metadata(_KEYS)
+    features = (
+        LEARNED_RANK_FEATURE_IDS if profile == "v1"
+        else StandardD25Profile(profile).head_for_strategy(Strategy.D25).feature_manifest.names
+    )
+    published_target = ParsePredictionTargetIdentity(_text(doc, "target"))
     if (
-        not isinstance(identity, str) or ContentHash(doc) != identity
-        or doc["profile"] != profile or doc["algorithm"] != _ALGORITHMS[profile]
-        or doc["target"] != binding.target.identity or doc["features"] != list(features)
-        or doc["utility_hash"] != binding.utility_hash or doc["input_hash"] != binding.input_hash
-        or doc["utility_metadata_hash"] != binding.utility_metadata_hash
+        doc["profile"] != profile or doc["algorithm"] != _ALGORITHMS[profile]
+        or published_target is None or published_target.identity != doc["target"]
+        or doc["features"] != list(features)
         or doc["implementation_hash"] != LaneTrainingImplementationIdentity(Strategy.D25, profile)
     ):
         raise ValueError("d25_probability_artifact_contract_mismatch")
+    binding = D25ProbabilityBinding(
+        published_target, _text(doc, "input_hash"), _text(doc, "training_contract_hash"),
+        date.fromisoformat(_text(doc, "source_cutoff")), date.fromisoformat(_text(doc, "label_cutoff")),
+        _text(doc, "price_snapshot_hash"), _text(doc, "industry_content_hash"), _text(doc, "training_run_hash"),
+        ParseTrainingIndustrySnapshot(doc["industry_snapshot"]),
+    )
+    if target is not None and target != binding.target:
+        raise D25ProbabilityModelInvalidError(D25_PROBABILITY_TARGET_MISMATCH)
     fitting, calibration = _dates(doc["fitting_dates"]), _dates(doc["calibration_dates"])
     coefficients = DecodeProbabilityCalibration(doc["calibration"])
-    timestamp = doc["trained_at"]
-    if not isinstance(timestamp, str):
-        raise ValueError("d25_probability_trained_at_invalid")
-    trained_at = datetime.fromisoformat(timestamp)
-    if trained_at.utcoffset() != timedelta(hours=8):
-        raise ValueError("d25_probability_trained_at_invalid")
-    if fitting[-1] >= calibration[0]:
-        raise ValueError("d25_probability_calibration_invalid")
-    models = doc["models"]
-    if not isinstance(models, list) or not models:
-        raise ValueError("d25_probability_models_missing")
+    trained_at = datetime.fromisoformat(_text(doc, "trained_at"))
+    assessment = _assessment(doc["assessment"])
+    if (
+        trained_at.utcoffset() != timedelta(hours=8)
+        or (calibration[0] - fitting[-1]).days <= 5
+        or (assessment.validation_dates[0] - calibration[-1]).days <= 5
+        or assessment.validation_dates[-1] != binding.label_cutoff
+    ):
+        raise ValueError("d25_probability_evidence_dates_invalid")
+    quality = ModelQuality(
+        trained_at, binding.source_cutoff, binding.label_cutoff,
+        coefficients, assessment.validation_dates[0], assessment.validation_dates[-1],
+        assessment.scored_rows, assessment.brier, assessment.baseline_brier, assessment.unavailable_reason is None,
+    )
+    publication = ModelPublicationIdentity(
+        profile, Strategy.D25, model_hash, metadata_hash, binding.label_cutoff,
+        binding.input_hash, binding.training_run_hash, probability_hash=model_hash, quality=quality,
+    )
+    if documents.model is None:
+        return binding, publication, None
     parsed: list[tuple[str, D25Model]] = []
-    for row in models:
+    for row in documents.decode_models(doc):
         if not isinstance(row, list) or len(row) != 2 or not isinstance(row[0], str):
             raise ValueError("d25_probability_model_invalid")
         parsed.append((row[0], _decode_model(row[1], profile, len(features))))
     industries = tuple(key for key, _ in parsed)
-    if industries != tuple(sorted(set(industries))) or (industries != ("",) if profile in {"v1", "v3"} else "" in industries):
-        raise ValueError("d25_probability_industries_invalid")
-    assessment = _assessment(doc["assessment"])
-    if calibration[-1] >= assessment.validation_dates[0]:
-        raise ValueError("d25_probability_assessment_dates_overlap")
-    return D25ProbabilityArtifact(
+    if profile in {"v1", "v3"}:
+        if industries != ("",):
+            raise ValueError("d25_probability_market_model_invalid")
+    else:
+        known = {member.reference.industry_id for member in binding.industry_snapshot.members}
+        if industries != tuple(sorted(set(industries))) or not set(industries) <= known:
+            raise ValueError("d25_probability_industries_invalid")
+    return binding, publication, D25ProbabilityArtifact(
         profile, binding, features, fitting, calibration, coefficients, tuple(parsed), assessment, trained_at,
-    ), identity
+    )
 
 
 def _decode_model(value: object, profile: ScoringProfileId, width: int) -> D25Model:
@@ -406,10 +377,6 @@ def _dates(value: object) -> tuple[date, ...]:
     if days != tuple(sorted(set(days))):
         raise ValueError("d25_probability_dates_invalid")
     return days
-
-
-def _valid_hash(value: str) -> bool:
-    return len(value) == 64 and all(character in "0123456789abcdef" for character in value)
 
 
 def _assessment(value: object) -> D25ProbabilityAssessment:

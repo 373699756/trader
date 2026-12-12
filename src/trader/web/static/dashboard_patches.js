@@ -180,38 +180,9 @@
     return "当前没有达到正式推荐条件的股票";
   }
 
-  function d25CostBlocker(payload) {
-    if (payload?.strategy !== "d25" || payload.selection_diagnostics?.empty_reason !== "no_positive_net_utility") {
-      return "";
-    }
-    return "D25 未选出股票。有预测结果的股票扣除成本后，预计净超额收益均未转正。";
-  }
-
   function scoredEmptySummary(payload, inputQuality) {
     const diagnostics = payload && payload.selection_diagnostics || {};
-    const costBlocker = d25CostBlocker(payload);
-    if (costBlocker) return costBlocker;
     const presentation = window.TraderRender.scorePresentation(payload);
-    const noPositiveUtility = payload && payload.strategy === "tomorrow"
-      && diagnostics.empty_reason === "no_positive_net_utility";
-    if (noPositiveUtility) {
-      const evaluated = nonNegativeInteger(payload.coverage && payload.coverage.evaluated_count);
-      if (evaluated === 0) {
-        return payload.frozen === true
-          ? "冻结记录未形成可评分候选，不能证明成本后净超额均未转正；本轮保持空仓，等待下一交易日重新评分"
-          : "当前快照未形成可评分候选，不能证明成本后净超额均未转正；本轮保持空仓并等待重新评分";
-      }
-      const maximum = finiteNumber(diagnostics.maximum_final_score);
-      if (evaluated == null || maximum == null) return "";
-      const reasons = reasonCountSummary(inputQuality && inputQuality.supply_reason_counts, 3);
-      const unifiedScale = presentation.localScore;
-      const maximumSummary = presentation.learnedRank
-        ? `最高模型排序分 ${maximum.toFixed(2)}（排名百分位，不是上涨概率）`
-        : unifiedScale
-        ? `最高统一评分 ${maximum.toFixed(2)}`
-        : `最高相对信号分 ${maximum.toFixed(2)}（仅表示 ${evaluated} 只已评分股票内的排序，不代表已通过成本门）`;
-      return `评分已完成｜${maximumSummary}；${evaluated} 只已评分股票的预测成本后净超额均未转正，因此观察池和正式推荐均为 0只，保持空仓${reasons ? `；主要原因：${reasons}` : ""}`;
-    }
     const action = pipelineStage(inputQuality, "action_gate");
     const maximum = finiteNumber(diagnostics.maximum_final_score);
     const threshold = finiteNumber(diagnostics.executable_threshold);
@@ -242,8 +213,6 @@
   }
 
   function frozenEmptyMessage(payload) {
-    const costBlocker = d25CostBlocker(payload);
-    if (costBlocker) return costBlocker;
     if (payload?.historical) return "所选日期没有评分榜单";
     return payload && payload.phase === "close_fallback"
       ? "收盘补算未产生正式推荐；观察池已关闭且未保存"

@@ -16,7 +16,7 @@ from trader.training.infra.d25.calibration import (
     AssessD25Probabilities, CalibrateD25Probability, HasD25ProbabilityLabels, ReportD25Calibration,
 )
 from trader.training.infra.d25.tree import D25TreeModel
-from trader.training.infra.fitting_settings import RidgeFittingParameters
+from trader.training.infra.fitting_settings import LightGBMFittingParameters
 from trader.training.infra.ranking import DailyBinaryRankRows, FitDailyBinaryRanker
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex
 
@@ -33,7 +33,7 @@ def FitV3D25Probability(
     clock: Callable[[], datetime],
 ) -> D25ProbabilityArtifact:
     parameters = request.parameters
-    if not isinstance(parameters, RidgeFittingParameters) or parameters.event_ranker is None:
+    if not isinstance(parameters, LightGBMFittingParameters):
         raise ValueError("d25_v3_event_ranker_parameters_missing")
     split = request.split
     contract = request.contract
@@ -55,7 +55,7 @@ def FitV3D25Probability(
         tree = FitDailyBinaryRanker(
             DailyBinaryRankRows(fit.features, fit.labels, groups),
             DailyBinaryRankRows(early.features, early.labels, early_groups),
-            parameters.event_ranker,
+            parameters,
             compute_threads=request.compute_threads,
             cancel_requested=cancelled,
         )
@@ -72,15 +72,13 @@ def FitV3D25Probability(
             scores[batch] = tree.predict(features[batch], raw_score=True, num_threads=request.compute_threads)
         return scores
 
-    # Only stocks with an independent industry utility model can reach the scoring stage.
-    industries = frozenset(request.industries)
     with ReportD25Calibration(progress), samples.d25_market_data(
-        contract, "calibration", split.calibration_dates, check, industries=industries,
+        contract, "calibration", split.calibration_dates, check,
     ) as (calibration, _):
         calibrated = CalibrateD25Probability("v3", predict(calibration.features), calibration.labels, check)
     sample_rows, labeled_rows = samples.d25_validation_counts()
     with samples.d25_market_data(
-        contract, "validation", split.validation_dates, check, industries=industries,
+        contract, "validation", split.validation_dates, check,
     ) as (validation, counts):
         assessment = AssessD25Probabilities(
             predict(validation.features), validation.labels, calibrated.weights,

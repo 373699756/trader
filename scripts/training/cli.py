@@ -103,7 +103,7 @@ def BuildParser(
     if action_identity in ("training-alignment", "training-performance"):
         parser.add_argument("--computation-candidate", choices=("baseline", "indexed_anchors", "schema_cache", "combined"), default="baseline")
     if action_identity in ("training-alignment", "training-performance"):
-        parser.add_argument("--execution-candidate", choices=("baseline", "resources", "ram_matrices", "shared_validation", "normalized_tcn", "combined", "selected"), default="baseline")
+        parser.add_argument("--execution-candidate", choices=("baseline", "resources", "selected"), default="baseline")
         parser.add_argument("--cpu-candidate", choices=("baseline", "two_plus_one", "three_single"), default="baseline")
         parser.add_argument("--execution-components", type=ParseExecutionComponents, default=(), help="comma-separated components; required only for selected execution")
         parser.add_argument("--fanout-candidate", choices=("baseline", "batch_double", "queue_double"), default="baseline")

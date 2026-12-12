@@ -40,7 +40,7 @@ from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.execution_timing import TrainingExecutionMeasurements
 from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
 from trader.training.infra.memory_admission import TrainingMemoryBudget
-from trader.training.infra.research.close_return.selection import CloseReturnResearchMode
+
 from trader.training.infra.selected_training import SelectedTrainingAdapter, SelectedTrainingRequest
 from trader.training.infra.tomorrow.settings import TomorrowAlgorithm
 from trader.training.infra.training_attempts import ReadTrainingAttempt
@@ -145,6 +145,8 @@ def test_source_failure_cancels_cached_fitting_and_retains_locks_until_actual_ex
         raise source_error
         yield iter(())
 
+    # Isolate worker shutdown from storage latency while reporting the cancellation.
+    monkeypatch.setattr(selected_training, "WriteTrainingAttempt", lambda *_args: None)
     monkeypatch.setattr(type(request.cpu_budget), "native_runtime", native_runtime)
     monkeypatch.setattr(selected_training._TrainingTaskFactory, "prepare", prepare)
     monkeypatch.setattr(selected_training._SelectedTrainingSession, "read_rows", broken_rows)
@@ -154,7 +156,7 @@ def test_source_failure_cancels_cached_fitting_and_retains_locks_until_actual_ex
         expected = OSError if cooperative else SelectedTrainingDrainError
         with pytest.raises(expected) as caught:
             TrainSelectedProfiles(
-                SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _as_of: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at),
+                SelectedTrainingAdapter(replace(request, strategy=Strategy.D25), prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path), sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _as_of: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at),
                 executor,
             )
         assert len(deadlines) == 1
@@ -195,7 +197,7 @@ def test_missing_industry_rejects_v1_before_reading_prices_or_fitting(tmp_path, 
         lambda *_args, **_kwargs: pytest.fail("missing industry must not invoke fitting"),
     )
     with ThreadPoolExecutor(max_workers=1) as executor:
-        result = TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: CurrentIndustrySnapshotFixture(()), clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
+        result = TrainSelectedProfiles(SelectedTrainingAdapter(replace(request, strategy=Strategy.D25), prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path), sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: CurrentIndustrySnapshotFixture(()), clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
     assert result.history_scan_passes == result.history_rows_read == 0
     assert result.outcomes[0].failure is None
     assert result.outcomes[0].result.status == "blocked"
@@ -215,7 +217,7 @@ def test_current_industry_applies_to_all_signal_dates_regardless_of_old_interval
     with ExitStack() as resources:
         factory = selected_training._TrainingTaskFactory(
             request, source, resources, TrainingExecutionMeasurements(("v1",), lambda: 0),
-            sqlite_policy=SQLitePolicyFixture(), prediction_targets=CloseReturnResearchMode.BOTH_HEADS,
+            sqlite_policy=SQLitePolicyFixture(), prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path),
         )
         task = factory.prepare("v1", request.progresses[0])
     assert task.profile == "v1" and task.readable_dates
@@ -240,7 +242,7 @@ def test_selected_profiles_freeze_one_clock_and_current_industry_load_for_the_ru
         return SelectedTrainingTask(profile, frozenset(), lambda _rows: None)
 
     monkeypatch.setattr(selected_training._TrainingTaskFactory, "prepare", prepare)
-    adapter = SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=load, clock=clock)
+    adapter = SelectedTrainingAdapter(replace(request, strategy=Strategy.D25), prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path), sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=load, clock=clock)
     with adapter.open() as session:
         for profile, progress in zip(request.profiles, request.progresses, strict=True):
             assert session.prepare_task(profile, progress).profile == profile
@@ -464,6 +466,6 @@ def test_reusable_v1_model_skips_industry_preflight_and_price_scan(tmp_path, mon
         lambda *_args, **_kwargs: pytest.fail("model reuse must not invoke fitting"),
     )
     with ThreadPoolExecutor(max_workers=1) as executor:
-        result = TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
+        result = TrainSelectedProfiles(SelectedTrainingAdapter(replace(request, strategy=Strategy.D25), prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path), sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
     assert result.history_scan_passes == result.history_rows_read == 0
     assert result.outcomes[0].failure is None and result.outcomes[0].result is reused

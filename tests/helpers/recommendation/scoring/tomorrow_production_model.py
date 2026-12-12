@@ -2,31 +2,27 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from tests.helpers.recommendation.scoring_helpers import BOARD_AMOUNT_EXPOSURE_FIXTURE, BuildUtilityScorer, BuildTestProfile
+from tests.helpers.recommendation.scoring_helpers import BOARD_AMOUNT_EXPOSURE_FIXTURE, BuildCrossSectionalScorer, BuildTestProfile
 from trader.recommendation.application.pipeline.local_score.model_scoring import ProductionModelScoringService
 from trader.recommendation.application.ports.loaded_profile import ModelInput, ModelPrediction
 from trader.recommendation.domain.market.models import FeatureSnapshot
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.selection.execution_cost import ExecutionCostPolicy
 
 NOW = datetime(2026, 8, 31, 14, 50, tzinfo=ZoneInfo("Asia/Shanghai"))
 
-_COST_POLICY = ExecutionCostPolicy(0.002, 1.0)
 
 
 def BuildTomorrowModelService(predictor: object) -> ProductionModelScoringService:
-    return BuildUtilityScorer(
+    return BuildCrossSectionalScorer(
         BuildTestProfile(predictor),
         Strategy.TOMORROW,
-        cost_policy=_COST_POLICY,
     )  # type: ignore[arg-type]
 
 
 def BuildStrategyModelService(predictor: object, strategy: Strategy) -> ProductionModelScoringService:
-    return BuildUtilityScorer(
+    return BuildCrossSectionalScorer(
         BuildTestProfile(predictor, strategy),
         strategy,
-        cost_policy=_COST_POLICY,
     )  # type: ignore[arg-type]
 
 
@@ -49,7 +45,8 @@ class TomorrowModelPredictor:
         return tuple(
             ModelPrediction(
                 code=item.code,
-                predicted_excess_return=0.006 + item.alpha_features[0],
+                target_probability=0.006 + item.alpha_features[0],
+                rank_raw=item.alpha_features[0] if self.profile_id == "v3" else None,
             )
             for item in inputs
         )

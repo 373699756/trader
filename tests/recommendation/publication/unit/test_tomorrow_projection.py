@@ -70,7 +70,6 @@ from tests.helpers.recommendation.publication.tomorrow_projection import (
     PROJECT_ROOT,
     TRADE_DATE,
     IndustryProductionPredictor,
-    NonPositiveProductionPredictor,
     _ProductionPredictor,
     RecordingProductionPredictor,
     _native_input,
@@ -189,17 +188,12 @@ def test_native_local_and_valid_facts_publish_one_parented_hybrid(
     assert projection.local.selection_diagnostics.executable_threshold == 78.0
     assert projection.local.selection_diagnostics.observation_floor == 72.0
     assert projection.input_quality.history_required_sessions == 61
-    assert ("score_scale", "weighted_evidence_quality_0_100") in projection.local.input_versions
+    assert ("score_scale", "model_prediction_percentile_0_100") in projection.local.input_versions
     assert ("score_model", f"daily_reconstructible_ensemble:{'b' * 64}") in projection.local.input_versions
-    assert projection.cost_reference_version is not None
-    assert ("cost_reference", projection.cost_reference_version) in projection.local.input_versions
     assert any(name.startswith("board_population:") for name, _version in projection.local.input_versions)
-    assert all(item.model_diagnostics is not None for item in projection.local.items)
+    assert all(item.model_diagnostics is None for item in projection.local.items)
     assert all("model_prediction_rank" not in dict(item.score_components) for item in projection.local.items)
     assert all("tail_structure" in dict(item.score_components) for item in projection.local.items)
-    assert all(
-        item.model_diagnostics.predicted_net_excess_pct > 0 for item in projection.local.items if item.model_diagnostics
-    )
     assert all(item.setup_type is not None for item in projection.local.items)
     assert all(item.downside is not None for item in projection.local.items)
     assert all(item.research_coverage is not None for item in projection.local.items)
@@ -252,64 +246,6 @@ def test_native_local_and_valid_facts_publish_one_parented_hybrid(
     assert index.snapshot(Strategy.TOMORROW).current == hybrid
 
 
-def test_tomorrow_non_positive_utility_keeps_scores_but_cannot_enter_recommendation_pools(
-    application_feature_factory,
-) -> None:
-    policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
-    features = tuple(
-        _with_model_features(
-            _verified_feature(application_feature_factory(f"600{index:03d}", EVALUATED_AT - timedelta(seconds=10))),
-            index,
-        )
-        for index in range(1, 4)
-    )
-
-    native = _native_input(features)
-    input_stages, quality_stage = ObservedQualityInput(features, policy, EVALUATED_AT)
-    projection = BuildScoredLocal(
-        native,
-        policy,
-        sequence=1,
-        runtime=ScoredProjectionInputs(
-            model_scoring=BuildModelRouter(NonPositiveProductionPredictor()),
-            quality_batch=QualityScoringBatch(quality_stage, native),
-        ),
-    )
-
-    diagnostics = projection.local.selection_diagnostics
-    assert diagnostics is not None
-    assert diagnostics.maximum_final_score is None
-    assert diagnostics.evaluated_count == 0
-    assert diagnostics.empty_reason == "no_positive_net_utility"
-    assert projection.review_candidates == ()
-    assert projection.local.items == ()
-    assert len(projection.model_diagnostics) == 3
-    assert projection.stages.model_filter.snapshot.rejected_count == 3
-    complete_status = BuildSupplyStatus(projection, input_stages=input_stages)
-    assert complete_status.primary_blocker == "model_net_utility_non_positive"
-    assert all(complete_status.stage_snapshots[index] is stage for index, stage in enumerate(input_stages))
-    assert tuple(stage.stage for stage in complete_status.stage_snapshots) == tuple(PipelineStage)
-    ValidateStageBatchContinuity(complete_status.stage_snapshots)
-    updated = UpdateSupplyStatusFreeze(
-        complete_status,
-        PrepareScoredReviewDraft(projection),
-        projection.local,
-        scored_snapshots=projection.stages.snapshots,
-    )
-    assert updated == complete_status
-    assert all(updated.stage_snapshots[index] is stage for index, stage in enumerate(input_stages))
-    assert complete_status.stage_snapshots[-1].stage is PipelineStage.ACTION_PUBLISH
-    assert complete_status.stage_snapshots[-1].state is StageState.READY
-    assert complete_status.stage_snapshots[-1].input_count == 0
-    assert complete_status.stage_snapshots[-1].output_count == 0
-    assert projection.stages.action_publish.snapshot.state is StageState.READY
-    assert complete_status.pipeline.stage("local_data").state == "completed"
-    assert complete_status.pipeline.stage("market_features").state == "completed"
-    degraded_status = BuildSupplyStatus(projection, candidate_quote_eligible=0, input_stages=input_stages)
-    assert degraded_status.pipeline == complete_status.pipeline
-    assert degraded_status.pipeline.stage("market_features").output_count == 3
-
-
 def test_tomorrow_model_cross_section_excludes_hard_filter_rejections(
     application_feature_factory,
 ) -> None:
@@ -335,42 +271,6 @@ def test_tomorrow_model_cross_section_excludes_hard_filter_rejections(
     assert predictor.codes == ("600001",)
     rejected_evaluation = next(item for item in projection.selection.evaluations if item.code == "600002")
     assert rejected_evaluation.disposition.value == "reject"
-
-
-def test_cost_reference_uses_full_model_eligible_board_before_candidate_limits(application_feature_factory) -> None:
-    policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
-    features = tuple(
-        _with_model_features(
-            _verified_feature(application_feature_factory(f"600{index:03d}", EVALUATED_AT - timedelta(seconds=10))),
-            index,
-        )
-        for index in range(123)
-    )
-    requested = features[30]
-    # Model-qualified peers remain in the reference even with no local scoring fields.
-    population = tuple(
-        replace(
-            feature,
-            values={
-                name: value
-                for name, value in feature.values.items()
-                if name.startswith("qfq_") or name == "amount_median_20d"
-            },
-        )
-        for feature in features[:121]
-    )
-    rejected = replace(features[121], quote=replace(features[121].quote, is_st=True))
-    pending = replace(
-        features[122], values={name: value for name, value in features[122].values.items() if name != "qfq_return_1d"}
-    )
-    native = replace(_native_input((requested,)), market_features=(*population, rejected, pending))
-    projection = BuildScoredLocal(
-        native, policy, sequence=1, runtime=ScoredProjectionInputs(model_scoring=BuildModelRouter(_ProductionPredictor()))
-    )
-    diagnostics = dict(projection.model_diagnostics)[requested.quote.code]
-    assert diagnostics.estimated_cost_pct == pytest.approx(0.25)
-    assert projection.cost_reference_version is not None
-    assert ("cost_reference", projection.cost_reference_version) in projection.local.input_versions
 
 
 def test_supply_status_identifies_the_model_input_stage_as_the_first_blocker(
@@ -408,6 +308,20 @@ def test_supply_status_identifies_the_model_input_stage_as_the_first_blocker(
     assert status.pipeline.stage("market_features").output_count == 1
     assert status.pipeline.stage("model_filter").output_count == 0
     assert status.primary_blocker == "production_model_features_missing"
+    assert tuple(stage.stage for stage in status.stage_snapshots) == tuple(PipelineStage)
+    ValidateStageBatchContinuity(status.stage_snapshots)
+    updated = UpdateSupplyStatusFreeze(
+        status,
+        PrepareScoredReviewDraft(projection),
+        projection.local,
+        scored_snapshots=projection.stages.snapshots,
+    )
+    assert updated == status
+    assert all(updated.stage_snapshots[index] is stage for index, stage in enumerate(input_stages))
+    published = updated.stage_snapshots[-1]
+    assert published.stage is PipelineStage.ACTION_PUBLISH
+    assert published.state is StageState.READY
+    assert published.input_count == published.output_count == 0
 
 
 def test_tomorrow_model_excludes_only_candidate_below_its_61_session_requirement(
@@ -533,7 +447,7 @@ def test_configured_action_floors_reach_freeze_projection(
 
 
 @pytest.mark.parametrize("native_type", (TomorrowNativeInput, D25NativeInput))
-def test_close_fallback_never_consumes_a_model_head_or_its_61_day_requirement(
+def test_close_fallback_applies_configured_model_history_requirements(
     application_feature_factory,
     native_type: type[ScoredNativeInput],
 ) -> None:
@@ -551,8 +465,9 @@ def test_close_fallback_never_consumes_a_model_head_or_its_61_day_requirement(
     )
 
     assert predictor.codes == ()
-    assert projection.input_quality.history_required_sessions == 20
-    assert projection.input_quality.candidate_scored_count == 1
+    configured = native_type is TomorrowNativeInput
+    assert projection.input_quality.history_required_sessions == (61 if configured else 20)
+    assert projection.input_quality.candidate_scored_count == (0 if configured else 1)
 
 
 def test_d25_native_local_and_valid_facts_publish_one_parented_hybrid(

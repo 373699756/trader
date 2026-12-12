@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
-from typing import Literal, cast
+from typing import cast
 
 from trader.infra.serialization.canonical import CanonicalJsonText
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
@@ -22,12 +22,6 @@ def CandidateRegistrationFixture(
     qualification_hash: str = "3" * 64, population_hash: str = "f" * 64, fit_dates: int = 750,
     threshold_bps: int | None = None,
 ) -> CandidateResearchRegistration:
-    families: dict[ScoringProfileId, Literal["ridge", "lightgbm", "tcn"]] = {"v1": "ridge", "v2": "lightgbm", "v3": "ridge", "v5": "tcn"}
-    family = families[profile_id]
-    utility = ResearchModelComponent(
-        "utility", family, model_hash, "4" * 64, "5" * 64,
-        60 if profile_id == "v5" else 0, 10 if profile_id == "v5" else 0,
-    )
     probability_families: dict[ScoringProfileId, ResearchModelFamily] = {
         "v1": "logistic",
         "v2": "lightgbm",
@@ -35,11 +29,11 @@ def CandidateRegistrationFixture(
         "v5": "tcn",
     }
     probability = ResearchModelComponent(
-        "target_probability", probability_families[profile_id], model_hash if strategy == "tomorrow" else "e" * 64,
+        "target_probability", probability_families[profile_id], model_hash,
         "4" * 64, "5" * 64,
         60 if profile_id == "v5" else 0, 10 if profile_id == "v5" else 0,
     )
-    components = (probability,) if strategy == "tomorrow" else (probability, utility)
+    components = (probability,)
     default_threshold = 500 if strategy == "tomorrow" else 100
     return CandidateResearchRegistration(
         profile_id, strategy, "window_candidate", ("window_candidate",), "fit_dates",

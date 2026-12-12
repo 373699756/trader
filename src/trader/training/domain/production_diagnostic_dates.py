@@ -34,13 +34,12 @@ class ProductionDiagnosticDatePlan:
             or self.maturity_sessions != 5
             or any(type(days) is not tuple or any(type(day) is not date for day in days) for days in partitions)
             or type(self.embargo_dates) is not tuple
-            or any(type(days) is not tuple or len(days) != 5
-                   or any(type(day) is not date for day in days) for days in self.embargo_dates)
+            or any(type(days) is not tuple or any(type(day) is not date for day in days) for days in self.embargo_dates)
+            or tuple(map(len, self.embargo_dates)) != ((5, 5, 5) if self.early_stopping_dates else (30, 5))
             or not 1 <= len(self.fitting_dates) <= MAX_TRAINING_SESSIONS
             or len(self.early_stopping_dates) not in {0, 20}
             or len(self.calibration_dates) != 20
             or len(self.validation_dates) != 20
-            or len(self.embargo_dates) != (3 if self.early_stopping_dates else 2)
         ):
             raise ValueError("production_diagnostic_date_plan_invalid")
         groups = (
@@ -71,7 +70,7 @@ def BuildProductionDiagnosticDatePlan(
     history_sessions: int,
     history_excludes_signal: bool = False,
 ) -> ProductionDiagnosticDatePlan:
-    """Use a common T+5 mature diagnostic end for both heads and reserve only recent evaluation dates."""
+    """End validation at the latest mature T+5 signal and isolate the fitting dates."""
     if (
         type(calendar) is not tuple
         or not calendar
@@ -101,7 +100,8 @@ def BuildProductionDiagnosticDatePlan(
     calibration = take(20)
     calibration_embargo = take(5) if early_stopping_sessions else ()
     early_stopping = take(early_stopping_sessions)
-    fitting_embargo = take(5)
+    # Without a ranker, reserve the same calendar gap without requiring labels for stopping.
+    fitting_embargo = take(5 if early_stopping_sessions else 30)
     fitting = take(fit_sessions)
     warmup = take(warmup_sessions)
     embargoes = (fitting_embargo, *((calibration_embargo,) if early_stopping_sessions else ()), validation_embargo)

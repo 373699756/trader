@@ -75,7 +75,6 @@ from trader.infra.http_transport import HttpRequestScope, RequestsHttpTransport
 from trader.infra.isolated_call import RunIsolatedCall
 from trader.infra.isolated_http import IsolatedHttpExecutor
 from trader.infra.process_lock import ProcessLock
-from trader.infra.serialization.canonical import ContentHash
 from trader.recommendation.infra.settings.company import LoadCompanyScoringPolicy
 from trader.recommendation.infra.settings.loading import (
     LoadLongWatchlist, LoadPredictionTargets, LoadProfileStrategySettings, LoadStrategySettings,
@@ -153,7 +152,6 @@ from trader.recommendation.infra.runtime.profiled_application import ProfiledApp
 from trader.recommendation.infra.runtime.startup_readiness import ProfileModelIdentity, ReportLoadedModels, WarnMissingLocalData
 from trader.recommendation.application.pipeline.local_score.model_capability import ReadModelOverview
 from trader.recommendation.infra.scoring import profile_factory
-from trader.recommendation.infra.scoring.cost_settings import LoadExecutionCostPolicy
 from trader.recommendation.infra.scoring.profile_factory import LoadProductionD25Profile, ScoringModelsUnavailableError
 from trader.recommendation.infra.status_projection import RuntimeStatus as _runtime_status
 from trader.training.application.research_audit import PrepareResearchAuditFactory
@@ -164,7 +162,7 @@ from trader.training.infra.history.history_training_due import PublishedTraining
 from trader.training.infra.history.history_training_expectation import HistoryTrainingExpectationReader
 from trader.training.infra.history.profile_inspection import StartupProfileInspections
 from trader.training.infra.history.training_reminder_status import ReadTrainingReminderStatus
-from trader.training.infra.training_settings import LoadProfileTrainingSettings, LoadRuntimeTrainingSettings, ProfileTrainingSettings
+from trader.training.infra.training_settings import LoadD25TrainingSettings, LoadRuntimeTrainingSettings, ProfileTrainingSettings
 from trader.training.infra.resource_settings import LoadTrainingResourceSettings
 from trader.web import CreateApp
 
@@ -390,7 +388,7 @@ def ExecuteSelectedTraining(
                                  prediction_targets=prediction_targets,
                                  train_tomorrow=TrainTomorrowProbability),
         load_expectation=HistoryTrainingExpectationReader(
-            industry_reader, partial(LoadProfileTrainingSettings, runtime.project_root), lambda: cpu_budget.profile_threads,
+            industry_reader, partial(LoadD25TrainingSettings, runtime.project_root), lambda: cpu_budget.profile_threads,
         ).read,
         memory_capacity_bytes=memory_budget.capacity_bytes, started_at=started_at, terminal_columns=terminal_columns, report_output=report_output,
     )
@@ -404,7 +402,7 @@ def ValidateConfiguration(runtime: RuntimeSettings, profile: ScoringProfileId | 
 
     root = runtime.project_root
     config_dir = runtime.config_path.parent
-    v5 = LoadProfileTrainingSettings(root, "v5")
+    v5 = LoadD25TrainingSettings(root, "v5")
     if not isinstance(v5.fitting, TcnFittingParameters):
         raise ValueError("V5 training requires TCN parameters")
     research = LoadResearchSettings(config_dir)
@@ -416,14 +414,13 @@ def ValidateConfiguration(runtime: RuntimeSettings, profile: ScoringProfileId | 
         download_failure=LoadDownloadFailureConfiguration(root),
         fit_dates=(
             ("v1", LoadV1TrainingSettings(root).fit_dates),
-            ("v2", LoadProfileTrainingSettings(root, "v2").fit_dates),
-            ("v3", LoadProfileTrainingSettings(root, "v3").fit_dates),
+            ("v2", LoadD25TrainingSettings(root, "v2").fit_dates),
+            ("v3", LoadD25TrainingSettings(root, "v3").fit_dates),
             ("v5", v5.fit_dates),
         ),
         tcn=v5.fitting,
         research_arm_count=len(research.ablation_arms),
         terminal_holdout_sessions=research.terminal_holdout_sessions,
-        round_trip_base_rate=LoadExecutionCostPolicy(config_dir).round_trip_base_rate,
         evaluation_round_trip_bps=tuple(round(item.round_trip_return * 10_000) for item in LoadEvaluationCostScenarios(config_dir)),
     )
 
@@ -654,10 +651,7 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
             profile_id, tomorrow_target.identity, type(exc).__name__,
         )
     watchlist = configuration.watchlist if configuration is not None else LoadLongWatchlist(settings.long_watchlist_path)
-    cost_policy = (configuration.cost_policy if configuration is not None
-                   else LoadExecutionCostPolicy(settings.config_path.parent))
-    cost_version = ContentHash(cost_policy)[:16]
-    effective_config_version = f"{settings.config_version}+{strategy.strategy_version}+cost_{cost_version}"
+    effective_config_version = f"{settings.config_version}+{strategy.strategy_version}"
     now = _utc_now
     latency = LatencyWaterfall()
     cadence_policy = policy_settings.BuildCadencePolicy(settings.pipeline)
@@ -703,7 +697,7 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
     reviewer = DeepSeekReviewer.from_context(context, persistence.budget, review_client, review_cache)
     loaded_publications, forecast_models = ReportLoadedModels(loaded_profile, tomorrow_predictor)
     model_publications = PublishedTrainingState(
-        paths.history, paths.models, loaded_publications, metadata_cache=workers.market_cache,
+        paths.history, paths.models, loaded_publications,
         maintenance_path=paths.training_maintenance, owned_profile=profile_id, wall_clock=ShanghaiClock(now).now,
         sqlite_policy=sqlite_policy, d25_only=True, prediction_targets=targets,
         tomorrow_settings=TomorrowFitSettings(
@@ -713,13 +707,13 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
         startup_inspections=configuration.startup_profile_inspections if configuration is not None else None,
         load_expectation=HistoryTrainingExpectationReader(
             partial(ReadIndustrySnapshot, paths.reference, sqlite_policy=sqlite_policy),
-            partial(LoadProfileTrainingSettings, settings.project_root),
+            partial(LoadD25TrainingSettings, settings.project_root),
             lambda: LoadTrainingResourceSettings(settings.project_root, settings.disk_medium or "unknown").cpu.profile_threads,
         ).read,
     )
     model_scoring = profile_factory.BuildProfileScoring(
         profile_id, loaded_profile,
-        history_sessions=training_settings.history_sessions, model_failure=model_failure, cost_policy=cost_policy,
+        history_sessions=training_settings.history_sessions, model_failure=model_failure,
         maintenance=model_publications.status,
         tomorrow_predictor=tomorrow_predictor, tomorrow_target=tomorrow_target, d25_target=d25_target,
     )
@@ -816,7 +810,6 @@ def BuildProfiledSystem(
     default_strategy = next(strategy for strategy in strategies if strategy.scoring_profile == default_profile)
     configuration = composition_inputs.RecommendationConfiguration(
         settings, default_strategy, LoadLongWatchlist(settings.long_watchlist_path),
-        LoadExecutionCostPolicy(settings.config_path.parent),
         StartupProfileInspections() if len(profiles) > 1 else None,
     )
     publication_lock = threading.RLock()

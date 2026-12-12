@@ -23,7 +23,7 @@ _PERCENTILE_METRIC = re.compile(r"(?:^|_)p\d+_(?:ms|seconds)(?:$|_)", re.IGNOREC
         ("src/trader/training/infra/d25/v1/training.py", True),
         ("src/trader/training/infra/tomorrow/v3/model.py", True),
         ("src/trader/recommendation/application/tomorrow/v2/plan.py", True),
-        ("src/trader/training/infra/research/close_return/v3_training.py", True),
+        ("src/trader/training/infra/research/close_return/v3_training.py", False),
         ("src/trader/recommendation/domain/market/v5/features.py", True),
         ("tests/http_api/recommendations/contract/test_v5_web_contract.py", True),
         ("scripts/training/models/v5_training.py", True),

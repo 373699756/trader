@@ -687,8 +687,7 @@ def _profile(state: _ProfileReplay) -> tuple[str, tuple[tuple[str, int], ...]]:
         ("base_factor_computations", "/normalization/features.py", "_base_features"),
         ("raw_factor_requests", "/normalization/features.py", "_raw_features"),
         ("raw_factor_cache_requests", "/performance/raw_factor_reuse.py", "_raw_features"),
-        ("ridge_batch_evaluations", "/model_bundles/predictor.py", "_predict_ridge_batch"),
-        ("tcn_predict_calls", "/profile/v5/network.py", "predict"),
+        ("tcn_predict_calls", "/training/infra/tcn/network.py", "predict"),
     )
     counts = tuple(
         (

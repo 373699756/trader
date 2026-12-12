@@ -1,11 +1,8 @@
 import json
-import shutil
-from collections.abc import Iterator
 from contextlib import closing
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import cast
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -13,28 +10,32 @@ import pytest
 
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.configuration import TcnFittingParametersFixture
-from tests.helpers.training.profiles.v1.learned_rank_training import _History, _settings
+from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
+from tests.helpers.training.profiles.v1.learned_rank_training import _History
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
-from trader.recommendation.application.ports.loaded_profile import ModelInput, ModelPrediction
+from trader.recommendation.application.ports.loaded_profile import ModelInput
+from trader.recommendation.domain.market.v5.features import ModelPriceVolumeSequence
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.recommendation.domain.scoring.profile_identity import D25_MODEL_IDS, ScoringProfileId
 from trader.training.domain.production_diagnostic_dates import BuildProductionDiagnosticDatePlan
-from trader.training.domain.v1.learned_rank import BuildLearnedRankDateSplit
-from trader.training.entrypoints.profile_training import ProjectLearnedRankTrainingResult
+from trader.training.domain.v1.learned_rank import BuildLearnedRankDateSplit, V1TrainingSettings
+from trader.training.domain.training_input_identity import BuildTrainingInputHash
 from trader.training.infra.d25.calibration import (
     AssessD25Probabilities, CalibrateD25Probability, CalibratedD25Probabilities, D25ProbabilityCalibrationError,
 )
 from trader.training.infra.d25.labels import D25HitLabel, VerifiedD25Close
 from trader.training.infra.d25.artifact import (
     D25ProbabilityBinding,
-    HasD25Probability,
+    D25ProbabilityModelInvalidError,
+    D25ProbabilityModelMissingError,
     LoadD25ScoringProfile,
     ReadD25ProbabilityReceipt,
-    StageD25Probability,
+    ReadD25Metadata,
+    PublishD25Probability,
+    RecoverD25ProbabilityModel,
 )
-from trader.training.infra.d25.model_document import D25ModelDocument, EncodeD25MetadataDocument, EncodeD25ModelDocument
 from trader.training.infra.d25.training import (
     D25EventFitRequest,
     FitD25Probability,
@@ -43,18 +44,21 @@ from trader.training.infra.d25.v1.probability import FitV1D25Probability
 from trader.training.infra.d25.tree import D25TreeModel
 from trader.training.infra.d25.v1.model import D25LogisticModel
 from trader.training.infra.d25.contracts import StandardD25Profile
-from trader.training.infra.fitting_settings import LightGBMFittingParameters, RidgeFittingParameters
+from trader.training.infra.fitting_settings import LightGBMFittingParameters
 from trader.training.infra.d25.v1.samples import LearnedRankCandidate, LearnedRankPendingDay, LearnedRankSampleIndex
-from trader.training.infra.d25.v1.models import LoadV1ScoringProfile
 from trader.training.infra.d25.v1.training import RunV1Training
 from trader.training.infra.history.aligned_training_rows import AlignTrainingRows
-from trader.training.infra.model_bundles.profile_publication import PublishStrategyModelDirectory
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingSample
 
 _TARGET = PredictionTarget(Strategy.D25, 100)
 _OTHER = PredictionTarget(Strategy.D25, 150)
-_BINDING = D25ProbabilityBinding(_TARGET, "a" * 64, "b" * 64, "c" * 64)
 _CALENDAR = tuple(date(2024, 1, 1) + timedelta(days=index) for index in range(320))
+_INDUSTRY = CurrentIndustrySnapshotFixture(tuple(f"{600000 + index:06d}" for index in range(16)))
+_BINDING = D25ProbabilityBinding(
+    _TARGET, BuildTrainingInputHash("a" * 64, _INDUSTRY.content_hash), "b" * 64,
+    _CALENDAR[-1], _CALENDAR[-6], "a" * 64, _INDUSTRY.content_hash, "c" * 64, _INDUSTRY,
+)
+_SETTINGS = V1TrainingSettings(30, 5, 5, 5, 5, 100, 0.001)
 
 
 def test_partial_logistic_prediction_keeps_finite_peers_and_strict_assessment() -> None:
@@ -141,12 +145,6 @@ def test_d25_close_event_after_production_history_alignment(condition, expected_
 def test_v1_production_fit_builds_d25_probabilities_from_raw_history_rows(
     tmp_path: Path, monkeypatch, nonfinite_slope: bool,
 ) -> None:
-    class VerifiedHistory(_History):
-        def iter_training_rows(self, allowed_dates: frozenset[date]) -> Iterator[HistoryTrainingRow]:
-            for row in super().iter_training_rows(allowed_dates):
-                assert row.point is not None
-                yield replace(row, point=replace(row.point, raw_close_price=row.point.qfq_close_price))
-
     model_root = tmp_path / "models"
     target = PredictionTarget(Strategy.D25, 50)
     if nonfinite_slope:
@@ -158,8 +156,8 @@ def test_v1_production_fit_builds_d25_probabilities_from_raw_history_rows(
     now = datetime(2026, 12, 8, 3, 10, tzinfo=ZoneInfo("Asia/Shanghai"))
     def run():
         return RunV1Training(
-            VerifiedHistory, model_root, history_root=tmp_path / "history", sample_root=tmp_path / "samples",
-            settings=_settings(), sample_settings=TrainingSampleSettingsFixture(), sqlite_policy=SQLitePolicyFixture(),
+            _History, model_root, history_root=tmp_path / "history", sample_root=tmp_path / "samples",
+            settings=_SETTINGS, sample_settings=TrainingSampleSettingsFixture(), sqlite_policy=SQLitePolicyFixture(),
             strategies=(Strategy.D25,), d25_target=target, clock=lambda: now,
         )
 
@@ -168,20 +166,14 @@ def test_v1_production_fit_builds_d25_probabilities_from_raw_history_rows(
     assert {path.relative_to(model_root).as_posix() for path in model_root.rglob("*.json")} == {
         "v1/d25/model.json", "v1/d25/metadata.json",
     }
-    utility = LoadV1ScoringProfile(model_root, strategies=(Strategy.D25,))
     loaded = LoadD25ScoringProfile(model_root, "v1", target)
-    assert loaded.heads[Strategy.D25].predictor.model_hash != utility.heads[Strategy.D25].predictor.model_hash
     assert result.probability and result.probability.assessment.scored_rows > 0
-    assert result.probability.assessment.validation_dates == result.heads[0].split.validation
-    projected = ProjectLearnedRankTrainingResult(result)["heads"][0]
-    assert projected["probability_trained_at"] == now.isoformat()
+    assert result.probability.assessment.validation_dates == result.splits[0].validation
     assert loaded.publications[0].quality is not None and loaded.publications[0].quality.trained_at == now
     if nonfinite_slope:
-        assert projected["probability_calibration"]["method"] == "fixed_nonfinite"
+        assert result.probability.calibration.method == "fixed_nonfinite"
         assert loaded.publications[0].quality.calibration.raw_slope is None
-    assert projected["scoring_model_hash"] == loaded.heads[Strategy.D25].predictor.model_hash
-    assert projected["probability_model_hash"] == result.probability.probability_hash
-    assert projected["ranking_source"] == "local_score"
+    assert loaded.heads[Strategy.D25].predictor.model_hash == result.probability.probability_hash
     d25_directory = model_root / "v1" / "d25"
     d25_directory.rename(model_root / (".v1.d25.replaced." + "a" * 32))
     repeated = run()
@@ -206,16 +198,9 @@ def test_v1_fixed_slope_matches_calibration_hit_rate(monkeypatch, slope: float) 
 def test_v1_logistic_uses_mature_close_labels_and_reloads(
     tmp_path: Path, reverse_calibration: bool,
 ) -> None:
-    settings = _settings()
+    settings = _SETTINGS
     model_root = tmp_path / "models"
-    assert RunV1Training(
-        _History, model_root, history_root=tmp_path / "history", sample_root=tmp_path / "samples",
-        settings=settings, sample_settings=TrainingSampleSettingsFixture(), sqlite_policy=SQLitePolicyFixture(),
-        strategies=(Strategy.D25,),
-    ).status == "engineering_ready"
-    utility = LoadV1ScoringProfile(model_root, strategies=(Strategy.D25,))
-    published = utility.publications[0]
-    binding = D25ProbabilityBinding(_TARGET, published.model_hash, published.training_history_hash, published.metadata_hash)
+    binding = _BINDING
     split = BuildLearnedRankDateSplit(_CALENDAR, settings, maturity_sessions=5)
     with closing(LearnedRankSampleIndex(
         tmp_path / "samples.sqlite3", sample_settings=TrainingSampleSettingsFixture(), sqlite_policy=SQLitePolicyFixture(),
@@ -228,9 +213,9 @@ def test_v1_logistic_uses_mature_close_labels_and_reloads(
                 code = f"{600000 + stock:06d}"
                 candidates[code] = LearnedRankCandidate(
                     code, "capco:J66货币金融服务", (float(stock),) * 10, 100.0,
-                    [None, *([price / 100.0 - 1.0] * 4)], 100.0, [price] * 4,
+                    [price] * 4,
                 )
-            samples.add_day(LearnedRankPendingDay(day, position, candidates), include_t1=False, d25_target=_TARGET)
+            samples.add_day(LearnedRankPendingDay(day, position, candidates), d25_target=_TARGET)
         model = FitV1D25Probability(
             samples, tmp_path / "matrices", split, settings, binding,
             cancel_requested=lambda: False,
@@ -241,24 +226,23 @@ def test_v1_logistic_uses_mature_close_labels_and_reloads(
         assert model.calibration.slope > 0 and model.calibration.method == "fitted"
     assert model.fitting_dates[-1] < model.calibration_dates[0]
     profile = model_root / "v1"
-    staged = tmp_path / "staged"
-    shutil.copytree(profile / "d25", staged)
-    identity = StageD25Probability(staged, model)
-    assert StageD25Probability(staged, model) == identity
-    assert not HasD25Probability(profile, "v1", model.features, model.binding)
-    with pytest.raises(ValueError, match="publication_identity_conflict"):
-        StageD25Probability(staged, replace(model, calibration=replace(model.calibration, intercept=0.1)))
-    with pytest.raises(ValueError, match="utility_hash_mismatch"):
-        StageD25Probability(staged, replace(model, binding=replace(binding, utility_hash="f" * 64)))
-    PublishStrategyModelDirectory(profile, Strategy.D25, staged)
-    assert HasD25Probability(profile, "v1", model.features, model.binding)
+    assert ReadD25Metadata(model_root, "v1", cancel_requested=lambda: False) is None
+    with pytest.raises(D25ProbabilityModelMissingError):
+        LoadD25ScoringProfile(model_root, "v1", _TARGET)
+    identity = PublishD25Probability(model_root, model)
+    assert ReadD25ProbabilityReceipt(model_root, "v1", binding) == model.receipt(identity)
+    assert ReadD25ProbabilityReceipt(model_root, "v1", replace(binding, training_contract_hash="d" * 64)) is None
+    assert ReadD25ProbabilityReceipt(model_root, "v1", replace(binding, training_run_hash="e" * 64)) is None
+    refreshed = replace(_INDUSTRY, publication_hash="a" * 64)
+    assert ReadD25ProbabilityReceipt(model_root, "v1", replace(binding, industry_snapshot=refreshed)) == model.receipt(identity)
     loaded = LoadD25ScoringProfile(model_root, "v1", _TARGET)
     current = loaded.heads[Strategy.D25].predictor
-    previous = utility.heads[Strategy.D25].predictor
+    assert ReadD25Metadata(model_root, "v1", cancel_requested=lambda: False) == (binding, loaded.publications[0])
+    with pytest.raises(InterruptedError):
+        ReadD25Metadata(model_root, "v1", cancel_requested=lambda: True)
     inputs = (ModelInput("600005", (5.0,) * 10), ModelInput("600006", (6.0,) * 10))
-    old = previous.predict(inputs)
-    predictions = cast(tuple[ModelPrediction, ...], current.predict(inputs))
-    assert current.model_id == "learned_rank_and_l2_logistic"
+    predictions = current.predict(inputs)
+    assert current.model_id == D25_MODEL_IDS["v1"]
     assert current.predict(()) == ()
     with pytest.raises(ValueError, match="unique codes"):
         current.predict((inputs[0], inputs[0]))
@@ -273,13 +257,31 @@ def test_v1_logistic_uses_mature_close_labels_and_reloads(
         assert probabilities[1] is not None and 0.5 < probabilities[1] < 1
     assert isinstance(model.industry_models[0][1], D25LogisticModel)
     assert all(item.rank_raw is None for item in predictions)
-    assert tuple(item.predicted_excess_return for item in predictions) == tuple(item.predicted_excess_return for item in old)
-    assert current.model_hash != previous.model_hash
-    with pytest.raises(ValueError, match="artifact_contract_mismatch"):
+    assert current.model_hash == identity == loaded.publications[0].probability_hash
+    with pytest.raises(D25ProbabilityModelInvalidError, match="target_mismatch"):
         LoadD25ScoringProfile(model_root, "v1", _OTHER)
-    (profile / "d25" / "model.json").write_text("malformed", encoding="utf-8")
-    with pytest.raises(ValueError):
+    directory = profile / "d25"
+    model_path = directory / "model.json"
+    metadata_path = directory / "metadata.json"
+    assert set(json.loads(model_path.read_text())) == {"models"}
+    model_path.write_text(json.dumps({"utility": {}, "probability": {}}), encoding="utf-8")
+    with pytest.raises(D25ProbabilityModelInvalidError, match="retrain_required"):
         LoadD25ScoringProfile(model_root, "v1", _TARGET)
+    assert ReadD25ProbabilityReceipt(model_root, "v1", binding) is None
+    # Maintenance checks metadata separately from a full numerical load.
+    assert ReadD25Metadata(model_root, "v1", cancel_requested=lambda: False) == (binding, loaded.publications[0])
+    backup = model_root / (".v1.d25.replaced." + "c" * 32)
+    directory.rename(backup)
+    with pytest.raises(ValueError):
+        RecoverD25ProbabilityModel(model_root, "v1")
+    assert not directory.exists() and backup.exists()
+    backup.rename(directory)
+    PublishD25Probability(model_root, model)
+    metadata = json.loads(metadata_path.read_text())
+    metadata["calibration"]["intercept"] = 11.0
+    metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+    with pytest.raises(D25ProbabilityModelInvalidError, match="retrain_required"):
+        ReadD25Metadata(model_root, "v1", cancel_requested=lambda: False)
 
 
 def test_v3_ranker_groups_complete_days_across_industries_and_sql_batches(tmp_path: Path) -> None:
@@ -295,7 +297,7 @@ def test_v3_ranker_groups_complete_days_across_industries_and_sql_batches(tmp_pa
         samples.add_final(
             TrainingSample(
                 f"{600000 + i:06d}", day, "main", "A" if i % 2 else "B", 1e7,
-                (float(i),) * width, (None,) * 6, i % 2 if i < count else None,
+                (float(i),) * width, i % 2 if i < count else None,
             )
             for day, count in zip(split.fitting_dates, (257, 5), strict=True)
             for i in reversed(range(count + 1))
@@ -313,7 +315,7 @@ def test_v3_ranker_groups_complete_days_across_industries_and_sql_batches(tmp_pa
 
 
 @pytest.mark.parametrize(("profile_id", "single_class"), (("v2", False), ("v3", False), ("v5", False), ("v3", True)))
-def test_d25_industry_models_fit_the_new_event_with_separate_utility_identity(
+def test_d25_models_fit_publish_recover_and_score_only_the_target_event(
     tmp_path: Path, profile_id: ScoringProfileId, single_class: bool,
 ) -> None:
     contract = StandardD25Profile(profile_id).heads[0]
@@ -325,11 +327,11 @@ def test_d25_industry_models_fit_the_new_event_with_separate_utility_identity(
     labels = (0,) * 8 + (1,) * 8
 
     parameters = {
-        "v2": LightGBMFittingParameters(10, 0.1, 3, 7, 2, 8, 3, 63, 16, 7),
-        "v3": RidgeFittingParameters(10, 0.001, LightGBMFittingParameters(10, 0.1, 3, 7, 2, 8, 3, 63, 16, 7)),
+        "v2": LightGBMFittingParameters(10, 0.1, 3, 7, 2, 8, None, 63, 16, 7),
+        "v3": LightGBMFittingParameters(None, 0.1, 3, 7, 2, 8, 3, 63, 16, 7),
         "v5": TcnFittingParametersFixture(minimum_industry_training_rows=10, epochs=10),
     }[profile_id]
-    request = D25EventFitRequest(profile_id, contract, split, parameters, (industry,), 1, _BINDING)
+    request = D25EventFitRequest(profile_id, contract, split, parameters, 1, _BINDING)
     if profile_id == "v5":
         pytest.importorskip("torch")
     from trader.training.infra.tcn.network import PreserveTcnRuntime
@@ -348,7 +350,7 @@ def test_d25_industry_models_fit_the_new_event_with_separate_utility_identity(
         samples.add_final(
             TrainingSample(
                 f"{600000 + position:06d}", day, "main", industry, 1e7,
-                (float(label * 2 - 1),) * width, (None,) * 6,
+                (float(label * 2 - 1),) * width,
                 (0 if single_class else 1 - label) if day in split.calibration_dates else label,
             )
             for day in (*split.fitting_dates, *split.early_stopping_dates, *split.calibration_dates, *split.validation_dates)
@@ -356,9 +358,9 @@ def test_d25_industry_models_fit_the_new_event_with_separate_utility_identity(
         )
         samples.add_final((
             TrainingSample("699999", split.validation_dates[0], "main", "uncovered", 1e7,
-                           (0.0,) * width, (None,) * 6, 0),
+                           (0.0,) * width, 0),
             TrainingSample("699998", split.validation_dates[0], "main", industry, 1e7,
-                           (0.0,) * width, (None,) * 6, None),
+                           (0.0,) * width, None),
         ))
         samples.prepare_for_model_fitting(split)
         with PreserveTcnRuntime():
@@ -381,24 +383,32 @@ def test_d25_industry_models_fit_the_new_event_with_separate_utility_identity(
         assert artifact.fitting_dates == (*split.fitting_dates, *split.early_stopping_dates)
     if profile_id == "v5":
         assert {event.fit_detail.epoch for event in updates if event.fit_detail and event.fit_detail.phase == "training"} == set(range(1, 11))
-    profile_root = tmp_path / "models" / profile_id
-    directory = profile_root / "d25"
-    directory.mkdir(parents=True)
-    document = EncodeD25ModelDocument(D25ModelDocument({"content_hash": artifact.binding.utility_hash}))
-    (directory / "model.json").write_text(json.dumps(document), encoding="utf-8")
-    (directory / "metadata.json").write_text(json.dumps(EncodeD25MetadataDocument({})), encoding="utf-8")
+    root = tmp_path / "models"
     assert artifact.calibration.slope == 1.0 and artifact.calibration.method == "fixed_negative"
-    identity = StageD25Probability(directory, artifact)
+    identity = PublishD25Probability(root, artifact)
     assert len(identity) == 64
-    receipt = ReadD25ProbabilityReceipt(profile_root, profile_id, artifact.features, artifact.binding)
-    assert receipt and receipt.probability_hash == identity and receipt.assessment == artifact.assessment
+    (root / profile_id / "d25").rename(root / (f".{profile_id}.d25.replaced." + "a" * 32))
+    RecoverD25ProbabilityModel(root, profile_id)
+    receipt = ReadD25ProbabilityReceipt(root, profile_id, artifact.binding)
+    assert receipt == artifact.receipt(identity) and receipt.model_count == 1
     assessment = artifact.assessment
     assert assessment.scored_dates == split.validation_dates and assessment.baseline_brier == 0.25
-    assert assessment.scored_rows == len(labels) * len(split.validation_dates)
-    assert assessment.positive_rows == assessment.scored_rows // 2
-    assert assessment.labeled_rows == assessment.scored_rows + 1 and assessment.sample_rows == assessment.labeled_rows + 1
+    expected = len(labels) * len(split.validation_dates)
+    assert assessment.scored_rows == expected + (profile_id == "v3")
+    assert assessment.positive_rows == expected // 2
+    assert assessment.labeled_rows == expected + 1 and assessment.sample_rows == assessment.labeled_rows + 1
     assert assessment.brier is not None and 0 <= assessment.brier <= 1
-    assert HasD25Probability(profile_root, profile_id, artifact.features, artifact.binding)
-    assert not HasD25Probability(profile_root, profile_id, artifact.features, replace(artifact.binding, utility_hash="f" * 64))
-
-    assert HasD25Probability(profile_root, profile_id, artifact.features, artifact.binding)
+    with PreserveTcnRuntime():
+        loaded = LoadD25ScoringProfile(root, profile_id, _TARGET)
+        predictor = loaded.heads[Strategy.D25].predictor
+        assert predictor.model_hash == identity == loaded.publications[0].probability_hash
+        assert predictor.model_id == D25_MODEL_IDS[profile_id]
+        sequence = ModelPriceVolumeSequence("600005", _CALENDAR[:61], (1.0,) * 360, "test") if profile_id == "v5" else None
+        item = ModelInput("600005", (1.0,) * (5 if profile_id == "v5" else width), industry, sequence)
+        prediction, = predictor.predict((item,))
+        assert prediction.has_valid_probability and prediction.has_valid_rank == (profile_id == "v3")
+        if profile_id == "v3":
+            assert predictor.predict((replace(item, industry="uncovered"),)) == (prediction,)
+        else:
+            with pytest.raises(ValueError, match="industry_model_missing"):
+                predictor.predict((replace(item, industry="uncovered"),))

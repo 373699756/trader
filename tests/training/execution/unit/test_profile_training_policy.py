@@ -6,7 +6,10 @@ from datetime import date, timedelta
 
 import pytest
 
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
+from trader.training.domain.d25_assessment import D25ProbabilityAssessment, D25ProbabilityReceipt
+from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.application.profile_training import (
     HeadTrainingResult,
     InspectProfileReuse,
@@ -30,9 +33,9 @@ def _source():
         REQUIRED_DAILY_FIELDS, "same_row", "sha256", True,
     )
     return ProfileTrainingSource(
-        "v3", "ridge", calendar, calendar[-1], "a" * 64, "complete_manifest", 2, 2, 61, 61, 10,
-        (ProfileTrainingHead(Strategy.TOMORROW, 1, "b" * 64), ProfileTrainingHead(Strategy.D25, 5, "c" * 64)),
-        descriptor,
+        "v3", "lambdarank", calendar, calendar[-1], "a" * 64, "complete_manifest", 2, 2, 61, 61, 10,
+        (ProfileTrainingHead(Strategy.D25, 5, "c" * 64),),
+        descriptor, target=PredictionTarget(Strategy.D25, 100),
         industry_content_hash=CurrentIndustrySnapshotFixture(("600001", "600002")).content_hash,
     )
 
@@ -74,15 +77,15 @@ class _Training:
             ("calibration", plan.split.calibration_dates), ("validation", plan.split.validation_dates), ("holdout", ()),
         )
         coverage = tuple(
-            SampleCoverage(target, name, 999, len(days), len(days) * 2, len(days) * 2, ())
-            for target in ("target_t1", "target_d25_aggregate") for name, days in partitions
+            SampleCoverage("target_d25_hit", name, 999, len(days), len(days) * 2, len(days) * 2, ())
+            for name, days in partitions
         )
         if self.missing_coverage:
             coverage = (replace(coverage[0], effective_dates=0), *coverage[1:])
         if self.coverage_case == "empty":
             coverage = ()
         elif self.coverage_case == "missing_head":
-            coverage = tuple(item for item in coverage if item.target == "target_t1")
+            coverage = tuple(replace(item, target="target_other") for item in coverage)
         elif self.coverage_case == "missing_partition":
             coverage = coverage[1:]
         elif self.coverage_case == "duplicate":
@@ -100,7 +103,7 @@ class _Training:
             requirement.observe(
                 requirement.required_dates[:next((
                     item.effective_dates for item in coverage
-                    if item.target == ("target_t1" if requirement.strategy is Strategy.TOMORROW else "target_d25_aggregate")
+                    if item.target == "target_d25_hit"
                     and item.partition == ("training" if requirement.partition == "fitting" else requirement.partition)
                 ), len(requirement.required_dates))],
                 "sample_index",
@@ -119,23 +122,25 @@ class _Training:
             if self.scope_error is not None:
                 raise self.scope_error("private scope detail")
 
-    def fit_diagnostics(self):
-        self.calls.append("diagnostics")
+    def prepare_head(self, head):
         if self.error is not None:
             raise self.error("controlled fitting failure")
-
-    def prepare_head(self, head):
         self.calls.append(head.strategy.value)
         rejected = self.rejected_head and head.strategy is Strategy.D25
         result = HeadTrainingResult(
             head.strategy, "rejected" if rejected else "engineering_ready", "complete_manifest",
             self.plan.run_id, self.source.training_input_hash, 2, 2, "d" * 64, "e" * 64, 1, 122, 40,
-            ("structure_invalid",) if rejected else (), label_cutoff=head.label_cutoff, final_fit=head.final_fit,
+            ("structure_invalid",) if rejected else (), label_cutoff=head.label_cutoff, source_cutoff=self.source.source_cutoff,
         )
         return PreparedTrainingHead(result, not rejected)
 
-    def publish_pair(self):
+    def publish_probability(self):
         self.calls.append("published")
+        return D25ProbabilityReceipt(
+            "e" * 64, D25ProbabilityAssessment(self.plan.split.validation_dates, (), 0, 0, 0, 0, 2, 1, None, None),
+            ProbabilityCalibration("fitted", 0.8, 0.0, 0.8, 2, 1, 0.5, False),
+            CurrentIndustrySnapshotFixture(("600001", "600002")).observed_at,
+        )
 
     def clear_samples(self):
         self.calls.append("cleared")
@@ -146,18 +151,20 @@ class _Training:
         return 123
 
 
-def test_application_owns_date_plans_and_complete_pair_publication_order():
+def test_application_owns_date_plans_and_event_model_publication_order():
     training = _Training()
 
     result = TrainProfile(training)
 
     assert result.status == "engineering_ready"
     assert training.calls == [
-        "samples", "fitting_open", "diagnostics", "tomorrow", "d25", "published", "fitting_closed", "cleared",
+        "samples", "fitting_open", "d25", "published", "fitting_closed", "cleared",
     ]
-    assert tuple(head.final_fit.maturity_sessions for head in result.heads) == (1, 5)
-    assert all(len(head.final_fit.fit_dates) == 61 and head.diagnostic_plan is training.plan.split for head in result.heads)
-    assert training.plan.split.early_stopping_dates == ()
+    head, = result.heads
+    assert head.label_cutoff == training.source.calendar[-6]
+    assert head.model_hash == head.probability.probability_hash
+    assert len(training.plan.split.fitting_dates) == 61
+    assert len(training.plan.split.early_stopping_dates) == 20
 
 
 @pytest.mark.parametrize("case", (
@@ -182,11 +189,10 @@ def test_adapter_reported_expected_count_cannot_justify_too_few_effective_dates(
     assert training.calls == ["samples"]
     assert result.status == "blocked"
     assert result.heads[0].failure_reasons == ("profile_training_effective_dates_insufficient",)
-    assert result.heads[1].failure_reasons == ("profile_pair_admission_blocked",)
     assert result.heads[0].coverage[0].expected_dates == 61
 
 
-def test_sample_date_gap_blocks_both_heads_before_any_native_fit_or_publication():
+def test_sample_date_gap_blocks_event_model_before_any_native_fit_or_publication():
     training = _Training(missing_coverage=True)
 
     result = TrainProfile(training)
@@ -194,9 +200,8 @@ def test_sample_date_gap_blocks_both_heads_before_any_native_fit_or_publication(
     assert training.calls == ["samples"]
     assert result.status == "blocked"
     assert result.heads[0].failure_reasons == ("profile_training_effective_dates_insufficient",)
-    assert result.heads[1].failure_reasons == ("profile_pair_admission_blocked",)
-    first, second = (tuple(item for item in head.date_coverage if item.basis == "sample_index") for head in result.heads)
-    assert first[0].missing_dates and not any(item.missing_dates for item in second)
+    first, = (tuple(item for item in head.date_coverage if item.basis == "sample_index") for head in result.heads)
+    assert first[0].missing_dates
 
 
 def test_metadata_upper_bound_cannot_replace_exact_sample_index_evidence(monkeypatch):
@@ -217,15 +222,13 @@ def test_metadata_upper_bound_cannot_replace_exact_sample_index_evidence(monkeyp
     assert result.heads[0].coverage[0].expected_dates == 61
 
 
-def test_rejected_second_head_cannot_publish_or_return_first_head_as_ready():
+def test_rejected_head_cannot_publish():
     training = _Training(rejected_head=True)
 
     result = TrainProfile(training)
 
     assert "published" not in training.calls
-    assert result.heads[0].status == "blocked"
-    assert result.heads[0].failure_reasons == ("profile_pair_incomplete",)
-    assert result.heads[1].status == "rejected"
+    assert result.heads[0].status == "rejected"
 
 
 @pytest.mark.parametrize("error", (ProfileTrainingOperationError, InterruptedError))
@@ -244,7 +247,7 @@ def test_fitting_failure_closes_the_injected_scope_and_cancellation_still_propag
     assert "published" not in training.calls and "cleared" not in training.calls
 
 
-def test_post_publication_cleanup_failure_does_not_relabel_an_already_committed_pair():
+def test_post_publication_cleanup_failure_does_not_relabel_an_already_committed_model():
     training = _Training(cleanup_error=True)
 
     result = TrainProfile(training)
@@ -263,7 +266,7 @@ class _CompletionFailure:
 
 
 @pytest.mark.parametrize("cleanup_error", [False, True])
-def test_completed_progress_failure_retains_the_committed_pair_and_visible_diagnostics(cleanup_error):
+def test_completed_progress_failure_retains_the_committed_model_and_visible_diagnostics(cleanup_error):
     training = _Training(cleanup_error=cleanup_error)
 
     result = TrainProfile(training, progress=_CompletionFailure())
@@ -297,8 +300,8 @@ def test_fitting_scope_exit_failure_after_commit_does_not_erase_the_published_he
     assert result.post_commit_issues[0].error_type == "OSError"
 
 
-@pytest.mark.parametrize("mismatch", (None, "source", "industry", "target", "label", "contract", "run", "final_fit", "diagnostic", "missing_head"))
-def test_application_reuses_only_a_complete_pair_matching_the_current_training_plan(mismatch):
+@pytest.mark.parametrize("mismatch", (None, "source", "industry", "target", "threshold", "label", "contract", "run", "source_cutoff", "diagnostic", "missing_head"))
+def test_application_reuses_only_an_event_model_matching_the_current_training_plan(mismatch):
     training = _Training()
     result = TrainProfile(training)
     heads = tuple(PublishedTrainingHead(head, identity.training_contract_hash) for head, identity in zip(
@@ -313,17 +316,19 @@ def test_application_reuses_only_a_complete_pair_matching_the_current_training_p
         assert training.source.snapshot_hash == previous_price_hash
     elif mismatch == "target":
         training.source = replace(training.source, target_matches=False)
+    elif mismatch == "threshold":
+        training.source = replace(training.source, target=PredictionTarget(Strategy.D25, 150))
     elif mismatch == "label":
         first = replace(first, result=replace(first.result, label_cutoff=training.source.source_cutoff))
     elif mismatch == "contract":
         first = replace(first, training_contract_hash="f" * 64)
     elif mismatch == "run":
         first = replace(first, result=replace(first.result, run_id="f" * 64))
-    elif mismatch == "final_fit":
-        first = replace(first, result=replace(first.result, final_fit=None))
+    elif mismatch == "source_cutoff":
+        first = replace(first, result=replace(first.result, source_cutoff=None))
     elif mismatch == "diagnostic":
         first = replace(first, result=replace(first.result, diagnostic_plan=None))
-    heads = (first,) if mismatch == "missing_head" else (first, heads[1])
+    heads = () if mismatch == "missing_head" else (first,)
 
     reused = InspectProfileReuse(training.source, heads)
 

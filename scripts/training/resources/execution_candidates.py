@@ -67,7 +67,7 @@ class TrainingExecutionExperiment:
 def _options(
     candidate: selection.ExecutionCandidate, components: tuple[selection.ExecutionComponent, ...],
 ) -> TrainingExecutionOptions:
-    if candidate not in {"baseline", "resources", "ram_matrices", "shared_validation", "normalized_tcn", "combined", "selected"}:
+    if candidate not in {"baseline", "resources", "selected"}:
         raise ValueError("training_execution_candidate_invalid")
     if not isinstance(components, tuple) or any(not isinstance(component, str) for component in components):
         raise ValueError("training_execution_components_invalid")
@@ -78,17 +78,10 @@ def _options(
     elif components:
         raise ValueError("training_execution_components_require_selected")
     else:
-        canonical = (
-            () if candidate == "baseline" else selection.ParseExecutionComponents(
-                "resources,ram_matrices,shared_validation,normalized_tcn" if candidate == "combined" else candidate
-            )
-        )
+        canonical = () if candidate == "baseline" else selection.ParseExecutionComponents(candidate)
     return TrainingExecutionOptions(
         memory_first="resources" in canonical,
         release_cpu_before_publish="resources" in canonical,
-        shared_matrix_memory="ram_matrices" in canonical,
-        shared_validation="shared_validation" in canonical,
-        normalized_tcn_batches="normalized_tcn" in canonical,
     )
 
 
@@ -178,9 +171,6 @@ def ProjectTrainingExecutionExperiment(experiment: TrainingExecutionExperiment) 
         "options": {
             "memory_first": options.memory_first,
             "release_cpu_before_publish": options.release_cpu_before_publish,
-            "shared_matrix_memory": options.shared_matrix_memory,
-            "shared_validation": options.shared_validation,
-            "normalized_tcn_batches": options.normalized_tcn_batches,
         },
         "runs": [
             {

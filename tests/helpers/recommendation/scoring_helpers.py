@@ -15,25 +15,22 @@ from trader.recommendation.application.ports.loaded_profile import (
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.scoring.residualization import ExposureContract
-from trader.recommendation.domain.selection.execution_cost import ExecutionCostPolicy
-from trader.training.infra.model_bundles.composition import SingleHeadCombiner
 
 
 BOARD_AMOUNT_EXPOSURE_FIXTURE = ExposureContract(("market", "board", "log_average_amount_20d"))
 
 
-def BuildUtilityScorer(
+def BuildCrossSectionalScorer(
     profile: LoadedScoringProfile,
     strategy: Strategy,
     *,
-    cost_policy: ExecutionCostPolicy,
     monotonic: Callable[[], float] = time.perf_counter,
     shared_features: SharedModelFeatureCache | None = None,
     prediction_target: PredictionTarget | None = None,
 ) -> ProductionModelScoringService:
     return ProductionModelScoringService(
         profile, strategy, plan={"v2": V2_D25_PLAN, "v3": V3_D25_PLAN, "v5": V5_D25_PLAN}[profile.profile_id],
-        cost_policy=cost_policy, monotonic=monotonic, shared_features=shared_features, prediction_target=prediction_target,
+        monotonic=monotonic, shared_features=shared_features, prediction_target=prediction_target,
     )
 
 
@@ -47,7 +44,6 @@ def BuildTestProfile(
             strategy: HeadRuntime(
                 strategy,
                 predictor,
-                SingleHeadCombiner(),
                 ProfileEvidence("historical_unavailable", (), "manual_user_override"),
             )
         },

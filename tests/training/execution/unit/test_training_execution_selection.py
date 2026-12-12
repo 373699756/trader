@@ -18,12 +18,13 @@ from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
 from trader.infra.settings import LoadRuntimeSettings
+from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.resources import TrainingFanoutSettings, TrainingProfileThreads
 from trader.training.application.selected_training import SelectedTrainingRun, TrainingLocations
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.execution_options import TrainingExecutionOptions
 from trader.training.infra.memory_admission import TrainingMemoryBudget
-from trader.training.infra.research.close_return.selection import CloseReturnResearchMode
+from trader.recommendation.infra.settings.loading import LoadPredictionTargets
 from trader.training.infra.selected_training import SelectedTrainingRequest, SelectedTrainingAdapter
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -43,6 +44,7 @@ def _request(tmp_path, resources):
         fanout_settings=resources.fanout,
         sample_settings=resources.samples,
         memory_capacity_bytes=1024,
+        strategy=Strategy.D25,
     )
 
 
@@ -63,12 +65,7 @@ def test_selection_import_is_product_free_and_the_runtime_does_not_reexport_its_
 
 @pytest.mark.parametrize(("text", "expected"), (
     ("resources", ("resources",)),
-    (" normalized_tcn , resources ", ("resources", "normalized_tcn")),
-    ("shared_validation,ram_matrices", ("ram_matrices", "shared_validation")),
-    (
-        "normalized_tcn,shared_validation,ram_matrices,resources",
-        ("resources", "ram_matrices", "shared_validation", "normalized_tcn"),
-    ),
+    (" resources ", ("resources",)),
 ))
 def test_component_parser_uses_one_fixed_order(text, expected):
     assert selection.ParseExecutionComponents(text) == expected
@@ -85,17 +82,6 @@ def test_component_parser_rejects_empty_unknown_and_duplicate_inputs(value):
 
 @pytest.mark.parametrize(("components", "expected"), (
     (("resources",), TrainingExecutionOptions(memory_first=True, release_cpu_before_publish=True)),
-    (("ram_matrices",), TrainingExecutionOptions(shared_matrix_memory=True)),
-    (("shared_validation",), TrainingExecutionOptions(shared_validation=True)),
-    (("normalized_tcn",), TrainingExecutionOptions(normalized_tcn_batches=True)),
-    (
-        ("resources", "normalized_tcn"),
-        TrainingExecutionOptions(memory_first=True, release_cpu_before_publish=True, normalized_tcn_batches=True),
-    ),
-    (
-        ("ram_matrices", "shared_validation"),
-        TrainingExecutionOptions(shared_matrix_memory=True, shared_validation=True),
-    ),
 ))
 def test_selected_enables_only_the_requested_winners(tmp_path, monkeypatch, components, expected):
     request = _request(tmp_path, TrainingResourceSettingsFixture())
@@ -116,7 +102,7 @@ def test_selected_enables_only_the_requested_winners(tmp_path, monkeypatch, comp
         "selected", "baseline", components=components,
     ) as experiment:
         assert candidates.training_configuration.LoadTrainingResourceSettings is loader
-        assert candidates.training_entrypoint.TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=policy, load_industry_snapshot=lambda _: _INDUSTRY, clock=lambda: _INDUSTRY.observed_at), pool) is outcome
+        assert candidates.training_entrypoint.TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path), sqlite_policy=policy, load_industry_snapshot=lambda _: _INDUSTRY, clock=lambda: _INDUSTRY.observed_at), pool) is outcome
         assert received[-1].execution_options == expected
         assert received[-1].fanout_settings == request.fanout_settings
         assert received[-1].cpu_budget is request.cpu_budget
@@ -192,7 +178,7 @@ def test_fanout_changes_one_configured_dimension_and_observes_actual_requests(
             )
         assert resources.memory == baseline.memory and resources.samples == baseline.samples
         request = _request(tmp_path, resources)
-        assert candidates.training_entrypoint.TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _: _INDUSTRY, clock=lambda: _INDUSTRY.observed_at), pool) is outcome
+        assert candidates.training_entrypoint.TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path), sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _: _INDUSTRY, clock=lambda: _INDUSTRY.observed_at), pool) is outcome
         assert received[-1].execution_options == TrainingExecutionOptions()
         report = candidates.ProjectTrainingExecutionExperiment(experiment)
         assert report["execution"] == "baseline" and report["components"] == ()

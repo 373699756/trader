@@ -41,12 +41,14 @@ from trader.download.infra.history_sync_io import HistorySyncResources
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.disk_probe import DiskProbe
-from trader.training.infra.research.close_return.scoring import LoadDiagnosticScoringProfile
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.infra.settings.loading import LoadPredictionTargets
+from trader.training.infra.d25.artifact import LoadD25ScoringProfile
 from trader.training.infra.engine import ProfileTrainingRequest, RunProfileTraining
-from trader.training.infra.research.close_return.v5_contracts import V5_TRAINING_PROFILE
+from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.tcn.network import ConfigureTcnRuntime
 from trader.training.infra.tcn.settings import TcnFittingParameters
-from trader.training.infra.training_settings import LoadProfileTrainingSettings
+from trader.training.infra.training_settings import LoadD25TrainingSettings
 
 from scripts.core.reporting import EmitReport
 
@@ -101,10 +103,12 @@ class _FrozenSubsetSupplier:
         return tuple(row for row in self._revisions[code] if row.trade_date in allowed)
 
 
-def _probe(source: Path, work: Path, *, sample_settings: TrainingSampleSettings, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]:
+def _probe(
+    source: Path, work: Path, *, project: Path, strategy_path: Path,
+    sample_settings: TrainingSampleSettings, sqlite_policy: SQLiteIoPolicy,
+) -> dict[str, object]:
     import resource
 
-    project = TOOL_ROOT
     source, work = source.resolve(), work.resolve()
     if work.is_relative_to(project) or work == source or work.is_relative_to(source) or source.is_relative_to(work):
         raise ValueError("V5 probe output must be outside the repository and source")
@@ -134,11 +138,12 @@ def _probe(source: Path, work: Path, *, sample_settings: TrainingSampleSettings,
         ListedSecurity(item.code, item.name, item.board, item.listed_on, item.delisted_on, "bounded_v5_diagnostic")
         for item in selected
     )
-    settings = LoadProfileTrainingSettings(project, "v5")
+    settings = LoadD25TrainingSettings(project, "v5")
+    profile = StandardD25Profile("v5")
+    target = LoadPredictionTargets(strategy_path).for_profile("v5", Strategy.D25)
     if not isinstance(settings.fitting, TcnFittingParameters):
         raise ValueError("V5 diagnostic requires TCN parameters")
-    fitting = replace(settings.fitting, epochs=2, early_stopping_rounds=2)
-    settings = replace(settings, fitting=fitting)
+    fitting = settings.fitting
     work.mkdir(parents=True)
     history_root = work / "history"
     codes = {item.code for item in universe}
@@ -177,17 +182,18 @@ def _probe(source: Path, work: Path, *, sample_settings: TrainingSampleSettings,
         ProfileTrainingRequest(
             history_root,
             work / "models",
-            V5_TRAINING_PROFILE,
-            V5_TRAINING_PROFILE.heads,
+            profile,
+            profile.heads,
             settings,
             sample_root=work / "samples",
             sample_settings=sample_settings,
             industry_snapshot=industry_snapshot,
+            d25_target=target,
         ), sqlite_policy=sqlite_policy
     )
     if result.status == "engineering_ready":
-        loaded = LoadDiagnosticScoringProfile("v5", training_root=work / "models")
-        reloaded = len(loaded.heads) == 2
+        loaded = LoadD25ScoringProfile(work / "models", "v5", target)
+        reloaded = tuple(loaded.heads) == (Strategy.D25,) and loaded.heads[Strategy.D25].predictor.model_hash == result.heads[0].model_hash
     else:
         reloaded = False
     after = HistoryControlIndex(source / "catalog.sqlite3", sqlite_policy=sqlite_policy).load_published_state()
@@ -200,12 +206,12 @@ def _probe(source: Path, work: Path, *, sample_settings: TrainingSampleSettings,
             "network_calls": 0,
             "code_count": len(selected),
             "industry": industry,
-            "epochs": 2,
-            "minimum_industry_training_rows": settings.fitting.minimum_industry_training_rows,
+            "epochs": fitting.epochs,
+            "minimum_industry_training_rows": fitting.minimum_industry_training_rows,
             "seconds": round(time.monotonic() - started, 3),
             "isolated_export_seconds": round(export_seconds, 3),
             "peak_rss_mib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024,
-            "reloaded_dual_heads": reloaded,
+            "reloaded_d25_event": reloaded,
             "source_identity_unchanged": bool(after and after.snapshot == state.snapshot),
             "heads": [
                 {
@@ -244,7 +250,10 @@ def Main() -> int:
         else:
             if args.history_root is None or args.work_root is None:
                 raise ValueError("V5 training probe requires history and output directories")
-            report = _probe(args.history_root, args.work_root, sample_settings=sample_settings, sqlite_policy=sqlite_policy)
+            report = _probe(
+                args.history_root, args.work_root, project=runtime.project_root, strategy_path=runtime.strategy_config_path,
+                sample_settings=sample_settings, sqlite_policy=sqlite_policy,
+            )
     except (OSError, RuntimeError, ValueError, AssertionError) as exc:
         report = {
             "status": "failed",

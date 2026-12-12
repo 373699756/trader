@@ -61,7 +61,7 @@ def MeasureTrainingRun(
     if TrainingArtifactEvidence(result, profiles, d25_only=d25_only) is not None:
         result["complete"] = True
         result["numeric_fingerprints"] = BuildModelFingerprints(
-            work, profiles, event_values, d25_only=d25_only,
+            profiles, event_values, d25_only=d25_only,
         )
     return result
 
@@ -89,7 +89,7 @@ def MeasureSamplePreparation(
     calls = dict.fromkeys(profiles, 0)
     unexpected_workspaces = 0
     lock = Lock()
-    original_fit = engine.FitIndustryModels
+    original_fit = engine.FitD25Probability
 
     def stop_before_fit(samples: SQLiteTrainingSampleIndex, *_args: object, **_kwargs: object) -> NoReturn:
         nonlocal unexpected_workspaces
@@ -109,7 +109,7 @@ def MeasureSamplePreparation(
 
         timing_scope = MeasureSampleComponents()
     try:
-        engine.FitIndustryModels = stop_before_fit
+        engine.FitD25Probability = stop_before_fit
         with (
             timing_scope as project_timing,
             TrainingProcessMeasurement(disk_root=work) as measurement,
@@ -120,13 +120,13 @@ def MeasureSamplePreparation(
                 report_output=TrainingReportOutput(json_output=True), strategy=Strategy.D25,
             )
     finally:
-        engine.FitIndustryModels = original_fit
+        engine.FitD25Probability = original_fit
     reports = ReadJsonReports(captured.getvalue())
     report: dict[str, object] = {
         "method": "controlled_failure_before_fit",
         "fault_injected": True,
         "scope": "isolated_sample_preparation_only; not_a_training_workload_result",
-        "fitter_restored": engine.FitIndustryModels is original_fit,
+        "fitter_restored": engine.FitD25Probability is original_fit,
         "fit_entry_counts": calls,
         "unexpected_workspaces": unexpected_workspaces,
         "model_files_created": sum(1 for profile in profiles for _ in (work / profile).glob("*/*.json")),

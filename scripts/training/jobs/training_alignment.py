@@ -451,7 +451,7 @@ def Main() -> int:
     parser.add_argument("--measure-sample-components", action="store_true")
     parser.add_argument("--scheduling-candidate", choices=("baseline", "fixed", "long_task_first", "borrowing"), default="baseline")
     parser.add_argument("--scheduling-evidence", type=Path)
-    parser.add_argument("--execution-candidate", choices=("baseline", "resources", "ram_matrices", "shared_validation", "normalized_tcn", "combined", "selected"), default="baseline")
+    parser.add_argument("--execution-candidate", choices=("baseline", "resources", "selected"), default="baseline")
     parser.add_argument("--execution-components")
     parser.add_argument("--fanout-candidate", choices=("baseline", "batch_double", "queue_double"), default="baseline")
     parser.add_argument("--cpu-candidate", choices=("baseline", "two_plus_one", "three_single"), default="baseline")

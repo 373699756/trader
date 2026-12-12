@@ -17,14 +17,13 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
-from contextlib import nullcontext
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
-from typing import TYPE_CHECKING, TypedDict, cast
+from typing import TYPE_CHECKING, TypedDict
 from zoneinfo import ZoneInfo
 
 if TYPE_CHECKING:
@@ -385,7 +384,7 @@ def _sqlite_adapter_cases(
     from trader.download.infra.company_facts_index import CompanyPublicationIdentity, SQLiteCompanyFactsIndex
     from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
     from trader.download.infra.history_prices import HistoryPricePartition
-    from trader.training.infra.research.close_return.v3_contracts import TOMORROW_HEAD_CONTRACT
+    from trader.training.infra.d25.v3.contracts import V3_D25_HEAD
     from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingSample
 
     from trader.recommendation.infra.settings.loading import LoadStrategySettings
@@ -412,48 +411,42 @@ def _sqlite_adapter_cases(
 
     measure("history_training_narrow_read", scan)
     split_days = tuple(date(2021, 1, 1) + timedelta(days=offset) for offset in range(1600))
-    if (checkout / "src/trader/training/domain/training_dates.py").is_file():
-        from trader.training.domain.training_dates import BuildTrainingDateSplit
+    from trader.training.domain.training_dates import BuildTrainingDateSplit
+    from trader.training.infra.resource_settings import LoadTrainingResourceSettings
 
-        split = BuildTrainingDateSplit(split_days, parent_manifest_hash="a" * 64)
-    else:
-        # Only the isolated historical checkout owns this retired API.
-        from trader.download.domain.baostock_daily import BuildBaostockTrainingSplit  # type: ignore[attr-defined]  # Historical checkout only.
-
-        split = BuildBaostockTrainingSplit(split_days, parent_manifest_hash="a" * 64)
+    if sqlite_policy is None:
+        raise ValueError("training_sample_measurement_requires_current_sqlite_policy")
+    split = BuildTrainingDateSplit(split_days, parent_manifest_hash="a" * 64)
+    dates = split.model_fit_dates[:20]
+    features = V3_D25_HEAD.feature_manifest.names
     samples = tuple(
-        TrainingSample(code, day, "main", "fixture", 1_000_000.0, (0.1,) * 6, (0.02, 0.03, 0.04, 0.05, 0.06, 0.045))
+        TrainingSample(code, day, "main", "fixture", 1_000_000.0, (0.1,) * len(features), position % 2)
         for code in codes
-        for day in split.model_fit_dates[:20]
+        for position, day in enumerate(dates)
     )
-    from trader.training.infra.sample_index import TrainingIndustryData
-
     sample_path = root / "samples.sqlite3"
-    from scripts.training.samples.sample_comparison_worker import SampleArgumentsForCheckout
-
-    sample_arguments = SampleArgumentsForCheckout(checkout, medium="hdd")
-    named = (checkout / "src/trader/training/infra/sample_schema.py").is_file()
-    features = TOMORROW_HEAD_CONTRACT.feature_manifest.names if named else 6
+    settings = LoadTrainingResourceSettings(checkout, "hdd").samples
 
     def build_samples() -> None:
-        with SQLiteTrainingSampleIndex(sample_path, features, **sqlite_arguments, **sample_arguments) as index:  # type: ignore[arg-type]  # Historical checkout only.
+        with SQLiteTrainingSampleIndex(
+            sample_path, features, sqlite_policy=sqlite_policy, sample_settings=settings,
+        ) as index:
             index.add_final(samples)
             index.prepare_for_model_fitting(split)
 
     def read_samples() -> None:
-        with SQLiteTrainingSampleIndex(sample_path, features, prepared_split_hash=split.content_hash, **sqlite_arguments, **sample_arguments) as index:  # type: ignore[arg-type]
-            counts = index.industry_counts(TOMORROW_HEAD_CONTRACT)
-            assert len(counts) == 1
-            sample_source = index.industry_data(counts[0], TOMORROW_HEAD_CONTRACT)
-            with sample_source if named else nullcontext(cast(TrainingIndustryData, sample_source)) as matrix:
-                assert matrix.training.features.shape == (size * 20, 6)
-                assert abs(float(matrix.training.labels.sum()) - size * 20 * 0.02) < 1e-6
+        with SQLiteTrainingSampleIndex(
+            sample_path, features, prepared_split_hash=split.content_hash,
+            sqlite_policy=sqlite_policy, sample_settings=settings,
+        ) as index:
+            with index.d25_market_data(V3_D25_HEAD, "training", dates, lambda: None) as (matrix, groups):
+                assert matrix.features.shape == (len(samples), len(features))
+                assert groups == (size,) * len(dates)
+                assert int(matrix.labels.sum()) == size * (len(dates) // 2)
 
     measure("training_sample_write", build_samples)
     measure("training_sample_read", read_samples)
     now = datetime(2026, 10, 18, 9, 15, tzinfo=ZoneInfo("Asia/Shanghai"))
-    if sqlite_policy is None:
-        raise ValueError("company_typed_measurement_requires_current_sqlite_policy")
     event_policy = LoadStrategySettings(checkout / "config/strategy.json").company_scoring.events
     company = SQLiteCompanyFactsIndex(root / "company_published.sqlite3", event_policy=event_policy, sqlite_policy=sqlite_policy)
     company.initialize()

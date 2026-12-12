@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from functools import partial
 
-from trader.infra.clock.shanghai import ShanghaiClock
+from trader.infra.clock.shanghai import InShanghaiTime
 from trader.infra.initialization import InitializeIfAvailable
 from trader.infra.settings import RuntimeSettings
 from trader.recommendation.application.runtime.run_scope import RecommendationRunScope
@@ -52,7 +52,7 @@ def StartupInitializers(
     # Resolve the Shanghai date when the live operation actually runs, including
     # after a delayed calendar recovery. Both strategies must see the same date.
     def restore_formal_records() -> None:
-        trade_date = ShanghaiClock(context.now).now().date()
+        trade_date = InShanghaiTime(context.now()).date()
         publication.tomorrow_freezer.restore(trade_date)
         publication.d25_freezer.restore(trade_date)
 

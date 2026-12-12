@@ -248,7 +248,7 @@
     return [
       "production_model_missing", "production_model_corrupt", "production_model_integrity_conflict",
       "production_model_contract_conflict", "production_model_publication_busy", "production_model_dependency_missing",
-      "model_scoring_unavailable",
+      "d25_target_model_missing", "d25_target_model_invalid", "model_scoring_unavailable",
     ].includes(statusPayload.preview_error);
   }
 
@@ -493,7 +493,6 @@
       score_below_observation_floor: window.TraderRender.scorePresentation(payload).localScore
         ? `最高 ${topScore}，未达到观察线`
         : "本地评分未达到动作观察线",
-      no_positive_net_utility: "成本后净效用门未通过",
       risk_or_execution_blocked: "达到分数线的候选受风险或执行门限制",
       selection_limits: "最终池容量或集中度限制",
     })[emptyReason] || "旧记录未保存阶段归属";

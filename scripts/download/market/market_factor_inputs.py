@@ -10,7 +10,6 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
 from types import MappingProxyType
-from typing import cast
 from zoneinfo import ZoneInfo
 
 from trader.download.infra.current_industry_publication import CurrentIndustryCache
@@ -21,7 +20,7 @@ from trader.infra.market_data.observations import SourceObservation
 from trader.infra.settings import LoadRuntimeSettings
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.recommendation.application.pipeline.policy import RecommendationPolicy
-from trader.recommendation.application.ports.loaded_profile import ModelPredictorPort, ModelScoringPort
+from trader.recommendation.application.ports.loaded_profile import ModelScoringPort
 from trader.recommendation.domain.market.industry import QuoteWithIndustry
 from trader.recommendation.domain.market.models import FeatureSnapshot, ModelIndustryReference
 from trader.recommendation.domain.market.price_basis import HistoryPriceAnchor
@@ -32,11 +31,10 @@ from trader.recommendation.infra.market_data.published_history_bars import QfqBa
 from trader.recommendation.infra.market_data.published_references import PublishedReferences
 from trader.recommendation.infra.normalization.features import FeatureBuilder
 from trader.recommendation.infra.policy_settings import BuildRecommendationPolicy
-from trader.recommendation.infra.scoring.cost_settings import LoadExecutionCostPolicy
 from trader.recommendation.infra.scoring.profile_factory import BuildProfileScoring
 from trader.training.infra.d25.artifact import LoadD25ScoringProfile
 from trader.training.infra.tomorrow.artifact import LoadTomorrowProbabilityModel
-from trader.training.infra.training_settings import LoadProfileTrainingSettings
+from trader.training.infra.training_settings import LoadD25TrainingSettings
 
 
 @dataclass(frozen=True)
@@ -110,7 +108,7 @@ def LoadFactorInputs(
     started = time.monotonic()
     settings = LoadRuntimeSettings(config)
     strategy = LoadStrategySettings(settings.strategy_config_path, scoring_profile=profile)
-    training = LoadProfileTrainingSettings(settings.project_root, profile)
+    training = LoadD25TrainingSettings(settings.project_root, profile)
     cache = SQLitePublishedHistorySnapshot(history_root, sqlite_policy=sqlite_policy)
     manifest = cache.manifest()
     if manifest is None:
@@ -137,15 +135,14 @@ def LoadFactorInputs(
     tomorrow_target = strategy.prediction_targets.for_profile(profile, Strategy.TOMORROW)
     d25_target = strategy.prediction_targets.for_profile(profile, Strategy.D25)
     loaded = LoadD25ScoringProfile(settings.data_paths.models, profile, d25_target)
-    d25_predictor = cast(ModelPredictorPort, loaded.heads[Strategy.D25].predictor)
+    d25_predictor = loaded.heads[Strategy.D25].predictor
     model_heads = (
         ModelFeatureRequirements(Strategy.TOMORROW, TOMORROW_FEATURE_NAMES, False),
         ModelFeatureRequirements(Strategy.D25, d25_predictor.feature_ids, d25_predictor.exposure_contract.requires_industry),
     )
-    cost = LoadExecutionCostPolicy(config.parent)
     models = BuildProfileScoring(
         profile, loaded, history_sessions=training.history_sessions, model_failure="",
-        cost_policy=cost, maintenance=None,
+        maintenance=None,
         tomorrow_predictor=LoadTomorrowProbabilityModel(
             settings.data_paths.models, profile, tomorrow_target, project_root=settings.project_root,
         ),

@@ -10,14 +10,13 @@ import pytest
 from tests.helpers.recommendation.publication.freeze_records import BuildCommittedRecord
 from tests.helpers.shared.bootstrap import LoadD25Fixture, TomorrowPredictor
 from tests.helpers.shared.cold_start import BuildColdStartConfig
-from tests.helpers.training.profiles.v3.profile import _publish_profile, _write_bundle
+from tests.helpers.training.profiles.v3.profile import _publish_profile
 from trader.bootstrap import BuildProfiledSystem, BuildSystem
 from trader.recommendation.application.pipeline.local_score.model_router import ModelScoringRouter
 from trader.recommendation.application.pipeline.local_score.unavailable_model import UnavailableModelCapability
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
-from trader.training.infra.model_bundles.profile_publication import InspectPublishedProfileBundles
 
 
 @pytest.mark.parametrize(
@@ -46,7 +45,7 @@ def test_empty_clone_keeps_web_readable_and_models_inactive(tmp_path, monkeypatc
             assert head["is_enable"] is False
             assert head["production_authority"] is True
             assert head["model_hash"] == ""
-            reason = "tomorrow_probability_model_unavailable" if strategy == "tomorrow" else "production_model_missing"
+            reason = "tomorrow_probability_model_unavailable" if strategy == "tomorrow" else "d25_target_model_missing"
             assert head["historical_failure_reasons"] == [reason]
         assert "./run.sh train" in caplog.text
     assert "./run.sh sync history" in caplog.text
@@ -126,8 +125,9 @@ def test_partial_or_corrupt_profile_keeps_web_readable_with_classified_model_fai
     now = datetime(2026, 10, 20, 10, tzinfo=ZoneInfo("Asia/Shanghai"))
     monkeypatch.setattr("trader.bootstrap._utc_now", lambda: now)
     config = BuildColdStartConfig(tmp_path)
-    contract = V3_D25_PROFILE.heads[0]
-    _write_bundle(tmp_path / "data/train/v3" / contract.directory_name, contract)
+    _publish_profile(tmp_path / "data/train", V3_D25_PROFILE)
+    metadata = tmp_path / "data/train/v3/d25/metadata.json"
+    metadata.unlink()
     system = BuildSystem(config, scoring_profile="v3")
     scoring = system.app.test_client().get("/api/status").get_json()["scoring_profile"]
     assert all(head["is_enable"] is False for head in scoring["heads"].values())
@@ -138,12 +138,8 @@ def test_partial_or_corrupt_profile_keeps_web_readable_with_classified_model_fai
     before = system.app.test_client().get(route).get_json()
 
     _publish_profile(tmp_path / "data/train", V3_D25_PROFILE)
-    metadata = (
-        InspectPublishedProfileBundles(tmp_path / "data/train/v3", V3_D25_PROFILE)[0].model_path.parent
-        / "metadata.json"
-    )
     document = json.loads(metadata.read_text(encoding="utf-8"))
-    document["content_hash"] = "0" * 64
+    document["metadata_hash"] = "0" * 64
     metadata.write_text(json.dumps(document), encoding="utf-8")
     degraded = BuildSystem(config, scoring_profile="v3")
     client = degraded.app.test_client()
@@ -153,7 +149,7 @@ def test_partial_or_corrupt_profile_keeps_web_readable_with_classified_model_fai
     assert not scoring["heads"]["tomorrow"]["is_enable"]
     assert scoring["heads"]["tomorrow"]["historical_failure_reasons"] == ["tomorrow_probability_model_unavailable"]
     assert not scoring["heads"]["d25"]["is_enable"]
-    assert scoring["heads"]["d25"]["historical_failure_reasons"] == ["production_model_integrity_conflict"]
+    assert scoring["heads"]["d25"]["historical_failure_reasons"] == ["d25_target_model_invalid"]
     after = client.get(route).get_json()
     assert after == before
     assert after["items"][0]["code"] == original.freeze.items[0].code

@@ -124,7 +124,7 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
     targets = LoadPredictionTargets(_ROOT / "config/strategy.json")
     config = json.loads((_ROOT / "config/training.json").read_text(encoding="utf-8"))
     next(profile for profile in config["profiles"] if profile["profile"] == "v1").update(
-        calibration_dates=12, ridge_penalty=13.,
+        calibration_dates=12, l2_penalty=13.,
     )
     next(profile for profile in config["profiles"] if profile["profile"] == "v3")["lambdarank"]["boosting_rounds"] = 9
     penalties = []

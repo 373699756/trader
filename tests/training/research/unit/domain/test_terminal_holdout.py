@@ -31,7 +31,6 @@ def _rows(count: int = 200, *, positive: bool = True) -> tuple[TerminalHoldoutRo
                     market_state=("up", "down", "sideways")[index % 3],
                     volatility_state=("low", "high")[index % 2],
                     liquidity_state=("high", "low")[index % 2],
-                    predicted_net_excess_return=actual,
                     ranking_score=(50.0 + stock) / 100.0 * 100.0, local_score=50.0 + stock,
                     target_probability=(50.0 + stock) / 100.0,
                     actual_net_excess_returns=(actual, actual - 0.003, actual - 0.008),
@@ -72,8 +71,8 @@ def test_terminal_holdout_validates_positive_candidate_against_local_baseline() 
 
 
 @pytest.mark.parametrize("profile", ["v3", "v5"])
-def test_model_ranking_metrics_use_target_probability_instead_of_utility(profile: ScoringProfileId) -> None:
-    rows = tuple(replace(row, predicted_net_excess_return=-row.predicted_net_excess_return) for row in _rows())
+def test_model_ranking_metrics_use_target_probability_when_local_order_is_reversed(profile: ScoringProfileId) -> None:
+    rows = tuple(replace(row, local_score=100.0 - row.local_score) for row in _rows())
     report = EvaluateTerminalHoldout(TerminalHoldoutEvaluation(
         "tomorrow", "score_tomorrow_historical_candidate", "a" * 64, "b" * 64, rows, profile_id=profile,
     ))

@@ -172,7 +172,6 @@ def ProjectCompanyReplayDay(result: CompanyReplayResult) -> dict[str, object]:
         "arms": [
             {
                 "arm": arm.name,
-                "cost_reference": arm.decision.cost_reference,
                 "fixed": [seat.code for seat in arm.seats],
                 "executable": [seat.code for seat in arm.seats if seat.action is RecommendationAction.EXECUTABLE],
                 "rejections": [
@@ -261,18 +260,13 @@ def _replay(raw: Mapping[str, object], plan: _Plan) -> _Replay:
     selections = tuple(_selection(_object(item)) for item in _items(raw, "arms"))
     if tuple(item.arm for item in selections) != COMPANY_REPLAY_ARMS:
         raise ValueError("company replay requires four ordered arms")
-    baseline, risk, financial, combined = selections
-    if baseline.cost_reference != financial.cost_reference or risk.cost_reference != combined.cost_reference:
-        raise ValueError("company replay financial overlay changed its cost reference")
     return _Replay(trade_date, Text(raw, "signal_identity"), selections)
 
 
 def _selection(raw: Mapping[str, object]) -> CompanyReplaySelection:
-    RequireExactKeys(raw, {"arm", "cost_reference", "fixed", "executable", "rejections"}, "company_replay_selection")
-    reference = Text(raw, "cost_reference") if raw["cost_reference"] is not None else None
+    RequireExactKeys(raw, {"arm", "fixed", "executable", "rejections"}, "company_replay_selection")
     return CompanyReplaySelection(
         cast(CompanyReplayArm, Text(raw, "arm")),
-        reference,
         _text_items(raw, "fixed"),
         _text_items(raw, "executable"),
         tuple(_rejection(_object(item)) for item in _items(raw, "rejections")),

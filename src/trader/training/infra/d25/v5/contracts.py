@@ -1,10 +1,11 @@
-"""V5 D25 production feature and utility artifact contracts."""
+"""V5 D25 production feature and event model contracts."""
 
 from trader.recommendation.domain.market.feature_contracts import (
     D25_MODEL_FEATURE_MANIFEST,
     TOMORROW_RAW_ALPHA_FEATURE_MANIFEST,
 )
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.scoring.profile_identity import D25_MODEL_IDS
 from trader.training.infra.model_bundles.contracts import TrainedHeadContract, TrainedProfileContract
 from trader.training.infra.tcn.manifest import TcnFeatureManifest
 
@@ -13,13 +14,13 @@ _D25_SEQUENCE_MANIFEST = TcnFeatureManifest(D25_MODEL_FEATURE_MANIFEST)
 
 V5_D25_HEAD = TrainedHeadContract(
     Strategy.D25,
-    "v5_d25_industry_tcn",
+    D25_MODEL_IDS["v5"],
     _D25_SEQUENCE_MANIFEST,
     tuple(range(len(_D25_SEQUENCE_MANIFEST.feature_ids))),
-    "target_d25_aggregate",
+    "target_d25_hit",
     5,
     "15:00",
-    "pre_cost_mean_excess_return_t2_t5",
+    "d25_hit",
 )
 V5_D25_PROFILE = TrainedProfileContract(
     "v5", "v5", max(_MOMENTUM_HORIZONS) + 1, TOMORROW_RAW_ALPHA_FEATURE_MANIFEST,

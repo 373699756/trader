@@ -18,7 +18,8 @@ from trader.training.application.tomorrow_training import TomorrowTrainingWindow
 from trader.training.domain.training_dates import BuildTrainingDateSplit
 from trader.training.infra import price_volume
 from trader.training.infra.history.history_training_input import HistoryTrainingInputSnapshot
-from trader.training.infra.research.close_return.v5_contracts import V5_TRAINING_PROFILE
+from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.training.infra.sample_builder import BuildTrainingSamples, TrainingSampleBuildRequest
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex
 from trader.training.infra.sample_sequences import SampleSequenceLayout
@@ -66,7 +67,7 @@ def test_cached_points_match_formula_and_are_validated_once_per_source_row(tmp_p
             close - 0.1,
             close + 0.2,
             close - 0.2,
-            1_000.0 + number,
+            1_000.0 + number, raw_close_price=close,
         )
         if day == fault_day:
             if fault == "missing_open":
@@ -149,8 +150,8 @@ def test_cached_points_match_formula_and_are_validated_once_per_source_row(tmp_p
     monkeypatch.setattr(price_volume, "PriceVolumePoint", counted_point)
     with SQLiteTrainingSampleIndex(
         tmp_path / "samples.sqlite3",
-        V5_TRAINING_PROFILE.heads[0].feature_manifest.names,
-        sequence_layout=SampleSequenceLayout(6, 60, 6),
+        V5_D25_PROFILE.heads[0].feature_manifest.names,
+        sequence_layout=SampleSequenceLayout(5, 60, 6),
         sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     ) as samples:
@@ -160,13 +161,13 @@ def test_cached_points_match_formula_and_are_validated_once_per_source_row(tmp_p
                 ("600001",),
                 window,
                 samples,
-                V5_TRAINING_PROFILE,
+                V5_D25_PROFILE, d25_target=PredictionTarget(Strategy.D25, 100),
             ),
             aligned_rows=iter(rows),
             aligned_dates=window.readable_dates,
         )
-        for head in V5_TRAINING_PROFILE.heads:
-            horizons = (1,) if head.strategy is Strategy.TOMORROW else (2, 3, 4, 5)
+        for head in V5_D25_PROFILE.heads:
+            horizons = (2, 3, 4, 5)
             expected_head = {
                 day: values
                 for day, values in expected.items()

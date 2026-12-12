@@ -42,44 +42,31 @@ class ModelInput:
             raise ValueError("model sequence belongs to another code")
 
 
-class HeadPrediction(Protocol):
-    """Prediction shape shared by every strategy head."""
-
-    @property
-    def code(self) -> str: ...
-
-    @property
-    def predicted_excess_return(self) -> float: ...
-
-
-class HeadPredictorPort(Protocol):
-    """A predictor owned by a profile, without loading or persistence duties."""
-
-    @property
-    def model_id(self) -> str: ...
-
-    @property
-    def model_hash(self) -> str: ...
-
-    def predict(self, inputs: Sequence[ModelInput]) -> tuple[HeadPrediction, ...]: ...
-
-
 @dataclass(frozen=True, slots=True)
 class ModelPrediction:
     code: str
-    predicted_excess_return: float
+    target_probability: float | None
     rank_raw: float | None = None
-    target_probability: float | None = None
 
     def __post_init__(self) -> None:
         if len(self.code) != 6 or not self.code.isdigit():
             raise ValueError("model prediction code is invalid")
-        if not math.isfinite(self.predicted_excess_return):
-            raise ValueError("model prediction must be finite")
-        if self.rank_raw is not None and not math.isfinite(self.rank_raw):
-            raise ValueError("raw model rank must be finite")
-        if self.target_probability is not None and not 0.0 <= self.target_probability <= 1.0:
-            raise ValueError("target probability must be between zero and one")
+
+    @property
+    def has_valid_probability(self) -> bool:
+        return _valid_probability(self.target_probability)
+
+    @property
+    def has_valid_rank(self) -> bool:
+        return (
+            isinstance(self.rank_raw, (float, int))
+            and not isinstance(self.rank_raw, bool)
+            and math.isfinite(self.rank_raw)
+        )
+
+
+def _valid_probability(value: float | None) -> bool:
+    return isinstance(value, (float, int)) and not isinstance(value, bool) and 0.0 <= value <= 1.0
 
 
 class ModelPredictorPort(Protocol):
@@ -104,40 +91,14 @@ class ModelPredictorPort(Protocol):
     def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]: ...
 
 
-class LearnedRankPredictorPort(HeadPredictorPort, Protocol):
-    @property
-    def feature_ids(self) -> tuple[str, ...]: ...
-
-    def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]: ...
-
-
 @dataclass(frozen=True, slots=True)
 class ModelDiagnostics:
-    signal_score: float
-    predicted_excess_return_pct: float
-    estimated_cost_pct: float
-    predicted_net_excess_pct: float
-    # Legacy dual-model records may contain this value. New single-model
-    # predictions leave it absent instead of publishing a synthetic zero.
-    model_disagreement_pct: float | None = None
-    target_probability: float | None = None
+    target_probability: float
+    signal_score: float | None = None
 
     def __post_init__(self) -> None:
-        values = (
-            self.signal_score,
-            self.predicted_excess_return_pct,
-            self.estimated_cost_pct,
-            self.predicted_net_excess_pct,
-        )
-        if (
-            any(not math.isfinite(value) for value in values)
-            or not 0.0 <= self.signal_score <= 100.0
-            or self.estimated_cost_pct < 0.0
-            or self.target_probability is not None and not 0.0 <= self.target_probability <= 1.0
-            or (
-                self.model_disagreement_pct is not None
-                and (not math.isfinite(self.model_disagreement_pct) or self.model_disagreement_pct < 0.0)
-            )
+        if not _valid_probability(self.target_probability) or (
+            self.signal_score is not None and not 0.0 <= self.signal_score <= 100.0
         ):
             raise ValueError("model diagnostics are invalid")
 
@@ -162,9 +123,8 @@ class TomorrowProbability:
 class ModelScoreBatch:
     model_version: str
     diagnostics: Mapping[str, ModelDiagnostics | TomorrowProbability]
-    predictions: tuple[HeadPrediction | TomorrowProbability, ...]
+    predictions: tuple[ModelPrediction | TomorrowProbability, ...]
     missing_codes: tuple[str, ...]
-    cost_reference_version: str | None = None
     score_scale: str = WEIGHTED_EVIDENCE_SCORE_SCALE
     score_model_id: str | None = None
     score_contract_hash: str | None = None
@@ -182,11 +142,9 @@ class ModelScoreBatch:
             or set(diagnostics) != set(prediction_codes)
             or len(self.missing_codes) != len(set(self.missing_codes))
             or set(self.missing_codes).intersection(prediction_codes)
-            or self.cost_reference_version == ""
             or self.rank_population_version == ""
             or any(isinstance(item, TomorrowProbability) != forecasts_probability for item in self.predictions)
             or any(isinstance(item, TomorrowProbability) != forecasts_probability for item in diagnostics.values())
-            or forecasts_probability and self.cost_reference_version is not None
         ):
             raise ValueError("model score batch identity is invalid")
         object.__setattr__(self, "diagnostics", MappingProxyType(diagnostics))
@@ -270,12 +228,6 @@ class ModelComputationStatus:
             raise ValueError("model computation status is invalid")
 
 
-class ProfileCombinerPort(Protocol):
-    """Combine pre-risk head signals into one target prediction."""
-
-    def combine(self, predictions: Sequence[HeadPrediction]) -> HeadPrediction: ...
-
-
 @dataclass(frozen=True)
 class ProfileEvidence:
     historical_status: Literal[
@@ -299,8 +251,7 @@ class ProfileEvidence:
 @dataclass(frozen=True)
 class HeadRuntime:
     strategy: Strategy
-    predictor: HeadPredictorPort
-    combiner: ProfileCombinerPort
+    predictor: ModelPredictorPort
     evidence: ProfileEvidence
 
 
@@ -418,11 +369,8 @@ class ModelScoringPort(Protocol):
 
 __all__ = [
     "IndustryPredictionPort",
-    "HeadPrediction",
-    "HeadPredictorPort",
     "HeadRuntime",
     "LoadedScoringProfile",
-    "LearnedRankPredictorPort",
     "ModelDiagnostics",
     "ModelComputationStageStatus",
     "ModelComputationStatus",
@@ -433,7 +381,6 @@ __all__ = [
     "ModelScoringPort",
     "ModelScoringContext",
     "ModelScoringDeadlineError",
-    "ProfileCombinerPort",
     "ProfileEvidence",
     "ScoringCapabilityPort",
     "ScoringHeadRuntimeStatus",

@@ -23,10 +23,13 @@ from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.application.profile_training import TrainingRunResult
 from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
 from trader.training.infra.memory_admission import TrainingMemoryBudget
-from trader.training.infra.research.close_return.selection import CloseReturnResearchMode
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.outcomes.prediction_target import (
+    PredictionTarget, PredictionTargets, ProfilePredictionTargets,
+)
 from trader.training.infra.selected_training import SelectedTrainingRequest, SelectedTrainingAdapter
 from trader.training.application.selected_training import TrainSelectedProfiles
-from trader.training.infra.training_settings import LoadProfileTrainingSettings
+from trader.training.infra.training_settings import LoadD25TrainingSettings
 
 
 _CURRENT_INDUSTRY = CurrentIndustrySnapshotFixture(("000001", *(f"60000{number}" for number in range(6))))
@@ -40,18 +43,18 @@ def test_four_profiles_publish_and_reuse_the_real_history_calendar(tmp_path: Pat
     published = source.published_snapshot
 
     def settings(project: Path, profile: str):
-        result = LoadProfileTrainingSettings(project, profile)
+        result = LoadD25TrainingSettings(project, profile)
         if profile == "v5":
             return replace(
                 result,
-                fitting=TcnFittingParametersFixture(minimum_industry_training_rows=10, epochs=2, early_stopping_rounds=2),
+                fitting=TcnFittingParametersFixture(minimum_industry_training_rows=10),
             )
-        fitting = replace(result.fitting, minimum_industry_training_rows=10)
+        fitting = replace(result.fitting, boosting_rounds=3, minimum_leaf_rows=2)
         if profile == "v2":
-            fitting = replace(fitting, boosting_rounds=3, early_stopping_rounds=2, minimum_leaf_rows=2)
+            fitting = replace(fitting, minimum_industry_training_rows=10)
         return replace(result, fitting=fitting)
 
-    monkeypatch.setattr(selected_training, "LoadProfileTrainingSettings", settings)
+    monkeypatch.setattr(selected_training, "LoadD25TrainingSettings", settings)
     monkeypatch.setattr(selected_training, "LoadV1TrainingSettings", lambda _project: _settings())
     resources = TrainingResourceSettingsFixture()
     memory_capacity = 768 * 1024**2
@@ -62,13 +65,25 @@ def test_four_profiles_publish_and_reuse_the_real_history_calendar(tmp_path: Pat
         lambda: False,
         TrainingMemoryBudget(memory_capacity),
         TrainingLocations(history_root, tmp_path / "models", tmp_path / "samples", tmp_path / "maintenance.sqlite3"),
+        strategy=Strategy.D25,
         cpu_budget=TrainingCpuBudget(2, settings=resources.cpu),
         fanout_settings=resources.fanout,
         sample_settings=resources.samples,
         memory_capacity_bytes=memory_capacity,
     )
+    # The low-volatility synthetic calendar needs a smaller event to exercise both calibration classes.
+    events = ProfilePredictionTargets(PredictionTarget(Strategy.TOMORROW, 500), PredictionTarget(Strategy.D25, 20))
+    targets = PredictionTargets(events, events, events, events)
+
+    def adapter() -> SelectedTrainingAdapter:
+        return SelectedTrainingAdapter(
+            request, prediction_targets=targets, sqlite_policy=policy,
+            load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY,
+            clock=lambda: _CURRENT_INDUSTRY.observed_at,
+        )
+
     with ThreadPoolExecutor(max_workers=4) as executor:
-        initial = TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=policy, load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
+        initial = TrainSelectedProfiles(adapter(), executor)
         assert initial.history_scan_passes == 1
         for outcome in initial.outcomes:
             assert outcome.failure is None, (outcome.profile, outcome.failure)
@@ -79,16 +94,17 @@ def test_four_profiles_publish_and_reuse_the_real_history_calendar(tmp_path: Pat
                 else outcome.result.failure_reasons
             )
             assert outcome.result.status == "engineering_ready", (outcome.profile, failures)
-        files = {path: path.read_bytes() for path in request.paths.models.glob("*/*/*.json")}
-        assert len(files) == 16
+        files = {path: path.read_bytes() for path in request.paths.models.glob("v*/d25/*.json")}
+        assert len(files) == 8
         for path, content in files.items():
             if path.name == "metadata.json":
-                inputs = json.loads(content)["training_input"]
-                assert inputs["calendar_hash"] == source.snapshot.calendar.content_hash
-                assert inputs["price_snapshot_hash"] == published.content_hash
-                assert inputs["training_input_hash"] == source.snapshot.training_input_hash
-                assert inputs["source_identity_hash"] == published.source_identity_hash
-        repeated = TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=policy, load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
+                metadata = json.loads(content)
+                assert metadata["target"] == events.d25.identity
+                assert metadata["price_snapshot_hash"] == source.snapshot.snapshot_hash
+                assert metadata["input_hash"] == source.snapshot.training_input_hash
+                assert metadata["source_cutoff"] == source.snapshot.calendar.open_dates[-1].isoformat()
+                assert metadata["label_cutoff"] == source.snapshot.calendar.open_dates[-6].isoformat()
+        repeated = TrainSelectedProfiles(adapter(), executor)
 
     assert repeated.history_scan_passes == repeated.history_rows_read == 0
     assert all(

@@ -78,9 +78,6 @@ EXPECTED_DEBT = frozenset(
         ("C901", "recommendation/domain/market/refresh.py", "ResearchRefreshResult.__post_init__"),
         ("PLR0913", "recommendation/infra/market_data/published_history_cache.py", "PublishedHistoryCache.__init__"),
         ("C901", "recommendation/domain/outcomes/models.py", "RecommendationOutcome.__post_init__"),
-        ("C901", "training/infra/model_bundles/profile_publication.py", "PublishProfileBundles"),
-        ("PLR0912", "training/infra/model_bundles/profile_publication.py", "PublishProfileBundles"),
-        ("PLR0913", "training/infra/research/close_return/v3_training.py", "RunRepackV3Training"),
     }
 )
 RUFF_TIMEOUT_SECONDS = 60

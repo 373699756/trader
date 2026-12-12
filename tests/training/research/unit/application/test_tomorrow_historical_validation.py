@@ -4,19 +4,18 @@ from datetime import date, timedelta
 
 import pytest
 
-from tests.helpers.recommendation.scoring_helpers import BOARD_AMOUNT_EXPOSURE_FIXTURE
-from trader.recommendation.application.ports.loaded_profile import ModelInput, ModelPrediction
+from trader.recommendation.application.ports.loaded_profile import ModelInput
 from trader.training.application.tomorrow_historical_validation import (
     TOMORROW_HISTORICAL_RISK_VALIDATION_SPEC,
     BuildHistoricalRiskProbability,
     EvaluateHistoricalRiskProbability,
     EvaluateHistoricalSelectedDays,
+    HistoricalReturnPrediction,
     TomorrowHistoricalRiskRow,
 )
 
 
 class _Predictor:
-    profile_id = "v2"
     model_id = "test-risk-model"
     model_hash = "a" * 64
     feature_ids = (
@@ -27,11 +26,10 @@ class _Predictor:
         "qfq_residual_momentum_40d_skip5",
         "qfq_residual_momentum_60d_skip5",
     )
-    exposure_contract = BOARD_AMOUNT_EXPOSURE_FIXTURE
 
-    def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
+    def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[HistoricalReturnPrediction, ...]:
         return tuple(
-            ModelPrediction(
+            HistoricalReturnPrediction(
                 item.code,
                 0.01 + item.alpha_features[0] * 0.01,
             )

@@ -19,10 +19,12 @@ from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.execution_timing import TrainingExecutionMeasurements
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.d25.v1 import training as v1_training
-from trader.training.infra.research.close_return.selection import CloseReturnResearchMode
-from trader.training.infra.research.close_return.v2_contracts import V2_TRAINING_PROFILE
-from trader.training.infra.research.close_return.v3_contracts import V3_TRAINING_PROFILE
-from trader.training.infra.research.close_return.v5_contracts import V5_TRAINING_PROFILE
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.infra.settings.loading import LoadPredictionTargets
+from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
+from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
+from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
 from trader.training.infra.sample_builder import TrainingSampleBuildRequest
 from trader.training.infra.sample_cache import TrainingSampleCache
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex
@@ -36,7 +38,7 @@ class _Clock:
         return self.value
 
 
-@pytest.mark.parametrize("profile", (V2_TRAINING_PROFILE, V3_TRAINING_PROFILE, V5_TRAINING_PROFILE))
+@pytest.mark.parametrize("profile", (V2_D25_PROFILE, V3_D25_PROFILE, V5_D25_PROFILE))
 @pytest.mark.parametrize("state", ("built", "reused", "failed", "cancelled"))
 def test_standard_builder_observation_distinguishes_reuse_and_preserves_failures(monkeypatch, profile, state):
     wall, cpu = _Clock(), _Clock()
@@ -48,7 +50,6 @@ def test_standard_builder_observation_distinguishes_reuse_and_preserves_failures
     request.window = Mock()
     request.window.readable_dates = frozenset()
     request.index.count.return_value = 1
-    request.index.validation_target_metrics.return_value = ()
     cache = Mock(spec=TrainingSampleCache)
     cache.reused = state == "reused"
     rows = iter(())
@@ -67,7 +68,7 @@ def test_standard_builder_observation_distinguishes_reuse_and_preserves_failures
     monkeypatch.setattr(engine, "BuildTrainingSamples", builder)
     outcome = pytest.raises(type(failure)) if state in {"failed", "cancelled"} else nullcontext()
     with outcome as caught:
-        assert engine._prepare_samples(request, cache, aligned_rows=rows, observer=observed) == ()
+        assert engine._prepare_samples(request, cache, aligned_rows=rows, observer=observed) is None
     if state in {"failed", "cancelled"}:
         assert caught.value is failure
     timing = observed.snapshot().profiles[0].sample_build
@@ -91,8 +92,8 @@ def test_v1_builder_observation_survives_failure_without_entering_fitting(tmp_pa
         raise failure
 
     monkeypatch.setattr(v1_training, "BuildLearnedRankSamples", build)
-    monkeypatch.setattr(v1_training, "FitLearnedRankHead", lambda *_args, **_kwargs: pytest.fail("fitter entered"))
-    monkeypatch.setattr(v1_training, "PublishLearnedRankPair", lambda *_args, **_kwargs: pytest.fail("model published"))
+    monkeypatch.setattr(v1_training, "FitV1D25Probability", lambda *_args, **_kwargs: pytest.fail("fitter entered"))
+    monkeypatch.setattr(v1_training, "PublishD25Probability", lambda *_args, **_kwargs: pytest.fail("model published"))
     outcome = pytest.raises(InterruptedError) if isinstance(failure, InterruptedError) else nullcontext()
     with outcome:
         result = v1_training.RunV1Training(
@@ -100,7 +101,7 @@ def test_v1_builder_observation_survives_failure_without_entering_fitting(tmp_pa
             tmp_path / "models",
             history_root=tmp_path / "history",
             sample_root=tmp_path / "samples",
-            settings=_settings(),
+            settings=_settings(), d25_target=PredictionTarget(Strategy.D25, 100),
             sample_settings=TrainingSampleSettingsFixture(),
             sqlite_policy=SQLitePolicyFixture(),
             aligned_rows=iter(()),
@@ -156,7 +157,7 @@ def test_selected_factory_injects_the_same_job_observer_into_both_builder_owners
     with ExitStack() as resources:
         factory = selected_training._TrainingTaskFactory(
             selection, IndustryHistory(), resources, observed, sqlite_policy=SQLitePolicyFixture(),
-            prediction_targets=CloseReturnResearchMode.BOTH_HEADS,
+            prediction_targets=LoadPredictionTargets(runtime.project_root / "config/selection.json"),
         )
         task = factory.prepare(profile, selection.progresses[0])
         assert task.execute(iter(())) is result

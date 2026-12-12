@@ -23,7 +23,7 @@ _STRATEGIES = ("tomorrow", "d25")
 _MODES = ("baseline_before", "candidate", "baseline_after")
 _REPORT_LIMIT = 32 * 1024**2
 _EXECUTION_FLAGS = (
-    "memory_first", "release_cpu_before_publish", "shared_matrix_memory", "shared_validation", "normalized_tcn_batches",
+    "memory_first", "release_cpu_before_publish",
 )
 _RESOURCE_FIELDS = (
     "cpu_seconds", "observed_peak_rss_bytes", "observed_peak_os_threads",
@@ -388,7 +388,7 @@ def _resources(value: object) -> dict[str, object]:
 def _policy(value: object, name: str) -> dict[str, object]:
     fields = _mapping(value, "training_benchmark_policy_missing:" + name)
     if name == "execution_candidate":
-        if (fields.get("execution") not in ("baseline", "resources", "ram_matrices", "shared_validation", "normalized_tcn", "combined", "selected")
+        if (fields.get("execution") not in ("baseline", "resources", "selected")
                 or fields.get("cpu") not in ("baseline", "two_plus_one", "three_single")
                 or fields.get("fanout", "baseline") not in ("baseline", "batch_double", "queue_double")):
             raise ValueError("training_benchmark_policy_invalid")
@@ -422,16 +422,10 @@ def _policy(value: object, name: str) -> dict[str, object]:
         options = _mapping(fields["options"], "training_benchmark_policy_options_invalid")
         if any(type(options.get(flag)) is not bool for flag in _EXECUTION_FLAGS):
             raise ValueError("training_benchmark_policy_options_invalid")
-        components = fields.get("components", []) if fields.get("execution") == "selected" else (
-            ["resources", "ram_matrices", "shared_validation", "normalized_tcn"]
-            if fields.get("execution") == "combined" else [fields.get("execution")]
-        )
+        components = fields.get("components", []) if fields.get("execution") == "selected" else [fields.get("execution")]
         if not isinstance(components, list) or options != {
             "memory_first": "resources" in components,
             "release_cpu_before_publish": "resources" in components,
-            "shared_matrix_memory": "ram_matrices" in components,
-            "shared_validation": "shared_validation" in components,
-            "normalized_tcn_batches": "normalized_tcn" in components,
         }:
             raise ValueError("training_benchmark_policy_options_invalid")
         projected["options"] = {flag: options[flag] for flag in _EXECUTION_FLAGS}

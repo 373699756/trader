@@ -5,13 +5,11 @@ from dataclasses import replace
 
 import pytest
 
-from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer
-from trader.infra.serialization.canonical import ContentHash
 
 from trader.infra.settings.models import PerformanceWorkloadSettings
+from tests.helpers.recommendation.scoring.performance_models import _workload
 
 
-from trader.recommendation.application.d25.v1.scoring import LearnedRankScoringService
 
 
 
@@ -19,7 +17,6 @@ from trader.recommendation.domain.publication.models import Strategy
 
 
 
-from trader.recommendation.domain.selection.execution_cost import ExecutionCostPolicy
 
 from trader.recommendation.infra.performance.fixtures import (
     BuildPerformanceFixtures,
@@ -52,15 +49,9 @@ def test_profile_fixtures_qualify_for_both_actual_scoring_services(profile_id):
     assert all(feature.history_days == sessions for feature in features)
     assert tuple(item.industry for item in inputs) == tuple(item.industry for item in quotes)
     assert all(feature.model_history_quality.failure is None for feature in features)
+    service = _workload(profile_id).scoring()
     for strategy in (Strategy.TOMORROW, Strategy.D25):
-        service = (
-            LearnedRankScoringService(
-                profile, strategy, cost_policy=ExecutionCostPolicy(0.002, 1.0), content_hash=ContentHash
-            )
-            if profile_id == "v1"
-            else BuildUtilityScorer(profile, strategy, cost_policy=ExecutionCostPolicy(0.002, 1.0))
-        )
-        assert all(service.is_input_eligible(feature) for feature in features)
+        assert all(service.is_input_eligible(strategy, feature) for feature in features)
     if profile_id == "v5":
         for feature in features:
             sequence = feature.model_sequence
@@ -75,10 +66,10 @@ def test_profile_fixtures_qualify_for_both_actual_scoring_services(profile_id):
     ) == (inputs, quotes, features)
 
 
-def test_industry_fixture_rejects_disjoint_head_coverage():
-    profile = _profile("v3")
+def test_industry_fixture_rejects_missing_head_coverage():
+    profile = _profile("v2")
     head = profile.heads[Strategy.D25]
-    different = replace(head, predictor=replace(head.predictor, industry_ids=("other",)))
+    different = replace(head, predictor=replace(head.predictor, industry_ids=()))
     profile = replace(profile, heads={**profile.heads, Strategy.D25: different})
     with pytest.raises(ValueError, match="common_industry_coverage_missing"):
         BuildPerformanceFixtures(_budgets(), profile, history_sessions=_history_sessions("v2"))

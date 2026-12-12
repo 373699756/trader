@@ -25,8 +25,8 @@ from trader.recommendation.domain.market.v5.features import ModelPriceVolumeSequ
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.freeze_identity import VisibleScoredSeats
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.scoring.profile_identity import D25_MODEL_IDS
 from trader.recommendation.domain.scoring.residualization import TRAINED_HEAD_EXPOSURE_CONTRACT
-from trader.recommendation.domain.selection.execution_cost import ExecutionCostPolicy
 from trader.recommendation.infra.scoring.profile_factory import BuildProfileScoring
 
 
@@ -40,12 +40,9 @@ class _D25Predictor:
 
     def __init__(self, profile):
         self.profile_id = profile
-        self.model_id = {
-            "v1": "learned_rank_and_l2_logistic",
-            "v2": "d25_industry_lightgbm_and_lightgbm_binary",
-            "v3": "d25_industry_ridge_and_lambdarank",
-            "v5": "d25_industry_tcn_and_tcn_bce",
-        }[profile]
+        self.model_id = D25_MODEL_IDS[profile]
+        if profile in {"v1", "v3"}:
+            self.industry_ids = ()
         self.feature_ids = LEARNED_RANK_FEATURE_IDS if profile == "v1" else ("qfq_return_3d", "qfq_return_5d")
 
     def predict(self, inputs):
@@ -57,7 +54,6 @@ class _D25Predictor:
                 probability = None if index == 1 else 0
             predictions.append(ModelPrediction(
                 item.code,
-                0.0 if index in (0, 11) else 0.02,
                 rank_raw=float(index) if self.profile_id == "v3" and not self.missing_rank else None,
                 target_probability=None if self.missing_probability else probability,
             ))
@@ -90,7 +86,6 @@ def _scoring(predictor):
         BuildTestProfile(predictor, Strategy.D25),
         history_sessions=251,
         model_failure="",
-        cost_policy=ExecutionCostPolicy(0.002, 1.0),
         maintenance=None,
         tomorrow_target=PredictionTarget(Strategy.TOMORROW, 500),
         d25_target=PredictionTarget(Strategy.D25, 100),
@@ -119,21 +114,23 @@ def test_d25_fixed_six_use_the_profile_signal_across_industries(application_feat
         runtime=ScoredProjectionInputs(model_scoring=_scoring(predictor)),
     )
     seats = VisibleScoredSeats(projection.local)
-    expected = (1, 2, 3, 4, 5, 6) if profile == "v1" else (10, 9, 8, 7, 6, 5)
+    expected = (0, 1, 2, 3, 4, 5) if profile == "v1" else (11, 10, 9, 8, 7, 6)
     assert tuple(item.code for item in seats) == tuple(features[index].quote.code for index in expected)
     assert tuple(item.local_score for item in seats) == tuple(95.0 - index for index in expected)
     versions = dict(projection.local.input_versions)
     assert versions["score_scale"] == scale
     assert versions["score_model_id"] == predictor.model_id
+    assert "cost_reference" not in versions
+    assert all(item.model_diagnostics is None and item.d25_probability is not None for item in seats)
     if profile == "v1":
         assert all(item.final_score == item.local_score for item in seats)
         assert "rank_population" not in versions
     else:
-        assert seats[0].final_score == 90.91
+        assert seats[0].final_score == 100.0
         assert versions["rank_population"]
 
 
-def test_d25_v1_excludes_only_missing_logistic_and_retains_zero_and_fixed_costs(application_feature_factory):
+def test_d25_v1_excludes_only_missing_logistic_and_retains_zero(application_feature_factory):
     predictor = _D25Predictor("v1")
     scoring = _scoring(predictor)
     features = _features(application_feature_factory)
@@ -143,11 +140,6 @@ def test_d25_v1_excludes_only_missing_logistic_and_retains_zero_and_fixed_costs(
     assert partial.missing_codes == (features[1].quote.code,)
     assert partial.diagnostics.keys() == complete.diagnostics.keys() - set(partial.missing_codes)
     assert partial.diagnostics[features[2].quote.code].target_probability == 0.0
-    assert partial.cost_reference_version == complete.cost_reference_version
-    assert all(
-        diag.estimated_cost_pct == complete.diagnostics[code].estimated_cost_pct
-        for code, diag in partial.diagnostics.items()
-    )
     projection = BuildScoredLocal(
         _native_input(features, D25NativeInput),
         PolicyFixture(),
@@ -159,7 +151,7 @@ def test_d25_v1_excludes_only_missing_logistic_and_retains_zero_and_fixed_costs(
     assert features[1].quote.code not in {item.code for item in seats}
     zero = next(item for item in seats if item.code == features[2].quote.code)
     assert zero.target_probability == 0.0
-    restored = replace(zero, model_diagnostics=replace(zero.model_diagnostics, target_probability=0.0))
+    restored = replace(zero, d25_probability=0.0)
     assert replace(
         projection.local,
         items=tuple(restored if item.code == zero.code else item for item in projection.local.items),
@@ -173,5 +165,36 @@ def test_d25_incomplete_model_output_closes_admission(application_feature_factor
     predictor = _D25Predictor(profile)
     predictor.missing_rank = missing == "rank"
     predictor.missing_probability = missing == "probability"
-    with pytest.raises(ValueError, match="incomplete population|target probability|raw score"):
-        _scoring(predictor).score(Strategy.D25, _features(application_feature_factory))
+    features = _features(application_feature_factory)
+    batch = _scoring(predictor).score(Strategy.D25, features)
+    assert not batch.predictions and not batch.diagnostics
+    assert batch.missing_codes == tuple(sorted(item.quote.code for item in features))
+
+
+@pytest.mark.parametrize("profile", ("v1", "v2", "v3", "v5"))
+def test_d25_invalid_rows_do_not_affect_valid_peers_or_ranks(application_feature_factory, profile):
+    class Partial(_D25Predictor):
+        def predict(self, inputs):
+            invalid = (None, float("nan"), float("inf"), True, -0.1, 1.1)
+            return tuple(
+                ModelPrediction(item.code, invalid[i] if i < len(invalid) else float(i == 11), rank_raw=(
+                    float("nan") if i == 6 else float(i == 11)
+                ))
+                for item in inputs
+                for i in (int(item.code[-3:]),)
+            )
+
+    features = _features(application_feature_factory)
+    scoring = _scoring(Partial(profile))
+    batch = scoring.score(Strategy.D25, features)
+    dropped = 7 if profile == "v3" else 6
+    assert batch.missing_codes == tuple(sorted(item.quote.code for item in features[:dropped]))
+    assert batch.diagnostics[features[11].quote.code].target_probability == 1.0
+    assert batch.diagnostics[features[10].quote.code].target_probability == 0.0
+    if profile == "v1":
+        assert all(item.signal_score is None for item in batch.diagnostics.values())
+    else:
+        assert batch.diagnostics[features[11].quote.code].signal_score == 100.0
+        assert batch.diagnostics[features[10].quote.code].signal_score == (37.5 if profile == "v3" else 40.0)
+        single = scoring.score(Strategy.D25, features[:6] + features[-1:])
+        assert single.diagnostics[features[11].quote.code].signal_score == 50.0

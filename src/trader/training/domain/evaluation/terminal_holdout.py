@@ -62,7 +62,6 @@ class TerminalHoldoutRow:
     market_state: str
     volatility_state: str
     liquidity_state: str
-    predicted_net_excess_return: float
     actual_net_excess_returns: tuple[float, float, float]
     baseline_net_excess_returns: tuple[float, float, float]
     selected: bool
@@ -95,9 +94,6 @@ class TerminalHoldoutRow:
         values: tuple[float, ...] = (
             *self.actual_net_excess_returns,
             *self.baseline_net_excess_returns,
-            self.predicted_net_excess_return,
-        )
-        values += (
             *self.horizon_net_excess_returns,
             *self.baseline_horizon_net_excess_returns,
             self.mae_atr20,

@@ -49,7 +49,6 @@ def test_company_replay_compares_fixed_seats_and_rebuilds_risk_denominator(appli
     assert risk_rows["600000"].disposition is ScoredDisposition.REJECT
     assert risk_rows["600000"].filter_reasons == ("latest_disclosed_report_loss",)
     assert risk_rows["600000"].rank is None
-    assert risk.decision.cost_reference != baseline.decision.cost_reference
     assert len(risk.seats) == 6 and "688000" in {row.code for row in risk.seats}
     assert risk_rows["600001"].company_coverage.announcements == "unknown"
     assert risk_rows["688002"].disposition is ScoredDisposition.PASS
@@ -61,8 +60,6 @@ def test_company_replay_compares_fixed_seats_and_rebuilds_risk_denominator(appli
     assert improved.company_coverage.announcements == "known_clear"
     assert improved.local_score > risk_rows["600001"].local_score
     assert "600000" in {row.code for row in financial.seats}
-    assert financial.decision.cost_reference == baseline.decision.cost_reference
-    assert combined.decision.cost_reference == risk.decision.cost_reference
     assert {row.code for row in combined.seats} == {row.code for row in risk.seats}
     assert next(item for item in combined.seats if item.code == "600001").local_score == improved.local_score
     assert tuple(row.code for row in combined.decision.rows) == tuple(row.code for row in baseline.decision.rows)

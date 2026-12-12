@@ -18,11 +18,9 @@ def ParseTcnParameters(model: Mapping[str, object], minimum_rows: int) -> TcnFit
             "dropout",
             "batch_size",
             "epochs",
-            "early_stopping_rounds",
             "seed",
             "hidden_channels",
             "compute_dtype",
-            "early_stopping_relative_delta",
             "compute_threads",
         },
         "training.v5.tcn",
@@ -37,11 +35,9 @@ def ParseTcnParameters(model: Mapping[str, object], minimum_rows: int) -> TcnFit
         Number(model, "dropout", minimum=0),
         Integer(model, "batch_size", minimum=1),
         Integer(model, "epochs", minimum=1),
-        Integer(model, "early_stopping_rounds", minimum=1),
         Integer(model, "seed", minimum=0),
         Integer(model, "hidden_channels", minimum=1),
         cast(TcnComputeDtype, dtype),
-        Number(model, "early_stopping_relative_delta", minimum=0),
         Integer(model, "compute_threads", minimum=1),
     )
 

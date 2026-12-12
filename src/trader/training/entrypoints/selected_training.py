@@ -50,7 +50,6 @@ from trader.training.infra.history.history_training_expectation import HistoryTr
 from trader.training.infra.model_bundles.contracts import TrainedProfileContract
 from trader.training.infra.history.history_training_projection import ProjectHeadTrainingStatus
 from trader.training.infra.probability_calibration import EncodeProbabilityCalibration
-from trader.training.infra.research.close_return.selection import ResearchCloseReturnProfile
 from trader.training.infra.selected_training import (
     SelectedTrainingRequest,
 )
@@ -267,12 +266,12 @@ def _emit_profiles(
             payload["d25_target"] = {"identity": target.identity, "threshold_bps": target.threshold_bps}
         code = _outcome_code(outcome)
         if isinstance(outcome.result, TrainingRunResult) and not request.cancelled():
-            contract = StandardD25Profile(outcome.profile) if target else ResearchCloseReturnProfile(outcome.profile)
+            contract = StandardD25Profile(outcome.profile)
             try:
                 maintenance = EvaluateAllHistoryTrainingDue(
                     request.paths.history, request.paths.models, datetime.now(ZoneInfo("Asia/Shanghai")),
                     load_expectation=load_expectation, maintenance_path=request.paths.training_maintenance,
-                    selected_profile=contract, sqlite_policy=sqlite_policy,
+                    selected_profile=contract, selected_target=target, sqlite_policy=sqlite_policy,
                 )
                 payload["maintenance"] = [ProjectHeadTrainingStatus(head) for head in maintenance]
             except (OSError, RuntimeError, ValueError) as exc:
@@ -333,7 +332,6 @@ def _project_run(
             "sequence_writer_codes": sample_settings.sequence_writer_codes,
             "v1_sqlite_cache_bytes": sample_settings.v1_sqlite_cache_bytes,
             "v1_batch_rows": sample_settings.v1_batch_rows,
-            "tcn_batch_memory_bytes": sample_settings.tcn_batch_memory_bytes,
         },
         "peak_reserved_cpu_threads": cpu_budget.peak_reserved_threads,
         "history_scan_passes": run.history_scan_passes,

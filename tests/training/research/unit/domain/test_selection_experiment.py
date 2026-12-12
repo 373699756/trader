@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import date, timedelta
+from decimal import Decimal
 
 import pytest
 from tests.helpers.training.research.registrations import CandidateRegistrationFixture
@@ -15,8 +16,13 @@ from trader.training.domain.evaluation.selection_experiment import (
     SelectionEvidenceTarget,
     SelectionStrategy,
     SelectionTargetEvidence,
+    TomorrowAblationModels,
+    TomorrowAblationPredictions,
 )
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.recommendation.domain.market.factors import AverageRankPercentiles, RoundScore
+from trader.recommendation.domain.outcomes.prediction_target import EvaluatePredictionTarget
+from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 
 
 def _split() -> PointInTimeDateSplit:
@@ -37,12 +43,12 @@ def _specification(strategy: SelectionStrategy = "tomorrow", *, profile_id: Scor
         dataset_hash="a" * 64,
         dataset_manifest_hash="f" * 64,
         candidate_recall_hash="b" * 64,
-        profile_model_id="industry_ridge",
+        profile_model_id=f"{strategy}_{profile_id}_event",
         profile_model_hash="c" * 64,
-        pooled_ridge_model_id="pooled_ridge",
-        pooled_ridge_model_hash="d" * 64,
-        pooled_lightgbm_model_id="pooled_lightgbm",
-        pooled_lightgbm_model_hash="e" * 64,
+        tomorrow_ablation=(
+            TomorrowAblationModels("pooled_ridge", "d" * 64, "pooled_lightgbm", "e" * 64)
+            if strategy == "tomorrow" else None
+        ),
         research_dates=(date(2026, 1, 5),),
         predefined_exit_identity="close_at_first_target_or_t5",
         profile_id=profile_id,
@@ -59,9 +65,7 @@ def _specification(strategy: SelectionStrategy = "tomorrow", *, profile_id: Scor
 def _target(target: SelectionEvidenceTarget, value: float) -> SelectionTargetEvidence:
     return SelectionTargetEvidence(
         target=target,
-        profile_prediction_pre_cost=value,
-        pooled_ridge_prediction_pre_cost=value + 0.001,
-        pooled_lightgbm_prediction_pre_cost=value + 0.002,
+        tomorrow_ablation=TomorrowAblationPredictions(value, value + 0.001, value + 0.002) if target == "t1" else None,
         actual_pre_cost_excess_return=value,
         exit_untradable=False,
     )
@@ -69,9 +73,9 @@ def _target(target: SelectionEvidenceTarget, value: float) -> SelectionTargetEvi
 
 def _production(strategy: SelectionStrategy, profile_id: ScoringProfileId, score: float) -> ProductionSelectionEvidence:
     if strategy == "tomorrow":
-        return ProductionSelectionEvidence(True, score / 100, None, None)
+        return ProductionSelectionEvidence(True, score / 100, None)
     rank = score if profile_id != "v1" else None
-    return ProductionSelectionEvidence(True, score / 100, rank, 0.01, "e" * 64 if profile_id == "v3" else None)
+    return ProductionSelectionEvidence(True, score / 100, rank, "c" * 64 if profile_id == "v3" else None)
 
 
 def _rows(strategy: SelectionStrategy = "tomorrow", profile_id: ScoringProfileId = "v2") -> tuple[PairedSelectionRow, ...]:
@@ -178,8 +182,8 @@ def test_tomorrow_production_requires_real_probability_but_not_positive_utility(
         replace(
             row,
             rule_score=local_scores[index],
-            profile_production=ProductionSelectionEvidence(index != 6, p, None, None),
-            control_production=ProductionSelectionEvidence(index != 6, p, None, None),
+            profile_production=ProductionSelectionEvidence(index != 6, p, None),
+            control_production=ProductionSelectionEvidence(index != 6, p, None),
             target_evidence=(_target("t1", -0.01),),
             local_hard_veto=index == 8,
             capacity_sufficient=True,
@@ -197,15 +201,106 @@ def test_tomorrow_production_requires_real_probability_but_not_positive_utility(
 
 
 @pytest.mark.parametrize("profile_id", ["v1", "v2", "v3", "v5"])
-def test_d25_production_keeps_independent_cost_gate_across_research_exits(profile_id: ScoringProfileId) -> None:
+def test_tomorrow_b_to_c_changes_only_v1_seats_on_the_same_synthetic_day(profile_id: ScoringProfileId) -> None:
+    # Isolated B fixture: probabilities increase with code, while local scores decrease.
+    next_closes = (106, 105, 101, 101, 101, 107, 103, 103, 95)
+    specification = _specification(profile_id=profile_id)
+    assert specification.registration is not None
+    rows = tuple(
+        replace(
+            row, capacity_sufficient=True, profile_production=_production("tomorrow", profile_id, index * 10.0),
+            control_production=_production("tomorrow", profile_id, index * 10.0),
+            severe_loss=index == 8, mae_atr20=-1.5 if index == 8 else -0.2,
+            target_evidence=(replace(row.target_evidence[0], actual_pre_cost_excess_return=next_closes[index] / 100 - 1.01),),
+        ) for index, row in enumerate(_rows("tomorrow", profile_id))
+    )
+    b_codes = tuple(row.code for row in reversed(rows[3:]))
+    production = EvaluatePairedSelectionExperiment(specification, rows).results[1]
+    c_codes = production.days[0].selected_codes
+    hits = {
+        row.code for row, close in zip(rows, next_closes, strict=True)
+        if EvaluatePredictionTarget(
+            specification.registration.prediction_target, Decimal(100), (Decimal(close),),
+        ) is TargetOutcome.HIT
+    }
+    assert len(hits.intersection(b_codes)) == 1
+    assert sum(row.severe_loss for row in rows if row.code in b_codes) == 1
+    if profile_id == "v1":
+        assert c_codes == tuple(row.code for row in rows[:6])
+        assert set(c_codes) - set(b_codes) == {row.code for row in rows[:3]}
+        assert set(b_codes) - set(c_codes) == {row.code for row in rows[6:]}
+        assert len(hits.intersection(c_codes)) == 3
+        assert production.metrics.severe_loss_rate == 0.0
+    else:
+        assert c_codes == b_codes
+        assert production.metrics.severe_loss_rate == pytest.approx(1 / 6)
+
+
+@pytest.mark.parametrize("profile_id", ["v1", "v2", "v3", "v5"])
+def test_d25_b_to_c_recovers_synthetic_coverage_and_seats_before_cost_stress(profile_id: ScoringProfileId) -> None:
+    # B covers stocks 1..8, and the former return screen leaves 1..5. C receives all nine.
+    inputs = _rows("d25", profile_id)
+    signal = tuple(8 - i for i in range(9))
+    probabilities = tuple(0.5 if profile_id == "v3" else value / 10 for value in signal)
+    b_percentiles = AverageRankPercentiles(signal[1:], scale=100.0)
+    c_percentiles = AverageRankPercentiles(signal, scale=100.0)
+    rows = []
+    for index, row in enumerate(inputs):
+        prediction = ProductionSelectionEvidence(
+            True, probabilities[index], None if profile_id == "v1" else RoundScore(c_percentiles[index]),
+            "c" * 64 if profile_id == "v3" else None,
+        )
+        rows.append(replace(row, capacity_sufficient=True, profile_production=prediction, control_production=prediction))
+    specification = _specification("d25", profile_id=profile_id)
+    assert specification.registration is not None
+    production = EvaluatePairedSelectionExperiment(specification, tuple(rows)).results[1]
+    day = production.days[0]
+    assert production.metrics.population_rows == 9
+    assert tuple(row.profile_production.target_probability for row in rows[1:]) == probabilities[1:]
+    if profile_id != "v1":
+        assert rows[1].profile_production.ranking_score != RoundScore(b_percentiles[0])
+    b_codes = tuple(row.code for row in rows[1:6])
+    assert day.fixed_codes == day.selected_codes == (rows[0].code, *b_codes)
+    # The benchmark lost 60 bp on each horizon. The label uses the stock's own mean close gain.
+    hits = set()
+    for row in rows:
+        closes = tuple(
+            Decimal(100) * (Decimal("0.994") + Decimal(str(outcome.actual_pre_cost_excess_return)))
+            for outcome in row.target_evidence if outcome.target != "predefined_exit"
+        )
+        label = EvaluatePredictionTarget(specification.registration.prediction_target, Decimal(100), closes)
+        if label is TargetOutcome.HIT:
+            hits.add(row.code)
+    assert (len(hits.intersection(b_codes)), len(hits.intersection(day.selected_codes))) == (1, 2)
+    for cost, actual in zip((0.002, 0.005, 0.01), day.six_slot_net_excess_returns, strict=True):
+        baseline = sum(0.0175 - index / 1000 - cost for index in range(1, 6)) / 6
+        assert actual - baseline == pytest.approx((0.0175 - cost) / 6)
+
+
+@pytest.mark.parametrize("strategy", ["tomorrow", "d25"])
+def test_v1_probability_swaps_do_not_break_local_ties_or_fill_missing_predictions(strategy: SelectionStrategy) -> None:
+    rows = tuple(
+        replace(
+            row, capacity_sufficient=True, rule_score=90.001 if index == 0 else 90.004,
+            profile_production=ProductionSelectionEvidence(True, None if index == 2 else index / 8, None),
+            control_production=ProductionSelectionEvidence(True, None if index == 2 else 1 - index / 8, None),
+        ) for index, row in enumerate(_rows(strategy, "v1"))
+    )
+    paired = EvaluatePairedSelectionExperiment(_specification(strategy, profile_id="v1"), rows).results[:2]
+    for result in paired:
+        assert result.days[0].selected_codes == ("600000", "600001", "600003", "600004", "600005", "600006")
+
+
+@pytest.mark.parametrize("profile_id", ["v1", "v2", "v3", "v5"])
+def test_d25_production_does_not_screen_on_returns_or_costs_across_research_exits(profile_id: ScoringProfileId) -> None:
     rows = tuple(
         replace(
             row,
-            profile_production=replace(row.profile_production, predicted_net_excess_return=0.0 if index == 0 else 0.01),
-            control_production=replace(row.control_production, predicted_net_excess_return=-0.01 if index == 0 else 0.01),
+            estimated_round_trip_cost=0.05,
+            capacity_sufficient=True,
             target_evidence=tuple(replace(
                 evidence,
-                profile_prediction_pre_cost=0.03 if evidence.target == "predefined_exit" else -0.02,
+                actual_pre_cost_excess_return=0.03 if evidence.target == "predefined_exit" else -0.02,
             ) for evidence in row.target_evidence),
             local_hard_veto=index == 1,
         )
@@ -214,18 +309,18 @@ def test_d25_production_keeps_independent_cost_gate_across_research_exits(profil
     report = EvaluatePairedSelectionExperiment(_specification("d25", profile_id=profile_id), rows)
     production = tuple(result for result in report.results if result.variant.arm in {"production_control", "production_chain"})
     assert len(production) == 8
-    assert all(result.days[0].fixed_codes == tuple(f"600{index:03d}" for index in range(1, 7)) for result in production)
-    assert all(result.days[0].selected_codes == tuple(f"600{index:03d}" for index in range(2, 7)) for result in production)
+    assert all(result.days[0].fixed_codes == tuple(f"600{index:03d}" for index in range(6)) for result in production)
+    assert all(result.days[0].selected_codes == ("600000", "600002", "600003", "600004", "600005") for result in production)
     assert len({result.days[0].six_slot_net_excess_returns for result in production}) > 1
 
 
 @pytest.mark.parametrize(
     "profile_id,evidence",
     (
-        ("v1", ProductionSelectionEvidence(True, 0.75, 80.0, 0.01)),
-        ("v2", ProductionSelectionEvidence(True, 0.75, None, 0.01)),
-        ("v3", ProductionSelectionEvidence(True, 0.75, None, None)),
-        ("v5", ProductionSelectionEvidence(True, None, 80.0, 0.01)),
+        ("v1", ProductionSelectionEvidence(True, 0.75, 80.0)),
+        ("v2", ProductionSelectionEvidence(True, 0.75, None)),
+        ("v3", ProductionSelectionEvidence(True, 0.75, None)),
+        ("v5", ProductionSelectionEvidence(True, None, 80.0)),
     ),
 )
 def test_d25_refuses_incomplete_or_wrong_profile_production_evidence(
@@ -260,17 +355,17 @@ def test_d25_rejects_probability_percentiles_in_reversed_order(profile_id: Scori
 def test_d25_v3_compares_event_ranking_to_preregistered_logistic_probability_ranking() -> None:
     spec = _specification("d25", profile_id="v3")
     assert spec.registration is not None
-    event, utility = spec.registration.candidate_components
+    event, = spec.registration.candidate_components
     logistic = replace(event, family="logistic", model_hash="9" * 64)
     registration = replace(
-        spec.registration, changed_factor="d25_probability_algorithm", control_components=(logistic, utility),
+        spec.registration, changed_factor="d25_probability_algorithm", control_components=(logistic,),
     )
     spec = replace(spec, registration=registration)
     rows = tuple(
         replace(
             row,
             profile_production=replace(row.profile_production, target_probability=1.0),
-            control_production=ProductionSelectionEvidence(True, 0.8 + index / 100, 12.5 * index, 0.01),
+            control_production=ProductionSelectionEvidence(True, 0.8 + index / 100, 12.5 * index),
         )
         for index, row in enumerate(_rows("d25", "v3"))
     )
@@ -280,9 +375,6 @@ def test_d25_v3_compares_event_ranking_to_preregistered_logistic_probability_ran
     assert candidate.days[0].fixed_codes == tuple(f"600{index:03d}" for index in range(6))
     with pytest.raises(ValueError, match="exclusive to the D25 V3 LambdaRank model"):
         EvaluatePairedSelectionExperiment(spec, _rows("d25", "v3"))
-    mismatched = replace(rows[0].control_production, predicted_net_excess_return=-0.01)
-    with pytest.raises(ValueError, match="same cost-adjusted utility"):
-        EvaluatePairedSelectionExperiment(spec, (replace(rows[0], control_production=mismatched), *rows[1:]))
     ineligible = replace(rows[0].control_production, eligible=False)
     with pytest.raises(ValueError, match="same eligibility"):
         EvaluatePairedSelectionExperiment(spec, (replace(rows[0], control_production=ineligible), *rows[1:]))
@@ -292,22 +384,19 @@ def test_d25_v3_compares_event_ranking_to_preregistered_logistic_probability_ran
 
 
 @pytest.mark.parametrize("profile_id", ["v1", "v2", "v3", "v5"])
-@pytest.mark.parametrize("strategy", ["tomorrow", "d25"])
-def test_preregistered_ablation_arms_keep_their_original_ranking_semantics(
-    profile_id: ScoringProfileId, strategy: SelectionStrategy,
-) -> None:
+def test_tomorrow_ablation_arms_keep_their_original_ranking_semantics(profile_id: ScoringProfileId) -> None:
     rows = tuple(
         replace(
             row, capacity_sufficient=True,
             target_evidence=tuple(replace(
-                target, profile_prediction_pre_cost=0.02 + index / 1000,
-                pooled_ridge_prediction_pre_cost=0.03 + index / 1000,
-                pooled_lightgbm_prediction_pre_cost=0.04 - index / 1000,
+                target, tomorrow_ablation=TomorrowAblationPredictions(
+                    0.02 + index / 1000, 0.03 + index / 1000, 0.04 - index / 1000,
+                ),
             ) for target in row.target_evidence),
         )
-        for index, row in enumerate(_rows(strategy, profile_id))
+        for index, row in enumerate(_rows("tomorrow", profile_id))
     )
-    report = EvaluatePairedSelectionExperiment(_specification(strategy, profile_id=profile_id), rows)
+    report = EvaluatePairedSelectionExperiment(_specification("tomorrow", profile_id=profile_id), rows)
     for result in report.results:
         if result.variant.arm in {"rule_only", "rule_model_gate"}:
             assert result.days[0].fixed_codes == tuple(f"600{index:03d}" for index in range(6))
@@ -381,7 +470,10 @@ def test_board_limit_applies_before_fixing_seats_without_an_industry_limit() -> 
 def test_d25_experiment_compares_only_preregistered_realizable_targets() -> None:
     report = EvaluatePairedSelectionExperiment(_specification("d25"), _rows("d25"))
 
-    assert len(report.results) == 48
+    assert len(report.results) == 24
+    assert {item.variant.arm for item in report.results} == {
+        "production_control", "production_chain", "rule_only", "rule_model_gate",
+    }
     assert {item.variant.target for item in report.results} == {
         "mean_t2_t5",
         "fixed_t5",
@@ -429,7 +521,7 @@ def test_empty_day_and_selected_mean_keep_distinct_denominators_and_cost_once() 
     assert empty.metrics.empty_portfolio_days == 1
     assert empty.metrics.mean_six_slot_net_excess_returns == (0.0, 0.0, 0.0)
     assert empty.metrics.mean_selected_net_excess_returns == ()
-    high = ProductionSelectionEvidence(True, 1.0, None, None)
+    high = ProductionSelectionEvidence(True, 1.0, None)
     selected = replace(rows[-1], rule_score=100, risk_eligible=True, profile_production=high, control_production=high)
     single = EvaluatePairedSelectionExperiment(_specification(), rows[:-1] + (selected,)).results[0]
     assert single.metrics.mean_selected_net_excess_returns[0] == pytest.approx(0.008)
@@ -441,7 +533,7 @@ def test_complete_population_has_no_business_capacity_or_same_industry_cutoff() 
     rows = tuple(
         replace(
             prototype, code=f"{index:06d}", board=("main", "star")[index % 2],
-            control_production=ProductionSelectionEvidence(True, 0.90 if index == 390 else 0.80, None, None),
+            control_production=ProductionSelectionEvidence(True, 0.90 if index == 390 else 0.80, None),
         )
         for index in range(391)
     )

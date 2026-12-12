@@ -28,11 +28,9 @@ class TcnFittingParameters:
     dropout: float
     batch_size: int
     epochs: int
-    early_stopping_rounds: int
     seed: int
     hidden_channels: int
     compute_dtype: TcnComputeDtype
-    early_stopping_relative_delta: float
     compute_threads: int
 
     def __post_init__(self) -> None:
@@ -44,7 +42,6 @@ class TcnFittingParameters:
                     self.minimum_industry_training_rows,
                     self.batch_size,
                     self.epochs,
-                    self.early_stopping_rounds,
                     self.seed,
                     self.compute_threads,
                 )
@@ -55,7 +52,6 @@ class TcnFittingParameters:
                     self.learning_rate,
                     self.weight_decay,
                     self.dropout,
-                    self.early_stopping_relative_delta,
                 )
             )
             or self.minimum_industry_training_rows < 1
@@ -64,9 +60,7 @@ class TcnFittingParameters:
             or not 0 <= self.dropout < 1
             or not 1 <= self.batch_size <= 256
             or not 1 <= self.epochs <= 100
-            or not 1 <= self.early_stopping_rounds <= self.epochs
             or self.seed < 0
-            or not 0 <= self.early_stopping_relative_delta < 1
             or not 1 <= self.compute_threads <= 4
         ):
             raise ValueError("V5 fitting parameters are outside their bounded contract")

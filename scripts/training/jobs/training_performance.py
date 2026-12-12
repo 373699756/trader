@@ -298,19 +298,16 @@ def _d25_evidence(identity: Mapping[str, object], outcome: Mapping[str, object])
     target = outcome.get("d25_target")
     if not isinstance(heads, list) or len(heads) != 1 or not isinstance(heads[0], Mapping) or not isinstance(target, Mapping):
         return False
-    utility = heads[0]
+    event = heads[0]
     return (
-        outcome.get("status") == utility.get("status") == "engineering_ready"
-        and utility.get("strategy") == "d25"
+        outcome.get("status") == event.get("status") == "engineering_ready"
+        and event.get("strategy") == "d25"
         and identity.get("input_hash") == outcome.get("training_input_hash")
         and identity.get("target") == target.get("identity")
         and _matches_threshold(identity["target"], target.get("threshold_bps"))
-        and identity.get("utility_model_hash") == utility.get("model_hash")
-        and identity.get("utility_report_hash") == utility.get("report_hash")
-        and identity.get("probability_model_hash") == utility.get("probability_model_hash")
-        and _artifact_hash(identity.get("probability_model_hash"))
-        and identity.get("model_hash") == utility.get("scoring_model_hash")
-        and _artifact_hash(identity.get("utility_model_hash")) and _artifact_hash(identity.get("utility_report_hash"))
+        and identity["model_hash"] == identity["probability_model_hash"]
+        and event.get("model_hash") == event.get("probability_model_hash") == identity["model_hash"]
+        and event.get("report_hash") == identity["report_hash"] and _artifact_hash(identity["report_hash"])
     )
 
 
@@ -349,7 +346,7 @@ def TrainingArtifactEvidence(
             return None
         fields = {"profile", "strategy", "input_hash", "target", "model_hash"}
         if strategy == "d25":
-            fields.update(("utility_model_hash", "utility_report_hash", "probability_model_hash"))
+            fields.update(("probability_model_hash", "report_hash"))
         if (set(item) != fields or not _artifact_hash(item["input_hash"]) or not _artifact_hash(item["model_hash"])
                 or not _matches_target(strategy, item["target"])):
             return None

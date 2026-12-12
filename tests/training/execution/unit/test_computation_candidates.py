@@ -125,37 +125,40 @@ def test_nonmatching_populations_are_never_shared_and_raw_formula_owns_the_calcu
 def test_full_fixture_sample_rows_partitions_and_sequences_match_baseline(tmp_path, profile_id):
     from tests.helpers.shared.configuration import SQLitePolicyFixture
     from tests.helpers.training.synthetic_history import BuildTrainingHistory
+    from trader.recommendation.domain.publication.models import Strategy
+    from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
     from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
     from trader.training.application.tomorrow_training import TomorrowTrainingWindow
     from trader.training.domain.training_dates import BuildTrainingDateSplit
-    from trader.training.infra.research.close_return.v2_contracts import V2_TRAINING_PROFILE
-    from trader.training.infra.research.close_return.v3_contracts import V3_TRAINING_PROFILE
-    from trader.training.infra.research.close_return.v5_contracts import V5_TRAINING_PROFILE
-    from trader.training.infra.training_settings import LoadProfileTrainingSettings
+    from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
+    from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
+    from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
+    from trader.training.infra.training_settings import LoadD25TrainingSettings
     from pathlib import Path
 
     history = BuildTrainingHistory(tmp_path / "history")
-    profile = {"v2": V2_TRAINING_PROFILE, "v3": V3_TRAINING_PROFILE, "v5": V5_TRAINING_PROFILE}[profile_id]
-    settings = LoadProfileTrainingSettings(Path(__file__).resolve().parents[4], profile_id)
+    profile = {"v2": V2_D25_PROFILE, "v3": V3_D25_PROFILE, "v5": V5_D25_PROFILE}[profile_id]
+    settings = LoadD25TrainingSettings(Path(__file__).resolve().parents[4], profile_id)
     split = BuildTrainingDateSplit(
         history.snapshot.calendar.open_dates,
         parent_manifest_hash=history.snapshot.snapshot_hash,
         fit_dates=settings.fit_dates,
         history_sessions=profile.history_sessions,
-        early_stopping_sessions=20 if profile.algorithm != "ridge" else 0,
+        early_stopping_sessions=20,
         recent_fit=profile.algorithm == "tcn",
         history_excludes_signal=profile.algorithm == "tcn",
     )
     results = []
     for label in ("baseline", "combined"):
         path = tmp_path / (label + ".sqlite3")
-        layout = SampleSequenceLayout(6, 60, 6) if profile.algorithm == "tcn" else None
+        layout = SampleSequenceLayout(5, 60, 6) if profile.algorithm == "tcn" else None
         with UseComputationCandidate(label), sample_index.SQLiteTrainingSampleIndex(
             path, profile.heads[0].feature_manifest.names, sequence_layout=layout, sqlite_policy=SQLitePolicyFixture(),
             sample_settings=TrainingSampleSettingsFixture(),
         ) as index:
             sample_builder.BuildTrainingSamples(sample_builder.TrainingSampleBuildRequest(
-                history, history.snapshot.training_codes, TomorrowTrainingWindow(split), index, profile
+                history, history.snapshot.training_codes, TomorrowTrainingWindow(split), index, profile,
+                d25_target=PredictionTarget(Strategy.D25, 100),
             ))
         with SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=SQLitePolicyFixture()) as connection:
             tables = tuple(row[0] for row in connection.run("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"))

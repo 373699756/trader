@@ -40,7 +40,6 @@ class TrainingSampleDiagnostics:
     missing_labels: int
     suspended_sessions: int = 0
     estimated_sessions: int = 0
-    missing_t1: int = 0
     missing_d25: int = 0
 
 

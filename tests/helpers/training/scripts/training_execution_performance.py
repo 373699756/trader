@@ -59,9 +59,8 @@ def _profile_results(mode: str, profiles: Sequence[str], reused: bool) -> list[d
                 {
                     "strategy": "d25",
                     "status": "engineering_ready",
-                    "model_hash": BenchmarkDigest(mode + profile + ":utility"),
+                    "model_hash": BenchmarkDigest(mode + profile + ":event"),
                     "probability_model_hash": BenchmarkDigest(mode + profile + ":event"),
-                    "scoring_model_hash": BenchmarkDigest(mode + profile + ":bound"),
                     "report_hash": BenchmarkDigest(mode + profile + ":report"),
                 }
             ],
@@ -92,12 +91,11 @@ def BuildBenchmarkRun(
     tomorrow = []
     for outcome in outcomes:
         profile = str(outcome["profile"])
-        utility = BenchmarkRecords(outcome["heads"])[0]
+        event = BenchmarkRecords(outcome["heads"])[0]
         artifacts.append({
             "profile": profile, "strategy": "d25", "target": _D25_TARGET["identity"],
-            "input_hash": outcome["training_input_hash"], "model_hash": BenchmarkDigest(mode + profile + ":bound"),
-            "utility_model_hash": utility["model_hash"], "utility_report_hash": utility["report_hash"],
-            "probability_model_hash": utility["probability_model_hash"],
+            "input_hash": outcome["training_input_hash"], "model_hash": event["model_hash"],
+            "probability_model_hash": event["probability_model_hash"], "report_hash": event["report_hash"],
         })
         if not d25_only:
             artifacts.append({
@@ -219,7 +217,7 @@ def BuildBenchmarkResult(number: int, mode: str, ratios: tuple[float, float, flo
         "training_configuration_sha256": BenchmarkDigest("configuration"),
         "training_implementation_sha256": BenchmarkDigest("candidate" if candidate else "baseline"),
         "execution_candidate": {
-            "execution": "combined" if candidate else "baseline",
+            "execution": "resources" if candidate else "baseline",
             "cpu": "two_plus_one" if candidate else "baseline",
             "production_enabled": False,
             "performance_evidence": False,
@@ -231,8 +229,7 @@ def BuildBenchmarkResult(number: int, mode: str, ratios: tuple[float, float, flo
             **({
                 "candidate_source_hash": BenchmarkDigest("execution-candidate"),
                 "options": {
-                    "memory_first": True, "release_cpu_before_publish": True, "shared_matrix_memory": True,
-                    "shared_validation": True, "normalized_tcn_batches": True,
+                    "memory_first": True, "release_cpu_before_publish": True,
                 },
             } if candidate else {}),
         },
@@ -267,7 +264,7 @@ def BuildBenchmarkOptions(tmp_path: Path) -> TrainingOptions:
         history_root=tmp_path / "history",
         training_probe_directory=tmp_path / "work",
         baseline_checkout=baseline,
-        execution_candidate="combined",
+        execution_candidate="resources",
         cpu_candidate="two_plus_one",
         training_benchmark_rounds=5,
     )

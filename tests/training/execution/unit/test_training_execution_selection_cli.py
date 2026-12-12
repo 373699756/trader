@@ -45,7 +45,7 @@ def _selected_results() -> tuple[DiagnosticResult, ...]:
         execution.update(
             execution="selected" if candidate else "baseline",
             cpu="baseline",
-            components=["resources", "shared_validation"] if candidate else [],
+            components=["resources"] if candidate else [],
             fanout="batch_double" if candidate else "baseline",
             runs=[
                 {
@@ -75,14 +75,14 @@ def test_selected_components_are_canonicalized_and_forwarded_only_to_candidate(
     options = _parse(tmp_path, action, (
         *(_baseline(tmp_path) if action == "training-performance" else ()),
         "--execution-candidate", "selected",
-        "--execution-components", "shared_validation, resources",
+        "--execution-components", " resources ",
         "--fanout-candidate", "queue_double",
     ))
-    assert options.execution_components == ("resources", "shared_validation")
+    assert options.execution_components == ("resources",)
     commands = BuildCommands(options, python_executable="python3")
     selected = _candidate(commands) if action == "training-performance" else commands[0]
     assert selected.argv[selected.argv.index("--execution-candidate") + 1] == "selected"
-    assert selected.argv[selected.argv.index("--execution-components") + 1] == "resources,shared_validation"
+    assert selected.argv[selected.argv.index("--execution-components") + 1] == "resources"
     assert selected.argv[selected.argv.index("--fanout-candidate") + 1] == "queue_double"
     assert "--cpu-candidate" not in selected.argv
     for command in commands:
@@ -98,7 +98,7 @@ def test_selected_execution_requires_explicit_nonempty_components(tmp_path: Path
         _parse(tmp_path, action, ("--execution-candidate", "selected"))
 
 
-@pytest.mark.parametrize("execution", ("baseline", "resources", "combined", "normalized_tcn"))
+@pytest.mark.parametrize("execution", ("baseline", "resources"))
 def test_components_cannot_silently_modify_a_named_execution(tmp_path: Path, execution: str) -> None:
     with pytest.raises(ValueError, match="training_execution_components_require_selected"):
         _parse(tmp_path, "training-alignment", (
@@ -186,7 +186,7 @@ def test_direct_performance_command_builder_also_enforces_checkout(
 def test_five_rounds_keep_all_new_flags_off_the_ten_baseline_children(tmp_path: Path) -> None:
     options = _parse(tmp_path, "training-performance", (
         *_baseline(tmp_path), "--training-benchmark-rounds", "5",
-        "--execution-candidate", "selected", "--execution-components", "resources,shared_validation",
+        "--execution-candidate", "selected", "--execution-components", "resources",
         "--fanout-candidate", "batch_double", "--computation-candidate", "combined",
     ))
     commands = BuildCommands(options, python_executable="python3")
@@ -209,7 +209,7 @@ def test_each_role_freezes_components_computation_and_actual_fanout_across_round
     summary = BenchmarkSummary(results[-3] if change == "baseline_batch" else results[-2])
     execution = RequireBenchmarkMapping(summary["execution_candidate"])
     if change == "components":
-        execution["components"] = ["resources"]
+        execution["components"] = []
     elif change == "fanout":
         execution["fanout"] = "queue_double"
     elif change == "computation":

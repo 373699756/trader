@@ -16,7 +16,9 @@ import shutil
 import statistics
 import sys
 import time
-from dataclasses import asdict, dataclass, field, replace
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import cast
 
@@ -27,17 +29,16 @@ from trader.infra.settings.parser import Integer, ProfileMapping, ReadJsonObject
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.training.application.training_progress import TrainingFitDetail
 from trader.training.application.resources import TrainingSampleSettings
-from trader.training.infra.model_bundles.bundle_codec import TrainedTcnModelSnapshot
-from trader.training.infra.model_bundles.contracts import TrainedHeadContract
-from trader.training.infra.model_bundles.documents import BuildIndustryModelDocument
-from trader.training.infra.model_evaluation import PredictionMetricsAccumulator
-from trader.training.infra.model_fitting import IndustryCoverageFailure
-from trader.training.infra.model_fitting_results import FittedIndustryModel
-from trader.training.infra.research.close_return.v5_contracts import V5_TRAINING_PROFILE
+from trader.training.domain.evaluation.baseline import MeanRankIc, PopulationSpearman
+from trader.training.infra.d25.calibration import (
+    AssessD25Probabilities, CalibrateD25Probability, CalibratedD25Probabilities, HasD25ProbabilityLabels,
+)
+from trader.training.infra.d25.v5.probability import DecodeD25Tcn, EncodeD25Tcn, FitD25Tcn
+from scripts.training.samples.v5_samples import V5_SAMPLE_LAYOUT
+from trader.training.infra.d25.v5.contracts import V5_D25_HEAD
 from trader.training.infra.tcn.configuration import ParseTcnParameters, TcnConfigurationDocument
 from trader.training.infra.tcn.settings import TcnArchitecture, TcnFittingParameters
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingIndustryCounts
-from trader.training.infra.sample_sequences import SampleSequenceLayout
 from trader.training.infra.sample_schema import SampleFormatId
 
 
@@ -53,16 +54,18 @@ def ProbeLiteKernels() -> dict[str, object]:
         for width, threads in cases if repetition % 2 else reversed(cases):
             ConfigureTcnRuntime(training=True, compute_threads=threads)
             torch.manual_seed(repetition)
-            values = torch.randn(256, 366, dtype=torch.float64)
-            labels = torch.randn(256, dtype=torch.float64)
-            model = TcnNetwork(6, 0.1, TcnArchitecture(width, "float32"))
+            values = torch.randn(256, len(V5_D25_HEAD.feature_manifest.names), dtype=torch.float64)
+            labels = torch.randint(2, (256,), dtype=torch.float64)
+            model = TcnNetwork(V5_SAMPLE_LAYOUT.auxiliary, 0.1, TcnArchitecture(width, "float32"))
             optimizer = torch.optim.AdamW(model.parameters(), lr=0.001, weight_decay=0.0001)
             for step in range(7):
                 if step == 2:
                     started = time.perf_counter()
                 optimizer.zero_grad(set_to_none=True)
                 # Include the production batch dtype conversions in measured work.
-                loss = torch.square(model(values.to(model.compute_dtype)) - labels.to(model.compute_dtype)).mean()
+                loss = torch.nn.functional.binary_cross_entropy_with_logits(
+                    model(values.to(model.compute_dtype)), labels.to(model.compute_dtype),
+                )
                 loss.backward()
                 optimizer.step()
             measurements[f"channels_{width}_threads_{threads}"].append((time.perf_counter() - started) / 5)
@@ -126,7 +129,7 @@ def _prepare(source: Path, work: Path, deadline: float, fit_dates: int, *, sqlit
 
     before = _sample_signature(source)
     manifest = AtomicReadJson(source / "complete.json")
-    if not isinstance(manifest, dict) or manifest.get("sample_format") != SampleFormatId(V5_TRAINING_PROFILE.heads[0].feature_manifest.names, SampleSequenceLayout(6, 60, 6)):
+    if not isinstance(manifest, dict) or manifest.get("sample_format") != SampleFormatId(V5_D25_HEAD.feature_manifest.names, V5_SAMPLE_LAYOUT):
         raise ValueError("V5 comparison requires a sealed compact sample cache")
     database = source / "samples.sqlite3"
     if shutil.disk_usage(work).free < database.stat().st_size * 2 + 512 * 1024**2:
@@ -186,20 +189,18 @@ def _sample_evidence(source: Path) -> dict[str, object]:
     return {"sample_manifest": projection, "quality_input": provenance}
 
 
-def _parameters(path: Path, *, archived: bool = False) -> tuple[int, TcnFittingParameters]:
+def _parameters(path: Path) -> tuple[int, TcnFittingParameters]:
     from trader.training.infra.resource_settings import ReadTrainingConfiguration
 
-    if archived:
-        # An explicitly supplied frozen comparison may predate the resource schema.
-        document = ReadJsonObject(path)
-        RequireExactKeys(document, {"profiles"} | ({"resources"} & document.keys()), "training")
-    else:
-        document = ReadTrainingConfiguration(path)
+    document = ReadTrainingConfiguration(path)
     profile = ProfileMapping(document.get("profiles"), "v5", "training.profiles")
     RequireExactKeys(profile, {"fit_dates", "minimum_industry_training_rows", "tcn"}, "training.v5")
-    return Integer(profile, "fit_dates", minimum=61), ParseTcnParameters(
+    parameters = ParseTcnParameters(
         RequireMapping(profile, "tcn"), Integer(profile, "minimum_industry_training_rows", minimum=1)
     )
+    if parameters.epochs != 10:
+        raise ValueError("V5 D25 diagnostics require exactly 10 epochs")
+    return Integer(profile, "fit_dates", minimum=61), parameters
 
 
 @dataclass
@@ -236,8 +237,7 @@ def _quality(
 ) -> dict[str, object]:
     if baseline[0] != candidate[0] or baseline[1].minimum_industry_training_rows != candidate[1].minimum_industry_training_rows:
         raise ValueError("V5 compute comparison requires identical fit dates and industry thresholds")
-    from trader.training.infra.d25.v5.utility_fitting import FitTcnIndustry
-    from trader.training.infra.tcn.network import ConfigureTcnRuntime, PreserveTcnRuntime, TcnNetwork
+    from trader.training.infra.tcn.network import PreserveTcnRuntime
 
     prepared = time.monotonic()
     paths = _prepare(source, work, deadline, baseline[0], sqlite_policy=sqlite_policy)
@@ -249,27 +249,20 @@ def _quality(
     for path in paths:
         with SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
             split_hashes.append(connection.run("SELECT split_hash FROM sample_contract WHERE singleton=1").require_one()[0].hex())
-    feature_names = V5_TRAINING_PROFILE.heads[0].feature_manifest.names
+    feature_names = V5_D25_HEAD.feature_manifest.names
     with (
         PreserveTcnRuntime(),
         SQLiteTrainingSampleIndex(
-            paths[0], feature_names, prepared_split_hash=split_hashes[0], sequence_layout=SampleSequenceLayout(6, 60, 6), sqlite_policy=sqlite_policy,
+            paths[0], feature_names, prepared_split_hash=split_hashes[0], sequence_layout=V5_SAMPLE_LAYOUT, sqlite_policy=sqlite_policy,
             sample_settings=sample_settings,
         ) as old,
         SQLiteTrainingSampleIndex(
-            paths[1], feature_names, prepared_split_hash=split_hashes[1], sequence_layout=SampleSequenceLayout(6, 60, 6), sqlite_policy=sqlite_policy,
+            paths[1], feature_names, prepared_split_hash=split_hashes[1], sequence_layout=V5_SAMPLE_LAYOUT, sqlite_policy=sqlite_policy,
             sample_settings=sample_settings,
         ) as new,
     ):
-        by_head = [{count.industry: count for count in new.industry_counts(head)} for head in V5_TRAINING_PROFILE.heads]
-        eligible = sorted(
-            (
-                name
-                for name in by_head[0]
-                if all(name in counts and not IndustryCoverageFailure(counts[name], options) for counts in by_head)
-            ),
-            key=lambda name: (by_head[0][name].training, name),
-        )
+        by_industry = {count.industry: count for count in new.industry_counts(V5_D25_HEAD)}
+        eligible = _eligible_industries(by_industry, options)
         if len(eligible) < 3:
             raise ValueError("V5 needs three eligible industries in the configured fitting window")
         selected = (eligible[0], eligible[len(eligible) // 2], eligible[-1])
@@ -277,71 +270,47 @@ def _quality(
             "fit_dates": baseline[0],
             "eligible_industries": len(eligible),
             "snapshot_and_verification_seconds": preparation_seconds,
-            "candidate_industries": len(by_head[0]),
+            "candidate_industries": len(by_industry),
             "selected": selected,
-            "excluded": sorted(set(by_head[0]) - set(eligible)),
+            "excluded": sorted(set(by_industry) - set(eligible)),
             **_sample_evidence(source),
         }
         AtomicWriteJson(work / "coverage.json", coverage, indent=2)
         for industry in selected:
-            for head_index, head in enumerate(V5_TRAINING_PROFILE.heads):
-                pair: dict[str, dict[str, object]] = {}
-                cases = (("candidate", new, options), ("reference", old, reference))
-                for name, samples, parameters in cases if len(summaries) % 2 == 0 else reversed(cases):
-                    _check(deadline)
-                    counts = by_head[head_index][industry]
-                    AtomicWriteJson(
-                        work / "current.json", {"case": name, "head": head.strategy.value, "industry": industry}, indent=2
-                    )
-                    started = time.monotonic()
-                    timer = _FitTimer(work, deadline)
-                    ConfigureTcnRuntime(training=True, compute_threads=parameters.compute_threads)
-                    fitted = FitTcnIndustry(
-                        samples, counts, head, parameters, lambda: _check(deadline), report=timer.progress
-                    )
-                    timer.switch("reload_and_validation")
-                    model = fitted.model
-                    if not isinstance(model, TrainedTcnModelSnapshot):
-                        raise ValueError("V5 comparison model type mismatch")
-                    network = TcnNetwork(len(model.transformer_means) - 360, model.dropout, model.architecture)
-                    network.load_tensors(model.weights)
-                    ConfigureTcnRuntime(training=False)
-                    metrics = PredictionMetricsAccumulator()
-                    for batch in samples.iter_batches(industry, head, "validation"):
-                        _check(deadline)
-                        values = (batch.features - np.asarray(model.transformer_means)) / np.asarray(
-                            model.transformer_scales
-                        )
-                        predicted = model.calibration_intercept + model.calibration_slope * network.predict(values)
-                        for day, code, target, prediction in zip(
-                            batch.trade_dates, batch.codes, batch.labels, predicted, strict=True
-                        ):
-                            metrics.add(day, code, industry, float(target), float(prediction))
-                    timer.switch("completed")
-                    pair[name] = {
-                        **asdict(metrics.finish()),
-                        "seconds": time.monotonic() - started,
-                        "training_rows": counts.training,
-                        "actual_epochs": timer.epoch,
-                        "phase_seconds": timer.seconds,
-                        "process_peak_rss_mib": _peak_rss_mib(),
-                        "parameters": asdict(parameters),
-                    }
-                    AtomicWriteJson(work / "latest_pair.json", pair, indent=2)
-                passed = QualityPassed(pair["reference"], pair["candidate"])
-                summaries.append({
-                    "industry": industry, "head": head.strategy.value, "passed": passed, "cases": pair,
-                    "time_ratio": cast(float, pair["candidate"]["seconds"]) / cast(float, pair["reference"]["seconds"]),
-                })
-                AtomicWriteJson(work / "comparisons.json", {"comparisons": summaries}, indent=2)
-                if not passed:
-                    return {
-                        "passed": False,
-                        "reason": "quality_gate_failed",
-                        "coverage": coverage,
-                        "comparisons": summaries,
-                        "stopped_after_failure": True,
-                    }
+            pair: dict[str, dict[str, object]] = {}
+            cases = (("candidate", new, options), ("reference", old, reference))
+            for name, samples, parameters in cases if len(summaries) % 2 == 0 else reversed(cases):
+                _check(deadline)
+                counts = by_industry[industry]
+                AtomicWriteJson(work / "current.json", {"case": name, "head": "d25", "industry": industry}, indent=2)
+                started = time.monotonic()
+                timer = _FitTimer(work, deadline)
+                metrics = _fit_validate_event(samples, counts, parameters, timer, timer.progress)
+                timer.switch("completed")
+                pair[name] = {
+                    **metrics,
+                    "seconds": time.monotonic() - started,
+                    "training_rows": counts.training,
+                    "actual_epochs": timer.epoch,
+                    "phase_seconds": timer.seconds,
+                    "process_peak_rss_mib": _peak_rss_mib(),
+                    "parameters": asdict(parameters),
+                }
+                AtomicWriteJson(work / "latest_pair.json", pair, indent=2)
+            passed = QualityPassed(pair["reference"], pair["candidate"])
+            summaries.append({
+                "industry": industry, "head": "d25", "passed": passed, "cases": pair,
+                "time_ratio": cast(float, pair["candidate"]["seconds"]) / cast(float, pair["reference"]["seconds"]),
+            })
+            AtomicWriteJson(work / "comparisons.json", {"comparisons": summaries}, indent=2)
+            if not passed:
+                return {
+                    "passed": False,
+                    "reason": "quality_gate_failed",
+                    "coverage": coverage,
+                    "comparisons": summaries,
+                    "stopped_after_failure": True,
+                }
     return {"passed": True, "coverage": coverage, "comparisons": summaries}
 
 
@@ -349,65 +318,100 @@ class _FitCancelled(InterruptedError):
     """Explicit diagnostic cancellation at a completed training batch."""
 
 
-def _reload_model(fitted: FittedIndustryModel, path: Path) -> TrainedTcnModelSnapshot:
-    from trader.training.infra.tcn.tensors import DecodeTcnNetwork
-
-    model = fitted.model
-    if not isinstance(model, TrainedTcnModelSnapshot):
-        raise ValueError("V5 lifecycle model type mismatch")
-    AtomicWriteJson(path, BuildIndustryModelDocument((fitted,)), indent=2)
-    document = ReadJsonObject(path)
-    industries = RequireMapping(document, "industries")
-    values = RequireMapping(industries, fitted.industry)
-    dropout, weights, architecture = DecodeTcnNetwork(values["tcn_network"], len(model.transformer_means) - 360)
-    # The production document owner projects the normalization and calibration too.
-    expected = {
-        "transformer_means": list(model.transformer_means),
-        "transformer_scales": list(model.transformer_scales),
-        "calibration_intercept": model.calibration_intercept,
-        "calibration_slope": model.calibration_slope,
-    }
-    if any(values.get(name) != value for name, value in expected.items()):
-        raise ValueError("V5 lifecycle normalization or calibration changed during reload")
-    reloaded = replace(model, dropout=dropout, weights=weights, architecture=architecture)
-    if reloaded != model:
-        raise ValueError("V5 lifecycle tensors changed during reload")
-    return reloaded
+def _eligible_industries(counts: dict[str, TrainingIndustryCounts], options: TcnFittingParameters) -> list[str]:
+    return sorted(
+        (
+            name for name, count in counts.items()
+            if count.training >= options.minimum_industry_training_rows and count.calibration and count.validation
+        ),
+        key=lambda name: (counts[name].training, name),
+    )
 
 
-def _validate_reload(
+def _fit_validate_event(
     samples: SQLiteTrainingSampleIndex,
     counts: TrainingIndustryCounts,
-    head: TrainedHeadContract,
-    fitted: FittedIndustryModel,
-    work: Path,
-    deadline: float,
+    options: TcnFittingParameters,
+    timer: _FitTimer,
+    progress: Callable[[TrainingFitDetail], None],
+    *,
+    reload_path: Path | None = None,
 ) -> dict[str, object]:
+    """Fit on training rows only and score a held-out industry after calibration."""
     from trader.training.infra.tcn.network import ConfigureTcnRuntime, TcnNetwork
 
-    model = fitted.model
-    if not isinstance(model, TrainedTcnModelSnapshot):
-        raise ValueError("V5 lifecycle model type mismatch")
-    loaded = _reload_model(fitted, work / f"{head.strategy.value}-model.json")
-    original = TcnNetwork(len(model.transformer_means) - 360, model.dropout, model.architecture)
-    original.load_tensors(model.weights)
-    reloaded = TcnNetwork(len(loaded.transformer_means) - 360, loaded.dropout, loaded.architecture)
-    reloaded.load_tensors(loaded.weights)
+    def check() -> None:
+        _check(timer.deadline)
+
+    def report(epoch: int, completed: int, total: int) -> None:
+        progress(TrainingFitDetail(
+            counts.industry, counts.training, "training", epoch, options.epochs, completed, total,
+        ))
+
+    with samples.d25_probability_training_data(counts, V5_D25_HEAD, check) as (training, _):
+        if not HasD25ProbabilityLabels(training.labels):
+            raise ValueError("V5 industry training lacks one of the two event classes")
+        positives = int(training.labels.sum())
+        model, logits = FitD25Tcn(training, options, options.compute_threads, check, report=report)
+    timer.switch("calibration")
+    calibration_scores = np.empty(counts.calibration)
+    calibration_labels = np.empty_like(calibration_scores)
+    position = 0
+    for batch in samples.iter_batches(counts.industry, V5_D25_HEAD, "calibration"):
+        check()
+        end = position + len(batch.labels)
+        calibration_scores[position:end] = logits(batch.features)
+        calibration_labels[position:end] = batch.labels
+        position = end
+    if position != counts.calibration:
+        raise ValueError("V5 calibration coverage changed")
+    calibration = CalibrateD25Probability("v5", calibration_scores, calibration_labels, check)
+    timer.switch("reload_and_validation")
+    reloaded = None
+    if reload_path is not None:
+        AtomicWriteJson(reload_path, {"model": EncodeD25Tcn(model), "calibration": asdict(calibration)}, indent=2)
+        raw = ReadJsonObject(reload_path)
+        loaded = DecodeD25Tcn(raw["model"], len(V5_D25_HEAD.feature_manifest.names))
+        if loaded != model or raw["calibration"] != asdict(calibration):
+            raise ValueError("V5 lifecycle tensors, normalization or calibration changed during reload")
+        reloaded = TcnNetwork(V5_SAMPLE_LAYOUT.auxiliary, loaded.dropout, loaded.architecture)
+        reloaded.load_tensors(loaded.tensors)
+        reloaded.eval()
     ConfigureTcnRuntime(training=False)
-    metrics = PredictionMetricsAccumulator()
-    for batch in samples.iter_batches(counts.industry, head, "validation"):
-        _check(deadline)
-        values = (batch.features - np.asarray(model.transformer_means)) / np.asarray(model.transformer_scales)
-        expected = model.calibration_intercept + model.calibration_slope * original.predict(values)
-        actual = loaded.calibration_intercept + loaded.calibration_slope * reloaded.predict(values)
-        if not np.all(np.isfinite(actual)) or not np.array_equal(expected, actual):
-            raise ValueError("V5 lifecycle reload predictions changed or are nonfinite")
-        for day, code, target, prediction in zip(batch.trade_dates, batch.codes, batch.labels, actual, strict=True):
-            metrics.add(day, code, counts.industry, float(target), float(prediction))
-    finished = metrics.finish()
-    if finished.predicted_rows != counts.validation or finished.predicted_rows == 0:
+    scores = np.empty(counts.validation)
+    labels = np.empty_like(scores)
+    dates: list[date] = []
+    for batch in samples.iter_batches(counts.industry, V5_D25_HEAD, "validation"):
+        check()
+        expected = logits(batch.features)
+        if reloaded is not None:
+            actual = reloaded.predict((batch.features - np.asarray(model.means)) / np.asarray(model.scales))
+            if not np.array_equal(expected, actual):
+                raise ValueError("V5 lifecycle reload predictions changed")
+        start = len(dates)
+        dates.extend(batch.trade_dates)
+        scores[start:len(dates)], labels[start:len(dates)] = expected, batch.labels
+    if len(dates) != counts.validation or not dates:
         raise ValueError("V5 lifecycle validation coverage changed")
-    return {**asdict(finished), "reload_predictions_exact": True, "model_snapshot_exact": True}
+    assessment = AssessD25Probabilities(
+        scores, labels, calibration.weights, validation_dates=tuple(sorted(set(dates))), scored_dates=set(dates),
+        sample_rows=len(dates), labeled_rows=len(dates), training_rows=counts.training, training_positive_rows=positives,
+    )
+    if assessment.brier is None:
+        raise ValueError("V5 validation Brier score unavailable")
+    daily: dict[date, list[tuple[float, float]]] = {}
+    probabilities = CalibratedD25Probabilities(scores, calibration.weights)
+    for day, probability, hit in zip(dates, probabilities, labels, strict=True):
+        daily.setdefault(day, []).append((float(probability), float(hit)))
+    return {
+        "target": V5_D25_HEAD.target_column,
+        "predicted_rows": assessment.scored_rows,
+        "brier": assessment.brier,
+        "baseline_brier": assessment.baseline_brier,
+        "root_mean_squared_error": math.sqrt(assessment.brier),
+        "mean_daily_rank_ic": MeanRankIc(tuple(PopulationSpearman(tuple(pairs)) for pairs in daily.values())),
+        **({"reload_predictions_exact": True, "model_snapshot_exact": True} if reloaded is not None else {}),
+    }
 
 
 def _largest(
@@ -421,8 +425,7 @@ def _largest(
     cancel_after_batches: int | None = None,
 ) -> dict[str, object]:
     from trader.training.infra.implementation_identity import TrainingImplementationIdentity
-    from trader.training.infra.d25.v5.utility_fitting import FitTcnIndustry
-    from trader.training.infra.tcn.network import ConfigureTcnRuntime, PreserveTcnRuntime
+    from trader.training.infra.tcn.network import PreserveTcnRuntime
 
     paths = _prepare(source, work, deadline, configuration[0], sqlite_policy=sqlite_policy)
     source_stamps = _sample_signature(source)
@@ -434,20 +437,17 @@ def _largest(
     heads: list[dict[str, object]] = []
     try:
         with PreserveTcnRuntime(), SQLiteTrainingSampleIndex(
-            paths[1], V5_TRAINING_PROFILE.heads[0].feature_manifest.names, prepared_split_hash=split_hash,
-            sequence_layout=SampleSequenceLayout(6, 60, 6), sqlite_policy=sqlite_policy,
+            paths[1], V5_D25_HEAD.feature_manifest.names, prepared_split_hash=split_hash,
+            sequence_layout=V5_SAMPLE_LAYOUT, sqlite_policy=sqlite_policy,
             sample_settings=sample_settings,
         ) as samples:
-            by_head = [{count.industry: count for count in samples.industry_counts(head)} for head in V5_TRAINING_PROFILE.heads]
-            eligible = [
-                name for name in by_head[0]
-                if all(name in counts and not IndustryCoverageFailure(counts[name], options) for counts in by_head)
-            ]
+            by_industry = {count.industry: count for count in samples.industry_counts(V5_D25_HEAD)}
+            eligible = _eligible_industries(by_industry, options)
             if not eligible:
-                raise ValueError("V5 lifecycle requires a dual-head eligible industry")
-            industry = max(eligible, key=lambda name: (by_head[0][name].training, name))
+                raise ValueError("V5 lifecycle requires an eligible D25 industry")
+            industry = eligible[-1]
             coverage = {
-                "selection": "largest_dual_head_eligible_by_tomorrow_training_rows",
+                "selection": "largest_eligible_by_d25_training_rows",
                 "industry": industry,
                 "fit_dates": configuration[0],
                 "eligible_industries": len(eligible),
@@ -455,37 +455,36 @@ def _largest(
                 **_sample_evidence(source),
             }
             AtomicWriteJson(work / "coverage.json", coverage, indent=2)
-            for index, head in enumerate(V5_TRAINING_PROFILE.heads):
-                _check(deadline)
-                counts = by_head[index][industry]
-                timer = _FitTimer(work, deadline)
+            _check(deadline)
+            counts = by_industry[industry]
+            timer = _FitTimer(work, deadline)
 
-                def progress(detail: TrainingFitDetail, timer: _FitTimer = timer) -> None:
-                    timer.progress(detail)
-                    if cancel_after_batches is not None and detail.phase == "training" and detail.completed_batches >= cancel_after_batches:
-                        raise _FitCancelled("explicit_batch_cancellation")
+            def progress(detail: TrainingFitDetail) -> None:
+                timer.progress(detail)
+                if cancel_after_batches is not None and detail.completed_batches >= cancel_after_batches:
+                    raise _FitCancelled("explicit_batch_cancellation")
 
-                AtomicWriteJson(work / "current.json", {"head": head.strategy.value, "industry": industry}, indent=2)
-                ConfigureTcnRuntime(training=True, compute_threads=options.compute_threads)
-                try:
-                    fitted = FitTcnIndustry(samples, counts, head, options, lambda: _check(deadline), report=progress)
-                except _FitCancelled:
-                    timer.switch("cancelled")
-                    outcome: dict[str, object] = {"fit_completed": False, "cancellation_observed": True}
-                else:
-                    if cancel_after_batches is not None:
-                        raise ValueError("V5 lifecycle cancellation point was not reached")
-                    timer.switch("reload_and_validation")
-                    outcome = {"fit_completed": True, **_validate_reload(samples, counts, head, fitted, work, deadline)}
-                    timer.switch("completed")
-                if tuple(work.glob("tcn-batches-*")):
-                    raise ValueError("V5 lifecycle batch workspace was not released")
-                heads.append({
-                    "head": head.strategy.value, "industry": industry, "counts": asdict(counts),
-                    "actual_epochs": timer.epoch, "phase_seconds": timer.seconds,
-                    "batch_workspaces_released": True, **outcome,
-                })
-                AtomicWriteJson(work / "heads.json", {"heads": heads}, indent=2)
+            AtomicWriteJson(work / "current.json", {"head": "d25", "industry": industry}, indent=2)
+            try:
+                metrics = _fit_validate_event(
+                    samples, counts, options, timer, progress, reload_path=work / "d25-model.json",
+                )
+            except _FitCancelled:
+                timer.switch("cancelled")
+                outcome: dict[str, object] = {"fit_completed": False, "cancellation_observed": True}
+            else:
+                if cancel_after_batches is not None:
+                    raise ValueError("V5 lifecycle cancellation point was not reached")
+                outcome = {"fit_completed": True, **metrics}
+                timer.switch("completed")
+            if tuple(samples.workspace.glob("sample-fit-*")):
+                raise ValueError("V5 lifecycle sample workspace was not released")
+            heads.append({
+                "head": "d25", "industry": industry, "counts": asdict(counts),
+                "actual_epochs": timer.epoch, "phase_seconds": timer.seconds,
+                "sample_workspaces_released": True, **outcome,
+            })
+            AtomicWriteJson(work / "heads.json", {"heads": heads}, indent=2)
     finally:
         if (
             _sample_signature(source) != source_stamps
@@ -546,12 +545,10 @@ def Main() -> int:
     assert isinstance(summary, dict)
     try:
         deadline = time.monotonic() + 3 * 3600
-        baseline = _parameters(
-            args.reference_config or project / "config" / "training.json", archived=args.reference_config is not None
-        )
+        baseline = _parameters(args.reference_config or project / "config" / "training.json")
         if not args.largest_only:
             summary["reference_configuration"] = TcnConfigurationDocument(*baseline)
-        candidate = _parameters(args.candidate_config, archived=True) if args.candidate_config is not None else None
+        candidate = _parameters(args.candidate_config) if args.candidate_config is not None else None
         if candidate is not None:
             summary["candidate_configuration"] = TcnConfigurationDocument(*candidate)
         AtomicWriteJson(work / "result.json", report, indent=2)

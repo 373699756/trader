@@ -14,6 +14,8 @@ from trader.training.domain.evaluation.selection_experiment import (
     PairedSelectionSpecification,
     ProductionSelectionEvidence,
     SelectionTargetEvidence,
+    TomorrowAblationModels,
+    TomorrowAblationPredictions,
 )
 
 
@@ -23,12 +25,9 @@ def _specification() -> PairedSelectionSpecification:
         dataset_hash="a" * 64,
         dataset_manifest_hash="f" * 64,
         candidate_recall_hash="b" * 64,
-        profile_model_id="industry_ridge",
+        profile_model_id="event_lightgbm",
         profile_model_hash="c" * 64,
-        pooled_ridge_model_id="pooled_ridge",
-        pooled_ridge_model_hash="d" * 64,
-        pooled_lightgbm_model_id="pooled_lightgbm",
-        pooled_lightgbm_model_hash="e" * 64,
+        tomorrow_ablation=TomorrowAblationModels("pooled_ridge", "d" * 64, "pooled_lightgbm", "e" * 64),
         research_dates=(date(2026, 1, 5),),
         predefined_exit_identity="not_used_for_tomorrow",
         profile_id="v2",
@@ -83,11 +82,11 @@ def _row(parent_row_hash: str = "1" * 64) -> PairedSelectionRow:
         execution_capacity=1_000_000.0,
         severe_loss=False,
         mae_atr20=-0.2,
-        target_evidence=(SelectionTargetEvidence("t1", 0.01, 0.011, 0.012, 0.013, False),),
+        target_evidence=(SelectionTargetEvidence("t1", 0.013, False, TomorrowAblationPredictions(0.01, 0.011, 0.012)),),
         point_in_time_parity=True,
         local_hard_veto=False,
-        profile_production=ProductionSelectionEvidence(True, 0.80, None, None),
-        control_production=ProductionSelectionEvidence(True, 0.80, None, None),
+        profile_production=ProductionSelectionEvidence(True, 0.80, None),
+        control_production=ProductionSelectionEvidence(True, 0.80, None),
     )
 
 

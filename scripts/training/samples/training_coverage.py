@@ -15,7 +15,8 @@ from trader.infra.settings import LoadRuntimeSettings
 from trader.download.domain.current_industry import CurrentIndustrySnapshot
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession
-from trader.training.domain.label_benchmark import TRAINING_LABEL_BENCHMARK_CONTRACT
+from trader.training.infra.d25.labels import VerifiedD25Close
+from trader.training.infra.sample_schema import D25_HIT_COLUMN
 from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
 
 from scripts.core.reporting import EmitReport
@@ -32,7 +33,8 @@ def _audit(path: Path, *, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]:
 def _require_sample_format(connection: SQLiteConnection) -> None:
     required = {"samples", "sample_contract", "sample_split_dates", "sample_statistics", "sample_day_diagnostics"}
     actual = {row[0] for row in connection.run("SELECT name FROM sqlite_master WHERE type='table'")}
-    if not required.issubset(actual):
+    targets = {row[1] for row in connection.run("PRAGMA table_info(samples)") if row[1].startswith("target_")}
+    if not required.issubset(actual) or targets != {D25_HIT_COLUMN}:
         raise ValueError("training_sample_format_requires_rebuild")
 
 
@@ -40,22 +42,19 @@ def _audit_statistics(connection: SQLiteConnection) -> dict[str, object]:
     rows = connection.run(
         "SELECT d.trade_date,d.split_name,"
         "COALESCE(SUM(CASE WHEN s.target='rows' THEN s.sample_count END),0),"
-        "COALESCE(SUM(CASE WHEN s.target='target_t1' THEN s.sample_count END),0),"
-        "COALESCE(SUM(CASE WHEN s.target='target_d25_aggregate' THEN s.sample_count END),0) "
+        "COALESCE(SUM(CASE WHEN s.target=? THEN s.sample_count END),0) "
         "FROM sample_split_dates d LEFT JOIN sample_statistics s ON s.trade_date=d.trade_date "
-        "GROUP BY d.trade_date ORDER BY d.trade_date"
+        "GROUP BY d.trade_date ORDER BY d.trade_date", (D25_HIT_COLUMN,),
     ).fetchall()
     missing = [
-        {"date": DecodeDate(day).isoformat(), "partition": partition, "sample_rows": samples, "t1_rows": t1, "d25_rows": d25}
-        for day, partition, samples, t1, d25 in rows
-        if not t1 or not d25
+        {"date": DecodeDate(day).isoformat(), "partition": partition, "sample_rows": samples, "d25_rows": d25}
+        for day, partition, samples, d25 in rows
+        if not d25
     ]
     projected = []
-    for partition, expected, diagnosed, t1_dates, d25_dates, t1_rows, d25_rows in connection.run(
+    for partition, expected, diagnosed, d25_dates, d25_rows in connection.run(
         "SELECT d.split_name,COUNT(*),COUNT(g.trade_date),"
-        "SUM(CASE WHEN g.candidate_count>g.missing_t1 THEN 1 ELSE 0 END),"
         "SUM(CASE WHEN g.candidate_count>g.missing_t2+g.missing_t3+g.missing_t4+g.missing_t5 THEN 1 ELSE 0 END),"
-        "SUM(MAX(0,COALESCE(g.candidate_count-g.missing_t1,0))),"
         "SUM(MAX(0,COALESCE(g.candidate_count-g.missing_t2-g.missing_t3-g.missing_t4-g.missing_t5,0))) "
         "FROM sample_split_dates d LEFT JOIN sample_day_diagnostics g ON g.trade_date=d.trade_date "
         "GROUP BY d.split_name ORDER BY MIN(d.trade_date)"
@@ -65,16 +64,14 @@ def _audit_statistics(connection: SQLiteConnection) -> dict[str, object]:
                 "partition": partition,
                 "expected_dates": expected,
                 "diagnosed_dates": diagnosed,
-                "effective_t1_dates": t1_dates,
                 "minimum_effective_d25_dates": d25_dates,
-                "eligible_t1_rows": t1_rows,
                 "minimum_eligible_d25_rows": d25_rows,
             }
         )
     return {
         "expected_dates": len(rows),
         "missing": missing,
-        "observed_label_contract": TRAINING_LABEL_BENCHMARK_CONTRACT,
+        "observed_label_contract": D25_HIT_COLUMN,
         "observed_label_projection": projected,
         "projection_is_training_result": False,
     }
@@ -89,31 +86,27 @@ def _trace_labels(
     )
     calendar = source.snapshot.calendar.open_dates
     position = calendar.index(signal)
-    future = calendar[position + 1 : position + 6]
-    if len(future) != 5:
+    future = calendar[position + 2 : position + 6]
+    if len(future) != 4:
         raise ValueError("training_label_probe_requires_mature_signal")
     with SQLiteSession(path, SQLiteConnectionOptions(read_only=True, timeout_seconds=10, cache_kib=8192), sqlite_policy=sqlite_policy) as connection:
         _require_sample_format(connection)
         codes = frozenset(
             str(row[0])
             for row in connection.run(
-                "SELECT code FROM samples WHERE trade_date=? AND target_t1 IS NOT NULL", (EncodeDate(signal),)
+                "SELECT code FROM samples WHERE trade_date=?", (EncodeDate(signal),)
             )
         )
     if not codes:
-        raise ValueError("training_label_probe_requires_observed_t1_population")
+        raise ValueError("training_label_probe_requires_d25_population")
     records = tuple(row for row in source.iter_training_rows(frozenset(future)) if row.code in codes)
     horizons = []
-    for horizon, day in enumerate(future, 1):
+    for horizon, day in enumerate(future, 2):
         rows = tuple(row for row in records if row.trade_date == day)
         unavailable = tuple(
             row
             for row in rows
-            if row.cell_status not in {None, "complete", "supplier_marked_suspended"}
-            or row.point is None
-            or row.point.qfq_close_price is None
-            or not math.isfinite(row.point.qfq_close_price)
-            or row.point.qfq_close_price <= 0
+            if (close := VerifiedD25Close(row)) is None or not math.isfinite(close) or close <= 0
         )
         horizons.append(
             {
@@ -131,7 +124,7 @@ def _trace_labels(
         "horizons": horizons,
         "source_data_writes": 0,
         "price_scan_passes": 1,
-        "interpretation": "observed_t1_sample_population; observed_returns_only_per_horizon; estimates_cannot_supply_labels",
+        "interpretation": "d25_sample_population_and_verified_closes_t2_through_t5",
     }
 
 

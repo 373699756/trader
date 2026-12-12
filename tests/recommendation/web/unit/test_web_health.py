@@ -994,21 +994,6 @@ def test_ready_zero_selection_without_empty_reason_is_reported() -> None:
     assert any(finding.code == "legal_empty_diagnostics_missing" for finding in findings)
 
 
-def test_no_positive_net_utility_requires_at_least_one_scored_candidate() -> None:
-    findings = AnalyzeSamples(
-        (_sample(1, empty_reason="no_positive_net_utility", evaluated_count=0),),
-        strategies=(_STRATEGY,),
-        consecutive_zero_threshold=1,
-    )
-
-    assert any(
-        finding.code == "no_positive_net_utility_without_scored_candidates"
-        and finding.severity == "error"
-        and finding.evidence.get("evaluated_count") == 0
-        for finding in findings
-    )
-
-
 def test_ready_strategy_without_scored_candidates_is_reported_immediately() -> None:
     findings = AnalyzeSamples(
         (
@@ -1089,21 +1074,6 @@ def test_candidate_quote_age_limit_is_uniform_before_close() -> None:
         for finding in today_findings
     )
     assert not any(finding.code == "candidate_quotes_stale" for finding in afternoon_findings)
-
-
-def test_frozen_no_positive_inconsistency_is_a_controlled_degradation() -> None:
-    findings = AnalyzeSamples(
-        (_sample(1, empty_reason="no_positive_net_utility", evaluated_count=0, frozen=True),),
-        strategies=(_STRATEGY,),
-        consecutive_zero_threshold=1,
-    )
-
-    assert any(
-        finding.code == "no_positive_net_utility_without_scored_candidates"
-        and finding.severity == "warning"
-        and finding.evidence.get("frozen") is True
-        for finding in findings
-    )
 
 
 def test_snapshot_degradation_and_company_research_are_visible_in_diagnostic_report() -> None:

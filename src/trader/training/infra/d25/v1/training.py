@@ -5,15 +5,13 @@ from __future__ import annotations
 import platform
 import sqlite3
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, closing, contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime
-from functools import partial
 from importlib.metadata import version
 from pathlib import Path
 
 import numpy as np
-from lightgbm.basic import LightGBMError
 
 from trader.download.domain.history_revision import HistoryTrainingRow
 from trader.download.infra.history_control_index import HistoryMaintenanceLock
@@ -21,7 +19,6 @@ from trader.download.infra.history_partition_repack import RequireHistoryRepackI
 from trader.infra.serialization.canonical import ContentHash
 from trader.infra.clock.utc import UtcNow
 from trader.infra.sqlite_policy import SQLiteIoPolicy
-from trader.recommendation.domain.market.v1.features import LEARNED_RANK_FEATURE_IDS
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application import learned_rank_training
@@ -30,10 +27,8 @@ from trader.training.application.resources import (
 )
 from trader.training.application.tomorrow_training import TOMORROW_TRAINING_COMPUTE_THREADS
 from trader.training.application.training_progress import TrainingProgressPort
-from trader.training.domain.final_fit import FINAL_FIT_CONTRACT, FinalFitDatePlan
 from trader.training.domain.v1.learned_rank import (
-    LEARNED_RANK_CONTRACT, LearnedRankDateSplit, LearnedRankFinalHead, LearnedRankFinalPair,
-    LearnedRankHead, V1TrainingSettings,
+    LEARNED_RANK_CONTRACT, LearnedRankDateSplit, V1TrainingSettings,
 )
 from trader.training.domain.v1.training_plan import (
     BuildLearnedRankTrainingPlan, LearnedRankTrainingDateRequirements, LearnedRankTrainingPlan, LearnedRankTrainingSource,
@@ -41,23 +36,18 @@ from trader.training.domain.v1.training_plan import (
 from trader.training.domain.training_date_coverage import TrainingDateCoverage
 from trader.training.infra.execution_options import BASELINE_EXECUTION_OPTIONS, TrainingExecutionOptions
 from trader.training.infra.d25.artifact import (
-    D25ProbabilityArtifact, D25ProbabilityBinding, ReadD25ProbabilityReceipt, StageD25Probability,
+    D25ProbabilityArtifact, D25ProbabilityBinding, ReadD25ProbabilityReceipt, PublishD25Probability, RecoverD25ProbabilityModel,
 )
 from trader.training.infra.d25.v1.probability import FitV1D25Probability
 from trader.training.domain.d25_assessment import D25ProbabilityReceipt
 from trader.training.infra.fitting_resources import ReserveTrainingFittingResources
 from trader.training.infra.history.history_training_input import HistoryTrainingInputSnapshot
-from trader.training.infra.implementation_identity import LaneTrainingImplementationIdentity, TrainingImplementationIdentity
-from trader.training.infra.d25.v1.fitting import FitLearnedRankHead, LearnedRankPartitions, RefitLearnedRankHead
-from trader.training.infra.d25.v1.models import (
-    LearnedRankMetadataHash, LearnedRankPredictor, PublishLearnedRankPair, ReadLearnedRankPair, RecoverLearnedRankPublication,
-)
+from trader.training.infra.implementation_identity import LaneTrainingImplementationIdentity
 from trader.training.infra.d25.v1.samples import (
-    BuildLearnedRankSamples, LearnedRankInputPort, LearnedRankMatrixRequest,
+    BuildLearnedRankSamples, CheckV1Cancellation, LearnedRankInputPort,
     LearnedRankSampleIndex, LearnedRankSampleStream,
 )
 from trader.training.infra.sample_cache import TemporaryTrainingSamples
-from trader.training.infra.ranking import CheckV1Cancellation
 
 
 def _training_identity(
@@ -65,7 +55,7 @@ def _training_identity(
     settings: V1TrainingSettings,
     compute_threads: int = TOMORROW_TRAINING_COMPUTE_THREADS,
     *,
-    strategies: tuple[Strategy, ...],
+    d25_target: PredictionTarget,
 ) -> str:
     return ContentHash((
         snapshot.training_input_hash, snapshot.source_identity_hash, snapshot.calendar_hash,
@@ -73,22 +63,21 @@ def _training_identity(
         snapshot.input_scope, snapshot.input_descriptor_hash, snapshot.listing_intervals,
         settings,
         compute_threads,
+        d25_target.identity,
         LEARNED_RANK_CONTRACT,
-        FINAL_FIT_CONTRACT,
-        LaneTrainingImplementationIdentity(Strategy.D25, "v1") if strategies == (Strategy.D25,)
-        else TrainingImplementationIdentity(),
-        (platform.python_version(), version("numpy"), version("lightgbm")),
+        LaneTrainingImplementationIdentity(Strategy.D25, "v1"),
+        (platform.python_version(), version("numpy")),
     ))
 
 
 def _training_source(
     source: LearnedRankInputPort, settings: V1TrainingSettings, compute_threads: int,
-    strategies: tuple[Strategy, ...],
+    strategies: tuple[Strategy, ...], d25_target: PredictionTarget,
 ) -> LearnedRankTrainingSource:
     snapshot = source.snapshot
     return LearnedRankTrainingSource(
         snapshot.snapshot_hash, snapshot.source_identity_hash, snapshot.calendar_hash, snapshot.source_cutoff,
-        snapshot.calendar.open_dates, _training_identity(snapshot, settings, compute_threads, strategies=strategies),
+        snapshot.calendar.open_dates, _training_identity(snapshot, settings, compute_threads, d25_target=d25_target),
         industry_snapshot=snapshot.industry_snapshot, strategies=strategies,
     )
 
@@ -99,15 +88,15 @@ def _operation_boundary() -> Iterator[None]:
         yield
     except (InterruptedError, learned_rank_training.LearnedRankTrainingOperationError):
         raise
-    except (OSError, RuntimeError, ValueError, sqlite3.Error, LightGBMError, np.linalg.LinAlgError) as exc:
+    except (OSError, RuntimeError, ValueError, sqlite3.Error, np.linalg.LinAlgError) as exc:
         known_reasons = {
             "learned_rank_calendar_insufficient",
             "learned_rank_sample_partition_empty",
             "learned_rank_training_rows_insufficient",
-            "learned_rank_validation_predictions_invalid",
-            "learned-rank prediction metrics are invalid",
-            "learned-rank head is invalid",
-            "learned-rank pair provenance is invalid",
+            "d25_probability_training_rows_insufficient",
+            "d25_probability_v1_dates_incomplete",
+            "d25_probability_calibration_labels_insufficient",
+            "probability_partition_requires_both_labels",
         }
         reason = str(exc)
         failure = reason if reason in known_reasons else type(exc).__name__
@@ -120,42 +109,29 @@ class _LearnedRankInspection:
     settings: V1TrainingSettings
     model_root: Path
     cancel_requested: Callable[[], bool] | None
-    d25_target: PredictionTarget | None = field(default=None, kw_only=True)
+    d25_target: PredictionTarget = field(kw_only=True)
 
     def check_cancelled(self) -> None:
         CheckV1Cancellation(self.cancel_requested)
 
-    def read_pair(self) -> LearnedRankFinalPair | None:
-        RecoverLearnedRankPublication(self.model_root, strategies=self.source.strategies)
-        try:
-            pair = ReadLearnedRankPair(self.model_root, strategies=self.source.strategies)
-        except InterruptedError:
-            raise
-        except (OSError, ValueError, LightGBMError):
-            return None
-        return pair
+    def binding(self, split: LearnedRankDateSplit) -> D25ProbabilityBinding:
+        source = self.source
+        return D25ProbabilityBinding(
+            target=self.d25_target, input_hash=source.training_input_hash,
+            training_contract_hash=ContentHash((LEARNED_RANK_CONTRACT, self.settings)),
+            source_cutoff=source.source_cutoff, label_cutoff=split.label_cutoff,
+            price_snapshot_hash=source.snapshot_hash, industry_content_hash=source.industry_snapshot.content_hash,
+            training_run_hash=source.identity_hash, industry_snapshot=source.industry_snapshot,
+        )
 
-    def validate_pair(self, pair: LearnedRankFinalPair) -> tuple[bool, D25ProbabilityReceipt | None]:
-        receipt = None
+    def read_probability(self, split: LearnedRankDateSplit) -> D25ProbabilityReceipt | None:
+        RecoverD25ProbabilityModel(self.model_root, "v1")
         try:
-            for head in pair.heads:
-                self.check_cancelled()
-                LearnedRankPredictor(head)
-                if head.strategy is Strategy.D25 and self.d25_target is not None:
-                    receipt = ReadD25ProbabilityReceipt(
-                        self.model_root / "v1", "v1", LEARNED_RANK_FEATURE_IDS,
-                        D25ProbabilityBinding(
-                            self.d25_target, head.content_hash, pair.training_input_hash,
-                            LearnedRankMetadataHash(pair.contract_hash, head.split, head.final_fit),
-                        ),
-                    )
-                    if receipt is None:
-                        return False, None
+            return ReadD25ProbabilityReceipt(self.model_root, "v1", self.binding(split))
         except InterruptedError:
             raise
-        except (OSError, ValueError, LightGBMError):
-            return False, None
-        return True, receipt
+        except (OSError, ValueError):
+            return None
 
 
 @dataclass(frozen=True)
@@ -175,8 +151,8 @@ class LearnedRankTrainingAdapter:
     compute_threads: int
     execution_options: TrainingExecutionOptions
     execution_observer: TrainingExecutionObserver | None
-    strategies: tuple[Strategy, ...] = (Strategy.TOMORROW, Strategy.D25)
-    d25_target: PredictionTarget | None = None
+    strategies: tuple[Strategy, ...]
+    d25_target: PredictionTarget
     clock: Callable[[], datetime] = UtcNow
 
     @contextmanager
@@ -192,7 +168,8 @@ class LearnedRankTrainingAdapter:
             RequireHistoryRepackIdle(self.history_root)
             input_source = self.input_factory()
             yield _PinnedLearnedRankSession(
-                _training_source(input_source, self.settings, self.compute_threads, self.strategies), self.settings,
+                _training_source(input_source, self.settings, self.compute_threads, self.strategies, self.d25_target),
+                self.settings,
                 self.model_root, self.cancel_requested, self, input_source, d25_target=self.d25_target,
             )
 
@@ -223,16 +200,11 @@ class _PinnedLearnedRankSession(_LearnedRankInspection):
         with TemporaryTrainingSamples(self.adapter.sample_root, "v1") as directory:
             yield _LearnedRankSamples(self, directory)
 
-    def publish_pair(self, pair: LearnedRankFinalPair) -> D25ProbabilityReceipt | None:
-        probability = self.fitted_models.d25_probability
-        if probability is None:
-            PublishLearnedRankPair(self.model_root, pair)
-            return None
-        identity = PublishLearnedRankPair(
-            self.model_root, pair, stage_d25=partial(StageD25Probability, artifact=probability),
-        )
-        assert identity is not None
-        return probability.receipt(identity)
+    def publish_probability(self) -> D25ProbabilityReceipt:
+        model = self.fitted_models.d25_probability
+        if model is None:
+            raise ValueError("d25_probability_not_fitted")
+        return model.receipt(PublishD25Probability(self.model_root, model))
 
 
 @dataclass(frozen=True)
@@ -253,10 +225,9 @@ class _LearnedRankSamples:
                     index,
                     history_sessions=plan.settings.history_sessions,
                     stream=LearnedRankSampleStream(adapter.progress, adapter.cancel_requested, adapter.aligned_rows),
-                    final_fit_plans=plan.final_fit_plans,
                     d25_target=adapter.d25_target,
                 )
-            coverage = index.coverage(plan.splits, final_fit_plans=plan.final_fit_plans)
+            coverage = index.coverage(plan.splits)
             dates = tuple(
                 requirement.observe(tuple(day for day in requirement.required_dates if day not in next(
                     item.missing_dates for item in coverage
@@ -283,65 +254,23 @@ class _LearnedRankSamples:
                 lambda: required_bytes,
                 self.session.check_cancelled,
                 memory_first=adapter.execution_options.memory_first,
-            ) as reservation,
+            ),
         ):
-            yield _LearnedRankFitter(
-                index,
-                self.directory,
-                adapter,
-                reservation.compute_threads,
-                self.session.source.training_input_hash,
-                self.session.fitted_models,
-            )
+            yield _LearnedRankFitter(index, self.directory, self.session)
 
 
 @dataclass(frozen=True)
 class _LearnedRankFitter:
     index: LearnedRankSampleIndex
     directory: Path
-    adapter: LearnedRankTrainingAdapter
-    compute_threads: int
-    training_input_hash: str
-    fitted_models: _LearnedRankFittedModels
+    session: _PinnedLearnedRankSession
 
-    def fit_diagnostic(self, strategy: Strategy, split: LearnedRankDateSplit) -> LearnedRankHead:
-        requests = tuple(
-            LearnedRankMatrixRequest(dates, strategy)
-            for dates in (split.fitting, split.early_stopping, split.calibration, split.validation)
+    def fit_probability(self, split: LearnedRankDateSplit) -> None:
+        adapter = self.session.adapter
+        self.session.fitted_models.d25_probability = FitV1D25Probability(
+            self.index, self.directory / "d25-probability", split, adapter.settings, self.session.binding(split),
+            cancel_requested=adapter.cancel_requested, clock=adapter.clock,
         )
-        with ExitStack() as resources:
-            matrices = self.index.read_matrices(
-                requests, self.directory / "matrices", resources, cancel_requested=self.adapter.cancel_requested,
-            )
-            return FitLearnedRankHead(
-                strategy, split, LearnedRankPartitions(*matrices), self.adapter.settings,
-                cancel_requested=self.adapter.cancel_requested, compute_threads=self.compute_threads,
-                progress=self.adapter.progress,
-            )
-
-    def refit(self, diagnostic: LearnedRankHead, plan: FinalFitDatePlan) -> LearnedRankFinalHead:
-        with ExitStack() as resources:
-            matrices = self.index.read_matrices(
-                (LearnedRankMatrixRequest(plan.fit_dates, diagnostic.strategy),),
-                self.directory / "matrices", resources, cancel_requested=self.adapter.cancel_requested,
-            )
-            final = RefitLearnedRankHead(
-                diagnostic, plan, matrices[0], self.adapter.settings,
-                compute_threads=self.compute_threads, cancel_requested=self.adapter.cancel_requested,
-            )
-        target = self.adapter.d25_target
-        if target is not None and final.strategy is Strategy.D25:
-            artifact = FitV1D25Probability(
-                self.index, self.directory / "d25-probability", diagnostic.split, self.adapter.settings,
-                D25ProbabilityBinding(
-                    target, final.content_hash, self.training_input_hash,
-                    LearnedRankMetadataHash(final.training_contract_hash, final.split, final.final_fit),
-                ),
-                cancel_requested=self.adapter.cancel_requested, clock=self.adapter.clock,
-            )
-            CheckV1Cancellation(self.adapter.cancel_requested)
-            self.fitted_models.d25_probability = artifact
-        return final
 
 
 def InspectV1Training(
@@ -351,25 +280,25 @@ def InspectV1Training(
     *,
     cancel_requested: Callable[[], bool] | None = None,
     compute_threads: int = TOMORROW_TRAINING_COMPUTE_THREADS,
-    strategies: tuple[Strategy, ...] = (Strategy.TOMORROW, Strategy.D25),
-    d25_target: PredictionTarget | None = None,
+    strategies: tuple[Strategy, ...] = (Strategy.D25,),
+    d25_target: PredictionTarget,
 ) -> learned_rank_training.V1TrainingResult | None:
-    """Validate the stored native pair against a pinned source and implementation."""
+    """Validate the stored Logistic model against a pinned source and implementation."""
     if type(compute_threads) is not int or compute_threads < 1:
         raise ValueError("training_cpu_request_invalid")
     CheckV1Cancellation(cancel_requested)
     return learned_rank_training.InspectLearnedRankTraining(_LearnedRankInspection(
-        _training_source(source, settings, compute_threads, strategies), settings, model_root, cancel_requested,
+        _training_source(source, settings, compute_threads, strategies, d25_target), settings, model_root, cancel_requested,
         d25_target=d25_target,
     ))
 
 
 def InspectV1TrainingDates(
-    source: LearnedRankInputPort, settings: V1TrainingSettings, *,
+    source: LearnedRankInputPort, settings: V1TrainingSettings, *, d25_target: PredictionTarget,
     compute_threads: int = TOMORROW_TRAINING_COMPUTE_THREADS,
-    strategies: tuple[Strategy, ...] = (Strategy.TOMORROW, Strategy.D25),
+    strategies: tuple[Strategy, ...] = (Strategy.D25,),
 ) -> learned_rank_training.V1TrainingResult | None:
-    identity = _training_source(source, settings, compute_threads, strategies)
+    identity = _training_source(source, settings, compute_threads, strategies, d25_target)
     try:
         plan = BuildLearnedRankTrainingPlan(identity, settings)
     except ValueError as exc:
@@ -401,14 +330,14 @@ def RunV1Training(
     compute_threads: int = TOMORROW_TRAINING_COMPUTE_THREADS,
     execution_options: TrainingExecutionOptions = BASELINE_EXECUTION_OPTIONS,
     execution_observer: TrainingExecutionObserver | None = None,
-    strategies: tuple[Strategy, ...] = (Strategy.TOMORROW, Strategy.D25),
-    d25_target: PredictionTarget | None = None,
+    strategies: tuple[Strategy, ...] = (Strategy.D25,),
+    d25_target: PredictionTarget,
     clock: Callable[[], datetime] = UtcNow,
 ) -> learned_rank_training.V1TrainingResult:
     """Hold the pinned source and all disposable resources for the application run."""
     if type(compute_threads) is not int or compute_threads < 1:
         raise ValueError("training_cpu_request_invalid")
-    if d25_target is not None and (d25_target.strategy is not Strategy.D25 or strategies != (Strategy.D25,)):
+    if d25_target.strategy is not Strategy.D25 or strategies != (Strategy.D25,):
         raise ValueError("d25_probability_requires_d25_head")
     return learned_rank_training.TrainLearnedRank(LearnedRankTrainingAdapter(
         input_factory, model_root, sample_root, sample_settings, history_root, settings,

@@ -31,7 +31,6 @@ def _report() -> TerminalHoldoutReport:
             market_state=("up", "down", "sideways")[day % 3],
             volatility_state=("low", "high")[day % 2],
             liquidity_state=("high", "low")[day % 2],
-            predicted_net_excess_return=0.01 + stock / 10000,
             ranking_score=(50.0 + stock) / 100.0 * 100.0, local_score=50.0 + stock,
             target_probability=(50.0 + stock) / 100.0,
             actual_net_excess_returns=(0.01, 0.007, 0.002),

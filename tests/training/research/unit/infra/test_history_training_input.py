@@ -47,6 +47,7 @@ from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.infra.sqlite_publication import PublishSQLiteFile
 from trader.recommendation.application.ports.market_data import MarketDataUnavailableError
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.infra.settings.models import HistoryPreloadSettings
 from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
@@ -62,10 +63,9 @@ from trader.training.infra.history.history_training_input import HistoryTraining
 from trader.training.infra.history.history_training_expectation import HistoryTrainingExpectation
 from trader.training.infra.history.training_maintenance_index import TrainingMaintenanceIndex
 from trader.training.infra.history.training_reminder_status import ReadTrainingReminderStatus
-from trader.training.infra.model_bundles.bundle_snapshot import PublishedHeadBundle
-from trader.training.infra.research.close_return.v2_contracts import V2_TRAINING_PROFILE
-from trader.training.infra.research.close_return.v3_contracts import V3_TRAINING_PROFILE
-from trader.training.domain.training_input_identity import BuildTrainingInputHash
+from tests.helpers.training.history_training_due import D25PublicationFixture
+from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
+from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 from trader.training.infra.tomorrow.training import OpenTomorrowHistoryInput
 
 NOW = datetime(2026, 9, 10, 20, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
@@ -390,7 +390,7 @@ def test_online_alignment_refuses_a_wholly_missing_source_day(tmp_path, prepared
         tuple(source.iter_windows(source.manifest(), sessions=3))
 
 
-def test_four_heads_persist_distinct_due_states_and_startup_only_reads_them(tmp_path, prepared_history, monkeypatch):
+def test_d25_heads_persist_distinct_due_states_and_startup_only_reads_them(tmp_path, prepared_history, monkeypatch):
     root = tmp_path / "history"
     dates = tuple(date(2026, 7, 12) + timedelta(days=offset) for offset in range(61))
     prepared_history(root, dates)
@@ -399,15 +399,13 @@ def test_four_heads_persist_distinct_due_states_and_startup_only_reads_them(tmp_
     published_bytes = catalog.read_bytes(), receipt.read_bytes()
     heads = EvaluateAllHistoryTrainingDue(root, tmp_path / "models", NOW, maintenance_path=tmp_path / "maintenance.sqlite3", load_expectation=HistoryTrainingExpectationFixture, sqlite_policy=SQLitePolicyFixture())
     assert {(head.profile_id, head.strategy) for head in heads} == {
-        (profile, strategy) for profile in ("v2", "v3") for strategy in (Strategy.TOMORROW, Strategy.D25)
+        (profile, Strategy.D25) for profile in ("v2", "v3")
     }
-    assert len({head.due.due_identity for head in heads}) == 4
+    assert len({head.due.due_identity for head in heads}) == 2
     assert all(head.due.training_due and head.failure == "missing" for head in heads)
     assert (tmp_path / "maintenance.sqlite3").is_file()
     assert (catalog.read_bytes(), receipt.read_bytes()) == published_bytes
-    for profile in ("v2", "v3"):
-        pair = [head for head in heads if head.profile_id == profile]
-        assert pair[0].due.current_label_cutoff > pair[1].due.current_label_cutoff
+    assert all(head.due.current_label_cutoff == dates[-6] for head in heads)
     monkeypatch.setattr(
         TrainingMaintenanceIndex, "save_due_state", lambda *args: pytest.fail("startup must never save due state")
     )
@@ -451,7 +449,7 @@ def test_startup_without_a_maintenance_database_preserves_history_and_creates_no
         root, NOW, maintenance_path=maintenance_path, sqlite_policy=SQLitePolicyFixture(),
     )
 
-    assert len(projection.status()) == 4
+    assert len(projection.status()) == 2
     assert all(head.due is not None and head.due.training_due for head in projection.status())
     assert reminder.reason == "history_due_state_unavailable"
     assert not maintenance_path.parent.exists()
@@ -464,7 +462,7 @@ def test_corrupt_model_keeps_valid_history_trainable_and_exposes_retraining_due(
     root = tmp_path / "history"
     dates = tuple(date(2026, 7, 12) + timedelta(days=offset) for offset in range(61))
     prepared_history(root, dates)
-    for profile in (V2_TRAINING_PROFILE, V3_TRAINING_PROFILE):
+    for profile in (V2_D25_PROFILE, V3_D25_PROFILE):
         head = tmp_path / "models" / profile.output_directory / profile.heads[0].directory_name
         head.mkdir(parents=True)
         (head / "model.json").write_text("{broken")
@@ -483,7 +481,7 @@ def test_corrupt_model_keeps_valid_history_trainable_and_exposes_retraining_due(
     assert result.state == "already_current"
     assert result.published
     heads = EvaluateAllHistoryTrainingDue(root, tmp_path / "models", NOW, maintenance_path=tmp_path / "maintenance.sqlite3", load_expectation=HistoryTrainingExpectationFixture, sqlite_policy=SQLitePolicyFixture())
-    assert len(heads) == 4
+    assert len(heads) == 2
     assert all(head.failure == "corrupt" and head.due.training_due for head in heads)
     projection = PublishedTrainingState(root, tmp_path / "models", (), maintenance_path=tmp_path / "maintenance.sqlite3", owned_profile="v3", load_expectation=HistoryTrainingExpectationFixture, wall_clock=lambda: NOW, sqlite_policy=SQLitePolicyFixture())
     projection.initialize()
@@ -699,12 +697,12 @@ def test_training_due_uses_the_published_snapshot_label_cutoff_and_marks_initial
     tmp_path: Path, prepared_history
 ) -> None:
     history_root = tmp_path / "history"
-    dates = (date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10))
+    dates = tuple(date(2026, 9, day) for day in range(1, 11))
     prepared_history(history_root, dates)
 
     evaluation = EvaluateHistoryTrainingDue(
         HistoryTrainingDueQuery(
-            history_root, tmp_path / "train", NOW, V3_TRAINING_PROFILE,
+            history_root, tmp_path / "train", NOW, V3_D25_PROFILE,
             maintenance_path=tmp_path / "maintenance.sqlite3",
             industry_snapshot=CurrentIndustrySnapshotFixture(("600001",), observed_at=NOW),
             expected_training_contract_hash="9" * 64,
@@ -713,7 +711,7 @@ def test_training_due_uses_the_published_snapshot_label_cutoff_and_marks_initial
 
     assert evaluation is not None
     assert evaluation.state.reason == "initial_training_required"
-    assert evaluation.state.current_label_cutoff == dates[-2]
+    assert evaluation.state.current_label_cutoff == dates[-6]
     assert evaluation.state.training_due is True
 
 
@@ -721,7 +719,7 @@ def test_training_due_expands_revision_cache_invalidation_to_the_selected_profil
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prepared_history
 ) -> None:
     history_root = tmp_path / "history"
-    dates = (date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10))
+    dates = tuple(date(2026, 9, day) for day in range(1, 11))
     prepared_history(history_root, dates)
     observed_dependency_sessions: list[int] = []
 
@@ -742,7 +740,7 @@ def test_training_due_expands_revision_cache_invalidation_to_the_selected_profil
 
     evaluation = EvaluateHistoryTrainingDue(
         HistoryTrainingDueQuery(
-            history_root, tmp_path / "train", NOW, V2_TRAINING_PROFILE,
+            history_root, tmp_path / "train", NOW, V2_D25_PROFILE,
             maintenance_path=tmp_path / "maintenance.sqlite3",
             industry_snapshot=CurrentIndustrySnapshotFixture(("600001",), observed_at=NOW),
             expected_training_contract_hash="9" * 64,
@@ -760,31 +758,18 @@ def test_normal_new_label_day_keeps_cadence_instead_of_forcing_snapshot_rebind(
     history_root = tmp_path / "history"
     configuration = HistorySyncConfiguration(
         history_root,
-        sessions=3,
+        sessions=9,
         reread_sessions=2,
         minimum_free_bytes=0,
         reference_root=(history_root).parent / "reference",
     )
-    first_dates = (date(2026, 9, 7), date(2026, 9, 8), date(2026, 9, 9))
+    first_dates = tuple(date(2026, 9, day) for day in range(1, 10))
     RunHistoryFixture(configuration, _Supplier(first_dates), clock=lambda: NOW)
     baseline = HistoryControlIndex(history_root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot
     assert baseline is not None
     contract_hash = "9" * 64
     industry = CurrentIndustrySnapshotFixture(("600001",), observed_at=NOW)
-    bundle = PublishedHeadBundle(
-        tmp_path / "train/tomorrow-v3/model.json",
-        Strategy.TOMORROW,
-        BuildTrainingInputHash(baseline.content_hash, industry.content_hash),
-        baseline.source_identity_hash,
-        baseline.label_cutoff,
-        contract_hash,
-        "a" * 64,
-        "b" * 64,
-        "c" * 64,
-        "d" * 64,
-        "e" * 64,
-        price_snapshot_hash=baseline.content_hash,
-    )
+    bundle = D25PublicationFixture(baseline.content_hash, industry, baseline.data_cutoff, first_dates[-6])
     later_dates = (*first_dates, date(2026, 9, 10))
     RunHistoryFixture(configuration, _Supplier(later_dates), clock=lambda: NOW)
     monkeypatch.setattr(due_module, "_current_bundle", lambda _root, _profile, _strategy: (bundle, False))
@@ -797,7 +782,7 @@ def test_normal_new_label_day_keeps_cadence_instead_of_forcing_snapshot_rebind(
     with monkeypatch.context() as only_metadata:
         only_metadata.setattr(due_module, "HistorySnapshotReader", lambda *_args, **_kwargs: pytest.fail("refresh must not scan prices"))
         projection.initialize()
-    pending = next(item for item in projection.status() if item.profile_id == "v3" and item.strategy is Strategy.TOMORROW)
+    pending = next(item for item in projection.status() if item.profile_id == "v3" and item.strategy is Strategy.D25)
     assert pending.due is None and pending.failure == "training_due_unavailable"
 
     evaluation = EvaluateHistoryTrainingDue(
@@ -805,7 +790,7 @@ def test_normal_new_label_day_keeps_cadence_instead_of_forcing_snapshot_rebind(
             history_root,
             tmp_path / "train",
             NOW,
-            V3_TRAINING_PROFILE,
+            V3_D25_PROFILE,
             maintenance_path=tmp_path / "maintenance.sqlite3",
             expected_training_contract_hash=contract_hash,
             industry_snapshot=industry,
@@ -819,7 +804,7 @@ def test_normal_new_label_day_keeps_cadence_instead_of_forcing_snapshot_rebind(
     with monkeypatch.context() as only_metadata:
         only_metadata.setattr(due_module, "HistorySnapshotReader", lambda *_args, **_kwargs: pytest.fail("refresh must not scan prices"))
         projection.refresh()
-    refreshed = next(item for item in projection.status() if item.profile_id == "v3" and item.strategy is Strategy.TOMORROW)
+    refreshed = next(item for item in projection.status() if item.profile_id == "v3" and item.strategy is Strategy.D25)
     assert refreshed.due == evaluation.state
 
 
@@ -832,21 +817,15 @@ def test_training_due_binds_current_industry_semantics_and_expected_contract(
     tmp_path, monkeypatch, prepared_history, change, reason,
 ):
     root = tmp_path / "history"
-    dates = (date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10))
+    dates = tuple(date(2026, 9, day) for day in range(1, 11))
     prepared_history(root, dates)
     baseline = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot
     industry = CurrentIndustrySnapshotFixture(("600001",), observed_at=NOW)
     contract_hash = "9" * 64
-    bundle = PublishedHeadBundle(
-        tmp_path / "train/model.json", Strategy.TOMORROW,
-        BuildTrainingInputHash(baseline.content_hash, industry.content_hash),
-        baseline.source_identity_hash, baseline.label_cutoff, contract_hash,
-        "a" * 64, "b" * 64, "c" * 64, "d" * 64, "e" * 64,
-        price_snapshot_hash=baseline.content_hash,
-    )
+    bundle = D25PublicationFixture(baseline.content_hash, industry, baseline.data_cutoff, dates[-6])
     monkeypatch.setattr(due_module, "_current_bundle", lambda *_args: (bundle, False))
     before = HistoryTrainingDueQuery(
-        root, tmp_path / "train", NOW, V3_TRAINING_PROFILE,
+        root, tmp_path / "train", NOW, V3_D25_PROFILE,
         maintenance_path=tmp_path / "maintenance.sqlite3",
         industry_snapshot=industry, expected_training_contract_hash=contract_hash,
     )
@@ -864,7 +843,7 @@ def test_training_due_binds_current_industry_semantics_and_expected_contract(
         contract_hash = "8" * 64
     monkeypatch.setattr(due_module, "_inspect_profile", lambda _root, profile: ((bundle,), None) if profile.profile_id == "v3" else ((), "missing"))
     expectation = HistoryTrainingExpectation(
-        industry, ((Strategy.TOMORROW, contract_hash), (Strategy.D25, contract_hash)),
+        industry, ((Strategy.D25, contract_hash),),
     )
     projection = PublishedTrainingState(
         root, tmp_path / "train", (), owned_profile="v3",
@@ -875,7 +854,7 @@ def test_training_due_binds_current_industry_semantics_and_expected_contract(
     with monkeypatch.context() as only_metadata:
         only_metadata.setattr(due_module, "HistorySnapshotReader", lambda *_args, **_kwargs: pytest.fail("startup must not scan prices"))
         projection.initialize()
-    projected = next(item for item in projection.status() if item.profile_id == "v3" and item.strategy is Strategy.TOMORROW)
+    projected = next(item for item in projection.status() if item.profile_id == "v3" and item.strategy is Strategy.D25)
     assert projected.due.reason == reason
     current = EvaluateHistoryTrainingDue(
         replace(before, observed_at=NOW + timedelta(hours=2), industry_snapshot=industry,
@@ -887,6 +866,32 @@ def test_training_due_binds_current_industry_semantics_and_expected_contract(
     assert current.state.input_revision is (change == "industry")
     assert (current.state.due_identity == previous.state.due_identity) is (change in {"refresh", "outside_universe"})
     assert not current.revised_dates and not current.invalidated_cache_dates
+
+
+def test_selected_d25_maintenance_excludes_an_old_target_after_failed_retraining(tmp_path, prepared_history, monkeypatch):
+    root = tmp_path / "history"
+    dates = tuple(date(2026, 9, day) for day in range(1, 11))
+    prepared_history(root, dates)
+    policy = SQLitePolicyFixture()
+    snapshot = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=policy).load_state().published_snapshot
+    industry = CurrentIndustrySnapshotFixture(("600001",), observed_at=NOW)
+    old = D25PublicationFixture(snapshot.content_hash, industry, snapshot.data_cutoff, dates[-6])
+    monkeypatch.setattr(due_module, "_inspect_profile", lambda *_args: ((old,), None))
+
+    def observe(target):
+        status, = EvaluateAllHistoryTrainingDue(
+            root, tmp_path / "models", NOW, selected_profile=V3_D25_PROFILE, selected_target=target,
+            maintenance_path=tmp_path / "maintenance.sqlite3", load_expectation=HistoryTrainingExpectationFixture,
+            sqlite_policy=policy,
+        )
+        return status
+
+    previous = observe(old.binding.target)
+    assert previous.disk == old.identity and previous.due.reason == "not_due"
+    changed = observe(PredictionTarget(Strategy.D25, 200))
+    assert changed.disk is None and changed.publication_observation_failure == "d25_probability_target_mismatch"
+    assert changed.due.training_due and changed.due.baseline_label_cutoff is None
+    assert observe(old.binding.target) == previous
 
 
 def test_missing_expected_inputs_are_unknown_without_forcing_a_training_due(tmp_path):
@@ -903,7 +908,7 @@ def test_missing_expected_inputs_are_unknown_without_forcing_a_training_due(tmp_
 
 def test_due_identity_includes_the_old_training_population_industry_projection(tmp_path, prepared_history, monkeypatch):
     root = tmp_path / "history"
-    dates = (date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10))
+    dates = tuple(date(2026, 9, day) for day in range(1, 11))
     prepared_history(root, dates)
     control = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
     state = control.load_state()
@@ -923,16 +928,10 @@ def test_due_identity_includes_the_old_training_population_industry_projection(t
     monkeypatch.setattr(HistoryControlIndex, "load_published_state", lambda _self: published)
     monkeypatch.setattr(due_module, "_revised_dates_since_bundle", lambda *_args, **_kwargs: ())
     industry = CurrentIndustrySnapshotFixture(("600001", "600002"), observed_at=NOW)
-    bundle = PublishedHeadBundle(
-        tmp_path / "train/model.json", Strategy.TOMORROW,
-        BuildTrainingInputHash(baseline.content_hash, industry.content_hash),
-        baseline.source_identity_hash, baseline.label_cutoff, "9" * 64,
-        "a" * 64, "b" * 64, "c" * 64, "d" * 64, "e" * 64,
-        price_snapshot_hash=baseline.content_hash,
-    )
+    bundle = D25PublicationFixture(baseline.content_hash, industry, baseline.data_cutoff, dates[-6])
     monkeypatch.setattr(due_module, "_current_bundle", lambda *_args: (bundle, False))
     query = HistoryTrainingDueQuery(
-        root, tmp_path / "train", NOW, V3_TRAINING_PROFILE,
+        root, tmp_path / "train", NOW, V3_D25_PROFILE,
         maintenance_path=tmp_path / "maintenance.sqlite3",
         industry_snapshot=industry, expected_training_contract_hash="9" * 64,
     )
@@ -942,7 +941,7 @@ def test_due_identity_includes_the_old_training_population_industry_projection(t
         ("600001", "600002"), sectors=(("J66", "货币金融服务"), ("I65", "软件和信息技术服务业")), observed_at=NOW,
     )
     assert changed.project(("600001",)).content_hash == industry.project(("600001",)).content_hash
-    expectation = HistoryTrainingExpectation(changed, ((Strategy.TOMORROW, "9" * 64), (Strategy.D25, "9" * 64)))
+    expectation = HistoryTrainingExpectation(changed, ((Strategy.D25, "9" * 64),))
     monkeypatch.setattr(due_module, "_inspect_profile", lambda _root, profile: ((bundle,), None) if profile.profile_id == "v3" else ((), "missing"))
     projection = PublishedTrainingState(
         root, tmp_path / "train", (), owned_profile="v3", load_expectation=lambda _profile, _at: expectation,
@@ -952,7 +951,7 @@ def test_due_identity_includes_the_old_training_population_industry_projection(t
     with monkeypatch.context() as only_metadata:
         only_metadata.setattr(due_module, "HistorySnapshotReader", lambda *_args, **_kwargs: pytest.fail("startup must not scan prices"))
         projection.initialize()
-    projected = next(item for item in projection.status() if item.profile_id == "v3" and item.strategy is Strategy.TOMORROW)
+    projected = next(item for item in projection.status() if item.profile_id == "v3" and item.strategy is Strategy.D25)
     assert projected.due.reason == "input_revision_due"
     current_due = EvaluateHistoryTrainingDue(replace(query, industry_snapshot=changed), sqlite_policy=SQLitePolicyFixture())
     assert current_due.state.reason == "input_revision_due"

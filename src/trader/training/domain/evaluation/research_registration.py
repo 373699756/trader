@@ -24,8 +24,8 @@ from trader.recommendation.domain.scoring.profile_identity import (
 _HASH = re.compile(r"[0-9a-f]{64}")
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,95}")
 ResearchStrategy = Literal["tomorrow", "d25"]
-ResearchComponentRole = Literal["target_probability", "utility"]
-ResearchModelFamily = Literal["lambdarank", "lightgbm", "logistic", "ridge", "tcn"]
+ResearchComponentRole = Literal["target_probability"]
+ResearchModelFamily = Literal["lambdarank", "lightgbm", "logistic", "tcn"]
 
 
 class ResearchNotReadyError(ValueError):
@@ -59,8 +59,8 @@ class ResearchModelComponent:
     epochs: int
 
     def __post_init__(self) -> None:
-        if self.role not in {"target_probability", "utility"} or self.family not in {
-            "lambdarank", "lightgbm", "logistic", "ridge", "tcn",
+        if self.role != "target_probability" or self.family not in {
+            "lambdarank", "lightgbm", "logistic", "tcn",
         }:
             raise ValueError("research_model_component_invalid")
         if any(_HASH.fullmatch(value) is None for value in (self.model_hash, self.training_hash, self.feature_hash)):
@@ -78,18 +78,7 @@ def ValidateResearchComponents(
     if strategy not in {"tomorrow", "d25"} or profile_id not in SCORING_PROFILE_IDS:
         raise ValueError("research_profile_components_mismatch")
     probability_families = {"v1": "logistic", "v2": "lightgbm", "v3": "lambdarank", "v5": "tcn"}
-    expected: tuple[tuple[str, str], ...] = (
-        ("target_probability", probability_families[profile_id]),
-    )
-    d25_utility = {
-        "v1": (("utility", "ridge"),),
-        "v2": (("utility", "lightgbm"),),
-        "v3": (("utility", "ridge"),),
-        "v5": (("utility", "tcn"),),
-    }
-    if strategy == "d25":
-        expected += d25_utility[profile_id]
-    if tuple((item.role, item.family) for item in components) != expected:
+    if len(components) != 1 or components[0].family != probability_families[profile_id]:
         raise ValueError("research_profile_components_mismatch")
 
 
@@ -152,17 +141,16 @@ class CandidateResearchRegistration:
             ValidateResearchComponents(self.strategy, self.profile_id, self.control_components)
 
     def _validate_probability_control(self) -> None:
-        """Compare the two event algorithms with the same inputs and independent utility model."""
-        if self.strategy != "d25" or self.profile_id not in {"v1", "v3"} or len(self.control_components) != 2:
+        """Compare two single event models with the same input features."""
+        if self.strategy != "d25" or self.profile_id not in {"v1", "v3"} or len(self.control_components) != 1:
             raise ValueError("research_probability_control_mismatch")
-        candidate, utility = self.candidate_components
-        control, control_utility = self.control_components
+        candidate, = self.candidate_components
+        control, = self.control_components
         if (
             control.role != "target_probability"
             or control.family != ("lambdarank" if self.profile_id == "v1" else "logistic")
             or control.feature_hash != candidate.feature_hash
             or control.model_hash == candidate.model_hash
-            or control_utility != utility
         ):
             raise ValueError("research_probability_control_mismatch")
 

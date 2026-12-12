@@ -22,7 +22,6 @@ import pytest
 from scripts.core.projections import BuildReport
 from scripts.training.jobs import training_alignment
 from scripts.core.contracts import DiagnosticResult
-from scripts.training.models.model_fingerprints import BuildModelFingerprints
 from scripts.training.jobs.training_performance import SummarizeTrainingBenchmark
 from scripts.training.jobs.training_performance import TrainingReuseFailures
 from scripts.training.jobs.training_performance import TrainingSampleReuseFailures
@@ -252,38 +251,6 @@ def test_checkout_comparison_rejects_incomplete_or_different_results(change):
     assert all(value is None for value in summary["candidate_ratio_vs_best_baseline"].values())
 
 
-def test_model_numeric_fingerprints_include_components_and_metrics_but_not_identity(tmp_path):
-    from tests.helpers.training.scripts.training_model_fingerprints import FitFingerprintModels
-
-    rank_model = FitFingerprintModels("v1").two_threads
-    root = tmp_path / "v1" / "d25"
-    root.mkdir(parents=True)
-    model = {"components": {"ridge_coefficients": [0.1, 0.2], "rank_model": rank_model}, "content_hash": "old-source"}
-    metadata = {
-        "training_input": {"final_fit": {}}, "content_hash": "old-source",
-        "validation_report": {
-            "validation": {"mean_absolute_error": 0.01}, "diagnostic_head": deepcopy(model["components"]),
-        },
-    }
-    event_values = {("v1", "d25"): {"weights": [0.1, 0.2]}}
-    document = {"utility": model, "probability": None}
-    (root / "model.json").write_text(json.dumps(document))
-    (root / "metadata.json").write_text(json.dumps(metadata))
-    first = BuildModelFingerprints(tmp_path, ("v1",), event_values, d25_only=True)
-    model["content_hash"] = metadata["content_hash"] = "new-source"
-    (root / "model.json").write_text(json.dumps(document))
-    (root / "metadata.json").write_text(json.dumps(metadata))
-    assert BuildModelFingerprints(tmp_path, ("v1",), event_values, d25_only=True) == first
-    model["components"]["ridge_coefficients"][0] = 0.3
-    (root / "model.json").write_text(json.dumps(document))
-    assert BuildModelFingerprints(tmp_path, ("v1",), event_values, d25_only=True) != first
-    model["components"]["ridge_coefficients"][0] = 0.1
-    metadata["validation_report"]["validation"]["mean_absolute_error"] = 0.02
-    (root / "model.json").write_text(json.dumps(document))
-    (root / "metadata.json").write_text(json.dumps(metadata))
-    assert BuildModelFingerprints(tmp_path, ("v1",), event_values, d25_only=True) != first
-
-
 @pytest.mark.parametrize("initial_complete", (True, False))
 @pytest.mark.parametrize("reused,require_reuse", ((True, True), (False, True), (False, False)))
 def test_alignment_repeats_complete_training_in_the_same_workspace(tmp_path, monkeypatch, initial_complete, reused, require_reuse):
@@ -350,7 +317,7 @@ def test_alignment_repeats_complete_training_in_the_same_workspace(tmp_path, mon
     "wrong_execution_profiles", "malformed_execution_profiles", "not_reused", "boolean_reused",
     "missing_profile", "duplicate_head", "changed_model", "changed_input", "failed_profile", "failed_head",
     "tomorrow_model", "tomorrow_diagnostic_changed", "tomorrow_diagnostic_hidden", "tomorrow_reuse_unverified", "tomorrow_fake_report",
-    "d25_wrong_probability", "d25_wrong_scoring_identity",
+    "d25_wrong_probability", "d25_wrong_readback_identity",
 ))
 def test_comparison_rejects_false_reuse_even_when_child_claims_passed(checkout, change):
     results = list(deepcopy(_checkout_results() if checkout else _serial_results()))
@@ -397,8 +364,8 @@ def test_comparison_rejects_false_reuse_even_when_child_claims_passed(checkout, 
         execution["tomorrow_probability"][0]["reused"] = False
     elif change == "d25_wrong_probability":
         profile["heads"][0]["probability_model_hash"] = "f" * 64
-    elif change == "d25_wrong_scoring_identity":
-        profile["heads"][0]["scoring_model_hash"] = "f" * 64
+    elif change == "d25_wrong_readback_identity":
+        next(item for item in repeat["artifacts"] if item["strategy"] == "d25")["model_hash"] = "f" * 64
     elif change == "tomorrow_fake_report":
         next(item for item in repeat["artifacts"] if item["strategy"] == "tomorrow")["report_hash"] = "f" * 64
     else:
@@ -586,7 +553,7 @@ def test_sample_preparation_uses_real_engine_retention_then_normal_refit_clears_
     monkeypatch.setattr("trader.training.entrypoints.selected_training.EvaluateAllHistoryTrainingDue", lambda *_a, **_kw: ())
     runtime = LoadRuntimeSettings(project / "config/runtime.json")
     work = tmp_path / "work"
-    fitter = engine.FitIndustryModels
+    fitter = engine.FitD25Probability
     industry = history.snapshot.industry_snapshot
     initial = training_alignment.MeasureTrainingRun(runtime, history.history_root, work, ("v3",), industry_snapshot=industry)
     assert initial["complete"]
@@ -597,7 +564,7 @@ def test_sample_preparation_uses_real_engine_retention_then_normal_refit_clears_
     assert result["preparation"]["exit_code"] == 1
     assert result["preparation"]["fit_entry_counts"] == {"v3": 1}
     assert result["preparation"]["model_files_created"] == 0
-    assert engine.FitIndustryModels is fitter
+    assert engine.FitD25Probability is fitter
     assert (work / "sample-preparation/samples/v3/complete.json").is_file() is (transfer == "copy")
     assert result["run"]["execution"]["history_scan_passes"] == 0
     assert result["run"]["execution"]["strategy"] == result["preparation"]["execution"]["strategy"] == "d25"
@@ -647,14 +614,14 @@ def test_cache_transfer_admission_rejects_unknown_json_values_without_crashing(t
 def test_sample_preparation_restores_fitter_when_execution_raises(tmp_path, monkeypatch):
     from trader.training.infra import engine
 
-    fitter = engine.FitIndustryModels
+    fitter = engine.FitD25Probability
 
     def interrupt(*_args, **_kwargs):
-        assert engine.FitIndustryModels is not fitter
+        assert engine.FitD25Probability is not fitter
         raise InterruptedError("fixture")
 
     monkeypatch.setattr("trader.bootstrap.ExecuteSelectedTraining", interrupt)
     with pytest.raises(InterruptedError, match="fixture"):
         training_alignment.MeasureSamplePreparation(None, tmp_path / "history", tmp_path / "prepare", ("v3",),
                                                 industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)))
-    assert engine.FitIndustryModels is fitter
+    assert engine.FitD25Probability is fitter

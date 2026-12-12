@@ -38,7 +38,7 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.infra.progress_format import DisplayWidth
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.memory_admission import TrainingMemoryBudget
-from trader.training.infra.research.close_return.selection import CloseReturnResearchMode
+
 from trader.training.infra.selected_training import SelectedTrainingAdapter
 
 
@@ -144,28 +144,33 @@ def test_selected_profiles_share_one_layout_and_report_brief_date_gaps_with_comp
 
     required = tuple(date(2026, 10, 1) + timedelta(days=index) for index in range(10))
     coverage = TrainingDateCoverage(
-        Strategy.TOMORROW, "final_fitting", "sample_index", date(2026, 11, 6), date(2026, 11, 5),
+        Strategy.D25, "fitting", "sample_index", date(2026, 11, 6), date(2026, 11, 5),
         required, required[:1],
     )
     v1 = V1TrainingResult(
         "blocked", "fixture", "a" * 64, 0, failure_reasons=("coverage_insufficient",), date_coverage=(coverage,),
     )
     head = HeadTrainingResult(
-        Strategy.TOMORROW, "blocked", "complete_manifest", "fixture", "a" * 64,
+        Strategy.D25, "blocked", "complete_manifest", "fixture", "a" * 64,
         1, 1, "", "", 0, 0, 0, ("coverage_insufficient",), date_coverage=(coverage,),
     )
     standard = TrainingRunResult("fixture", "a" * 64, 0, (head,))
+    target = PredictionTarget(Strategy.D25, 200)
 
     def train(operations, _executor):
         outcomes = (SelectedTrainingOutcome("v1", v1), SelectedTrainingOutcome("v3", standard))
         for outcome in outcomes:
             operations.request.on_outcome(outcome)
-        return SelectedTrainingRun(outcomes, 0, 0)
+        return SelectedTrainingRun(outcomes, 0, 0, d25_targets=(("v3", target),))
+
+    def maintenance(*_args, selected_profile, selected_target, **_options):
+        assert selected_profile.profile_id == "v3" and selected_target == target
+        return ()
 
     monkeypatch.setattr(selected_training, "ReadTrainingProgressLayout", layout)
     monkeypatch.setattr(selected_training, "TrainingProgressPrinter", output)
     monkeypatch.setattr(selected_training, "TrainSelectedProfiles", train)
-    monkeypatch.setattr(selected_training, "EvaluateAllHistoryTrainingDue", lambda *_args, **_options: ())
+    monkeypatch.setattr(selected_training, "EvaluateAllHistoryTrainingDue", maintenance)
     pool = BoundedExecutor(worker_count=2, queue_capacity=0, thread_name_prefix="selected-layout-fixture")
     try:
         code = selected_training.RunSelectedTraining(
@@ -175,10 +180,10 @@ def test_selected_profiles_share_one_layout_and_report_brief_date_gaps_with_comp
             fanout_settings=resources.fanout, sample_settings=TrainingSampleSettingsFixture(),
             paths=TrainingLocations(tmp_path / "history", tmp_path / "models", tmp_path / "samples", tmp_path / "maintenance.sqlite3"),
             sqlite_policy=SQLitePolicyFixture(), terminal_columns=terminal_columns,
-            load_expectation=HistoryTrainingExpectationFixture,
+            strategy=Strategy.D25, load_expectation=HistoryTrainingExpectationFixture,
             prepare_training=lambda request: SelectedTrainingAdapter(
                 request, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _at: _CURRENT_INDUSTRY,
-                clock=lambda: _CURRENT_INDUSTRY.observed_at, prediction_targets=CloseReturnResearchMode.BOTH_HEADS,
+                clock=lambda: _CURRENT_INDUSTRY.observed_at, prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path),
             ),
         )
         captured = capsys.readouterr()
@@ -186,12 +191,13 @@ def test_selected_profiles_share_one_layout_and_report_brief_date_gaps_with_comp
         assert len(layouts) == 3 and all(value is layouts[0] for value in layouts)
         assert all(DisplayWidth(line) <= (terminal_columns or 96) for line in captured.err.splitlines())
         text = "".join(line.strip() for line in captured.err.splitlines())
-        assert text.count("明日·最终拟合 有效1/10日") == 2
+        assert text.count("D25·诊断拟合 有效1/10日") == 2
         assert "拟合2026-10-01至2026-10-10" in text
         assert "2026-10-08" not in text
         reports = ReadJsonReports(captured.out)
         assert reports[0]["date_coverage"][0]["missing_dates"] == [day.isoformat() for day in required[1:]]
         assert reports[1]["heads"][0]["date_coverage"] == reports[0]["date_coverage"]
+        assert reports[1]["maintenance"] == [] and reports[1]["d25_target"]["identity"] == target.identity
     finally:
         pool.stop(wait=True, cancel_futures=True, deadline=ShutdownDeadline.start(2))
 
@@ -290,8 +296,8 @@ def test_final_result_follows_shutdown_and_preserves_training_outcome(tmp_path, 
             cpu_budget=TrainingCpuBudget(2, settings=resources.cpu), fanout_settings=resources.fanout,
             sample_settings=TrainingSampleSettingsFixture(), paths=TrainingLocations(tmp_path / "history", tmp_path / "models", tmp_path / "samples", tmp_path / "maintenance.sqlite3"),
             sqlite_policy=SQLitePolicyFixture(),
-            load_expectation=HistoryTrainingExpectationFixture,
-            prepare_training=lambda request: SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at),
+            strategy=Strategy.D25, load_expectation=HistoryTrainingExpectationFixture,
+            prepare_training=lambda request: SelectedTrainingAdapter(request, prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path), sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at),
         )
         reports = ReadJsonReports("".join(before_shutdown) + capsys.readouterr().out)
         summary = reports[-1]
@@ -372,8 +378,8 @@ def test_returned_run_keeps_training_status_when_progress_cleanup_fails(tmp_path
             cpu_budget=TrainingCpuBudget(2, settings=resources.cpu), fanout_settings=resources.fanout,
             sample_settings=TrainingSampleSettingsFixture(), paths=TrainingLocations(tmp_path / "history", tmp_path / "models", tmp_path / "samples", tmp_path / "maintenance.sqlite3"),
             sqlite_policy=SQLitePolicyFixture(),
-            load_expectation=HistoryTrainingExpectationFixture,
-            prepare_training=lambda request: SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at),
+            strategy=Strategy.D25, load_expectation=HistoryTrainingExpectationFixture,
+            prepare_training=lambda request: SelectedTrainingAdapter(request, prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path), sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at),
         )
         reports = ReadJsonReports(capsys.readouterr().out)
         summary = reports[-1]

@@ -292,7 +292,7 @@ def test_real_sample_profiler_preserves_all_four_numeric_results_and_is_opt_in(t
     assert measured["models_trained"] == 0 and not measured["shared_training_job"]
     assert any(row["source"] == "checkout" for row in profile["top_functions"])
     assert all(
-        row["function"] not in {"LoadProfileTrainingSettings", "_project_function_profile"}
+        row["function"] not in {"LoadD25TrainingSettings", "_project_function_profile"}
         for row in profile["top_functions"]
     )
 

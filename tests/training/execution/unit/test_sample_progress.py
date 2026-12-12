@@ -22,9 +22,11 @@ from trader.training.domain.production_diagnostic_dates import BuildProductionDi
 from trader.training.domain.v1.learned_rank import BuildLearnedRankDateSplit
 from trader.training.entrypoints.training_progress import TrainingProgressPrinter
 from trader.training.infra.d25.v1.samples import BuildLearnedRankSamples, LearnedRankSampleIndex, LearnedRankSampleStream
-from trader.training.infra.research.close_return.v2_contracts import V2_TRAINING_PROFILE
-from trader.training.infra.research.close_return.v3_contracts import V3_TRAINING_PROFILE
-from trader.training.infra.research.close_return.v5_contracts import V5_TRAINING_PROFILE
+from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
+from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
+from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.publication.models import Strategy
 from trader.training.infra.sample_builder import BuildTrainingSamples, TrainingSampleBuildRequest
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex
 from trader.training.infra.sample_progress import TrainingSampleProgressTracker
@@ -51,7 +53,7 @@ def test_rows_within_one_day_do_not_finish_it_and_missing_days_never_become_comp
     assert tracker.snapshot().phase == "generation"
 
 
-@pytest.mark.parametrize("profile", (V2_TRAINING_PROFILE, V3_TRAINING_PROFILE, V5_TRAINING_PROFILE))
+@pytest.mark.parametrize("profile", (V2_D25_PROFILE, V3_D25_PROFILE, V5_D25_PROFILE))
 @pytest.mark.parametrize("failure", (None, InterruptedError, ValueError))
 def test_standard_builders_report_all_input_and_zero_sample_causes_without_false_completion(profile, failure):
     history = _History()
@@ -73,7 +75,7 @@ def test_standard_builders_report_all_input_and_zero_sample_causes_without_false
             yield HistoryTrainingRow("600000", day, "main", None, None)
 
     index = Mock(spec=SQLiteTrainingSampleIndex)
-    request = TrainingSampleBuildRequest(history, ("600000",), window, index, profile, capture)
+    request = TrainingSampleBuildRequest(history, ("600000",), window, index, profile, capture, d25_target=PredictionTarget(Strategy.D25, 100))
     if failure is None:
         BuildTrainingSamples(request, aligned_rows=rows(), aligned_dates=window.readable_dates)
     else:
@@ -97,13 +99,13 @@ def test_standard_builders_report_all_input_and_zero_sample_causes_without_false
 
 def test_v1_reports_complete_days_and_real_generated_samples(tmp_path):
     history, settings, capture = _History(), _settings(), _Capture()
-    splits = tuple(BuildLearnedRankDateSplit(history.dates, settings, maturity_sessions=n) for n in (1, 5))
+    splits = (BuildLearnedRankDateSplit(history.dates, settings, maturity_sessions=5),)
     with closing(LearnedRankSampleIndex(
         tmp_path / "samples.sqlite3", sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     )) as index:
         counts = BuildLearnedRankSamples(
-            history, splits, index, history_sessions=settings.history_sessions,
+            history, splits, index, history_sessions=settings.history_sessions, d25_target=PredictionTarget(Strategy.D25, 100),
             stream=LearnedRankSampleStream(capture),
         )
     final = capture.events[-1]
@@ -117,7 +119,7 @@ def test_v1_reports_complete_days_and_real_generated_samples(tmp_path):
 @pytest.mark.parametrize("failure", (InterruptedError, ValueError))
 def test_v1_interrupted_input_keeps_partial_progress(tmp_path, failure):
     history, settings, capture = _History(), _settings(), _Capture()
-    splits = tuple(BuildLearnedRankDateSplit(history.dates, settings, maturity_sessions=n) for n in (1, 5))
+    splits = (BuildLearnedRankDateSplit(history.dates, settings, maturity_sessions=5),)
 
     def rows():
         for row in history.iter_training_rows(frozenset(history.dates)):
@@ -130,7 +132,7 @@ def test_v1_interrupted_input_keeps_partial_progress(tmp_path, failure):
         sample_settings=TrainingSampleSettingsFixture(),
     )) as index, pytest.raises(failure):
         BuildLearnedRankSamples(
-            history, splits, index, history_sessions=settings.history_sessions,
+            history, splits, index, history_sessions=settings.history_sessions, d25_target=PredictionTarget(Strategy.D25, 100),
             stream=LearnedRankSampleStream(capture, aligned_rows=rows()),
         )
     assert not any(e.state == "completed" for e in capture.events)

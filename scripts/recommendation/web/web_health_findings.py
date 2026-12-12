@@ -611,21 +611,6 @@ def _freeze_contract_findings(
                 "ready freeze with zero selected items lacks a legal-empty explanation",
             )
         )
-    if freeze.empty_reason == "no_positive_net_utility" and freeze.coverage.evaluated_count == 0:
-        findings.append(
-            _finding(
-                "warning" if freeze.frozen is True else "error",
-                "no_positive_net_utility_without_scored_candidates",
-                sample,
-                strategy,
-                (
-                    "formal freeze retains a non-positive-utility claim without any scored candidate"
-                    if freeze.frozen is True
-                    else "freeze claims non-positive model utility without any scored candidate"
-                ),
-                {"evaluated_count": freeze.coverage.evaluated_count, "frozen": freeze.frozen},
-            )
-        )
     if freeze.degraded_reasons:
         findings.append(
             _finding(

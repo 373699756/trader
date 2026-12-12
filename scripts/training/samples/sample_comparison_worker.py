@@ -29,27 +29,12 @@ if TYPE_CHECKING:
     from trader.training.application.resources import TrainingSampleSettings
 
 
-class _SQLiteArguments(TypedDict, total=False):
-    sqlite_policy: SQLiteIoPolicy
-
-
-class TrainingSampleArguments(TypedDict, total=False):
+class TrainingSampleArguments(TypedDict):
     sample_settings: TrainingSampleSettings
 
 
 def SampleArgumentsForCheckout(checkout: Path, *, medium: DiskKind) -> TrainingSampleArguments:
-    """Select an explicitly frozen diagnostic API; never supply product defaults."""
-    document = json.loads((checkout / "config/training.json").read_text(encoding="utf-8"))
-    if not isinstance(document, dict):
-        raise ValueError("sample_comparison_configuration_invalid")
-    resources = document.get("resources")
-    if resources is None:
-        return {}  # Explicit pre-resource-schema historical checkout.
-    machine = resources.get("ssd" if medium == "ssd" else "hdd") if isinstance(resources, dict) else None
-    if not isinstance(machine, dict):
-        raise ValueError("sample_comparison_resource_schema_invalid")
-    if "samples" not in machine:
-        return {}  # Explicit pre-sample-policy historical checkout; current APIs reject missing injection.
+    """Require the selected checkout's configured sample policy."""
     from trader.training.infra.resource_settings import LoadTrainingResourceSettings
 
     return {"sample_settings": LoadTrainingResourceSettings(checkout, medium).samples}
@@ -122,13 +107,13 @@ def _construct_samples(
     from trader.training.infra.implementation_identity import TrainingImplementationIdentity
     from trader.training.infra.d25.v1.samples import BuildLearnedRankSamples, LearnedRankSampleIndex
     from trader.training.infra.learned_rank_settings import LoadV1TrainingSettings
-    from trader.training.infra.research.close_return.v2_contracts import V2_TRAINING_PROFILE
-    from trader.training.infra.research.close_return.v3_contracts import V3_TRAINING_PROFILE
-    from trader.training.infra.research.close_return.v5_contracts import V5_TRAINING_PROFILE
+    from trader.recommendation.domain.publication.models import Strategy
+    from trader.recommendation.infra.settings.loading import LoadPredictionTargets
+    from trader.training.infra.d25.contracts import StandardD25Profile
     from trader.training.infra.sample_builder import BuildTrainingSamples, TrainingSampleBuildRequest
     from trader.training.infra.sample_index import SQLiteTrainingSampleIndex
     from trader.training.infra.sample_sequences import SampleSequenceLayout
-    from trader.training.infra.training_settings import LoadProfileTrainingSettings
+    from trader.training.infra.training_settings import LoadD25TrainingSettings
     from scripts.download.history.history_write_benchmark import SyntheticIndustrySnapshot
 
     sample_arguments = SampleArgumentsForCheckout(checkout, medium=medium)
@@ -161,6 +146,7 @@ def _construct_samples(
                 10.2 + stock + number * 0.01,
                 9.8 + stock + number * 0.01,
                 1_000_000.0 + stock + number,
+                raw_close_price=10.0 + stock + number * 0.01,
             ),
             "complete",
         )
@@ -209,13 +195,14 @@ def _construct_samples(
 
         profiler = Profile(timer=time.process_time)
     cases = {}
-    for profile in (V2_TRAINING_PROFILE, V3_TRAINING_PROFILE, V5_TRAINING_PROFILE):
-        settings = LoadProfileTrainingSettings(checkout, profile.profile_id)
+    targets = LoadPredictionTargets(checkout / "config/strategy.json")
+    for profile in (StandardD25Profile("v2"), StandardD25Profile("v3"), StandardD25Profile("v5")):
+        settings = LoadD25TrainingSettings(checkout, profile.profile_id)
         split = BuildTrainingDateSplit(
             dates,
             parent_manifest_hash=snapshot.snapshot_hash,
             fit_dates=settings.fit_dates,
-            early_stopping_sessions=20 if profile.algorithm != "ridge" else 0,
+            early_stopping_sessions=20,
             history_sessions=profile.history_sessions,
             recent_fit=profile.algorithm == "tcn",
             history_excludes_signal=profile.algorithm == "tcn",
@@ -226,7 +213,8 @@ def _construct_samples(
         with SQLiteTrainingSampleIndex(
             path,
             profile.heads[0].feature_manifest.names,
-            sequence_layout=SampleSequenceLayout(6, 60, 6) if profile.algorithm == "tcn" else None,
+            sequence_layout=SampleSequenceLayout(len(profile.heads[0].feature_manifest.names) - 360, 60, 6)
+            if profile.algorithm == "tcn" else None,
             sqlite_policy=sqlite_policy,
             **sample_arguments,
         ) as index:
@@ -237,6 +225,7 @@ def _construct_samples(
                     TomorrowTrainingWindow(split),
                     index,
                     profile,
+                    d25_target=targets.for_profile(profile.profile_id, Strategy.D25),
                 ))
         seconds = time.perf_counter() - started
         cpu_seconds = time.process_time() - cpu_started
@@ -254,7 +243,6 @@ def _construct_samples(
         }
     v1_settings = LoadV1TrainingSettings(checkout)
     splits = (
-        BuildLearnedRankDateSplit(dates, v1_settings, maturity_sessions=1),
         BuildLearnedRankDateSplit(dates, v1_settings, maturity_sessions=5),
     )
     path = root / "v1.sqlite3"
@@ -262,7 +250,10 @@ def _construct_samples(
     cpu_started = time.process_time()
     with closing(LearnedRankSampleIndex(path, sqlite_policy=sqlite_policy, **sample_arguments)) as v1_index:
         with profiler if profiler is not None else nullcontext():
-            counts = BuildLearnedRankSamples(source, splits, v1_index, history_sessions=v1_settings.history_sessions)
+            counts = BuildLearnedRankSamples(
+                source, splits, v1_index, history_sessions=v1_settings.history_sessions,
+                d25_target=targets.for_profile("v1", Strategy.D25),
+            )
     seconds = time.perf_counter() - started
     cases["v1"] = {
         "seconds": seconds, "cpu_seconds": time.process_time() - cpu_started,
@@ -349,7 +340,6 @@ def _project_function_profile(profiler: Profile, checkout: Path) -> dict[str, ob
     }
 
 
-
 def MeasureSamples(
     checkout: Path,
     root: Path,
@@ -357,13 +347,10 @@ def MeasureSamples(
     sessions: int,
     *,
     medium: DiskKind,
-    sqlite_policy: SQLiteIoPolicy | None,
+    sqlite_policy: SQLiteIoPolicy,
 ) -> dict[str, object]:
     RequireIndependentOutput(root, TOOL_ROOT)
     RequireIndependentOutput(root, checkout)
-    # The two explicitly selected offline checkouts have different physical APIs.
-    # No compatibility selection is installed in the application.
-    sqlite_arguments: _SQLiteArguments = {"sqlite_policy": sqlite_policy} if sqlite_policy is not None else {}
     sample_arguments = SampleArgumentsForCheckout(checkout, medium=medium)
     import numpy as np
     import trader.training.infra.sample_index as sample_module
@@ -374,10 +361,10 @@ def MeasureSamples(
     from trader.recommendation.domain.publication.models import Strategy
     from trader.training.domain.training_dates import BuildTrainingDateSplit
     from trader.training.infra.d25.v1.samples import LearnedRankSampleIndex, LearnedRankCandidate, LearnedRankPendingDay
-    from trader.training.infra.research.close_return.v2_contracts import V2_TRAINING_PROFILE
-    from trader.training.infra.research.close_return.v3_contracts import V3_TRAINING_PROFILE
-    from trader.training.infra.research.close_return.v5_contracts import V5_TRAINING_PROFILE
-    from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingIndustryData, TrainingSample
+    from trader.recommendation.infra.settings.loading import LoadPredictionTargets
+    from trader.training.infra.d25.contracts import StandardD25Profile
+    from trader.training.infra.d25.v1.samples import LearnedRankMatrixRequest
+    from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingSample
     from trader.training.infra.sample_sequences import SampleSequenceLayout
     from trader.training.infra.implementation_identity import TrainingImplementationIdentity
     from trader.infra.sqlite_connection import SQLiteConnection
@@ -390,10 +377,7 @@ def MeasureSamples(
         counters["transactions"] += int(sql.lstrip().upper().startswith("BEGIN"))
 
     def open_connection(self: SQLiteConnection, driver: sqlite3.Connection, policy: SQLiteIoPolicy | None = None) -> None:
-        if policy is None:
-            original_init(self, driver)
-        else:
-            original_init(self, driver, policy)
+        original_init(self, driver, policy)
         counters["connections"] += 1
         self.observe_statements(trace)
 
@@ -405,7 +389,7 @@ def MeasureSamples(
     SQLiteConnection.__init__ = open_connection  # type: ignore[method-assign]
     SQLiteConnection.close = close_connection  # type: ignore[method-assign]
 
-    named = (checkout / "src/trader/training/infra/sample_schema.py").is_file()
+    v1_target = LoadPredictionTargets(checkout / "config/strategy.json").for_profile("v1", Strategy.D25)
     dates = tuple(date(2020, 1, 1) + timedelta(days=i) for i in range(2000))
     split = BuildTrainingDateSplit(dates, parent_manifest_hash="a" * 64)
     selected = (
@@ -414,42 +398,42 @@ def MeasureSamples(
     )
     root.mkdir(parents=True, exist_ok=False)
     cases: dict[str, object] = {}
-    for profile in (V2_TRAINING_PROFILE, V3_TRAINING_PROFILE, V5_TRAINING_PROFILE):
+    for profile in (StandardD25Profile("v2"), StandardD25Profile("v3"), StandardD25Profile("v5")):
         names = profile.heads[0].feature_manifest.names
-        layout = SampleSequenceLayout(6, 60, 6) if profile.profile_id == "v5" else None
+        layout = SampleSequenceLayout(len(names) - 360, 60, 6) if profile.profile_id == "v5" else None
         channels = np.random.default_rng(289).normal(size=(size, len(selected) + 60, 6)) if layout else None
         path = root / f"{profile.profile_id}.sqlite3"
         started = time.perf_counter()
-        with SQLiteTrainingSampleIndex(path, names if named else len(names), sequence_layout=layout, **sqlite_arguments, **sample_arguments) as samples:  # type: ignore[arg-type]  # Explicit historical checkout API.
+        with SQLiteTrainingSampleIndex(path, names, sequence_layout=layout, sqlite_policy=sqlite_policy, **sample_arguments) as samples:
             for index, day in enumerate(selected):
                 rows = []
                 for stock in range(size):
-                    features = tuple((stock * 7 + index * 3 + i) / 1000 for i in range(6 if layout else len(names)))
+                    features = tuple((stock * 7 + index * 3 + i) / 1000 for i in range(layout.auxiliary if layout else len(names)))
                     if channels is not None:
                         features += tuple(float(value) for value in channels[stock, index:index + 60].ravel())
-                    targets = tuple(None if (stock + index + i) % 37 == 0 else (stock - i) / 10000 for i in range(6))
-                    rows.append(TrainingSample(f"{600000 + stock}", day, "main", "fixture", 1e7, features, (targets[0], targets[1], targets[2], targets[3], targets[4], targets[5])))
+                    hit = None if (stock + index) % 37 == 0 else (stock + index) % 2
+                    rows.append(TrainingSample(f"{600000 + stock}", day, "main", "fixture", 1e7, features, hit))
                 samples.add_final(rows)
             samples.prepare_for_model_fitting(split)
         write_seconds = time.perf_counter() - started
         digest = hashlib.sha256()
         started = time.perf_counter()
         with SQLiteTrainingSampleIndex(
-            path, names if named else len(names), sequence_layout=layout, prepared_split_hash=split.content_hash, **sqlite_arguments, **sample_arguments  # type: ignore[arg-type]
+            path, names, sequence_layout=layout, prepared_split_hash=split.content_hash,
+            sqlite_policy=sqlite_policy, **sample_arguments,
         ) as samples:
             for head in profile.heads:
                 digest.update(head.model_id.encode())
                 counts = samples.industry_counts(head)[0]
-                sample_source = samples.industry_data(counts, head)
-                with sample_source if named else nullcontext(cast(TrainingIndustryData, sample_source)) as matrix:
-                    for part in (matrix.training, matrix.early_stopping, matrix.calibration):
-                        digest.update(part.features.tobytes())
-                        digest.update(part.labels.tobytes())
-                    digest.update(str(matrix.calibration_dates).encode())
-                for batch in samples.iter_batches("fixture", head, "validation"):
-                    digest.update(batch.features.tobytes())
-                    digest.update(batch.labels.tobytes())
-                    digest.update(str(batch.trade_dates).encode())
+                with samples.d25_probability_training_data(counts, head, lambda: None) as (matrix, observed):
+                    digest.update(matrix.features.tobytes())
+                    digest.update(matrix.labels.tobytes())
+                    digest.update(str(sorted(observed)).encode())
+                for partition in ("calibration", "validation"):
+                    for batch in samples.iter_batches("fixture", head, partition):
+                        digest.update(batch.features.tobytes())
+                        digest.update(batch.labels.tobytes())
+                        digest.update(str(batch.trade_dates).encode())
         cases[profile.profile_id] = {
             "write_seconds": write_seconds, "read_seconds": time.perf_counter() - started,
             "numeric_hash": digest.hexdigest(), "database_bytes": path.stat().st_size,
@@ -457,34 +441,22 @@ def MeasureSamples(
     path = root / "v1.sqlite3"
     started = time.perf_counter()
     with ExitStack() as resources:
-        rank_index = LearnedRankSampleIndex(path, **sqlite_arguments, **sample_arguments)
+        rank_index = LearnedRankSampleIndex(path, sqlite_policy=sqlite_policy, **sample_arguments)
         resources.callback(rank_index.close)
         for number, day in enumerate(selected):
             pending = LearnedRankPendingDay(day, number, {
                 f"{600000 + stock}": LearnedRankCandidate(
                     f"{600000 + stock}", "fixture",
                     tuple(-0.0 if i == 0 else (number + stock + i) / 1000 for i in range(10)),
-                    10.0, [None if (stock + number + i) % 37 == 0 else (stock - i) / 10000 for i in range(5)],
+                    10.0, [None if (stock + number + i) % 37 == 0 else 10.0 + (stock + number) % 2 for i in range(4)],
                 ) for stock in range(size)
             })
-            rank_index.add_day(pending)
+            rank_index.add_day(pending, d25_target=v1_target)
         write_seconds = time.perf_counter() - started
         started = time.perf_counter()
         digest = hashlib.sha256()
         with ExitStack() as matrices:
-            if named:
-                from trader.training.infra.d25.v1.samples import LearnedRankMatrixRequest
-
-                pair = rank_index.read_matrices(
-                    tuple(LearnedRankMatrixRequest(selected, strategy) for strategy in (Strategy.TOMORROW, Strategy.D25)),
-                    root / "matrices", matrices,
-                )
-            else:
-                pair = tuple(
-                    rank_index.matrix(selected, strategy, root / strategy.value, matrices)  # type: ignore[attr-defined]
-                    for strategy in (Strategy.TOMORROW, Strategy.D25)
-                )
-            for rank_matrix in pair:
+            for rank_matrix in rank_index.read_matrices((LearnedRankMatrixRequest(selected),), root / "matrices", matrices):
                 digest.update(rank_matrix.features.tobytes())
                 digest.update(rank_matrix.targets.tobytes())
                 digest.update(str((rank_matrix.codes, rank_matrix.dates, rank_matrix.industries, rank_matrix.groups)).encode())
@@ -525,15 +497,11 @@ def Main() -> int:
         raise ValueError("computation_candidate_requires_feature_construction")
     if args.profile_functions and not args.construct_features:
         raise ValueError("function_profile_requires_feature_construction")
-    sqlite_policy = None
-    if (args.checkout / "src/trader/infra/sqlite_policy.py").is_file():
-        from trader.bootstrap import BuildSQLitePolicy
-        from trader.infra.settings import LoadRuntimeSettings
+    from trader.bootstrap import BuildSQLitePolicy
+    from trader.infra.settings import LoadRuntimeSettings
 
-        sqlite_policy = BuildSQLitePolicy(LoadRuntimeSettings(args.runtime_config or args.checkout / "config/runtime.json"))
+    sqlite_policy = BuildSQLitePolicy(LoadRuntimeSettings(args.runtime_config or args.checkout / "config/runtime.json"))
     if args.construct_features:
-        if sqlite_policy is None:
-            raise ValueError("sample_construction_requires_injected_sqlite_policy")
         report = _measure_feature_construction(
             args.checkout,
             args.root,

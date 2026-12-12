@@ -69,7 +69,7 @@ def WarnMissingLocalData(paths: DataPaths, profile_id: ScoringProfileId, *, mode
     """Warn about absent files without claiming existing files are validated."""
 
     if model_failure is not None:
-        detail = "缺失" if model_failure == "production_model_missing" else f"不可用（{model_failure}）"
+        detail = "缺失" if model_failure in {"production_model_missing", "d25_target_model_missing"} else f"不可用（{model_failure}）"
         _LOGGER.warning(
             "警告：%s D25 模型工件%s，看板继续启动，D25 评分待就绪；"
             "请检查或运行 ./run.sh train，完成后重启以加载模型。",

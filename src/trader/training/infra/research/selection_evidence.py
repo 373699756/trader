@@ -25,6 +25,8 @@ from trader.training.domain.evaluation.selection_experiment import (
     SelectionEvidenceTarget,
     SelectionStrategy,
     SelectionTargetEvidence,
+    TomorrowAblationModels,
+    TomorrowAblationPredictions,
 )
 from trader.training.infra.research.registration_codec import DecodeCandidateRegistration
 from trader.infra.regular_file import OpenRegularFileLines, ReadRegularFile
@@ -72,13 +74,17 @@ class SelectionEvidenceReader:
         with OpenRegularFileLines(self._root / "rows.jsonl", maximum_bytes=4 * 1024**3, maximum_line_bytes=16_384, maximum_lines=2_000_000) as lines:
             for encoded in lines:
                 digest.update(encoded)
-                rows.append(_row(_object(json.loads(encoded))))
+                rows.append(_row(_object(json.loads(encoded)), specification.strategy))
         if digest.hexdigest() != self._rows_hash:
             raise ValueError("selection row file digest does not match its sealed plan")
         return tuple(rows)
 
 
 def _specification(raw: Mapping[str, object]) -> PairedSelectionSpecification:
+    strategy = cast(SelectionStrategy, Text(raw, "strategy"))
+    pooled_keys = {
+        "pooled_ridge_model_id", "pooled_ridge_model_hash", "pooled_lightgbm_model_id", "pooled_lightgbm_model_hash",
+    } if strategy == "tomorrow" else set()
     RequireExactKeys(
         raw,
         {
@@ -88,10 +94,7 @@ def _specification(raw: Mapping[str, object]) -> PairedSelectionSpecification:
             "candidate_recall_hash",
             "profile_model_id",
             "profile_model_hash",
-            "pooled_ridge_model_id",
-            "pooled_ridge_model_hash",
-            "pooled_lightgbm_model_id",
-            "pooled_lightgbm_model_hash",
+            *pooled_keys,
             "research_dates",
             "predefined_exit_identity",
             "profile_id",
@@ -108,16 +111,16 @@ def _specification(raw: Mapping[str, object]) -> PairedSelectionSpecification:
     split = RequireMapping(raw, "date_split")
     RequireExactKeys(split, set(_SPLIT_KEYS), "selection_date_split")
     return PairedSelectionSpecification(
-        strategy=cast(SelectionStrategy, Text(raw, "strategy")),
+        strategy=strategy,
         dataset_hash=Text(raw, "dataset_hash"),
         dataset_manifest_hash=Text(raw, "dataset_manifest_hash"),
         candidate_recall_hash=Text(raw, "candidate_recall_hash"),
         profile_model_id=Text(raw, "profile_model_id"),
         profile_model_hash=Text(raw, "profile_model_hash"),
-        pooled_ridge_model_id=Text(raw, "pooled_ridge_model_id"),
-        pooled_ridge_model_hash=Text(raw, "pooled_ridge_model_hash"),
-        pooled_lightgbm_model_id=Text(raw, "pooled_lightgbm_model_id"),
-        pooled_lightgbm_model_hash=Text(raw, "pooled_lightgbm_model_hash"),
+        tomorrow_ablation=TomorrowAblationModels(
+            Text(raw, "pooled_ridge_model_id"), Text(raw, "pooled_ridge_model_hash"),
+            Text(raw, "pooled_lightgbm_model_id"), Text(raw, "pooled_lightgbm_model_hash"),
+        ) if strategy == "tomorrow" else None,
         research_dates=_dates(raw, "research_dates"),
         predefined_exit_identity=Text(raw, "predefined_exit_identity"),
         profile_id=cast(ScoringProfileId, Text(raw, "profile_id")),
@@ -183,7 +186,7 @@ def _prerequisite(raw: Mapping[str, object]) -> SelectionExperimentPrerequisite:
     )
 
 
-def _row(raw: Mapping[str, object]) -> PairedSelectionRow:
+def _row(raw: Mapping[str, object], strategy: SelectionStrategy) -> PairedSelectionRow:
     RequireExactKeys(
         raw,
         {
@@ -209,15 +212,16 @@ def _row(raw: Mapping[str, object]) -> PairedSelectionRow:
         "selection_row",
     )
     targets: list[SelectionTargetEvidence] = []
+    ablation_keys = {
+        "profile_prediction_pre_cost", "pooled_ridge_prediction_pre_cost", "pooled_lightgbm_prediction_pre_cost",
+    } if strategy == "tomorrow" else set()
     for value in _list(raw, "target_evidence"):
         item = _object(value)
         RequireExactKeys(
             item,
             {
                 "target",
-                "profile_prediction_pre_cost",
-                "pooled_ridge_prediction_pre_cost",
-                "pooled_lightgbm_prediction_pre_cost",
+                *ablation_keys,
                 "actual_pre_cost_excess_return",
                 "exit_untradable",
             },
@@ -226,11 +230,13 @@ def _row(raw: Mapping[str, object]) -> PairedSelectionRow:
         targets.append(
             SelectionTargetEvidence(
                 cast(SelectionEvidenceTarget, Text(item, "target")),
-                Number(item, "profile_prediction_pre_cost"),
-                Number(item, "pooled_ridge_prediction_pre_cost"),
-                Number(item, "pooled_lightgbm_prediction_pre_cost"),
                 Number(item, "actual_pre_cost_excess_return"),
                 Boolean(item, "exit_untradable"),
+                TomorrowAblationPredictions(
+                    Number(item, "profile_prediction_pre_cost"),
+                    Number(item, "pooled_ridge_prediction_pre_cost"),
+                    Number(item, "pooled_lightgbm_prediction_pre_cost"),
+                ) if strategy == "tomorrow" else None,
             )
         )
     return PairedSelectionRow(
@@ -257,13 +263,12 @@ def _row(raw: Mapping[str, object]) -> PairedSelectionRow:
 
 def _production(raw: Mapping[str, object]) -> ProductionSelectionEvidence:
     RequireExactKeys(raw, {
-        "eligible", "target_probability", "ranking_score", "predicted_net_excess_return", "event_rank_model_hash",
+        "eligible", "target_probability", "ranking_score", "event_rank_model_hash",
     }, "production_selection")
     return ProductionSelectionEvidence(
         eligible=Boolean(raw, "eligible"),
         target_probability=_number_or_none(raw, "target_probability"),
         ranking_score=_number_or_none(raw, "ranking_score"),
-        predicted_net_excess_return=_number_or_none(raw, "predicted_net_excess_return"),
         event_rank_model_hash=Text(raw, "event_rank_model_hash") if raw["event_rank_model_hash"] is not None else None,
     )
 

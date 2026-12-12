@@ -56,7 +56,7 @@ def _resource_settings(values: Mapping[str, object]) -> TrainingResourceSettings
     samples = RequireMapping(values, "samples")
     RequireExactKeys(samples, {
         "sqlite_cache_bytes", "sqlite_mmap_bytes", "matrix_memory_bytes", "sequence_cache_bytes",
-        "sequence_writer_codes", "v1_sqlite_cache_bytes", "v1_batch_rows", "tcn_batch_memory_bytes",
+        "sequence_writer_codes", "v1_sqlite_cache_bytes", "v1_batch_rows",
     }, "training.resources.samples")
     maximum_threads = None if cpu["maximum_threads"] is None else Integer(cpu, "maximum_threads", minimum=1)
     maximum_bytes = Integer(memory, "maximum_bytes", minimum=1)
@@ -87,6 +87,5 @@ def _resource_settings(values: Mapping[str, object]) -> TrainingResourceSettings
             Integer(samples, "sequence_writer_codes", minimum=1),
             Integer(samples, "v1_sqlite_cache_bytes", minimum=1024),
             Integer(samples, "v1_batch_rows", minimum=1),
-            Integer(samples, "tcn_batch_memory_bytes", minimum=0),
         ),
     )

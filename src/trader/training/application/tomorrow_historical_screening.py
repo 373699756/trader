@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Literal, Protocol
 
+from trader.recommendation.domain.market.factors import AverageRankPercentiles
 from trader.recommendation.domain.market.feature_contracts import TOMORROW_MODEL_FEATURE_MANIFEST
-from trader.recommendation.domain.scoring.utility_scoring import PercentileRanks
 from trader.training.application.historical_screening import (
     HistoricalScreeningSnapshotManifest,
     HistoricalScreeningSnapshotStatus,
@@ -274,7 +274,7 @@ def _evaluate(
     bottom_values: list[float] = []
     for trade_date in sorted(grouped):
         population = tuple(sorted(grouped[trade_date], key=lambda item: item[0].code))
-        amihud_ranks = PercentileRanks(tuple(item[0].amihud_20d for item in population))
+        amihud_ranks = AverageRankPercentiles(tuple(item[0].amihud_20d for item in population))
         candidates = tuple(
             (
                 prediction - spec.cost_rates[0] * (1.0 + amihud_ranks[index]),

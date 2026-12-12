@@ -5,16 +5,14 @@ import shutil
 from datetime import date
 from pathlib import Path
 
-from tests.helpers.training.profiles.v3.profile import _publish_profile
+from tests.helpers.training.profiles.v3.profile import D25_TARGET, _publish_profile
 from trader.recommendation.application.ports.loaded_profile import LoadedScoringProfile
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.model_publication import ModelPublicationIdentity
-from trader.training.infra.d25.contracts import StandardD25Profile
+from trader.training.infra.d25.artifact import LoadD25ScoringProfile
 from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
-from trader.training.infra.model_bundles.profile import BuildTrainedScoringProfile
-from trader.training.infra.model_bundles.profile_publication import InspectPublishedProfileBundles
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
@@ -32,8 +30,7 @@ class TomorrowPredictor:
 
 
 def LoadD25Fixture(root: Path, profile: ScoringProfileId) -> LoadedScoringProfile:
-    bundles = InspectPublishedProfileBundles(root / profile, StandardD25Profile(profile))
-    return BuildTrainedScoringProfile(profile, tuple(bundle.model for bundle in bundles))
+    return LoadD25ScoringProfile(root, profile, D25_TARGET)
 
 
 def BuildBootstrapConfig(tmp_path: Path) -> Path:

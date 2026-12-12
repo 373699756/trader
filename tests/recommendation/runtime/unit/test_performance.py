@@ -204,7 +204,7 @@ def test_all_profiles_report_load_failures_without_fabricating_measurements(monk
     }
 
 
-@pytest.mark.parametrize("changed", ("models_sha256", "fixture_sha256", "cost_policy_sha256", "cpu", "dependencies"))
+@pytest.mark.parametrize("changed", ("models_sha256", "fixture_sha256", "cpu", "dependencies"))
 def test_relative_baseline_rejects_different_workloads_or_environments(tmp_path, changed):
     identity = {**BuildBaselineIdentity(), changed: "current"}
     path = tmp_path / "baseline.json"

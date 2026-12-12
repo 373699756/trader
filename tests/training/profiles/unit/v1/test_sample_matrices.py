@@ -15,51 +15,49 @@ import pytest
 
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate
 from trader.infra.sqlite_connection import SQLiteTransaction
-from trader.recommendation.domain.publication.models import Strategy
 from trader.training.infra.d25.v1.samples import LEARNED_RANK_SAMPLE_COLUMNS, LearnedRankMatrixRequest, LearnedRankSampleIndex
 
 _FIRST_DAY = date(2026, 1, 5)
-_INSERT = "INSERT INTO samples VALUES (" + ",".join("?" for _ in range(16)) + ",NULL)"
+_INSERT = "INSERT INTO samples VALUES (" + ",".join("?" for _ in range(15)) + ")"
 
 
 def _features(number: int) -> tuple[float, ...]:
     return (-0.0, *(float(number * 10 + position) / 8 for position in range(1, 10)))
 
 
-def _record(day, number, features, t1, d25):
+def _record(day, number, features, d25):
     flags = sum(1 << i for i, value in enumerate(features) if value == 0.0 and math.copysign(1, value) < 0)
-    return (EncodeDate(day), f"{600000 + number:06d}", f"industry-{number % 3}", *features, flags, t1, d25)
+    return (EncodeDate(day), f"{600000 + number:06d}", f"industry-{number % 3}", *features, flags, d25)
 
 
 def _records():
-    rows = [_record(_FIRST_DAY, n, _features(n), n / 16, -n / 32) for n in range(4_097)]
+    rows = [_record(_FIRST_DAY, n, _features(n), n % 2) for n in range(4_097)]
     rows.extend(
         _record(_FIRST_DAY + timedelta(days=1), n, _features(5_000 + n),
-                None if n in (0, 2) else n / 16, None if n in (1, 2) else -n / 32)
+                None if n in (1, 2) else n % 2)
         for n in range(5)
     )
     return rows
 
 
-@pytest.mark.parametrize("strategy,target_position", ((Strategy.TOMORROW, -2), (Strategy.D25, -1)))
 @pytest.mark.parametrize("batch_rows", (7, 4096))
-def test_matrix_preserves_bits_order_groups_and_independent_missing_targets_across_batches(
-    tmp_path: Path, strategy: Strategy, target_position: int, batch_rows: int,
+def test_matrix_preserves_bits_order_groups_and_missing_targets_across_batches(
+    tmp_path: Path, batch_rows: int,
 ) -> None:
     records = _records()
-    expected = sorted((r for r in records if r[target_position] is not None), key=lambda r: (r[0], r[1]))
+    expected = sorted((r for r in records if r[-1] is not None), key=lambda r: (r[0], r[1]))
     with closing(LearnedRankSampleIndex(tmp_path / "samples.sqlite3", sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture(v1_batch_rows=batch_rows, v1_sqlite_cache_bytes=8192))) as index:
         assert tuple(index._connection.run("PRAGMA cache_size").require_one()) == (-8,)
         with SQLiteTransaction(index._connection):
             index._connection.run_many(_INSERT, reversed(records))
         with ExitStack() as resources:
             matrix = index.read_matrices(
-                (LearnedRankMatrixRequest((_FIRST_DAY, _FIRST_DAY + timedelta(days=1)), strategy),),
+                (LearnedRankMatrixRequest((_FIRST_DAY, _FIRST_DAY + timedelta(days=1))),),
                 tmp_path / "matrix", resources,
             )[0]
             expected_features = np.asarray([r[3:13] for r in expected], dtype="<f8")
             assert matrix.features.astype("<f8", copy=False).tobytes() == expected_features.tobytes()
-            np.testing.assert_array_equal(matrix.targets, [r[target_position] for r in expected])
+            np.testing.assert_array_equal(matrix.targets, [r[-1] for r in expected])
             assert matrix.codes == tuple(r[1] for r in expected)
             assert matrix.dates == tuple(DecodeDate(r[0]) for r in expected)
             assert matrix.industries == tuple(r[2] for r in expected)
@@ -77,10 +75,10 @@ def test_named_features_reject_missing_values_and_invalid_negative_zero_flags(tm
                 index._connection.run(f"UPDATE samples SET {LEARNED_RANK_SAMPLE_COLUMNS[0]}=NULL")
             index._connection.run("UPDATE samples SET zero_signs=2")
         with ExitStack() as resources, pytest.raises(ValueError, match="zero_signs_invalid"):
-            index.read_matrices((LearnedRankMatrixRequest((_FIRST_DAY,), Strategy.TOMORROW),), tmp_path / "matrix", resources)
+            index.read_matrices((LearnedRankMatrixRequest((_FIRST_DAY,)),), tmp_path / "matrix", resources)
 
 
-def test_dual_head_matrices_share_one_scan_but_have_independent_writable_features(tmp_path):
+def test_partition_matrices_share_one_scan_but_have_independent_writable_features(tmp_path):
     with closing(LearnedRankSampleIndex(tmp_path / "samples.sqlite3", sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())) as index:
         with SQLiteTransaction(index._connection):
             index._connection.run_many(_INSERT, _records())
@@ -88,7 +86,7 @@ def test_dual_head_matrices_share_one_scan_but_have_independent_writable_feature
         index._connection.observe_statements(statements.append)
         with ExitStack() as resources:
             first, second = index.read_matrices(
-                tuple(LearnedRankMatrixRequest((_FIRST_DAY,), strategy) for strategy in (Strategy.TOMORROW, Strategy.D25)),
+                tuple(LearnedRankMatrixRequest((_FIRST_DAY + timedelta(days=n),)) for n in range(2)),
                 tmp_path / "matrices", resources,
             )
             assert len([sql for sql in statements if sql.startswith("SELECT trade_date,code,industry")]) == 1
@@ -105,22 +103,21 @@ def test_matrix_rejects_rows_between_nonconsecutive_partition_dates(tmp_path: Pa
             index._connection.run_many(_INSERT, _records())
         with ExitStack() as resources, pytest.raises(ValueError, match="sample crossed a date partition"):
             index.read_matrices(
-                (LearnedRankMatrixRequest((_FIRST_DAY, _FIRST_DAY + timedelta(days=2)), Strategy.TOMORROW),),
+                (LearnedRankMatrixRequest((_FIRST_DAY, _FIRST_DAY + timedelta(days=2))),),
                 tmp_path / "matrix", resources,
             )
 
 
-@pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
-def test_matrix_rejects_a_partition_without_a_target(tmp_path: Path, strategy: Strategy) -> None:
+def test_matrix_rejects_a_partition_without_a_target(tmp_path: Path) -> None:
     with closing(LearnedRankSampleIndex(tmp_path / "samples.sqlite3", sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())) as index:
         with SQLiteTransaction(index._connection):
-            index._connection.run(_INSERT, _record(_FIRST_DAY, 1, _features(1), None, None))
+            index._connection.run(_INSERT, _record(_FIRST_DAY, 1, _features(1), None))
         with ExitStack() as resources, pytest.raises(ValueError, match="learned_rank_sample_partition_empty"):
-            index.read_matrices((LearnedRankMatrixRequest((_FIRST_DAY,), strategy),), tmp_path / "matrix", resources)
+            index.read_matrices((LearnedRankMatrixRequest((_FIRST_DAY,)),), tmp_path / "matrix", resources)
 
 
 @pytest.mark.parametrize("failure", ("cancelled", "invalid_values"))
-def test_interrupted_dual_head_read_closes_every_mapping_and_allows_a_new_read(tmp_path, monkeypatch, failure):
+def test_interrupted_partition_read_closes_every_mapping_and_allows_a_new_read(tmp_path, monkeypatch, failure):
     from trader.training.infra.d25.v1 import samples
 
     buffers = []
@@ -141,8 +138,7 @@ def test_interrupted_dual_head_read_closes_every_mapping_and_allows_a_new_read(t
                     (EncodeDate(_FIRST_DAY + timedelta(days=1)), "600004"),
                 )
         requests = tuple(
-            LearnedRankMatrixRequest((_FIRST_DAY, _FIRST_DAY + timedelta(days=1)), strategy)
-            for strategy in (Strategy.TOMORROW, Strategy.D25)
+            LearnedRankMatrixRequest((_FIRST_DAY + timedelta(days=n),)) for n in range(2)
         )
         reads = 0
 
@@ -158,5 +154,5 @@ def test_interrupted_dual_head_read_closes_every_mapping_and_allows_a_new_read(t
             index._connection.run("UPDATE samples SET zero_signs=1")
         with ExitStack() as resources:
             matrices = index.read_matrices(requests, tmp_path / "retry", resources)
-            assert all(matrix.groups == (4097, 3) for matrix in matrices)
+            assert tuple(matrix.groups for matrix in matrices) == ((4097,), (3,))
         assert all(buffer.closed for buffer in buffers)

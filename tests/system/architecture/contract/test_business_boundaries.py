@@ -64,7 +64,6 @@ def _imports(path: Path) -> set[str]:
 def test_product_packages_exist_under_their_business_owners() -> None:
     missing_targets = [target for target in TARGET_PACKAGES if not (SOURCE_ROOT / target).is_dir()]
     assert missing_targets == []
-    assert not (PROJECT_ROOT / "docs" / "plan.md").exists()
 
 
 def test_production_profiles_have_distinct_tomorrow_and_single_d25_heads() -> None:
@@ -73,12 +72,12 @@ def test_production_profiles_have_distinct_tomorrow_and_single_d25_heads() -> No
             for profile_id in ("v1", "v2", "v3", "v5"):
                 head = SOURCE_ROOT / root / strategy / profile_id
                 assert any(path.name != "__init__.py" for path in head.glob("*.py")), head
-    assert (V2_D25_PROFILE.algorithm, V3_D25_PROFILE.algorithm) == ("lightgbm", "ridge")
+    assert (V2_D25_PROFILE.algorithm, V3_D25_PROFILE.algorithm) == ("lightgbm", "lambdarank")
     for profile in (V2_D25_PROFILE, V3_D25_PROFILE):
         assert tuple(head.strategy for head in profile.heads) == (Strategy.D25,)
         d25 = profile.head_for_strategy(Strategy.D25)
-        assert d25.target_column == "target_d25_aggregate"
-        assert d25.label_target == "pre_cost_mean_excess_return_t2_t5"
+        assert d25.target_column == "target_d25_hit"
+        assert d25.label_target == "d25_hit"
 
 
 def test_currently_retired_paths_remain_absent() -> None:
@@ -140,7 +139,7 @@ def test_retired_source_directories_have_no_python_modules() -> None:
 def test_shared_infrastructure_target_owners_exist() -> None:
     assert (SOURCE_ROOT / "infra/serialization").is_dir()
     assert (SOURCE_ROOT / "training/infra/d25/contracts.py").is_file()
-    assert (SOURCE_ROOT / "training/infra/research/close_return/selection.py").is_file()
+    assert not (SOURCE_ROOT / "training/infra/research/close_return/selection.py").exists()
 
 
 def test_product_import_time_graph_has_no_cycles() -> None:

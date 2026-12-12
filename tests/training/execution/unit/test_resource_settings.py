@@ -53,7 +53,7 @@ def test_each_machine_has_its_own_policy_and_preserves_default_behavior(tmp_path
     ("samples", "sqlite_cache_bytes", 1025), ("samples", "v1_sqlite_cache_bytes", 0),
     ("samples", "sqlite_mmap_bytes", -1), ("samples", "matrix_memory_bytes", True),
     ("samples", "sequence_cache_bytes", 1.5), ("samples", "sequence_writer_codes", 0),
-    ("samples", "v1_batch_rows", True), ("samples", "tcn_batch_memory_bytes", -1),
+    ("samples", "v1_batch_rows", True),
 ))
 def test_invalid_values_in_either_machine_are_rejected(tmp_path, section, key, value):
     document = _configuration(tmp_path)
@@ -85,18 +85,17 @@ def test_configuration_has_one_required_strict_resource_schema(tmp_path, mutatio
         LoadTrainingResourceSettings(tmp_path, "hdd")
 
 
-def test_only_explicit_archived_diagnostic_configuration_accepts_old_root_schema(tmp_path):
+def test_diagnostic_configuration_requires_current_resources(tmp_path):
     from scripts.training.models.v5_lite import _parameters
 
     document = _configuration(tmp_path)
     _write(tmp_path, document)
     path = tmp_path / "config/training.json"
-    current = _parameters(path)
+    assert _parameters(path)[1].epochs == 10
     del document["resources"]
     _write(tmp_path, document)
     with pytest.raises(ValueError):
         _parameters(path)
-    assert _parameters(path, archived=True) == current
 
 
 @pytest.mark.parametrize("medium,expected", (("hdd", (2, 1, 7, 1)), ("ssd", (5, 3, 19, 3))))

@@ -16,7 +16,7 @@ from trader.training.domain.training_dates import BuildTrainingDateSplit, Traini
 from trader.training.infra.sample_cache import PruneEmptySampleDirectories, TrainingSampleCache
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingSample
 from trader.training.infra.sample_schema import TrainingFeatureNames
-from trader.training.infra.research.close_return.v3_contracts import V3_TRAINING_PROFILE
+from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 
 
 def test_read_only_samples_check_structure_and_split_without_a_format_number(tmp_path):
@@ -57,7 +57,7 @@ def test_complete_cache_reopens_read_only_and_input_change_rebuilds(tmp_path):
         samples.add_final(
             (
                 TrainingSample(
-                    "600001", split.model_fit_dates[0], "main", "bank", 1.0, (1.0,), (0.1, None, None, None, None, None)
+                    "600001", split.model_fit_dates[0], "main", "bank", 1.0, (1.0,), 1
                 ),
             )
         )
@@ -72,7 +72,6 @@ def test_complete_cache_reopens_read_only_and_input_change_rebuilds(tmp_path):
         ("sample-fit-abcdefgh", "training-features.bin"),
         ("sample-fit-12345678", "validation-features.bin"),
         ("sample-fit-87654321", "validation-labels.bin"),
-        ("sample-shared-abcdefgh", "common-features.bin"),
     ):
         workspace = tmp_path / name
         workspace.mkdir()
@@ -81,7 +80,7 @@ def test_complete_cache_reopens_read_only_and_input_change_rebuilds(tmp_path):
     unrelated.mkdir()
     with cache.open() as samples:
         assert cache.reused and samples.count() == 1
-    assert not tuple(tmp_path.glob("sample-fit-*")) and not tuple(tmp_path.glob("sample-shared-*"))
+    assert not tuple(tmp_path.glob("sample-fit-*"))
     assert unrelated.is_dir()
     with cache.path.open("ab") as handle:
         handle.write(b"corrupted-tail")
@@ -170,7 +169,7 @@ def test_cache_reports_separate_byte_progress_and_cancelled_seal_is_not_reusable
         samples.add_final(
             (
                 TrainingSample(
-                    "600001", split.model_fit_dates[0], "main", "bank", 1.0, (1.0,), (0.1, None, None, None, None, None)
+                    "600001", split.model_fit_dates[0], "main", "bank", 1.0, (1.0,), 1
                 ),
             )
         )
@@ -205,7 +204,7 @@ def _matrix_cache(root: Path) -> tuple[TrainingSampleCache, TrainingDateSplit]:
         TrainingSampleCache(
             root,
             "matrix-fixture",
-            TrainingFeatureNames(V3_TRAINING_PROFILE.heads),
+            TrainingFeatureNames(V3_D25_PROFILE.heads),
             split.content_hash,
             sqlite_policy=SQLitePolicyFixture(),
             sample_settings=TrainingSampleSettingsFixture(matrix_memory_bytes=0),
@@ -216,7 +215,7 @@ def _matrix_cache(root: Path) -> tuple[TrainingSampleCache, TrainingDateSplit]:
 
 def _sealed_matrix_cache(root: Path) -> TrainingSampleCache:
     cache, split = _matrix_cache(root)
-    features = TrainingFeatureNames(V3_TRAINING_PROFILE.heads)
+    features = TrainingFeatureNames(V3_D25_PROFILE.heads)
     with cache.open() as samples:
         samples.add_final(
             TrainingSample(
@@ -226,7 +225,7 @@ def _sealed_matrix_cache(root: Path) -> TrainingSampleCache:
                 "bank",
                 1e8,
                 tuple(float(index) for index in range(len(features))),
-                (0.1,) * 6,
+                1,
             )
             for day in (split.model_fit_dates[0], split.early_stopping_dates[0], split.calibration_dates[0])
         )
@@ -236,24 +235,23 @@ def _sealed_matrix_cache(root: Path) -> TrainingSampleCache:
     return cache
 
 
-def _crash_fitting_mapping(root: Path, kind: str) -> None:
+def _crash_fitting_mapping(root: Path) -> None:
     cache, _split = _matrix_cache(root)
-    contract = V3_TRAINING_PROFILE.heads[0]
+    contract = V3_D25_PROFILE.heads[0]
     with HistoryMaintenanceLock(root.parent.parent / "models/.v3.training.lock"):
         with cache.open() as samples:
-            context = samples.share_industry("bank") if kind == "shared" else samples.industry_data(
-                samples.industry_counts(contract)[0], contract,
+            context = samples.d25_probability_training_data(
+                samples.industry_counts(contract)[0], contract, lambda: None,
             )
             with context:
                 os._exit(86)
 
 
-@pytest.mark.parametrize("kind", ("fit", "shared"))
-def test_hard_exit_fitting_mappings_release_lock_and_preserve_sealed_samples(tmp_path, kind):
+def test_hard_exit_fitting_mappings_release_lock_and_preserve_sealed_samples(tmp_path):
     root = tmp_path / "samples/v3"
     cache = _sealed_matrix_cache(root)
     before = cache.path.read_bytes(), cache.manifest.read_bytes()
-    process = get_context("spawn").Process(target=_crash_fitting_mapping, args=(root, kind))
+    process = get_context("spawn").Process(target=_crash_fitting_mapping, args=(root,))
     process.start()
     try:
         process.join(30)
@@ -263,24 +261,23 @@ def test_hard_exit_fitting_mappings_release_lock_and_preserve_sealed_samples(tmp
             process.kill()
             process.join(5)
         process.close()
-    residue = tuple(root.glob(f"sample-{kind}-*"))
+    residue = tuple(root.glob("sample-fit-*"))
     assert len(residue) == 1 and tuple(residue[0].glob("*.bin"))
     with HistoryMaintenanceLock(tmp_path / "models/.v3.training.lock"):
         with cache.open() as samples:
             assert cache.reused and samples.count() == 3
-    assert not tuple(root.glob(f"sample-{kind}-*"))
+    assert not tuple(root.glob("sample-fit-*"))
     assert (cache.path.read_bytes(), cache.manifest.read_bytes()) == before
 
 
-@pytest.mark.parametrize("kind", ("fit", "shared"))
 @pytest.mark.parametrize("partial", (False, True))
-def test_recovery_accepts_empty_and_partially_created_matrix_workspaces(tmp_path, kind, partial):
+def test_recovery_accepts_empty_and_partially_created_matrix_workspaces(tmp_path, partial):
     cache = _sealed_matrix_cache(tmp_path / "samples/v3")
     before = cache.path.read_bytes(), cache.manifest.read_bytes()
-    workspace = cache.root / f"sample-{kind}-abcdefgh"
+    workspace = cache.root / "sample-fit-abcdefgh"
     workspace.mkdir()
     if partial:
-        filename = "training-features.bin" if kind == "fit" else "common-labels.bin"
+        filename = "training-features.bin"
         (workspace / filename).write_bytes(b"partial mapping")
     with cache.open() as samples:
         assert cache.reused and samples.count() == 3
@@ -288,12 +285,11 @@ def test_recovery_accepts_empty_and_partially_created_matrix_workspaces(tmp_path
     assert (cache.path.read_bytes(), cache.manifest.read_bytes()) == before
 
 
-@pytest.mark.parametrize("kind", ("fit", "shared"))
 @pytest.mark.parametrize("foreign", ("file", "directory", "symlink", "workspace_file", "workspace_symlink", "name"))
-def test_matrix_recovery_rejects_unowned_objects_without_changing_the_sealed_cache(tmp_path, kind, foreign):
+def test_matrix_recovery_rejects_unowned_objects_without_changing_the_sealed_cache(tmp_path, foreign):
     cache = _sealed_matrix_cache(tmp_path / "samples/v3")
     before = cache.path.read_bytes(), cache.manifest.read_bytes()
-    workspace = cache.root / f"sample-{kind}-abcdefgh"
+    workspace = cache.root / "sample-fit-abcdefgh"
     protected = tmp_path / "protected"
     protected.write_bytes(b"keep")
     if foreign == "workspace_file":
@@ -302,9 +298,9 @@ def test_matrix_recovery_rejects_unowned_objects_without_changing_the_sealed_cac
         workspace.symlink_to(protected)
     else:
         if foreign == "name":
-            workspace = cache.root / f"sample-{kind}-user-notes"
+            workspace = cache.root / "sample-fit-user-notes"
         workspace.mkdir()
-        filename = "training-features.bin" if kind == "fit" else "common-features.bin"
+        filename = "training-features.bin"
         if foreign == "name":
             (workspace / filename).write_bytes(b"keep")
         elif foreign == "file":
@@ -320,14 +316,13 @@ def test_matrix_recovery_rejects_unowned_objects_without_changing_the_sealed_cac
     assert (cache.path.read_bytes(), cache.manifest.read_bytes()) == before
 
 
-@pytest.mark.parametrize("invalid", ("fit", "shared", "tcn"))
+@pytest.mark.parametrize("invalid", ("first", "second"))
 def test_all_fitting_namespaces_are_checked_before_any_mapping_is_removed(tmp_path, invalid):
     cache = _sealed_matrix_cache(tmp_path / "samples/v3")
     before = cache.path.read_bytes(), cache.manifest.read_bytes()
     paths = (
-        ("fit", "sample-fit-abcdefgh", "training-features.bin"),
-        ("shared", "sample-shared-abcdefgh", "common-features.bin"),
-        ("tcn", "tcn-batches-owned", "training"),
+        ("first", "sample-fit-abcdefgh", "training-features.bin"),
+        ("second", "sample-fit-12345678", "training-labels.bin"),
     )
     for kind, name, filename in paths:
         workspace = cache.root / name

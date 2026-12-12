@@ -171,7 +171,7 @@ def _numbers(raw: Mapping[str, object], name: str) -> tuple[float, ...]:
 def _row(raw: Mapping[str, object]) -> TerminalHoldoutRow:
     RequireExactKeys(raw, {
         "trade_date", "code", "board", "industry", "market_state", "volatility_state", "liquidity_state",
-        "predicted_net_excess_return", "ranking_score", "local_score", "actual_net_excess_returns", "baseline_net_excess_returns", "selected",
+        "ranking_score", "local_score", "actual_net_excess_returns", "baseline_net_excess_returns", "selected",
         "baseline_selected", "severe_loss", "baseline_severe_loss", "mae_atr20", "baseline_mae_atr20",
         "exit_untradable", "baseline_exit_untradable", "capacity", "baseline_capacity", "point_in_time_parity",
         "horizon_net_excess_returns", "baseline_horizon_net_excess_returns", "target_probability", "event_rank_model_hash",
@@ -183,7 +183,6 @@ def _row(raw: Mapping[str, object]) -> TerminalHoldoutRow:
         trade_date=date.fromisoformat(Text(raw, "trade_date")), code=Text(raw, "code"), board=Text(raw, "board"),
         industry=Text(raw, "industry"), market_state=Text(raw, "market_state"),
         volatility_state=Text(raw, "volatility_state"), liquidity_state=Text(raw, "liquidity_state"),
-        predicted_net_excess_return=Number(raw, "predicted_net_excess_return"),
         ranking_score=Number(raw, "ranking_score"), local_score=Number(raw, "local_score"),
         target_probability=Number(raw, "target_probability"),
         event_rank_model_hash=Text(raw, "event_rank_model_hash") if raw["event_rank_model_hash"] is not None else None,

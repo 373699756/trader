@@ -23,7 +23,6 @@ class ValidatedConfiguration:
     tcn: TcnFittingParameters
     research_arm_count: int
     terminal_holdout_sessions: int
-    round_trip_base_rate: float
     evaluation_round_trip_bps: tuple[int, ...]
 
 
@@ -72,6 +71,5 @@ def ProjectValidatedConfiguration(report: ValidatedConfiguration) -> dict[str, o
         "v5_training_configuration": TcnConfigurationDocument(fit_dates["v5"], report.tcn),
         "research_arms": report.research_arm_count,
         "terminal_holdout_sessions": report.terminal_holdout_sessions,
-        "online_round_trip_base_rate": report.round_trip_base_rate,
         "evaluation_round_trip_bps": list(report.evaluation_round_trip_bps),
     }

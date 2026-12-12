@@ -49,16 +49,10 @@ for (const [profile, scale] of [
     scoring_profile: profile,
     input_versions: { score_scale: scale },
     coverage: { evaluated_count: 0 },
-    selection_diagnostics: { empty_reason: "no_positive_net_utility", maximum_final_score: null },
+    selection_diagnostics: { empty_reason: "no_scored_candidates" },
   };
-  const detail = emptyRecommendationMessage(snapshot, 0, action);
-  assert.match(detail, /有预测结果的股票.*净超额收益均未转正/);
-  assert.doesNotMatch(detail, /0 只|0只|最高分|距离正式线/);
-  assert.equal(frozenEmptyMessage({ ...snapshot, frozen: true }), detail);
-  assert.equal(frozenEmptyMessage({ ...snapshot, historical: true }), detail);
-  const noPredictions = { ...snapshot, selection_diagnostics: { empty_reason: "no_scored_candidates" } };
-  assert.equal(emptyRecommendationMessage(noPredictions, 0, action), "本轮没有可评分候选");
-  assert.equal(frozenEmptyMessage({ ...noPredictions, historical: true }), "所选日期没有评分榜单");
+  assert.equal(emptyRecommendationMessage(snapshot, 0, action), "本轮没有可评分候选");
+  assert.equal(frozenEmptyMessage({ ...snapshot, historical: true }), "所选日期没有评分榜单");
 }
 
 for (const [strategy, scale, label] of [

@@ -17,15 +17,15 @@ import pytest
 
 from trader.download.domain.baostock_daily import BaoStockCalendar
 from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.infra.scoring.cost_settings import LoadExecutionCostPolicy
 from trader.training.infra.research_settings import LoadEvaluationCostScenarios
 from trader.training.application.tomorrow_training import TomorrowTrainingWindow
 from trader.training.domain.training_dates import BuildTrainingDateSplit
 from trader.training.infra.engine import ProfileTrainingRequest
-from trader.training.infra.fitting_settings import LightGBMFittingParameters, RidgeFittingParameters
-from trader.training.infra.research.close_return.v2_contracts import V2_TRAINING_PROFILE
-from trader.training.infra.research.close_return.v3_contracts import V3_TRAINING_PROFILE
+from trader.training.infra.fitting_settings import LightGBMFittingParameters
+from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
+from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.research_settings import LoadResearchSettings
 from trader.training.infra.sample_builder import (
@@ -33,39 +33,36 @@ from trader.training.infra.sample_builder import (
     TrainingSampleBuildRequest,
 )
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex
-from trader.training.infra.training_settings import LoadProfileTrainingSettings
+from trader.training.infra.training_settings import LoadD25TrainingSettings
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 
 
 def test_v2_and_v3_share_engine_contract_shape_but_own_their_differences() -> None:
-    assert V2_TRAINING_PROFILE.profile_id == "v2"
-    assert V2_TRAINING_PROFILE.output_directory == "v2"
-    assert V2_TRAINING_PROFILE.history_sessions == 251
-    assert V3_TRAINING_PROFILE.profile_id == "v3"
-    assert V3_TRAINING_PROFILE.output_directory == "v3"
-    assert V3_TRAINING_PROFILE.history_sessions == 61
+    assert V2_D25_PROFILE.profile_id == "v2"
+    assert V2_D25_PROFILE.output_directory == "v2"
+    assert V2_D25_PROFILE.history_sessions == 251
+    assert V3_D25_PROFILE.profile_id == "v3"
+    assert V3_D25_PROFILE.output_directory == "v3"
+    assert V3_D25_PROFILE.history_sessions == 61
 
-    assert tuple(head.strategy for head in V2_TRAINING_PROFILE.heads) == (
-        Strategy.TOMORROW,
+    assert tuple(head.strategy for head in V2_D25_PROFILE.heads) == (
         Strategy.D25,
     )
-    assert tuple(head.strategy for head in V3_TRAINING_PROFILE.heads) == (
-        Strategy.TOMORROW,
+    assert tuple(head.strategy for head in V3_D25_PROFILE.heads) == (
         Strategy.D25,
     )
-    assert "qfq_residual_momentum_120d_skip5" in V2_TRAINING_PROFILE.heads[0].feature_manifest.names
-    assert "qfq_residual_momentum_250d_skip5" in V2_TRAINING_PROFILE.heads[0].feature_manifest.names
-    assert "market_qfq_momentum_120d_skip5" in V2_TRAINING_PROFILE.heads[0].feature_manifest.names
-    assert "market_qfq_momentum_250d_skip5" in V2_TRAINING_PROFILE.heads[0].feature_manifest.names
-    assert "qfq_residual_momentum_120d_skip5" not in V3_TRAINING_PROFILE.heads[0].feature_manifest.names
+    assert "qfq_residual_momentum_120d_skip5" in V2_D25_PROFILE.heads[0].feature_manifest.names
+    assert "qfq_residual_momentum_250d_skip5" in V2_D25_PROFILE.heads[0].feature_manifest.names
+    assert "market_qfq_momentum_120d_skip5" in V2_D25_PROFILE.heads[0].feature_manifest.names
+    assert "market_qfq_momentum_250d_skip5" in V2_D25_PROFILE.heads[0].feature_manifest.names
+    assert "qfq_residual_momentum_120d_skip5" not in V3_D25_PROFILE.heads[0].feature_manifest.names
 
 
 def test_profile_windows_algorithms_costs_and_research_arms_have_typed_configuration_owners() -> None:
-    v2 = LoadProfileTrainingSettings(PROJECT_ROOT, "v2")
-    v3 = LoadProfileTrainingSettings(PROJECT_ROOT, "v3")
-    v5 = LoadProfileTrainingSettings(PROJECT_ROOT, "v5")
-    cost = LoadExecutionCostPolicy(PROJECT_ROOT / "config")
+    v2 = LoadD25TrainingSettings(PROJECT_ROOT, "v2")
+    v3 = LoadD25TrainingSettings(PROJECT_ROOT, "v3")
+    v5 = LoadD25TrainingSettings(PROJECT_ROOT, "v5")
     scenarios = LoadEvaluationCostScenarios(PROJECT_ROOT / "config")
     research = LoadResearchSettings(PROJECT_ROOT / "config")
 
@@ -73,12 +70,10 @@ def test_profile_windows_algorithms_costs_and_research_arms_have_typed_configura
     assert (v3.fit_dates, v3.history_sessions, v3.momentum_horizons) == (750, 61, (20, 40, 60))
     assert (v5.fit_dates, v5.history_sessions, v5.fitting.minimum_industry_training_rows) == (61, 61, 5000)
     assert isinstance(v2.fitting, LightGBMFittingParameters)
-    assert isinstance(v3.fitting, RidgeFittingParameters)
+    assert isinstance(v3.fitting, LightGBMFittingParameters)
     assert isinstance(v5.fitting, TcnFittingParameters)
-    assert V2_TRAINING_PROFILE.algorithm == "lightgbm"
-    assert V3_TRAINING_PROFILE.algorithm == "ridge"
-    assert cost.estimate(0.0) == pytest.approx(0.002)
-    assert cost.estimate(1.0) == pytest.approx(0.004)
+    assert V2_D25_PROFILE.algorithm == "lightgbm"
+    assert V3_D25_PROFILE.algorithm == "lambdarank"
     assert tuple((item.scenario_id, item.round_trip_return) for item in scenarios) == (
         ("cost_20bp", 0.002),
         ("cost_50bp", 0.005),
@@ -110,11 +105,12 @@ def test_profile_training_request_rejects_a_head_owned_by_another_profile(tmp_pa
         ProfileTrainingRequest(
             tmp_path / "history",
             tmp_path / "train",
-            V2_TRAINING_PROFILE,
-            V3_TRAINING_PROFILE.heads,
-            LoadProfileTrainingSettings(PROJECT_ROOT, "v2"),
+            V2_D25_PROFILE,
+            V3_D25_PROFILE.heads,
+            LoadD25TrainingSettings(PROJECT_ROOT, "v2"),
             sample_root=(tmp_path / "train").parent / "samples",
             sample_settings=TrainingSampleSettingsFixture(),
+            d25_target=PredictionTarget(Strategy.D25, 100),
             industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)),
         )
 
@@ -137,14 +133,14 @@ def test_v2_sample_scan_consumes_typed_rows_with_its_profile_horizon(tmp_path: P
             progress(0)
             return iter(())
 
-    with SQLiteTrainingSampleIndex(tmp_path / "samples.sqlite3", V2_TRAINING_PROFILE.heads[0].feature_manifest.names, sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture()) as index:
+    with SQLiteTrainingSampleIndex(tmp_path / "samples.sqlite3", V2_D25_PROFILE.heads[0].feature_manifest.names, sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture()) as index:
         BuildTrainingSamples(
             TrainingSampleBuildRequest(
                 HistoryEvidence(),  # type: ignore[arg-type]
                 (),
                 TomorrowTrainingWindow(split),
                 index,
-                V2_TRAINING_PROFILE,
+                V2_D25_PROFILE, d25_target=PredictionTarget(Strategy.D25, 100),
             )
         )
 
@@ -173,7 +169,7 @@ def test_joint_sample_build_reads_history_once_and_matches_independent_profiles(
                 if row.trade_date in allowed_dates:
                     yield row
 
-    profiles = (V2_TRAINING_PROFILE, V3_TRAINING_PROFILE)
+    profiles = (V2_D25_PROFILE, V3_D25_PROFILE)
     windows = tuple(
         TomorrowTrainingWindow(
             BuildTrainingDateSplit(
@@ -198,7 +194,7 @@ def test_joint_sample_build_reads_history_once_and_matches_independent_profiles(
     def build(profile, window, prefix, rows=None):
         with SQLiteTrainingSampleIndex(tmp_path / f"{prefix}-{profile.profile_id}.sqlite3", profile.heads[0].feature_manifest.names, sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture()) as index:
             BuildTrainingSamples(
-                TrainingSampleBuildRequest(source, ("600000",), window, index, profile), aligned_rows=rows,
+                TrainingSampleBuildRequest(source, ("600000",), window, index, profile, d25_target=PredictionTarget(Strategy.D25, 100)), aligned_rows=rows,
                 aligned_dates=window.readable_dates if rows is not None else None,
             )
             return tuple(tuple(row) for row in index._connection.run("SELECT * FROM samples ORDER BY trade_date,code"))

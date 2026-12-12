@@ -14,7 +14,8 @@ from trader.training.domain.evaluation.paired_statistics import (
 from trader.training.domain.evaluation.selection_experiment import (
     PairedSelectionExperimentReport,
     PairedSelectionSpecification,
-    SelectionExperimentResult,
+    SelectionExperimentGrid,
+    SelectionExperimentVariant,
 )
 
 
@@ -35,36 +36,36 @@ def EvaluateSelectionStatistics(
     if report.status != "historical_experiment_completed":
         return ()
     results: list[tuple[str, int, PreregisteredBootstrapResult]] = []
-    for result in report.results:
-        variant = result.variant
+    measured = {item.variant: item for item in report.results}
+    controls = {item.variant.target: item for item in report.results if item.variant.arm == "production_control"}
+    for variant in SelectionExperimentGrid(
+        specification.strategy, specification.profile_id, specification.production_action_threshold,
+    ):
         if variant.arm == "production_control":
             continue
-        control = next(
-            item
-            for item in report.results
-            if (
-                item.variant.arm == "production_control"
-                and item.variant.target == variant.target
-            )
-        )
         for index, cost_bps in enumerate((20, 50)):
-            identity = _variant_id(result, cost_bps)
+            identity = _variant_id(variant, cost_bps)
+            plan = PreregisteredBootstrapPlan(
+                specification.content_hash, specification.bootstrap_master_seed, identity,
+                specification.bootstrap_block_days, specification.bootstrap_repetitions,
+            )
+            if variant.requires_removed_return_model:
+                # A missing p-value stays in the original Holm denominator and cannot pass.
+                results.append((identity, cost_bps, PreregisteredBootstrapResult(
+                    block_days=plan.block_days, seed=plan.seed, repetitions=0, sample_count=0,
+                    observed_mean=None, confidence_lower=None, confidence_upper=None, p_value=None,
+                    extreme_count=None, paired_metric_observed_mean=None, paired_metric_confidence_lower=None,
+                    paired_metric_confidence_upper=None, valid=False, invalid_reason="d25_return_model_not_applicable",
+                )))
+                continue
+            result = measured[variant]
+            control = controls[variant.target]
             values = tuple(day.six_slot_net_excess_returns[index] for day in result.days)
             increments = tuple(
                 day.six_slot_net_excess_returns[index] - baseline.six_slot_net_excess_returns[index]
                 for day, baseline in zip(result.days, control.days, strict=True)
             )
-            statistics = PairedMovingBlockStatistics(
-                values,
-                paired_metric=increments,
-                plan=PreregisteredBootstrapPlan(
-                    specification.content_hash,
-                    specification.bootstrap_master_seed,
-                    identity,
-                    specification.bootstrap_block_days,
-                    specification.bootstrap_repetitions,
-                ),
-            )
+            statistics = PairedMovingBlockStatistics(values, paired_metric=increments, plan=plan)
             results.append((identity, cost_bps, statistics))
     freezes = FixedFamilyHolm(
         {identity: statistics.p_value for identity, _cost, statistics in results},
@@ -75,8 +76,7 @@ def EvaluateSelectionStatistics(
     return tuple(SelectionInference(identity, cost, stats, by_identity[identity]) for identity, cost, stats in results)
 
 
-def _variant_id(result: SelectionExperimentResult, cost_bps: int) -> str:
-    variant = result.variant
+def _variant_id(variant: SelectionExperimentVariant, cost_bps: int) -> str:
     return "_".join(
         (
             variant.profile_id,

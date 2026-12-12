@@ -17,6 +17,7 @@ def LoadModelEvidence(
     runtime: RuntimeSettings, model_root: Path, profiles: tuple[ScoringProfileId, ...],
     *, d25_only: bool,
 ) -> tuple[list[dict[str, str]], dict[tuple[ScoringProfileId, str], object]]:
+    from trader.infra.serialization.canonical import CanonicalValue, ContentHash
     from trader.recommendation.domain.publication.models import Strategy
     from trader.recommendation.infra.settings.loading import LoadPredictionTargets
     from trader.training.infra.d25.artifact import LoadD25ScoringProfile, ReadD25ProbabilityArtifact
@@ -47,49 +48,21 @@ def LoadModelEvidence(
         model_hash = loaded.heads[Strategy.D25].predictor.model_hash
         d25 = ReadD25ProbabilityArtifact(loaded)
         publication, = loaded.publications
-        if publication.probability_hash is None:
-            raise ValueError("training_alignment_d25_probability_publication_missing")
-        binding = d25.binding
-        utility_model_hash, input_hash, metadata_hash, report_hash = _read_d25_utility_evidence(model_root, profile)
-        if (utility_model_hash, input_hash, metadata_hash) != (
-            binding.utility_hash, binding.input_hash, binding.utility_metadata_hash,
-        ):
-            raise ValueError("training_alignment_d25_utility_publication_changed")
+        if publication.probability_hash != model_hash or publication.model_hash != model_hash:
+            raise ValueError("training_alignment_d25_probability_publication_mismatch")
         identities.append({
             "profile": profile, "strategy": "d25", "target": target.identity,
-            "input_hash": input_hash, "model_hash": model_hash,
-            "utility_model_hash": utility_model_hash, "utility_report_hash": report_hash,
-            "probability_model_hash": publication.probability_hash,
+            "input_hash": d25.binding.input_hash, "model_hash": model_hash,
+            "probability_model_hash": model_hash, "report_hash": ContentHash(d25.assessment),
         })
         values[(profile, "d25")] = (
-            d25.calibration.weights,
+            CanonicalValue(d25.calibration), CanonicalValue(d25.assessment),
             tuple(
                 (key, ProjectLightgbmModel(model.tree) if isinstance(model, D25TreeModel) else asdict(model))
                 for key, model in d25.industry_models
             ),
         )
     return identities, values
-
-
-def _read_d25_utility_evidence(model_root: Path, profile: ScoringProfileId) -> tuple[str, str, str, str]:
-    from trader.recommendation.domain.publication.models import Strategy
-
-    if profile == "v1":
-        from trader.infra.serialization.canonical import ContentHash
-        from trader.training.infra.d25.v1.models import LearnedRankMetadataHash, ReadLearnedRankPair
-
-        pair = ReadLearnedRankPair(model_root, strategies=(Strategy.D25,))
-        head, = pair.heads
-        metadata_hash = LearnedRankMetadataHash(pair.contract_hash, head.split, head.final_fit)
-        report_hash = ContentHash((head.diagnostic.content_hash, head.split, head.validation, head.final_fit))
-        return head.content_hash, pair.training_input_hash, metadata_hash, report_hash
-
-    from trader.training.infra.d25.contracts import StandardD25Profile
-    from trader.training.infra.model_bundles.profile_publication import InspectPublishedProfileBundles
-
-    contract = StandardD25Profile(profile)
-    bundle, = InspectPublishedProfileBundles(model_root / contract.output_directory, contract)
-    return bundle.model_hash, bundle.training_input_hash, bundle.metadata_hash, bundle.report_hash
 
 
 def _fingerprint_model_object(value: object) -> dict[str, object]:
@@ -121,76 +94,18 @@ def ProjectLightgbmModel(value: object) -> dict[str, object]:
     return _fingerprint_model_object(decoded)
 
 
-def _fingerprint_model_values(profile: ScoringProfileId, model: dict[str, object]) -> object:
-    if profile == "v1":
-        components = _fingerprint_model_object(model["components"])
-        return {**components, "rank_model": ProjectLightgbmModel(components.get("rank_model"))}
-    if profile == "v2":
-        industries = _fingerprint_model_object(model["industries"])
-        projected: dict[str, object] = {}
-        for industry, value in industries.items():
-            component = _fingerprint_model_object(value)
-            projected[industry] = {
-                **component,
-                "lightgbm_model": ProjectLightgbmModel(component.get("lightgbm_model")),
-            }
-        return projected
-    return model["industries"]
-
-
 def BuildModelFingerprints(
-    model_root: Path, profiles: tuple[ScoringProfileId, ...],
+    profiles: tuple[ScoringProfileId, ...],
     event_values: dict[tuple[ScoringProfileId, str], object], *, d25_only: bool = False,
 ) -> tuple[dict[str, object], ...]:
-    from trader.training.infra.d25.model_document import ReadD25ModelDocument
-
+    """Fingerprint the same verified generation from which publication identities were read."""
     fingerprints: list[dict[str, object]] = []
-    metric_fields = (
-        "prediction_metrics",
-        "industry_prediction_metrics",
-        "calibration_metrics",
-        "rejected_industries",
-        "evaluation_coverage",
-        "target_metrics",
-        "training_rows",
-        "validation_rows",
-    )
+    strategies = ("d25",) if d25_only else ("tomorrow", "d25")
     for profile in profiles:
-        directory = model_root / profile / "d25"
-        path = directory / "metadata.json"
-        if path.stat().st_size > 32 * 1024**2:
-            raise ValueError("training_alignment_model_document_too_large")
-        metadata = _fingerprint_model_object(json.loads(path.read_text(encoding="utf-8")))
-        training = metadata.get("training_input") if profile == "v1" else metadata
-        if not isinstance(training, dict) or "final_fit" not in training:
-            raise ValueError("training_alignment_current_final_publication_required")
-        model = dict(ReadD25ModelDocument(directory / "model.json").utility)
-        report = metadata["validation_report"]
-        if not isinstance(report, dict):
-            raise ValueError("training_alignment_validation_report_invalid")
-        components = _fingerprint_model_values(profile, model)
-        # Project both current estimators; date plans and calibration policy belong
-        # to bundle identity rather than the numeric alignment fingerprint.
-        if profile == "v1":
-            diagnostic = _fingerprint_model_object(report.get("diagnostic_head"))
-            fields = _fingerprint_model_object(model["components"])
-            if not fields.keys() <= diagnostic.keys():
-                raise ValueError("training_alignment_diagnostic_model_document_invalid")
-            diagnostic_values = _fingerprint_model_values(profile, {
-                "components": {name: diagnostic[name] for name in fields},
-            })
-            components = {"final": components, "diagnostic": diagnostic_values}
-        else:
-            final_fit = _fingerprint_model_object(metadata.get("final_fit"))
-            diagnostic = _fingerprint_model_object(final_fit.get("diagnostic_model"))
-            if "industries" not in diagnostic:
-                raise ValueError("training_alignment_diagnostic_model_document_invalid")
-            components = {"final": components, "diagnostic": _fingerprint_model_values(profile, diagnostic)}
-        metrics = report["validation"] if profile == "v1" else {field: report[field] for field in metric_fields}
-        strategies: list[tuple[str, object]] = [("d25", (event_values[(profile, "d25")], components, metrics))]
-        if not d25_only:
-            strategies.insert(0, ("tomorrow", event_values[(profile, "tomorrow")]))
-        for strategy, values in strategies:
+        for strategy in strategies:
+            values = event_values.get((profile, strategy))
+            if values is None:
+                raise ValueError("training_alignment_probability_model_missing")
             numeric = json.dumps(values, ensure_ascii=True, sort_keys=True, allow_nan=False).encode()
             fingerprints.append({
                 "profile": profile,

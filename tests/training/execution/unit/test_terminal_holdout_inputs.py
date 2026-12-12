@@ -100,12 +100,15 @@ def _inputs(root, parents, *, config_dir=_CONFIG, vary_state=False):
             board, code = (("main", "600001"), ("chinext", "300001"), ("star", "688001"))[index % 3] if vary_state else ("main", "600001")
             row = TerminalHoldoutRow(
                 day, code, board, "fixture-industry", market, volatility, liquidity,
-                0.02, (0.018, 0.015, 0.01), (0.008, 0.005, 0.0),
+                (0.018, 0.015, 0.01), (0.008, 0.005, 0.0),
                 False, False, False, False, -0.1, -0.1, False, False, 10_000, 10_000, True,
                 (0.02, 0.02, 0.02, 0.02) if strategy == "d25" else (),
                 (0.01, 0.01, 0.01, 0.01) if strategy == "d25" else (),
                 ranking_score=50.0, local_score=50.0, target_probability=0.9 if parent.profile_id == "v1" else 0.5,
-                event_rank_model_hash="e" * 64 if strategy == "d25" and parent.profile_id == "v3" else None,
+                event_rank_model_hash=(
+                    parent.registration.candidate_components[0].model_hash
+                    if strategy == "d25" and parent.profile_id == "v3" else None
+                ),
             )
             payload = asdict(row)
             payload["trade_date"] = day.isoformat()
@@ -356,17 +359,24 @@ def test_concurrent_terminal_opening_has_only_one_reader(tmp_path, monkeypatch):
     access.assert_closed()
 
 
-@pytest.mark.parametrize("corruption", ["digest", "daily_state"])
+@pytest.mark.parametrize("corruption", ["digest", "daily_state", "d25_return_filter"])
 def test_invalid_content_burns_the_partition_and_a_second_attempt_reads_no_rows(tmp_path, monkeypatch, corruption):
     parents = _Parents()
     holdout_source, plan = _inputs(tmp_path / "inputs", parents)
-    path = tmp_path / "inputs/tomorrow.jsonl"
+    path = tmp_path / "inputs" / ("d25.jsonl" if corruption == "d25_return_filter" else "tomorrow.jsonl")
     lines = path.read_text().splitlines(keepends=True)
     row = json.loads(lines[0])
-    row["capacity" if corruption == "digest" else "market_state"] = 10_001 if corruption == "digest" else "down"
+    if corruption == "d25_return_filter":
+        row["predicted_net_excess_return"] = 0.01
+        reason = "terminal_row contains unknown keys"
+    elif corruption == "digest":
+        row["capacity"] = 10_001
+        reason = "outcomes differ from their sealed metadata"
+    else:
+        row["market_state"] = "down"
+        reason = "terminal_daily_state_differs_from_registration"
     path.write_text(json.dumps(row, sort_keys=True) + "\n" + "".join(lines[1:]))
     access = _observe_outcome_reads(monkeypatch)
-    reason = "outcomes differ from their sealed metadata" if corruption == "digest" else "terminal_daily_state_differs_from_registration"
     with pytest.raises(ValueError, match=reason):
         _use_case(parents, holdout_source, TerminalConclusionPublisher(tmp_path / "out"), plan).execute()
     assert access.read_calls

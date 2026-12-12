@@ -10,7 +10,6 @@ import numpy as np
 import pytest
 
 from trader.training.domain.training_dates import BuildTrainingDateSplit
-from trader.training.domain.v5.early_stopping import TcnEarlyStopping
 from trader.training.infra.tcn.configuration import (
     DecodeTcnConfiguration,
     ParseTcnParameters,
@@ -26,54 +25,6 @@ def TcnFittingParameters(minimum_industry_training_rows=5000, **changes):
         minimum_industry_training_rows=minimum_industry_training_rows,
         **changes,
     )
-
-
-def test_patience_ignores_tiny_improvements_but_keeps_best_weights_and_accumulates_gain():
-    state = TcnEarlyStopping(0.001)
-    assert state.observe(1.0) and state.stale == 0
-    assert state.observe(0.9996) and state.stale == 1
-    assert state.best == 0.9996 and state.significant_best == 1.0
-    assert state.observe(0.9989) and state.stale == 0
-    assert not state.observe(0.9989) and state.stale == 1
-    assert not state.observe(1.1) and state.stale == 2
-    assert state.observe(0.0) and state.stale == 0
-    assert not state.observe(0.0) and state.stale == 1
-    with pytest.raises(ValueError):
-        state.observe(float("nan"))
-
-
-@pytest.mark.skipif(find_spec("torch") is None, reason="V5 optional CPU dependency")
-def test_training_restores_smallest_loss_weights_not_significant_anchor_or_last_epoch(monkeypatch):
-    from trader.training.application.training_progress import TrainingFitDetail
-    from trader.training.infra.d25.v5.batch_cache import TcnBatchCache
-    from trader.training.infra.d25.v5.utility_fitting import _TcnFitState, _TcnProgress
-    from trader.training.infra.tcn.network import ConfigureTcnRuntime, TcnNetwork
-
-    ConfigureTcnRuntime(training=True)
-    parameters = TcnFittingParameters(1, epochs=5, early_stopping_rounds=2, early_stopping_relative_delta=0.001)
-    network = TcnNetwork(6, parameters.dropout, parameters.architecture)
-    values = np.random.default_rng(47).normal(size=(4, 367))
-    cache = TcnBatchCache(values, values, 4)
-    losses = (1.0, 0.9996, 1.1)
-    weights = []
-
-    def evaluate(state, epoch):
-        weights.append(state.network.tensors())
-        return losses[epoch - 1]
-
-    monkeypatch.setattr(_TcnFitState, "_evaluate", evaluate)
-    state = _TcnFitState(
-        network,
-        parameters,
-        cache,
-        lambda: None,
-        np.zeros(366),
-        np.ones(366),
-        _TcnProgress(TrainingFitDetail("fixture", 4, "training"), None),
-    )
-    assert state.train() == 3
-    assert network.tensors() == weights[1]
-    assert weights[1] != weights[0] and weights[1] != weights[2]
 
 
 def test_recent_split_preserves_evaluation_dates_and_supplier_neutral_default_identity():
@@ -117,12 +68,9 @@ def test_recent_split_preserves_evaluation_dates_and_supplier_neutral_default_id
         ("hidden_channels", 6),
         ("hidden_channels", True),
         ("compute_dtype", "float16"),
-        ("early_stopping_relative_delta", float("nan")),
-        ("early_stopping_relative_delta", -1),
         ("compute_threads", 5),
         ("compute_threads", True),
         ("epochs", 0),
-        ("early_stopping_rounds", 101),
         ("learning_rate", float("inf")),
     ],
 )
@@ -184,14 +132,16 @@ def test_runtime_rejects_threads_exceeding_cpu_affinity(monkeypatch):
 @pytest.mark.skipif(find_spec("torch") is None, reason="V5 optional CPU dependency")
 def test_fitting_parameters_invalidate_models_but_only_fit_window_invalidates_samples(tmp_path):
     from tests.helpers.training.synthetic_history import ROOT, BuildTrainingHistory
+    from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+    from trader.recommendation.domain.publication.models import Strategy
     from trader.training.infra.engine import ProfileTrainingRequest, _sample_cache_for
     from trader.training.infra.training_contract import BuildTrainingContractHash
-    from trader.training.infra.research.close_return.v5_contracts import V5_TRAINING_PROFILE
-    from trader.training.infra.training_settings import LoadProfileTrainingSettings
+    from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
+    from trader.training.infra.training_settings import LoadD25TrainingSettings
 
-    profile = V5_TRAINING_PROFILE
+    profile = V5_D25_PROFILE
     snapshot = BuildTrainingHistory(tmp_path / "history").snapshot
-    settings = LoadProfileTrainingSettings(ROOT, "v5")
+    settings = LoadD25TrainingSettings(ROOT, "v5")
     default_sample_settings = TrainingSampleSettingsFixture()
 
     def identities(options, *, sample_settings=default_sample_settings):
@@ -211,7 +161,7 @@ def test_fitting_parameters_invalidate_models_but_only_fit_window_invalidates_sa
             options,
             sample_root=tmp_path / "samples",
             sample_settings=sample_settings,
-            industry_snapshot=snapshot.industry_snapshot,
+            industry_snapshot=snapshot.industry_snapshot, d25_target=PredictionTarget(Strategy.D25, 100),
         )
         return (
             _sample_cache_for(snapshot, split, request, sqlite_policy=SQLitePolicyFixture()).identity,
@@ -222,12 +172,11 @@ def test_fitting_parameters_invalidate_models_but_only_fit_window_invalidates_sa
     assert identities(settings, sample_settings=TrainingSampleSettingsFixture(
         sqlite_cache_bytes=8192, sqlite_mmap_bytes=1048576, matrix_memory_bytes=0,
         sequence_cache_bytes=0, sequence_writer_codes=2, v1_sqlite_cache_bytes=8192,
-        v1_batch_rows=7, tcn_batch_memory_bytes=0,
+        v1_batch_rows=7,
     )) == original
     for field, value in (
         ("hidden_channels", 4),
         ("compute_dtype", "float64" if settings.fitting.compute_dtype == "float32" else "float32"),
-        ("early_stopping_relative_delta", 0.01),
         ("compute_threads", 2 if settings.fitting.compute_threads == 1 else 1),
         ("epochs", 29),
     ):

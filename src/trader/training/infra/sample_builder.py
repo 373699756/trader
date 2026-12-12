@@ -1,4 +1,4 @@
-"""Stream one verified history scan into a profile-scoped multi-target sample database."""
+"""Stream one verified history scan into a profile-scoped D25 sample database."""
 
 from __future__ import annotations
 
@@ -29,7 +29,6 @@ from trader.training.application.training_progress import (
     TrainingSampleDiagnostics,
     TrainingSampleProgress,
 )
-from trader.training.domain.label_benchmark import ObservedTrainingBenchmark
 from trader.training.infra.history.aligned_training_rows import AlignmentReadDates, AlignTrainingRows
 from trader.training.infra.history.history_training_input import HistoryTrainingInputError, HistoryTrainingInputSnapshot
 from trader.training.infra.model_bundles.contracts import TrainedProfileContract
@@ -67,7 +66,7 @@ class TrainingSampleBuildRequest:
     index: SQLiteTrainingSampleIndex
     profile: TrainedProfileContract
     progress: TrainingProgressPort | None = None
-    d25_target: PredictionTarget | None = None
+    d25_target: PredictionTarget = field(kw_only=True)
 
 
 @dataclass
@@ -79,8 +78,6 @@ class _PendingSample:
     industry: str
     average_amount_20d: float
     features: tuple[float, ...]
-    close: float
-    future_returns: list[float | None] = field(default_factory=lambda: [None] * 5)
     signal_d25_close: float | None = None
     future_d25_closes: list[float | None] = field(default_factory=lambda: [None] * 4)
 
@@ -107,8 +104,7 @@ class _SampleBuildState:
     calendar_positions: dict[date, int]
     readable_dates: frozenset[date]
     allowed_codes: frozenset[str]
-    include_t1: bool
-    d25_target: PredictionTarget | None = None
+    d25_target: PredictionTarget
     converted_samples: int = 0
     pending_days: list[_PendingDay] = field(default_factory=list)
     rolling_codes: dict[str, _RollingCodeState] = field(default_factory=dict)
@@ -121,13 +117,12 @@ class _SampleBuildState:
     missing_labels: int = 0
     suspended_sessions: int = 0
     estimated_sessions: int = 0
-    missing_t1: int = 0
     missing_d25: int = 0
 
     def diagnostics(self) -> TrainingSampleDiagnostics:
         return TrainingSampleDiagnostics(
             self.missing_industry, self.missing_prices, self.short_window, self.invalid_features,
-            self.missing_labels, self.suspended_sessions, self.estimated_sessions, self.missing_t1, self.missing_d25,
+            self.missing_labels, self.suspended_sessions, self.estimated_sessions, missing_d25=self.missing_d25,
         )
 
     def report_source_scanned(self, value: int) -> None:
@@ -148,7 +143,7 @@ class _SampleBuildState:
             self.suspended_sessions += row.cell_status == "supplier_marked_suspended"
             self.estimated_sessions += row.cell_status in {"unknown_missing", "tencent_inferred_suspended"}
         if row.point is not None and row.cell_status in {None, "complete", "supplier_marked_suspended"}:
-            self._record_future_close(row, row.point, position)
+            self._record_future_close(row, position)
         if row.point is None:
             rolling.points.clear()
             if rolling.sequence_points is not None:
@@ -173,8 +168,6 @@ class _SampleBuildState:
                     rolling.sequence_points,
                 )
                 if candidate is not None:
-                    if self.d25_target is not None:
-                        candidate.signal_d25_close = VerifiedD25Close(row)
                     self.pending_days[-1].samples[code] = candidate
                 else:
                     self.invalid_features += 1
@@ -205,17 +198,12 @@ class _SampleBuildState:
                 rolling.sequence_points.clear()
         return rolling
 
-    def _record_future_close(self, row: HistoryTrainingRow, point: HistoryTrainingPoint, position: int) -> None:
-        close = _eligible_future_close(point)
-        if close is None:
-            return
+    def _record_future_close(self, row: HistoryTrainingRow, position: int) -> None:
         for pending_day in self.pending_days[:-1]:
             horizon = position - pending_day.calendar_position
             candidate = pending_day.samples.get(row.code)
-            if candidate is not None and (1 if self.include_t1 else 2) <= horizon <= 5:
-                candidate.future_returns[horizon - 1] = close / candidate.close - 1.0
-                if self.d25_target is not None and horizon >= 2:
-                    candidate.future_d25_closes[horizon - 2] = VerifiedD25Close(row)
+            if candidate is not None and 2 <= horizon <= 5:
+                candidate.future_d25_closes[horizon - 2] = VerifiedD25Close(row)
 
     def flush_matured(self, last_position: int, *, all_days: bool = False) -> None:
         while self.pending_days and (all_days or last_position - self.pending_days[0].calendar_position >= 5):
@@ -224,16 +212,14 @@ class _SampleBuildState:
                 pending.trade_date,
                 len(pending.samples),
                 tuple(
-                    sum(item.future_returns[horizon] is None for item in pending.samples.values())
-                    if self.include_t1 or horizon > 0 else 0
-                    for horizon in range(5)
+                    sum(item.future_d25_closes[horizon] is None for item in pending.samples.values())
+                    for horizon in range(4)
                 ),
             )
             finalized = _finalize_sample_day(tuple(pending.samples.values()), self.profile, self.d25_target)
-            self.missing_labels += len(pending.samples) - len(finalized)
-            if self.include_t1:
-                self.missing_t1 += len(pending.samples) - sum(item.targets[0] is not None for item in finalized)
-            self.missing_d25 += len(pending.samples) - sum(item.targets[-1] is not None for item in finalized)
+            missing = sum(sample.d25_hit is None for sample in finalized)
+            self.missing_labels += missing
+            self.missing_d25 += missing
             self.index.add_final(finalized)
             self.converted_samples += len(finalized)
 
@@ -242,7 +228,7 @@ def BuildTrainingSamples(
     request: TrainingSampleBuildRequest, *, aligned_rows: Iterator[HistoryTrainingRow] | None = None,
     aligned_dates: frozenset[date] | None = None,
 ) -> None:
-    """Build T+1..T+5 targets with one scan and at most five pending sample days."""
+    """Build the T+2..T+5 hit label with one scan and at most five pending sample days."""
 
     state = _new_sample_state(request)
     if (aligned_rows is None) != (aligned_dates is None):
@@ -282,7 +268,6 @@ def _new_sample_state(request: TrainingSampleBuildRequest) -> _SampleBuildState:
         {day: position for position, day in enumerate(calendar)},
         request.window.readable_dates,
         frozenset(request.codes),
-        any(head.target_column == "target_t1" for head in request.profile.heads),
         request.d25_target,
     )
 
@@ -363,9 +348,8 @@ def _pending_sample(
         cast(str, row.industry),
         math.fsum(cast(float, amount) for amount in amounts) / 20.0,
         (*raw_features.require_complete(), *sequence),
-        close,
+        VerifiedD25Close(row),
     )
-
 
 
 def _training_window_sessions(profile: TrainedProfileContract) -> int:
@@ -381,20 +365,16 @@ def _ordered_dates(dates: frozenset[date]) -> tuple[date, ...]:
 def _finalize_sample_day(
     values: Sequence[_PendingSample],
     profile: TrainedProfileContract,
-    d25_target: PredictionTarget | None = None,
+    d25_target: PredictionTarget,
 ) -> tuple[TrainingSample, ...]:
     population = tuple(values)
     if not population:
         return ()
-    include_t1 = any(head.target_column == "target_t1" for head in profile.heads)
     residuals = ResidualizeSampleDay(
         tuple(item.features[3 : 3 + len(profile.momentum_horizons)] for item in population),
         tuple(item.board for item in population),
         tuple(item.industry for item in population),
         tuple(item.average_amount_20d for item in population),
-    )
-    benchmarks = tuple(
-        ObservedTrainingBenchmark(item.future_returns[horizon] for item in population) for horizon in range(5)
     )
     market_state = tuple(
         math.fsum(item.features[3 + profile.momentum_horizons.index(horizon)] for item in population) / len(population)
@@ -402,16 +382,6 @@ def _finalize_sample_day(
     )
     finalized: list[TrainingSample] = []
     for index, item in enumerate(population):
-        excess = tuple(
-            TrainingAlphaTarget(next_return=value, benchmark_return=cast(float, benchmarks[horizon]))
-            if value is not None and benchmarks[horizon] is not None
-            else None
-            for horizon, value in enumerate(item.future_returns)
-        )
-        d25_values = excess[1:]
-        aggregate = math.fsum(cast(float, value) for value in d25_values) / 4.0 if None not in d25_values else None
-        if excess[0] is None and aggregate is None:
-            continue
         features = (
             *item.features[:3],
             *(residual[index] for residual in residuals),
@@ -425,21 +395,11 @@ def _finalize_sample_day(
                 item.board,
                 item.industry,
                 item.average_amount_20d,
-                features if include_t1 else features[1:],
-                (excess[0], excess[1], excess[2], excess[3], excess[4], aggregate),
-                D25HitLabel(d25_target, item.signal_d25_close, item.future_d25_closes)
-                if d25_target is not None else None,
+                features[1:],
+                D25HitLabel(d25_target, item.signal_d25_close, item.future_d25_closes),
             )
         )
     return tuple(finalized)
-
-
-def TrainingAlphaTarget(*, next_return: float, benchmark_return: float) -> float:
-    """Return pre-cost alpha; runtime execution owns the one round-trip cost."""
-
-    if not math.isfinite(next_return) or not math.isfinite(benchmark_return):
-        raise ValueError("training alpha inputs must be finite")
-    return next_return - benchmark_return
 
 
 def AlignedSampleDates(
@@ -494,5 +454,4 @@ __all__ = [
     "AlignedSampleDates",
     "BuildTrainingSamples",
     "ResidualizeSampleDay",
-    "TrainingAlphaTarget",
 ]

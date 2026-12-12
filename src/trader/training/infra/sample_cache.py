@@ -25,7 +25,7 @@ from trader.training.infra.sample_schema import SampleFormatId
 _LOGGER = logging.getLogger(__name__)
 _TEMPORARY_SAMPLE_NAMESPACE = ".temporary-training"
 _TEMPORARY_SAMPLE_NAME = re.compile(r"training-[0-9a-f]{32}")
-_FITTING_MATRIX_NAME = re.compile(r"sample-(?:fit|shared)-[a-z0-9_]{8}")
+_FITTING_MATRIX_NAME = re.compile(r"sample-fit-[a-z0-9_]{8}")
 _FITTING_WORKSPACE_FILES: tuple[tuple[str, frozenset[str], str], ...] = (
     (
         "sample-fit-*",
@@ -35,16 +35,6 @@ _FITTING_WORKSPACE_FILES: tuple[tuple[str, frozenset[str], str], ...] = (
             for component in ("features", "labels")
         ),
         "training_sample_cache_unknown_matrix_workspace",
-    ),
-    (
-        "sample-shared-*",
-        frozenset(("common-features.bin", "common-labels.bin")),
-        "training_sample_cache_unknown_matrix_workspace",
-    ),
-    (
-        "tcn-batches-*",
-        frozenset(("training", "early_stopping")),
-        "training_sample_cache_unknown_tcn_workspace",
     ),
 )
 SampleCachePhase = Literal["checking", "sealing"]
@@ -267,10 +257,8 @@ def _validate_temporary_sample_workspace(workspace: Path, *, profile: str) -> No
             continue
         if not path.is_dir():
             raise ValueError("training sample directory contains existing data")
-        if path.name == "matrices":
-            partition_names = tuple(map(str, range(8)))
-        elif profile == "v1" and path.name == "d25-probability":
-            partition_names = ("0", "1", "2")
+        if profile == "v1" and path.name == "d25-probability":
+            partition_names = ("0", "1")
         else:
             raise ValueError("training sample directory contains existing data")
         for partition in path.iterdir():
@@ -286,7 +274,7 @@ def _clear_fitting_workspaces(root: Path) -> None:
     workspaces: list[Path] = []
     for pattern, allowed_files, reason in _FITTING_WORKSPACE_FILES:
         for workspace in root.glob(pattern):
-            if pattern != "tcn-batches-*" and not _FITTING_MATRIX_NAME.fullmatch(workspace.name):
+            if not _FITTING_MATRIX_NAME.fullmatch(workspace.name):
                 raise ValueError(reason)
             if workspace.is_symlink() or not workspace.is_dir():
                 raise ValueError(reason)

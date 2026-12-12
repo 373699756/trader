@@ -8,7 +8,6 @@ def BuildBaselineIdentity():
         "fixture_sha256": "fixture",
         "models_sha256": "model",
         "strategy_contracts_sha256": "strategy",
-        "cost_policy_sha256": "cost",
         "performance_budgets_sha256": "budgets",
         "python": "3.11",
         "dependencies": {"numpy": "2.0"},

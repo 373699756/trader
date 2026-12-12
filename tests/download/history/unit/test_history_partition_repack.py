@@ -42,39 +42,91 @@ from trader.infra.serialization.canonical import ContentHash
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.infra.history.history_training_due import EvaluateHistoryTrainingDue, HistoryTrainingDueQuery
-from trader.training.domain.training_input_identity import BuildTrainingInputHash
+from tests.helpers.training.history_training_due import D25PublicationFixture
 from trader.training.infra.history.repack_training_evidence import (
-    ReadTomorrowTrainingMemoryEvidence,
+    ReadD25TrainingMemoryEvidence,
+    TrainingRepackEvidenceError,
     VerifyHistoryRepackTraining,
 )
-from trader.training.infra.model_bundles.bundle_snapshot import PublishedHeadBundle
-from trader.training.infra.research.close_return.v3_contracts import V3_TRAINING_PROFILE
-from trader.training.infra.research.close_return.v3_training import RunRepackV3Training
-from trader.training.infra.memory_evidence import TomorrowTrainingMemoryEvidence
-from trader.training.infra.training_settings import LoadProfileTrainingSettings
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
+from trader.training.infra.engine import ProfileTrainingRequest, RunRepackProfileTraining
+from trader.training.infra.training_settings import LoadD25TrainingSettings
 
 NOW = datetime(2026, 9, 12, 10, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
+D25_TARGET = PredictionTarget(Strategy.D25, 100)
+
+
+def _bind_repack_publication(monkeypatch, snapshot_hash: str) -> str:
+    publication = D25PublicationFixture(
+        snapshot_hash, CurrentIndustrySnapshotFixture(("600001",)), date(2026, 9, 10), date(2026, 9, 5),
+    )
+    monkeypatch.setattr(
+        training_evidence_module, "ReadD25Metadata",
+        lambda *_args, **_kwargs: (publication.binding, publication.identity),
+    )
+    monkeypatch.setattr(
+        training_evidence_module, "LoadD25ScoringProfile",
+        lambda *_args: SimpleNamespace(publications=(publication.identity,)),
+    )
+    monkeypatch.setattr(
+        training_evidence_module, "ReadD25ProbabilityArtifact",
+        lambda _profile: SimpleNamespace(binding=publication.binding, assessment=("assessed",)),
+    )
+    return publication.binding.input_hash
 
 
 def _write_training_memory_evidence(path: Path, training_input_hash: str) -> None:
     payload: dict[str, object] = {
         "status": "passed",
+        "strategy": "d25",
+        "target": D25_TARGET.identity,
         "training_status": "engineering_ready",
         "repeat_training_status": "engineering_ready",
         "training_input_hash": training_input_hash,
-        "model_hash": "b" * 64,
-        "report_hash": "c" * 64,
+        "model_hash": "a" * 64,
+        "report_hash": ContentHash(("assessed",)),
         "peak_rss_bytes": 1024,
         "starting_peak_rss_bytes": 512,
         "max_rss_bytes": 2048 * 1024 * 1024,
         "sample_database_peak_bytes": 4096,
-        "stage_durations_ms": {"history_conversion": 12.5, "model_fit": 7.0},
+        "stage_durations_ms": {"history_conversion": 12.5, "event_model_fit": 7.0, "model_calibration": 3.5},
         "failure_reasons": [],
     }
     payload["content_hash"] = ContentHash(payload)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize(("field", "value"), (
+    ("strategy", "tomorrow"),
+    ("target", PredictionTarget(Strategy.D25, 200).identity),
+    ("target", None),
+    ("stage_durations_ms", {"unexpected": 1.0}),
+))
+def test_repack_rejects_conflicting_memory_evidence(tmp_path, monkeypatch, field, value):
+    snapshot_hash = "e" * 64
+    path = tmp_path / "memory.json"
+    _write_training_memory_evidence(path, _bind_repack_publication(monkeypatch, snapshot_hash))
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    del payload["content_hash"]
+    if value is None:
+        del payload[field]
+    else:
+        payload[field] = value
+    payload["content_hash"] = ContentHash(payload)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(TrainingRepackEvidenceError):
+        VerifyHistoryRepackTraining(tmp_path, path, snapshot_hash, D25_TARGET)
+
+
+def test_repack_rejects_target_that_differs_from_configuration(tmp_path, monkeypatch):
+    snapshot_hash = "e" * 64
+    path = tmp_path / "memory.json"
+    _write_training_memory_evidence(path, _bind_repack_publication(monkeypatch, snapshot_hash))
+    with pytest.raises(TrainingRepackEvidenceError, match="configuration"):
+        VerifyHistoryRepackTraining(tmp_path, path, snapshot_hash, PredictionTarget(Strategy.D25, 200))
 
 
 def _side(day: date, adjustment: str, close: float) -> BaoStockDailySide:
@@ -300,6 +352,18 @@ def test_activation_recovers_an_interrupted_move_and_can_retry_then_rollback(tmp
     RequireHistoryRepackIdle(source)
 
 
+def _repack_request(source: Path, tmp_path: Path, expected: str) -> ProfileTrainingRequest:
+    return ProfileTrainingRequest(
+        source, tmp_path / "data/training/models", V3_D25_PROFILE, V3_D25_PROFILE.heads,
+        LoadD25TrainingSettings(PROJECT_ROOT, "v3"),
+        sample_root=tmp_path / "samples",
+        expected_history_snapshot_hash=expected,
+        sample_settings=TrainingSampleSettingsFixture(),
+        industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)),
+        d25_target=PredictionTarget(Strategy.D25, 100),
+    )
+
+
 def test_fenced_training_may_proceed_only_for_the_exact_activated_snapshot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -315,33 +379,17 @@ def test_fenced_training_may_proceed_only_for_the_exact_activated_snapshot(
         lambda *_args, **_kwargs: SimpleNamespace(heads=(expected,)),
     )
 
-    result = RunRepackV3Training(
-        source,
-        tmp_path / "data/training/models",
-        settings=LoadProfileTrainingSettings(PROJECT_ROOT, "v3"),
-        sample_root=tmp_path / "samples",
-        expected_history_snapshot_hash=built.target_snapshot_hash, sqlite_policy=SQLitePolicyFixture(),
-        sample_settings=TrainingSampleSettingsFixture(),
-        industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)),
-    )
+    result = RunRepackProfileTraining(_repack_request(source, tmp_path, built.target_snapshot_hash), sqlite_policy=SQLitePolicyFixture())
 
     assert result.heads == (expected,)
 
-    mismatch = RunRepackV3Training(
-        source,
-        tmp_path / "data/training/models",
-        settings=LoadProfileTrainingSettings(PROJECT_ROOT, "v3"),
-        sample_root=tmp_path / "samples",
-        expected_history_snapshot_hash="f" * 64, sqlite_policy=SQLitePolicyFixture(),
-        sample_settings=TrainingSampleSettingsFixture(),
-        industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)),
-    )
+    mismatch = RunRepackProfileTraining(_repack_request(source, tmp_path, "f" * 64), sqlite_policy=SQLitePolicyFixture())
     assert mismatch.status == "blocked"
-    assert tuple(head.strategy for head in mismatch.heads) == (Strategy.TOMORROW, Strategy.D25)
+    assert tuple(head.strategy for head in mismatch.heads) == (Strategy.D25,)
     assert all(head.failure_reasons == ("history_archive_repack_activation_pending",) for head in mismatch.heads)
 
 
-def test_fenced_v3_training_uses_one_request_for_all_heads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_fenced_v3_training_uses_one_request_for_d25(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source, target, _original = _history(tmp_path)
     coordinator = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SQLitePolicyFixture())
     built = coordinator.build()
@@ -355,18 +403,10 @@ def test_fenced_v3_training_uses_one_request_for_all_heads(tmp_path: Path, monke
         return SimpleNamespace(heads=())
 
     monkeypatch.setattr("trader.training.infra.engine._run_profile_training", locked)
-    result = RunRepackV3Training(
-        source,
-        tmp_path / "data/training/models",
-        settings=LoadProfileTrainingSettings(PROJECT_ROOT, "v3"),
-        sample_root=tmp_path / "samples",
-        expected_history_snapshot_hash=built.target_snapshot_hash, sqlite_policy=SQLitePolicyFixture(),
-        sample_settings=TrainingSampleSettingsFixture(),
-        industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)),
-    )
+    result = RunRepackProfileTraining(_repack_request(source, tmp_path, built.target_snapshot_hash), sqlite_policy=SQLitePolicyFixture())
 
     assert result.heads == ()
-    assert captured == [(Strategy.TOMORROW, Strategy.D25)]
+    assert captured == [(Strategy.D25,)]
 
 
 def test_physical_repack_does_not_create_revision_due_or_invalidate_training_cache(
@@ -378,19 +418,8 @@ def test_physical_repack_does_not_create_revision_due_or_invalidate_training_cac
     coordinator.activate()
     contract_hash = "9" * 64
     industry = CurrentIndustrySnapshotFixture(("600001",), observed_at=NOW)
-    bundle = PublishedHeadBundle(
-        tmp_path / "data/training/models/tomorrow-v3/model.json",
-        Strategy.TOMORROW,
-        BuildTrainingInputHash(original.content_hash, industry.content_hash),
-        original.source_identity_hash,
-        original.label_cutoff,
-        contract_hash,
-        "a" * 64,
-        "b" * 64,
-        "c" * 64,
-        "d" * 64,
-        "e" * 64,
-        price_snapshot_hash=original.content_hash,
+    bundle = D25PublicationFixture(
+        original.content_hash, industry, original.data_cutoff, date(2026, 9, 5), contract_hash,
     )
     monkeypatch.setattr(due_module, "_current_bundle", lambda _root, _profile, _strategy: (bundle, False))
 
@@ -399,7 +428,7 @@ def test_physical_repack_does_not_create_revision_due_or_invalidate_training_cac
             source,
             tmp_path / "data/training/models",
             NOW,
-            V3_TRAINING_PROFILE,
+            V3_D25_PROFILE,
             maintenance_path=tmp_path / "data/training/maintenance.sqlite3",
             expected_training_contract_hash=contract_hash,
             industry_snapshot=industry,
@@ -409,7 +438,7 @@ def test_physical_repack_does_not_create_revision_due_or_invalidate_training_cac
     assert built.target_snapshot_hash is not None
     assert evaluation is not None
     assert evaluation.published_snapshot.content_hash == built.target_snapshot_hash
-    assert evaluation.state.reason == "not_due"
+    assert evaluation.state.current_label_cutoff is None
     assert evaluation.state.training_due is False
     assert evaluation.state.input_revision is False
     assert evaluation.revised_dates == ()
@@ -425,34 +454,20 @@ def test_finalize_deletes_only_the_verified_backup_after_bundle_and_memory_match
     built = coordinator.build()
     coordinator.activate()
     assert built.target_snapshot_hash is not None
-    monkeypatch.setattr(
-        training_evidence_module,
-        "InspectPublishedProfileBundles",
-        lambda _path, _profile: (
-            type(
-                "Bundle",
-                (),
-                {
-                    "price_snapshot_hash": built.target_snapshot_hash,
-                    "training_input_hash": "d" * 64,
-                    "model_hash": "b" * 64,
-                    "report_hash": "c" * 64,
-                },
-            )(),
-        ),
-    )
+    training_input = _bind_repack_publication(monkeypatch, built.target_snapshot_hash)
     memory_evidence = tmp_path / "data/historyless/memory.json"
-    _write_training_memory_evidence(memory_evidence, "d" * 64)
+    _write_training_memory_evidence(memory_evidence, training_input)
     backup_partition = next((tmp_path / "data/history-before-repack").rglob("*.sqlite3"))
     Path(f"{backup_partition}-wal").touch()
     Path(f"{backup_partition}-shm").write_bytes(b"sqlite coordination state")
 
-    decoded = ReadTomorrowTrainingMemoryEvidence(memory_evidence)
+    decoded = ReadD25TrainingMemoryEvidence(memory_evidence, D25_TARGET)
 
     assert decoded.sample_database_peak_bytes == 4096
     assert tuple((item.stage, item.duration_ms) for item in decoded.stage_durations) == (
+        ("event_model_fit", 7.0),
         ("history_conversion", 12.5),
-        ("model_fit", 7.0),
+        ("model_calibration", 3.5),
     )
 
     if interrupted:
@@ -466,7 +481,7 @@ def test_finalize_deletes_only_the_verified_backup_after_bundle_and_memory_match
         with pytest.raises(OSError, match="interrupted backup cleanup"):
             coordinator.finalize(
                 verify_training=lambda snapshot_hash: VerifyHistoryRepackTraining(
-                    tmp_path / "data/training/models", memory_evidence, snapshot_hash
+                    tmp_path / "data/training/models", memory_evidence, snapshot_hash, D25_TARGET
                 )
             )
         with pytest.raises(repack_module.HistoryPartitionRepackError, match="cannot be rolled back"):
@@ -475,7 +490,7 @@ def test_finalize_deletes_only_the_verified_backup_after_bundle_and_memory_match
 
     finalized = coordinator.finalize(
         verify_training=lambda snapshot_hash: VerifyHistoryRepackTraining(
-            tmp_path / "data/training/models", memory_evidence, snapshot_hash
+            tmp_path / "data/training/models", memory_evidence, snapshot_hash, D25_TARGET
         )
     )
 
@@ -500,44 +515,15 @@ def test_finalize_refuses_to_delete_a_backup_with_unknown_content(
     built = coordinator.build()
     coordinator.activate()
     assert built.target_snapshot_hash is not None
-    monkeypatch.setattr(
-        training_evidence_module,
-        "InspectPublishedProfileBundles",
-        lambda _path, _profile: (
-            type(
-                "Bundle",
-                (),
-                {
-                    "price_snapshot_hash": built.target_snapshot_hash,
-                    "training_input_hash": "d" * 64,
-                    "model_hash": "b" * 64,
-                    "report_hash": "c" * 64,
-                },
-            )(),
-        ),
-    )
-    monkeypatch.setattr(
-        training_evidence_module,
-        "ReadTomorrowTrainingMemoryEvidence",
-        lambda _path: TomorrowTrainingMemoryEvidence(
-            "engineering_ready",
-            "engineering_ready",
-            "d" * 64,
-            "b" * 64,
-            "c" * 64,
-            1024,
-            2048 * 1024 * 1024,
-            4096,
-            (),
-        ),
-    )
+    training_input = _bind_repack_publication(monkeypatch, built.target_snapshot_hash)
+    _write_training_memory_evidence(tmp_path / "data/historyless/memory.json", training_input)
     unexpected = tmp_path / "data/history-before-repack/unexpected.txt"
     unexpected.write_text("preserve me", encoding="utf-8")
 
     with pytest.raises(repack_module.HistoryPartitionRepackError, match="unexpected files"):
         coordinator.finalize(
             verify_training=lambda snapshot_hash: VerifyHistoryRepackTraining(
-                tmp_path / "data/training/models", tmp_path / "data/historyless/memory.json", snapshot_hash
+                tmp_path / "data/training/models", tmp_path / "data/historyless/memory.json", snapshot_hash, D25_TARGET
             )
         )
 
@@ -550,44 +536,15 @@ def test_finalize_refuses_a_backup_partition_with_pending_wal(tmp_path: Path, mo
     built = coordinator.build()
     coordinator.activate()
     assert built.target_snapshot_hash is not None
-    monkeypatch.setattr(
-        training_evidence_module,
-        "InspectPublishedProfileBundles",
-        lambda _path, _profile: (
-            type(
-                "Bundle",
-                (),
-                {
-                    "price_snapshot_hash": built.target_snapshot_hash,
-                    "training_input_hash": "d" * 64,
-                    "model_hash": "b" * 64,
-                    "report_hash": "c" * 64,
-                },
-            )(),
-        ),
-    )
-    monkeypatch.setattr(
-        training_evidence_module,
-        "ReadTomorrowTrainingMemoryEvidence",
-        lambda _path: TomorrowTrainingMemoryEvidence(
-            "engineering_ready",
-            "engineering_ready",
-            "d" * 64,
-            "b" * 64,
-            "c" * 64,
-            1024,
-            2048 * 1024 * 1024,
-            4096,
-            (),
-        ),
-    )
+    training_input = _bind_repack_publication(monkeypatch, built.target_snapshot_hash)
+    _write_training_memory_evidence(tmp_path / "data/historyless/memory.json", training_input)
     backup_partition = next((tmp_path / "data/history-before-repack").rglob("*.sqlite3"))
     Path(f"{backup_partition}-wal").write_bytes(b"pending transaction")
 
     with pytest.raises(repack_module.HistoryPartitionRepackError, match="pending SQLite"):
         coordinator.finalize(
             verify_training=lambda snapshot_hash: VerifyHistoryRepackTraining(
-                tmp_path / "data/training/models", tmp_path / "data/historyless/memory.json", snapshot_hash
+                tmp_path / "data/training/models", tmp_path / "data/historyless/memory.json", snapshot_hash, D25_TARGET
             )
         )
 

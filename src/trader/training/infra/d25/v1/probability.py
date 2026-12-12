@@ -10,13 +10,11 @@ import numpy as np
 from trader.infra.clock.shanghai import InShanghaiTime
 from trader.infra.clock.utc import UtcNow
 from trader.recommendation.domain.market.v1.features import LEARNED_RANK_FEATURE_IDS
-from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.v1.learned_rank import LearnedRankDateSplit, V1TrainingSettings
 from trader.training.infra.d25.artifact import D25ProbabilityArtifact, D25ProbabilityBinding
 from trader.training.infra.d25.calibration import AssessD25Probabilities, CalibrateD25Probability
 from trader.training.infra.d25.v1.model import FitD25Logistic
-from trader.training.infra.d25.v1.samples import LearnedRankMatrixRequest, LearnedRankSampleIndex
-from trader.training.infra.ranking import CheckV1Cancellation
+from trader.training.infra.d25.v1.samples import CheckV1Cancellation, LearnedRankMatrixRequest, LearnedRankSampleIndex
 
 
 def FitV1D25Probability(
@@ -31,7 +29,7 @@ def FitV1D25Probability(
 ) -> D25ProbabilityArtifact:
     with ExitStack() as resources:
         fit, calibration = samples.read_matrices(
-            tuple(LearnedRankMatrixRequest(days, Strategy.D25, True) for days in (
+            tuple(LearnedRankMatrixRequest(days) for days in (
                 split.fitting, split.calibration,
             )), directory, resources, cancel_requested=cancel_requested,
         )
@@ -42,7 +40,7 @@ def FitV1D25Probability(
         if len(fit.targets) < settings.minimum_training_rows:
             raise ValueError("d25_probability_training_rows_insufficient")
         model, logits = FitD25Logistic(
-            fit.features, fit.targets, settings.ridge_penalty, lambda: CheckV1Cancellation(cancel_requested),
+            fit.features, fit.targets, settings.l2_penalty, lambda: CheckV1Cancellation(cancel_requested),
         )
         scores = logits(calibration.features)
         calibrated = CalibrateD25Probability("v1", scores, calibration.targets, lambda: CheckV1Cancellation(cancel_requested))
@@ -54,7 +52,7 @@ def FitV1D25Probability(
     with ExitStack() as resources:
         if labeled_rows:
             validation, = samples.read_matrices(
-                (LearnedRankMatrixRequest(split.validation, Strategy.D25, True),), directory, resources,
+                (LearnedRankMatrixRequest(split.validation),), directory, resources,
                 cancel_requested=cancel_requested,
             )
             labels = validation.targets

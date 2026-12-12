@@ -13,29 +13,19 @@ if TYPE_CHECKING:
 from trader.training.domain.v1.learned_rank import V1TrainingSettings
 from trader.training.infra.learned_rank_settings import LoadV1TrainingSettings
 from trader.training.infra.tcn.settings import TcnComputeDtype, TcnFittingParameters
-from trader.training.infra.training_settings import LoadProfileTrainingSettings
+from trader.training.infra.training_settings import LoadD25TrainingSettings
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 
 class _V1Changes(TypedDict, total=False):
     fit_dates: int
-    early_stopping_dates: int
+    calibration_gap_dates: int
     calibration_dates: int
     validation_dates: int
     embargo_dates: int
     minimum_training_rows: int
-    learning_rate: float
-    max_depth: int
-    num_leaves: int
-    minimum_leaf_rows: int
-    boosting_rounds: int
-    early_stopping_rounds: int
-    maximum_bins: int
-    histogram_pool_mib: int
-    seed: int
-    ridge_penalty: float
-    ranking_round_trip_cost: float
+    l2_penalty: float
 
 
 class _TcnChanges(TypedDict, total=False):
@@ -45,11 +35,9 @@ class _TcnChanges(TypedDict, total=False):
     dropout: float
     batch_size: int
     epochs: int
-    early_stopping_rounds: int
     seed: int
     hidden_channels: int
     compute_dtype: TcnComputeDtype
-    early_stopping_relative_delta: float
     compute_threads: int
 
 
@@ -60,7 +48,7 @@ def _v1_settings() -> V1TrainingSettings:
 
 @lru_cache(maxsize=1)
 def _tcn_settings() -> TcnFittingParameters:
-    settings = LoadProfileTrainingSettings(PROJECT_ROOT, "v5").fitting
+    settings = LoadD25TrainingSettings(PROJECT_ROOT, "v5").fitting
     assert isinstance(settings, TcnFittingParameters)
     return settings
 

@@ -11,12 +11,12 @@ from scripts.core.contracts import ToolOutcome
 from scripts.core.paths import PROJECT_ROOT
 
 if TYPE_CHECKING:
-    from trader.download.domain.history_control import HistoryRepackTrainingProof
     from trader.download.infra.history_partition_repack import HistoryPartitionRepackCoordinator
     from trader.download.infra.history_partition_repack_state import (
         HistoryPartitionRepackAction,
         HistoryPartitionRepackStatus,
     )
+    from trader.infra.settings import RuntimeSettings
 
 
 def _select_action(action_identity: str) -> HistoryPartitionRepackAction:
@@ -43,23 +43,18 @@ def _build_parser(action: HistoryPartitionRepackAction) -> argparse.ArgumentPars
     return parser
 
 
-def _coordinator(args: argparse.Namespace, action: HistoryPartitionRepackAction) -> HistoryPartitionRepackCoordinator:
+def _coordinator(
+    args: argparse.Namespace, action: HistoryPartitionRepackAction, runtime: RuntimeSettings,
+) -> HistoryPartitionRepackCoordinator:
     from trader.bootstrap import BuildSQLitePolicy
     from trader.download.infra.history_partition_repack import HistoryPartitionRepackCoordinator
-    from trader.infra.settings import LoadRuntimeSettings
 
     return HistoryPartitionRepackCoordinator(
         args.source,
         args.target,
         progress=_progress if action == "build" else None,
-        sqlite_policy=BuildSQLitePolicy(LoadRuntimeSettings(args.runtime_config)),
+        sqlite_policy=BuildSQLitePolicy(runtime),
     )
-
-
-def _verify_training(training_root: Path, memory_evidence: Path, snapshot_hash: str) -> HistoryRepackTrainingProof:
-    from trader.training.infra.history.repack_training_evidence import VerifyHistoryRepackTraining
-
-    return VerifyHistoryRepackTraining(training_root, memory_evidence, snapshot_hash)
 
 
 def Run(action_identity: str, arguments: list[str]) -> ToolOutcome:
@@ -67,9 +62,11 @@ def Run(action_identity: str, arguments: list[str]) -> ToolOutcome:
     action = _select_action(action_identity)
     args = _build_parser(action).parse_args(arguments)
     from trader.download.infra.history_partition_repack import HistoryPartitionRepackError
+    from trader.infra.settings import LoadRuntimeSettings
 
     try:
-        coordinator = _coordinator(args, action)
+        runtime = LoadRuntimeSettings(args.runtime_config)
+        coordinator = _coordinator(args, action, runtime)
         if action == "build":
             status = coordinator.build()
         elif action == "activate":
@@ -77,8 +74,15 @@ def Run(action_identity: str, arguments: list[str]) -> ToolOutcome:
         elif action == "rollback":
             status = coordinator.rollback()
         else:
+            from trader.recommendation.domain.publication.models import Strategy
+            from trader.recommendation.infra.settings.loading import LoadPredictionTargets
+            from trader.training.infra.history.repack_training_evidence import VerifyHistoryRepackTraining
+
+            target = LoadPredictionTargets(runtime.strategy_config_path).for_profile("v3", Strategy.D25)
             status = coordinator.finalize(
-                verify_training=lambda snapshot_hash: _verify_training(args.training_root, args.memory_evidence, snapshot_hash)
+                verify_training=lambda snapshot_hash: VerifyHistoryRepackTraining(
+                    args.training_root, args.memory_evidence, snapshot_hash, target,
+                )
             )
     except (HistoryPartitionRepackError, OSError, ValueError) as exc:
         return ToolOutcome(1, {

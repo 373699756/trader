@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Literal
 
 ScoringProfileId = Literal["v1", "v2", "v3", "v5"]
 SCORING_PROFILE_IDS: tuple[ScoringProfileId, ...] = ("v1", "v2", "v3", "v5")
+D25_MODEL_IDS: Mapping[ScoringProfileId, str] = MappingProxyType({
+    "v1": "v1_d25_l2_logistic",
+    "v2": "v2_d25_industry_lightgbm_binary",
+    "v3": "v3_d25_lambdarank",
+    "v5": "v5_d25_industry_tcn_bce",
+})
 WEIGHTED_EVIDENCE_SCORE_SCALE = "weighted_evidence_quality_0_100"
 LEARNED_RANK_SCORE_SCALE = "learned_rank_percentile_0_100"
 MODEL_PREDICTION_RANK_SCORE_SCALE = "model_prediction_percentile_0_100"
@@ -18,14 +26,7 @@ def TomorrowScoreScale(profile_id: ScoringProfileId) -> str:
     return WEIGHTED_EVIDENCE_SCORE_SCALE if profile_id == "v1" else TOMORROW_PROBABILITY_SCORE_SCALE
 
 
-def D25ScoreScale(profile_id: ScoringProfileId, *, utility_only: bool = False) -> str:
-    """Identify the ranking source for D25 and explicit utility-only diagnostics."""
-    if utility_only:
-        if profile_id == "v1":
-            return LEARNED_RANK_SCORE_SCALE
-        if profile_id == "v5":
-            return MODEL_PREDICTION_RANK_SCORE_SCALE
-        return WEIGHTED_EVIDENCE_SCORE_SCALE
+def D25ScoreScale(profile_id: ScoringProfileId) -> str:
     if profile_id == "v1":
         return WEIGHTED_EVIDENCE_SCORE_SCALE
     if profile_id == "v3":
@@ -40,6 +41,7 @@ def ParseScoringProfile(value: str) -> ScoringProfileId:
 
 
 __all__ = [
+    "D25_MODEL_IDS",
     "D25ScoreScale",
     "LEARNED_RANK_SCORE_SCALE",
     "MODEL_PREDICTION_RANK_SCORE_SCALE",

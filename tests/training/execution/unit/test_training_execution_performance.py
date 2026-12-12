@@ -42,7 +42,7 @@ def test_five_rounds_plan_fifteen_fresh_children_with_candidate_flags_only_on_ca
         assert ("--execution-candidate" in command.argv) is candidate
         assert ("--cpu-candidate" in command.argv) is candidate
         if candidate:
-            assert command.argv[command.argv.index("--execution-candidate") + 1] == "combined"
+            assert command.argv[command.argv.index("--execution-candidate") + 1] == "resources"
             assert command.argv[command.argv.index("--cpu-candidate") + 1] == "two_plus_one"
         else:
             assert command.argv[command.argv.index("--product-checkout") + 1] == str(options.baseline_checkout)
@@ -166,11 +166,12 @@ def test_candidate_implementation_and_options_are_frozen_across_rounds(change: s
     summary = BenchmarkSummary(results[-2])
     candidate = RequireBenchmarkMapping(summary["execution_candidate"])
     if change == "execution":
-        candidate["execution"] = "resources"
+        candidate["execution"] = "selected"
+        candidate["components"] = ["resources"]
     elif change == "cpu":
         candidate["cpu"] = "three_single"
     elif change == "options":
-        RequireBenchmarkMapping(candidate["options"])["shared_validation"] = False
+        RequireBenchmarkMapping(candidate["options"])["memory_first"] = False
     elif change == "source":
         candidate["candidate_source_hash"] = BenchmarkDigest("changed-candidate-source")
     elif change == "implementation":

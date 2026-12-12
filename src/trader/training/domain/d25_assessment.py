@@ -57,3 +57,4 @@ class D25ProbabilityReceipt:
     assessment: D25ProbabilityAssessment
     calibration: ProbabilityCalibration
     trained_at: datetime
+    model_count: int = 1

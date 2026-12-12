@@ -14,7 +14,6 @@ from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.infra.history_control_index import HistoryMaintenanceLock
 from trader.infra.sqlite_codec import EncodeDate
 from trader.infra.sqlite_connection import SQLiteTransaction
-from trader.recommendation.domain.publication.models import Strategy
 from trader.training.infra.d25.v1.samples import LearnedRankMatrixRequest, LearnedRankSampleIndex
 from trader.training.infra.sample_cache import TemporaryTrainingSamples
 
@@ -25,8 +24,8 @@ _NAMESPACE = ".temporary-training"
 def _populate(index: LearnedRankSampleIndex) -> None:
     with SQLiteTransaction(index._connection):
         index._connection.run(
-            "INSERT INTO samples VALUES (" + ",".join("?" for _ in range(17)) + ")",
-            (EncodeDate(_DAY), "600001", "bank", *(float(number) for number in range(10)), 0, 0.1, 0.2, 1),
+            "INSERT INTO samples VALUES (" + ",".join("?" for _ in range(15)) + ")",
+            (EncodeDate(_DAY), "600001", "bank", *(float(number) for number in range(10)), 0, 1),
         )
 
 
@@ -41,23 +40,13 @@ def _crash_v1_samples(samples_root: Path, point: str) -> None:
                     os._exit(86)
                 with ExitStack() as resources:
                     index.read_matrices(
-                        tuple(
-                            LearnedRankMatrixRequest((_DAY,), strategy)
-                            for strategy in (Strategy.TOMORROW, Strategy.D25)
-                            for _ in range(4)
-                        ),
-                        directory / "matrices",
-                        resources,
+                        tuple(LearnedRankMatrixRequest((_DAY,)) for _ in range(2)),
+                        directory / "d25-probability", resources,
                     )
-                    if point == "d25_probability":
-                        index.read_matrices(
-                            tuple(LearnedRankMatrixRequest((_DAY,), Strategy.D25, True) for _ in range(3)),
-                            directory / "d25-probability", resources,
-                        )
                     os._exit(86)
 
 
-@pytest.mark.parametrize("point", ("empty", "samples", "matrices", "d25_probability"))
+@pytest.mark.parametrize("point", ("empty", "samples", "d25_probability"))
 def test_hard_exit_releases_lock_and_rebuilds_v1_samples(tmp_path, point):
     samples_root = tmp_path / "samples"
     process = get_context("spawn").Process(target=_crash_v1_samples, args=(samples_root, point))
@@ -73,12 +62,11 @@ def test_hard_exit_releases_lock_and_rebuilds_v1_samples(tmp_path, point):
     residue = tuple((samples_root / "v1" / _NAMESPACE).iterdir())
     assert len(residue) == 1
     assert (residue[0] / "samples.sqlite3").exists() == (point != "empty")
-    assert len(tuple((residue[0] / "matrices").glob("*/*.bin"))) == (16 if point in ("matrices", "d25_probability") else 0)
     with HistoryMaintenanceLock(tmp_path / "models/.v1.training.lock"):
         if point == "d25_probability":
             probability = residue[0] / "d25-probability"
-            assert len(tuple(probability.glob("*/*.bin"))) == 6
-            (probability / "2/targets.bin").unlink()
+            assert len(tuple(probability.glob("*/*.bin"))) == 4
+            (probability / "1/targets.bin").unlink()
         with TemporaryTrainingSamples(samples_root, "v1") as directory:
             assert not residue[0].exists()
             assert not tuple(directory.iterdir())
@@ -86,9 +74,9 @@ def test_hard_exit_releases_lock_and_rebuilds_v1_samples(tmp_path, point):
                 _populate(index)
                 with ExitStack() as resources:
                     matrices = index.read_matrices(
-                        (LearnedRankMatrixRequest((_DAY,), Strategy.TOMORROW),), directory / "matrices", resources
+                        (LearnedRankMatrixRequest((_DAY,)),), directory / "d25-probability", resources
                     )
-                    assert matrices[0].targets.tolist() == [0.1]
+                    assert matrices[0].targets.tolist() == [1.0]
     assert not samples_root.exists()
 
 
@@ -104,13 +92,10 @@ def test_v1_success_and_cancellation_close_mappings_and_remove_temporary_samples
                     _populate(index)
                     with ExitStack() as resources:
                         matrices = index.read_matrices(
-                            (LearnedRankMatrixRequest((_DAY,), Strategy.TOMORROW),), directory / "matrices", resources
-                        )
-                        probability = index.read_matrices(
-                            (LearnedRankMatrixRequest((_DAY,), Strategy.D25, True),),
+                            tuple(LearnedRankMatrixRequest((_DAY,)) for _ in range(2)),
                             directory / "d25-probability", resources,
                         )
-                        for matrix in (*matrices, *probability):
+                        for matrix in matrices:
                             buffers.extend((matrix.features.base, matrix.targets.base))
                         if cancelled:
                             raise InterruptedError("fixture cancelled")
@@ -150,13 +135,13 @@ def test_v1_recovery_validates_all_workspaces_before_deleting_any(tmp_path, poin
         elif point == "file_symlink":
             (bad / "samples.sqlite3").symlink_to(protected / "keep")
         elif point == "d25_probability_partition":
-            (bad / "d25-probability/3").mkdir(parents=True)
+            (bad / "d25-probability/2").mkdir(parents=True)
         elif point == "d25_probability_symlink":
             partition = bad / "d25-probability/0"
             partition.mkdir(parents=True)
             (partition / "targets.bin").symlink_to(protected / "keep")
         else:
-            matrix = bad / "matrices/0"
+            matrix = bad / "d25-probability/0"
             matrix.mkdir(parents=True)
             (matrix / "unknown").write_bytes(b"keep")
     with HistoryMaintenanceLock(tmp_path / "models/.v1.training.lock"):

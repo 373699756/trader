@@ -23,7 +23,7 @@ from trader.training.domain.training_date_coverage import PossibleTrainingSignal
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
 from trader.training.infra.memory_admission import TrainingMemoryBudget
-from trader.training.infra.research.close_return.selection import CloseReturnResearchMode
+from trader.recommendation.infra.settings.loading import LoadPredictionTargets
 from trader.training.infra.selected_training import SelectedTrainingAdapter, SelectedTrainingRequest
 
 
@@ -59,11 +59,11 @@ def test_global_upper_bound_is_a_union_not_a_per_stock_minimum_and_unknown_listi
 
 def test_coverage_preserves_complete_missing_dates_and_distinguishes_evidence_basis():
     days = tuple(date(2020, 1, 1) + timedelta(days=position) for position in range(5))
-    observed = TrainingDateCoverage(Strategy.D25, "final_fitting", "sample_index", days[-1] + timedelta(days=5), days[-1], days, days[1:3])
+    observed = TrainingDateCoverage(Strategy.D25, "fitting", "sample_index", days[-1] + timedelta(days=5), days[-1], days, days[1:3])
     assert observed.expected_dates == 5 and observed.effective_dates == 2
     assert observed.missing_dates == (days[0], *days[3:])
     with pytest.raises(ValueError, match="training_date_coverage_invalid"):
-        TrainingDateCoverage(Strategy.D25, "final_fitting", "sample_index", days[-1] + timedelta(days=5), days[-1], days[1:], days)
+        TrainingDateCoverage(Strategy.D25, "fitting", "sample_index", days[-1] + timedelta(days=5), days[-1], days[1:], days)
 
 
 class _Progress:
@@ -89,6 +89,7 @@ def test_all_four_profiles_reject_impossible_listing_dates_before_shared_price_s
         LoadRuntimeSettings(Path(__file__).resolve().parents[4] / "config/runtime.json"),
         ("v1", "v2", "v3", "v5"), tuple(_Progress() for _ in range(4)), lambda: False,
         TrainingMemoryBudget(1024**2), TrainingLocations(history_root, tmp_path / "models", tmp_path / "samples", tmp_path / "maintenance.sqlite3"),
+        strategy=Strategy.D25,
         cpu_budget=TrainingCpuBudget(2, settings=resources.cpu), fanout_settings=resources.fanout,
         sample_settings=resources.samples,
     )
@@ -96,12 +97,12 @@ def test_all_four_profiles_reject_impossible_listing_dates_before_shared_price_s
     with ThreadPoolExecutor(max_workers=4) as executor:
         run = TrainSelectedProfiles(SelectedTrainingAdapter(
             request, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _now: current,
-            clock=lambda: current.observed_at, prediction_targets=CloseReturnResearchMode.BOTH_HEADS,
+            clock=lambda: current.observed_at, prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path),
         ), executor)
     assert run.history_scan_passes == run.history_rows_read == 0
     assert all(item.failure is None and item.result.status == "blocked" for item in run.outcomes)
     for outcome in run.outcomes:
         observations = outcome.result.date_coverage if outcome.profile == "v1" else tuple(item for head in outcome.result.heads for item in head.date_coverage)
-        assert {item.strategy for item in observations} == {Strategy.TOMORROW, Strategy.D25}
+        assert {item.strategy for item in observations} == {Strategy.D25}
         assert all(item.basis == "metadata_upper_bound" and item.effective_dates == 0 for item in observations)
         assert all(item.missing_dates == item.required_dates for item in observations)

@@ -16,10 +16,22 @@ from scripts.training.models.v5_lite import QualityPassed
 from scripts.training.models.v5_lite import _prepare
 from trader.infra.atomic_files.json import AtomicWriteJson
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
-from trader.training.infra.sample_sequences import SampleSequenceLayout
 from trader.training.infra.sample_schema import SampleFormatId
-from trader.training.infra.research.close_return.v5_contracts import V5_TRAINING_PROFILE
+from scripts.training.samples.v5_samples import V5_SAMPLE_LAYOUT
+from trader.training.infra.d25.v5.contracts import V5_D25_HEAD
 from tests.helpers.training.configuration import TcnFittingParametersFixture
+
+
+def test_lite_comparison_rejects_a_retired_epoch_count_before_loading_samples(tmp_path):
+    from scripts.training.models.v5_lite import TOOL_ROOT, _parameters
+
+    config = json.loads((TOOL_ROOT / "config/training.json").read_text(encoding="utf-8"))
+    profile, = (item for item in config["profiles"] if item["profile"] == "v5")
+    profile["tcn"]["epochs"] = 30
+    path = tmp_path / "training.json"
+    AtomicWriteJson(path, config)
+    with pytest.raises(ValueError, match="10 epochs"):
+        _parameters(path)
 
 
 def test_lite_quality_limits_and_missing_values_fail_closed():
@@ -79,7 +91,7 @@ def test_real_comparison_snapshots_keep_source_and_evaluation_dates_unchanged(tm
     AtomicWriteJson(
         source / "complete.json",
         {
-            "sample_format": SampleFormatId(V5_TRAINING_PROFILE.heads[0].feature_manifest.names, SampleSequenceLayout(6, 60, 6)),
+            "sample_format": SampleFormatId(V5_D25_HEAD.feature_manifest.names, V5_SAMPLE_LAYOUT),
             "sha256": hashlib.sha256(original).hexdigest(),
         },
     )
@@ -103,7 +115,7 @@ def test_real_comparison_snapshots_keep_source_and_evaluation_dates_unchanged(tm
     AtomicWriteJson(
         source / "complete.json",
         {
-            "sample_format": SampleFormatId(V5_TRAINING_PROFILE.heads[0].feature_manifest.names, SampleSequenceLayout(6, 60, 6)),
+            "sample_format": SampleFormatId(V5_D25_HEAD.feature_manifest.names, V5_SAMPLE_LAYOUT),
             "sha256": "0" * 64,
         },
     )

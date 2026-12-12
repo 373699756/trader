@@ -27,8 +27,7 @@
         "sequence_cache_bytes": 33554432,
         "sequence_writer_codes": 8192,
         "v1_sqlite_cache_bytes": 16777216,
-        "v1_batch_rows": 4096,
-        "tcn_batch_memory_bytes": 268435456
+        "v1_batch_rows": 4096
       }
     },
     "ssd": {
@@ -58,8 +57,7 @@
         "sequence_cache_bytes": 33554432,
         "sequence_writer_codes": 8192,
         "v1_sqlite_cache_bytes": 16777216,
-        "v1_batch_rows": 4096,
-        "tcn_batch_memory_bytes": 268435456
+        "v1_batch_rows": 4096
       }
     }
   },
@@ -67,22 +65,12 @@
     {
       "profile": "v1",
       "fit_dates": 750,
-      "early_stopping_dates": 20,
+      "calibration_gap_dates": 30,
       "calibration_dates": 20,
       "validation_dates": 20,
       "embargo_dates": 5,
       "minimum_training_rows": 1000,
-      "learning_rate": 0.05,
-      "max_depth": 3,
-      "num_leaves": 7,
-      "minimum_leaf_rows": 20,
-      "boosting_rounds": 200,
-      "early_stopping_rounds": 20,
-      "maximum_bins": 63,
-      "histogram_pool_mib": 64,
-      "seed": 0,
-      "ridge_penalty": 10.0,
-      "ranking_round_trip_cost": 0.002
+      "l2_penalty": 10.0
     },
     {
       "profile": "v2",
@@ -94,7 +82,6 @@
         "num_leaves": 7,
         "minimum_leaf_rows": 20,
         "boosting_rounds": 200,
-        "early_stopping_rounds": 20,
         "maximum_bins": 63,
         "histogram_pool_mib": 64,
         "seed": 0
@@ -103,7 +90,6 @@
     {
       "profile": "v3",
       "fit_dates": 750,
-      "minimum_industry_training_rows": 20000,
       "lambdarank": {
         "learning_rate": 0.05,
         "max_depth": 3,
@@ -114,9 +100,6 @@
         "maximum_bins": 63,
         "histogram_pool_mib": 64,
         "seed": 0
-      },
-      "ridge": {
-        "penalty": 10.0
       }
     },
     {
@@ -129,11 +112,9 @@
         "dropout": 0.1,
         "batch_size": 256,
         "epochs": 10,
-        "early_stopping_rounds": 3,
         "seed": 0,
         "hidden_channels": 8,
         "compute_dtype": "float32",
-        "early_stopping_relative_delta": 0.005,
         "compute_threads": 2
       }
     }

@@ -3,14 +3,13 @@ from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from tests.helpers.recommendation.scoring_helpers import BOARD_AMOUNT_EXPOSURE_FIXTURE, BuildUtilityScorer, BuildTestProfile
+from tests.helpers.recommendation.scoring_helpers import BOARD_AMOUNT_EXPOSURE_FIXTURE, BuildCrossSectionalScorer, BuildTestProfile
 from trader.recommendation.application.pipeline.local_score.model_router import ModelScoringRouter
 from trader.recommendation.application.ports.loaded_profile import ModelInput, ModelPrediction
 from trader.recommendation.application.ports.scoring import ScoredNativeInput, TomorrowNativeInput
 from trader.recommendation.domain.market.models import FeatureSnapshot
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.residualization import TRAINED_HEAD_EXPOSURE_CONTRACT
-from trader.recommendation.domain.selection.execution_cost import ExecutionCostPolicy
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 
@@ -49,7 +48,7 @@ class RecordingProductionPredictor(_ProductionPredictor):
         return super().predict(inputs)
 
 
-class NonPositiveProductionPredictor(_ProductionPredictor):
+class LowProbabilityPredictor(_ProductionPredictor):
     def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
         return tuple(ModelPrediction(item.code, 0.001 + (index % 3) * 0.0001) for index, item in enumerate(inputs))
 
@@ -60,10 +59,9 @@ class IndustryProductionPredictor(_ProductionPredictor):
 
 
 def BuildModelRouter(predictor: object) -> ModelScoringRouter:
-    service = BuildUtilityScorer(
+    service = BuildCrossSectionalScorer(
         BuildTestProfile(predictor),
         Strategy.TOMORROW,
-        cost_policy=ExecutionCostPolicy(0.002, 1.0),
     )  # type: ignore[arg-type]
     return ModelScoringRouter("v2", {Strategy.TOMORROW: service})
 

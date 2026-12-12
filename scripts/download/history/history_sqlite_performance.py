@@ -374,7 +374,7 @@ def _measure_preload(
                      "self_seconds": value.tottime, "cumulative_seconds": value.cumtime}
                     for name, value in (sorted(pstats.Stats(company_profiler).get_stats_profile().func_profiles.items(), key=lambda item: item[1].cumtime, reverse=True)[:20] if cpu_profile and company_seconds else ())
                 ],
-                "d25_utility_publication_identities": {
+                "d25_publication_identities": {
                     profile: CanonicalDigest(model.publications)
                     for profile, model in zip(selected, models, strict=True)
                 },

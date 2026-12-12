@@ -92,11 +92,10 @@ class TrainingSampleSettings:
     sequence_writer_codes: int
     v1_sqlite_cache_bytes: int
     v1_batch_rows: int
-    tcn_batch_memory_bytes: int
 
     def __post_init__(self) -> None:
         nonnegative = (
-            self.sqlite_mmap_bytes, self.matrix_memory_bytes, self.sequence_cache_bytes, self.tcn_batch_memory_bytes,
+            self.sqlite_mmap_bytes, self.matrix_memory_bytes, self.sequence_cache_bytes,
         )
         caches = (self.sqlite_cache_bytes, self.v1_sqlite_cache_bytes)
         if (

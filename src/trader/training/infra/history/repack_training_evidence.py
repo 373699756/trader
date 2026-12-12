@@ -9,10 +9,11 @@ from typing import cast
 from trader.download.domain.history_control import HistoryRepackTrainingProof
 from trader.infra.serialization.canonical import ContentHash
 from trader.infra.serialization.fields import AsSequence
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.training_progress import TrainingStage
-from trader.training.infra.memory_evidence import TomorrowTrainingMemoryEvidence, TomorrowTrainingStageDuration
-from trader.training.infra.model_bundles.profile_publication import InspectPublishedProfileBundles
-from trader.training.infra.research.close_return.v3_contracts import V3_TRAINING_PROFILE
+from trader.training.infra.memory_evidence import D25TrainingMemoryEvidence, D25TrainingStageDuration
+from trader.training.infra.d25.artifact import ReadD25Metadata, LoadD25ScoringProfile, ReadD25ProbabilityArtifact
 
 
 class TrainingRepackEvidenceError(ValueError):
@@ -20,26 +21,38 @@ class TrainingRepackEvidenceError(ValueError):
 
 
 def VerifyHistoryRepackTraining(
-    training_root: Path, memory_evidence_path: Path, snapshot_hash: str
+    training_root: Path, memory_evidence_path: Path, snapshot_hash: str, target: PredictionTarget
 ) -> HistoryRepackTrainingProof:
-    bundle = InspectPublishedProfileBundles(training_root.resolve() / "v3", V3_TRAINING_PROFILE)[0]
-    evidence = ReadTomorrowTrainingMemoryEvidence(memory_evidence_path.resolve())
+    published = ReadD25Metadata(training_root, "v3", cancel_requested=lambda: False)
+    if published is None:
+        raise TrainingRepackEvidenceError("D25 training publication is missing")
+    binding, identity = published
+    if target.strategy is not Strategy.D25 or binding.target != target:
+        raise TrainingRepackEvidenceError("D25 training target does not match configuration")
+    profile = LoadD25ScoringProfile(training_root, "v3", target)
+    model = ReadD25ProbabilityArtifact(profile)
+    if model.binding != binding or profile.publications != (identity,):
+        raise TrainingRepackEvidenceError("D25 training publication changed")
+    report_hash = ContentHash(model.assessment)
+    evidence = ReadD25TrainingMemoryEvidence(memory_evidence_path.resolve(), binding.target)
     if (
-        bundle.price_snapshot_hash != snapshot_hash
-        or evidence.training_input_hash != bundle.training_input_hash
-        or evidence.model_hash != bundle.model_hash
-        or evidence.report_hash != bundle.report_hash
+        binding.price_snapshot_hash != snapshot_hash
+        or evidence.training_input_hash != binding.input_hash
+        or evidence.model_hash != identity.model_hash
+        or evidence.report_hash != report_hash
     ):
         raise TrainingRepackEvidenceError("training evidence does not match repacked prices")
-    return HistoryRepackTrainingProof(snapshot_hash, bundle.model_hash, bundle.report_hash)
+    return HistoryRepackTrainingProof(snapshot_hash, identity.model_hash, report_hash)
 
 
-def ReadTomorrowTrainingMemoryEvidence(path: Path) -> TomorrowTrainingMemoryEvidence:
+def ReadD25TrainingMemoryEvidence(path: Path, target: PredictionTarget) -> D25TrainingMemoryEvidence:
     payload = _read_verified_json(path)
     _require_fields(
         payload,
         {
             "status",
+            "strategy",
+            "target",
             "training_status",
             "repeat_training_status",
             "training_input_hash",
@@ -54,6 +67,12 @@ def ReadTomorrowTrainingMemoryEvidence(path: Path) -> TomorrowTrainingMemoryEvid
             "content_hash",
         },
     )
+    if (
+        target.strategy is not Strategy.D25
+        or payload["strategy"] != Strategy.D25.value
+        or payload["target"] != target.identity
+    ):
+        raise TrainingRepackEvidenceError("D25 memory evidence strategy or target mismatch")
     try:
         if _text(payload, "status") != "passed":
             raise ValueError("training memory gate did not pass")
@@ -64,7 +83,7 @@ def ReadTomorrowTrainingMemoryEvidence(path: Path) -> TomorrowTrainingMemoryEvid
         peak_rss_bytes = _integer(payload, "peak_rss_bytes")
         if starting_peak_rss_bytes < 1 or starting_peak_rss_bytes > peak_rss_bytes:
             raise ValueError("training memory starting peak is invalid")
-        return TomorrowTrainingMemoryEvidence(
+        return D25TrainingMemoryEvidence(
             _text(payload, "training_status"),
             _text(payload, "repeat_training_status"),
             _text(payload, "training_input_hash"),
@@ -76,7 +95,7 @@ def ReadTomorrowTrainingMemoryEvidence(path: Path) -> TomorrowTrainingMemoryEvid
             _stage_durations(payload),
         )
     except (KeyError, TypeError, ValueError) as exc:
-        raise TrainingRepackEvidenceError("Tomorrow training memory evidence is invalid") from exc
+        raise TrainingRepackEvidenceError("D25 training memory evidence is invalid") from exc
 
 
 def _read_verified_json(path: Path) -> dict[str, object]:
@@ -120,19 +139,19 @@ def _integer(payload: dict[str, object], key: str) -> int:
     return value
 
 
-def _stage_durations(payload: dict[str, object]) -> tuple[TomorrowTrainingStageDuration, ...]:
+def _stage_durations(payload: dict[str, object]) -> tuple[D25TrainingStageDuration, ...]:
     durations = _object(payload["stage_durations_ms"])
-    decoded: list[TomorrowTrainingStageDuration] = []
+    decoded: list[D25TrainingStageDuration] = []
     for stage, value in durations.items():
         if not isinstance(value, (int, float)) or isinstance(value, bool):
             raise TypeError("history repack stage duration must be numeric")
-        decoded.append(TomorrowTrainingStageDuration(cast(TrainingStage, stage), float(value)))
+        decoded.append(D25TrainingStageDuration(cast(TrainingStage, stage), float(value)))
     return tuple(sorted(decoded, key=lambda item: item.stage))
 
 
 def _require_fields(payload: dict[str, object], fields: set[str]) -> None:
     if set(payload) != fields:
-        raise ValueError("history repack document fields are invalid")
+        raise TrainingRepackEvidenceError("history repack document fields are invalid")
 
 
-__all__ = ["ReadTomorrowTrainingMemoryEvidence", "VerifyHistoryRepackTraining", "TrainingRepackEvidenceError"]
+__all__ = ["ReadD25TrainingMemoryEvidence", "VerifyHistoryRepackTraining", "TrainingRepackEvidenceError"]

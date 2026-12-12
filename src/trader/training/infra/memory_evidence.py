@@ -1,45 +1,29 @@
-"""Typed memory evidence for the shared multi-head training subprocess."""
+"""Typed memory evidence for D25 training on repacked history."""
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import get_args
 
 from trader.infra.serialization.fields import IsSha256Text
 from trader.training.application.training_progress import TrainingStage
 
-_TRAINING_STAGES: frozenset[str] = frozenset(
-    (
-        "resource_preflight",
-        "input_read",
-        "training_preparation",
-        "history_conversion",
-        "cross_section_conversion",
-        "sample_index",
-        "sample_cache",
-        "sample_cache_check",
-        "sample_cache_seal",
-        "target_statistics",
-        "industry_statistics",
-        "model_fit",
-        "final_model_refit",
-        "artifact_publish",
-    )
-)
+_TRAINING_STAGES: frozenset[str] = frozenset(get_args(TrainingStage))
 
 
 @dataclass(frozen=True)
-class TomorrowTrainingStageDuration:
+class D25TrainingStageDuration:
     stage: TrainingStage
     duration_ms: float
 
     def __post_init__(self) -> None:
         if self.stage not in _TRAINING_STAGES or not math.isfinite(self.duration_ms) or self.duration_ms < 0.0:
-            raise ValueError("Tomorrow training stage duration is invalid")
+            raise ValueError("D25 training stage duration is invalid")
 
 
 @dataclass(frozen=True)
-class TomorrowTrainingMemoryEvidence:
+class D25TrainingMemoryEvidence:
     training_status: str
     repeat_training_status: str
     training_input_hash: str
@@ -48,7 +32,7 @@ class TomorrowTrainingMemoryEvidence:
     peak_rss_bytes: int
     max_rss_bytes: int
     sample_database_peak_bytes: int
-    stage_durations: tuple[TomorrowTrainingStageDuration, ...]
+    stage_durations: tuple[D25TrainingStageDuration, ...]
 
     def __post_init__(self) -> None:
         if (
@@ -62,7 +46,7 @@ class TomorrowTrainingMemoryEvidence:
             or self.sample_database_peak_bytes < 1
             or len({item.stage for item in self.stage_durations}) != len(self.stage_durations)
         ):
-            raise ValueError("Tomorrow training memory evidence is invalid")
+            raise ValueError("D25 training memory evidence is invalid")
 
 
-__all__ = ["TomorrowTrainingMemoryEvidence", "TomorrowTrainingStageDuration"]
+__all__ = ["D25TrainingMemoryEvidence", "D25TrainingStageDuration"]

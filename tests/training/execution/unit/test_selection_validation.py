@@ -54,10 +54,12 @@ def _evidence(
         "candidate_recall_hash": "c" * 64,
         "profile_model_id": f"{profile_id}_{strategy}_model",
         "profile_model_hash": "d" * 64,
-        "pooled_ridge_model_id": "pooled_ridge",
-        "pooled_ridge_model_hash": "e" * 64,
-        "pooled_lightgbm_model_id": "pooled_lightgbm",
-        "pooled_lightgbm_model_hash": "f" * 64,
+        **({
+            "pooled_ridge_model_id": "pooled_ridge",
+            "pooled_ridge_model_hash": "e" * 64,
+            "pooled_lightgbm_model_id": "pooled_lightgbm",
+            "pooled_lightgbm_model_hash": "f" * 64,
+        } if strategy == "tomorrow" else {}),
         "research_dates": dates,
         "predefined_exit_identity": "first_target_or_t5",
         "partition": "confirmation",
@@ -89,8 +91,7 @@ def _evidence(
                 "eligible": True,
                 "target_probability": (90 - index) / 100,
                 "ranking_score": 90 - index if strategy == "d25" and profile_id != "v1" else None,
-                "event_rank_model_hash": "e" * 64 if strategy == "d25" and profile_id == "v3" else None,
-                "predicted_net_excess_return": 0.018 if strategy == "d25" else None,
+                "event_rank_model_hash": "d" * 64 if strategy == "d25" and profile_id == "v3" else None,
             }
             rows.append(
                 {
@@ -112,9 +113,11 @@ def _evidence(
                     "target_evidence": [
                         {
                             "target": target,
-                            "profile_prediction_pre_cost": 0.02,
-                            "pooled_ridge_prediction_pre_cost": 0.021,
-                            "pooled_lightgbm_prediction_pre_cost": 0.022,
+                            **({
+                                "profile_prediction_pre_cost": 0.02,
+                                "pooled_ridge_prediction_pre_cost": 0.021,
+                                "pooled_lightgbm_prediction_pre_cost": 0.022,
+                            } if strategy == "tomorrow" else {}),
                             "actual_pre_cost_excess_return": 0.02 + position / 1000,
                             "exit_untradable": False,
                         }
@@ -170,7 +173,7 @@ def test_registered_profile_strategy_runs_the_real_bootstrap_and_cli_report(tmp_
     assert execution.report.status == "historical_experiment_completed"
     assert execution.specification.profile_id == execution.report.profile_id == profile_id
     assert execution.specification.strategy == execution.report.strategy == strategy
-    assert len(execution.report.results) == (12 if strategy == "tomorrow" else 48)
+    assert len(execution.report.results) == (12 if strategy == "tomorrow" else 24)
     assert all(result.metrics.population_rows == 9 for result in execution.report.results)
     assert all(result.metrics.selected_rows > 0 for result in execution.report.results)
     assert all(result.variant.profile_id == profile_id for result in execution.report.results)
@@ -195,7 +198,16 @@ def test_registered_profile_strategy_runs_the_real_bootstrap_and_cli_report(tmp_
             "v3": "learned_rank_percentile_0_100",
             "v5": "model_prediction_percentile_0_100",
         }[profile_id]
-        assert contract["production_preselection"] == "eligible_probability_and_positive_cost_adjusted_utility"
+        assert contract["production_preselection"] == "eligible_probability"
+        assert not any(key.startswith("pooled_") for key in expected["parents"])
+        unavailable = [item for item in execution.inference if item.statistics.invalid_reason == "d25_return_model_not_applicable"]
+        assert len(unavailable) == 48
+        assert all(
+            item.statistics.sample_count == item.statistics.repetitions == 0
+            and item.holm.p_value is None and not item.holm.rejected_null
+            for item in unavailable
+        )
+        assert min(item.holm.threshold for item in execution.inference) == pytest.approx(0.05 / 88)
     registration = execution.specification.registration
     assert registration is not None and contract["prediction_target"] == registration.prediction_target.identity
     assert contract["action_score"] == "risk_adjusted_local_score_round_half_up_2dp"
@@ -209,16 +221,25 @@ def test_registered_profile_strategy_runs_the_real_bootstrap_and_cli_report(tmp_
 
 
 @pytest.mark.parametrize(
-    "conflict", ["profile", "components", "candidate_family", "fit_dates", "dates", "cost", "missing_v1", "registration", "qualification", "population", "future_registration"],
+    "conflict", [
+        "profile", "components", "d25_return_model", "candidate_family", "fit_dates", "dates", "cost", "missing_v1",
+        "registration", "qualification", "population", "future_registration",
+    ],
 )
 def test_invalid_preregistered_metadata_is_rejected_before_any_outcome_read(tmp_path, monkeypatch, conflict):
     root = tmp_path / "evidence"
-    plan = _evidence(root, profile_id="v1" if conflict == "missing_v1" else "v2")
+    plan = _evidence(
+        root, profile_id="v1" if conflict == "missing_v1" else "v2",
+        strategy="d25" if conflict == "d25_return_model" else "tomorrow",
+    )
     spec, prerequisite = plan["specification"], plan["prerequisite"]
     if conflict == "profile":
         spec["profile_id"] = "v3"
     elif conflict == "components":
-        spec["registration"]["candidate_components"][0]["family"] = "ridge"
+        spec["registration"]["candidate_components"][0]["family"] = "logistic"
+    elif conflict == "d25_return_model":
+        controls = spec["registration"]["control_components"]
+        controls.append({**controls[0], "role": "excess_return", "family": "ridge"})
     elif conflict == "candidate_family":
         spec["registration"]["registered_candidate_ids"] = ["other_candidate"]
     elif conflict == "fit_dates":
@@ -237,7 +258,7 @@ def test_invalid_preregistered_metadata_is_rejected_before_any_outcome_read(tmp_
         spec["registration"]["registered_at"] = "2030-01-01T00:00:00+08:00"
     path = root / "plan.json"
     path.write_text(json.dumps(plan))
-    if conflict not in {"profile", "components", "candidate_family"}:
+    if conflict not in {"profile", "components", "d25_return_model", "candidate_family"}:
         specification, _prerequisite = SelectionEvidenceReader(root).load_plan()
         prerequisite["specification_hash"] = specification.content_hash
         path.write_text(json.dumps(plan))
@@ -257,6 +278,7 @@ def test_invalid_preregistered_metadata_is_rejected_before_any_outcome_read(tmp_
     else:
         reason = {
             "profile": "profile/strategy mismatch", "components": "research_profile_components_mismatch",
+            "d25_return_model": "research_registration_array_invalid",
             "candidate_family": "research_registration_budget_or_time_invalid", "fit_dates": "configured research plan",
             "dates": "configured research plan", "cost": "configured research plan",
             "missing_v1": "research_candidates_unregistered", "registration": "research_candidate_registration_missing",
@@ -349,11 +371,12 @@ def test_prerequisite_failure_reads_no_outcomes_even_if_the_row_file_is_missing(
     "case", [
         "missing_row", "duplicate_row", "wrong_parent", "digest", "profile", "cost_reference", "old_capacity",
         "old_production_fields", "probability_missing_key", "probability_not_numeric", "wrong_strategy_utility",
+        "d25_return_filter", "d25_return_prediction",
     ],
 )
 def test_input_conflicts_never_produce_new_target_results(tmp_path, case):
     root = tmp_path / "evidence"
-    plan = _evidence(root)
+    plan = _evidence(root, strategy="d25" if case.startswith("d25_") else "tomorrow")
     rows = [json.loads(line) for line in (root / "rows.jsonl").read_text().splitlines()]
     if case == "missing_row":
         rows.pop()
@@ -374,8 +397,10 @@ def test_input_conflicts_never_produce_new_target_results(tmp_path, case):
         rows[0]["control_production"].pop("target_probability")
     elif case == "probability_not_numeric":
         rows[0]["profile_production"]["target_probability"] = True
-    elif case == "wrong_strategy_utility":
+    elif case in {"wrong_strategy_utility", "d25_return_filter"}:
         rows[0]["profile_production"]["predicted_net_excess_return"] = 0.01
+    elif case == "d25_return_prediction":
+        rows[0]["target_evidence"][0]["profile_prediction_pre_cost"] = 0.03
     encoded = "".join(json.dumps(row, sort_keys=True) + "\n" for row in rows).encode()
     (root / "rows.jsonl").write_bytes(encoded)
     plan["rows_sha256"] = "0" * 64 if case == "digest" else hashlib.sha256(encoded).hexdigest()

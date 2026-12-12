@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from trader.infra.sqlite_policy import SQLiteIoPolicy
-from trader.infra.cache_contracts import BoundedCache
 
 import calendar as month_calendar
 import threading
@@ -31,7 +30,7 @@ from trader.recommendation.domain.scoring.profile_identity import ScoringProfile
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
 from trader.training.infra.history.history_training_expectation import HistoryTrainingExpectation
-from trader.training.infra.history.profile_inspection import StartupProfileInspections
+from trader.training.infra.history.profile_inspection import D25Publication, InspectD25Publication, StartupProfileInspections
 from trader.training.domain.model_publication import D25_PROBABILITY_TARGET_MISMATCH, HeadTrainingStatus, ModelPublicationIdentity
 from trader.training.infra.training_attempts import ReadTrainingAttempt
 from trader.training.domain.training_due import (
@@ -41,20 +40,10 @@ from trader.training.domain.training_due import (
     TrainingDueState,
 )
 from trader.training.infra.d25.contracts import StandardD25Profile
-from trader.training.infra.d25.model_document import ReadD25MetadataDocument
+from trader.training.infra.d25.artifact import ReadD25Metadata
 from trader.training.infra.history.training_maintenance_index import TrainingMaintenanceError, TrainingMaintenanceIndex
-from trader.training.infra.model_bundles.bundle_codec import ModelBundleContractError, ModelBundleIntegrityError
-from trader.training.infra.model_bundles.bundle_snapshot import (
-    PublishedHeadBundle,
-)
 from trader.training.infra.model_bundles.contracts import TrainedProfileContract
-from trader.training.infra.model_bundles.profile_publication import (
-    InspectPublishedProfileBundles,
-    ProfilePublicationBusyError,
-    ProfilePublicationLock,
-    ReadPublishedProfileIdentities,
-)
-from trader.training.infra.research.close_return.selection import ResearchCloseReturnProfile
+from trader.training.infra.model_bundles.profile_publication import ProfilePublicationBusyError
 from trader.training.infra.tomorrow.artifact import ReadTomorrowPublicationIdentity, TomorrowTrainingContract, TomorrowTrainingContractMismatch
 from trader.training.infra.tomorrow.settings import TomorrowFitSettings
 
@@ -64,7 +53,7 @@ class HistoryTrainingDueEvaluation:
     history_root: Path
     published_snapshot: HistorySnapshot
     state: TrainingDueState
-    bundle: PublishedHeadBundle | None
+    bundle: D25Publication | None
     revised_dates: tuple[date, ...]
     invalidated_cache_dates: tuple[date, ...]
 
@@ -75,15 +64,17 @@ class HistoryTrainingDueQuery:
     training_root: Path
     observed_at: datetime
     profile: TrainedProfileContract
-    strategy: Strategy = Strategy.TOMORROW
+    strategy: Strategy = Strategy.D25
     maintenance_path: Path = field(kw_only=True)
     industry_snapshot: CurrentIndustrySnapshot = field(kw_only=True)
     expected_training_contract_hash: str = field(kw_only=True)
     persist: bool = True
-    inspected: tuple[PublishedHeadBundle, ...] | None = None
+    inspected: tuple[D25Publication, ...] | None = None
     inspected_invalid: bool = False
 
     def __post_init__(self) -> None:
+        if self.strategy is not Strategy.D25:
+            raise ValueError("training_maintenance_requires_d25")
         value = self.expected_training_contract_hash
         if len(value) != 64 or any(character not in "0123456789abcdef" for character in value):
             raise ValueError("training_maintenance_contract_hash_invalid")
@@ -118,7 +109,7 @@ def EvaluateHistoryTrainingDue(query: HistoryTrainingDueQuery, *, sqlite_policy:
     training_input_hash = BuildTrainingInputHash(current_snapshot.content_hash, industry.content_hash)
 
     bundle, bundle_invalid = (
-        (next((item for item in query.inspected if item.strategy is strategy), None), query.inspected_invalid)
+        (next((item for item in query.inspected if item.identity.strategy is strategy), None), query.inspected_invalid)
         if query.inspected is not None
         else _current_bundle(query.training_root, profile, strategy)
     )
@@ -140,9 +131,9 @@ def EvaluateHistoryTrainingDue(query: HistoryTrainingDueQuery, *, sqlite_policy:
         if query.persist:
             due = _persist_due_observation(maintenance, due)
         return HistoryTrainingDueEvaluation(history_root, current_snapshot, due, None, (), ())
-    baseline_cutoff = bundle.label_cutoff if bundle is not None else None
+    baseline_cutoff = bundle.binding.label_cutoff if bundle is not None else None
     baseline = (
-        next((item for item in state.snapshots if item.content_hash == bundle.price_snapshot_hash), None)
+        next((item for item in state.snapshots if item.content_hash == bundle.binding.price_snapshot_hash), None)
         if bundle is not None
         else None
     )
@@ -155,7 +146,7 @@ def EvaluateHistoryTrainingDue(query: HistoryTrainingDueQuery, *, sqlite_policy:
                 baseline,
                 current_snapshot,
                 calendar.open_dates,
-                bundle.label_cutoff, sqlite_policy=sqlite_policy,
+                bundle.binding.label_cutoff, sqlite_policy=sqlite_policy,
             )
         except (HistorySnapshotReadError, OSError, ValueError):
             data_complete = False
@@ -169,10 +160,10 @@ def EvaluateHistoryTrainingDue(query: HistoryTrainingDueQuery, *, sqlite_policy:
             baseline_industry = query.industry_snapshot.project(tuple(item.code for item in baseline_universe.securities))
             baseline_industry_hash = baseline_industry.content_hash
             industry_revision = (
-                BuildTrainingInputHash(bundle.price_snapshot_hash, baseline_industry.content_hash) != bundle.training_input_hash
+                BuildTrainingInputHash(bundle.binding.price_snapshot_hash, baseline_industry.content_hash) != bundle.binding.input_hash
             )
     input_revision = bool(revised_dates) or industry_revision
-    training_contract_changed = bundle is not None and bundle.training_contract_hash != expected_training_contract_hash
+    training_contract_changed = bundle is not None and bundle.binding.training_contract_hash != expected_training_contract_hash
     invalidated_dates = CalculateTrainingCacheInvalidationDates(
         calendar.open_dates,
         revised_dates,
@@ -181,7 +172,7 @@ def EvaluateHistoryTrainingDue(query: HistoryTrainingDueQuery, *, sqlite_policy:
         ),
     )
     due_identity = _due_identity(
-        query, training_input_hash, bundle.metadata_hash if bundle else None,
+        query, training_input_hash, bundle.identity.metadata_hash if bundle else None,
         baseline_industry_hash=baseline_industry_hash,
     )
     due_identity += ":" + CanonicalResearchHash((data_complete, revised_dates, current_label_cutoff))[:16]
@@ -282,10 +273,10 @@ def _current_bundle(
     training_root: Path,
     profile: TrainedProfileContract,
     strategy: Strategy,
-) -> tuple[PublishedHeadBundle | None, bool]:
+) -> tuple[D25Publication | None, bool]:
     try:
         return next(
-            item for item in InspectPublishedProfileBundles(training_root, profile) if item.strategy is strategy
+            item for item in InspectD25Publication(training_root / profile.output_directory, profile) if item.identity.strategy is strategy
         ), False
     except FileNotFoundError:
         return None, False
@@ -310,18 +301,18 @@ def _mature_label_cutoff(
 def _baseline_industry_hash(
     query: HistoryTrainingDueQuery,
     history: HistoryPublishedControlState,
-    bundle: PublishedHeadBundle | None,
+    bundle: D25Publication | None,
     control: HistoryControlIndex,
 ) -> str | None:
     if bundle is None:
         return None
-    baseline_universe = history.universe if bundle.price_snapshot_hash == history.snapshot.content_hash else None
+    baseline_universe = history.universe if bundle.binding.price_snapshot_hash == history.snapshot.content_hash else None
     if baseline_universe is None:
         try:
             state = control.load_state()
         except HistoryControlError:
             return None
-        baseline = next((item for item in state.snapshots if item.content_hash == bundle.price_snapshot_hash), None)
+        baseline = next((item for item in state.snapshots if item.content_hash == bundle.binding.price_snapshot_hash), None)
         if baseline is not None:
             baseline_universe = next((item for item in state.universes if item.content_hash == baseline.universe_hash), None)
     if baseline_universe is None:
@@ -332,27 +323,27 @@ def _baseline_industry_hash(
 def _metadata_due(
     query: HistoryTrainingDueQuery,
     history: HistoryPublishedControlState,
-    bundle: PublishedHeadBundle | None,
+    bundle: D25Publication | None,
     *,
     baseline_industry_hash: str | None,
     invalid: bool,
 ) -> TrainingDueState | None:
     """Resolve known changes without comparing any price partition rows."""
     industry = query.industry_snapshot.project(tuple(item.code for item in history.universe.securities))
-    same_price = bundle is None or bundle.price_snapshot_hash == history.snapshot.content_hash
+    same_price = bundle is None or bundle.binding.price_snapshot_hash == history.snapshot.content_hash
     if bundle is not None and baseline_industry_hash is None:
         return None
     industry_revision = bundle is not None and baseline_industry_hash is not None and (
-        BuildTrainingInputHash(bundle.price_snapshot_hash, baseline_industry_hash) != bundle.training_input_hash
+        BuildTrainingInputHash(bundle.binding.price_snapshot_hash, baseline_industry_hash) != bundle.binding.input_hash
     )
-    contract_changed = bundle is not None and bundle.training_contract_hash != query.expected_training_contract_hash
+    contract_changed = bundle is not None and bundle.binding.training_contract_hash != query.expected_training_contract_hash
     if not same_price and not industry_revision and not contract_changed:
         return None
     current_cutoff = _mature_label_cutoff(history.calendar.open_dates, history.snapshot.data_cutoff, query.profile, query.strategy)
     identity = _due_identity(
         query,
         BuildTrainingInputHash(history.snapshot.content_hash, industry.content_hash),
-        bundle.metadata_hash if bundle else None,
+        bundle.identity.metadata_hash if bundle else None,
         invalid=invalid,
         baseline_industry_hash=baseline_industry_hash,
     )
@@ -360,7 +351,7 @@ def _metadata_due(
         identity += ":" + CanonicalResearchHash((True, (), current_cutoff))[:16]
     return CalculateTrainingDue(TrainingDueRequest(
         due_identity=identity,
-        baseline_label_cutoff=bundle.label_cutoff if bundle else None,
+        baseline_label_cutoff=bundle.binding.label_cutoff if bundle else None,
         current_label_cutoff=current_cutoff,
         calendar_dates=history.calendar.open_dates,
         input_revision=industry_revision,
@@ -370,6 +361,15 @@ def _metadata_due(
     ))
 
 
+def _match_d25_target(
+    publications: tuple[D25Publication, ...], failure: str | None, target: PredictionTarget,
+) -> tuple[tuple[D25Publication, ...], str | None]:
+    # A failed retrain can leave a valid publication for a different event on disk.
+    if any(item.binding.target != target for item in publications):
+        return (), D25_PROBABILITY_TARGET_MISMATCH
+    return publications, failure
+
+
 def EvaluateAllHistoryTrainingDue(
     history_root: Path,
     training_root: Path,
@@ -377,26 +377,33 @@ def EvaluateAllHistoryTrainingDue(
     *,
     maintenance_path: Path,
     load_expectation: Callable[[TrainedProfileContract, datetime], HistoryTrainingExpectation],
-    selected_profile: TrainedProfileContract | None = None, sqlite_policy: SQLiteIoPolicy,
+    selected_profile: TrainedProfileContract | None = None, selected_target: PredictionTarget | None = None,
+    sqlite_policy: SQLiteIoPolicy,
     persist: bool = True,
 ) -> tuple[HeadTrainingStatus, ...]:
+    if (selected_profile is None) != (selected_target is None) or (
+        selected_target is not None and selected_target.strategy is not Strategy.D25
+    ):
+        raise ValueError("training_maintenance_selected_target_invalid")
     results: list[HeadTrainingStatus] = []
     profiles = (selected_profile,) if selected_profile is not None else (
-        ResearchCloseReturnProfile("v2"), ResearchCloseReturnProfile("v3"),
+        StandardD25Profile("v2"), StandardD25Profile("v3"),
     )
     for profile in profiles:
         heads, failure = _inspect_profile(training_root, profile)
+        if selected_target is not None:
+            heads, failure = _match_d25_target(heads, failure, selected_target)
         try:
             expectation = load_expectation(profile, observed_at)
         except (OSError, RuntimeError, TypeError, ValueError, ImportError):
             expectation = None
         for strategy in (head.strategy for head in profile.heads):
-            bundle = next((item for item in heads if item.strategy is strategy), None)
+            bundle = next((item for item in heads if item.identity.strategy is strategy), None)
             due = (
                 EvaluateHistoryTrainingDue(
                     HistoryTrainingDueQuery(
                         history_root,
-                        training_root / profile.output_directory,
+                        training_root,
                         observed_at,
                         profile,
                         strategy,
@@ -415,10 +422,11 @@ def EvaluateAllHistoryTrainingDue(
                 HeadTrainingStatus(
                     profile.profile_id,
                     strategy,
-                    _publication_identity(profile, bundle) if bundle else None,
+                    bundle.identity if bundle else None,
                     due.state if due else None,
                     failure if failure == "publication_busy"
                     else "training_inputs_unavailable" if expectation is None else failure,
+                    publication_observation_failure=failure if failure == D25_PROBABILITY_TARGET_MISMATCH else None,
                 )
             )
     return tuple(results)
@@ -437,7 +445,6 @@ class PublishedTrainingState:
         owned_profile: ScoringProfileId,
         load_expectation: Callable[[TrainedProfileContract, datetime], HistoryTrainingExpectation],
         wall_clock: Callable[[], datetime], sqlite_policy: SQLiteIoPolicy,
-        metadata_cache: BoundedCache[object] | None = None,
         d25_only: bool = False,
         prediction_targets: PredictionTargets | None = None,
         tomorrow_settings: TomorrowFitSettings | None = None,
@@ -450,19 +457,17 @@ class PublishedTrainingState:
         ):
             raise ValueError("training_publication_tomorrow_settings_mismatch")
         self._sqlite_policy = sqlite_policy
-        self._metadata_cache = metadata_cache
         self._history_root = history_root
         self._training_root = training_root
         self._maintenance_path = maintenance_path
         self._loaded = loaded
         self._owned_profile = owned_profile
-        self._strategies = (Strategy.D25,) if d25_only else (Strategy.TOMORROW, Strategy.D25)
+        self._strategies = (Strategy.D25,)
         self._targets = prediction_targets
         self._tomorrow_contract = TomorrowTrainingContract.from_settings(tomorrow_settings) if tomorrow_settings is not None else None
         self._inspect = _inspect_profile if startup_inspections is None else partial(
             _inspect_profile, startup_inspections=startup_inspections,
         )
-        self._observed_d25_targets: dict[ScoringProfileId, tuple[str, PredictionTarget]] = {}
         self._tomorrow_target = prediction_targets.for_profile(owned_profile, Strategy.TOMORROW) if prediction_targets else None
         self._load_expectation = load_expectation
         self._clock = wall_clock
@@ -518,10 +523,11 @@ class PublishedTrainingState:
             if cancelled():
                 return
             heads, failure = self._inspect(self._training_root, profile)
-            declared: tuple[ModelPublicationIdentity, ...] | None = None
-            publication_failure = None
-            if self._targets is not None and failure is None:
-                declared, publication_failure = self._read_publications(profile, cancelled)
+            if self._targets is not None:
+                heads, failure = _match_d25_target(
+                    heads, failure, self._targets.for_profile(profile.profile_id, Strategy.D25),
+                )
+            publication_failure = failure if failure == D25_PROBABILITY_TARGET_MISMATCH else None
             if cancelled():
                 return
             try:
@@ -531,12 +537,12 @@ class PublishedTrainingState:
             for strategy in self._strategies:
                 if cancelled():
                     return
-                bundle = next((item for item in heads if item.strategy is strategy), None)
+                bundle = next((item for item in heads if item.identity.strategy is strategy), None)
                 due = None
                 if history is not None and failure != "publication_busy" and expectation is not None:
                     query = HistoryTrainingDueQuery(
                         self._history_root,
-                        self._training_root / profile.output_directory,
+                        self._training_root,
                         observed_at,
                         profile,
                         strategy,
@@ -554,7 +560,7 @@ class PublishedTrainingState:
                     identity = _due_identity(
                         query,
                         BuildTrainingInputHash(history.snapshot.content_hash, industry.content_hash),
-                        bundle.metadata_hash if bundle else None,
+                        bundle.identity.metadata_hash if bundle else None,
                         invalid=failure not in (None, "missing"),
                         baseline_industry_hash=baseline_industry_hash,
                     )
@@ -582,10 +588,7 @@ class PublishedTrainingState:
                     ),
                     None,
                 )
-                disk = (
-                    next((item for item in declared if item.strategy is strategy and item.probability_ready), None)
-                    if declared is not None else _publication_identity(profile, bundle) if bundle else None
-                )
+                disk = bundle.identity if bundle is not None and publication_failure is None else None
                 results.append(
                     HeadTrainingStatus(
                         profile.profile_id,
@@ -601,7 +604,7 @@ class PublishedTrainingState:
                     )
                 )
         if self._owned_profile == "v1":
-            identities, failure = self._v1_publications(cancelled)
+            identities, failure = self._read_d25("v1", cancelled)
             results.extend(
                 HeadTrainingStatus(
                     "v1",
@@ -636,23 +639,7 @@ class PublishedTrainingState:
 
     def _profiles(self) -> tuple[TrainedProfileContract, ...]:
         profiles: tuple[ScoringProfileId, ...] = ("v2", "v3", "v5") if self._owned_profile == "v5" else ("v2", "v3")
-        contract = StandardD25Profile if self._strategies == (Strategy.D25,) else ResearchCloseReturnProfile
-        return tuple(contract(profile) for profile in profiles)
-
-    def _v1_publications(
-        self, cancelled: Callable[[], bool]
-    ) -> tuple[tuple[ModelPublicationIdentity, ...], str | None]:
-        from trader.training.infra.d25.v1.models import ReadV1PublicationIdentities
-
-        try:
-            identities = ReadV1PublicationIdentities(
-                self._training_root, cancel_requested=cancelled, strategies=self._strategies,
-            )
-        except FileNotFoundError as exc:
-            return (), None if self._targets is not None else f"model_observation:{type(exc).__name__}"
-        except (OSError, RuntimeError, TypeError, ValueError) as exc:
-            return (), f"model_observation:{type(exc).__name__}"
-        return self._check_d25_target("v1", identities, cancelled)
+        return tuple(StandardD25Profile(profile) for profile in profiles)
 
     def observe_publication(self, cancelled: Callable[[], bool]) -> None:
         """Read publication metadata only; never replace predictors or recompute samples."""
@@ -662,10 +649,10 @@ class PublishedTrainingState:
             for profile in self._profiles():
                 if cancelled():
                     return
-                identities, failure = self._read_publications(profile, cancelled)
+                identities, failure = self._read_d25(profile.profile_id, cancelled)
                 self._record_publication_observation(profile.profile_id, identities, failure, cancelled)
             if self._owned_profile == "v1" and not cancelled():
-                identities, failure = self._v1_publications(cancelled)
+                identities, failure = self._read_d25("v1", cancelled)
                 self._record_publication_observation("v1", identities, failure, cancelled)
             if self._tomorrow_target is not None and not cancelled():
                 identity, failure = self._read_tomorrow(cancelled)
@@ -686,50 +673,21 @@ class PublishedTrainingState:
         finally:
             self._initialization_lock.release()
 
-    def _read_publications(
-        self, profile: TrainedProfileContract, cancelled: Callable[[], bool],
+    def _read_d25(
+        self, profile: ScoringProfileId, cancelled: Callable[[], bool],
     ) -> tuple[tuple[ModelPublicationIdentity, ...], str | None]:
         try:
-            identities = ReadPublishedProfileIdentities(
-                self._training_root / profile.output_directory,
-                profile,
-                cancel_requested=cancelled,
-                metadata_cache=self._metadata_cache,
-                observed_at=self._clock(),
-            )
-        except FileNotFoundError as exc:
-            return (), None if self._targets is not None else f"model_observation:{type(exc).__name__}"
+            published = ReadD25Metadata(self._training_root, profile, cancel_requested=cancelled)
+        except ProfilePublicationBusyError:
+            return (), "publication_busy"
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             return (), f"model_observation:{type(exc).__name__}"
-        return self._check_d25_target(profile.profile_id, identities, cancelled)
-
-    def _check_d25_target(
-        self, profile: ScoringProfileId, identities: tuple[ModelPublicationIdentity, ...], cancelled: Callable[[], bool],
-    ) -> tuple[tuple[ModelPublicationIdentity, ...], str | None]:
-        if self._targets is None:
-            return identities, None
-        identity = next((item for item in identities if item.strategy is Strategy.D25), None)
-        if identity is None or not identity.probability_ready:
-            return identities, None
-        known = self._observed_d25_targets.get(profile)
-        if known is None or known[0] != identity.metadata_hash:
-            root = self._training_root / profile
-            try:
-                with ProfilePublicationLock(root, 1.0, cancel_requested=cancelled):
-                    directory = root / Strategy.D25.value
-                    if root.is_symlink() or directory.is_symlink():
-                        raise ValueError("d25_probability_directory_invalid")
-                    metadata = ReadD25MetadataDocument(directory / "metadata.json")
-                    event = metadata.probability_publication
-                    if metadata.content_hash != identity.metadata_hash or event is None or event.model_hash != identity.probability_hash:
-                        raise ValueError("d25_publication_changed_during_observation")
-                    known = identity.metadata_hash, event.target
-                    self._observed_d25_targets[profile] = known
-            except (OSError, RuntimeError, TypeError, ValueError) as exc:
-                return (), f"model_observation:{type(exc).__name__}"
-        if known[1] != self._targets.for_profile(profile, Strategy.D25):
+        if published is None:
+            return (), None
+        binding, identity = published
+        if self._targets is not None and binding.target != self._targets.for_profile(profile, Strategy.D25):
             return (), D25_PROBABILITY_TARGET_MISMATCH
-        return identities, None
+        return (identity,), None
 
     def _read_tomorrow(self, cancelled: Callable[[], bool]) -> tuple[ModelPublicationIdentity | None, str | None]:
         target = self._tomorrow_target
@@ -786,33 +744,17 @@ class PublishedTrainingState:
             return self._status
 
 
-def _publication_identity(profile: TrainedProfileContract, bundle: PublishedHeadBundle) -> ModelPublicationIdentity:
-    return ModelPublicationIdentity(
-        profile.profile_id,
-        bundle.strategy,
-        bundle.model_hash,
-        bundle.metadata_hash,
-        bundle.label_cutoff,
-        bundle.training_input_hash,
-        bundle.training_run_hash,
-    )
-
-
 def _inspect_profile(
     training_root: Path, profile: TrainedProfileContract, *, startup_inspections: StartupProfileInspections | None = None,
-) -> tuple[tuple[PublishedHeadBundle, ...], str | None]:
+) -> tuple[tuple[D25Publication, ...], str | None]:
     try:
         if startup_inspections is not None:
             return startup_inspections.inspect(training_root / profile.output_directory, profile), None
-        return InspectPublishedProfileBundles(training_root / profile.output_directory, profile), None
+        return InspectD25Publication(training_root / profile.output_directory, profile), None
     except FileNotFoundError:
         return (), "missing"
     except ProfilePublicationBusyError:
         return (), "publication_busy"
-    except ModelBundleIntegrityError:
-        return (), "integrity_conflict"
-    except ModelBundleContractError:
-        return (), "contract_conflict"
     except (OSError, TypeError, ValueError):
         return (), "corrupt"
 

@@ -7,13 +7,12 @@ import pytest
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.training.application.tomorrow_training import ProductionTrainingWindow, TomorrowTrainingWindow
-from trader.training.domain.final_fit import BuildFinalFitDatePlan
 from trader.training.domain.production_diagnostic_dates import (
     BuildProductionDiagnosticDatePlan,
     TrainingSampleDatePartitions,
 )
 from trader.training.domain.training_dates import BuildTrainingDateSplit
-from trader.training.infra.research.close_return.v3_contracts import D25_HEAD_CONTRACT, TOMORROW_HEAD_CONTRACT
+from trader.training.infra.d25.v3.contracts import V3_D25_HEAD
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingSample
 
 
@@ -45,8 +44,8 @@ def test_production_diagnostic_uses_latest_common_t5_and_only_recent_isolated_da
         assert plan.fitting_dates == calendar[-141:-80]
     else:
         assert plan.early_stopping_dates == ()
-        assert plan.embargo_dates[0] == calendar[-55:-50]
-        assert plan.fitting_dates == calendar[-116:-55]
+        assert plan.embargo_dates[0] == calendar[-80:-50]
+        assert plan.fitting_dates == calendar[-141:-80]
     end = calendar.index(plan.fitting_dates[0])
     assert plan.warmup_dates == calendar[end - (61 if excludes_signal else 60):end]
     partitions = TrainingSampleDatePartitions(plan)
@@ -55,10 +54,7 @@ def test_production_diagnostic_uses_latest_common_t5_and_only_recent_isolated_da
     assert plan.content_hash == _plan(calendar, early=early, excludes_signal=excludes_signal).content_hash
     with pytest.raises(FrozenInstanceError):
         partitions.holdout = calendar[-200:]
-    for maturity in (1, 5):
-        final = BuildFinalFitDatePlan(calendar, source_cutoff=calendar[-1], fit_sessions=61, maturity_sessions=maturity)
-        assert final.fit_dates[-1] == calendar[-1 - maturity]
-        assert final.fit_dates[-1] >= plan.validation_dates[-1] > plan.fitting_dates[-1]
+    assert plan.validation_dates[-1] == calendar[-6]
 
 
 def test_production_window_checks_trading_calendar_maturity_and_excludes_rows_after_cutoff() -> None:
@@ -147,26 +143,25 @@ def test_research_projection_preserves_all_old_partitions_and_sealed_window() ->
         ProductionTrainingWindow(split, calendar)
 
 
-def test_sample_index_uses_production_partitions_without_changing_schema_or_final_fit_access(tmp_path: Path) -> None:
+def test_sample_index_uses_production_partitions_with_the_event_label(tmp_path: Path) -> None:
     calendar = _calendar()
     plan = _plan(calendar)
-    final = BuildFinalFitDatePlan(calendar, source_cutoff=calendar[-1], fit_sessions=61, maturity_sessions=1)
     partitions = TrainingSampleDatePartitions(plan)
     days = tuple(sorted({*partitions.training, *partitions.early_stopping, *partitions.calibration,
-                         *partitions.validation, *final.fit_dates}))
+                         *partitions.validation}))
     with SQLiteTrainingSampleIndex(
         tmp_path / "samples.sqlite3",
-        TOMORROW_HEAD_CONTRACT.feature_manifest.names,
+        V3_D25_HEAD.feature_manifest.names,
         sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     ) as samples:
         samples.add_final(
-            TrainingSample("600001", day, "main", "银行", 1e7, (0.1,) * 6, (0.1, 0.2, 0.3, 0.4, 0.5, 0.35))
+            TrainingSample("600001", day, "main", "银行", 1e7, (0.1,) * 5, 1)
             for day in days
         )
         samples.prepare_for_model_fitting(plan)
         samples.require_split(plan)
-        for contract in (TOMORROW_HEAD_CONTRACT, D25_HEAD_CONTRACT):
+        for contract in (V3_D25_HEAD,):
             counts, = samples.industry_counts(contract)
             assert (counts.training, counts.early_stopping, counts.calibration, counts.validation, counts.holdout) == (
                 61, 20, 20, 20, 0,
@@ -176,8 +171,6 @@ def test_sample_index_uses_production_partitions_without_changing_schema_or_fina
                 ("training", 61), ("early_stopping", 20), ("calibration", 20), ("validation", 20), ("holdout", 0),
             ]
             assert tuple(day for batch in samples.iter_validation_batches(contract) for day in batch.trade_dates) == plan.validation_dates
-        counts, = samples.final_fit_counts(TOMORROW_HEAD_CONTRACT, final)
-        assert counts.rows == counts.dates == 61
         research = BuildTrainingDateSplit(calendar, parent_manifest_hash="a" * 64)
         with pytest.raises(RuntimeError, match="split identity is inconsistent"):
             samples.require_split(research)

@@ -6,18 +6,6 @@
       "momentum_horizons": [20, 40, 60, 120, 250],
       "market_state_momentum_horizons": [120, 250],
       "heads": {
-        "tomorrow": [
-          "qfq_return_1d",
-          "qfq_return_3d",
-          "qfq_return_5d",
-          "qfq_residual_momentum_20d_skip5",
-          "qfq_residual_momentum_40d_skip5",
-          "qfq_residual_momentum_60d_skip5",
-          "qfq_residual_momentum_120d_skip5",
-          "qfq_residual_momentum_250d_skip5",
-          "market_qfq_momentum_120d_skip5",
-          "market_qfq_momentum_250d_skip5"
-        ],
         "d25": [
           "qfq_return_3d",
           "qfq_return_5d",
@@ -37,14 +25,6 @@
       "momentum_horizons": [20, 40, 60],
       "market_state_momentum_horizons": [],
       "heads": {
-        "tomorrow": [
-          "qfq_return_1d",
-          "qfq_return_3d",
-          "qfq_return_5d",
-          "qfq_residual_momentum_20d_skip5",
-          "qfq_residual_momentum_40d_skip5",
-          "qfq_residual_momentum_60d_skip5"
-        ],
         "d25": [
           "qfq_return_3d",
           "qfq_return_5d",
@@ -60,7 +40,6 @@
       "momentum_horizons": [20, 40, 60],
       "market_state_momentum_horizons": [],
       "heads": {
-        "tomorrow": ["qfq_return_1d", "qfq_return_3d", "qfq_return_5d", "qfq_residual_momentum_20d_skip5", "qfq_residual_momentum_40d_skip5", "qfq_residual_momentum_60d_skip5"],
         "d25": ["qfq_return_3d", "qfq_return_5d", "qfq_residual_momentum_20d_skip5", "qfq_residual_momentum_40d_skip5", "qfq_residual_momentum_60d_skip5"]
       }
     }

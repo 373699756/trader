@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import time as wall_time
 from datetime import datetime
@@ -45,7 +45,6 @@ from trader.recommendation.application.pipeline.stage_output import MeasuredOutp
 from trader.recommendation.application.ports.loaded_profile import (
     ModelDiagnostics,
     TomorrowProbability,
-    ModelScoreBatch,
     ModelScoringContext,
     ModelScoringPort,
 )
@@ -61,7 +60,6 @@ from trader.recommendation.domain.outcomes.tomorrow_target import TOMORROW_CLOSE
 from trader.recommendation.domain.publication.freeze_identity import (
     FreezeDownside,
     FreezeItem,
-    FreezeModelDiagnostics,
     FreezeQuote,
     FreezeResearchCoverage,
     FreezeRiskDisclosure,
@@ -116,7 +114,6 @@ class ScoredLocalProjection:
     score_model_version: str | None = None
     model_diagnostics: tuple[tuple[str, ModelDiagnostics | TomorrowProbability], ...] = ()
     downside_assessments: tuple[tuple[str, DownsideAssessment], ...] = ()
-    cost_reference_version: str | None = None
     started_monotonic: float | None = None
     score_scale: str = WEIGHTED_EVIDENCE_SCORE_SCALE
     score_model_id: str | None = None
@@ -143,10 +140,8 @@ class ScoredReviewDraft:
     stage_counts: ScoredCandidateStageCounts | None
     started_monotonic: float | None
     model_diagnostics: tuple[tuple[str, ModelDiagnostics | TomorrowProbability], ...]
-    no_positive_model_utility: bool
     downside_assessments: tuple[tuple[str, DownsideAssessment], ...]
     score_model_version: str | None
-    cost_reference_version: str | None
     score_scale: str
     score_model_id: str | None
     score_contract_hash: str | None
@@ -173,10 +168,8 @@ def PrepareScoredReviewDraft(projection: ScoredLocalProjection) -> ScoredReviewD
         stage_counts=projection.selection.stage_counts,
         started_monotonic=projection.started_monotonic,
         model_diagnostics=tuple(pair for pair in projection.model_diagnostics if pair[0] in seat_codes),
-        no_positive_model_utility=_no_positive_model_utility(item for _, item in projection.model_diagnostics),
         downside_assessments=projection.downside_assessments,
         score_model_version=projection.score_model_version,
-        cost_reference_version=projection.cost_reference_version,
         score_scale=projection.score_scale,
         score_model_id=projection.score_model_id,
         score_contract_hash=projection.score_contract_hash,
@@ -200,8 +193,6 @@ class _FreezeProjectionContext:
     parent_version: str | None = None
     score_model_version: str | None = None
     model_diagnostics: Mapping[str, ModelDiagnostics | TomorrowProbability] | None = None
-    no_positive_model_utility: bool = False
-    cost_reference_version: str | None = None
     score_scale: str = WEIGHTED_EVIDENCE_SCORE_SCALE
     score_model_id: str | None = None
     score_contract_hash: str | None = None
@@ -358,7 +349,6 @@ def BuildScoredLocal(
         if model_scoring is not None and uses_model
         else None
     )
-    model_reasons = _model_execution_gate_reasons(model_batch, strategy)
     quality_codes = frozenset(item.quote.code for item in quality_batch.output.records)
     missing_model_codes = frozenset(
         feature.quote.code
@@ -368,7 +358,7 @@ def BuildScoredLocal(
     model_records = tuple(
         feature
         for feature in quality_batch.output.records
-        if feature.quote.code not in model_reasons and feature.quote.code not in missing_model_codes
+        if feature.quote.code not in missing_model_codes
     )
     missing_model_reasons = {
         feature.quote.code: (
@@ -386,9 +376,9 @@ def BuildScoredLocal(
             input_batch_id=quality_batch.output.snapshot.output_batch_id,
             as_of=native_input.evaluated_at,
             input_count=len(quality_batch.output.records),
-            rejected_count=len(model_reasons),
+            rejected_count=0,
             pending_count=len(missing_model_codes),
-            reasons=ReasonAggregates(Counter(model_reasons.values()) + Counter(missing_model_reasons.values())),
+            reasons=ReasonAggregates(Counter(missing_model_reasons.values())),
             source_health=quality_batch.output.snapshot.source_health,
             latency_ms=0,
         ),
@@ -424,7 +414,6 @@ def BuildScoredLocal(
                 for feature in native_input.candidate_features
                 if feature.quote.code not in quality_codes
             },
-            **model_reasons,
             **missing_model_reasons,
         },
         population_qualifications=population_qualifications,
@@ -543,10 +532,6 @@ def BuildScoredLocal(
                 downside_assessments=downside_assessments,
                 score_model_version=model_version,
                 model_diagnostics=model_batch.diagnostics if model_batch is not None else None,
-                no_positive_model_utility=(
-                    _no_positive_model_utility(model_batch.diagnostics.values()) if model_batch is not None else False
-                ),
-                cost_reference_version=model_batch.cost_reference_version if model_batch is not None else None,
                 score_scale=model_batch.score_scale if model_batch is not None else WEIGHTED_EVIDENCE_SCORE_SCALE,
                 score_model_id=model_batch.score_model_id if model_batch is not None else None,
                 score_contract_hash=model_batch.score_contract_hash if model_batch is not None else None,
@@ -564,7 +549,6 @@ def BuildScoredLocal(
         score_model_version=model_version,
         model_diagnostics=tuple(sorted(model_batch.diagnostics.items())) if model_batch is not None else (),
         downside_assessments=downside_assessments,
-        cost_reference_version=model_batch.cost_reference_version if model_batch is not None else None,
         score_scale=model_batch.score_scale if model_batch is not None else WEIGHTED_EVIDENCE_SCORE_SCALE,
         score_model_id=model_batch.score_model_id if model_batch is not None else None,
         score_contract_hash=model_batch.score_contract_hash if model_batch is not None else None,
@@ -614,21 +598,6 @@ def _local_score_stage(
         monotonic,
         operation_durations=operation_durations,
     )
-
-
-def _model_execution_gate_reasons(
-    model_batch: ModelScoreBatch | None,
-    strategy: Strategy,
-) -> Mapping[str, str]:
-    if model_batch is None:
-        return {}
-    if strategy not in {Strategy.TOMORROW, Strategy.D25}:
-        return {}
-    return {
-        code: "model_net_utility_non_positive"
-        for code, diagnostics in model_batch.diagnostics.items()
-        if isinstance(diagnostics, ModelDiagnostics) and diagnostics.predicted_net_excess_pct <= 0.0
-    }
 
 
 def _model_eligible_features(
@@ -751,8 +720,6 @@ def BuildScoredHybrid(
             freeze_policy=freeze_policy,
             score_model_version=projection.score_model_version,
             model_diagnostics=dict(projection.model_diagnostics),
-            no_positive_model_utility=projection.no_positive_model_utility,
-            cost_reference_version=projection.cost_reference_version,
             score_scale=projection.score_scale,
             score_model_id=projection.score_model_id,
             score_contract_hash=projection.score_contract_hash,
@@ -797,7 +764,6 @@ def _scored_freeze(
                 ("score_model_id", context.score_model_id),
                 ("score_contract_hash", context.score_contract_hash),
                 ("rank_population", context.rank_population_version),
-                ("cost_reference", context.cost_reference_version),
                 (
                     "prediction_target",
                     context.prediction_target.identity
@@ -820,6 +786,7 @@ def _scored_freeze(
                 score_scale=context.score_scale,
                 review_eligible=item.code in epoch.review_candidate_codes,
                 model_diagnostics=(context.model_diagnostics or {}).get(item.code),
+                target=context.prediction_target,
                 downside=downside_assessments[item.code],
             )
             for item in epoch.entries
@@ -839,6 +806,7 @@ def _freeze_item(
     score_scale: str,
     review_eligible: bool,
     model_diagnostics: ModelDiagnostics | TomorrowProbability | None,
+    target: PredictionTarget | None,
     downside: DownsideAssessment,
 ) -> FreezeItem:
     reason = entry.freeze_skip_reason or entry.action_reason or "not_selected"
@@ -887,16 +855,9 @@ def _freeze_item(
             review_eligible,
             entry.features.research_components,
         ),
-        model_diagnostics=(
-            FreezeModelDiagnostics(
-                signal_score=model_diagnostics.signal_score,
-                predicted_excess_return_pct=model_diagnostics.predicted_excess_return_pct,
-                estimated_cost_pct=model_diagnostics.estimated_cost_pct,
-                predicted_net_excess_pct=model_diagnostics.predicted_net_excess_pct,
-                model_disagreement_pct=model_diagnostics.model_disagreement_pct,
-                target_probability=model_diagnostics.target_probability,
-            )
-            if isinstance(model_diagnostics, ModelDiagnostics)
+        d25_probability=(
+            model_diagnostics.target_probability
+            if target is not None and target.strategy is Strategy.D25 and isinstance(model_diagnostics, ModelDiagnostics)
             else None
         ),
     )
@@ -912,9 +873,7 @@ def _selection_diagnostics(
     maximum_action_score = max((item.score.local_score for item in epoch.entries), default=None)
     observation_floor = max(0.0, policy.executable_threshold - policy.observation_margin)
     empty_reason = None
-    if context.no_positive_model_utility:
-        empty_reason = "no_positive_net_utility"
-    elif not epoch.entries:
+    if not epoch.entries:
         empty_reason = "no_scored_candidates"
     elif not selected:
         if maximum_action_score is not None and maximum_action_score < observation_floor:
@@ -932,16 +891,6 @@ def _selection_diagnostics(
         review_candidate_count=len(epoch.review_candidate_codes),
         empty_reason=empty_reason,
         evaluated_count=epoch.evaluated_count - epoch.unscored_count,
-    )
-
-
-def _no_positive_model_utility(
-    diagnostics: Iterable[ModelDiagnostics | TomorrowProbability],
-) -> bool:
-    items = iter(diagnostics)
-    first = next(items, None)
-    return isinstance(first, ModelDiagnostics) and first.predicted_net_excess_pct <= 0.0 and all(
-        isinstance(item, ModelDiagnostics) and item.predicted_net_excess_pct <= 0.0 for item in items
     )
 
 

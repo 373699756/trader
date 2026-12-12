@@ -17,7 +17,7 @@ from trader.recommendation.application.pipeline.final_selection.freeze_projectio
     ScoredProjectionInputs,
 )
 from trader.recommendation.application.pipeline.local_score.model_router import ModelScoringRouter
-from trader.recommendation.application.d25.v1.scoring import LearnedRankScoringService
+from trader.recommendation.application.d25.v1.scoring import V1ScoringService
 from trader.recommendation.application.ports.loaded_profile import (
     HeadRuntime,
     LoadedScoringProfile,
@@ -27,14 +27,13 @@ from trader.recommendation.application.ports.loaded_profile import (
     ModelScoringDeadlineError,
     ProfileEvidence,
 )
-from trader.recommendation.application.ports.scoring import D25NativeInput, TomorrowNativeInput
+from trader.recommendation.application.ports.scoring import D25NativeInput
 from trader.recommendation.domain.market.models import Board, ModelIndustryReference
 from trader.recommendation.domain.market.v1.features import LEARNED_RANK_FEATURE_IDS
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.freeze_identity import IsShadowFreeze, VisibleScoredSeats
 from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
 from trader.recommendation.domain.publication.preview import PreviewContext
-from trader.recommendation.domain.selection.execution_cost import ExecutionCostPolicy
-from trader.training.infra.model_bundles.composition import SingleHeadCombiner
 
 import threading
 import time
@@ -47,30 +46,29 @@ from trader.recommendation.domain.publication.models import ScoredDisposition
 
 
 class _Predictor:
-    model_id = "learned_rank"
+    model_id = "v1_d25_l2_logistic"
     model_hash = "a" * 64
     feature_ids = LEARNED_RANK_FEATURE_IDS
 
     def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
-        return tuple(ModelPrediction(item.code, 0.02, item.alpha_features[0]) for item in inputs)
+        return tuple(ModelPrediction(item.code, 0.02) for item in inputs)
 
 
 def _service(
-    strategy: Strategy = Strategy.TOMORROW, predictor=None, *, production_authority: bool = True
-) -> LearnedRankScoringService:
+    strategy: Strategy = Strategy.D25, predictor=None, *, production_authority: bool = True
+) -> V1ScoringService:
     head = HeadRuntime(
         strategy,
         predictor or _Predictor(),
-        SingleHeadCombiner(),
         ProfileEvidence(
             "historical_unavailable", (), "manual_user_override", production_authority=production_authority
         ),
     )
-    return LearnedRankScoringService(
+    return V1ScoringService(
         LoadedScoringProfile("v1", {strategy: head}),
         strategy,
-        cost_policy=ExecutionCostPolicy(0.002, 1.0),
         content_hash=ContentHash,
+        prediction_target=PredictionTarget(Strategy.D25, 100),
     )
 
 
@@ -99,7 +97,7 @@ def _features(factory):
     return tuple(result)
 
 
-def test_missing_or_future_industry_is_excluded_from_ranks_and_cost_population(application_feature_factory) -> None:
+def test_missing_or_future_industry_is_excluded_from_prediction(application_feature_factory) -> None:
     population = _features(application_feature_factory)[:4]
     current = population[0].model_industry
     assert current is not None
@@ -119,7 +117,6 @@ def test_missing_or_future_industry_is_excluded_from_ranks_and_cost_population(a
     assert result.diagnostics == reference.diagnostics
     assert result.predictions == reference.predictions
     assert result.rank_population_version == reference.rank_population_version
-    assert result.cost_reference_version == reference.cost_reference_version
     assert all(not service.is_input_eligible(item) for item in ineligible)
     # Display-only industry text cannot supply model evidence or invalidate it.
     assert service.is_input_eligible(replace(population[0], quote=replace(population[0].quote, industry="")))
@@ -154,20 +151,22 @@ def test_prediction_and_publication_honor_remaining_deadline(application_feature
         clock[0] += 0.1
         return eligible(feature)
 
-    def slow_hash(value):
+    predict = service._predictor.predict
+
+    def slow_prediction(value):
         clock[0] += 1.0
-        return ContentHash(value)
+        return predict(value)
 
     if expires_during == "inputs":
         monkeypatch.setattr(service, "is_input_eligible", slow_eligible)
     else:
-        monkeypatch.setattr(service, "_content_hash", slow_hash)
+        monkeypatch.setattr(service._predictor, "predict", slow_prediction)
     with pytest.raises(ModelScoringDeadlineError):
         service.score(population, context=ModelScoringContext(time_budget_seconds=0.5))
     assert service.status().computation.predictor_batch_count == (0 if expires_during == "inputs" else 1)
 
 
-def test_fixed_population_percentiles_cost_once_and_subset_order_are_deterministic(application_feature_factory) -> None:
+def test_fixed_population_probabilities_and_subset_order_are_deterministic(application_feature_factory) -> None:
     population = _features(application_feature_factory)
     service = _service()
     context = ModelScoringContext(population_features=population, population_identity="fixed")
@@ -175,18 +174,11 @@ def test_fixed_population_percentiles_cost_once_and_subset_order_are_determinist
     subset = service.score(
         tuple(reversed(population[3:8])), context=replace(context, population_features=tuple(reversed(population)))
     )
-    assert full.score_scale == "learned_rank_percentile_0_100" and full.production_authority is True
+    assert full.score_scale == "weighted_evidence_quality_0_100" and full.production_authority is True
     assert service.status().production_authority is True
     assert full.rank_population_version == subset.rank_population_version
     assert dict(subset.diagnostics) == {item.quote.code: full.diagnostics[item.quote.code] for item in population[3:8]}
-    assert full.diagnostics[population[0].quote.code].signal_score == 0.0
-    assert full.diagnostics[population[-1].quote.code].signal_score == 100.0
-    for value in full.diagnostics.values():
-        assert value.predicted_net_excess_pct == pytest.approx(
-            value.predicted_excess_return_pct - value.estimated_cost_pct
-        )
-    single = service.score(population[:1])
-    assert next(iter(single.diagnostics.values())).signal_score == 50.0
+    assert all(item.signal_score is None and item.target_probability == 0.02 for item in full.diagnostics.values())
     assert service.score(()).diagnostics == {}
     with pytest.raises(ModelScoringDeadlineError):
         service.score(population, context=replace(context, time_budget_seconds=0.0))
@@ -197,9 +189,9 @@ def test_fixed_population_percentiles_cost_once_and_subset_order_are_determinist
     assert service.score((missing,)).missing_codes == (missing.quote.code,)
 
 
-@pytest.mark.parametrize("native_type", (TomorrowNativeInput, D25NativeInput))
+@pytest.mark.parametrize("native_type", (D25NativeInput,))
 @pytest.mark.parametrize("production_authority", (True, False), ids=("production", "legacy_shadow"))
-def test_v1_model_actually_changes_fixed_six_and_keeps_local_action_score(
+def test_v1_fixed_six_keep_local_score_and_authority(
     application_feature_factory, native_type, production_authority
 ) -> None:
     features = _features(application_feature_factory)
@@ -218,9 +210,9 @@ def test_v1_model_actually_changes_fixed_six_and_keeps_local_action_score(
         runtime=ScoredProjectionInputs(model_scoring=router),
     )
     seats = VisibleScoredSeats(projection.local)
-    assert tuple(item.code for item in seats) == tuple(item.quote.code for item in reversed(features[6:]))
-    assert all(item.final_score != item.local_score for item in seats)
-    assert tuple(item.local_score for item in seats) == (84.0, 85.0, 86.0, 87.0, 88.0, 89.0)
+    assert tuple(item.code for item in seats) == tuple(item.quote.code for item in features[:6])
+    assert all(item.final_score == item.local_score for item in seats)
+    assert tuple(item.local_score for item in seats) == (95.0, 94.0, 93.0, 92.0, 91.0, 90.0)
     if production_authority:
         # Four stocks per board do not meet the existing reliability floor.
         assert all(item.reason == "filter_observe_only" for item in seats)
@@ -230,20 +222,10 @@ def test_v1_model_actually_changes_fixed_six_and_keeps_local_action_score(
     else:
         assert all(item.action is not RecommendationAction.EXECUTABLE for item in seats)
     assert IsShadowFreeze(projection.local) is not production_authority
-    assert dict(projection.local.input_versions)["rank_population"].startswith("learned-rank-population:")
-    # A high model percentile never bypasses the existing local evidence threshold.
-    weak = replace(features[-1], values={**features[-1].values, "entry_quality": 0.0})
-    weaker = BuildScoredLocal(
-        _native_input((*features[:-1], weak), native_type),
-        policy,
-        sequence=2,
-        runtime=ScoredProjectionInputs(model_scoring=router),
-    )
-    assert VisibleScoredSeats(weaker.local)[0].action is RecommendationAction.UNAVAILABLE
-    assert VisibleScoredSeats(weaker.local)[0].final_score == 100.0
+    assert "rank_population" not in dict(projection.local.input_versions)
 
 
-@pytest.mark.parametrize("native_type", (TomorrowNativeInput, D25NativeInput))
+@pytest.mark.parametrize("native_type", (D25NativeInput,))
 def test_production_rank_allows_qualified_actions_and_review_preserves_ranking(
     application_feature_factory, native_type
 ):
@@ -295,15 +277,15 @@ def test_production_rank_allows_qualified_actions_and_review_preserves_ranking(
     assert next(item for item in hybrid.freeze.items if item.code == code).review_outcome == "applied"
 
 
-def test_non_positive_gross_minus_cost_closes_selection_before_local_score(application_feature_factory) -> None:
-    class NonPositive(_Predictor):
+def test_missing_probabilities_close_selection_before_local_score(application_feature_factory) -> None:
+    class MissingProbability(_Predictor):
         def predict(self, inputs):
-            return tuple(ModelPrediction(item.code, 0.0, item.alpha_features[0]) for item in inputs)
+            return tuple(ModelPrediction(item.code, None) for item in inputs)
 
     features = _features(application_feature_factory)
-    router = ModelScoringRouter("v1", {Strategy.TOMORROW: _service(predictor=NonPositive())})
+    router = ModelScoringRouter("v1", {Strategy.D25: _service(predictor=MissingProbability())})
     projection = BuildScoredLocal(
-        _native_input(features), PolicyFixture(), sequence=1, runtime=ScoredProjectionInputs(model_scoring=router)
+        _native_input(features, D25NativeInput), PolicyFixture(), sequence=1, runtime=ScoredProjectionInputs(model_scoring=router)
     )
     assert VisibleScoredSeats(projection.local) == ()
     assert projection.stages.local_score.snapshot.input_count == 0
@@ -319,10 +301,10 @@ def test_missing_history_is_pending_without_invoking_v1_predictor(application_fe
     )
     service = _service()
     projection = BuildScoredLocal(
-        _native_input(features),
+        _native_input(features, D25NativeInput),
         PolicyFixture(),
         sequence=1,
-        runtime=ScoredProjectionInputs(model_scoring=ModelScoringRouter("v1", {Strategy.TOMORROW: service})),
+        runtime=ScoredProjectionInputs(model_scoring=ModelScoringRouter("v1", {Strategy.D25: service})),
     )
     stage = projection.stages.model_filter.snapshot
     assert (stage.input_count, stage.output_count, stage.pending_count, stage.rejected_count, stage.failed_count) == (
@@ -340,7 +322,7 @@ def test_missing_history_is_pending_without_invoking_v1_predictor(application_fe
     assert status.predictor_batch_count == 1 and status.stage_durations[0].last_duration_ms >= 0
 
 
-@pytest.mark.parametrize("native_type", (TomorrowNativeInput, D25NativeInput))
+@pytest.mark.parametrize("native_type", (D25NativeInput,))
 @pytest.mark.parametrize("scenario", (
     "complete", "directed", "directed_missing_risk", "directed_window_unavailable", "directed_investigation",
     "directed_negative_announcement", "directed_external_risk", "rejected", "semantic_copy",
@@ -403,8 +385,8 @@ def test_frozen_discovery_preserves_complete_fresh_projection(application_featur
     assert actual == expected
 
 
-@pytest.mark.parametrize("native_type", (TomorrowNativeInput, D25NativeInput))
-def test_slow_market_collection_keeps_discovery_population_for_fresh_candidate_model_ranks(
+@pytest.mark.parametrize("native_type", (D25NativeInput,))
+def test_slow_market_collection_keeps_discovery_population_for_fresh_candidate_probabilities(
     application_feature_factory, native_type, record_property,
 ) -> None:
     batches = []
@@ -479,7 +461,6 @@ def test_slow_market_collection_keeps_discovery_population_for_fresh_candidate_m
         ),
     )
     assert projection.rank_population_version == expected.rank_population_version
-    assert projection.cost_reference_version == expected.cost_reference_version
     assert dict(projection.model_diagnostics) == dict(expected.diagnostics)
     assert "stale_quote" not in projection.selection.population_filter_reason_counts
     assert tuple(item.quote.source_time for item in native.market_features) == tuple(
@@ -487,7 +468,7 @@ def test_slow_market_collection_keeps_discovery_population_for_fresh_candidate_m
     )
 
 
-@pytest.mark.parametrize("native_type", (TomorrowNativeInput, D25NativeInput))
+@pytest.mark.parametrize("native_type", (D25NativeInput,))
 def test_frozen_discovery_does_not_relax_current_candidate_freshness(application_feature_factory, native_type):
     population = _features(application_feature_factory)
     candidates = tuple(
@@ -514,12 +495,12 @@ def test_frozen_discovery_does_not_relax_current_candidate_freshness(application
 def test_discovery_population_mismatch_fails_before_model_prediction(application_feature_factory, mismatch):
     population = _features(application_feature_factory)
     policy = PolicyFixture()
-    qualifications = _population_qualifications(population, policy, Strategy.TOMORROW, EVALUATED_AT)
+    qualifications = _population_qualifications(population, policy, Strategy.D25, EVALUATED_AT)
     request = qualifications.request
     if mismatch == "features":
         request = replace(request, features=(replace(population[0], values={**population[0].values, "entry_quality": 1.0}), *population[1:]))
     elif mismatch == "strategy":
-        request = _population_qualifications(population, policy, Strategy.D25, EVALUATED_AT).request
+        request = _population_qualifications(population, policy, Strategy.TOMORROW, EVALUATED_AT).request
     elif mismatch == "phase":
         request = replace(request, phase="final_review", population_quote_freshness_basis=QuoteFreshnessBasis.EVALUATION)
     elif mismatch == "future":
@@ -535,11 +516,11 @@ def test_discovery_population_mismatch_fails_before_model_prediction(application
     service = _service()
     with pytest.raises(ValueError, match="discovery population qualifications do not match"):
         BuildScoredLocal(
-            _native_input(population),
+            _native_input(population, D25NativeInput),
             policy,
             sequence=1,
             runtime=ScoredProjectionInputs(
-                model_scoring=ModelScoringRouter("v1", {Strategy.TOMORROW: service}),
+                model_scoring=ModelScoringRouter("v1", {Strategy.D25: service}),
                 population_qualifications=replace(qualifications, request=request),
             ),
         )
@@ -642,7 +623,6 @@ def test_status_reads_complete_head_snapshot_while_prediction_is_blocked(
     if outcome == "success":
         assert not errors and len(results) == 1
         assert results[0].rank_population_version == original.rank_population_version
-        assert results[0].cost_reference_version == original.cost_reference_version
         assert dict(results[0].diagnostics) == {
             item.quote.code: original.diagnostics[item.quote.code] for item in population[:2]
         }

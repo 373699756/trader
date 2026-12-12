@@ -1,4 +1,4 @@
-"""Native LambdaRank fitting for the two event heads and D25 utility."""
+"""Daily binary LambdaRank fitting shared by the two V3 event models."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -6,34 +6,7 @@ from dataclasses import dataclass
 import lightgbm as lgb
 import numpy as np
 
-from trader.training.domain.v1.learned_rank import V1TrainingSettings
 from trader.training.infra.fitting_settings import LightGBMFittingParameters
-
-RankerSettings = V1TrainingSettings | LightGBMFittingParameters
-
-
-def CheckV1Cancellation(cancel_requested: Callable[[], bool] | None) -> None:
-    if cancel_requested is not None and cancel_requested():
-        raise InterruptedError("learned_rank_training_cancelled")
-
-
-def TrainRankDatasets(
-    training: lgb.Dataset, validation: lgb.Dataset | None, settings: RankerSettings,
-    parameters: dict[str, object], rounds: int, cancel_requested: Callable[[], bool] | None,
-) -> lgb.Booster:
-    def cancellation_callback(_environment: lgb.callback.CallbackEnv) -> None:
-        CheckV1Cancellation(cancel_requested)
-
-    callbacks = [cancellation_callback]
-    if validation is not None:
-        callbacks.append(lgb.early_stopping(settings.early_stopping_rounds, verbose=False))
-    return lgb.train(
-        parameters,
-        training,
-        num_boost_round=rounds,
-        valid_sets=[] if validation is None else [validation],
-        callbacks=callbacks,
-    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,7 +17,7 @@ class DailyBinaryRankRows:
 
 
 def FitDailyBinaryRanker(
-    fitting: DailyBinaryRankRows, early: DailyBinaryRankRows, settings: RankerSettings,
+    fitting: DailyBinaryRankRows, early: DailyBinaryRankRows, settings: LightGBMFittingParameters,
     *, compute_threads: int, cancel_requested: Callable[[], bool] | None,
     feature_names: tuple[str, ...] | None = None,
 ) -> lgb.Booster:
@@ -53,22 +26,29 @@ def FitDailyBinaryRanker(
             raise ValueError("binary_ranker_groups_invalid")
         return lgb.Dataset(
             rows.features, label=rows.labels,
-            weight=DailyRankWeights(len(rows.labels), rows.groups), group=np.asarray(rows.groups, dtype=np.int32),
+            weight=_daily_rank_weights(len(rows.labels), rows.groups), group=np.asarray(rows.groups, dtype=np.int32),
             feature_name="auto" if feature_names is None else list(feature_names),
         )
 
-    return TrainRankDatasets(
-        dataset(fitting), dataset(early), settings, {**RankerParameters(settings, compute_threads), "label_gain": [0, 1]},
-        settings.boosting_rounds, cancel_requested,
+    def cancellation_callback(_environment: lgb.callback.CallbackEnv) -> None:
+        if cancel_requested is not None and cancel_requested():
+            raise InterruptedError("learned_rank_training_cancelled")
+
+    if settings.early_stopping_rounds is None:
+        raise ValueError("binary_ranker_early_stopping_required")
+    return lgb.train(
+        _ranker_parameters(settings, compute_threads), dataset(fitting), num_boost_round=settings.boosting_rounds,
+        valid_sets=[dataset(early)],
+        callbacks=[cancellation_callback, lgb.early_stopping(settings.early_stopping_rounds, verbose=False)],
     )
 
 
-def RankerParameters(settings: RankerSettings, compute_threads: int) -> dict[str, object]:
+def _ranker_parameters(settings: LightGBMFittingParameters, compute_threads: int) -> dict[str, object]:
     return {
         "objective": "lambdarank",
         "metric": "ndcg",
         "ndcg_eval_at": [6],
-        "label_gain": [0, 1, 2, 3, 4],
+        "label_gain": [0, 1],
         "lambdarank_truncation_level": 10,
         "lambdarank_norm": False,
         "learning_rate": settings.learning_rate,
@@ -85,6 +65,6 @@ def RankerParameters(settings: RankerSettings, compute_threads: int) -> dict[str
     }
 
 
-def DailyRankWeights(samples: int, groups: tuple[int, ...]) -> np.ndarray:
+def _daily_rank_weights(samples: int, groups: tuple[int, ...]) -> np.ndarray:
     # Each day has identical total weight; the overall mean row weight is one.
     return np.repeat(np.asarray([samples / (len(groups) * size) for size in groups]), groups)

@@ -16,7 +16,7 @@ from trader.recommendation.application.pipeline.candidate_pool.candidate_builder
     SCORED_STRATEGIES,
     CandidatePlanSet,
 )
-from trader.recommendation.application.ports.loaded_profile import LoadedScoringProfile, ModelPredictorPort
+from trader.recommendation.application.ports.loaded_profile import LoadedScoringProfile
 from trader.recommendation.application.runtime.schedule import SHANGHAI
 from trader.recommendation.domain.market.feature_contracts import CalculateProfileQfqAlpha, QfqPriceAnchors
 from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
@@ -121,9 +121,9 @@ def BuildPerformanceFixtures(
 def _shared_industries(profile: LoadedScoringProfile) -> tuple[str, ...]:
     if Strategy.D25 not in profile.heads:
         raise ValueError("performance_profile_requires_complete_heads")
-    if profile.profile_id == "v1":
+    if profile.profile_id in {"v1", "v3"}:
         return tuple(f"capco:performance-industry-{index}" for index in range(20))
-    coverage = tuple(set(cast(ModelPredictorPort, head.predictor).industry_ids) for head in profile.heads.values())
+    coverage = tuple(set(head.predictor.industry_ids) for head in profile.heads.values())
     shared = tuple(sorted(set.intersection(*coverage)))
     if not shared:
         raise ValueError("performance_profile_common_industry_coverage_missing")

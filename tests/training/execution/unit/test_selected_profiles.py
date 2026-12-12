@@ -20,12 +20,12 @@ from tests.helpers.training.synthetic_history import BuildTrainingHistory
 from trader.infra.settings import LoadRuntimeSettings
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
-from trader.training.infra.research.close_return.scoring import LoadDiagnosticScoringProfile, DiagnosticScoringUnavailableError
+from trader.training.infra.d25.artifact import LoadD25ScoringProfile, D25ProbabilityModelMissingError
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
 from trader.training.application.selected_training import SelectedTrainingTask, TrainingLocations
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.cpu_admission import TrainingCpuBudget
-from trader.training.infra.research.close_return.selection import CloseReturnResearchMode
+
 from trader.training.infra.selected_training import SelectedTrainingRequest, SelectedTrainingAdapter
 from trader.training.infra.tomorrow.settings import TomorrowAlgorithm
 from trader.training.infra.tomorrow.training import TomorrowHistoryReads
@@ -49,7 +49,7 @@ _CURRENT_INDUSTRY = CurrentIndustrySnapshotFixture(("000001", *(f"60000{number}"
 @pytest.mark.slow_training
 def test_selected_train_delivers_four_independent_tomorrow_and_d25_heads(tmp_path, monkeypatch):
     pytest.importorskip("torch")
-    request = BuildFourProfileRequest(tmp_path, "baseline", monkeypatch, [], [])
+    request = replace(BuildFourProfileRequest(tmp_path, "baseline", monkeypatch, [], []), strategy=None)
     from trader.training.infra import selected_training
 
     shared_input = SimpleNamespace(reads=TomorrowHistoryReads(), source_cutoff=date(2026, 9, 9))
@@ -76,7 +76,7 @@ def test_selected_train_delivers_four_independent_tomorrow_and_d25_heads(tmp_pat
     def fitted_probability(validation_dates):
         assessment = D25ProbabilityAssessment(validation_dates, (), 0, 0, 0, 0, 2, 1, None, None)
         calibration = ProbabilityCalibration("fitted", 0.8, 0.0, 0.8, 2, 1, 0.5, False)
-        return SimpleNamespace(receipt=lambda identity: D25ProbabilityReceipt(
+        return SimpleNamespace(assessment=assessment, industry_models=(object(),), receipt=lambda identity: D25ProbabilityReceipt(
             identity, assessment, calibration, _CURRENT_INDUSTRY.observed_at,
         ))
 
@@ -91,9 +91,9 @@ def test_selected_train_delivers_four_independent_tomorrow_and_d25_heads(tmp_pat
         return fitted_probability(request.split.validation_dates)
 
     monkeypatch.setattr("trader.training.infra.d25.v1.training.FitV1D25Probability", fit_v1)
-    monkeypatch.setattr("trader.training.infra.d25.v1.training.StageD25Probability", lambda *_args, **_kwargs: "c" * 64)
+    monkeypatch.setattr("trader.training.infra.d25.v1.training.PublishD25Probability", lambda *_args, **_kwargs: "c" * 64)
     monkeypatch.setattr("trader.training.infra.engine.FitD25Probability", fit_industry)
-    monkeypatch.setattr("trader.training.infra.engine.StageD25Probability", lambda *_args: "c" * 64)
+    monkeypatch.setattr("trader.training.infra.engine.PublishD25Probability", lambda *_args: "c" * 64)
     targets = LoadPredictionTargets(request.runtime.strategy_config_path)
     targets = replace(targets, v1=replace(targets.v1, tomorrow=PredictionTarget(Strategy.TOMORROW, 600)))
     with ThreadPoolExecutor(max_workers=4) as executor:
@@ -111,8 +111,11 @@ def test_selected_train_delivers_four_independent_tomorrow_and_d25_heads(tmp_pat
     assert tuple(outcome.profile for outcome in run.outcomes) == request.profiles
     for outcome in run.outcomes:
         assert outcome.result is not None and outcome.result.status == "engineering_ready", outcome
-        assert tuple(head.strategy for head in outcome.result.heads) == (Strategy.D25,)
-        assert (request.paths.models / outcome.profile / "d25" / "model.json").is_file()
+        if outcome.profile == "v1":
+            assert outcome.result.probability.probability_hash == "c" * 64
+        else:
+            head, = outcome.result.heads
+            assert head.strategy is Strategy.D25 and head.model_hash == head.probability.probability_hash
         assert not (request.paths.models / outcome.profile / "tomorrow").exists()
 
 
@@ -152,7 +155,9 @@ def test_shared_reader_closes_nested_streams_even_when_callers_retain_them(tmp_p
         if terminal == "worker_failure":
             next(rows)
             raise ValueError("fixture_worker_failure")
-        return len(tuple(rows))
+        from trader.training.application.learned_rank_training import V1TrainingResult
+        assert tuple(rows)
+        return V1TrainingResult("blocked", "fixture", "a" * 64, 0)
 
     monkeypatch.setattr(history, "iter_training_rows", source)
     monkeypatch.setattr(selected_training, "AlignTrainingRows", align)
@@ -166,6 +171,7 @@ def test_shared_reader_closes_nested_streams_even_when_callers_retain_them(tmp_p
         cancelled.is_set,
         TrainingMemoryBudget(1024),
         TrainingLocations(history.history_root, tmp_path / "models", tmp_path / "samples", tmp_path / "maintenance.sqlite3"),
+        strategy=Strategy.D25,
         cpu_budget=TrainingCpuBudget(2, settings=TrainingResourceSettingsFixture().cpu),
         fanout_settings=TrainingResourceSettingsFixture().fanout,
         sample_settings=TrainingSampleSettingsFixture(),
@@ -173,9 +179,9 @@ def test_shared_reader_closes_nested_streams_even_when_callers_retain_them(tmp_p
     with ThreadPoolExecutor(max_workers=2) as executor:
         if terminal in ("source_failure", "cancelled"):
             with pytest.raises(OSError if terminal == "source_failure" else InterruptedError):
-                TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
+                TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path), sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
         else:
-            result = TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
+            result = TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path), sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
             assert all(item.failure == ("fixture_worker_failure" if terminal == "worker_failure" else None)
                        for item in result.outcomes)
     assert source_closed.is_set()
@@ -216,21 +222,21 @@ def test_four_real_workers_one_scan_then_standard_model_or_sample_reuse(
                 process.kill()
                 process.join(5)
             process.close()
-        root = request.paths.models / profile
+        root = request.paths.models / profile / "d25"
         assert root.exists() == (publication_exit == "new_moved")
-        assert len(tuple(root.parent.glob(f".{profile}.previous.*"))) == 1
+        assert len(tuple(root.parent.parent.glob(f".{profile}.d25.replaced.*"))) == 1
         if publication_exit == "old_moved":
-            with pytest.raises(DiagnosticScoringUnavailableError):
-                LoadDiagnosticScoringProfile(profile, training_root=request.paths.models)
+            with pytest.raises(D25ProbabilityModelMissingError):
+                LoadD25ScoringProfile(request.paths.models, profile, PredictionTarget(Strategy.D25, 100))
             assert not root.exists()  # The serving reader never repairs a model directory.
     with ThreadPoolExecutor(max_workers=4) as executor:
-        reused = TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
+        reused = TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path), sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
     assert not scans
     assert reused.history_scan_passes == reused.history_rows_read == 0
     assert all(item.result.reused for item in reused.outcomes)
     assert all((request.paths.models / relative).read_bytes() == content for relative, content in before.items())
     assert all(
-        len(tuple(request.paths.models.glob(f".{profile}.previous.*"))) == (publication_exit == "new_moved")
+        len(tuple(request.paths.models.glob(f".{profile}.d25.replaced.*"))) == (publication_exit == "new_moved")
         for profile in request.profiles
     )
     assert reused.timing is not None and reused.timing.source_read_seconds == 0
@@ -244,7 +250,7 @@ def test_four_real_workers_one_scan_then_standard_model_or_sample_reuse(
 
     monkeypatch.setattr(network, "PreserveTcnRuntime", missing_dependency)
     with ThreadPoolExecutor(max_workers=4) as executor:
-        partial_failure = TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
+        partial_failure = TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path), sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
     assert all(item.result.reused for item in partial_failure.outcomes[:3])
     assert partial_failure.outcomes[3].failure == "ImportError"
     assert partial_failure.history_scan_passes == 0

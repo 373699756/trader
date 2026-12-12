@@ -8,12 +8,9 @@ from trader.infra.sqlite_connection import SQLiteSchema
 from trader.training.infra.model_bundles.contracts import TrainedHeadContract
 from trader.training.infra.sample_sequences import SEQUENCE_FORMAT, SampleSequenceLayout
 
-SAMPLE_TARGET_COLUMNS = (
-    "target_t1", "target_t2", "target_t3", "target_t4", "target_t5", "target_d25_aggregate"
-)
 D25_HIT_COLUMN = "target_d25_hit"
 _RESERVED_COLUMNS = frozenset((
-    "trade_date", "code", "board", "industry", "avg_amount_20d", "sequence_start", *SAMPLE_TARGET_COLUMNS, D25_HIT_COLUMN,
+    "trade_date", "code", "board", "industry", "avg_amount_20d", "sequence_start", D25_HIT_COLUMN,
 ))
 
 
@@ -54,15 +51,14 @@ def TrainingSampleSchema(names: tuple[str, ...], layout: SampleSequenceLayout | 
         "split_hash BLOB CHECK(split_hash IS NULL OR length(split_hash)=32))",
         f"CREATE TABLE samples (trade_date INTEGER NOT NULL,code TEXT NOT NULL,board TEXT NOT NULL,"
         f"industry TEXT NOT NULL,avg_amount_20d REAL NOT NULL,{features},"
-        + ",".join(f"{name} REAL" for name in SAMPLE_TARGET_COLUMNS)
-        + f",{D25_HIT_COLUMN} INTEGER CHECK({D25_HIT_COLUMN} IN (0,1)),PRIMARY KEY(trade_date,code)) WITHOUT ROWID",
+        f"{D25_HIT_COLUMN} INTEGER CHECK({D25_HIT_COLUMN} IN (0,1)),PRIMARY KEY(trade_date,code)) WITHOUT ROWID",
         "CREATE TABLE sample_split_dates (trade_date INTEGER PRIMARY KEY,split_name TEXT NOT NULL CHECK("
         "split_name IN ('training','early_stopping','calibration','validation','holdout'))) WITHOUT ROWID",
         "CREATE TABLE sample_statistics (trade_date INTEGER NOT NULL,industry TEXT NOT NULL,target TEXT NOT NULL,"
-        "sample_count INTEGER NOT NULL,target_sum REAL NOT NULL,target_sum_squares REAL NOT NULL,"
+        "sample_count INTEGER NOT NULL,"
         "PRIMARY KEY(trade_date,industry,target)) WITHOUT ROWID",
         "CREATE TABLE sample_day_diagnostics (trade_date INTEGER PRIMARY KEY,candidate_count INTEGER NOT NULL,"
-        "missing_t1 INTEGER NOT NULL,missing_t2 INTEGER NOT NULL,missing_t3 INTEGER NOT NULL,"
+        "missing_t2 INTEGER NOT NULL,missing_t3 INTEGER NOT NULL,"
         "missing_t4 INTEGER NOT NULL,missing_t5 INTEGER NOT NULL) WITHOUT ROWID",
     )
     if layout:
@@ -77,4 +73,4 @@ def SampleFormatId(names: tuple[str, ...], layout: SampleSequenceLayout | None) 
     return "named_samples:" + SampleFeatureHash(names, layout).hex()
 
 
-__all__ = ["SAMPLE_TARGET_COLUMNS", "TrainingFeatureNames", "SampleFeatureHash", "SampleFormatId", "TrainingSampleSchema"]
+__all__ = ["TrainingFeatureNames", "SampleFeatureHash", "SampleFormatId", "TrainingSampleSchema"]

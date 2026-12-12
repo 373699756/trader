@@ -32,7 +32,7 @@ def IsScoringProfilePath(relative: Path) -> bool:
             return any(relative.name.startswith(f"{profile}_") for profile in SCORING_PROFILE_IDS)
         return any(relative.name.startswith(f"test_{profile}_") for profile in SCORING_PROFILE_IDS)
     if relative.parent.as_posix() in {
-        "scripts/training/models", "scripts/training/samples", "src/trader/training/infra/research/close_return",
+        "scripts/training/models", "scripts/training/samples",
     }:
         return any(relative.name.startswith(f"{profile}_") for profile in SCORING_PROFILE_IDS)
     return False

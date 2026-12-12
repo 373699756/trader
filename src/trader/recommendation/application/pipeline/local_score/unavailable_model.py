@@ -17,7 +17,7 @@ from trader.recommendation.domain.scoring.profile_identity import D25ScoreScale,
 
 @dataclass(frozen=True)
 class UnavailableModelCapability:
-    """Require a model while rejecting inputs until a complete pair is installed."""
+    """Require a model while rejecting inputs until a D25 target model is installed."""
 
     profile_id: ScoringProfileId
     history_required_sessions: int
@@ -48,7 +48,7 @@ class UnavailableModelCapability:
             monitoring_mode="automatic_t1_outcome_settlement",
             automatic_model_update=False,
             loss_probability_status="not_modeled",
-            score_scale=D25ScoreScale(self.profile_id, utility_only=self.prediction_target is None),
+            score_scale=D25ScoreScale(self.profile_id),
             production_authority=True,
             prediction_target=self.prediction_target,
         )

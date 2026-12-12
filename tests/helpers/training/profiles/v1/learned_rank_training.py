@@ -11,10 +11,15 @@ import pytest
 from trader.download.domain.baostock_daily import BaoStockCalendar
 from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
 from trader.recommendation.domain.market.v1.features import LearnedRankDailyPoint
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.training.domain.v1.learned_rank import V1TrainingSettings
 from tests.helpers.training.configuration import V1TrainingSettingsFixture
 from trader.training.infra.history.history_training_input import HistoryTrainingInputSnapshot
 from trader.training.infra.d25.v1.training import RunV1Training
+
+
+D25_TARGET = PredictionTarget(Strategy.D25, 50)
 
 
 class _History:
@@ -48,7 +53,7 @@ class _History:
                     day,
                     "main",
                     self.snapshot.industry_snapshot.members[index].reference.industry_id,
-                    HistoryTrainingPoint(day, point.close_price, point.amount),
+                    HistoryTrainingPoint(day, point.close_price, point.amount, raw_close_price=point.close_price),
                     "complete",
                 )
 
@@ -63,25 +68,22 @@ class _History:
 def _settings() -> V1TrainingSettings:
     return V1TrainingSettingsFixture(
         fit_dates=30,
-        early_stopping_dates=5,
+        calibration_gap_dates=5,
         calibration_dates=5,
         validation_dates=5,
         minimum_training_rows=100,
-        minimum_leaf_rows=5,
-        boosting_rounds=12,
-        early_stopping_rounds=3,
     )
 
 
 @pytest.fixture(scope="module")
-def reusable_pair(tmp_path_factory):
+def reusable_model(tmp_path_factory):
     directory = tmp_path_factory.mktemp("v1-reuse")
     result = RunV1Training(
         _History,
         directory / "models",
         history_root=directory / "history",
         sample_root=directory / "samples",
-        settings=_settings(), sqlite_policy=SQLitePolicyFixture(),
+        settings=_settings(), sqlite_policy=SQLitePolicyFixture(), d25_target=D25_TARGET,
         sample_settings=TrainingSampleSettingsFixture(),
     )
     assert result.status == "engineering_ready" and not result.reused

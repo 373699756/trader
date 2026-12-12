@@ -57,9 +57,8 @@ from trader.training.infra.history.history_training_input import SQLiteHistoryTr
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.learned_rank_settings import LoadV1TrainingSettings
 from trader.training.infra.d25.v1.training import InspectV1Training, InspectV1TrainingDates, RunV1Training
-from trader.training.infra.research.close_return.selection import CloseReturnResearchMode, ResearchCloseReturnProfile
 from trader.training.infra.tcn.settings import TcnFittingParameters
-from trader.training.infra.training_settings import LoadD25TrainingSettings, LoadProfileTrainingSettings
+from trader.training.infra.training_settings import LoadD25TrainingSettings
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.execution_options import TrainingExecutionOptions
 from trader.training.infra.sample_progress import TrainingSampleProgressTracker
@@ -156,7 +155,7 @@ class SelectedTrainingAdapter:
     load_industry_snapshot: Callable[[datetime], CurrentIndustrySnapshot] = field(kw_only=True)
     clock: Callable[[], datetime] = field(kw_only=True)
     train_tomorrow: TomorrowTrainer | None = field(default=None, kw_only=True)
-    prediction_targets: PredictionTargets | CloseReturnResearchMode = field(kw_only=True)
+    prediction_targets: PredictionTargets = field(kw_only=True)
     _measurements: TrainingExecutionMeasurements = field(init=False)
     _attempts: _SelectedAttempts = field(init=False)
 
@@ -164,10 +163,7 @@ class SelectedTrainingAdapter:
         object.__setattr__(self, "_attempts", _SelectedAttempts(self.request.paths.models, self.clock))
         if self.request.strategy is Strategy.LONG:
             raise ValueError("long has no training")
-        if isinstance(self.prediction_targets, CloseReturnResearchMode):
-            if self.request.strategy is not None or self.train_tomorrow is not None:
-                raise ValueError("close-return research owns its own head selection")
-        elif self.request.strategy is not Strategy.D25 and self.train_tomorrow is None:
+        if self.request.strategy is not Strategy.D25 and self.train_tomorrow is None:
             raise ValueError("tomorrow training requires its own trainer")
         object.__setattr__(
             self, "_measurements",
@@ -201,7 +197,7 @@ class SelectedTrainingAdapter:
 
     @property
     def on_outcome(self) -> Callable[[SelectedTrainingOutcome[SelectedProfileResult]], None] | None:
-        return self._report_d25 if isinstance(self.prediction_targets, PredictionTargets) else self.request.on_outcome
+        return self._report_d25
 
     def _report_d25(self, outcome: SelectedTrainingOutcome[SelectedProfileResult]) -> None:
         result = outcome.result
@@ -237,19 +233,18 @@ class SelectedTrainingAdapter:
             RequireHistoryRepackIdle(self.request.paths.history)
             yield
         except (OSError, RuntimeError, ValueError) as exc:
-            if isinstance(self.prediction_targets, PredictionTargets):
-                cause = CaptureTrainingError(exc).causes[0]
-                reason = cause.error_type if cause.code == "training_operation_failed" else cause.code
-                status: Literal["failed", "cancelled"] = "cancelled" if isinstance(exc, InterruptedError) else "failed"
-                for profile in self.profiles:
-                    for strategy in ((self.strategy,) if self.strategy else (Strategy.TOMORROW, Strategy.D25)):
-                        self._attempts.record(profile, strategy, status, reason, pending_only=True)
+            cause = CaptureTrainingError(exc).causes[0]
+            reason = cause.error_type if cause.code == "training_operation_failed" else cause.code
+            status: Literal["failed", "cancelled"] = "cancelled" if isinstance(exc, InterruptedError) else "failed"
+            for profile in self.profiles:
+                for strategy in ((self.strategy,) if self.strategy else (Strategy.TOMORROW, Strategy.D25)):
+                    self._attempts.record(profile, strategy, status, reason, pending_only=True)
             raise
 
     def _fit_tomorrow(
         self, request: SelectedTrainingRequest, load_snapshot: PublishedHistoryLoader,
     ) -> tuple[tuple[TomorrowProbabilityProfileResult, ...], TomorrowHistoryReads]:
-        if request.strategy is Strategy.D25 or isinstance(self.prediction_targets, CloseReturnResearchMode):
+        if request.strategy is Strategy.D25:
             return (), TomorrowHistoryReads()
         train = self.train_tomorrow
         assert train is not None
@@ -424,7 +419,7 @@ class _SelectedTrainingSession:
             d25_targets=tuple(
                 (profile, self.factory.prediction_targets.for_profile(profile, Strategy.D25))
                 for profile in self.request.profiles
-            ) if isinstance(self.factory.prediction_targets, PredictionTargets) else (),
+            ),
         )
 
 
@@ -436,7 +431,7 @@ class _TrainingTaskFactory:
     measurements: TrainingExecutionMeasurements
 
     sqlite_policy: SQLiteIoPolicy = field(kw_only=True)
-    prediction_targets: PredictionTargets | CloseReturnResearchMode = field(kw_only=True)
+    prediction_targets: PredictionTargets = field(kw_only=True)
     clock: Callable[[], datetime] = field(default=UtcNow, kw_only=True)
 
     def prepare(
@@ -455,11 +450,8 @@ class _TrainingTaskFactory:
         paths = selection.paths
         calendar = self.history.snapshot.calendar.open_dates
         settings = LoadV1TrainingSettings(selection.runtime.project_root)
-        d25_target = (
-            self.prediction_targets.for_profile("v1", Strategy.D25)
-            if isinstance(self.prediction_targets, PredictionTargets) else None
-        )
-        strategies = (Strategy.D25,) if d25_target is not None else (Strategy.TOMORROW, Strategy.D25)
+        d25_target = self.prediction_targets.for_profile("v1", Strategy.D25)
+        strategies = (Strategy.D25,)
         reused = InspectV1Training(
             self.history, paths.models, settings, cancel_requested=selection.cancelled,
             compute_threads=selection.cpu_budget.profile_threads.v1,
@@ -470,6 +462,7 @@ class _TrainingTaskFactory:
             return SelectedTrainingTask("v1", frozenset(), partial(_reused, reused))
         blocked = InspectV1TrainingDates(
             self.history, settings, compute_threads=selection.cpu_budget.profile_threads.v1, strategies=strategies,
+            d25_target=d25_target,
         )
         if blocked is not None:
             return SelectedTrainingTask("v1", frozenset(), partial(_reused, blocked))
@@ -503,29 +496,21 @@ class _TrainingTaskFactory:
     ) -> SelectedTrainingTask[SelectedProfileResult]:
         selection = self.selection
         paths = selection.paths
-        if isinstance(self.prediction_targets, PredictionTargets):
-            contract = StandardD25Profile(profile)
-            d25_target = self.prediction_targets.for_profile(profile, Strategy.D25)
-            settings = LoadD25TrainingSettings(selection.runtime.project_root, profile)
-        else:
-            contract = ResearchCloseReturnProfile(profile)
-            d25_target = None
-            settings = LoadProfileTrainingSettings(selection.runtime.project_root, profile)
+        contract = StandardD25Profile(profile)
+        d25_target = self.prediction_targets.for_profile(profile, Strategy.D25)
+        settings = LoadD25TrainingSettings(selection.runtime.project_root, profile)
         if isinstance(settings.fitting, TcnFittingParameters):
             # Load the optional native library before capturing job-wide thread limits.
             from trader.training.infra.tcn.network import PreserveTcnRuntime
 
             self.resources.enter_context(PreserveTcnRuntime())
             logging.getLogger(__name__).warning(
-                "V5训练配置 | 拟合日 %s | 隐藏通道 %s | 精度 %s | 线程 %s | 最大轮数 %s "
-                "| 早停耐心 %s | 相对改善阈值 %s",
+                "V5训练配置 | 拟合日 %s | 隐藏通道 %s | 精度 %s | 线程 %s | 轮数 %s",
                 settings.fit_dates,
                 settings.fitting.hidden_channels,
                 settings.fitting.compute_dtype,
                 settings.fitting.compute_threads,
                 settings.fitting.epochs,
-                settings.fitting.early_stopping_rounds,
-                settings.fitting.early_stopping_relative_delta,
             )
         request, cache, dates, reused = InspectSelectedProfile(
             self.history,

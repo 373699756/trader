@@ -32,13 +32,9 @@ def test_all_profile_strategy_registrations_round_trip_without_changing_hash(
     assert decoded.content_hash == registration.content_hash
     assert decoded.profile_id == profile_id and decoded.strategy == strategy
     assert all(type(parameter.value) is float for parameter in decoded.parameters)
-    probability, *utilities = decoded.candidate_components
+    probability, = decoded.candidate_components
     assert (probability.role, probability.family) == ("target_probability", family)
-    if strategy == "tomorrow":
-        assert not utilities
-    else:
-        utility_family = "ridge" if profile_id in {"v1", "v3"} else family
-        assert [(item.role, item.family) for item in utilities] == [("utility", utility_family)]
+    assert decoded.control_components == (probability,)
     if profile_id == "v5":
         assert decoded.candidate_components[0].sequence_length == 60
         assert decoded.candidate_components[0].epochs == 10
@@ -57,21 +53,21 @@ def test_tomorrow_registration_rejects_a_mismatched_event_model(
 
 
 @pytest.mark.parametrize("profile_id,family", [("v1", "lambdarank"), ("v3", "logistic")])
-def test_probability_comparison_requires_registration_and_an_identical_utility_model(
+def test_probability_comparison_requires_distinct_registered_event_models_with_the_same_features(
     profile_id: ScoringProfileId, family: ResearchModelFamily,
 ) -> None:
     registration = CandidateRegistrationFixture(profile_id, "d25")
-    event, utility = registration.candidate_components
+    event, = registration.candidate_components
     control = replace(event, family=family, model_hash="a" * 64)
     with pytest.raises(ValueError, match="research_profile_components_mismatch"):
-        replace(registration, control_components=(control, utility))
-    comparison = replace(registration, changed_factor="d25_probability_algorithm", control_components=(control, utility))
+        replace(registration, control_components=(control,))
+    comparison = replace(registration, changed_factor="d25_probability_algorithm", control_components=(control,))
     assert DecodeCandidateRegistration(RegistrationPayloadFixture(comparison)) == comparison
     assert comparison.content_hash != registration.content_hash
     for components in (
-        (control, replace(utility, model_hash="b" * 64)),
-        (replace(control, feature_hash="f" * 64), utility),
-        (replace(control, model_hash=event.model_hash), utility),
+        (control, event),
+        (replace(control, feature_hash="f" * 64),),
+        (replace(control, model_hash=event.model_hash),),
         registration.candidate_components,
     ):
         with pytest.raises(ValueError, match="research_probability_control_mismatch"):
@@ -136,7 +132,7 @@ def _state_rows() -> tuple[TerminalHoldoutRow, ...]:
         for code, board in (("600001", "main"), ("300001", "chinext"), ("688001", "star")):
             result.append(TerminalHoldoutRow(
                 day.trade_date, code, board, "fixture_industry", market, volatility, liquidity,
-                0.02, (0.018, 0.015, 0.01), (0.008, 0.005, 0.0),
+                (0.018, 0.015, 0.01), (0.008, 0.005, 0.0),
                 False, False, False, False, -0.1, -0.1, False, False, 10_000, 10_000, True,
                 ranking_score=50.0, local_score=50.0, target_probability=0.5,
             ))

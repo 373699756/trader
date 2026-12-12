@@ -19,7 +19,7 @@ from trader.recommendation.domain.publication.models import Strategy
 )
 def test_preload_report_projects_the_bound_inputs(monkeypatch, tmp_path, tomorrow_identity, company_identity, status):
     loaded_d25 = SimpleNamespace(
-        publications=("utility-publication",),
+        publications=("d25-publication",),
         heads={Strategy.D25: SimpleNamespace(predictor=SimpleNamespace(model_hash="bound-d25"))},
     )
     references = SimpleNamespace(
@@ -66,7 +66,7 @@ def test_preload_report_projects_the_bound_inputs(monkeypatch, tmp_path, tomorro
     assert report["status"] == status
     assert summary["evidence_scope"] == "isolated_cold_start_history_and_company_preload_diagnostic"
     assert summary["snapshot_hash"] == "published-history"
-    assert summary["d25_utility_publication_identities"] == {"v1": CanonicalDigest(loaded_d25.publications)}
+    assert summary["d25_publication_identities"] == {"v1": CanonicalDigest(loaded_d25.publications)}
     assert "model_versions" not in summary
     assert summary["d25_model_identities"] == {"v1": "bound-d25"}
     assert summary["tomorrow_model_identities"] == {"v1": tomorrow_identity}

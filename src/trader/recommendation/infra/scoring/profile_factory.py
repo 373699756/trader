@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 from trader.infra.serialization.canonical import ContentHash
-from trader.recommendation.application.d25.v1.scoring import LearnedRankScoringService
+from trader.recommendation.application.d25.v1.scoring import V1ScoringService
 from trader.recommendation.application.d25.v2.plan import V2_D25_PLAN
 from trader.recommendation.application.d25.v3.plan import V3_D25_PLAN
 from trader.recommendation.application.d25.v5.plan import V5_D25_PLAN
@@ -27,14 +27,12 @@ from trader.recommendation.application.tomorrow.v5.plan import V5_TOMORROW_PLAN
 from trader.recommendation.domain.market.tomorrow_probability import TomorrowProbabilityPredictor
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-from trader.recommendation.domain.selection.execution_cost import ExecutionCostPolicy
+from trader.recommendation.domain.scoring.profile_identity import D25_MODEL_IDS, ScoringProfileId
 from trader.training.domain.model_publication import HeadTrainingStatus
-from trader.training.infra.model_bundles.bundle_codec import ModelBundleContractError, ModelBundleIntegrityError
 from trader.training.infra.model_bundles.profile_publication import ProfilePublicationBusyError
 
 ModelLoadFailure = Literal[
-    "missing", "corrupt", "integrity_conflict", "contract_conflict", "publication_busy", "dependency_missing",
+    "missing", "corrupt", "publication_busy", "dependency_missing",
     "d25_target_model_missing", "d25_target_model_invalid",
 ]
 
@@ -50,7 +48,6 @@ def BuildProfileScoring(
     *,
     history_sessions: int,
     model_failure: str,
-    cost_policy: ExecutionCostPolicy,
     maintenance: Callable[[], tuple[HeadTrainingStatus, ...]] | None,
     tomorrow_target: PredictionTarget,
     d25_target: PredictionTarget,
@@ -59,13 +56,15 @@ def BuildProfileScoring(
     """Construct two independent in-memory capabilities for the configured profile."""
     if d25_target.strategy is not Strategy.D25:
         raise ValueError("D25 scoring requires a D25 prediction target")
-    if loaded is not None and set(loaded.heads) != {Strategy.D25}:
-        raise ValueError("production scoring requires a D25-only utility artifact")
+    if loaded is not None and (loaded.profile_id != profile_id or set(loaded.heads) != {Strategy.D25}):
+        raise ValueError("production scoring requires a D25-only target artifact")
+    if loaded is not None and loaded.heads[Strategy.D25].predictor.model_id != D25_MODEL_IDS[profile_id]:
+        raise ValueError("D25 model identity does not match the scoring profile")
     return PublishedModelScoringService(
         ModelScoringRouter(profile_id, {
             Strategy.TOMORROW: TomorrowProbabilityCapability(_TOMORROW_PLANS[profile_id], tomorrow_predictor, tomorrow_target),
-            Strategy.D25: _utility_capability(
-                profile_id, loaded, Strategy.D25, cost_policy, SharedModelFeatureCache(),
+            Strategy.D25: _d25_capability(
+                profile_id, loaded, SharedModelFeatureCache(),
                 history_sessions, model_failure, d25_target,
             ),
         }),
@@ -73,49 +72,22 @@ def BuildProfileScoring(
     )
 
 
-def BuildDiagnosticProfileScoring(
-    profile_id: ScoringProfileId,
-    loaded: LoadedScoringProfile | None,
-    *,
-    history_sessions: int,
-    model_failure: str,
-    cost_policy: ExecutionCostPolicy,
-    maintenance: Callable[[], tuple[HeadTrainingStatus, ...]] | None,
-) -> PublishedModelScoringService:
-    """Score explicit, in-memory utility-only diagnostic inputs without target claims."""
-    shared = SharedModelFeatureCache()
-    return PublishedModelScoringService(
-        ModelScoringRouter(
-            profile_id,
-            {
-                strategy: _utility_capability(
-                    profile_id, loaded, strategy, cost_policy, shared, history_sessions, model_failure, None,
-                )
-                for strategy in (Strategy.TOMORROW, Strategy.D25)
-            },
-        ),
-        maintenance=maintenance,
-    )
-
-
-def _utility_capability(
+def _d25_capability(
     profile: ScoringProfileId,
     loaded: LoadedScoringProfile | None,
-    strategy: Strategy,
-    cost_policy: ExecutionCostPolicy,
     shared: SharedModelFeatureCache,
     history_sessions: int,
     failure: str,
-    target: PredictionTarget | None,
+    target: PredictionTarget,
 ) -> ScoringCapabilityPort:
-    if loaded is None or strategy not in loaded.heads:
+    if loaded is None:
         return UnavailableModelCapability(profile, history_sessions, failure, target)
     if profile == "v1":
-        return LearnedRankScoringService(
-            loaded, strategy, cost_policy=cost_policy, content_hash=ContentHash, prediction_target=target,
+        return V1ScoringService(
+            loaded, Strategy.D25, content_hash=ContentHash, prediction_target=target,
         )
     return ProductionModelScoringService(
-        loaded, strategy, plan=_D25_CROSS_SECTIONAL_PLANS[profile], cost_policy=cost_policy,
+        loaded, Strategy.D25, plan=_D25_CROSS_SECTIONAL_PLANS[profile],
         shared_features=shared, prediction_target=target,
     )
 
@@ -130,7 +102,7 @@ class ScoringModelsUnavailableError(RuntimeError):
 
 
 class ScoringModelsMissingError(ScoringModelsUnavailableError):
-    """The selected profile has no published D25 utility artifact."""
+    """The selected profile has no published D25 target artifact."""
 
     def __init__(self) -> None:
         super().__init__("missing")
@@ -139,7 +111,7 @@ class ScoringModelsMissingError(ScoringModelsUnavailableError):
 def LoadProductionD25Profile(
     model_root: Path, profile_id: ScoringProfileId, target: PredictionTarget,
 ) -> LoadedScoringProfile:
-    """Load the current D25 scoring pair and classify expected startup failures."""
+    """Load the current D25 model and classify expected startup failures."""
     from trader.training.infra.d25.artifact import (
         D25ProbabilityModelInvalidError,
         D25ProbabilityModelMissingError,
@@ -158,16 +130,11 @@ def LoadProductionD25Profile(
         raise ScoringModelsUnavailableError("dependency_missing") from exc
     except ProfilePublicationBusyError as exc:
         raise ScoringModelsUnavailableError("publication_busy") from exc
-    except ModelBundleIntegrityError as exc:
-        raise ScoringModelsUnavailableError("integrity_conflict") from exc
-    except ModelBundleContractError as exc:
-        raise ScoringModelsUnavailableError("contract_conflict") from exc
     except (OSError, TypeError, ValueError, RuntimeError) as exc:
         raise ScoringModelsUnavailableError("corrupt") from exc
 
 
 __all__ = [
-    "BuildDiagnosticProfileScoring",
     "BuildProfileScoring",
     "LoadProductionD25Profile",
     "ModelLoadFailure",

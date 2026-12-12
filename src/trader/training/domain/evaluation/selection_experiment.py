@@ -50,7 +50,8 @@ SELECTION_ABLATION_ARMS: tuple[SelectionArm, ...] = (
     "profile_model_utility",
     "pooled_model_utility",
 )
-SELECTION_ARMS: tuple[SelectionArm, ...] = ("production_control", "production_chain", *SELECTION_ABLATION_ARMS)
+_PRODUCTION_ARMS: tuple[SelectionArm, ...] = ("production_control", "production_chain")
+SELECTION_ARMS: tuple[SelectionArm, ...] = (*_PRODUCTION_ARMS, *SELECTION_ABLATION_ARMS)
 SELECTION_MODES: tuple[SelectionMode, ...] = ("fixed_score_top6", "model_gate_then_fixed_top6")
 SELECTION_RESEARCH_IDENTITY = "eleven_layer_full_population"
 D25_SELECTION_TARGETS: tuple[SelectionTarget, ...] = (
@@ -65,30 +66,41 @@ _HASH = re.compile(r"^[0-9a-f]{64}$")
 _MODEL_ID = re.compile(r"^[a-z0-9_]{1,96}$")
 _REASON = re.compile(r"^[a-z0-9_]{1,96}$")
 _D25_HORIZONS: tuple[Literal["t2", "t3", "t4", "t5"], ...] = ("t2", "t3", "t4", "t5")
-_PRODUCTION_ARMS = frozenset({"production_control", "production_chain"})
 
 
 @dataclass(frozen=True)
-class SelectionTargetEvidence:
-    """Predictions and matured outcome for one preregistered realizable target."""
+class TomorrowAblationPredictions:
+    """Return estimates restricted to the independent T+1 ablations."""
 
-    target: SelectionEvidenceTarget
     profile_prediction_pre_cost: float
     pooled_ridge_prediction_pre_cost: float
     pooled_lightgbm_prediction_pre_cost: float
-    actual_pre_cost_excess_return: float
-    exit_untradable: bool
 
     def __post_init__(self) -> None:
         values = (
             self.profile_prediction_pre_cost,
             self.pooled_ridge_prediction_pre_cost,
             self.pooled_lightgbm_prediction_pre_cost,
-            self.actual_pre_cost_excess_return,
         )
+        if any(not math.isfinite(value) for value in values):
+            raise ValueError("Tomorrow ablation predictions must be finite")
+
+
+@dataclass(frozen=True)
+class SelectionTargetEvidence:
+    """Matured outcome for one preregistered realizable target."""
+
+    target: SelectionEvidenceTarget
+    actual_pre_cost_excess_return: float
+    exit_untradable: bool
+    tomorrow_ablation: TomorrowAblationPredictions | None = None
+
+    def __post_init__(self) -> None:
         if self.target not in {"t1", "t2", "t3", "t4", "t5", "predefined_exit"}:
             raise ValueError("selection target evidence target is invalid")
-        if any(not math.isfinite(value) for value in values):
+        if (self.tomorrow_ablation is not None) != (self.target == "t1"):
+            raise ValueError("only Tomorrow requires T+1 ablation predictions")
+        if not math.isfinite(self.actual_pre_cost_excess_return):
             raise ValueError("selection target evidence values must be finite")
 
 
@@ -99,7 +111,6 @@ class ProductionSelectionEvidence:
     eligible: bool
     target_probability: float | None
     ranking_score: float | None
-    predicted_net_excess_return: float | None
     event_rank_model_hash: str | None = None
 
     def __post_init__(self) -> None:
@@ -107,15 +118,12 @@ class ProductionSelectionEvidence:
             raise ValueError("production eligibility must be explicit")
         probability = self.target_probability
         ranking = self.ranking_score
-        utility = self.predicted_net_excess_return
         if probability is not None and (isinstance(probability, bool) or not 0.0 <= probability <= 1.0):
             raise ValueError("production target probability must be within [0,1]")
         if ranking is not None and (
             isinstance(ranking, bool) or not 0.0 <= ranking <= 100.0 or ranking != RoundScore(ranking)
         ):
             raise ValueError("production model rank must be a two-decimal percentage")
-        if utility is not None and (isinstance(utility, bool) or not math.isfinite(utility)):
-            raise ValueError("production predicted net excess return must be finite")
 
 
 @dataclass(frozen=True)
@@ -169,6 +177,19 @@ class PairedSelectionRow:
 
 
 @dataclass(frozen=True)
+class TomorrowAblationModels:
+    pooled_ridge_model_id: str
+    pooled_ridge_model_hash: str
+    pooled_lightgbm_model_id: str
+    pooled_lightgbm_model_hash: str
+    pooled_exposures: tuple[str, ...] = ("market", "board", "industry", "log_average_amount_20d")
+
+    def __post_init__(self) -> None:
+        if self.pooled_exposures != ("market", "board", "industry", "log_average_amount_20d"):
+            raise ValueError("pooled selection models require market, board, industry and liquidity exposures")
+
+
+@dataclass(frozen=True)
 class PairedSelectionSpecification:
     """Frozen experiment grid created before any evaluation outcome is read."""
 
@@ -178,10 +199,6 @@ class PairedSelectionSpecification:
     candidate_recall_hash: str
     profile_model_id: str
     profile_model_hash: str
-    pooled_ridge_model_id: str
-    pooled_ridge_model_hash: str
-    pooled_lightgbm_model_id: str
-    pooled_lightgbm_model_hash: str
     research_dates: tuple[date, ...]
     predefined_exit_identity: str
     profile_id: ScoringProfileId
@@ -192,7 +209,7 @@ class PairedSelectionSpecification:
     bootstrap_master_seed: int
     registration: CandidateResearchRegistration | None = field(kw_only=True)
     production_action_threshold: float = field(kw_only=True)
-    pooled_exposures: tuple[str, ...] = ("market", "board", "industry", "log_average_amount_20d")
+    tomorrow_ablation: TomorrowAblationModels | None = None
     selection_modes: tuple[SelectionMode, ...] = SELECTION_MODES
     cost_bps: tuple[int, int, int] = SELECTION_COST_BPS
     top_k: int = 6
@@ -208,33 +225,34 @@ class PairedSelectionSpecification:
 
     def __post_init__(self) -> None:
         dates = tuple(sorted(set(self.research_dates)))
+        model_ids: tuple[str, ...] = (self.profile_model_id,)
+        model_hashes: tuple[str, ...] = (self.profile_model_hash,)
+        pooled = self.tomorrow_ablation
+        if (pooled is not None) != (self.strategy == "tomorrow"):
+            raise ValueError("only Tomorrow requires pooled ablation models")
+        if pooled is not None:
+            model_ids += (pooled.pooled_ridge_model_id, pooled.pooled_lightgbm_model_id)
+            model_hashes += (pooled.pooled_ridge_model_hash, pooled.pooled_lightgbm_model_hash)
         hashes = (
             self.dataset_hash,
             self.dataset_manifest_hash,
             self.candidate_recall_hash,
-            self.profile_model_hash,
-            self.pooled_ridge_model_hash,
-            self.pooled_lightgbm_model_hash,
+            *model_hashes,
             self.configuration_hash,
             self.cost_reference_hash,
         )
-        model_ids = (self.profile_model_id, self.pooled_ridge_model_id, self.pooled_lightgbm_model_id)
         if self.strategy not in {"tomorrow", "d25"} or any(_HASH.fullmatch(value) is None for value in hashes):
             raise ValueError("paired selection specification identity is invalid")
         if any(_MODEL_ID.fullmatch(value) is None for value in model_ids) or not dates:
             raise ValueError("paired selection model identity or date set is invalid")
-        if len(set(model_ids)) != len(model_ids) or len(set(hashes[3:6])) != 3:
+        if len(set(model_ids)) != len(model_ids) or len(set(model_hashes)) != len(model_hashes):
             raise ValueError("paired selection models must have distinct identities")
         if self.profile_id not in SCORING_PROFILE_IDS or self.partition not in {"calibration", "confirmation"}:
             raise ValueError("selection research requires a profile and a development or confirmation partition")
         if self.registration is not None:
             if self.registration.profile_id != self.profile_id or self.registration.strategy != self.strategy:
                 raise ValueError("selection registration profile/strategy mismatch")
-            role = "target_probability" if self.strategy == "tomorrow" else "utility"
-            if not any(
-                item.role == role and item.model_hash == self.profile_model_hash
-                for item in self.registration.candidate_components
-            ):
+            if self.registration.candidate_components[0].model_hash != self.profile_model_hash:
                 raise ValueError("selection registration model mismatch")
         if not math.isfinite(self.production_action_threshold) or not 0 <= self.production_action_threshold <= 100:
             raise ValueError("selection production action threshold invalid")
@@ -254,8 +272,6 @@ class PairedSelectionSpecification:
             raise ValueError("paired selection costs and TopK are fixed")
         if self.maximum_board_count != 4:
             raise ValueError("paired selection concentration constraints are fixed")
-        if self.pooled_exposures != ("market", "board", "industry", "log_average_amount_20d"):
-            raise ValueError("pooled selection models require market, board, industry and liquidity exposures")
         if self.terminal_holdout_opened or self.production_authority:
             raise ValueError("paired selection research cannot open terminal data or authorize production")
         object.__setattr__(self, "research_dates", dates)
@@ -291,6 +307,34 @@ class SelectionExperimentVariant:
             raise ValueError("pooled model family must be present only for the pooled arm")
         if self.pooled_model_family not in {None, "ridge", "lightgbm"}:
             raise ValueError("selection experiment pooled model family is invalid")
+
+    @property
+    def requires_removed_return_model(self) -> bool:
+        return self.target != "tomorrow" and self.arm in {"profile_model_utility", "pooled_model_utility"}
+
+
+def SelectionExperimentGrid(
+    strategy: SelectionStrategy, profile_id: ScoringProfileId, local_action_threshold: float,
+) -> tuple[SelectionExperimentVariant, ...]:
+    """Keep the full preregistered family, including untestable D25 hypotheses for Holm."""
+    targets: tuple[SelectionTarget, ...] = D25_SELECTION_TARGETS if strategy == "d25" else ("tomorrow",)
+    variants: list[SelectionExperimentVariant] = []
+    for target in targets:
+        for production_arm in _PRODUCTION_ARMS:
+            variants.append(SelectionExperimentVariant(
+                production_arm, "model_gate_then_fixed_top6", target, None,
+                profile_id=profile_id, local_action_threshold=local_action_threshold,
+            ))
+        for mode in SELECTION_MODES:
+            for arm in SELECTION_ABLATION_ARMS:
+                families: tuple[PooledModelFamily | None, ...] = (
+                    ("ridge", "lightgbm") if arm == "pooled_model_utility" else (None,)
+                )
+                for family in families:
+                    variants.append(SelectionExperimentVariant(
+                        arm, mode, target, family, profile_id=profile_id, local_action_threshold=local_action_threshold,
+                    ))
+    return tuple(variants)
 
 
 @dataclass(frozen=True)
@@ -452,27 +496,14 @@ class PairedSelectionExperimentReport:
             raise ValueError("insufficient paired selection report must contain only failures")
         if self.terminal_holdout_opened or self.production_authority:
             raise ValueError("paired selection report cannot open terminal data or authorize production")
-        result_keys = tuple(
-            (
-                item.variant.arm,
-                item.variant.selection_mode,
-                item.variant.target,
-                item.variant.pooled_model_family,
-            )
-            for item in self.results
-        )
-        expected_targets = set(D25_SELECTION_TARGETS if self.strategy == "d25" else ("tomorrow",))
-        expected_count = (len(SELECTION_MODES) * 5 + 2) * len(expected_targets)
         if self.profile_id not in SCORING_PROFILE_IDS or any(item.variant.profile_id != self.profile_id for item in self.results):
             raise ValueError("selection report profile mismatch")
         if self.research_identity != SELECTION_RESEARCH_IDENTITY:
             raise ValueError("selection report cannot relabel historical research")
-        if self.results and (
-            len(result_keys) != expected_count
-            or len(set(result_keys)) != len(result_keys)
-            or {item.variant.target for item in self.results} != expected_targets
-        ):
-            raise ValueError("paired selection report does not contain the complete preregistered grid")
+        if self.results:
+            grid = SelectionExperimentGrid(self.strategy, self.profile_id, self.results[0].variant.local_action_threshold)
+            if tuple(item.variant for item in self.results) != tuple(v for v in grid if not v.requires_removed_return_model):
+                raise ValueError("paired selection report does not contain the complete preregistered grid")
         object.__setattr__(self, "failure_reasons", reasons)
         object.__setattr__(self, "results", tuple(self.results))
         object.__setattr__(self, "content_hash", CanonicalDigest(self))
@@ -497,31 +528,25 @@ def InsufficientPairedSelectionExperimentReport(
 def EvaluatePairedSelectionExperiment(
     specification: PairedSelectionSpecification, rows: tuple[PairedSelectionRow, ...]
 ) -> PairedSelectionExperimentReport:
-    """Evaluate every preregistered arm on exactly the same rows and dates."""
+    """Evaluate each applicable arm on exactly the same rows and dates."""
 
     if specification.registration is None:
         raise ResearchNotReadyError("research_candidate_registration_missing")
     ordered = tuple(sorted(rows, key=lambda item: (item.trade_date, item.board, item.code)))
     _validate_rows(specification, ordered, specification.registration)
-    targets: tuple[SelectionTarget, ...] = D25_SELECTION_TARGETS if specification.strategy == "d25" else ("tomorrow",)
     results: list[SelectionExperimentResult] = []
-    for target in targets:
-        control_variant = SelectionExperimentVariant("production_control", "model_gate_then_fixed_top6", target, None, profile_id=specification.profile_id, local_action_threshold=specification.production_action_threshold)
-        control, control_days = _evaluate_variant(specification, ordered, control_variant)
-        results.append(SelectionExperimentResult(control_variant, control, control_days))
-        production = SelectionExperimentVariant("production_chain", "model_gate_then_fixed_top6", target, None, profile_id=specification.profile_id, local_action_threshold=specification.production_action_threshold)
-        metrics, days = _evaluate_variant(specification, ordered, production)
-        results.append(SelectionExperimentResult(production, _with_control_increment(metrics, control), days))
-        for mode in specification.selection_modes:
-            for arm in SELECTION_ABLATION_ARMS:
-                families: tuple[PooledModelFamily | None, ...] = (
-                    ("ridge", "lightgbm") if arm == "pooled_model_utility" else (None,)
-                )
-                for family in families:
-                    variant = SelectionExperimentVariant(arm, mode, target, family, profile_id=specification.profile_id, local_action_threshold=specification.production_action_threshold)
-                    metrics, days = _evaluate_variant(specification, ordered, variant)
-                    metrics = _with_control_increment(metrics, control)
-                    results.append(SelectionExperimentResult(variant, metrics, days))
+    controls: dict[SelectionTarget, SelectionExperimentMetrics] = {}
+    for variant in SelectionExperimentGrid(
+        specification.strategy, specification.profile_id, specification.production_action_threshold,
+    ):
+        if variant.requires_removed_return_model:
+            continue
+        metrics, days = _evaluate_variant(specification, ordered, variant)
+        if variant.arm == "production_control":
+            controls[variant.target] = metrics
+        else:
+            metrics = _with_control_increment(metrics, controls[variant.target])
+        results.append(SelectionExperimentResult(variant, metrics, days))
     return PairedSelectionExperimentReport(
         specification.content_hash,
         specification.dataset_hash,
@@ -563,13 +588,11 @@ def _validate_rows(
         )
         if (
             registration.changed_factor == "d25_probability_algorithm"
-            and candidate.predicted_net_excess_return is not None
-            and control.predicted_net_excess_return is not None
+            and candidate.target_probability is not None
+            and control.target_probability is not None
+            and candidate.eligible != control.eligible
         ):
-            if candidate.eligible != control.eligible:
-                raise ValueError("D25 probability comparison must use the same eligibility")
-            if candidate.predicted_net_excess_return != control.predicted_net_excess_return:
-                raise ValueError("D25 probability comparison must use the same cost-adjusted utility")
+            raise ValueError("D25 probability comparison must use the same eligibility")
     if candidate_scale == MODEL_PREDICTION_RANK_SCORE_SCALE:
         ValidateDailyProbabilityRanks(
             (row.trade_date, row.profile_production.target_probability, row.profile_production.ranking_score)
@@ -592,15 +615,13 @@ def _validate_production_evidence(
     elif evidence.event_rank_model_hash is not None:
         raise ValueError("event rank model identity is exclusive to the D25 V3 LambdaRank model")
     if strategy == "tomorrow":
-        if evidence.ranking_score is not None or evidence.predicted_net_excess_return is not None:
-            raise ValueError("Tomorrow production evidence cannot provide a separate model rank or utility")
+        if evidence.ranking_score is not None:
+            raise ValueError("Tomorrow production evidence cannot provide a separate model rank")
         return
     has_prediction = evidence.target_probability is not None
     requires_rank = score_scale in MODEL_RANK_SCORE_SCALES
-    if (evidence.predicted_net_excess_return is not None) != has_prediction or (
-        (evidence.ranking_score is not None) != (has_prediction and requires_rank)
-    ):
-        raise ValueError("D25 production evidence must match the profile utility and ranking contract")
+    if (evidence.ranking_score is not None) != (has_prediction and requires_rank):
+        raise ValueError("D25 production evidence must match the profile probability and ranking contract")
 
 
 @dataclass
@@ -706,15 +727,12 @@ def _passes_gates(row: PairedSelectionRow, variant: SelectionExperimentVariant) 
 
 
 def _passes_model_gate(row: PairedSelectionRow, variant: SelectionExperimentVariant) -> bool:
-    if variant.arm in _PRODUCTION_ARMS:
+    if variant.arm in _PRODUCTION_ARMS or (variant.target != "tomorrow" and variant.arm == "rule_model_gate"):
         evidence = _production_evidence(row, variant)
-        if not evidence.eligible or evidence.target_probability is None:
-            return False
-        if variant.target == "tomorrow":
-            return not row.local_hard_veto
-        utility = evidence.predicted_net_excess_return
-        return utility is not None and utility > 0.0
-    return variant.arm == "rule_only" or _model_utility(row, variant) > 0.0
+        return evidence.eligible and evidence.target_probability is not None and (
+            variant.target != "tomorrow" or not row.local_hard_veto
+        )
+    return variant.arm == "rule_only" or _tomorrow_ablation_utility(row, variant) > 0.0
 
 
 def _production_evidence(row: PairedSelectionRow, variant: SelectionExperimentVariant) -> ProductionSelectionEvidence:
@@ -737,7 +755,7 @@ def _ranking_value(row: PairedSelectionRow, variant: SelectionExperimentVariant)
         return RoundScore(row.rule_score)
     if variant.arm in {"rule_only", "rule_model_gate"}:
         return RoundScore(row.rule_score)
-    return _model_utility(row, variant)
+    return _tomorrow_ablation_utility(row, variant)
 
 
 def _ordered_predictions(
@@ -749,34 +767,17 @@ def _ordered_predictions(
     return tuple(sorted(ranked, key=lambda item: (-item[0], item[1].code)))
 
 
-def _model_utility(row: PairedSelectionRow, variant: SelectionExperimentVariant) -> float:
-    predictions = _target_predictions(row, variant)
-    if variant.target == "multi_horizon":
-        return min(predictions) - row.estimated_round_trip_cost
-    return predictions[0] - row.estimated_round_trip_cost
-
-
-def _target_predictions(row: PairedSelectionRow, variant: SelectionExperimentVariant) -> tuple[float, ...]:
-    evidence = {item.target: item for item in row.target_evidence}
-    values = _selected_prediction_values(evidence, variant)
-    if variant.target == "tomorrow":
-        return (values["t1"],)
-    if variant.target == "fixed_t5":
-        return (values["t5"],)
-    if variant.target == "predefined_exit":
-        return (values["predefined_exit"],)
-    horizons = tuple(values[target] for target in _D25_HORIZONS)
-    return horizons if variant.target == "multi_horizon" else (_mean(horizons),)
-
-
-def _selected_prediction_values(
-    evidence: Mapping[SelectionEvidenceTarget, SelectionTargetEvidence], variant: SelectionExperimentVariant
-) -> dict[SelectionEvidenceTarget, float]:
+def _tomorrow_ablation_utility(row: PairedSelectionRow, variant: SelectionExperimentVariant) -> float:
+    evidence = row.target_evidence[0].tomorrow_ablation
+    if evidence is None or variant.target != "tomorrow":
+        raise ValueError("return model ablations require T+1 evidence")
     if variant.arm in {"rule_model_gate", "profile_model_utility"}:
-        return {target: item.profile_prediction_pre_cost for target, item in evidence.items()}
-    if variant.pooled_model_family == "ridge":
-        return {target: item.pooled_ridge_prediction_pre_cost for target, item in evidence.items()}
-    return {target: item.pooled_lightgbm_prediction_pre_cost for target, item in evidence.items()}
+        prediction = evidence.profile_prediction_pre_cost
+    elif variant.pooled_model_family == "ridge":
+        prediction = evidence.pooled_ridge_prediction_pre_cost
+    else:
+        prediction = evidence.pooled_lightgbm_prediction_pre_cost
+    return prediction - row.estimated_round_trip_cost
 
 
 def _target_actual(row: PairedSelectionRow, target: SelectionTarget) -> float:
@@ -960,11 +961,14 @@ __all__ = [
     "ProductionSelectionEvidence",
     "PooledModelFamily",
     "SelectionArm",
+    "SelectionExperimentGrid",
     "SelectionExperimentMetrics",
     "SelectionExperimentResult",
     "SelectionExperimentDay",
     "SelectionExperimentStatus",
     "SelectionExperimentVariant",
+    "TomorrowAblationModels",
+    "TomorrowAblationPredictions",
     "SelectionMode",
     "SelectionEvidenceTarget",
     "SelectionStrategy",

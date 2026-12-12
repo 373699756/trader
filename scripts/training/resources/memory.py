@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the fenced V3 training job and emit Tomorrow-compatible repack evidence."""
+"""Measure a fenced D25 V3 event fit and verify repeat model values."""
 
 from __future__ import annotations
 
@@ -24,9 +24,6 @@ from trader.training.application.tomorrow_training import (
 def _configure_resources() -> None:
     for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
         os.environ[name] = str(TOMORROW_TRAINING_COMPUTE_THREADS)
-
-
-
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -69,9 +66,14 @@ def Main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         parser.error(str(exc))
     _configure_resources()
+    from scripts.training.models.model_fingerprints import BuildModelFingerprints, LoadModelEvidence
+    from trader.training.application.profile_training import TrainingRunResult
     from trader.training.entrypoints.training_progress import TrainingProgressPrinter
-    from trader.training.infra.research.close_return.v3_training import RunRepackV3Training
-    from trader.training.infra.training_settings import LoadProfileTrainingSettings
+    from trader.training.infra.d25.contracts import StandardD25Profile
+    from trader.training.infra.engine import ProfileTrainingRequest, RunRepackProfileTraining
+    from trader.training.infra.training_settings import LoadD25TrainingSettings
+    from trader.recommendation.domain.publication.models import Strategy
+    from trader.recommendation.infra.settings.loading import LoadPredictionTargets
 
     from trader.bootstrap import BuildSQLitePolicy, ReadIndustrySnapshot
     from datetime import datetime
@@ -82,53 +84,67 @@ def Main(argv: list[str] | None = None) -> int:
     )
     os.nice(10)
     before = _peak_rss_bytes()
-    settings = LoadProfileTrainingSettings(TOOL_ROOT, "v3")
+    settings = LoadD25TrainingSettings(runtime.project_root, "v3")
+    profile = StandardD25Profile("v3")
+    target = LoadPredictionTargets(runtime.strategy_config_path).for_profile("v3", Strategy.D25)
+
+    def fingerprint(run: TrainingRunResult) -> tuple[dict[str, object], ...] | None:
+        if run.status != "engineering_ready":
+            return None
+        head, = run.heads
+        identities, values = LoadModelEvidence(runtime, args.train_root.resolve(), ("v3",), d25_only=True)
+        identity, = identities
+        if (
+            head.strategy is not Strategy.D25 or identity["target"] != target.identity
+            or identity["input_hash"] != run.training_input_hash
+            or identity["model_hash"] != head.model_hash or identity["report_hash"] != head.report_hash
+        ):
+            return None
+        return BuildModelFingerprints(("v3",), values, d25_only=True)
+
     with TrainingProgressPrinter() as progress:
-        result = RunRepackV3Training(
+        request = ProfileTrainingRequest(
             args.history_root.resolve(),
             args.train_root.resolve(),
+            profile, profile.heads, settings,
             sample_root=args.sample_root.resolve(),
-            settings=settings,
             sample_settings=sample_settings,
             progress=progress,
-            expected_history_snapshot_hash=args.expected_history_snapshot_hash, sqlite_policy=sqlite_policy,
+            expected_history_snapshot_hash=args.expected_history_snapshot_hash,
             industry_snapshot=industry,
+            d25_target=target,
         )
+        result = RunRepackProfileTraining(request, sqlite_policy=sqlite_policy)
         stage_durations = progress.stage_durations
-        repeated = RunRepackV3Training(
-            args.history_root.resolve(),
-            args.train_root.resolve(),
-            sample_root=args.sample_root.resolve(),
-            settings=settings,
-            sample_settings=sample_settings,
-            progress=progress,
-            expected_history_snapshot_hash=args.expected_history_snapshot_hash, sqlite_policy=sqlite_policy,
-            industry_snapshot=industry,
-        )
+        first_values = fingerprint(result)
+        repeated = RunRepackProfileTraining(request, sqlite_policy=sqlite_policy)
+        repeated_values = fingerprint(repeated)
     peak = _peak_rss_bytes()
     budget = args.max_rss_mib * 1024 * 1024
-    tomorrow = next(head for head in result.heads if head.strategy.value == "tomorrow")
-    identities = tuple((head.strategy, head.model_hash, head.report_hash) for head in result.heads)
-    repeated_identities = tuple((head.strategy, head.model_hash, head.report_hash) for head in repeated.heads)
+    # Each independent fit publishes its own timestamp. The proof must name the surviving generation.
+    event, = repeated.heads
     passed = (
         result.status == repeated.status == "engineering_ready"
         and result.training_input_hash == repeated.training_input_hash
-        and identities == repeated_identities
+        and first_values is not None and first_values == repeated_values
+        and result.heads[0].report_hash == event.report_hash
         and peak <= budget
     )
     payload: dict[str, object] = {
         "status": "passed" if passed else "failed",
         "training_status": result.status,
         "repeat_training_status": repeated.status,
-        "training_input_hash": result.training_input_hash,
-        "model_hash": tomorrow.model_hash,
-        "report_hash": tomorrow.report_hash,
+        "training_input_hash": repeated.training_input_hash,
+        "strategy": event.strategy.value,
+        "target": target.identity,
+        "model_hash": event.model_hash,
+        "report_hash": event.report_hash,
         "peak_rss_bytes": peak,
         "starting_peak_rss_bytes": before,
         "max_rss_bytes": budget,
-        "sample_database_peak_bytes": result.sample_database_peak_bytes,
+        "sample_database_peak_bytes": max(result.sample_database_peak_bytes, repeated.sample_database_peak_bytes),
         "stage_durations_ms": {name: round(seconds * 1_000.0, 1) for name, seconds in stage_durations},
-        "failure_reasons": [reason for head in result.heads for reason in head.failure_reasons],
+        "failure_reasons": [reason for run in (result, repeated) for head in run.heads for reason in head.failure_reasons],
     }
     payload["content_hash"] = ContentHash(payload)
     rendered = json.dumps(payload, ensure_ascii=False, allow_nan=False, sort_keys=True, indent=2) + "\n"

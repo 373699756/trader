@@ -38,8 +38,10 @@ def ProjectSelectionValidation(execution: SelectionResearchExecution) -> dict[st
             "cost_reference_hash": spec.cost_reference_hash,
             "profile_model_hash": spec.profile_model_hash,
             "registration_hash": spec.registration.content_hash if spec.registration is not None else None,
-            "pooled_ridge_model_hash": spec.pooled_ridge_model_hash,
-            "pooled_lightgbm_model_hash": spec.pooled_lightgbm_model_hash,
+            **({
+                "pooled_ridge_model_hash": spec.tomorrow_ablation.pooled_ridge_model_hash,
+                "pooled_lightgbm_model_hash": spec.tomorrow_ablation.pooled_lightgbm_model_hash,
+            } if spec.tomorrow_ablation is not None else {}),
         },
         "partition": spec.partition,
         "partition_hash": spec.partition_hash,
@@ -53,7 +55,7 @@ def ProjectSelectionValidation(execution: SelectionResearchExecution) -> dict[st
             "control_score_scale": spec.registration.control_score_scale if spec.registration else None,
             "production_preselection": (
                 "eligible_probability_and_no_local_hard_veto" if tomorrow else
-                "eligible_probability_and_positive_cost_adjusted_utility"
+                "eligible_probability"
             ),
             "prediction_target": spec.registration.prediction_target.identity if spec.registration is not None else None,
             "action_score": "risk_adjusted_local_score_round_half_up_2dp",
@@ -148,6 +150,7 @@ def _inference(item: SelectionInference) -> dict[str, object]:
         "valid": statistics.valid,
         "invalid_reason": statistics.invalid_reason,
         "sample_count": statistics.sample_count,
+        "repetitions": statistics.repetitions,
         "seed": statistics.seed,
         "observed_mean": statistics.observed_mean,
         "confidence_lower": statistics.confidence_lower,

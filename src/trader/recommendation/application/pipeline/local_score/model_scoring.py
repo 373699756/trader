@@ -26,7 +26,6 @@ from trader.recommendation.application.ports.loaded_profile import (
     ModelDiagnostics,
     ModelInput,
     ModelPrediction,
-    ModelPredictorPort,
     ModelScoreBatch,
     ModelScoringContext,
     ModelScoringDeadlineError,
@@ -34,7 +33,7 @@ from trader.recommendation.application.ports.loaded_profile import (
 )
 from trader.recommendation.application.runtime.schedule import ShanghaiNow
 from trader.recommendation.domain.candidate.filters import BoardForSnapshot
-from trader.recommendation.domain.market.factors import PercentileReference, RoundScore
+from trader.recommendation.domain.market.factors import AverageRankPercentiles, RoundScore
 from trader.recommendation.domain.market.feature_contracts import (
     FEATURE_SPEC_CATALOG,
     TOMORROW_MODEL_FEATURE_MANIFEST,
@@ -47,15 +46,11 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import (
     D25ScoreScale,
     LEARNED_RANK_SCORE_SCALE,
-    MODEL_RANK_SCORE_SCALES,
     ScoringProfileId,
 )
 from trader.recommendation.domain.scoring.residualization import ExposureContract, ResidualizeExposure
-from trader.recommendation.domain.scoring.utility_scoring import PercentileRanks
-from trader.recommendation.domain.selection.execution_cost import ExecutionCostPolicy
 
 _AMOUNT_FIELD = "qfq_average_amount_20d"
-_AMIHUD_FIELD = "qfq_amihud_20d"
 _DEFAULT_RETURN_HORIZONS = (1, 3, 5)
 _DEFAULT_MOMENTUM_HORIZONS = (20, 40, 60)
 _PREDICTION_BATCH_SIZE = 256
@@ -94,7 +89,6 @@ class _RawRow:
     board: str
     returns: tuple[float | None, ...]
     momentum: tuple[float | None, ...]
-    amihud_20d: float
     average_amount_20d: float
     industry: str
 
@@ -126,18 +120,6 @@ class _PreparedModelRows:
     missing_codes: tuple[str, ...]
 
 
-@dataclass(frozen=True, slots=True)
-class _CostReferenceIdentity:
-    profile_id: str
-    strategy: Strategy
-    model_version: str
-    population_identity: str
-    round_trip_base_rate: float
-    liquidity_rank_multiplier: float
-    coordinates: tuple[tuple[str, str, float], ...]
-    epochs: tuple[tuple[str, str], ...]
-
-
 @dataclass(frozen=True)
 class _ModelFeatureVectorContext:
     daily_returns: tuple[float | None, ...]
@@ -159,19 +141,8 @@ class _ModelComputationState:
     market_state: tuple[float | None, ...]
     inputs: tuple[ModelInput, ...]
     predictions: tuple[ModelPrediction, ...]
-    cost_inputs: tuple[tuple[str, float], ...]
-    cost_reference_version: str
     missing_codes: tuple[str, ...]
     batch: ModelScoreBatch
-
-
-@dataclass(frozen=True, slots=True)
-class _CostReference:
-    version: str
-    boards: tuple[tuple[str, PercentileReference], ...]
-
-    def rank(self, row: _RawRow) -> float:
-        return next(reference for board, reference in self.boards if board == row.board).rank(row.amihud_20d)
 
 
 class SharedModelFeatureCache:
@@ -262,7 +233,6 @@ class ProductionModelScoringService:
         strategy: Strategy,
         *,
         plan: CrossSectionalScoringPlan,
-        cost_policy: ExecutionCostPolicy,
         monotonic: Callable[[], float] = time.perf_counter,
         shared_features: SharedModelFeatureCache | None = None,
         prediction_target: PredictionTarget | None = None,
@@ -270,7 +240,7 @@ class ProductionModelScoringService:
         head = profile.heads.get(strategy)
         if head is None:
             raise ValueError(f"{strategy.value} production scoring requires its own head")
-        predictor = cast(ModelPredictorPort, head.predictor)
+        predictor = head.predictor
         if profile.profile_id != predictor.profile_id or profile.profile_id != plan.profile_id:
             raise ValueError("scoring profile identity does not match its head")
         self._evidence = head.evidence
@@ -293,8 +263,7 @@ class ProductionModelScoringService:
         self._strategy = strategy
         self._plan = plan
         self._prediction_target = prediction_target
-        self._score_scale = D25ScoreScale(plan.profile_id, utility_only=prediction_target is None)
-        self._cost_policy = cost_policy
+        self._score_scale = D25ScoreScale(plan.profile_id)
         self._predictor = predictor
         self._required_momentum_horizons = frozenset(
             _feature_horizon(feature_id, prefix)
@@ -315,14 +284,14 @@ class ProductionModelScoringService:
             self._industry_ids,
             self._history_required_sessions,
         )
-        if self._exposure_contract.requires_industry and not self._industry_ids:
+        self._industry_models = self._exposure_contract.requires_industry and plan.profile_id != "v3"
+        if self._industry_models and not self._industry_ids:
             raise ValueError(f"{strategy.value} production model industry coverage is missing")
         self._monotonic = monotonic
         self._shared_features = shared_features or SharedModelFeatureCache()
         self._lock = threading.RLock()
         self._status_lock = threading.Lock()
         self._state: _ModelComputationState | None = None
-        self._cost_references: OrderedDict[_CostReferenceIdentity, _CostReference] = OrderedDict()
         self._request_count = 0
         self._cache_hit_count = 0
         self._predictor_batch_count = 0
@@ -345,7 +314,11 @@ class ProductionModelScoringService:
         if sequence_eligible is not None and not sequence_eligible(feature):
             return False
         row = _raw_row(feature, self._row_contract)
-        return row is not None and (not self._exposure_contract.requires_industry or row.industry in self._industry_ids)
+        return (
+            row is not None
+            and (not self._exposure_contract.requires_industry or bool(row.industry))
+            and (not self._industry_models or row.industry in self._industry_ids)
+        )
 
     def status(self) -> ScoringHeadRuntimeStatus:
         evidence = self._evidence
@@ -413,11 +386,6 @@ class ProductionModelScoringService:
         population = {feature.quote.code: feature for feature in reference_features}
         if len(population) != len(reference_features):
             raise ValueError("model reference population must contain unique codes")
-        cost_started = self._monotonic()
-        cost_reference = self._cost_reference(reference_features, context.population_identity)
-        self._record_stage("cost_reference", cost_started)
-        deadline.require_time("after_cost_reference")
-        cost_boards = frozenset(board for board, _reference in cost_reference.boards)
         population.update((feature.quote.code, feature) for feature in features)
         rows_started = self._monotonic()
         prepared_rows = self._shared_features.prepare_rows(
@@ -433,10 +401,9 @@ class ProductionModelScoringService:
                     row.code
                     for row in rows
                     if row.code in requested_codes
-                    and self._exposure_contract.requires_industry
+                    and self._industry_models
                     and row.industry not in self._industry_ids
                 }
-                | {row.code for row in rows if row.code in requested_codes and row.board not in cost_boards}
             )
         )
         requested_codes.difference_update(missing_codes)
@@ -521,7 +488,7 @@ class ProductionModelScoringService:
         inputs_by_row: list[ModelInput] = []
         for index, row in enumerate(ordered_rows):
             if row.code not in requested_codes or (
-                self._exposure_contract.requires_industry and row.industry not in self._industry_ids
+                self._industry_models and row.industry not in self._industry_ids
             ):
                 continue
             vector = _model_feature_vector(
@@ -556,7 +523,7 @@ class ProductionModelScoringService:
             started_at = self._monotonic()
             by_industry: dict[str, list[ModelInput]] = {}
             for item in inputs:
-                by_industry.setdefault(item.industry, []).append(item)
+                by_industry.setdefault(item.industry if self._industry_models else "", []).append(item)
             predicted: dict[str, ModelPrediction] = {}
             prediction_count_lock = threading.Lock()
 
@@ -600,17 +567,9 @@ class ProductionModelScoringService:
             deadline.require_time("completed_after_batch_prediction_deadline")
         if tuple(item.code for item in predictions) != tuple(item.code for item in inputs):
             raise ValueError(f"{self._strategy.value} production model returned a mismatched prediction batch")
-        cost_inputs = tuple(
-            (row.board, row.amihud_20d)
-            for row in ordered_rows
-            if row.code in requested_codes
-            and (not self._exposure_contract.requires_industry or row.industry in self._industry_ids)
-        )
         if (
             previous is not None
             and inputs == previous.inputs
-            and cost_inputs == previous.cost_inputs
-            and cost_reference.version == previous.cost_reference_version
             and missing_codes == previous.missing_codes
         ):
             self._cache_hit_count += 1
@@ -621,18 +580,10 @@ class ProductionModelScoringService:
             )
             return previous.batch
         deadline.require_time("before_score_projection")
-        costs = tuple(
-            self._cost_policy.estimate(cost_reference.rank(row))
-            for row in ordered_rows
-            if row.code in requested_codes
-            and (not self._exposure_contract.requires_industry or row.industry in self._industry_ids)
-        )
         batch = _score_predictions(
             self.model_version,
             predictions,
-            costs,
             missing_codes,
-            cost_reference.version,
             score_scale=self._score_scale,
             production_authority=self._evidence.production_authority,
             prediction_target=self._prediction_target,
@@ -646,8 +597,6 @@ class ProductionModelScoringService:
             market_state,
             inputs,
             predictions,
-            cost_inputs,
-            cost_reference.version,
             missing_codes,
             batch,
         )
@@ -665,67 +614,6 @@ class ProductionModelScoringService:
         # Match the training reference before industry fitting qualifies model coverage.
         # Raw-field, history-quality and point-in-time industry checks belong to prepare_rows.
         return tuple(feature for feature in features if sequence_eligible(feature))
-
-    def _cost_reference(
-        self,
-        features: tuple[FeatureSnapshot, ...],
-        population_identity: str,
-    ) -> _CostReference:
-        if self._plan.sequence_eligible is not None:
-            features = tuple(feature for feature in features if self.is_input_eligible(feature))
-        rows = self._shared_features.prepare_rows(features, self._row_contract).rows
-        eligible = tuple(
-            row for row in rows if not self._exposure_contract.requires_industry or row.industry in self._industry_ids
-        )
-        identity = _CostReferenceIdentity(
-            self._predictor.profile_id,
-            self._strategy,
-            self.model_version,
-            population_identity,
-            self._cost_policy.round_trip_base_rate,
-            self._cost_policy.liquidity_rank_multiplier,
-            tuple((row.code, row.board, row.amihud_20d) for row in eligible),
-            tuple(
-                (feature.quote.code, feature.merge_epoch)
-                for feature in sorted(features, key=lambda item: item.quote.code)
-            ),
-        )
-        cached = self._cost_references.get(identity)
-        if cached is not None:
-            self._cost_references.move_to_end(identity)
-            return cached
-        reference = self._build_cost_reference(identity)
-        self._cost_references[identity] = reference
-        while len(self._cost_references) > 1:
-            self._cost_references.popitem(last=False)
-        return reference
-
-    def _build_cost_reference(self, identity: _CostReferenceIdentity) -> _CostReference:
-        coordinates = (
-            identity.profile_id,
-            identity.strategy.value,
-            identity.model_version,
-            identity.population_identity,
-            identity.round_trip_base_rate,
-            identity.liquidity_rank_multiplier,
-            identity.coordinates,
-            identity.epochs,
-        )
-        version = f"board-cost-reference:{hashlib.sha256(repr(coordinates).encode()).hexdigest()}"
-        return _CostReference(
-            version,
-            tuple(
-                (
-                    board,
-                    PercentileReference(
-                        tuple(value for _code, item_board, value in identity.coordinates if item_board == board),
-                        0.0,
-                        1.0,
-                    ),
-                )
-                for board in sorted({board for _code, board, _value in identity.coordinates})
-            ),
-        )
 
     def _stage_value(
         self,
@@ -780,83 +668,36 @@ class ProductionModelScoringService:
 def _score_predictions(
     model_version: str,
     predictions: tuple[ModelPrediction, ...],
-    costs: tuple[float, ...],
     missing_codes: tuple[str, ...],
-    cost_reference_version: str,
     *,
     score_scale: str,
     production_authority: bool = True,
     prediction_target: PredictionTarget | None = None,
 ) -> ModelScoreBatch:
-    if prediction_target is not None and any(item.target_probability is None for item in predictions):
-        raise ValueError("D25 prediction is missing its configured target probability")
-    if score_scale == LEARNED_RANK_SCORE_SCALE:
-        if any(item.rank_raw is None for item in predictions):
-            raise ValueError("D25 event rank prediction is missing its raw score")
-        signals = tuple(cast(float, item.rank_raw) for item in predictions)
-    elif prediction_target is not None:
-        signals = tuple(cast(float, item.target_probability) for item in predictions)
-    else:
-        signals = tuple(item.predicted_excess_return for item in predictions)
-    score_identity = (
-        {
-            "score_model_id": model_version.split(":", 1)[0],
-            "score_contract_hash": hashlib.sha256(
-                repr((score_scale, model_version)).encode()
-            ).hexdigest(),
-            "rank_population_version": "model-prediction-population:"
-            + hashlib.sha256(
-                repr(tuple((item.code, signal) for item, signal in zip(predictions, signals, strict=True))).encode()
-            ).hexdigest(),
-        }
-        if score_scale in MODEL_RANK_SCORE_SCALES
-        else {}
+    use_raw_rank = score_scale == LEARNED_RANK_SCORE_SCALE
+    valid = tuple(
+        item for item in predictions if item.has_valid_probability and (not use_raw_rank or item.has_valid_rank)
     )
-    if not predictions:
-        return ModelScoreBatch(
-            model_version,
-            {},
-            (),
-            missing_codes,
-            cost_reference_version,
-            score_scale=score_scale,
-            production_authority=production_authority,
-            prediction_target=prediction_target,
-            **score_identity,
-        )
-    utilities = tuple(
-        prediction.predicted_excess_return - cost for prediction, cost in zip(predictions, costs, strict=True)
-    )
-    prediction_scores = PercentileRanks(signals, scale=100.0)
-    diagnostics: dict[str, ModelDiagnostics] = {}
-    for prediction, cost, utility, score in zip(
-        predictions,
-        costs,
-        utilities,
-        prediction_scores,
-        strict=True,
-    ):
-        predicted_pct = prediction.predicted_excess_return * 100.0
-        cost_pct = cost * 100.0
-        net_pct = utility * 100.0
-        diagnostics[prediction.code] = ModelDiagnostics(
-            signal_score=RoundScore(score),
-            predicted_excess_return_pct=predicted_pct,
-            estimated_cost_pct=cost_pct,
-            predicted_net_excess_pct=net_pct,
-            model_disagreement_pct=None,
-            target_probability=prediction.target_probability,
-        )
+    signals = tuple(cast(float, item.rank_raw if use_raw_rank else item.target_probability) for item in valid)
+    ranks = AverageRankPercentiles(signals, scale=100.0)
+    diagnostics = {
+        item.code: ModelDiagnostics(cast(float, item.target_probability), RoundScore(rank))
+        for item, rank in zip(valid, ranks, strict=True)
+    }
+    missing = set(missing_codes) | {item.code for item in predictions if item.code not in diagnostics}
+    population = tuple((item.code, signal) for item, signal in zip(valid, signals, strict=True))
     return ModelScoreBatch(
         model_version,
         diagnostics,
-        predictions,
-        missing_codes,
-        cost_reference_version,
+        valid,
+        tuple(sorted(missing)),
         score_scale=score_scale,
         production_authority=production_authority,
         prediction_target=prediction_target,
-        **score_identity,
+        score_model_id=model_version.split(":", 1)[0],
+        score_contract_hash=hashlib.sha256(repr((score_scale, model_version)).encode()).hexdigest(),
+        rank_population_version="model-prediction-population:"
+        + hashlib.sha256(repr(population).encode()).hexdigest(),
     )
 
 
@@ -873,7 +714,6 @@ def _row_identity(feature: FeatureSnapshot, contract: _ModelRowContract) -> _Mod
         *(f"qfq_return_{horizon}d" for horizon in contract.return_horizons),
         *(f"qfq_momentum_{horizon}d_skip5" for horizon in contract.momentum_horizons),
         _AMOUNT_FIELD,
-        _AMIHUD_FIELD,
     )
     return _ModelRowIdentity(
         feature.quote.code,
@@ -1007,13 +847,11 @@ def _raw_row(
         *return_values,
         *momentum_values,
         _optional_finite(feature.values.get(_AMOUNT_FIELD)),
-        _optional_finite(feature.values.get(_AMIHUD_FIELD)),
     )
     if any(value is None for value in required):
         return None
     amount = cast(float, _optional_finite(feature.values.get(_AMOUNT_FIELD)))
-    amihud = cast(float, _optional_finite(feature.values.get(_AMIHUD_FIELD)))
-    if feature.history_days < contract.history_required_sessions or amount <= 0.0 or amihud < 0.0:
+    if feature.history_days < contract.history_required_sessions or amount <= 0.0:
         return None
     model_industry = feature.model_industry
     if model_industry is not None and model_industry.effective_date > _market_day(feature):
@@ -1030,7 +868,6 @@ def _raw_row(
         board=board.value,
         returns=return_values,
         momentum=momentum_values,
-        amihud_20d=amihud,
         average_amount_20d=amount,
         industry=industry,
     )
@@ -1047,7 +884,7 @@ def _runtime_feature_contract(profile: LoadedScoringProfile, plan: CrossSectiona
     profile_feature_ids = tuple(
         feature_id
         for head in profile.heads.values()
-        for feature_id in cast(ModelPredictorPort, head.predictor).feature_ids
+        for feature_id in head.predictor.feature_ids
     )
     uses_extended_momentum = plan.supports_extended_momentum and any(
         horizon in feature_id for feature_id in profile_feature_ids for horizon in ("120d", "250d")

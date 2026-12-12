@@ -36,15 +36,12 @@ from trader.recommendation.domain.market.v1.features import (
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.training.application.training_progress import TrainingProgressPort, TrainingSampleDiagnostics
-from trader.training.domain.label_benchmark import ObservedTrainingBenchmark
-from trader.training.domain.final_fit import FinalFitDatePlan
 from trader.training.domain.v1.learned_rank import IsLearnedRankIndustryIdentity, LearnedRankDateSplit
 from trader.training.domain.v1.training_plan import LearnedRankPartitionCoverage, LearnedRankSampleCounts
 from trader.training.infra.history.aligned_training_rows import AlignmentReadDates, AlignTrainingRows
 from trader.training.infra.d25.labels import D25HitLabel, VerifiedD25Close
 from trader.training.infra.history.history_training_input import HistoryTrainingInputSnapshot
 from trader.training.infra.sample_schema import SampleFeatureHash
-from trader.training.infra.ranking import CheckV1Cancellation
 from trader.training.infra.sample_progress import TrainingSampleProgressTracker
 
 LEARNED_RANK_SAMPLE_COLUMNS = (
@@ -58,10 +55,15 @@ _SAMPLE_SCHEMA = SQLiteSchema(
         "CREATE TABLE samples (trade_date INTEGER NOT NULL,code TEXT NOT NULL,industry TEXT NOT NULL,"
         + ",".join(f"{name} REAL NOT NULL" for name in LEARNED_RANK_SAMPLE_COLUMNS)
         + ",zero_signs INTEGER NOT NULL CHECK(zero_signs BETWEEN 0 AND 1023),"
-        "target_t1 REAL,target_d25 REAL,target_d25_hit INTEGER CHECK(target_d25_hit IN (0,1)),"
+        "target_d25_hit INTEGER CHECK(target_d25_hit IN (0,1)),"
         "PRIMARY KEY(trade_date,code)) WITHOUT ROWID",
     ),
 )
+
+
+def CheckV1Cancellation(cancel_requested: Callable[[], bool] | None) -> None:
+    if cancel_requested is not None and cancel_requested():
+        raise InterruptedError("learned_rank_training_cancelled")
 
 
 class LearnedRankInputPort(Protocol):
@@ -86,16 +88,10 @@ class LearnedRankMatrix:
 @dataclass(frozen=True)
 class LearnedRankMatrixRequest:
     dates: tuple[date, ...]
-    strategy: Strategy
-    d25_probability: bool = False
 
     def __post_init__(self) -> None:
-        if (
-            self.strategy not in {Strategy.TOMORROW, Strategy.D25}
-            or self.d25_probability and self.strategy is not Strategy.D25
-            or not self.dates or self.dates != tuple(sorted(set(self.dates)))
-        ):
-            raise ValueError("learned-rank matrix requires one scored strategy and date partition")
+        if not self.dates or self.dates != tuple(sorted(set(self.dates))):
+            raise ValueError("learned-rank matrix requires one date partition")
 
 
 @dataclass
@@ -125,8 +121,6 @@ class LearnedRankCandidate:
     code: str
     industry: str
     features: tuple[float, ...]
-    entry: float
-    future: list[float | None] = field(default_factory=lambda: [None] * 5)
     signal_d25_close: float | None = None
     future_d25_closes: list[float | None] = field(default_factory=lambda: [None] * 4)
 
@@ -193,76 +187,43 @@ class LearnedRankSampleIndex:
         return int(row[0]), int(row[1])
 
     def add_day(
-        self, pending: LearnedRankPendingDay, *, include_t1: bool = True, d25_target: PredictionTarget | None = None,
-    ) -> tuple[int, int, int]:
-        candidates = tuple(pending.candidates.values())
-        benchmarks = tuple(
-            ObservedTrainingBenchmark(item.future[index] for item in candidates) if include_t1 or index > 0 else None
-            for index in range(5)
-        )
-        converted = missing_t1 = missing_d25 = 0
+        self, pending: LearnedRankPendingDay, *, d25_target: PredictionTarget,
+    ) -> tuple[int, int]:
+        missing_d25 = 0
         rows: list[tuple[object, ...]] = []
         with SQLiteTransaction(self._connection):
-            for item in candidates:
-                excess = tuple(
-                    value - benchmark if value is not None and benchmark is not None else None
-                    for value, benchmark in zip(item.future, benchmarks, strict=True)
-                )
-                t1 = excess[0]
-                d25 = (
-                    math.fsum(cast(float, value) for value in excess[1:]) / 4.0
-                    if all(value is not None for value in excess[1:])
-                    else None
-                )
-                missing_t1 += include_t1 and t1 is None
-                missing_d25 += d25 is None
-                if t1 is None and d25 is None:
-                    continue
+            for item in pending.candidates.values():
                 if len(item.features) != len(LEARNED_RANK_SAMPLE_COLUMNS) or not all(map(math.isfinite, item.features)):
                     raise ValueError("learned_rank_sample_features_invalid")
                 flags = sum(
                     1 << position for position, value in enumerate(item.features)
                     if value == 0.0 and math.copysign(1.0, value) < 0
                 )
-                hit = D25HitLabel(d25_target, item.signal_d25_close, item.future_d25_closes) if d25_target else None
-                rows.append((EncodeDate(pending.trade_date), item.code, item.industry, *item.features, flags, t1, d25, hit))
-                converted += 1
+                hit = D25HitLabel(d25_target, item.signal_d25_close, item.future_d25_closes)
+                missing_d25 += hit is None
+                rows.append((EncodeDate(pending.trade_date), item.code, item.industry, *item.features, flags, hit))
             self._connection.run_many(
-                "INSERT INTO samples VALUES (" + ",".join("?" for _ in range(17)) + ")", rows
+                "INSERT INTO samples VALUES (" + ",".join("?" for _ in range(15)) + ")", rows
             )
-        return converted, missing_t1, missing_d25
+        return len(rows), missing_d25
 
-    def coverage(
-        self,
-        splits: tuple[LearnedRankDateSplit, ...],
-        *,
-        final_fit_plans: tuple[FinalFitDatePlan, ...] | None = None,
-    ) -> tuple[LearnedRankPartitionCoverage, ...]:
+    def coverage(self, splits: tuple[LearnedRankDateSplit, ...]) -> tuple[LearnedRankPartitionCoverage, ...]:
         counts = {
-            DecodeDate(day): (int(t1_rows), int(d25_rows))
-            for day, t1_rows, d25_rows in self._connection.run(
-                "SELECT trade_date, COUNT(target_t1), COUNT(target_d25) FROM samples GROUP BY trade_date"
+            DecodeDate(day): int(total)
+            for day, total in self._connection.run(
+                "SELECT trade_date, COUNT(target_d25_hit) FROM samples GROUP BY trade_date"
             )
         }
         result: list[LearnedRankPartitionCoverage] = []
-        for position, split in enumerate(splits):
-            strategy = Strategy.TOMORROW if split.maturity_sessions == 1 else Strategy.D25
-            target_column = 0 if strategy is Strategy.TOMORROW else 1
-            partitions: tuple[
-                tuple[Literal["fitting", "early_stopping", "calibration", "validation", "final_fitting"], tuple[date, ...]], ...
-            ] = (
-                ("fitting", split.fitting),
-                ("early_stopping", split.early_stopping),
-                ("calibration", split.calibration),
-                ("validation", split.validation),
+        for split in splits:
+            partitions: tuple[tuple[Literal["fitting", "calibration", "validation"], tuple[date, ...]], ...] = (
+                ("fitting", split.fitting), ("calibration", split.calibration), ("validation", split.validation),
             )
-            if final_fit_plans is not None:
-                partitions = (*partitions, ("final_fitting", final_fit_plans[position].fit_dates))
             for name, days in partitions:
-                rows = tuple(counts.get(day, (0, 0))[target_column] for day in days)
+                rows = tuple(counts.get(day, 0) for day in days)
                 result.append(
                     LearnedRankPartitionCoverage(
-                        strategy, name, len(days), sum(value > 0 for value in rows), sum(rows),
+                        Strategy.D25, name, len(days), sum(value > 0 for value in rows), sum(rows),
                         tuple(day for day, count in zip(days, rows, strict=True) if not count),
                     )
                 )
@@ -276,25 +237,24 @@ class LearnedRankSampleIndex:
         *,
         cancel_requested: Callable[[], bool] | None = None,
     ) -> tuple[LearnedRankMatrix, ...]:
-        """Decode one ordered SQLite stream into independent head/partition matrices."""
-        if not requests or len(requests) > 8:
+        """Decode one ordered SQLite stream into independent partition matrices."""
+        if not requests or len(requests) > 2:
             raise ValueError("learned_rank_matrix_requests_invalid")
         dates_by_request = tuple(frozenset(request.dates) for request in requests)
         date_values = {EncodeDate(day): day for request in requests for day in request.dates}
         start, end = min(date_values), max(date_values)
         counts = tuple(
-            (DecodeDate(row[0]), int(row[1]), int(row[2]), int(row[3])) for row in self._connection.run(
-                "SELECT trade_date,COUNT(target_t1),COUNT(target_d25),COUNT(target_d25_hit) FROM samples "
+            (DecodeDate(row[0]), int(row[1])) for row in self._connection.run(
+                "SELECT trade_date,COUNT(target_d25_hit) FROM samples "
                 "WHERE trade_date BETWEEN ? AND ? GROUP BY trade_date", (start, end),
             )
         )
         outputs = []
         for number, request in enumerate(requests):
-            target = 3 if request.d25_probability else 1 if request.strategy is Strategy.TOMORROW else 2
             if any(request.dates[0] <= row[0] <= request.dates[-1]
-                   and row[0] not in dates_by_request[number] and cast(int, row[target]) > 0 for row in counts):
+                   and row[0] not in dates_by_request[number] and row[1] > 0 for row in counts):
                 raise ValueError("learned-rank sample crossed a date partition")
-            rows = sum(cast(int, row[target]) for row in counts if row[0] in dates_by_request[number])
+            rows = sum(row[1] for row in counts if row[0] in dates_by_request[number])
             if rows == 0:
                 raise ValueError("learned_rank_sample_partition_empty")
             outputs.append(_empty_output(rows, directory / str(number), resources))
@@ -303,7 +263,7 @@ class LearnedRankSampleIndex:
         width = len(LEARNED_RANK_SAMPLE_COLUMNS)
         with closing(self._connection.run(
             f"SELECT trade_date,code,industry,{','.join(LEARNED_RANK_SAMPLE_COLUMNS)},"
-            "zero_signs,target_t1,target_d25,target_d25_hit FROM samples WHERE trade_date BETWEEN ? AND ? "
+            "zero_signs,target_d25_hit FROM samples WHERE trade_date BETWEEN ? AND ? "
             "ORDER BY trade_date,code", (start, end),
         )) as cursor:
             while batch := cursor.fetch_values(self._sample_settings.v1_batch_rows):
@@ -328,7 +288,7 @@ class LearnedRankSampleIndex:
                 codes = np.asarray(tuple(map(code_values.setdefault, batch_codes, batch_codes)), dtype=object)
                 industries = np.asarray(tuple(map(industry_values.setdefault, batch_industries, batch_industries)), dtype=object)
                 for request, output in zip(requests, outputs, strict=True):
-                    target = width + (3 if request.d25_probability else 1 if request.strategy is Strategy.TOMORROW else 2)
+                    target = width + 1
                     selected = np.flatnonzero(
                         (day_numbers >= EncodeDate(request.dates[0]))
                         & (day_numbers <= EncodeDate(request.dates[-1]))
@@ -377,22 +337,14 @@ def BuildLearnedRankSamples(
     *,
     history_sessions: int,
     stream: LearnedRankSampleStream = _STANDALONE_STREAM,
-    final_fit_plans: tuple[FinalFitDatePlan, ...] | None = None,
-    d25_target: PredictionTarget | None = None,
+    d25_target: PredictionTarget,
 ) -> LearnedRankSampleCounts:
     progress, cancel_requested, aligned_rows = stream.progress, stream.cancel_requested, stream.aligned_rows
     calendar = source.snapshot.calendar.open_dates
     positions = {day: position for position, day in enumerate(calendar)}
     selected = frozenset(day for split in splits for day in split.sample_dates)
-    include_t1 = any(split.maturity_sessions == 1 for split in splits)
-    if final_fit_plans is not None:
-        if any(
-            plan.source_cutoff != source.snapshot.source_cutoff
-            or plan.maturity_sessions != split.maturity_sessions
-            for plan, split in zip(final_fit_plans, splits, strict=True)
-        ):
-            raise ValueError("learned_rank_final_fit_source_conflict")
-        selected = selected.union(day for plan in final_fit_plans for day in plan.fit_dates)
+    if d25_target.strategy is not Strategy.D25:
+        raise ValueError("d25_prediction_target_required")
     if history_sessions < 1:
         raise ValueError("learned-rank history sessions must be positive")
     first_position = min(positions[day] for day in selected) - history_sessions
@@ -402,14 +354,14 @@ def BuildLearnedRankSamples(
     rolling: dict[str, _RollingCode] = {}
     pending: deque[LearnedRankPendingDay] = deque()
     current: date | None = None
-    source_rows = converted = missing_prices = missing_industry = short_window = missing_t1 = missing_d25 = 0
+    source_rows = converted = missing_prices = missing_industry = short_window = missing_d25 = 0
     suspended_sessions = estimated_sessions = 0
 
     def report(*, completed: bool = False, started: bool = False) -> None:
         tracker.publish(
             converted,
             TrainingSampleDiagnostics(missing_industry, missing_prices, short_window, 0, 0,
-                                      suspended_sessions, estimated_sessions, missing_t1, missing_d25),
+                                      suspended_sessions, estimated_sessions, missing_d25=missing_d25),
             state="completed" if completed else "started" if started else "running",
             pending_samples=sum(len(day.candidates) for day in pending),
         )
@@ -435,11 +387,10 @@ def BuildLearnedRankSamples(
         position = positions[row.trade_date]
         if row.trade_date != current:
             while pending and position - pending[0].position > 5:
-                added, absent_t1, absent_d25 = index.add_day(
-                    pending.popleft(), include_t1=include_t1, d25_target=d25_target,
+                added, absent_d25 = index.add_day(
+                    pending.popleft(), d25_target=d25_target,
                 )
                 converted += added
-                missing_t1 += absent_t1
                 missing_d25 += absent_d25
             current = row.trade_date
             if row.trade_date in selected:
@@ -463,13 +414,10 @@ def BuildLearnedRankSamples(
             horizon = position - day.position
             if (
                 candidate is not None
-                and 1 <= horizon <= 5
-                and (include_t1 or horizon > 1)
+                and 2 <= horizon <= 5
                 and row.cell_status in {None, "complete", "supplier_marked_suspended"}
             ):
-                candidate.future[horizon - 1] = point.close_price / candidate.entry - 1.0
-                if d25_target is not None and horizon >= 2:
-                    candidate.future_d25_closes[horizon - 2] = VerifiedD25Close(row)
+                candidate.future_d25_closes[horizon - 2] = VerifiedD25Close(row)
         if row.trade_date in selected and row.cell_status in {None, "complete"} and point.amount > 0.0:
             if row.industry is None:
                 missing_industry += 1
@@ -479,17 +427,16 @@ def BuildLearnedRankSamples(
                 short_window += 1
             else:
                 pending[-1].candidates[row.code] = LearnedRankCandidate(
-                    row.code, row.industry, features, point.close_price,
-                    signal_d25_close=VerifiedD25Close(row) if d25_target is not None else None,
+                    row.code, row.industry, features,
+                    signal_d25_close=VerifiedD25Close(row),
                 )
         state.points.append(point)
         state.last_position = position
         if emit:
             report()
     while pending:
-        added, absent_t1, absent_d25 = index.add_day(pending.popleft(), include_t1=include_t1, d25_target=d25_target)
+        added, absent_d25 = index.add_day(pending.popleft(), d25_target=d25_target)
         converted += added
-        missing_t1 += absent_t1
         missing_d25 += absent_d25
     CheckV1Cancellation(cancel_requested)
     report(completed=True)
@@ -499,7 +446,6 @@ def BuildLearnedRankSamples(
         missing_prices,
         missing_industry,
         short_window,
-        missing_t1,
         missing_d25,
         suspended_sessions,
         estimated_sessions,

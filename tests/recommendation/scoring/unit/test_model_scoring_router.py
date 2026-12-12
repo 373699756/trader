@@ -5,8 +5,8 @@ from datetime import timedelta
 
 import pytest
 
-from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, BuildTestProfile
-from tests.helpers.recommendation.scoring.tomorrow_production_model import NOW, _COST_POLICY
+from tests.helpers.recommendation.scoring_helpers import BuildCrossSectionalScorer, BuildTestProfile
+from tests.helpers.recommendation.scoring.tomorrow_production_model import NOW
 from trader.recommendation.application.pipeline.local_score.model_router import ModelScoringRouter
 from trader.recommendation.application.pipeline.local_score.model_scoring import SharedModelFeatureCache
 from trader.recommendation.application.ports.loaded_profile import (
@@ -18,12 +18,16 @@ from trader.recommendation.application.ports.loaded_profile import (
 from trader.recommendation.domain.market.models import ModelIndustryReference
 from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
 from trader.recommendation.domain.market.v5.features import ModelPriceVolumeSequence
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.residualization import TRAINED_HEAD_EXPOSURE_CONTRACT
-from trader.training.infra.research.close_return.v2_contracts import V2_TRAINING_PROFILE
-from trader.training.infra.research.close_return.v3_contracts import V3_TRAINING_PROFILE
-from trader.training.infra.research.close_return.v5_contracts import V5_TRAINING_PROFILE
+from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
+from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
+from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
 from trader.training.infra.sample_builder import _finalize_sample_day, _PendingSample
+
+
+_D25_TARGET = PredictionTarget(Strategy.D25, 100)
 
 
 class _ScoringCapability:
@@ -113,7 +117,7 @@ class _InputRecordingPredictor:
 
     def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
         self.inputs = (*self.inputs, *inputs)
-        return tuple(ModelPrediction(item.code, 0.02) for item in inputs)
+        return tuple(ModelPrediction(item.code, 0.02, 0.0 if self.profile_id == "v3" else None) for item in inputs)
 
 
 def _cross_section_population(application_feature_factory, profile):
@@ -144,13 +148,13 @@ def _cross_section_population(application_feature_factory, profile):
         pending.append(_PendingSample(
             code, NOW.date(), 251, board, industry, 100_000_000.0,
             (*returns, *momenta, *(sequence.values if profile.profile_id == "v5" else ())),
-            10.0, [0.01, 0.02, 0.03, 0.04, 0.05],
+            10.0, [10.2, 10.3, 10.4, 10.5],
         ))
     return tuple(population), tuple(pending)
 
 
-@pytest.mark.parametrize("profile", (V2_TRAINING_PROFILE, V3_TRAINING_PROFILE, V5_TRAINING_PROFILE), ids=lambda item: item.profile_id)
-@pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
+@pytest.mark.parametrize("profile", (V2_D25_PROFILE, V3_D25_PROFILE, V5_D25_PROFILE), ids=lambda item: item.profile_id)
+@pytest.mark.parametrize("strategy", (Strategy.D25,))
 def test_model_inputs_match_training_population_before_industry_prediction_filter(
     application_feature_factory, profile, strategy,
 ):
@@ -158,7 +162,7 @@ def test_model_inputs_match_training_population_before_industry_prediction_filte
     auxiliary_count = len(contract.feature_manifest.names) - (360 if profile.profile_id == "v5" else 0)
     predictor = _InputRecordingPredictor(profile.profile_id, contract.feature_manifest.names[:auxiliary_count])
     population, pending = _cross_section_population(application_feature_factory, profile)
-    training = {sample.code: sample for sample in _finalize_sample_day(tuple(pending), profile)}
+    training = {sample.code: sample for sample in _finalize_sample_day(tuple(pending), profile, _D25_TARGET)}
     modeled_codes = ("600000", "300000")
     residual_position = predictor.feature_ids.index("qfq_residual_momentum_20d_skip5")
     expected = {
@@ -166,13 +170,14 @@ def test_model_inputs_match_training_population_before_industry_prediction_filte
         for code in modeled_codes
     }
     assert tuple(expected[code][residual_position] for code in modeled_codes) == pytest.approx((-0.01, 0.01))
-    service = BuildUtilityScorer(BuildTestProfile(predictor, strategy), strategy, cost_policy=_COST_POLICY)
+    service = BuildCrossSectionalScorer(BuildTestProfile(predictor, strategy), strategy)
     router = ModelScoringRouter(profile.profile_id, {strategy: service})
     batch = router.score(strategy, tuple(population), context=ModelScoringContext(population_features=tuple(population)))
     assert batch is not None
-    assert {item.code for item in predictor.inputs} == set(modeled_codes)
-    assert {item.code for item in batch.predictions} == set(modeled_codes)
-    assert set(batch.missing_codes) == {"600001", "300001"}
+    eligible = set(training) if profile.profile_id == "v3" else set(modeled_codes)
+    assert {item.code for item in predictor.inputs} == eligible
+    assert {item.code for item in batch.predictions} == eligible
+    assert set(batch.missing_codes) == set(training) - eligible
     observed = {item.code: item.alpha_features for item in predictor.inputs}
     assert tuple(observed[code][residual_position] for code in modeled_codes) == pytest.approx((-0.01, 0.01))
     for code in modeled_codes:
@@ -183,8 +188,8 @@ def test_model_inputs_match_training_population_before_industry_prediction_filte
             assert tuple(observed[code][position] for code in modeled_codes) == pytest.approx((0.04 * horizon / 20,) * 2)
 
 
-@pytest.mark.parametrize("profile", (V2_TRAINING_PROFILE, V3_TRAINING_PROFILE, V5_TRAINING_PROFILE), ids=lambda item: item.profile_id)
-@pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
+@pytest.mark.parametrize("profile", (V2_D25_PROFILE, V3_D25_PROFILE, V5_D25_PROFILE), ids=lambda item: item.profile_id)
+@pytest.mark.parametrize("strategy", (Strategy.D25,))
 def test_unverified_history_price_basis_never_reaches_any_industry_predictor(
     application_feature_factory, profile, strategy,
 ):
@@ -196,19 +201,19 @@ def test_unverified_history_price_basis_never_reaches_any_industry_predictor(
         replace(feature, model_history_quality=ModelHistoryQuality("history_price_basis_unavailable"))
         for feature in population
     )
-    service = BuildUtilityScorer(BuildTestProfile(predictor, strategy), strategy, cost_policy=_COST_POLICY)
+    service = BuildCrossSectionalScorer(BuildTestProfile(predictor, strategy), strategy)
     assert all(not service.is_input_eligible(feature) for feature in blocked)
     batch = service.score(blocked, context=ModelScoringContext(population_features=blocked))
     assert predictor.inputs == () and batch.predictions == ()
     assert set(batch.missing_codes) == {feature.quote.code for feature in blocked}
 
 
-@pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
+@pytest.mark.parametrize("strategy", (Strategy.D25,))
 @pytest.mark.parametrize("invalid", ("sequence", "raw", "history", "future_industry"))
 def test_invalid_reference_peers_do_not_enter_the_v5_training_residual_population(
     application_feature_factory, strategy, invalid,
 ):
-    profile = V5_TRAINING_PROFILE
+    profile = V5_D25_PROFILE
     population, pending = _cross_section_population(application_feature_factory, profile)
     reference = []
     for feature in population[2:]:
@@ -224,9 +229,9 @@ def test_invalid_reference_peers_do_not_enter_the_v5_training_residual_populatio
     contract = profile.head_for_strategy(strategy)
     auxiliary_count = len(contract.feature_manifest.names) - 360
     predictor = _InputRecordingPredictor("v5", contract.feature_manifest.names[:auxiliary_count])
-    service = BuildUtilityScorer(BuildTestProfile(predictor, strategy), strategy, cost_policy=_COST_POLICY)
+    service = BuildCrossSectionalScorer(BuildTestProfile(predictor, strategy), strategy)
     batch = service.score((*population[:2], *reference), context=ModelScoringContext(population_features=(*population[:2], *reference)))
-    expected = {sample.code: sample for sample in _finalize_sample_day(pending[:2], profile)}
+    expected = {sample.code: sample for sample in _finalize_sample_day(pending[:2], profile, _D25_TARGET)}
     assert {item.code for item in predictor.inputs} == {feature.quote.code for feature in population[:2]}
     assert set(batch.missing_codes) == {feature.quote.code for feature in reference}
     for item in predictor.inputs:
@@ -236,21 +241,19 @@ def test_invalid_reference_peers_do_not_enter_the_v5_training_residual_populatio
 
 
 def test_v5_model_coverage_and_head_replacement_do_not_change_shared_population_residuals(application_feature_factory):
-    profile = V5_TRAINING_PROFILE
+    profile = V5_D25_PROFILE
     population, pending = _cross_section_population(application_feature_factory, profile)
-    expected = {sample.code: sample for sample in _finalize_sample_day(pending, profile)}
+    expected = {sample.code: sample for sample in _finalize_sample_day(pending, profile, _D25_TARGET)}
     shared = SharedModelFeatureCache()
-    for strategy, industries in (
-        (Strategy.TOMORROW, ("capco:modeled",)),
-        (Strategy.D25, ("capco:modeled", "capco:reference_only")),
-    ):
+    strategy = Strategy.D25
+    for industries in (("capco:modeled",), ("capco:modeled", "capco:reference_only")):
         contract = profile.head_for_strategy(strategy)
         auxiliary_count = len(contract.feature_manifest.names) - 360
         predictor = _InputRecordingPredictor("v5", contract.feature_manifest.names[:auxiliary_count])
         predictor.industry_ids = industries
-        predictor.model_hash = ("a" if strategy is Strategy.TOMORROW else "b") * 64
-        service = BuildUtilityScorer(
-            BuildTestProfile(predictor, strategy), strategy, cost_policy=_COST_POLICY, shared_features=shared,
+        predictor.model_hash = ("a" if len(industries) == 1 else "b") * 64
+        service = BuildCrossSectionalScorer(
+            BuildTestProfile(predictor, strategy), strategy, shared_features=shared,
         )
         service.score(population[:2], context=ModelScoringContext(population_features=population))
         assert {item.code for item in predictor.inputs} == {feature.quote.code for feature in population[:2]}
@@ -260,22 +263,22 @@ def test_v5_model_coverage_and_head_replacement_do_not_change_shared_population_
             )[:auxiliary_count])
 
 
-@pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
+@pytest.mark.parametrize("strategy", (Strategy.D25,))
 def test_same_v5_service_invalidates_residual_cache_when_only_unmodeled_reference_peer_changes(
     application_feature_factory, strategy,
 ):
-    profile = V5_TRAINING_PROFILE
+    profile = V5_D25_PROFILE
     population, pending = _cross_section_population(application_feature_factory, profile)
     contract = profile.head_for_strategy(strategy)
     auxiliary_count = len(contract.feature_manifest.names) - 360
     predictor = _InputRecordingPredictor("v5", contract.feature_manifest.names[:auxiliary_count])
-    service = BuildUtilityScorer(BuildTestProfile(predictor, strategy), strategy, cost_policy=_COST_POLICY)
+    service = BuildCrossSectionalScorer(BuildTestProfile(predictor, strategy), strategy)
     first = service.score(population[:2], context=ModelScoringContext(
         population_features=population, population_identity="fixed-population-identity",
     ))
     first_inputs = predictor.inputs
     assert len(first_inputs) == 2
-    first_training = {sample.code: sample for sample in _finalize_sample_day(pending, profile)}
+    first_training = {sample.code: sample for sample in _finalize_sample_day(pending, profile, _D25_TARGET)}
     for item in first_inputs:
         assert item.alpha_features == pytest.approx(tuple(
             first_training[item.code].features[position] for position in contract.feature_positions
@@ -297,7 +300,7 @@ def test_same_v5_service_invalidates_residual_cache_when_only_unmodeled_referenc
     ))
     assert len(predictor.inputs) == 4
     changed_inputs = predictor.inputs[len(first_inputs):]
-    expected = {sample.code: sample for sample in _finalize_sample_day(corrected_pending, profile)}
+    expected = {sample.code: sample for sample in _finalize_sample_day(corrected_pending, profile, _D25_TARGET)}
     first_by_code = {item.code: item.alpha_features for item in first_inputs}
     for item in changed_inputs:
         assert item.alpha_features != first_by_code[item.code]
@@ -309,4 +312,3 @@ def test_same_v5_service_invalidates_residual_cache_when_only_unmodeled_referenc
     for batch in (first, second):
         assert {item.code for item in batch.predictions} == modeled_codes
         assert batch.missing_codes == ()
-    assert second.cost_reference_version == first.cost_reference_version

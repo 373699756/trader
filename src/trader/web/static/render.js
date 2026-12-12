@@ -43,7 +43,6 @@
     near_score_threshold: "接近执行门槛，继续观察",
     engineering_shadow_only: "工程验证阶段，仅供观察",
     below_score_threshold: "评分未达到执行门槛",
-    model_net_utility_non_positive: "成本后净超额未转正",
     board_concentration_limit: "超过板块集中度上限",
     industry_limit: "超过行业集中度上限",
     top_k_limit: "位于正式候选池名额之外",
@@ -139,7 +138,6 @@
     scoring_input_preparation_failed: "该组合未能准备评分输入",
     scoring_output_unavailable: "该组合未生成评分结果",
     freeze_unavailable: "该组合未能生成荐股快照",
-    no_positive_net_utility: "模型预测成本后净超额均未转正",
     quote_fallback: "行情已使用备用数据",
   };
 

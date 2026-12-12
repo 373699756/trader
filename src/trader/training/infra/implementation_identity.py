@@ -27,15 +27,14 @@ _D25 = (
     "recommendation/domain/market/history_alignment.py", "training/infra/history/aligned_training_rows.py",
     "training/infra/history/history_training_input.py", "training/infra/d25/artifact.py",
     "training/infra/d25/artifact_values.py",
-    "training/domain/d25_assessment.py",
+    "training/domain/d25_assessment.py", "training/infra/training_industry_metadata.py",
     "training/infra/d25/calibration.py", "training/infra/d25/labels.py", "training/infra/d25/model_document.py",
 )
 _D25_STANDARD = (
     "training/domain/profile_training.py", "training/application/profile_training.py",
     "recommendation/domain/market/feature_contracts.py", "recommendation/domain/scoring/residualization.py",
-    "training/domain/final_fit.py", "training/domain/label_benchmark.py", "training/domain/production_diagnostic_dates.py",
-    "training/infra/d25/training.py", "training/infra/engine.py", "training/infra/model_fitting.py",
-    "training/infra/model_evaluation.py", "training/infra/model_fitting_results.py",
+    "training/domain/production_diagnostic_dates.py", "training/infra/d25/contracts.py",
+    "training/infra/d25/training.py", "training/infra/engine.py",
     "training/infra/sample_builder.py", "training/infra/sample_cache.py", "training/infra/sample_index.py",
     "training/infra/sample_schema.py", "training/infra/sample_sequences.py", "training/infra/training_contract.py",
     "training/infra/training_settings.py",
@@ -75,8 +74,7 @@ def LaneTrainingImplementationIdentity(strategy: Strategy, profile: ScoringProfi
         )
         if profile == "v1":
             dependencies.extend((
-                "recommendation/domain/market/v1/features.py", "recommendation/domain/scoring/utility_scoring.py",
-                "training/domain/final_fit.py", "training/domain/label_benchmark.py",
+                "recommendation/domain/market/v1/features.py", "training/application/learned_rank_training.py",
                 "training/domain/v1/training_plan.py", "training/infra/sample_schema.py",
             ))
         else:
@@ -87,13 +85,11 @@ def LaneTrainingImplementationIdentity(strategy: Strategy, profile: ScoringProfi
         dependencies.append("training/infra/fitting_settings.py")
     if strategy is Strategy.D25 and profile in {"v2", "v3"}:
         dependencies.append("training/infra/d25/tree.py")
-    if profile == "v3" or (strategy is Strategy.D25 and profile == "v1"):
+    if profile == "v3":
         dependencies.append("training/infra/ranking.py")
     if profile == "v5":
         dependencies.extend(_TCN)
-        if strategy is Strategy.D25:
-            dependencies.append("training/domain/v5/early_stopping.py")
-        else:
+        if strategy is Strategy.TOMORROW:
             dependencies.extend((
                 "recommendation/domain/market/history_alignment.py", "training/infra/history/aligned_training_rows.py",
             ))

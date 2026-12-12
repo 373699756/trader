@@ -15,7 +15,7 @@ from tests.helpers.recommendation.publication.tomorrow_projection import (
 )
 from tests.helpers.recommendation.runtime.input_runtime import PolicyFixture
 from tests.helpers.recommendation.runtime.tomorrow_freezing import TomorrowFreezeClock
-from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, BuildTestProfile
+from tests.helpers.recommendation.scoring_helpers import BuildCrossSectionalScorer, BuildTestProfile
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.infra.http_contracts import HttpConnectionError, HttpTimeout
 from trader.recommendation.application.pipeline.final_selection.freeze_projection import (
@@ -32,7 +32,6 @@ from trader.recommendation.application.ports.scoring import D25NativeInput, Tomo
 from trader.recommendation.application.ports.market_data import MarketDataDeadlineExceededError
 from trader.recommendation.domain.candidate.filters import HardFilter
 from trader.recommendation.domain.publication.models import RecommendationAction
-from trader.recommendation.domain.selection.execution_cost import ExecutionCostPolicy
 from trader.recommendation.infra.market_data.gateway import MarketDataGateway
 from trader.recommendation.infra.market_data.providers.sina import SinaClient
 from trader.recommendation.infra.market_data.providers.tencent import TencentClient
@@ -110,8 +109,8 @@ def _project_and_freeze(quotes, native_type, feature_factory, tmp_path):
     )
     strategy = native_type.strategy
     policy = PolicyFixture()
-    scorer = BuildUtilityScorer(
-        BuildTestProfile(_ProductionPredictor(), strategy), strategy, cost_policy=ExecutionCostPolicy(0.002, 1.0),
+    scorer = BuildCrossSectionalScorer(
+        BuildTestProfile(_ProductionPredictor(), strategy), strategy,
     )
     native = native_type(
         trade_date=_OBSERVED_AT.date(), phase="final_review", data_version="target-freshness:fixture",

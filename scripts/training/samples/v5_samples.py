@@ -20,14 +20,18 @@ import numpy as np
 
 from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.sqlite_codec import DecodeDate
-from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
+from trader.infra.sqlite_connection import HasSQLiteSchema, SQLiteConnectionOptions, SQLiteSession
 from trader.infra.disk_probe import DiskProbe
 from trader.training.domain.training_dates import BuildTrainingDateSplit
-from trader.training.infra.research.close_return.v5_contracts import V5_TRAINING_PROFILE
+from trader.training.infra.d25.v5.contracts import V5_D25_HEAD
+from trader.training.infra.tcn.manifest import SEQUENCE_FEATURE_IDS
 from trader.training.infra.sample_cache import TrainingSampleCache
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingSample
+from trader.training.infra.sample_schema import D25_HIT_COLUMN, TrainingSampleSchema
 from trader.training.infra.sample_sequences import SampleSequenceLayout
 from trader.training.application.resources import TrainingSampleSettings
+
+V5_SAMPLE_LAYOUT = SampleSequenceLayout(len(V5_D25_HEAD.feature_manifest.names) - len(SEQUENCE_FEATURE_IDS), 60, 6)
 
 
 @dataclass
@@ -75,9 +79,9 @@ def ProbeV5Samples(
     row_count = 0
     measurements = []
     with ExitStack() as scope:
-        for name, layout in (("wide", None), ("compact", SampleSequenceLayout(6, 60, 6))):
+        for name, layout in (("wide", None), ("compact", V5_SAMPLE_LAYOUT)):
             cache = TrainingSampleCache(
-                work / name, "synthetic-v5-samples", V5_TRAINING_PROFILE.heads[0].feature_manifest.names,
+                work / name, "synthetic-v5-samples", V5_D25_HEAD.feature_manifest.names,
                 split.content_hash, sequence_layout=layout, sqlite_policy=sqlite_policy,
                 sample_settings=sample_settings,
             )
@@ -96,26 +100,28 @@ def ProbeV5Samples(
             measurement.cache.seal(measurement.samples)
             measurement.seal_seconds = time.perf_counter() - started
         equal = True
-        for contract in V5_TRAINING_PROFILE.heads:
-            iterators = [item.samples.iter_batches(industry, contract, "training") for item in measurements]
-            while True:
-                batches = []
-                for measurement, iterator in zip(measurements, iterators, strict=True):
-                    started = time.perf_counter()
-                    batches.append(next(iterator, None))
-                    measurement.read_seconds += time.perf_counter() - started
-                if all(batch is None for batch in batches):
-                    break
-                left, right = batches
-                if left is None or right is None:
-                    equal = False
-                    break
-                equal &= (
-                    np.array_equal(left.features, right.features)
-                    and np.array_equal(left.labels, right.labels)
-                    and left.codes == right.codes
-                    and left.trade_dates == right.trade_dates
-                )
+        compared = 0
+        iterators = [item.samples.iter_batches(industry, V5_D25_HEAD, "training") for item in measurements]
+        while True:
+            batches = []
+            for measurement, iterator in zip(measurements, iterators, strict=True):
+                started = time.perf_counter()
+                batches.append(next(iterator, None))
+                measurement.read_seconds += time.perf_counter() - started
+            if all(batch is None for batch in batches):
+                break
+            left, right = batches
+            if left is None or right is None:
+                equal = False
+                break
+            compared += len(left.labels)
+            equal &= (
+                np.array_equal(left.features, right.features)
+                and np.array_equal(left.labels, right.labels)
+                and left.codes == right.codes
+                and left.trade_dates == right.trade_dates
+            )
+        equal &= compared > 0
         sizes = tuple(item.cache.path.stat().st_size for item in measurements)
         return {
             "status": "passed" if equal else "failed",
@@ -173,8 +179,8 @@ def _synthetic_batches(days: tuple[date, ...], codes: int) -> Iterator[tuple[Tra
                 "main",
                 "industry",
                 1e7,
-                (*tuple(float(code + i + index / 100) for i in range(6)), *channels[code, index : index + 60].ravel()),
-                (0.1 + index / 10000, 0.2, 0.3, 0.4, 0.5, 0.35),
+                (*tuple(float(code + i + index / 100) for i in range(V5_SAMPLE_LAYOUT.auxiliary)), *channels[code, index : index + 60].ravel()),
+                (code + index) % 2,
             )
             for code in range(codes)
         )
@@ -187,11 +193,12 @@ def _read_wide_samples(path: Path, *, sqlite_policy: SQLiteIoPolicy) -> tuple[Tr
     dates: set[date] = set()
     with SQLiteSession(path, SQLiteConnectionOptions(read_only=True, timeout_seconds=1.0), sqlite_policy=sqlite_policy) as connection:
         connection.observe_progress(lambda: int(time.monotonic() >= deadline), 1000)
+        if not HasSQLiteSchema(connection, TrainingSampleSchema(V5_D25_HEAD.feature_manifest.names, None)):
+            raise ValueError("V5 wide sample database is empty")
         industry = connection.run("SELECT industry FROM samples ORDER BY trade_date,code LIMIT 1").require_one()[0]
-        fields = ",".join(V5_TRAINING_PROFILE.heads[0].feature_manifest.names)
+        fields = ",".join(V5_D25_HEAD.feature_manifest.names)
         rows = connection.run(
-            f"SELECT trade_date,code,board,industry,avg_amount_20d,{fields},"
-            "target_t1,target_t2,target_t3,target_t4,target_t5,target_d25_aggregate "
+            f"SELECT trade_date,code,board,industry,avg_amount_20d,{fields},{D25_HIT_COLUMN} "
             "FROM samples INDEXED BY samples_industry_date WHERE industry=? ORDER BY trade_date,code LIMIT 4096",
             (industry,),
         )
@@ -203,7 +210,9 @@ def _read_wide_samples(path: Path, *, sqlite_policy: SQLiteIoPolicy) -> tuple[Tr
                 dates.add(day)
                 if len(dates) > 500:
                     break
-                labels = tuple(None if value is None else float(value) for value in row[-6:])
+                hit = row[-1]
+                if hit is not None and (type(hit) is not int or hit not in (0, 1)):
+                    raise ValueError("wide_sample_invalid_d25_hit")
                 result.append(
                     TrainingSample(
                         str(row[1]),
@@ -211,8 +220,8 @@ def _read_wide_samples(path: Path, *, sqlite_policy: SQLiteIoPolicy) -> tuple[Tr
                         str(row[2]),
                         str(row[3]),
                         float(row[4]),
-                        tuple(float(value) for value in row[5:-6]),
-                        (labels[0], labels[1], labels[2], labels[3], labels[4], labels[5]),
+                        tuple(float(value) for value in row[5:-1]),
+                        hit,
                     )
                 )
         finally:

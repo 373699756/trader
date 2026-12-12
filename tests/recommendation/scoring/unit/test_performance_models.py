@@ -13,6 +13,7 @@ import pytest
 
 from trader.recommendation.infra.performance.model_workload import MeasureModelWorkload, MeasureSteadyState
 
+from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.performance.process_memory import PerformanceMemorySample
 
 
@@ -41,14 +42,15 @@ def test_model_scenarios_execute_complete_dual_heads_and_preserve_reuse_semantic
     assert [head.result_hash for head in fresh.heads] == [head.result_hash for head in reused.heads]
     assert any(a.result_hash != b.result_hash for a, b in zip(fresh.heads, changed.heads, strict=True))
     if profile_id != "v1":
-        assert all(head.predictor_calls == 0 and head.cache_hits == 1 for head in reused.heads)
+        d25 = next(head for head in reused.heads if head.strategy is Strategy.D25)
+        assert d25.predictor_calls == 0 and d25.cache_hits == 1
     else:
         assert all(head.predictor_calls > 0 for head in reused.heads)
     # These fixture predictors are intentionally not reported as native LightGBM/TCN calls.
     assert all(
         not any(
             dict(head.native_calls)[name]
-            for name in ("lightgbm_predict_calls", "tcn_predict_calls", "ridge_batch_evaluations")
+            for name in ("lightgbm_predict_calls", "tcn_predict_calls")
         )
         for head in fresh.heads
     )

@@ -61,7 +61,7 @@ from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.history.aligned_training_rows import AlignTrainingFacts, AlignmentReadDates
 from trader.training.infra.probability_calibration import FitProbabilityCalibration
 from trader.training.infra.memory_admission import TrainingMemoryRequestExceedsBudget
-from trader.training.infra.fitting_settings import LightGBMFittingParameters, RidgeFittingParameters
+from trader.training.infra.fitting_settings import LightGBMFittingParameters
 from trader.training.infra.ranking import DailyBinaryRankRows
 from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.tomorrow.artifact import (
@@ -592,7 +592,7 @@ def _fit_head(
     settings: TomorrowFitSettings, check: Callable[[], None], threads: int,
 ) -> _FittedHead:
     parameters = settings.parameters
-    if isinstance(parameters, RidgeFittingParameters):
+    if settings.profile == "v3":
         fit_rows = _rank_rows(samples, *fitting)
         early_rows = _rank_rows(samples, *early)
         tree = FitTomorrowRanker(fit_rows, early_rows, settings.ranker, check, threads)
@@ -606,7 +606,7 @@ def _fit_head(
     if isinstance(parameters, V1TrainingSettings):
         if len(labels) < parameters.minimum_training_rows:
             raise ValueError("tomorrow_logistic_training_rows_insufficient")
-        linear = FitTomorrowLogistic(features, labels, parameters.ridge_penalty, check)
+        linear = FitTomorrowLogistic(features, labels, parameters.l2_penalty, check)
         return _FittedHead(lambda values: TomorrowLogisticScores(linear, values), logistic=linear)
 
     model, fitted = FitTomorrowTcn(features, labels, parameters, check, threads)

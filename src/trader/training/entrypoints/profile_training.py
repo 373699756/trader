@@ -51,6 +51,7 @@ def _probability_assessment(assessment: D25ProbabilityAssessment | None) -> dict
 
 def _event_evidence(receipt: D25ProbabilityReceipt | None) -> dict[str, object]:
     return {
+        "model_count": receipt.model_count if receipt else None,
         "probability_model_hash": receipt.probability_hash if receipt else None,
         "probability_trained_at": receipt.trained_at.isoformat() if receipt else None,
         "probability_calibration": EncodeProbabilityCalibration(receipt.calibration) if receipt else None,
@@ -72,22 +73,16 @@ def ProjectProfileTrainingResult(profile: ScoringProfileId, result: TrainingRunR
                 "status": head.status,
                 "diagnostic": ProjectTrainingError(head.diagnostic) if head.diagnostic is not None else None,
                 "model_hash": head.model_hash,
-                "utility_model_published": head.utility_model_published,
                 **_event_evidence(head.probability),
-                "scoring_model_hash": ContentHash((head.model_hash, head.probability.probability_hash))
-                if head.probability and head.utility_model_published else None,
-                "ranking_source": _ranking_source(profile) if head.probability and head.utility_model_published else None,
+                "ranking_source": _ranking_source(profile) if head.probability else None,
                 "probability_calibration_failed": head.probability_calibration_failed,
                 "report_hash": head.report_hash,
                 "training_rows": head.training_rows,
                 "validation_rows": head.validation_rows,
                 "failure_reasons": list(head.failure_reasons),
                 "date_coverage": [ProjectTrainingDateCoverage(item) for item in head.date_coverage],
-                "source_cutoff": head.final_fit.source_cutoff.isoformat() if head.final_fit is not None else None,
+                "source_cutoff": head.source_cutoff.isoformat() if head.source_cutoff is not None else None,
                 "label_cutoff": head.label_cutoff.isoformat() if head.label_cutoff is not None else None,
-                "final_fit_start": head.final_fit.fit_dates[0].isoformat() if head.final_fit is not None else None,
-                "final_fit_end": head.final_fit.fit_dates[-1].isoformat() if head.final_fit is not None else None,
-                "final_fit_sessions": len(head.final_fit.fit_dates) if head.final_fit is not None else None,
                 "diagnostic_fit_start": head.diagnostic_plan.fitting_dates[0].isoformat() if head.diagnostic_plan is not None else None,
                 "diagnostic_fit_end": head.diagnostic_plan.fitting_dates[-1].isoformat() if head.diagnostic_plan is not None else None,
                 "calibration_start": head.diagnostic_plan.calibration_dates[0].isoformat() if head.diagnostic_plan is not None else None,
@@ -95,8 +90,6 @@ def ProjectProfileTrainingResult(profile: ScoringProfileId, result: TrainingRunR
                 "diagnostic_validation_start": head.diagnostic_plan.validation_dates[0].isoformat() if head.diagnostic_plan is not None else None,
                 "diagnostic_validation_end": head.diagnostic_plan.validation_dates[-1].isoformat() if head.diagnostic_plan is not None else None,
                 "diagnostic_maturity_sessions": head.diagnostic_plan.maturity_sessions if head.diagnostic_plan is not None else None,
-                "evaluation_model_role": "pre_refit_diagnostic" if head.final_fit is not None else None,
-                "final_model_unseen_validation_passed": False,
                 "coverage": [
                     {
                         "partition": item.partition,
@@ -151,43 +144,26 @@ def ProjectLearnedRankTrainingResult(result: V1TrainingResult) -> dict[str, obje
         ],
         "heads": [
             {
-                "strategy": head.strategy.value,
+                "strategy": "d25",
                 "status": "engineering_ready",
-                "model_hash": head.content_hash,
-                "utility_model_published": True,
-                **_event_evidence(result.probability if head.strategy.value == "d25" else None),
-                "scoring_model_hash": ContentHash((head.content_hash, result.probability.probability_hash))
-                if result.probability and head.strategy.value == "d25" else None,
-                "ranking_source": _ranking_source("v1")
-                if result.probability and head.strategy.value == "d25" else None,
-                "report_hash": ContentHash(
-                    (head.diagnostic.content_hash, head.split, head.validation, head.final_fit)
-                ),
-                "training_rows": head.training_rows,
-                "validation_rows": head.validation.predicted_rows,
-                "label_cutoff": head.split.label_cutoff.isoformat(),
-                "source_cutoff": head.final_fit.source_cutoff.isoformat(),
-                "final_fit_start": head.final_fit.fit_dates[0].isoformat(),
-                "final_fit_end": head.final_fit.fit_dates[-1].isoformat(),
-                "final_fit_sessions": len(head.final_fit.fit_dates),
-                "diagnostic_fit_start": head.diagnostic.split.fitting[0].isoformat(),
-                "diagnostic_fit_end": head.diagnostic.split.fitting[-1].isoformat(),
-                "calibration_start": head.diagnostic.split.calibration[0].isoformat(),
-                "calibration_end": head.diagnostic.split.calibration[-1].isoformat(),
-                "diagnostic_validation_start": head.diagnostic.split.validation[0].isoformat(),
-                "diagnostic_validation_end": head.diagnostic.split.validation[-1].isoformat(),
-                "diagnostic_maturity_sessions": head.diagnostic.split.maturity_sessions,
-                "evaluation_model_role": "pre_refit_diagnostic",
-                "rank_metric_source": "pre_refit_return_lambdarank",
-                "diagnostic_model_hash": head.diagnostic.content_hash,
-                "calibration_transfer": True,
-                "final_model_unseen_validation_passed": False,
-                "mean_absolute_error": head.validation.mean_absolute_error,
-                "mean_daily_rank_ic": head.validation.mean_daily_rank_ic,
-                "mean_daily_ndcg_at_6": head.validation.mean_daily_ndcg_at_6,
-                "prediction_return_validation_passed": False,
+                "model_hash": result.probability.probability_hash,
+                **_event_evidence(result.probability),
+                "ranking_source": _ranking_source("v1"),
+                "report_hash": ContentHash(result.probability.assessment),
+                "training_rows": result.probability.assessment.training_rows,
+                "validation_rows": result.probability.assessment.scored_rows,
+                "label_cutoff": split.label_cutoff.isoformat(),
+                "source_cutoff": result.source_cutoff.isoformat(),
+                "diagnostic_fit_start": split.fitting[0].isoformat(),
+                "diagnostic_fit_end": split.fitting[-1].isoformat(),
+                "calibration_start": split.calibration[0].isoformat(),
+                "calibration_end": split.calibration[-1].isoformat(),
+                "diagnostic_validation_start": split.validation[0].isoformat(),
+                "diagnostic_validation_end": split.validation[-1].isoformat(),
+                "diagnostic_maturity_sessions": split.maturity_sessions,
             }
-            for head in result.heads
+            for split in result.splits
+            if result.probability is not None and result.source_cutoff is not None
         ],
     }
 
@@ -217,7 +193,7 @@ def ProjectTrainingDateCoverage(coverage: TrainingDateCoverage) -> dict[str, obj
 
 def TrainingDateCoverageSummary(coverage: tuple[TrainingDateCoverage, ...]) -> str:
     names = {"fitting": "诊断拟合", "early_stopping": "早停", "calibration": "校准",
-             "validation": "验证", "final_fitting": "最终拟合"}
+             "validation": "验证"}
     details = []
     for item in coverage:
         missing = item.missing_dates
@@ -235,7 +211,7 @@ def TrainingDateCoverageSummary(coverage: tuple[TrainingDateCoverage, ...]) -> s
 def TrainingDateRangeSummary(coverage: tuple[TrainingDateCoverage, ...]) -> str:
     details = []
     for item in coverage:
-        if item.partition != "final_fitting" or not item.required_dates:
+        if item.partition != "fitting" or not item.required_dates:
             continue
         head = "明日" if item.strategy.value == "tomorrow" else "D25"
         available = "至多" if item.basis == "metadata_upper_bound" else "有效"

@@ -39,7 +39,6 @@ class D25EventFitRequest:
     contract: TrainedHeadContract
     split: ProductionDiagnosticDatePlan
     parameters: ModelFittingParameters
-    industries: tuple[str, ...]
     compute_threads: int
     binding: D25ProbabilityBinding
 
@@ -54,11 +53,13 @@ def FitD25Probability(
 ) -> D25ProbabilityArtifact:
     if request.profile == "v3":
         return FitV3D25Probability(samples, request, check, progress=progress, clock=clock)
+    minimum_rows = request.parameters.minimum_industry_training_rows
+    if minimum_rows is None:
+        raise ValueError("d25_probability_industry_minimum_required")
     models: list[tuple[str, D25Model]] = []
     fitted_dates: set[date] = set()
     calibration_dates: set[date] = set()
-    selected = frozenset(request.industries)
-    counts = tuple(item for item in samples.industry_counts(request.contract, d25_probability=True) if item.industry in selected)
+    counts = samples.industry_counts(request.contract)
     scores = np.empty(sum(item.calibration for item in counts), dtype=np.float64)
     labels = np.empty_like(scores)
     validation_scores = np.empty(sum(item.validation for item in counts))
@@ -86,7 +87,7 @@ def FitD25Probability(
         detail = TrainingFitDetail(industry, count.training, "preparation", total_epochs=epochs)
         report("running", detail)
         model_result = None
-        if count.training >= request.parameters.minimum_industry_training_rows:
+        if count.training >= minimum_rows:
             with samples.d25_probability_training_data(count, request.contract, check) as (training, dates):
                 if HasD25ProbabilityLabels(training.labels):
                     model_result = _fit_industry(
@@ -103,7 +104,7 @@ def FitD25Probability(
             continue
         model, logits = model_result
         calibrated_rows = 0
-        for batch in samples.iter_batches(industry, request.contract, "calibration", d25_probability=True):
+        for batch in samples.iter_batches(industry, request.contract, "calibration"):
             check()
             end = position + len(batch.labels)
             if end > len(scores):
@@ -118,7 +119,7 @@ def FitD25Probability(
         # Freeze held-out raw predictions while this industry's native scorer is resident.
         # Calibration below reads only the separate calibration partition.
         start = validation_position
-        for batch in samples.iter_batches(industry, request.contract, "validation", d25_probability=True):
+        for batch in samples.iter_batches(industry, request.contract, "validation"):
             check()
             end = validation_position + len(batch.labels)
             validation_scores[validation_position:end] = logits(batch.features)

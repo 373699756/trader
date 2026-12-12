@@ -7,7 +7,7 @@ from typing import Literal
 
 from trader.recommendation.domain.publication.models import Strategy
 
-TrainingDatePartition = Literal["fitting", "early_stopping", "calibration", "validation", "final_fitting"]
+TrainingDatePartition = Literal["fitting", "early_stopping", "calibration", "validation"]
 TrainingDateBasis = Literal["metadata_upper_bound", "sample_index"]
 
 
@@ -23,7 +23,7 @@ class TrainingDateCoverage:
 
     def __post_init__(self) -> None:
         if (
-            self.partition not in {"fitting", "early_stopping", "calibration", "validation", "final_fitting"}
+            self.partition not in {"fitting", "early_stopping", "calibration", "validation"}
             or self.basis not in {"metadata_upper_bound", "sample_index"}
             or not isinstance(self.strategy, Strategy)
             or self.label_cutoff >= self.source_cutoff

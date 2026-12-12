@@ -11,7 +11,6 @@ from trader.training.application.training_progress import TrainingProgress, Trai
 from trader.training.application.training_diagnostics import (
     BuildTrainingOperationIssue, NotifyTrainingCommit, TrainingIssueStage, TrainingOperationIssue,
 )
-from trader.training.domain.final_fit import FinalFitDatePlan
 from trader.training.domain.d25_assessment import D25ProbabilityReceipt
 from trader.training.domain.profile_training import (
     BuildProfileTrainingPlan,
@@ -48,11 +47,10 @@ class HeadTrainingResult:
     label_cutoff: date | None = None
     sample_database_peak_bytes: int = 0
     coverage: tuple[SampleCoverage, ...] = ()
-    final_fit: FinalFitDatePlan | None = None
+    source_cutoff: date | None = None
     diagnostic_plan: ProductionDiagnosticDatePlan | None = None
     date_coverage: tuple[TrainingDateCoverage, ...] = ()
     diagnostic: TrainingErrorDiagnostic | None = None
-    utility_model_published: bool = False
     probability: D25ProbabilityReceipt | None = None
     probability_calibration_failed: bool = False
 
@@ -100,11 +98,9 @@ class ProfileTrainingOperationError(RuntimeError):
 
 
 class ProfileFittingPort(Protocol):
-    def fit_diagnostics(self) -> None: ...
-
     def prepare_head(self, head: PlannedTrainingHead) -> PreparedTrainingHead: ...
 
-    def publish_pair(self) -> None: ...
+    def publish_probability(self) -> D25ProbabilityReceipt: ...
 
 
 class ProfileTrainingPort(Protocol):
@@ -140,7 +136,7 @@ def InspectProfileReuse(
         return None
     if (
         tuple(head.result.strategy for head in published) != tuple(head.strategy for head in plan.heads)
-        or len({head.result.run_id for head in published}) != 1
+        or any(head.result.run_id != plan.run_id for head in published)
     ):
         return None
     for current, head in zip(published, plan.heads, strict=True):
@@ -150,7 +146,9 @@ def InspectProfileReuse(
             or result.training_input_hash != source.training_input_hash
             or result.label_cutoff != head.label_cutoff
             or current.training_contract_hash != head.training_contract_hash
-            or result.final_fit != head.final_fit
+            or result.probability is None
+            or result.model_hash != result.probability.probability_hash
+            or result.source_cutoff != source.source_cutoff
             or result.diagnostic_plan != plan.split
         ):
             return None
@@ -198,15 +196,12 @@ def TrainProfile(
         if admission is not None:
             return replace(admission, sample_database_peak_bytes=peak_bytes, heads=tuple(
                 replace(head, date_coverage=tuple(item for item in date_coverage if item.strategy is head.strategy),
-                        coverage=tuple(item for item in coverage if item.target == (
-                            "target_t1" if head.strategy is Strategy.TOMORROW else "target_d25_aggregate"
-                        )))
+                        coverage=coverage)
                 for head in admission.heads
             ))
         if any(item.effective_dates != item.expected_dates for item in coverage):
             raise ProfileTrainingOperationError("profile_training_effective_dates_insufficient")
         with operations.fitting(plan) as fitting:
-            fitting.fit_diagnostics()
             prepared = []
             for head in plan.heads:
                 item = fitting.prepare_head(head)
@@ -218,19 +213,19 @@ def TrainProfile(
                 try:
                     if progress is not None:
                         progress.publish(TrainingProgress("artifact_publish", "started", 0, 1))
-                    fitting.publish_pair()
+                    receipt = fitting.publish_probability()
                     published = True
                 except ProfileTrainingOperationError as exc:
                     completed = [replace(item, status="blocked", model_hash="", failure_reasons=(str(exc),),
                                          diagnostic=CaptureTrainingError(exc), probability=None) for item in completed]
                 if published:
-                    completed = [replace(item, utility_model_published=True) for item in completed]
+                    completed = [replace(item, probability=receipt, model_hash=receipt.probability_hash) for item in completed]
                     issue = NotifyTrainingCommit(progress)
                     if issue is not None:
                         post_commit_issues.append(issue)
             else:
                 completed = [
-                    replace(item, status="blocked", model_hash="", failure_reasons=("profile_pair_incomplete",),
+                    replace(item, status="blocked", model_hash="", failure_reasons=("d25_probability_incomplete",),
                             probability=None)
                     if item.status == "engineering_ready" else item
                     for item in completed
@@ -258,9 +253,7 @@ def TrainProfile(
                     run_id=plan.run_id,
                     label_cutoff=head.label_cutoff,
                     diagnostic=CaptureTrainingError(exc),
-                    coverage=tuple(item for item in coverage if item.target == (
-                        "target_t1" if head.strategy is Strategy.TOMORROW else "target_d25_aggregate"
-                    )),
+                    coverage=coverage,
                 )
                 for head in plan.heads
                 if not any(item.strategy is head.strategy for item in completed)
@@ -290,15 +283,12 @@ def InspectProfileDateAdmission(
         observed = tuple(item for item in coverage if item.strategy is head.strategy)
         reasons = tuple(dict.fromkeys(
             f"training_signal_dates_upper_bound_insufficient:{item.partition}"
-            if item.basis == "metadata_upper_bound" else (
-                "final_fit_effective_dates_insufficient" if item.partition == "final_fitting"
-                else "profile_training_effective_dates_insufficient"
-            )
+            if item.basis == "metadata_upper_bound" else "profile_training_effective_dates_insufficient"
             for item in observed if item.missing_dates
-        )) or ("profile_pair_admission_blocked",)
+        ))
         heads.append(replace(
             _blocked_head(plan.source, head.strategy, reasons[0]), run_id=plan.run_id,
-            label_cutoff=head.label_cutoff, final_fit=head.final_fit, diagnostic_plan=plan.split,
+            label_cutoff=head.label_cutoff, source_cutoff=plan.source.source_cutoff, diagnostic_plan=plan.split,
             failure_reasons=reasons, date_coverage=observed,
         ))
     return TrainingRunResult(plan.run_id, plan.source.training_input_hash, 0, tuple(heads))
@@ -319,9 +309,11 @@ def _require_industry_coverage(
     ):
         if not operations.has_industry_window(window.readable_dates, frozenset(anchors)):
             raise ProfileTrainingOperationError("history_industry_split_coverage_insufficient")
-    bounds = operations.industry_sample_upper_bounds(window.readable_dates, frozenset(split.fitting_dates))
-    if not any(count >= source.minimum_industry_training_rows for _, count in bounds):
-        raise ProfileTrainingOperationError("history_industry_training_rows_insufficient")
+    minimum_rows = source.minimum_industry_training_rows
+    if source.profile_id != "v3" and minimum_rows is not None:
+        bounds = operations.industry_sample_upper_bounds(window.readable_dates, frozenset(split.fitting_dates))
+        if not any(count >= minimum_rows for _, count in bounds):
+            raise ProfileTrainingOperationError("history_industry_training_rows_insufficient")
     return window
 
 
@@ -336,14 +328,7 @@ def _expected_coverage(
         ("validation", split.validation_dates),
         ("holdout", ()),
     )
-    expected = tuple(
-        (target, partition)
-        for target in (
-            "target_t1" if head.strategy is Strategy.TOMORROW else "target_d25_aggregate"
-            for head in plan.heads
-        )
-        for partition, _ in dates
-    )
+    expected = tuple(("target_d25_hit", partition) for partition, _ in dates)
     observed = tuple((item.target, item.partition) for item in coverage)
     if len(observed) != len(expected) or frozenset(observed) != frozenset(expected):
         raise ProfileTrainingOperationError("profile_training_coverage_contract_invalid")

@@ -28,21 +28,6 @@ from scripts.training.jobs.training_alignment import _probe
 from trader.infra.sqlite_connection import OpenSQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 
 
-@pytest.mark.parametrize("profile,schema", (
-    ("v1", "learned_rank_head_metadata"), ("v2", "v2_head_metadata"),
-    ("v3", "v3_head_refit_metadata"), ("v5", "v5_head_refit_metadata"),
-))
-def test_numeric_alignment_rejects_retired_top_level_before_payload_projection(tmp_path, profile, schema):
-    from scripts.training.models.model_fingerprints import BuildModelFingerprints
-
-    directory = tmp_path / profile / "d25"
-    directory.mkdir(parents=True)
-    (directory / "model.json").write_text("{}", encoding="utf-8")
-    (directory / "metadata.json").write_text(json.dumps({"schema_version": schema}), encoding="utf-8")
-    with pytest.raises(ValueError, match="current_final_publication_required"):
-        BuildModelFingerprints(tmp_path, (profile,), {})
-
-
 @pytest.mark.parametrize(("reported_profile", "report_matches"), (("v1", True), ("v2", True), ("v1", False)))
 def test_training_probe_decodes_pretty_profile_and_execution_reports(tmp_path, monkeypatch, reported_profile, report_matches):
     from scripts.training.jobs import workload_measurement
@@ -213,7 +198,7 @@ def test_selected_execution_and_fanout_are_forwarded_only_in_training_mode(tmp_p
     calls = []
     argv = [
         "probe", "--history-root", str(tmp_path / "history"), "--execution-candidate", "selected",
-        "--execution-components", "normalized_tcn,resources", "--fanout-candidate", "batch_double",
+        "--execution-components", "resources", "--fanout-candidate", "batch_double",
     ]
     argv += ["--inputs-only"] if inputs_only else ["--work-root", str(tmp_path / "output")]
 
@@ -223,7 +208,7 @@ def test_selected_execution_and_fanout_are_forwarded_only_in_training_mode(tmp_p
 
     def probe(*_args, execution_candidate, execution_components, fanout_candidate, **_kwargs):
         assert calls == ["selected"]
-        assert execution_candidate == "selected" and execution_components == ("resources", "normalized_tcn")
+        assert execution_candidate == "selected" and execution_components == ("resources",)
         assert fanout_candidate == "batch_double"
         calls.append("probed")
         return {"status": "passed"}
@@ -456,7 +441,7 @@ def test_training_resource_observer_keeps_unavailable_measurements_unknown(tmp_p
 def test_published_training_source_rejects_writes_and_restores_all_hooks(tmp_path, monkeypatch, failure):
     from scripts.training.jobs.training_source_guard import ReadOnlyTrainingSource
     from trader.training.infra.history import history_training_due
-    from trader.training.infra.research.close_return.v3_contracts import V3_TRAINING_PROFILE
+    from trader.training.infra.d25.contracts import StandardD25Profile
 
     source = tmp_path / "source/history"
     source.mkdir(parents=True)
@@ -475,7 +460,7 @@ def test_published_training_source_rejects_writes_and_restores_all_hooks(tmp_pat
     monkeypatch.setattr(history_training_due, "EvaluateHistoryTrainingDue", observe_due)
     original_connect = sqlite3.connect
     query = history_training_due.HistoryTrainingDueQuery(
-        source, tmp_path / "output", datetime.now(timezone.utc), V3_TRAINING_PROFILE,
+        source, tmp_path / "output", datetime.now(timezone.utc), StandardD25Profile("v3"),
         maintenance_path=tmp_path / "maintenance.sqlite3",
         industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)),
         expected_training_contract_hash="9" * 64,

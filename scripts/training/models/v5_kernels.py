@@ -14,6 +14,8 @@ from torch.nn import functional
 
 from trader.training.infra.tcn.network import ConfigureTcnRuntime, TcnNetwork
 from trader.training.infra.tcn.settings import TcnArchitecture
+from scripts.training.samples.v5_samples import V5_SAMPLE_LAYOUT
+from trader.training.infra.d25.v5.contracts import V5_D25_HEAD
 
 
 class _ReferenceBlock(Protocol):
@@ -41,7 +43,7 @@ class ReferenceTcnNetwork(TcnNetwork):
 
 def _step(network: TcnNetwork, optimizer: torch.optim.Optimizer, values: torch.Tensor, labels: torch.Tensor) -> None:
     optimizer.zero_grad(set_to_none=True)
-    torch.square(network(values) - labels).mean().backward()
+    functional.binary_cross_entropy_with_logits(network(values), labels).backward()
     optimizer.step()
 
 
@@ -69,10 +71,10 @@ def ProbeV5Kernels() -> dict[str, object]:
     """Measure paired whole-network updates without loading any history or model files."""
     ConfigureTcnRuntime(training=True)
     torch.manual_seed(0)
-    values = torch.randn(256, 366, dtype=torch.float64)
-    labels = torch.randn(256, dtype=torch.float64)
-    candidate = TcnNetwork(6, 0.1, TcnArchitecture(16, "float64"))
-    reference = ReferenceTcnNetwork(6, 0.1, TcnArchitecture(16, "float64"))
+    values = torch.randn(256, len(V5_D25_HEAD.feature_manifest.names), dtype=torch.float64)
+    labels = torch.randint(2, (256,), dtype=torch.float64)
+    candidate = TcnNetwork(V5_SAMPLE_LAYOUT.auxiliary, 0.1, TcnArchitecture(16, "float64"))
+    reference = ReferenceTcnNetwork(V5_SAMPLE_LAYOUT.auxiliary, 0.1, TcnArchitecture(16, "float64"))
     reference.load_state_dict(candidate.state_dict())
     left = copy.deepcopy(reference)
     right = copy.deepcopy(candidate)
@@ -131,7 +133,7 @@ def ProbeV5Kernels() -> dict[str, object]:
             "dtype": "float64",
             "batch_size": 256,
             "sequence_steps": 60,
-            "auxiliary_features": 6,
+            "auxiliary_features": V5_SAMPLE_LAYOUT.auxiliary,
             "measured_rounds": 5,
             "numerical_parity_passed": True,
             "performance_gate": "median_paired_speedup_at_least_one_for_each_thread_count",

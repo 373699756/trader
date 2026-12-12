@@ -26,7 +26,7 @@ from tests.helpers.recommendation.market_data import (
 )
 from tests.helpers.recommendation.market.candidate_history_tail import CALENDAR, NOW, HistoryInput, BuildHistoryCell
 from tests.helpers.recommendation.configuration import HardFilterPolicyFixture
-from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, BuildTestProfile
+from tests.helpers.recommendation.scoring_helpers import BuildCrossSectionalScorer, BuildTestProfile
 from tests.helpers.recommendation.scoring.tomorrow_production_model import BuildModelFeature
 from tests.helpers.recommendation.selection.v5_model_filtering import SequencePredictor
 from tests.helpers.recommendation.market.tail import POLICY
@@ -41,7 +41,6 @@ from trader.recommendation.domain.market.tail import DeriveTailSignals
 from trader.recommendation.domain.market.v5.features import ModelPriceVolumeSequence
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.publication.preview import PreviewContext
-from trader.recommendation.domain.selection.execution_cost import ExecutionCostPolicy
 from trader.recommendation.infra.market_data.gateway import MarketDataGateway
 from trader.recommendation.infra.market_data.intraday_loader import IntradayLoader
 from trader.recommendation.infra.market_data.market_task_runner import MarketTaskRunner
@@ -330,8 +329,8 @@ def test_preview_minute_lane_preserves_real_failure_and_retained_close_qualifica
 def test_preview_v5_does_not_admit_a_sequence_including_its_signal_day(application_feature_factory):
     observed = NOW + timedelta(days=2)
     context = PreviewContext("v5-preview", NOW.date(), observed)
-    service = BuildUtilityScorer(
-        BuildTestProfile(SequencePredictor()), Strategy.TOMORROW, cost_policy=ExecutionCostPolicy(0.002, 1.0)
+    service = BuildCrossSectionalScorer(
+        BuildTestProfile(SequencePredictor()), Strategy.TOMORROW
     )
     base = BuildModelFeature(application_feature_factory("600001", observed), offset=0, amihud=1)
     dates = tuple(NOW.date() - timedelta(days=61 - i) for i in range(61))

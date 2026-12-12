@@ -26,12 +26,14 @@ from trader.training.domain.training_dates import BuildTrainingDateSplit
 from trader.training.infra.history.aligned_training_rows import AlignmentReadDates, AlignTrainingRows
 from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
 from trader.training.infra.implementation_identity import TrainingImplementationIdentity
-from trader.training.infra.research.close_return.v5_contracts import V5_TRAINING_PROFILE
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.infra.settings.loading import LoadPredictionTargets
+from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.sample_builder import BuildTrainingSamples, TrainingSampleBuildRequest
 from trader.training.infra.sample_cache import TrainingSampleCache
 from trader.training.infra.sample_schema import TrainingFeatureNames
-from trader.training.infra.sample_sequences import SampleSequenceLayout
-from trader.training.infra.training_settings import LoadProfileTrainingSettings
+from trader.training.infra.training_settings import LoadD25TrainingSettings
+from scripts.training.samples.v5_samples import V5_SAMPLE_LAYOUT
 
 
 @dataclass(frozen=True)
@@ -91,7 +93,9 @@ def PrepareV5QualitySamples(
         raise TimeoutError("v5_quality_sample_budget_exhausted")
     history_root = runtime.data_paths.history
     root = RequireDiagnosticSampleRoot(history_root, root)
-    settings = LoadProfileTrainingSettings(project, "v5")
+    settings = LoadD25TrainingSettings(project, "v5")
+    target = LoadPredictionTargets(runtime.strategy_config_path).for_profile("v5", Strategy.D25)
+    profile = StandardD25Profile("v5")
     progress = _Progress(report_root, deadline)
     with (
         HistoryMaintenanceLock(history_root.with_name(".history.lock")),
@@ -110,20 +114,20 @@ def PrepareV5QualitySamples(
             fit_dates=settings.fit_dates,
             recent_fit=True,
             early_stopping_sessions=20,
-            history_sessions=V5_TRAINING_PROFILE.history_sessions,
+            history_sessions=profile.history_sessions,
             history_excludes_signal=True,
         )
         identity = CanonicalDigest((
             "v5-quality-samples", TrainingImplementationIdentity(), snapshot.training_input_hash,
-            snapshot.input_descriptor_hash, settings, V5_TRAINING_PROFILE,
+            snapshot.input_descriptor_hash, settings, profile, target.identity,
         ))
         cache = TrainingSampleCache(
             root,
             identity,
-            TrainingFeatureNames(V5_TRAINING_PROFILE.heads),
+            TrainingFeatureNames(profile.heads),
             split.content_hash,
             checkpoint=lambda: progress.publish(TrainingProgress("sample_cache_seal", "running", 0, 1)),
-            sequence_layout=SampleSequenceLayout(6, 60, 6),
+            sequence_layout=V5_SAMPLE_LAYOUT,
             sqlite_policy=sqlite_policy,
             sample_settings=sample_settings,
         )
@@ -156,7 +160,7 @@ def PrepareV5QualitySamples(
                 ):
                     BuildTrainingSamples(
                         TrainingSampleBuildRequest(
-                            history, snapshot.training_codes, window, samples, V5_TRAINING_PROFILE, progress,
+                            history, snapshot.training_codes, window, samples, profile, progress, d25_target=target,
                         ),
                         aligned_rows=aligned,
                         aligned_dates=dates,

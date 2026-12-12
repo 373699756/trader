@@ -11,7 +11,7 @@ from trader.recommendation.domain.scoring.profile_identity import ScoringProfile
 from trader.training.domain.v1.learned_rank import V1TrainingSettings
 from trader.training.infra.implementation_identity import LaneTrainingImplementationIdentity
 from trader.training.infra.fitting_settings import (
-    LightGBMFittingParameters, LoadIndustryFittingSettings, ModelFittingParameters, RidgeFittingParameters,
+    LightGBMFittingParameters, LoadIndustryFittingSettings, ModelFittingParameters,
 )
 from trader.training.infra.learned_rank_settings import LoadV1TrainingSettings
 from trader.training.infra.tomorrow.v1.model import ALGORITHM as V1_ALGORITHM
@@ -32,9 +32,9 @@ class TomorrowFitSettings:
 
     @property
     def ranker(self) -> LightGBMFittingParameters:
-        if not isinstance(self.parameters, RidgeFittingParameters) or self.parameters.event_ranker is None:
+        if self.profile != "v3" or not isinstance(self.parameters, LightGBMFittingParameters):
             raise ValueError("tomorrow_v3_event_ranker_parameters_missing")
-        return self.parameters.event_ranker
+        return self.parameters
 
     @property
     def fitting_identity(self) -> str:
@@ -42,16 +42,16 @@ class TomorrowFitSettings:
         effective: tuple[object, ...]
         if isinstance(parameters, V1TrainingSettings):
             effective = (
-                parameters.ridge_penalty, parameters.calibration_dates, parameters.validation_dates,
+                parameters.l2_penalty, parameters.calibration_dates, parameters.validation_dates,
                 parameters.embargo_dates, parameters.minimum_training_rows,
             )
-        elif isinstance(parameters, (LightGBMFittingParameters, RidgeFittingParameters)):
-            tree = parameters if isinstance(parameters, LightGBMFittingParameters) else self.ranker
+        elif isinstance(parameters, LightGBMFittingParameters):
+            tree = parameters
             effective = (
                 tree.learning_rate, tree.max_depth, tree.num_leaves, tree.minimum_leaf_rows,
                 tree.boosting_rounds, tree.maximum_bins, tree.histogram_pool_mib, tree.seed,
             )
-            if isinstance(parameters, RidgeFittingParameters):
+            if self.profile == "v3":
                 effective += (tree.early_stopping_rounds,)
         else:
             effective = (

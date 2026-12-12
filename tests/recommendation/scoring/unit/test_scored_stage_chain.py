@@ -8,7 +8,7 @@ import pytest
 
 from tests.helpers.recommendation.cycle_fixture import BuildCycleFixture
 from tests.helpers.recommendation.review_helpers import BuildDeepSeekReview
-from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, BuildTestProfile
+from tests.helpers.recommendation.scoring_helpers import BuildCrossSectionalScorer, BuildTestProfile
 from tests.helpers.recommendation.runtime.input_runtime import (
     FreezeDependencies,
     MarketFixture,
@@ -19,7 +19,7 @@ from tests.helpers.recommendation.runtime.input_runtime import (
 from tests.helpers.recommendation.publication.tomorrow_projection import (
     EVALUATED_AT,
     _native_input,
-    NonPositiveProductionPredictor,
+    LowProbabilityPredictor,
     _ProductionPredictor,
     RecordingProductionPredictor,
     BuildModelRouter,
@@ -49,7 +49,6 @@ from trader.recommendation.domain.publication.freeze_identity import FormalScore
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.publication.model_use import LoadedForecastModel
 from trader.recommendation.domain.publication.preview import PreviewContext
-from trader.recommendation.domain.selection.execution_cost import ExecutionCostPolicy
 from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.probability_calibration import ProbabilityCalibration
 
@@ -293,8 +292,8 @@ def test_non_trading_day_real_adapters_predict_and_register_review_after_15(appl
         router = ModelScoringRouter(
             "v2",
             {
-                strategy: BuildUtilityScorer(
-                    BuildTestProfile(predictor, strategy), strategy, cost_policy=ExecutionCostPolicy(0.002, 1.0)
+                strategy: BuildCrossSectionalScorer(
+                    BuildTestProfile(predictor, strategy), strategy
                 )
             },
         )
@@ -331,8 +330,8 @@ def test_non_trading_day_real_adapters_predict_and_register_review_after_15(appl
     projection = adapter.freezes.projection(local.version)
     assert projection is not None and projection.phase == "before_close"
     assert len(VisibleScoredSeats(local)) == 6
-    assert all(item.model_diagnostics is not None for item in local.items)
-    assert all(item.model_diagnostics.estimated_cost_pct > 0 for item in local.items if item.model_diagnostics)
+    assert all(item.model_diagnostics is None for item in local.items)
+    assert projection.model_diagnostics
     assert all(item.quote is not None and item.quote.source_time == context.market_as_of for item in local.items)
     assert projection.review_candidates
     clock[0] = observed_at + timedelta(seconds=5)
@@ -350,7 +349,9 @@ def test_non_trading_day_real_adapters_predict_and_register_review_after_15(appl
     assert tuple(item.code for item in VisibleScoredSeats(accepted)) == tuple(
         item.code for item in VisibleScoredSeats(local)
     )
-    assert all(item.final_score == item.local_score for item in accepted.items)
+    assert {item.code: item.final_score for item in accepted.items} == {
+        item.code: item.final_score for item in local.items
+    }
     clock[0] = request.review_deadline
     assert adapter.freezes.register_review(projection, result) is None
 
@@ -451,19 +452,17 @@ def test_unusable_reviews_leave_real_degraded_observation_without_new_freeze(app
     )
 
 
-def test_non_positive_model_utility_skips_local_scoring_and_leaves_seats_empty(application_feature_factory):
+def test_low_probability_does_not_close_admission(application_feature_factory):
     local = BuildScoredLocal(
         _native_input(_features(application_feature_factory)),
         PolicyFixture(),
         sequence=1,
-        runtime=ScoredProjectionInputs(model_scoring=BuildModelRouter(NonPositiveProductionPredictor())),
+        runtime=ScoredProjectionInputs(model_scoring=BuildModelRouter(LowProbabilityPredictor())),
     )
-    assert local.stages.local_score.records == ()
-    assert local.stages.fixed_selection.records == local.stages.action_publish.records == ()
-    assert not any(item.selected for item in local.local.items)
-    assert "model_net_utility_non_positive" in {reason.code for reason in local.stages.model_filter.snapshot.reasons}
-    assert local.stages.model_filter.snapshot.rejected_count == 100
-    assert all(snapshot.rejected_count == 0 for snapshot in local.stages.snapshots[1:])
+    assert local.stages.local_score.records
+    assert any(item.selected for item in local.local.items)
+    assert local.stages.model_filter.snapshot.rejected_count == 0
+    assert local.stages.model_filter.snapshot.pending_count == 0
 
 
 class _FailedReviewer:

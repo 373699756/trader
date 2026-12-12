@@ -229,16 +229,14 @@ def test_v2_and_v3_profiles_share_one_neutral_trained_head_owner() -> None:
     model_port = ReadSourceText(SOURCE_ROOT / "recommendation/application/ports/loaded_profile.py")
     factory = ReadSourceText(SOURCE_ROOT / "recommendation/infra/scoring/profile_factory.py")
 
-    for relative in (
-        "bundle_codec.py",
-        "bundle_snapshot.py",
-        "profile_publication.py",
-        "contracts.py",
-        "predictor.py",
-        "profile.py",
-    ):
+    for relative in ("profile_publication.py", "contracts.py"):
         assert (shared_root / relative).is_file()
     for retired in (
+        shared_root / "bundle_codec.py",
+        shared_root / "bundle_snapshot.py",
+        shared_root / "predictor.py",
+        shared_root / "profile.py",
+        shared_root / "composition.py",
         v2_root / "artifact_codec.py",
         v2_root / "model.json",
         v2_root / "profile.py",
@@ -255,16 +253,18 @@ def test_v2_and_v3_profiles_share_one_neutral_trained_head_owner() -> None:
     assert "ModelPredictorPort" in model_port
     assert "LoadD25ScoringProfile" in factory
     d25_loader = ReadSourceText(SOURCE_ROOT / "training/infra/d25/artifact.py")
-    assert "BuildTrainedScoringProfile" in d25_loader
+    assert "BuildTrainedScoringProfile" not in d25_loader
+    assert "D25_MODEL_IDS" in d25_loader
+    assert "predicted_excess_return" not in model_port
     assert not (SOURCE_ROOT / "recommendation/application/ports/tomorrow_model.py").exists()
 
 
-def test_v3_research_repack_is_separate_from_the_two_production_models() -> None:
+def test_v3_production_models_use_their_own_target_workflows() -> None:
     research = SOURCE_ROOT / "training/infra/research/close_return"
     shared_training_root = SOURCE_ROOT / "training/infra"
 
     assert not (SOURCE_ROOT / "infra/tomorrow_production_model.py").exists()
-    assert (research / "v3_training.py").is_file()
+    assert not (research / "v3_training.py").exists()
     retired_training_wrappers = {
         "v2_training.py",
         "v3_memory_evidence.py",
@@ -273,7 +273,7 @@ def test_v3_research_repack_is_separate_from_the_two_production_models() -> None
         "v5_training.py",
     }
     assert all(not (research / name).exists() for name in retired_training_wrappers)
-    assert (shared_training_root / "model_fitting.py").is_file()
+    assert not (shared_training_root / "model_fitting.py").exists()
     assert (shared_training_root / "sample_builder.py").is_file()
     assert (shared_training_root / "sample_index.py").is_file()
     assert (shared_training_root / "tomorrow/v3/model.py").is_file()

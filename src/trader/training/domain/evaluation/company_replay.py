@@ -34,7 +34,6 @@ class CompanyReplayRejection:
 @dataclass(frozen=True)
 class CompanyReplaySelection:
     arm: CompanyReplayArm
-    cost_reference: str | None
     fixed: tuple[str, ...]
     executable: tuple[str, ...]
     rejections: tuple[CompanyReplayRejection, ...] = ()
@@ -42,7 +41,6 @@ class CompanyReplaySelection:
     def __post_init__(self) -> None:
         if (
             self.arm not in COMPANY_REPLAY_ARMS
-            or self.cost_reference == ""
             or len(self.fixed) > _SEATS
             or len(set(self.fixed)) != len(self.fixed)
             or len(set(self.executable)) != len(self.executable)

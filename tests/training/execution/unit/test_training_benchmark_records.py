@@ -220,7 +220,7 @@ def test_first_valid_child_seals_identity_and_returns_only_named_evidence(tmp_pa
     assert {(row["profile"], row["strategy"]) for row in identity["inputs"]} == {
         (profile, strategy) for profile in ("v1", "v2", "v3", "v5") for strategy in ("tomorrow", "d25")
     }
-    assert all("utility_report_hash" not in row for row in details["heads"] if row["strategy"] == "tomorrow")
+    assert all("utility_report_hash" not in row for row in details["heads"])
     assert "not-for-review-output" not in record.read_text()
     assert reviewed["performance_acceptance"] is False and reviewed["production_authority"] is False
 
@@ -228,10 +228,9 @@ def test_first_valid_child_seals_identity_and_returns_only_named_evidence(tmp_pa
 def test_selected_components_and_actual_fanout_survive_review(tmp_path: Path) -> None:
     payload = _payload()
     policy = RequireBenchmarkMapping(RequireBenchmarkMapping(payload["summary"])["execution_candidate"])
-    policy.update(execution="selected", components=["resources", "normalized_tcn"], fanout="batch_double")
+    policy.update(execution="selected", components=["resources"], fanout="batch_double")
     policy["options"] = {
-        "memory_first": True, "release_cpu_before_publish": True, "shared_matrix_memory": False,
-        "shared_validation": False, "normalized_tcn_batches": True,
+        "memory_first": True, "release_cpu_before_publish": True,
     }
     policy["runs"] = [{
         "profiles": ["v1", "v2", "v3", "v5"], "cpu_capacity": 3, "native_threads": 1,
@@ -241,7 +240,7 @@ def test_selected_components_and_actual_fanout_survive_review(tmp_path: Path) ->
     _record, reviewed = _review(tmp_path, payload)
     assert reviewed["status"] == "verified"
     projected = RequireBenchmarkMapping(RequireBenchmarkMapping(RequireBenchmarkMapping(reviewed["details"])["policies"])["execution_candidate"])
-    assert projected["components"] == ["resources", "normalized_tcn"]
+    assert projected["components"] == ["resources"]
     assert projected["fanout"] == "batch_double"
     assert projected["runs"] == policy["runs"]
 
@@ -265,11 +264,12 @@ def test_baseline_cannot_hide_fanout_override(tmp_path: Path) -> None:
     assert not (tmp_path / "identity.json").exists()
 
 
-def test_selected_policy_cannot_hide_unselected_enabled_options(tmp_path: Path) -> None:
+@pytest.mark.parametrize("option,value", (("memory_first", False), ("release_cpu_before_publish", False), ("shared_validation", True)))
+def test_selected_policy_rejects_mismatched_or_retired_options(tmp_path: Path, option: str, value: bool) -> None:
     payload = _payload()
-    RequireBenchmarkMapping(RequireBenchmarkMapping(payload["summary"])["execution_candidate"]).update(
-        execution="selected", components=["resources"],
-    )
+    policy = RequireBenchmarkMapping(RequireBenchmarkMapping(payload["summary"])["execution_candidate"])
+    policy.update(execution="selected", components=["resources"])
+    RequireBenchmarkMapping(policy["options"])[option] = value
     _record, reviewed = _review(tmp_path, payload)
     assert reviewed["status"] == "failed"
     assert not (tmp_path / "identity.json").exists()

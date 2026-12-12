@@ -91,7 +91,6 @@ from trader.recommendation.infra.performance.process_memory import ReadPerforman
 from trader.recommendation.infra.performance.raw_factor_reuse import RAW_FACTOR_REUSE_CANDIDATE
 from trader.recommendation.infra.performance.candidate_selection import SCORING_CANDIDATES
 from trader.recommendation.infra.policy_settings import BuildRecommendationPolicy
-from trader.recommendation.infra.scoring.cost_settings import LoadExecutionCostPolicy
 from trader.recommendation.infra.scoring.profile_factory import LoadProductionD25Profile, ScoringModelsUnavailableError
 from trader.training.infra.training_settings import LoadRuntimeTrainingSettings
 from trader.web import CreateApp
@@ -195,7 +194,6 @@ def Run(
         "fixture_sha256": ContentHash(tuple((item.profile.profile_id, item.features) for item in workloads)),
         "models_sha256": ContentHash(tuple((profile.profile_id, profile.models) for profile in prepared.profiles)),
         "strategy_contracts_sha256": CanonicalDigest(tuple(item.policy for item in workloads)),
-        "cost_policy_sha256": ContentHash(workloads[0].cost_policy),
         "performance_budgets_sha256": ContentHash(budgets),
         "dependencies": {
             name: version(name) for name in ("numpy", "lightgbm", *(("torch",) if "v5" in selected else ()))
@@ -285,7 +283,6 @@ def Run(
             "method": "separate_cprofile_probe_excluded_from_latency",
             "lightgbm_predict_calls": "lightgbm.Booster.predict only; excludes nested wrapper",
             "tcn_predict_calls": "TcnNetwork.predict",
-            "ridge_batch_evaluations": "bounded Ridge batches preserving scalar dot reduction; not a BLAS kernel count",
         },
         "operation_provenance": provenance,
         "memory": {
@@ -469,7 +466,6 @@ def _prepare_profiles(
     inputs: tuple[MarketQuoteInput, ...] = ()
     quotes: tuple[MarketQuote, ...] = ()
     fixture_seconds = 0.0
-    cost_policy = LoadExecutionCostPolicy(config_path.parent)
     from trader.training.infra.tomorrow.artifact import LoadTomorrowProbabilityModel
 
     targets = LoadPredictionTargets(settings.strategy_config_path)
@@ -503,7 +499,7 @@ def _prepare_profiles(
         fixture_seconds += time.perf_counter() - started
         workloads.append(
             PerformanceProfileWorkload(
-                loaded, BuildRecommendationPolicy(strategy), features, settings.config_version, cost_policy,
+                loaded, BuildRecommendationPolicy(strategy), features, settings.config_version,
                 tomorrow, tomorrow_target, d25_target,
             )
         )
@@ -994,7 +990,6 @@ def _baseline(path: Path | None, identity: dict[str, object]) -> dict[str, objec
             "fixture_sha256",
             "models_sha256",
             "strategy_contracts_sha256",
-            "cost_policy_sha256",
             "performance_budgets_sha256",
             "python",
             "dependencies",

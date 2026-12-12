@@ -29,7 +29,7 @@ def _objects(raw: Mapping[str, object], name: str, maximum: int) -> tuple[Mappin
 
 def _components(raw: Mapping[str, object], name: str) -> tuple[ResearchModelComponent, ...]:
     result = []
-    for item in _objects(raw, name, 3):
+    for item in _objects(raw, name, 1):
         RequireExactKeys(item, {"role", "family", "model_hash", "training_hash", "feature_hash", "sequence_length", "epochs"}, "research_model")
         result.append(ResearchModelComponent(
             cast(ResearchComponentRole, Text(item, "role")),

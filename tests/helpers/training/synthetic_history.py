@@ -18,9 +18,10 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 def BuildHistoryPoint(day: date, position: int, stock: int) -> HistoryTrainingPoint:
-    close = 20 * math.exp(position * 0.0001 + 0.04 * math.sin(position / (5 + stock)))
+    close = 20 * math.exp(position * 0.0001 + 0.10 * math.sin(position / (5 + stock)))
     return HistoryTrainingPoint(
-        day, close, 1e8 + position * 2000 + stock * 100, close * 0.998, close * 1.01, close * 0.99, 1e6 + position * 30
+        day, close, 1e8 + position * 2000 + stock * 100, close * 0.998, close * 1.01, close * 0.99, 1e6 + position * 30,
+        raw_close_price=close,
     )
 
 

@@ -271,7 +271,7 @@ class TrainingProgressPrinter:
                 f"候选样本诊断（股日） 缺行业{diagnostic.missing_industry} 缺价格{diagnostic.missing_prices} "
                 f"窗口不足（含预热）{diagnostic.short_window} 特征无效{diagnostic.invalid_features} 标签不足{diagnostic.missing_labels} "
                 f"停牌{diagnostic.suspended_sessions} 估算缺行{diagnostic.estimated_sessions} "
-                f"T+1缺失{diagnostic.missing_t1} D25缺失{diagnostic.missing_d25}"
+                f"D25缺失{diagnostic.missing_d25}"
             )
         self._latest = None
         self._current_notice = None
@@ -385,8 +385,8 @@ class TrainingProgressPrinter:
                 ) if count)
                 if reasons:
                     details.append("当前累计 " + " ".join(reasons))
-                if diagnostic.missing_t1 or diagnostic.missing_d25:
-                    details.append(f"T+1标签缺失{diagnostic.missing_t1} D25标签缺失{diagnostic.missing_d25}")
+                if diagnostic.missing_d25:
+                    details.append(f"D25标签缺失{diagnostic.missing_d25}")
             if progress.state == "completed" and sample.completed_days < sample.total_days:
                 details.append(f"输入缺日 {sample.total_days - sample.completed_days}")
         elif progress.stage == "history_conversion":
