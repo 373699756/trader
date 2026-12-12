@@ -65,17 +65,10 @@ class ApplicationSystem(Generic[ResearchTraceT, OutcomeEvidenceT, WebServicesT, 
     supervisor: RuntimeSupervisor
     scheduler: SchedulerRuntime
     records: FreezeRecordPort
-    market_cache: BoundedLruCache[object]
-    minute_pool: BoundedExecutor
-    source_lanes: SourceLaneScheduler
-    data_pool: BoundedExecutor
-    quote_pool: BoundedExecutor
-    market_quote_pool: BoundedExecutor
     long_runtime: LongRuntime
     freeze_queries: UnifiedFreezeQueries
     freeze_events: UnifiedFreezeEventStream
-    tomorrow_index: UnifiedFreezeIndex
-    tomorrow_records: FreezeRecordPort
+    freeze_index: UnifiedFreezeIndex
     research_trace: ResearchTraceT
     outcome_evidence: OutcomeEvidenceT
     input_preloader: PublishedInputPreloader
@@ -100,14 +93,14 @@ class ApplicationSystem(Generic[ResearchTraceT, OutcomeEvidenceT, WebServicesT, 
     def _application_resources(self) -> ApplicationResources:
         return ApplicationResources(
             self.supervisor,
-            self.source_lanes,
-            self.data_pool,
-            self.quote_pool,
-            self.market_quote_pool,
-            self.minute_pool,
+            self.workers.source_lanes,
+            self.workers.data_pool,
+            self.workers.quote_pool,
+            self.workers.market_quote_pool,
+            self.workers.minute_pool,
             (*((self.workers.http_executor,) if self.owns_shared_resources else ()),
              self.long_runtime, *self.history_runtimes, *((self.eligibility, self.input_preloader) if self.owns_shared_resources else ())),
-            self.market_cache,
+            self.workers.market_cache,
             self.budget,
             self.owns_shared_resources,
         )

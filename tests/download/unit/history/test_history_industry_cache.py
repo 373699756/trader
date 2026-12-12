@@ -301,7 +301,7 @@ def test_unreadable_cache_is_explicitly_rejected_and_kept_intact(tmp_path):
 
 def test_existing_schema_without_source_documents_is_rejected_without_upgrade(tmp_path):
     index = _index(tmp_path)
-    index.save("fixture", _FIRST_DATE, _FIRST_DATE, "[]")
+    index.save("fixture", _FIRST_DATE, _FIRST_DATE, "[]", check_before_commit=lambda: None)
     with SqliteSession(index.path) as connection, SqliteTransaction(connection):
         original = tuple(connection.run("SELECT * FROM current_industry_query").require_one())
         connection.run("DROP TABLE industry_source_document")

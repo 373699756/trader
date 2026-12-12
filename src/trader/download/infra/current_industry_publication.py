@@ -14,15 +14,18 @@ from time import monotonic as _monotonic
 from typing import Literal, TypeVar
 from zoneinfo import ZoneInfo
 
+from trader.download.application.prepare_reference import (
+    IndustryDatabaseIncompatibleError,
+    IndustryPublicationExpiredError,
+)
 from trader.download.application.progress_message import ProgressField, ProgressLevel, ProgressMessage, ProgressState, ProgressTask
-from trader.download.domain.security_master import ListedSecurity
-from trader.download.application.prepare_reference import IndustryDatabaseIncompatibleError
 from trader.download.domain.current_industry import (
     CurrentIndustryGap,
     CurrentIndustryMember,
     CurrentIndustryReference,
     CurrentIndustrySnapshot,
 )
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.cninfo_industry import (
     CninfoIndustryChange,
     CninfoIndustryClient,
@@ -100,7 +103,7 @@ class CurrentIndustryPublication:
             cache = CurrentIndustryCache(self.path, self.minimum_rows, sqlite_policy=self.sqlite_policy)
             rows = cache.valid_rows(
                 max(_aware(observed_at), _aware(self.clock())), frozenset(item.code for item in universe),
-                required_start=calendar[0], cancel_requested=self.cancel_requested,
+                required_start=calendar[0], cancel_requested=self.cancel_requested, clock=self.clock,
             )
             self._check()
             if not rows:
@@ -144,32 +147,36 @@ class CurrentIndustryPublication:
         cache = CurrentIndustryCache(self.path, self.minimum_rows, sqlite_policy=self.sqlite_policy)
         previous = feedback.measure("缓存准备/读取", "读取完整发布缓存", lambda: cache.latest(cut))
         self._check()
+        cut = max(cut, _aware(self.clock()))
         if previous is not None:
             payload = _payload(previous)
-            if (
-                payload["universe"] == list(codes)
-                and date.fromisoformat(_text(payload, "requested_from")) <= calendar[0]
-                and date.fromisoformat(_text(payload, "requested_to")) <= day
-                and cut < _timestamp(payload, "refresh_after")
-            ):
-                result = cache.valid_rows(cut, frozenset(codes), required_start=calendar[0], cancel_requested=self.cancel_requested)
-                self._check()
-                feedback.confirmed = len(codes)
-                feedback.publication_reused = len(codes)
-                feedback.emit("当前发布缓存复用", state="完成", details=(
-                    f"当前发布缓存复用 {len(codes)} 股", f"有效分类 {len(result)}股", f"缺分类 {len(codes) - len(result)}股",
-                ))
-                return result
+            refresh_after = _timestamp(payload, "refresh_after")
             reasons = tuple(reason for rejected, reason in (
                 (payload["universe"] != list(codes), "总体变化"),
                 (date.fromisoformat(_text(payload, "requested_from")) > calendar[0], "起始窗口不足"),
                 (date.fromisoformat(_text(payload, "requested_to")) > day, "缓存窗口晚于观察日"),
-                (cut >= _timestamp(payload, "refresh_after"), "超过刷新期限"),
+                (cut >= refresh_after, "超过刷新期限"),
             ) if rejected)
+            if not reasons:
+                result = cache.valid_rows(
+                    cut, frozenset(codes), required_start=calendar[0],
+                    cancel_requested=self.cancel_requested, clock=self.clock,
+                )
+                self._check()
+                cut = max(cut, _aware(self.clock()))
+                if result and cut < refresh_after:
+                    feedback.confirmed = len(codes)
+                    feedback.publication_reused = len(codes)
+                    feedback.emit("当前发布缓存复用", state="完成", details=(
+                        f"当前发布缓存复用 {len(codes)} 股", f"有效分类 {len(result)}股", f"缺分类 {len(codes) - len(result)}股",
+                    ))
+                    return result
+                reasons = ("超过刷新期限" if cut >= refresh_after else "无可用行业发布",)
         else:
             reasons = ("无完整发布",)
         feedback.emit("重新准备行业", details=(f"发布缓存未复用 {'、'.join(reasons)}",))
         taxonomy_document = feedback.measure("缓存准备/读取", "读取分类目录原件", lambda: index.read_source_document(_TAXONOMY_KEY, cut))
+        cut = max(cut, _aware(self.clock()))
         if taxonomy_document is not None and taxonomy_document.requested_to > day:
             raise ValueError("current_industry_source_window_in_future")
         if taxonomy_document is None or cut - taxonomy_document.received_at >= _REFRESH_AGE:
@@ -215,6 +222,7 @@ class CurrentIndustryPublication:
                 key = "cninfo:p_stock2110:" + code
                 cut = max(cut, _aware(self.clock()))
                 document = feedback.measure("缓存准备/读取", "读取个股原件", lambda: index.read_source_document(key, cut), code=code)
+                cut = max(cut, _aware(self.clock()))
                 if document is not None and document.requested_to > day:
                     raise ValueError("current_industry_source_window_in_future")
                 cached = document is not None and document.requested_from <= calendar[0] and cut - document.received_at < _REFRESH_AGE
@@ -259,13 +267,21 @@ class CurrentIndustryPublication:
         self._check()
         if len(rows) < self.minimum_rows:
             raise _IndustryRefreshIncomplete("industry_reference_snapshot_incomplete")
-        completed_at = max(observed_at, _aware(self.clock()), *(document.received_at for document in documents))
+        completed_at = max(cut, _aware(self.clock()), *(document.received_at for document in documents))
+        refresh_after = min(document.received_at for document in documents) + _REFRESH_AGE
+
+        def check_publication() -> None:
+            self._check()
+            if max(completed_at, _aware(self.clock())) >= refresh_after:
+                raise IndustryPublicationExpiredError()
+
+        check_publication()
         payload = {
             "universe": list(codes),
             "requested_from": max(document.requested_from for document in documents[1:]).isoformat(),
             "requested_to": min(document.requested_to for document in documents[1:]).isoformat(),
             "received_at": completed_at.isoformat(),
-            "refresh_after": (min(document.received_at for document in documents) + _REFRESH_AGE).isoformat(),
+            "refresh_after": refresh_after.isoformat(),
             "taxonomy_sha256": taxonomy.response_sha256,
             "taxonomy_received_at": taxonomy_document.received_at.isoformat(),
             "rows": rows,
@@ -273,8 +289,11 @@ class CurrentIndustryPublication:
         }
         encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         query = index.build_query(_SOURCE, day, completed_at.date(), encoded)
-        result = _query_observations(query, as_of=max(completed_at, _aware(self.clock())))
-        feedback.measure("完整发布", "保存完整行业发布", lambda: index.save(_SOURCE, day, completed_at.date(), encoded))
+        result = _query_observations(query, as_of=completed_at)
+        feedback.measure("完整发布", "保存完整行业发布", lambda: index.save(
+            _SOURCE, day, completed_at.date(), encoded, check_before_commit=check_publication,
+        ))
+        check_publication()
         feedback.emit("行业准备完成", state="完成", details=(f"有效分类 {len(rows)}股", f"缺分类 {len(gaps)}股"))
         return result
 
@@ -376,29 +395,35 @@ class CurrentIndustryCache:
     minimum_rows: int = 1
     sqlite_policy: SqliteIoPolicy = field(kw_only=True)
 
-    def load(self, observed_at: datetime) -> tuple[SourceObservation, ...]:
+    def read_reference_rows(self, observed_at: datetime) -> tuple[SourceObservation, ...]:
+        """Read reference rows as of a fixed cut, without enforcing training freshness."""
         query = self.latest(observed_at)
         return _query_observations(query, as_of=observed_at) if query is not None else ()
 
-    def snapshot(self, observed_at: datetime) -> CurrentIndustrySnapshot:
+    def read_fresh_snapshot(self, observed_at: datetime) -> CurrentIndustrySnapshot:
         """Read the latest complete publication, refusing stale or damaged evidence without refresh I/O."""
         snapshot, _rows = self._validated_publication(observed_at, lambda: False)
         return snapshot
 
     def valid_rows(
-        self, observed_at: datetime, codes: frozenset[str], *, required_start: date, cancel_requested: Callable[[], bool],
+        self, observed_at: datetime, codes: frozenset[str], *, required_start: date,
+        cancel_requested: Callable[[], bool], clock: Callable[[], datetime],
     ) -> tuple[SourceObservation, ...]:
+        """Reuse rows only if the publication is still fresh after verifying its original receipts."""
         try:
-            _snapshot, rows = self._validated_publication(observed_at, cancel_requested, required_start=required_start)
+            snapshot, rows = self._validated_publication(observed_at, cancel_requested, required_start=required_start)
         except RuntimeError as exc:
             if cancel_requested():
                 raise HttpCancelled("cninfo_industry_cancelled") from exc
             raise
+        except IndustryPublicationExpiredError:
+            return ()
         except ValueError as exc:
-            if str(exc) in {"current_industry_not_published", "current_industry_publication_expired", "current_industry_window_incomplete"}:
+            if str(exc) in {"current_industry_not_published", "current_industry_window_incomplete"}:
                 return ()
             raise
-        return tuple(row for row in rows if row.subject_key in codes)
+        selected = tuple(row for row in rows if row.subject_key in codes)
+        return selected if _aware(clock()) < snapshot.refresh_after else ()
 
     def _validated_publication(
         self, observed_at: datetime, cancel_requested: Callable[[], bool], *, required_start: date | None = None,
@@ -414,7 +439,7 @@ class CurrentIndustryCache:
         payload = _payload(query)
         received_at, refresh_after = _timestamp(payload, "received_at"), _timestamp(payload, "refresh_after")
         if observed_at >= refresh_after or observed_at - received_at >= _REFRESH_AGE:
-            raise ValueError("current_industry_publication_expired")
+            raise IndustryPublicationExpiredError()
         if required_start is not None and date.fromisoformat(_text(payload, "requested_from")) > required_start:
             raise ValueError("current_industry_window_incomplete")
         return _query_snapshot(query, payload, index, observed_at, cancel_requested), observations

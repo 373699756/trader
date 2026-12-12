@@ -47,9 +47,9 @@ def test_selected_profiles_share_sources_and_budget_but_isolate_models_and_publi
     assert owner.profile_id == ("v2" if "v2" in profiles else profiles[0])
     assert owner.owns_shared_resources
     for other in others:
-        assert owner.market_cache is other.market_cache
-        assert owner.source_lanes is other.source_lanes
-        assert owner.minute_pool is other.minute_pool
+        assert owner.workers.market_cache is other.workers.market_cache
+        assert owner.workers.source_lanes is other.workers.source_lanes
+        assert owner.workers.minute_pool is other.workers.minute_pool
         assert owner.budget is other.budget
         assert owner.market_data.quotes.gateway is other.market_data.quotes.gateway
         assert owner.market_data.research is other.market_data.research
@@ -61,7 +61,7 @@ def test_selected_profiles_share_sources_and_budget_but_isolate_models_and_publi
         assert owner.market_data.references is other.market_data.references
         assert owner.market_data.intraday is other.market_data.intraday
         assert owner.market_data.history is not other.market_data.history
-        assert owner.tomorrow_index is not other.tomorrow_index
+        assert owner.freeze_index is not other.freeze_index
         assert owner.records is not other.records
         assert owner.workers.control_pool is not other.workers.control_pool
         assert owner.workers.company_pool is other.workers.company_pool
@@ -71,6 +71,24 @@ def test_selected_profiles_share_sources_and_budget_but_isolate_models_and_publi
         assert single.settings.market_data.cache_policy.total_bytes == 512 * 1024 * 1024
         assert single.settings.performance_budgets.memory.process_peak_rss_bytes == 3 * 1024**3
     assert not (tmp_path / "data").exists()
+
+
+def test_secondary_publication_timings_reach_every_status_without_sharing_task_traces(tmp_path):
+    system = BuildProfiledSystem(_empty_config(tmp_path), profiles=("v2", "v5"))
+    primary, secondary = (item.scheduler._dependencies for item in system.systems)
+    assert primary.latency is not secondary.latency
+    primary.record_round_latency("round_peer_wait:v2", 123)
+    secondary.record_round_latency("round_profile_ready:v5", 250)
+    secondary.record_round_latency("round_batch_commit", 3)
+    secondary.record_round_latency("round_batch_event", 4)
+    client = system.app.test_client()
+    for profile in ("v2", "v5"):
+        payload = client.get(f"/api/status?profile={profile}").get_json()
+        stages = payload["market_data"]["latency_waterfall"]["stages"]
+        assert stages["round_peer_wait:v2"]["maximum_ms"] == 123
+        assert stages["round_profile_ready:v5"]["maximum_ms"] == 250
+        assert stages["round_batch_commit"]["maximum_ms"] == 3
+        assert stages["round_batch_event"]["maximum_ms"] == 4
 
 
 def test_unowned_system_construction_never_publishes_shared_manual_eligibility(tmp_path, monkeypatch):
@@ -175,7 +193,7 @@ def test_history_binding_capacity_failure_keeps_all_resident_bytes_and_blocks_sc
 
 def test_equal_base_facts_build_once_across_profiles_and_quote_changes_invalidate(tmp_path, monkeypatch):
     system = BuildSystem(_empty_config(tmp_path))
-    cache = system.market_cache
+    cache = system.workers.market_cache
     bars = tuple(
         DailyBar(
             str(day),

@@ -8,6 +8,7 @@ import pytest
 from tests.helpers.recommendation.market_data import NOW, _quote
 from tests.helpers.recommendation.runtime.official_static_population import _fixture, _population, _reader
 from tests.helpers.shared.reference_fixtures import PreparedFixture
+from trader.download.domain.company_document_links import CompanyDocumentLinkSnapshot
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.infra.market_data.observations import SourceObservation
 from trader.recommendation.application.runtime.round_inputs import ProfileRoundInputs, RoundInputs
@@ -231,6 +232,10 @@ def test_company_startup_uses_the_static_cut_before_any_history_initialization(m
     class Evidence:
         def publication_version(self):
             return "fixture-company"
+
+        def read_document_links(self, codes, *, cancel_requested=None):
+            assert tuple(codes) == ("300001", "600002")
+            return CompanyDocumentLinkSnapshot(self.publication_version(), ())
 
         def visit(self, codes, consume, *, cancel_requested=None):
             company_requests.append(tuple(codes))

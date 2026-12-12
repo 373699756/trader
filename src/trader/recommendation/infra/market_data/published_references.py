@@ -1,6 +1,9 @@
 """Fixed startup references with publication identity checks during preload."""
 
+import errno
+import sqlite3
 import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -17,6 +20,8 @@ from trader.recommendation.domain.market.models import Board, ModelIndustryRefer
 from trader.recommendation.domain.market.static import StaticIssuer, StaticMarketReference
 from trader.recommendation.infra.market_data.market_cache_identity import BuildReferenceEpoch
 
+_REFERENCE_RETRY_SECONDS = 30.0
+
 
 @dataclass(frozen=True)
 class ReferencePublicationStatus:
@@ -31,6 +36,21 @@ class ReferenceIdentityReadPort(Protocol):
     def __call__(self, *, cancel_requested: Callable[[], bool] | None = None) -> str | None: ...
 
 
+class ReferencePreloadError(RuntimeError):
+    """No complete startup reference is available for binding the scoring population."""
+
+    def __init__(self, reason: str, *, retryable: bool) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.retryable = retryable
+
+
+@dataclass(frozen=True)
+class _PendingReference:
+    identity: str | None = None
+    retry_at: float | None = None
+
+
 class PublishedReferences:
     def __init__(
         self,
@@ -40,12 +60,14 @@ class PublishedReferences:
         *,
         max_age_seconds: float,
         reserve_bytes: Callable[[int], bool] | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._read = read
         self._read_identity = read_identity
         self._read_industries = read_industries
         self._max_age = max_age_seconds
         self._reserve_bytes = reserve_bytes
+        self._monotonic = monotonic
         self._lock = threading.RLock()
         self._initialization_lock = threading.Lock()
         self._reference: PreparedReference | None = None
@@ -55,41 +77,56 @@ class PublishedReferences:
         self._disk_identity: str | None = None
         self._failure: str | None = "reference_not_loaded"
         self._publication_observation_failure: str | None = None
-        self._initialized = False
+        self._pending: _PendingReference | None = _PendingReference()
 
     def initialize(self) -> None:
         with self._initialization_lock:
-            if self._initialized:
+            pending = self._pending
+            if pending is None or (pending.retry_at is not None and self._monotonic() < pending.retry_at):
                 return
-            try:
-                self._initialize()
-            finally:
-                self._initialized = True
+            self._initialize(pending.identity)
 
-    def _initialize(self) -> None:
+    def require_for_preload(self) -> None:
+        """Do not let a failed read permanently bind empty static or historical inputs."""
+        self.initialize()
+        with self._lock:
+            if self._failure is not None:
+                raise ReferencePreloadError(self._failure, retryable=self._pending is not None)
+
+    def _fail(self, reason: str, pending: _PendingReference | None = None) -> None:
+        with self._lock:
+            self._failure = reason
+            self._pending = pending
+
+    def _publication_changed(self, identity: str | None) -> None:
+        with self._lock:
+            self._disk_identity = identity
+            self._fail("reference_publication_changed")
+
+    def _initialize(self, expected: str | None) -> None:
+        identity = expected
+        # A cold read may race an atomic publication. A delayed retry must
+        # still match the publication seen before the temporary failure.
         for _ in range(3):
             try:
+                identity = self._read_identity()
+                if expected is not None and identity != expected:
+                    self._publication_changed(identity)
+                    return
+                if identity is None:
+                    self._fail("reference_unavailable")
+                    return
                 reference = self._read()
                 if reference is None:
-                    self._failure = "reference_unavailable"
+                    self._fail("reference_unavailable")
                     return
+                if reference.identity != identity:
+                    if expected is not None:
+                        self._publication_changed(reference.identity)
+                        return
+                    continue
                 eligible_codes = frozenset(_admitted_st_codes(reference))
-                static = StaticMarketReference(
-                    tuple(
-                        StaticIssuer(
-                            item.code,
-                            item.name,
-                            Board(item.board),
-                            item.exchange,
-                            item.listed_on,
-                            evidence.status == "ever_st" or "ST" in item.name.upper() or "退" in item.name,
-                            False,
-                        )
-                        for item, evidence in zip(reference.official_universe, reference.st_evidence, strict=True)
-                    ),
-                    reference.identity,
-                    reference.checked_at,
-                )
+                static = _static_reference(reference)
                 rows = (
                     self._read_industries(reference.checked_at)
                     if reference.industry_version and eligible_codes else ()
@@ -98,23 +135,31 @@ class PublishedReferences:
                     continue
                 rows = tuple(row for row in rows if row.subject_key in eligible_codes)
                 industries = {row.subject_key: _industry(row) for row in rows}
-                if self._read_identity() != reference.identity:
+                confirmed = self._read_identity()
+                if confirmed != reference.identity:
+                    if expected is not None:
+                        self._publication_changed(confirmed)
+                        return
                     continue
-            except (OSError, RuntimeError, ValueError, TypeError) as exc:
-                self._failure = f"reference_{type(exc).__name__}"
-                return
-            with self._lock:
                 size_bytes = len(CanonicalJsonBytes((reference, static, industries)))
                 if self._reserve_bytes is not None and not self._reserve_bytes(size_bytes):
-                    self._failure = "reference_preload_capacity"
+                    self._fail("reference_preload_capacity")
                     return
+            except (OSError, RuntimeError, ValueError, TypeError, sqlite3.Error) as exc:
+                retry = None
+                if _temporary_read_error(exc):
+                    retry = _PendingReference(identity, self._monotonic() + _REFERENCE_RETRY_SECONDS)
+                self._fail(f"reference_{type(exc).__name__}", retry)
+                return
+            with self._lock:
                 self._reference, self._static = reference, static
                 self._industries = MappingProxyType(industries)
                 self._industry_source_time = min((row.source_time for row in rows), default=None)
                 self._disk_identity = reference.identity
                 self._failure = None
+                self._pending = None
             return
-        self._failure = "reference_publication_changed"
+        self._fail("reference_publication_changed")
 
     def reference(self) -> PreparedReference | None:
         with self._lock:
@@ -145,9 +190,13 @@ class PublishedReferences:
     def observe_publication(self, cancelled: Callable[[], bool]) -> None:
         if cancelled():
             return
+        with self._lock:
+            # A pending startup attempt owns its own identity reads and retry deadline.
+            if self._pending is not None:
+                return
         try:
             identity = self._read_identity(cancel_requested=cancelled)
-        except (OSError, RuntimeError, ValueError, TypeError) as exc:
+        except (OSError, RuntimeError, ValueError, TypeError, sqlite3.Error) as exc:
             if not cancelled():
                 with self._lock:
                     self._publication_observation_failure = f"reference_observation:{type(exc).__name__}"
@@ -234,6 +283,34 @@ class PublishedReferences:
         return len(self._industries)
 
 
+def _temporary_read_error(exc: Exception) -> bool:
+    if isinstance(exc, OSError):
+        if isinstance(exc, (FileNotFoundError, PermissionError, IsADirectoryError, NotADirectoryError)):
+            return False
+        return exc.errno in {None, errno.EAGAIN, errno.EBUSY, errno.EINTR, errno.EIO, errno.ETIMEDOUT}
+    # The download adapters wrap SQLite errors in ValueError or RuntimeError.
+    cause = exc if isinstance(exc, sqlite3.OperationalError) else exc.__cause__
+    return isinstance(cause, sqlite3.OperationalError) and str(cause) in {
+        "database is locked", "database table is locked", "database schema is locked",
+    }
+
+
+def _static_reference(reference: PreparedReference) -> StaticMarketReference:
+    records = tuple(
+        StaticIssuer(
+            item.code,
+            item.name,
+            Board(item.board),
+            item.exchange,
+            item.listed_on,
+            evidence.status == "ever_st" or "ST" in item.name.upper() or "退" in item.name,
+            False,
+        )
+        for item, evidence in zip(reference.official_universe, reference.st_evidence, strict=True)
+    )
+    return StaticMarketReference(records, reference.identity, reference.checked_at)
+
+
 def _admitted_st_codes(reference: PreparedReference) -> tuple[str, ...]:
     return tuple(
         item.code for item in reference.eligible_universe if "ST" not in item.name.upper() and "退" not in item.name
@@ -261,4 +338,9 @@ def _industry(row: SourceObservation) -> ModelIndustryReference:
     )
 
 
-__all__ = ["PublishedReferences", "ReferencePublicationStatus", "ReferenceIdentityReadPort"]
+__all__ = [
+    "PublishedReferences",
+    "ReferencePublicationStatus",
+    "ReferenceIdentityReadPort",
+    "ReferencePreloadError",
+]

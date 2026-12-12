@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import date
@@ -115,15 +115,31 @@ class HistoryMaintenancePort(Protocol):
     def new_repair_identity(self) -> str: ...
 
 
+@dataclass
+class HistoryRepairTiming:
+    """Single repair pass. Connection, query and decode times are subsets of the two reads."""
+
+    monotonic: Callable[[], float]
+    connection_seconds: float = 0.0
+    query_seconds: float = 0.0
+    decode_seconds: float = 0.0
+    recheck_read_seconds: float = 0.0
+    qualification_seconds: float = 0.0
+    persistence_seconds: float = 0.0
+
+
 class HistoryPriceBatchPort(Protocol):
     def replay_repairs(self, codes: frozenset[str]) -> None: ...
     def download_tencent(self) -> None: ...
     def prepare_retry_pass(self) -> None: ...
     def reserve_repair(self, code: str, dates: tuple[date, ...], batch: str) -> bool: ...
     def repair_source(self, code: str, sequence: int) -> str: ...
-    def read_prices(self, code: str, dates: tuple[date, ...]) -> tuple[BaoStockDailyCell, ...]: ...
+    def read_prices(
+        self, code: str, dates: tuple[date, ...], timing: HistoryRepairTiming,
+    ) -> tuple[BaoStockDailyCell, ...]: ...
     def replace_repair(
         self, security: ListedSecurity, dates: tuple[date, ...], incoming: PublishedHistoryWindow, sequence: int,
+        timing: HistoryRepairTiming,
     ) -> None: ...
     def fail_repair(self, code: str, batch: str, reason: str) -> None: ...
     def publication_activity(self) -> AbstractContextManager[None]: ...
@@ -158,6 +174,7 @@ __all__ = [
     "HistoryMaintenancePort",
     "HistoryPriceBatchPort",
     "HistoryPriceWorkPort",
+    "HistoryRepairTiming",
     "HistoryReviewDeferredError",
     "HistoryReviewBusyError",
     "HistoryReviewPreparation",

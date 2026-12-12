@@ -37,7 +37,9 @@ from trader.download.infra.company_material_index import SQLiteCompanyMaterialIn
 from trader.download.infra.company_normalized_index import SQLiteCompanyNormalizedIndex
 from trader.download.infra.company_sync_inputs import SQLiteCompanySyncInputs
 from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
-from trader.download.infra.company_sync_runtime import CompanySyncRuntime
+from trader.download.infra.company_sync_runtime import (
+    CompanySyncPolicies, CompanySyncRuntime, CompanySyncSources, CompanySyncDatabases,
+)
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession
@@ -80,18 +82,11 @@ def _inputs(tmp_path: Path, *, latest: bool = False):
     inputs = SQLiteCompanySyncInputs(paths.company_sources, sqlite_policy=sqlite_policy)
     source = _UnusedSource()
     runtime = CompanySyncRuntime(
-        normalized,
-        facts,
-        material,
-        journal,
-        inputs,
-        event_policy=policy,
-        sqlite_policy=sqlite_policy,
-        read_document=documents.read,
-        financial_source=source,
-        ratio_source=source,
-        annual_source=source,
-        official_source=source,
+        CompanySyncDatabases(normalized, facts, material, journal, inputs),
+        sources=CompanySyncSources(
+            financial=source, ratio=source, annual=source, official=source, read_document=documents.read,
+        ),
+        policies=CompanySyncPolicies(event_policy=policy, sqlite_policy=sqlite_policy),
     )
     runtime.initialize(_CODES, _CUTOFF)
     scope = CompanySyncRoundScope(_CODES, _CUTOFF)

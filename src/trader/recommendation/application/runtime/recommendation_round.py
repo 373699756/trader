@@ -79,6 +79,7 @@ class RecommendationRounds:
         self._running: set[str] = set()
         self._staged: dict[str, PreparedCurrentPair] = {}
         self._publication: UnifiedProfiledPublishResult | None = None
+        self._commit_started: float | None = None
         self._cancelled = False
         self._inputs_pending = False
         self._scoring_inputs_changed = False
@@ -133,6 +134,7 @@ class RecommendationRounds:
                 self._scoring_inputs_changed = False
                 self._staged.clear()
                 self._publication = None
+                self._commit_started = None
                 sequence = self._sequence
                 self._inputs = RoundInputs(tuple(self._profiles), lambda: self.remaining_seconds(sequence))
             if self._cancelled or profile not in self._pending:
@@ -253,7 +255,10 @@ class RecommendationRounds:
         with self._condition:
             return self._matches_locked(sequence) and self._wait_for_collection_locked(profile, sequence, self._collecting)
 
-    def stage(self, profile: str, sequence: int, pair: PreparedCurrentPair) -> UnifiedPairedPublishResult:
+    def stage(
+        self, profile: str, sequence: int, pair: PreparedCurrentPair, *,
+        record_duration: Callable[[str, float], None] | None = None,
+    ) -> UnifiedPairedPublishResult:
         with self._condition:
             if (
                 pair.profile != profile
@@ -262,18 +267,27 @@ class RecommendationRounds:
                 or not self._matches_locked(sequence)
             ):
                 return UnifiedPairedPublishResult(False, "round_cancelled")
+            admission = self._current_admission
+            assert admission is not None
+            ready_at = self._monotonic()
             self._staged[profile] = pair
+            self._condition.notify_all()
             try:
                 if len(self._staged) == len(self._profiles):
-                    self._commit_locked(sequence)
+                    self._commit_locked(sequence, record_duration)
+                while self._publication is None and self._matches_locked(sequence):
+                    remaining = self._remaining_locked()
+                    if remaining <= 0.0:
+                        self._cancel_locked("timeout")
+                        break
+                    self._condition.wait(remaining)
             finally:
-                self._condition.notify_all()
-            while self._publication is None and self._matches_locked(sequence):
-                remaining = self._remaining_locked()
-                if remaining <= 0.0:
-                    self._cancel_locked("timeout")
-                    break
-                self._condition.wait(remaining)
+                if record_duration is not None:
+                    wait_end = self._commit_started if self._commit_started is not None else self._revoked_at
+                    if wait_end is None:
+                        wait_end = self._monotonic()
+                    record_duration(f"round_profile_ready:{profile}", (ready_at - admission.started_monotonic) * 1000)
+                    record_duration(f"round_peer_wait:{profile}", (wait_end - ready_at) * 1000)
             publication = self._publication
             if publication is None or not publication.accepted:
                 return UnifiedPairedPublishResult(
@@ -284,26 +298,35 @@ class RecommendationRounds:
                 return UnifiedPairedPublishResult(False, "profile_publication_missing")
             return UnifiedPairedPublishResult(True, publication.reason, events)
 
-    def _commit_locked(self, sequence: int) -> None:
+    def _commit_locked(self, sequence: int, record_duration: Callable[[str, float], None] | None) -> None:
         if not self._matches_locked(sequence) or self._remaining_locked() <= 0.0:
             self._cancel_locked("timeout")
             return
         pairs = tuple(self._staged[profile] for profile in self._profiles)
+        self._commit_started = self._monotonic()
         try:
             publication = self._publish_batch(pairs, lambda: self._remaining_locked() > 0.0)
+            self._publication = publication
+            self._outcome = "published" if publication.accepted else publication.reason
         except BaseException:
             # Release staged peers before propagating the original failure to
             # the worker's diagnostics. Notifications after commit are separate.
             self._publication = UnifiedProfiledPublishResult(False, "round_publication_failed")
             self._cancel_locked("round_publication_failed")
             raise
-        self._publication = publication
-        self._outcome = "published" if publication.accepted else publication.reason
+        finally:
+            if record_duration is not None:
+                record_duration("round_batch_commit", (self._monotonic() - self._commit_started) * 1000)
         if (
             publication.accepted and self._publish_batch_event is not None
             and (publication.head_gaps or any(items for _, items in publication.events))
         ):
-            self._publish_batch_event(sequence, publication.events, publication.head_gaps)
+            started = self._monotonic()
+            try:
+                self._publish_batch_event(sequence, publication.events, publication.head_gaps)
+            finally:
+                if record_duration is not None:
+                    record_duration("round_batch_event", (self._monotonic() - started) * 1000)
 
     def _wait_for_collection_locked(self, profile: str, sequence: int, remaining_profiles: set[str]) -> bool:
         remaining_profiles.discard(profile)

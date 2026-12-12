@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
@@ -17,7 +18,7 @@ from trader.download.infra.current_industry_publication import CurrentIndustryCa
 from trader.download.infra.industry_query_index import SQLiteIndustryQueryIndex
 from trader.infra.http_contracts import HttpCancelled, HttpResponse, HttpTimeout
 from trader.infra.http_transport import RequestsHttpTransport
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SqliteConnection, SqliteSession, SqliteTransaction
 from trader.recommendation.domain.market.models import ModelIndustryReference
 
 _AT = datetime(2026, 11, 6, 12, tzinfo=ZoneInfo("Asia/Shanghai"))
@@ -97,7 +98,7 @@ def test_current_industry_follows_taxonomy_parent_and_retains_original_evidence(
     assert len(row.payload_hash) == 64
     assert [endpoint for endpoint, _code, _query in calls] == ["p_public0002", "p_stock2110"]
     cache = CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy)
-    assert cache.load(_AT) == rows
+    assert cache.read_reference_rows(_AT) == rows
     index = SQLiteIndustryQueryIndex(source.path, "cninfo_industry_queries", sqlite_policy=source.sqlite_policy)
     document = index.read_source_document("cninfo:p_stock2110:600001", _AT)
     assert document is not None and hashlib.sha256(document.content).hexdigest() == row.payload_hash
@@ -114,6 +115,87 @@ def test_seven_day_reuse_preserves_source_age_and_refreshes_when_due(fixture):
     assert len(calls) == 4
     assert refreshed[0].received_at == now[0]
     assert refreshed[0].data_version != first[0].data_version
+
+
+@pytest.mark.parametrize("refresh_failed", (False, True))
+def test_expiry_while_verifying_receipts_prevents_reuse_even_after_refresh_failure(fixture, monkeypatch, refresh_failed):
+    source, now, calls, outcomes = fixture
+    old = _fetch(source)
+    deadline = _AT + timedelta(days=7)
+    now[0] = deadline - timedelta(seconds=1)
+    reads = SQLiteIndustryQueryIndex.iter_source_documents
+    messages = []
+
+    def expire_during_read(index, *args, **kwargs):
+        for receipt in reads(index, *args, **kwargs):
+            now[0] = deadline
+            yield receipt
+
+    monkeypatch.setattr(SQLiteIndustryQueryIndex, "iter_source_documents", expire_during_read)
+    source = replace(source, report=messages.append)
+    calls.clear()
+    if refresh_failed:
+        outcomes["600002"] = HttpTimeout("fixture")
+        with pytest.raises(HttpTimeout):
+            _fetch(source, now[0], codes=("600001", "600002"))
+        assert not any(message.state == "完成" for message in messages)
+    else:
+        rows = _fetch(source, now[0])
+        assert rows != old and rows[0].received_at == deadline
+        assert [endpoint for endpoint, _code, _query in calls] == ["p_public0002", "p_stock2110"]
+    assert now[0] == deadline
+    assert not any(
+        "当前发布缓存复用" in field.text or "沿用有效行业发布" in field.text
+        for message in messages for field in message.fields
+    )
+
+
+@pytest.mark.parametrize("expire_at", ("original_saved", "publication_written", "publication_committed"))
+def test_expiry_during_publication_keeps_originals_and_never_reports_success(fixture, monkeypatch, expire_at):
+    source, now, calls, _outcomes = fixture
+    _fetch(source)
+    deadline = _AT + timedelta(days=7)
+    now[0] = deadline - timedelta(seconds=2)
+    previous = _fetch(source, now[0], codes=("600001", "600002"))
+    now[0] += timedelta(seconds=1)
+    codes = ("600001", "600002", "600003")
+    messages = []
+    run = SqliteConnection.run
+    save = SQLiteIndustryQueryIndex.save
+
+    def report(message):
+        messages.append(message)
+        if expire_at == "original_saved" and message.fields[0].text == "操作 个股原件保存完成":
+            now[0] = deadline
+
+    def write(connection, sql, parameters=()):
+        result = run(connection, sql, parameters)
+        if sql.startswith("INSERT OR REPLACE INTO current_industry_query"):
+            assert connection.in_transaction
+            assert expire_at != "original_saved"
+            if expire_at == "publication_written":
+                now[0] = deadline
+        return result
+
+    def commit(index, *args, **kwargs):
+        save(index, *args, **kwargs)
+        if expire_at == "publication_committed":
+            now[0] = deadline
+
+    with monkeypatch.context() as patch:
+        patch.setattr(SqliteConnection, "run", write)
+        patch.setattr(SQLiteIndustryQueryIndex, "save", commit)
+        with pytest.raises(ValueError, match="current_industry_publication_expired"):
+            _fetch(replace(source, report=report), now[0], codes=codes)
+    assert now[0] == deadline and not any(message.state == "完成" for message in messages)
+    cache = CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy)
+    if expire_at != "publication_committed":
+        assert cache.read_reference_rows(now[0]) == previous
+    with pytest.raises(ValueError, match="current_industry_publication_expired"):
+        cache.read_fresh_snapshot(now[0])
+    calls.clear()
+    assert len(_fetch(source, now[0], codes=codes)) == len(codes)
+    assert [(endpoint, code) for endpoint, code, _query in calls] == [("p_public0002", ""), ("p_stock2110", "600001")]
 
 
 def test_same_day_population_addition_only_fetches_new_security(fixture):
@@ -154,7 +236,7 @@ def test_empty_response_is_cached_but_never_published_as_a_classification(fixtur
     with pytest.raises(ValueError, match="incomplete"):
         _fetch(source)
     assert calls == []
-    assert CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy).load(_AT) == ()
+    assert CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy).read_reference_rows(_AT) == ()
 
 
 def test_failed_refresh_keeps_previous_publication_and_finished_code_documents(fixture):
@@ -164,7 +246,7 @@ def test_failed_refresh_keeps_previous_publication_and_finished_code_documents(f
     outcomes["600002"] = HttpTimeout("fixture")
     with pytest.raises(HttpTimeout):
         _fetch(source, now[0], codes=("600001", "600002"))
-    assert CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy).load(now[0]) == before
+    assert CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy).read_reference_rows(now[0]) == before
     outcomes.clear()
     calls.clear()
     _fetch(source, now[0], codes=("600001", "600002"))
@@ -176,13 +258,16 @@ def test_new_stock_refresh_failure_reuses_only_still_eligible_industries_with_or
     source, now, calls, outcomes = fixture
     old = _fetch(source, codes=("600001", "600002"))
     cache = CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy)
-    before = cache.snapshot(_AT)
+    before = cache.read_fresh_snapshot(_AT)
     now[0] += timedelta(hours=1)
     outcomes["600003"] = outcome
     result = _fetch(source, now[0], codes=("600002", "600003"))
     assert result == (old[1],)
-    assert cache.snapshot(now[0]) == before
-    assert cache.valid_rows(now[0], frozenset(("600002", "600003")), required_start=_START, cancel_requested=lambda: False) == result
+    assert cache.read_fresh_snapshot(now[0]) == before
+    assert cache.valid_rows(
+        now[0], frozenset(("600002", "600003")), required_start=_START,
+        cancel_requested=lambda: False, clock=source.clock,
+    ) == result
     calls.clear()
     outcomes.clear()
     recovered = _fetch(source, now[0], codes=("600002", "600003"))
@@ -248,8 +333,8 @@ def test_late_received_time_is_preserved_instead_of_replaced_by_query_start(fixt
     now[0] += timedelta(seconds=8)
     result = _fetch(source)
     assert result[0].received_at == now[0]
-    assert CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy).load(_AT) == ()
-    assert CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy).load(now[0]) == result
+    assert CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy).read_reference_rows(_AT) == ()
+    assert CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy).read_reference_rows(now[0]) == result
 
 
 def test_current_refresh_does_not_write_history_queries(fixture):
@@ -275,7 +360,7 @@ def test_corrupt_current_query_is_rejected_without_removing_source_material(fixt
     _fetch(source)
     with SqliteSession(source.path) as connection, SqliteTransaction(connection):
         connection.run("UPDATE current_industry_query SET members_json='[]'")
-    assert CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy).load(_AT) == ()
+    assert CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy).read_reference_rows(_AT) == ()
     with SqliteSession(source.path) as connection:
         assert connection.run("SELECT COUNT(*) FROM industry_source_document").require_one()[0] == 2
 
@@ -286,9 +371,10 @@ def test_old_four_column_current_payload_is_explicitly_incompatible(fixture):
     source, _now, _calls, _outcomes = fixture
     _fetch(source)
     index = SQLiteIndustryQueryIndex(source.path, "cninfo_industry_queries", "current_industry_query", sqlite_policy=source.sqlite_policy)
-    index.save("cninfo_industry", _AT.date(), _AT.date(), json.dumps([["600001", "2024-09-30", "J66", "证监会行业分类"]]))
+    payload = json.dumps([["600001", "2024-09-30", "J66", "证监会行业分类"]])
+    index.save("cninfo_industry", _AT.date(), _AT.date(), payload, check_before_commit=lambda: None)
     with pytest.raises(CurrentIndustryDatabaseIncompatibleError):
-        CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy).load(_AT)
+        CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy).read_reference_rows(_AT)
 
 
 @pytest.mark.parametrize("invalid", ("refresh_after", "late_row", "late_taxonomy"))
@@ -305,8 +391,9 @@ def test_current_codec_rejects_corrupt_publication_time_metadata(fixture, invali
         payload["rows"][0]["received_at"] = (_AT + timedelta(seconds=1)).isoformat()
     else:
         payload["taxonomy_received_at"] = (_AT + timedelta(seconds=1)).isoformat()
-    index.save("cninfo_industry", _AT.date(), _AT.date(), json.dumps(payload))
-    assert CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy).load(_AT + timedelta(seconds=2)) == ()
+    index.save("cninfo_industry", _AT.date(), _AT.date(), json.dumps(payload), check_before_commit=lambda: None)
+    cache = CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy)
+    assert cache.read_reference_rows(_AT + timedelta(seconds=2)) == ()
 
 
 def test_old_model_industry_identity_is_not_accepted_as_current_capco():
@@ -358,7 +445,7 @@ def test_cancellation_retains_completed_originals_without_publishing_or_requeryi
     index = SQLiteIndustryQueryIndex(source.path, "cninfo_industry_queries", sqlite_policy=source.sqlite_policy)
     assert index.read_source_document("cninfo:p_stock2110:600001", _AT) is not None
     assert index.read_source_document("cninfo:p_stock2110:600002", _AT) is None
-    assert CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy).load(_AT) == ()
+    assert CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy).read_reference_rows(_AT) == ()
     calls.clear()
     assert len(_fetch(source, codes=("600001", "600002"))) == 2
     assert [(endpoint, code) for endpoint, code, _query in calls] == [("p_stock2110", "600002")]
@@ -387,7 +474,7 @@ def test_failed_batch_is_not_retried_or_reported_complete_by_final_flush(fixture
     assert not any(message.state == "完成" for message in progress)
     index = SQLiteIndustryQueryIndex(source.path, "cninfo_industry_queries", sqlite_policy=source.sqlite_policy)
     assert index.read_source_document("cninfo:p_stock2110:600001", _AT) is None
-    assert CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy).load(_AT) == ()
+    assert CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy).read_reference_rows(_AT) == ()
 
 
 def test_default_publication_keeps_single_stock_commits_until_candidate_is_accepted(fixture, monkeypatch):
@@ -474,7 +561,7 @@ def test_cancellation_during_publication_cache_read_never_reports_industry_compl
     with pytest.raises(HttpCancelled):
         _fetch(source)
     assert calls == [] and not any(message.state == "完成" for message in messages)
-    assert CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy).load(_AT) == before
+    assert CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy).read_reference_rows(_AT) == before
 
 
 def test_waiting_feedback_names_current_stock_without_confirming_uncommitted_original(fixture, monkeypatch):

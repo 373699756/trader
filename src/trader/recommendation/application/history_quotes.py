@@ -8,12 +8,17 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from datetime import time as wall_time
 from typing import Protocol
 
 from trader.infra.shutdown import ShutdownDeadline, ShutdownStep
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import FreezeHistoryReader
 from trader.recommendation.domain.market.models import MarketQuote
-from trader.recommendation.domain.market.quote_freshness import QuoteFreshnessAgeSeconds, QuoteSessionTimes
+from trader.recommendation.domain.market.quote_freshness import (
+    QuoteFreshnessAgeSeconds,
+    QuoteSessionTimes,
+    QuoteSnapshotTime,
+)
 from trader.recommendation.domain.publication.freeze_identity import VisibleScoredSeats
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.application.runtime.schedule import SHANGHAI
@@ -52,6 +57,12 @@ class HistoryQuoteSource(Protocol):
 class _Watch:
     months: tuple[HistoryQuoteMonth, ...]
     expires: float
+
+
+@dataclass(frozen=True)
+class _QuoteWindow:
+    market_day: date
+    snapshot_at: datetime | None
 
 
 @dataclass
@@ -171,23 +182,15 @@ class HistoryQuotes:
         if not codes:
             return
         now = self._now().astimezone(SHANGHAI)
-        calendar = self._open_dates()
-        eligible_dates = [day for day in calendar if day <= now.date()]
-        if not eligible_dates:
-            raise ValueError("history trading calendar unavailable")
-        minute = now.hour * 60 + now.minute
-        trading = now.date() in calendar and (
-            self._sessions.morning_open <= minute < self._sessions.morning_close
-            or self._sessions.afternoon_open <= minute < self._sessions.afternoon_close
-        )
-        market_day = max(eligible_dates)
-        if market_day == now.date() and minute < self._sessions.morning_open:
-            market_day = max(day for day in calendar if day < now.date())
-        if self._stop.is_set():
+        window = self._quote_window(now)
+        if window is None or self._stop.is_set():
             return
         with self._lock:
-            due_codes = tuple(sorted(code for code in codes if self._due.get(code, 0) <= self._monotonic()
-                                     and (trading or not self._rest_valid(self._quotes.get(code), now, market_day))))
+            due_codes = tuple(sorted(
+                code for code in codes
+                if self._due.get(code, 0) <= self._monotonic()
+                and (window.snapshot_at is None or not self._valid(self._quotes.get(code), now, window))
+            ))
             for code in due_codes:
                 self._due[code] = self._monotonic() + self.settings.interval_seconds
         if not due_codes:
@@ -203,7 +206,7 @@ class HistoryQuotes:
                 previous = self._quotes.get(quote.code)
                 if (quote.code in codes and quote.price is not None and math.isfinite(quote.price) and quote.price > 0
                         and quote.source_time.utcoffset() is not None and quote.source_time <= completed
-                        and quote.source_time.astimezone(SHANGHAI).date() == market_day
+                        and quote.source_time.astimezone(SHANGHAI).date() == window.market_day
                         and (previous is None or quote.source_time >= previous.source_time)):
                     self._quotes[quote.code] = quote
 
@@ -230,20 +233,29 @@ class HistoryQuotes:
         self._month_scans.pop(month, None)
         return frozenset(scan.codes)
 
-    def _rest_valid(self, quote: MarketQuote | None, now: datetime, market_day: date) -> bool:
-        if quote is None or quote.source_time.astimezone(SHANGHAI).date() != market_day:
-            return False
+    def _quote_window(self, now: datetime) -> _QuoteWindow | None:
+        market_day = max((day for day in self._open_dates() if day <= now.date()), default=None)
+        if market_day is None:
+            raise ValueError("history trading calendar unavailable")
         if market_day != now.date():
-            return quote.source_time.astimezone(SHANGHAI).hour >= 15
+            return _QuoteWindow(market_day, datetime.combine(market_day, wall_time(15), SHANGHAI))
+        if now.hour * 60 + now.minute < self._sessions.morning_open:
+            return None
+        return _QuoteWindow(market_day, QuoteSnapshotTime(now, sessions=self._sessions))
+
+    def _valid(self, quote: MarketQuote | None, now: datetime, window: _QuoteWindow) -> bool:
+        if quote is None or quote.source_time.utcoffset() is None or quote.source_time > now:
+            return False
+        if quote.source_time.astimezone(SHANGHAI).date() != window.market_day:
+            return False
+        if window.snapshot_at is not None:
+            return quote.source_time >= window.snapshot_at
         return QuoteFreshnessAgeSeconds(quote.source_time, now, sessions=self._sessions) <= self.settings.max_age_seconds
 
     def quote_status(self, quote: MarketQuote, now: datetime) -> str:
         try:
-            calendar = self._open_dates()
+            now = now.astimezone(SHANGHAI)
+            window = self._quote_window(now)
         except (OSError, RuntimeError, ValueError):
             return "retained"
-        days = [day for day in calendar if day <= now.date()]
-        if not days:
-            return "retained"
-        day = max(days)
-        return "live" if self._rest_valid(quote, now, day) else "retained"
+        return "live" if window is not None and self._valid(quote, now, window) else "retained"

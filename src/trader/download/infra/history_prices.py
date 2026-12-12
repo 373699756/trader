@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Literal, cast
 
 from trader.download.domain.baostock_daily import BaoStockCellStatus
+from trader.download.application.history_ports import HistoryRepairTiming
 from trader.download.domain.security_master import ListingBoard
 from trader.download.domain.history_control import HistorySnapshotPartition
 from trader.download.domain.history_revision import HistoryRevision, HistoryTrainingPoint, HistoryTrainingRow
@@ -514,14 +515,19 @@ class HistoryPricePartition:
 
     def read_price_keys(
         self, keys: tuple[tuple[str, date], ...], sequence: int, *, retry_locks: bool = True,
+        timing: HistoryRepairTiming | None = None,
     ) -> tuple[HistoryRevision, ...]:
         """Read a bounded stock batch through exact observation/record keys on one connection."""
         result: list[HistoryRevision] = []
+        started = timing.monotonic() if timing else 0.0
         with (
             closing(self._read_connection() if retry_locks else self._read_connection(retry_locks=False)) as connection,
             self._activity.watch(connection) if self._activity else nullcontext(),
         ):
             self._require_metadata(connection)
+            if timing:
+                timing.connection_seconds += timing.monotonic() - started
+                started = timing.monotonic()
             present_codes: set[str] = set()
             for code in sorted({code for code, _day in keys}):
                 if (
@@ -535,6 +541,8 @@ class HistoryPricePartition:
             # Interrupted first builds usually leave whole stocks unwritten. One
             # compact index lookup avoids thousands of scattered date-key misses.
             readable = tuple(key for key in keys if key[0] in present_codes)
+            if timing:
+                timing.query_seconds += timing.monotonic() - started
             for start in range(0, len(readable), 200):
                 if self._activity is not None:
                     self._activity.tick()
@@ -550,12 +558,19 @@ class HistoryPricePartition:
                     "SELECT o.revision_id FROM daily_price_observation o WHERE o.trade_date=k.day AND o.code=k.code "
                     "AND o.sync_sequence<=? ORDER BY o.sync_sequence DESC LIMIT 1)"
                 )
-                result.extend(
-                    _decode_row(tuple(row))
-                    for row in connection.run(
-                        sql, (*tuple(value for code, day in batch for value in (code, EncodeDate(day))), sequence)
-                    )
+                started = timing.monotonic() if timing else 0.0
+                cursor = connection.run(
+                    sql, (*tuple(value for code, day in batch for value in (code, EncodeDate(day))), sequence)
                 )
+                if timing is None:
+                    result.extend(_decode_row(tuple(row)) for row in cursor)
+                    continue
+                # One revision per requested key, bounded by the 200-key batch.
+                rows = cursor.fetchall()
+                timing.query_seconds += timing.monotonic() - started
+                started = timing.monotonic()
+                result.extend(_decode_row(tuple(row)) for row in rows)
+                timing.decode_seconds += timing.monotonic() - started
         return tuple(result)
 
     def save_revisions(self, revisions: Iterable[HistoryRevision]) -> None:

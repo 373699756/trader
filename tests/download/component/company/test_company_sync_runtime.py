@@ -25,7 +25,9 @@ from trader.download.infra.company_normalized_index import SQLiteCompanyNormaliz
 from trader.download.infra.company_sync_inputs import CompanyRecoveredInput, SQLiteCompanySyncInputs
 from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
 from trader.download.infra import company_sync_runtime
-from trader.download.infra.company_sync_runtime import CompanySyncRuntime, _FieldProducer
+from trader.download.infra.company_sync_runtime import (
+    CompanySyncObservers, CompanySyncPolicies, CompanySyncRuntime, CompanySyncSources, CompanySyncDatabases, _FieldProducer,
+)
 from trader.download.infra.company_sync_producers import CompanyAnnouncementProducer
 from trader.infra.http_contracts import HttpRequest, HttpResponse
 from trader.infra.http_transport import RequestsHttpTransport
@@ -82,10 +84,16 @@ def _runtime(tmp_path, *, observe_scope=None, financial_revision_proofs=()):
         observe=journal.observe_attempt, execute_request=execute,
     )
     source = _Sources(transport)
-    runtime = CompanySyncRuntime(normalized, facts, material, journal, inputs, event_policy=event_policy, sqlite_policy=policy,
-        read_document=documents.read, financial_source=source, ratio_source=source, annual_source=source,
-        official_source=source, observe_scope=observe_scope,
-        financial_revision_proofs=financial_revision_proofs)
+    runtime = CompanySyncRuntime(
+        CompanySyncDatabases(normalized, facts, material, journal, inputs),
+        sources=CompanySyncSources(
+            financial=source, ratio=source, annual=source, official=source, read_document=documents.read,
+        ),
+        policies=CompanySyncPolicies(
+            event_policy=event_policy, sqlite_policy=policy, financial_revision_proofs=financial_revision_proofs,
+        ),
+        observers=CompanySyncObservers(scope=observe_scope),
+    )
     return runtime, reader, transport, physical
 
 

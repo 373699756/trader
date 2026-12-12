@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
-
 import time
 from collections.abc import Callable
 from concurrent.futures import CancelledError
@@ -16,9 +14,10 @@ from zoneinfo import ZoneInfo
 from trader.infra.settings import RuntimeSettings
 from trader.infra.shutdown import ShutdownStep
 from trader.infra.signal_cancellation import ManualCancellation, ManualCancellationScope
+from trader.infra.sqlite_policy import SqliteIoPolicy
 from trader.infra.workers import ManagedWorkerExecutor, WorkerFutureExecutor
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.training.application.resources import TrainingFanoutSettings, TrainingMemoryAdmission, TrainingSampleSettings
 from trader.training.application.selected_training import SelectedD25IndustryUnavailable, SelectedProfileResult, SelectedTrainingOutcome, SelectedTrainingPort, SelectedTrainingRun, TrainSelectedProfiles, TrainingLocations
 from trader.training.entrypoints.profile_training import (
@@ -64,7 +63,8 @@ def RunSelectedTraining(
     cpu_budget: TrainingCpuBudget,
     fanout_settings: TrainingFanoutSettings,
     sample_settings: TrainingSampleSettings,
-    paths: TrainingLocations, sqlite_policy: SqliteIoPolicy,
+    paths: TrainingLocations,
+    sqlite_policy: SqliteIoPolicy,
     prepare_training: Callable[[SelectedTrainingRequest], SelectedTrainingPort[SelectedProfileResult]],
     load_expectation: Callable[[TrainedProfileContract, datetime], HistoryTrainingExpectation],
     memory_capacity_bytes: int | None = None,
@@ -73,346 +73,413 @@ def RunSelectedTraining(
     report_output: TrainingReportOutput | None = None,
     strategy: Strategy | None = None,
 ) -> int:
+    started = time.monotonic()
+    layout = ReadTrainingProgressLayout() if terminal_columns is None else TrainingProgressLayout(terminal_columns)
+    command = TrainingProgressPrinter(command_label="train", started_at=started_at, layout=layout)
+    reports = TrainingReportOutput() if report_output is None else report_output
+    progress = _ProfileProgress(profiles, reports)
+    measurements: TrainingExecutionMeasurements | None = None
+    run: SelectedTrainingRun[SelectedProfileResult] | None = None
+    training_code: int | None = None
+    interrupted = True
     with ManualCancellation(timeout_seconds=runtime.pipeline.shutdown_timeout_seconds) as cancelled:
-        return _run_selected_training(
-            runtime,
-            profiles,
-            executor,
-            memory_admission,
-            paths,
-            cancelled,
-            cpu_budget=cpu_budget,
-            fanout_settings=fanout_settings,
-            sample_settings=sample_settings,
-            sqlite_policy=sqlite_policy,
-            prepare_training=prepare_training,
-            load_expectation=load_expectation,
-            memory_capacity_bytes=memory_capacity_bytes,
-            started_at=started_at,
-            terminal_columns=terminal_columns,
-            report_output=TrainingReportOutput() if report_output is None else report_output,
-            strategy=strategy,
+        try:
+            _report_resources(command, profiles, cpu_budget, memory_capacity_bytes, fanout_settings)
+            measurements = TrainingExecutionMeasurements(profiles, time.monotonic)
+            if strategy is not Strategy.TOMORROW:
+                executor.start()
+            with ExitStack() as scope:
+                progress.open(scope, command, cancelled)
+                request = SelectedTrainingRequest(
+                    runtime, profiles, progress.channels(cancelled), cancelled.is_set, memory_admission, paths,
+                    progress.report_outcome, cpu_budget=cpu_budget, fanout_settings=fanout_settings,
+                    sample_settings=sample_settings, measurements=measurements,
+                    memory_capacity_bytes=memory_capacity_bytes, begin_shutdown=cancelled.shutdown_deadline,
+                    strategy=strategy,
+                )
+                run = TrainSelectedProfiles(prepare_training(request), WorkerFutureExecutor(executor))
+                _report_tomorrow(command, run.tomorrow_probability)
+                # Preserve the actual training result if a heartbeat fails on context exit.
+                training_code = _training_code(run, cancelled)
+            training_code = None
+            codes = _emit_profiles(progress, run, request, sqlite_policy, load_expectation)
+            code = 130 if cancelled.is_set() or 130 in codes else int(
+                any(not head.result.ready for head in run.tomorrow_probability) or any(codes)
+            )
+            summary = _project_run(run, request, codes)
+            interrupted = False
+        except (KeyboardInterrupt, InterruptedError, CancelledError) as exc:
+            cancelled.set()
+            code = 130
+            summary = _interrupted_summary(profiles, measurements, type(exc).__name__)
+        except (OSError, RuntimeError, ValueError) as exc:
+            code = 130 if cancelled.is_set() else 1
+            summary = _failure_summary(profiles, measurements, exc, command, strategy, cancelled.is_set())
+        finally:
+            shutdown, shutdown_error = _stop_executor(executor, cancelled)
+        if interrupted:
+            progress.complete_partial_reports(run, summary)
+        return _finish_command(
+            summary, code, training_code, started, progress, command, cancelled, shutdown, shutdown_error,
         )
 
 
-def _run_selected_training(
-    runtime: RuntimeSettings,
+def _report_resources(
+    command: TrainingProgressPrinter,
     profiles: tuple[ScoringProfileId, ...],
-    executor: ManagedWorkerExecutor,
-    memory_admission: TrainingMemoryAdmission,
-    paths: TrainingLocations,
-    cancelled: ManualCancellationScope, *, cpu_budget: TrainingCpuBudget, fanout_settings: TrainingFanoutSettings,
-    sample_settings: TrainingSampleSettings, sqlite_policy: SqliteIoPolicy,
-    prepare_training: Callable[[SelectedTrainingRequest], SelectedTrainingPort[SelectedProfileResult]],
-    load_expectation: Callable[[TrainedProfileContract, datetime], HistoryTrainingExpectation],
-    memory_capacity_bytes: int | None = None,
-    started_at: float | None = None,
-    terminal_columns: int | None = None,
-    report_output: TrainingReportOutput,
-    strategy: Strategy | None,
-) -> int:
-    started = time.monotonic()
-    measurements: TrainingExecutionMeasurements | None = None
-    summary: dict[str, object]
-    run: SelectedTrainingRun[SelectedProfileResult] | None = None
-    returned_training_code: int | None = None
-    progress_closed = False
-    observed_outcomes: list[SelectedTrainingOutcome[SelectedProfileResult]] = []
-    outcome_lock = Lock()
-    reported_profiles: set[ScoringProfileId] = set()
-    complete_outcome_summary = False
-    outputs: tuple[TrainingProgressPrinter, ...] = ()
-    shutdown_failure: str | None = None
-    shutdown_diagnostic: TrainingErrorDiagnostic | None = None
-    layout = ReadTrainingProgressLayout() if terminal_columns is None else TrainingProgressLayout(terminal_columns)
-    command_output = TrainingProgressPrinter(
-        command_label="train", started_at=started_at, start_heartbeat=False, layout=layout,
-    )
-    command_output.report_notice("资源预检", (
+    cpu_budget: TrainingCpuBudget,
+    memory_capacity_bytes: int | None,
+    fanout_settings: TrainingFanoutSettings,
+) -> None:
+    command.report_notice("资源预检", (
         f"可用CPU {cpu_budget.available_cpus} | 拟合总线程预算 {cpu_budget.capacity} "
         f"| 原生库基线线程 {cpu_budget.native_threads} | 档位 {','.join(profiles)} "
         f"| 拟合内存预算 {memory_capacity_bytes if memory_capacity_bytes is not None else '未提供'}字节 "
         f"| 扫描批次 {fanout_settings.batch_rows}行 | 每档队列 {fanout_settings.queue_batches}批"
     ), state="完成")
-    try:
-        measurements = TrainingExecutionMeasurements(profiles, time.monotonic)
-        if strategy is not Strategy.TOMORROW:
-            executor.start()
-        with ExitStack() as scope:
-            outputs = tuple(
-                scope.enter_context(TrainingProgressPrinter(
-                    command_label=f"train·{profile.upper()}", started_at=command_output.started_at,
-                    start_heartbeat=True, cancellation=cancelled,
-                    layout=layout,
-                ))
-                for profile in profiles
-            )
-            progresses = tuple(CancellableTrainingProgress(output, cancelled.is_set) for output in outputs)
 
-            def report_outcome(outcome: SelectedTrainingOutcome[SelectedProfileResult]) -> None:
-                observed = outcome
-                try:
-                    output = outputs[profiles.index(outcome.profile)]
-                    result = outcome.result
-                    if outcome.cancelled:
-                        output.publish_cancelled()
-                    elif result is None:
-                        output.publish_result("failed", TrainingErrorSummary(outcome.diagnostic)
-                                              if outcome.diagnostic is not None else outcome.failure)
-                    else:
-                        reasons = (
-                            tuple(reason for head in result.heads for reason in head.failure_reasons)
-                            if isinstance(result, TrainingRunResult)
-                            else result.failure_reasons
-                        )
-                        coverage = tuple(
-                            item for head in result.heads for item in head.date_coverage
-                        ) if isinstance(result, TrainingRunResult) else result.date_coverage
-                        coverage_summary = TrainingDateCoverageSummary(coverage)
-                        range_summary = TrainingDateRangeSummary(coverage)
-                        if range_summary:
-                            output.report_notice("日期范围", range_summary, state="完成")
-                        details = (*dict.fromkeys(reasons), *((coverage_summary,) if coverage_summary else ()))
-                        output.publish_result(result.status, "; ".join(details) or None)
-                        diagnostics = (
-                            tuple((head.strategy.value, head.diagnostic) for head in result.heads)
-                            if isinstance(result, TrainingRunResult) else (("全局", result.diagnostic),)
-                        )
-                        for head_name, diagnostic in diagnostics:
-                            if diagnostic is not None:
-                                output.report_notice("错误定位", f"{head_name}；{TrainingErrorSummary(diagnostic)}", state="失败")
-                except (OSError, RuntimeError, TypeError, ValueError) as exc:
-                    observed = replace(
-                        outcome,
-                        delivery_issues=(*outcome.delivery_issues, BuildTrainingOperationIssue("outcome_notification", exc)),
-                    )
-                    raise
-                finally:
-                    with outcome_lock:
-                        observed_outcomes.append(observed)
 
-            selection = SelectedTrainingRequest(
-                runtime, profiles, progresses, cancelled.is_set, memory_admission, paths, report_outcome,
-                cpu_budget=cpu_budget,
-                fanout_settings=fanout_settings,
-                sample_settings=sample_settings,
-                measurements=measurements,
-                memory_capacity_bytes=memory_capacity_bytes,
-                begin_shutdown=cancelled.shutdown_deadline,
-                strategy=strategy,
+class _ProfileProgress:
+    """Keep worker notifications until the command can emit each profile's report once."""
+
+    def __init__(self, profiles: tuple[ScoringProfileId, ...], reports: TrainingReportOutput) -> None:
+        self.profiles = profiles
+        self.reports = reports
+        self.outputs: list[TrainingProgressPrinter] = []
+        self._observed: list[SelectedTrainingOutcome[SelectedProfileResult]] = []
+        self._reported: set[ScoringProfileId] = set()
+        self._lock = Lock()
+
+    def open(self, scope: ExitStack, command: TrainingProgressPrinter, cancelled: ManualCancellationScope) -> None:
+        for profile in self.profiles:
+            output = TrainingProgressPrinter(
+                command_label=f"train·{profile.upper()}", started_at=command.started_at,
+                start_heartbeat=True, cancellation=cancelled, layout=command.layout,
             )
-            run = TrainSelectedProfiles(
-                prepare_training(selection), WorkerFutureExecutor(executor),
-            )
-            tomorrow = run.tomorrow_probability
-            tomorrow_failed = any(not head.result.ready for head in tomorrow)
-            for head in tomorrow:
-                target = head.target.threshold_bps / 100
-                tomorrow_result = head.result
-                shortfall = tomorrow_result.window_shortfall
-                window = "" if shortfall is None else f" | 可用/所需日 {shortfall.available_days}/{shortfall.required_days}"
-                command_output.report_notice(
-                    f"Tomorrow ≥{target:g}%模型",
-                    f"{head.profile} | {tomorrow_result.failure or tomorrow_result.algorithm or '模型未就绪'}{window}",
-                    state="完成" if tomorrow_result.ready else "失败",
-                )
-            returned_training_code = (
-                130 if cancelled.is_set() or any(outcome.cancelled for outcome in run.outcomes)
-                else int(tomorrow_failed or any(
-                    outcome.result is None or outcome.result.status != "engineering_ready" for outcome in run.outcomes
-                ))
-            )
-        progress_closed = True
-        codes: list[int] = []
-        d25_targets = dict(run.d25_targets)
-        for outcome in run.outcomes:
-            result = outcome.result
-            payload = _project_outcome(outcome)
-            if (d25_target := d25_targets.get(outcome.profile)) is not None:
-                payload["d25_target"] = {"identity": d25_target.identity, "threshold_bps": d25_target.threshold_bps}
-            if isinstance(result, TrainingRunResult):
-                if not cancelled.is_set():
-                    contract = (
-                        StandardD25Profile(outcome.profile) if outcome.profile in d25_targets
-                        else ResearchCloseReturnProfile(outcome.profile)
-                    )
-                    try:
-                        maintenance = EvaluateAllHistoryTrainingDue(
-                            paths.history,
-                            paths.models,
-                            datetime.now(ZoneInfo("Asia/Shanghai")),
-                            load_expectation=load_expectation,
-                            maintenance_path=paths.training_maintenance,
-                            selected_profile=contract, sqlite_policy=sqlite_policy,
-                        )
-                        payload["maintenance"] = [ProjectHeadTrainingStatus(head) for head in maintenance]
-                    except (OSError, RuntimeError, ValueError) as exc:
-                        payload["maintenance_failure"] = type(exc).__name__
-                        diagnostic = CaptureTrainingError(exc)
-                        payload["maintenance_diagnostic"] = ProjectTrainingError(diagnostic)
-                        outputs[profiles.index(outcome.profile)].report_notice(
-                            "训练维护", "模型结果已返回；维护失败 " + TrainingErrorSummary(diagnostic), state="失败",
-                        )
-            payload["stage_seconds"] = dict(outputs[profiles.index(outcome.profile)].stage_durations)
-            _report_issues(outcome, outputs[profiles.index(outcome.profile)])
-            report_output.emit(payload)
-            reported_profiles.add(outcome.profile)
-            codes.append(
-                130
-                if outcome.cancelled
-                else int(result is None or result.status != "engineering_ready" or "maintenance_failure" in payload)
-            )
-        code = 130 if cancelled.is_set() or 130 in codes else int(tomorrow_failed or any(codes))
-        summary = {
-            "industry": ProjectTrainingIndustryCoverage(run.industry_snapshot) if run.industry_snapshot is not None else None,
-            "strategy": strategy.value if strategy is not None else None,
-            "profiles": profiles,
-            "worker_capacity": 0 if strategy is Strategy.TOMORROW else len(profiles),
-            "available_cpus": cpu_budget.available_cpus,
-            "fitting_cpu_capacity": cpu_budget.capacity,
-            "native_threads": cpu_budget.native_threads,
-            "profile_threads": {
-                "v1": cpu_budget.profile_threads.v1,
-                "v2": cpu_budget.profile_threads.v2,
-                "v3": cpu_budget.profile_threads.v3,
-            },
-            "memory_capacity_bytes": memory_capacity_bytes,
-            "fanout": {
-                "batch_rows": fanout_settings.batch_rows,
-                "queue_batches": fanout_settings.queue_batches,
-            },
-            "sample_resources": {
-                "sqlite_cache_bytes": sample_settings.sqlite_cache_bytes,
-                "sqlite_mmap_bytes": sample_settings.sqlite_mmap_bytes,
-                "matrix_memory_bytes": sample_settings.matrix_memory_bytes,
-                "sequence_cache_bytes": sample_settings.sequence_cache_bytes,
-                "sequence_writer_codes": sample_settings.sequence_writer_codes,
-                "v1_sqlite_cache_bytes": sample_settings.v1_sqlite_cache_bytes,
-                "v1_batch_rows": sample_settings.v1_batch_rows,
-                "tcn_batch_memory_bytes": sample_settings.tcn_batch_memory_bytes,
-            },
-            "peak_reserved_cpu_threads": cpu_budget.peak_reserved_threads,
-            "history_scan_passes": run.history_scan_passes,
-            "history_rows_read": run.history_rows_read,
-            "history_reads_by_strategy": {
-                **({"tomorrow": {"scans": run.tomorrow_scan_passes, "rows": run.tomorrow_rows_read}}
-                   if strategy is not Strategy.D25 else {}),
-                **({"d25": {"scans": run.history_scan_passes - run.tomorrow_scan_passes,
-                            "rows": run.history_rows_read - run.tomorrow_rows_read}} if strategy is not Strategy.TOMORROW else {}),
-            },
-            "timing": ProjectTrainingExecutionTiming(run.timing) if run.timing is not None else None,
-            "results": [
-                {
-                    "profile": outcome.profile,
-                    "exit_code": value,
-                    "post_commit_issues": ProjectTrainingOperationIssues(
-                        outcome.result.post_commit_issues if outcome.result is not None else (),
-                    ),
-                    "delivery_issues": ProjectTrainingOperationIssues(outcome.delivery_issues),
-                }
-                for outcome, value in zip(run.outcomes, codes, strict=True)
-            ],
-            "not_started": [],
-        }
-        if tomorrow:
-            summary["tomorrow_probability"] = [_project_tomorrow(head) for head in tomorrow]
-        complete_outcome_summary = True
-    except (KeyboardInterrupt, InterruptedError, CancelledError) as exc:
-        cancelled.set()
-        code = 130
-        summary = {
-            "profiles": profiles,
-            "failure": type(exc).__name__,
-            "timing": ProjectTrainingExecutionTiming(measurements.snapshot()) if measurements is not None else None,
-        }
-    except (OSError, RuntimeError, ValueError) as exc:
-        code = 130 if cancelled.is_set() else 1
-        diagnostic = CaptureTrainingError(exc)
-        reason = diagnostic.causes[0].code
-        command_output.report_notice("执行错误", TrainingErrorSummary(diagnostic), state="失败")
-        summary = {
-            "profiles": profiles,
-            "failure": type(exc).__name__ if reason == "training_operation_failed" else reason,
-            "diagnostic": ProjectTrainingError(diagnostic),
-            "timing": ProjectTrainingExecutionTiming(measurements.snapshot()) if measurements is not None else None,
-        }
-        if isinstance(exc, SelectedD25IndustryUnavailable):
-            summary["tomorrow_probability"] = [_project_tomorrow(head) for head in exc.tomorrow_probability]
-            summary["history_scan_passes"] = exc.history_scan_passes
-            summary["history_rows_read"] = exc.history_rows_read
-            summary["history_reads_by_strategy"] = {
-                "tomorrow": {"scans": exc.history_scan_passes, "rows": exc.history_rows_read},
-                "d25": {"scans": 0, "rows": 0},
-            }
-            summary["not_started"] = profiles
-    finally:
-        deadline = cancelled.shutdown_deadline()
+            self.outputs.append(scope.enter_context(output))
+
+    def channels(self, cancelled: ManualCancellationScope) -> tuple[CancellableTrainingProgress, ...]:
+        return tuple(CancellableTrainingProgress(output, cancelled.is_set) for output in self.outputs)
+
+    def output_for(self, profile: ScoringProfileId) -> TrainingProgressPrinter:
+        return self.outputs[self.profiles.index(profile)]
+
+    def report_outcome(self, outcome: SelectedTrainingOutcome[SelectedProfileResult]) -> None:
+        observed = outcome
         try:
-            shutdown = executor.stop(wait=True, cancel_futures=True, deadline=deadline)
-            if not isinstance(shutdown, ShutdownStep):
-                raise TypeError("training executor shutdown requires ShutdownStep")
-        except (KeyboardInterrupt, InterruptedError, CancelledError) as exc:
-            cancelled.set()
-            shutdown_failure = type(exc).__name__
-            shutdown_diagnostic = CaptureTrainingError(exc)
-            shutdown = ShutdownStep(
-                "training_executor", False, deadline.expired,
-                detail=f"executor shutdown cancelled:{type(exc).__name__}",
-            )
+            _notify_outcome(self.output_for(outcome.profile), outcome)
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
-            shutdown_failure = type(exc).__name__
-            shutdown_diagnostic = CaptureTrainingError(exc)
-            shutdown = ShutdownStep(
-                "training_executor", False, deadline.expired,
-                detail=f"executor shutdown failed:{type(exc).__name__}",
+            issue = BuildTrainingOperationIssue("outcome_notification", exc)
+            observed = replace(outcome, delivery_issues=(*outcome.delivery_issues, issue))
+            raise
+        finally:
+            with self._lock:
+                self._observed.append(observed)
+
+    def emit(self, outcome: SelectedTrainingOutcome[SelectedProfileResult], payload: dict[str, object]) -> None:
+        output = self.output_for(outcome.profile)
+        payload["stage_seconds"] = dict(output.stage_durations)
+        _report_issues(outcome, output)
+        self.reports.emit(payload)
+        self._reported.add(outcome.profile)
+
+    def complete_partial_reports(
+        self, run: SelectedTrainingRun[SelectedProfileResult] | None, summary: dict[str, object],
+    ) -> None:
+        with self._lock:
+            outcomes = run.outcomes if run is not None else tuple(self._observed)
+        summary["results"] = [_outcome_summary(outcome, _outcome_code(outcome)) for outcome in outcomes]
+        for outcome in outcomes:
+            if outcome.profile not in self._reported:
+                self.emit(outcome, _project_outcome(outcome))
+
+
+def _notify_outcome(
+    output: TrainingProgressPrinter, outcome: SelectedTrainingOutcome[SelectedProfileResult],
+) -> None:
+    result = outcome.result
+    if outcome.cancelled:
+        output.publish_cancelled()
+        return
+    if result is None:
+        reason = TrainingErrorSummary(outcome.diagnostic) if outcome.diagnostic is not None else outcome.failure
+        output.publish_result("failed", reason)
+        return
+    if isinstance(result, TrainingRunResult):
+        reasons = tuple(reason for head in result.heads for reason in head.failure_reasons)
+        coverage = tuple(item for head in result.heads for item in head.date_coverage)
+        diagnostics = tuple((head.strategy.value, head.diagnostic) for head in result.heads)
+    else:
+        reasons = result.failure_reasons
+        coverage = result.date_coverage
+        diagnostics = (("全局", result.diagnostic),)
+    coverage_summary = TrainingDateCoverageSummary(coverage)
+    range_summary = TrainingDateRangeSummary(coverage)
+    if range_summary:
+        output.report_notice("日期范围", range_summary, state="完成")
+    details = (*dict.fromkeys(reasons), *((coverage_summary,) if coverage_summary else ()))
+    output.publish_result(result.status, "; ".join(details) or None)
+    for head_name, diagnostic in diagnostics:
+        if diagnostic is not None:
+            output.report_notice("错误定位", f"{head_name}；{TrainingErrorSummary(diagnostic)}", state="失败")
+
+
+def _report_tomorrow(command: TrainingProgressPrinter, heads: tuple[TomorrowProbabilityProfileResult, ...]) -> None:
+    for head in heads:
+        target = head.target.threshold_bps / 100
+        result = head.result
+        shortfall = result.window_shortfall
+        window = "" if shortfall is None else f" | 可用/所需日 {shortfall.available_days}/{shortfall.required_days}"
+        command.report_notice(
+            f"Tomorrow ≥{target:g}%模型",
+            f"{head.profile} | {result.failure or result.algorithm or '模型未就绪'}{window}",
+            state="完成" if result.ready else "失败",
+        )
+
+
+def _outcome_code(outcome: SelectedTrainingOutcome[SelectedProfileResult]) -> int:
+    if outcome.cancelled:
+        return 130
+    return int(outcome.result is None or outcome.result.status != "engineering_ready")
+
+
+def _training_code(run: SelectedTrainingRun[SelectedProfileResult], cancelled: ManualCancellationScope) -> int:
+    if cancelled.is_set() or any(outcome.cancelled for outcome in run.outcomes):
+        return 130
+    return int(any(not head.result.ready for head in run.tomorrow_probability) or any(map(_outcome_code, run.outcomes)))
+
+
+def _emit_profiles(
+    progress: _ProfileProgress,
+    run: SelectedTrainingRun[SelectedProfileResult],
+    request: SelectedTrainingRequest,
+    sqlite_policy: SqliteIoPolicy,
+    load_expectation: Callable[[TrainedProfileContract, datetime], HistoryTrainingExpectation],
+) -> list[int]:
+    codes: list[int] = []
+    d25_targets = dict(run.d25_targets)
+    for outcome in run.outcomes:
+        payload = _project_outcome(outcome)
+        target = d25_targets.get(outcome.profile)
+        if target is not None:
+            payload["d25_target"] = {"identity": target.identity, "threshold_bps": target.threshold_bps}
+        code = _outcome_code(outcome)
+        if isinstance(outcome.result, TrainingRunResult) and not request.cancelled():
+            contract = StandardD25Profile(outcome.profile) if target else ResearchCloseReturnProfile(outcome.profile)
+            try:
+                maintenance = EvaluateAllHistoryTrainingDue(
+                    request.paths.history, request.paths.models, datetime.now(ZoneInfo("Asia/Shanghai")),
+                    load_expectation=load_expectation, maintenance_path=request.paths.training_maintenance,
+                    selected_profile=contract, sqlite_policy=sqlite_policy,
+                )
+                payload["maintenance"] = [ProjectHeadTrainingStatus(head) for head in maintenance]
+            except (OSError, RuntimeError, ValueError) as exc:
+                code = code or 1
+                diagnostic = CaptureTrainingError(exc)
+                payload["maintenance_failure"] = type(exc).__name__
+                payload["maintenance_diagnostic"] = ProjectTrainingError(diagnostic)
+                progress.output_for(outcome.profile).report_notice(
+                    "训练维护", "模型结果已返回；维护失败 " + TrainingErrorSummary(diagnostic), state="失败",
+                )
+        progress.emit(outcome, payload)
+        codes.append(code)
+    return codes
+
+
+def _outcome_summary(outcome: SelectedTrainingOutcome[SelectedProfileResult], code: int) -> dict[str, object]:
+    return {
+        "profile": outcome.profile,
+        "exit_code": code,
+        "post_commit_issues": ProjectTrainingOperationIssues(
+            outcome.result.post_commit_issues if outcome.result is not None else (),
+        ),
+        "delivery_issues": ProjectTrainingOperationIssues(outcome.delivery_issues),
+    }
+
+
+def _project_run(
+    run: SelectedTrainingRun[SelectedProfileResult], request: SelectedTrainingRequest, codes: list[int],
+) -> dict[str, object]:
+    profiles = request.profiles
+    strategy = request.strategy
+    cpu_budget = request.cpu_budget
+    fanout_settings = request.fanout_settings
+    sample_settings = request.sample_settings
+    summary: dict[str, object] = {
+        "industry": ProjectTrainingIndustryCoverage(run.industry_snapshot) if run.industry_snapshot is not None else None,
+        "strategy": strategy.value if strategy is not None else None,
+        "profiles": profiles,
+        "worker_capacity": 0 if strategy is Strategy.TOMORROW else len(profiles),
+        "available_cpus": cpu_budget.available_cpus,
+        "fitting_cpu_capacity": cpu_budget.capacity,
+        "native_threads": cpu_budget.native_threads,
+        "profile_threads": {
+            "v1": cpu_budget.profile_threads.v1,
+            "v2": cpu_budget.profile_threads.v2,
+            "v3": cpu_budget.profile_threads.v3,
+        },
+        "memory_capacity_bytes": request.memory_capacity_bytes,
+        "fanout": {
+            "batch_rows": fanout_settings.batch_rows,
+            "queue_batches": fanout_settings.queue_batches,
+        },
+        "sample_resources": {
+            "sqlite_cache_bytes": sample_settings.sqlite_cache_bytes,
+            "sqlite_mmap_bytes": sample_settings.sqlite_mmap_bytes,
+            "matrix_memory_bytes": sample_settings.matrix_memory_bytes,
+            "sequence_cache_bytes": sample_settings.sequence_cache_bytes,
+            "sequence_writer_codes": sample_settings.sequence_writer_codes,
+            "v1_sqlite_cache_bytes": sample_settings.v1_sqlite_cache_bytes,
+            "v1_batch_rows": sample_settings.v1_batch_rows,
+            "tcn_batch_memory_bytes": sample_settings.tcn_batch_memory_bytes,
+        },
+        "peak_reserved_cpu_threads": cpu_budget.peak_reserved_threads,
+        "history_scan_passes": run.history_scan_passes,
+        "history_rows_read": run.history_rows_read,
+        "history_reads_by_strategy": {
+            **({"tomorrow": {"scans": run.tomorrow_scan_passes, "rows": run.tomorrow_rows_read}}
+               if strategy is not Strategy.D25 else {}),
+            **({"d25": {"scans": run.history_scan_passes - run.tomorrow_scan_passes,
+                        "rows": run.history_rows_read - run.tomorrow_rows_read}} if strategy is not Strategy.TOMORROW else {}),
+        },
+        "timing": ProjectTrainingExecutionTiming(run.timing) if run.timing is not None else None,
+        "results": [_outcome_summary(outcome, value) for outcome, value in zip(run.outcomes, codes, strict=True)],
+        "not_started": [],
+    }
+    if run.tomorrow_probability:
+        summary["tomorrow_probability"] = [_project_tomorrow(head) for head in run.tomorrow_probability]
+    return summary
+
+
+def _interrupted_summary(
+    profiles: tuple[ScoringProfileId, ...], measurements: TrainingExecutionMeasurements | None, reason: str,
+) -> dict[str, object]:
+    return {
+        "profiles": profiles,
+        "failure": reason,
+        "timing": ProjectTrainingExecutionTiming(measurements.snapshot()) if measurements is not None else None,
+    }
+
+
+def _failure_summary(
+    profiles: tuple[ScoringProfileId, ...],
+    measurements: TrainingExecutionMeasurements | None,
+    exc: Exception,
+    command: TrainingProgressPrinter,
+    strategy: Strategy | None,
+    cancelled: bool,
+) -> dict[str, object]:
+    diagnostic = CaptureTrainingError(exc)
+    reason = diagnostic.causes[0].code
+    summary = _interrupted_summary(
+        profiles, measurements, type(exc).__name__ if reason == "training_operation_failed" else reason,
+    )
+    summary["diagnostic"] = ProjectTrainingError(diagnostic)
+    if isinstance(exc, SelectedD25IndustryUnavailable):
+        summary["tomorrow_probability"] = [_project_tomorrow(head) for head in exc.tomorrow_probability]
+        summary["history_scan_passes"] = exc.history_scan_passes
+        summary["history_rows_read"] = exc.history_rows_read
+        summary["history_reads_by_strategy"] = {
+            "tomorrow": {"scans": exc.history_scan_passes, "rows": exc.history_rows_read},
+            "d25": {"scans": 0, "rows": 0},
+        }
+        summary["not_started"] = profiles
+        _report_tomorrow_progress(command, exc.tomorrow_probability)
+    if not cancelled and (isinstance(exc, SelectedD25IndustryUnavailable) or strategy is Strategy.D25):
+        causes = {cause.code for cause in diagnostic.causes}
+        if "current_industry_publication_expired" in causes or "current_industry_not_published" in causes:
+            detail = "已过期" if "current_industry_publication_expired" in causes else "尚未发布"
+            scope = "" if profiles == SCORING_PROFILE_IDS else f" {','.join(profiles)}"
+            command.report_notice(
+                "D25 未开始",
+                f"行业资料{detail}。请沿用原配置执行 ./run.sh sync history，确认行业资料已更新后执行 ./run.sh train{scope} d25",
+                state="失败",
             )
-        cancelled.record_shutdown(shutdown)
-    if not complete_outcome_summary:
-        with outcome_lock:
-            available_outcomes = run.outcomes if run is not None else tuple(observed_outcomes)
-        summary["results"] = [
-            {
-                "profile": outcome.profile,
-                "exit_code": 130 if outcome.cancelled else int(outcome.result is None or outcome.result.status != "engineering_ready"),
-                "post_commit_issues": ProjectTrainingOperationIssues(
-                    outcome.result.post_commit_issues if outcome.result is not None else (),
-                ),
-                "delivery_issues": ProjectTrainingOperationIssues(outcome.delivery_issues),
-            }
-            for outcome in available_outcomes
-        ]
-        for outcome in available_outcomes:
-            if outcome.profile not in reported_profiles:
-                payload = _project_outcome(outcome)
-                payload["stage_seconds"] = dict(outputs[profiles.index(outcome.profile)].stage_durations)
-                _report_issues(outcome, outputs[profiles.index(outcome.profile)])
-                report_output.emit(payload)
-    training_code = returned_training_code if not progress_closed and returned_training_code is not None else code
-    summary["training_status"] = "cancelled" if training_code == 130 else "failed" if training_code else "completed"
-    code = 130 if cancelled.is_set() or code == 130 or training_code == 130 else (code or int(not cancelled.shutdown_completed or cancelled.watchdog_failure is not None))
-    summary["status"] = "cancelled" if code == 130 else "failed" if code else "completed"
+            return summary
+    stage = "D25 未开始" if isinstance(exc, SelectedD25IndustryUnavailable) else "执行错误"
+    command.report_notice(stage, TrainingErrorSummary(diagnostic), state="取消" if cancelled else "失败")
+    return summary
+
+
+def _report_tomorrow_progress(
+    command: TrainingProgressPrinter, heads: tuple[TomorrowProbabilityProfileResult, ...],
+) -> None:
+    trained = [head.profile for head in heads if head.result.ready and not head.result.reused]
+    reused = [head.profile for head in heads if head.result.ready and head.result.reused]
+    failed = [head.profile for head in heads if not head.result.ready]
+    groups = (("已训练", trained), ("已复用", reused), ("失败", failed))
+    details = " | ".join(f"{label} {','.join(profiles)}" for label, profiles in groups if profiles)
+    command.report_notice("明日结果", details, state="失败" if failed else "完成")
+
+
+def _stop_executor(
+    executor: ManagedWorkerExecutor, cancelled: ManualCancellationScope,
+) -> tuple[ShutdownStep, TrainingErrorDiagnostic | None]:
+    deadline = cancelled.shutdown_deadline()
+    diagnostic = None
+    try:
+        shutdown = executor.stop(wait=True, cancel_futures=True, deadline=deadline)
+        if not isinstance(shutdown, ShutdownStep):
+            raise TypeError("training executor shutdown requires ShutdownStep")
+    except (KeyboardInterrupt, InterruptedError, CancelledError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        interrupted = isinstance(exc, (KeyboardInterrupt, InterruptedError, CancelledError))
+        if interrupted:
+            cancelled.set()
+        diagnostic = CaptureTrainingError(exc)
+        status = "cancelled" if interrupted else "failed"
+        shutdown = ShutdownStep(
+            "training_executor", False, deadline.expired, detail=f"executor shutdown {status}:{type(exc).__name__}",
+        )
+    cancelled.record_shutdown(shutdown)
+    return shutdown, diagnostic
+
+
+def _status(code: int) -> str:
+    return "cancelled" if code == 130 else "failed" if code else "completed"
+
+
+def _finish_command(
+    summary: dict[str, object],
+    code: int,
+    training_code: int | None,
+    started: float,
+    progress: _ProfileProgress,
+    command: TrainingProgressPrinter,
+    cancelled: ManualCancellationScope,
+    shutdown: ShutdownStep,
+    shutdown_error: TrainingErrorDiagnostic | None,
+) -> int:
+    summary["training_status"] = _status(code if training_code is None else training_code)
+    if cancelled.is_set() or training_code == 130:
+        code = 130
+    elif not cancelled.shutdown_completed or cancelled.watchdog_failure is not None:
+        code = code or 1
+    summary["status"] = _status(code)
     summary["elapsed_seconds"] = round(time.monotonic() - started, 3)
     summary["shutdown"] = {
         "name": "training_executor",
         "completed": shutdown.completed,
         "timed_out": shutdown.timed_out,
         "cancelled_count": shutdown.cancelled_count,
-        "failure": shutdown_failure,
+        "failure": shutdown_error.causes[0].error_type if shutdown_error is not None else None,
         "watchdog_started": cancelled.watchdog_started,
         "watchdog_failure": type(cancelled.watchdog_failure).__name__ if cancelled.watchdog_failure is not None else None,
     }
     summary["progress_shutdown"] = [
-        {"profile": profiles[index], "name": step.name, "completed": step.completed,
+        {"profile": progress.profiles[index], "name": step.name, "completed": step.completed,
          "timed_out": step.timed_out, "cancelled_count": step.cancelled_count, "detail": step.detail}
-        for index, output in enumerate(outputs) if (step := output.shutdown_step) is not None
+        for index, output in enumerate(progress.outputs) if (step := output.shutdown_step) is not None
     ]
-    if not cancelled.shutdown_completed or shutdown_failure is not None:
-        details = TrainingErrorSummary(shutdown_diagnostic) if shutdown_diagnostic is not None else "shutdown_incomplete"
-        command_output.report_notice("资源关闭", f"关闭未完成或失败 {details}", state="失败")
-    if shutdown_diagnostic is not None:
-        summary["shutdown_diagnostic"] = ProjectTrainingError(shutdown_diagnostic)
-    report_output.emit(summary)
-    command_output.report_notice("结果汇总", f"档位 {','.join(profiles)} | 退出码 {code}", state="取消" if code == 130 else "失败" if code else "完成")
+    if not cancelled.shutdown_completed or shutdown_error is not None:
+        details = TrainingErrorSummary(shutdown_error) if shutdown_error is not None else "shutdown_incomplete"
+        command.report_notice("资源关闭", f"关闭未完成或失败 {details}", state="失败")
+    if shutdown_error is not None:
+        summary["shutdown_diagnostic"] = ProjectTrainingError(shutdown_error)
+    progress.reports.emit(summary)
+    command.report_notice(
+        "结果汇总", f"档位 {','.join(progress.profiles)} | 退出码 {code}",
+        state="取消" if code == 130 else "失败" if code else "完成",
+    )
     return code
 
 

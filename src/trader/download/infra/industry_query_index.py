@@ -375,7 +375,10 @@ class SQLiteIndustryQueryIndex:
             return None
         return query
 
-    def save(self, source: str, day: date, observed_on: date, payload: str) -> None:
+    def save(
+        self, source: str, day: date, observed_on: date, payload: str, *, check_before_commit: Callable[[], None],
+    ) -> None:
+        """Roll back a replacement if the publication became unusable while waiting for the write."""
         if not source or not day <= observed_on:
             raise ValueError("industry_cache_observation_invalid")
         self.prepare()
@@ -394,6 +397,7 @@ class SQLiteIndustryQueryIndex:
                         EncodeHash(self._digest(source, day, observed_on, payload)),
                     ),
                 )
+                check_before_commit()
         except sqlite3.Error as exc:
             raise RuntimeError("industry_query_cache_unavailable") from exc
 

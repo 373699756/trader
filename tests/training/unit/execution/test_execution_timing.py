@@ -39,7 +39,7 @@ def test_training_locations_keep_maintenance_with_the_selected_training_root(tmp
     locations = ResolveTrainingLocations(configured, history_root, training_root)
 
     assert locations.history == (history_root if external_history else configured.history)
-    assert locations.models == (training_root / "models" if external_training else configured.models)
+    assert locations.models == (training_root if external_training else configured.models)
     assert locations.samples == (training_root / "samples" if external_training else configured.samples)
     assert locations.training_maintenance == (
         training_root / "maintenance.sqlite3" if external_training else configured.training_maintenance

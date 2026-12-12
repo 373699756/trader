@@ -10,6 +10,7 @@ from typing import cast
 from typing import TYPE_CHECKING
 
 from trader.download.domain.security_master import ListedSecurity, ListingBoard
+from trader.download.application.history_ports import HistoryRepairTiming
 from trader.download.domain.history_price_qualification import QualifyHistoryPairs, QualifyReplacementWindow
 from trader.download.domain.history_revision import HistoryRevision
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
@@ -58,9 +59,20 @@ class HistoryPriceRepair:
     def replace(
         self, security: ListedSecurity, dates: tuple[date, ...], incoming: PublishedHistoryWindow,
         prices: HistoryDirectPrices, sequence: int, *, source: RepairSource = "baostock",
+        timing: HistoryRepairTiming | None = None,
     ) -> None:
-        previous = PublishedHistoryWindow(security.code, tuple(ProjectHistoryCell(c) for c in prices.read(security.code, dates)))
-        candidate = QualifyReplacementWindow(dates, previous, incoming)
+        started = timing.monotonic() if timing else 0.0
+        cells = prices.read(security.code, dates, timing=timing)
+        previous = PublishedHistoryWindow(security.code, tuple(ProjectHistoryCell(c) for c in cells))
+        if timing:
+            timing.recheck_read_seconds += timing.monotonic() - started
+            started = timing.monotonic()
+        try:
+            candidate = QualifyReplacementWindow(dates, previous, incoming)
+        finally:
+            if timing:
+                timing.qualification_seconds += timing.monotonic() - started
+        started = timing.monotonic() if timing else 0.0
         with SqliteSession(self._path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
             self._require_unpublished(connection.run(
                 "SELECT MAX(sync_sequence) FROM published_snapshot"
@@ -71,6 +83,8 @@ class HistoryPriceRepair:
                  for c in candidate.cells),
             )
         self.replay(sequence, prices, codes=frozenset({security.code}))
+        if timing:
+            timing.persistence_seconds += timing.monotonic() - started
 
     @staticmethod
     def _require_unpublished(published: int | None, sequence: int) -> None:

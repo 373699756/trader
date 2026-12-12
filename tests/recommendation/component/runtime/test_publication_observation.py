@@ -1,5 +1,6 @@
 """New publications signal restart without replacing startup inputs or doing query I/O."""
 
+import sqlite3
 import threading
 import time
 from dataclasses import replace
@@ -12,6 +13,7 @@ from tests.helpers.download.company_resources import SQLiteCompanyEvidenceReader
 from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.recommendation.company_research import PublishedCompanyResearchFixture
 from tests.helpers.recommendation.market.candidate_history_tail import HistoryInput, NOW
+from tests.helpers.recommendation.runtime.official_static_population import _fixture
 from tests.helpers.recommendation.runtime.published_input_preloader import _cache
 from tests.helpers.shared.configuration import SqlitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
@@ -20,8 +22,12 @@ from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
 from trader.infra.shutdown import ShutdownDeadline
 from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession
+from trader.recommendation.application.pipeline.static_market.static_market_cache import StaticMarketCache
+from trader.recommendation.application.pipeline.static_market.static_pipeline import StaticMarketPipeline
+from trader.recommendation.application.runtime.run_scope import RecommendationRunScope
 from trader.recommendation.infra.market_data.published_input_preloader import PublishedInputPreloader
-from trader.recommendation.infra.market_data.published_references import PublishedReferences
+from trader.recommendation.infra.market_data.published_references import PublishedReferences, ReferencePreloadError
+from trader.recommendation.infra.market_data.trading_calendar import ChinaTradingCalendar
 
 
 class _ObservableHistory(HistoryInput):
@@ -76,6 +82,144 @@ def test_reference_observation_uses_real_pointer_and_status_does_no_io(tmp_path,
     monkeypatch.setattr(references, "_read_identity", lambda **kwargs: pytest.fail("status did I/O"))
     assert references.status() == status
     references.observe_publication(lambda: True)
+
+
+def test_shared_reference_retries_once_before_static_and_history_binding():
+    reference = PreparedFixture(NOW)
+    tick, reads = [0.0], []
+
+    def read():
+        reads.append(tick[0])
+        if len(reads) == 1:
+            raise OSError("temporary read failure")
+        return reference
+
+    references = PublishedReferences(
+        read, lambda: reference.identity, lambda _: (), max_age_seconds=3600, monotonic=lambda: tick[0],
+    )
+    calendar = ChinaTradingCalendar(references.reference, now=lambda: NOW)
+    scope = RecommendationRunScope(True, references.initialize, calendar.open_dates, lambda: NOW, lambda: "preview")
+    scope.initialize()
+    assert not scope.resolved
+    history = _cache(HistoryInput(62, 0, ("600001",)))
+    _, _, _, service = _fixture(published_references=references, published_history=history)
+    service._static_pipeline = StaticMarketPipeline(
+        service.eligibility, cache=StaticMarketCache(), monotonic=lambda: tick[0],
+        historical_st_eligibility=references.historical_st_eligibility,
+    )
+    waiting, ready = threading.Event(), threading.Event()
+
+    def initialize(cancelled):
+        service.initialize_published_inputs(cancelled, model_version="fixture", config_version="fixture")
+        ready.set()
+
+    preloader = PublishedInputPreloader(history, initialize=initialize, observation_interval_seconds=0.01)
+    preloader.register_startup_observer(lambda _: waiting.set())
+    preloader.start()
+    try:
+        assert waiting.wait(2)
+        assert history.status().maintenance_reason == "reference_OSError"
+        assert not history.entries() and history.status().snapshot_hash is None
+        tick[0] = 29.99
+        for _ in range(4):
+            scope.initialize()
+        assert not scope.resolved and reads == [0.0]
+        tick[0] = 30
+        scope.initialize()
+        assert ready.wait(2)
+        assert scope.resolved and not scope.is_preview and reads == [0.0, 30]
+        assert set(history.entries()) == {"600001"}
+        assert history.status().maintenance_state == "ready"
+    finally:
+        assert preloader.stop(wait=True, deadline=ShutdownDeadline.start(2)).completed
+
+
+def test_busy_pointer_read_shares_retry_deadline_with_observation_and_preload():
+    reference = PreparedFixture(NOW)
+    tick, attempts = [0.0], []
+
+    def identity(*, cancel_requested=None):
+        attempts.append(tick[0])
+        if len(attempts) <= 2:
+            raise ValueError("reference_database_unavailable") from sqlite3.OperationalError("database is locked")
+        return reference.identity
+
+    references = PublishedReferences(
+        lambda: reference, identity, lambda _: (), max_age_seconds=3600, monotonic=lambda: tick[0],
+    )
+    for elapsed in (0, 29, 30, 59):
+        tick[0] = elapsed
+        with pytest.raises(ReferencePreloadError) as failure:
+            references.require_for_preload()
+        assert failure.value.retryable
+        references.observe_publication(lambda: False)
+    assert attempts == [0, 30]
+    tick[0] = 60
+    references.require_for_preload()
+    assert references.reference() is reference
+
+
+def test_locked_reference_cannot_adopt_new_publication_during_delayed_retry():
+    first = PreparedFixture(NOW)
+    current = [first]
+    tick, reads = [0.0], []
+
+    def read():
+        reads.append(current[0].identity)
+        if len(reads) == 1:
+            raise ValueError("reference_database_unavailable") from sqlite3.OperationalError("database is locked")
+        return current[0]
+
+    references = PublishedReferences(
+        read, lambda: current[0].identity, lambda _: (), max_age_seconds=3600, monotonic=lambda: tick[0],
+    )
+    with pytest.raises(ReferencePreloadError) as failure:
+        references.require_for_preload()
+    assert failure.value.retryable
+    current[0] = PreparedFixture(NOW + timedelta(days=1))
+    tick[0] = 30
+    with pytest.raises(ReferencePreloadError, match="reference_publication_changed") as changed:
+        references.require_for_preload()
+    assert not changed.value.retryable
+    tick[0] = 90
+    references.initialize()
+    assert references.reference() is None and reads == [first.identity]
+    assert references.status().restart_required
+
+
+@pytest.mark.parametrize("failure", [None, PermissionError(), ValueError("damaged"), sqlite3.DatabaseError("corrupt")])
+def test_hard_reference_failure_is_not_retried(failure):
+    tick, reads = [0.0], []
+
+    def read():
+        reads.append(tick[0])
+        if failure is not None:
+            raise failure
+        return None
+
+    references = PublishedReferences(
+        read, lambda: "fixture", lambda _: (), max_age_seconds=3600, monotonic=lambda: tick[0],
+    )
+    references.initialize()
+    tick[0] = 60
+    with pytest.raises(ReferencePreloadError) as error:
+        references.require_for_preload()
+    assert not error.value.retryable and reads == [0.0]
+
+
+def test_reference_capacity_failure_never_publishes_partial_inputs():
+    reference = PreparedFixture(NOW)
+    references = PublishedReferences(
+        lambda: reference,
+        lambda: reference.identity,
+        lambda _: (),
+        max_age_seconds=3600,
+        reserve_bytes=lambda _: False,
+    )
+    with pytest.raises(ReferencePreloadError, match="reference_preload_capacity") as failure:
+        references.require_for_preload()
+    assert not failure.value.retryable
+    assert references.reference() is None and references.static_reference().reference is None
 
 
 def test_company_observation_sees_new_commit_without_replacing_loaded_facts(tmp_path, monkeypatch):

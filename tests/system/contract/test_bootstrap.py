@@ -170,9 +170,9 @@ def test_build_system_is_lazy_and_current_only(tmp_path, monkeypatch) -> None:
     assert system.records is not None
     assert system.records.profile_records._database == tmp_path / "data/recommendation/v2/freeze.sqlite3"  # noqa: SLF001
     assert system.research_trace is not None
-    assert system.quote_pool.status().workers == 4
-    assert system.quote_pool.is_running() is False
-    assert system.scheduler._dependencies.data._market.quotes.gateway._tencent._worker_pool is system.quote_pool
+    assert system.workers.quote_pool.status().workers == 4
+    assert system.workers.quote_pool.is_running() is False
+    assert system.scheduler._dependencies.data._market.quotes.gateway._tencent._worker_pool is system.workers.quote_pool
     assert not (tmp_path / "runtime" / "research").exists()
     assert system.long_runtime is not None
     assert isinstance(system.scheduler._research, ResearchRuntime)
@@ -252,6 +252,25 @@ def test_deepseek_toggle_rebuilds_with_new_configuration_identity_and_readable_s
     assert payload["deepseek"]["zero_call_reason"] == "disabled"
     assert not (tmp_path / "runtime").exists()
     assert not (tmp_path / "data/recommendation").exists()
+
+
+def test_startup_restores_both_strategies_on_one_shanghai_date(tmp_path, monkeypatch):
+    from trader.recommendation.application.pipeline.freeze_publish.freeze_coordinator import ScoredFreezeCoordinator
+
+    market_day = date(2026, 10, 9)
+    wall = [datetime(2026, 10, 8, 16, 1, tzinfo=ZoneInfo("UTC"))]
+    restored = []
+
+    def record_restore(coordinator, trade_date):
+        restored.append((coordinator._strategy.value, trade_date))
+        wall[0] = datetime(2026, 10, 9, 16, 1, tzinfo=ZoneInfo("UTC"))
+
+    monkeypatch.setattr("trader.bootstrap._utc_now", lambda: wall[0])
+    monkeypatch.setattr("trader.bootstrap.ChinaTradingCalendar.open_dates", lambda self: (market_day,))
+    monkeypatch.setattr(ScoredFreezeCoordinator, "restore", record_restore)
+    system = BuildSystem(_config(tmp_path))
+    system.initialize()
+    assert restored == [("tomorrow", market_day), ("d25", market_day)]
 
 
 def test_freeze_index_initializes_only_under_the_freeze_directory(tmp_path) -> None:

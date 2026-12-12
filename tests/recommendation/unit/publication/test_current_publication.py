@@ -15,6 +15,7 @@ from trader.recommendation.application.pipeline.freeze_publish.current_publisher
 )
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
 from trader.recommendation.application.runtime.cadence import PipelineTask, ScheduledPipelineTask
+from trader.recommendation.application.runtime.latency import LatencyWaterfall
 from trader.recommendation.application.runtime.recommendation_round import RecommendationRounds
 from trader.recommendation.application.runtime.schedule import MarketPhase
 from trader.recommendation.domain.publication.freeze_identity import FreezeOverlay, ScoredFreeze
@@ -145,6 +146,53 @@ def test_retained_head_preserves_identity_and_cannot_seal_until_scored_again():
 
     assert PublishCurrentBatch((replace(affected, freezes=(), overlays=(), expected_versions=()),)).reason == "freeze_sealed"
     assert profile.index.seal_for_freeze(Strategy.TOMORROW, boundary_at=close).freeze == seal.freeze
+
+
+@pytest.mark.parametrize("cancelled", (False, True))
+def test_round_times_profile_wait_separately_from_single_commit_and_event(cancelled):
+    tick = [0.0]
+    latency = LatencyWaterfall()
+
+    def commit(pairs, valid):
+        tick[0] += 0.25
+        return PublishCurrentBatch(pairs, valid)
+
+    def notify(*_args):
+        tick[0] += 0.125
+
+    rounds = RecommendationRounds(monotonic=lambda: tick[0], publish_batch=commit, publish_batch_event=notify)
+    first, last = _pairs(("v1", "v5"), _Clock(NOW), RLock())
+    tasks = (ScheduledPipelineTask(PipelineTask.SCORE, NOW, MarketPhase.BEFORE_CLOSE),)
+    rounds.register("v1")
+    rounds.register("v5")
+    admission = rounds.enter("v1", tasks)
+    assert rounds.enter("v5", tasks) is admission
+    tick[0] = 1.0
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(rounds.stage, "v1", admission.sequence, first, record_duration=latency.record_duration)
+        try:
+            with rounds._condition:
+                assert rounds._condition.wait_for(lambda: rounds.status().staged_profiles == ("v1",), timeout=2)
+                tick[0] += 2.0
+                if cancelled:
+                    rounds.withdraw("v5")
+                    tick[0] += 2.0  # The waiter cannot reacquire the lock until after cancellation.
+            if not cancelled:
+                assert rounds.stage("v5", admission.sequence, last, record_duration=latency.record_duration).accepted
+            assert pending.result(timeout=2).accepted is not cancelled
+        finally:
+            rounds.withdraw("v5")
+    stages = latency.status().stages
+    assert stages["round_profile_ready:v1"].maximum_ms == 1000
+    assert stages["round_peer_wait:v1"].maximum_ms == 2000
+    if cancelled:
+        assert set(stages) == {"round_profile_ready:v1", "round_peer_wait:v1"}
+        return
+    assert stages["round_profile_ready:v5"].maximum_ms == 3000
+    assert stages["round_peer_wait:v5"].maximum_ms == 0
+    assert stages["round_batch_commit"].maximum_ms == 250
+    assert stages["round_batch_event"].maximum_ms == 125
+    assert stages["round_batch_commit"].sample_count == stages["round_batch_event"].sample_count == 1
 
 
 def test_round_with_only_unavailable_heads_still_notifies_one_batch():

@@ -19,6 +19,10 @@ from trader.recommendation.application.pipeline.freeze_publish.freeze_observers 
 )
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
+from trader.recommendation.application.pipeline.local_score.model_capability import PublishedModelScoringService
+from trader.recommendation.domain.publication.model_use import LoadedForecastModel
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.infra.market_data.trading_calendar import ChinaTradingCalendar
 from trader.recommendation.application.runtime.cadence import CadencePolicy
 from trader.recommendation.application.runtime.latency import LatencyWaterfall
 from trader.recommendation.application.runtime.run_scope import RecommendationRunScope
@@ -78,9 +82,33 @@ class SharedRecommendationInputs:
 
 
 @dataclass(frozen=True)
+class RuntimeMarketInputs:
+    calendar: ChinaTradingCalendar
+    run_scope: RecommendationRunScope
+    eligibility: CompanyEligibility
+    market_data: MarketFeatureService
+
+
+@dataclass(frozen=True)
+class RuntimeScoringContext:
+    service: PublishedModelScoringService
+    forecasts: tuple[LoadedForecastModel, ...]
+    tomorrow_ready: bool
+    d25_ready: bool
+
+    def authorized_strategies(self) -> frozenset[Strategy]:
+        status = self.service.status()
+        if status is None:
+            return frozenset()
+        return frozenset(
+            strategy for strategy, head in status.heads.items()
+            if head.is_enabled and head.production_authority
+        )
+
+
+@dataclass(frozen=True)
 class RuntimePublicationContext:
-    tomorrow_records: FreezeRecordPort
-    tomorrow_index: UnifiedFreezeIndex
+    freeze_index: UnifiedFreezeIndex
     freeze_drafts: UnifiedFreezeDraftIndex
     research_trace: SQLiteFreezeTraceIndex
     long_runtime: LongRuntime
@@ -104,6 +132,8 @@ __all__ = [
     "RecommendationConfiguration",
     "RuntimeBuildContext",
     "RuntimePersistenceContext",
+    "RuntimeMarketInputs",
+    "RuntimeScoringContext",
     "RuntimePublicationContext",
     "RuntimePublicationDependencies",
     "SharedRecommendationInputs",

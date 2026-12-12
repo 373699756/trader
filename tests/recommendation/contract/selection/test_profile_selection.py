@@ -62,9 +62,9 @@ def test_selected_profiles_share_resources_and_web_shows_only_selected_buttons(t
     assert {system.profile_id for system in group.systems} == set(profiles)
     assert sum(system.owns_shared_resources for system in group.systems) == 1
     assert len({id(system.records) for system in group.systems}) == len(profiles)
-    assert len({id(system.tomorrow_index) for system in group.systems}) == len(profiles)
+    assert len({id(system.freeze_index) for system in group.systems}) == len(profiles)
     for system in group.systems:
-        assert system.market_cache is primary.market_cache
+        assert system.workers.market_cache is primary.workers.market_cache
         assert system.budget is primary.budget
         assert system.market_data.quotes.gateway is primary.market_data.quotes.gateway
         assert system.market_data.research is primary.market_data.research
@@ -220,8 +220,9 @@ def test_training_selection_uses_local_history_and_runs_only_selected_profiles(
     def train(
         runtime, selected, *, executor, memory_admission, cpu_budget, fanout_settings,
         sample_settings, paths, sqlite_policy, prepare_training, memory_capacity_bytes,
-        load_expectation, started_at, terminal_columns, report_output,
+        load_expectation, started_at, terminal_columns, report_output, strategy,
     ):
+        assert strategy is None
         assert executor.status().workers == len(selected)
         assert sqlite_policy == bootstrap.BuildSqlitePolicy(runtime)
         assert cpu_budget.capacity <= cpu_budget.available_cpus

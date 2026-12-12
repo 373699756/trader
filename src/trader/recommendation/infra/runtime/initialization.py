@@ -1,8 +1,20 @@
-"""Runtime cache-policy helpers."""
+"""Bind startup work to the selected run mode and fixed market inputs."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from functools import partial
+
+from trader.infra.clock.shanghai import ShanghaiClock
+from trader.infra.initialization import InitializeIfAvailable
 from trader.infra.settings import RuntimeSettings
+from trader.recommendation.application.runtime.run_scope import RecommendationRunScope
+from trader.recommendation.infra.market_data.company_eligibility import CompanyEligibility
+from trader.recommendation.infra.market_data.market_feature_service import MarketFeatureService
+from trader.recommendation.infra.market_data.reference_initialization import InitializeMarketReferences
+from trader.recommendation.infra.runtime.composition_inputs import (
+    RuntimeBuildContext, RuntimePersistenceContext, RuntimePublicationContext,
+)
 
 
 def FixedCacheTtl(settings: RuntimeSettings, dataset: str) -> float:
@@ -12,4 +24,52 @@ def FixedCacheTtl(settings: RuntimeSettings, dataset: str) -> float:
     return value
 
 
-__all__ = ["FixedCacheTtl"]
+def PreloadProfileInputs(
+    cancelled: Callable[[], bool], *, context: RuntimeBuildContext, market_data: MarketFeatureService,
+    eligibility: CompanyEligibility, model_version: str, register_blacklist: bool,
+) -> None:
+    if cancelled():
+        return
+    market_data.references.require_for_preload()
+    if cancelled():
+        return
+    eligibility.load_for_preload()
+    if cancelled():
+        return
+    if register_blacklist:
+        eligibility.record_manual_blacklist(
+            context.strategy.hard_filters.blacklist_codes, context.now(), context.effective_config_version,
+        )
+    market_data.initialize_published_inputs(
+        cancelled, model_version=model_version, config_version=context.effective_config_version,
+    )
+
+
+def StartupInitializers(
+    context: RuntimeBuildContext, run_scope: RecommendationRunScope, market_data: MarketFeatureService,
+    persistence: RuntimePersistenceContext, publication: RuntimePublicationContext, *, initialize_budget: bool,
+) -> tuple[Callable[[], object], ...]:
+    # Resolve the Shanghai date when the live operation actually runs, including
+    # after a delayed calendar recovery. Both strategies must see the same date.
+    def restore_formal_records() -> None:
+        trade_date = ShanghaiClock(context.now).now().date()
+        publication.tomorrow_freezer.restore(trade_date)
+        publication.d25_freezer.restore(trade_date)
+
+    live: tuple[Callable[[], object], ...] = (
+        persistence.sequence.initialize,
+        persistence.records.initialize,
+        partial(InitializeIfAvailable, publication.research_trace),
+        partial(InitializeIfAvailable, persistence.outcomes),
+        partial(InitializeMarketReferences, market_data),
+        restore_formal_records,
+    )
+    initializers: tuple[Callable[[], object], ...] = (
+        run_scope.initialize, *(partial(run_scope.run_live, initialize) for initialize in live),
+    )
+    if initialize_budget:
+        return (*initializers, lambda: persistence.budget.initialize(context.now()))
+    return initializers
+
+
+__all__ = ["FixedCacheTtl", "PreloadProfileInputs", "StartupInitializers"]

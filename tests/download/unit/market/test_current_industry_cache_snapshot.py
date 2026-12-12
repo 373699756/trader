@@ -70,7 +70,7 @@ def test_snapshot_uses_publication_time_native_name_and_verified_gap_without_net
     source, _universe, _now, calls = publication
     before = source.path.read_bytes()
     calls.clear()
-    snapshot = _cache(source).snapshot(_AT + timedelta(days=6))
+    snapshot = _cache(source).read_fresh_snapshot(_AT + timedelta(days=6))
     assert snapshot.observed_at == _AT
     assert snapshot.refresh_after == _AT + timedelta(days=7)
     assert snapshot.publication_hash == _index(source).latest(_AT.date()).digest
@@ -87,20 +87,20 @@ def test_snapshot_refuses_absent_or_expired_publication_without_network(publicat
     source, _universe, _now, calls = publication
     missing = CurrentIndustryCache(tmp_path / "missing.sqlite3", sqlite_policy=source.sqlite_policy)
     with pytest.raises(ValueError, match="current_industry_not_published"):
-        missing.snapshot(_AT)
+        missing.read_fresh_snapshot(_AT)
     assert not missing.path.exists()
     calls.clear()
     with pytest.raises(ValueError, match="current_industry_publication_expired"):
-        _cache(source).snapshot(_AT + timedelta(days=7))
+        _cache(source).read_fresh_snapshot(_AT + timedelta(days=7))
     assert calls == []
 
 
 def test_refresh_changes_evidence_but_not_semantic_grouping_identity(publication):
     source, universe, now, _calls = publication
-    before = _cache(source).snapshot(_AT).project(("600001",))
+    before = _cache(source).read_fresh_snapshot(_AT).project(("600001",))
     now[0] += timedelta(days=7)
     source.fetch(now[0], universe, (date(2024, 1, 1), now[0].date()))
-    after = _cache(source).snapshot(now[0]).project(("600001",))
+    after = _cache(source).read_fresh_snapshot(now[0]).project(("600001",))
     assert after.content_hash == before.content_hash
     assert after.publication_hash != before.publication_hash
     assert after.observed_at != before.observed_at
@@ -115,7 +115,7 @@ def test_snapshot_rejects_missing_or_damaged_original_receipts(publication, tabl
     with SqliteSession(source.path) as connection, SqliteTransaction(connection):
         connection.run(f"UPDATE {table} SET {assignment} WHERE request_key='cninfo:p_stock2110:600001'")
     with pytest.raises(ValueError, match="current_industry_source_evidence_invalid"):
-        _cache(source).snapshot(_AT)
+        _cache(source).read_fresh_snapshot(_AT)
 
 
 @pytest.mark.parametrize("damage", ("digest", "structure", "checked_date"))
@@ -132,7 +132,9 @@ def test_strict_latest_rejects_bad_newest_publication_instead_of_using_older_goo
         assert index.latest(now[0].date()) == old
         reason = "industry_query_publication_invalid"
     else:
-        index.save("cninfo_industry", now[0].date(), now[0].date(), json.dumps({"rows": []}))
+        index.save(
+            "cninfo_industry", now[0].date(), now[0].date(), json.dumps({"rows": []}), check_before_commit=lambda: None,
+        )
         reason = "current_industry_payload_incompatible"
     with pytest.raises(ValueError, match=reason):
-        _cache(source).snapshot(now[0])
+        _cache(source).read_fresh_snapshot(now[0])

@@ -37,10 +37,10 @@ def test_default_executor_configuration_preserves_all_existing_capacities(tmp_pa
     expected = (
         (owner.workers.control_pool, 2, 1, 4),
         (other.workers.control_pool, 2, 1, 4),
-        (owner.data_pool, 6, 1, 5),
-        (owner.quote_pool, 4, 0, 4),
-        (owner.market_quote_pool, 3, 0, 3),
-        (owner.minute_pool, 5, 0, 5),
+        (owner.workers.data_pool, 6, 1, 5),
+        (owner.workers.quote_pool, 4, 0, 4),
+        (owner.workers.market_quote_pool, 3, 0, 3),
+        (owner.workers.minute_pool, 5, 0, 5),
     )
     for pool, workers, urgent, capacity in expected:
         status = pool.status()
@@ -75,10 +75,10 @@ def test_changed_capacities_reach_all_consumers_and_preserve_shared_ownership(tm
     owner, *others = system.systems
     expected = (
         (owner.workers.control_pool, 4, 2),
-        (owner.data_pool, 2, 0),
-        (owner.quote_pool, 2, 0),
-        (owner.market_quote_pool, 1, 0),
-        (owner.minute_pool, 7, 0),
+        (owner.workers.data_pool, 2, 0),
+        (owner.workers.quote_pool, 2, 0),
+        (owner.workers.market_quote_pool, 1, 0),
+        (owner.workers.minute_pool, 7, 0),
     )
     for pool, workers, urgent in expected:
         status = pool.status()
@@ -88,7 +88,7 @@ def test_changed_capacities_reach_all_consumers_and_preserve_shared_ownership(tm
     for other in others:
         assert other.workers.control_pool is not owner.workers.control_pool
         assert other.workers.control_pool.status().workers == 4
-        assert other.minute_pool is owner.minute_pool
+        assert other.workers.minute_pool is owner.workers.minute_pool
         assert other.market_data.intraday is owner.market_data.intraday
         assert other.workers.http_executor is owner.workers.http_executor
         assert not other.owns_shared_resources

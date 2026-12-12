@@ -11,6 +11,7 @@ from collections.abc import Callable
 from trader.infra.shutdown import ShutdownDeadline, ShutdownStep
 from trader.recommendation.application.ports.eligibility import CompanyExclusionsUnavailableError
 from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
+from trader.recommendation.infra.market_data.published_references import ReferencePreloadError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -92,6 +93,10 @@ class PublishedInputPreloader:
                 break
             try:
                 initialize(self._cancel.is_set)
+            except ReferencePreloadError as exc:
+                history.record_maintenance("failed", exc.reason, stage="startup_preload")
+                if exc.retryable:
+                    pending.append((history, initialize))
             except CompanyExclusionsUnavailableError:
                 history.record_maintenance("failed", "company_exclusions_unavailable", stage="startup_preload")
                 pending.append((history, initialize))

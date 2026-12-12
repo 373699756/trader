@@ -15,6 +15,7 @@ from threading import get_ident
 from typing import Literal
 
 from trader.download.domain.baostock_daily import BaoStockDailyCell
+from trader.download.application.history_ports import HistoryRepairTiming
 from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_control import HistorySnapshot, HistorySnapshotPartition
 from trader.download.domain.history_price_coverage import HistoryPriceCoverage
@@ -105,7 +106,9 @@ class HistoryDirectPrices:
             raise HistoryPricePartitionError("history_published_price_receipt_missing")
         return partition
 
-    def read(self, code: str, dates: tuple[date, ...]) -> tuple[BaoStockDailyCell, ...]:
+    def read(
+        self, code: str, dates: tuple[date, ...], *, timing: HistoryRepairTiming | None = None,
+    ) -> tuple[BaoStockDailyCell, ...]:
         if self._fresh and code not in self._written_codes:
             return ()
         groups: dict[int, list[tuple[str, date]]] = defaultdict(list)
@@ -118,7 +121,7 @@ class HistoryDirectPrices:
             if path.exists():
                 cells.extend(
                     item.cell
-                    for item in self._month(year, keys[0][1].month).read_price_keys(tuple(keys), self._sequence)
+                    for item in self._month(year, keys[0][1].month).read_price_keys(tuple(keys), self._sequence, timing=timing)
                 )
         return tuple(sorted(cells, key=lambda cell: cell.trade_date))
 

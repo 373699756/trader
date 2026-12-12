@@ -164,6 +164,7 @@ class RecommendationCycleExecutor:
                 self._dependencies.round_profile,
                 round_sequence,
                 prepared,
+                record_duration=self._dependencies.record_round_latency,
             )
             self._record_latency("freeze_publish", publish_started)
             if not result.accepted:

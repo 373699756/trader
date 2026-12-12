@@ -204,8 +204,11 @@ def _download_summary_parts(progress: HistorySyncProgress) -> tuple[str, ...]:
             f"未修复 {ProgressNumber(repair.attempted - repair.repaired)} 股",
             f"旧缺口不重试 {ProgressNumber(repair.skipped)} 股",
             f"供应商累计 {repair.supplier_seconds:.3f}秒",
-            f"旧价读库累计 {repair.price_read_seconds:.3f}秒",
-            f"价格及断点落库累计 {repair.price_write_seconds:.3f}秒",
+            f"查来源 {repair.source_seconds:.3f}秒",
+            f"尾窗合并前读取 {repair.price_read_seconds:.3f}秒、替换前读取 {repair.recheck_read_seconds:.3f}秒"
+            f"（其中开库 {repair.connection_seconds:.3f}、查询 {repair.query_seconds:.3f}、解码 {repair.decode_seconds:.3f}秒）",
+            f"窗口校验 {repair.qualification_seconds:.3f}秒",
+            f"替换落库与回放 {repair.persistence_seconds:.3f}秒",
         )
     if progress.st_summary is not None:
         st_summary = progress.st_summary

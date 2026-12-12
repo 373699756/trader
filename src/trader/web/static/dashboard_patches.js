@@ -153,6 +153,10 @@
     const maximum = Number(diagnostics.maximum_final_score);
     const floor = Number(diagnostics.observation_floor);
     const threshold = Number(diagnostics.executable_threshold);
+    if (diagnostics.empty_reason === "score_below_observation_floor"
+      && !window.TraderRender.scorePresentation(payload).localScore) {
+      return "本地评分未达到观察线，未产生推荐或观察项";
+    }
     if (diagnostics.empty_reason === "score_below_observation_floor" && diagnostics.maximum_final_score != null
       && diagnostics.observation_floor != null && Number.isFinite(maximum) && Number.isFinite(floor)) {
       const formal = diagnostics.executable_threshold != null && Number.isFinite(threshold)
@@ -176,8 +180,18 @@
     return "当前没有达到正式推荐条件的股票";
   }
 
+  function d25CostBlocker(payload) {
+    if (payload?.strategy !== "d25" || payload.selection_diagnostics?.empty_reason !== "no_positive_net_utility") {
+      return "";
+    }
+    return "D25 未选出股票。有预测结果的股票扣除成本后，预计净超额收益均未转正。";
+  }
+
   function scoredEmptySummary(payload, inputQuality) {
     const diagnostics = payload && payload.selection_diagnostics || {};
+    const costBlocker = d25CostBlocker(payload);
+    if (costBlocker) return costBlocker;
+    const presentation = window.TraderRender.scorePresentation(payload);
     const noPositiveUtility = payload && payload.strategy === "tomorrow"
       && diagnostics.empty_reason === "no_positive_net_utility";
     if (noPositiveUtility) {
@@ -190,9 +204,8 @@
       const maximum = finiteNumber(diagnostics.maximum_final_score);
       if (evaluated == null || maximum == null) return "";
       const reasons = reasonCountSummary(inputQuality && inputQuality.supply_reason_counts, 3);
-      const unifiedScale = payload.input_versions
-        && payload.input_versions.score_scale === "weighted_evidence_quality_0_100";
-      const maximumSummary = window.TraderRender.scorePresentation(payload).learnedRank
+      const unifiedScale = presentation.localScore;
+      const maximumSummary = presentation.learnedRank
         ? `最高模型排序分 ${maximum.toFixed(2)}（排名百分位，不是上涨概率）`
         : unifiedScale
         ? `最高统一评分 ${maximum.toFixed(2)}`
@@ -204,15 +217,22 @@
     const threshold = finiteNumber(diagnostics.executable_threshold);
     const observationCount = pipelineFacetCount(action, "observation_threshold_met");
     const executableCount = pipelineFacetCount(action, "executable_threshold_met");
-    if (window.TraderRender.scorePresentation(payload).learnedRank) {
-      if (maximum == null) return "";
-      const maximumSummary = `最高模型排序分 ${maximum.toFixed(2)}；`;
+    if (presentation.modelOrder) {
+      if (maximum == null) return diagnostics.empty_reason === "score_below_observation_floor"
+        ? "本地评分未达到观察线，未产生推荐或观察项" : "";
+      const score = window.TraderRender.number(maximum, 2);
+      const maximumSummary = presentation.tomorrowProbability
+        ? `最高${presentation.finalLabel} ${score}%`
+        : `最高模型排序分 ${score}`;
       const counts = observationCount == null || executableCount == null ? ""
         : `达到观察线 ${observationCount}只、正式线 ${executableCount}只；`;
       const reasons = reasonCountSummary(inputQuality && inputQuality.supply_reason_counts, 3);
-      return `模型排序已完成｜${maximumSummary}${counts}动作资格按本地评分和风险条件判定，排名百分位不与本地动作线比较${reasons ? `；主要原因：${reasons}` : ""}`;
+      const scale = presentation.tomorrowProbability ? "达标概率" : "排名百分位";
+      const blocker = diagnostics.empty_reason === "score_below_observation_floor" ? "本地评分未达到观察线；" : "";
+      return `模型排序已完成｜${maximumSummary}；${counts}${blocker}动作资格按本地评分和风险条件判定，${scale}不与本地动作线比较${reasons ? `；主要原因：${reasons}` : ""}`;
     }
-    if (maximum == null || threshold == null || observationCount == null || executableCount == null) return "";
+    if (!presentation.localScore || maximum == null || threshold == null
+      || observationCount == null || executableCount == null) return "";
     const gap = threshold - maximum;
     const position = gap > 0.005
       ? `距离正式线 ${gap.toFixed(2)}`
@@ -222,6 +242,9 @@
   }
 
   function frozenEmptyMessage(payload) {
+    const costBlocker = d25CostBlocker(payload);
+    if (costBlocker) return costBlocker;
+    if (payload?.historical) return "所选日期没有评分榜单";
     return payload && payload.phase === "close_fallback"
       ? "收盘补算未产生正式推荐；观察池已关闭且未保存"
       : "正式冻结结果为空；观察池已关闭且未保存";

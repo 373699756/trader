@@ -114,7 +114,7 @@ def test_history_reports_obtained_before_replacement_and_stops_on_database_failu
 
     monkeypatch.setattr(HistoryPriceRepair, "replace", replace_prices)
     if failure_mode == "read":
-        def fail_read(self, code, requested_dates):
+        def fail_read(self, code, requested_dates, timing):
             assert code == "600001" and requested_dates == days
             raise RuntimeError("fixture_read_failed") from sqlite3.OperationalError("fixture_database_failure")
 
@@ -144,8 +144,11 @@ def test_history_reports_obtained_before_replacement_and_stops_on_database_failu
     assert reports[-1].state == "completed" and summary is not None
     assert (summary.attempted, summary.repaired, summary.skipped) == (2, 1 if failure_mode == "supplier" else 2, 0)
     assert summary.supplier_seconds == 2.0
-    assert summary.price_read_seconds == 2.0
-    assert summary.price_write_seconds == (1.0 if failure_mode == "supplier" else 2.0)
+    assert summary.source_seconds == 2.0
+    assert summary.price_read_seconds == 0.0
+    assert summary.recheck_read_seconds >= summary.connection_seconds + summary.query_seconds + summary.decode_seconds
+    assert summary.qualification_seconds == 2 * summary.repaired
+    assert summary.persistence_seconds == summary.repaired
 
 
 @pytest.mark.parametrize("field", ("amount", "volume", "close_price"))

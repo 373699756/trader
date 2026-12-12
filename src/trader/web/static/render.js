@@ -302,6 +302,8 @@
     return {
       learnedRank,
       tomorrowProbability,
+      modelOrder: learnedRank || tomorrowProbability,
+      localScore: versions.score_scale === "weighted_evidence_quality_0_100",
       timing,
       d25Probability,
       shadow: Boolean(snapshot && snapshot.strategy !== "long" && versions.execution_mode === "shadow"),

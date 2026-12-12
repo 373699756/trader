@@ -7,6 +7,7 @@ import sys
 from typing import TYPE_CHECKING
 
 from trader.infra.settings.data_paths import DataPaths
+from trader.infra.serialization.canonical import ContentHash
 from trader.recommendation.domain.publication.model_use import LoadedForecastModel
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.model_publication import ModelPublicationIdentity
@@ -16,6 +17,16 @@ if TYPE_CHECKING:
     from trader.training.infra.tomorrow.artifact import LoadedTomorrowProbabilityModel
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def ProfileModelIdentity(
+    profile: LoadedScoringProfile | None, tomorrow: LoadedTomorrowProbabilityModel | None, failure: str,
+) -> str:
+    version = (
+        ContentHash(tuple((strategy.value, head.predictor.model_hash) for strategy, head in profile.heads.items()))
+        if profile is not None else failure
+    )
+    return ContentHash((version, tomorrow.identity)) if tomorrow is not None else version
 
 
 def ReportLoadedModels(
@@ -72,4 +83,4 @@ def WarnMissingLocalData(paths: DataPaths, profile_id: ScoringProfileId, *, mode
         )
 
 
-__all__ = ["ReportLoadedModels", "WarnMissingLocalData"]
+__all__ = ["ProfileModelIdentity", "ReportLoadedModels", "WarnMissingLocalData"]

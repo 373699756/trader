@@ -920,17 +920,15 @@
       return;
     }
     if (recommendations.length === 0) {
-      const emptyMessage = historical
-        ? "所选日期没有评分榜单"
-        : payload.strategy === "long"
-          ? longGroups.emptyMessage(payload, state.longScope)
-          : payload.frozen
-            ? patches.frozenEmptyMessage(payload)
-            : patches.emptyRecommendationMessage(
-              payload,
-              0,
-              statusView.recommendationReadinessStatus(payload, state.statusPayload),
-            );
+      const emptyMessage = payload.strategy === "long"
+        ? longGroups.emptyMessage(payload, state.longScope)
+        : historical || payload.frozen
+          ? patches.frozenEmptyMessage(payload)
+          : patches.emptyRecommendationMessage(
+            payload,
+            0,
+            statusView.recommendationReadinessStatus(payload, state.statusPayload),
+          );
       stateRenderer.renderTableState(emptyMessage, window.TraderRender.tableColumnCount(payload));
     } else {
       els.tableBody.innerHTML = window.TraderRender.tableRows(recommendations, payload);

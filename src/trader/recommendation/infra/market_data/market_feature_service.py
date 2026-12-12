@@ -118,7 +118,7 @@ class MarketFeatureService:
     ) -> None:
         if cancelled():
             return
-        self.references.initialize()
+        self.references.require_for_preload()
         self.quotes.gateway.update_reference_observations(self.references.security_observations())
         observed_at = self.runner.wall_clock()
         self._static_pipeline.initialize(self.references.static_reference(), observed_at)

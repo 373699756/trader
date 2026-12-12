@@ -19,8 +19,10 @@ from trader.recommendation.domain.publication.models import (
     ScoredDisposition,
     ScoredSelectionResult,
     ScoredStockEvaluation,
+    Strategy,
 )
 from trader.recommendation.domain.risk.fusion import FusionPolicy
+from trader.recommendation.domain.risk.rules import Rating
 from trader.recommendation.domain.risk.scored_fusion import (
     BuildScoredFreezeEpoch,
     FreezeSelectionLimits,
@@ -79,6 +81,41 @@ def test_review_context_marks_only_actual_downside_protection_members() -> None:
 
     assert contexts[ordinary.code].in_protection_set is False
     assert contexts[protected.code].in_protection_set is True
+
+
+@pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
+def test_fixed_seats_use_model_order_and_local_action_thresholds(strategy: Strategy) -> None:
+    evaluations = (
+        replace(_evaluation(0, local_score=78.0), ranking_score=12.0),
+        replace(_evaluation(1, local_score=73.0), ranking_score=85.0),
+        replace(_evaluation(2, local_score=72.99), ranking_score=95.0),
+    )
+    request = replace(_request(_selection(evaluations)), policy=replace(_policy(), strategy=strategy))
+    epoch = BuildScoredFreezeEpoch(request)
+    seats = sorted(epoch.entries, key=lambda item: item.rank)
+    assert [(item.rank, item.code, item.score.final_score, item.action, item.action_reason) for item in seats] == [
+        (1, "600002", 95.0, RecommendationAction.UNAVAILABLE, "below_score_threshold"),
+        (2, "600001", 85.0, RecommendationAction.OBSERVE, "near_score_threshold"),
+        (3, "600000", 12.0, RecommendationAction.EXECUTABLE, "score_threshold_met"),
+    ]
+    assert all(item.selected for item in epoch.entries)
+
+
+@pytest.mark.parametrize("rating", (Rating.BEARISH, Rating.NEUTRAL))
+def test_review_rating_without_verified_risk_does_not_change_action(rating: Rating) -> None:
+    evaluation = _evaluation(1, local_score=78.0, evidence=(_evidence(),))
+    review = replace(_review(evaluation.code, 0.0), rating=rating.value)
+    request = _request(
+        _selection((evaluation,)),
+        reviews={evaluation.code: review},
+        projection_stage="hybrid",
+        review_candidate_codes=(evaluation.code,),
+        parent_freeze_version="freeze:local",
+    )
+    entry = BuildScoredFreezeEpoch(request).entries[0]
+    assert entry.review_outcome is ReviewOutcome.APPLIED
+    assert entry.action is RecommendationAction.EXECUTABLE
+    assert entry.score.local_score == entry.score.final_score == 78.0
 
 
 def test_invalid_downside_input_changes_action_without_changing_score_or_promoting_low_score() -> None:

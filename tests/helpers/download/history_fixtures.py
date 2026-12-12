@@ -32,11 +32,13 @@ class _PublishedSupplier:
                         evidence.code, "fixture excluded", "main", date(1990, 1, 1), None, "fixture"
                     )
             checked_on = max((item.checked_on for item in context.st_evidence), default=as_of)
+            # A Sunday reference check between two sessions is not a trading day.
+            open_dates = context.calendar.open_dates
             reference = PreparedReference(
                 tuple(sorted(population.values(), key=lambda item: item.code)),
                 context.st_evidence,
                 datetime.combine(checked_on, time(20), ZoneInfo("Asia/Shanghai")),
-                tuple(sorted({*context.calendar.open_dates, checked_on})),
+                (*open_dates, checked_on) if checked_on > open_dates[-1] else open_dates,
             )
         SQLiteReferenceIndex(self.reference_path, sqlite_policy=SqlitePolicyFixture()).publish(reference, reference.st_evidence)
         return replace(context, reference_id=reference.identity)

@@ -27,6 +27,13 @@ class IndustryDatabaseIncompatibleError(ValueError):
     """Only the industry download is incompatible with its current contract."""
 
 
+class IndustryPublicationExpiredError(ValueError):
+    """The earliest industry receipt reached its refresh deadline."""
+
+    def __init__(self) -> None:
+        super().__init__("current_industry_publication_expired")
+
+
 class IndustryVersionPort(Protocol):
     @property
     def data_version(self) -> str: ...
@@ -115,6 +122,12 @@ def _prepare_industries(
     _report(report, "当前行业", "开始准备，完成后继续下载", source=dependencies.sources.industry, state="开始")
     try:
         industries = dependencies.industries(observed_at, eligible, calendar)
+    except IndustryPublicationExpiredError:
+        industries = ()
+        _report(
+            report, "当前行业", "行业原件在准备期间已到期，保留已下载的原件。本次不绑定行业，继续资料同步",
+            ProgressLevel.WARNING, source=dependencies.sources.industry, state="失败",
+        )
     except IndustryDatabaseIncompatibleError:
         industries = ()
         _report(
@@ -164,6 +177,7 @@ def _report(
 
 __all__ = [
     "IndustryDatabaseIncompatibleError",
+    "IndustryPublicationExpiredError",
     "IndustryVersionPort", "PrepareReference", "ReferenceDatabaseIncompatibleError", "ReferencePreparationDependencies",
     "ReferencePreparationSources", "ReferenceStEvidenceChangedError",
 ]

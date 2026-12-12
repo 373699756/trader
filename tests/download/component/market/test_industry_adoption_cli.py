@@ -186,7 +186,7 @@ def test_normal_sync_cli_commits_hdd_64_plus_one_and_reuses_the_complete_publica
     assert published_reference.official_universe == population
     assert published_reference.st_evidence == reference.st_evidence
     assert published_reference.open_dates == reference.open_dates
-    observations = CurrentIndustryCache(industry_path, sqlite_policy=sqlite_policy).load(_AT)
+    observations = CurrentIndustryCache(industry_path, sqlite_policy=sqlite_policy).read_reference_rows(_AT)
     assert tuple(item.subject_key for item in observations) == codes
     assert {item.data_version for item in observations} == {published_reference.industry_version}
     index = SQLiteIndustryQueryIndex(industry_path, "cninfo_industry_queries", sqlite_policy=sqlite_policy)
@@ -207,7 +207,7 @@ def test_normal_sync_cli_commits_hdd_64_plus_one_and_reuses_the_complete_publica
     assert "当前发布缓存复用 65 股" in second.err
     assert "参考·参考发布" in second.err and "sync·结果汇总" in second.err
     assert supplier_calls == [] and batches == []
-    assert CurrentIndustryCache(industry_path, sqlite_policy=sqlite_policy).load(_AT) == observations
+    assert CurrentIndustryCache(industry_path, sqlite_policy=sqlite_policy).read_reference_rows(_AT) == observations
     assert SQLiteReferenceIndex(runtime.data_paths.reference_database, sqlite_policy=sqlite_policy).read() == published_reference
     assert history_calls == [codes, codes]
     assert not runtime.data_paths.company.exists()

@@ -85,7 +85,7 @@ def ReadReferences(reference_root: Path, at: datetime, *, sqlite_policy: SqliteI
     references = PublishedReferences(
         publication.read,
         publication.identity,
-        CurrentIndustryCache(reference_root / "industry.sqlite3", sqlite_policy=sqlite_policy).load,
+        CurrentIndustryCache(reference_root / "industry.sqlite3", sqlite_policy=sqlite_policy).read_reference_rows,
         max_age_seconds=30 * 86400,
     )
     references.initialize()

@@ -5,7 +5,7 @@ import sqlite3
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -66,28 +66,56 @@ from trader.infra.sqlite_policy import SqliteIoPolicy
 from trader.infra.sqlite_publication import SqlitePublicationError
 
 
+@dataclass(frozen=True)
+class CompanySyncDatabases:
+    normalized: SQLiteCompanyNormalizedIndex
+    facts: SQLiteCompanyFactsIndex
+    material: SQLiteCompanyMaterialIndex
+    journal: SQLiteCompanySyncRoundJournal
+    inputs: SQLiteCompanySyncInputs
+
+
+@dataclass(frozen=True, kw_only=True)
+class CompanySyncSources:
+    financial: CompanyFinancialObservationSource
+    ratio: CompanyRatioSource
+    annual: CompanyAnnualIncomeSource
+    official: CompanyOfficialDocumentSource
+    read_document: Callable[[bytes], str]
+    retained_company_source: Path | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class CompanySyncPolicies:
+    event_policy: CompanyEventPolicy
+    sqlite_policy: SqliteIoPolicy
+    document_configuration: CompanySyncConfiguration | None = None
+    document_policies: CompanyDocumentPolicies | None = None
+    financial_revision_proofs: tuple[CompanyFinancialRevisionProof, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class CompanySyncObservers:
+    scope: Callable[[CompanySyncRoundScope, StructuredCompanyQuery], None] | None = None
+    family: Callable[[CompanySyncFamilyResult], None] | None = None
+    download: Callable[[CompanySourceDownloadProgress], None] | None = None
+    financial_scoring: Callable[[CompanySyncRoundScope], None] | None = None
+    activity: Callable[[CompanySyncFamily], AbstractContextManager[None]] | None = None
+
+
 class CompanySyncRuntime:
-    """Injected resources only; construction opens no files, HTTP or executors."""
+    """Injected resources only. Construction opens no files, HTTP or executors."""
 
     def __init__(
-        self, normalized: SQLiteCompanyNormalizedIndex, facts: SQLiteCompanyFactsIndex,
-        material: SQLiteCompanyMaterialIndex, journal: SQLiteCompanySyncRoundJournal, inputs: SQLiteCompanySyncInputs,
-        *, event_policy: CompanyEventPolicy, sqlite_policy: SqliteIoPolicy, read_document: Callable[[bytes], str],
-        financial_source: CompanyFinancialObservationSource, ratio_source: CompanyRatioSource,
-        annual_source: CompanyAnnualIncomeSource, official_source: CompanyOfficialDocumentSource,
+        self, databases: CompanySyncDatabases, *, sources: CompanySyncSources, policies: CompanySyncPolicies,
+        observers: CompanySyncObservers = CompanySyncObservers(),
         io_budget: CompanySyncIoBudget | None = None,
-        document_configuration: CompanySyncConfiguration | None = None, document_policies: CompanyDocumentPolicies | None = None,
         wall_clock: Callable[[], datetime] | None = None,
-        observe_scope: Callable[[CompanySyncRoundScope, StructuredCompanyQuery], None] | None = None,
-        observe: Callable[[CompanySyncFamilyResult], None] | None = None,
-        observe_download: Callable[[CompanySourceDownloadProgress], None] | None = None,
-        observe_financial_scoring: Callable[[CompanySyncRoundScope], None] | None = None,
-        activity: Callable[[CompanySyncFamily], AbstractContextManager[None]] | None = None,
         source_ready: Callable[[], bool] | None = None,
         sleeper: Callable[[float], None] | None = None,
-        financial_revision_proofs: tuple[CompanyFinancialRevisionProof, ...] = (),
-        retained_company_source: Path | None = None,
     ) -> None:
+        normalized, facts, material = databases.normalized, databases.facts, databases.material
+        journal, inputs = databases.journal, databases.inputs
         paths = (material.path, facts.path, journal.path)
         if any(path.is_symlink() for path in (*paths, normalized.path, inputs.path)) or any(
             left.resolve() == right.resolve() or left.exists() and right.exists() and left.samefile(right)
@@ -95,21 +123,23 @@ class CompanySyncRuntime:
         ) or normalized.path.resolve() != material.path.resolve() or inputs.path.resolve() != material.path.resolve():
             raise ValueError("company_sync_sources_must_share_one_separate_store")
         self.normalized, self.facts, self.material, self.journal, self.inputs = normalized, facts, material, journal, inputs
-        self._event_policy, self._sqlite_policy, self._read_document = event_policy, sqlite_policy, read_document
-        self._financial_source, self._ratio_source, self._annual_source = financial_source, ratio_source, annual_source
-        self._official_source = official_source
+        self._event_policy, self._sqlite_policy = policies.event_policy, policies.sqlite_policy
+        self._read_document = sources.read_document
+        self._financial_source, self._ratio_source = sources.financial, sources.ratio
+        self._annual_source, self._official_source = sources.annual, sources.official
         self._io_budget = io_budget
-        self._document_configuration, self._document_policies = document_configuration, document_policies
+        self._document_configuration = policies.document_configuration
+        self._document_policies = policies.document_policies
         self._wall_clock = wall_clock
-        self._observe_scope = observe_scope
-        self._observe = observe
-        self._observe_download = observe_download
-        self._observe_financial_scoring = observe_financial_scoring
-        self._activity = activity
+        self._observe_scope = observers.scope
+        self._observe = observers.family
+        self._observe_download = observers.download
+        self._observe_financial_scoring = observers.financial_scoring
+        self._activity = observers.activity
         self._source_ready = source_ready
         self._sleeper = sleeper
-        self._financial_revision_proofs = financial_revision_proofs
-        self._retained_company_source = retained_company_source
+        self._financial_revision_proofs = policies.financial_revision_proofs
+        self._retained_company_source = sources.retained_company_source
         self._execution_scope: CompanySyncRoundScope | None = None
         self._execution_round_id = ""
 
@@ -714,4 +744,4 @@ def _unavailable(code: str, cutoff: datetime) -> CompanyFacts:
         CompanyDataState.UNAVAILABLE, (), (), (), 0, None, None, CompanyDataState.UNAVAILABLE, cutoff, cutoff, latest_financial=None)
 
 
-__all__ = ["CompanySyncRuntime"]
+__all__ = ["CompanySyncObservers", "CompanySyncPolicies", "CompanySyncRuntime", "CompanySyncSources", "CompanySyncDatabases"]

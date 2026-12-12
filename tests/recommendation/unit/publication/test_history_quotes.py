@@ -1,4 +1,5 @@
-from datetime import timedelta
+from dataclasses import replace
+from datetime import timedelta, timezone
 from threading import Event
 
 import pytest
@@ -76,6 +77,55 @@ def test_close_reuses_valid_quote_without_redundant_requests():
     owner.refresh()
     assert len(calls) == 1
     assert owner.quote_status(owner.cached_quotes(("600000",))["600000"], now[0]) == "live"
+
+
+@pytest.mark.parametrize(("hour", "minute"), [(11, 30), (15, 0)])
+def test_fixed_session_retries_until_the_actual_snapshot_arrives(hour, minute):
+    anchor = NOW.replace(hour=hour, minute=minute)
+    tick = [0.0]
+    before = _quote(anchor - timedelta(seconds=30))
+    responses = iter((before, before, _quote(anchor)))
+
+    def source(codes, now, deadline, cancelled):
+        return (next(responses),)
+
+    owner = _owner(source, clock=lambda: before.source_time + timedelta(seconds=tick[0]), monotonic=lambda: tick[0])
+    month = HistoryQuoteMonth(NOW.year, NOW.month)
+    owner.watch("a", (month,))
+    owner.refresh()
+    assert owner.quote_status(before, before.source_time) == "live"
+    assert owner.quote_status(before, anchor) == "retained"
+    tick[0] = 60
+    owner.refresh()
+    stale = owner.cached_quotes(("600000",))["600000"]
+    assert stale == before and owner.quote_status(stale, anchor + timedelta(seconds=30)) == "retained"
+    owner.watch("a", (month,))
+    tick[0] = 120
+    owner.refresh()
+    snapshot = owner.cached_quotes(("600000",))["600000"]
+    assert snapshot.source_time == anchor
+    assert owner.quote_status(snapshot, anchor + timedelta(minutes=45)) == "live"
+    assert owner.quote_status(before, anchor + timedelta(minutes=45)) == "retained"
+
+
+def test_history_preopen_retains_yesterday_without_contacting_supplier():
+    before = NOW.replace(hour=9, minute=29)
+    previous_close = _quote(NOW.replace(hour=15, minute=0) - timedelta(days=1))
+    owner = _owner(lambda *_: pytest.fail("supplier called before open"), clock=lambda: before)
+    owner.watch("a", (HistoryQuoteMonth(NOW.year, NOW.month),))
+    owner.refresh()
+    assert owner.quote_status(previous_close, before.astimezone(timezone.utc)) == "retained"
+
+
+def test_configured_early_stop_is_not_a_formal_close():
+    sessions = replace(DEFAULT_QUOTE_SESSION_TIMES, afternoon_close=14 * 60 + 50)
+    owner = HistoryQuotes((), lambda *_: (), lambda: NOW, lambda: (NOW.date(),), sessions)
+    early = _quote(NOW.replace(hour=14, minute=50))
+    closing = NOW.replace(hour=15, minute=0)
+    assert owner.quote_status(early, closing - timedelta(seconds=1)) == "live"
+    assert owner.quote_status(early, closing) == "retained"
+    assert owner.quote_status(_quote(closing), closing) == "live"
+    assert owner.quote_status(_quote(closing + timedelta(seconds=1)), closing) == "retained"
 
 
 def test_failed_refresh_retains_quote_and_older_response_does_not_replace_it():

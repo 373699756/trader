@@ -9,7 +9,14 @@ import pytest
 
 from tests.helpers.shared.configuration import SqlitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
-from trader.download.application.prepare_reference import IndustryDatabaseIncompatibleError, PrepareReference, ReferencePreparationDependencies, ReferencePreparationSources, ReferenceStEvidenceChangedError
+from trader.download.application.prepare_reference import (
+    IndustryDatabaseIncompatibleError,
+    IndustryPublicationExpiredError,
+    PrepareReference,
+    ReferencePreparationDependencies,
+    ReferencePreparationSources,
+    ReferenceStEvidenceChangedError,
+)
 from trader.download.application.sync_data import SyncData
 from trader.download.application.progress_message import ProgressLevel
 from tests.helpers.download.company_round import CompanySyncRoundFixture
@@ -377,7 +384,7 @@ def test_cancellation_between_reference_steps_stops_further_io(stage):
         PrepareReference(reference.official_universe, _NOW, dependencies)
 
 
-@pytest.mark.parametrize("industry_status", ("available", "empty", "failed"))
+@pytest.mark.parametrize("industry_status", ("available", "empty", "failed", "expired"))
 def test_industry_progress_explains_degradation_and_still_enters_history_update(industry_status):
     expected = PreparedFixture(_NOW)
     messages, published, downloaded = [], [], []
@@ -388,6 +395,8 @@ def test_industry_progress_explains_degradation_and_still_enters_history_update(
         assert "开始准备" in messages[-1].fields[0].text
         if industry_status == "failed":
             raise RuntimeError("private supplier payload must not appear in progress")
+        if industry_status == "expired":
+            raise IndustryPublicationExpiredError()
         return (_Industry(),) if industry_status == "available" else ()
 
     def publish(reference, evidence):
@@ -428,6 +437,8 @@ def test_industry_progress_explains_degradation_and_still_enters_history_update(
     if industry_status != "available":
         assert "继续资料同步" in industry_message.text
         assert published[0].industry_version is None
+    if industry_status == "expired":
+        assert "已到期" in industry_message.text and "本次不绑定行业" in industry_message.text
     assert "private supplier payload" not in str(messages)
 
 

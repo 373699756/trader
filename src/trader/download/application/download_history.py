@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 
 from trader.download.application.history_ports import (
-    HistoryReviewBusyError, HistoryReviewDeferredError, HistorySyncAlreadyRunningError,
+    HistoryRepairTiming, HistoryReviewBusyError, HistoryReviewDeferredError, HistorySyncAlreadyRunningError,
     HistorySyncDependencies, HistorySyncIoError,
 )
 from trader.download.application.history_progress import PublishHistoryProgress
@@ -397,7 +397,8 @@ class DownloadHistoryUseCase:
             batch_id = self.dependencies.maintenance.new_repair_identity()
             selected = tuple(item for item in inputs.context.universe if item.code in gaps)
             attempted = repaired = 0
-            supplier_seconds = price_read_seconds = price_write_seconds = 0.0
+            supplier_seconds = source_seconds = price_read_seconds = 0.0
+            timing = HistoryRepairTiming(self.monotonic)
 
             def fetch_repair(security: ListedSecurity, dates: tuple[date, ...]) -> PublishedHistoryWindow:
                 nonlocal supplier_seconds
@@ -421,13 +422,16 @@ class DownloadHistoryUseCase:
                 attempted += 1
                 failure = None
                 previous = None
-                read_started = self.monotonic()
-                if prices.repair_source(security.code, inputs.batch.sequence) == "baostock":
+                source_started = self.monotonic()
+                source = prices.repair_source(security.code, inputs.batch.sequence)
+                source_seconds += self.monotonic() - source_started
+                if source == "baostock":
+                    read_started = self.monotonic()
                     previous = PublishedHistoryWindow(
                         security.code,
-                        tuple(ProjectHistoryCell(cell) for cell in prices.read_prices(security.code, dates)),
+                        tuple(ProjectHistoryCell(cell) for cell in prices.read_prices(security.code, dates, timing)),
                     )
-                price_read_seconds += self.monotonic() - read_started
+                    price_read_seconds += self.monotonic() - read_started
                 try:
                     candidate = None
                     if previous is not None:
@@ -443,24 +447,25 @@ class DownloadHistoryUseCase:
                         candidate = fetch_repair(security, dates)
                         if self.cancel():
                             raise KeyboardInterrupt
-                    QualifyReplacementWindow(dates, PublishedHistoryWindow(security.code, ()), candidate)
+                    qualification_started = self.monotonic()
+                    try:
+                        QualifyReplacementWindow(dates, PublishedHistoryWindow(security.code, ()), candidate)
+                    finally:
+                        timing.qualification_seconds += self.monotonic() - qualification_started
                     PublishHistoryProgress(self.progress, "baostock_repair", "obtained", (completed, len(selected)), security.code)
                     if self.cancel():
                         raise KeyboardInterrupt
                 except (OSError, RuntimeError, ValueError) as exc:
                     failure = self.dependencies.maintenance.download_failure(exc)
                 else:
-                    write_started = self.monotonic()
                     try:
-                        prices.replace_repair(security, dates, candidate, inputs.batch.sequence)
+                        prices.replace_repair(security, dates, candidate, inputs.batch.sequence, timing)
                     except HistoryPriceQualificationError as exc:
                         # Only pre-write candidate rejection is local to this stock.
                         # Persistence and replay failures must still stop the batch.
                         failure = self.dependencies.maintenance.download_failure(exc)
                     else:
                         repaired += 1
-                    finally:
-                        price_write_seconds += self.monotonic() - write_started
                 if failure is not None:
                     prices.fail_repair(security.code, batch_id, failure)
                     if self.progress is not None:
@@ -477,8 +482,14 @@ class DownloadHistoryUseCase:
                         repaired,
                         len(selected) - attempted,
                         supplier_seconds=supplier_seconds,
+                        source_seconds=source_seconds,
                         price_read_seconds=price_read_seconds,
-                        price_write_seconds=price_write_seconds,
+                        recheck_read_seconds=timing.recheck_read_seconds,
+                        connection_seconds=timing.connection_seconds,
+                        query_seconds=timing.query_seconds,
+                        decode_seconds=timing.decode_seconds,
+                        qualification_seconds=timing.qualification_seconds,
+                        persistence_seconds=timing.persistence_seconds,
                     ),
                 ))
             PublishHistoryProgress(self.progress, "preparing_publication", "started")

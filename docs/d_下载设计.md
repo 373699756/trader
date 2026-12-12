@@ -62,7 +62,7 @@ History 或 Company 的异常传播到同步任务边界时，stderr 立即显�
 
 history速度按最近180秒的新增持久确认计算，排除恢复基数；至少观察60秒且新增10股后估算当前Tencent下载阶段，180秒无确认后停止给出剩余时间，不外推补缺／检查／封存／发布。逐股失败或缺口另行显示请求窗口、实际覆盖及必要安全诊断；本地复用不以`0/0`冒充完整。网络／读库／校验／落库／回压累计耗时和完整／部分／失败数量只在阶段结束汇总，累计工作耗时不能相加当作墙钟。抑制无具体月份或错误的“正式月库提交0/1”心跳，真实月库及故障事件保留。紧凑列按中文显示宽度补齐、名称有界截短，完整诊断单列；最终stdout JSON不变。
 
-正常价格下载分别累计腾讯原始价和前复权的实际HTTP调用次数、网络耗时、失败和同端重试。HTTP耗时到状态检查结束，正文解码、日历和有独立预算的停牌复核各沿原计量。BaoStock补缺分列供应商调用（含限速和重试）、旧价回读及价格与恢复断点落库。多股并发累计工作时间与阶段墙钟分别计量。
+正常价格下载分别累计腾讯原始价和前复权的实际HTTP调用次数、网络耗时、失败和同端重试。HTTP耗时到状态检查结束，正文解码、日历和有独立预算的停牌复核各沿原计量。BaoStock补缺分列供应商调用（含限速和重试）、查来源、尾窗合并前读取、替换前读取、窗口校验和替换落库与回放。两次旧价读取的细项包括年度库打开与元数据检查、查询和解码，已计入对应读取耗时。多股并发累计工作时间与阶段墙钟分别计量。
 
 年库变更检查和数据库文件校验采用进度触发：阶段首次开始、完成数／总数变化及真实结束立即输出，同计数的年库文件切换、等待与重复完成不再打印，也不生成5秒心跳；失败、重试、取消和必要诊断仍即时报告。其它阶段沿原心跳规则，底层校验与取消检查保持原流程。
 
@@ -201,7 +201,9 @@ ST资格开始时显示总体和来源。普通进度与等待心跳共用30秒�
 
 正常`sync history`保留前置当前行业公共参考准备，历史上下文只接价格、日历和资格，不再调用`OfficialIndustryHistory`或`PrepareHistoricalIndustries`准备历史行业区间，也不因缺少历史行业覆盖而待补。价格下载、修复、校验及发布规则不变，已有价格和旧历史参考不重建、不改写。
 
-D25训练通过`CurrentIndustryCache.snapshot(observed_at)`只读固定最新有效完整发布，随后按同一价格资格代码集合投影`CurrentIndustrySnapshot`；不联网，也不在训练中刷新资料。快照保留真实发布`received_at`为`observed_at`、原`refresh_after`、来源、分类和原查询摘要`publication_hash`。目录及个股原件仍经现有内容／回执摘要校验，个股采用有界批读。七日期限按实际收到时间判断，到期、最新发布损坏或原件损坏均明确拒绝，不跳过坏最新发布后静默回用旧记录。未发布的代码产生`current_industry_not_published`缺口，不伪造行业。
+完整行业发布按最早收到的目录或个股原件计算七日期限。复用缓存核验结束、准备完成、事务提交前和提交返回后均复核。提交前到期回滚本次完整发布，已保存原件留供下轮使用。提交返回后才到期的记录保留，不报告可用。同步可继续，但不绑定过期行业。荐股按原参考观察时点调用 `read_reference_rows`，训练独立校验时效。
+
+D25训练通过`CurrentIndustryCache.read_fresh_snapshot(observed_at)`只读固定最新有效完整发布，随后按同一价格资格代码集合投影`CurrentIndustrySnapshot`；不联网，也不在训练中刷新资料。快照保留真实发布`received_at`为`observed_at`、原`refresh_after`、来源、分类和原查询摘要`publication_hash`。目录及个股原件仍经现有内容／回执摘要校验，个股采用有界批读。七日期限按实际收到时间判断，到期、最新发布损坏或原件损坏均明确拒绝，不跳过坏最新发布后静默回用旧记录。未发布的代码产生`current_industry_not_published`缺口，不伪造行业。
 
 投影的`content_hash`只表达分类标准、选定证券到行业ID／中文名称的映射与缺口；收到时间、刷新期限、行业变更日期、原件回执和发布摘要独立保留，不纳入行业语义摘要。同映射刷新保留D25训练输入身份，映射或缺口变化时更新该身份。本次D25作业以同一映射处理全部历史日期。V1全市场拟合，行业用于样本准入和覆盖诊断；V2/V3/V5按行业计算暴露并拟合模型。Tomorrow四档直接使用已发布价格，训练不依赖行业快照。[训练输入与档位](e_训练设计.md)
 
@@ -975,7 +977,7 @@ history已有完整命令中的年度回写及连接关闭等待证据，不能�
 | 数据库 | 唯一写入 owner、主要读消费者与事务／发布边界 |
 | --- | --- |
 | `metadata/company_st.sqlite3` | `SQLiteReferenceIndex` 写证券、ST、日历和参考发布；`PrepareReference`、`HistoryControlIndex`、`PublishedReferences` 读固定 publication。一次参考事务切 current，保留原供应商检查日；见第2.3节 |
-| `metadata/industry.sqlite3` | `SQLiteIndustryQueryIndex`写当前查询、官方证据和原件；`CurrentIndustryPublication`准备当前分类，`CurrentIndustryCache.snapshot`只读验证最新有效发布，D25在本次训练中固定当前映射。V1用于准入和诊断，V2/V3/V5用于行业暴露与分组拟合。Tomorrow训练直接读取已发布价格。`OfficialIndustryHistory`及`PrepareHistoricalIndustries`保留显式历史证据审计，正常history不调用；见第2.5节 |
+| `metadata/industry.sqlite3` | `SQLiteIndustryQueryIndex`写当前查询、官方证据和原件；`CurrentIndustryPublication`准备当前分类，`CurrentIndustryCache.read_fresh_snapshot`只读验证最新有效发布，D25在本次训练中固定当前映射。V1用于准入和诊断，V2/V3/V5用于行业暴露与分组拟合。Tomorrow训练直接读取已发布价格。`OfficialIndustryHistory`及`PrepareHistoricalIndustries`保留显式历史证据审计，正常history不调用；见第2.5节 |
 | `history/catalog.sqlite3` | `HistoryControlIndex` 安装下载所需完整 schema，默认参考绑定为 `../metadata/company_st.sqlite3`。控制记录、下载任务、价格修复及推定停牌各 adapter 在调用方事务中写；`ReadPublishedHistoryUseCase`／快照 reader、训练和荐股预载读固定序号。下载断点与正式 published_snapshot 不是同一个完成标志 |
 | `history/prices_<year>.sqlite3` | `HistoryPricePartition`／`HistoryDirectPrices` 写价格修订和观察关系；同一历史端口供训练／荐股及显式审计读取。年库提交后才封存，catalog 固定可见序号；年／月逻辑分区不能当成多个物理库 |
 | `daily_window.sqlite3` | 短窗诊断用 `SQLiteQfqWindowCache` 单 writer 写共享 raw/qfq 价格及两个档位视图，修复 adapter 复用其事务。配对窗口、日历、成员和发布绑定同事务提交，再生成文件凭据 |

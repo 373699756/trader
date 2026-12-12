@@ -46,12 +46,12 @@ def test_missing_v5_build_closes_both_freezers_and_preserves_read_only_status(tm
     freezers = system.scheduler._dependencies.sealing._freezers
     assert set(freezers) == {Strategy.TOMORROW, Strategy.D25}
     for strategy, freezer in freezers.items():
-        assert system.tomorrow_index.snapshot(strategy).current is None
+        assert system.freeze_index.snapshot(strategy).current is None
         monkeypatch.setattr(freezer, "_clock", _Clock(now))
         result = freezer.freeze_scheduled()
         assert result.status == "shadow_only"
         assert result.record is None
-        assert not system.tomorrow_index.is_sealed(strategy, now.date())
+        assert not system.freeze_index.is_sealed(strategy, now.date())
         assert system.records.load(strategy, now.date()) is None
 
     assert not (tmp_path / "runtime").exists()

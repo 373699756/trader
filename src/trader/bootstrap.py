@@ -72,7 +72,6 @@ from trader.infra.clock.shanghai import ShanghaiClock
 from trader.infra.clock.utc import UtcNow as _utc_now
 from trader.infra.http_contracts import HttpAttempt, HttpRequest, HttpResponse, HttpTransport
 from trader.infra.http_transport import HttpRequestScope, RequestsHttpTransport
-from trader.infra.initialization import InitializeIfAvailable as _initialize_if_available
 from trader.infra.isolated_call import RunIsolatedCall
 from trader.infra.isolated_http import IsolatedHttpExecutor
 from trader.infra.process_lock import ProcessLock
@@ -141,7 +140,6 @@ from trader.recommendation.infra.market_data.published_company_research import P
 from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
 from trader.recommendation.infra.market_data.published_input_preloader import PublishedInputPreloader
 from trader.recommendation.infra.market_data.published_references import PublishedReferences
-from trader.recommendation.infra.market_data.reference_initialization import InitializeMarketReferences
 from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
 from trader.recommendation.infra.market_data.trading_calendar import ChinaTradingCalendar
 from trader.recommendation.infra.normalization.features import FeatureBuilder
@@ -150,9 +148,9 @@ from trader.recommendation.infra.persistence.outcome_evidence_index import SQLit
 from trader.recommendation.infra.runtime import composition_inputs
 from trader.recommendation.infra.runtime.publication_persistence import BuildPublicationPersistence
 from trader.recommendation.infra.runtime.application_system import ApplicationSystem, RuntimeWorkerResources
-from trader.recommendation.infra.runtime.initialization import FixedCacheTtl as _fixed_cache_ttl
+from trader.recommendation.infra.runtime.initialization import FixedCacheTtl as _fixed_cache_ttl, PreloadProfileInputs, StartupInitializers
 from trader.recommendation.infra.runtime.profiled_application import ProfiledApplicationSystem
-from trader.recommendation.infra.runtime.startup_readiness import ReportLoadedModels, WarnMissingLocalData
+from trader.recommendation.infra.runtime.startup_readiness import ProfileModelIdentity, ReportLoadedModels, WarnMissingLocalData
 from trader.recommendation.application.pipeline.local_score.model_capability import ReadModelOverview
 from trader.recommendation.infra.scoring import profile_factory
 from trader.recommendation.infra.scoring.cost_settings import LoadExecutionCostPolicy
@@ -330,7 +328,7 @@ def _prepare_reference(
                            calendar: tuple[date, ...]) -> tuple[IndustryVersionPort, ...]:
                 return cached_industry.valid_rows(
                     cut, frozenset(security.code for security in eligible), required_start=calendar[0],
-                    cancel_requested=cancel_requested,
+                    cancel_requested=cancel_requested, clock=industry_clock,
                 )
         dependencies = ReferencePreparationDependencies(
             source.fetch,
@@ -345,7 +343,7 @@ def _prepare_reference(
 
 def ReadIndustrySnapshot(root: Path, observed_at: datetime, sqlite_policy: SqliteIoPolicy) -> CurrentIndustrySnapshot:
     """Read one current industry publication for explicit offline consumers."""
-    return CurrentIndustryCache(root / "industry.sqlite3", sqlite_policy=sqlite_policy).snapshot(observed_at)
+    return CurrentIndustryCache(root / "industry.sqlite3", sqlite_policy=sqlite_policy).read_fresh_snapshot(observed_at)
 
 
 def ExecuteSelectedTraining(
@@ -676,28 +674,6 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
         workers,
         owns_shared_runtime,
     )
-    reference_publication = SQLiteReferenceIndex(paths.reference_database, sqlite_policy=sqlite_policy)
-    references = (
-        shared_inputs.market.references
-        if shared_inputs
-        else PublishedReferences(
-            reference_publication.read,
-            reference_publication.identity,
-            CurrentIndustryCache(paths.reference / "industry.sqlite3", sqlite_policy=sqlite_policy).load,
-            max_age_seconds=_fixed_cache_ttl(settings, "security_master_calendar"),
-            reserve_bytes=partial(
-                workers.market_cache.reserve_resident, "security_master_calendar", "startup_reference"
-            ),
-        )
-    )
-    calendar = ChinaTradingCalendar(references.reference, now=now)
-    run_scope = (
-        shared_inputs.run_scope
-        if shared_inputs
-        else RecommendationRunScope(
-            True, references.initialize, calendar.open_dates, ShanghaiClock(now).now, lambda: uuid4().hex
-        )
-    )
     persistence = BuildPublicationPersistence(
         context, shared_inputs.budget if shared_inputs else None, budget_path=budget_path,
         sqlite_policy=sqlite_policy, tomorrow_target=tomorrow_target,
@@ -710,29 +686,8 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
         model_failure = exc.code
     WarnMissingLocalData(paths, profile_id, model_failure=model_failure if loaded_profile is None else None)
     training_settings = LoadRuntimeTrainingSettings(settings.project_root, profile_id)
-    eligibility = (
-        shared_inputs.eligibility
-        if shared_inputs
-        else CompanyEligibility(
-            PublishCompanyExclusions(
-                SQLiteCompanyFactsIndex(
-                    paths.company,
-                    event_policy=strategy.company_scoring.events,
-                    cancel_requested=lambda: eligibility.write_cancelled, sqlite_policy=sqlite_policy,
-                )
-            ),
-            workers=workers.company_pool,
-            monotonic=time.monotonic,
-        )
-    )
-    market_data = _build_market_data(
-        context,
-        calendar,
-        references,
-        eligibility=eligibility,
-        training_settings=training_settings,
-        shared_market=shared_inputs.market if shared_inputs else None, sqlite_policy=sqlite_policy, verification_cache=file_verification,
-    )
+    market = _build_market_inputs(context, shared_inputs, training_settings, sqlite_policy, file_verification)
+    calendar, run_scope, eligibility, market_data = market.calendar, market.run_scope, market.eligibility, market.market_data
     review_cache = (
         shared_inputs.review_cache
         if shared_inputs
@@ -746,7 +701,6 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
     )
     review_client = DeepSeekHttpClient(post=HttpRequestScope(OpenExternalHttp).post)
     reviewer = DeepSeekReviewer.from_context(context, persistence.budget, review_client, review_cache)
-    policy = policy_settings.BuildRecommendationPolicy(context.strategy, quote_sessions=context.cadence_policy.sessions)
     loaded_publications, forecast_models = ReportLoadedModels(loaded_profile, tomorrow_predictor)
     model_publications = PublishedTrainingState(
         paths.history, paths.models, loaded_publications, metadata_cache=workers.market_cache,
@@ -769,122 +723,30 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
         maintenance=model_publications.status,
         tomorrow_predictor=tomorrow_predictor, tomorrow_target=tomorrow_target, d25_target=d25_target,
     )
-    candidate_filtering = CandidateFilteringService(policy, model_scoring)
-    local_scoring = LocalScoringService(model_scoring, RankingSelectionService(), RiskControlService())
+    scoring = composition_inputs.RuntimeScoringContext(
+        model_scoring, forecast_models, tomorrow_predictor is not None, loaded_profile is not None,
+    )
     publication_io = PublicationIoTracker(now=ShanghaiClock(now).now, monotonic=time.monotonic)
-    next_long_sequence = partial(run_scope.next_sequence, persistence.sequence.allocate)
-    profile_status = model_scoring.status()
-    authorized_strategies = frozenset(
-        strategy
-        for strategy, head in profile_status.heads.items()
-        if head.is_enabled and head.production_authority
-    ) if profile_status is not None else frozenset()
+    authorized_strategies = scoring.authorized_strategies()
     publication = _build_publication(
         context,
         composition_inputs.RuntimePublicationDependencies(
-            next_long_sequence, persistence.records, market_data, persistence.outcomes
+            partial(run_scope.next_sequence, persistence.sequence.allocate), persistence.records, market_data, persistence.outcomes
         ),
         publication_io=publication_io,
         authorized_strategies=authorized_strategies,
         publication_lock=publication_lock,
         freeze_events=freeze_events, sqlite_policy=sqlite_policy,
     )
-    native_data = source_router.MarketInputCoordinator(
-        market_data,
-        dependencies=source_router.InputRefreshDependencies(
-            publication.long_runtime,
-            policy,
-            ShanghaiClock(now).now,
-            model_scoring,
-            candidate_filtering,
-            monotonic=time.monotonic,
-        ),
+    scheduler = _build_scheduler(
+        context, market, scoring, persistence, publication, reviewer, publication_io=publication_io,
+        authorized_strategies=authorized_strategies, recommendation_rounds=recommendation_rounds, cadence_planner=cadence_planner,
     )
-    freeze_builder = local_freeze_builder.LocalFreezeBuilder(
-        native_data,
-        config_version=effective_config_version,
-        dependencies=local_freeze_builder.FreezeBuildDependencies(
-            policy,
-            publication.freeze_drafts,
-            ShanghaiClock(now).now,
-            model_scoring,
-            local_scoring,
-            PrepareResearchAuditFactory,
-            monotonic=time.monotonic,
-            loaded_models=forecast_models,
-            model_adopted_at=publication.tomorrow_index.model_adopted_at,
-            open_dates=calendar.open_dates,
-            next_sequence=lambda: run_scope.next_sequence(
-                lambda: persistence.sequence.allocate(width=2, minimum=publication.tomorrow_index.next_scored_sequence)
-            ),
-        ),
+    initialize_published_inputs = partial(
+        PreloadProfileInputs, context=context, market_data=market_data, eligibility=eligibility,
+        model_version=ProfileModelIdentity(loaded_profile, tomorrow_predictor, model_failure),
+        register_blacklist=shared_inputs is None and owns_shared_runtime,
     )
-    deepseek = DeepSeekAdapter(reviewer, policy, freeze_builder, ScoreFusionService(), now=ShanghaiClock(now).now)
-
-    scheduler = SchedulerRuntime(
-        RuntimeDependencies(
-            control_pool=context.workers.control_pool,
-            clock=ShanghaiClock(context.now),
-            calendar=calendar,
-            cadence=cadence_planner,
-            data=native_data,
-            freezes=freeze_builder,
-            reviews=deepseek,
-            index=publication.tomorrow_index,
-            observer=publication.observer,
-            sealing=FreezeAdapter(publication.tomorrow_freezer, publication.d25_freezer),
-            settlement=OutcomeSettlementAdapter(
-                market_data,
-                OutcomeSettlementService(
-                    market_data, persistence.outcomes, persistence.outcomes, session_distance=calendar.session_distance
-                ),
-            ),
-            tomorrow_model_ready=tomorrow_predictor is not None,
-            d25_model_ready=loaded_profile is not None,
-            formal_freeze_strategies=authorized_strategies,
-            tomorrow_settlement=TomorrowOutcomeSettlementService(market_data, persistence.outcomes).settle,
-            d25_settlement=D25OutcomeSettlementService(market_data, persistence.outcomes).settle,
-            research_factory=ResearchRuntime,
-            publish_freeze=partial(publication.freeze_events.publish_committed, profile=profile_id),
-            latency=latency,
-            publication_io=publication_io,
-            run_scope=run_scope,
-            long_quotes=publication.long_runtime,
-            rounds=(
-                recommendation_rounds
-                if recommendation_rounds is not None
-                else RecommendationRounds(
-                    round_timeout_seconds=settings.pipeline.round_timeout_seconds,
-                    publish_batch_event=publication.freeze_events.publish_batch,
-                )
-            ),
-            round_profile=profile_id,
-            prepare_publication=lambda: run_scope.run_live(lambda: persistence.sequence.prepare(
-                width=8, minimum=publication.tomorrow_index.next_scored_sequence,
-            )),
-        ),
-        config_version=effective_config_version,
-        shutdown_timeout_seconds=settings.pipeline.shutdown_timeout_seconds,
-    )
-
-    def initialize_published_inputs(cancelled: Callable[[], bool]) -> None:
-        eligibility.load_for_preload()
-        if shared_inputs is None and owns_shared_runtime:
-            eligibility.record_manual_blacklist(strategy.hard_filters.blacklist_codes, now(), effective_config_version)
-        profile_version = (
-            ContentHash(tuple((strategy.value, head.predictor.model_hash) for strategy, head in loaded_profile.heads.items()))
-            if loaded_profile is not None else model_failure
-        )
-        model_version = (
-            ContentHash((profile_version, tomorrow_predictor.identity))
-            if tomorrow_predictor is not None else profile_version
-        )
-        market_data.initialize_published_inputs(
-            cancelled,
-            model_version=model_version,
-            config_version=effective_config_version,
-        )
-
     input_preloader = (
         shared_inputs.input_preloader
         if shared_inputs
@@ -893,28 +755,15 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
     if shared_inputs:
         input_preloader.register(market_data.history, initialize_published_inputs)
     input_preloader.register_startup_observer(model_publications.initialize)
-    for observe in (references.observe_publication, market_data.history.observe_publication,
+    for observe in (market_data.references.observe_publication, market_data.history.observe_publication,
                     market_data.research.observe_publication, model_publications.observe_publication):
         input_preloader.register_publication_observer(observe)
     supervisor = runtime_supervisor.RuntimeSupervisor(
         scheduler,
         runtime_supervisor.RuntimeSupervisorConfig(
             now=now,
-            initializers=(
-                run_scope.initialize,
-                *(
-                    partial(run_scope.run_live, initialize)
-                    for initialize in (
-                        persistence.sequence.initialize,
-                        publication.tomorrow_records.initialize,
-                        lambda: _initialize_if_available(publication.research_trace),
-                        lambda: _initialize_if_available(persistence.outcomes),
-                        lambda: InitializeMarketReferences(market_data),
-                        lambda: publication.tomorrow_freezer.restore(now().date()),
-                        lambda: publication.d25_freezer.restore(now().date()),
-                    )
-                ),
-                *((lambda: persistence.budget.initialize(now()),) if shared_inputs is None else ()),
+            initializers=StartupInitializers(
+                context, run_scope, market_data, persistence, publication, initialize_budget=shared_inputs is None,
             ),
             interval_seconds=runtime_supervisor.SchedulerIntervalSeconds,
             shutdown_timeout_seconds=settings.pipeline.shutdown_timeout_seconds,
@@ -937,17 +786,10 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
         supervisor=supervisor,
         scheduler=scheduler,
         records=persistence.records,
-        market_cache=workers.market_cache,
-        minute_pool=workers.minute_pool,
-        source_lanes=workers.source_lanes,
-        data_pool=workers.data_pool,
-        quote_pool=workers.quote_pool,
-        market_quote_pool=workers.market_quote_pool,
         long_runtime=publication.long_runtime,
         freeze_queries=publication.freeze_queries,
         freeze_events=publication.freeze_events,
-        tomorrow_index=publication.tomorrow_index,
-        tomorrow_records=publication.tomorrow_records,
+        freeze_index=publication.freeze_index,
         research_trace=publication.research_trace,
         outcome_evidence=persistence.outcomes,
         input_preloader=input_preloader,
@@ -1047,6 +889,155 @@ def BuildProfiledSystem(
         )
     )
     return ProfiledApplicationSystem(settings, app, tuple(systems))
+
+
+def _build_market_inputs(
+    context: composition_inputs.RuntimeBuildContext, shared_inputs: composition_inputs.SharedRecommendationInputs | None,
+    training_settings: ProfileTrainingSettings | V1TrainingSettings, sqlite_policy: SqliteIoPolicy,
+    file_verification: SqliteVerificationCache,
+) -> composition_inputs.RuntimeMarketInputs:
+    settings, strategy, workers, now = context.settings, context.strategy, context.workers, context.now
+    paths = settings.data_paths
+    reference_publication = SQLiteReferenceIndex(paths.reference_database, sqlite_policy=sqlite_policy)
+    references = (
+        shared_inputs.market.references
+        if shared_inputs
+        else PublishedReferences(
+            reference_publication.read,
+            reference_publication.identity,
+            CurrentIndustryCache(paths.reference / "industry.sqlite3", sqlite_policy=sqlite_policy).read_reference_rows,
+            max_age_seconds=_fixed_cache_ttl(settings, "security_master_calendar"),
+            reserve_bytes=partial(
+                workers.market_cache.reserve_resident, "security_master_calendar", "startup_reference"
+            ),
+        )
+    )
+    calendar = ChinaTradingCalendar(references.reference, now=now)
+    run_scope = (
+        shared_inputs.run_scope
+        if shared_inputs
+        else RecommendationRunScope(
+            True, references.initialize, calendar.open_dates, ShanghaiClock(now).now, lambda: uuid4().hex
+        )
+    )
+    eligibility = (
+        shared_inputs.eligibility
+        if shared_inputs
+        else CompanyEligibility(
+            PublishCompanyExclusions(
+                SQLiteCompanyFactsIndex(
+                    paths.company,
+                    event_policy=strategy.company_scoring.events,
+                    cancel_requested=lambda: eligibility.write_cancelled, sqlite_policy=sqlite_policy,
+                )
+            ),
+            workers=workers.company_pool,
+            monotonic=time.monotonic,
+        )
+    )
+    market_data = _build_market_data(
+        context,
+        calendar,
+        references,
+        eligibility=eligibility,
+        training_settings=training_settings,
+        shared_market=shared_inputs.market if shared_inputs else None, sqlite_policy=sqlite_policy, verification_cache=file_verification,
+    )
+    return composition_inputs.RuntimeMarketInputs(calendar, run_scope, eligibility, market_data)
+
+
+def _build_scheduler(
+    context: composition_inputs.RuntimeBuildContext, market: composition_inputs.RuntimeMarketInputs,
+    scoring: composition_inputs.RuntimeScoringContext, persistence: composition_inputs.RuntimePersistenceContext,
+    publication: composition_inputs.RuntimePublicationContext, reviewer: DeepSeekReviewer, *,
+    publication_io: PublicationIoTracker, authorized_strategies: frozenset[Strategy],
+    recommendation_rounds: RecommendationRounds | None, cadence_planner: CadencePlanner,
+) -> SchedulerRuntime:
+    settings, profile_id = context.settings, context.strategy.scoring_profile
+    market_data, calendar, run_scope = market.market_data, market.calendar, market.run_scope
+    clock = ShanghaiClock(context.now)
+    model_scoring = scoring.service
+    policy = policy_settings.BuildRecommendationPolicy(context.strategy, quote_sessions=context.cadence_policy.sessions)
+    candidate_filtering = CandidateFilteringService(policy, model_scoring)
+    local_scoring = LocalScoringService(model_scoring, RankingSelectionService(), RiskControlService())
+    native_data = source_router.MarketInputCoordinator(
+        market_data,
+        dependencies=source_router.InputRefreshDependencies(
+            publication.long_runtime,
+            policy,
+            clock.now,
+            model_scoring,
+            candidate_filtering,
+            monotonic=time.monotonic,
+        ),
+    )
+    freeze_builder = local_freeze_builder.LocalFreezeBuilder(
+        native_data,
+        config_version=context.effective_config_version,
+        dependencies=local_freeze_builder.FreezeBuildDependencies(
+            policy,
+            publication.freeze_drafts,
+            clock.now,
+            model_scoring,
+            local_scoring,
+            PrepareResearchAuditFactory,
+            monotonic=time.monotonic,
+            loaded_models=scoring.forecasts,
+            model_adopted_at=publication.freeze_index.model_adopted_at,
+            open_dates=calendar.open_dates,
+            next_sequence=lambda: run_scope.next_sequence(
+                lambda: persistence.sequence.allocate(width=2, minimum=publication.freeze_index.next_scored_sequence)
+            ),
+        ),
+    )
+    deepseek = DeepSeekAdapter(reviewer, policy, freeze_builder, ScoreFusionService(), now=clock.now)
+
+    return SchedulerRuntime(
+        RuntimeDependencies(
+            control_pool=context.workers.control_pool,
+            clock=clock,
+            calendar=calendar,
+            cadence=cadence_planner,
+            data=native_data,
+            freezes=freeze_builder,
+            reviews=deepseek,
+            index=publication.freeze_index,
+            observer=publication.observer,
+            sealing=FreezeAdapter(publication.tomorrow_freezer, publication.d25_freezer),
+            settlement=OutcomeSettlementAdapter(
+                market_data,
+                OutcomeSettlementService(
+                    market_data, persistence.outcomes, persistence.outcomes, session_distance=calendar.session_distance
+                ),
+            ),
+            tomorrow_model_ready=scoring.tomorrow_ready,
+            d25_model_ready=scoring.d25_ready,
+            formal_freeze_strategies=authorized_strategies,
+            tomorrow_settlement=TomorrowOutcomeSettlementService(market_data, persistence.outcomes).settle,
+            d25_settlement=D25OutcomeSettlementService(market_data, persistence.outcomes).settle,
+            research_factory=ResearchRuntime,
+            publish_freeze=partial(publication.freeze_events.publish_committed, profile=profile_id),
+            latency=context.latency,
+            record_round_latency=market_data.quotes.gateway.record_local_latency,
+            publication_io=publication_io,
+            run_scope=run_scope,
+            long_quotes=publication.long_runtime,
+            rounds=(
+                recommendation_rounds
+                if recommendation_rounds is not None
+                else RecommendationRounds(
+                    round_timeout_seconds=settings.pipeline.round_timeout_seconds,
+                    publish_batch_event=publication.freeze_events.publish_batch,
+                )
+            ),
+            round_profile=profile_id,
+            prepare_publication=lambda: run_scope.run_live(lambda: persistence.sequence.prepare(
+                width=8, minimum=publication.freeze_index.next_scored_sequence,
+            )),
+        ),
+        config_version=context.effective_config_version,
+        shutdown_timeout_seconds=settings.pipeline.shutdown_timeout_seconds,
+    )
 
 
 def _build_worker_context(
@@ -1330,7 +1321,6 @@ def _build_publication(
         publication_io=publication_io,
     )
     return composition_inputs.RuntimePublicationContext(
-        records,
         freeze_index,
         freeze_drafts,
         research_trace,
@@ -1375,7 +1365,9 @@ def ExecuteCompanySync(
     from trader.download.infra.company_sync_inputs import SQLiteCompanySyncInputs
     from trader.download.infra.company_sync_io import CompanySyncIoBudget
     from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
-    from trader.download.infra.company_sync_runtime import CompanySyncRuntime
+    from trader.download.infra.company_sync_runtime import (
+        CompanySyncObservers, CompanySyncPolicies, CompanySyncRuntime, CompanySyncSources, CompanySyncDatabases,
+    )
     from trader.download.infra.download_settings import LoadCompanySyncConfiguration
 
     if scope.families != COMPANY_SYNC_FAMILIES:
@@ -1473,16 +1465,24 @@ def ExecuteCompanySync(
             )
             progress.begin_scope(selected)
 
-        runtime = CompanySyncRuntime(normalized, facts, material, journal, inputs=inputs,
-            retained_company_source=retained_company_source,
-            event_policy=event_policy, sqlite_policy=sqlite_policy, read_document=partial(documents.read, check=io_budget.check),
-            financial_source=structured, ratio_source=structured, annual_source=structured,
-            official_source=official, io_budget=io_budget, sleeper=time.sleep,
-            document_configuration=configuration, document_policies=policies, wall_clock=ShanghaiClock(_utc_now).now,
-            observe_scope=begin_scope, observe=progress.observe_family, activity=progress.activity,
-            observe_financial_scoring=progress.observe_financial_scoring,
-            observe_download=lambda event: progress.download(event, journal.executing_step),
-            source_ready=lambda: source_deadline is None or time.monotonic() < source_deadline)
+        runtime = CompanySyncRuntime(
+            CompanySyncDatabases(normalized, facts, material, journal, inputs),
+            sources=CompanySyncSources(
+                financial=structured, ratio=structured, annual=structured, official=official,
+                read_document=partial(documents.read, check=io_budget.check), retained_company_source=retained_company_source,
+            ),
+            policies=CompanySyncPolicies(
+                event_policy=event_policy, sqlite_policy=sqlite_policy, document_configuration=configuration,
+                document_policies=policies,
+            ),
+            observers=CompanySyncObservers(
+                scope=begin_scope, family=progress.observe_family, activity=progress.activity,
+                financial_scoring=progress.observe_financial_scoring,
+                download=lambda event: progress.download(event, journal.executing_step),
+            ),
+            io_budget=io_budget, sleeper=time.sleep, wall_clock=ShanghaiClock(_utc_now).now,
+            source_ready=lambda: source_deadline is None or time.monotonic() < source_deadline,
+        )
         budget = CompanySyncBudget(configuration.round_step_limit, configuration.round_request_limit,
             None if configuration.round_step_limit is None else min(256, configuration.round_step_limit),
             float("inf") if deadline is None else deadline)

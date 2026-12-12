@@ -1624,6 +1624,7 @@ assert.deepStrictEqual(
 );
 assert.strictEqual(
   state.emptyRecommendationMessage({
+    input_versions: { score_scale: "weighted_evidence_quality_0_100" },
     selection_diagnostics: {
       empty_reason: "score_below_observation_floor",
       maximum_final_score: 64.5,
@@ -1701,6 +1702,7 @@ assert.strictEqual(
   state.emptyRecommendationMessage(
     {
       strategy: "d25",
+      input_versions: { score_scale: "weighted_evidence_quality_0_100" },
       selection_diagnostics: {
         empty_reason: "risk_or_execution_blocked",
         maximum_final_score: 76.4,

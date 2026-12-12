@@ -1,0 +1,79 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const sandbox = { window: {} };
+for (const name of ["render.js", "dashboard_patches.js"]) {
+  const source = path.join(__dirname, "../../../src/trader/web/static", name);
+  vm.runInNewContext(fs.readFileSync(source, "utf8"), sandbox, { filename: source });
+}
+const { emptyRecommendationMessage, frozenEmptyMessage } = sandbox.window.TraderDashboardPatches;
+const action = {
+  pipeline: { stages: [{ key: "action_gate", facets: [
+    { key: "observation_threshold_met", count: 0 },
+    { key: "executable_threshold_met", count: 0 },
+  ] }] },
+};
+
+for (const quality of [action, null]) {
+  const message = emptyRecommendationMessage({
+    strategy: "tomorrow",
+    selection_diagnostics: {
+      empty_reason: "score_below_observation_floor", maximum_final_score: 92, observation_floor: 73,
+      executable_threshold: 78,
+    },
+  }, 0, quality);
+  assert.equal(message, "本地评分未达到观察线，未产生推荐或观察项");
+}
+
+for (const [profile, scale] of [
+  ["v1", "weighted_evidence_quality_0_100"],
+  ["v2", "model_prediction_percentile_0_100"],
+  ["v3", "learned_rank_percentile_0_100"],
+  ["v5", "model_prediction_percentile_0_100"],
+]) {
+  const snapshot = {
+    strategy: "d25",
+    scoring_profile: profile,
+    input_versions: { score_scale: scale },
+    coverage: { evaluated_count: 0 },
+    selection_diagnostics: { empty_reason: "no_positive_net_utility", maximum_final_score: null },
+  };
+  const detail = emptyRecommendationMessage(snapshot, 0, action);
+  assert.match(detail, /有预测结果的股票.*净超额收益均未转正/);
+  assert.doesNotMatch(detail, /0 只|0只|最高分|距离正式线/);
+  assert.equal(frozenEmptyMessage({ ...snapshot, frozen: true }), detail);
+  assert.equal(frozenEmptyMessage({ ...snapshot, historical: true }), detail);
+  const noPredictions = { ...snapshot, selection_diagnostics: { empty_reason: "no_scored_candidates" } };
+  assert.equal(emptyRecommendationMessage(noPredictions, 0, action), "本轮没有可评分候选");
+  assert.equal(frozenEmptyMessage({ ...noPredictions, historical: true }), "所选日期没有评分榜单");
+}
+
+for (const [strategy, scale, label] of [
+  ["tomorrow", "tomorrow_close_gain_probability_0_100", "达标概率"],
+  ["d25", "model_prediction_percentile_0_100", "排名百分位"],
+  ["d25", "learned_rank_percentile_0_100", "排名百分位"],
+]) {
+  for (const maximum of [97, 15.125]) {
+    const snapshot = {
+      strategy,
+      input_versions: { score_scale: scale },
+      selection_diagnostics: {
+        empty_reason: "score_below_observation_floor",
+        maximum_final_score: maximum,
+        observation_floor: 73,
+        executable_threshold: 78,
+      },
+    };
+    for (const quality of [action, null]) {
+      const detail = emptyRecommendationMessage(snapshot, 0, quality);
+      assert.ok(detail.includes(label));
+      assert.ok(detail.includes(maximum === 97 ? "97.00" : "15.13"));
+      assert.match(detail, /本地评分未达到观察线/);
+      assert.doesNotMatch(detail, /距离正式线|已达到正式线|低于观察门槛/);
+    }
+  }
+}

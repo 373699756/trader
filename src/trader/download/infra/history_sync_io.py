@@ -15,7 +15,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from trader.download.application.history_ports import (
-    HistoryCurrentReviewPort, HistoryPriceBatchPort, HistoryReviewBusyError, HistoryReviewPreparation,
+    HistoryCurrentReviewPort, HistoryPriceBatchPort, HistoryRepairTiming, HistoryReviewBusyError, HistoryReviewPreparation,
     HistorySyncAlreadyRunningError, HistorySyncFailureReport, HistorySyncIoError,
 )
 from trader.download.application.history_progress import PublishHistoryProgress
@@ -465,13 +465,16 @@ class _HistoryPriceBatch:
     def repair_source(self, code: str, sequence: int) -> str:
         return self.repair.source(code, sequence)
 
-    def read_prices(self, code: str, dates: tuple[date, ...]) -> tuple[BaoStockDailyCell, ...]:
-        return self.prices.read(code, dates)
+    def read_prices(
+        self, code: str, dates: tuple[date, ...], timing: HistoryRepairTiming,
+    ) -> tuple[BaoStockDailyCell, ...]:
+        return self.prices.read(code, dates, timing=timing)
 
     def replace_repair(
         self, security: ListedSecurity, dates: tuple[date, ...], incoming: PublishedHistoryWindow, sequence: int,
+        timing: HistoryRepairTiming,
     ) -> None:
-        self.repair.replace(security, dates, incoming, self.prices, sequence)
+        self.repair.replace(security, dates, incoming, self.prices, sequence, timing=timing)
 
     def fail_repair(self, code: str, batch: str, reason: str) -> None:
         self.repair.fail(code, batch, reason)

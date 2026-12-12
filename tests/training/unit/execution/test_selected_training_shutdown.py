@@ -17,9 +17,19 @@ from trader.infra import signal_cancellation
 from trader.infra.shutdown import ShutdownDeadline
 from trader.infra.progress_heartbeat import ProgressHeartbeat
 from trader.infra.workers import BoundedExecutor
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.infra.settings.loading import LoadPredictionTargets
 from trader.training.application.learned_rank_training import V1TrainingResult
 from trader.training.application.profile_training import HeadTrainingResult, TrainingRunResult
-from trader.training.application.selected_training import RunSelectedTrainingTasks, SelectedTrainingOutcome, SelectedTrainingRun, SelectedTrainingTask, TrainingLocations
+from trader.training.application.selected_training import (
+    RunSelectedTrainingTasks,
+    SelectedD25IndustryUnavailable,
+    SelectedTrainingOutcome,
+    SelectedTrainingRun,
+    SelectedTrainingTask,
+    TrainingLocations,
+)
+from trader.training.domain.tomorrow_probability import TomorrowProbabilityProfileResult, TomorrowProbabilityTrainingResult
 from trader.training.entrypoints import selected_training
 from trader.training.entrypoints.report_output import TrainingReportOutput
 from trader.training.entrypoints.training_progress import TrainingProgressLayout
@@ -33,6 +43,86 @@ from trader.training.infra.selected_training import SelectedTrainingAdapter
 
 
 _CURRENT_INDUSTRY = CurrentIndustrySnapshotFixture(("000001", *(f"60000{number}" for number in range(6))))
+
+
+@pytest.mark.parametrize(
+    "profiles, strategy, reason, hint",
+    (
+        (("v1", "v2", "v3", "v5"), None, "current_industry_publication_expired", "./run.sh train d25"),
+        (("v1", "v3"), None, "current_industry_not_published", "./run.sh train v1,v3 d25"),
+        (("v3",), Strategy.D25, "current_industry_publication_expired", "./run.sh train v3 d25"),
+        (("v1",), None, "current_industry_snapshot_invalid", None),
+    ),
+)
+def test_industry_failure_reports_separate_strategy_outcomes(
+    tmp_path, monkeypatch, capsys, profiles, strategy, reason, hint,
+):
+    resources = TrainingResourceSettingsFixture()
+    pool = BoundedExecutor(worker_count=len(profiles), queue_capacity=0, thread_name_prefix="selected-industry-fixture")
+    target = PredictionTarget(Strategy.TOMORROW, 500)
+
+    def train(operations, _executor):
+        assert operations.request.strategy is strategy
+        try:
+            raise ValueError(reason)
+        except ValueError as exc:
+            if strategy is Strategy.D25:
+                raise
+            heads = tuple(
+                TomorrowProbabilityProfileResult(
+                    target, profile, TomorrowProbabilityTrainingResult(
+                        "history", None if profile == "v5" else "model", "fixture",
+                        reused=profile == "v2", failure="fit_failed" if profile == "v5" else None,
+                    ),
+                )
+                for profile in profiles
+            )
+            raise SelectedD25IndustryUnavailable(heads, 1, 152) from exc
+
+    monkeypatch.setattr(selected_training, "TrainSelectedProfiles", train)
+    try:
+        code = selected_training.RunSelectedTraining(
+            RuntimeSettingsFixture(), profiles, executor=pool, memory_admission=TrainingMemoryBudget(1024),
+            report_output=TrainingReportOutput(json_output=True),
+            cpu_budget=TrainingCpuBudget(2, settings=resources.cpu), fanout_settings=resources.fanout,
+            sample_settings=TrainingSampleSettingsFixture(),
+            paths=TrainingLocations(tmp_path / "history", tmp_path / "models", tmp_path / "samples", tmp_path / "db"),
+            sqlite_policy=SqlitePolicyFixture(), terminal_columns=180, strategy=strategy,
+            load_expectation=HistoryTrainingExpectationFixture,
+            prepare_training=lambda request: SelectedTrainingAdapter(
+                request, sqlite_policy=SqlitePolicyFixture(), load_industry_snapshot=lambda _at: _CURRENT_INDUSTRY,
+                clock=lambda: _CURRENT_INDUSTRY.observed_at,
+                prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path),
+                train_tomorrow=lambda *args, **kwargs: pytest.fail("fixture should not start fitting"),
+            ),
+        )
+        captured = capsys.readouterr()
+        summary, = ReadJsonReports(captured.out)
+        text = "".join(line.strip() for line in captured.err.splitlines())
+        assert code == 1 and summary["training_status"] == summary["status"] == "failed"
+        assert summary["shutdown"]["completed"] and not pool.status().running
+        assert summary["diagnostic"]["causes"][-1]["code"] == reason
+        assert "D25 未开始" in text
+        if hint:
+            assert "./run.sh sync history" in text and hint in text
+            assert "SelectedD25IndustryUnavailable" not in text
+            assert ("已过期" if reason.endswith("expired") else "尚未发布") in text
+        else:
+            assert "./run.sh" not in text and reason in text
+        if strategy is Strategy.D25:
+            assert "明日结果" not in text and "tomorrow_probability" not in summary
+        else:
+            assert "明日结果" in text and "已训练 v1" in text
+            assert summary["not_started"] == list(profiles)
+            assert summary["history_reads_by_strategy"] == {
+                "tomorrow": {"scans": 1, "rows": 152}, "d25": {"scans": 0, "rows": 0},
+            }
+            assert [head["profile"] for head in summary["tomorrow_probability"]] == list(profiles)
+            if "v5" in profiles:
+                assert "已训练 v1,v3" in text and "已复用 v2" in text and "失败 v5" in text
+                assert summary["tomorrow_probability"][-1]["failure"] == "fit_failed"
+    finally:
+        pool.stop(wait=True, cancel_futures=True, deadline=ShutdownDeadline.start(2))
 
 
 @pytest.mark.parametrize("terminal_columns", (None, 92))

@@ -76,7 +76,7 @@ def test_composed_preview_long_publishes_without_formal_database_or_models(
         assert primary.long_runtime.wait_idle(3.0)
         assert calls == [(codes, primary.run_scope.preview)]
         assert primary.market_data.eligibility.filter_codes(codes, STARTED_AT) == codes[2:]
-        assert primary.tomorrow_index.snapshot(Strategy.LONG).formal is None
+        assert primary.freeze_index.snapshot(Strategy.LONG).formal is None
         assert not (tmp_path / "data/recommendation").exists()
         assert not (tmp_path / "data/research").exists()
     finally:
@@ -157,7 +157,7 @@ def test_preview_long_recovers_missing_quotes_on_cadence_then_stops(
         assert all((deadline - observed).total_seconds() == 3.0 for observed, deadline, _ in calls)
         assert all(context == primary.run_scope.preview for _, _, context in calls)
         assert primary.scheduler.status().preview_error == "tomorrow_probability_model_unavailable"
-        assert primary.tomorrow_index.snapshot(Strategy.LONG).formal is None
+        assert primary.freeze_index.snapshot(Strategy.LONG).formal is None
         assert not (tmp_path / "data/recommendation").exists()
     finally:
         assert primary.scheduler.stop(ShutdownDeadline.start(3.0)).completed

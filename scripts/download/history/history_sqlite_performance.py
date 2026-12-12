@@ -219,10 +219,11 @@ def _measure_preload(
     cache: BoundedLruCache[object] = BoundedLruCache(settings.market_data.cache_policy)
     reserve = partial(cache.reserve_resident, "security_master_calendar")
     reference_index = SQLiteReferenceIndex(settings.data_paths.reference_database, sqlite_policy=sqlite_policy)
+    industry = CurrentIndustryCache(settings.data_paths.reference / "industry.sqlite3", sqlite_policy=sqlite_policy)
     references = PublishedReferences(
         reference_index.read,
         reference_index.identity,
-        CurrentIndustryCache(settings.data_paths.reference / "industry.sqlite3", sqlite_policy=sqlite_policy).load,
+        industry.read_reference_rows,
         max_age_seconds=FixedCacheTtl(settings, "security_master_calendar"),
         reserve_bytes=partial(reserve, "startup_reference"),
     )

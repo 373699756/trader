@@ -176,6 +176,10 @@ def test_published_history_read_checks_budget_inside_sqlite(tmp_path: Path, oper
 
 
 def test_resume_read_skips_absent_stocks_and_preserves_partial_and_sequence_views(tmp_path: Path) -> None:
+    from itertools import count
+
+    from trader.download.application.history_ports import HistoryRepairTiming
+
     statements: list[str] = []
     month = HistoryPricePartition(tmp_path / "prices_2026.sqlite3", 2026, 9, statement_trace=statements.append, sqlite_policy=SqlitePolicyFixture())
     month.initialize()
@@ -189,6 +193,10 @@ def test_resume_read_skips_absent_stocks_and_preserves_partial_and_sequence_view
     mixed = ((first.code, first.trade_date), *absent, (later.code, later.trade_date))
     assert month.read_price_keys(mixed, 1) == (first,)
     assert month.read_price_keys(mixed, 2) == (first, later)
+    ticks = count(0.0)
+    timing = HistoryRepairTiming(lambda: next(ticks))
+    assert month.read_price_keys(mixed, 2, timing=timing) == (first, later)
+    assert (timing.connection_seconds, timing.query_seconds, timing.decode_seconds) == (1, 2, 1)
 
 
 def test_first_build_insert_rejects_duplicate_without_changing_durable_rows(tmp_path: Path) -> None:

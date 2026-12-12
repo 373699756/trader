@@ -191,8 +191,14 @@ class HistoryRepairSummary:
     repaired: int
     skipped: int
     supplier_seconds: float = 0.0
+    source_seconds: float = 0.0
     price_read_seconds: float = 0.0
-    price_write_seconds: float = 0.0
+    recheck_read_seconds: float = 0.0
+    connection_seconds: float = 0.0
+    query_seconds: float = 0.0
+    decode_seconds: float = 0.0
+    qualification_seconds: float = 0.0
+    persistence_seconds: float = 0.0
 
     def __post_init__(self) -> None:
         if (
@@ -200,7 +206,11 @@ class HistoryRepairSummary:
             or self.skipped < 0
             or any(
                 not math.isfinite(seconds) or seconds < 0.0
-                for seconds in (self.supplier_seconds, self.price_read_seconds, self.price_write_seconds)
+                for seconds in (
+                    self.supplier_seconds, self.source_seconds, self.price_read_seconds, self.recheck_read_seconds,
+                    self.connection_seconds, self.query_seconds, self.decode_seconds,
+                    self.qualification_seconds, self.persistence_seconds,
+                )
             )
         ):
             raise ValueError("history_repair_summary_invalid")
