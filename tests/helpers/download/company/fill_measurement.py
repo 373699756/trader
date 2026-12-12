@@ -14,16 +14,20 @@ import shutil
 import sqlite3
 import time
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from scripts.download.company.output_paths import RequireIsolatedReplay
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
 from tests.helpers.download.configuration import CompanySyncConfigurationFixture
 from trader.download.application.company_financial_producer import ResolveCompanyFinancialScoringQuery
 from trader.download.domain.company_evidence import BuildCompanyDocumentPolicies, DisclosurePage, DisclosurePartition
+from trader.download.domain.company_sync import CompanySyncFamily, CompanySyncPhaseState, CompanySyncStepResult
+from trader.download.infra.company_disclosure_source import CNINFO_DIRECTORY_URL
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
 from trader.download.infra.company_financial_document_work import CompanyFinancialDocumentWork
 from trader.download.infra.company_sync_producers import CompanyAnnouncementProducer
 from trader.download.infra.company_sync_runtime import _FieldProducer
+from trader.infra.http_contracts import HttpAttempt, HttpRequest, HttpResponse
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 
 
@@ -151,4 +155,61 @@ def MeasureCompanyFillSteps(
         "publication": publish_wall, "publication_cpu": publish_cpu, "prepared": sum(accepted), "pending": pending,
         "accepted": accepted, "heads": heads,
         "requests": len(requests),
+    }
+
+
+def MeasureCompanyDirectoryWrites(seed: Path, later: Path, output: Path, *, count: int = 4) -> dict[str, object]:
+    """Measure isolated directory and journal commits, including writer open and close.
+
+    Replay real directory rows with fixed synthetic HTTP receipts and no network.
+    The source and request journal use separate timers. No field publication runs.
+    """
+    seed, later = seed.resolve(), later.resolve()
+    RequireIsolatedReplay(output, (Path(__file__).resolve().parents[4], seed, later))
+    if not 1 <= count <= 32 or any(wal.stat().st_size for wal in seed.glob("*.sqlite3-wal")):
+        raise ValueError("directory_measurement_requires_sealed_backup")
+    output.mkdir(mode=0o700, parents=True, exist_ok=False)
+    for name in ("company_sources.sqlite3", "journal.sqlite3"):
+        shutil.copyfile(seed / name, output / name)
+    runtime, _, transport, requests = BuildCompanyRuntime(output)
+    journal = runtime.journal
+    resume = journal.unfinished_round()
+    if resume is None or journal.outstanding_family(resume.round_id) is not None:
+        raise ValueError("directory_measurement_idle_round_required")
+    family, round_id = CompanySyncFamily.ANNOUNCEMENTS, resume.round_id
+    producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, runtime._official_source, resume.scope,
+        sqlite_policy=runtime._sqlite_policy, extraction_hash=runtime.facts.extraction_hash)
+    partition = producer._partition(resume.scope)
+    if partition is None or partition.query is not None:
+        raise ValueError("directory_measurement_ordinary_partition_required")
+    pages = _pages(seed / "company_sources.sqlite3", later, partition, count)
+    response = HttpResponse(200, b" " * 32766 + b"{}")
+    attempt = HttpAttempt(urlsplit(CNINFO_DIRECTORY_URL).netloc, "POST", 0.1, len(response.content), 200, "")
+    before = journal.source_calls(round_id)
+    material = material_cpu = receipt = 0.0
+    wall, cpu = time.perf_counter(), time.process_time()
+    with transport, journal.writer_session():
+        for page in pages:
+            request = HttpRequest("POST", CNINFO_DIRECTORY_URL, 1, body=CanonicalDigest(partition).encode())
+            journal.start(round_id, family, CompanySyncPhaseState(CanonicalDigest(partition), True))
+            journal.authorize_request(request)
+            started = time.perf_counter()
+            journal.retain_directory_response(request, response)
+            receipt += time.perf_counter() - started
+            journal.observe_attempt(attempt)
+            started, busy = time.perf_counter(), time.process_time()
+            runtime.material.commit_page(partition, page, resume.scope.cutoff)
+            partition, = runtime.material.pending_partitions(partition)
+            material += time.perf_counter() - started
+            material_cpu += time.process_time() - busy
+            journal.finish(round_id, family, CompanySyncStepResult(False, True, accepted_inputs=len(page.rows), source_calls=1))
+    elapsed, used_cpu = time.perf_counter() - wall, time.process_time() - cpu
+    result = journal.family(round_id, family)
+    if (requests or result is None or result.unknown_attempts or journal.source_calls(round_id) != before + count
+            or journal.outstanding_family(round_id) is not None):
+        raise ValueError("directory_measurement_confirmation_failed")
+    return {
+        "count": count, "inputs": CanonicalDigest(pages), "cursor": CanonicalDigest(partition),
+        "result": CanonicalDigest(result), "network": len(requests), "elapsed": elapsed, "cpu": used_cpu,
+        "journal": elapsed - material - receipt, "receipt": receipt, "material": material, "material_cpu": material_cpu,
     }

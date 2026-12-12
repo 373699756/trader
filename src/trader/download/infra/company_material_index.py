@@ -687,8 +687,9 @@ class SQLiteCompanyMaterialIndex:
             ((code, item.source, item.identity) for item in rows for code in item.codes),
         ).rowcount
         connection.run_many(
-            "DELETE FROM document_extractions WHERE disclosure_id IN (SELECT id FROM disclosures "
-            "WHERE source=? AND source_key=? AND record_hash<>document_extractions.record_hash)",
+            "DELETE FROM document_extractions WHERE disclosure_id=(SELECT id FROM disclosures "
+            "WHERE source=? AND source_key=?) AND record_hash<>(SELECT record_hash FROM disclosures "
+            "WHERE id=document_extractions.disclosure_id)",
             ((item.source, item.identity) for item in affected),
         )
         IndexCompanyDocument(connection, affected)

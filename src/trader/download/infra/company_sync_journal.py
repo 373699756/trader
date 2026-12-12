@@ -131,7 +131,8 @@ class SQLiteCompanySyncRoundJournal:
             return
         stopped = self._io_budget.stopped if self._io_budget is not None else None
         stamp = self.path.stat()
-        with SQLiteSession(self.path, sqlite_policy=self._sqlite_policy, cancel_requested=stopped) as connection:
+        with SQLiteSession(self.path, SQLiteConnectionOptions(journal_mode="WAL"),
+                           sqlite_policy=self._sqlite_policy, cancel_requested=stopped) as connection:
             opened = self.path.stat()
             if (opened.st_dev, opened.st_ino) != (stamp.st_dev, stamp.st_ino):
                 raise ValueError("company_sync_journal_replaced_during_run")

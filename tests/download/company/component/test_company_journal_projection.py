@@ -2,6 +2,9 @@
 
 from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+import multiprocessing
+import os
 from threading import Event
 from time import monotonic
 import sqlite3
@@ -10,7 +13,7 @@ import pytest
 
 from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.shared.configuration import SQLitePolicyFixture
-from trader.download.domain.company_sync import CompanySyncFamily, CompanySyncInterrupted, CompanySyncPhasePlan, CompanySyncPhaseState, CompanySyncStepResult
+from trader.download.domain.company_sync import CompanySourceBudgetError, CompanySyncFamily, CompanySyncInterrupted, CompanySyncPhasePlan, CompanySyncPhaseState, CompanySyncStepResult
 from trader.download.infra.company_journal_projection import CompanyJournalProjection
 from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
 from trader.download.infra.company_sync_io import CompanySyncIoBudget
@@ -18,8 +21,8 @@ from trader.infra.http_contracts import HttpAttempt, HttpRequest
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 
-@pytest.mark.parametrize("mode", ("released", "cancelled", "diagnostic"))
-def test_receipt_commit_waits_for_a_real_reader_without_reissuing_the_request(tmp_path, mode):
+@pytest.mark.parametrize("mode", ("wal", "released", "cancelled", "diagnostic"))
+def test_receipt_commit_with_a_real_reader_never_reissues_the_request(tmp_path, mode, monkeypatch):
     path = tmp_path / "journal.sqlite3"
     policy = replace(SQLitePolicyFixture(), connection_timeout_seconds=0.04)
     cancel, reader_ready, release = Event(), Event(), Event()
@@ -33,10 +36,11 @@ def test_receipt_commit_waits_for_a_real_reader_without_reissuing_the_request(tm
 
     def hold_read_snapshot():
         with SQLiteSession(path, sqlite_policy=policy) as reader, SQLiteTransaction(reader):
-            assert reader.run("PRAGMA journal_mode").require_one()[0] == "delete"
+            assert reader.run("PRAGMA journal_mode").require_one()[0] == ("wal" if mode == "wal" else "delete")
             assert reader.run("SELECT observed FROM company_sync_request").require_one()[0] == 0
             reader_ready.set()
             assert release.wait(5)
+            assert reader.run("SELECT observed FROM company_sync_request").require_one()[0] == 0
 
     statements = []
     def trace(statement):
@@ -47,18 +51,26 @@ def test_receipt_commit_waits_for_a_real_reader_without_reissuing_the_request(tm
             elif mode == "cancelled":
                 cancel.set()
 
-    with journal.writer_session():
+    # Exercise the native rollback-journal wait/retry on stand-alone writes too.
+    with journal.writer_session() if mode in {"wal", "diagnostic"} else nullcontext():
         round_id = journal.begin(scope, (CompanySyncPhasePlan(family, "b" * 64),), max_source_calls=None)
         journal.start(round_id, family, CompanySyncPhaseState("a" * 64, True))
         journal.authorize_request(request)
-        if journal._writer is not None:
-            journal._writer.observe_statements(trace)
+        transaction = journal._write_transaction
+        def traced_transaction(connection):
+            connection.observe_statements(trace)
+            return transaction(connection)
+        monkeypatch.setattr(journal, "_write_transaction", traced_transaction)
         with ThreadPoolExecutor(max_workers=1) as worker:
             future = worker.submit(hold_read_snapshot)
             try:
                 assert reader_ready.wait(5)
                 attempt = HttpAttempt("example.test", "POST", 0.1, 120, 200, "")
-                if mode == "released":
+                if mode == "wal":
+                    journal.observe_attempt(attempt)
+                    assert statements.count("COMMIT") == 1
+                    assert not journal.outstanding_has_unobserved_request(round_id, family)
+                elif mode == "released":
                     journal.observe_attempt(attempt)
                     assert statements.count("COMMIT") >= 2
                 elif mode == "cancelled":
@@ -76,7 +88,51 @@ def test_receipt_commit_waits_for_a_real_reader_without_reissuing_the_request(tm
         if mode != "diagnostic":
             assert sum(sql.startswith("UPDATE company_sync_request SET observed=1") for sql in statements) == 1
         assert journal.source_calls(round_id) == 1
-        assert journal.outstanding_has_unobserved_request(round_id, family) is (mode != "released")
+        assert journal.outstanding_has_unobserved_request(round_id, family) is (mode in {"cancelled", "diagnostic"})
+
+
+def _stop_after_journal_commit(path, observed):
+    policy = SQLitePolicyFixture()
+    journal = SQLiteCompanySyncRoundJournal(path, sqlite_policy=policy, publication_identity=lambda: "")
+    journal.initialize()
+    family = CompanySyncFamily.ANNOUNCEMENTS
+    scope = replace(SYNC_SCOPE, families=(family,))
+    with journal.writer_session():
+        assert journal._writer.run("PRAGMA synchronous").require_one()[0] == 2
+        round_id = journal.begin(scope, (CompanySyncPhasePlan(family, "b" * 64),), max_source_calls=1)
+        journal.start(round_id, family, CompanySyncPhaseState("a" * 64, True))
+        journal.authorize_request(HttpRequest("POST", "https://example.test/directory", 1))
+        if observed:
+            journal.observe_attempt(HttpAttempt("example.test", "POST", 0.1, 120, 200, ""))
+        os._exit(23)
+
+
+@pytest.mark.parametrize("observed", (False, True))
+def test_wal_budget_survives_process_exit_before_writer_close(tmp_path, observed):
+    path = tmp_path / "journal.sqlite3"
+    process = multiprocessing.get_context("spawn").Process(target=_stop_after_journal_commit, args=(path, observed))
+    process.start()
+    try:
+        process.join(15)
+        assert process.exitcode == 23
+    finally:
+        if process.is_alive():
+            process.kill()
+            process.join(5)
+        process.close()
+    assert path.with_name(path.name + "-wal").stat().st_size > 0
+    journal = SQLiteCompanySyncRoundJournal(path, sqlite_policy=SQLitePolicyFixture(), publication_identity=lambda: "")
+    journal.validate_existing()
+    resume = journal.unfinished_round()
+    family = CompanySyncFamily.ANNOUNCEMENTS
+    assert resume.source_calls == resume.max_source_calls == 1
+    assert journal.outstanding_has_unobserved_request(resume.round_id, family) is not observed
+    with journal.writer_session():
+        journal.finish(resume.round_id, family, CompanySyncStepResult(False, True, source_calls=1))
+        journal.start(resume.round_id, family, CompanySyncPhaseState("c" * 64, True))
+        with pytest.raises(CompanySourceBudgetError, match="company_sync_source_budget_exhausted"):
+            journal.authorize_request(HttpRequest("POST", "https://example.test/next", 1))
+        assert journal.source_calls(resume.round_id) == 1
 
 
 def test_cached_writer_and_independent_reader_follow_recovery_external_update_and_rollback(tmp_path):
