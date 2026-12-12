@@ -443,6 +443,28 @@ def test_verified_negative_original_is_not_a_clear_risk_baseline(tmp_path):
     assert any(review.reason_code == "initial_risk_state_unverified" for review in fact.review_reasons)
 
 
+def test_watermark_includes_risk_positive_and_review_evidence_for_selected_issuers(tmp_path):
+    from trader.download.infra.company_sync_runtime import _field_dependencies
+
+    runtime, reader, transport, _ = BuildCompanyRuntime(tmp_path)
+    runtime.initialize(SYNC_SCOPE.codes, SYNC_SCOPE.cutoff)
+    CommitAnnouncement(runtime, _INVESTIGATION)
+    CommitAnnouncement(runtime, REPURCHASE_PLAN, key="plan", title="关于回购股份的公告", days=2)
+    CommitAnnouncement(runtime, REPURCHASE_PROGRESS, key="progress", title="关于回购股份进展的公告")
+    RunAnnouncementRound(runtime, transport)
+    fact, = reader.read(SYNC_SCOPE.codes)
+    assert fact.risk_events and fact.positive_events
+    expected = {key for event in fact.risk_events + fact.positive_events for key in event.evidence_ids}
+    expected.update(review.evidence_id for review in fact.review_reasons if review.evidence_id is not None)
+    with SQLiteSession(runtime.facts.path, sqlite_policy=SQLitePolicyFixture()) as formal:
+        formal.run("INSERT INTO company_evidence_ref(source,source_key) VALUES(1,'review-only')")
+        formal.run("""INSERT INTO company_review(code,scope,reason,evidence_id,detected_at)
+            SELECT f.code,1,1,r.id,f.published_at FROM company_facts f CROSS JOIN company_evidence_ref r
+            WHERE f.code=? AND r.source_key='review-only'""", (fact.code,))
+        assert _field_dependencies(formal, SYNC_SCOPE.codes).evidence == expected | {"review-only"}
+        assert not _field_dependencies(formal, ("600002",)).evidence
+
+
 def test_changed_positive_original_preserves_value_but_suspends_scoring_eligibility(tmp_path):
     runtime, reader, transport, _ = BuildCompanyRuntime(tmp_path)
     runtime.initialize(SYNC_SCOPE.codes, SYNC_SCOPE.cutoff)
@@ -904,20 +926,25 @@ def test_risk_and_observed_unlock_originals_share_turns_without_starving_directo
         *(["investigation"] if with_unlock else []), "commitment", "positive"]
 
 
-@pytest.mark.parametrize("has_frozen_dependency", (False, True))
-def test_required_original_recovery_only_reads_its_distinct_frozen_issuers(tmp_path, monkeypatch, has_frozen_dependency):
+@pytest.mark.parametrize("material", ("outside", "retained", "stale", "missing"))
+def test_required_original_recovery_only_reads_its_distinct_frozen_issuers(tmp_path, monkeypatch, material):
     from trader.download.infra import company_sync_producers
 
     runtime, _, _, _ = BuildCompanyRuntime(tmp_path)
     scope = replace(SYNC_SCOPE, codes=("600001", "600002", "600003"))
     runtime.initialize(scope.codes, scope.cutoff)
-    codes = ("600004", "600001", "600001") if has_frozen_dependency else ("600004",)
+    codes = ("600004",) if material == "outside" else ("600004", "600001", "600001", "600002")
     for index, code in enumerate(codes):
         item = CommitAnnouncement(runtime, _INVESTIGATION, code=code, key=f"dependency-{index}")
         with SQLiteSession(runtime.material.path) as connection:
             connection.run("""INSERT INTO company_material_dependencies
                 SELECT id,?,record_hash,body_hash,?,'risk','conclusion_unverified' FROM disclosures WHERE source_key=?""",
                 (code, runtime.facts.extraction_hash, item.identity))
+            if code == "600004" or (code == "600001" and material in {"stale", "missing"}):
+                connection.run("UPDATE disclosures SET body_retained=0 WHERE source_key=?", (item.identity,))
+            if code == "600001" and material == "stale":
+                connection.run("""UPDATE document_extractions SET record_hash=?
+                    WHERE disclosure_id=(SELECT id FROM disclosures WHERE source_key=?)""", ("e" * 64, item.identity))
     inspected = []
     real_recovery = company_sync_producers.ReadCompanyFieldRecovery
 
@@ -932,7 +959,7 @@ def test_required_original_recovery_only_reads_its_distinct_frozen_issuers(tmp_p
         current_codes=("600002",), configuration=configuration, wall_clock=lambda: scope.cutoff,
         policies=BuildCompanyDocumentPolicies(configuration, "ocr-test", text_identity="text-test"))
     assert producer._document(scope) is None
-    assert inspected == ([("600001",)] if has_frozen_dependency else [])
+    assert inspected == ([("600001",)] if material == "missing" else [])
 
 
 def test_supplemental_unlock_original_dispatch_requires_the_same_scope_issuer_observation(tmp_path):

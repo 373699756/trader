@@ -89,7 +89,7 @@ def test_field_step_joins_fields_to_facts_in_the_current_formal_transaction(tmp_
     read_facts_and_fields = company_sync_runtime.ReadCompanyFactsWithFieldResults
     prepared_snapshots = []
 
-    def read(connection, codes, *, row_cache):
+    def read(connection, codes, *, row_cache=None):
         reads.append(tuple(codes))
         return read_facts(connection, codes, row_cache=row_cache)
 
@@ -114,7 +114,7 @@ def test_field_step_joins_fields_to_facts_in_the_current_formal_transaction(tmp_
         runtime.facts.publish_file()
 
     result = producer.advance(SYNC_SCOPE, cancel_requested=lambda: False, deadline=10)
-    assert reads == [eligible]
+    assert reads == []
     prepared_codes = full_population if change == "global_rules" else eligible
     expected_pending = tuple((code, int(change == "publication" and code in eligible)) for code in prepared_codes)
     assert prepared_snapshots == [(prepared_codes, expected_pending)]

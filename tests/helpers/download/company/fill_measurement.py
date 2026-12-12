@@ -1,0 +1,154 @@
+"""Offline, paired fill probes on a sealed snapshot and subsequent directory rows.
+
+Pass a frozen runtime copy (formal, company_sources, journal and raw/text),
+a later company_sources SQLite backup and a fresh repository-external path.
+Run each arm in a fresh process. Compare inputs, selection, cursor, watermarks,
+accepted counts, publication heads and pending counts before comparing times.
+"""
+
+from __future__ import annotations
+
+from contextlib import closing
+from pathlib import Path
+import shutil
+import sqlite3
+import time
+from unittest.mock import patch
+
+from scripts.download.company.output_paths import RequireIsolatedReplay
+from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
+from tests.helpers.download.configuration import CompanySyncConfigurationFixture
+from trader.download.application.company_financial_producer import ResolveCompanyFinancialScoringQuery
+from trader.download.domain.company_evidence import BuildCompanyDocumentPolicies, DisclosurePage, DisclosurePartition
+from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
+from trader.download.infra.company_financial_document_work import CompanyFinancialDocumentWork
+from trader.download.infra.company_sync_producers import CompanyAnnouncementProducer
+from trader.download.infra.company_sync_runtime import _FieldProducer
+from trader.infra.serialization.canonical_codec import CanonicalDigest
+
+
+class _BeforeNetwork(Exception):
+    """Stop at the source port, before any call or local write."""
+
+
+def _pages(seed: Path, later: Path, partition: DisclosurePartition, count: int) -> tuple[DisclosurePage, ...]:
+    with closing(sqlite3.connect(later.as_uri() + "?mode=ro", uri=True, timeout=2)) as source:
+        source.row_factory = sqlite3.Row
+        source.execute("ATTACH DATABASE ? AS start", (seed.as_uri() + "?mode=ro",))
+        rows = tuple(DecodeCompanyDisclosure(row) for row in source.execute("""
+            SELECT d.*,p.code FROM main.partition_rows p
+            JOIN main.disclosures d ON d.source='cninfo' AND d.source_key=p.source_key
+            WHERE p.market=? AND p.start_date=? AND p.end_date=?
+              AND NOT EXISTS (SELECT 1 FROM start.partition_rows s WHERE s.market=p.market
+                AND s.start_date=p.start_date AND s.end_date=p.end_date AND s.source_key=p.source_key)
+              AND (SELECT COUNT(*) FROM main.disclosure_codes c WHERE c.disclosure_id=d.id)=1
+            ORDER BY d.id LIMIT ?""", (partition.market, partition.start.isoformat(), partition.end.isoformat(),
+                                       count * partition.page_size)))
+    if (len(rows) != count * partition.page_size or partition.expected_rows is None
+            or partition.received_rows + len(rows) >= partition.expected_rows):
+        raise ValueError("fill_measurement_insufficient_rows")
+    return tuple(DisclosurePage(rows[i:i + partition.page_size], partition.expected_rows, True)
+                 for i in range(0, len(rows), partition.page_size))
+
+
+def MeasureCompanyFillSteps(
+    seed: Path, later: Path, output: Path, *, count: int = 4, interval: int = 1,
+) -> dict[str, object]:
+    """Replay only in a new directory. Each probe starts from the same three SQLite snapshots."""
+    if not 1 <= count <= 32 or not 1 <= interval <= count:
+        raise ValueError("fill_measurement_limits")
+    seed, later = seed.resolve(), later.resolve()
+    RequireIsolatedReplay(output, (Path(__file__).resolve().parents[4], seed, later))
+    if any(wal.stat().st_size for wal in seed.glob("*.sqlite3-wal")):
+        raise ValueError("fill_measurement_requires_sealed_backup")
+    output.mkdir(mode=0o700, parents=True, exist_ok=False)
+    for name in ("formal.sqlite3", "formal.sqlite3.sha256", "company_sources.sqlite3", "journal.sqlite3"):
+        shutil.copyfile(seed / name, output / name)
+    shutil.copytree(seed / "raw/text", output / "raw/text")
+    runtime, reader, transport, requests = BuildCompanyRuntime(output)
+    resume = runtime.journal.unfinished_round()
+    if resume is None or runtime.normalized.has_pending_publication():
+        raise ValueError("fill_measurement_unconfirmed_seed")
+    scope = resume.scope
+    config = CompanySyncConfigurationFixture()
+    query = ResolveCompanyFinancialScoringQuery(scope.cutoff)
+    reports = runtime.normalized.latest_financial_observations(query, scope.codes, scope.cutoff)
+    producer = CompanyAnnouncementProducer(
+        runtime.inputs, runtime.material, runtime._official_source, scope, sqlite_policy=runtime._sqlite_policy,
+        extraction_hash=runtime.facts.extraction_hash, configuration=config,
+        policies=BuildCompanyDocumentPolicies(config, "offline", text_identity="offline"),
+        wall_clock=lambda: scope.cutoff, financial_documents=CompanyFinancialDocumentWork(lambda: reports, scope.codes, scope, ()),
+    )
+    partition = producer._work(scope)
+    if not isinstance(partition, DisclosurePartition) or partition.query is not None:
+        raise ValueError("fill_measurement_ordinary_partition_required")
+    pages = _pages(seed / "company_sources.sqlite3", later, partition, count)
+    selected = []
+
+    def before_network(target: DisclosurePartition, *, order: str) -> None:
+        selected.append((target, order))
+        raise _BeforeNetwork
+
+    # Repeat the same dispatch up to the source port. Page acceptance is a
+    # separate probe so changing document priorities cannot change its inputs.
+    wall = time.perf_counter()
+    cpu = time.process_time()
+    with transport, patch.object(runtime._official_source, "fetch", before_network):
+        for _ in pages:
+            state = producer.state(scope)
+            if state.identity != CanonicalDigest(partition) or not state.source_required:
+                raise ValueError("fill_measurement_state_mismatch")
+            try:
+                producer.advance(scope, cancel_requested=lambda: False, deadline=float("inf"))
+            except _BeforeNetwork:
+                continue
+            raise ValueError("fill_measurement_no_dispatch")
+    dispatch_seconds = time.perf_counter() - wall
+    dispatch_cpu = time.process_time() - cpu
+    if selected != [(partition, "desc")] * count or requests:
+        raise ValueError("fill_measurement_dispatch_mismatch")
+
+    fields = _FieldProducer(runtime, time.monotonic, scope.codes, query)
+    previous = fields.state(scope)
+    # Start immediately after a confirmed pass, retaining subsequent changed codes exactly as in fill.
+    fields._prepared = fields._current
+    fields._confirmed = runtime._read_publication_identity(runtime.facts.path)
+    if fields._current is None or fields._confirmed is None or fields._confirmed != fields._current.publication:
+        raise ValueError("fill_measurement_seed_changed")
+    identities = []
+    field_wall = field_cpu = publish_wall = publish_cpu = 0.0
+    accepted = []
+    heads = []
+    pending = None
+    for index, page in enumerate(pages, 1):
+        runtime.material.commit_page(partition, page, scope.cutoff)
+        partition, = runtime.material.pending_partitions(partition)
+        if index % interval and index != count:
+            continue
+        wall, cpu = time.perf_counter(), time.process_time()
+        current = fields.state(scope)
+        field_wall += time.perf_counter() - wall
+        field_cpu += time.process_time() - cpu
+        identities.append(current.identity)
+        if current.identity != previous.identity:
+            wall, cpu = time.perf_counter(), time.process_time()
+            result = fields.advance(scope, cancel_requested=lambda: False, deadline=float("inf"))
+            publish_wall += time.perf_counter() - wall
+            publish_cpu += time.process_time() - cpu
+            if result.accepted_inputs is None:
+                raise ValueError("fill_measurement_unconfirmed_work")
+            accepted.append(result.accepted_inputs)
+            heads.append(reader.publication_identity())
+            pending = result.pending_count
+            if not result.processed_scope_complete or result.failure or runtime.normalized.has_pending_publication():
+                raise ValueError("fill_measurement_publication_pending")
+        previous = current
+    return {
+        "population": len(scope.codes), "pages": len(pages), "inputs": CanonicalDigest(pages),
+        "selection": CanonicalDigest(selected), "cursor": CanonicalDigest(partition),
+        "watermarks": identities, "head": CanonicalDigest(reader.publication_identity()),
+        "dispatch": dispatch_seconds, "dispatch_cpu": dispatch_cpu, "field": field_wall, "field_cpu": field_cpu,
+        "publication": publish_wall, "publication_cpu": publish_cpu, "prepared": sum(accepted), "pending": pending,
+        "accepted": accepted, "heads": heads,
+        "requests": len(requests),
+    }

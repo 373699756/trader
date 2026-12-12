@@ -61,12 +61,44 @@ from trader.download.infra.company_sync_producers import (
     CompanyAnnouncementProducer, CompanyRatioProducer,
 )
 from trader.download.infra.company_sync_annual_income import CompanyAnnualIncomeProducer
-from trader.download.infra.company_facts_protocol import POSITIVE_TYPES
+from trader.download.infra.company_facts_protocol import DATA_STATES, POSITIVE_TYPES, CompanyIdentifier, DecodeCompanyEnum
 from trader.download.domain.company_events import CompanyPositiveType
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.sqlite_publication import SqlitePublicationError
+
+
+@dataclass(frozen=True, slots=True)
+class _FieldDependencies:
+    complete_financials: tuple[str, ...]
+    complete_unlocks: frozenset[str]
+    evidence: frozenset[str]
+
+
+def _field_dependencies(formal: SQLiteConnection, codes: tuple[str, ...]) -> _FieldDependencies:
+    """Read only the formal inputs that select raw materials for the watermark."""
+    selected = (json.dumps(codes),)
+    financials: list[str] = []
+    unlocks: set[str] = set()
+    for row in formal.run("""SELECT code,finance_state,unlock_state FROM company_facts
+            WHERE code IN (SELECT value FROM json_each(?)) ORDER BY code""", selected):
+        code = CompanyIdentifier(row[0])
+        if DecodeCompanyEnum(DATA_STATES, row[1]) is CompanyDataState.COMPLETE:
+            financials.append(code)
+        if DecodeCompanyEnum(DATA_STATES, row[2]) is CompanyDataState.COMPLETE:
+            unlocks.add(code)
+    evidence = frozenset(CompanyIdentifier(row[0]) for row in formal.run("""
+        WITH selected AS (SELECT value AS code FROM json_each(?))
+        SELECT r.source_key FROM company_risk_event e JOIN company_risk_evidence l ON l.risk_id=e.id
+            JOIN company_evidence_ref r ON r.id=l.evidence_id WHERE e.code IN selected
+        UNION ALL
+        SELECT r.source_key FROM company_positive_event e JOIN company_positive_evidence l ON l.positive_id=e.id
+            JOIN company_evidence_ref r ON r.id=l.evidence_id WHERE e.code IN selected
+        UNION ALL
+        SELECT r.source_key FROM company_review v JOIN company_evidence_ref r ON r.id=v.evidence_id
+            WHERE v.code IN selected""", selected))
+    return _FieldDependencies(tuple(financials), frozenset(unlocks), evidence)
 
 
 @dataclass(frozen=True)
@@ -577,26 +609,24 @@ class CompanySyncRuntime:
 
     def field_watermark(self, scope: CompanySyncRoundScope, eligible_codes: tuple[str, ...], check: Callable[[], None], *,
         financial_query: StructuredCompanyQuery | None = None,
-        row_cache: CompanyFactRowCache | None = None,
     ) -> CompanyFieldWatermark:
         check()
         eligible = frozenset(eligible_codes)
         markets = tuple(sorted({EvidenceMarket(code) for code in eligible_codes}))
         material: list[tuple[str, str, str, str, str | None, int, int]] = []
         with self._session(self.facts.path, check=check, read_only=True) as formal, SQLiteTransaction(formal):
-            facts = ReadCompanyFactRows(formal, eligible_codes, row_cache=row_cache)
+            dependencies = _field_dependencies(formal, eligible_codes)
             publication = ReadCompanyPublicationIdentity(formal)
             signed_material = CompanyAdmittedFinancialMaterials(formal)
-        unlock_open = eligible.difference(fact.code for fact in facts if fact.unlock_state is CompanyDataState.COMPLETE)
+        unlock_open = eligible.difference(dependencies.complete_unlocks)
         retained_unlock_codes: set[str] = set()
         financial_proofs = self._financial_revision_proofs
-        identities = tuple(sorted({identity for fact in facts for event in fact.risk_events + fact.positive_events for identity in event.evidence_ids}
-            | {review.evidence_id for fact in facts for review in fact.review_reasons if review.evidence_id is not None}
+        identities = tuple(sorted(dependencies.evidence
             | {proof.original.identity for proof in financial_proofs if proof.original.codes[0] in eligible}
             | {key for code, key in signed_material if code in eligible}))
         with self._session(self.material.path, check=check, read_only=True) as raw, SQLiteTransaction(raw):
             unused_reports: frozenset[int] = frozenset()
-            complete = tuple(fact.code for fact in facts if fact.financial_state is CompanyDataState.COMPLETE)
+            complete = dependencies.complete_financials
             if complete:
                 with self._session(self.facts.path, check=check, read_only=True) as formal, SQLiteTransaction(formal):
                     if ReadCompanyPublicationIdentity(formal) == publication:
@@ -835,8 +865,7 @@ class _FieldProducer:
 
     def state(self, scope: CompanySyncRoundScope) -> CompanySyncPhaseState:
         check = self._runtime._io_budget.check if self._runtime._io_budget is not None else lambda: None
-        watermark = self._runtime.field_watermark(scope, self._eligible_codes, check, financial_query=self._financial_query,
-            row_cache=self._row_cache)
+        watermark = self._runtime.field_watermark(scope, self._eligible_codes, check, financial_query=self._financial_query)
         self._current = watermark
         return CompanySyncPhaseState(CanonicalDigest((scope, self._plan, watermark.identity)), False)
 

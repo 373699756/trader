@@ -306,8 +306,14 @@ class CompanyAnnouncementProducer:
                 return None
             if len(dependencies) > 120000:
                 raise ValueError("company_required_material_scope_limit")
-            frozen_codes = frozenset(scope.codes)
-            dependencies = tuple(item for item in dependencies if item.code in frozen_codes)
+            # Only an absent original with a matching extraction can reach the
+            # request below. Keep all dependencies of its issuer for reproof.
+            candidates = frozenset(scope.codes).intersection(row[0] for row in connection.run("""
+                SELECT DISTINCT m.code FROM company_material_dependencies m
+                JOIN disclosures d ON d.id=m.disclosure_id
+                JOIN document_extractions x ON x.disclosure_id=d.id AND x.record_hash=d.record_hash
+                WHERE d.body_retained=0 AND length(x.payload_hash)=32"""))
+            dependencies = tuple(item for item in dependencies if item.code in candidates)
             if not dependencies:
                 return None
             dependency_codes = tuple(sorted({item.code for item in dependencies}))
