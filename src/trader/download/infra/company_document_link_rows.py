@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 
 from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
 from trader.download.domain.company_events import CompanyEvidenceLink
@@ -18,6 +19,31 @@ COMPANY_DOCUMENT_LINK_SCHEMA = (
       PRIMARY KEY(code,source,evidence_id)
     ) WITHOUT ROWID""",
 )
+
+
+def PreserveCheckedCompanyLinks(
+    connection: SQLiteConnection,
+    previous: Sequence[CompanyPublishedEvidenceLink],
+    supplied: Sequence[CompanyPublishedEvidenceLink],
+    extraction_hash: bytes,
+) -> tuple[CompanyPublishedEvidenceLink, ...]:
+    """A directory observation cannot revoke proof of the identical published original."""
+    checked = {(item.code, item.source, item.link.evidence_id): item for item in previous if item.link.body_checked}
+    result = []
+    for item in supplied:
+        prior = checked.get((item.code, item.source, item.link.evidence_id))
+        if (prior is not None and not item.link.body_checked and prior.record_hash == item.record_hash
+            and replace(prior.link, body_checked=False) == item.link):
+            receipt = connection.run("""SELECT body_hash FROM company_input_receipt
+                WHERE code=? AND source=? AND source_key=? AND record_hash=? AND extraction_hash=?
+                AND outcome='valid' AND published_at>=?""",
+                (prior.code, prior.source, prior.link.evidence_id, prior.record_hash, extraction_hash,
+                 EncodeCompanyTime(prior.link.published_at))).fetchone()
+            if receipt is None or not isinstance(receipt[0], bytes) or len(receipt[0]) != 32:
+                raise ValueError("company_document_link_receipt_missing")
+            item = prior
+        result.append(item)
+    return tuple(result)
 
 
 def WriteCompanyDocumentLinks(connection: SQLiteConnection, links: Sequence[CompanyPublishedEvidenceLink]) -> None:

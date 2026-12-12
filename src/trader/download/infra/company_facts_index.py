@@ -22,7 +22,7 @@ from trader.download.domain.company_field_results import (
 from trader.download.domain.company_exclusions import CompanyExclusion, CompanyExclusionReason, CompanyExclusionSource
 from trader.download.domain.company_facts import CompanyFacts
 from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
-from trader.download.infra.company_document_link_rows import ReadCompanyDocumentLinks, WriteCompanyDocumentLinks
+from trader.download.infra.company_document_link_rows import PreserveCheckedCompanyLinks, ReadCompanyDocumentLinks, WriteCompanyDocumentLinks
 from trader.download.domain.company_normalization import CompanyNormalizationCommit
 from trader.download.domain.company_source_records import CompanyFinancialSourceObservation
 from trader.download.infra.company_financial_observations import WriteCompanyFinancialObservations
@@ -215,6 +215,7 @@ class SQLiteCompanyFactsIndex:
             previous_fields = ReadCompanyFieldResults(connection, field_codes)
             link_codes = tuple(sorted(set(field_codes) | {item.code for item in document_links}))
             previous_links = ReadCompanyDocumentLinks(connection, link_codes)
+            document_links = PreserveCheckedCompanyLinks(connection, previous_links, document_links, self.extraction_hash)
             for item in facts:
                 if self._io_budget is not None:
                     self._io_budget.check()

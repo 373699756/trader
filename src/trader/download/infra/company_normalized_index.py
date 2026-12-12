@@ -17,7 +17,7 @@ from trader.download.domain.company_evidence import CompanyLatestFinancialQuery,
 from trader.download.domain.company_events import CompanyEventPolicy
 from trader.download.domain.company_facts import CompanyFacts
 from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
-from trader.download.infra.company_document_link_rows import ReadCompanyDocumentLinks
+from trader.download.infra.company_document_link_rows import PreserveCheckedCompanyLinks, ReadCompanyDocumentLinks
 from trader.download.infra.company_financial_series import (
     CompanyFinancialPageScope, CompanyLatestFinancialScope, ReadCompanyLatestFinancialSeries, RecordCompanyFinancialSeriesPage,
 )
@@ -507,10 +507,12 @@ class SQLiteCompanyNormalizedIndex:
                     try:
                         if not scoring:
                             ProjectCompanyEvidenceAdoptions(formal, facts, self._facts.extraction_hash)
+                            published_links = ReadCompanyDocumentLinks(formal, codes)
+                            links = PreserveCheckedCompanyLinks(formal, published_links, links, self._facts.extraction_hash)
                         recovery_matches = (
                             not changed and (bool(scoring) or fields == ReadCompanyFieldResults(formal, codes))
                             and (_same_field_rules(source, formal) if restore_only or scoring else _has_current_field_rules(formal))
-                            and (bool(scoring) or links == ReadCompanyDocumentLinks(formal, codes))
+                            and (bool(scoring) or links == published_links)
                             and (observations == ReadCompanyFinancialScoringScopeObservations(formal, scope, parent.extraction_hash)
                                  if scoring and parent is not None else set(observations).issubset(ReadCompanyFinancialObservations(formal, codes)))
                             and (receipts == _financial_scoring_receipts(formal, scope)
@@ -548,6 +550,25 @@ class SQLiteCompanyNormalizedIndex:
             source.run("UPDATE company_round_intent SET confirmed_content_hash=? WHERE scope=?",
                        (publication.identity.content_hash, scope))
             return publication.changed_codes
+
+    def resume_prepared_fields(self, cutoff: datetime) -> None:
+        """Finish the staged field generation before a resumed step can recompute a different scope."""
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as source, SQLiteTransaction(source):
+            intents = source.run("""SELECT i.scope,i.generation,g.generation,g.normalized_hash
+                FROM company_round_intent i LEFT JOIN company_round_generation g ON g.scope=i.scope
+                WHERE i.confirmed_content_hash IS NULL LIMIT 2""").fetchall()
+            if not intents:
+                return
+            if len(intents) != 1:
+                raise ValueError("company_normalization_generation_changed")
+            scope, generation, staged, digest = intents[0]
+            identity = ReadCompanyPublicationIdentity(source)
+            if (identity is None or identity.content_hash != digest or generation != staged
+                or generation != bytes.fromhex(CanonicalDigest((scope, _identity_values(identity))))
+                or _financial_scoring_receipts(source, scope)):
+                raise ValueError("company_normalization_generation_changed")
+            codes = tuple(row[0] for row in source.run("SELECT code FROM company_facts ORDER BY code"))
+        self._publish_scope(scope, codes, cutoff)
 
     def recover_publication_seal(self) -> bool:
         """Restore only an exact committed head with an unacknowledged intent.
@@ -638,40 +659,44 @@ class SQLiteCompanyNormalizedIndex:
             raise ValueError("company_normalization_prepared_invalid")
         ordered = tuple(sorted(fields, key=lambda item: (item.code, item.event_id, item.field)))
         prepared = CanonicalDigest(("prepared", codes, cutoff, facts, _prepared_digest(ordered, receipts), links, sources, field_rules_hash.hex()))
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
-            parent = ReadCompanyPublicationIdentity(connection)
-            if parent is None:
-                raise ValueError("company_normalization_identity_missing")
-            scope = CanonicalDigest((prepared, _identity_values(parent)))
-            generation = connection.run("SELECT generation FROM company_round_generation WHERE scope=?", (scope,)).fetchone()
-            if generation is not None and connection.run(
-                "SELECT 1 FROM company_round_intent WHERE scope=? AND confirmed_content_hash IS NOT NULL", (scope,),
-            ).fetchone() is not None:
-                return ()
-            previous = {item.code: item for item in ReadCompanyFactRows(connection, codes, row_cache=row_cache)}
-            changed = tuple(item for item in facts if item != previous.get(item.code))
-            source_pairs = _sources(connection)
-        if generation is not None:
+        # Keep the collection WAL open for this one publication. End the
+        # read transaction before writing and give each writer a fresh
+        # timeout from the current budget. No formal handle is retained.
+        with self._session(self.path, sqlite_policy=self._sqlite_policy) as snapshot:
+            with SQLiteTransaction(snapshot):
+                parent = ReadCompanyPublicationIdentity(snapshot)
+                if parent is None:
+                    raise ValueError("company_normalization_identity_missing")
+                scope = CanonicalDigest((prepared, _identity_values(parent)))
+                generation = snapshot.run("SELECT generation FROM company_round_generation WHERE scope=?", (scope,)).fetchone()
+                if generation is not None and snapshot.run(
+                    "SELECT 1 FROM company_round_intent WHERE scope=? AND confirmed_content_hash IS NOT NULL", (scope,),
+                ).fetchone() is not None:
+                    return ()
+                previous = {item.code: item for item in ReadCompanyFactRows(snapshot, codes, row_cache=row_cache)}
+                changed = tuple(item for item in facts if item != previous.get(item.code))
+                source_pairs = _sources(snapshot)
+            if generation is not None:
+                return self._publish_scope(scope, codes, cutoff, row_cache=row_cache)
+            self._check_cancelled()
+            bound_sources = dict(source_pairs)
+            for key, supplier in sources:
+                BindCompanyEvidenceSource(bound_sources, key, supplier)
+            identity = self._normalized.publish(changed, bound_sources, parent, cutoff,
+                receipts=receipts, field_results=ordered, field_rules_hash=field_rules_hash, document_links=links).identity
+            # A previously confirmed payload can become current again after an issuer
+            # revision. A retry belongs to the exact normalized head it will publish.
+            scope = CanonicalDigest((prepared, _identity_values(identity)))
+            with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
+                if ReadCompanyPublicationIdentity(connection) != identity:
+                    raise ValueError("company_normalization_generation_changed")
+                # The sole writer has checked the complete field key set whenever
+                # the global rule identity changed. Only that commit renews seed's
+                # prepared-field identity; a partial caller cannot self-sign it.
+                connection.run("UPDATE company_normalization_seed SET field_rules_hash=? WHERE singleton=1 AND complete=1", (field_rules_hash,))
+                connection.run("INSERT INTO company_round_generation VALUES(?,?,?)",
+                    (scope, bytes.fromhex(CanonicalDigest((scope, _identity_values(identity)))), identity.content_hash))
             return self._publish_scope(scope, codes, cutoff, row_cache=row_cache)
-        self._check_cancelled()
-        bound_sources = dict(source_pairs)
-        for key, supplier in sources:
-            BindCompanyEvidenceSource(bound_sources, key, supplier)
-        identity = self._normalized.publish(changed, bound_sources, parent, cutoff,
-            receipts=receipts, field_results=ordered, field_rules_hash=field_rules_hash, document_links=links).identity
-        # A previously confirmed payload can become current again after an issuer
-        # revision. A retry belongs to the exact normalized head it will publish.
-        scope = CanonicalDigest((prepared, _identity_values(identity)))
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
-            if ReadCompanyPublicationIdentity(connection) != identity:
-                raise ValueError("company_normalization_generation_changed")
-            # The sole writer has checked the complete field key set whenever
-            # the global rule identity changed. Only that commit renews seed's
-            # prepared-field identity; a partial caller cannot self-sign it.
-            connection.run("UPDATE company_normalization_seed SET field_rules_hash=? WHERE singleton=1 AND complete=1", (field_rules_hash,))
-            connection.run("INSERT INTO company_round_generation VALUES(?,?,?)",
-                (scope, bytes.fromhex(CanonicalDigest((scope, _identity_values(identity)))), identity.content_hash))
-        return self._publish_scope(scope, codes, cutoff, row_cache=row_cache)
 
     def _check_cancelled(self) -> None:
         if self._io_budget is not None:

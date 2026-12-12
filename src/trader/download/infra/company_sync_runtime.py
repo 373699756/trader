@@ -380,6 +380,10 @@ class CompanySyncRuntime:
             fields,
         )
         plans = tuple(producer.plan for producer in producers)
+        if (unfinished_round is not None and CompanySyncRoundIdentity(scope, plans) == unfinished_round.round_id
+            and self.journal.outstanding(unfinished_round.round_id, CompanySyncFamily.FIELDS) is not None):
+            check()
+            self.normalized.resume_prepared_fields(scope.cutoff)
         if (new_refresh and unfinished_round is not None and requested_scope.cutoff > scope.cutoff
             and CompanySyncRoundIdentity(scope, plans) == unfinished_round.round_id
             and self.journal.can_handoff_backfill(unfinished_round.round_id, requested_scope.cutoff, latest_only=latest_only)

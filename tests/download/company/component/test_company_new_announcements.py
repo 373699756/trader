@@ -29,6 +29,7 @@ from trader.download.entrypoints.sync_progress import SyncProgress
 from trader.download.infra.company_disclosure_source import CninfoMarketDisclosureSource
 from trader.download.infra.company_announcement_preparation import ReadCompanyAnnouncementCoverage
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
+from trader.download.infra.company_fact_rows import ReadCompanyFactRows
 from trader.download.infra.company_facts_index import CompanyInputReceipt
 from trader.download.infra.company_normalized_index import ReadCompanyNormalizationBaseline
 from trader.download.infra.company_raw_files import CompanyRawFiles
@@ -249,6 +250,15 @@ def test_changed_risk_rules_recheck_selected_old_valid_body_once_even_when_still
     assert not reads and not physical and reader.publication_identity() == head
 
 
+def _issuer_warning():
+    title = "关于收到北京证监局警示函的公告"
+    body = ("证券代码：600001\n证券简称：示例科技\n公告编号：2026-088\n" + title + "。本公司保证信息披露准确。"
+        "北京示例科技股份有限公司于近日收到中国证券监督管理委员会北京监管局下发的《关于对北京示例科技股份有限公司、甲某"
+        "采取出具警示函措施的决定》（［2026］244号）。根据有关规定，我局决定对你们采取出具警示函的行政监管措施。"
+        "特此公告。北京示例科技股份有限公司董事会2026年11月16日")
+    return title, body
+
+
 @pytest.mark.parametrize("old_valid", [False, True])
 def test_issuer_risk_adoption_separates_local_time_from_fixed_cutoff_and_recovers_exact_receipt(tmp_path, tmp_path_factory, monkeypatch, old_valid):
     runtime, reader, _, physical = BuildCompanyRuntime(tmp_path)
@@ -256,11 +266,7 @@ def test_issuer_risk_adoption_separates_local_time_from_fixed_cutoff_and_recover
     adopted = cutoff + timedelta(hours=1)
     runtime.facts._adoption_clock = lambda: adopted
     runtime.initialize(SYNC_SCOPE.codes, cutoff)
-    title = "关于收到北京证监局警示函的公告"
-    body = ("证券代码：600001\n证券简称：示例科技\n公告编号：2026-088\n" + title + "。本公司保证信息披露准确。"
-        "北京示例科技股份有限公司于近日收到中国证券监督管理委员会北京监管局下发的《关于对北京示例科技股份有限公司、甲某"
-        "采取出具警示函措施的决定》（［2026］244号）。根据有关规定，我局决定对你们采取出具警示函的行政监管措施。"
-        "特此公告。北京示例科技股份有限公司董事会2026年11月16日")
+    title, body = _issuer_warning()
     notice = CommitAnnouncement(runtime, body, key="adoption", title=title)
     if old_valid:
         original = CompanyInputReceipt(notice.source, notice.identity, notice.codes[0], notice.digest, runtime.facts.extraction_hash,
@@ -309,6 +315,67 @@ def test_issuer_risk_adoption_separates_local_time_from_fixed_cutoff_and_recover
         conn.run("UPDATE company_round_intent SET confirmed_content_hash=NULL WHERE scope=?", (scope,))
     with pytest.raises(ValueError, match="company_normalization_confirmation_changed"):
         runtime.normalized.recover_publication_seal()
+
+
+@pytest.mark.parametrize("fault", ("none", "staged", "missing_receipt", "wrong_generation"))
+def test_repeated_directory_preserves_exact_warning_proof_and_resumes_original_intent(tmp_path, monkeypatch, fault):
+    from trader.download.infra import company_facts_index
+
+    runtime, reader, _, physical = BuildCompanyRuntime(tmp_path)
+    cutoff = SYNC_SCOPE.cutoff
+    runtime.facts._adoption_clock = lambda: cutoff + timedelta(hours=1)
+    runtime.initialize(SYNC_SCOPE.codes, cutoff)
+    title, body = _issuer_warning()
+    CommitAnnouncement(runtime, body, key="adoption", title=title)
+    runtime.prepare_local(SYNC_SCOPE, check=lambda: None, cancel_requested=lambda: False,
+        eligible_codes=SYNC_SCOPE.codes, financial_query=BuildCompanyFinancialRoundQuery(cutoff))
+    checked, = reader.read_document_links(SYNC_SCOPE.codes).links
+    assert checked.link.body_checked
+    directory = replace(checked, link=replace(checked.link, body_checked=False))
+    with SQLiteSession(runtime.facts.path) as formal:
+        witnesses = ReadCompanyEvidenceAdoptionWitnesses(formal)
+        assert len(witnesses) == 1
+        if fault == "missing_receipt":
+            formal.run("DELETE FROM company_input_receipt WHERE source_key='adoption' AND outcome='valid'")
+    with SQLiteSession(runtime.material.path) as source:
+        fact, = ReadCompanyFactRows(source, SYNC_SCOPE.codes)
+        if fault == "missing_receipt":
+            source.run("DELETE FROM company_input_receipt WHERE source_key='adoption' AND outcome='valid'")
+    def publish():
+        runtime.normalized.publish_prepared(SYNC_SCOPE.codes, (replace(fact, pending_document_count=1),),
+            (), (), (directory,), cutoff, field_rules_hash=CompanyFieldProofRulesHash())
+
+    if fault == "missing_receipt":
+        with pytest.raises(ValueError, match="company_document_link_receipt_missing"):
+            publish()
+        return
+    if fault == "none":
+        publish()
+    else:
+        # Reproduce a directory-only staged link, interrupted before the formal transaction.
+        with monkeypatch.context() as patch:
+            patch.setattr(company_facts_index, "PreserveCheckedCompanyLinks", lambda _c, _p, links, _h: links)
+            with pytest.raises(ValueError, match="company_risk_adoption_material_missing"):
+                publish()
+        assert runtime.normalized.has_pending_publication()
+        if fault == "wrong_generation":
+            with SQLiteSession(runtime.material.path) as source:
+                source.run("UPDATE company_round_intent SET generation=zeroblob(32) WHERE confirmed_content_hash IS NULL")
+            with pytest.raises(ValueError, match="company_normalization_generation_changed"):
+                runtime.normalized.resume_prepared_fields(cutoff)
+            assert runtime.normalized.has_pending_publication()
+            return
+        runtime.normalized.resume_prepared_fields(cutoff)
+        with SQLiteSession(runtime.material.path) as source:
+            source.run("""UPDATE company_round_intent SET confirmed_content_hash=NULL
+                WHERE confirmed_content_hash=?""", (bytes.fromhex(reader.publication_identity()),))
+        assert runtime.normalized.recover_publication_seal()
+    assert not runtime.normalized.has_pending_publication()
+    assert reader.read_document_links(SYNC_SCOPE.codes).links == (checked,)
+    assert reader.read(SYNC_SCOPE.codes)[0].pending_document_count == 1
+    with SQLiteSession(runtime.facts.path) as formal:
+        assert ReadCompanyEvidenceAdoptionWitnesses(formal) == witnesses
+    assert not physical
 
 
 def _assert_seeded_risk_keeps_original_visibility(runtime, fact, directory):
