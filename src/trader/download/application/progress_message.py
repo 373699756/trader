@@ -67,6 +67,7 @@ class ProgressMessage:
     heartbeat_interval_seconds: float = 5.0
     stage_elapsed_seconds: float | Literal["not_run"] | None = None
     stage_width: int | None = None
+    throttle_to_heartbeat: bool = False
 
     def __post_init__(self) -> None:
         if (

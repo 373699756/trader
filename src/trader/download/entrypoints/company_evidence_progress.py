@@ -59,6 +59,9 @@ from trader.download.entrypoints.company_result_feedback import (
     BuildCompanyRoundFinishMessage, CompanyResultFeedback, ExplainCompanyRoundReason, ProjectCompanyRoundFamilyStatus,
 )
 
+_ST_TASK = ProgressTask("参考", "ST资格", "ST资格")
+_ST_INTERVAL_SECONDS = 30.0
+
 
 def ReportStPreparation(
     progress: Callable[[EvidenceSyncProgress], None] | None,
@@ -91,28 +94,26 @@ def _st_failure_message(failure: HistoryStCheckFailure) -> ProgressMessage:
        stock_failure_code=failure.code, immediate=True, heartbeat=False)
 
 
-def _st_progress_message(observation: HistoryStCheckProgress) -> ProgressMessage:
+def _st_progress_message(observation: HistoryStCheckProgress, empty_histories: int) -> ProgressMessage:
     summary = observation.summary
-    empty_histories = tuple(failure for failure in observation.failures if failure.reason == "history_st_name_history_empty")
-    warning = bool(empty_histories) or summary is not None and summary.unknown > 0
-    source = "本地缓存（原来源 新浪）" if observation.cache_only else "新浪"
-    fields = [f"已核验 {observation.processed}/{observation.total}股", f"已保存 {observation.persisted}/{observation.total}股"]
-    if summary is not None:
-        fields.extend((f"已核实非ST {summary.clear}股", f"当前或曾ST排除 {summary.ever_st}股", f"待核继续下载 {summary.unknown}股",
-                       "结果 核验结束，待核股票继续下载" if warning else "结果 核验结束"))
-    else:
-        fields.append("结果 核验中")
-    fields.append(f"来源 {source}")
-    if empty_histories:
-        first = empty_histories[0]
-        others = f"；另{len(empty_histories) - 1}股待核" if len(empty_histories) > 1 else ""
-        fields.append(
-            f"待核：{first.code} {ShortProgressText(first.name, 20)}，曾用名历史为空{others}；unknown继续下载，下次ST核验重查"
+    if summary is None:
+        return ProgressMessage(
+            (ProgressField(f"已核验 {observation.processed}/{observation.total}股"),
+             ProgressField(f"已保存 {observation.persisted}股")),
+            task=_ST_TASK, heartbeat_interval_seconds=_ST_INTERVAL_SECONDS, throttle_to_heartbeat=True,
         )
-    return ProgressMessage(tuple(ProgressField(value, ProgressLevel.WARNING if warning else ProgressLevel.NORMAL) for value in fields),
-                           task=ProgressTask("参考", "ST资格", "ST资格"),
-                           state="完成" if summary is not None else "处理中", finished=summary is not None,
-                           immediate=True)
+
+    fields = [
+        ProgressField(f"总计 {summary.total}股"),
+        ProgressField(f"排除 {summary.ever_st}股"),
+        ProgressField(f"放行 {summary.clear + summary.unknown}股（非ST {summary.clear}股，待核 {summary.unknown}股）"),
+    ]
+    if empty_histories:
+        fields.append(ProgressField(f"曾用名为空 {empty_histories}股"))
+    if summary.unknown:
+        fields.append(ProgressField("待核下次重查", ProgressLevel.WARNING))
+    fields.append(ProgressField("来源 本地缓存（原来源 新浪）" if observation.cache_only else "来源 新浪"))
+    return ProgressMessage(tuple(fields), task=_ST_TASK, state="完成", finished=True)
 
 
 def ReportCompanyStock(
@@ -873,6 +874,7 @@ class CompanyEvidenceProgress:
         self._stocks: dict[str, CompanyStockProgress] = {}
         self._reported_failures: set[str] = set()
         self._latest: dict[str, EvidenceSyncProgress] = {}
+        self._st_empty_histories = 0
         self._operations: dict[int, CompanyOperationProgress] = {}
         self._changed_codes: set[str] = set()
         self._unpublished_codes: set[str] = set()
@@ -892,6 +894,19 @@ class CompanyEvidenceProgress:
 
     def report_preparation(self, message: ProgressMessage) -> None:
         """Flush reference preparation and download handoff feedback under the invoked command."""
+        if message.task == _ST_TASK:
+            with self._lock:
+                if message.state == "开始":
+                    self._latest.pop("st_eligibility", None)
+                    self._st_empty_histories = 0
+                    # Only a pending batch opens periodic reporting. Cache hits go straight to the summary.
+                    message = replace(message, heartbeat=False)
+                elif message.state == "完成":
+                    latest = self._latest.get("st_eligibility")
+                    if latest is not None and latest.st_check is not None and latest.st_check.summary is not None:
+                        return
+                else:
+                    message = replace(message, immediate=True)
         self._report(message)
 
     def __call__(self, progress: EvidenceSyncProgress) -> None:
@@ -972,9 +987,7 @@ class CompanyEvidenceProgress:
             if facts is not None and facts.status == "running":
                 self._latest["facts"] = replace(facts, status="complete")
         if progress.component == "st_eligibility" and progress.st_check is not None:
-            return (*(_st_failure_message(failure) for failure in progress.st_check.failures
-                      if failure.reason != "history_st_name_history_empty"),
-                    _st_progress_message(progress.st_check))
+            return self._st_messages(progress.st_check)
         if progress.component in {"st_eligibility", "calendar"}:
             return (self._message(progress, immediate=True),)
         if progress.component == "resume":
@@ -1026,6 +1039,18 @@ class CompanyEvidenceProgress:
             self._foreground = next((item.component for item in reversed(tuple(self._latest.values()))
                                      if item.component not in {"resume", "complete", "st_eligibility", "calendar"}
                                      and item.status == "running"), None)
+        return tuple(messages)
+
+    def _st_messages(self, observation: HistoryStCheckProgress) -> tuple[ProgressMessage, ...]:
+        messages = []
+        for failure in observation.failures:
+            if failure.reason == "history_st_name_history_empty":
+                self._st_empty_histories += 1
+            else:
+                messages.append(_st_failure_message(failure))
+        messages.append(_st_progress_message(observation, self._st_empty_histories))
+        if observation.summary is not None:
+            self._st_empty_histories = 0
         return tuple(messages)
 
     def heartbeat_message(self) -> ProgressMessage | None:

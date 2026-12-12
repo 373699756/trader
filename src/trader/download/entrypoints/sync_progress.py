@@ -78,7 +78,7 @@ class SyncProgress:
         if changed:
             timing.updated = now
         timing.ended = timing.ended or message.finished or message.owner_finished
-        interval = message.heartbeat_interval_seconds if message.state == "等待" else 1.0
+        interval = message.heartbeat_interval_seconds if message.state == "等待" or message.throttle_to_heartbeat else 1.0
         if immediate or now - timing.emitted >= interval:
             self._emit(task, timing, message, now)
 
@@ -107,10 +107,12 @@ class SyncProgress:
                     not observed and not timing.ended and timing.latest.heartbeat
                     and now - timing.emitted >= timing.latest.heartbeat_interval_seconds
                 ):
-                    message = replace(timing.latest, state="等待", fields=(
-                        *timing.latest.fields,
-                        ProgressField(f"距该阶段事实更新 {ProgressDuration(now - timing.updated)}"),
-                    ))
+                    message = timing.latest
+                    if not message.throttle_to_heartbeat or timing.updated <= timing.emitted:
+                        message = replace(message, state="等待", fields=(
+                            *message.fields,
+                            ProgressField(f"距该阶段事实更新 {ProgressDuration(now - timing.updated)}"),
+                        ))
                     self._emit(task, timing, message, now)
 
     def register_observer(
