@@ -2,7 +2,7 @@
 
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from datetime import date, timedelta
 from multiprocessing import get_context
@@ -32,7 +32,7 @@ def test_cache_reads_two_partitions_once_and_preserves_batches(tmp_path, monkeyp
         history_sessions=61,
         history_excludes_signal=True,
     )
-    with SQLiteTrainingSampleIndex(tmp_path / "samples.sqlite3", contract.feature_manifest.names, sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture(tcn_batch_memory_bytes=limit)) as samples:
+    with SQLiteTrainingSampleIndex(tmp_path / "samples.sqlite3", contract.feature_manifest.names, sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture(tcn_batch_memory_bytes=limit)) as samples:
         samples.add_final(
             TrainingSample(f"{i:06d}", day, "main", "bank", 1e8, tuple(float(j + i) for j in range(width)), (0.01,) * 6)
             for day in (split.model_fit_dates[0], split.early_stopping_dates[0])
@@ -84,7 +84,7 @@ def _restart_cache(root: Path) -> TrainingSampleCache:
         "v5-hard-exit-fixture",
         contract.feature_manifest.names,
         split.content_hash,
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(tcn_batch_memory_bytes=1),
     )
 

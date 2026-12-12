@@ -11,7 +11,7 @@ from scripts.core.contracts import DiagnosticResult
 from scripts.core.projections import BuildReport
 from scripts.download.company import company_document_download_audit as audit
 from tests.helpers.download.company import company_evidence as fixtures
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 
 
@@ -19,7 +19,7 @@ from tests.helpers.shared.configuration import SqlitePolicyFixture
 def test_probe_without_failed_documents_does_not_contact_source(tmp_path, monkeypatch):
     index = fixtures.BuildCompanyEvidence(tmp_path)
     monkeypatch.setattr(audit, "OpenExternalHttp", lambda **_: pytest.fail("unexpected source access"))
-    result = audit.AuditCompanyDocumentDownloads(index.path, budget_seconds=150, sqlite_policy=SqlitePolicyFixture())
+    result = audit.AuditCompanyDocumentDownloads(index.path, budget_seconds=150, sqlite_policy=SQLitePolicyFixture())
     assert result["status"] == "degraded"
     assert result["summary"]["document_download_audit"]["sample_size"] == 0
 
@@ -54,6 +54,6 @@ def test_capacity_recovery_rejects_output_overlapping_source_before_writes(tmp_p
     before = index.path.read_bytes()
     with pytest.raises(ValueError, match="company_replay_overlaps"):
         audit.AuditCompanyDocumentDownloads(
-            index.path, budget_seconds=30, sqlite_policy=SqlitePolicyFixture(), directory=tmp_path / "recovery",
+            index.path, budget_seconds=30, sqlite_policy=SQLitePolicyFixture(), directory=tmp_path / "recovery",
         )
     assert index.path.read_bytes() == before

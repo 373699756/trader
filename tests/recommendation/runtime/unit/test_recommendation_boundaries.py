@@ -88,7 +88,7 @@ def test_market_adapter_uses_candidate_and_local_boundaries(application_feature_
     request = CycleRequestFixture(observed_at, phase="afternoon")
 
     PrimeScoringCache(adapter, observed_at)
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
     try:
         adapter.freezes.build_local(request)
     except FreezeUnavailableError:

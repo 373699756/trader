@@ -1,5 +1,5 @@
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -28,7 +28,7 @@ def _record(code: str, day: date) -> H1PointInTimeRecord:
 
 
 def test_h1_label_metadata_reads_only_common_dates_and_manifest_identity(tmp_path) -> None:
-    evidence = SQLiteH1PointInTimeSnapshot(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    evidence = SQLiteH1PointInTimeSnapshot(tmp_path, sqlite_policy=SQLitePolicyFixture())
     spec = H1PointInTimeSpec("tomorrow")
     securities = (
         HistoricalSecurity("600001", "main", "A", False, False),

@@ -366,7 +366,7 @@ def test_status_keeps_timeout_and_cleanup_separate_and_read_does_not_expire_work
 
 def test_cancelled_round_waits_for_descendant_worker_and_counts_its_late_sql():
     from threading import Event
-    from trader.infra.sqlite_connection import SqliteSession
+    from trader.infra.sqlite_connection import SQLiteSession
     from trader.infra.workers import BoundedExecutor, SubmitOrReject
 
     rounds = RecommendationRounds()
@@ -378,7 +378,7 @@ def test_cancelled_round_waits_for_descendant_worker_and_counts_its_late_sql():
 
     def child():
         assert release.wait(3)
-        with SqliteSession(":memory:") as connection:
+        with SQLiteSession(":memory:") as connection:
             connection.run("SELECT 1").close()
 
     try:

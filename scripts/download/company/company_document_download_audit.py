@@ -43,9 +43,9 @@ from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.download.infra.download_settings import LoadCompanySyncConfiguration
 from trader.infra.atomic_files import AtomicWriteJson
 from trader.infra.http_contracts import HttpAttempt, HttpError, HttpRequest, HttpTransport
-from trader.infra.sqlite_connection import SqliteConnection, SqliteConnectionOptions, SqliteSession, SqliteTransaction
-from trader.infra.sqlite_policy import SqliteIoPolicy
-from trader.infra.sqlite_publication import VerifySqliteFile
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_publication import VerifySQLiteFile
 from trader.infra.regular_file import OpenRegularFile
 from trader.infra.process_lock import ProcessLock
 
@@ -60,7 +60,7 @@ def FreezeCompanyFieldProofRecovery(
     targets: tuple[tuple[str, str, str], ...],
     *,
     observed_at: datetime,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     check: Callable[[], None] | None = None,
 ) -> dict[str, object]:
     """Freeze exact old-proof dependencies before any explicit recovery request."""
@@ -70,16 +70,16 @@ def FreezeCompanyFieldProofRecovery(
         if check is not None:
             check()
         return False
-    VerifySqliteFile(facts_path, sqlite_policy=sqlite_policy, file_only=True, check=check)
-    options = SqliteConnectionOptions(read_only=True)
+    VerifySQLiteFile(facts_path, sqlite_policy=sqlite_policy, file_only=True, check=check)
+    options = SQLiteConnectionOptions(read_only=True)
     materials: dict[tuple[str, str, str, str], dict[str, object]] = {}
     selected: list[dict[str, object]] = []
     with (
-        SqliteSession(collection_path, options, sqlite_policy=sqlite_policy, cancel_requested=cancelled) as raw,
-        SqliteSession(facts_path, options, sqlite_policy=sqlite_policy, cancel_requested=cancelled) as formal,
+        SQLiteSession(collection_path, options, sqlite_policy=sqlite_policy, cancel_requested=cancelled) as raw,
+        SQLiteSession(facts_path, options, sqlite_policy=sqlite_policy, cancel_requested=cancelled) as formal,
     ):
         before = raw.run("PRAGMA data_version").require_one()[0], formal.run("PRAGMA data_version").require_one()[0]
-        with SqliteTransaction(raw), SqliteTransaction(formal):
+        with SQLiteTransaction(raw), SQLiteTransaction(formal):
             identity = ReadCompanyPublicationIdentity(formal)
             if identity is None:
                 raise ValueError("company_field_recovery_publication_missing")
@@ -153,7 +153,7 @@ def InspectCompanyUnreprovedFields(
     targets: tuple[tuple[str, str, str], ...],
     *,
     observed_at: datetime,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     event_policy: CompanyEventPolicy,
 ) -> dict[str, object]:
     """Annotate exact old proofs and current parsing without granting or publishing fields."""
@@ -165,13 +165,13 @@ def InspectCompanyUnreprovedFields(
         max_bytes=configuration.temporary_text_capacity_bytes, reserve_bytes=configuration.temporary_disk_reserve_bytes,
     )
     observations: list[dict[str, object]] = []
-    options = SqliteConnectionOptions(read_only=True)
+    options = SQLiteConnectionOptions(read_only=True)
     before = _recovery_identity(collection_path), _recovery_identity(facts_path)
-    VerifySqliteFile(facts_path, sqlite_policy=sqlite_policy, file_only=True)
+    VerifySQLiteFile(facts_path, sqlite_policy=sqlite_policy, file_only=True)
     with (
-        SqliteSession(collection_path, options, sqlite_policy=sqlite_policy) as raw,
-        SqliteSession(facts_path, options, sqlite_policy=sqlite_policy) as formal,
-        SqliteTransaction(raw), SqliteTransaction(formal),
+        SQLiteSession(collection_path, options, sqlite_policy=sqlite_policy) as raw,
+        SQLiteSession(facts_path, options, sqlite_policy=sqlite_policy) as formal,
+        SQLiteTransaction(raw), SQLiteTransaction(formal),
     ):
         publication = ReadCompanyPublicationIdentity(formal)
         fields = ReadCompanyFieldResults(formal, tuple(sorted({key[0] for key in targets})))
@@ -318,7 +318,7 @@ def _recovery_read_checkpoint(
 
 def _recovery_reprove(
     collection: Path, formal_path: Path, source_text: CompanyDocumentFiles, recovered_text: CompanyDocumentFiles,
-    recovered_hashes: frozenset[bytes], codes: tuple[str, ...], sqlite_policy: SqliteIoPolicy,
+    recovered_hashes: frozenset[bytes], codes: tuple[str, ...], sqlite_policy: SQLiteIoPolicy,
     event_policy: CompanyEventPolicy, observed_at: datetime, deadline: float,
 ) -> tuple[CompanyFacts, ...]:
     def cancelled() -> bool:
@@ -337,11 +337,11 @@ def _recovery_reprove(
     index = SQLiteCompanyFactsIndex(formal_path, event_policy=event_policy, sqlite_policy=sqlite_policy,
                                     cancel_requested=cancelled)
     with (
-        SqliteSession(collection, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy,
+        SQLiteSession(collection, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy,
                       cancel_requested=cancelled) as raw,
-        SqliteSession(formal_path, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy,
+        SQLiteSession(formal_path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy,
                       cancel_requested=cancelled) as formal,
-        SqliteTransaction(raw), SqliteTransaction(formal),
+        SQLiteTransaction(raw), SQLiteTransaction(formal),
     ):
         parent = ReadCompanyPublicationIdentity(formal)
         if parent is None or parent.extraction_hash != index.extraction_hash:
@@ -371,7 +371,7 @@ def AuditCompanyFieldProofRecovery(
     *,
     observed_at: datetime,
     budget_seconds: float,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     event_policy: CompanyEventPolicy,
     session: HttpTransport,
     http_attempts: Sequence[HttpAttempt],
@@ -403,7 +403,7 @@ def _audit_company_field_proof_recovery(
     *,
     observed_at: datetime,
     budget_seconds: float,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     event_policy: CompanyEventPolicy,
     session: HttpTransport,
     http_attempts: Sequence[HttpAttempt],
@@ -474,10 +474,10 @@ def _audit_company_field_proof_recovery(
         facts = _recovery_reprove(collection, formal_path, source_text, recovered_text, frozenset(), codes,
                                   sqlite_policy, event_policy, observed_at, deadline)
         with (
-            SqliteSession(collection, sqlite_policy=sqlite_policy, cancel_requested=cancelled) as raw,
-            SqliteSession(formal_path, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy,
+            SQLiteSession(collection, sqlite_policy=sqlite_policy, cancel_requested=cancelled) as raw,
+            SQLiteSession(formal_path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy,
                           cancel_requested=cancelled) as formal,
-            SqliteTransaction(raw, immediate=True), SqliteTransaction(formal),
+            SQLiteTransaction(raw, immediate=True), SQLiteTransaction(formal),
         ):
             RegisterCompanyMaterialDependencies(raw, formal, facts, bytes.fromhex(cast(str, manifest["extraction_hash"])))
             for material in materials:
@@ -519,7 +519,7 @@ def _audit_company_field_proof_recovery(
             continue
         if cancelled() or object_limit is not None and attempted_now >= object_limit:
             break
-        with SqliteSession(collection, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy,
+        with SQLiteSession(collection, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy,
                            cancel_requested=cancelled) as raw:
             row = raw.run("SELECT d.*,c.code FROM disclosures d JOIN disclosure_codes c ON c.disclosure_id=d.id "
                           "WHERE d.source=? AND d.source_key=? AND c.code=? AND d.record_hash=?",
@@ -552,10 +552,10 @@ def _audit_company_field_proof_recovery(
                 raise ValueError("company_field_recovery_body_hash_changed")
             same_body = True
             with (
-                SqliteSession(collection, sqlite_policy=sqlite_policy, cancel_requested=cancelled) as raw,
-                SqliteSession(formal_path, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy,
+                SQLiteSession(collection, sqlite_policy=sqlite_policy, cancel_requested=cancelled) as raw,
+                SQLiteSession(formal_path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy,
                               cancel_requested=cancelled) as formal,
-                SqliteTransaction(raw, immediate=True), SqliteTransaction(formal),
+                SQLiteTransaction(raw, immediate=True), SQLiteTransaction(formal),
             ):
                 recovered = RecoverRequiredCompanyText(
                     raw, formal, key, extraction.text, observed_at, bytes.fromhex(cast(str, manifest["extraction_hash"])),
@@ -579,7 +579,7 @@ def _audit_company_field_proof_recovery(
                           sqlite_policy, event_policy, observed_at, deadline)
     final_fields: tuple[CompanyFieldConclusion, ...] = ()
     if not cancelled():
-        with SqliteSession(formal_path, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy,
+        with SQLiteSession(formal_path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy,
                            cancel_requested=cancelled) as formal:
             final_fields = ReadCompanyFieldResults(formal, codes)
     field_results: list[dict[str, object]] = []
@@ -627,14 +627,14 @@ class _DownloadVariant:
 
 
 def AuditCompanyDocumentDownloads(
-    path: Path, *, budget_seconds: float, sqlite_policy: SqliteIoPolicy, directory: Path | None = None,
+    path: Path, *, budget_seconds: float, sqlite_policy: SQLiteIoPolicy, directory: Path | None = None,
 ) -> dict[str, object]:
     """An explicit directory selects capacity-failure recovery without active database writes."""
     if directory is not None:
         return _recover_capacity_documents(path, directory, budget_seconds, sqlite_policy)
     configuration = LoadCompanySyncConfiguration(TOOL_ROOT)
     deadline = time.monotonic() + budget_seconds
-    with SqliteSession(path, SqliteConnectionOptions(read_only=True, timeout_seconds=3), sqlite_policy=sqlite_policy) as connection:
+    with SQLiteSession(path, SQLiteConnectionOptions(read_only=True, timeout_seconds=3), sqlite_policy=sqlite_policy) as connection:
         samples = tuple(connection.run(
             "SELECT d.id,d.url FROM document_retries r JOIN disclosures d "
             "ON d.id=r.disclosure_id AND d.record_hash=r.record_hash "
@@ -760,7 +760,7 @@ def AuditCompanyDocumentDownloads(
     }
 
 
-def _capacity_samples(connection: SqliteConnection) -> tuple[Disclosure, ...]:
+def _capacity_samples(connection: SQLiteConnection) -> tuple[Disclosure, ...]:
     if connection.run("SELECT 1 FROM sqlite_master WHERE name='download_failure'").fetchone() is None:
         return ()
     selected: dict[str, Disclosure] = {}
@@ -782,7 +782,7 @@ def _capacity_samples(connection: SqliteConnection) -> tuple[Disclosure, ...]:
 
 
 def _recover_capacity_documents(
-    path: Path, directory: Path, budget_seconds: float, sqlite_policy: SqliteIoPolicy,
+    path: Path, directory: Path, budget_seconds: float, sqlite_policy: SQLiteIoPolicy,
 ) -> dict[str, object]:
     RequireIsolatedReplay(directory, (TOOL_ROOT, path.parent))
     if not directory.is_absolute() or any(item.is_symlink() for item in (directory, *directory.parents)):
@@ -792,8 +792,8 @@ def _recover_capacity_documents(
     deadline = time.monotonic() + budget_seconds
     def cancelled() -> bool:
         return time.monotonic() >= deadline
-    options = SqliteConnectionOptions(read_only=True, timeout_seconds=3)
-    with SqliteSession(path, options, sqlite_policy=sqlite_policy, cancel_requested=cancelled) as connection:
+    options = SQLiteConnectionOptions(read_only=True, timeout_seconds=3)
+    with SQLiteSession(path, options, sqlite_policy=sqlite_policy, cancel_requested=cancelled) as connection:
         pending = _capacity_samples(connection)
     samples = pending[:2]
     directory.mkdir(parents=True, exist_ok=True)

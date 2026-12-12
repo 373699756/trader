@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.training.application.resources import TrainingSampleSettings
 
 import errno
@@ -64,7 +64,7 @@ class TrainingSampleCache:
         *,
         sample_settings: TrainingSampleSettings,
         sequence_layout: SampleSequenceLayout | None = None,
-        progress: SampleCacheProgress | None = None, sqlite_policy: SqliteIoPolicy,
+        progress: SampleCacheProgress | None = None, sqlite_policy: SQLiteIoPolicy,
     ) -> None:
         self._sqlite_policy = sqlite_policy
         self.sample_settings = sample_settings

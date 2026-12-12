@@ -27,7 +27,7 @@ from trader.recommendation.domain.market.static import StaticIssuer
 from trader.recommendation.domain.publication.models import Strategy
 
 
-def observed_static_stages(population: int, as_of: datetime) -> tuple[PipelineStageSnapshot, ...]:
+def _observed_static_stages(population: int, as_of: datetime) -> tuple[PipelineStageSnapshot, ...]:
     snapshots = []
     input_id = "observed-static-fixture"
     for index, stage in enumerate(PIPELINE_STAGES[:2]):
@@ -47,7 +47,7 @@ def observed_static_stages(population: int, as_of: datetime) -> tuple[PipelineSt
 
 def ObservedMarketBatch(features: Sequence[FeatureSnapshot], as_of: datetime) -> FullMarketFeatureBatch:
     records = tuple(features)
-    snapshots = observed_static_stages(len(records), as_of)
+    snapshots = _observed_static_stages(len(records), as_of)
     static = PipelineStageOutput(
         tuple(
             StaticIssuer(

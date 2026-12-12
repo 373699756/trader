@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from datetime import date, datetime
 from pathlib import Path
@@ -18,7 +18,7 @@ from trader.download.domain.company_evidence import CompanyFinancial, Structured
 from tests.helpers.download.company_resources import CompanyDocumentFilesFixture as CompanyDocumentFiles, CompanyResearchFixture
 from trader.infra.settings import LoadRuntimeSettings
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.recommendation.domain.market.eligibility import IssuerEligibilityReason
 from trader.recommendation.domain.market.research import FinancialReport
 
@@ -117,7 +117,7 @@ def test_financial_exclusion_is_detected_without_announcement_cache(tmp_path: Pa
         preload_settings=LoadRuntimeSettings(PROJECT_ROOT / "config/runtime.json").pipeline.company_preload,
         exclusions={},
         evidence_database=index.facts_path,
-        open_dates=(date(2026, 10, 8), date(2026, 10, 9)), sqlite_policy=SqlitePolicyFixture(),
+        open_dates=(date(2026, 10, 8), date(2026, 10, 9)), sqlite_policy=SQLitePolicyFixture(),
     )
 
     assert result.disposition == "excluded"
@@ -128,7 +128,7 @@ def test_financial_exclusion_is_detected_without_announcement_cache(tmp_path: Pa
 
 def test_historical_exclusions_ignore_retired_annual_loss_evidence(tmp_path: Path) -> None:
     database = tmp_path / "eligibility.sqlite3"
-    with SqliteSession(database) as connection, SqliteTransaction(connection):
+    with SQLiteSession(database) as connection, SQLiteTransaction(connection):
         connection.run(
             "create table issuer_eligibility_facts (code text, reason text, effective_at text, evidence_id text)"
         )
@@ -150,6 +150,6 @@ def test_historical_exclusions_ignore_retired_annual_loss_evidence(tmp_path: Pat
             ),
         )
 
-    exclusions = HistoricalExclusions((database,), datetime(2026, 10, 9, 16, tzinfo=SHANGHAI), sqlite_policy=SqlitePolicyFixture())
+    exclusions = HistoricalExclusions((database,), datetime(2026, 10, 9, 16, tzinfo=SHANGHAI), sqlite_policy=SQLitePolicyFixture())
 
     assert exclusions == {}

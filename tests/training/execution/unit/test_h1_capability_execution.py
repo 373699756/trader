@@ -8,7 +8,7 @@ from trader.infra.http_contracts import EncodeHttpParameters, HttpResponse
 from trader.training.infra.research.capability_http import BoundedCapabilitySession
 
 
-def main(argv, *, session_factory, monkeypatch):
+def _run_capability(argv, *, session_factory, monkeypatch):
     sample = session_factory()
     monkeypatch.setattr(BoundedCapabilitySession, "get", lambda _self, url, **kw: sample.get(url, **kw))
     config = Path(__file__).resolve().parents[4] / "config/runtime.json"
@@ -47,7 +47,7 @@ def test_script_seals_sanitized_insufficient_terminal_chain_outside_project(tmp_
     evidence = tmp_path / "archive"
     artifacts = tmp_path / "artifacts"
 
-    result = main(
+    result = _run_capability(
         [
             "--h1-runtime-dir",
             str(evidence),
@@ -75,7 +75,7 @@ def test_script_seals_sanitized_insufficient_terminal_chain_outside_project(tmp_
 
 
 def test_script_reports_partial_probe_failure_without_discarding_success(tmp_path, capsys, monkeypatch) -> None:
-    result = main(
+    result = _run_capability(
         [
             "--h1-runtime-dir",
             str(tmp_path / "archive"),

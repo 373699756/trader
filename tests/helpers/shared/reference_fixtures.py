@@ -1,6 +1,6 @@
 """Explicit offline published inputs for download and recommendation contracts."""
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from dataclasses import replace
 from datetime import date, datetime, timedelta
@@ -58,7 +58,7 @@ def PublishHistoryReferenceFixture(
     prepared = replace(
         PreparedFixture(observed_at, population, open_dates=open_dates), st_evidence=reference.st_evidence
     )
-    SQLiteReferenceIndex(path, sqlite_policy=SqlitePolicyFixture()).publish(prepared, reference.st_evidence)
+    SQLiteReferenceIndex(path, sqlite_policy=SQLitePolicyFixture()).publish(prepared, reference.st_evidence)
     return prepared.identity
 
 

@@ -19,7 +19,7 @@ from trader.download.domain.company_evidence import CompanyDocumentFailure
 from trader.download.infra.company_raw_files import CompanyRawCapacityError
 from trader.download.infra.history_sync_failure import HistoryFailureCauses, HistoryFailureDetail, HistoryRemoteFailureError
 from trader.infra.http_contracts import HttpCancelled, HttpStatusError
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 from trader.download.application.progress_message import ProgressField, ProgressLevel, ProgressMessage, ProgressTask
 
 _LOGGER = logging.getLogger(__name__)
@@ -169,7 +169,7 @@ def _diagnostic(exc: BaseException, context: DownloadFailureContext) -> str:
     return " > ".join(parts)[:2000 if len(parts) > 2 else 1000]
 
 
-def WriteDownloadFailure(connection: SqliteConnection, record: DownloadFailureRecord, configuration: DownloadFailureConfiguration) -> None:
+def WriteDownloadFailure(connection: SQLiteConnection, record: DownloadFailureRecord, configuration: DownloadFailureConfiguration) -> None:
     context = record.context
     connection.run(
         "INSERT INTO download_failure(run_id,occurred_at,stage,code,supplier,attempt,maximum_attempts,"
@@ -186,7 +186,7 @@ def WriteDownloadFailure(connection: SqliteConnection, record: DownloadFailureRe
     )
 
 
-def ReadDownloadFailures(connection: SqliteConnection, configuration: DownloadFailureConfiguration) -> dict[str, object]:
+def ReadDownloadFailures(connection: SQLiteConnection, configuration: DownloadFailureConfiguration) -> dict[str, object]:
     """Bounded diagnostic JSON projection; never initialize a read-only database."""
     if connection.run("SELECT 1 FROM sqlite_master WHERE name='download_failure'").fetchone() is None:
         return {"available": False, "events": [], "groups": [], "total": 0,

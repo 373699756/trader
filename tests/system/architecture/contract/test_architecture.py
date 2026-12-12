@@ -477,7 +477,7 @@ def test_identity_and_audit_payloads_have_one_explicit_field_projection() -> Non
 def test_tomorrow_holdout_serializer_uses_an_explicit_public_field_whitelist() -> None:
     paths = (
         SOURCE_ROOT / "training/infra/research/point_in_time_dataset_evidence.py",
-        SOURCE_ROOT / "training/infra/research/tomorrow_point_in_time_holdout_reports.py",
+        SOURCE_ROOT / "training/infra/research/tomorrow_holdout_reports.py",
     )
     violations: list[str] = []
     for path in paths:
@@ -695,7 +695,7 @@ def test_existing_publication_value_handoff_remains_legal(module) -> None:
     assert LayerImportViolations(module, ParseSourceImports(source, module)) == ()
 
 
-@pytest.mark.parametrize("member", ("SqliteActivity", "SqliteObservation", "IndependentSqliteWork"))
+@pytest.mark.parametrize("member", ("SQLiteActivity", "SQLiteObservation", "IndependentSQLiteWork"))
 def test_recommendation_accepts_only_scoped_database_counters(member) -> None:
     module = "trader.recommendation.application.runtime.example"
     source = f"from trader.infra.sqlite_observation import {member}"
@@ -703,10 +703,10 @@ def test_recommendation_accepts_only_scoped_database_counters(member) -> None:
 
 
 @pytest.mark.parametrize("source", (
-    "from trader.infra.sqlite_observation import SqliteSession",
+    "from trader.infra.sqlite_observation import SQLiteSession",
     "import trader.infra.sqlite_observation",
     "from trader.infra.sqlite_observation import *",
-    "from trader.infra.sqlite_connection import SqliteSession",
+    "from trader.infra.sqlite_connection import SQLiteSession",
 ))
 def test_database_observation_does_not_grant_database_access(source) -> None:
     module = "trader.recommendation.application.runtime.example"

@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.profiles.v1.learned_rank_training import _History, _settings
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
@@ -102,7 +102,7 @@ def test_v1_builder_observation_survives_failure_without_entering_fitting(tmp_pa
             sample_root=tmp_path / "samples",
             settings=_settings(),
             sample_settings=TrainingSampleSettingsFixture(),
-            sqlite_policy=SqlitePolicyFixture(),
+            sqlite_policy=SQLitePolicyFixture(),
             aligned_rows=iter(()),
             execution_observer=observed,
         )
@@ -155,7 +155,7 @@ def test_selected_factory_injects_the_same_job_observer_into_both_builder_owners
     monkeypatch.setattr(selected_training, "FitSelectedProfile", run_standard)
     with ExitStack() as resources:
         factory = selected_training._TrainingTaskFactory(
-            selection, IndustryHistory(), resources, observed, sqlite_policy=SqlitePolicyFixture(),
+            selection, IndustryHistory(), resources, observed, sqlite_policy=SQLitePolicyFixture(),
             prediction_targets=CloseReturnResearchMode.BOTH_HEADS,
         )
         task = factory.prepare(profile, selection.progresses[0])

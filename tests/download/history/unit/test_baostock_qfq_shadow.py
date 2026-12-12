@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from datetime import date
 from types import SimpleNamespace
@@ -42,7 +42,7 @@ def test_complete_pairing_reports_candidate_reuse_but_never_production_eligibili
         ),
     )
 
-    report = shadow.BuildShadowReport(evidence.root, sqlite_policy=SqlitePolicyFixture())
+    report = shadow.BuildShadowReport(evidence.root, sqlite_policy=SQLitePolicyFixture())
 
     assert report["status"] == "degraded"
     assert report["production_eligible"] is False
@@ -64,7 +64,7 @@ def test_missing_qfq_is_visible_in_shadow_report(monkeypatch: pytest.MonkeyPatch
         ),
     )
 
-    report = shadow.BuildShadowReport(evidence.root, sqlite_policy=SqlitePolicyFixture())
+    report = shadow.BuildShadowReport(evidence.root, sqlite_policy=SQLitePolicyFixture())
 
     assert report["raw_qfq_integrity"]["qfq_missing_rows"] == 1
     assert report["raw_qfq_integrity"]["pair_complete_rate"] == 0.0
@@ -77,4 +77,4 @@ def test_missing_published_snapshot_fails_closed(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(shadow, "LoadPublishedHistorySnapshot", unavailable)
 
     with pytest.raises(HistorySnapshotInspectionError):
-        shadow.BuildShadowReport(None, sqlite_policy=SqlitePolicyFixture())  # type: ignore[arg-type]
+        shadow.BuildShadowReport(None, sqlite_policy=SQLitePolicyFixture())  # type: ignore[arg-type]

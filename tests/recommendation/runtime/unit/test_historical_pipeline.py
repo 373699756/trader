@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import base64
 import json
@@ -14,7 +14,7 @@ from tests.helpers.recommendation.publication.freeze_identity import NOW, BuildS
 from trader.http_api.response.freeze_projection import SerializeFreezeView
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_codec import EncodeDate, EncodeHash, EncodeTime
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
 from trader.recommendation.application.pipeline.freeze_publish.freeze_events import BuildFreezeCommitted
@@ -199,10 +199,10 @@ def test_historical_file_only_projects_get_and_never_restores_current_or_sse(tmp
     encoded = _historical_bytes(strategy)
     historical = HistoricalRecordFromBytes(encoded)
     path = tmp_path / "freeze.sqlite3"
-    with SqliteSession(path) as connection:
+    with SQLiteSession(path) as connection:
         for statement in _original_fixture()["freeze_sql_dump"].splitlines():
             connection.run(statement)
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run("DELETE FROM freeze_record")
         connection.run(
             "INSERT INTO freeze_record VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -212,7 +212,7 @@ def test_historical_file_only_projects_get_and_never_restores_current_or_sse(tmp
         )
     before = path.read_bytes()
     _disable_production_audit(monkeypatch)
-    records = SQLiteFreezeRecords(path, sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords(path, sqlite_policy=SQLitePolicyFixture())
     restored = records.load_history(strategy, NOW.date())
     assert restored == historical
     index = UnifiedFreezeIndex()
@@ -373,7 +373,7 @@ def test_production_formal_publication_still_persists_only_six_rows(tmp_path, st
         ),
     )
     formal = CommittedFreezeRecord(FormalScoredFreeze(current), NOW.replace(hour=15, minute=0), "scheduled")
-    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     records.commit(formal)
     loaded = records.load(strategy, NOW.date())
@@ -381,13 +381,13 @@ def test_production_formal_publication_still_persists_only_six_rows(tmp_path, st
     assert tuple(item.code for item in loaded.freeze.items) == tuple(f"60000{rank}" for rank in range(1, 7))
     assert loaded.freeze.items == formal.freeze.items
     assert CommittedRecordBytes(loaded) == CommittedRecordBytes(formal)
-    with SqliteSession(tmp_path / "freeze.sqlite3") as connection:
+    with SQLiteSession(tmp_path / "freeze.sqlite3") as connection:
         payload = connection.run("SELECT record_bytes FROM freeze_record").require_one()[0]
         assert len(json.loads(payload)["freeze"]["items"]) == 6
 
 
 def test_formal_payload_limit_is_still_eight_mib(tmp_path, monkeypatch):
-    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     formal = CommittedFreezeRecord(FormalScoredFreeze(BuildScoredFreeze()), NOW.replace(hour=15, minute=0), "scheduled")
     canonical = CommittedRecordBytes(formal)

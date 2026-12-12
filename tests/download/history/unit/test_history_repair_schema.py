@@ -9,13 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.published_history import PublishedHistoryCell, PublishedHistorySide
 from trader.download.infra.history_control_index import HistoryControlError, HistoryControlIndex
 from trader.download.infra.history_price_repair import HistoryPriceRepair
 from trader.download.infra.published_history_codec import DecodePublishedHistoryCellPayload, EncodePublishedHistoryCell
 from trader.infra.sqlite_codec import EncodeDate
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 
 _REPAIR_TABLES = ("price_repair_attempt", "price_tencent_check", "price_source", "price_replacement")
 _SOURCE_AND_REPLAY_TABLES = ("price_tencent_check", "price_source", "price_replacement")
@@ -23,7 +23,7 @@ _DAY = date(2026, 11, 5)
 
 
 def _control(path: Path) -> HistoryControlIndex:
-    return HistoryControlIndex(path, sqlite_policy=SqlitePolicyFixture())
+    return HistoryControlIndex(path, sqlite_policy=SQLitePolicyFixture())
 
 
 def _candidate() -> PublishedHistoryCell:
@@ -49,9 +49,9 @@ def _candidate() -> PublishedHistoryCell:
 
 
 def _snapshot(path: Path) -> tuple[tuple[object, ...], ...]:
-    with SqliteSession(
-        path, SqliteConnectionOptions(read_only=True), sqlite_policy=SqlitePolicyFixture(),
-    ) as connection, SqliteTransaction(connection):
+    with SQLiteSession(
+        path, SQLiteConnectionOptions(read_only=True), sqlite_policy=SQLitePolicyFixture(),
+    ) as connection, SQLiteTransaction(connection):
         schema = tuple(tuple(row) for row in connection.run(
             "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name"
         ))
@@ -70,7 +70,7 @@ def _snapshot(path: Path) -> tuple[tuple[object, ...], ...]:
 def catalog(tmp_path: Path) -> Path:
     path = tmp_path / "catalog.sqlite3"
     _control(path).initialize()
-    with SqliteSession(path, sqlite_policy=SqlitePolicyFixture()) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path, sqlite_policy=SQLitePolicyFixture()) as connection, SQLiteTransaction(connection):
         connection.run("INSERT INTO price_source VALUES('600001',1,'baostock')")
         connection.run("INSERT INTO price_tencent_check VALUES('600001',?)", (EncodeDate(_DAY),))
         connection.run(
@@ -87,8 +87,8 @@ def catalog(tmp_path: Path) -> Path:
 def test_new_history_catalog_creates_complete_repair_metadata(tmp_path: Path) -> None:
     path = tmp_path / "catalog.sqlite3"
     _control(path).initialize()
-    with SqliteSession(
-        path, SqliteConnectionOptions(read_only=True), sqlite_policy=SqlitePolicyFixture(),
+    with SQLiteSession(
+        path, SQLiteConnectionOptions(read_only=True), sqlite_policy=SQLitePolicyFixture(),
     ) as connection:
         names = {row[0] for row in connection.run("SELECT name FROM sqlite_master WHERE type='table'")}
         assert set(_REPAIR_TABLES) <= names
@@ -97,7 +97,7 @@ def test_new_history_catalog_creates_complete_repair_metadata(tmp_path: Path) ->
 
 @pytest.mark.parametrize("table", _SOURCE_AND_REPLAY_TABLES)
 def test_missing_history_repair_table_is_rejected_without_rebuilding(catalog: Path, table: str) -> None:
-    with SqliteSession(catalog, sqlite_policy=SqlitePolicyFixture()) as connection, SqliteTransaction(connection):
+    with SQLiteSession(catalog, sqlite_policy=SQLitePolicyFixture()) as connection, SQLiteTransaction(connection):
         connection.run(f"DROP TABLE {table}")
     before = _snapshot(catalog)
 
@@ -111,7 +111,7 @@ def test_missing_history_repair_table_is_rejected_without_rebuilding(catalog: Pa
 
 @pytest.mark.parametrize("table", _SOURCE_AND_REPLAY_TABLES)
 def test_incompatible_history_repair_columns_are_rejected_without_changes(catalog: Path, table: str) -> None:
-    with SqliteSession(catalog, sqlite_policy=SqlitePolicyFixture()) as connection, SqliteTransaction(connection):
+    with SQLiteSession(catalog, sqlite_policy=SQLitePolicyFixture()) as connection, SQLiteTransaction(connection):
         connection.run(f"ALTER TABLE {table} ADD COLUMN unexpected TEXT")
     before = _snapshot(catalog)
 
@@ -127,12 +127,12 @@ def test_reopening_current_history_catalog_preserves_sources_and_replay_candidat
     before = _snapshot(catalog)
     _control(catalog).initialize()
 
-    repair = HistoryPriceRepair(catalog.parent, sqlite_policy=SqlitePolicyFixture())
+    repair = HistoryPriceRepair(catalog.parent, sqlite_policy=SQLitePolicyFixture())
     assert repair.source("600001", 1) == "baostock"
     assert repair.source_codes("baostock") == frozenset({"600001"})
     assert repair.recheck_due(frozenset({"600001"}), (_DAY,)) == frozenset()
-    with SqliteSession(
-        catalog, SqliteConnectionOptions(read_only=True), sqlite_policy=SqlitePolicyFixture(),
+    with SQLiteSession(
+        catalog, SQLiteConnectionOptions(read_only=True), sqlite_policy=SQLitePolicyFixture(),
     ) as connection:
         row = connection.run("SELECT trade_date,sync_sequence,board,source,payload FROM price_replacement").fetchone()
     assert row is not None

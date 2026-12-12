@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import math
 import mmap
@@ -19,12 +19,12 @@ import numpy as np
 
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate, EncodeHash
 from trader.infra.sqlite_connection import (
-    EnsureSqliteSchema,
-    OpenSqliteConnection,
-    SqliteConnection,
-    SqliteConnectionOptions,
-    SqliteResult,
-    SqliteTransaction,
+    EnsureSQLiteSchema,
+    OpenSQLiteConnection,
+    SQLiteConnection,
+    SQLiteConnectionOptions,
+    SQLiteResult,
+    SQLiteTransaction,
 )
 from trader.training.domain.final_fit import FinalFitDatePlan
 from trader.training.domain.production_diagnostic_dates import ProductionDiagnosticDatePlan, TrainingSampleDatePartitions
@@ -155,7 +155,7 @@ class SQLiteTrainingSampleIndex:
         *,
         sample_settings: TrainingSampleSettings,
         prepared_split_hash: str | None = None,
-        sequence_layout: SampleSequenceLayout | None = None, sqlite_policy: SqliteIoPolicy,
+        sequence_layout: SampleSequenceLayout | None = None, sqlite_policy: SQLiteIoPolicy,
         execution_options: TrainingExecutionOptions = _BASELINE_EXECUTION_OPTIONS,
         shared_matrix_budget_bytes: int = 0,
     ) -> None:
@@ -177,9 +177,9 @@ class SQLiteTrainingSampleIndex:
         self._counts_by_target: dict[str, tuple[TrainingIndustryCounts, ...]] = {}
         self._date_values: dict[int, date] = {}
         self._shared_rows: _IndustryRows | None = None
-        self._connection = OpenSqliteConnection(
+        self._connection = OpenSQLiteConnection(
             path,
-            SqliteConnectionOptions(
+            SQLiteConnectionOptions(
                 read_only=prepared_split_hash is not None,
                 journal_mode="OFF" if prepared_split_hash is None else None,
                 durability="rebuildable" if prepared_split_hash is None else "durable",
@@ -188,7 +188,7 @@ class SQLiteTrainingSampleIndex:
                 temp_mode="FILE",
             ), sqlite_policy=self._sqlite_policy,
         )
-        self._transaction = SqliteTransaction(self._connection, immediate=True)
+        self._transaction = SQLiteTransaction(self._connection, immediate=True)
         self._sequence_writer = (
             SampleSequenceWriter(self._connection, sequence_layout, maximum_codes=sample_settings.sequence_writer_codes)
             if sequence_layout else None
@@ -200,7 +200,7 @@ class SQLiteTrainingSampleIndex:
             raise
 
     def _initialize(self) -> None:
-        EnsureSqliteSchema(
+        EnsureSQLiteSchema(
             self._connection,
             TrainingSampleSchema(self._feature_names, self._sequence_layout),
             allow_create=self._prepared_split_hash is None,
@@ -210,10 +210,10 @@ class SQLiteTrainingSampleIndex:
         if self._prepared_split_hash is None:
             self._transaction.begin()
 
-    def _initialize_contract(self, connection: SqliteConnection) -> None:
+    def _initialize_contract(self, connection: SQLiteConnection) -> None:
         connection.run("INSERT INTO sample_contract(singleton,feature_hash,split_hash) VALUES(1,?,NULL)", (self._feature_hash,))
 
-    def _validate_contract(self, connection: SqliteConnection) -> None:
+    def _validate_contract(self, connection: SQLiteConnection) -> None:
         row = connection.run("SELECT feature_hash,split_hash FROM sample_contract WHERE singleton=1").require_one()
         if row[0] != self._feature_hash:
             raise ValueError("training_sample_feature_contract_mismatch")
@@ -613,7 +613,7 @@ class SQLiteTrainingSampleIndex:
         yield from self._decode_sample_batches(rows, contract, batch_size=batch_size)
 
     def _decode_sample_batches(
-        self, rows: SqliteResult, contract: TrainedHeadContract, *, batch_size: int,
+        self, rows: SQLiteResult, contract: TrainedHeadContract, *, batch_size: int,
     ) -> Iterator[TrainingSampleBatch]:
         decoder = (
             SampleSequenceReader(self._connection, self._sequence_layout, cache_bytes=self.sample_settings.sequence_cache_bytes)

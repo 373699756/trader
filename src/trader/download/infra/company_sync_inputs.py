@@ -15,9 +15,9 @@ from trader.download.domain.company_evidence import CompanyInputValidationFailur
 from trader.download.domain.company_sync import CompanyStructuredDownloadProgress, CompanySyncFamily
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import (
-    EnsureSqliteSchema, SqliteConnection, SqliteConnectionOptions, SqliteSession, SqliteTransaction,
+    EnsureSQLiteSchema, SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction,
 )
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,7 +30,7 @@ class CompanyRecoveredInput:
 
 
 def RecordRecoveredCompanyInput(
-    connection: SqliteConnection, scope: str, item: CompanyRecoveredInput, *, material_restored: bool = False,
+    connection: SQLiteConnection, scope: str, item: CompanyRecoveredInput, *, material_restored: bool = False,
 ) -> None:
     """Queue the exact recovered material in the caller's source transaction."""
     connection.run(
@@ -41,30 +41,30 @@ def RecordRecoveredCompanyInput(
 
 
 class SQLiteCompanySyncInputs:
-    def __init__(self, path: Path, *, sqlite_policy: SqliteIoPolicy, io_budget: CompanySyncIoBudget | None = None) -> None:
+    def __init__(self, path: Path, *, sqlite_policy: SQLiteIoPolicy, io_budget: CompanySyncIoBudget | None = None) -> None:
         self.path, self._sqlite_policy = path, sqlite_policy
         self._io_budget = io_budget
 
     @contextmanager
-    def _session(self, path: Path, options: SqliteConnectionOptions | None = None, *,
-        sqlite_policy: SqliteIoPolicy, cancel_requested: Callable[[], bool] | None = None) -> Iterator[SqliteConnection]:
-        actual_options = SqliteConnectionOptions() if options is None else options
+    def _session(self, path: Path, options: SQLiteConnectionOptions | None = None, *,
+        sqlite_policy: SQLiteIoPolicy, cancel_requested: Callable[[], bool] | None = None) -> Iterator[SQLiteConnection]:
+        actual_options = SQLiteConnectionOptions() if options is None else options
         if self._io_budget is not None:
             with self._io_budget.session(path, actual_options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as connection:
                 yield connection
         else:
-            with SqliteSession(path, actual_options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as connection:
+            with SQLiteSession(path, actual_options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as connection:
                 yield connection
 
     def initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection:
-            EnsureSqliteSchema(connection, COMPANY_SOURCE_SCHEMA, allow_create=True, exact=True)
+            EnsureSQLiteSchema(connection, COMPANY_SOURCE_SCHEMA, allow_create=True, exact=True)
 
     def validate_existing(self) -> None:
         if self.path.exists():
-            with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
-                EnsureSqliteSchema(connection, COMPANY_SOURCE_SCHEMA, exact=True)
+            with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+                EnsureSQLiteSchema(connection, COMPANY_SOURCE_SCHEMA, exact=True)
 
     def ratio_cursor(self, scope: str, query: StructuredCompanyQuery, cutoff: datetime) -> StructuredCompanyQuery | None:
         component = _query(query, cutoff)
@@ -88,7 +88,7 @@ class SQLiteCompanySyncInputs:
         self, scope: str, component: Literal["pledge", "unlock"],
     ) -> CompanyStructuredDownloadProgress | None:
         """Read the exact persisted supplier page prefix for one fixed scope."""
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             row = connection.run(
                 "SELECT MAX(page),pages,total,SUM(raw_count) FROM company_source_page WHERE scope=? AND component=?",
                 (scope, component),
@@ -104,7 +104,7 @@ class SQLiteCompanySyncInputs:
         )
 
     def pledge_day(self, scope: str) -> date | None:
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             row = connection.run("SELECT day FROM company_pledge_day WHERE scope=?", (scope,)).fetchone()
             return date.fromisoformat(row[0]) if row is not None else None
 
@@ -112,7 +112,7 @@ class SQLiteCompanySyncInputs:
         today = cutoff.astimezone(ZoneInfo("Asia/Shanghai")).date()
         if not today - timedelta(days=365) <= day <= today:
             raise CompanyInputValidationFailure("company_pledge_snapshot_day_outside_window")
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
+        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             old = connection.run("SELECT day FROM company_pledge_day WHERE scope=?", (scope,)).fetchone()
             if old is not None and old[0] != day.isoformat():
                 raise ValueError("company_pledge_snapshot_day_changed")
@@ -127,7 +127,7 @@ class SQLiteCompanySyncInputs:
             or page.row_count != min(500, page.total - query.received_rows)
             or any(not query.start <= item.day <= query.end for item in page.ratios)):
             raise ValueError("company_ratio_source_page_mismatch")
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
+        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             row = connection.run(
                 "SELECT page,pages,total,last_day,last_code FROM company_source_page "
                 "WHERE scope=? AND component=? ORDER BY page DESC LIMIT 1", (scope, query.component),
@@ -149,7 +149,7 @@ class SQLiteCompanySyncInputs:
             ))
 
     def ratios(self, scope: str, component: str) -> tuple[CompanyRatio, ...]:
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             return tuple(CompanyRatio(row[0], date.fromisoformat(row[1]), row[2]) for row in connection.run(
                 "SELECT code,day,ratio FROM company_ratio_observation WHERE scope=? AND component=? ORDER BY code,day", (scope, component),
             ))
@@ -160,7 +160,7 @@ class SQLiteCompanySyncInputs:
         """Bind each increment to its last confirmed directory day before any coverage is reopened."""
         today = cutoff.date()
         windows = []
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
+        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             for market in markets:
                 family = f"latest_announcement_window:{market}"
                 rows = connection.run("SELECT task,input_hash FROM company_source_task WHERE scope=? AND family=?",
@@ -193,11 +193,11 @@ class SQLiteCompanySyncInputs:
         return tuple(windows)
 
     def task_done(self, scope: str, family: str, task: str) -> bool:
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             return connection.run("SELECT 1 FROM company_source_task WHERE scope=? AND family=? AND task=?", (scope, family, task)).fetchone() is not None
 
     def announcement_turn(self, scope: str, partition: str) -> Literal["directory", "risk", "unlock"]:
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             row = connection.run("""SELECT
                 EXISTS(SELECT 1 FROM company_source_task WHERE scope=? AND family='announcement_document_turn' AND task=?),
                 EXISTS(SELECT 1 FROM company_source_task WHERE scope=? AND family='announcements' AND task='prefer_unlock')""",
@@ -207,7 +207,7 @@ class SQLiteCompanySyncInputs:
             return "unlock" if row[1] else "risk"
 
     def complete_announcement_turn(self, scope: str, partition: str, *, chose_unlock: bool) -> None:
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
+        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             recorded = connection.run("INSERT OR IGNORE INTO company_source_task VALUES(?,'announcement_document_turn',?,0,?)",
                 (scope, partition, partition))
             if recorded.rowcount:
@@ -219,7 +219,7 @@ class SQLiteCompanySyncInputs:
 
     def field_input_identity(self, scope: str) -> str:
         """Bind only the structured inputs consumed by local field compilation."""
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection):
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
             annuals = tuple(tuple(row) for row in connection.run(
                 "SELECT code,report_date,disclosed_at,updated_at,observed_at,currency,revenue,record_hash "
                 "FROM company_annual_income_observation WHERE scope=? ORDER BY code,report_date,disclosed_at,updated_at",
@@ -231,31 +231,31 @@ class SQLiteCompanySyncInputs:
             return CanonicalDigest((annuals, recovered))
 
     def record_recovered(self, scope: str, item: CompanyRecoveredInput) -> None:
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
+        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             RecordRecoveredCompanyInput(connection, scope, item)
 
     def pending_recovered(self, scope: str) -> tuple[CompanyRecoveredInput, ...]:
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             return tuple(CompanyRecoveredInput(*row) for row in connection.run(
                 "SELECT code,source,source_key,record_hash,body_hash FROM company_recovered_input WHERE scope=? AND prepared=0 ORDER BY code,source,source_key", (scope,),
             ))
 
     def acknowledge_recovered(self, scope: str, items: tuple[CompanyRecoveredInput, ...]) -> None:
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
+        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             connection.run_many("UPDATE company_recovered_input SET prepared=1 WHERE scope=? AND code=? AND source=? AND source_key=? AND record_hash=? AND body_hash=?",
                 ((scope, item.code, item.source, item.source_key, item.record_hash, item.body_hash) for item in items))
 
     def complete_task(self, scope: str, family: str, task: str, accepted: int, input_hash: str) -> None:
         if type(accepted) is not int or accepted < 0 or len(input_hash) != 64:
             raise ValueError("company_sync_source_task_invalid")
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
+        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             old = connection.run("SELECT accepted,input_hash FROM company_source_task WHERE scope=? AND family=? AND task=?", (scope, family, task)).fetchone()
             if old is not None and (old[0], old[1]) != (accepted, input_hash):
                 raise ValueError("company_sync_source_task_changed")
             connection.run("INSERT OR IGNORE INTO company_source_task VALUES(?,?,?,?,?)", (scope, family, task, accepted, input_hash))
 
     def pending_annual_request(self, scope: str) -> CompanyAnnualIncomeRequest | None:
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             rows = connection.run("""SELECT task FROM company_source_task request
                 WHERE scope=? AND family='annual_income_request' AND NOT EXISTS(
                     SELECT 1 FROM company_source_task done WHERE done.scope=request.scope
@@ -271,14 +271,14 @@ class SQLiteCompanySyncInputs:
         self.complete_task(scope, "annual_income_request", _annual_task(request), 0, CanonicalDigest(request))
 
     def attempted_annual_periods(self, scope: str, code: str) -> tuple[date, ...]:
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             requests = tuple(_annual_request(row[0]) for row in connection.run(
                 "SELECT task FROM company_source_task WHERE scope=? AND family='annual_income' ORDER BY task", (scope,)))
         return tuple(sorted({day for request in requests if request.code == code for day in request.report_dates}))
 
     def annual_failures(self, scope: str) -> tuple[str, ...]:
         prefix = "annual_income_failed:"
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             return tuple(sorted({row[0][len(prefix):] for row in connection.run(
                 "SELECT family FROM company_source_task WHERE scope=? AND family LIKE 'annual_income_failed:%'", (scope,))}))
 
@@ -286,7 +286,7 @@ class SQLiteCompanySyncInputs:
         if not failure or len(failure) > 160:
             raise ValueError("company_annual_income_failure_invalid")
         task = _annual_task(request)
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
+        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             connection.run("INSERT INTO company_source_task VALUES(?,?,?,?,?)",
                 (scope, "annual_income_failed:" + failure, task, 0, CanonicalDigest(failure)))
             connection.run("INSERT INTO company_source_task VALUES(?,?,?,?,?)",
@@ -296,14 +296,14 @@ class SQLiteCompanySyncInputs:
         if (any(item.observed_at != cutoff or item.code != request.code for item in rows)
             or tuple(sorted(item.report_date for item in rows)) != request.report_dates):
             raise ValueError("company_annual_income_observation_time_mismatch")
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
+        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             connection.run_many("INSERT INTO company_annual_income_observation VALUES(?,?,?,?,?,?,?,?,?)", (
                 (scope, item.code, item.report_date.isoformat(), item.disclosed_at.isoformat(), item.updated_at.isoformat(), item.observed_at.isoformat(), item.currency, item.operating_revenue, item.record_hash) for item in rows
             ))
             connection.run("INSERT INTO company_source_task VALUES(?,?,?,?,?)", (scope, "annual_income", _annual_task(request), len(rows), CanonicalDigest(rows)))
 
     def annuals(self, scope: str) -> tuple[CompanyAnnualIncome, ...]:
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             return tuple(CompanyAnnualIncome(row[0], date.fromisoformat(row[1]), datetime.fromisoformat(row[2]),
                 datetime.fromisoformat(row[3]), datetime.fromisoformat(row[4]), row[5], row[6], row[7]) for row in connection.run(
                 "SELECT code,report_date,disclosed_at,updated_at,observed_at,currency,revenue,record_hash FROM company_annual_income_observation WHERE scope=? ORDER BY code,report_date,disclosed_at,updated_at", (scope,),

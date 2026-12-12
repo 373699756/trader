@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import time
 from dataclasses import replace
@@ -17,14 +17,14 @@ from trader.bootstrap import OpenExternalHttp
 from trader.download.domain.company_evidence import DisclosurePartition, Market
 from trader.download.infra.company_disclosure_source import CninfoMarketDisclosureSource
 from trader.download.infra.download_settings import LoadCompanySyncConfiguration
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
 
 
-def AuditCompanyPagination(path: Path, *, budget_seconds: float, sqlite_policy: SqliteIoPolicy) -> dict[str, object]:
+def AuditCompanyPagination(path: Path, *, budget_seconds: float, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]:
     configuration = LoadCompanySyncConfiguration(TOOL_ROOT)
     deadline = time.monotonic() + budget_seconds
     yesterday = datetime.now(ZoneInfo("Asia/Shanghai")).date() - timedelta(days=1)
-    with SqliteSession(path, SqliteConnectionOptions(read_only=True, timeout_seconds=3), sqlite_policy=sqlite_policy) as connection:
+    with SQLiteSession(path, SQLiteConnectionOptions(read_only=True, timeout_seconds=3), sqlite_policy=sqlite_policy) as connection:
         targets = tuple(
             DisclosurePartition(cast(Market, row[0]), date.fromisoformat(row[1]), date.fromisoformat(row[2]))
             for row in connection.run(

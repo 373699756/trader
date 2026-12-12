@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 SEQUENCE_FORMAT = "overlapping_sequence_blocks_float64_le"
 _BLOCK_STEPS = 64
@@ -35,7 +35,7 @@ class _SequenceTail:
 class SampleSequenceWriter:
     """Share exact overlapping values; evicting a code only loses a compression opportunity."""
 
-    def __init__(self, connection: SqliteConnection, layout: SampleSequenceLayout, *, maximum_codes: int) -> None:
+    def __init__(self, connection: SQLiteConnection, layout: SampleSequenceLayout, *, maximum_codes: int) -> None:
         self._connection = connection
         self._layout = layout
         if type(maximum_codes) is not int or maximum_codes < 1:
@@ -103,7 +103,7 @@ def _overlap(previous: bytes, current: bytes, stride: int) -> int:
 class SampleSequenceReader:
     """Retain the configured cache plus one bounded in-flight batch."""
 
-    def __init__(self, connection: SqliteConnection, layout: SampleSequenceLayout, *, cache_bytes: int) -> None:
+    def __init__(self, connection: SQLiteConnection, layout: SampleSequenceLayout, *, cache_bytes: int) -> None:
         self._connection = connection
         self._layout = layout
         if type(cache_bytes) is not int or cache_bytes < 0:

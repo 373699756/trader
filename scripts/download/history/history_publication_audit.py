@@ -30,14 +30,14 @@ from trader.download.infra.history_sync_failure import HistoryFailureDetail
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_codec import DecodeDate, DecodeHash, EncodeDate
 from trader.infra.sqlite_connection import (
-    CheckSqliteIntegrity,
-    SqliteConnection,
-    SqliteConnectionOptions,
-    SqliteSession,
-    SqliteTransaction,
+    CheckSQLiteIntegrity,
+    SQLiteConnection,
+    SQLiteConnectionOptions,
+    SQLiteSession,
+    SQLiteTransaction,
 )
-from trader.infra.sqlite_policy import SqliteIoPolicy
-from trader.infra.sqlite_publication import SqliteFileStamp, SqlitePublicationError, VerifySqliteFile
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_publication import SQLiteFileStamp, SqlitePublicationError, VerifySQLiteFile
 from trader.download.infra.price_columns import PRICE_COLUMNS, DecodePriceValues, PriceValues
 from trader.download.domain.history_control import HistoryCalendarIdentity, HistorySnapshot, HistorySnapshotPartition, HistoryUniverseIdentity
 from scripts.core.paths import PROJECT_ROOT, ExternalPath
@@ -88,7 +88,7 @@ class PriceAuditBudget:
         return 0
 
     @contextmanager
-    def connection(self, path: Path, policy: SqliteIoPolicy) -> Iterator[SqliteConnection]:
+    def connection(self, path: Path, policy: SQLiteIoPolicy) -> Iterator[SQLiteConnection]:
         self.check()
         _require_regular(path)
         timeout = min(policy.connection_timeout_seconds, max(0.001, self.deadline - self.clock()))
@@ -97,12 +97,12 @@ class PriceAuditBudget:
             raise ValueError("price_audit_source_path_unsafe")
         immutable = not wal.exists() or wal.stat().st_size == 0
         try:
-            with SqliteSession(
-                path.resolve(), SqliteConnectionOptions(read_only=True, immutable=immutable),
+            with SQLiteSession(
+                path.resolve(), SQLiteConnectionOptions(read_only=True, immutable=immutable),
                 sqlite_policy=replace(policy, connection_timeout_seconds=timeout),
             ) as connection:
                 connection.observe_progress(self.progress, 10_000)
-                with SqliteTransaction(connection):
+                with SQLiteTransaction(connection):
                     yield connection
                     self.check()
         except sqlite3.OperationalError as exc:
@@ -163,11 +163,11 @@ class PriceAuditPlan:
 @dataclass(frozen=True)
 class PriceAuditSource:
     path: str
-    database: SqliteFileStamp
-    wal: SqliteFileStamp | None
+    database: SQLiteFileStamp
+    wal: SQLiteFileStamp | None
 
 
-def _source_stamp(path: Path, *, optional: bool = False) -> SqliteFileStamp | None:
+def _source_stamp(path: Path, *, optional: bool = False) -> SQLiteFileStamp | None:
     try:
         value = path.lstat()
     except FileNotFoundError:
@@ -176,7 +176,7 @@ def _source_stamp(path: Path, *, optional: bool = False) -> SqliteFileStamp | No
         raise ValueError("price_audit_source_missing_or_unsafe") from None
     if not stat.S_ISREG(value.st_mode):
         raise ValueError("price_audit_source_missing_or_unsafe")
-    return SqliteFileStamp(value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
+    return SQLiteFileStamp(value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
 
 
 def CapturePriceAuditSources(paths: tuple[Path, ...], budget: PriceAuditBudget) -> tuple[PriceAuditSource, ...]:
@@ -338,13 +338,13 @@ def _hash_file(path: Path, budget: PriceAuditBudget) -> _FileProof:
     return _FileProof(str(path.resolve()), before.st_size, digest.hexdigest(), before.st_mtime_ns, False)
 
 
-def _proofs(plan: PriceAuditPlan, configuration: tuple[Path, ...], budget: PriceAuditBudget, policy: SqliteIoPolicy) -> tuple[_FileProof, ...]:
+def _proofs(plan: PriceAuditPlan, configuration: tuple[Path, ...], budget: PriceAuditBudget, policy: SQLiteIoPolicy) -> tuple[_FileProof, ...]:
     proofs: list[_FileProof] = []
     for path, receipt_required in plan.files:
         budget.phase = "sha256:" + path.name
         budget.check()
         if receipt_required:
-            verified = VerifySqliteFile(path, sqlite_policy=replace(
+            verified = VerifySQLiteFile(path, sqlite_policy=replace(
                 policy, connection_timeout_seconds=min(policy.connection_timeout_seconds, max(0.001, budget.deadline - budget.clock())),
             ), check=budget.check, file_only=True)
             proofs.append(_FileProof(
@@ -380,7 +380,7 @@ def LoadPriceAuditReference(
     path: Path,
     publication: str | None,
     budget: PriceAuditBudget,
-    policy: SqliteIoPolicy,
+    policy: SQLiteIoPolicy,
 ) -> tuple[tuple[PriceAuditSecurity, ...], tuple[int, ...]]:
     """Read published local listing/calendar facts with the same SQL deadline."""
     with budget.connection(path, policy) as connection:
@@ -412,7 +412,7 @@ def LoadPriceAuditReference(
     return securities, dates
 
 
-def _history_plan(root: Path, budget: PriceAuditBudget, policy: SqliteIoPolicy) -> PriceAuditPlan:
+def _history_plan(root: Path, budget: PriceAuditBudget, policy: SQLiteIoPolicy) -> PriceAuditPlan:
     catalog = root / "catalog.sqlite3"
     metadata_sources = CapturePriceAuditSources((catalog,), budget)
     with budget.connection(catalog, policy) as connection:
@@ -579,7 +579,7 @@ def _scan_row(scan: _UnitScan, stock: _StockBits, bit: int, values: tuple[object
             stock.inferred |= bit
 
 
-def _scan_unit(scan: _UnitScan, budget: PriceAuditBudget, policy: SqliteIoPolicy) -> None:
+def _scan_unit(scan: _UnitScan, budget: PriceAuditBudget, policy: SQLiteIoPolicy) -> None:
     unit = scan.unit
     stocks = {stock.code: stock for stock in scan.stocks}
     days = {day: 1 << index for index, day in enumerate(unit.dates)}
@@ -641,7 +641,7 @@ def _scan_unit(scan: _UnitScan, budget: PriceAuditBudget, policy: SqliteIoPolicy
         budget.phase = unit.name + ":latest_observation_index"
         sequence = "CASE " + " ".join("WHEN trade_date BETWEEN ? AND ? THEN ?" for _ in unit.slices) + " ELSE 0 END"
         parameters = (unit.dates[0], unit.dates[-1], *(value for part in unit.slices for value in (part.first, part.last, part.sequence)))
-        with SqliteSession(":memory:") as latest, SqliteTransaction(latest):
+        with SQLiteSession(":memory:") as latest, SQLiteTransaction(latest):
             latest.run("CREATE TABLE selected(code TEXT,day INTEGER,revision TEXT,PRIMARY KEY(code,day)) WITHOUT ROWID")
             cursor = connection.run(
                 "SELECT trade_date,code,sync_sequence,revision_id FROM daily_price_observation "
@@ -870,7 +870,7 @@ def AuditPriceFields(
     plan: PriceAuditPlan,
     *,
     budget: PriceAuditBudget,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     checkpoint: Path | None = None,
     configuration: tuple[Path, ...] = (),
 ) -> dict[str, object]:
@@ -990,7 +990,7 @@ def AuditPriceFields(
 def AuditHistoryPriceFields(
     root: Path,
     *,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     budget: PriceAuditBudget,
     checkpoint: Path | None = None,
     configuration: tuple[Path, ...] = (),
@@ -1006,10 +1006,10 @@ def AuditHistoryPriceFields(
     }}
 
 
-def _receipts(path: Path, *, sqlite_policy: SqliteIoPolicy) -> dict[str, object]:
+def _receipts(path: Path, *, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]:
     with (
-        SqliteSession(path, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection,
-        SqliteTransaction(connection),
+        SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection,
+        SQLiteTransaction(connection),
     ):
         batch = connection.run(
             "SELECT sync_sequence,cutoff_date,source_hash,calendar_hash,universe_hash FROM download_batch"
@@ -1046,7 +1046,7 @@ def _receipts(path: Path, *, sqlite_policy: SqliteIoPolicy) -> dict[str, object]
     }
 
 
-def AuditHistoryPublication(root: Path, *, sqlite_policy: SqliteIoPolicy) -> dict[str, object]:
+def AuditHistoryPublication(root: Path, *, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]:
     """Verify every published month using the production codec, without repair or initialization."""
     path = root / "catalog.sqlite3"
     if path.is_symlink() or not path.is_file():
@@ -1070,10 +1070,10 @@ def AuditHistoryPublication(root: Path, *, sqlite_policy: SqliteIoPolicy) -> dic
         if price_path.is_symlink() or not price_path.is_file():
             raise FileNotFoundError("history_partition_unavailable")
         if price_path not in checked_paths:
-            with SqliteSession(
-                price_path, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy
+            with SQLiteSession(
+                price_path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy
             ) as connection:
-                CheckSqliteIntegrity(connection)
+                CheckSQLiteIntegrity(connection)
             checked_paths.add(price_path)
         HistoryPricePartition.verify_months(price_path, partitions, sqlite_policy=sqlite_policy)
         for partition in partitions:
@@ -1147,7 +1147,7 @@ def _main() -> int:
         parser.error("percentage unit audit requires a budget within 15 seconds and has no checkpoint")
     if args.market_path is not None and not args.percentage_unit_audit:
         parser.error("--market-path requires --percentage-unit-audit")
-    from trader.bootstrap import BuildSqlitePolicy
+    from trader.bootstrap import BuildSQLitePolicy
     from trader.infra.settings import LoadRuntimeSettings
 
     stopped = False
@@ -1159,7 +1159,7 @@ def _main() -> int:
     budget = PriceAuditBudget(seconds, cancelled=lambda: stopped)
     try:
         budget.check()
-        policy = BuildSqlitePolicy(LoadRuntimeSettings(args.runtime_config))
+        policy = BuildSQLitePolicy(LoadRuntimeSettings(args.runtime_config))
         budget.check()
         if args.percentage_unit_audit:
             from scripts.download.history.price_percentage_units import AuditPricePercentageUnits

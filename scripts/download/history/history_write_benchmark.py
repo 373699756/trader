@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import argparse
 import math
@@ -53,9 +53,9 @@ from trader.download.infra.published_history_snapshot import SQLitePublishedHist
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.sqlite_connection import (
-    SqliteConnectionOptions,
-    SqliteSession,
-    SqliteTransaction,
+    SQLiteConnectionOptions,
+    SQLiteSession,
+    SQLiteTransaction,
 )
 from trader.infra.sqlite_publication import SqlitePublicationError
 from trader.infra.disk_probe import DiskProbe
@@ -205,7 +205,7 @@ class HistoryFixtureSupplier:
         )
         return BaoStockDailyCell(code, day, "complete", raw, qfq)
 
-    sqlite_policy: SqliteIoPolicy = field(kw_only=True)
+    sqlite_policy: SQLiteIoPolicy = field(kw_only=True)
 
 
 @dataclass
@@ -268,7 +268,7 @@ def _measure_case(
     config: HistorySyncConfiguration,
     supplier: HistoryFixtureSupplier,
     tuning: HistoryWriteTuning | None,
-    disk_kind: DiskKind | None, *, sqlite_policy: SqliteIoPolicy, publication_profile: bool = False,
+    disk_kind: DiskKind | None, *, sqlite_policy: SQLiteIoPolicy, publication_profile: bool = False,
 ) -> dict[str, object]:
     supplier.requests.clear()
     now = supplier.sync_at
@@ -289,8 +289,8 @@ def _measure_case(
     rows = 0
     for path in config.history_root.glob("prices_[0-9][0-9][0-9][0-9].sqlite3"):
         with (
-            SqliteSession(path, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection,
-            SqliteTransaction(connection),
+            SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection,
+            SQLiteTransaction(connection),
         ):
             rows += connection.run("SELECT COUNT(*) FROM daily_price_revision").require_one()[0]
     manifest = SQLitePublishedHistorySnapshot(config.history_root, sqlite_policy=sqlite_policy).manifest()
@@ -316,7 +316,7 @@ def _measure_case(
 
 def MeasureHistoryWrites(
     size: int, sessions: int, tuning: HistoryWriteTuning | None = None, *, disk_kind: DiskKind | None = None,
-    sqlite_policy: SqliteIoPolicy, publication_profile: bool = False,
+    sqlite_policy: SQLiteIoPolicy, publication_profile: bool = False,
 ) -> dict[str, object]:
     days = tuple(date(2018, 1, 1) + timedelta(days=i) for i in range(sessions))
     supplier = HistoryFixtureSupplier(days, size, sqlite_policy=sqlite_policy)
@@ -398,9 +398,9 @@ def Main() -> int:
     args = parser.parse_args()
     if args.history_root is None and (args.publication_candidate != "baseline" or args.publication_profiler != "on"):
         parser.error("publication-candidate and publication-profiler require explicit history-root")
-    from trader.bootstrap import BuildSqlitePolicy
+    from trader.bootstrap import BuildSQLitePolicy
     from trader.infra.settings import LoadRuntimeSettings
-    sqlite_policy = BuildSqlitePolicy(LoadRuntimeSettings(args.runtime_config))
+    sqlite_policy = BuildSQLitePolicy(LoadRuntimeSettings(args.runtime_config))
     if args.history_root is not None and not args.publication_profile:
         parser.error("history-root requires publication-profile")
     if args.publication_profile and args.baseline_checkout is not None:

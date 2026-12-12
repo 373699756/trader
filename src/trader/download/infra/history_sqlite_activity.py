@@ -6,10 +6,10 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from threading import Event, Lock
 
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 
-class HistorySqliteActivity:
+class HistorySQLiteActivity:
     def __init__(
         self,
         progress: Callable[[], None],
@@ -49,7 +49,7 @@ class HistorySqliteActivity:
                 self._reported = now
 
     @contextmanager
-    def watch(self, connection: SqliteConnection) -> Iterator[None]:
+    def watch(self, connection: SQLiteConnection) -> Iterator[None]:
         cancelled = False
 
         def check() -> int:

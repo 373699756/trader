@@ -19,7 +19,7 @@ from trader.training.entrypoints import research_evidence_projection as script
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 
 
-def main(argv):
+def _run_audit(argv):
     return cli_main(
         [
             "--config",
@@ -82,7 +82,7 @@ def test_main_rejects_detailed_stdout_without_running_audit(capsys, monkeypatch)
         bootstrap, "ExecuteResearchEvidence", lambda _cmd: (_ for _ in ()).throw(AssertionError("must not run"))
     )
 
-    result = main(["--include-details", "--output", "-"])
+    result = _run_audit(["--include-details", "--output", "-"])
 
     assert result == 2
     payload = json.loads(capsys.readouterr().out)
@@ -95,7 +95,7 @@ def test_main_writes_detailed_report_only_to_an_external_path(tmp_path, monkeypa
     target = tmp_path / "industry-report.json"
     monkeypatch.setattr(bootstrap, "ExecuteResearchEvidence", lambda _cmd, **_options: report)
 
-    result = main(["--include-details", "--output", str(target)])
+    result = _run_audit(["--include-details", "--output", str(target)])
 
     assert result == 1
     payload = json.loads(target.read_text(encoding="utf-8"))

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import hashlib
 import json
@@ -17,12 +17,12 @@ from typing import cast
 
 from trader.infra.sqlite_codec import DecodeDate, DecodeHash, EncodeDate, EncodeHash
 from trader.infra.sqlite_connection import (
-    EnsureSqliteSchema,
-    SqliteConnection,
-    SqliteConnectionOptions,
-    SqliteSchema,
-    SqliteSession,
-    SqliteTransaction,
+    EnsureSQLiteSchema,
+    SQLiteConnection,
+    SQLiteConnectionOptions,
+    SQLiteSchema,
+    SQLiteSession,
+    SQLiteTransaction,
 )
 from trader.training.application.historical_backtest import HistoricalScreeningDay
 from trader.training.application.historical_screening import (
@@ -49,7 +49,7 @@ class HistoricalScreeningSnapshotConflictError(RuntimeError):
 
 
 class SQLiteHistoricalScreeningSnapshot:
-    def __init__(self, runtime_dir: Path, *, sqlite_policy: SqliteIoPolicy) -> None:
+    def __init__(self, runtime_dir: Path, *, sqlite_policy: SQLiteIoPolicy) -> None:
         self._sqlite_policy = sqlite_policy
         self._root = runtime_dir / "experiments" / HISTORICAL_SCREENING_SPEC.research_identity
         self._database = self._root / "samples.sqlite3"
@@ -65,10 +65,10 @@ class SQLiteHistoricalScreeningSnapshot:
         if len({item.code for item in ordered}) != len(ordered):
             raise ValueError("historical screening universe contains duplicate codes")
         with (
-            SqliteSession(
-                self._database, SqliteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy
+            SQLiteSession(
+                self._database, SQLiteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy
             ) as connection,
-            SqliteTransaction(connection),
+            SQLiteTransaction(connection),
         ):
             self._register_spec(connection, spec)
             existing_codes = tuple(
@@ -110,10 +110,10 @@ class SQLiteHistoricalScreeningSnapshot:
         if not self._database.is_file():
             return frozenset()
         with (
-            SqliteSession(self._database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection),
+            SQLiteSession(self._database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection),
         ):
-            EnsureSqliteSchema(connection, _SCHEMA)
+            EnsureSQLiteSchema(connection, _SCHEMA)
             rows = connection.run(
                 "SELECT code FROM screening_download WHERE research_id = ? AND status = 'complete'",
                 (research_identity,),
@@ -124,10 +124,10 @@ class SQLiteHistoricalScreeningSnapshot:
         if not self._database.is_file():
             return ()
         with (
-            SqliteSession(self._database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection),
+            SQLiteSession(self._database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection),
         ):
-            EnsureSqliteSchema(connection, _SCHEMA)
+            EnsureSQLiteSchema(connection, _SCHEMA)
             rows = connection.run(
                 """
                 SELECT code, board, name, is_st, is_suspended
@@ -149,10 +149,10 @@ class SQLiteHistoricalScreeningSnapshot:
         self._initialize()
         ordered = tuple(bars)
         with (
-            SqliteSession(
-                self._database, SqliteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy
+            SQLiteSession(
+                self._database, SQLiteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy
             ) as connection,
-            SqliteTransaction(connection),
+            SQLiteTransaction(connection),
         ):
             self._register_spec(connection, spec)
             if (
@@ -229,10 +229,10 @@ class SQLiteHistoricalScreeningSnapshot:
             raise ValueError("historical screening failure code is invalid")
         self._initialize()
         with (
-            SqliteSession(
-                self._database, SqliteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy
+            SQLiteSession(
+                self._database, SQLiteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy
             ) as connection,
-            SqliteTransaction(connection),
+            SQLiteTransaction(connection),
         ):
             self._register_spec(connection, spec)
             connection.run(
@@ -253,10 +253,10 @@ class SQLiteHistoricalScreeningSnapshot:
             return HistoricalScreeningSnapshotStatus(research_identity=research_identity)
         try:
             with (
-                SqliteSession(self._database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
-                SqliteTransaction(connection),
+                SQLiteSession(self._database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
+                SQLiteTransaction(connection),
             ):
-                EnsureSqliteSchema(connection, _SCHEMA)
+                EnsureSQLiteSchema(connection, _SCHEMA)
                 spec = connection.run(
                     "SELECT spec_hash FROM screening_spec WHERE research_id = ?", (research_identity,)
                 ).fetchone()
@@ -300,10 +300,10 @@ class SQLiteHistoricalScreeningSnapshot:
         if not self._database.is_file():
             return HistoricalScreeningSnapshotManifest(spec.research_identity, "", empty_hash, empty_hash, ())
         with (
-            SqliteSession(self._database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection),
+            SQLiteSession(self._database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection),
         ):
-            EnsureSqliteSchema(connection, _SCHEMA)
+            EnsureSQLiteSchema(connection, _SCHEMA)
             persisted_spec = connection.run(
                 "SELECT spec_hash FROM screening_spec WHERE research_id = ?", (spec.research_identity,)
             ).fetchone()
@@ -393,10 +393,10 @@ class SQLiteHistoricalScreeningSnapshot:
         if not self._database.is_file():
             return ()
         with (
-            SqliteSession(self._database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection),
+            SQLiteSession(self._database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection),
         ):
-            EnsureSqliteSchema(connection, _SCHEMA)
+            EnsureSQLiteSchema(connection, _SCHEMA)
             rows = connection.run(
                 _SCREENING_QUERY,
                 {
@@ -434,10 +434,10 @@ class SQLiteHistoricalScreeningSnapshot:
         if not self._database.is_file():
             return
         with (
-            SqliteSession(self._database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection),
+            SQLiteSession(self._database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection),
         ):
-            EnsureSqliteSchema(connection, _SCHEMA)
+            EnsureSQLiteSchema(connection, _SCHEMA)
             rows = connection.run(
                 _TOMORROW_HISTORICAL_QUERY,
                 {
@@ -468,10 +468,10 @@ class SQLiteHistoricalScreeningSnapshot:
         if not self._database.is_file():
             return ()
         with (
-            SqliteSession(self._database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection),
+            SQLiteSession(self._database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection),
         ):
-            EnsureSqliteSchema(connection, _SCHEMA)
+            EnsureSQLiteSchema(connection, _SCHEMA)
             rows = connection.run(
                 _TOMORROW_HISTORICAL_QUERY,
                 {
@@ -505,10 +505,10 @@ class SQLiteHistoricalScreeningSnapshot:
     def _initialize(self) -> None:
         with self._lock:
             self._root.mkdir(parents=True, exist_ok=True)
-            with SqliteSession(self._database, SqliteConnectionOptions(journal_mode="WAL"), sqlite_policy=self._sqlite_policy) as connection:
-                EnsureSqliteSchema(connection, _SCHEMA, allow_create=True)
+            with SQLiteSession(self._database, SQLiteConnectionOptions(journal_mode="WAL"), sqlite_policy=self._sqlite_policy) as connection:
+                EnsureSQLiteSchema(connection, _SCHEMA, allow_create=True)
 
-    def _register_spec(self, connection: SqliteConnection, spec: HistoricalScreeningSpec) -> None:
+    def _register_spec(self, connection: SQLiteConnection, spec: HistoricalScreeningSpec) -> None:
         existing = connection.run(
             "SELECT spec_hash FROM screening_spec WHERE research_id = ?", (spec.research_identity,)
         ).fetchone()
@@ -544,7 +544,7 @@ def _sha256(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
 
-_SCHEMA = SqliteSchema(
+_SCHEMA = SQLiteSchema(
     (
         """
         CREATE TABLE screening_spec(

@@ -34,7 +34,7 @@ _SHARED_APPLICATION_SYMBOLS = {
     "trader.infra.shutdown": frozenset({"ShutdownDeadline", "ShutdownStep", "ShutdownBudget"}),
     "trader.infra.future_cleanup": frozenset({"CloseAfterFutures"}),
     # Context-local counters and lifecycle accounting; no database access capability.
-    "trader.infra.sqlite_observation": frozenset({"SqliteActivity", "SqliteObservation", "IndependentSqliteWork"}),
+    "trader.infra.sqlite_observation": frozenset({"SQLiteActivity", "SQLiteObservation", "IndependentSQLiteWork"}),
 }
 _READ_ONLY_MODULES = frozenset(
     {

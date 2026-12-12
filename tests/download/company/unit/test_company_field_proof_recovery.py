@@ -10,11 +10,11 @@ from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from scripts.download.company import company_document_download_audit as audit
 from tests.helpers.download.company import company_evidence as fixtures
 from tests.helpers.download.company.company_field_recovery import CommitCompanyDocument
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.infra.atomic_files import AtomicWriteJson
 from trader.infra.http_contracts import HttpResponse, HttpTimeout
 from trader.infra.http_transport import RequestsHttpTransport
-from trader.infra.sqlite_connection import SqliteSession
+from trader.infra.sqlite_connection import SQLiteSession
 from trader.infra.process_lock import ProcessLock, ProcessLockError
 from tests.helpers.download.company_resources import CompanyDocumentFilesFixture
 
@@ -34,16 +34,16 @@ def _scope(tmp_path):
                    url="https://static.cninfo.com.cn/finalpage/2026-10-18/1225000001.PDF")
     CommitCompanyDocument(index, item, _TEXT)
     index.publish(item.codes, fixtures.NOW)
-    with SqliteSession(index.path) as raw:
+    with SQLiteSession(index.path) as raw:
         raw.run("INSERT OR REPLACE INTO document_tasks VALUES(?,?,?,'downloaded',?,?,?)",
                 (item.source, item.identity, item.digest, "documents/original.pdf", hashlib.sha256(_PDF).digest(), len(_PDF)))
-    with SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.facts_path) as formal:
         targets = tuple((field.code, field.event_id, field.field)
                         for field in audit.ReadCompanyFieldResults(formal, ("600001",)) if field.state == "verified")
     assert len(targets) == 3
     index.clean_material(fixtures.NOW)
     manifest = audit.FreezeCompanyFieldProofRecovery(index.path, index.facts_path, targets,
-                                                     observed_at=fixtures.NOW, sqlite_policy=SqlitePolicyFixture())
+                                                     observed_at=fixtures.NOW, sqlite_policy=SQLitePolicyFixture())
     path = tmp_path / "manifest.json"
     AtomicWriteJson(path, manifest)
     return index, path
@@ -53,7 +53,7 @@ def _recover(index, path, directory, attempts, execute):
     with RequestsHttpTransport(observe=attempts.append, execute_request=execute) as session:
         return audit.AuditCompanyFieldProofRecovery(
             index.path, index.facts_path, path, directory, observed_at=fixtures.NOW,
-            budget_seconds=30, sqlite_policy=SqlitePolicyFixture(), event_policy=CompanyEventPolicyFixture(),
+            budget_seconds=30, sqlite_policy=SQLitePolicyFixture(), event_policy=CompanyEventPolicyFixture(),
             session=session, http_attempts=attempts,
         )
 
@@ -102,7 +102,7 @@ def test_unknown_durable_request_intent_is_not_reissued_or_reported_complete(tmp
 
 def test_changed_frozen_scope_rejects_before_network_or_directory_creation(tmp_path):
     index, path = _scope(tmp_path)
-    with SqliteSession(index.path) as raw:
+    with SQLiteSession(index.path) as raw:
         raw.run("UPDATE disclosures SET url='https://static.cninfo.com.cn/finalpage/changed.PDF'")
     directory = tmp_path / "isolated"
     with pytest.raises(ValueError, match="manifest_identity_changed"):
@@ -113,7 +113,7 @@ def test_changed_frozen_scope_rejects_before_network_or_directory_creation(tmp_p
 def test_preparation_text_budget_expiry_stops_before_first_http_and_never_passes(tmp_path, monkeypatch):
     index, path = _scope(tmp_path)
     CompanyDocumentFilesFixture(index.path.parent / "raw" / "text").write(_TEXT)
-    with SqliteSession(index.path) as raw:
+    with SQLiteSession(index.path) as raw:
         raw.run("UPDATE disclosures SET body_retained=1")
     clock = [0.0]
     monkeypatch.setattr(audit.time, "monotonic", lambda: clock[0])

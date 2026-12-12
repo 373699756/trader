@@ -7,13 +7,13 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.industry_evidence import OfficialIndustryEvidence
 from trader.download.infra.cninfo_industry import ParseCninfoIndustryChanges
 from trader.download.infra.industry_evidence_codec import IndustryEvidencePayload, ParseIndustryEvidence
 from trader.download.infra.industry_query_index import IndustrySourceDocument, SQLiteIndustryQueryIndex
 from trader.download.application.prepare_reference import IndustryDatabaseIncompatibleError
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 _ZONE = ZoneInfo("Asia/Shanghai")
 _OBSERVED_AT = datetime(2026, 11, 6, 20, tzinfo=_ZONE)
@@ -22,7 +22,7 @@ _LAST_DATE = date(2026, 11, 6)
 
 
 def _index(path):
-    return SQLiteIndustryQueryIndex(path / "industry.sqlite3", "cninfo_industry_queries", sqlite_policy=SqlitePolicyFixture())
+    return SQLiteIndustryQueryIndex(path / "industry.sqlite3", "cninfo_industry_queries", sqlite_policy=SQLitePolicyFixture())
 
 
 def _document(code="001222", *, latest="1"):
@@ -60,7 +60,7 @@ def test_original_response_round_trip_retains_bytes_request_window_and_digest(tm
     reopened = _index(tmp_path)
     assert reopened.read_source_document(original.request_key, _OBSERVED_AT) == original
     assert original.content_hash == hashlib.sha256(original.content).hexdigest()
-    with SqliteSession(index.path) as connection:
+    with SQLiteSession(index.path) as connection:
         row = connection.run("SELECT payload,content_hash FROM industry_source_document").require_one()
     assert row[0] == original.content
     assert row[1] == hashlib.sha256(original.content).digest()
@@ -71,7 +71,7 @@ def test_two_originals_commit_together_and_retain_exact_bytes_and_receipts(tmp_p
 
     index = _index(tmp_path)
     index.prepare()
-    original_session = module.SqliteSession
+    original_session = module.SQLiteSession
     statements = []
 
     @contextmanager
@@ -80,14 +80,14 @@ def test_two_originals_commit_together_and_retain_exact_bytes_and_receipts(tmp_p
             connection.observe_statements(statements.append)
             yield connection
 
-    monkeypatch.setattr(module, "SqliteSession", traced_session)
+    monkeypatch.setattr(module, "SQLiteSession", traced_session)
     documents = (_document("001222"), _document("002594"))
     index.save_source_documents(documents)
     assert statements.count("BEGIN") == statements.count("COMMIT") == 1
     monkeypatch.undo()
     reopened = _index(tmp_path)
     assert tuple(reopened.read_source_document(item.request_key, _OBSERVED_AT) for item in documents) == documents
-    with SqliteSession(index.path) as connection:
+    with SQLiteSession(index.path) as connection:
         rows = connection.run(
             "SELECT request_key,payload,content_hash,receipt_hash FROM industry_source_document ORDER BY request_key"
         ).fetchall()
@@ -133,12 +133,12 @@ def test_invalid_source_batches_are_rejected_before_creating_a_database(tmp_path
 
 @pytest.mark.parametrize("configured_rows", (1, 2, 64, 128))
 def test_source_batch_uses_the_selected_policy_with_a_fixed_upper_bound(tmp_path, configured_rows):
-    index = replace(_index(tmp_path), sqlite_policy=replace(SqlitePolicyFixture(), transaction_batch_rows=configured_rows))
+    index = replace(_index(tmp_path), sqlite_policy=replace(SQLitePolicyFixture(), transaction_batch_rows=configured_rows))
     assert index.source_batch_rows == min(configured_rows, 64)
     assert index.source_batch_bytes == 2 * 1024 * 1024
     documents = tuple(_document(f"{600001 + number:06d}") for number in range(index.source_batch_rows))
     index.save_source_documents(documents)
-    with SqliteSession(index.path) as connection:
+    with SQLiteSession(index.path) as connection:
         assert connection.run("SELECT COUNT(*) FROM industry_source_document").require_one()[0] == len(documents)
 
 
@@ -184,7 +184,7 @@ def test_complete_refresh_retains_previous_original_and_as_of_reads(tmp_path):
     index.save_source_documents((extended,))
     assert index.read_source_document(extended.request_key, extended.received_at) == extended
     assert index.read_source_document(extended.request_key, original.received_at) == original
-    with SqliteSession(index.path) as connection:
+    with SQLiteSession(index.path) as connection:
         rows = connection.run("SELECT payload,received_at FROM industry_source_document ORDER BY received_at").fetchall()
     assert len(rows) == 2
     assert tuple(row[0] for row in rows) == (original.content, extended.content)
@@ -202,7 +202,7 @@ def test_same_receipt_time_conflict_is_rejected_without_overwriting_either_origi
     with pytest.raises(ValueError, match="time_conflict"):
         index.save_source_documents((conflict,))
     assert index.read_source_document(original.request_key, _OBSERVED_AT) == original
-    with SqliteSession(index.path) as connection:
+    with SQLiteSession(index.path) as connection:
         assert connection.run("SELECT COUNT(*) FROM industry_source_document").require_one()[0] == 1
 
 
@@ -247,7 +247,7 @@ def test_corrupt_original_is_rejected_without_requery_delete_or_digest_repair(tm
     index = _index(tmp_path)
     original = _document()
     index.save_source_documents((original,))
-    with SqliteSession(index.path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(index.path) as connection, SQLiteTransaction(connection):
         if damage == "payload":
             connection.run("UPDATE industry_source_document SET payload=?", (b"altered",))
         else:
@@ -263,7 +263,7 @@ def test_source_receipt_metadata_cannot_change_without_invalidating_its_digest(t
     index = _index(tmp_path)
     original = _document()
     index.save_source_documents((original,))
-    with SqliteSession(index.path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(index.path) as connection, SQLiteTransaction(connection):
         if field == "requested_start":
             connection.run(
                 "UPDATE industry_source_document SET requested_start=?",
@@ -302,7 +302,7 @@ def test_unreadable_cache_is_explicitly_rejected_and_kept_intact(tmp_path):
 def test_existing_schema_without_source_documents_is_rejected_without_upgrade(tmp_path):
     index = _index(tmp_path)
     index.save("fixture", _FIRST_DATE, _FIRST_DATE, "[]", check_before_commit=lambda: None)
-    with SqliteSession(index.path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(index.path) as connection, SQLiteTransaction(connection):
         original = tuple(connection.run("SELECT * FROM current_industry_query").require_one())
         connection.run("DROP TABLE industry_source_document")
     before = index.path.read_bytes()
@@ -314,7 +314,7 @@ def test_existing_schema_without_source_documents_is_rejected_without_upgrade(tm
         with pytest.raises(failure, match=reason):
             operation()
         assert index.path.read_bytes() == before
-    with SqliteSession(index.path) as connection:
+    with SQLiteSession(index.path) as connection:
         assert tuple(connection.run("SELECT * FROM current_industry_query").require_one()) == original
         assert connection.run("SELECT name FROM sqlite_schema WHERE name='industry_source_document'").fetchone() is None
 
@@ -334,7 +334,7 @@ def test_industry_evidence_conflicts_are_atomic_and_corruption_is_rejected(tmp_p
         index.import_evidence((replace(original, code="600004"), conflict))
     at = original.received_at + timedelta(days=4)
     assert index.read_evidence_window(date(2026, 11, 3), date(2026, 11, 5), at) == (original,)
-    with SqliteSession(index.path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(index.path) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE official_industry_evidence SET code='600005'")
     with pytest.raises(ValueError, match="hash_conflict"):
         index.read_evidence_window(date(2026, 11, 3), date(2026, 11, 5), at)

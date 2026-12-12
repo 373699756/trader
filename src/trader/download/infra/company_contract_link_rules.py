@@ -13,7 +13,7 @@ from trader.download.domain.company_contract_fields import COMPANY_CONTRACT_BIND
 from trader.download.domain.company_events import CompanyPositiveType
 from trader.download.domain.company_evidence import Disclosure
 from trader.download.infra.company_link_codec import EncodeCompanyLink
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 def _rule() -> str:
     parser = Path(__file__).resolve().parents[1] / "domain/company_contract_fields.py"
@@ -40,7 +40,7 @@ class CompanyContractLinkRefresh:
 
 
 def ReadCompanyContractLinkRules(
-    connection: SqliteConnection, codes: Sequence[str], extraction_hash: bytes
+    connection: SQLiteConnection, codes: Sequence[str], extraction_hash: bytes
 ) -> frozenset[CompanyContractLinkRule]:
     """Read current version-bound proof from an admitted collection."""
     if not codes:
@@ -54,7 +54,7 @@ def ReadCompanyContractLinkRules(
 
 
 def WriteCompanyContractLinkRules(
-    connection: SqliteConnection,
+    connection: SQLiteConnection,
     disclosure: Disclosure,
     body_hash: bytes,
     extraction_hash: bytes,
@@ -96,7 +96,7 @@ def WriteCompanyContractLinkRules(
 
 
 def ApplyCompanyContractLinkRefreshes(
-    connection: SqliteConnection, refreshes: Sequence[CompanyContractLinkRefresh]
+    connection: SQLiteConnection, refreshes: Sequence[CompanyContractLinkRefresh]
 ) -> None:
     """Acknowledge local revalidation only while all current bindings still match."""
     if not refreshes:

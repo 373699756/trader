@@ -12,7 +12,7 @@ from trader.download.domain.download_failure import DownloadFailureContext, Down
 from trader.download.domain.company_evidence import CompanyDocumentFailure, CompanyOcrDiagnostic
 from trader.download.infra.download_failure_diagnostics import DownloadFailureDiagnostics
 from trader.infra.http_contracts import HttpStatusError
-from trader.infra.sqlite_connection import SqliteSession
+from trader.infra.sqlite_connection import SQLiteSession
 
 NOW = datetime(2026, 11, 7, tzinfo=ZoneInfo("Asia/Shanghai"))
 
@@ -49,7 +49,7 @@ def test_diagnostic_write_failure_keeps_original_and_safe_secondary_evidence_wit
     observations, old_output = [], []
 
     def unavailable(_record):
-        with SqliteSession(":memory:") as connection:
+        with SQLiteSession(":memory:") as connection:
             connection.run("SELECT * FROM no_such_table")
 
     recorder = DownloadFailureDiagnostics(unavailable, lambda: NOW, report=old_output.append, observe=observations.append)

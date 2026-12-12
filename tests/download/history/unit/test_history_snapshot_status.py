@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from datetime import date, datetime
 from pathlib import Path
@@ -25,7 +25,7 @@ from trader.download.domain.history_sync import HistorySupplierContext
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture as HistorySyncConfiguration
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
 from trader.download.infra.history_snapshot_inspection import InspectHistorySnapshot
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 NOW = datetime(2026, 9, 10, 20, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
 
@@ -92,7 +92,7 @@ class _Supplier:
 def test_missing_history_is_read_only_and_reports_the_current_snapshot_boundary(tmp_path: Path) -> None:
     root = tmp_path / "history"
 
-    status = InspectHistorySnapshot(root, sqlite_policy=SqlitePolicyFixture())
+    status = InspectHistorySnapshot(root, sqlite_policy=SQLitePolicyFixture())
 
     assert status.state == "unavailable"
     assert status.reason == "history_snapshot_unavailable"
@@ -120,7 +120,7 @@ def test_published_monthly_snapshot_projects_typed_counts_and_optional_full_veri
 
     monkeypatch.setattr(sqlite_publication, "_digest", observed)
 
-    status = InspectHistorySnapshot(root, verify_partitions=True, sqlite_policy=SqlitePolicyFixture())
+    status = InspectHistorySnapshot(root, verify_partitions=True, sqlite_policy=SQLitePolicyFixture())
 
     assert status.state == "published"
     assert status.calendar_sessions == 3
@@ -145,7 +145,7 @@ def test_legacy_nested_history_is_not_discovered(tmp_path: Path) -> None:
     )
     assert RunHistoryFixture(configuration, _Supplier(dates), clock=lambda: NOW).state == "completed"
 
-    status = InspectHistorySnapshot(tmp_path / "history", sqlite_policy=SqlitePolicyFixture())
+    status = InspectHistorySnapshot(tmp_path / "history", sqlite_policy=SQLitePolicyFixture())
 
     assert status.state == "unavailable"
     assert status.reason == "history_snapshot_unavailable"
@@ -158,12 +158,12 @@ def test_partition_tamper_fails_closed_without_losing_the_snapshot_identity(tmp_
         root, sessions=3, reread_sessions=2, minimum_free_bytes=0, reference_root=(root).parent / "reference"
     )
     assert RunHistoryFixture(configuration, _Supplier(dates), clock=lambda: NOW).state == "completed"
-    current_snapshot = InspectHistorySnapshot(root, sqlite_policy=SqlitePolicyFixture())
+    current_snapshot = InspectHistorySnapshot(root, sqlite_policy=SQLitePolicyFixture())
     partition = next(root.glob("prices_*.sqlite3"))
-    with SqliteSession(partition) as connection, SqliteTransaction(connection):
+    with SQLiteSession(partition) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE daily_price_revision SET content_hash=?", (bytes(32),))
 
-    verified = InspectHistorySnapshot(root, verify_partitions=True, sqlite_policy=SqlitePolicyFixture())
+    verified = InspectHistorySnapshot(root, verify_partitions=True, sqlite_policy=SQLitePolicyFixture())
 
     assert current_snapshot.state == "published"
     assert verified.state == "invalid"

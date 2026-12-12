@@ -2,21 +2,21 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
 from trader.infra.sqlite_connection import (
-    EnsureSqliteSchema,
-    SqliteConnection,
-    SqliteConnectionOptions,
-    SqliteSchema,
-    SqliteSession,
+    EnsureSQLiteSchema,
+    SQLiteConnection,
+    SQLiteConnectionOptions,
+    SQLiteSchema,
+    SQLiteSession,
 )
 
-SCHEMA = SqliteSchema(
+TRACE_SCHEMA = SQLiteSchema(
     (
         """
         CREATE TABLE committed_events (
@@ -59,19 +59,19 @@ def PartitionDate(path: Path) -> date | None:
         return None
 
 
-def InitializeDatabase(database: Path, initialized: set[Path], *, sqlite_policy: SqliteIoPolicy) -> None:
+def InitializeDatabase(database: Path, initialized: set[Path], *, sqlite_policy: SQLiteIoPolicy) -> None:
     if database in initialized:
         return
     if database.exists():
-        with SqliteSession(database, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as conn:
-            EnsureSqliteSchema(conn, SCHEMA, exact=True)
+        with SQLiteSession(database, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as conn:
+            EnsureSQLiteSchema(conn, TRACE_SCHEMA, exact=True)
     database.parent.mkdir(parents=True, exist_ok=True)
-    with SqliteSession(database, SqliteConnectionOptions(journal_mode="WAL"), sqlite_policy=sqlite_policy) as conn:
-        EnsureSqliteSchema(conn, SCHEMA, allow_create=True, exact=True)
+    with SQLiteSession(database, SQLiteConnectionOptions(journal_mode="WAL"), sqlite_policy=sqlite_policy) as conn:
+        EnsureSQLiteSchema(conn, TRACE_SCHEMA, allow_create=True, exact=True)
     initialized.add(database)
 
 
-def QuarantineRow(conn: SqliteConnection, freeze_id: str, reason: str) -> None:
+def QuarantineRow(conn: SQLiteConnection, freeze_id: str, reason: str) -> None:
     conn.run(
         """
         INSERT OR REPLACE INTO committed_event_quarantine (
@@ -85,4 +85,4 @@ def QuarantineRow(conn: SqliteConnection, freeze_id: str, reason: str) -> None:
     conn.run("DELETE FROM committed_events WHERE freeze_id = ?", (freeze_id,))
 
 
-__all__ = ["TraceIndexSummary", "SCHEMA", "InitializeDatabase", "PartitionDate", "QuarantineRow"]
+__all__ = ["TraceIndexSummary", "TRACE_SCHEMA", "InitializeDatabase", "PartitionDate", "QuarantineRow"]

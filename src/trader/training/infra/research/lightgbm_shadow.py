@@ -31,7 +31,7 @@ class _Numpy(Protocol):
 _NUMPY = cast(_Numpy, importlib.import_module("numpy"))
 
 
-class LightGbmShadowTrainer:
+class LightGBMShadowTrainer:
     @property
     def model_family(self) -> ShadowModelFamily:
         return "lightgbm"
@@ -97,4 +97,4 @@ def _predictions(booster: lgb.Booster, rows: tuple[tuple[float, ...], ...], iter
     return tuple(float(value) for value in values)
 
 
-__all__ = ["LightGbmShadowTrainer"]
+__all__ = ["LightGBMShadowTrainer"]

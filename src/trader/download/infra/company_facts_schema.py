@@ -1,10 +1,10 @@
 """Relational company publication, separate from collection and retry state."""
 
-from trader.infra.sqlite_connection import SqliteSchema
+from trader.infra.sqlite_connection import SQLiteSchema
 from trader.download.infra.company_document_link_rows import COMPANY_DOCUMENT_LINK_SCHEMA
 from trader.download.infra.company_financial_observations import COMPANY_FINANCIAL_OBSERVATIONS_SCHEMA
 
-COMPANY_FACTS_SCHEMA = SqliteSchema(
+COMPANY_FACTS_SCHEMA = SQLiteSchema(
     (
         *COMPANY_DOCUMENT_LINK_SCHEMA,
         "CREATE TABLE company_field_proof_rule(singleton INTEGER PRIMARY KEY CHECK(singleton=1),rules_hash BLOB NOT NULL)",

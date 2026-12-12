@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
-from trader.infra.sqlite_verification_cache import SqliteVerificationCache
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
 
 import os
 import re
@@ -29,27 +29,27 @@ from trader.download.infra.history_revision_codec import (
     RevisionColumnValues,
     RevisionFromColumns,
 )
-from trader.download.infra.history_sqlite_activity import HistorySqliteActivity
+from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
 from trader.download.infra.history_sqlite_read_connection import OpenHistoryPriceReader, WatchHistoryRead
 from trader.download.infra.price_columns import PRICE_COLUMNS, PRICE_SQL, PriceValues
 from trader.infra.sqlite_codec import DecodeDate, DecodeHash, EncodeDate, EncodeHash
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_publication import (
-    PrepareSqliteFilePublication,
-    PublishPreparedSqliteFile,
-    PublishSqliteFile,
+    PrepareSQLiteFilePublication,
+    PublishPreparedSQLiteFile,
+    PublishSQLiteFile,
     SqlitePublicationError,
-    SqlitePublicationFingerprint,
-    VerifySqliteFile,
+    SQLitePublicationFingerprint,
+    VerifySQLiteFile,
 )
 from trader.infra.sqlite_connection import (
-    EnsureSqliteSchema,
-    OpenSqliteConnection,
-    SqliteConnection,
-    SqliteConnectionOptions,
-    SqliteSchema,
-    SqliteSession,
-    SqliteTransaction,
+    EnsureSQLiteSchema,
+    OpenSQLiteConnection,
+    SQLiteConnection,
+    SQLiteConnectionOptions,
+    SQLiteSchema,
+    SQLiteSession,
+    SQLiteTransaction,
 )
 
 _CODE = re.compile(r"^[0-9]{6}$")
@@ -90,7 +90,7 @@ CREATE INDEX IF NOT EXISTS history_price_price_gap_idx
 ON daily_price_revision(code, trade_date, revision_id)
 WHERE status IN ('unknown_missing','qfq_missing','unadjusted_missing');
 """
-_SCHEMA = SqliteSchema(tuple(statement.strip() for statement in _SCHEMA_SQL.split(";") if statement.strip()))
+_SCHEMA = SQLiteSchema(tuple(statement.strip() for statement in _SCHEMA_SQL.split(";") if statement.strip()))
 _PRICE_SELECT = ", ".join(f"records.{name}" for name in PRICE_COLUMNS)
 _REVISION_COLUMNS = (
     "records.trade_date, records.code, records.revision_id, records.first_seen_sequence, records.board, "
@@ -308,8 +308,8 @@ class HistoryPricePartition:
         calendar_month: int,
         *,
         statement_trace: Callable[[str], None] | None = None,
-        activity: HistorySqliteActivity | None = None, sqlite_policy: SqliteIoPolicy,
-        verification_cache: SqliteVerificationCache | None = None,
+        activity: HistorySQLiteActivity | None = None, sqlite_policy: SQLiteIoPolicy,
+        verification_cache: SQLiteVerificationCache | None = None,
     ) -> None:
         self._sqlite_policy = sqlite_policy
         self._verification_cache = verification_cache
@@ -331,19 +331,19 @@ class HistoryPricePartition:
     def initialize(self) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            with SqliteSession(
-                self._path, SqliteConnectionOptions(journal_mode="WAL", foreign_keys=True, page_size=8192), sqlite_policy=self._sqlite_policy
+            with SQLiteSession(
+                self._path, SQLiteConnectionOptions(journal_mode="WAL", foreign_keys=True, page_size=8192), sqlite_policy=self._sqlite_policy
             ) as connection:
                 if self._statement_trace is not None:
                     connection.observe_statements(self._statement_trace)
 
-                def initialize_metadata(connection: SqliteConnection) -> None:
+                def initialize_metadata(connection: SQLiteConnection) -> None:
                     connection.run(
                         "INSERT OR IGNORE INTO schema_contract(singleton,calendar_year) VALUES(1,?)",
                         (self._calendar_year,),
                     )
 
-                EnsureSqliteSchema(
+                EnsureSQLiteSchema(
                     connection,
                     _SCHEMA,
                     allow_create=True, exact=True,
@@ -392,7 +392,7 @@ class HistoryPricePartition:
     ) -> None:
         """Bind the current annual seal to its latest published months before resuming writes."""
         try:
-            verified = VerifySqliteFile(
+            verified = VerifySQLiteFile(
                 self._path, sqlite_policy=self._sqlite_policy, check=self._activity.tick if self._activity else None,
                 file_only=True, verification_cache=self._verification_cache,
             )
@@ -401,7 +401,7 @@ class HistoryPricePartition:
                 raise
         else:
             latest = max(reference.sequence for reference in references)
-            def matches(fingerprint: SqlitePublicationFingerprint) -> bool:
+            def matches(fingerprint: SQLitePublicationFingerprint) -> bool:
                 return all(
                     reference.logical_hash == _month_publication_hash(fingerprint, reference.calendar_month, latest)
                     for reference in references if reference.sequence == latest
@@ -411,8 +411,8 @@ class HistoryPricePartition:
                 return
             # The finalized VACUUM verified identical revisions and observations before replacing the original bytes.
             if (repack is not None
-                and verified.fingerprint == SqlitePublicationFingerprint(repack.target_bytes, repack.target_sha256, 0, None)
-                and matches(SqlitePublicationFingerprint(repack.source_bytes, repack.source_sha256, 0, None))):
+                and verified.fingerprint == SQLitePublicationFingerprint(repack.target_bytes, repack.target_sha256, 0, None)
+                and matches(SQLitePublicationFingerprint(repack.source_bytes, repack.source_sha256, 0, None))):
                 return
             if pending_sequence is None:
                 raise HistoryPricePartitionError("history_published_price_identity_conflict")
@@ -421,7 +421,7 @@ class HistoryPricePartition:
     def _verify_interrupted_write(self, references: tuple[HistorySnapshotPartition, ...], pending_sequence: int) -> None:
         """Check an unsealed year before replaying an identified, unpublished batch."""
         with (
-            closing(self._read_connection()) as connection, SqliteTransaction(connection),
+            closing(self._read_connection()) as connection, SQLiteTransaction(connection),
             self._activity.watch(connection) if self._activity else nullcontext(),
         ):
             self._require_metadata(connection)
@@ -484,7 +484,7 @@ class HistoryPricePartition:
                 while batch := tuple(islice(incoming, 4096)):
                     if shutil.disk_usage(self._path.parent).free < 64 * 1024**2:
                         raise HistoryPricePartitionError("disk_space_insufficient")
-                    with SqliteTransaction(connection, immediate=True):
+                    with SQLiteTransaction(connection, immediate=True):
                         self._save_batch(connection, self._prepare_revisions(batch))
                         connection.run("DROP TABLE requested_history_revisions")
         except sqlite3.Error as exc:
@@ -505,7 +505,7 @@ class HistoryPricePartition:
         revisions = self.changed_revisions(revisions)
         if not revisions:
             return
-        with closing(self._write_connection()) as connection, SqliteTransaction(connection, immediate=True):
+        with closing(self._write_connection()) as connection, SQLiteTransaction(connection, immediate=True):
             self._require_metadata(connection)
             connection.run_many(
                 "DELETE FROM daily_price_observation WHERE code=? AND trade_date=? AND sync_sequence=?",
@@ -578,7 +578,7 @@ class HistoryPricePartition:
         if not prepared:
             return
         try:
-            with closing(self._write_connection()) as connection, SqliteTransaction(connection, immediate=True):
+            with closing(self._write_connection()) as connection, SQLiteTransaction(connection, immediate=True):
                 self._require_metadata(connection)
                 self._save_batch(connection, prepared)
         except HistoryPricePartitionConflictError:
@@ -902,12 +902,12 @@ class HistoryPricePartition:
         try:
             counts = dict.fromkeys(calendar_months, 0)
             check = self._activity.tick if self._activity else None
-            prepared = PrepareSqliteFilePublication(
+            prepared = PrepareSQLiteFilePublication(
                 self._path, sqlite_policy=self._sqlite_policy, check=check, verification_cache=self._verification_cache,
             ) if fingerprint_before_statistics else None
             with (
                 closing(self._read_connection()) as connection,
-                SqliteTransaction(connection),
+                SQLiteTransaction(connection),
                 self._activity.watch(connection) if self._activity else nullcontext(),
             ):
                 self._require_metadata(connection)
@@ -934,7 +934,7 @@ class HistoryPricePartition:
                         month = DecodeDate(day).month
                         if month in counts:
                             counts[month] += count
-            fingerprint = PublishPreparedSqliteFile(prepared, check=check, verification_cache=self._verification_cache) if prepared is not None else PublishSqliteFile(
+            fingerprint = PublishPreparedSQLiteFile(prepared, check=check, verification_cache=self._verification_cache) if prepared is not None else PublishSQLiteFile(
                 self._path, sqlite_policy=self._sqlite_policy, check=check, verification_cache=self._verification_cache,
             )
             return tuple(
@@ -956,7 +956,7 @@ class HistoryPricePartition:
         progress: HistoryPartitionVerificationProgress | None = None,
         *,
         check: Callable[[], None] | None = None,
-        sqlite_policy: SqliteIoPolicy,
+        sqlite_policy: SQLiteIoPolicy,
     ) -> None:
         cls.verify_months(path, (reference,), progress, check=check, sqlite_policy=sqlite_policy)
 
@@ -968,7 +968,7 @@ class HistoryPricePartition:
         progress: HistoryPartitionVerificationProgress | None = None,
         *,
         check: Callable[[], None] | None = None,
-        sqlite_policy: SqliteIoPolicy,
+        sqlite_policy: SQLiteIoPolicy,
     ) -> None:
         """Verify the database file once, without selecting or decoding price rows."""
         if not references or len({item.calendar_year for item in references}) != 1 or len(
@@ -976,7 +976,7 @@ class HistoryPricePartition:
         ) != len(references):
             raise ValueError("history verification months invalid")
         try:
-            verified = VerifySqliteFile(path, sqlite_policy=sqlite_policy, check=check)
+            verified = VerifySQLiteFile(path, sqlite_policy=sqlite_policy, check=check)
             if progress is not None:
                 size = verified.fingerprint.database_size + verified.fingerprint.wal_size
                 progress(size, size, "hash")
@@ -1006,7 +1006,7 @@ class HistoryPricePartition:
         return tuple(prepared)
 
     @staticmethod
-    def _insert_fresh_batch(connection: SqliteConnection, prepared: tuple[_EncodedRevision, ...]) -> None:
+    def _insert_fresh_batch(connection: SQLiteConnection, prepared: tuple[_EncodedRevision, ...]) -> None:
         """Insert disjoint first-build keys; primary keys reject any repeated identity."""
         connection.run_many(
             _INSERT_RECORD,
@@ -1029,7 +1029,7 @@ class HistoryPricePartition:
         )
 
     @staticmethod
-    def _can_insert_disjoint(connection: SqliteConnection, prepared: tuple[_EncodedRevision, ...]) -> bool:
+    def _can_insert_disjoint(connection: SQLiteConnection, prepared: tuple[_EncodedRevision, ...]) -> bool:
         # A resumed initial batch can contain stocks never written to this year.
         # Prove absence under the writer transaction using the compact code indexes,
         # rather than probing every date across the large date-ordered tables.
@@ -1056,7 +1056,7 @@ class HistoryPricePartition:
 
     def _save_batch(
         self,
-        connection: SqliteConnection,
+        connection: SQLiteConnection,
         prepared: tuple[_EncodedRevision, ...],
         *,
         pending_sequence: int | None = None,
@@ -1144,7 +1144,7 @@ class HistoryPricePartition:
 
     @staticmethod
     def _require_observation_upgrade(
-        connection: SqliteConnection,
+        connection: SQLiteConnection,
         item: _EncodedRevision,
         observed: tuple[str, BaoStockCellStatus],
         pending_sequence: int | None,
@@ -1166,15 +1166,15 @@ class HistoryPricePartition:
         if previous_cell.status != observed_status or not value.retains_partial_prices(previous_cell):
             raise HistoryPricePartitionConflictError("history monthly retained price conflicts")
 
-    def _require_metadata(self, connection: SqliteConnection) -> None:
+    def _require_metadata(self, connection: SQLiteConnection) -> None:
         metadata = connection.run(
             "SELECT calendar_year FROM schema_contract WHERE singleton=1"
         ).fetchone()
         if metadata is None or tuple(metadata) != (self._calendar_year,):
             raise HistoryPricePartitionError("history month metadata conflicts")
 
-    def _require_schema(self, connection: SqliteConnection) -> None:
-        EnsureSqliteSchema(connection, _SCHEMA, exact=True)
+    def _require_schema(self, connection: SQLiteConnection) -> None:
+        EnsureSQLiteSchema(connection, _SCHEMA, exact=True)
         expected_indexes = {
             "history_price_code_date_idx": (
                 "code",
@@ -1208,16 +1208,16 @@ class HistoryPricePartition:
             if table_sql_row is None or "WITHOUT ROWID" not in cast(str, table_sql_row[0]).upper():
                 raise HistoryPricePartitionError("history month table contract is invalid")
 
-    def _write_connection(self) -> SqliteConnection:
-        return OpenSqliteConnection(
+    def _write_connection(self) -> SQLiteConnection:
+        return OpenSQLiteConnection(
             self._path,
-            SqliteConnectionOptions(
+            SQLiteConnectionOptions(
                 journal_mode="WAL", foreign_keys=True, cache_kib=8192, mmap_bytes=0, temp_mode="FILE"
             ),
             statement_trace=self._statement_trace, sqlite_policy=self._sqlite_policy,
         )
 
-    def _read_connection(self, *, retry_locks: bool = True) -> SqliteConnection:
+    def _read_connection(self, *, retry_locks: bool = True) -> SQLiteConnection:
         return OpenHistoryPriceReader(
             self._path,
             statement_trace=self._statement_trace,
@@ -1251,7 +1251,7 @@ class HistoryPriceWriteSession:
                 while batch := tuple(islice(incoming, 4096)):
                     if shutil.disk_usage(self._prices._path.parent).free < 64 * 1024**2:
                         raise HistoryPricePartitionError("disk_space_insufficient")
-                    with SqliteTransaction(self._connection, immediate=True):
+                    with SQLiteTransaction(self._connection, immediate=True):
                         prepared = self._prices._prepare_revisions(batch)
                         if self._fresh or self._prices._can_insert_disjoint(self._connection, prepared):
                             self._prices._insert_fresh_batch(self._connection, prepared)
@@ -1297,7 +1297,7 @@ def _require_revision_identity(
         raise HistoryPricePartitionConflictError("history monthly revision identity conflicts")
 
 
-def _month_publication_hash(fingerprint: SqlitePublicationFingerprint, month: int, sequence: int) -> str:
+def _month_publication_hash(fingerprint: SQLitePublicationFingerprint, month: int, sequence: int) -> str:
     return CanonicalDigest(("sqlite-file-publication", fingerprint, month, sequence))
 
 

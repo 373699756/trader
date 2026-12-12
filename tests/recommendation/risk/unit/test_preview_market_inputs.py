@@ -26,7 +26,7 @@ from tests.helpers.recommendation.market_data import (
 )
 from tests.helpers.recommendation.market.candidate_history_tail import CALENDAR, NOW, HistoryInput, BuildHistoryCell
 from tests.helpers.recommendation.configuration import HardFilterPolicyFixture
-from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, profile_for
+from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, BuildTestProfile
 from tests.helpers.recommendation.scoring.tomorrow_production_model import BuildModelFeature
 from tests.helpers.recommendation.selection.v5_model_filtering import SequencePredictor
 from tests.helpers.recommendation.market.tail import POLICY
@@ -331,7 +331,7 @@ def test_preview_v5_does_not_admit_a_sequence_including_its_signal_day(applicati
     observed = NOW + timedelta(days=2)
     context = PreviewContext("v5-preview", NOW.date(), observed)
     service = BuildUtilityScorer(
-        profile_for(SequencePredictor()), Strategy.TOMORROW, cost_policy=ExecutionCostPolicy(0.002, 1.0)
+        BuildTestProfile(SequencePredictor()), Strategy.TOMORROW, cost_policy=ExecutionCostPolicy(0.002, 1.0)
     )
     base = BuildModelFeature(application_feature_factory("600001", observed), offset=0, amihud=1)
     dates = tuple(NOW.date() - timedelta(days=61 - i) for i in range(61))

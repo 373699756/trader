@@ -1,6 +1,6 @@
 """Only a validated reference from the same Shanghai date supplies a cached calendar."""
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import sqlite3
 from dataclasses import replace
@@ -14,13 +14,13 @@ from trader.download.application.prepare_reference import ReferenceDatabaseIncom
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.infra.akshare_calendar import AkshareCalendarTimeoutError
 from trader.download.infra.reference_index import SQLiteReferenceIndex
-from trader.infra.sqlite_connection import SqliteConnection, SqliteConnectionOptions, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 
 _NOW = datetime(2026, 10, 26, 20, tzinfo=ZoneInfo("Asia/Shanghai"))
 
 
 def test_historical_reference_requires_same_session_completed_capture(tmp_path):
-    publication = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    publication = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     checked_at = _NOW.replace(hour=13)
     completed_at = checked_at + timedelta(minutes=30)
     reference = PreparedFixture(checked_at)
@@ -42,7 +42,7 @@ def test_reference_observation_waits_for_other_readers_and_writers(tmp_path, oth
     cutoff = _NOW.replace(hour=hour)
     checked = cutoff - timedelta(seconds=2)
     path = tmp_path / "reference.sqlite3"
-    policy = replace(SqlitePolicyFixture(), connection_timeout_seconds=0.05)
+    policy = replace(SQLitePolicyFixture(), connection_timeout_seconds=0.05)
     index = SQLiteReferenceIndex(path, sqlite_policy=policy)
     original = PreparedFixture(checked, open_dates=(checked.date(),))
     index.publish(original, original.st_evidence, completion_clock=lambda: checked)
@@ -54,7 +54,7 @@ def test_reference_observation_waits_for_other_readers_and_writers(tmp_path, oth
         observed.append(now)
         return now
 
-    with SqliteSession(path) as holder, SqliteTransaction(holder, immediate=other_writer):
+    with SQLiteSession(path) as holder, SQLiteTransaction(holder, immediate=other_writer):
         holder.run("SELECT publication_id FROM reference_current").require_one()
         with pytest.raises(ValueError, match="reference_database_unavailable"):
             index.publish(updated, updated.st_evidence, completion_clock=clock)
@@ -74,7 +74,7 @@ def test_reference_observation_waits_for_other_readers_and_writers(tmp_path, oth
 
 
 def test_clock_rollback_cannot_replace_newer_reference_without_same_day_observation(tmp_path):
-    index = SQLiteReferenceIndex(tmp_path / "reference.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = SQLiteReferenceIndex(tmp_path / "reference.sqlite3", sqlite_policy=SQLitePolicyFixture())
     older = PreparedFixture(_NOW, open_dates=(_NOW.date(),))
     newer_day = _NOW + timedelta(days=1)
     newer = PreparedFixture(newer_day, open_dates=(newer_day.date(),))
@@ -89,7 +89,7 @@ def test_clock_rollback_cannot_replace_newer_reference_without_same_day_observat
 
 
 def test_same_day_calendar_reuse_preserves_reference_and_avoids_supplier(tmp_path):
-    publication = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    publication = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     reference = PreparedFixture(_NOW)
     publication.publish(reference, reference.st_evidence)
     before = (tmp_path / "company_st.sqlite3").read_bytes()
@@ -105,7 +105,7 @@ def test_same_day_calendar_reuse_preserves_reference_and_avoids_supplier(tmp_pat
 
 @pytest.mark.parametrize("cache", ("missing", "yesterday", "future", "corrupt", "hash_conflict", "empty_calendar"))
 def test_missing_stale_or_invalid_calendar_requires_supplier(tmp_path, cache):
-    publication = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    publication = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     reference = PreparedFixture(_NOW)
     if cache != "missing":
         offset = -1 if cache == "yesterday" else 1 if cache == "future" else 0
@@ -115,7 +115,7 @@ def test_missing_stale_or_invalid_calendar_requires_supplier(tmp_path, cache):
     if cache == "corrupt":
         path.write_text("{", encoding="utf-8")
     elif cache in {"hash_conflict", "empty_calendar"}:
-        with SqliteSession(path) as connection, SqliteTransaction(connection):
+        with SQLiteSession(path) as connection, SQLiteTransaction(connection):
             connection.run(
                 "UPDATE reference_publication SET content_hash=zeroblob(32)"
                 if cache == "hash_conflict"
@@ -134,7 +134,7 @@ def test_missing_stale_or_invalid_calendar_requires_supplier(tmp_path, cache):
 
 
 def test_expired_calendar_does_not_hide_timeout_or_replace_previous_publication(tmp_path):
-    publication = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    publication = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     seed = PreparedFixture(_NOW - timedelta(days=1))
     publication.publish(seed, seed.st_evidence)
     before = (tmp_path / "company_st.sqlite3").read_bytes()
@@ -148,7 +148,7 @@ def test_expired_calendar_does_not_hide_timeout_or_replace_previous_publication(
 
 
 def test_publications_pin_versions_and_preserve_supplier_check_date(tmp_path):
-    index = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     source = HistoryStEvidence("600001", (_NOW - timedelta(days=30)).date(), "ever_st")
     index.merge_st((source,))
     first = replace(PreparedFixture(_NOW), st_evidence=(replace(source, checked_on=_NOW.date()),))
@@ -168,7 +168,7 @@ def test_publications_pin_versions_and_preserve_supplier_check_date(tmp_path):
 
 
 def test_same_day_republish_keeps_first_publication_time(tmp_path):
-    index = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     first = PreparedFixture(_NOW)
     index.publish(first, first.st_evidence)
     later = replace(first, checked_at=_NOW + timedelta(minutes=5))
@@ -178,11 +178,11 @@ def test_same_day_republish_keeps_first_publication_time(tmp_path):
 
 
 def test_failed_member_insert_rolls_back_publication_and_current_pointer(tmp_path, monkeypatch):
-    index = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     first = PreparedFixture(_NOW)
     index.publish(first, first.st_evidence)
     second = PreparedFixture(_NOW + timedelta(days=1))
-    write = SqliteConnection.run_many
+    write = SQLiteConnection.run_many
 
     def reject_member(connection, statement, parameters):
         result = write(connection, statement, parameters)
@@ -191,7 +191,7 @@ def test_failed_member_insert_rolls_back_publication_and_current_pointer(tmp_pat
         return result
 
     with monkeypatch.context() as patch:
-        patch.setattr(SqliteConnection, "run_many", reject_member)
+        patch.setattr(SQLiteConnection, "run_many", reject_member)
         with pytest.raises(ValueError, match="unavailable"):
             index.publish(second, second.st_evidence)
     assert index.read() == first
@@ -200,21 +200,21 @@ def test_failed_member_insert_rolls_back_publication_and_current_pointer(tmp_pat
 
 
 def test_cross_security_member_is_rejected_by_foreign_key(tmp_path):
-    index = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     reference = PreparedFixture(_NOW)
     index.publish(reference, reference.st_evidence)
-    with SqliteSession(index.path, SqliteConnectionOptions(foreign_keys=True)) as connection:
+    with SQLiteSession(index.path, SQLiteConnectionOptions(foreign_keys=True)) as connection:
         with pytest.raises(sqlite3.IntegrityError):
             connection.run("UPDATE reference_member SET code='600002'")
 
 
 def test_old_st_schema_is_not_accepted_as_reference_database(tmp_path):
     path = tmp_path / "company_st.sqlite3"
-    with SqliteSession(path) as connection:
+    with SQLiteSession(path) as connection:
         connection.run("CREATE TABLE st_evidence(code TEXT,checked_on TEXT,status TEXT)")
         connection.run("PRAGMA user_version=1")
     original = path.read_bytes()
-    index = SQLiteReferenceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    index = SQLiteReferenceIndex(path, sqlite_policy=SQLitePolicyFixture())
     with pytest.raises(ReferenceDatabaseIncompatibleError, match="reference_database_incompatible") as failure:
         index.read_st()
     assert isinstance(failure.value.__cause__, sqlite3.DatabaseError)
@@ -229,9 +229,9 @@ def test_old_st_schema_is_not_accepted_as_reference_database(tmp_path):
 
 def test_reference_database_lock_is_not_reported_as_incompatible(tmp_path):
     path = tmp_path / "company_st.sqlite3"
-    index = SQLiteReferenceIndex(path, sqlite_policy=replace(SqlitePolicyFixture(), connection_timeout_seconds=0.05))
+    index = SQLiteReferenceIndex(path, sqlite_policy=replace(SQLitePolicyFixture(), connection_timeout_seconds=0.05))
     index.merge_st(PreparedFixture(_NOW).st_evidence)
-    with SqliteSession(path) as holder, SqliteTransaction(holder, exclusive=True):
+    with SQLiteSession(path) as holder, SQLiteTransaction(holder, exclusive=True):
         with pytest.raises(ValueError, match="reference_database_unavailable") as failure:
             index.read_st()
     assert type(failure.value) is ValueError

@@ -741,17 +741,17 @@ tr:focus-visible {
   white-space: nowrap;
 }
 
-#quoteFreshness {
+#quote-freshness {
   color: var(--green);
   font-variant-numeric: tabular-nums;
 }
 
-#quoteFreshness[data-age-state="aging"] {
+#quote-freshness[data-age-state="aging"] {
   color: var(--amber);
 }
 
-#quoteFreshness[data-age-state="stale"],
-#quoteFreshness[data-age-state="unknown"] {
+#quote-freshness[data-age-state="stale"],
+#quote-freshness[data-age-state="unknown"] {
   color: var(--red);
 }
 
@@ -774,11 +774,11 @@ tr:focus-visible {
   white-space: nowrap;
 }
 
-.input-quality-message #inputQualityBlockers {
+.input-quality-message #input-quality-blockers {
   color: #e0b15a;
 }
 
-.input-quality-message #inputQualityDegradations {
+.input-quality-message #input-quality-degradations {
   color: var(--muted);
 }
 

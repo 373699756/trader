@@ -35,7 +35,7 @@ class DeepSeekAdapter(DeepSeekUpgradePort):
         self,
         reviewer: TomorrowDeepSeekReviewPort,
         policy: RecommendationPolicy,
-        data: LocalFreezeBuilder,
+        freeze_builder: LocalFreezeBuilder,
         fusion: ScoreFusionPort | None = None,
         *,
         monotonic: Callable[[], float] = time.monotonic,
@@ -43,7 +43,7 @@ class DeepSeekAdapter(DeepSeekUpgradePort):
     ) -> None:
         self._reviewer = reviewer
         self._policy = policy
-        self._data = data
+        self._freeze_builder = freeze_builder
         self._fusion = fusion if fusion is not None else ScoreFusionService(monotonic=monotonic)
         self._monotonic = monotonic
         self._now = now
@@ -55,7 +55,7 @@ class DeepSeekAdapter(DeepSeekUpgradePort):
     def build_hybrid(self, local: ScoredFreeze, request: CycleRequest) -> ScoredFreeze | None:
         if IsShadowFreeze(local):
             return None
-        projection = self._data.projection(local.version)
+        projection = self._freeze_builder.projection(local.version)
         if projection is None:
             return None
         candidates = projection.review_candidates
@@ -100,7 +100,7 @@ class DeepSeekAdapter(DeepSeekUpgradePort):
                 review_latency_ms=max(0, int((self._monotonic() - started) * 1000)),
             )
             if observed is not None:
-                self._data.register_review(projection, observed)
+                self._freeze_builder.register_review(projection, observed)
             raise ReviewUnavailableError(type(exc).__name__) from exc
         if invalid_reason is not None:
             failed_at = self._now()
@@ -118,7 +118,7 @@ class DeepSeekAdapter(DeepSeekUpgradePort):
             review_latency_ms=max(0, int((self._monotonic() - started) * 1000)),
         )
         if hybrid is not None:
-            return self._data.register_review(projection, hybrid)
+            return self._freeze_builder.register_review(projection, hybrid)
         return None
 
 

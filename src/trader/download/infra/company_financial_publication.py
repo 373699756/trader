@@ -19,7 +19,7 @@ from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadC
 from trader.download.infra.company_facts_protocol import EncodeCompanyTime, RequireCompanyTime
 from trader.download.infra.company_financial_observations import ReadCompanyFinancialObservation
 from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 _STATES: tuple[CompanyFinancialReportState, ...] = ("numeric", "not_applicable", "not_disclosed", "not_meaningful", "unquantified", "unsupported")
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -81,7 +81,7 @@ def _could_revise_report(title: str, report_date: date) -> bool:
     return not years or str(report_date.year) in years
 
 
-def CompanyFinancialConfirmationCodes(collected: SqliteConnection, cutoff: datetime) -> frozenset[str]:
+def CompanyFinancialConfirmationCodes(collected: SQLiteConnection, cutoff: datetime) -> frozenset[str]:
     """Limit full issuer/version checks to already retained correction notices."""
     rows = collected.run("""SELECT c.code,d.title FROM document_extractions x CROSS JOIN disclosures d ON d.id=x.disclosure_id
         JOIN disclosure_codes c ON c.disclosure_id=d.id
@@ -91,7 +91,7 @@ def CompanyFinancialConfirmationCodes(collected: SqliteConnection, cutoff: datet
     return frozenset(row[0] for row in rows if _period("".join(row[1].split())) is not None)
 
 
-def CompanyFinancialRevisionWindow(collected: SqliteConnection, code: str, report_date: date,
+def CompanyFinancialRevisionWindow(collected: SQLiteConnection, code: str, report_date: date,
     cutoff: datetime,
 ) -> tuple[tuple[str, str, str], ...]:
     """Return dated coverage receipts through this cutoff, including its last intraday check."""
@@ -104,7 +104,7 @@ def CompanyFinancialRevisionWindow(collected: SqliteConnection, code: str, repor
     return tuple((row[0], row[1], row[2]) for row in ranges) if CompanyCoverageComplete(ranges, start, cutoff.date()) else ()
 
 
-def _retained_report(collected: SqliteConnection, identity: int, code: str, cutoff: datetime,
+def _retained_report(collected: SQLiteConnection, identity: int, code: str, cutoff: datetime,
     read_document: Callable[[bytes], str], check: Callable[[], None],
 ) -> tuple[CompanyDocument, bytes] | None:
     row = collected.run("""SELECT d.*,c.code FROM disclosures d JOIN disclosure_codes c ON c.disclosure_id=d.id
@@ -133,7 +133,7 @@ def _retained_report(collected: SqliteConnection, identity: int, code: str, cuto
 
 
 def PrepareCompanyFinancialAdmissions(
-    collected: SqliteConnection,
+    collected: SQLiteConnection,
     observations: tuple[CompanyFinancialSourceObservation, ...],
     cutoff: datetime,
     *,
@@ -269,13 +269,13 @@ class CompanyFinancialIssuerEvidence:
     completed_fields: tuple[CompanyFinancialSourceProof, ...]
 
 
-def CompanyAdmittedFinancialMaterials(formal: SqliteConnection) -> tuple[tuple[str, str], ...]:
+def CompanyAdmittedFinancialMaterials(formal: SQLiteConnection) -> tuple[tuple[str, str], ...]:
     rows = formal.run("""SELECT DISTINCT code,source_key FROM company_input_receipt WHERE outcome='field_attempted'
         AND (policy_id GLOB 'financial_issuer_original:*' OR policy_id GLOB 'financial_revision_support:*')""")
     return tuple((code, key) for code, key in rows)
 
 
-def _revision_support(formal: SqliteConnection, report: CompanyFinancial, authority: str, stamp: int) -> tuple[tuple[str, str, str, bytes], ...]:
+def _revision_support(formal: SQLiteConnection, report: CompanyFinancial, authority: str, stamp: int) -> tuple[tuple[str, str, str, bytes], ...]:
     return tuple((source, key, record, body) for source, key, record, body in formal.run(
         """SELECT source,source_key,record_hash,body_hash FROM company_input_receipt
         WHERE code=? AND policy_id=? AND outcome='field_attempted' AND published_at<=?""",
@@ -288,7 +288,7 @@ class _IssuerDirectory:
     notices: frozenset[tuple[str, str]]
 
 
-def _issuer_directory(collected: SqliteConnection, report: CompanyFinancial, cutoff: datetime) -> _IssuerDirectory:
+def _issuer_directory(collected: SQLiteConnection, report: CompanyFinancial, cutoff: datetime) -> _IssuerDirectory:
     start = report.report_date + timedelta(days=1)
     cutoff = cutoff.astimezone(_SHANGHAI)
     same_day_midnight = cutoff.date().isoformat() + "T00:00:00+08:00"
@@ -310,12 +310,12 @@ def _issuer_directory(collected: SqliteConnection, report: CompanyFinancial, cut
     return _IssuerDirectory(frozenset(originals), frozenset(notices))
 
 
-def ReadCompanyFinancialRevisionNotices(collected: SqliteConnection, report: CompanyFinancial, cutoff: datetime) -> frozenset[tuple[str, str]]:
+def ReadCompanyFinancialRevisionNotices(collected: SQLiteConnection, report: CompanyFinancial, cutoff: datetime) -> frozenset[tuple[str, str]]:
     """Read official single-issuer correction or withdrawal identities visible for this exact report."""
     return _issuer_directory(collected, report, cutoff).notices
 
 
-def _issuer_chain_changed(collected: SqliteConnection, report: CompanyFinancial, cutoff: datetime,
+def _issuer_chain_changed(collected: SQLiteConnection, report: CompanyFinancial, cutoff: datetime,
     original: tuple[str, str, str, bytes], support: tuple[tuple[str, str, str, bytes], ...], directory: _IssuerDirectory,
 ) -> bool:
     if (directory.originals - {(original[0], original[1])}
@@ -343,7 +343,7 @@ class CompanyFinancialRevisionConflict:
     confirmed_fields: frozenset[CompanyFinancialField]
 
 
-def FindCompanyFinancialRevisionConflict(collected: SqliteConnection, formal: SqliteConnection, report: CompanyFinancial,
+def FindCompanyFinancialRevisionConflict(collected: SQLiteConnection, formal: SQLiteConnection, report: CompanyFinancial,
     cutoff: datetime,
 ) -> CompanyFinancialRevisionConflict | None:
     """Identify signed fields which lost their last current issuer version in this period."""
@@ -380,7 +380,7 @@ def CompanyFinancialAdmissionMatches(admission: CompanyFinancialAdmission, curre
     return _issuer_report_digest(current, fields) == _issuer_report_digest(report, fields)
 
 
-def CompanyFinancialAdmissionNeedsReceipts(formal: SqliteConnection, admission: CompanyFinancialAdmission, extraction_hash: bytes) -> bool:
+def CompanyFinancialAdmissionNeedsReceipts(formal: SQLiteConnection, admission: CompanyFinancialAdmission, extraction_hash: bytes) -> bool:
     """Require a fresh chain for a changed exact original or confirmation, even with identical numbers."""
     report = admission.report
     fields = tuple(field for field, value in CompanyFinancialSourceValues(report) if value is not None)
@@ -405,8 +405,8 @@ def CompanyFinancialAdmissionNeedsReceipts(formal: SqliteConnection, admission: 
 
 
 def ReadCompanyFinancialIssuerEvidence(
-    collected: SqliteConnection,
-    formal: SqliteConnection,
+    collected: SQLiteConnection,
+    formal: SQLiteConnection,
     report: CompanyFinancial,
     observed_at: datetime,
     extraction_hash: bytes,
@@ -488,7 +488,7 @@ class CompanyFinancialMaterial:
     source_key: str
     report_date: date
 
-def ReadCompanyFinancialMaterials(formal: SqliteConnection, codes: Sequence[str]) -> tuple[CompanyFinancialMaterial, ...]:
+def ReadCompanyFinancialMaterials(formal: SQLiteConnection, codes: Sequence[str]) -> tuple[CompanyFinancialMaterial, ...]:
     if not codes:
         return ()
     slots = ",".join("?" for _ in codes)
@@ -519,7 +519,7 @@ def CompanyFinancialReportValue(report: CompanyFinancial, field: CompanyFinancia
         return report.core_profit_growth_pct
     return report.revenue_growth_pct
 
-def _sources(collected: SqliteConnection, report: CompanyFinancial, observed_at: datetime) -> tuple[_ReportSource, ...]:
+def _sources(collected: SQLiteConnection, report: CompanyFinancial, observed_at: datetime) -> tuple[_ReportSource, ...]:
     rows = collected.run(
         "SELECT d.*,c.code FROM disclosures d JOIN disclosure_codes c ON c.disclosure_id=d.id "
         "WHERE c.code=? AND d.kind='announcement' AND d.published_at>=? AND d.published_at<=? "
@@ -552,8 +552,8 @@ def _policy(prefix: str, state: CompanyFinancialReportState, value: float | None
     return prefix + state + ":" + CanonicalDigest((state, normalized))
 
 def ReadCompanyFinancialSourceProofs(
-    collected: SqliteConnection,
-    formal: SqliteConnection,
+    collected: SQLiteConnection,
+    formal: SQLiteConnection,
     source_report: CompanyFinancial,
     published_report: CompanyFinancial | None,
     observed_at: datetime,

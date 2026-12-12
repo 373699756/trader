@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.profiles.v1.learned_rank_training import _History, _settings
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.download.domain.history_revision import HistoryTrainingRow
@@ -99,7 +99,7 @@ def test_v1_reports_complete_days_and_real_generated_samples(tmp_path):
     history, settings, capture = _History(), _settings(), _Capture()
     splits = tuple(BuildLearnedRankDateSplit(history.dates, settings, maturity_sessions=n) for n in (1, 5))
     with closing(LearnedRankSampleIndex(
-        tmp_path / "samples.sqlite3", sqlite_policy=SqlitePolicyFixture(),
+        tmp_path / "samples.sqlite3", sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     )) as index:
         counts = BuildLearnedRankSamples(
@@ -126,7 +126,7 @@ def test_v1_interrupted_input_keeps_partial_progress(tmp_path, failure):
             yield row
 
     with closing(LearnedRankSampleIndex(
-        tmp_path / "samples.sqlite3", sqlite_policy=SqlitePolicyFixture(),
+        tmp_path / "samples.sqlite3", sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     )) as index, pytest.raises(failure):
         BuildLearnedRankSamples(

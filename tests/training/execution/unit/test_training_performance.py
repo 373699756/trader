@@ -4,7 +4,7 @@ from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOption
 
 from scripts.core.catalog import SelectionArguments
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.scripts.benchmark_history import BuildD25HistoryPoint, InstallTomorrowHistory
 from tests.helpers.training.scripts.training_execution_performance import BuildBenchmarkRun, BuildSampleScenario
@@ -327,7 +327,7 @@ def test_alignment_repeats_complete_training_in_the_same_workspace(tmp_path, mon
         return dict(run, complete=initial_complete)
 
     monkeypatch.setattr(training_alignment, "MeasureTrainingRun", train_once)
-    report = training_alignment._probe(tmp_path / "history", tmp_path / "work", ("v1",), sqlite_policy=SqlitePolicyFixture(), require_reuse=require_reuse)
+    report = training_alignment._probe(tmp_path / "history", tmp_path / "work", ("v1",), sqlite_policy=SQLitePolicyFixture(), require_reuse=require_reuse)
     assert len(calls) == (2 if initial_complete else 1)
     assert len(reads) == 1
     assert all(call == (tmp_path / "history", tmp_path / "work", ("v1",)) for call in calls)

@@ -64,7 +64,7 @@ def test_slow_hybrid_review_does_not_block_a_newer_local_score() -> None:
             clock=FixedClock(NOW),
             calendar=TradingCalendar(),
             cadence=CadenceFixture(NOW),
-            data=DataRefresh(),
+            market_refresh=DataRefresh(),
             freezes=Freezes(),
             reviews=BlockingReviews(),
             index=index,
@@ -157,7 +157,7 @@ def test_scoring_wave_isolates_head_failures_but_requires_shared_market_cut(bad_
             clock=FixedClock(observed_at),
             calendar=TradingCalendar(),
             cadence=CadenceFixture(observed_at),
-            data=FaultedInputs(),
+            market_refresh=FaultedInputs(),
             freezes=FaultedFreezes(),
             reviews=SharedReviews(),
             index=index,
@@ -219,7 +219,7 @@ def test_scoring_wave_uses_captured_pair_when_live_source_advances() -> None:
             if request.strategy is Strategy.D25:
                 self.epoch = "new-input"
 
-    data = ChangingData()
+    market_refresh = ChangingData()
 
     runtime = SchedulerRuntime(
         RuntimeDependencies(
@@ -232,7 +232,7 @@ def test_scoring_wave_uses_captured_pair_when_live_source_advances() -> None:
             clock=FixedClock(observed_at),
             calendar=TradingCalendar(),
             cadence=CadenceFixture(observed_at),
-            data=data,
+            market_refresh=market_refresh,
             freezes=Freezes(),
             reviews=SharedReviews(),
             index=index,
@@ -253,7 +253,7 @@ def test_scoring_wave_uses_captured_pair_when_live_source_advances() -> None:
         runtime.stop(ShutdownDeadline.start(2.0))
     assert all(index.snapshot(item.strategy).current != item for item in originals)
     assert runtime.status().last_error_code != "freeze:paired_input_epoch_mismatch"
-    assert all(request in data.released_requests for request in data.requests)
+    assert all(request in market_refresh.released_requests for request in market_refresh.requests)
 
 
 @pytest.mark.parametrize("finish_after_close", (False, True))
@@ -271,7 +271,7 @@ def test_scoring_wave_blocks_next_collection_until_current_publication_finishes(
         def scoring_epoch(self) -> str:
             return self.epoch
 
-    data = ChangingAfterCutData()
+    market_refresh = ChangingAfterCutData()
 
     class BlockingD25(Freezes):
         def __init__(self) -> None:
@@ -301,7 +301,7 @@ def test_scoring_wave_blocks_next_collection_until_current_publication_finishes(
             clock=clock,
             calendar=TradingCalendar(),
             cadence=CadenceFixture(observed_at),
-            data=data,
+            market_refresh=market_refresh,
             freezes=freezes,
             reviews=SharedReviews(),
             index=index,
@@ -324,8 +324,8 @@ def test_scoring_wave_blocks_next_collection_until_current_publication_finishes(
             ScheduledPipelineTask(PipelineTask.SCORE, observed_at + timedelta(seconds=10), MarketPhase.BEFORE_CLOSE)
         )
         runtime.submit_due(observed_at + timedelta(seconds=1))
-        assert data.task_requests == []
-        data.epoch = "new-input-after-cut"
+        assert market_refresh.task_requests == []
+        market_refresh.epoch = "new-input-after-cut"
         score_lane = next(lane for lane in runtime.status().task_lanes if lane.name == "trader-task-score-wave")
         assert score_lane.offered_count == 1
         assert score_lane.running and not score_lane.pending
@@ -367,7 +367,7 @@ def test_tomorrow_lane_progresses_while_d25_lane_is_blocked() -> None:
             clock=FixedClock(NOW),
             calendar=TradingCalendar(),
             cadence=CadenceFixture(NOW),
-            data=DataRefresh(),
+            market_refresh=DataRefresh(),
             freezes=BlockingFreezes(),
             reviews=SharedReviews(),
             index=index,
@@ -419,7 +419,7 @@ def test_newer_same_strategy_cycle_does_not_starve_first_current_publication() -
             clock=FixedClock(NOW),
             calendar=TradingCalendar(),
             cadence=CadenceFixture(NOW),
-            data=DataRefresh(),
+            market_refresh=DataRefresh(),
             freezes=BlockingFirstFreeze(),
             reviews=SharedReviews(),
             index=index,

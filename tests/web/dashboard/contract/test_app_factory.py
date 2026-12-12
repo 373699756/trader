@@ -29,57 +29,57 @@ def test_dashboard_uses_only_packaged_assets_and_fixed_long_groups() -> None:
 
     assert "?rev=" not in page
     assert 'id="long-panel-title">卡脖子行业<' in page
-    assert 'id="datePickerButton"' in page
-    assert 'id="dateCalendarGrid"' in page
+    assert 'id="date-picker-button"' in page
+    assert 'id="date-calendar-grid"' in page
     assert 'id="dateSelect"' not in page
     assert 'data-scope="future_growth"' in page
     assert 'data-scope="low_price_potential"' in page
     assert page.count("summary-item") == 4
     assert 'id="healthPanel"' not in page
-    assert 'id="healthBadge"' in page
-    assert 'id="errorDetailsButton"' in page
-    assert 'id="observationDrawer"' in page
+    assert 'id="health-badge"' in page
+    assert 'id="error-details-button"' in page
+    assert 'id="observation-drawer"' in page
     assert "数据状态" in page
-    assert 'id="inputQualityStatus"' in page
-    assert 'id="inputQualityMeta"' in page
-    assert 'id="inputQualityBlockers"' in page
-    assert 'id="inputQualityDegradations"' in page
-    assert 'id="inputQualityStages"' in page
-    assert 'id="inputQualityStrategy"' in page
-    assert 'id="inputQualityScoreTime"' in page
-    assert 'id="quoteTime" class="visually-hidden"' not in page
+    assert 'id="input-quality-status"' in page
+    assert 'id="input-quality-meta"' in page
+    assert 'id="input-quality-blockers"' in page
+    assert 'id="input-quality-degradations"' in page
+    assert 'id="input-quality-stages"' in page
+    assert 'id="input-quality-strategy"' in page
+    assert 'id="input-quality-score-time"' in page
+    assert 'id="quote-time" class="visually-hidden"' not in page
     assert 'id="dataStatusTopScores"' not in page
     assert 'id="dataReadinessStatus"' not in page
     assert 'id="headerFreeze"' not in page
     assert 'id="snapshotState"' not in page
-    assert 'id="quoteFreshness"' in page
+    assert 'id="quote-freshness"' in page
     assert 'id="quoteCoverageStatus"' not in page
     assert 'id="quoteCoverageMeta"' not in page
-    assert 'id="funnelStatus"' in page
+    assert 'id="funnel-status"' in page
     assert 'id="funnelScoreRange"' not in page
     runtime_start = page.index('class="runtime-strip"')
-    assert runtime_start < page.index('id="inputQualityStrategy"') < page.index('id="runtimeStatus"')
-    assert runtime_start < page.index('id="funnelMeta"') < page.index('id="runtimeStatus"')
-    data_status_start = page.index('id="inputQualityPanel"')
-    six_seat_start = page.index('id="sixSeatPanel"')
-    model_budget_start = page.index('id="budgetStatus"')
-    observation_start = page.index('id="observationDrawer"')
-    assert data_status_start < page.index('id="inputQualityStatus"') < model_budget_start
-    assert data_status_start < page.index('id="inputQualityMeta"') < model_budget_start
-    assert six_seat_start < page.index('id="sixSeatStatus"') < model_budget_start
-    assert six_seat_start < page.index('id="sixSeatMeta"') < model_budget_start
-    assert 'id="sixSeatTitle">六席状态</span>' in page
+    assert runtime_start < page.index('id="input-quality-strategy"') < page.index('id="runtime-status"')
+    assert runtime_start < page.index('id="funnel-meta"') < page.index('id="runtime-status"')
+    data_status_start = page.index('id="input-quality-panel"')
+    six_seat_start = page.index('id="six-seat-panel"')
+    model_budget_start = page.index('id="budget-status"')
+    observation_start = page.index('id="observation-drawer"')
+    assert data_status_start < page.index('id="input-quality-status"') < model_budget_start
+    assert data_status_start < page.index('id="input-quality-meta"') < model_budget_start
+    assert six_seat_start < page.index('id="six-seat-status"') < model_budget_start
+    assert six_seat_start < page.index('id="six-seat-meta"') < model_budget_start
+    assert 'id="six-seat-title">六席状态</span>' in page
     assert 'id="scoreRangePanel"' not in page
     assert 'id="scoreLeadersPanel"' not in page
-    assert 'id="outcomeSummary"' in page
+    assert 'id="outcome-summary"' in page
     assert model_budget_start < observation_start
     assert 'id="snapshotDate"' not in page
     assert 'id="snapshotStrategy"' not in page
     assert 'id="snapshotMeta"' not in page
     assert 'id="scoreTime"' not in page
     assert 'id="noticeText"' not in page
-    assert 'id="publicationStatus"' in page
-    assert 'id="publicationMeta"' in page
+    assert 'id="publication-status"' in page
+    assert 'id="publication-meta"' in page
     assert 'id="topScoresStatus"' not in page
     assert "<title>策略</title>" in page
     assert 'aria-label="策略"' in page
@@ -87,7 +87,7 @@ def test_dashboard_uses_only_packaged_assets_and_fixed_long_groups() -> None:
     assert "A股策略看板" not in page
     assert 'data-strategy="tomorrow">明天</button>' in page
     assert 'data-strategy="d25">D25</button>' in page
-    assert 'id="quoteSource">行情待确认</b>' in page
+    assert 'id="quote-source">行情待确认</b>' in page
     assert 'data-strategy="long">长期</button>' in page
     assert "今早</button>" not in page
     assert "明日</button>" not in page

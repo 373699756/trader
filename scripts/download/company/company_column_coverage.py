@@ -3,7 +3,7 @@
 import json
 from dataclasses import dataclass
 
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,7 +60,7 @@ def _identifier(value: str) -> str:
     return '"' + value.replace('"', '""') + '"'
 
 
-def ReadCompanyColumnCoverage(connection: SqliteConnection, codes: tuple[str, ...]) -> tuple[CompanyColumnCoverage, ...]:
+def ReadCompanyColumnCoverage(connection: SQLiteConnection, codes: tuple[str, ...]) -> tuple[CompanyColumnCoverage, ...]:
     """Count a stock once per column when any related row has a non-NULL value.
 
     The caller owns the read transaction so these counts can share the same

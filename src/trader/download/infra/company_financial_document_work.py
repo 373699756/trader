@@ -17,7 +17,7 @@ from trader.download.infra.company_financial_publication import (
     CompanyFinancialRevisionWindow, IsCompanyFinancialCorrectionForPeriod, IsCompanyFinancialOriginal,
 )
 from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,7 +81,7 @@ class CompanyFinancialDocumentWork:
 
     def next_material(
         self,
-        connection: SqliteConnection,
+        connection: SQLiteConnection,
         can_process: Callable[[Disclosure], bool],
     ) -> Disclosure | CompanyFinancialDirectoryLookup | None:
         if self._settled:

@@ -9,7 +9,7 @@ import threading
 import pytest
 
 from scripts.core.reporting import ReadJsonReports
-from tests.helpers.shared.configuration import RuntimeSettingsFixture, SqlitePolicyFixture
+from tests.helpers.shared.configuration import RuntimeSettingsFixture, SQLitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.history_training_due import HistoryTrainingExpectationFixture
 from tests.helpers.training.training_resources import TrainingResourceSettingsFixture, TrainingSampleSettingsFixture
@@ -87,10 +87,10 @@ def test_industry_failure_reports_separate_strategy_outcomes(
             cpu_budget=TrainingCpuBudget(2, settings=resources.cpu), fanout_settings=resources.fanout,
             sample_settings=TrainingSampleSettingsFixture(),
             paths=TrainingLocations(tmp_path / "history", tmp_path / "models", tmp_path / "samples", tmp_path / "db"),
-            sqlite_policy=SqlitePolicyFixture(), terminal_columns=180, strategy=strategy,
+            sqlite_policy=SQLitePolicyFixture(), terminal_columns=180, strategy=strategy,
             load_expectation=HistoryTrainingExpectationFixture,
             prepare_training=lambda request: SelectedTrainingAdapter(
-                request, sqlite_policy=SqlitePolicyFixture(), load_industry_snapshot=lambda _at: _CURRENT_INDUSTRY,
+                request, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _at: _CURRENT_INDUSTRY,
                 clock=lambda: _CURRENT_INDUSTRY.observed_at,
                 prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path),
                 train_tomorrow=lambda *args, **kwargs: pytest.fail("fixture should not start fitting"),
@@ -174,10 +174,10 @@ def test_selected_profiles_share_one_layout_and_report_brief_date_gaps_with_comp
             memory_admission=TrainingMemoryBudget(1024), cpu_budget=TrainingCpuBudget(2, settings=resources.cpu),
             fanout_settings=resources.fanout, sample_settings=TrainingSampleSettingsFixture(),
             paths=TrainingLocations(tmp_path / "history", tmp_path / "models", tmp_path / "samples", tmp_path / "maintenance.sqlite3"),
-            sqlite_policy=SqlitePolicyFixture(), terminal_columns=terminal_columns,
+            sqlite_policy=SQLitePolicyFixture(), terminal_columns=terminal_columns,
             load_expectation=HistoryTrainingExpectationFixture,
             prepare_training=lambda request: SelectedTrainingAdapter(
-                request, sqlite_policy=SqlitePolicyFixture(), load_industry_snapshot=lambda _at: _CURRENT_INDUSTRY,
+                request, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _at: _CURRENT_INDUSTRY,
                 clock=lambda: _CURRENT_INDUSTRY.observed_at, prediction_targets=CloseReturnResearchMode.BOTH_HEADS,
             ),
         )
@@ -289,9 +289,9 @@ def test_final_result_follows_shutdown_and_preserves_training_outcome(tmp_path, 
             report_output=TrainingReportOutput(json_output=True),
             cpu_budget=TrainingCpuBudget(2, settings=resources.cpu), fanout_settings=resources.fanout,
             sample_settings=TrainingSampleSettingsFixture(), paths=TrainingLocations(tmp_path / "history", tmp_path / "models", tmp_path / "samples", tmp_path / "maintenance.sqlite3"),
-            sqlite_policy=SqlitePolicyFixture(),
+            sqlite_policy=SQLitePolicyFixture(),
             load_expectation=HistoryTrainingExpectationFixture,
-            prepare_training=lambda request: SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SqlitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at),
+            prepare_training=lambda request: SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at),
         )
         reports = ReadJsonReports("".join(before_shutdown) + capsys.readouterr().out)
         summary = reports[-1]
@@ -371,9 +371,9 @@ def test_returned_run_keeps_training_status_when_progress_cleanup_fails(tmp_path
             report_output=TrainingReportOutput(json_output=True),
             cpu_budget=TrainingCpuBudget(2, settings=resources.cpu), fanout_settings=resources.fanout,
             sample_settings=TrainingSampleSettingsFixture(), paths=TrainingLocations(tmp_path / "history", tmp_path / "models", tmp_path / "samples", tmp_path / "maintenance.sqlite3"),
-            sqlite_policy=SqlitePolicyFixture(),
+            sqlite_policy=SQLitePolicyFixture(),
             load_expectation=HistoryTrainingExpectationFixture,
-            prepare_training=lambda request: SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SqlitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at),
+            prepare_training=lambda request: SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at),
         )
         reports = ReadJsonReports(capsys.readouterr().out)
         summary = reports[-1]

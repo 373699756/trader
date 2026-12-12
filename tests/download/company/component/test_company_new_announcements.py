@@ -18,7 +18,7 @@ from tests.helpers.download.company.announcement_material import (
 from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
 from tests.helpers.download.configuration import CompanySyncConfigurationFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.company_financial_producer import BuildCompanyFinancialRoundQuery
 from trader.download.application.company_sync import ResumeCompanySyncPendingStep, RunCompanySyncRound
 from trader.download.domain.company_evidence import BuildCompanyDocumentPolicies, CompanyDocumentExtraction, CompanyDocumentFailure, CompanyRatio, Disclosure, DisclosurePage, DisclosurePartition, StructuredCompanyPage, StructuredCompanyQuery
@@ -40,7 +40,7 @@ from trader.download.infra.terminal_progress import RenderProgress
 from trader.infra.http_contracts import HttpAttempt, HttpRequest, HttpResponse, HttpTimeout
 from trader.infra.http_transport import RequestsHttpTransport
 from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.infra.sqlite_connection import SqliteSession
+from trader.infra.sqlite_connection import SQLiteSession
 from trader.recommendation.domain.scoring.company import IsCompanyRiskEffective
 
 
@@ -58,10 +58,10 @@ def test_batched_announcement_inputs_keep_market_window_and_issuer_membership(tm
     shared = replace(old, identity="shared", codes=("600001", "600002"), published_at=cutoff, digest="a" * 64)
     unlock = replace(shared, identity="unlock-only", codes=("000001",), title=_UNLOCK_TITLE, digest="b" * 64)
     runtime.material.register_disclosures((shared, unlock))
-    with SqliteSession(runtime.material.path, sqlite_policy=SqlitePolicyFixture()) as raw:
+    with SQLiteSession(runtime.material.path, sqlite_policy=SQLitePolicyFixture()) as raw:
         raw.run("INSERT INTO coverage VALUES(?,?,?,?)", ("sse", (cutoff.date() - timedelta(days=365)).isoformat(),
             cutoff.date().isoformat(), cutoff.isoformat()))
-        with SqliteSession(runtime.facts.path, sqlite_policy=SqlitePolicyFixture()) as formal:
+        with SQLiteSession(runtime.facts.path, sqlite_policy=SQLitePolicyFixture()) as formal:
             coverage = ReadCompanyAnnouncementCoverage(raw, formal, codes, cutoff, runtime.facts.extraction_hash, lambda: None)
     assert [coverage[code].pending for code in codes] == [0, 1, 1]
     assert [coverage[code].directory_complete for code in codes] == [False, True, True]
@@ -79,10 +79,10 @@ def test_directory_closure_alone_publishes_window_and_preserves_unverified_initi
             financial_query=BuildCompanyFinancialRoundQuery(cutoff))
         return reader.read(SYNC_SCOPE.codes)[0]
 
-    with SqliteSession(runtime.material.path, sqlite_policy=SqlitePolicyFixture()) as raw:
+    with SQLiteSession(runtime.material.path, sqlite_policy=SQLitePolicyFixture()) as raw:
         raw.run("INSERT INTO coverage VALUES(?,?,?,?)", ("sse", start.isoformat(), (cutoff.date() - timedelta(days=1)).isoformat(), cutoff.isoformat()))
     assert prepare().announcement_coverage_end is None
-    with SqliteSession(runtime.material.path, sqlite_policy=SqlitePolicyFixture()) as raw:
+    with SQLiteSession(runtime.material.path, sqlite_policy=SQLitePolicyFixture()) as raw:
         raw.run("INSERT INTO coverage VALUES(?,?,?,?)", ("sse", cutoff.date().isoformat(), cutoff.date().isoformat(), cutoff.isoformat()))
     fact = prepare()
     assert (fact.announcement_coverage_start, fact.announcement_coverage_end) == (start, cutoff.date())
@@ -160,7 +160,7 @@ def test_unlock_admits_exact_issuer_event_without_completing_the_window(tmp_path
     fact, = reader.read(SYNC_SCOPE.codes)
     assert fact.pending_document_count == 0
     assert not fact.risk_events and not fact.positive_events and physical == []
-    with SqliteSession(runtime.facts.path) as formal:
+    with SQLiteSession(runtime.facts.path) as formal:
         valid = formal.run("SELECT source_key FROM company_input_receipt WHERE outcome='valid'").fetchall()
     if scenario == "prior_complete":
         assert not fact.unlock_schedule and not valid
@@ -179,7 +179,7 @@ def test_unlock_admits_exact_issuer_event_without_completing_the_window(tmp_path
     assert any((review.scope, review.reason_code, review.evidence_id) == ("unlock", "window_incomplete", "unlock") for review in fact.review_reasons)
     link, = reader.read_document_links(SYNC_SCOPE.codes).links
     assert link.link.evidence_id == "unlock" and link.link.body_checked
-    with SqliteSession(runtime.material.path) as connection:
+    with SQLiteSession(runtime.material.path) as connection:
         assert connection.run("SELECT scope,reason_code FROM company_material_dependencies").require_one()[:] == ("unlock", "window_incomplete")
     head = reader.publication_identity()
     runtime._read_document = lambda digest: pytest.fail("proved_unlock_original_must_not_be_read_again")
@@ -207,7 +207,7 @@ def test_retained_new_original_reaches_normal_formal_reader_without_a_source_bud
     assert any(event.risk_type is CompanyRiskType.OFFICIAL_INVESTIGATION for event in fact.risk_events)
     assert fact.financial is None and fact.financial_state.value == "unavailable"
     assert fact.announcement_state.value == "partial" and not result.business_complete and physical == []
-    with SqliteSession(runtime.facts.path) as connection:
+    with SQLiteSession(runtime.facts.path) as connection:
         assert connection.run("SELECT outcome FROM company_input_receipt WHERE source_key=? AND extraction_hash=?",
             (item.identity, runtime.facts.extraction_hash)).require_one()[0] == "valid"
 
@@ -238,7 +238,7 @@ def test_changed_risk_rules_recheck_selected_old_valid_body_once_even_when_still
     assert not fact.risk_events and any(review.evidence_id == "judicial" and review.reason_code == "conclusion_unverified"
         for review in fact.review_reasons)
     assert reads == [old[0].body_hash]
-    with SqliteSession(runtime.facts.path) as formal:
+    with SQLiteSession(runtime.facts.path) as formal:
         assert formal.run("SELECT COUNT(*) FROM company_input_receipt WHERE policy_id='earlier-rules' AND outcome='valid'").require_one()[0] == 2
         attempt = formal.run("SELECT source_key,body_hash,outcome,policy_id FROM company_input_receipt WHERE policy_id LIKE 'announcement_risk:%'").require_one()
         assert attempt[:] == ("judicial", old[0].body_hash, "field_attempted", "announcement_risk:" + CompanyFieldProofRulesHash().hex())
@@ -284,28 +284,28 @@ def test_issuer_risk_adoption_separates_local_time_from_fixed_cutoff_and_recover
     risk, = fact.risk_events
     assert risk.risk_level == 1 and risk.effective_at == notice.published_at
     assert fact.checked_at == cutoff and fact.published_at == formal_at
-    with SqliteSession(runtime.facts.path) as conn:
+    with SQLiteSession(runtime.facts.path) as conn:
         adoption, = conn.run("SELECT published_at FROM company_input_receipt WHERE policy_id GLOB 'formal_risk_adoption:*'").fetchall()
         assert RequireCompanyTime(adoption[0]) == formal_at
         receipt_times = {row[0]: RequireCompanyTime(row[1]) for row in conn.run(
             "SELECT outcome,published_at FROM company_input_receipt WHERE source_key='adoption' AND policy_id NOT GLOB 'formal_risk_adoption:*'")}
     assert receipt_times == ({"valid": cutoff - timedelta(hours=1), "field_attempted": cutoff} if old_valid else {"valid": cutoff})
-    with SqliteSession(runtime.material.path) as conn:
+    with SQLiteSession(runtime.material.path) as conn:
         assert conn.run("SELECT count(*) FROM company_input_receipt WHERE policy_id GLOB 'formal_risk_adoption:*'").require_one()[0] == 0
     head = reader.publication_identity()
     assert not prepare().changed_codes and head == reader.publication_identity() and not physical
-    with SqliteSession(runtime.facts.path) as conn:
+    with SQLiteSession(runtime.facts.path) as conn:
         scope = conn.run("SELECT substr(policy_id,length('formal_risk_adoption:')+1) FROM company_input_receipt WHERE policy_id GLOB 'formal_risk_adoption:*'").require_one()[0]
-    with SqliteSession(runtime.material.path) as conn:
+    with SQLiteSession(runtime.material.path) as conn:
         conn.run("UPDATE company_round_intent SET confirmed_content_hash=NULL WHERE scope=?", (scope,))
     assert runtime.normalized.recover_publication_seal() and reader.read(SYNC_SCOPE.codes)[0] == fact
     _assert_seeded_risk_keeps_original_visibility(runtime, fact, tmp_path_factory.mktemp("seeded-risk"))
-    with SqliteSession(runtime.facts.path) as conn:
+    with SQLiteSession(runtime.facts.path) as conn:
         conn.run("DELETE FROM company_input_receipt WHERE policy_id GLOB 'formal_risk_adoption:*'")
     runtime.facts.publish_file()
     with pytest.raises(ValueError, match="company_risk_adoption_confirmation_missing"):
         reader.read(SYNC_SCOPE.codes)
-    with SqliteSession(runtime.material.path) as conn:
+    with SQLiteSession(runtime.material.path) as conn:
         conn.run("UPDATE company_round_intent SET confirmed_content_hash=NULL WHERE scope=?", (scope,))
     with pytest.raises(ValueError, match="company_normalization_confirmation_changed"):
         runtime.normalized.recover_publication_seal()
@@ -317,8 +317,8 @@ def _assert_seeded_risk_keeps_original_visibility(runtime, fact, directory):
     from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
     from trader.infra.settings.data_paths import DataPaths
 
-    policy = SqlitePolicyFixture()
-    with SqliteSession(runtime.facts.path, sqlite_policy=policy) as formal:
+    policy = SQLitePolicyFixture()
+    with SQLiteSession(runtime.facts.path, sqlite_policy=policy) as formal:
         captured = ReadCompanyNormalizationBaseline(formal)
     witness, = captured.evidence_adoptions
     assert witness.published_at == fact.published_at
@@ -334,9 +334,9 @@ def _assert_seeded_risk_keeps_original_visibility(runtime, fact, directory):
         copy.normalized.seed(baseline)
         assert reader.publication_identity() == head
         for path, expected in ((copy.facts.path, (witness,)), (copy.material.path, ())):
-            with SqliteSession(path, sqlite_policy=policy) as conn:
+            with SQLiteSession(path, sqlite_policy=policy) as conn:
                 assert ReadCompanyEvidenceAdoptionWitnesses(conn) == expected
-        with SqliteSession(copy.material.path, sqlite_policy=policy) as conn:
+        with SQLiteSession(copy.material.path, sqlite_policy=policy) as conn:
             conn.run("UPDATE company_normalization_seed SET complete=0 WHERE singleton=1")
         copy.normalized.seed(baseline)
         assert reader.publication_identity() == head and reader.read(SYNC_SCOPE.codes) == (fact,)
@@ -380,7 +380,7 @@ def test_missing_or_other_issuer_header_cannot_publish_risk_or_valid_receipt(tmp
     fact, = reader.read(SYNC_SCOPE.codes)
     assert fact.risk_events == ()
     assert any(review.reason_code == "subject_unverified" for review in fact.review_reasons)
-    with SqliteSession(runtime.facts.path) as connection:
+    with SQLiteSession(runtime.facts.path) as connection:
         assert connection.run("SELECT COUNT(*) FROM company_input_receipt WHERE outcome='valid'").require_one()[0] == 0
 
 
@@ -401,7 +401,7 @@ def test_revised_directory_only_announcement_publishes_one_link_with_exact_recei
         assert link.record_hash == revision.digest and link.link.body_checked
     else:
         assert link == original_link
-    with SqliteSession(runtime.facts.path) as formal:
+    with SQLiteSession(runtime.facts.path) as formal:
         receipts = formal.run(
             "SELECT record_hash,outcome FROM company_input_receipt WHERE code=? AND source=? AND source_key=? AND extraction_hash=?",
             (link.code, link.source, link.link.evidence_id, runtime.facts.extraction_hash),
@@ -506,7 +506,7 @@ def test_more_than_one_local_batch_converges_without_skipping_retained_documents
     for number in range(17):
         CommitAnnouncement(runtime, _INVESTIGATION.replace("2026-001", f"2026-{number + 1:03}"), key=f"case-{number}")
     RunAnnouncementRound(runtime, transport)
-    with SqliteSession(runtime.facts.path) as connection:
+    with SQLiteSession(runtime.facts.path) as connection:
         assert connection.run("SELECT COUNT(*) FROM company_input_receipt WHERE outcome='valid'").require_one()[0] == 17
     assert reader.read(SYNC_SCOPE.codes)[0].pending_document_count == 0
 
@@ -551,7 +551,7 @@ def test_new_original_dispatch_uses_one_attempt_and_continues_after_parser_failu
         runtime.material.document_failure(item, policies.standard, prior, SYNC_SCOPE.cutoff, SYNC_SCOPE.cutoff + timedelta(days=1))
         runtime.inputs.complete_task(SYNC_SCOPE.identity, "new_announcement_document", CanonicalDigest((item, policies)), 0, CanonicalDigest(prior))
     producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, Source(), SYNC_SCOPE,
-        sqlite_policy=SqlitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash, configuration=config,
+        sqlite_policy=SQLitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash, configuration=config,
         policies=policies, wall_clock=lambda: SYNC_SCOPE.cutoff)
     producer.advance(SYNC_SCOPE, cancel_requested=lambda: False, deadline=100)
     state = producer.state(SYNC_SCOPE)
@@ -562,7 +562,7 @@ def test_new_original_dispatch_uses_one_attempt_and_continues_after_parser_failu
     error = {"parse_failure": "disclosure_document_text_empty", "ocr_low_quality": "disclosure_document_ocr_low_quality"}.get(scenario)
     assert result.failure == error
     assert ("announcement_document_failed" in result.gaps) == (error is not None)
-    with SqliteSession(runtime.material.path) as connection:
+    with SQLiteSession(runtime.material.path) as connection:
         row = connection.run("SELECT body_checked,body_retained FROM disclosures WHERE source_key='new'").require_one()
         assert tuple(row) == ((0, 0) if error else (1, 1))
         assert [row[0] for row in connection.run("SELECT failure FROM document_retries")] == ([error] if error else [])
@@ -595,7 +595,7 @@ def test_latest_announcements_cover_increment_fetch_current_and_preserve_year_cu
     historical = replace(current, identity="old-notice", published_at=scope.cutoff - timedelta(days=90))
     revised = replace(historical, identity="known-revised", digest="c" * 64)
     runtime.material.register_disclosures((historical, revised))
-    with SqliteSession(runtime.material.path, sqlite_policy=SqlitePolicyFixture()) as raw:
+    with SQLiteSession(runtime.material.path, sqlite_policy=SQLitePolicyFixture()) as raw:
         raw.run("""INSERT INTO company_material_dependencies SELECT id,?, ?,?,?, 'risk','risk_material_missing'
             FROM disclosures WHERE source_key=?""",
             (scope.codes[0], "b" * 64, b"x" * 32, runtime.facts.extraction_hash, revised.identity))
@@ -623,7 +623,7 @@ def test_latest_announcements_cover_increment_fetch_current_and_preserve_year_cu
 
     config = CompanySyncConfigurationFixture()
     def producer(latest):
-        return CompanyAnnouncementProducer(runtime.inputs, runtime.material, Source(), scope, sqlite_policy=SqlitePolicyFixture(),
+        return CompanyAnnouncementProducer(runtime.inputs, runtime.material, Source(), scope, sqlite_policy=SQLitePolicyFixture(),
             extraction_hash=runtime.facts.extraction_hash, configuration=config,
             policies=BuildCompanyDocumentPolicies(config, "ocr-test", text_identity="text-test"),
             wall_clock=lambda: scope.cutoff, latest_only=latest)
@@ -635,7 +635,7 @@ def test_latest_announcements_cover_increment_fetch_current_and_preserve_year_cu
     if prior_check:
         assert runtime.material.pending_partitions(unrelated) == ()
         assert runtime.material.pending_partitions(partition) == (partition,)
-        with SqliteSession(runtime.material.path) as raw:
+        with SQLiteSession(runtime.material.path) as raw:
             assert raw.run("SELECT checked_at FROM coverage WHERE market='sse' AND end_date=?",
                            (unrelated.end.isoformat(),)).require_one()[0] == older.isoformat()
     for _ in range(12):
@@ -654,7 +654,7 @@ def test_latest_announcements_cover_increment_fetch_current_and_preserve_year_cu
     assert covered == {first + timedelta(days=i) for i in range((today - first).days + 1)}
     following = replace(scope, cutoff=scope.cutoff + timedelta(days=3))
     # A subsequent historical reconciliation can replace the provisional coverage timestamp.
-    with SqliteSession(runtime.material.path, sqlite_policy=SqlitePolicyFixture()) as raw:
+    with SQLiteSession(runtime.material.path, sqlite_policy=SQLitePolicyFixture()) as raw:
         raw.run("UPDATE coverage SET checked_at=? WHERE market='sse' AND end_date=?",
                 ((scope.cutoff + timedelta(days=1)).isoformat(), today.isoformat()))
     assert runtime.inputs.freeze_latest_announcement_windows(following.identity, following.cutoff, ("sse",)) == (
@@ -686,7 +686,7 @@ def test_explicit_annual_backfill_after_latest_resumes_the_old_left_edge_page(tm
             return DisclosurePage((), 0, False)
 
     def producer(latest):
-        return CompanyAnnouncementProducer(runtime.inputs, material, Source(), scope, sqlite_policy=SqlitePolicyFixture(),
+        return CompanyAnnouncementProducer(runtime.inputs, material, Source(), scope, sqlite_policy=SQLitePolicyFixture(),
             extraction_hash=runtime.facts.extraction_hash, latest_only=latest)
     latest = producer(True)
     for _ in range(5):
@@ -700,7 +700,7 @@ def test_explicit_annual_backfill_after_latest_resumes_the_old_left_edge_page(tm
         if fetched[-1].start == edge.start:
             break
     assert fetched[-1] == replace(edge, page=2, expected_rows=2, received_rows=1)
-    with SqliteSession(material.path) as raw:
+    with SQLiteSession(material.path) as raw:
         assert raw.run("SELECT received_rows,is_complete FROM partitions WHERE market=? AND start_date=? AND end_date=?",
                        ("sse", edge.start.isoformat(), edge.end.isoformat())).require_one()[:] == (2, 1)
 
@@ -726,7 +726,7 @@ def test_raw_quota_rejection_reports_the_reservation_before_network_dispatch(tmp
 
     config = CompanySyncConfigurationFixture()
     producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, Source(), SYNC_SCOPE,
-        sqlite_policy=SqlitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash, configuration=config,
+        sqlite_policy=SQLitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash, configuration=config,
         policies=BuildCompanyDocumentPolicies(config, "ocr-test", text_identity="text-test"),
         wall_clock=lambda: SYNC_SCOPE.cutoff, observe_download=lambda event: progress.download(event, None))
     producer.advance(SYNC_SCOPE, cancel_requested=lambda: False, deadline=100)
@@ -778,7 +778,7 @@ def test_same_round_document_and_directory_cooldowns_keep_other_work_and_clear_r
     config = CompanySyncConfigurationFixture()
     policies = BuildCompanyDocumentPolicies(config, "ocr-test", text_identity="text-test")
     producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, Source(), scope,
-        sqlite_policy=SqlitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash, configuration=config,
+        sqlite_policy=SQLitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash, configuration=config,
         policies=policies, wall_clock=lambda: scope.cutoff + timedelta(seconds=clock[0]))
     def sleep(seconds):
         assert pages and downloads
@@ -787,7 +787,7 @@ def test_same_round_document_and_directory_cooldowns_keep_other_work_and_clear_r
     result = RunCompanySyncRound(runtime.journal, (producer,), scope, CompanySyncBudget(None, None, None, float("inf")),
         monotonic=lambda: clock[0], cancel_requested=lambda: False, sleeper=sleep, transient_retry_seconds=config.document_transient_retry_seconds)
     family, = result.families
-    with SqliteSession(runtime.material.path) as connection:
+    with SQLiteSession(runtime.material.path) as connection:
         checked = connection.run("SELECT body_checked FROM disclosures WHERE source_key=?", (item.identity,)).require_one()[0]
     if failure == "unavailable":
         assert downloads == [0] and clock[0] == 0 and not checked
@@ -862,7 +862,7 @@ def test_risk_and_observed_unlock_originals_share_turns_without_starving_directo
         runtime.material,
         Source(),
         scope,
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         extraction_hash=runtime.facts.extraction_hash,
         configuration=config,
         policies=policies,
@@ -875,7 +875,7 @@ def test_risk_and_observed_unlock_originals_share_turns_without_starving_directo
     assert producer.state(scope).identity == CanonicalDigest(first_partition)
     # A fresh producer must honor both the saved directory turn and the next document class.
     producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, Source(), scope,
-        sqlite_policy=SqlitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash,
+        sqlite_policy=SQLitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash,
         configuration=config, policies=policies, wall_clock=lambda: scope.cutoff)
     for _ in range(6 if with_unlock else 5):
         result = producer.advance(scope, cancel_requested=lambda: False, deadline=100)
@@ -895,7 +895,7 @@ def test_required_original_recovery_only_reads_its_distinct_frozen_issuers(tmp_p
     codes = ("600004", "600001", "600001") if has_frozen_dependency else ("600004",)
     for index, code in enumerate(codes):
         item = CommitAnnouncement(runtime, _INVESTIGATION, code=code, key=f"dependency-{index}")
-        with SqliteSession(runtime.material.path) as connection:
+        with SQLiteSession(runtime.material.path) as connection:
             connection.run("""INSERT INTO company_material_dependencies
                 SELECT id,?,record_hash,body_hash,?,'risk','conclusion_unverified' FROM disclosures WHERE source_key=?""",
                 (code, runtime.facts.extraction_hash, item.identity))
@@ -909,7 +909,7 @@ def test_required_original_recovery_only_reads_its_distinct_frozen_issuers(tmp_p
     monkeypatch.setattr(company_sync_producers, "ReadCompanyFieldRecovery", read_recovery)
     configuration = CompanySyncConfigurationFixture()
     producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, runtime._official_source, scope,
-        sqlite_policy=SqlitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash,
+        sqlite_policy=SQLitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash,
         current_codes=("600002",), configuration=configuration, wall_clock=lambda: scope.cutoff,
         policies=BuildCompanyDocumentPolicies(configuration, "ocr-test", text_identity="text-test"))
     assert producer._document(scope) is None
@@ -944,7 +944,7 @@ def test_supplemental_unlock_original_dispatch_requires_the_same_scope_issuer_ob
     policies = BuildCompanyDocumentPolicies(configuration, "ocr-test", text_identity="text-test")
     producer = CompanyAnnouncementProducer(
         runtime.inputs, runtime.material, Source(), scope,
-        sqlite_policy=SqlitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash,
+        sqlite_policy=SQLitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash,
         configuration=configuration, policies=policies, wall_clock=lambda: scope.cutoff,
     )
     producer.advance(scope, cancel_requested=lambda: False, deadline=100)
@@ -1003,7 +1003,7 @@ def test_latest_unlock_dispatch_reuses_cached_or_explicitly_dated_older_material
             return CompanyDocumentExtraction(_UNLOCK, "text", b"p" * 32, "test_text")
 
     config = CompanySyncConfigurationFixture()
-    producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, Source(), scope, sqlite_policy=SqlitePolicyFixture(),
+    producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, Source(), scope, sqlite_policy=SQLitePolicyFixture(),
         extraction_hash=runtime.facts.extraction_hash, configuration=config, policies=BuildCompanyDocumentPolicies(config, "ocr"),
         wall_clock=lambda: scope.cutoff, latest_only=True)
     for _ in range(8):
@@ -1026,7 +1026,7 @@ def test_directory_response_recovers_exact_unsettled_slot_without_fetch(
     scope = replace(SYNC_SCOPE, families=(CompanySyncFamily.ANNOUNCEMENTS,))
     runtime.initialize(scope.codes, scope.cutoff)
     journal = runtime.journal
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     config = CompanySyncConfigurationFixture()
     physical = []
 
@@ -1102,7 +1102,7 @@ def test_directory_response_recovers_exact_unsettled_slot_without_fetch(
     assert all(not gap.startswith("directory_response_recovered:") for gap in family.result.gaps)
     assert runtime.material.pending_partitions(partition) == ()
     assert restarted.directory_response(round_id) is None
-    with SqliteSession(restarted.path) as connection:
+    with SQLiteSession(restarted.path) as connection:
         assert tuple(connection.run("SELECT attempt,observed,status FROM company_sync_request").require_one()) == (1, 1, 200)
         if terminal:
             history = tuple(connection.run(
@@ -1154,7 +1154,7 @@ def test_verified_pdf_stream_recovers_original_slot_without_another_get(tmp_path
             document_limits=cfg.document_limits, extended_document_limits=cfg.extended_document_limits,
             raw_files=raw, text_reserve_bytes=128, ocr_reserve_bytes=128, retain_document_response=journal.retain_document_response)
         producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, source, scope,
-            sqlite_policy=SqlitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash, configuration=cfg,
+            sqlite_policy=SQLitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash, configuration=cfg,
             policies=policies, wall_clock=lambda: scope.cutoff)
         phase = CompanySyncPhaseState(CanonicalDigest((item, policies)), True)
         round_id = journal.begin(scope, (producer.plan,), max_source_calls=1)
@@ -1172,7 +1172,7 @@ def test_verified_pdf_stream_recovers_original_slot_without_another_get(tmp_path
             runtime.material.commit_document(item, CompanyDocumentExtraction(_INVESTIGATION, "text", hashlib.sha256(content).digest(), "test_text"),
                                              scope.cutoff)
             (raw.directory(item) / "download.part").unlink()
-        restarted = SQLiteCompanySyncRoundJournal(journal.path, sqlite_policy=SqlitePolicyFixture(),
+        restarted = SQLiteCompanySyncRoundJournal(journal.path, sqlite_policy=SQLitePolicyFixture(),
                                                    publication_identity=reader.publication_identity)
         RunCompanySyncRound(restarted, (producer,), scope, CompanySyncBudget(1, 1, 1, 10), monotonic=lambda: 0,
                             cancel_requested=lambda: False, recover_document=producer.recover_document)
@@ -1185,7 +1185,7 @@ def test_verified_pdf_stream_recovers_original_slot_without_another_get(tmp_path
         recovered = raw.local(item)
         assert (recovered.payload_hash if recovered else None) == (None if damage else hashlib.sha256(content).digest())
         if not rejected:
-            with SqliteSession(journal.path) as ledger:
+            with SQLiteSession(journal.path) as ledger:
                 assert tuple(ledger.run("SELECT observed,status FROM company_sync_request").require_one()) == (1, 206 if resumed else 200)
 
 
@@ -1240,7 +1240,7 @@ def test_old_observed_get_requires_an_independent_budgeted_matching_full_pdf(tmp
             document_download_timeout_seconds=1, document_parse_timeout_seconds=1, request_interval_seconds=0,
             document_limits=cfg.document_limits, extended_document_limits=cfg.extended_document_limits, raw_files=raw,
             text_reserve_bytes=128, ocr_reserve_bytes=128, retain_document_response=journal.retain_document_response)
-        producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, source, scope, sqlite_policy=SqlitePolicyFixture(),
+        producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, source, scope, sqlite_policy=SQLitePolicyFixture(),
             extraction_hash=runtime.facts.extraction_hash, configuration=cfg, policies=policies, wall_clock=lambda: clock[0])
         maximum = 1 if case == "budget" else 2 if case == "retry_budget" else 8
         round_id = journal.begin(scope, (producer.plan,), max_source_calls=maximum)
@@ -1304,7 +1304,7 @@ def test_observed_required_get_recovers_between_text_commit_and_reproof_registra
             runtime.facts.extraction_hash, body_hash, scope.cutoff, "valid")
         runtime.normalized.publish_prepared(scope.codes, reader.read(scope.codes), (), (receipt,), (), scope.cutoff,
             sources=((notice.identity, notice.source),), field_rules_hash=CompanyFieldProofRulesHash())
-    with SqliteSession(runtime.material.path) as collected:
+    with SQLiteSession(runtime.material.path) as collected:
         collected.run("""INSERT INTO company_material_dependencies SELECT id,?,record_hash,body_hash,?,'risk','conclusion_unverified'
             FROM disclosures WHERE source_key=?""", (notice.codes[0], runtime.facts.extraction_hash, notice.identity))
     cfg = CompanySyncConfigurationFixture()
@@ -1314,7 +1314,7 @@ def test_observed_required_get_recovers_between_text_commit_and_reproof_registra
         raw_files=CompanyRawFiles(tmp_path / "raw", capacity=cfg.raw_capacity_bytes, analysis_reserve=cfg.raw_analysis_reserve_bytes,
             free_reserve=1, maximum_document_bytes=cfg.extended_document_limits.max_bytes), text_reserve_bytes=128, ocr_reserve_bytes=128)
     producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, source, scope,
-        sqlite_policy=SqlitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash, configuration=cfg,
+        sqlite_policy=SQLitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash, configuration=cfg,
         policies=BuildCompanyDocumentPolicies(cfg, "ocr-test"), wall_clock=lambda: scope.cutoff)
     journal = runtime.journal
     round_id = journal.begin(scope, (producer.plan,), max_source_calls=1)
@@ -1350,7 +1350,7 @@ def test_new_original_dispatch_never_crosses_issuer_time_or_source_scope(tmp_pat
             pytest.fail("out_of_scope_original_must_not_be_selected")
 
     producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, Source(), SYNC_SCOPE,
-        sqlite_policy=SqlitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash, configuration=config,
+        sqlite_policy=SQLitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash, configuration=config,
         current_codes=() if guard == "ineligible" else SYNC_SCOPE.codes,
         policies=BuildCompanyDocumentPolicies(config, "ocr-test", text_identity="text-test"), wall_clock=lambda: SYNC_SCOPE.cutoff)
     producer.advance(SYNC_SCOPE, cancel_requested=lambda: False, deadline=100)

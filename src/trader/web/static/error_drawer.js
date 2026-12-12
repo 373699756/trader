@@ -3,7 +3,7 @@
 
   const { observationSummary } = window.TraderStatusHealth;
 
-  function createErrorDrawer(els, beforeOpen, onVisibilityChange) {
+  function createErrorDrawer(dom, beforeOpen, onVisibilityChange) {
     let issues = [];
     let context = [];
     let companySource = null;
@@ -12,37 +12,37 @@
       if (typeof onVisibilityChange === "function") onVisibilityChange();
     };
     const close = (restoreFocus) => {
-      const wasOpen = els.observationDrawer.classList.contains("is-open");
-      els.observationDrawer.classList.remove("is-open");
-      els.observationDrawer.setAttribute("aria-hidden", "true");
-      els.errorDetailsButton.setAttribute("aria-expanded", "false");
+      const wasOpen = dom.observationDrawer.classList.contains("is-open");
+      dom.observationDrawer.classList.remove("is-open");
+      dom.observationDrawer.setAttribute("aria-hidden", "true");
+      dom.errorDetailsButton.setAttribute("aria-expanded", "false");
       notify();
       if (wasOpen && restoreFocus && returnFocus && typeof returnFocus.focus === "function") returnFocus.focus();
       returnFocus = null;
     };
     const open = () => {
-      if (els.errorDetailsButton.disabled) return;
+      if (dom.errorDetailsButton.disabled) return;
       if (typeof beforeOpen === "function") beforeOpen();
       returnFocus = document.activeElement;
-      els.observationErrorContent.innerHTML = observationSummary(issues, context, companySource);
-      els.observationDrawer.classList.add("is-open");
-      els.observationDrawer.setAttribute("aria-hidden", "false");
-      els.errorDetailsButton.setAttribute("aria-expanded", "true");
+      dom.observationErrorContent.innerHTML = observationSummary(issues, context, companySource);
+      dom.observationDrawer.classList.add("is-open");
+      dom.observationDrawer.setAttribute("aria-hidden", "false");
+      dom.errorDetailsButton.setAttribute("aria-expanded", "true");
       notify();
-      els.observationDrawerClose.focus();
+      dom.observationDrawerClose.focus();
     };
-    els.errorDetailsButton.addEventListener("click", open);
-    els.observationDrawerClose.addEventListener("click", () => close(true));
-    els.observationErrorContent.addEventListener("click", copyRuntimeCode);
+    dom.errorDetailsButton.addEventListener("click", open);
+    dom.observationDrawerClose.addEventListener("click", () => close(true));
+    dom.observationErrorContent.addEventListener("click", copyRuntimeCode);
     return {
       close,
-      isOpen: () => els.observationDrawer.classList.contains("is-open"),
+      isOpen: () => dom.observationDrawer.classList.contains("is-open"),
       setIssues: (nextIssues, nextContext, nextCompanySource) => {
         companySource = nextCompanySource;
         issues = nextIssues;
         context = nextContext;
-        if (!els.observationDrawer.classList.contains("is-open")) return;
-        els.observationErrorContent.innerHTML = observationSummary(issues, context, companySource);
+        if (!dom.observationDrawer.classList.contains("is-open")) return;
+        dom.observationErrorContent.innerHTML = observationSummary(issues, context, companySource);
       },
     };
   }

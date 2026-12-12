@@ -7,7 +7,7 @@ import pytest
 
 from scripts.download.history.history_parquet import ParquetHistoryProjection
 from scripts.training.samples.training_read_comparison import PrepareTrainingHistory, TrainingRowsHash
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from trader.download.domain.history_revision import HistoryRevision
 from trader.download.infra.history_control_index import HistoryControlIndex
@@ -18,21 +18,21 @@ from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
 
 @pytest.fixture(scope="module")
 def history_root(tmp_path_factory):
-    return PrepareTrainingHistory(tmp_path_factory.mktemp("training-input"), size=4, sessions=64, sqlite_policy=SqlitePolicyFixture())
+    return PrepareTrainingHistory(tmp_path_factory.mktemp("training-input"), size=4, sessions=64, sqlite_policy=SQLitePolicyFixture())
 
 
 def _sqlite_rows(history):
-    return HistorySnapshotReader(history.root, sqlite_policy=SqlitePolicyFixture()).iter_training_rows(
+    return HistorySnapshotReader(history.root, sqlite_policy=SQLitePolicyFixture()).iter_training_rows(
         history.snapshot, history.calendar.open_dates, tuple(item.code for item in history.universe.securities),
         industry_snapshot=CurrentIndustrySnapshotFixture(tuple(item.code for item in history.universe.securities)),
     )
 
 
 def test_month_reuse_atomic_failure_and_unpublished_revision_isolation(history_root, tmp_path, monkeypatch):
-    first = LoadPublishedHistorySnapshot(history_root, sequence=1, sqlite_policy=SqlitePolicyFixture())
-    second = LoadPublishedHistorySnapshot(history_root, sequence=2, sqlite_policy=SqlitePolicyFixture())
+    first = LoadPublishedHistorySnapshot(history_root, sequence=1, sqlite_policy=SQLitePolicyFixture())
+    second = LoadPublishedHistorySnapshot(history_root, sequence=2, sqlite_policy=SQLitePolicyFixture())
     industry = CurrentIndustrySnapshotFixture(tuple(item.code for item in first.universe.securities))
-    projection = ParquetHistoryProjection(tmp_path, industry_snapshot=industry, sqlite_policy=SqlitePolicyFixture())
+    projection = ParquetHistoryProjection(tmp_path, industry_snapshot=industry, sqlite_policy=SQLitePolicyFixture())
     old = projection.publish(first)
     manifest = (tmp_path / "manifest.json").read_bytes()
     before = TrainingRowsHash(_sqlite_rows(first))
@@ -61,9 +61,9 @@ def test_month_reuse_atomic_failure_and_unpublished_revision_isolation(history_r
 def test_missing_price_and_zero_amount_keep_nulls_and_exact_float_values(history_root, tmp_path):
     # This case publishes a new revision. Keep the shared closed seed unchanged.
     history_root = copytree(history_root.parent, tmp_path / "writable") / history_root.name
-    history = LoadPublishedHistorySnapshot(history_root, sequence=2, sqlite_policy=SqlitePolicyFixture())
+    history = LoadPublishedHistorySnapshot(history_root, sequence=2, sqlite_policy=SQLitePolicyFixture())
     reference = history.snapshot.partitions[-1]
-    partition = HistoryPricePartition(history.root / reference.relative_path, reference.calendar_year, reference.calendar_month, sqlite_policy=SqlitePolicyFixture())
+    partition = HistoryPricePartition(history.root / reference.relative_path, reference.calendar_year, reference.calendar_month, sqlite_policy=SQLitePolicyFixture())
     day = history.calendar.open_dates[-1]
     original = partition.read_code("600000", day, day, snapshot_sequence=2)[0]
     missing = replace(original.cell, status="qfq_missing", qfq=None)
@@ -78,10 +78,10 @@ def test_missing_price_and_zero_amount_keep_nulls_and_exact_float_values(history
         HistoryRevision(4, "main", zero, False, "fixture", "fixture"),
     ))
     snapshot = replace(history.snapshot, sequence=4, partitions=(*history.snapshot.partitions[:-1], partition.seal(4)))
-    HistoryControlIndex(history.root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).publish_snapshot(snapshot)
-    updated = LoadPublishedHistorySnapshot(history.root, sequence=4, sqlite_policy=SqlitePolicyFixture())
+    HistoryControlIndex(history.root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).publish_snapshot(snapshot)
+    updated = LoadPublishedHistorySnapshot(history.root, sequence=4, sqlite_policy=SQLitePolicyFixture())
     industry = CurrentIndustrySnapshotFixture(tuple(item.code for item in updated.universe.securities))
-    projection = ParquetHistoryProjection(tmp_path, industry_snapshot=industry, sqlite_policy=SqlitePolicyFixture())
+    projection = ParquetHistoryProjection(tmp_path, industry_snapshot=industry, sqlite_policy=SQLitePolicyFixture())
     projection.publish(updated)
     rows = tuple(projection.iter_rows(updated, updated.calendar.open_dates))
     assert TrainingRowsHash(rows) == TrainingRowsHash(_sqlite_rows(updated))
@@ -91,13 +91,13 @@ def test_missing_price_and_zero_amount_keep_nulls_and_exact_float_values(history
 
 
 def test_industry_change_rejects_old_projection_and_rebuilds_every_month(history_root, tmp_path):
-    history = LoadPublishedHistorySnapshot(history_root, sequence=2, sqlite_policy=SqlitePolicyFixture())
+    history = LoadPublishedHistorySnapshot(history_root, sequence=2, sqlite_policy=SQLitePolicyFixture())
     codes = tuple(item.code for item in history.universe.securities)
     first = ParquetHistoryProjection(
-        tmp_path, industry_snapshot=CurrentIndustrySnapshotFixture(codes), sqlite_policy=SqlitePolicyFixture(),
+        tmp_path, industry_snapshot=CurrentIndustrySnapshotFixture(codes), sqlite_policy=SQLitePolicyFixture(),
     ).publish(history)
     current = CurrentIndustrySnapshotFixture(codes, sectors=(("C33", "金属制品业"),))
-    changed = ParquetHistoryProjection(tmp_path, industry_snapshot=current, sqlite_policy=SqlitePolicyFixture())
+    changed = ParquetHistoryProjection(tmp_path, industry_snapshot=current, sqlite_policy=SQLitePolicyFixture())
     with pytest.raises(ValueError, match="snapshot_mismatch"):
         tuple(changed.iter_rows(history, history.calendar.open_dates))
     second = changed.publish(history)

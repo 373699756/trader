@@ -9,15 +9,15 @@ from scripts.download.history import price_repair_audit
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture
 from tests.helpers.download.history.infra.history_sync import FakeSupplier, NOW
 from tests.helpers.download.history_fixtures import RunHistoryFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
 from trader.download.domain.published_history import ProjectHistoryCell
 from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_direct_prices import HistoryDirectPrices
-from trader.download.infra.history_sqlite_activity import HistorySqliteActivity
+from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
 from trader.download.infra.published_history_codec import EncodePublishedHistoryCell
 from trader.infra.sqlite_codec import EncodeDate
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 
 @pytest.mark.parametrize("changed", [True, False])
@@ -29,17 +29,17 @@ def test_repair_write_profile_keeps_source_and_measures_existing_replacement(
     configuration = HistorySyncConfigurationFixture(root, reference_root=root.parent / "reference", sessions=2,
                                                      reread_sessions=1)
     assert RunHistoryFixture(configuration, FakeSupplier(days), clock=lambda: NOW).state == "completed"
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     state = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=policy).load_published_state()
     prices = HistoryDirectPrices(root, state.snapshot.sequence, state.snapshot,
-                                 HistorySqliteActivity(lambda: None, lambda: False), sqlite_policy=policy)
+                                 HistorySQLiteActivity(lambda: None, lambda: False), sqlite_policy=policy)
     cells = tuple(ProjectHistoryCell(cell) for cell in prices.read("600001", days))
     if changed:
         cells = tuple(replace(cell, qfq=replace(cell.qfq, open_price=cell.qfq.open_price + 1,
                                              high_price=cell.qfq.high_price + 1,
                                              low_price=cell.qfq.low_price + 1,
                                              close_price=cell.qfq.close_price + 1)) for cell in cells)
-    with SqliteSession(root / "catalog.sqlite3", sqlite_policy=policy) as connection, SqliteTransaction(connection):
+    with SQLiteSession(root / "catalog.sqlite3", sqlite_policy=policy) as connection, SQLiteTransaction(connection):
         connection.run_many("INSERT INTO price_replacement VALUES(?,?,?,?,?,?)", (
             ("600001", EncodeDate(cell.trade_date), state.snapshot.sequence + 1, "main", "baostock", EncodePublishedHistoryCell(cell))
             for cell in cells

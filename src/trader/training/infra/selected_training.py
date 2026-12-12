@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.clock.utc import UtcNow
 from dataclasses import field
 
@@ -152,7 +152,7 @@ class _SelectedAttempts:
 @dataclass(frozen=True)
 class SelectedTrainingAdapter:
     request: SelectedTrainingRequest
-    sqlite_policy: SqliteIoPolicy = field(kw_only=True)
+    sqlite_policy: SQLiteIoPolicy = field(kw_only=True)
     load_industry_snapshot: Callable[[datetime], CurrentIndustrySnapshot] = field(kw_only=True)
     clock: Callable[[], datetime] = field(kw_only=True)
     train_tomorrow: TomorrowTrainer | None = field(default=None, kw_only=True)
@@ -435,7 +435,7 @@ class _TrainingTaskFactory:
     resources: ExitStack
     measurements: TrainingExecutionMeasurements
 
-    sqlite_policy: SqliteIoPolicy = field(kw_only=True)
+    sqlite_policy: SQLiteIoPolicy = field(kw_only=True)
     prediction_targets: PredictionTargets | CloseReturnResearchMode = field(kw_only=True)
     clock: Callable[[], datetime] = field(default=UtcNow, kw_only=True)
 

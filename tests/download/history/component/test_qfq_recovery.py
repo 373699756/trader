@@ -15,7 +15,7 @@ from tests.helpers.download.history.qfq_windows import (
     Supplier,
 )
 from tests.helpers.download.qfq import DAYS, PublishWindows, QFQ_CONFIGURATION, QFQ_TENCENT_OPTIONS, QfqWindowFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.update_qfq import UpdateQfqWindows
 from trader.download.domain.published_history import PublishedHistoryWindow
 from trader.download.domain.qfq_window import QfqUpdateResult, QfqWindowIncompleteError
@@ -23,7 +23,7 @@ from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
 from trader.download.infra.tencent_qfq_supplier import TencentQfqDependencies, TencentQfqSupplier
 from trader.infra.sqlite_codec import EncodeDate
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 
 def test_one_serial_fetch_fills_both_profiles_and_restart_skips_completed(tmp_path) -> None:
@@ -110,8 +110,8 @@ def test_tencent_decimal_zero_evidence_is_published_and_reused(tmp_path, session
     )
     logs = []
     updater = UpdateQfqWindows(
-        SQLiteQfqWindowCache((tmp_path) / "daily_window.sqlite3", "v2", sqlite_policy=SqlitePolicyFixture()),
-        SQLiteQfqWindowCache((tmp_path) / "daily_window.sqlite3", "v3", sqlite_policy=SqlitePolicyFixture()),
+        SQLiteQfqWindowCache((tmp_path) / "daily_window.sqlite3", "v2", sqlite_policy=SQLitePolicyFixture()),
+        SQLiteQfqWindowCache((tmp_path) / "daily_window.sqlite3", "v3", sqlite_policy=SQLitePolicyFixture()),
         supplier,
         lambda: False,
         lambda message: logs.append(PlainFeedback(message)),
@@ -148,8 +148,8 @@ def test_incomplete_supplier_gap_preserves_only_returned_pairs(tmp_path) -> None
     supplier.fetch_window = incomplete
     logs = []
     updater = UpdateQfqWindows(
-        SQLiteQfqWindowCache((tmp_path) / "daily_window.sqlite3", "v2", sqlite_policy=SqlitePolicyFixture()),
-        SQLiteQfqWindowCache((tmp_path) / "daily_window.sqlite3", "v3", sqlite_policy=SqlitePolicyFixture()),
+        SQLiteQfqWindowCache((tmp_path) / "daily_window.sqlite3", "v2", sqlite_policy=SQLitePolicyFixture()),
+        SQLiteQfqWindowCache((tmp_path) / "daily_window.sqlite3", "v3", sqlite_policy=SQLitePolicyFixture()),
         supplier,
         lambda: False,
         lambda message: logs.append(PlainFeedback(message)),
@@ -264,16 +264,16 @@ def test_same_day_without_checkpoint_only_rechecks_three_overlap_dates(tmp_path)
 def test_interrupted_between_profiles_does_not_advance_checkpoint_and_retry_repairs(tmp_path, monkeypatch) -> None:
     supplier = Supplier()
     updater = QfqUpdater(tmp_path, supplier)
-    from trader.infra.sqlite_connection import SqliteConnection
+    from trader.infra.sqlite_connection import SQLiteConnection
 
-    write = SqliteConnection.run
+    write = SQLiteConnection.run
 
     def fail(connection, sql, parameters=()):
         if sql.startswith("INSERT OR REPLACE INTO window_binding") and parameters[0] == "v3":
             raise RuntimeError("interrupted second profile")
         return write(connection, sql, parameters)
 
-    monkeypatch.setattr(SqliteConnection, "run", fail)
+    monkeypatch.setattr(SQLiteConnection, "run", fail)
     observed = datetime.combine(DAYS[-1], datetime.min.time(), tzinfo=SHANGHAI).replace(hour=16)
     result = updater.execute(observed)
     assert result.pending_codes == 1
@@ -281,16 +281,16 @@ def test_interrupted_between_profiles_does_not_advance_checkpoint_and_retry_repa
     assert not updater.v2.completed(DAYS[-1], "600001", source)
     assert updater.v2.read_code("600001").cells == ()
     assert updater.v3.read_code("600001").cells == ()
-    restarted = SQLiteQfqWindowCache(updater.v2.path, "v2", sqlite_policy=SqlitePolicyFixture())
+    restarted = SQLiteQfqWindowCache(updater.v2.path, "v2", sqlite_policy=SQLitePolicyFixture())
     restarted.verify_integrity()
     assert restarted.manifest() is None
     assert restarted.codes() == frozenset()
     assert restarted.source_identity("600001") is None
     assert restarted.inspect_windows(frozenset({"600001"})).states == ()
-    with SqliteSession(restarted.path) as connection:
+    with SQLiteSession(restarted.path) as connection:
         assert connection.run("PRAGMA user_version").require_one()[0] == 0
         assert connection.run("SELECT name FROM sqlite_master WHERE type='table'").fetchall() == []
-    monkeypatch.setattr(SqliteConnection, "run", write)
+    monkeypatch.setattr(SQLiteConnection, "run", write)
     result = updater.execute(observed)
     assert result.pending_codes == 0 and result.completed_codes == 1
     assert len(updater.v3.read_code("600001").cells) == 61
@@ -303,7 +303,7 @@ def test_source_migration_ignores_legacy_checkpoint_and_refetches_full_window(tm
     PublishWindows(updater.v2, (QfqWindowFixture(),), "history:seed")
     source = f"fixture:{supplier.load_qfq_context(DAYS[-1], 251).source_versions.content_hash}"
     # Even a valid same-day code checkpoint cannot relabel old-source rows.
-    with SqliteSession(updater.v2.path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(updater.v2.path) as connection, SQLiteTransaction(connection):
         connection.run("INSERT INTO window_completion VALUES(?,?,?)", ("600001", EncodeDate(DAYS[-1]), source))
     updater.v2.publish_file()
     result = updater.execute(datetime.combine(DAYS[-1], datetime.min.time(), tzinfo=SHANGHAI).replace(hour=16))

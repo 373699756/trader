@@ -157,7 +157,7 @@ def test_build_system_is_lazy_and_current_only(tmp_path, monkeypatch) -> None:
     assert system.research_trace is not None
     assert system.workers.quote_pool.status().workers == 4
     assert system.workers.quote_pool.is_running() is False
-    assert system.scheduler._dependencies.data._market.quotes.gateway._tencent._worker_pool is system.workers.quote_pool
+    assert system.scheduler._dependencies.market_refresh._market.quotes.gateway._tencent._worker_pool is system.workers.quote_pool
     assert not (tmp_path / "runtime" / "research").exists()
     assert system.long_runtime is not None
     assert isinstance(system.scheduler._research, ResearchRuntime)
@@ -274,14 +274,14 @@ def test_build_system_reads_the_same_history_owned_by_download(tmp_path, runtime
     from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
 
     system = BuildSystem(BuildBootstrapConfig(tmp_path), runtime_scope=runtime_scope)
-    native_data = system.scheduler._dependencies.data
-    assert isinstance(native_data, MarketInputCoordinator)
-    assert isinstance(native_data._market.history, PublishedHistoryCache)  # noqa: SLF001
-    assert system.input_preloader._profiles[0][0] is native_data._market.history  # noqa: SLF001
+    market_inputs = system.scheduler._dependencies.market_refresh
+    assert isinstance(market_inputs, MarketInputCoordinator)
+    assert isinstance(market_inputs._market.history, PublishedHistoryCache)  # noqa: SLF001
+    assert system.input_preloader._profiles[0][0] is market_inputs._market.history  # noqa: SLF001
     configuration = LoadHistorySyncConfiguration(system.settings.project_root, system.settings.data_paths)
-    assert native_data._market.history._history.publication._root == system.settings.data_paths.history  # noqa: SLF001
-    assert native_data._market.history._outcome_history.publication._root == configuration.history_root  # noqa: SLF001
-    assert native_data._market.history._history.publication._verification_cache.directory == tmp_path / "runtime" / "sqlite-verification"
+    assert market_inputs._market.history._history.publication._root == system.settings.data_paths.history  # noqa: SLF001
+    assert market_inputs._market.history._outcome_history.publication._root == configuration.history_root  # noqa: SLF001
+    assert market_inputs._market.history._history.publication._verification_cache.directory == tmp_path / "runtime" / "sqlite-verification"
     assert not (tmp_path / "runtime").exists()
 
 

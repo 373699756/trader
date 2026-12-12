@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import calendar
 import heapq
@@ -36,8 +36,8 @@ from trader.download.infra.history_reference_index import (
     ReadBoundHistoryReference,
     ReferenceFileStamp,
 )
-from trader.infra.sqlite_publication import SqlitePublicationError, VerifiedSqlitePublication, VerifySqliteFile
-from trader.infra.sqlite_verification_cache import SqliteVerificationCache
+from trader.infra.sqlite_publication import SqlitePublicationError, VerifiedSQLitePublication, VerifySQLiteFile
+from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
 
 _CODE = re.compile(r"^[0-9]{6}$")
 
@@ -49,7 +49,7 @@ class HistorySnapshotReadError(RuntimeError):
 @dataclass(frozen=True, slots=True)
 class _VerifiedPartition:
     reference: HistorySnapshotPartition
-    identity: VerifiedSqlitePublication
+    identity: VerifiedSQLitePublication
     partition: HistoryPricePartition
 
 
@@ -110,12 +110,12 @@ class _ReferenceVersion:
 
 
 class HistorySnapshotReader:
-    def __init__(self, root: Path, *, sqlite_policy: SqliteIoPolicy, verification_cache: SqliteVerificationCache | None = None) -> None:
+    def __init__(self, root: Path, *, sqlite_policy: SQLiteIoPolicy, verification_cache: SQLiteVerificationCache | None = None) -> None:
         self._sqlite_policy = sqlite_policy
         self._verification_cache = verification_cache
         self._root = root
         self._verified: dict[tuple[str, int], _VerifiedPartition] = {}
-        self._file_verifications: dict[str, VerifiedSqlitePublication] = {}
+        self._file_verifications: dict[str, VerifiedSQLitePublication] = {}
         self._verification_lock = threading.Lock()
         self._references: dict[str, _ReferenceVersion] = {}
 
@@ -570,7 +570,7 @@ class HistorySnapshotReader:
         with self._verification_lock:
             try:
                 previous = self._file_verifications.get(reference.relative_path)
-                identity = VerifySqliteFile(
+                identity = VerifySQLiteFile(
                     path,
                     sqlite_policy=self._sqlite_policy,
                     previous=previous,

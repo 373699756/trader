@@ -10,13 +10,13 @@ from pathlib import Path
 
 import pytest
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.baostock_daily import BaoStockDailyCell, BaoStockDailySide
 from trader.download.domain.history_revision import HistoryRevision
 from trader.download.infra.history_prices import HistoryPricePartition, HistoryPricePartitionError
-from trader.download.infra.history_sqlite_activity import HistorySqliteActivity
+from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
 from trader.infra.sqlite_codec import EncodeDate
-from trader.infra.sqlite_connection import SqliteConnection, SqliteParameters, SqliteResult
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteParameters, SQLiteResult
 
 
 def _revision(day: date, sequence: int, close: float, code: str = "600001") -> HistoryRevision:
@@ -29,7 +29,7 @@ def _revision(day: date, sequence: int, close: float, code: str = "600001") -> H
 
 
 def _prices(path: Path) -> HistoryPricePartition:
-    writer = HistoryPricePartition(path, 2026, 1, sqlite_policy=SqlitePolicyFixture())
+    writer = HistoryPricePartition(path, 2026, 1, sqlite_policy=SQLitePolicyFixture())
     writer.initialize()
     writer.save_revisions(tuple(_revision(date(2026, month, 10), 1, 10.0 + month) for month in (1, 2, 7, 12)))
     writer.save_revisions((
@@ -77,7 +77,7 @@ def test_default_statistics_remain_single_range_and_candidate_omits_intervening_
     path = tmp_path / "prices_2026.sqlite3"
     _prices(path)
     statements: list[str] = []
-    reader = HistoryPricePartition(path, 2026, 1, statement_trace=statements.append, sqlite_policy=SqlitePolicyFixture())
+    reader = HistoryPricePartition(path, 2026, 1, statement_trace=statements.append, sqlite_policy=SQLitePolicyFixture())
     reader.seal_months((1, 2, 12), 3)
     assert sum("COUNT(DISTINCT code)" in statement for statement in statements) == 1
     statements.clear()
@@ -98,14 +98,14 @@ def test_statistics_failure_after_preparation_never_publishes_new_receipt(
     if existing_receipt:
         writer.seal_months((1, 12), 3)
     previous = receipt.read_bytes() if existing_receipt else None
-    run = SqliteConnection.run
+    run = SQLiteConnection.run
 
-    def fail_statistics(connection: SqliteConnection, sql: str, parameters: SqliteParameters = ()) -> SqliteResult:
+    def fail_statistics(connection: SQLiteConnection, sql: str, parameters: SQLiteParameters = ()) -> SQLiteResult:
         if "COUNT(DISTINCT code)" in sql:
             raise sqlite3.OperationalError("injected statistics failure")
         return run(connection, sql, parameters)
 
-    monkeypatch.setattr(SqliteConnection, "run", fail_statistics)
+    monkeypatch.setattr(SQLiteConnection, "run", fail_statistics)
     with pytest.raises(HistoryPricePartitionError, match="publication failed"):
         writer.seal_months((1, 12), 3, exact_month_ranges=True, fingerprint_before_statistics=True)
     assert (receipt.read_bytes() if receipt.exists() else None) == previous
@@ -122,18 +122,18 @@ def test_cancellation_after_statistics_cannot_publish_prepared_fingerprint(
         writer.seal_months((1, 12), 3)
     previous = receipt.read_bytes() if existing_receipt else None
     cancelled = False
-    activity = HistorySqliteActivity(lambda: None, lambda: cancelled)
-    reader = HistoryPricePartition(path, 2026, 1, activity=activity, sqlite_policy=SqlitePolicyFixture())
-    run = SqliteConnection.run
+    activity = HistorySQLiteActivity(lambda: None, lambda: cancelled)
+    reader = HistoryPricePartition(path, 2026, 1, activity=activity, sqlite_policy=SQLitePolicyFixture())
+    run = SQLiteConnection.run
 
-    def cancel_statistics(connection: SqliteConnection, sql: str, parameters: SqliteParameters = ()) -> SqliteResult:
+    def cancel_statistics(connection: SQLiteConnection, sql: str, parameters: SQLiteParameters = ()) -> SQLiteResult:
         nonlocal cancelled
         result = run(connection, sql, parameters)
         if "COUNT(DISTINCT code)" in sql:
             cancelled = True
         return result
 
-    monkeypatch.setattr(SqliteConnection, "run", cancel_statistics)
+    monkeypatch.setattr(SQLiteConnection, "run", cancel_statistics)
     with pytest.raises(KeyboardInterrupt):
         reader.seal_months((1, 12), 3, fingerprint_before_statistics=True)
     assert (receipt.read_bytes() if receipt.exists() else None) == previous

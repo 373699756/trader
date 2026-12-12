@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import json
 from hashlib import sha256
@@ -12,7 +12,7 @@ import pytest
 
 from tests.helpers.recommendation.publication.freeze_identity import NOW, BuildScoredFreeze
 from tests.helpers.recommendation.publication.freeze_queries import BuildHistoryFreeze
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.recommendation.domain.publication.freeze_identity import (
     CommittedFreezeRecord,
     FormalScoredFreeze,
@@ -56,11 +56,11 @@ class _Freezes:
 
 
 def _index(tmp_path: Path, record: CommittedFreezeRecord | None = None):
-    return SQLiteOutcomeEvidenceIndex(tmp_path, _Freezes(record), sqlite_policy=SqlitePolicyFixture())
+    return SQLiteOutcomeEvidenceIndex(tmp_path, _Freezes(record), sqlite_policy=SQLitePolicyFixture())
 
 
 def test_repeat_summary_reuses_verified_seats_and_sees_another_writers_publication(tmp_path, monkeypatch):
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     path = tmp_path / "freezes.sqlite3"
     writer = SQLiteFreezeRecords(path, sqlite_policy=policy)
     writer.initialize()
@@ -250,7 +250,7 @@ def test_retryable_outcome_cannot_occupy_immutable_horizon(tmp_path: Path) -> No
 
     assert not (tmp_path / "outcomes.sqlite3").exists()
     index.save_recommendation_outcomes((_outcome(),))
-    with SqliteSession(tmp_path / "outcomes.sqlite3") as connection:
+    with SQLiteSession(tmp_path / "outcomes.sqlite3") as connection:
         assert connection.run("SELECT status FROM recommendation_outcomes").require_one()[0] == "complete"
 
 
@@ -277,7 +277,7 @@ def test_existing_unknown_outcome_keeps_its_immutable_horizon(tmp_path: Path, mo
         previous_policy.setattr(RecommendationOutcome, "is_retryable", property(lambda self: False))
         index.save_recommendation_outcomes((unknown,))
     database = tmp_path / "outcomes.sqlite3"
-    with SqliteSession(database) as connection:
+    with SQLiteSession(database) as connection:
         before = tuple(connection.run("SELECT record_hash,record_bytes FROM recommendation_outcomes").require_one())
 
     assert unknown.is_retryable
@@ -286,7 +286,7 @@ def test_existing_unknown_outcome_keeps_its_immutable_horizon(tmp_path: Path, mo
     with pytest.raises(OutcomeEvidenceConflictError, match="recommendation outcome"):
         index.save_recommendation_outcomes((_outcome(snapshot_id=formal.version),))
 
-    with SqliteSession(database) as connection:
+    with SQLiteSession(database) as connection:
         after = tuple(connection.run("SELECT record_hash,record_bytes FROM recommendation_outcomes").require_one())
     assert after == before
     assert index._freezes.record is formal
@@ -298,7 +298,7 @@ def test_outcome_schema_and_payload_are_durable(tmp_path: Path) -> None:
     index.save_recommendation_outcomes((_outcome(),))
 
     database = tmp_path / "outcomes.sqlite3"
-    with SqliteSession(database) as connection, SqliteTransaction(connection):
+    with SQLiteSession(database) as connection, SQLiteTransaction(connection):
         row = connection.run("SELECT status, record_hash, record_bytes FROM recommendation_outcomes").fetchone()
 
     assert row is not None
@@ -314,7 +314,7 @@ def test_outcome_schema_and_payload_are_durable(tmp_path: Path) -> None:
     assert "anchor_price" not in payload
     assert "minimum_low" not in payload
     assert "end_close" not in payload
-    status = SQLiteOutcomeEvidenceIndex.inspect_status(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    status = SQLiteOutcomeEvidenceIndex.inspect_status(tmp_path, sqlite_policy=SQLitePolicyFixture())
     assert status.initialized is True
     assert status.recommendation_outcomes == 1
     assert status.complete_outcomes == 1
@@ -333,7 +333,7 @@ def test_complete_return_without_atr_risk_label_remains_durable_and_counted(tmp_
     index.save_recommendation_outcomes((outcome,))
 
     database = tmp_path / "outcomes.sqlite3"
-    with SqliteSession(database) as connection, SqliteTransaction(connection):
+    with SQLiteSession(database) as connection, SQLiteTransaction(connection):
         row = connection.run("SELECT status, record_bytes FROM recommendation_outcomes").fetchone()
     assert row is not None
     payload = json.loads(row[1])
@@ -342,11 +342,11 @@ def test_complete_return_without_atr_risk_label_remains_durable_and_counted(tmp_
     assert payload["mae_atr"] is None
     assert payload["severe_drawdown"] is None
     assert payload["quality_reason"] == "atr20_unavailable"
-    assert SQLiteOutcomeEvidenceIndex.inspect_status(tmp_path, sqlite_policy=SqlitePolicyFixture()).complete_outcomes == 1
+    assert SQLiteOutcomeEvidenceIndex.inspect_status(tmp_path, sqlite_policy=SQLitePolicyFixture()).complete_outcomes == 1
 
 
 def test_outcome_status_inspection_is_read_only_for_missing_database(tmp_path: Path) -> None:
-    status = SQLiteOutcomeEvidenceIndex.inspect_status(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    status = SQLiteOutcomeEvidenceIndex.inspect_status(tmp_path, sqlite_policy=SQLitePolicyFixture())
 
     assert status.initialized is False
     assert status.benchmark_returns == 0
@@ -357,7 +357,7 @@ def test_benchmark_read_rejects_tampered_columns(tmp_path: Path) -> None:
     index = _index(tmp_path)
     index.record_benchmark_return(BenchmarkReturn("2026-07-21", 0.6), observed_at=NOW)
     database = tmp_path / "outcomes.sqlite3"
-    with SqliteSession(database) as connection, SqliteTransaction(connection):
+    with SQLiteSession(database) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE benchmark_returns SET return_pct = 9.9")
 
     with pytest.raises(OutcomeEvidenceConflictError, match="benchmark return"):
@@ -395,7 +395,7 @@ def test_daily_benchmark_read_rejects_corruption_without_rewriting(tmp_path, mut
     evidence = _index(tmp_path)
     evidence.record_benchmark_return(BenchmarkReturn("2026-07-21", 0.6), observed_at=NOW)
     database = tmp_path / "outcomes.sqlite3"
-    with SqliteSession(database) as connection, SqliteTransaction(connection):
+    with SQLiteSession(database) as connection, SQLiteTransaction(connection):
         connection.run(mutation)
     before = database.read_bytes()
     with pytest.raises(OutcomeEvidenceConflictError, match="benchmark return"):

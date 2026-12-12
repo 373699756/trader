@@ -20,7 +20,7 @@ from trader.download.infra.company_field_recovery import (
     RegisterCompanyMaterialDependencies,
 )
 from trader.download.infra.company_raw_files import CompanyRawFiles
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 
 NOW = fixtures.NOW
 _DETAIL = "相关事项仍在核实，具体签署主体及后续安排请以正式文件为准，相关资料并未作出进一步说明。"
@@ -58,22 +58,22 @@ def _facts(index):
 
 
 def _dependencies(index):
-    with SqliteSession(index.path) as connection:
+    with SQLiteSession(index.path) as connection:
         return ReadRequiredCompanyMaterialDependencies(connection, index._facts.extraction_hash)
 
 
 def _publish_formal_fact(index, fact):
     formal_index = SQLiteCompanyFactsIndexFixture(index.facts_path)
-    with SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.facts_path) as formal:
         parent = ReadCompanyPublicationIdentity(formal)
     from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash,PrepareCompanyFieldResults
-    with SqliteSession(index.path) as raw,SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.path) as raw,SQLiteSession(index.facts_path) as formal:
         prepared = PrepareCompanyFieldResults(raw,formal,fact,(),observed_at=NOW+timedelta(minutes=1),
             extraction_hash=formal_index.extraction_hash,event_policy=index._event_policy,
             read_document=index._documents.read,revalidate=True)
     formal_index.publish((fact,), {"reviewed": "cninfo"}, parent, NOW + timedelta(minutes=1),
         field_results=prepared.results,receipts=prepared.receipts,field_rules_hash=CompanyFieldProofRulesHash())
-    with SqliteSession(index.path) as collected, SqliteSession(index.facts_path) as formal, SqliteTransaction(collected):
+    with SQLiteSession(index.path) as collected, SQLiteSession(index.facts_path) as formal, SQLiteTransaction(collected):
         RegisterCompanyMaterialDependencies(collected, formal, (fact,), formal_index.extraction_hash)
 
 
@@ -88,7 +88,7 @@ def test_review_only_material_survives_publish_resume_and_capacity_backpressure(
     assert len(_dependencies(index)) == 1
     assert local.path.is_file()
     assert tuple((tmp_path / "text").rglob("*.gz"))
-    with SqliteSession(index.path) as collected:
+    with SQLiteSession(index.path) as collected:
         assert collected.run("SELECT COUNT(*) FROM company_field_repairs").require_one()[0] == 0
     with pytest.raises(RuntimeError, match="company_raw_capacity_exhausted"), raw.reserve(raw.directory(item), raw.capacity):
         pytest.fail("capacity failure must apply backpressure")
@@ -107,7 +107,7 @@ def test_review_dependency_is_reconstructed_after_formal_commit_collection_rollb
     local = _stage(index, raw, item, _DETAIL)
     index.publish(item.codes, NOW)
     expected = _dependencies(index)
-    with SqliteSession(index.path) as collected, SqliteTransaction(collected):
+    with SQLiteSession(index.path) as collected, SQLiteTransaction(collected):
         collected.run("DELETE FROM company_material_dependencies")
     restarted, _raw = _index(tmp_path)
     restarted.validate_material()
@@ -121,7 +121,7 @@ def test_legacy_missing_review_material_is_reported_without_reopening_valid_docu
     item = fixtures.DisclosureFixture("reviewed", "关于签订重大合同的公告")
     _stage(index, raw, item, _DETAIL)
     index.publish(item.codes, NOW)
-    with SqliteSession(index.path) as collected, SqliteTransaction(collected):
+    with SQLiteSession(index.path) as collected, SQLiteTransaction(collected):
         collected.run("DELETE FROM company_material_dependencies")
         collected.run("UPDATE disclosures SET body_retained=0")
     index._documents.release(frozenset())
@@ -139,7 +139,7 @@ def test_first_dependency_projection_recovers_original_receipt_after_missing_tex
     original = _stage(index, raw, item, _DETAIL)
     index.publish(item.codes, NOW)
     original_hash = _dependencies(index)[0].body_hash
-    with SqliteSession(index.path) as collected, SqliteTransaction(collected):
+    with SQLiteSession(index.path) as collected, SQLiteTransaction(collected):
         collected.run("DELETE FROM company_material_dependencies")
     index._documents.release(frozenset())
     restarted, _raw = _index(tmp_path)
@@ -148,7 +148,7 @@ def test_first_dependency_projection_recovers_original_receipt_after_missing_tex
     required = _dependencies(restarted)[0]
     assert required.body_hash == original_hash and required.current_body_hash is None
     assert not required.is_current_version and original.path.is_file()
-    with SqliteSession(index.path) as collected:
+    with SQLiteSession(index.path) as collected:
         assert tuple(collected.run("SELECT body_retained,body_hash FROM disclosures").require_one()) == (0, None)
 
 
@@ -161,9 +161,9 @@ def test_review_dependency_requires_exact_current_valid_receipt(tmp_path, column
     _stage(index, raw, item, _DETAIL)
     index.publish(item.codes, NOW)
     facts = _facts(index)
-    with SqliteSession(index.path) as collected, SqliteSession(index.facts_path) as formal, SqliteTransaction(collected):
+    with SQLiteSession(index.path) as collected, SQLiteSession(index.facts_path) as formal, SQLiteTransaction(collected):
         collected.run("DELETE FROM company_material_dependencies")
-        with SqliteTransaction(formal):
+        with SQLiteTransaction(formal):
             formal.run(f"UPDATE company_input_receipt SET {column}=? WHERE outcome='valid'", (value,))
         RegisterCompanyMaterialDependencies(collected, formal, (facts,), index._facts.extraction_hash)
     assert _dependencies(index) == ()
@@ -213,7 +213,7 @@ def test_record_revision_preserves_original_needed_material_until_new_verified_r
     restarted.validate_material()
     restarted.prepare_and_publish(item.codes, NOW + timedelta(minutes=1))
     assert original.path.is_file() and original_text.is_file()
-    with SqliteSession(index.path) as collected:
+    with SQLiteSession(index.path) as collected:
         assert tuple(collected.run("SELECT record_hash,body_checked FROM disclosures").require_one()) == (revised.digest,0)
     current = _stage(restarted, raw, revised, "公司全资子公司甲公司已签订正式合同。合同金额人民币2亿元。" + _DETAIL)
     restarted.publish(item.codes, NOW)
@@ -232,14 +232,14 @@ def test_first_projection_before_cleanup_preserves_old_record_material_after_dir
     revised = replace(item, digest="new-directory-record")
     partition = DisclosurePartition("sse", revised.published_at.date(), revised.published_at.date())
     index.commit_page(partition, DisclosurePage((revised,), 1, False), NOW)
-    with SqliteSession(index.path) as collected, SqliteTransaction(collected):
+    with SQLiteSession(index.path) as collected, SQLiteTransaction(collected):
         collected.run("DELETE FROM company_material_dependencies")
     restarted, _raw = _index(tmp_path)
     required = _dependencies(restarted)[0]
     assert required.record_hash == item.digest and required.body_hash == old_body
     assert required.current_record_hash == revised.digest and required.current_body_hash is None
     assert not required.is_current_version and original.path.is_file() and old_text.is_file()
-    with SqliteSession(restarted.path) as collected:
+    with SQLiteSession(restarted.path) as collected:
         assert tuple(collected.run("SELECT body_checked,body_retained,body_hash FROM disclosures").require_one()) == (0, 0, None)
 
 
@@ -250,7 +250,7 @@ def test_body_revision_keeps_original_provenance_without_upgrading_its_receipt(t
     index.publish(item.codes, NOW)
     dependency = _dependencies(index)[0]
     original_text = index._documents._path(dependency.body_hash)
-    with SqliteSession(index.path) as collected, SqliteTransaction(collected):
+    with SQLiteSession(index.path) as collected, SQLiteTransaction(collected):
         collected.run("UPDATE disclosures SET body_checked=0")
     assert index.commit_document(item, fixtures.DocumentExtraction(_DETAIL + "本次重新核对正文，仍须核实实际签署主体。"), NOW)
     index.clean_material(NOW)
@@ -258,7 +258,7 @@ def test_body_revision_keeps_original_provenance_without_upgrading_its_receipt(t
     assert required.body_hash == dependency.body_hash
     assert required.current_body_hash != required.body_hash and not required.is_current_version
     assert original.path.is_file() and original_text.is_file()
-    with SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.facts_path) as formal:
         assert formal.run("SELECT body_hash FROM company_input_receipt WHERE outcome='valid'").require_one()[0] == dependency.body_hash
 
 
@@ -284,7 +284,7 @@ def test_reparse_without_candidate_removes_only_current_record_and_extraction_ca
     item = fixtures.DisclosureFixture("reviewed", "关于签订重大合同的公告")
     _stage(index, raw, item, "本公司已签订正式合同。合同金额人民币2亿元（不含税）。" + _DETAIL)
     other_hash = b"x" * 32
-    with SqliteSession(index.path) as collected, SqliteTransaction(collected):
+    with SQLiteSession(index.path) as collected, SQLiteTransaction(collected):
         assert collected.run("SELECT COUNT(*) FROM document_link_candidates").require_one()[0] == 1
         collected.run(
             "INSERT INTO document_link_candidates SELECT source,source_key,record_hash,?,payload FROM document_link_candidates",
@@ -292,7 +292,7 @@ def test_reparse_without_candidate_removes_only_current_record_and_extraction_ca
         )
         collected.run("UPDATE disclosures SET body_checked=0")
     assert index.commit_document(item, fixtures.DocumentExtraction("公司全资子公司甲公司已签订正式合同。合同金额人民币2亿元。" + _DETAIL), NOW)
-    with SqliteSession(index.path) as collected:
+    with SQLiteSession(index.path) as collected:
         assert tuple(row[0] for row in collected.run("SELECT extraction_hash FROM document_link_candidates")) == (other_hash,)
 
 
@@ -304,7 +304,7 @@ def test_unsafe_retained_material_stops_recovery_without_deleting_evidence(tmp_p
     item = fixtures.DisclosureFixture("reviewed", "关于签订重大合同的公告")
     original = _stage(index, raw, item, _DETAIL)
     index.publish(item.codes, NOW)
-    with SqliteSession(index.path) as collected:
+    with SQLiteSession(index.path) as collected:
         before = tuple(collected.run("SELECT body_checked,body_retained,body_hash FROM disclosures").require_one())
         extraction = tuple(collected.run("SELECT * FROM document_extractions").require_one())
     material = index._documents._path(before[2])
@@ -328,7 +328,7 @@ def test_unsafe_retained_material_stops_recovery_without_deleting_evidence(tmp_p
     assert material.read_bytes() == damaged and original.path.is_file()
     if damage == "symlink":
         assert material.is_symlink()
-    with SqliteSession(index.path) as collected:
+    with SQLiteSession(index.path) as collected:
         assert tuple(collected.run("SELECT body_checked,body_retained,body_hash FROM disclosures").require_one()) == before
         assert tuple(collected.run("SELECT * FROM document_extractions").require_one()) == extraction
 
@@ -339,7 +339,7 @@ def test_material_read_and_number_extraction_happen_after_read_connection_closes
     index, raw = _index(tmp_path)
     item = fixtures.DisclosureFixture("reviewed", "关于签订重大合同的公告")
     _stage(index, raw, item, "证券代码：600001\n公告编号：2026-19\n" + _DETAIL)
-    with SqliteSession(index.path) as collected, SqliteTransaction(collected):
+    with SQLiteSession(index.path) as collected, SQLiteTransaction(collected):
         collected.run("DELETE FROM document_announcement_numbers")
     running_workers = 0
 
@@ -359,8 +359,8 @@ def test_material_read_and_number_extraction_happen_after_read_connection_closes
 
     def read(digest, *, check=None):
         assert running_workers == 0
-        with SqliteSession(index.path, SqliteConnectionOptions(timeout_seconds=0)) as writer:
-            with SqliteTransaction(writer, immediate=True):
+        with SQLiteSession(index.path, SQLiteConnectionOptions(timeout_seconds=0)) as writer:
+            with SQLiteTransaction(writer, immediate=True):
                 writer.run("SELECT 1")
         observed.append("read")
         return original_read(digest, check=check)
@@ -374,7 +374,7 @@ def test_material_read_and_number_extraction_happen_after_read_connection_closes
     monkeypatch.setattr(recovery, "ExtractCompanyAnnouncementNumbers", extract)
     RepairCompanyDocumentFiles(connect, index._documents, index._check_cancelled)
     assert observed == ["read", "extract"]
-    with SqliteSession(index.path) as collected:
+    with SQLiteSession(index.path) as collected:
         assert tuple(collected.run("SELECT number FROM document_announcement_numbers").require_one()) == ("2026-19",)
 
 
@@ -385,19 +385,19 @@ def test_material_recovery_rechecks_reference_after_reading(tmp_path, monkeypatc
     index, raw = _index(tmp_path)
     item = fixtures.DisclosureFixture("reviewed", "关于签订重大合同的公告")
     _stage(index, raw, item, "证券代码：600001\n公告编号：2026-19\n" + _DETAIL)
-    with SqliteSession(index.path) as collected, SqliteTransaction(collected):
+    with SQLiteSession(index.path) as collected, SQLiteTransaction(collected):
         collected.run("DELETE FROM document_announcement_numbers")
     original_read = index._documents.read
 
     def read(digest, *, check=None):
         text = original_read(digest, check=check)
-        with SqliteSession(index.path) as writer, SqliteTransaction(writer, immediate=True):
+        with SQLiteSession(index.path) as writer, SQLiteTransaction(writer, immediate=True):
             writer.run(f"UPDATE disclosures SET {column}=?", (value,))
         return text
 
     monkeypatch.setattr(index._documents, "read", read)
     RepairCompanyDocumentFiles(index._connect, index._documents, index._check_cancelled)
-    with SqliteSession(index.path) as collected:
+    with SQLiteSession(index.path) as collected:
         assert collected.run(f"SELECT {column} FROM disclosures").require_one()[0] == value
         assert collected.run("SELECT COUNT(*) FROM document_announcement_numbers").require_one()[0] == 0
         assert collected.run("SELECT COUNT(*) FROM document_extractions").require_one()[0] == 1
@@ -410,13 +410,13 @@ def test_missing_material_cannot_clear_a_new_reference(tmp_path, monkeypatch):
     new_hash = b"x" * 32
 
     def missing(_digest, *, check=None):
-        with SqliteSession(index.path) as writer, SqliteTransaction(writer, immediate=True):
+        with SQLiteSession(index.path) as writer, SQLiteTransaction(writer, immediate=True):
             writer.run("UPDATE disclosures SET body_hash=?", (new_hash,))
         raise FileNotFoundError("fixture material disappeared")
 
     monkeypatch.setattr(index._documents, "read", missing)
     RepairCompanyDocumentFiles(index._connect, index._documents, index._check_cancelled)
-    with SqliteSession(index.path) as collected:
+    with SQLiteSession(index.path) as collected:
         assert tuple(collected.run("SELECT body_checked,body_retained,body_hash FROM disclosures").require_one()) == (1, 1, new_hash)
         assert collected.run("SELECT COUNT(*) FROM document_extractions").require_one()[0] == 1
 
@@ -425,7 +425,7 @@ def test_cancelled_material_recovery_preserves_completed_batches_and_resumes(tmp
     index, raw = _index(tmp_path)
     item = fixtures.DisclosureFixture("reviewed", "关于签订重大合同的公告")
     _stage(index, raw, item, "证券代码：600001\n公告编号：2026-19\n" + _DETAIL)
-    with SqliteSession(index.path) as collected, SqliteTransaction(collected):
+    with SQLiteSession(index.path) as collected, SQLiteTransaction(collected):
         for number in range(64):
             collected.run(
                 "INSERT INTO disclosures(source,source_key,kind,title,published_at,url,record_hash,body_hash,body_checked,body_retained) "
@@ -447,34 +447,34 @@ def test_cancelled_material_recovery_preserves_completed_batches_and_resumes(tmp
     monkeypatch.setattr(index._documents, "read", read)
     with pytest.raises(InterruptedError, match="fixture cancellation"):
         RepairCompanyDocumentFiles(index._connect, index._documents, index._check_cancelled)
-    with SqliteSession(index.path) as collected:
+    with SQLiteSession(index.path) as collected:
         assert collected.run("SELECT COUNT(*) FROM document_announcement_numbers").require_one()[0] == 64
         assert collected.run("SELECT COUNT(*) FROM disclosures WHERE body_checked=1 AND body_retained=1").require_one()[0] == 65
     monkeypatch.setattr(index._documents, "read", original_read)
     RepairCompanyDocumentFiles(index._connect, index._documents, index._check_cancelled)
-    with SqliteSession(index.path) as collected:
+    with SQLiteSession(index.path) as collected:
         assert collected.run("SELECT COUNT(*) FROM document_announcement_numbers").require_one()[0] == 65
 
 
 @pytest.mark.parametrize("rules", (None,b"x"*32))
 def test_independent_maintenance_rejects_absent_or_old_global_proof_without_releasing_material(tmp_path,rules):
-    from trader.infra.sqlite_publication import PublishSqliteFile
+    from trader.infra.sqlite_publication import PublishSQLiteFile
     index,raw = _index(tmp_path)
     item = fixtures.DisclosureFixture("reviewed","关于签订重大合同的公告")
     local = _stage(index,raw,item,_DETAIL)
     index.publish(item.codes,NOW)
-    with SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.facts_path) as formal:
         if rules is None:
             formal.run("DELETE FROM company_field_proof_rule")
         else:
             formal.run("UPDATE company_field_proof_rule SET rules_hash=?",(rules,))
-    PublishSqliteFile(index.facts_path,sqlite_policy=index._sqlite_policy)
-    with SqliteSession(index.path) as collected:
+    PublishSQLiteFile(index.facts_path,sqlite_policy=index._sqlite_policy)
+    with SQLiteSession(index.path) as collected:
         before = tuple(tuple(row) for row in collected.run("SELECT body_retained,body_hash FROM disclosures"))
     with pytest.raises(ValueError,match="current_proof_required"):
         index.clean_material(NOW)
     assert local.path.is_file()
-    with SqliteSession(index.path) as collected:
+    with SQLiteSession(index.path) as collected:
         assert tuple(tuple(row) for row in collected.run("SELECT body_retained,body_hash FROM disclosures")) == before
 
 
@@ -483,9 +483,9 @@ def test_independent_maintenance_rebuilds_unfinished_dependencies_before_any_rel
     item = fixtures.DisclosureFixture("reviewed","关于签订重大合同的公告")
     local = _stage(index,raw,item,_DETAIL)
     index.publish(item.codes,NOW)
-    with SqliteSession(index.path) as collected:
+    with SQLiteSession(index.path) as collected:
         collected.run("DELETE FROM company_material_dependencies")
     index.clean_material(NOW)
     assert _dependencies(index) and local.path.is_file()
-    with SqliteSession(index.path) as collected:
+    with SQLiteSession(index.path) as collected:
         assert collected.run("SELECT body_retained FROM disclosures").require_one()[0] == 1

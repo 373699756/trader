@@ -9,7 +9,7 @@ from tests.helpers.download.company import company_evidence as fixtures
 from tests.helpers.download.company_resources import SQLiteCompanyEvidenceReaderFixture
 from trader.download.domain.company_announcement_numbers import ExtractCompanyAnnouncementNumbers
 from trader.download.domain.company_evidence import DisclosurePage, DisclosurePartition
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 _DETAIL = "本公司将依照有关规定持续履行信息披露义务，相关内容请以本次正式公告为准。"
 _OLD = "证券代码：600001 证券简称：样本 公告编号：2026-101\n关于回购股份的公告\n本公司拟回购股份，回购股份用于注销。" + _DETAIL
@@ -82,7 +82,7 @@ def test_ambiguous_or_unverified_number_never_links_latest_progress(tmp_path, gu
         _put(index, duplicate, _OLD, observed)
         index.publish(duplicate.codes, observed)
     if guard == "changed_version":
-        with SqliteSession(index.path) as connection, SqliteTransaction(connection):
+        with SQLiteSession(index.path) as connection, SQLiteTransaction(connection):
             connection.run("UPDATE disclosures SET record_hash='changed' WHERE source_key=?", (old.identity,))
     body = _LATEST + ("另见公告编号：2025-099。" if guard == "unknown_reference" else "")
     if guard == "negated_reference":

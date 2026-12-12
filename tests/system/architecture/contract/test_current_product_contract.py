@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.python_source import ReadSourceText
 from trader.training.infra.research.h1_point_in_time_snapshot import SQLiteH1PointInTimeSnapshot
 from trader.training.infra.research.historical_screening_snapshot import SQLiteHistoricalScreeningSnapshot
@@ -108,7 +108,7 @@ def test_database_dictionary_covers_all_profiles_and_separates_research_schemas(
     ):
         assert f"`{path}`" in scoring
 
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     screening = SQLiteHistoricalScreeningSnapshot(tmp_path, sqlite_policy=policy)
     point_in_time = SQLiteH1PointInTimeSnapshot(tmp_path, sqlite_policy=policy)
     assert screening._database == tmp_path / "experiments/historical_screening/samples.sqlite3"

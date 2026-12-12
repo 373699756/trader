@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import argparse
 import json
@@ -74,7 +74,7 @@ def _compare(
     return comparison
 
 
-def ProbeTrainingSamples(work: Path, baseline: Path, config: Path, *, size: int, sessions: int, sqlite_policy: SqliteIoPolicy) -> dict[str, object]:
+def ProbeTrainingSamples(work: Path, baseline: Path, config: Path, *, size: int, sessions: int, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]:
     project = TOOL_ROOT
     config = config.expanduser().resolve()
     performance_config = config.parent / "performance.json"
@@ -181,9 +181,9 @@ def Main() -> int:
     parser.add_argument("--size", type=int, default=64)
     parser.add_argument("--sessions", type=int, default=750)
     args = parser.parse_args()
-    from trader.bootstrap import BuildSqlitePolicy
+    from trader.bootstrap import BuildSQLitePolicy
     from trader.infra.settings import LoadRuntimeSettings
-    sqlite_policy = BuildSqlitePolicy(LoadRuntimeSettings(args.config))
+    sqlite_policy = BuildSQLitePolicy(LoadRuntimeSettings(args.config))
     report = ProbeTrainingSamples(args.work_root, args.baseline_checkout, args.config, size=args.size, sessions=args.sessions, sqlite_policy=sqlite_policy)
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0 if report["status"] == "passed" else 1

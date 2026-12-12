@@ -11,7 +11,7 @@ from weakref import ref
 import numpy as np
 import pytest
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.configuration import TcnFittingParametersFixture
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.training.domain.training_dates import BuildTrainingDateSplit
@@ -38,7 +38,7 @@ def _samples(root: Path, limit: int):
     with SQLiteTrainingSampleIndex(
         root / "samples.sqlite3",
         contract.feature_manifest.names,
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(tcn_batch_memory_bytes=limit),
     ) as samples:
         for days in (split.model_fit_dates[-3:], split.early_stopping_dates[:2], split.calibration_dates[:3]):

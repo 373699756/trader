@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
-from trader.infra.sqlite_publication import SqlitePublicationError, VerifySqliteFile
-from trader.infra.sqlite_verification_cache import SqliteVerificationCache
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_publication import SqlitePublicationError, VerifySQLiteFile
+from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,10 +41,10 @@ class PublishedHistorySnapshot:
 
 
 class PublishedHistoryLoader(Protocol):
-    def __call__(self, root: Path, *, sqlite_policy: SqliteIoPolicy) -> PublishedHistorySnapshot: ...
+    def __call__(self, root: Path, *, sqlite_policy: SQLiteIoPolicy) -> PublishedHistorySnapshot: ...
 
 
-def InspectHistorySnapshot(root: Path, *, verify_partitions: bool = False, sqlite_policy: SqliteIoPolicy) -> HistorySnapshotStatus:
+def InspectHistorySnapshot(root: Path, *, verify_partitions: bool = False, sqlite_policy: SQLiteIoPolicy) -> HistorySnapshotStatus:
     history_root = root
     if not (history_root / "catalog.sqlite3").is_file():
         return _unavailable()
@@ -61,13 +61,13 @@ def InspectHistorySnapshot(root: Path, *, verify_partitions: bool = False, sqlit
     return _status(history, "published", None)
 
 
-def LoadPublishedHistorySnapshot(root: Path, *, sequence: int | None = None, sqlite_policy: SqliteIoPolicy, verification_cache: SqliteVerificationCache | None = None) -> PublishedHistorySnapshot:
+def LoadPublishedHistorySnapshot(root: Path, *, sequence: int | None = None, sqlite_policy: SQLiteIoPolicy, verification_cache: SQLiteVerificationCache | None = None) -> PublishedHistorySnapshot:
     history_root = root
     control_path = history_root / "catalog.sqlite3"
     if not control_path.is_file():
         raise HistorySnapshotInspectionError("history_snapshot_unavailable")
     try:
-        VerifySqliteFile(control_path, sqlite_policy=sqlite_policy, verification_cache=verification_cache)
+        VerifySQLiteFile(control_path, sqlite_policy=sqlite_policy, verification_cache=verification_cache)
         references: dict[str, PreparedReference] = {}
         state = HistoryControlIndex(control_path, sqlite_policy=sqlite_policy).load_published_state(sequence=sequence, references=references)
     except (HistoryControlError, SqlitePublicationError) as exc:
@@ -83,7 +83,7 @@ def LoadPublishedHistorySnapshot(root: Path, *, sequence: int | None = None, sql
     return PublishedHistorySnapshot(history_root, state.snapshot, state.source, state.calendar, state.universe)
 
 
-def VerifyPublishedHistorySnapshot(history: PublishedHistorySnapshot, *, sqlite_policy: SqliteIoPolicy) -> None:
+def VerifyPublishedHistorySnapshot(history: PublishedHistorySnapshot, *, sqlite_policy: SQLiteIoPolicy) -> None:
     try:
         ReadBoundHistoryReference(history.root, history.source.supplier_contract, sqlite_policy=sqlite_policy)
     except (OSError, ValueError) as exc:

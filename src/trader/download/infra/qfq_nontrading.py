@@ -8,11 +8,11 @@ from typing import cast
 from trader.download.domain.qfq_planning import QfqNonTradingFact, QfqNonTradingKind
 from trader.download.domain.price_review import PriceReviewRequestBudget
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 
 def ReadNonTradingFacts(
-    connection: SqliteConnection, codes: Sequence[str], *, review_budget: PriceReviewRequestBudget | None = None
+    connection: SQLiteConnection, codes: Sequence[str], *, review_budget: PriceReviewRequestBudget | None = None
 ) -> tuple[QfqNonTradingFact, ...]:
     if not codes:
         return ()
@@ -35,7 +35,7 @@ def ReadNonTradingFacts(
 
 
 def ReplaceNonTradingFacts(
-    connection: SqliteConnection, code: str, facts: tuple[QfqNonTradingFact, ...]
+    connection: SQLiteConnection, code: str, facts: tuple[QfqNonTradingFact, ...]
 ) -> bool:
     previous = ReadNonTradingFacts(connection, (code,))
     if previous == facts:

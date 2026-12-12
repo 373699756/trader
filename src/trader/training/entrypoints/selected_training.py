@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from trader.infra.settings import RuntimeSettings
 from trader.infra.shutdown import ShutdownStep
 from trader.infra.signal_cancellation import ManualCancellation, ManualCancellationScope
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.workers import ManagedWorkerExecutor, WorkerFutureExecutor
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
@@ -64,7 +64,7 @@ def RunSelectedTraining(
     fanout_settings: TrainingFanoutSettings,
     sample_settings: TrainingSampleSettings,
     paths: TrainingLocations,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     prepare_training: Callable[[SelectedTrainingRequest], SelectedTrainingPort[SelectedProfileResult]],
     load_expectation: Callable[[TrainedProfileContract, datetime], HistoryTrainingExpectation],
     memory_capacity_bytes: int | None = None,
@@ -253,7 +253,7 @@ def _emit_profiles(
     progress: _ProfileProgress,
     run: SelectedTrainingRun[SelectedProfileResult],
     request: SelectedTrainingRequest,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     load_expectation: Callable[[TrainedProfileContract, datetime], HistoryTrainingExpectation],
 ) -> list[int]:
     codes: list[int] = []

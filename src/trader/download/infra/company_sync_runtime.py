@@ -61,8 +61,8 @@ from trader.download.infra.company_sync_annual_income import CompanyAnnualIncome
 from trader.download.infra.company_facts_protocol import POSITIVE_TYPES
 from trader.download.domain.company_events import CompanyPositiveType
 from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.infra.sqlite_connection import SqliteConnection, SqliteConnectionOptions, SqliteSession, SqliteTransaction
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.sqlite_publication import SqlitePublicationError
 
 
@@ -88,7 +88,7 @@ class CompanySyncSources:
 @dataclass(frozen=True, kw_only=True)
 class CompanySyncPolicies:
     event_policy: CompanyEventPolicy
-    sqlite_policy: SqliteIoPolicy
+    sqlite_policy: SQLiteIoPolicy
     document_configuration: CompanySyncConfiguration | None = None
     document_policies: CompanyDocumentPolicies | None = None
     financial_revision_proofs: tuple[CompanyFinancialRevisionProof, ...] = ()
@@ -283,7 +283,7 @@ class CompanySyncRuntime:
                 raise CompanySyncInterrupted("company_sync_step_interrupted")
         check()
         def annual_facts() -> tuple[CompanyFacts, ...]:
-            with self._session(self.facts.path, check=check, read_only=True) as formal, SqliteTransaction(formal):
+            with self._session(self.facts.path, check=check, read_only=True) as formal, SQLiteTransaction(formal):
                 selected = tuple(row[0] for row in formal.run(
                     "SELECT DISTINCT code FROM company_positive_event WHERE event_type=? ORDER BY code",
                     (POSITIVE_TYPES[CompanyPositiveType.OPERATING_CONTRACT],)) if row[0] in eligible_codes)
@@ -449,7 +449,7 @@ class CompanySyncRuntime:
         observations = self.normalized.latest_financial_observations(query, scope.codes, scope.cutoff)
         records = {item.financial.code: item.record_hash for item in observations}
         visible_at = self._wall_clock() if self._wall_clock else scope.cutoff
-        with self._session(self.facts.path, read_only=True, check=self._io_budget.check if self._io_budget else lambda: None) as formal, SqliteTransaction(formal):
+        with self._session(self.facts.path, read_only=True, check=self._io_budget.check if self._io_budget else lambda: None) as formal, SQLiteTransaction(formal):
             published = ReadCompanyFinancialScoringObservations(formal, scope.codes, visible_at, self.facts.extraction_hash)
         matched = sum(records.get(item.observation.financial.code) == item.observation.record_hash for item in published)
         latest_announcements = announcements.latest_inputs_complete(scope)
@@ -504,7 +504,7 @@ class CompanySyncRuntime:
         eligible = frozenset(eligible_codes)
         markets = tuple(sorted({EvidenceMarket(code) for code in eligible_codes}))
         material: list[tuple[object, ...]] = []
-        with self._session(self.facts.path, check=check, read_only=True) as formal, SqliteTransaction(formal):
+        with self._session(self.facts.path, check=check, read_only=True) as formal, SQLiteTransaction(formal):
             facts = ReadCompanyFactRows(formal, eligible_codes, row_cache=row_cache)
             publication = ReadCompanyPublicationIdentity(formal)
             signed_material = CompanyAdmittedFinancialMaterials(formal)
@@ -515,11 +515,11 @@ class CompanySyncRuntime:
             | {review.evidence_id for fact in facts for review in fact.review_reasons if review.evidence_id is not None}
             | {proof.original.identity for proof in financial_proofs if proof.original.codes[0] in eligible}
             | {key for code, key in signed_material if code in eligible}))
-        with self._session(self.material.path, check=check, read_only=True) as raw, SqliteTransaction(raw):
+        with self._session(self.material.path, check=check, read_only=True) as raw, SQLiteTransaction(raw):
             unused_reports: frozenset[int] = frozenset()
             complete = tuple(fact.code for fact in facts if fact.financial_state is CompanyDataState.COMPLETE)
             if complete:
-                with self._session(self.facts.path, check=check, read_only=True) as formal, SqliteTransaction(formal):
+                with self._session(self.facts.path, check=check, read_only=True) as formal, SQLiteTransaction(formal):
                     if ReadCompanyPublicationIdentity(formal) == publication:
                         unused_reports = ReadUnusedCompanyFinancialInputs(raw, formal, complete, scope.cutoff,
                             self.facts.extraction_hash, cancel_requested=self._io_budget.stopped if self._io_budget else None)
@@ -590,10 +590,10 @@ class CompanySyncRuntime:
         )
 
     @contextmanager
-    def _session(self, path: Path, *, check: Callable[[], None], read_only: bool) -> Iterator[SqliteConnection]:
+    def _session(self, path: Path, *, check: Callable[[], None], read_only: bool) -> Iterator[SQLiteConnection]:
         if self._io_budget is not None:
             check()
-            with self._io_budget.session(path, SqliteConnectionOptions(read_only=read_only), sqlite_policy=self._sqlite_policy) as connection:
+            with self._io_budget.session(path, SQLiteConnectionOptions(read_only=read_only), sqlite_policy=self._sqlite_policy) as connection:
                 yield connection
             return
         def cancelled() -> bool:
@@ -604,7 +604,7 @@ class CompanySyncRuntime:
             return False
         check()
         try:
-            with SqliteSession(path, SqliteConnectionOptions(read_only=read_only), sqlite_policy=self._sqlite_policy, cancel_requested=cancelled) as connection:
+            with SQLiteSession(path, SQLiteConnectionOptions(read_only=read_only), sqlite_policy=self._sqlite_policy, cancel_requested=cancelled) as connection:
                 yield connection
         except sqlite3.OperationalError as exc:
             if str(exc) == "interrupted":
@@ -629,7 +629,7 @@ class CompanySyncRuntime:
         with (
             self._session(self.material.path, check=check, read_only=True) as raw,
             self._session(self.facts.path, check=check, read_only=True) as formal,
-            SqliteTransaction(raw), SqliteTransaction(formal),
+            SQLiteTransaction(raw), SQLiteTransaction(formal),
         ):
             if self._financial_revision_proofs or CompanyFinancialConfirmationCodes(raw, scope.cutoff) & eligible:
                 observations = self.normalized.latest_financial_observations(financial_query, scope.codes, scope.cutoff)
@@ -701,8 +701,8 @@ class CompanySyncRuntime:
         self.inputs.acknowledge_recovered(scope.identity, tuple(item for item in recovered if item.code in all_codes))
         check()
         with (self._session(self.material.path, check=check, read_only=False) as raw,
-            SqliteTransaction(raw, immediate=True), self._session(self.facts.path, check=check, read_only=True) as formal,
-            SqliteTransaction(formal)):
+            SQLiteTransaction(raw, immediate=True), self._session(self.facts.path, check=check, read_only=True) as formal,
+            SQLiteTransaction(formal)):
             RegisterCompanyMaterialDependencies(raw, formal, tuple(item.facts for item in prepared), self.facts.extraction_hash,
                 row_cache=row_cache)
         pending = sum(field.applicable and field.state != "verified" for item in prepared for field in item.fields)

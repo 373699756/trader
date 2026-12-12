@@ -15,8 +15,8 @@ from tests.helpers.recommendation.publication.tomorrow_projection import (
 )
 from tests.helpers.recommendation.runtime.input_runtime import PolicyFixture
 from tests.helpers.recommendation.runtime.tomorrow_freezing import TomorrowFreezeClock
-from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, profile_for
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, BuildTestProfile
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.infra.http_contracts import HttpConnectionError, HttpTimeout
 from trader.recommendation.application.pipeline.final_selection.freeze_projection import (
     BuildScoredLocal,
@@ -111,7 +111,7 @@ def _project_and_freeze(quotes, native_type, feature_factory, tmp_path):
     strategy = native_type.strategy
     policy = PolicyFixture()
     scorer = BuildUtilityScorer(
-        profile_for(_ProductionPredictor(), strategy), strategy, cost_policy=ExecutionCostPolicy(0.002, 1.0),
+        BuildTestProfile(_ProductionPredictor(), strategy), strategy, cost_policy=ExecutionCostPolicy(0.002, 1.0),
     )
     native = native_type(
         trade_date=_OBSERVED_AT.date(), phase="final_review", data_version="target-freshness:fixture",
@@ -125,7 +125,7 @@ def _project_and_freeze(quotes, native_type, feature_factory, tmp_path):
     )
     index = UnifiedFreezeIndex()
     assert index.publish(projection.local, expected_version=None).accepted
-    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     freeze = projection.local
     coordinator = ScoredFreezeCoordinator(

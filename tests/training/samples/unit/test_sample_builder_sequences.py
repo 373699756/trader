@@ -8,7 +8,7 @@ from datetime import date, timedelta
 import numpy as np
 import pytest
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from trader.download.domain.baostock_daily import BaoStockCalendar
 from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
@@ -151,7 +151,7 @@ def test_cached_points_match_formula_and_are_validated_once_per_source_row(tmp_p
         tmp_path / "samples.sqlite3",
         V5_TRAINING_PROFILE.heads[0].feature_manifest.names,
         sequence_layout=SampleSequenceLayout(6, 60, 6),
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     ) as samples:
         BuildTrainingSamples(

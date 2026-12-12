@@ -72,7 +72,7 @@ def test_real_formal_links_reach_actual_http_usecase_without_request_io(tmp_path
 
     for method in ("visit", "read_document_links", "publication_version", "publication_identity", "read_financial_scoring_observations"):
         monkeypatch.setattr(reader, method, forbidden)
-    monkeypatch.setattr("trader.download.infra.company_facts_reader.SqliteSession", forbidden)
+    monkeypatch.setattr("trader.download.infra.company_facts_reader.SQLiteSession", forbidden)
     monkeypatch.setattr("socket.socket", forbidden)
     response = client.get(f"/api/company/{link.code}/documents?evidence_id={link.link.evidence_id}")
     assert response.status_code == 200

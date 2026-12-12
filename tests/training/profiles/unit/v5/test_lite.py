@@ -1,7 +1,7 @@
 
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from dataclasses import asdict, replace
 from datetime import date, timedelta
 from importlib.util import find_spec
@@ -214,7 +214,7 @@ def test_fitting_parameters_invalidate_models_but_only_fit_window_invalidates_sa
             industry_snapshot=snapshot.industry_snapshot,
         )
         return (
-            _sample_cache_for(snapshot, split, request, sqlite_policy=SqlitePolicyFixture()).identity,
+            _sample_cache_for(snapshot, split, request, sqlite_policy=SQLitePolicyFixture()).identity,
             BuildTrainingContractHash(profile, profile.heads[0], options),
         )
 

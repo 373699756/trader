@@ -56,7 +56,7 @@ class CycleFixtureDependencies:
 
 @dataclass(frozen=True)
 class CycleFixture:
-    data: MarketInputCoordinator
+    market_inputs: MarketInputCoordinator
     freezes: LocalFreezeBuilder
 
 

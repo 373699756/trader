@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 from collections import defaultdict
 from collections.abc import Callable, Iterator
@@ -26,8 +26,8 @@ from trader.download.domain.price_review import PriceReviewBudgetExhausted, Pric
 from trader.download.domain.history_sync import HistorySyncProgressStage
 from trader.download.domain.history_download import HistoryDownloadTask
 from trader.download.infra.history_prices import HistoryPricePartition, HistoryPricePartitionError, HistoryPriceWriteSession
-from trader.download.infra.history_sqlite_activity import HistorySqliteActivity
-from trader.infra.sqlite_verification_cache import SqliteVerificationCache
+from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
+from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
 
 
 @dataclass(frozen=True)
@@ -61,9 +61,9 @@ class HistoryDirectPrices:
         root: Path,
         sequence: int,
         current_snapshot: HistorySnapshot | None,
-        activity: HistorySqliteActivity,
+        activity: HistorySQLiteActivity,
         *,
-        fresh: bool = False, sqlite_policy: SqliteIoPolicy, verification_cache: SqliteVerificationCache | None = None,
+        fresh: bool = False, sqlite_policy: SQLiteIoPolicy, verification_cache: SQLiteVerificationCache | None = None,
     ) -> None:
         self._sqlite_policy = sqlite_policy
         self._verification_cache = verification_cache
@@ -166,7 +166,7 @@ class HistoryDirectPrices:
         )
 
     @contextmanager
-    def _review_activity(self, request_budget: PriceReviewRequestBudget) -> Iterator[HistorySqliteActivity]:
+    def _review_activity(self, request_budget: PriceReviewRequestBudget) -> Iterator[HistorySQLiteActivity]:
         expired: PriceReviewBudgetExhausted | None = None
 
         def cancelled() -> bool:
@@ -179,7 +179,7 @@ class HistoryDirectPrices:
                 return True
             return False
 
-        activity = HistorySqliteActivity(self._activity.tick, cancelled)
+        activity = HistorySQLiteActivity(self._activity.tick, cancelled)
         try:
             yield activity
         except KeyboardInterrupt:

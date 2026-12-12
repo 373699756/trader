@@ -15,7 +15,7 @@ from zipfile import ZipFile
 
 from openpyxl import load_workbook
 
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 _REGISTER_HEADER = ("统计日期", "证券代码", "证券简称", "质押笔数(笔)", "无限售股份质押数量(万)", "有限售股份质押数量(万)", "A股总股本(万)", "质押比例（%）")
 _HUNDREDTH = Decimal("0.01")
@@ -128,7 +128,7 @@ def _provider_day(value: object) -> date | None:
 
 
 def AuditPledgeRegister(
-    files: PledgeRegisterFiles, source: SqliteConnection, scope: str, stocks: set[str], cutoff: datetime,
+    files: PledgeRegisterFiles, source: SQLiteConnection, scope: str, stocks: set[str], cutoff: datetime,
 ) -> PledgeRegisterAudit:
     """Compare displayed units at the frozen observation date without admitting exact pledged shares."""
     frozen = source.run("SELECT day FROM company_pledge_day WHERE scope=?", (scope,)).fetchone()

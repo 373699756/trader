@@ -10,7 +10,7 @@ from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.download.company import company_evidence as fixtures
 from tests.helpers.download.company.company_annual_income import PublishAnnualContract
 from tests.helpers.download.company_resources import SQLiteCompanyFactsIndexFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.company_evidence import CompanyFinancial, DisclosurePage, DisclosurePartition
 from trader.download.domain.company_source_records import (
     CompanyFinancialMissingField,
@@ -24,7 +24,7 @@ from trader.download.infra.company_field_publication import CompanyFieldProofRul
 from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity
 from trader.download.infra.company_facts_protocol import DecodeCompanyLabel, EVIDENCE_SOURCES, RequireCompanyTime
 from trader.download.infra.company_normalized_index import CompanyNormalizationBaseline, SQLiteCompanyNormalizedIndex
-from trader.infra.sqlite_connection import SqliteSession
+from trader.infra.sqlite_connection import SQLiteSession
 
 
 FINANCIAL_CUTOFF = fixtures.NOW + timedelta(days=31)
@@ -39,7 +39,7 @@ def BuildNormalizationBaseline(tmp_path: Path) -> CompanyNormalizationBaseline:
     legacy.commit_page(DisclosurePartition("sse", fixtures.NOW.date(), fixtures.NOW.date()), DisclosurePage((risk,), 1, False), fixtures.NOW)
     legacy.commit_document(risk, fixtures.DocumentExtraction("本公司收到中国证监会立案告知书，公司涉嫌信息披露违法违规。"), fixtures.NOW)
     legacy.publish(BASELINE_CODES, fixtures.NOW)
-    with SqliteSession(legacy.path) as raw, SqliteSession(legacy.facts_path) as formal:
+    with SQLiteSession(legacy.path) as raw, SQLiteSession(legacy.facts_path) as formal:
         identity = ReadCompanyPublicationIdentity(formal)
         assert identity is not None
         facts = ReadCompanyFactRows(formal, BASELINE_CODES)
@@ -61,7 +61,7 @@ def BuildNormalizedIndex(
     facts = SQLiteCompanyFactsIndexFixture(tmp_path / "formal.sqlite3")
     index = SQLiteCompanyNormalizedIndex(
         tmp_path / "normalized.sqlite3", facts, event_policy=CompanyEventPolicyFixture(),
-        sqlite_policy=SqlitePolicyFixture(), clean_material=clean or (lambda: None),
+        sqlite_policy=SQLitePolicyFixture(), clean_material=clean or (lambda: None),
     )
     index.initialize()
     if baseline is not None:

@@ -4,7 +4,7 @@ from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOption
 
 from scripts.core.catalog import SelectionArguments
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import json
 import os
@@ -32,7 +32,7 @@ from scripts.core.paths import PROJECT_ROOT
 from scripts.core.contracts import DiagnosticCommand
 from trader.infra.settings import LoadRuntimeSettings
 from trader.infra import sqlite_connection
-from trader.infra.sqlite_connection import SqliteConnection, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteSession, SQLiteTransaction
 from trader.infra.disk_types import DiskProfile
 from scripts.infra.database import database_baseline
 from scripts.infra.database import database_measurement
@@ -41,17 +41,17 @@ _CONFIG = PROJECT_ROOT / "config/runtime.json"
 
 
 def test_training_io_baseline_measures_all_profiles_and_restores_instrumentation(tmp_path, monkeypatch):
-    initialize, close, run = SqliteConnection.__init__, SqliteConnection.close, SqliteConnection.run
+    initialize, close, run = SQLiteConnection.__init__, SQLiteConnection.close, SQLiteConnection.run
     monkeypatch.setattr(database_baseline, "MeasureSyncBaseline", lambda *args, **kwargs: {})
     monkeypatch.setattr(database_baseline, "MeasureHistoryWrites", lambda *args, **kwargs: {"status": "passed", "summary": {}})
-    report = database_baseline._worker(2, 64, "hdd", sqlite_policy=SqlitePolicyFixture(), include_training=True)
+    report = database_baseline._worker(2, 64, "hdd", sqlite_policy=SQLitePolicyFixture(), include_training=True)
     training = report["training"]
     assert set(training["samples"]["cases"]) == {"v1", "v2", "v3", "v5"}
     assert all(len(case["numeric_hash"]) == 64 for case in training["samples"]["cases"].values())
     assert training["measurement"]["connections"] > 0
     assert training["measurement"]["statements"] > 0
     assert training["samples"]["database"]["connections"] == training["samples"]["database"]["closed_connections"]
-    assert (SqliteConnection.__init__, SqliteConnection.close, SqliteConnection.run) == (initialize, close, run)
+    assert (SQLiteConnection.__init__, SQLiteConnection.close, SQLiteConnection.run) == (initialize, close, run)
 
 
 def test_training_baseline_is_routed_only_to_a_new_isolated_baseline(tmp_path):
@@ -106,34 +106,34 @@ def test_baseline_identity_tracks_each_selected_checkout_input(tmp_path, relativ
 
 
 def test_measurement_counts_wrapper_operations_and_preserves_rollback(tmp_path: Path) -> None:
-    original = SqliteConnection.run
+    original = SQLiteConnection.run
     path = tmp_path / "facts.sqlite3"
-    with DatabaseMeasurement(tmp_path) as measured, SqliteSession(path) as connection:
+    with DatabaseMeasurement(tmp_path) as measured, SQLiteSession(path) as connection:
         connection.run("CREATE TABLE facts(value INTEGER)")
-        with SqliteTransaction(connection):
+        with SQLiteTransaction(connection):
             connection.run_many("INSERT INTO facts VALUES(?)", ((value,) for value in range(3)))
         assert [row[0] for row in connection.run("SELECT value FROM facts ORDER BY value")] == [0, 1, 2]
-        with pytest.raises(ValueError, match="cancel"), SqliteTransaction(connection):
+        with pytest.raises(ValueError, match="cancel"), SQLiteTransaction(connection):
             connection.run("DELETE FROM facts")
             raise ValueError("cancel")
-    assert SqliteConnection.run is original
+    assert SQLiteConnection.run is original
     assert measured.result["connections"] == 1
     assert measured.result["statements"] == 8
     assert measured.result["transactions"] == 2
     assert measured.result["commits"] == 1
     assert measured.result["sqlite_call_seconds"] >= measured.result["commit_seconds"] >= 0
-    with SqliteSession(path) as connection:
+    with SQLiteSession(path) as connection:
         assert connection.run("SELECT COUNT(*) FROM facts").require_one()[0] == 3
     with pytest.raises(ValueError), DatabaseMeasurement(tmp_path) as failed:
         raise ValueError("failure")
     assert failed.result["completed"] is False
-    assert SqliteConnection.run is original
+    assert SQLiteConnection.run is original
 
 
 @pytest.mark.parametrize("fails", (False, True))
 def test_running_database_snapshot_observes_a_blocked_call_without_sql_or_parameters(tmp_path, monkeypatch, fails):
     entered, release = Event(), Event()
-    original = SqliteConnection.run
+    original = SQLiteConnection.run
 
     def blocked(connection, sql, parameters=()):
         if sql == "SELECT ?":
@@ -143,12 +143,12 @@ def test_running_database_snapshot_observes_a_blocked_call_without_sql_or_parame
                 raise ValueError("private-database-payload")
         return original(connection, sql, parameters)
 
-    monkeypatch.setattr(SqliteConnection, "run", blocked)
+    monkeypatch.setattr(SQLiteConnection, "run", blocked)
     measured = DatabaseMeasurement(tmp_path, sample_wal=False)
     assert measured.running_snapshot() == {}
 
     def execute():
-        with SqliteSession(tmp_path / "probe.sqlite3") as connection:
+        with SQLiteSession(tmp_path / "probe.sqlite3") as connection:
             return connection.run("SELECT ?", ("private-database-payload",)).require_one()[0]
 
     with measured, ThreadPoolExecutor(max_workers=1) as worker:
@@ -171,7 +171,7 @@ def test_running_database_snapshot_observes_a_blocked_call_without_sql_or_parame
             assert future.result(timeout=5) == "private-database-payload"
         assert all(row["calls"] == 0 for row in measured.running_snapshot()["pending_calls"])
     assert measured.running_snapshot() == {} and measured.result["completed"]
-    assert SqliteConnection.run is blocked
+    assert SQLiteConnection.run is blocked
 
 
 def test_running_database_pending_calls_are_bounded_and_explicit_about_overflow(tmp_path, monkeypatch):
@@ -189,7 +189,7 @@ def test_running_database_pending_calls_are_bounded_and_explicit_about_overflow(
 @pytest.mark.parametrize("phase", ("connection_open", "connection_close"))
 def test_running_database_snapshot_includes_connection_setup_and_close(tmp_path, monkeypatch, phase):
     entered, release = Event(), Event()
-    owner, method = (sqlite_connection, "OpenSqliteConnection") if phase == "connection_open" else (SqliteConnection, "close")
+    owner, method = (sqlite_connection, "OpenSQLiteConnection") if phase == "connection_open" else (SQLiteConnection, "close")
     original = getattr(owner, method)
 
     def blocked(*args, **kwargs):
@@ -200,7 +200,7 @@ def test_running_database_snapshot_includes_connection_setup_and_close(tmp_path,
     monkeypatch.setattr(owner, method, blocked)
 
     def execute():
-        with SqliteSession(tmp_path / "probe.sqlite3") as connection:
+        with SQLiteSession(tmp_path / "probe.sqlite3") as connection:
             connection.run("SELECT 1").require_one()
 
     with DatabaseMeasurement(tmp_path, sample_wal=False) as measured, ThreadPoolExecutor(max_workers=1) as worker:
@@ -467,21 +467,21 @@ def test_timeout_terminates_nested_probe_workers(tmp_path: Path) -> None:
 
 
 def test_real_sync_adapters_preserve_joint_single_restart_and_memory_reads(tmp_path: Path) -> None:
-    result = MeasureSyncBaseline(tmp_path, size=2, sessions=61, disk_kind="unknown", sqlite_policy=SqlitePolicyFixture())
+    result = MeasureSyncBaseline(tmp_path, size=2, sessions=61, disk_kind="unknown", sqlite_policy=SQLitePolicyFixture())
     assert result["joint_single_equivalent"] is True
     assert result["independent_targets"] is True
     targets = result["targets"]
     for target in ("all", "history", "company"):
-        data = targets[target]
-        assert data["initial"]["files_bytes"] > 0
-        assert data["same_day"]["files_bytes"] > 0
-        assert data["initial"]["prepare_calls"] == data["same_day"]["prepare_calls"] == 1
-        assert data["startup"]["identities"] == data["restarted"]["identities"]
-        assert not any(name.startswith("startup") for name in data["same_day"]["phases"])
-        assert data["startup"]["phases"]["loaded_memory_reads"]["connections"] == 0
-        assert data["startup"]["history_available"] is (target in {"all", "history"})
+        measurements = targets[target]
+        assert measurements["initial"]["files_bytes"] > 0
+        assert measurements["same_day"]["files_bytes"] > 0
+        assert measurements["initial"]["prepare_calls"] == measurements["same_day"]["prepare_calls"] == 1
+        assert measurements["startup"]["identities"] == measurements["restarted"]["identities"]
+        assert not any(name.startswith("startup") for name in measurements["same_day"]["phases"])
+        assert measurements["startup"]["phases"]["loaded_memory_reads"]["connections"] == 0
+        assert measurements["startup"]["history_available"] is (target in {"all", "history"})
         if target in {"all", "company"}:
-            company = data["initial"]["phases"]["company"]
+            company = measurements["initial"]["phases"]["company"]
             assert company["connections"] > 0 and company["commits"] > 0
     assert targets["all"]["startup"]["history_scan_count"] == 1
     assert targets["all"]["startup"]["profile_entries"] == [2, 2, 2, 2]

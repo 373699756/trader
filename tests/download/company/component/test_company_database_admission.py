@@ -4,10 +4,10 @@ import pytest
 import sqlite3
 from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from trader.download.infra.company_material_index import SQLiteCompanyMaterialIndex
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from tests.helpers.download.company import company_evidence as fixtures
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 
 @pytest.mark.parametrize(("database_role", "statement"), (
@@ -32,7 +32,7 @@ from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
 def test_incompatible_pair_is_rejected_before_initialization_or_file_recovery(tmp_path, monkeypatch, database_role, statement):
     index = fixtures.BuildCompanyEvidence(tmp_path)
     path = index.path if database_role == "collection" else index.facts_path
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run(statement)
     before = (index.path.read_bytes(), index.facts_path.read_bytes())
 
@@ -40,7 +40,7 @@ def test_incompatible_pair_is_rejected_before_initialization_or_file_recovery(tm
         pytest.fail("incompatible pair must be rejected before any writer or material recovery")
 
     material = SQLiteCompanyMaterialIndex(index.path,facts=index._facts,documents=index._documents,
-        event_policy=CompanyEventPolicyFixture(),sqlite_policy=SqlitePolicyFixture())
+        event_policy=CompanyEventPolicyFixture(),sqlite_policy=SQLitePolicyFixture())
     monkeypatch.setattr(material, "validate_material", forbidden)
     if database_role == "collection":
         with pytest.raises((RuntimeError,ValueError), match="persistence_unavailable|contract_mismatch"):
@@ -53,13 +53,13 @@ def test_incompatible_pair_is_rejected_before_initialization_or_file_recovery(tm
 
 def test_invalid_collection_does_not_initialize_an_empty_formal_file(tmp_path):
     index = fixtures.BuildCompanyEvidence(tmp_path)
-    with SqliteSession(index.path) as connection:
+    with SQLiteSession(index.path) as connection:
         connection.run("DROP TABLE document_tasks")
     # Represent an uninitialized file, rather than an older structure to upgrade.
     index.facts_path.write_bytes(b"")
     before = index.path.read_bytes()
     material = SQLiteCompanyMaterialIndex(index.path,facts=index._facts,documents=index._documents,
-        event_policy=CompanyEventPolicyFixture(),sqlite_policy=SqlitePolicyFixture())
+        event_policy=CompanyEventPolicyFixture(),sqlite_policy=SQLitePolicyFixture())
     with pytest.raises((RuntimeError,ValueError), match="persistence_unavailable|contract_mismatch"):
         material.initialize()
     assert index.path.read_bytes() == before and index.facts_path.read_bytes() == b""

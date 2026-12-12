@@ -11,14 +11,14 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.infra.cninfo_industry import CninfoIndustryClient, CninfoIndustryError
 from trader.download.infra.current_industry_publication import CurrentIndustryCache, CurrentIndustryPublication
 from trader.download.infra.industry_query_index import SQLiteIndustryQueryIndex
 from trader.infra.http_contracts import HttpCancelled, HttpResponse, HttpTimeout
 from trader.infra.http_transport import RequestsHttpTransport
-from trader.infra.sqlite_connection import SqliteConnection, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteSession, SQLiteTransaction
 from trader.recommendation.domain.market.models import ModelIndustryReference
 
 _AT = datetime(2026, 11, 6, 12, tzinfo=ZoneInfo("Asia/Shanghai"))
@@ -66,7 +66,7 @@ def fixture(tmp_path):
     with RequestsHttpTransport(execute_request=execute) as transport:
         client = CninfoIndustryClient(transport, request_headers=lambda: (("Accept-Enckey", "fixture"),))
         source = CurrentIndustryPublication(
-            tmp_path / "industry.sqlite3", client, sqlite_policy=SqlitePolicyFixture(), clock=lambda: now[0],
+            tmp_path / "industry.sqlite3", client, sqlite_policy=SQLitePolicyFixture(), clock=lambda: now[0],
             source_batch_rows=64,
         )
         yield source, now, calls, outcomes
@@ -160,7 +160,7 @@ def test_expiry_during_publication_keeps_originals_and_never_reports_success(fix
     now[0] += timedelta(seconds=1)
     codes = ("600001", "600002", "600003")
     messages = []
-    run = SqliteConnection.run
+    run = SQLiteConnection.run
     save = SQLiteIndustryQueryIndex.save
 
     def report(message):
@@ -183,7 +183,7 @@ def test_expiry_during_publication_keeps_originals_and_never_reports_success(fix
             now[0] = deadline
 
     with monkeypatch.context() as patch:
-        patch.setattr(SqliteConnection, "run", write)
+        patch.setattr(SQLiteConnection, "run", write)
         patch.setattr(SQLiteIndustryQueryIndex, "save", commit)
         with pytest.raises(ValueError, match="current_industry_publication_expired"):
             _fetch(replace(source, report=report), now[0], codes=codes)
@@ -287,7 +287,7 @@ def test_failed_refresh_cannot_downgrade_source_evidence_or_required_window(fixt
     if reason == "query_rejected":
         outcomes["600001"] = HttpResponse(200, b'{"resultcode":403}')
     if reason in {"original_damaged", "cached_original_damaged"}:
-        with SqliteSession(source.path) as connection, SqliteTransaction(connection):
+        with SQLiteSession(source.path) as connection, SQLiteTransaction(connection):
             connection.run("UPDATE industry_source_document SET receipt_hash=zeroblob(32) WHERE request_key='cninfo:p_stock2110:600002'")
     codes = ("600002",) if reason == "cached_original_damaged" else ("600001", "600002")
     failure = {"original_damaged": ValueError, "cached_original_damaged": ValueError,
@@ -340,7 +340,7 @@ def test_late_received_time_is_preserved_instead_of_replaced_by_query_start(fixt
 def test_current_refresh_does_not_write_history_queries(fixture):
     source, _now, _calls, _outcomes = fixture
     _fetch(source)
-    with SqliteSession(source.path) as connection:
+    with SQLiteSession(source.path) as connection:
         assert connection.run("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='industry_query'").require_one()[0] == 0
 
 
@@ -358,10 +358,10 @@ def test_current_publication_does_not_adopt_a_replaced_native_record(fixture):
 def test_corrupt_current_query_is_rejected_without_removing_source_material(fixture):
     source, _now, _calls, _outcomes = fixture
     _fetch(source)
-    with SqliteSession(source.path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(source.path) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE current_industry_query SET members_json='[]'")
     assert CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy).read_reference_rows(_AT) == ()
-    with SqliteSession(source.path) as connection:
+    with SQLiteSession(source.path) as connection:
         assert connection.run("SELECT COUNT(*) FROM industry_source_document").require_one()[0] == 2
 
 

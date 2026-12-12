@@ -58,7 +58,7 @@ class PreviewCycleRunner:
             self._status = PreviewCycleStatus("running")
         try:
             self._check_round(scheduled)
-            self._dependencies.data.prepare_preview(context)
+            self._dependencies.market_refresh.prepare_preview(context)
             self._refresh(PipelineTask.FULL_MARKET, context, scheduled)
         except DataRefreshPendingError as exc:
             self._defer(sequence, exc)
@@ -137,7 +137,7 @@ class PreviewCycleRunner:
         self._check_round(scheduled)
         started = self._dependencies.monotonic()
         try:
-            self._dependencies.data.refresh_task(
+            self._dependencies.market_refresh.refresh_task(
                 PipelineTaskRequest(
                     task,
                     ShanghaiNow(self._dependencies.clock.now()),

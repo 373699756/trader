@@ -107,7 +107,7 @@ def test_all_profiles_filter_the_shared_published_latest_report_without_using_ol
     writer = SQLiteCompanyFactsIndex(
         primary.settings.data_paths.company,
         event_policy=primary.strategy.company_scoring.events,
-        sqlite_policy=bootstrap.BuildSqlitePolicy(primary.settings),
+        sqlite_policy=bootstrap.BuildSQLitePolicy(primary.settings),
     )
     writer.initialize()
     facts = []
@@ -138,7 +138,7 @@ def test_all_profiles_filter_the_shared_published_latest_report_without_using_ol
 
     assert {system.profile_id for system in group.systems} == set(SCORING_PROFILE_IDS)
     for system in group.systems:
-        coordinator = system.scheduler._dependencies.data
+        coordinator = system.scheduler._dependencies.market_refresh
         assert coordinator._market is system.market_data
         assert system.market_data.research is research
         assert coordinator._candidate_filtering.policy.hard_filter.structured_risk_thresholds[
@@ -224,7 +224,7 @@ def test_training_selection_uses_local_history_and_runs_only_selected_profiles(
     ):
         assert strategy is None
         assert executor.status().workers == len(selected)
-        assert sqlite_policy == bootstrap.BuildSqlitePolicy(runtime)
+        assert sqlite_policy == bootstrap.BuildSQLitePolicy(runtime)
         assert cpu_budget.capacity <= cpu_budget.available_cpus
         assert fanout_settings.batch_rows > 0 and fanout_settings.queue_batches > 0
         assert sample_settings.sqlite_cache_bytes > 0 and sample_settings.v1_batch_rows > 0

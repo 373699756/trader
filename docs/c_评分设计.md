@@ -1066,7 +1066,7 @@ D25机会标签、固定六槽贡献、入选均值和真实资金收益分别�
 
 ### 16.7 推荐持久化物理字典
 
-以下按源码SqliteSchema/SQL与codec核对，在仅内存SQLite执行DDL读取table_info/index_list，未打开活动业务数据库。路径以data_dir=data为例，profile为v1/v2/v3/v5。以下列出当前业务表，不另设格式标记表，无年度重复字典；全部列默认无DEFAULT，除failure_code外NOT NULL。日为epoch日、时为UTC微秒，由`infra/sqlite_codec`转换；BLOB哈希为32字节。现行写入只按完整当前结构、约束与codec校验，不设置数字schema版本，也不忽略旧列或转换旧格式；业务字段及事件类型文本仍须完整。下载资料结构不兼容时删除后重新下载，模型与正式冻结记录保持独立数据边界。
+以下按源码SQLiteSchema/SQL与codec核对，在仅内存SQLite执行DDL读取table_info/index_list，未打开活动业务数据库。路径以data_dir=data为例，profile为v1/v2/v3/v5。以下列出当前业务表，不另设格式标记表，无年度重复字典；全部列默认无DEFAULT，除failure_code外NOT NULL。日为epoch日、时为UTC微秒，由`infra/sqlite_codec`转换；BLOB哈希为32字节。现行写入只按完整当前结构、约束与codec校验，不设置数字schema版本，也不忽略旧列或转换旧格式；业务字段及事件类型文本仍须完整。下载资料结构不兼容时删除后重新下载，模型与正式冻结记录保持独立数据边界。
 
 #### `data/recommendation/<profile>/freeze.sqlite3`
 

@@ -1,4 +1,4 @@
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import threading
 
@@ -162,7 +162,7 @@ def test_expired_reference_preserves_market_cut_without_new_source_requests(monk
 
 def test_non_st_risk_fact_is_deferred_to_second_level_filter(tmp_path):
     eligibility = CompanyEligibility(
-        PublishCompanyExclusions(SQLiteCompanyFactsIndex(tmp_path / "company_facts.sqlite3", sqlite_policy=SqlitePolicyFixture()))
+        PublishCompanyExclusions(SQLiteCompanyFactsIndex(tmp_path / "company_facts.sqlite3", sqlite_policy=SQLitePolicyFixture()))
     )
     eligibility.record((ManualBlacklistFact("300001", effective_at=NOW, config_hash="fixture"),))
     _, _, history, service = BuildStaticPopulationFixture(quotes=(BuildMarketQuote(), BuildMarketQuote("300001")), eligibility=eligibility)
@@ -217,7 +217,7 @@ def test_reference_st_revision_is_adopted_only_on_restart_before_history_reads(t
         FeatureBuilder(NEWS_POLICY, TAIL_POLICY, MARKET_REGIME_POLICY, LONG_POLICY, FEATURE_WEIGHT_POLICY),
         published_references=restarted,
         eligibility=CompanyEligibility(
-            PublishCompanyExclusions(SQLiteCompanyFactsIndex(tmp_path / "company_facts.sqlite3", sqlite_policy=SqlitePolicyFixture()))
+            PublishCompanyExclusions(SQLiteCompanyFactsIndex(tmp_path / "company_facts.sqlite3", sqlite_policy=SQLitePolicyFixture()))
         ),
     )
     batch = service.fetch_market_feature_batch(NOW)
@@ -272,15 +272,15 @@ def test_concurrent_initializers_wait_for_one_complete_reference():
 
 
 def test_reference_publication_round_trip_and_corruption_fail_closed(tmp_path):
-    from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+    from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
-    publication = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    publication = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     reference = PreparedFixture(NOW)
     assert publication.read() is None
     publication.publish(reference, reference.st_evidence)
     assert publication.read() == reference
     assert publication.identity() == reference.identity
-    with SqliteSession(publication.path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(publication.path) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE security SET name='篡改名称'")
     with pytest.raises(ValueError, match="hash_conflict"):
         publication.read()

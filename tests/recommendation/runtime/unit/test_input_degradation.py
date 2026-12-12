@@ -45,7 +45,7 @@ def test_shared_collection_cancellation_keeps_its_type_for_preview_retry(applica
         config_version="test-config", freeze_build=FreezeDependencies(),
     )
     with pytest.raises(RoundInputCancelled, match="round_input_cancelled"):
-        adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, TEST_NOW))
+        adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, TEST_NOW))
 
 
 def test_loading_local_history_is_pending_without_a_refresh_failure(application_feature_factory, caplog) -> None:
@@ -60,7 +60,7 @@ def test_loading_local_history_is_pending_without_a_refresh_failure(application_
     )
 
     with pytest.raises(DataRefreshPendingError, match="history_projection_loading"):
-        adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, TEST_NOW))
+        adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, TEST_NOW))
     assert not any("refresh failed" in record.getMessage() for record in caplog.records)
 
 
@@ -82,13 +82,13 @@ def test_terminal_preload_failure_logs_once_until_recovery(application_feature_f
     request = PipelineTaskRequest(PipelineTask.FULL_MARKET, TEST_NOW)
     for _ in range(3):
         with pytest.raises(DataRefreshUnavailableError, match=reason):
-            adapter.data.refresh_task(request)
+            adapter.market_inputs.refresh_task(request)
     assert sum("refresh failed" in item.getMessage() for item in caplog.records) == 1
     market.failed = False
-    adapter.data.refresh_task(request)
+    adapter.market_inputs.refresh_task(request)
     market.failed = True
     with pytest.raises(DataRefreshUnavailableError, match=reason):
-        adapter.data.refresh_task(request)
+        adapter.market_inputs.refresh_task(request)
     assert sum("refresh failed" in item.getMessage() for item in caplog.records) == 2
 
 
@@ -106,7 +106,7 @@ def test_long_refresh_rejection_is_visible_to_scheduler_recovery() -> None:
     )
 
     with pytest.raises(DataRefreshUnavailableError, match="long_refresh_rejected"):
-        adapter.data.refresh(CycleRequestFixture(observed_at, strategy=Strategy.LONG, phase="midday_recovery"))
+        adapter.market_inputs.refresh(CycleRequestFixture(observed_at, strategy=Strategy.LONG, phase="midday_recovery"))
 
 
 def test_production_adapter_rejects_transient_invalid_empty_projection(
@@ -123,7 +123,7 @@ def test_production_adapter_rejects_transient_invalid_empty_projection(
     request = CycleRequestFixture(observed_at)
 
     PrimeScoringCache(adapter, observed_at)
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
 
     with pytest.raises(FreezeUnavailableError, match="transient_invalid_empty"):
         adapter.freezes.build_local(request)
@@ -149,11 +149,11 @@ def test_primary_blocker_reports_blocked_history_and_retains_partial_stale_marke
     request = CycleRequestFixture(observed_at)
 
     PrimeScoringCache(adapter, observed_at)
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
 
     with pytest.raises(FreezeUnavailableError, match="transient_invalid_empty"):
         adapter.freezes.build_local(request)
-    status = next(item for item in adapter.data.input_quality_status() if item.strategy is Strategy.TOMORROW)
+    status = next(item for item in adapter.market_inputs.input_quality_status() if item.strategy is Strategy.TOMORROW)
     assert status.pipeline.stage("market_features").input_count == 1
     assert dict(status.population_filter_reason_counts)["stale_quote"] == 1
     assert status.pipeline.stage("dynamic_filter").reason_counts[0].reason == "stale_quote"
@@ -180,11 +180,11 @@ def test_primary_blocker_reports_dominant_missing_market_liquidity_history(
     request = CycleRequestFixture(observed_at)
 
     PrimeScoringCache(adapter, observed_at)
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
 
     with pytest.raises(FreezeUnavailableError, match="transient_invalid_empty"):
         adapter.freezes.build_local(request)
-    status = next(item for item in adapter.data.input_quality_status() if item.strategy is Strategy.TOMORROW)
+    status = next(item for item in adapter.market_inputs.input_quality_status() if item.strategy is Strategy.TOMORROW)
     assert status.pipeline.stage("market_features").input_count == 0
     assert dict(status.population_filter_reason_counts)["missing_liquidity_history"] == 2
     assert status.primary_blocker == "missing_liquidity_history"
@@ -204,7 +204,7 @@ def test_production_adapter_preserves_publishable_business_empty_projection(
     request = CycleRequestFixture(observed_at, phase="afternoon")
 
     PrimeScoringCache(adapter, observed_at)
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
     freeze = adapter.freezes.build_local(request)
 
     assert freeze is not None
@@ -224,9 +224,9 @@ def test_full_market_acquisition_exposes_pending_funnel_without_treating_unknown
         freeze_build=FreezeDependencies(monotonic=lambda: next(ticks)),
     )
 
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
 
-    statuses = adapter.data.input_quality_status()
+    statuses = adapter.market_inputs.input_quality_status()
     assert {status.strategy for status in statuses} == {Strategy.TOMORROW, Strategy.D25}
     assert all(status.status == "not_ready" for status in statuses)
     assert all(status.primary_blocker == "candidate_quotes_pending" for status in statuses)
@@ -246,9 +246,9 @@ def test_full_market_acquisition_exposes_pending_funnel_without_treating_unknown
         for status in statuses
     )
 
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at))
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at))
 
-    assert all(status.primary_blocker == "scoring_pending" for status in adapter.data.input_quality_status())
+    assert all(status.primary_blocker == "scoring_pending" for status in adapter.market_inputs.input_quality_status())
 
 
 def test_production_adapter_publishes_eligible_scores_with_partial_history_coverage(
@@ -273,14 +273,14 @@ def test_production_adapter_publishes_eligible_scores_with_partial_history_cover
     request = CycleRequestFixture(observed_at, phase="afternoon")
 
     PrimeScoringCache(adapter, observed_at)
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
 
     freeze = adapter.freezes.build_local(request)
 
     assert freeze is not None
     assert {item.code for item in freeze.items} == {"600001"}
     assert drafts.snapshot(Strategy.TOMORROW) is None
-    status = next(item for item in adapter.data.input_quality_status() if item.strategy is Strategy.TOMORROW)
+    status = next(item for item in adapter.market_inputs.input_quality_status() if item.strategy is Strategy.TOMORROW)
     assert status.history_covered_count == 1
     assert status.history_coverage_ratio == 0.5
     assert status.candidate_scored_count == 1
@@ -305,11 +305,11 @@ def test_production_adapter_does_not_publish_business_empty_when_all_candidate_h
     request = CycleRequestFixture(observed_at, phase="afternoon")
 
     PrimeScoringCache(adapter, observed_at)
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
 
     with pytest.raises(FreezeUnavailableError, match="transient_invalid_empty"):
         adapter.freezes.build_local(request)
-    status = next(item for item in adapter.data.input_quality_status() if item.strategy is Strategy.TOMORROW)
+    status = next(item for item in adapter.market_inputs.input_quality_status() if item.strategy is Strategy.TOMORROW)
     assert status.candidate_scored_count == 0
     assert status.status == "transient_invalid_empty"
     assert status.publishable is False
@@ -342,12 +342,12 @@ def test_production_adapter_rejects_candidate_security_identity_degradation(
     request = CycleRequestFixture(observed_at, phase="afternoon")
 
     PrimeScoringCache(adapter, observed_at)
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
 
     with pytest.raises(FreezeUnavailableError, match="not_ready"):
         adapter.freezes.build_local(request)
 
-    status = next(item for item in adapter.data.input_quality_status() if item.strategy is Strategy.TOMORROW)
+    status = next(item for item in adapter.market_inputs.input_quality_status() if item.strategy is Strategy.TOMORROW)
     assert status.strategy is Strategy.TOMORROW
     assert status.security_master_covered_count == 0
     assert status.security_master_coverage_ratio == 0.0
@@ -388,11 +388,11 @@ def test_production_adapter_accepts_exactly_ninety_nine_percent_history_coverage
     request = CycleRequestFixture(observed_at, phase="afternoon")
 
     PrimeScoringCache(adapter, observed_at)
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
     freeze = adapter.freezes.build_local(request)
 
     assert freeze is not None
-    status = next(item for item in adapter.data.input_quality_status() if item.strategy is Strategy.TOMORROW)
+    status = next(item for item in adapter.market_inputs.input_quality_status() if item.strategy is Strategy.TOMORROW)
     assert status.history_covered_count == 99
     assert status.history_coverage_ratio == 0.99
     assert status.publishable is True
@@ -426,11 +426,11 @@ def test_production_adapter_rejects_partial_candidate_feature_response(
     request = CycleRequestFixture(observed_at, phase="afternoon")
 
     PrimeScoringCache(adapter, observed_at)
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
 
     with pytest.raises(FreezeUnavailableError, match="not_ready"):
         adapter.freezes.build_local(request)
-    status = next(item for item in adapter.data.input_quality_status() if item.strategy is Strategy.TOMORROW)
+    status = next(item for item in adapter.market_inputs.input_quality_status() if item.strategy is Strategy.TOMORROW)
     assert status.candidate_count == 2
     assert status.candidate_feature_count == 1
     assert status.candidate_feature_coverage_ratio == 0.5
@@ -466,9 +466,9 @@ def test_unexpected_shared_input_failure_releases_single_flight_owner(
     request = CycleRequestFixture(observed_at, phase="morning")
 
     with pytest.raises(KeyError, match="unexpected implementation failure"):
-        adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
+        adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
     PrimeScoringCache(adapter, observed_at)
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
 
     assert market.market_fetch_count == 2
     assert adapter.freezes.build_local(request) is not None

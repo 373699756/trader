@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import hashlib
 import logging
@@ -20,13 +20,13 @@ from trader.infra.cache import BoundedLruCache
 from trader.infra.cache_contracts import CacheIdentity
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate, EncodeHash, EncodeTime
 from trader.infra.sqlite_connection import (
-    CheckSqliteIntegrity,
-    EnsureSqliteSchema,
-    SqliteConnection,
-    SqliteConnectionOptions,
-    SqliteSchema,
-    SqliteSession,
-    SqliteTransaction,
+    CheckSQLiteIntegrity,
+    EnsureSQLiteSchema,
+    SQLiteConnection,
+    SQLiteConnectionOptions,
+    SQLiteSchema,
+    SQLiteSession,
+    SQLiteTransaction,
 )
 from trader.recommendation.application.ports.freeze_records import (
     FreezeRecordConflictError,
@@ -44,7 +44,7 @@ from trader.recommendation.infra.persistence.historical_freeze_codec import Hist
 
 FaultInjector = Callable[[str], None]
 _MAX_RECOVERY_PAYLOAD_BYTES = 8 * 1024 * 1024
-_SCHEMA = SqliteSchema(
+_SCHEMA = SQLiteSchema(
     (
         "CREATE TABLE freeze_record("
         "strategy TEXT NOT NULL CHECK(strategy IN ('tomorrow','d25')),trade_date INTEGER NOT NULL,"
@@ -55,7 +55,7 @@ _SCHEMA = SqliteSchema(
         "PRIMARY KEY(strategy,trade_date))",
     ),
 )
-_GROUPED_SCHEMA = SqliteSchema(
+_GROUPED_SCHEMA = SQLiteSchema(
     (
         "CREATE TABLE freeze_record("
         "strategy TEXT NOT NULL CHECK(strategy='tomorrow'),trade_date INTEGER NOT NULL,"
@@ -85,8 +85,8 @@ class SQLiteFreezeRecords:
         *,
         fault_injector: FaultInjector | None = None,
         cache: BoundedLruCache[object] | None = None,
-        wall_clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc), sqlite_policy: SqliteIoPolicy,
-        read_session: Callable[[Path], AbstractContextManager[SqliteConnection]] | None = None,
+        wall_clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc), sqlite_policy: SQLiteIoPolicy,
+        read_session: Callable[[Path], AbstractContextManager[SQLiteConnection]] | None = None,
         grouped: bool = False,
     ) -> None:
         self._sqlite_policy = sqlite_policy
@@ -105,29 +105,29 @@ class SQLiteFreezeRecords:
         try:
             if self._database.exists():
                 self._validate_current_structure()
-            with SqliteSession(self._database, SqliteConnectionOptions(journal_mode="WAL"), sqlite_policy=self._sqlite_policy) as connection:
-                EnsureSqliteSchema(
+            with SQLiteSession(self._database, SQLiteConnectionOptions(journal_mode="WAL"), sqlite_policy=self._sqlite_policy) as connection:
+                EnsureSQLiteSchema(
                     connection, self._schema, allow_create=True, exact=True,
                 )
         except (OSError, sqlite3.Error) as exc:
             raise FreezeRecordUnavailableError("freeze record initialization failed") from exc
 
     @contextmanager
-    def _connect(self, *, write: bool = False) -> Iterator[SqliteConnection]:
+    def _connect(self, *, write: bool = False) -> Iterator[SQLiteConnection]:
         try:
             if write:
                 self._require_writable_profile()
                 self._validate_current_structure()
-            session = self._read_session(self._database) if not write and self._read_session is not None else SqliteSession(
+            session = self._read_session(self._database) if not write and self._read_session is not None else SQLiteSession(
                 self._database,
-                SqliteConnectionOptions(
+                SQLiteConnectionOptions(
                     read_only=not write,
                     journal_mode="WAL" if write else None,
                 ), sqlite_policy=self._sqlite_policy,
             )
             with session as connection:
-                EnsureSqliteSchema(connection, self._schema, exact=True)
-                with SqliteTransaction(connection, immediate=write):
+                EnsureSQLiteSchema(connection, self._schema, exact=True)
+                with SQLiteTransaction(connection, immediate=write):
                     yield connection
         except InterruptedError:
             raise
@@ -135,8 +135,8 @@ class SQLiteFreezeRecords:
             raise FreezeRecordUnavailableError("freeze database unavailable") from exc
 
     def _validate_current_structure(self) -> None:
-        with SqliteSession(self._database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
-            EnsureSqliteSchema(connection, self._schema, exact=True)
+        with SQLiteSession(self._database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+            EnsureSQLiteSchema(connection, self._schema, exact=True)
 
     def _require_writable_profile(self) -> None:
         if self._schema is _GROUPED_SCHEMA:
@@ -173,7 +173,7 @@ class SQLiteFreezeRecords:
 
     @staticmethod
     def _insert(
-        connection: SqliteConnection, record: CommittedFreezeRecord, payload: bytes, digest: bytes,
+        connection: SQLiteConnection, record: CommittedFreezeRecord, payload: bytes, digest: bytes,
     ) -> None:
         fields = (
             record.strategy.value,
@@ -263,13 +263,13 @@ class SQLiteFreezeRecords:
             return record
 
     @contextmanager
-    def _history_connection(self) -> Iterator[SqliteConnection]:
+    def _history_connection(self) -> Iterator[SQLiteConnection]:
         try:
-            session = self._read_session(self._database) if self._read_session is not None else SqliteSession(
-                self._database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy)
+            session = self._read_session(self._database) if self._read_session is not None else SQLiteSession(
+                self._database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy)
             with session as connection:
-                EnsureSqliteSchema(connection, self._schema, exact=self._schema is _GROUPED_SCHEMA)
-                with SqliteTransaction(connection):
+                EnsureSQLiteSchema(connection, self._schema, exact=self._schema is _GROUPED_SCHEMA)
+                with SQLiteTransaction(connection):
                     yield connection
         except InterruptedError:
             raise
@@ -388,7 +388,7 @@ class SQLiteFreezeRecords:
             if self._cache is not None:
                 self._cache.discard_scope("published_recommendation_view", self._cache_source)
                 self._cache.discard_scope("published_date_index", self._cache_source)
-            CheckSqliteIntegrity(connection)
+            CheckSQLiteIntegrity(connection)
             for row in connection.run("SELECT * FROM freeze_record WHERE status='committed'").fetchall():
                 try:
                     self._load_history_record(row)

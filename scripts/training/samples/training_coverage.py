@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import argparse
 import math
@@ -14,29 +14,29 @@ from zoneinfo import ZoneInfo
 from trader.infra.settings import LoadRuntimeSettings
 from trader.download.domain.current_industry import CurrentIndustrySnapshot
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate
-from trader.infra.sqlite_connection import SqliteConnection, SqliteConnectionOptions, SqliteSession
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession
 from trader.training.domain.label_benchmark import TRAINING_LABEL_BENCHMARK_CONTRACT
 from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
 
 from scripts.core.reporting import EmitReport
 
 
-def _audit(path: Path, *, sqlite_policy: SqliteIoPolicy) -> dict[str, object]:
-    with SqliteSession(path, SqliteConnectionOptions(read_only=True, timeout_seconds=10, cache_kib=8192), sqlite_policy=sqlite_policy) as connection:
+def _audit(path: Path, *, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]:
+    with SQLiteSession(path, SQLiteConnectionOptions(read_only=True, timeout_seconds=10, cache_kib=8192), sqlite_policy=sqlite_policy) as connection:
         connection.run("PRAGMA query_only=ON")
         connection.run("PRAGMA cache_size=-8192")
         _require_sample_format(connection)
         return _audit_statistics(connection)
 
 
-def _require_sample_format(connection: SqliteConnection) -> None:
+def _require_sample_format(connection: SQLiteConnection) -> None:
     required = {"samples", "sample_contract", "sample_split_dates", "sample_statistics", "sample_day_diagnostics"}
     actual = {row[0] for row in connection.run("SELECT name FROM sqlite_master WHERE type='table'")}
     if not required.issubset(actual):
         raise ValueError("training_sample_format_requires_rebuild")
 
 
-def _audit_statistics(connection: SqliteConnection) -> dict[str, object]:
+def _audit_statistics(connection: SQLiteConnection) -> dict[str, object]:
     rows = connection.run(
         "SELECT d.trade_date,d.split_name,"
         "COALESCE(SUM(CASE WHEN s.target='rows' THEN s.sample_count END),0),"
@@ -82,7 +82,7 @@ def _audit_statistics(connection: SqliteConnection) -> dict[str, object]:
 
 def _trace_labels(
     history: Path, path: Path, signal: date, *,
-    industry_snapshot: CurrentIndustrySnapshot, sqlite_policy: SqliteIoPolicy,
+    industry_snapshot: CurrentIndustrySnapshot, sqlite_policy: SQLiteIoPolicy,
 ) -> dict[str, object]:
     source = SQLiteHistoryTrainingInputSnapshot.open(
         history, industry_snapshot=industry_snapshot, sqlite_policy=sqlite_policy,
@@ -92,7 +92,7 @@ def _trace_labels(
     future = calendar[position + 1 : position + 6]
     if len(future) != 5:
         raise ValueError("training_label_probe_requires_mature_signal")
-    with SqliteSession(path, SqliteConnectionOptions(read_only=True, timeout_seconds=10, cache_kib=8192), sqlite_policy=sqlite_policy) as connection:
+    with SQLiteSession(path, SQLiteConnectionOptions(read_only=True, timeout_seconds=10, cache_kib=8192), sqlite_policy=sqlite_policy) as connection:
         _require_sample_format(connection)
         codes = frozenset(
             str(row[0])
@@ -140,8 +140,8 @@ def Main() -> int:
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--signal-date", type=date.fromisoformat)
     args = parser.parse_args()
-    from trader.bootstrap import BuildSqlitePolicy, ReadIndustrySnapshot
-    sqlite_policy = BuildSqlitePolicy(LoadRuntimeSettings(args.config))
+    from trader.bootstrap import BuildSQLitePolicy, ReadIndustrySnapshot
+    sqlite_policy = BuildSQLitePolicy(LoadRuntimeSettings(args.config))
     paths = LoadRuntimeSettings(args.config).data_paths
     if args.signal_date is not None:
         EmitReport(

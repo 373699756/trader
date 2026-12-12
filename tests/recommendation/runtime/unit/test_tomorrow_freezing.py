@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import json
 
@@ -43,7 +43,7 @@ from tests.helpers.recommendation.runtime.tomorrow_freezing import (
 
 @pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
 def test_cold_start_requires_close_fallback_without_a_formal_record(tmp_path: Path, strategy: Strategy) -> None:
-    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     index = UnifiedFreezeIndex()
     clock = TomorrowFreezeClock(TomorrowFreezeTime(15, 5))
@@ -62,7 +62,7 @@ def test_cold_start_requires_close_fallback_without_a_formal_record(tmp_path: Pa
 @pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
 @pytest.mark.parametrize("cold_read", (False, True), ids=("hot", "cold"))
 def test_scheduled_close_boundary_and_formal_reads(tmp_path: Path, strategy: Strategy, cold_read: bool) -> None:
-    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     index = UnifiedFreezeIndex()
     drafts = UnifiedFreezeDraftIndex()
@@ -101,7 +101,7 @@ def test_scheduled_close_boundary_and_formal_reads(tmp_path: Path, strategy: Str
     assert result.record.freeze.is_formal is True
     assert result.record.freeze.content_hash != current.content_hash
     if cold_read:
-        records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+        records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
         index = UnifiedFreezeIndex()
         coordinator = BuildFreezeCoordinator(index, records, clock, strategy)
         assert UnifiedFreezeQueries(index, drafts, records, clock).current(strategy).status == "not_ready"
@@ -128,7 +128,7 @@ def test_scheduled_close_boundary_and_formal_reads(tmp_path: Path, strategy: Str
 def test_close_fallback_admission_and_recovered_formal_reads(
     tmp_path: Path, strategy: Strategy, cold_start: bool, recovery_minute: int
 ) -> None:
-    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     index = UnifiedFreezeIndex()
     current = replace(BuildScoredFreeze(strategy), observed_at=TomorrowFreezeTime(14, 59, 59))
@@ -158,7 +158,7 @@ def test_close_fallback_admission_and_recovered_formal_reads(
     assert dict(result.record.freeze.input_versions)["official_close"] == "official-close:20260811"
     AssertFormalCurrentAndHistory(index, records, clock, result.record)
 
-    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     restored = UnifiedFreezeIndex()
     coordinator = BuildFreezeCoordinator(restored, records, clock, strategy)
     duplicate = coordinator.freeze_close_fallback(
@@ -198,7 +198,7 @@ def test_weight_configuration_hash_participates_in_freeze_runtime_identity(tmp_p
 
 
 def test_freeze_is_idempotent_non_overwritable_and_accepts_empty_formal_result(tmp_path: Path) -> None:
-    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     index = UnifiedFreezeIndex()
     empty = replace(BuildScoredFreeze(), observed_at=TomorrowFreezeTime(14, 59, 50), items=())
@@ -218,7 +218,7 @@ def test_freeze_is_idempotent_non_overwritable_and_accepts_empty_formal_result(t
 
 
 def test_close_fallback_requires_official_close_and_never_overwrites(tmp_path: Path) -> None:
-    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     index = UnifiedFreezeIndex()
     current = replace(BuildScoredFreeze(), observed_at=TomorrowFreezeTime(14, 49, 50))
@@ -254,7 +254,7 @@ def test_close_fallback_requires_official_close_and_never_overwrites(tmp_path: P
 
 
 def test_d25_freeze_and_close_recovery_use_d25_path(tmp_path: Path) -> None:
-    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     index = UnifiedFreezeIndex()
     current = replace(
@@ -278,7 +278,7 @@ def test_d25_freeze_and_close_recovery_use_d25_path(tmp_path: Path) -> None:
 
 
 def test_d25_freeze_close_fallback_persists_d25_formal_record(tmp_path: Path) -> None:
-    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     index = UnifiedFreezeIndex()
     current = replace(
@@ -308,7 +308,7 @@ def test_d25_freeze_close_fallback_persists_d25_formal_record(tmp_path: Path) ->
 
 
 def test_d25_empty_formal_and_tomorrow_formal_are_isolated_by_strategy(tmp_path: Path) -> None:
-    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     index = UnifiedFreezeIndex()
     tomorrow = replace(BuildScoredFreeze(Strategy.TOMORROW), observed_at=TomorrowFreezeTime(14, 59, 50))
@@ -329,7 +329,7 @@ def test_d25_empty_formal_and_tomorrow_formal_are_isolated_by_strategy(tmp_path:
 
 @pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
 def test_close_fallback_rejects_pending_scheduled_seal(tmp_path: Path, strategy: Strategy) -> None:
-    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     index = UnifiedFreezeIndex()
     current = replace(BuildScoredFreeze(strategy), observed_at=TomorrowFreezeTime(14, 49, 50))

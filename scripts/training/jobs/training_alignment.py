@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from scripts.training.resources.scheduling_candidates import SchedulingExperiment
     from trader.download.domain.current_industry import CurrentIndustrySnapshot
     from trader.infra.settings import RuntimeSettings
-    from trader.infra.sqlite_policy import SqliteIoPolicy
+    from trader.infra.sqlite_policy import SQLiteIoPolicy
     from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 
 
@@ -54,7 +54,7 @@ def _probe(
     work: Path,
     profiles: tuple[ScoringProfileId, ...] | None = None,
     *,
-    runtime_config: Path | None = None, sqlite_policy: SqliteIoPolicy,
+    runtime_config: Path | None = None, sqlite_policy: SQLiteIoPolicy,
     require_reuse: bool = True,
     published_history_read_only: bool = False,
     sample_cache_transfer: Literal["copy", "hardlink"] = "copy",
@@ -482,10 +482,10 @@ def Main() -> int:
         from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
 
         runtime_config = args.runtime_config or product / "config/runtime.json"
-        from trader.bootstrap import BuildSqlitePolicy
+        from trader.bootstrap import BuildSQLitePolicy
         from trader.infra.settings import LoadRuntimeSettings
 
-        sqlite_policy = BuildSqlitePolicy(LoadRuntimeSettings(runtime_config))
+        sqlite_policy = BuildSQLitePolicy(LoadRuntimeSettings(runtime_config))
         profiles = ParseProfileSelection(args.profiles) if args.profiles is not None else SCORING_PROFILE_IDS
         if args.inputs_only:
             report = InspectHistoryInputs(args.history_root, runtime_config, sqlite_policy=sqlite_policy)

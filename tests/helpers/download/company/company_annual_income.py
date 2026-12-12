@@ -14,7 +14,7 @@ from trader.download.domain.company_evidence import (
 from trader.download.domain.company_facts import CompanyFacts
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
 from trader.infra.http_contracts import HttpResponse
-from trader.infra.sqlite_connection import SqliteSession
+from trader.infra.sqlite_connection import SQLiteSession
 
 _ZONE = ZoneInfo("Asia/Shanghai")
 
@@ -72,7 +72,7 @@ def AnnualIncome(
 
 
 def ReadAnnualFacts(index: CompanyResearchFixture) -> CompanyFacts:
-    with SqliteSession(index.facts_path) as connection:
+    with SQLiteSession(index.facts_path) as connection:
         return ReadCompanyFactRows(connection, ("600001",))[0]
 
 

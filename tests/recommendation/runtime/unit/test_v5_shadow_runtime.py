@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, profile_for
+from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, BuildTestProfile
 from tests.helpers.recommendation.runtime.input_runtime import PolicyFixture
 from tests.helpers.recommendation.scoring.tomorrow_production_model import BuildModelFeature
 from tests.helpers.recommendation.publication.tomorrow_projection import EVALUATED_AT, _native_input, _verified_feature
@@ -110,7 +110,7 @@ def _model_router(strategy, *, production_authority=True):
     predictor.calls = 0
     if strategy is Strategy.D25:
         predictor.feature_ids = predictor.feature_ids[1:]
-    profile = profile_for(predictor, strategy)
+    profile = BuildTestProfile(predictor, strategy)
     head = profile.heads[strategy]
     profile = replace(
         profile,
@@ -185,7 +185,7 @@ def test_v5_weighted_score_shadow_identity_rejects_authority_upgrades(upgrade):
 def test_v5_shadow_five_time_windows_never_checkpoint_or_freeze(tmp_path: Path, hour, minute, cold):
     now = NOW.replace(hour=hour, minute=minute)
     shadow = _shadow(Strategy.TOMORROW, now)
-    records = SQLiteFreezeRecords(tmp_path / "v5" / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords(tmp_path / "v5" / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     index = UnifiedFreezeIndex()
     if not cold:
@@ -209,7 +209,7 @@ def test_v5_shadow_five_time_windows_never_checkpoint_or_freeze(tmp_path: Path, 
 def test_v5_cold_start_cannot_restore_old_checkpoint_or_freeze_unmarked_rebuild(tmp_path: Path, strategy):
     now = NOW.replace(hour=15, minute=5)
     old = replace(BuildScoredFreeze(strategy), observed_at=now.replace(hour=14, minute=59, second=50))
-    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     index = UnifiedFreezeIndex()
     freezer = _freezer(index, records, _Clock(now), strategy)
@@ -233,7 +233,7 @@ def test_v5_existing_formal_record_remains_readable_without_new_freeze_authority
     now = NOW.replace(hour=15, minute=5)
     old = FormalScoredFreeze(BuildScoredFreeze(strategy))
     formal = CommittedFreezeRecord(old, now.replace(minute=0), "scheduled")
-    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     records.commit(formal)
     index = UnifiedFreezeIndex()
@@ -259,7 +259,7 @@ def test_v5_existing_formal_record_remains_readable_without_new_freeze_authority
 def test_authorized_production_freeze_keeps_existing_first_wins_contract(tmp_path: Path):
     now = NOW.replace(hour=15, minute=0)
     current = BuildScoredFreeze()
-    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     index = UnifiedFreezeIndex()
     assert index.publish(current, expected_version=None).accepted

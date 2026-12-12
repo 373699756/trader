@@ -46,8 +46,8 @@ class FreeHistorySourceCapability:
         payload = response.json()
         if not isinstance(payload, dict) or payload.get("rc") != 0:
             raise ValueError("eastmoney_capability_response_rejected")
-        data = payload.get("data") if isinstance(payload, dict) else None
-        rows = data.get("klines") if isinstance(data, dict) else None
+        series = payload.get("data") if isinstance(payload, dict) else None
+        rows = series.get("klines") if isinstance(series, dict) else None
         if not isinstance(rows, list):
             raise ValueError("eastmoney_capability_rows_missing")
         timestamps = tuple(

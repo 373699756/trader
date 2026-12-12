@@ -5,7 +5,7 @@ from math import isfinite
 
 
 @dataclass(frozen=True)
-class SqliteIoPolicy:
+class SQLiteIoPolicy:
     connection_timeout_seconds: float
     read_window_rows: int
     transaction_batch_rows: int

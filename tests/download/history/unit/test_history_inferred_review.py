@@ -6,7 +6,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.download.history_fixtures import PublishedHistorySupplier
 from tests.helpers.download.history.infra.history_sync import NOW, FakeSupplier, BuildHistoryConfiguration, BuildCodeDownload
 from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewConfiguration
@@ -24,12 +24,12 @@ from trader.download.infra.history_snapshot_inspection import (
     VerifyPublishedHistorySnapshot,
 )
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
-from trader.download.infra.history_sqlite_activity import HistorySqliteActivity
+from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
 from trader.bootstrap import ExecuteHistorySync
 from trader.download.infra.history_sync_io import HistorySyncResources
 from trader.download.infra.tencent_request_budget import TencentRequestBudget
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 
 DAYS = tuple(date(2026, 9, 1) + timedelta(days=offset) for offset in range(10))
 
@@ -67,7 +67,7 @@ def _run(root, supplier, *, budget=None):
         configuration,
         _BudgetSupplier(supplier, configuration.reference_root / "company_st.sqlite3"),
         clock=lambda: NOW,
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         resources=HistorySyncResources(price_review_budget=budget),
     )
 
@@ -77,24 +77,24 @@ def _budget():
 
 
 def _age_review_receipts(root, days=DAYS):
-    with SqliteSession(root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()) as connection, SqliteTransaction(connection):
+    with SQLiteSession(root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()) as connection, SQLiteTransaction(connection):
         updated = connection.run(
             "UPDATE download_inferred_suspension SET checked_cutoff=?", (EncodeDate(days[-6]),),
         )
         assert updated.rowcount > 0
-    HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).publish_file()
+    HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).publish_file()
 
 
 def _snapshot(root):
-    return HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_published_state().snapshot
+    return HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_published_state().snapshot
 
 
 def _assert_public_snapshot(root, snapshot):
-    history = LoadPublishedHistorySnapshot(root, sqlite_policy=SqlitePolicyFixture())
-    pinned = LoadPublishedHistorySnapshot(root, sequence=snapshot.sequence, sqlite_policy=SqlitePolicyFixture())
+    history = LoadPublishedHistorySnapshot(root, sqlite_policy=SQLitePolicyFixture())
+    pinned = LoadPublishedHistorySnapshot(root, sequence=snapshot.sequence, sqlite_policy=SQLitePolicyFixture())
     assert history.snapshot == pinned.snapshot == snapshot
-    VerifyPublishedHistorySnapshot(history, sqlite_policy=SqlitePolicyFixture())
-    reader = HistorySnapshotReader(root, sqlite_policy=SqlitePolicyFixture())
+    VerifyPublishedHistorySnapshot(history, sqlite_policy=SQLitePolicyFixture())
+    reader = HistorySnapshotReader(root, sqlite_policy=SQLitePolicyFixture())
     rows = reader.read_code_window("600001", DAYS, pinned.snapshot)
     assert len(rows) == len(DAYS)
     assert rows[0].cell.status == "tencent_inferred_suspended"
@@ -108,7 +108,7 @@ def test_same_cutoff_review_adds_a_new_sequence_and_preserves_old_published_fact
     supplier = _InferredSupplier(inferred=False)
     result = _run(tmp_path, supplier, budget=_budget())
     after = _snapshot(tmp_path)
-    partition = HistoryPricePartition(tmp_path / "prices_2026.sqlite3", 2026, 9, sqlite_policy=SqlitePolicyFixture())
+    partition = HistoryPricePartition(tmp_path / "prices_2026.sqlite3", 2026, 9, sqlite_policy=SQLitePolicyFixture())
 
     assert result.state == "completed", result.reason
     assert after.sequence == before.sequence + 1
@@ -136,7 +136,7 @@ def test_unchanged_review_keeps_snapshot_and_does_not_reset_five_session_age(tmp
     assert second_supplier.review_calls == []
     assert second.price_review.physical_requests == 0
     assert second.price_review.remaining_inferred_codes == 1
-    assert HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).pending(before.sequence) is None
+    assert HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).pending(before.sequence) is None
 
 
 def test_budget_exhaustion_defers_without_supplier_failure_gap_or_false_review_receipt(tmp_path):
@@ -144,7 +144,7 @@ def test_budget_exhaustion_defers_without_supplier_failure_gap_or_false_review_r
     before = _snapshot(tmp_path)
     _age_review_receipts(tmp_path)
     result = _run(tmp_path, _InferredSupplier(exhausted=True), budget=_budget())
-    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
 
     assert result.state == "already_current"
     assert result.reason is None
@@ -174,11 +174,11 @@ def test_current_review_with_no_recorded_facts_skips_annual_price_reads(tmp_path
 
 def test_plan_reserves_only_due_recorded_facts_within_code_budget(tmp_path):
     path = tmp_path / "catalog.sqlite3"
-    HistoryControlIndex(path, sqlite_policy=SqlitePolicyFixture()).initialize()
+    HistoryControlIndex(path, sqlite_policy=SQLitePolicyFixture()).initialize()
     template, *_ = FakeSupplier(DAYS).load_context(DAYS[-1], len(DAYS)).universe
     universe = tuple(replace(template, code=f"600{index:03d}") for index in range(1, 11))
     context = FakeSupplier(DAYS).load_context(DAYS[-1], len(DAYS), universe=universe)
-    review = HistoryInferredReviewIndex(path, sqlite_policy=SqlitePolicyFixture())
+    review = HistoryInferredReviewIndex(path, sqlite_policy=SQLitePolicyFixture())
     for security in universe[1:]:
         cell = BuildCodeDownload(security.code, (DAYS[0],)).batch.cells[0]
         inferred = replace(cell, status="tencent_inferred_suspended", unadjusted=None, qfq=None)
@@ -195,7 +195,7 @@ def test_plan_reserves_only_due_recorded_facts_within_code_budget(tmp_path):
 
 def test_auxiliary_revision_fence_rejects_published_or_unknown_sequence(tmp_path):
     assert _run(tmp_path, _InferredSupplier()).state == "completed"
-    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
     for sequence in (1, 2):
         with pytest.raises(RuntimeError, match="history_download_identity_conflict"):
             index.require_unpublished(sequence)
@@ -224,13 +224,13 @@ def test_network_review_failure_keeps_due_age_and_next_same_day_can_retry(tmp_pa
 
 def test_only_successful_requested_inferred_dates_refresh_review_age(tmp_path):
     path = tmp_path / "catalog.sqlite3"
-    HistoryControlIndex(path, sqlite_policy=SqlitePolicyFixture()).initialize()
-    index = HistoryDownloadIndex(path, sqlite_policy=SqlitePolicyFixture())
+    HistoryControlIndex(path, sqlite_policy=SQLitePolicyFixture()).initialize()
+    index = HistoryDownloadIndex(path, sqlite_policy=SQLitePolicyFixture())
     task = HistoryDownloadTask("600001", DAYS)
     for sequence, cutoff, reviewed in ((1, DAYS[4], ()), (2, DAYS[-1], ()), (3, DAYS[-1], (DAYS[0],))):
         index.begin(HistoryDownloadBatch(sequence, "a" * 64, "b" * 64, "c" * 64, cutoff), (task,))
         index.finish((HistoryDownloadCompletion(task, (), None, inferred_suspended_dates=(DAYS[0],), reviewed_dates=reviewed),))
-        with SqliteSession(path, SqliteConnectionOptions(read_only=True), sqlite_policy=SqlitePolicyFixture()) as connection:
+        with SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=SQLitePolicyFixture()) as connection:
             checked = connection.run("SELECT checked_cutoff FROM download_inferred_suspension").require_one()[0]
         assert DecodeDate(checked) == (DAYS[-1] if reviewed else DAYS[4])
     with pytest.raises(ValueError, match="history_download_completion_invalid"):
@@ -239,8 +239,8 @@ def test_only_successful_requested_inferred_dates_refresh_review_age(tmp_path):
 
 def test_review_due_uses_five_exchange_sessions_instead_of_old_price_date(tmp_path):
     path = tmp_path / "catalog.sqlite3"
-    HistoryControlIndex(path, sqlite_policy=SqlitePolicyFixture()).initialize()
-    review = HistoryInferredReviewIndex(path, sqlite_policy=SqlitePolicyFixture())
+    HistoryControlIndex(path, sqlite_policy=SQLitePolicyFixture()).initialize()
+    review = HistoryInferredReviewIndex(path, sqlite_policy=SQLitePolicyFixture())
     cell = replace(BuildCodeDownload("600001", (DAYS[0],)).batch.cells[0], status="tencent_inferred_suspended", unadjusted=None, qfq=None)
     review.checked("600001", (cell,), 1, DAYS[4], _budget())
     four_sessions = FakeSupplier(DAYS[:9]).load_context(DAYS[8], 9)
@@ -299,7 +299,7 @@ def test_review_finds_a_qualified_anchor_before_an_inferred_only_tail(tmp_path):
     assert result.state == "completed"
     assert len(supplier.review_calls) == 1
     assert DAYS[4] in supplier.review_calls[0][1]
-    partition = HistoryPricePartition(tmp_path / "prices_2026.sqlite3", 2026, 9, sqlite_policy=SqlitePolicyFixture())
+    partition = HistoryPricePartition(tmp_path / "prices_2026.sqlite3", 2026, 9, sqlite_policy=SQLitePolicyFixture())
     assert partition.read_price_keys((("600001", DAYS[1]),), 2)[0].cell.status == "complete"
 
 
@@ -309,26 +309,26 @@ def test_review_lock_contention_defers_without_normal_lock_retries(tmp_path, mon
     _age_review_receipts(tmp_path)
     waits = []
     timeouts = []
-    original = history_sqlite_read_connection.OpenSqliteConnection
+    original = history_sqlite_read_connection.OpenSQLiteConnection
 
     def locked(path, options, *, statement_trace, sqlite_policy):
         timeouts.append(sqlite_policy.connection_timeout_seconds)
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(history_sqlite_read_connection, "OpenSqliteConnection", locked)
+    monkeypatch.setattr(history_sqlite_read_connection, "OpenSQLiteConnection", locked)
     monkeypatch.setattr(history_sqlite_read_connection.time, "sleep", waits.append)
     status = _run(tmp_path, _InferredSupplier(inferred=False), budget=_budget())
     assert status.state == "already_current"
     assert _snapshot(tmp_path) == before
     assert len(timeouts) == 1 and timeouts[0] <= 0.001
     assert waits == []
-    prices = HistoryDirectPrices(tmp_path, 1, None, HistorySqliteActivity(lambda: None, lambda: False), sqlite_policy=SqlitePolicyFixture())
+    prices = HistoryDirectPrices(tmp_path, 1, None, HistorySQLiteActivity(lambda: None, lambda: False), sqlite_policy=SQLitePolicyFixture())
     with pytest.raises(sqlite3.OperationalError, match="database is locked"):
         prices.read("600001", DAYS)
     assert len(timeouts) == 4
-    assert timeouts[-1] == SqlitePolicyFixture().connection_timeout_seconds
+    assert timeouts[-1] == SQLitePolicyFixture().connection_timeout_seconds
     assert waits == [0.1, 0.2]
-    monkeypatch.setattr(history_sqlite_read_connection, "OpenSqliteConnection", original)
+    monkeypatch.setattr(history_sqlite_read_connection, "OpenSQLiteConnection", original)
     assert _run(tmp_path, _InferredSupplier(inferred=False), budget=_budget()).state == "completed"
 
 
@@ -383,7 +383,7 @@ def test_review_budget_after_begin_preserves_pending_sequence_and_resumes(tmp_pa
 
     monkeypatch.setattr(HistoryDirectPrices, "commit_for_review", exhausted)
     deferred = _run(tmp_path, _InferredSupplier(inferred=False), budget=_budget())
-    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
     pending = index.pending(before.sequence)
     assert deferred.state == "blocked"
     assert deferred.reason == "history_review_deferred"
@@ -394,7 +394,7 @@ def test_review_budget_after_begin_preserves_pending_sequence_and_resumes(tmp_pa
     assert pending.sequence == before.sequence + 1
     StderrHistorySyncProgress().publish_result(deferred)
     assert "停牌复核待续" in capsys.readouterr().err
-    partition = HistoryPricePartition(tmp_path / "prices_2026.sqlite3", 2026, 9, sqlite_policy=SqlitePolicyFixture())
+    partition = HistoryPricePartition(tmp_path / "prices_2026.sqlite3", 2026, 9, sqlite_policy=SQLitePolicyFixture())
     retained = partition.read_price_keys((("600001", DAYS[0]),), pending.sequence)[0].cell
     assert retained.status == ("complete" if after_durable_write else "tencent_inferred_suspended")
 
@@ -434,7 +434,7 @@ def test_auxiliary_cancellation_reseals_old_public_snapshot(tmp_path, monkeypatc
     assert status.state == "cancelled"
     assert status.snapshot_hash == before.content_hash
     _assert_public_snapshot(tmp_path, before)
-    pending = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).pending(before.sequence)
+    pending = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).pending(before.sequence)
     assert (pending is None) == (phase == "fetch")
     monkeypatch.setattr(HistoryDirectPrices, "commit_for_review", original)
     assert _run(tmp_path, _InferredSupplier(inferred=False), budget=_budget()).state == "completed"
@@ -443,9 +443,9 @@ def test_auxiliary_cancellation_reseals_old_public_snapshot(tmp_path, monkeypatc
 def test_context_failure_does_not_upgrade_or_invalidate_legacy_review_metadata(tmp_path):
     assert _run(tmp_path, _InferredSupplier()).state == "completed"
     before = _snapshot(tmp_path)
-    with SqliteSession(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()) as connection, SqliteTransaction(connection):
+    with SQLiteSession(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()) as connection, SQLiteTransaction(connection):
         connection.run("DROP TABLE download_inferred_suspension")
-    HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).publish_file()
+    HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).publish_file()
     _assert_public_snapshot(tmp_path, before)
 
     class FailedContext(_InferredSupplier):
@@ -455,7 +455,7 @@ def test_context_failure_does_not_upgrade_or_invalidate_legacy_review_metadata(t
     status = _run(tmp_path, FailedContext(), budget=_budget())
     assert status.state == "failed"
     _assert_public_snapshot(tmp_path, before)
-    with SqliteSession(tmp_path / "catalog.sqlite3", SqliteConnectionOptions(read_only=True), sqlite_policy=SqlitePolicyFixture()) as connection:
+    with SQLiteSession(tmp_path / "catalog.sqlite3", SQLiteConnectionOptions(read_only=True), sqlite_policy=SQLitePolicyFixture()) as connection:
         assert connection.run("SELECT name FROM sqlite_master WHERE name='download_inferred_suspension'").fetchall() == []
 
 
@@ -463,20 +463,20 @@ def test_context_failure_does_not_upgrade_or_invalidate_legacy_review_metadata(t
 def test_incompatible_review_schema_requires_redownload_without_altering_the_file(tmp_path, previous_layout):
     assert _run(tmp_path, _InferredSupplier()).state == "completed"
     before = _snapshot(tmp_path)
-    with SqliteSession(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()) as connection, SqliteTransaction(connection):
+    with SQLiteSession(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()) as connection, SQLiteTransaction(connection):
         if previous_layout:
             connection.run("""CREATE TABLE download_inferred_cursor (
                 singleton INTEGER PRIMARY KEY CHECK(singleton=1), after_code TEXT NOT NULL
             )""")
         else:
             connection.run("DROP TABLE download_inferred_suspension")
-    HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).publish_file()
+    HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).publish_file()
     before_bytes = (tmp_path / "catalog.sqlite3").read_bytes()
     status = _run(tmp_path, _InferredSupplier(inferred=False), budget=_budget())
     assert status.state == "failed"
     assert (tmp_path / "catalog.sqlite3").read_bytes() == before_bytes
     _assert_public_snapshot(tmp_path, before)
-    assert HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).pending(before.sequence) is None
+    assert HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).pending(before.sequence) is None
 
 
 def test_auxiliary_cancellation_after_normal_download_keeps_old_public_reader(tmp_path):
@@ -495,7 +495,7 @@ def test_auxiliary_cancellation_after_normal_download_keeps_old_public_reader(tm
     status = _run(tmp_path, CancelledReview(inferred=False), budget=_budget())
     assert status.state == "cancelled"
     _assert_public_snapshot(tmp_path, before)
-    pending = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).pending(before.sequence)
+    pending = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).pending(before.sequence)
     assert pending.sequence == before.sequence + 1
     supplier = _InferredSupplier(inferred=False)
     assert _run(tmp_path, supplier, budget=_budget()).state == "completed"
@@ -528,7 +528,7 @@ def test_cross_year_partial_review_reseals_only_written_year_and_preserves_old_s
             configuration,
             _BudgetSupplier(supplier, configuration.reference_root / "company_st.sqlite3"),
             clock=lambda: NOW,
-            sqlite_policy=SqlitePolicyFixture(),
+            sqlite_policy=SQLitePolicyFixture(),
             resources=HistorySyncResources(price_review_budget=budget),
         )
 
@@ -536,7 +536,7 @@ def test_cross_year_partial_review_reseals_only_written_year_and_preserves_old_s
     before = _snapshot(tmp_path)
     _age_review_receipts(tmp_path, days)
     original = HistoryDirectPrices.commit_for_review
-    original_seal = history_sync_io.PublishSqliteFile
+    original_seal = history_sync_io.PublishSQLiteFile
     sealed = []
 
     def partial(prices, results, budget):
@@ -549,21 +549,21 @@ def test_cross_year_partial_review_reseals_only_written_year_and_preserves_old_s
         return original_seal(path, *args, **kwargs)
 
     monkeypatch.setattr(HistoryDirectPrices, "commit_for_review", partial)
-    monkeypatch.setattr(history_sync_io, "PublishSqliteFile", seal)
+    monkeypatch.setattr(history_sync_io, "PublishSQLiteFile", seal)
     deferred = run(AcrossYears(inferred=False), _budget())
     assert deferred.state == "blocked"
     assert deferred.reason == "history_review_deferred"
     assert sealed == ["prices_2025.sqlite3"]
-    history = LoadPublishedHistorySnapshot(tmp_path, sequence=before.sequence, sqlite_policy=SqlitePolicyFixture())
+    history = LoadPublishedHistorySnapshot(tmp_path, sequence=before.sequence, sqlite_policy=SQLitePolicyFixture())
     assert history.snapshot == before
-    assert LoadPublishedHistorySnapshot(tmp_path, sqlite_policy=SqlitePolicyFixture()).snapshot == before
-    VerifyPublishedHistorySnapshot(history, sqlite_policy=SqlitePolicyFixture())
-    rows = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).read_code_window("600001", days, before)
+    assert LoadPublishedHistorySnapshot(tmp_path, sqlite_policy=SQLitePolicyFixture()).snapshot == before
+    VerifyPublishedHistorySnapshot(history, sqlite_policy=SQLitePolicyFixture())
+    rows = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).read_code_window("600001", days, before)
     assert tuple(row.trade_date for row in rows if row.cell.status == "tencent_inferred_suspended") == targets
-    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
     pending = index.pending(before.sequence)
     for year, target, expected in ((2025, targets[0], "complete"), (2026, targets[1], "tencent_inferred_suspended")):
-        partition = HistoryPricePartition(tmp_path / f"prices_{year}.sqlite3", year, target.month, sqlite_policy=SqlitePolicyFixture())
+        partition = HistoryPricePartition(tmp_path / f"prices_{year}.sqlite3", year, target.month, sqlite_policy=SQLitePolicyFixture())
         assert partition.read_price_keys((("600001", target),), pending.sequence)[0].cell.status == expected
     monkeypatch.setattr(HistoryDirectPrices, "commit_for_review", original)
     assert run(AcrossYears(inferred=False), _budget()).state == "completed"

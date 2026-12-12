@@ -1,6 +1,6 @@
 """Immutable price windows for isolated qfq persistence tests."""
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from dataclasses import replace
 from datetime import date, timedelta
@@ -25,7 +25,7 @@ def PublishWindows(cache: SQLiteQfqWindowCache, windows: tuple[PublishedHistoryW
         replace(window, cells=tuple(cell for cell in window.cells if cell.trade_date >= calendar[0]))
         for window in windows
     )
-    peer = SQLiteQfqWindowCache(cache.path, "v3" if cache.profile == "v2" else "v2", sqlite_policy=SqlitePolicyFixture())
+    peer = SQLiteQfqWindowCache(cache.path, "v3" if cache.profile == "v2" else "v2", sqlite_policy=SQLitePolicyFixture())
     return cache.replace_paired_windows(
         peer, clipped, source, QFQ_CONFIGURATION, calendar=calendar, completed_day=None
     )

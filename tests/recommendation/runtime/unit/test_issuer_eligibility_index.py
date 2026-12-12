@@ -11,7 +11,7 @@ from trader.download.application.company_exclusions import PublishCompanyExclusi
 
 from tests.helpers.download.company_resources import SQLiteCompanyFactsIndexFixture as SQLiteCompanyFactsIndex
 
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 from trader.infra.shutdown import ShutdownDeadline
 
@@ -37,7 +37,7 @@ def test_non_st_exclusion_is_idempotent_and_keeps_effective_time(tmp_path):
     assert index.filter_codes(("600001", "600002"), AT - timedelta(seconds=1)) == ("600001", "600002")
     assert index.filter_codes(("600001", "600002"), AT) == ("600002",)
     assert BuildEligibilityReader(path).facts() == (BuildEligibilityFact(),)
-    with SqliteSession(path) as connection:
+    with SQLiteSession(path) as connection:
         assert tuple(
             connection.run("SELECT reason,source,length(evidence_hash) FROM company_exclusion").require_one()
         ) == (2, 2, 32)
@@ -72,7 +72,7 @@ def test_corrupt_exclusion_is_rejected_while_loaded_snapshot_stays_available(tmp
     path = tmp_path / "company_facts.sqlite3"
     index = BuildEligibilityReader(path)
     index.record((BuildEligibilityFact(),))
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run("PRAGMA ignore_check_constraints=ON")
         connection.run("UPDATE company_exclusion SET reason=99")
     damaged = BuildEligibilityReader(path)

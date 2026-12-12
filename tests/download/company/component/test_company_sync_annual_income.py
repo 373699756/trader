@@ -17,7 +17,7 @@ from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFa
 from trader.download.infra.company_facts_index import CompanyPublicationIdentity
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
 from trader.download.infra.company_normalized_index import CompanyNormalizationBaseline
-from trader.infra.sqlite_connection import SqliteSession
+from trader.infra.sqlite_connection import SQLiteSession
 
 
 _REVENUE = 200_000_000.0
@@ -86,7 +86,7 @@ def test_first_contract_and_annual_value_publish_in_the_same_ordinary_invocation
     assert annual.source_calls == 2 and annual.result.business_complete
     fields = reader.read_fields(SYNC_SCOPE.codes).results
     assert next(field for field in fields if field.field == "annual_revenue").state == "present_unverified"
-    with SqliteSession(runtime.facts.path) as formal:
+    with SQLiteSession(runtime.facts.path) as formal:
         assert formal.run("SELECT COUNT(*) FROM company_input_receipt WHERE source='eastmoney_annual_income' AND outcome='valid'").require_one()[0] == 1
     head, request_count = reader.publication_identity(), len(physical)
     final = _ordinary(runtime, transport)
@@ -111,7 +111,7 @@ def test_conflicting_previously_published_annual_version_is_not_used_for_new_con
     _contract(runtime)
     first = _ordinary(runtime, transport)
     _contract(runtime, key="new-contract")
-    with SqliteSession(runtime.facts.path) as formal:
+    with SQLiteSession(runtime.facts.path) as formal:
         row = formal.run("SELECT * FROM company_input_receipt WHERE source='eastmoney_annual_income'").require_one()
         formal.run("""INSERT INTO company_input_receipt VALUES (?,?,?,?,?,?,?,?,?)""",
             (row["source"], row["source_key"], row["code"], "f" * 64, row["extraction_hash"],
@@ -121,7 +121,7 @@ def test_conflicting_previously_published_annual_version_is_not_used_for_new_con
     events = reader.read(SYNC_SCOPE.codes)[0].positive_events
     assert len(events) == 2
     assert sorted(event.measurements.reference_annual_revenue_cny is None for event in events) == [False, True]
-    with SqliteSession(runtime.facts.path) as formal:
+    with SQLiteSession(runtime.facts.path) as formal:
         assert formal.run("SELECT COUNT(*) FROM company_input_receipt WHERE source='eastmoney_annual_income'").require_one()[0] == 2
 
 
@@ -164,7 +164,7 @@ def test_unusable_annual_source_values_stay_unpublished_and_are_not_refetched(tm
     assert len(calls) == 1 and final.round_id == first.round_id
     assert reader.read(SYNC_SCOPE.codes)[0].positive_events[0].measurements.reference_annual_revenue_cny is None
     assert not next(item for item in final.families if item.family is CompanySyncFamily.ANNUAL_INCOME).result.business_complete
-    with SqliteSession(runtime.facts.path) as formal:
+    with SQLiteSession(runtime.facts.path) as formal:
         assert formal.run("SELECT COUNT(*) FROM company_input_receipt WHERE source='eastmoney_annual_income'").require_one()[0] == 0
 
 

@@ -18,12 +18,12 @@ from trader.download.infra.company_facts_protocol import DecodeCompanyLabel, EVI
 from trader.download.infra.company_financial_publication import IsCompanyFinancialDirectoryEvidence
 from trader.download.infra.company_pipeline_queries import ReleaseUnusedCompanyDisclosures
 from trader.download.infra.company_raw_files import CompanyRawFiles
-from trader.infra.sqlite_connection import SqliteConnection, SqliteConnectionOptions, SqliteSession, SqliteTransaction
-from trader.infra.sqlite_policy import SqliteIoPolicy
-from trader.infra.sqlite_publication import VerifySqliteFile
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_publication import VerifySQLiteFile
 
 
-def _release_published_material(connection: SqliteConnection, formal: SqliteConnection, extraction_hash: bytes) -> None:
+def _release_published_material(connection: SQLiteConnection, formal: SQLiteConnection, extraction_hash: bytes) -> None:
     """Only the exact formal receipt can release a current body; raw job markers are not proof."""
     rows = connection.run(
         "SELECT d.id,d.source,d.source_key,d.record_hash,d.body_hash FROM disclosures d WHERE d.body_retained=1 "
@@ -41,21 +41,21 @@ def _release_published_material(connection: SqliteConnection, formal: SqliteConn
 
 
 def ReleaseCompanyMaterialFiles(
-    connect: Callable[[], AbstractContextManager[SqliteConnection]],
+    connect: Callable[[], AbstractContextManager[SQLiteConnection]],
     facts: SQLiteCompanyFactsIndex,
     documents: CompanyDocumentFiles,
     raw_files: CompanyRawFiles | None,
     cutoff: datetime | None,
     *,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
 ) -> None:
     """Own the physical release transaction so deletion cannot race raw acceptance."""
-    VerifySqliteFile(facts.path, sqlite_policy=sqlite_policy)
+    VerifySQLiteFile(facts.path, sqlite_policy=sqlite_policy)
     with (
         connect() as connection,
-        SqliteTransaction(connection, immediate=True),
-        SqliteSession(facts.path, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as formal,
-        SqliteTransaction(formal),
+        SQLiteTransaction(connection, immediate=True),
+        SQLiteSession(facts.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as formal,
+        SQLiteTransaction(formal),
     ):
         identity = ReadCompanyPublicationIdentity(formal)
         rules = formal.run("SELECT rules_hash FROM company_field_proof_rule WHERE singleton=1").fetchone()
@@ -94,7 +94,7 @@ def ReleaseCompanyMaterialFiles(
         ReleaseUnusedCompanyDisclosures(connection, tuple(referenced))
 
 
-def _financial_directory_references(connection: SqliteConnection, cutoff: datetime) -> Iterator[tuple[str, str]]:
+def _financial_directory_references(connection: SQLiteConnection, cutoff: datetime) -> Iterator[tuple[str, str]]:
     start = cutoff.date() - timedelta(days=365)
     rows = connection.run(
         "SELECT d.source,d.source_key,d.title FROM disclosures d "
@@ -107,7 +107,7 @@ def _financial_directory_references(connection: SqliteConnection, cutoff: dateti
 
 
 def _release_obsolete(
-    connection: SqliteConnection,
+    connection: SQLiteConnection,
     raw_files: CompanyRawFiles,
     cutoff: datetime | None,
 ) -> None:
@@ -131,8 +131,8 @@ def _release_obsolete(
 
 
 def _release_terminal_failures(
-    connection: SqliteConnection,
-    formal: SqliteConnection,
+    connection: SQLiteConnection,
+    formal: SQLiteConnection,
     raw_files: CompanyRawFiles,
     extraction_hash: bytes,
 ) -> None:

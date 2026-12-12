@@ -10,7 +10,7 @@ from tests.helpers.download.company import company_evidence as fixtures
 
 from trader.download.domain.company_evidence import DisclosurePage, DisclosurePartition
 
-from trader.infra.sqlite_connection import SqliteSession
+from trader.infra.sqlite_connection import SQLiteSession
 
 from trader.download.infra.company_facts_index import CompanyInputReceipt,ReadCompanyPublicationIdentity
 
@@ -41,16 +41,16 @@ def test_retry_pdf_survives_old_failure_receipt_cleanup(tmp_path, stage):
     index.publish(item.codes, NOW)
     index.clean_material(NOW)
     assert local.path.exists(), "old failure receipt deleted the new input before OCR"
-    with SqliteSession(index.path) as connection:
+    with SQLiteSession(index.path) as connection:
         assert connection.run("SELECT stage FROM document_tasks").require_one()[0] == stage
     index.document_failure(item, "new-ocr-policy", "disclosure_document_ocr_low_quality", NOW, NOW)
-    with SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.facts_path) as formal:
         parent = ReadCompanyPublicationIdentity(formal)
     index._facts.publish((),{},parent,NOW,receipts=(CompanyInputReceipt(item.source,item.identity,item.codes[0],
         item.digest,index._facts.extraction_hash,None,NOW,"disclosure_document_ocr_low_quality","new-ocr-policy"),))
     index.clean_material(NOW)
     assert raw.local(item) is not None
-    with SqliteSession(index.path) as connection:
+    with SQLiteSession(index.path) as connection:
         assert connection.run("SELECT stage FROM document_tasks").require_one()[0] == "cleaned"
 
 
@@ -76,11 +76,11 @@ def test_document_revision_removes_stale_success_metadata(tmp_path):
     index = fixtures.BuildCompanyEvidence(tmp_path)
     item = SeedCompanyDisclosures(index, 1)[0]
     assert index.commit_document(item, fixtures.DocumentExtraction("原公告完整正文"), NOW)
-    with SqliteSession(index.path) as connection:
+    with SQLiteSession(index.path) as connection:
         assert connection.run("SELECT COUNT(*) FROM document_extractions").require_one()[0] == 1
     revised = replace(item, digest="revised")
     index.commit_page(
         DisclosurePartition("sse", NOW.date(), NOW.date()), DisclosurePage((revised,), 1, False), NOW
     )
-    with SqliteSession(index.path) as connection:
+    with SQLiteSession(index.path) as connection:
         assert connection.run("SELECT COUNT(*) FROM document_extractions").require_one()[0] == 0

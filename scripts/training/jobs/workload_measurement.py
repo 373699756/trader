@@ -55,9 +55,9 @@ def MeasureTrainingRun(
     }
     if code != 0 or not TrainingSuccessfulReceipt(results, execution, profiles):
         return result
-    artifacts, event_values = LoadModelEvidence(runtime, work, profiles, d25_only=d25_only)
-    result["artifacts"] = artifacts
-    result["reloaded_heads"] = len(artifacts)
+    model_evidence, event_values = LoadModelEvidence(runtime, work, profiles, d25_only=d25_only)
+    result["artifacts"] = model_evidence
+    result["reloaded_heads"] = len(model_evidence)
     if TrainingArtifactEvidence(result, profiles, d25_only=d25_only) is not None:
         result["complete"] = True
         result["numeric_fingerprints"] = BuildModelFingerprints(

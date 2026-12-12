@@ -11,7 +11,7 @@ from datetime import datetime
 from trader.download.domain.company_announcement_numbers import CompanyAnnouncementNumbers
 from trader.download.domain.company_event_extraction import CompanyLinkCandidate
 from trader.download.infra.company_pipeline_queries import MarkCompanyDirty
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 def _rule() -> str:
     parser = Path(__file__).resolve().parents[1] / "domain/company_announcement_numbers.py"
@@ -19,7 +19,7 @@ def _rule() -> str:
 
 
 def WriteCompanyAnnouncementNumbers(
-    connection: SqliteConnection,
+    connection: SQLiteConnection,
     disclosure_id: int,
     record_hash: str,
     body_hash: bytes,
@@ -50,7 +50,7 @@ def WriteCompanyAnnouncementNumbers(
 
 
 def LinkCompanyAnnouncementNumbers(
-    connection: SqliteConnection, code: str, candidates: tuple[CompanyLinkCandidate, ...]
+    connection: SQLiteConnection, code: str, candidates: tuple[CompanyLinkCandidate, ...]
 ) -> tuple[CompanyLinkCandidate, ...]:
     """Only an explicit, unique older reference within one issuer/source can link.
 

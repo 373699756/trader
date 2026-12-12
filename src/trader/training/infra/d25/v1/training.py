@@ -20,7 +20,7 @@ from trader.download.infra.history_control_index import HistoryMaintenanceLock
 from trader.download.infra.history_partition_repack import RequireHistoryRepackIdle
 from trader.infra.serialization.canonical import ContentHash
 from trader.infra.clock.utc import UtcNow
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.domain.market.v1.features import LEARNED_RANK_FEATURE_IDS
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
@@ -170,7 +170,7 @@ class LearnedRankTrainingAdapter:
     cancel_requested: Callable[[], bool] | None
     aligned_rows: Iterator[HistoryTrainingRow] | None
     memory_admission: TrainingMemoryAdmission | None
-    sqlite_policy: SqliteIoPolicy
+    sqlite_policy: SQLiteIoPolicy
     cpu_admission: TrainingCpuAdmission | None
     compute_threads: int
     execution_options: TrainingExecutionOptions
@@ -397,7 +397,7 @@ def RunV1Training(
     cancel_requested: Callable[[], bool] | None = None,
     aligned_rows: Iterator[HistoryTrainingRow] | None = None,
     memory_admission: TrainingMemoryAdmission | None = None,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     cpu_admission: TrainingCpuAdmission | None = None,
     compute_threads: int = TOMORROW_TRAINING_COMPUTE_THREADS,
     execution_options: TrainingExecutionOptions = BASELINE_EXECUTION_OPTIONS,

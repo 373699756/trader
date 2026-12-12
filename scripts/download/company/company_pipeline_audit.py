@@ -13,12 +13,12 @@ from trader.download.domain.company_field_plan import BuildCompanyFieldResults
 from trader.download.domain.company_field_results import CompanyFieldConclusion, CompanyFieldConclusionState, CompanyFieldName
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.http_contracts import HttpTransport
-from trader.infra.sqlite_connection import SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteTransaction
 from typing import cast
 from datetime import timedelta
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import hashlib
 import math
@@ -49,7 +49,7 @@ from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.download.infra.company_http import CompanyRequestPacer
 from trader.download.domain.company_sync import CompanySourceCancelled
 from trader.download.infra.download_settings import LoadCompanySyncConfiguration
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.infra.http_contracts import (
     HttpCancelled,
@@ -314,9 +314,9 @@ def MeasureCompanySync(runtime_config: Path, report_path: Path) -> int:
     raise ValueError("company_structured_source_admission_pending")
 
 
-def _sample(path: Path, *, sqlite_policy: SqliteIoPolicy) -> tuple[Disclosure, ...]:
+def _sample(path: Path, *, sqlite_policy: SQLiteIoPolicy) -> tuple[Disclosure, ...]:
     selected: dict[tuple[str, str], Disclosure] = {}
-    with SqliteSession(path, SqliteConnectionOptions(read_only=True, timeout_seconds=3), sqlite_policy=sqlite_policy) as connection:
+    with SQLiteSession(path, SQLiteConnectionOptions(read_only=True, timeout_seconds=3), sqlite_policy=sqlite_policy) as connection:
         rows = connection.run(
             "SELECT d.source,d.source_key,d.kind,d.title,d.published_at,d.url,d.record_hash,c.code "
             "FROM disclosures d JOIN disclosure_codes c ON c.disclosure_id=d.id "
@@ -334,8 +334,8 @@ def _sample(path: Path, *, sqlite_policy: SqliteIoPolicy) -> tuple[Disclosure, .
     return tuple(selected.values())
 
 
-def _directory_sample(path: Path, now: datetime, *, sqlite_policy: SqliteIoPolicy) -> DisclosurePartition | None:
-    with SqliteSession(path, SqliteConnectionOptions(read_only=True, timeout_seconds=3), sqlite_policy=sqlite_policy) as connection:
+def _directory_sample(path: Path, now: datetime, *, sqlite_policy: SQLiteIoPolicy) -> DisclosurePartition | None:
+    with SQLiteSession(path, SQLiteConnectionOptions(read_only=True, timeout_seconds=3), sqlite_policy=sqlite_policy) as connection:
         row = connection.run(
             "SELECT market,start_date FROM partitions WHERE is_complete=1 AND start_date=end_date "
             "AND end_date<? AND expected_rows BETWEEN 31 AND 600 ORDER BY end_date DESC,market LIMIT 1",
@@ -377,7 +377,7 @@ def AuditCompanyPipeline(
     directory: Path,
     *,
     budget_seconds: float,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     compare_pacing: bool = False,
     sample: tuple[Disclosure, ...] | None = None,
     observed_at: datetime | None = None,
@@ -514,9 +514,9 @@ def AuditCompanyPipeline(
             normalized.seed(baseline)
             prepared_fields: list[CompanyFieldConclusion] = []
             prepared_receipts: list[CompanyInputReceipt] = []
-            with SqliteSession(material.path, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as raw, SqliteSession(
-                writer.path, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy,
-            ) as formal, SqliteTransaction(raw), SqliteTransaction(formal):
+            with SQLiteSession(material.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as raw, SQLiteSession(
+                writer.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy,
+            ) as formal, SQLiteTransaction(raw), SQLiteTransaction(formal):
                 for fact in facts:
                     prepared = PrepareCompanyFieldResults(raw, formal, fact, (), observed_at=now,
                         extraction_hash=writer.extraction_hash, event_policy=event_policy, read_document=documents.read)

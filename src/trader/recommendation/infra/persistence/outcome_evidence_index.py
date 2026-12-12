@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import hashlib
 import json
@@ -18,11 +18,11 @@ from typing import Literal
 
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate, EncodeTime
 from trader.infra.sqlite_connection import (
-    EnsureSqliteSchema,
-    SqliteConnectionOptions,
-    SqliteSchema,
-    SqliteSession,
-    SqliteTransaction,
+    EnsureSQLiteSchema,
+    SQLiteConnectionOptions,
+    SQLiteSchema,
+    SQLiteSession,
+    SQLiteTransaction,
 )
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import OutcomeTierSummary, TargetOutcomeView
 from trader.recommendation.application.ports.freeze_records import FreezeRecordPort
@@ -56,7 +56,7 @@ class SQLiteOutcomeEvidenceIndex:
     def __init__(
         self,
         runtime_root: Path,
-        freezes: FreezeRecordPort, *, sqlite_policy: SqliteIoPolicy, tomorrow_database: Path | None = None,
+        freezes: FreezeRecordPort, *, sqlite_policy: SQLiteIoPolicy, tomorrow_database: Path | None = None,
         tomorrow_settlement_records: Callable[[date], tuple[CommittedFreezeRecord, ...]] | None = None,
     ) -> None:
         self._sqlite_policy = sqlite_policy
@@ -73,13 +73,13 @@ class SQLiteOutcomeEvidenceIndex:
         self._d25_scan_after: date | None = None
 
     @classmethod
-    def inspect_status(cls, runtime_root: Path, *, sqlite_policy: SqliteIoPolicy) -> OutcomeEvidenceStatus:
+    def inspect_status(cls, runtime_root: Path, *, sqlite_policy: SQLiteIoPolicy) -> OutcomeEvidenceStatus:
         database = runtime_root / "outcomes.sqlite3"
         if not database.is_file():
             return OutcomeEvidenceStatus(False, 0, 0, 0, None, "")
         try:
-            with SqliteSession(database, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
-                EnsureSqliteSchema(connection, _SCHEMA)
+            with SQLiteSession(database, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
+                EnsureSQLiteSchema(connection, _SCHEMA)
                 benchmark = connection.run("SELECT COUNT(*), MAX(trade_date) FROM benchmark_returns").require_one()
                 outcomes = connection.run(
                     "SELECT COUNT(*), COALESCE(SUM(status = 'complete'), 0) FROM recommendation_outcomes"
@@ -149,10 +149,10 @@ class SQLiteOutcomeEvidenceIndex:
             if self._initialized:
                 return
             self._database.parent.mkdir(parents=True, exist_ok=True)
-            with SqliteSession(
-                self._database, SqliteConnectionOptions(journal_mode="WAL"), sqlite_policy=self._sqlite_policy
+            with SQLiteSession(
+                self._database, SQLiteConnectionOptions(journal_mode="WAL"), sqlite_policy=self._sqlite_policy
             ) as connection:
-                EnsureSqliteSchema(connection, _SCHEMA, allow_create=True)
+                EnsureSQLiteSchema(connection, _SCHEMA, allow_create=True)
             self._initialized = True
 
     def target_outcomes(self, record_version: str, strategy: Strategy, target: str) -> tuple[TargetOutcomeView, ...]:
@@ -163,8 +163,8 @@ class SQLiteOutcomeEvidenceIndex:
         if not database.is_file():
             return ()
         try:
-            with SqliteSession(
-                database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy
+            with SQLiteSession(
+                database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy
             ) as connection:
                 rows = connection.run(
                     "SELECT code, record_hash, record_bytes FROM recommendation_outcomes "
@@ -278,8 +278,8 @@ class SQLiteOutcomeEvidenceIndex:
         self.initialize()
         with (
             self._lock,
-            SqliteSession(self._database, _CONNECTION_OPTIONS, sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection, immediate=True),
+            SQLiteSession(self._database, _CONNECTION_OPTIONS, sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection, immediate=True),
         ):
             existing = connection.run(
                 "SELECT record_hash, record_bytes FROM benchmark_returns WHERE trade_date = ?",
@@ -302,8 +302,8 @@ class SQLiteOutcomeEvidenceIndex:
     def benchmark_return(self, trade_date: str) -> BenchmarkReturn | None:
         if not self._database.is_file():
             return None
-        with self._lock, SqliteSession(self._database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
-            EnsureSqliteSchema(connection, _SCHEMA)
+        with self._lock, SQLiteSession(self._database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+            EnsureSQLiteSchema(connection, _SCHEMA)
             row = connection.run(
                 "SELECT trade_date, return_pct, record_hash, record_bytes FROM benchmark_returns WHERE trade_date=?",
                 (EncodeDate(date.fromisoformat(trade_date)),),
@@ -317,8 +317,8 @@ class SQLiteOutcomeEvidenceIndex:
             raise ValueError("benchmark return limit must be positive")
         if not self._database.is_file():
             return ()
-        with self._lock, SqliteSession(self._database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
-            EnsureSqliteSchema(connection, _SCHEMA)
+        with self._lock, SQLiteSession(self._database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+            EnsureSQLiteSchema(connection, _SCHEMA)
             rows = connection.run(
                 """
                 SELECT trade_date, return_pct, record_hash, record_bytes
@@ -353,15 +353,15 @@ class SQLiteOutcomeEvidenceIndex:
             with self._lock:
                 if not self._tomorrow_initialized:
                     target_database.parent.mkdir(parents=True, exist_ok=True)
-                    with SqliteSession(
-                        target_database, SqliteConnectionOptions(journal_mode="WAL"), sqlite_policy=self._sqlite_policy
+                    with SQLiteSession(
+                        target_database, SQLiteConnectionOptions(journal_mode="WAL"), sqlite_policy=self._sqlite_policy
                     ) as connection:
-                        EnsureSqliteSchema(connection, _TOMORROW_SCHEMA, allow_create=True, exact=True)
+                        EnsureSQLiteSchema(connection, _TOMORROW_SCHEMA, allow_create=True, exact=True)
                     self._tomorrow_initialized = True
         with (
             self._lock,
-            SqliteSession(target_database, _CONNECTION_OPTIONS, sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection, immediate=True),
+            SQLiteSession(target_database, _CONNECTION_OPTIONS, sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection, immediate=True),
         ):
             for outcome in outcomes:
                 if isinstance(outcome, TomorrowRecommendationOutcome):
@@ -411,8 +411,8 @@ class SQLiteOutcomeEvidenceIndex:
         target_database = self._database if database is None else database
         if not target_database.is_file():
             return horizons
-        with self._lock, SqliteSession(
-            target_database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy
+        with self._lock, SQLiteSession(
+            target_database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy
         ) as connection:
             rows = connection.run(
                 "SELECT horizon FROM recommendation_outcomes WHERE snapshot_id = ? AND strategy = ? AND code = ?",
@@ -422,7 +422,7 @@ class SQLiteOutcomeEvidenceIndex:
         return tuple(horizon for horizon in horizons if horizon not in settled)
 
 
-_CONNECTION_OPTIONS = SqliteConnectionOptions()
+_CONNECTION_OPTIONS = SQLiteConnectionOptions()
 _SummaryTier = Literal["recommend", "watch", "selected"]
 _SummaryKey = tuple[_SummaryTier, int, str | None]
 _SUMMARY_TIERS: tuple[_SummaryTier, ...] = ("recommend", "watch")
@@ -475,7 +475,7 @@ def _summary_samples(
 def _summary_returns(
     database: Path, strategy: Strategy,
     identities: _SummaryIdentities, *,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
 ) -> dict[_SummaryKey, list[float | TargetOutcome]]:
     completed: dict[_SummaryKey, list[float | TargetOutcome]] = {}
     if not database.is_file() or not identities:
@@ -494,12 +494,12 @@ def _summary_returns(
 
 def _summary_rows(
     database: Path, strategy: Strategy, identities: _SummaryIdentities, *,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
 ) -> list[tuple[str, str, int, bytes, bytes]]:
     snapshot_ids = tuple(sorted({snapshot_id for snapshot_id, _code in identities}))
     placeholders = ",".join("?" for _snapshot_id in snapshot_ids)
     try:
-        with SqliteSession(database, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
+        with SQLiteSession(database, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
             rows = connection.run(
                 "SELECT snapshot_id, code, horizon, record_hash, record_bytes "
                 f"FROM recommendation_outcomes WHERE strategy = ? AND snapshot_id IN ({placeholders})",
@@ -670,7 +670,7 @@ def _raise_on_conflict(existing: sqlite3.Row | None, payload: bytes, label: str)
         raise OutcomeEvidenceConflictError(f"immutable {label} conflict")
 
 
-_SCHEMA = SqliteSchema(
+_SCHEMA = SQLiteSchema(
     (
         """
         CREATE TABLE benchmark_returns(
@@ -701,7 +701,7 @@ _SCHEMA = SqliteSchema(
         """,
     ),
 )
-_TOMORROW_SCHEMA = SqliteSchema(_SCHEMA.statements[1:])
+_TOMORROW_SCHEMA = SQLiteSchema(_SCHEMA.statements[1:])
 
 
 __all__ = [

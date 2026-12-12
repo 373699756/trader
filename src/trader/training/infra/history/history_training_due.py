@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.cache_contracts import BoundedCache
 
 import calendar as month_calendar
@@ -89,7 +89,7 @@ class HistoryTrainingDueQuery:
             raise ValueError("training_maintenance_contract_hash_invalid")
 
 
-def EvaluateHistoryTrainingDue(query: HistoryTrainingDueQuery, *, sqlite_policy: SqliteIoPolicy) -> HistoryTrainingDueEvaluation | None:
+def EvaluateHistoryTrainingDue(query: HistoryTrainingDueQuery, *, sqlite_policy: SQLiteIoPolicy) -> HistoryTrainingDueEvaluation | None:
     """Read and persist one immutable due observation.
 
     A missing published snapshot is intentionally returned as ``None``: callers
@@ -245,7 +245,7 @@ def _revised_dates_since_bundle(
     baseline: HistorySnapshot,
     current_snapshot: HistorySnapshot,
     calendar_dates: tuple[date, ...],
-    baseline_label_cutoff: date, *, sqlite_policy: SqliteIoPolicy,
+    baseline_label_cutoff: date, *, sqlite_policy: SQLiteIoPolicy,
 ) -> tuple[date, ...]:
     start = calendar_dates[0]
     end = min(baseline_label_cutoff, baseline.data_cutoff, current_snapshot.data_cutoff)
@@ -377,7 +377,7 @@ def EvaluateAllHistoryTrainingDue(
     *,
     maintenance_path: Path,
     load_expectation: Callable[[TrainedProfileContract, datetime], HistoryTrainingExpectation],
-    selected_profile: TrainedProfileContract | None = None, sqlite_policy: SqliteIoPolicy,
+    selected_profile: TrainedProfileContract | None = None, sqlite_policy: SQLiteIoPolicy,
     persist: bool = True,
 ) -> tuple[HeadTrainingStatus, ...]:
     results: list[HeadTrainingStatus] = []
@@ -436,7 +436,7 @@ class PublishedTrainingState:
         maintenance_path: Path,
         owned_profile: ScoringProfileId,
         load_expectation: Callable[[TrainedProfileContract, datetime], HistoryTrainingExpectation],
-        wall_clock: Callable[[], datetime], sqlite_policy: SqliteIoPolicy,
+        wall_clock: Callable[[], datetime], sqlite_policy: SQLiteIoPolicy,
         metadata_cache: BoundedCache[object] | None = None,
         d25_only: bool = False,
         prediction_targets: PredictionTargets | None = None,

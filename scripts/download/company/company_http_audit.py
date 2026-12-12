@@ -24,7 +24,7 @@ from trader.download.domain.company_document_links import CompanyDocumentLinkSna
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
 from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.shutdown import ShutdownDeadline
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 from trader.infra.http_contracts import HttpTransport
 
 if TYPE_CHECKING:
@@ -199,7 +199,7 @@ def AuditCompanyHttp(
         if loaded_identity != expected_publication_hash:
             raise ValueError("company_http_loaded_identity_mismatch")
         reader = SQLiteCompanyEvidenceReader(settings.data_paths.company,
-            event_policy=system.strategy.company_scoring.events, sqlite_policy=bootstrap.BuildSqlitePolicy(settings))
+            event_policy=system.strategy.company_scoring.events, sqlite_policy=bootstrap.BuildSQLitePolicy(settings))
         snapshot = reader.read_document_links(codes, cancel_requested=lambda: time.monotonic() >= deadline)
         if snapshot.publication_hash != expected_publication_hash:
             raise ValueError("company_http_formal_identity_mismatch")
@@ -237,7 +237,7 @@ def AuditCompanyHttp(
             for name in ("stat", "lstat", "access", "readlink"):
                 checks.enter_context(patch.object(os, name, checked_stat(getattr(os, name))))
             for name in ("run", "run_many"):
-                checks.enter_context(patch.object(SqliteConnection, name, checked_sql(getattr(SqliteConnection, name))))
+                checks.enter_context(patch.object(SQLiteConnection, name, checked_sql(getattr(SQLiteConnection, name))))
             server = make_server("127.0.0.1", 0, system.app, request_handler=_QuietHandler)
             server.timeout = 0.05
             stop = threading.Event()

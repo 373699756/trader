@@ -1,7 +1,7 @@
 
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from dataclasses import replace
 from contextlib import ExitStack
 from datetime import date, timedelta
@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.training.domain.training_dates import BuildTrainingDateSplit
 from trader.training.infra.research.close_return.v3_contracts import (
     D25_HEAD_CONTRACT,
@@ -36,7 +36,7 @@ def test_shared_industry_reads_once_and_keeps_head_matrices_independent(tmp_path
     with SQLiteTrainingSampleIndex(
         tmp_path / "samples.sqlite3",
         TOMORROW_HEAD_CONTRACT.feature_manifest.names,
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     ) as index:
         index.add_final((_sample("600001", split.model_fit_dates[0]), _sample("600002", split.model_fit_dates[0], targets=(None, 0.03, 0.04, 0.05, 0.06, 0.045))))
@@ -46,12 +46,12 @@ def test_shared_industry_reads_once_and_keeps_head_matrices_independent(tmp_path
         statements = []
         index._connection.observe_statements(statements.append)
         with index.share_industry("银行"):
-            with index.industry_data(first, TOMORROW_HEAD_CONTRACT) as data:
-                assert len(data.training.labels) == 1
-                data.training.features[:] = 99
-            with index.industry_data(second, D25_HEAD_CONTRACT) as data:
-                assert len(data.training.labels) == 2
-                assert np.all(data.training.features == 0.1)
+            with index.industry_data(first, TOMORROW_HEAD_CONTRACT) as splits:
+                assert len(splits.training.labels) == 1
+                splits.training.features[:] = 99
+            with index.industry_data(second, D25_HEAD_CONTRACT) as splits:
+                assert len(splits.training.labels) == 2
+                assert np.all(splits.training.features == 0.1)
         assert sum("SELECT d.split_name,s.trade_date,s.code" in sql for sql in statements) == 1
         assert not any("SELECT s.trade_date,s.code" in sql for sql in statements)
         assert not tuple(tmp_path.glob("sample-shared-*"))
@@ -65,7 +65,7 @@ def test_large_matrices_release_mappings_and_files_on_every_exit(tmp_path, monke
     with SQLiteTrainingSampleIndex(
         tmp_path / "samples.sqlite3",
         TOMORROW_HEAD_CONTRACT.feature_manifest.names,
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(matrix_memory_bytes=1),
     ) as index:
         index.add_final((_sample("600001", split.model_fit_dates[0]),))
@@ -73,10 +73,10 @@ def test_large_matrices_release_mappings_and_files_on_every_exit(tmp_path, monke
         counts = index.industry_counts(TOMORROW_HEAD_CONTRACT)[0]
         buffers = []
         try:
-            with index.industry_data(counts, TOMORROW_HEAD_CONTRACT) as data:
-                buffers.extend((data.training.features.base, data.training.labels.base))
-                assert data.training.features.flags.c_contiguous
-                assert data.training.features.tolist() == [[0.1] * 6]
+            with index.industry_data(counts, TOMORROW_HEAD_CONTRACT) as splits:
+                buffers.extend((splits.training.features.base, splits.training.labels.base))
+                assert splits.training.features.flags.c_contiguous
+                assert splits.training.features.tolist() == [[0.1] * 6]
                 assert tuple(tmp_path.glob("sample-fit-*"))
                 if failure is not None:
                     raise failure("fixture exit")
@@ -96,7 +96,7 @@ def test_sample_index_serves_both_heads_from_one_stable_database(tmp_path: Path)
     with SQLiteTrainingSampleIndex(
         tmp_path / "samples.sqlite3",
         TOMORROW_HEAD_CONTRACT.feature_manifest.names,
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     ) as index, ExitStack() as resources:
         assert tuple(index._connection.run("PRAGMA cache_size").fetchone()) == (-32768,)
@@ -149,7 +149,7 @@ def test_sample_index_has_only_the_shared_tables_and_one_build_transaction(tmp_p
     with SQLiteTrainingSampleIndex(
         tmp_path / "samples.sqlite3",
         TOMORROW_HEAD_CONTRACT.feature_manifest.names,
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     ) as index:
         for offset in range(10):
@@ -185,17 +185,17 @@ def test_industry_matrices_preserve_order_and_split_boundaries_across_read_batch
     with SQLiteTrainingSampleIndex(
         tmp_path / "samples.sqlite3",
         TOMORROW_HEAD_CONTRACT.feature_manifest.names,
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     ) as index, ExitStack() as resources:
         index.add_final(reversed(samples))
         index.prepare_for_model_fitting(split)
         counts = index.industry_counts(contract)[0]
-        data = resources.enter_context(index.industry_data(counts, contract))
+        splits = resources.enter_context(index.industry_data(counts, contract))
         for selected_dates, matrix in (
-            (split.model_fit_dates, data.training),
-            (split.early_stopping_dates, data.early_stopping),
-            (split.calibration_dates, data.calibration),
+            (split.model_fit_dates, splits.training),
+            (split.early_stopping_dates, splits.early_stopping),
+            (split.calibration_dates, splits.calibration),
         ):
             expected = sorted(
                 (
@@ -210,7 +210,7 @@ def test_industry_matrices_preserve_order_and_split_boundaries_across_read_batch
                 [[sample.features[position] for position in contract.feature_positions] for sample in expected],
             )
             np.testing.assert_array_equal(matrix.labels, [sample.targets[target_position] for sample in expected])
-        assert data.calibration_dates == (split.calibration_dates[0],) * 2 + (split.calibration_dates[1],) * 3
+        assert splits.calibration_dates == (split.calibration_dates[0],) * 2 + (split.calibration_dates[1],) * 3
         for delta in (-1, 1):
             with pytest.raises(RuntimeError, match="split count changed"):
                 with index.industry_data(replace(counts, training=counts.training + delta), contract):
@@ -223,7 +223,7 @@ def test_validation_statistics_use_one_scan_and_include_validation_only_industri
     with SQLiteTrainingSampleIndex(
         tmp_path / "samples.sqlite3",
         TOMORROW_HEAD_CONTRACT.feature_manifest.names,
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     ) as index:
         index.add_final(
@@ -260,11 +260,11 @@ def test_sample_index_rolls_back_the_whole_workspace_build_on_failure(tmp_path: 
         with SQLiteTrainingSampleIndex(
             path,
             TOMORROW_HEAD_CONTRACT.feature_manifest.names,
-            sqlite_policy=SqlitePolicyFixture(),
+            sqlite_policy=SQLitePolicyFixture(),
             sample_settings=TrainingSampleSettingsFixture(),
         ) as index:
             index.add_final((_sample("600001", date(2025, 1, 1)),))
             raise RuntimeError("forced")
 
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         assert tuple(connection.run("SELECT COUNT(*) FROM samples").fetchone()) == (0,)

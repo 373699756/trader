@@ -1,9 +1,9 @@
 """Company collection tables for the shared source database."""
 
 from trader.download.infra.download_failure_diagnostics import FAILURE_DIAGNOSTICS_SQL
-from trader.infra.sqlite_connection import SqliteSchema
+from trader.infra.sqlite_connection import SQLiteSchema
 
-_BASE_SCHEMA = SqliteSchema(
+_BASE_SCHEMA = SQLiteSchema(
     (
         """CREATE TABLE document_supersessions (
           disclosure_id INTEGER NOT NULL,code TEXT NOT NULL,record_hash TEXT NOT NULL,

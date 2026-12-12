@@ -9,7 +9,7 @@ import pytest
 
 from tests.helpers.download.qfq import DailyPriceCell
 from tests.helpers.download.published_history import PublishHistoryFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
 from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockSourceVersions
@@ -95,7 +95,7 @@ def test_all_four_profiles_reject_impossible_listing_dates_before_shared_price_s
     monkeypatch.setattr(SQLiteHistoryTrainingInputSnapshot, "iter_training_rows", lambda *_a, **_kw: pytest.fail("preflight opened prices"))
     with ThreadPoolExecutor(max_workers=4) as executor:
         run = TrainSelectedProfiles(SelectedTrainingAdapter(
-            request, sqlite_policy=SqlitePolicyFixture(), load_industry_snapshot=lambda _now: current,
+            request, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _now: current,
             clock=lambda: current.observed_at, prediction_targets=CloseReturnResearchMode.BOTH_HEADS,
         ), executor)
     assert run.history_scan_passes == run.history_rows_read == 0

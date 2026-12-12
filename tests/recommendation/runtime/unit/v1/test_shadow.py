@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from dataclasses import replace
 from datetime import datetime
@@ -53,7 +53,7 @@ def test_shadow_never_checkpoints_freezes_or_enters_official_history(
 ) -> None:
     now = NOW.replace(hour=hour, minute=minute)
     shadow = _shadow(now)
-    records = SQLiteFreezeRecords(tmp_path / "v1/freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords(tmp_path / "v1/freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     index = UnifiedFreezeIndex()
     if not cold:

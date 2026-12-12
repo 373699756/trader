@@ -698,7 +698,7 @@ class SchedulerRuntime:
             round_inputs=self._dependencies.rounds.inputs(self._dependencies.round_profile, scheduled.round_sequence),
         )
         try:
-            outcome = self._dependencies.data.refresh_task(request)
+            outcome = self._dependencies.market_refresh.refresh_task(request)
         except DataRefreshPendingError:
             with SessionGuard(scheduled.session):
                 self._record_pipeline_result(scheduled, SchedulePointResult.RETRY)

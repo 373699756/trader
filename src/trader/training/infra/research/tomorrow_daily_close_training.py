@@ -7,7 +7,7 @@ from importlib.metadata import version
 import lightgbm as lgb
 import numpy as np
 
-from trader.training.application.tomorrow_daily_close_model_selection import DailyCloseBaseModelFit
+from trader.training.application.daily_close_selection import DailyCloseBaseModelFit
 from trader.training.application.tomorrow_daily_close_training import DailyCloseFeatureRow
 
 _RIDGE_ALPHA = 10.0

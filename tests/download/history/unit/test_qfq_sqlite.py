@@ -5,7 +5,7 @@ from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOption
 from scripts.core.catalog import SelectionArguments
 
 from tests.helpers.download.configuration import DownloadFailureConfigurationFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture, PROJECT_ROOT
+from tests.helpers.shared.configuration import SQLitePolicyFixture, PROJECT_ROOT
 from functools import partial
 import shutil
 
@@ -20,12 +20,12 @@ from scripts.download.history.qfq_sqlite import AuditQfqDatabase
 from scripts.download.history.qfq_sqlite import ClassifyQfqDiagnosticError
 from tests.helpers.download.qfq import QFQ_CONFIGURATION, QfqWindowFixture
 from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.infra.sqlite_publication import SqlitePublicationError
 
 
 def _seed(path, *, complete=True):
-    primary, peer = SQLiteQfqWindowCache(path, "v2", sqlite_policy=SqlitePolicyFixture()), SQLiteQfqWindowCache(path, "v3", sqlite_policy=SqlitePolicyFixture())
+    primary, peer = SQLiteQfqWindowCache(path, "v2", sqlite_policy=SQLitePolicyFixture()), SQLiteQfqWindowCache(path, "v3", sqlite_policy=SQLitePolicyFixture())
     window = QfqWindowFixture("600001")
     window = replace(window, cells=window.cells[-251:])
     days = tuple(cell.trade_date for cell in window.cells)
@@ -43,7 +43,7 @@ def test_audit_reads_shared_pair_and_checkpoint_without_changes(tmp_path):
     path = tmp_path / "daily_window.sqlite3"
     _seed(path)
     before = hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns
-    report = AuditQfqDatabase(path, sqlite_policy=SqlitePolicyFixture())
+    report = AuditQfqDatabase(path, sqlite_policy=SQLitePolicyFixture())
     assert report["status"] == "passed"
     assert report["summary"]["mode"] == "shared_daily_window"
     assert report["summary"]["source_data_writes"] == 0
@@ -56,7 +56,7 @@ def test_audit_reads_shared_pair_and_checkpoint_without_changes(tmp_path):
 def test_audit_reports_unconfirmed_publication(tmp_path):
     path = tmp_path / "daily_window.sqlite3"
     _seed(path, complete=False)
-    report = AuditQfqDatabase(path, sqlite_policy=SqlitePolicyFixture())
+    report = AuditQfqDatabase(path, sqlite_policy=SQLitePolicyFixture())
     assert report["status"] == "degraded"
     assert report["summary"]["database_not_checkpointed"] == 1
 
@@ -66,8 +66,8 @@ def test_audit_separates_published_members_from_retained_window_evidence(tmp_pat
 
     path = tmp_path / "daily_window.sqlite3"
     _seed(path)
-    primary = SQLiteQfqWindowCache(path, "v2", sqlite_policy=SqlitePolicyFixture())
-    peer = SQLiteQfqWindowCache(path, "v3", sqlite_policy=SqlitePolicyFixture())
+    primary = SQLiteQfqWindowCache(path, "v2", sqlite_policy=SQLitePolicyFixture())
+    peer = SQLiteQfqWindowCache(path, "v3", sqlite_policy=SQLitePolicyFixture())
     extra = QfqWindowFixture("600002")
     extra = replace(extra, cells=extra.cells[-251:])
     days = tuple(cell.trade_date for cell in extra.cells)
@@ -75,7 +75,7 @@ def test_audit_separates_published_members_from_retained_window_evidence(tmp_pat
     primary.record_price_issue(PriceIssue("600002", days[-1:], "fixture_pending"))
     primary.select_published_codes(peer, frozenset({"600001"}))
     before = path.read_bytes()
-    report = AuditQfqDatabase(path, sqlite_policy=SqlitePolicyFixture())
+    report = AuditQfqDatabase(path, sqlite_policy=SQLitePolicyFixture())
     summary = report["summary"]
     assert [profile["codes"] for profile in summary["profiles"]] == [1, 1]
     assert summary["retained_binding_codes"] == 1
@@ -87,11 +87,11 @@ def test_audit_separates_published_members_from_retained_window_evidence(tmp_pat
 def test_audit_reports_checkpoint_source_conflict(tmp_path):
     path = tmp_path / "daily_window.sqlite3"
     _seed(path)
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE window_completion SET source='other'")
     # Test the explicit logical audit after a valid physical publication.
-    SQLiteQfqWindowCache(path, "v2", sqlite_policy=SqlitePolicyFixture()).publish_file()
-    report = AuditQfqDatabase(path, sqlite_policy=SqlitePolicyFixture())
+    SQLiteQfqWindowCache(path, "v2", sqlite_policy=SQLitePolicyFixture()).publish_file()
+    report = AuditQfqDatabase(path, sqlite_policy=SQLitePolicyFixture())
     assert report["status"] == "degraded"
     assert report["summary"]["checkpoint_not_paired"] == 1
 
@@ -99,7 +99,7 @@ def test_audit_reports_checkpoint_source_conflict(tmp_path):
 def test_missing_database_is_not_created(tmp_path):
     path = tmp_path / "missing.sqlite3"
     with pytest.raises(FileNotFoundError):
-        AuditQfqDatabase(path, sqlite_policy=SqlitePolicyFixture())
+        AuditQfqDatabase(path, sqlite_policy=SQLitePolicyFixture())
     assert not path.exists()
 
 
@@ -107,8 +107,8 @@ def test_audit_locates_latest_absent_prices_without_claiming_confirmed_suspensio
     from trader.download.domain.qfq_planning import QfqNonTradingFact
 
     path = tmp_path / "daily_window.sqlite3"
-    primary = SQLiteQfqWindowCache(path, "v2", sqlite_policy=SqlitePolicyFixture())
-    peer = SQLiteQfqWindowCache(path, "v3", sqlite_policy=SqlitePolicyFixture())
+    primary = SQLiteQfqWindowCache(path, "v2", sqlite_policy=SQLitePolicyFixture())
+    peer = SQLiteQfqWindowCache(path, "v3", sqlite_policy=SQLitePolicyFixture())
     window = QfqWindowFixture("600001")
     days = tuple(cell.trade_date for cell in window.cells[-251:])
     window = replace(window, cells=tuple(
@@ -122,7 +122,7 @@ def test_audit_locates_latest_absent_prices_without_claiming_confirmed_suspensio
     )
     before = hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns
 
-    report = AuditQfqDatabase(path, sqlite_policy=SqlitePolicyFixture())
+    report = AuditQfqDatabase(path, sqlite_policy=SQLitePolicyFixture())
 
     assert report["status"] == "passed"
     assert report["summary"]["latest_without_prices"] == [{
@@ -185,12 +185,12 @@ def test_valid_pair_does_not_hide_current_price_issues(tmp_path):
 
     path = tmp_path / "daily_window.sqlite3"
     _seed(path)
-    cache = SQLiteQfqWindowCache(path, "v2", sqlite_policy=SqlitePolicyFixture())
+    cache = SQLiteQfqWindowCache(path, "v2", sqlite_policy=SQLitePolicyFixture())
     day = QfqWindowFixture("600001").cells[-1].trade_date
     # A newly failing member has no binding or completion to mismatch; the
     # previously published member must remain valid while the issue is reported.
     cache.record_price_issue(PriceIssue("600002", (day,), "timeout"))
-    report = AuditQfqDatabase(path, sqlite_policy=SqlitePolicyFixture())
+    report = AuditQfqDatabase(path, sqlite_policy=SQLitePolicyFixture())
     assert report["status"] == "degraded"
     assert report["summary"]["pending_stocks"] == 1
     assert report["summary"]["pending_days"] == 1
@@ -210,12 +210,12 @@ def test_failure_profile_reads_only_diagnostic_rows_and_survives_bad_price_conte
 
     path = tmp_path / "daily_window.sqlite3"
     _seed(path)
-    primary = SQLiteQfqWindowCache(path, "v2", sqlite_policy=SqlitePolicyFixture())
-    DownloadFailureDiagnostics(partial(primary.RecordDownloadFailure, configuration=DownloadFailureConfigurationFixture()), lambda: NOW)(
+    primary = SQLiteQfqWindowCache(path, "v2", sqlite_policy=SQLitePolicyFixture())
+    DownloadFailureDiagnostics(partial(primary.record_download_failure, configuration=DownloadFailureConfigurationFixture()), lambda: NOW)(
         DownloadFailureContext("tencent_qfq", code="600001"), RuntimeError("tencent_qfq_request_failed")
     )
     # A broken business binding must not prevent reading why the update failed.
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE window_binding SET content_hash=?", (b"x" * 32,))
     before = path.read_bytes()
     config = tmp_path / "config"

@@ -10,14 +10,14 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
-class SqliteActivity:
+class SQLiteActivity:
     connection_attempts: int = 0
     statements: int = 0
     worker_inflight: int = 0
     worker_peak: int = 0
 
 
-class SqliteObservation:
+class SQLiteObservation:
     """Count operations without retaining SQL, parameters or database paths."""
 
     def __init__(self, *, on_drained: Callable[[], None] | None = None) -> None:
@@ -36,9 +36,9 @@ class SqliteObservation:
         finally:
             _observation.reset(token)
 
-    def snapshot(self) -> SqliteActivity:
+    def snapshot(self) -> SQLiteActivity:
         with self._lock:
-            return SqliteActivity(self._connections, self._statements, self._inflight, self._peak)
+            return SQLiteActivity(self._connections, self._statements, self._inflight, self._peak)
 
     def worker_submitted(self) -> None:
         with self._lock:
@@ -61,15 +61,15 @@ class SqliteObservation:
             self._statements += 1
 
 
-_observation: ContextVar[SqliteObservation | None] = ContextVar("sqlite_observation", default=None)
+_observation: ContextVar[SQLiteObservation | None] = ContextVar("sqlite_observation", default=None)
 
 
-def CurrentSqliteObservation() -> SqliteObservation | None:
+def CurrentSQLiteObservation() -> SQLiteObservation | None:
     return _observation.get()
 
 
 @contextmanager
-def IndependentSqliteWork() -> Iterator[None]:
+def IndependentSQLiteWork() -> Iterator[None]:
     """Detach explicitly separate asynchronous work from the caller's measurement."""
     token = _observation.set(None)
     try:
@@ -78,13 +78,13 @@ def IndependentSqliteWork() -> Iterator[None]:
         _observation.reset(token)
 
 
-def ObserveSqliteConnection() -> None:
+def ObserveSQLiteConnection() -> None:
     observation = _observation.get()
     if observation is not None:
         observation.record_connection()
 
 
-def ObserveSqliteStatement() -> None:
+def ObserveSQLiteStatement() -> None:
     observation = _observation.get()
     if observation is not None:
         observation.record_statement()

@@ -21,8 +21,8 @@ from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceRead
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash, PrepareCompanyFieldResults
 from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults
 from trader.download.infra.download_settings import LoadCompanySyncConfiguration
-from trader.infra.sqlite_connection import SqliteConnection, SqliteConnectionOptions, SqliteSession, SqliteTransaction
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
 class CompanyFieldProofAuditBudgetExceeded(InterruptedError):
@@ -30,8 +30,8 @@ class CompanyFieldProofAuditBudgetExceeded(InterruptedError):
 
 
 def _unreproved_basis(
-    raw: SqliteConnection,
-    formal: SqliteConnection,
+    raw: SQLiteConnection,
+    formal: SQLiteConnection,
     previous: CompanyFieldConclusion,
     extraction_hash: bytes,
     text_root: Path,
@@ -69,7 +69,7 @@ def AuditCompanyFieldProofs(
     *,
     now: datetime,
     budget_seconds: float,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     event_policy: CompanyEventPolicy,
 ) -> dict[str, object]:
     """Ignore cached proofs and attempts; never submit the prepared conclusions or receipts.
@@ -136,13 +136,13 @@ def AuditCompanyFieldProofs(
         policy = replace(sqlite_policy, connection_timeout_seconds=min(sqlite_policy.connection_timeout_seconds, budget_seconds))
         reader = SQLiteCompanyEvidenceReader(facts_path, event_policy=event_policy, sqlite_policy=policy)
         publication_hash = reader.read_fields((), cancel_requested=cancel).publication_hash
-        options = SqliteConnectionOptions(read_only=True)
+        options = SQLiteConnectionOptions(read_only=True)
         with (
-            SqliteSession(collection_path, options, sqlite_policy=policy, cancel_requested=cancel) as raw,
-            SqliteSession(facts_path, options, sqlite_policy=policy, cancel_requested=cancel) as formal,
+            SQLiteSession(collection_path, options, sqlite_policy=policy, cancel_requested=cancel) as raw,
+            SQLiteSession(facts_path, options, sqlite_policy=policy, cancel_requested=cancel) as formal,
         ):
             before = (raw.run("PRAGMA data_version").require_one()[0], formal.run("PRAGMA data_version").require_one()[0])
-            with SqliteTransaction(raw), SqliteTransaction(formal):
+            with SQLiteTransaction(raw), SQLiteTransaction(formal):
                 identity = ReadCompanyPublicationIdentity(formal)
                 if identity is None or publication_hash != identity.content_hash.hex():
                     raise ValueError("company_field_proof_audit_publication_changed_or_missing")

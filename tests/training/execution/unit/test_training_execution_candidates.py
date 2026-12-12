@@ -12,7 +12,7 @@ import pytest
 
 from scripts.training.jobs import training_alignment
 from scripts.training.resources import execution_candidates as candidates
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
 from trader.infra.settings import LoadRuntimeSettings
@@ -49,7 +49,7 @@ def _request(tmp_path, resources):
 def test_cpu_selection_and_cancelled_scope_restore_functions_and_environment(tmp_path, monkeypatch, cpu, cancelled):
     resources = TrainingResourceSettingsFixture()
     loader = candidates.training_configuration.LoadTrainingResourceSettings
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     outcome = SelectedTrainingRun((), 0, 0)
     requests = []
 
@@ -125,7 +125,7 @@ def test_only_explicit_execution_candidate_options_are_injected(tmp_path, monkey
 
     monkeypatch.setattr(candidates.training_entrypoint, "TrainSelectedProfiles", train)
     with ThreadPoolExecutor(max_workers=1) as pool, candidates.UseTrainingExecutionCandidate(execution, "baseline") as experiment:
-        assert candidates.training_entrypoint.TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SqlitePolicyFixture(), load_industry_snapshot=lambda _: _INDUSTRY, clock=lambda: _INDUSTRY.observed_at), pool) is outcome
+        assert candidates.training_entrypoint.TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _: _INDUSTRY, clock=lambda: _INDUSTRY.observed_at), pool) is outcome
         assert requests[-1].execution_options == expected
         assert request.execution_options == TrainingExecutionOptions()
         if execution == "baseline":
@@ -171,7 +171,7 @@ def test_candidate_cannot_patch_process_globals_from_worker_thread():
 def test_alignment_requires_training_mode_and_forwards_only_explicit_candidates(
     tmp_path, monkeypatch, inputs_only, execution, cpu,
 ):
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     calls = []
     reports = []
     expected = {}
@@ -205,7 +205,7 @@ def test_alignment_requires_training_mode_and_forwards_only_explicit_candidates(
         argv += ["--cpu-candidate", cpu]
     monkeypatch.setattr(sys, "argv", argv)
     monkeypatch.setattr(training_alignment, "_select_product", select)
-    monkeypatch.setattr("trader.bootstrap.BuildSqlitePolicy", lambda settings: policy)
+    monkeypatch.setattr("trader.bootstrap.BuildSQLitePolicy", lambda settings: policy)
     monkeypatch.setattr(training_alignment, "InspectHistoryInputs", inputs)
     monkeypatch.setattr(training_alignment, "_probe", probe)
     monkeypatch.setattr(training_alignment, "EmitReport", reports.append)

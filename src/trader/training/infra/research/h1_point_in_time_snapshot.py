@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import threading
 from collections.abc import Sequence
@@ -14,12 +14,12 @@ from zoneinfo import ZoneInfo
 
 from trader.infra.sqlite_codec import DecodeDate, DecodeHash, DecodeTime, EncodeDate, EncodeHash, EncodeTime
 from trader.infra.sqlite_connection import (
-    EnsureSqliteSchema,
-    SqliteConnection,
-    SqliteConnectionOptions,
-    SqliteSchema,
-    SqliteSession,
-    SqliteTransaction,
+    EnsureSQLiteSchema,
+    SQLiteConnection,
+    SQLiteConnectionOptions,
+    SQLiteSchema,
+    SQLiteSession,
+    SQLiteTransaction,
 )
 from trader.training.application.h1_point_in_time import H1PointInTimeSnapshotPort
 from trader.training.application.historical_screening import HistoricalSecurity, ResearchBoard
@@ -68,7 +68,7 @@ class _H1RecordAudit:
 
 
 class SQLiteH1PointInTimeSnapshot(H1PointInTimeSnapshotPort):
-    def __init__(self, runtime_dir: Path, *, sqlite_policy: SqliteIoPolicy) -> None:
+    def __init__(self, runtime_dir: Path, *, sqlite_policy: SQLiteIoPolicy) -> None:
         self._sqlite_policy = sqlite_policy
         self._root = runtime_dir / "experiments/h1_point_in_time"
         self._database = self._root / "samples.sqlite3"
@@ -76,10 +76,10 @@ class SQLiteH1PointInTimeSnapshot(H1PointInTimeSnapshotPort):
 
     def _initialize(self) -> None:
         self._root.mkdir(parents=True, exist_ok=True)
-        with SqliteSession(
-            self._database, SqliteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy
+        with SQLiteSession(
+            self._database, SQLiteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy
         ) as connection:
-            EnsureSqliteSchema(connection, _SCHEMA, allow_create=True)
+            EnsureSQLiteSchema(connection, _SCHEMA, allow_create=True)
 
     def register_universe(self, spec: H1PointInTimeSpec, universe: Sequence[HistoricalSecurity]) -> None:
         self._initialize()
@@ -87,8 +87,8 @@ class SQLiteH1PointInTimeSnapshot(H1PointInTimeSnapshotPort):
         if len({item.code for item in ordered}) != len(ordered):
             raise ValueError("H1 universe contains duplicate codes")
         with (
-            SqliteSession(self._database, SqliteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection, immediate=True),
+            SQLiteSession(self._database, SQLiteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection, immediate=True),
         ):
             self._register_spec(connection, spec)
             existing = tuple(
@@ -125,10 +125,10 @@ class SQLiteH1PointInTimeSnapshot(H1PointInTimeSnapshotPort):
         if not self._database.is_file():
             return ()
         with (
-            SqliteSession(self._database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection),
+            SQLiteSession(self._database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection),
         ):
-            EnsureSqliteSchema(connection, _SCHEMA)
+            EnsureSQLiteSchema(connection, _SCHEMA)
             rows = connection.run(
                 "SELECT code, board, name, is_st, is_suspended FROM h1_universe WHERE strategy = ? ORDER BY code",
                 (strategy,),
@@ -142,10 +142,10 @@ class SQLiteH1PointInTimeSnapshot(H1PointInTimeSnapshotPort):
         if not self._database.is_file():
             return frozenset()
         with (
-            SqliteSession(self._database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection),
+            SQLiteSession(self._database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection),
         ):
-            EnsureSqliteSchema(connection, _SCHEMA)
+            EnsureSQLiteSchema(connection, _SCHEMA)
             rows = connection.run(
                 "SELECT code FROM h1_download WHERE strategy = ? AND status = 'complete'", (strategy,)
             ).fetchall()
@@ -162,8 +162,8 @@ class SQLiteH1PointInTimeSnapshot(H1PointInTimeSnapshotPort):
         if any(item.code != code or item.strategy != spec.strategy for item in ordered):
             raise ValueError("H1 record set identity mismatch")
         with (
-            SqliteSession(self._database, SqliteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection, immediate=True),
+            SQLiteSession(self._database, SQLiteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection, immediate=True),
         ):
             self._register_spec(connection, spec)
             if (
@@ -229,8 +229,8 @@ class SQLiteH1PointInTimeSnapshot(H1PointInTimeSnapshotPort):
             raise ValueError("H1 failure code is invalid")
         self._initialize()
         with (
-            SqliteSession(self._database, SqliteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection, immediate=True),
+            SQLiteSession(self._database, SQLiteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection, immediate=True),
         ):
             self._register_spec(connection, spec)
             connection.run(
@@ -257,10 +257,10 @@ class SQLiteH1PointInTimeSnapshot(H1PointInTimeSnapshotPort):
                 spec.source_cutoff,
             )
         with (
-            SqliteSession(self._database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection),
+            SQLiteSession(self._database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection),
         ):
-            EnsureSqliteSchema(connection, _SCHEMA)
+            EnsureSQLiteSchema(connection, _SCHEMA)
             completed = tuple(
                 str(row[0])
                 for row in connection.run(
@@ -330,10 +330,10 @@ class SQLiteH1PointInTimeSnapshot(H1PointInTimeSnapshotPort):
 
     def _manifest_snapshot(self, spec: H1PointInTimeSpec) -> _H1ManifestSnapshot:
         with (
-            SqliteSession(self._database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection),
+            SQLiteSession(self._database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection),
         ):
-            EnsureSqliteSchema(connection, _SCHEMA)
+            EnsureSQLiteSchema(connection, _SCHEMA)
             persisted = connection.run(
                 "SELECT research_id, spec_hash FROM h1_spec WHERE strategy = ?", (spec.strategy,)
             ).fetchone()
@@ -371,10 +371,10 @@ class SQLiteH1PointInTimeSnapshot(H1PointInTimeSnapshotPort):
         if not self._database.is_file():
             return H1PointInTimeSnapshotStatus(strategy=spec.strategy)
         with (
-            SqliteSession(self._database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection),
+            SQLiteSession(self._database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection),
         ):
-            EnsureSqliteSchema(connection, _SCHEMA)
+            EnsureSQLiteSchema(connection, _SCHEMA)
             spec_row = connection.run("SELECT spec_hash FROM h1_spec WHERE strategy = ?", (spec.strategy,)).fetchone()
             universe_count = int(
                 connection.run("SELECT COUNT(*) FROM h1_universe WHERE strategy = ?", (spec.strategy,)).require_one()[0]
@@ -398,7 +398,7 @@ class SQLiteH1PointInTimeSnapshot(H1PointInTimeSnapshotPort):
             DecodeHash(spec_row[0]) if spec_row else "",
         )
 
-    def _register_spec(self, connection: SqliteConnection, spec: H1PointInTimeSpec) -> None:
+    def _register_spec(self, connection: SQLiteConnection, spec: H1PointInTimeSpec) -> None:
         prior = connection.run(
             "SELECT research_id, spec_hash FROM h1_spec WHERE strategy = ?", (spec.strategy,)
         ).fetchone()
@@ -586,7 +586,7 @@ def _record_payload(record: H1PointInTimeRecord) -> dict[str, object]:
 __all__ = ["H1PointInTimeSnapshotConflictError", "H1PointInTimeSnapshotStatus", "SQLiteH1PointInTimeSnapshot"]
 
 
-_SCHEMA = SqliteSchema(
+_SCHEMA = SQLiteSchema(
     (
         """
         CREATE TABLE h1_spec (

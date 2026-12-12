@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from dataclasses import replace
 from datetime import date, datetime
@@ -37,8 +37,8 @@ from trader.download.infra.history_control_index import (
     InspectHistoryDisk,
 )
 from trader.download.infra.published_history_snapshot import SQLitePublishedHistorySnapshot
-from trader.infra.sqlite_connection import SqliteConnection, SqliteSession, SqliteTransaction
-from trader.infra.sqlite_publication import SqlitePublicationError, VerifySqliteFile
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_publication import SqlitePublicationError, VerifySQLiteFile
 from trader.training.domain.training_due import TrainingDueState
 from trader.training.domain.training_reminder import TrainingReminderClaim, TrainingReminderState
 from trader.training.infra.history.training_maintenance_index import TrainingMaintenanceIndex
@@ -99,7 +99,7 @@ def _save_all(index: HistoryControlIndex, values, *, maintenance_path: Path | No
     index.save_checkpoint(checkpoint)
     maintenance = TrainingMaintenanceIndex(
         _maintenance_path(index) if maintenance_path is None else maintenance_path,
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
     )
     maintenance.save_due_state(due)
     maintenance.claim_reminder(reminder_claim)
@@ -110,7 +110,7 @@ def _save_all(index: HistoryControlIndex, values, *, maintenance_path: Path | No
 
 def test_input_batch_rolls_back_reference_and_parents_when_universe_disagrees(tmp_path: Path) -> None:
     path = tmp_path / "company_st.sqlite3"
-    index = HistoryControlIndex(tmp_path / "catalog.sqlite3", reference_path=path, sqlite_policy=SqlitePolicyFixture())
+    index = HistoryControlIndex(tmp_path / "catalog.sqlite3", reference_path=path, sqlite_policy=SQLitePolicyFixture())
     index.initialize()
     source, calendar, universe, *_ = _values()
     publication_id = PublishHistoryReferenceFixture(
@@ -127,7 +127,7 @@ def test_input_batch_rolls_back_reference_and_parents_when_universe_disagrees(tm
     with pytest.raises(ValueError, match="history_universe_binding_invalid"):
         index.save_inputs((source, calendar, invalid), REFERENCE, publication_id)
     assert index.load_state() == before
-    with SqliteSession(tmp_path / "catalog.sqlite3") as connection:
+    with SQLiteSession(tmp_path / "catalog.sqlite3") as connection:
         assert connection.run("SELECT count(*) FROM reference_binding").require_one()[0] == 0
     index.save_inputs((source, calendar, universe), REFERENCE, publication_id)
     after = index.load_state()
@@ -137,7 +137,7 @@ def test_input_batch_rolls_back_reference_and_parents_when_universe_disagrees(tm
 
 
 def test_same_day_reference_change_keeps_each_calendar_and_universe_bound(tmp_path: Path) -> None:
-    index = HistoryControlIndex(tmp_path / "catalog.sqlite3", reference_path=tmp_path / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = HistoryControlIndex(tmp_path / "catalog.sqlite3", reference_path=tmp_path / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     index.initialize()
     first = _save_all(index, _values())
     source, calendar, universe, *_ = _values()
@@ -159,7 +159,7 @@ def test_same_day_reference_change_keeps_each_calendar_and_universe_bound(tmp_pa
 
 def test_control_index_round_trips_typed_state_and_replays_same_content(tmp_path: Path) -> None:
     index = HistoryControlIndex(
-        tmp_path / "catalog.sqlite3", reference_path=(tmp_path / "catalog.sqlite3").parent / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture()
+        tmp_path / "catalog.sqlite3", reference_path=(tmp_path / "catalog.sqlite3").parent / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture()
     )
     index.initialize()
     values = _values()
@@ -169,8 +169,8 @@ def test_control_index_round_trips_typed_state_and_replays_same_content(tmp_path
 
     assert replayed == expected
     assert replayed.published_snapshot == values[-1]
-    assert TrainingMaintenanceIndex(_maintenance_path(index), sqlite_policy=SqlitePolicyFixture()).load_state().reminder_claims == (values[-3],)
-    automation = TrainingMaintenanceIndex(_maintenance_path(index), sqlite_policy=SqlitePolicyFixture()).load_state()
+    assert TrainingMaintenanceIndex(_maintenance_path(index), sqlite_policy=SQLitePolicyFixture()).load_state().reminder_claims == (values[-3],)
+    automation = TrainingMaintenanceIndex(_maintenance_path(index), sqlite_policy=SQLitePolicyFixture()).load_state()
     assert index.load_published_state().snapshot == values[-1]
     assert automation.due_states == (values[4],)
     assert automation.reminder_claims == (values[5],)
@@ -180,7 +180,7 @@ def test_control_index_round_trips_typed_state_and_replays_same_content(tmp_path
 
 def test_failed_catalog_seed_leaves_no_tables_and_retry_creates_all_consumers(tmp_path, monkeypatch):
     path = tmp_path / "catalog.sqlite3"
-    index = HistoryControlIndex(path, reference_path=(path).parent / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = HistoryControlIndex(path, reference_path=(path).parent / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     original = index._initialize_metadata
 
     def interrupt(connection):
@@ -190,11 +190,11 @@ def test_failed_catalog_seed_leaves_no_tables_and_retry_creates_all_consumers(tm
     monkeypatch.setattr(index, "_initialize_metadata", interrupt)
     with pytest.raises(RuntimeError, match="seed interrupted"):
         index.initialize()
-    with SqliteSession(path) as connection:
+    with SQLiteSession(path) as connection:
         assert connection.run("SELECT name FROM sqlite_master").fetchall() == []
     monkeypatch.setattr(index, "_initialize_metadata", original)
     index.initialize()
-    with SqliteSession(path) as connection:
+    with SQLiteSession(path) as connection:
         tables = {row[0] for row in connection.run("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"schema_contract", "source_version", "published_snapshot", "reference_binding", "download_gaps"} <= tables
 
@@ -202,15 +202,15 @@ def test_failed_catalog_seed_leaves_no_tables_and_retry_creates_all_consumers(tm
 @pytest.mark.parametrize("kind", ("due", "claim", "reminder"))
 def test_training_write_leaves_published_history_and_receipt_unchanged(tmp_path: Path, kind: str) -> None:
     path = tmp_path / "history" / "catalog.sqlite3"
-    control = HistoryControlIndex(path, reference_path=path.parent / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    control = HistoryControlIndex(path, reference_path=path.parent / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     control.initialize()
     values = _values()
     expected = _save_all(control, values)
-    index = TrainingMaintenanceIndex(_maintenance_path(control), sqlite_policy=SqlitePolicyFixture())
+    index = TrainingMaintenanceIndex(_maintenance_path(control), sqlite_policy=SQLitePolicyFixture())
     due = replace(values[4], due_identity="due-after-publication")
     if kind != "due":
         index.save_due_state(due)
-    reader = SQLitePublishedHistorySnapshot(path.parent, sqlite_policy=SqlitePolicyFixture())
+    reader = SQLitePublishedHistorySnapshot(path.parent, sqlite_policy=SQLitePolicyFixture())
     before = reader.manifest()
     files = _history_files(path.parent)
 
@@ -221,20 +221,20 @@ def test_training_write_leaves_published_history_and_receipt_unchanged(tmp_path:
     else:
         index.save_reminder(TrainingReminderState(due.due_identity, NOW.date(), "sent", NOW, None))
 
-    VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture())
+    VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
     assert _history_files(path.parent) == files
     assert control.load_state() == expected
     assert reader.manifest() == before
-    assert SQLitePublishedHistorySnapshot(path.parent, sqlite_policy=SqlitePolicyFixture()).manifest() == before
+    assert SQLitePublishedHistorySnapshot(path.parent, sqlite_policy=SQLitePolicyFixture()).manifest() == before
 
 
 def test_training_replay_reads_and_conflict_do_not_reseal_catalog(tmp_path: Path) -> None:
     path = tmp_path / "history" / "catalog.sqlite3"
-    control = HistoryControlIndex(path, reference_path=path.parent / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    control = HistoryControlIndex(path, reference_path=path.parent / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     control.initialize()
     values = _values()
     _save_all(control, values)
-    index = TrainingMaintenanceIndex(_maintenance_path(control), sqlite_policy=SqlitePolicyFixture())
+    index = TrainingMaintenanceIndex(_maintenance_path(control), sqlite_policy=SQLitePolicyFixture())
     receipt = Path(f"{path}.sha256")
     before = path.read_bytes(), receipt.read_bytes(), receipt.stat()
 
@@ -247,7 +247,7 @@ def test_training_replay_reads_and_conflict_do_not_reseal_catalog(tmp_path: Path
         index.save_due_state(replace(values[4], input_revision=True))
 
     assert (path.read_bytes(), receipt.read_bytes(), receipt.stat()) == before
-    VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture())
+    VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
 
 
 def _history_files(root: Path) -> dict[str, bytes]:
@@ -264,45 +264,45 @@ def _history_files(root: Path) -> dict[str, bytes]:
 @pytest.mark.parametrize("damage", ("valid", "checksum", "missing_receipt"))
 def test_training_owner_rejects_a_history_catalog_without_changing_committed_files(tmp_path: Path, damage: str) -> None:
     path = tmp_path / "history" / "catalog.sqlite3"
-    control = HistoryControlIndex(path, reference_path=path.parent / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    control = HistoryControlIndex(path, reference_path=path.parent / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     control.initialize()
     values = _values()
     _save_all(control, values)
     receipt = Path(f"{path}.sha256")
     if damage == "checksum":
-        with SqliteSession(path) as connection, SqliteTransaction(connection):
+        with SQLiteSession(path) as connection, SQLiteTransaction(connection):
             connection.run("UPDATE source_version SET source='tampered'")
     elif damage == "missing_receipt":
         receipt.unlink()
     before = _history_files(path.parent)
 
     with pytest.raises(maintenance_module.TrainingMaintenanceError):
-        TrainingMaintenanceIndex(path, sqlite_policy=SqlitePolicyFixture()).save_due_state(
+        TrainingMaintenanceIndex(path, sqlite_policy=SQLitePolicyFixture()).save_due_state(
             replace(values[4], due_identity="due-after-damage")
         )
 
     assert _history_files(path.parent) == before
     assert not path.with_suffix(".lock").exists()
     if damage == "valid":
-        VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture())
+        VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
     else:
         with pytest.raises(SqlitePublicationError):
-            VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture())
+            VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
 
 
 def test_training_owner_rejects_a_catalog_with_committed_wal_without_checkpointing(tmp_path: Path) -> None:
     path = tmp_path / "history" / "catalog.sqlite3"
-    control = HistoryControlIndex(path, reference_path=path.parent / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    control = HistoryControlIndex(path, reference_path=path.parent / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     control.initialize()
     _save_all(control, _values())
-    with SqliteSession(path) as writer:
-        with SqliteTransaction(writer):
+    with SQLiteSession(path) as writer:
+        with SQLiteTransaction(writer):
             writer.run("UPDATE source_version SET observed_at=observed_at+1")
         assert Path(f"{path}-wal").stat().st_size > 32
         before = _history_files(path.parent)
 
         with pytest.raises(maintenance_module.TrainingMaintenanceError):
-            TrainingMaintenanceIndex(path, sqlite_policy=SqlitePolicyFixture()).save_due_state(_values()[4])
+            TrainingMaintenanceIndex(path, sqlite_policy=SQLitePolicyFixture()).save_due_state(_values()[4])
 
         assert _history_files(path.parent) == before
         assert writer.run("SELECT name FROM sqlite_master WHERE name LIKE 'training_%'").fetchall() == []
@@ -311,26 +311,26 @@ def test_training_owner_rejects_a_catalog_with_committed_wal_without_checkpointi
 
 def test_training_write_is_independent_of_history_maintenance_lock(tmp_path: Path) -> None:
     path = tmp_path / "history" / "catalog.sqlite3"
-    control = HistoryControlIndex(path, sqlite_policy=SqlitePolicyFixture())
+    control = HistoryControlIndex(path, sqlite_policy=SQLitePolicyFixture())
     control.initialize()
     before = path.read_bytes()
     with HistoryMaintenanceLock(path.parent.with_name(".history.lock")):
-        TrainingMaintenanceIndex(_maintenance_path(control), sqlite_policy=SqlitePolicyFixture()).save_due_state(_values()[4])
+        TrainingMaintenanceIndex(_maintenance_path(control), sqlite_policy=SQLitePolicyFixture()).save_due_state(_values()[4])
     assert path.read_bytes() == before
     assert not Path(f"{path}.sha256").exists()
 
 
 def test_training_transaction_failure_keeps_published_history_readable_and_retries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = tmp_path / "history" / "catalog.sqlite3"
-    control = HistoryControlIndex(path, reference_path=path.parent / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    control = HistoryControlIndex(path, reference_path=path.parent / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     control.initialize()
     values = _values()
     _save_all(control, values)
     due = replace(values[4], due_identity="due-transaction-failed")
-    reader = SQLitePublishedHistorySnapshot(path.parent, sqlite_policy=SqlitePolicyFixture())
+    reader = SQLitePublishedHistorySnapshot(path.parent, sqlite_policy=SQLitePolicyFixture())
     original_manifest = reader.manifest()
     before = _history_files(path.parent)
-    original_run = SqliteConnection.run
+    original_run = SQLiteConnection.run
 
     def fail_after_insert(connection, statement, parameters=()):
         result = original_run(connection, statement, parameters)
@@ -338,36 +338,36 @@ def test_training_transaction_failure_keeps_published_history_readable_and_retri
             raise OSError("transaction interrupted")
         return result
 
-    index = TrainingMaintenanceIndex(_maintenance_path(control), sqlite_policy=SqlitePolicyFixture())
+    index = TrainingMaintenanceIndex(_maintenance_path(control), sqlite_policy=SQLitePolicyFixture())
     with monkeypatch.context() as scope:
-        scope.setattr(SqliteConnection, "run", fail_after_insert)
+        scope.setattr(SQLiteConnection, "run", fail_after_insert)
         with pytest.raises(maintenance_module.TrainingMaintenanceError) as rejected:
             index.save_due_state(due)
     assert isinstance(rejected.value.__cause__, OSError)
     assert index.read_due_state(due.due_identity) is None
     assert reader.manifest() == original_manifest
-    assert SQLitePublishedHistorySnapshot(path.parent, sqlite_policy=SqlitePolicyFixture()).manifest() == original_manifest
+    assert SQLitePublishedHistorySnapshot(path.parent, sqlite_policy=SQLitePolicyFixture()).manifest() == original_manifest
     assert _history_files(path.parent) == before
     index.save_due_state(due)
     assert index.read_due_state(due.due_identity) == due
     assert _history_files(path.parent) == before
-    VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture())
+    VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
 
 
 def test_corrupt_training_record_does_not_invalidate_published_download_facts(tmp_path):
     path = tmp_path / "catalog.sqlite3"
-    history = HistoryControlIndex(path, reference_path=(path).parent / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    history = HistoryControlIndex(path, reference_path=(path).parent / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     history.initialize()
     original = _save_all(history, _values())
     maintenance_path = _maintenance_path(history)
     files = _history_files(path.parent)
-    reader = SQLitePublishedHistorySnapshot(path.parent, sqlite_policy=SqlitePolicyFixture())
+    reader = SQLitePublishedHistorySnapshot(path.parent, sqlite_policy=SQLitePolicyFixture())
     manifest = reader.manifest()
-    with SqliteSession(maintenance_path) as connection, SqliteTransaction(connection, immediate=True):
+    with SQLiteSession(maintenance_path) as connection, SQLiteTransaction(connection, immediate=True):
         connection.run("UPDATE training_due SET matured_days=matured_days+1")
     assert history.load_state() == original
     with pytest.raises(maintenance_module.TrainingMaintenanceError):
-        TrainingMaintenanceIndex(maintenance_path, sqlite_policy=SqlitePolicyFixture()).load_state()
+        TrainingMaintenanceIndex(maintenance_path, sqlite_policy=SQLitePolicyFixture()).load_state()
     assert reader.manifest() == manifest
     assert _history_files(path.parent) == files
 
@@ -386,11 +386,11 @@ def test_reminder_cli_reads_training_records_without_calculation_or_writes(
     settings = replace(LoadRuntimeSettings(config), data_paths=DataPaths(tmp_path / "data"))
     path = settings.data_paths.history / "catalog.sqlite3"
     if catalog_state != "missing":
-        history = HistoryControlIndex(path, reference_path=(path).parent / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+        history = HistoryControlIndex(path, reference_path=(path).parent / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
         history.initialize()
         _save_all(history, _values(), maintenance_path=settings.data_paths.training_maintenance)
         if catalog_state == "corrupt_training":
-            with SqliteSession(settings.data_paths.training_maintenance) as connection, SqliteTransaction(connection, immediate=True):
+            with SQLiteSession(settings.data_paths.training_maintenance) as connection, SQLiteTransaction(connection, immediate=True):
                 connection.run("UPDATE training_due SET matured_days=matured_days+1")
 
     def forbid_mutation(*_args, **_kwargs):
@@ -436,7 +436,7 @@ def test_missing_due_projection_is_unavailable_instead_of_data_incomplete():
 
 def test_published_control_decodes_only_published_snapshot_and_three_parents(tmp_path, monkeypatch):
     index = HistoryControlIndex(
-        tmp_path / "catalog.sqlite3", reference_path=(tmp_path / "catalog.sqlite3").parent / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture()
+        tmp_path / "catalog.sqlite3", reference_path=(tmp_path / "catalog.sqlite3").parent / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture()
     )
     index.initialize()
     old = _values()
@@ -465,7 +465,7 @@ def test_published_control_decodes_only_published_snapshot_and_three_parents(tmp
 @pytest.mark.parametrize("kind", ("snapshot", "source", "calendar", "universe"))
 def test_published_control_rejects_tampered_required_record(tmp_path, kind):
     path = tmp_path / "catalog.sqlite3"
-    index = HistoryControlIndex(path, reference_path=(path).parent / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = HistoryControlIndex(path, reference_path=(path).parent / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     index.initialize()
     _save_all(index, _values())
     table, column = {
@@ -475,7 +475,7 @@ def test_published_control_rejects_tampered_required_record(tmp_path, kind):
         "checkpoint": ("sync_checkpoint", "content_hash"),
         "snapshot": ("history_snapshot", "content_hash"),
     }[kind]
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run(f"UPDATE {table} SET {column}=?", (bytes(32) if column == "content_hash" else "corrupt",))
     with pytest.raises(HistoryControlError, match="read failed|pointer"):
         index.load_published_state()
@@ -483,7 +483,7 @@ def test_published_control_rejects_tampered_required_record(tmp_path, kind):
 
 def test_published_control_without_published_snapshot_is_unavailable(tmp_path):
     index = HistoryControlIndex(
-        tmp_path / "catalog.sqlite3", reference_path=(tmp_path / "catalog.sqlite3").parent / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture()
+        tmp_path / "catalog.sqlite3", reference_path=(tmp_path / "catalog.sqlite3").parent / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture()
     )
     index.initialize()
     assert index.load_published_state() is None
@@ -491,7 +491,7 @@ def test_published_control_without_published_snapshot_is_unavailable(tmp_path):
 
 def test_control_index_rejects_same_identity_with_different_content(tmp_path: Path) -> None:
     index = HistoryControlIndex(
-        tmp_path / "catalog.sqlite3", reference_path=(tmp_path / "catalog.sqlite3").parent / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture()
+        tmp_path / "catalog.sqlite3", reference_path=(tmp_path / "catalog.sqlite3").parent / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture()
     )
     index.initialize()
     values = _values()
@@ -504,13 +504,13 @@ def test_control_index_rejects_same_identity_with_different_content(tmp_path: Pa
 
 def test_snapshot_publication_recovers_after_interruption_without_pointer_regression(tmp_path: Path) -> None:
     path = tmp_path / "catalog.sqlite3"
-    first_index = HistoryControlIndex(path, reference_path=(path).parent / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    first_index = HistoryControlIndex(path, reference_path=(path).parent / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     first_index.initialize()
     first = _values()
     _save_all(first_index, first)
     second_values = _values(2, date(2026, 9, 11))
     second = second_values[-1]
-    interrupted = HistoryControlIndex(path, reference_path=(path).parent / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    interrupted = HistoryControlIndex(path, reference_path=(path).parent / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     interrupted.save_calendar(second_values[1], _publication(interrupted, second_values[1], second_values[2]))
     interrupted.save_universe(second_values[2], _publication(interrupted, second_values[1], second_values[2]))
 
@@ -519,14 +519,14 @@ def test_snapshot_publication_recovers_after_interruption_without_pointer_regres
             raise RuntimeError("simulated power loss")
 
     interrupted = HistoryControlIndex(
-        path, reference_path=(path).parent / "company_st.sqlite3", fault_injector=interrupt, sqlite_policy=SqlitePolicyFixture()
+        path, reference_path=(path).parent / "company_st.sqlite3", fault_injector=interrupt, sqlite_policy=SQLitePolicyFixture()
     )
     with pytest.raises(RuntimeError, match="power loss"):
         interrupted.publish_snapshot(second)
     assert interrupted.load_state().published_snapshot == first[-1]
     assert second not in interrupted.load_state().snapshots
 
-    recovered = HistoryControlIndex(path, reference_path=(path).parent / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    recovered = HistoryControlIndex(path, reference_path=(path).parent / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     recovered.publish_snapshot(second)
     assert recovered.load_state().published_snapshot == second
     with pytest.raises(HistoryControlRegressionError, match="regress"):
@@ -535,7 +535,7 @@ def test_snapshot_publication_recovers_after_interruption_without_pointer_regres
 
 def test_snapshot_publication_rejects_unsealed_parent_identities(tmp_path: Path) -> None:
     index = HistoryControlIndex(
-        tmp_path / "catalog.sqlite3", reference_path=(tmp_path / "catalog.sqlite3").parent / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture()
+        tmp_path / "catalog.sqlite3", reference_path=(tmp_path / "catalog.sqlite3").parent / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture()
     )
     index.initialize()
     snapshot = _values()[-1]
@@ -546,7 +546,7 @@ def test_snapshot_publication_rejects_unsealed_parent_identities(tmp_path: Path)
 
 def test_corrupt_control_database_rebuild_keeps_independent_maintenance_unchanged(tmp_path: Path) -> None:
     path = tmp_path / "catalog.sqlite3"
-    index = HistoryControlIndex(path, reference_path=(path).parent / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = HistoryControlIndex(path, reference_path=(path).parent / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     index.initialize()
     expected = _save_all(index, _values())
     publication_id = _publication(index, _values()[1], _values()[2])
@@ -555,7 +555,7 @@ def test_corrupt_control_database_rebuild_keeps_independent_maintenance_unchange
         expected, path.parent / "company_st.sqlite3", ((REFERENCE, publication_id),), reference_ids
     )
     maintenance_path = _maintenance_path(index)
-    maintenance = TrainingMaintenanceIndex(maintenance_path, sqlite_policy=SqlitePolicyFixture()).load_state()
+    maintenance = TrainingMaintenanceIndex(maintenance_path, sqlite_policy=SQLitePolicyFixture()).load_state()
     maintenance_bytes = maintenance_path.read_bytes()
 
     for candidate in (Path(f"{path}-wal"), Path(f"{path}-shm")):
@@ -573,22 +573,22 @@ def test_corrupt_control_database_rebuild_keeps_independent_maintenance_unchange
         HistoryControlIndex.rebuild(
             path,
             inputs,
-            fault_injector=interrupt, sqlite_policy=SqlitePolicyFixture(),
+            fault_injector=interrupt, sqlite_policy=SQLitePolicyFixture(),
         )
     assert path.read_bytes() == corrupt_bytes
 
     HistoryControlIndex.rebuild(
         path,
         inputs,
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
     )
 
-    rebuilt = HistoryControlIndex(path, reference_path=(path).parent / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    rebuilt = HistoryControlIndex(path, reference_path=(path).parent / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     assert rebuilt.integrity().state == "healthy"
     assert rebuilt.load_state() == expected
     assert maintenance_path.read_bytes() == maintenance_bytes
-    assert TrainingMaintenanceIndex(maintenance_path, sqlite_policy=SqlitePolicyFixture()).load_state() == maintenance
-    with SqliteSession(path) as connection:
+    assert TrainingMaintenanceIndex(maintenance_path, sqlite_policy=SQLitePolicyFixture()).load_state() == maintenance
+    with SQLiteSession(path) as connection:
         assert connection.run("SELECT name FROM sqlite_master WHERE name LIKE 'training_%'").fetchall() == []
 
 

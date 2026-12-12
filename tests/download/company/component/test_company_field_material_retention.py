@@ -19,14 +19,14 @@ from trader.download.domain.company_event_extraction import ExtractCompanyFieldE
 from trader.download.domain.company_evidence import DisclosurePage, DisclosurePartition
 from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity
 from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 
 def _verify(index, document, *, only=None, event_policy=None, receipts=()):
     writer = SQLiteCompanyFactsIndexFixture(index.facts_path, event_policy=event_policy or CompanyEventPolicyFixture())
     proofs = ExtractCompanyFieldEvidence(document, MATERIAL_TIME, CompanyEventPolicyFixture())
     assert {item.field for item in proofs} == {"actual_pct", "repurchase_purpose"}
-    with SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.facts_path) as formal:
         parent = ReadCompanyPublicationIdentity(formal)
         previous = ReadCompanyFieldResults(formal, ("600001",))
     fields = tuple(next((proof for proof in proofs if proof.field == item.field and (only is None or proof.field == only)), item)
@@ -48,7 +48,7 @@ def test_startup_restores_field_protection_before_discarding_an_older_record(tmp
     revised = replace(document.disclosure, digest="revised-record")
     partition = DisclosurePartition("sse", revised.published_at.date(), revised.published_at.date())
     index.commit_page(partition, DisclosurePage((revised,), 1, False), MATERIAL_TIME)
-    with SqliteSession(index.path) as collected, SqliteTransaction(collected):
+    with SQLiteSession(index.path) as collected, SQLiteTransaction(collected):
         collected.run("DELETE FROM company_material_dependencies")
     restarted, _raw = BuildMaterialIndex(tmp_path)
     required = ReadFieldDependencies(restarted)
@@ -79,7 +79,7 @@ def test_changed_extraction_identity_does_not_release_an_original_field_dependen
 @pytest.mark.parametrize("column,value", (("code", "600002"), ("record_hash", "other-record"), ("body_hash", b"x" * 32)))
 def test_other_security_or_version_receipt_cannot_create_a_field_material_dependency(tmp_path, column, value):
     index, _raw, _document, _local = PublishFieldMaterial(tmp_path)
-    with SqliteSession(index.facts_path) as formal, SqliteTransaction(formal):
+    with SQLiteSession(index.facts_path) as formal, SQLiteTransaction(formal):
         formal.run(f"UPDATE company_input_receipt SET {column}=? WHERE outcome='valid'", (value,))
     RegisterFieldMaterial(index)
     assert ReadFieldDependencies(index) == ()
@@ -87,7 +87,7 @@ def test_other_security_or_version_receipt_cannot_create_a_field_material_depend
 
 def test_missing_formal_publication_does_not_pin_unpublished_field_claims(tmp_path):
     index, _raw, _document, _local = PublishFieldMaterial(tmp_path)
-    with SqliteSession(index.facts_path) as formal, SqliteTransaction(formal):
+    with SQLiteSession(index.facts_path) as formal, SQLiteTransaction(formal):
         formal.run("DELETE FROM company_publication")
     RegisterFieldMaterial(index)
     assert ReadFieldDependencies(index) == ()

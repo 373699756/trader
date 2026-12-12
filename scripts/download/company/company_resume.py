@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import argparse
 import hashlib
@@ -30,32 +30,32 @@ from trader.bootstrap import OpenExternalHttp
 from trader.download.infra.company_pipeline_queries import ReleaseCompletedCompanyQueryRows
 from trader.infra.http_contracts import HttpAttempt
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 
 _ROOT = TOOL_ROOT
 
 
-def _copy(source: Path, destination: Path, *, deadline: float, sqlite_policy: SqliteIoPolicy) -> None:
+def _copy(source: Path, destination: Path, *, deadline: float, sqlite_policy: SQLiteIoPolicy) -> None:
     with tempfile.NamedTemporaryFile(
         prefix=".company-copy-", suffix=".sqlite3", dir=destination.parent, delete=False
     ) as temporary:
         pending = Path(temporary.name)
     try:
-        with SqliteSession(source, SqliteConnectionOptions(read_only=True, timeout_seconds=8), sqlite_policy=sqlite_policy) as original:
-            with SqliteSession(pending, SqliteConnectionOptions(timeout_seconds=8), sqlite_policy=sqlite_policy) as replica:
+        with SQLiteSession(source, SQLiteConnectionOptions(read_only=True, timeout_seconds=8), sqlite_policy=sqlite_policy) as original:
+            with SQLiteSession(pending, SQLiteConnectionOptions(timeout_seconds=8), sqlite_policy=sqlite_policy) as replica:
                 original.backup_to(replica, deadline=deadline, monotonic=time.monotonic)
         pending.replace(destination)
     finally:
         pending.unlink(missing_ok=True)
 
 
-def _retained_digest(path: Path, deadline: float, *, sqlite_policy: SqliteIoPolicy) -> str:
+def _retained_digest(path: Path, deadline: float, *, sqlite_policy: SQLiteIoPolicy) -> str:
     digest = hashlib.sha256()
     with (
-        SqliteSession(
-            path, SqliteConnectionOptions(read_only=True), cancel_requested=lambda: time.monotonic() >= deadline, sqlite_policy=sqlite_policy
+        SQLiteSession(
+            path, SQLiteConnectionOptions(read_only=True), cancel_requested=lambda: time.monotonic() >= deadline, sqlite_policy=sqlite_policy
         ) as connection,
-        SqliteTransaction(connection),
+        SQLiteTransaction(connection),
     ):
         tables = tuple(
             row[0]
@@ -75,7 +75,7 @@ def _retained_digest(path: Path, deadline: float, *, sqlite_policy: SqliteIoPoli
     return digest.hexdigest()
 
 
-def _compact_database(source: Path, directory: Path, *, budget_seconds: float, sqlite_policy: SqliteIoPolicy) -> dict[str, object]:
+def _compact_database(source: Path, directory: Path, *, budget_seconds: float, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]:
     if not directory.is_absolute() or directory == _ROOT or _ROOT in directory.parents:
         raise ValueError("external absolute directory required")
     directory.mkdir(parents=True, exist_ok=True)
@@ -86,8 +86,8 @@ def _compact_database(source: Path, directory: Path, *, budget_seconds: float, s
     _copy(source, target, deadline=deadline, sqlite_policy=sqlite_policy)
     before_digest = _retained_digest(target, deadline, sqlite_policy=sqlite_policy)
     before_bytes = target.stat().st_size
-    with SqliteSession(target, cancel_requested=lambda: time.monotonic() >= deadline, sqlite_policy=sqlite_policy) as connection:
-        with SqliteTransaction(connection, immediate=True):
+    with SQLiteSession(target, cancel_requested=lambda: time.monotonic() >= deadline, sqlite_policy=sqlite_policy) as connection:
+        with SQLiteTransaction(connection, immediate=True):
             ReleaseCompletedCompanyQueryRows(connection)
             removed = connection.total_changes
         connection.run("VACUUM")
@@ -167,14 +167,14 @@ def Main() -> int:
         parser.error("--field-proof-recovery-manifest requires --field-proof-recovery-only")
     if args.database is None and not args.consumer_only:
         parser.error("--database is required")
-    from trader.bootstrap import BuildSqlitePolicy
+    from trader.bootstrap import BuildSQLitePolicy
     from trader.infra.settings import LoadRuntimeSettings
     runtime = LoadRuntimeSettings(args.config or TOOL_ROOT / "config/runtime.json")
     if args.directory is not None:
         RequireIsolatedReplay(args.directory, (
             TOOL_ROOT, runtime.project_root, runtime.data_paths.root, runtime.runtime_dir,
         ))
-    sqlite_policy = BuildSqlitePolicy(runtime)
+    sqlite_policy = BuildSQLitePolicy(runtime)
     implementation = hashlib.sha256()
     for relative in (
         "scripts/download/company/company_resume.py",

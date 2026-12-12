@@ -9,7 +9,7 @@ from trader.recommendation.domain.market.models import Board, LiveQuote, MarketQ
 from trader.recommendation.domain.market.quality import FieldQualityState, FieldValue
 
 
-def field_values(
+def _field_values(
     values: Mapping[str, str | int | float | bool | date | Board | None],
     *,
     source: str,
@@ -41,7 +41,7 @@ def DailyFieldValues(
     received_time: datetime,
     data_version: str = "history-current",
 ) -> Mapping[str, FieldValue]:
-    return field_values(
+    return _field_values(
         values,
         source="tencent",
         source_time=source_time,
@@ -65,7 +65,7 @@ def MarketFieldValues(quote: MarketQuote) -> Mapping[str, FieldValue]:
         "previous_close": quote.previous_close,
         "price": quote.price,
     }
-    return field_values(
+    return _field_values(
         values,
         source=quote.source,
         source_time=quote.source_time,
@@ -75,7 +75,7 @@ def MarketFieldValues(quote: MarketQuote) -> Mapping[str, FieldValue]:
 
 
 def CandidateFieldValues(quote: LiveQuote) -> Mapping[str, FieldValue]:
-    return field_values(
+    return _field_values(
         {
             "cross_source_deviation_pct": quote.cross_source_deviation_pct,
             "cross_source_verified": quote.cross_source_verified,
@@ -95,7 +95,7 @@ def ResearchFieldValues(
     received_time: datetime,
     data_version: str,
 ) -> Mapping[str, FieldValue]:
-    return field_values(
+    return _field_values(
         {
             "announcements": "available",
             "corporate_risk": "unknown",
@@ -125,11 +125,11 @@ def BuildFieldCoverage(
     )
 
 
-def nested_market_field_values(quotes: Sequence[MarketQuote]) -> Mapping[str, Mapping[str, FieldValue]]:
+def MarketFieldsByCode(quotes: Sequence[MarketQuote]) -> Mapping[str, Mapping[str, FieldValue]]:
     return {quote.code: MarketFieldValues(quote) for quote in quotes}
 
 
-def nested_candidate_field_values(quotes: Sequence[LiveQuote]) -> Mapping[str, Mapping[str, FieldValue]]:
+def CandidateFieldsByCode(quotes: Sequence[LiveQuote]) -> Mapping[str, Mapping[str, FieldValue]]:
     return {quote.code: CandidateFieldValues(quote) for quote in quotes}
 
 

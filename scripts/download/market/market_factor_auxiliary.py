@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.settings.models import CompanyPreloadSettings
 
 import time
@@ -39,7 +39,7 @@ def ProbeAuxiliary(
     *,
     company_database: Path,
     open_dates: tuple[date, ...],
-    company_policy: CompanyScoringPolicy, sqlite_policy: SqliteIoPolicy,
+    company_policy: CompanyScoringPolicy, sqlite_policy: SQLiteIoPolicy,
     preload_settings: CompanyPreloadSettings,
 ) -> AuxiliaryInputs:
     """Read the published risk snapshot; only minute probes contact a supplier."""

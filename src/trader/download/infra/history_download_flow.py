@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import logging
 import re
@@ -123,7 +123,7 @@ class HistoryInferredReviewResult:
 
 class HistoryDownloadFlow:
     def __init__(
-        self, resources: HistoryDownloadResources, *, sqlite_policy: SqliteIoPolicy, batched_price_reads: bool = False,
+        self, resources: HistoryDownloadResources, *, sqlite_policy: SQLiteIoPolicy, batched_price_reads: bool = False,
     ) -> None:
         self._sqlite_policy = sqlite_policy
         self._resources = resources

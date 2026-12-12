@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.download.qfq import QFQ_CONFIGURATION, QfqWindowFixture
 from trader.download.application.update_qfq import UpdateQfqWindows
 from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockSourceVersions
@@ -23,7 +23,7 @@ from trader.download.domain.qfq_planning import QfqNonTradingFact
 from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
 from trader.download.infra.tencent_request_budget import TencentRequestBudget
 from trader.infra.sqlite_codec import EncodeDate
-from trader.infra.sqlite_connection import OpenSqliteConnection, SqliteConnectionOptions, SqliteTransaction
+from trader.infra.sqlite_connection import OpenSQLiteConnection, SQLiteConnectionOptions, SQLiteTransaction
 
 _DAYS = tuple(date(2025, 1, 1) + timedelta(days=offset) for offset in range(25))
 _VERSIONS = BaoStockSourceVersions("fixture", "3.11", ())
@@ -72,7 +72,7 @@ class _Supplier:
 
 
 def _updater(root: Path, supplier: _Supplier, **options) -> UpdateQfqWindows:
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     path = root / "market.sqlite3"
     return UpdateQfqWindows(
         SQLiteQfqWindowCache(path, "v2", sqlite_policy=policy),
@@ -279,7 +279,7 @@ def test_incompatible_provenance_requires_deletion_and_a_fresh_download(tmp_path
 
 
 def test_discovery_sql_deadline_is_not_a_supplier_failure(tmp_path: Path, monkeypatch) -> None:
-    from trader.infra.sqlite_connection import SqliteConnection
+    from trader.infra.sqlite_connection import SQLiteConnection
 
     supplier = _Supplier(inferred_on=_DAYS[10])
     failures = []
@@ -287,7 +287,7 @@ def test_discovery_sql_deadline_is_not_a_supplier_failure(tmp_path: Path, monkey
     updater.execute(_observed(_DAYS[14]))
     clock = [0.0]
     budget = TencentRequestBudget(monotonic=lambda: clock[0])
-    original = SqliteConnection.observe_progress
+    original = SQLiteConnection.observe_progress
 
     def expire_during_sql(connection, callback, steps) -> None:
         if callback is not None and steps == 1000:
@@ -298,7 +298,7 @@ def test_discovery_sql_deadline_is_not_a_supplier_failure(tmp_path: Path, monkey
         else:
             original(connection, callback, steps)
 
-    monkeypatch.setattr(SqliteConnection, "observe_progress", expire_during_sql)
+    monkeypatch.setattr(SQLiteConnection, "observe_progress", expire_during_sql)
     result = replace(updater, price_review_budget=budget).execute(_observed(_DAYS[14]))
     assert not result.price_review.discovery_completed
     assert result.price_review.exhaustion_reason == "deadline"
@@ -372,7 +372,7 @@ def _seed_current_inferred(updater: UpdateQfqWindows, supplier: _Supplier) -> No
 
 
 def test_review_write_deadline_rolls_back_facts_and_completion(tmp_path: Path, monkeypatch) -> None:
-    from trader.infra.sqlite_connection import SqliteConnection
+    from trader.infra.sqlite_connection import SQLiteConnection
 
     supplier = _Supplier(days=_DAYS[:20], inferred_on=_DAYS[10])
     failures = []
@@ -381,7 +381,7 @@ def test_review_write_deadline_rolls_back_facts_and_completion(tmp_path: Path, m
     previous = updater.v2.read_code("600001")
     clock = [0.0]
     budget = TencentRequestBudget(monotonic=lambda: clock[0])
-    original = SqliteConnection.run_many
+    original = SQLiteConnection.run_many
 
     def expire_after_fact_write(connection, sql, parameters):
         result = original(connection, sql, parameters)
@@ -389,7 +389,7 @@ def test_review_write_deadline_rolls_back_facts_and_completion(tmp_path: Path, m
             clock[0] = 16.0
         return result
 
-    monkeypatch.setattr(SqliteConnection, "run_many", expire_after_fact_write)
+    monkeypatch.setattr(SQLiteConnection, "run_many", expire_after_fact_write)
     result = replace(updater, price_review_budget=budget).execute(_observed(_DAYS[19]))
     assert result.price_review.exhaustion_reason == "deadline"
     assert result.completed_codes == 1 and result.pending_codes == 0
@@ -408,16 +408,16 @@ def test_review_lock_contention_uses_one_millisecond_busy_wait_and_keeps_window(
     _seed_current_inferred(updater, supplier)
     previous = updater.v2.read_code("600001")
     opened_timeouts = []
-    original_open = module.OpenSqliteConnection
+    original_open = module.OpenSQLiteConnection
 
     def observe_open(path, options, **kwargs):
         connection = original_open(path, options, **kwargs)
         opened_timeouts.append((options.timeout_seconds, kwargs["sqlite_policy"], connection.run("PRAGMA busy_timeout").require_one()[0]))
         return connection
 
-    monkeypatch.setattr(module, "OpenSqliteConnection", observe_open)
-    locker = OpenSqliteConnection(updater.v2.path, SqliteConnectionOptions(timeout_seconds=0))
-    transaction = SqliteTransaction(locker, immediate=True)
+    monkeypatch.setattr(module, "OpenSQLiteConnection", observe_open)
+    locker = OpenSQLiteConnection(updater.v2.path, SQLiteConnectionOptions(timeout_seconds=0))
+    transaction = SQLiteTransaction(locker, immediate=True)
 
     class _LockedSupplier(_Supplier):
         def fetch_window(self, security, dates, *, request_budget=None):
@@ -435,8 +435,8 @@ def test_review_lock_contention_uses_one_millisecond_busy_wait_and_keeps_window(
     assert result.completed_codes == 1 and result.pending_codes == 0
     review_opens = tuple((policy, busy_ms) for configured, policy, busy_ms in opened_timeouts if configured == 0.001)
     assert review_opens and all(0 <= busy_ms <= 1 for _, busy_ms in review_opens)
-    assert all(policy == replace(SqlitePolicyFixture(), connection_timeout_seconds=0.001) and policy is not SqlitePolicyFixture() for policy, _ in review_opens)
-    assert all(policy is SqlitePolicyFixture() for configured, policy, _ in opened_timeouts if configured != 0.001)
+    assert all(policy == replace(SQLitePolicyFixture(), connection_timeout_seconds=0.001) and policy is not SQLitePolicyFixture() for policy, _ in review_opens)
+    assert all(policy is SQLitePolicyFixture() for configured, policy, _ in opened_timeouts if configured != 0.001)
     assert updater.v2.read_code("600001") == previous
     assert updater.v2.completed(_DAYS[19], "600001", _SOURCE)
     assert updater.v2.planning_snapshot(frozenset(supplier.codes)).metadata[0].nontrading[0].checked_on == _DAYS[14]
@@ -452,7 +452,7 @@ def test_review_expiry_after_open_closes_connection_without_fallback(tmp_path: P
     clock = [0.0]
     budget = TencentRequestBudget(monotonic=lambda: clock[0])
     opened = []
-    original_open = module.OpenSqliteConnection
+    original_open = module.OpenSQLiteConnection
 
     def expire_after_open(path, options, **kwargs):
         connection = original_open(path, options, **kwargs)
@@ -460,7 +460,7 @@ def test_review_expiry_after_open_closes_connection_without_fallback(tmp_path: P
         clock[0] = 16.0
         return connection
 
-    monkeypatch.setattr(module, "OpenSqliteConnection", expire_after_open)
+    monkeypatch.setattr(module, "OpenSQLiteConnection", expire_after_open)
     with pytest.raises(PriceReviewBudgetExhausted, match="price_review_budget_exhausted"):
         updater.v2.read_codes(("600001",), review_budget=budget)
     assert len(opened) == 1 and budget.request_count == 0

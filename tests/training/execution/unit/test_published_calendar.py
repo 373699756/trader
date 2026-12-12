@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from scripts.training.samples.training_read_comparison import PrepareTrainingHistory
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.configuration import TcnFittingParametersFixture
 from tests.helpers.training.execution.selected_profiles import ROOT, _Progress
@@ -34,7 +34,7 @@ _CURRENT_INDUSTRY = CurrentIndustrySnapshotFixture(("000001", *(f"60000{number}"
 
 @pytest.mark.slow_training
 def test_four_profiles_publish_and_reuse_the_real_history_calendar(tmp_path: Path, monkeypatch) -> None:
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     history_root = PrepareTrainingHistory(tmp_path / "source", size=6, sessions=2000, sqlite_policy=policy)
     source = SQLiteHistoryTrainingInputSnapshot.open(history_root, industry_snapshot=_CURRENT_INDUSTRY, sqlite_policy=policy)
     published = source.published_snapshot

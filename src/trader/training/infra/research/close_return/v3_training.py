@@ -1,6 +1,6 @@
 """Train both V3 research heads against the exact activated archive snapshot."""
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.download.domain.current_industry import CurrentIndustrySnapshot
 from trader.training.application.resources import TrainingSampleSettings
 
@@ -22,7 +22,7 @@ def RunRepackV3Training(
     sample_settings: TrainingSampleSettings,
     industry_snapshot: CurrentIndustrySnapshot,
     expected_history_snapshot_hash: str,
-    progress: TrainingProgressPort | None = None, sqlite_policy: SqliteIoPolicy,
+    progress: TrainingProgressPort | None = None, sqlite_policy: SQLiteIoPolicy,
 ) -> TrainingRunResult:
     return RunRepackProfileTraining(
         ProfileTrainingRequest(

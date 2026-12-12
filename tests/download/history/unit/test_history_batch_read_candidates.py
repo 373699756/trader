@@ -5,14 +5,14 @@ from datetime import date
 
 import pytest
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.download.history_fixtures import RunHistoryFixture
 from tests.helpers.download.history.infra.history_sync import NOW, FakeSupplier, BuildHistoryConfiguration, BuildCodeDownload
 from trader.download.domain.history_revision import HistoryRevision
 from trader.download.infra.history_direct_prices import HistoryDirectPrices, HistoryPriceResult
 from trader.download.domain.history_download import HistoryDownloadTask
 from trader.download.infra.history_prices import HistoryPricePartition
-from trader.download.infra.history_sqlite_activity import HistorySqliteActivity
+from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
 
 
 def _prices(root, sequence=1, *, fresh=False, cancel=lambda: False):
@@ -20,9 +20,9 @@ def _prices(root, sequence=1, *, fresh=False, cancel=lambda: False):
         root,
         sequence,
         None,
-        HistorySqliteActivity(lambda: None, cancel),
+        HistorySQLiteActivity(lambda: None, cancel),
         fresh=fresh,
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
     )
 
 
@@ -30,7 +30,7 @@ def test_batch_reads_each_year_once_and_matches_per_stock_sequence_visibility(tm
     days = (date(2025, 1, 2), date(2025, 12, 4), date(2026, 1, 5))
     tasks = tuple(HistoryDownloadTask(code, days) for code in ("600001", "600002", "600003"))
     for year in (2025, 2026):
-        partition = HistoryPricePartition(tmp_path / f"prices_{year}.sqlite3", year, 1, sqlite_policy=SqlitePolicyFixture())
+        partition = HistoryPricePartition(tmp_path / f"prices_{year}.sqlite3", year, 1, sqlite_policy=SQLitePolicyFixture())
         partition.initialize()
         partition.save_revisions(tuple(sorted((
             HistoryRevision(2 if cell.trade_date == days[-1] else 1, "main", cell, None, None, None)
@@ -76,7 +76,7 @@ def test_batch_rejects_duplicate_codes_and_capacity_before_reading(tmp_path):
 
 def test_batch_read_propagates_user_cancellation(tmp_path):
     day = date(2026, 9, 8)
-    partition = HistoryPricePartition(tmp_path / "prices_2026.sqlite3", 2026, 9, sqlite_policy=SqlitePolicyFixture())
+    partition = HistoryPricePartition(tmp_path / "prices_2026.sqlite3", 2026, 9, sqlite_policy=SQLitePolicyFixture())
     partition.initialize()
     with pytest.raises(KeyboardInterrupt):
         _prices(tmp_path, cancel=lambda: True).read_for_download_batch((HistoryDownloadTask("600001", (day,)),))

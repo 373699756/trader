@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import argparse
 import json
@@ -149,7 +149,7 @@ def _timeout(value: float) -> float:
 
 def RunResearchEvidence(
     args: argparse.Namespace, *, project_root: Path, config_dir: Path, strategy_config_path: Path,
-    sqlite_policy: SqliteIoPolicy, cancel_requested: Callable[[], bool],
+    sqlite_policy: SQLiteIoPolicy, cancel_requested: Callable[[], bool],
 ) -> int:
 
     from trader.bootstrap import ExecuteResearchEvidence

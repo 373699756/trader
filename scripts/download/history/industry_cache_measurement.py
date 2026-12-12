@@ -25,8 +25,8 @@ from trader.infra.atomic_files.json import AtomicWriteJson
 from trader.infra.disk_probe import DiskProbe
 from trader.infra.process_lock import ProcessLock
 from trader.infra.regular_file import ReadRegularFile
-from trader.infra.sqlite_observation import SqliteObservation
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_observation import SQLiteObservation
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 _MAX_BYTES = 2 * 1024 * 1024
 _Result = TypeVar("_Result")
@@ -116,7 +116,7 @@ def _measure(
     code: str | None,
     operation: Callable[[], _Result],
 ) -> tuple[_Result, dict[str, object]]:
-    observation = SqliteObservation()
+    observation = SQLiteObservation()
     with DatabaseMeasurement(root, sample_wal=False) as measurement, observation.bind():
         result = operation()
     activity = observation.snapshot()
@@ -193,7 +193,7 @@ def _measure_round(
     number: int,
     candidate: str,
     inputs: tuple[_Input, ...],
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     deadline: float,
     cancel_requested: Callable[[], bool],
     *, compare_lookups: bool,
@@ -284,7 +284,7 @@ def _comparison(runs: list[_CacheRound]) -> dict[str, object]:
 
 def MeasureIndustryCache(
     request: IndustryCacheMeasurementRequest,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     *,
     cancel_requested: Callable[[], bool] = lambda: False,
 ) -> dict[str, object]:
@@ -358,7 +358,7 @@ def MeasureIndustryCache(
         ) for run in rounds if run["candidate"] == candidate) for phase in phases}
         for candidate in dict.fromkeys(run["candidate"] for run in rounds)},
         "runs": rounds,
-        "measurement": "DatabaseMeasurement without WAL sampler plus SqliteObservation; OS caches are not flushed; phase walls exclude observer setup",
+        "measurement": "DatabaseMeasurement without WAL sampler plus SQLiteObservation; OS caches are not flushed; phase walls exclude observer setup",
     }
     report: dict[str, object] = {"status": "degraded" if source_unchanged and input_unchanged else "failed", "summary": summary}
     AtomicWriteJson(root / "baseline.json", report)

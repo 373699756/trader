@@ -65,7 +65,7 @@ def test_scheduler_refreshes_frozen_tomorrow_overlay_without_mutating_formal_fre
             clock=FixedClock(observed_at),
             calendar=TradingCalendar(),
             cadence=CadenceFixture(observed_at),
-            data=DataRefresh(),
+            market_refresh=DataRefresh(),
             freezes=Freezes(),
             reviews=SharedReviews(),
             index=index,
@@ -134,7 +134,7 @@ def test_frozen_cadence_targets_formal_codes_and_refreshes_overlay_without_resco
         observed_at=source.observed_at,
     )
     assert index.restore_formal(CommittedFreezeRecord(d25_source, record.committed_at, "scheduled"))
-    data = DataRefresh()
+    market_refresh = DataRefresh()
 
     class RecordingOverlayFreezes(Freezes):
         def __init__(self) -> None:
@@ -156,7 +156,7 @@ def test_frozen_cadence_targets_formal_codes_and_refreshes_overlay_without_resco
             clock=FixedClock(frozen_at + timedelta(seconds=2)),
             calendar=TradingCalendar(),
             cadence=CadenceFixture(frozen_at),
-            data=data,
+            market_refresh=market_refresh,
             freezes=freezes,
             reviews=SharedReviews(),
             index=index,
@@ -175,11 +175,11 @@ def test_frozen_cadence_targets_formal_codes_and_refreshes_overlay_without_resco
     assert runtime.wait_idle(2.0)
     runtime.stop(ShutdownDeadline.start(2.0))
 
-    assert not [request for request in data.task_requests if request.task is PipelineTask.TOPK_QUOTES]
+    assert not [request for request in market_refresh.task_requests if request.task is PipelineTask.TOPK_QUOTES]
     assert freezes.overlay_times == []
     assert not [
         request
-        for request in data.requests
+        for request in market_refresh.requests
         if request.strategy is not Strategy.LONG and request.phase != "quote_overlay"
     ]
     snapshot = index.snapshot(Strategy.TOMORROW)
@@ -224,7 +224,7 @@ def test_scheduler_does_not_run_retired_shortline_overlay_refresh() -> None:
             monotonic=clock.monotonic,
             calendar=TradingCalendar(),
             cadence=CadenceFixture(observed_at),
-            data=DataRefresh(),
+            market_refresh=DataRefresh(),
             freezes=Freezes(),
             reviews=SharedReviews(),
             index=index,
@@ -300,7 +300,7 @@ def test_first_completed_current_can_freeze_while_newer_cycle_is_still_scoring()
             monotonic=clock.monotonic,
             calendar=TradingCalendar(),
             cadence=CadenceFixture(observed_at),
-            data=DataRefresh(),
+            market_refresh=DataRefresh(),
             freezes=BlockingBothFreezes(),
             reviews=SharedReviews(),
             index=index,
@@ -392,7 +392,7 @@ def test_expected_late_publish_rejection_after_freeze_is_not_a_runtime_error() -
             clock=FixedClock(after_freeze),
             calendar=TradingCalendar(),
             cadence=CadenceFixture(after_freeze),
-            data=DataRefresh(),
+            market_refresh=DataRefresh(),
             freezes=Freezes(),
             reviews=SharedReviews(),
             index=index,
@@ -441,7 +441,7 @@ def test_review_deadline_prevents_a_late_model_upgrade() -> None:
             clock=FixedClock(NOW),
             calendar=TradingCalendar(),
             cadence=CadenceFixture(NOW),
-            data=DataRefresh(),
+            market_refresh=DataRefresh(),
             freezes=Freezes(),
             reviews=reviews,
             index=index,

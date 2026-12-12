@@ -1,6 +1,6 @@
 from datetime import date, timedelta
 
-from trader.training.application.tomorrow_daily_close_model_selection import (
+from trader.training.application.daily_close_selection import (
     DailyCloseBaseModelFit,
     DailyCloseCandidateEvaluator,
     DailyCloseModelSelectionService,

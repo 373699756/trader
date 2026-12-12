@@ -7,7 +7,7 @@ from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
 from trader.download.domain.company_evidence import Disclosure, DisclosurePage, DisclosurePartition, DisclosureQuery
 from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.infra.sqlite_connection import SqliteSession
+from trader.infra.sqlite_connection import SQLiteSession
 
 
 def test_completed_child_union_resumes_parent_from_exact_saved_response(tmp_path):
@@ -28,7 +28,7 @@ def test_completed_child_union_resumes_parent_from_exact_saved_response(tmp_path
         assert index.recover_directory_page(parent, head, cutoff, CanonicalDigest(parent))
         assert index.recover_directory_page(parent, head, cutoff, CanonicalDigest(parent))
         assert not requests and index.disclosure_queries(parent) is None
-        with SqliteSession(index.path) as db:
+        with SQLiteSession(index.path) as db:
             assert db.run("SELECT count(*) FROM coverage").require_one()[0] == 0
             assert db.run("SELECT count(*) FROM disclosure_query_rows").require_one()[0] == 30
         second, = index.pending_partitions(parent)
@@ -44,7 +44,7 @@ def test_completed_child_union_resumes_parent_from_exact_saved_response(tmp_path
         assert index.partition_retry(second).retry_at == short_retry
         assert index.disclosure_queries(parent) is None
         index.commit_page(second, DisclosurePage(rows[30:], 31, False), cutoff)
-    with SqliteSession(index.path) as db:
+    with SQLiteSession(index.path) as db:
         assert db.run("SELECT count(*) FROM coverage").require_one()[0] == 1
         assert db.run("SELECT count(*) FROM disclosure_codes").require_one()[0] == 31
     assert not index.pending_partitions(parent)

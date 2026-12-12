@@ -13,7 +13,7 @@ class _ConnectionCall(TypedDict):
     call: str
 
 
-def AuditSqlitePolicyConsumers(project: Path) -> dict[str, object]:
+def AuditSQLitePolicyConsumers(project: Path) -> dict[str, object]:
     """Report explicit and unpacked injection separately; never infer runtime coverage."""
     source = project / "src/trader"
     primitive = source / "infra/sqlite_connection.py"
@@ -24,7 +24,7 @@ def AuditSqlitePolicyConsumers(project: Path) -> dict[str, object]:
         if path == primitive:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        functions = {"SqliteSession", "OpenSqliteConnection"}
+        functions = {"SQLiteSession", "OpenSQLiteConnection"}
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.module == "trader.infra.sqlite_connection":
                 functions.update(alias.asname or alias.name for alias in node.names if alias.name in functions)

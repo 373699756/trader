@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from dataclasses import FrozenInstanceError, replace
 from datetime import timedelta
@@ -60,7 +60,7 @@ def test_five_period_io_observation_and_cold_recovery(tmp_path: Path, strategy, 
     clock = TomorrowFreezeClock(TomorrowFreezeTime(hour, minute))
     tracker = PublicationIoTracker(now=clock.now, monotonic=_Monotonic())
     index = UnifiedFreezeIndex()
-    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     current = replace(BuildScoredFreeze(strategy), observed_at=TomorrowFreezeTime(14, 59, 35))
     original_hash = current.content_hash
@@ -92,7 +92,7 @@ def test_five_period_io_observation_and_cold_recovery(tmp_path: Path, strategy, 
     AssertFormalCurrentAndHistory(index, records, clock, result.record)
     cold_index = UnifiedFreezeIndex()
     cold_tracker = PublicationIoTracker(now=clock.now, monotonic=_Monotonic())
-    restored = _freezer(cold_index, SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture()), clock, cold_tracker, strategy)
+    restored = _freezer(cold_index, SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture()), clock, cold_tracker, strategy)
     assert restored.restore(clock.value.date()).record == result.record
     restored_receipt = _receipt(cold_tracker, "formal_restore")
     assert restored_receipt.output_version == result.record.freeze.version
@@ -113,7 +113,7 @@ def test_write_failure_retry_keeps_sealed_content_and_exposes_real_result(tmp_pa
     index = UnifiedFreezeIndex()
     current = replace(BuildScoredFreeze(strategy), observed_at=TomorrowFreezeTime(14, 59, 35))
     assert index.publish(current, expected_version=None).accepted
-    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     commit = records.commit
     attempted = []
@@ -177,7 +177,7 @@ def test_observation_clock_failure_cannot_block_freeze(tmp_path) -> None:
     index = UnifiedFreezeIndex()
     current = replace(BuildScoredFreeze(), observed_at=TomorrowFreezeTime(14, 59, 35))
     assert index.publish(current, expected_version=None).accepted
-    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     result = _freezer(index, records, clock, tracker, Strategy.TOMORROW).freeze_scheduled()
     assert result.status == "frozen" and result.record is not None
@@ -191,7 +191,7 @@ def test_cold_lookup_after_success_reports_latest_failure(tmp_path, monkeypatch)
     index = UnifiedFreezeIndex()
     current = replace(BuildScoredFreeze(), observed_at=TomorrowFreezeTime(14, 59, 35))
     assert index.publish(current, expected_version=None).accepted
-    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     result = _freezer(index, records, clock, tracker, Strategy.TOMORROW).freeze_scheduled()
     assert result.status == "frozen"

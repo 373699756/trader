@@ -2,7 +2,7 @@
 
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -146,7 +146,7 @@ def four_profile_seed(request: pytest.FixtureRequest, tmp_path_factory: pytest.T
     with pytest.MonkeyPatch.context() as patches:
         selection = BuildFourProfileRequest(directory, execution_case, patches, scans, tcn_threads)
         with ThreadPoolExecutor(max_workers=4) as executor:
-            result = TrainSelectedProfiles(SelectedTrainingAdapter(selection, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SqlitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
+            result = TrainSelectedProfiles(SelectedTrainingAdapter(selection, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
         assert len(scans) == result.history_scan_passes == 1
         assert tuple(item.profile for item in result.outcomes) == selection.profiles
         assert all(item.failure is None and item.result.status == "engineering_ready" for item in result.outcomes), result

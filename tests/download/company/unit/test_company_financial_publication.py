@@ -15,14 +15,14 @@ from tests.helpers.download.company.company_startup import CompanySnapshotReader
 from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.recommendation.company_research import PublishedCompanyResearchFixture
 from tests.helpers.recommendation.configuration import StrategySettingsFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.company_events import CompanyDataState
 from trader.download.domain.company_evidence import (
     CompanyEvidenceInput, CompanyFinancial,
 )
 from trader.download.domain.company_facts import CompileCompanyFacts
 from trader.download.infra.company_facts_schema import COMPANY_FACTS_SCHEMA
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
 from trader.recommendation.domain.market.research import DeriveLatestDisclosedReportLoss, ResearchComponentsFromObservation
 from trader.recommendation.domain.scoring.company import CompanyScoringCalendar
 from trader.recommendation.infra.market_data.published_company_research import _observation
@@ -118,7 +118,7 @@ def test_latest_financial_values_participate_in_formal_publication_identity(tmp_
 
 def test_formal_schema_without_latest_report_is_rejected_without_automatic_table_creation(tmp_path):
     path = tmp_path / "old_company_facts.sqlite3"
-    with SqliteSession(path, SqliteConnectionOptions(foreign_keys=True), sqlite_policy=SqlitePolicyFixture()) as connection:
+    with SQLiteSession(path, SQLiteConnectionOptions(foreign_keys=True), sqlite_policy=SQLitePolicyFixture()) as connection:
         for statement in COMPANY_FACTS_SCHEMA.statements:
             if "CREATE TABLE company_latest_financial" not in statement:
                 connection.run(statement)
@@ -126,7 +126,7 @@ def test_formal_schema_without_latest_report_is_rejected_without_automatic_table
     with pytest.raises(sqlite3.DatabaseError, match="sqlite_schema_unsupported"):
         SQLiteCompanyFactsIndexFixture(path).initialize()
     assert path.read_bytes() == original
-    with SqliteSession(path, SqliteConnectionOptions(read_only=True), sqlite_policy=SqlitePolicyFixture()) as connection:
+    with SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=SQLitePolicyFixture()) as connection:
         assert connection.run("SELECT 1 FROM sqlite_schema WHERE name='company_latest_financial'").fetchone() is None
 
 

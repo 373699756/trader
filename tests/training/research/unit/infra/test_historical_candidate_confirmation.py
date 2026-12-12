@@ -1,5 +1,5 @@
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 import json
 from datetime import date
 
@@ -29,7 +29,7 @@ def _batch(tmp_path, *, failure: str = "eastmoney_historical_minute_probe_failed
         ),
         probe_failures=(failure,),
     )
-    evidence = SQLiteH1PointInTimeSnapshot(tmp_path / "archive", sqlite_policy=SqlitePolicyFixture())
+    evidence = SQLiteH1PointInTimeSnapshot(tmp_path / "archive", sqlite_policy=SQLitePolicyFixture())
     completion = CompleteH1Research(
         capability=capability,
         metadata=tuple(evidence.label_metadata(H1PointInTimeSpec(item)) for item in ("tomorrow", "d25")),

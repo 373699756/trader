@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from scripts.download.company import company_http_audit as audit
-from trader.infra.sqlite_connection import SqliteSession
+from trader.infra.sqlite_connection import SQLiteSession
 
 
 def _guard(tmp_path):
@@ -52,7 +52,7 @@ def test_actual_sqlite_connection_is_blocked_in_the_handler(tmp_path):
     current = audit._CURRENT.set(guard)
     handler = audit._HANDLER.set(True)
     try:
-        with pytest.raises(PermissionError, match="handler_sql"), SqliteSession(":memory:"):
+        with pytest.raises(PermissionError, match="handler_sql"), SQLiteSession(":memory:"):
             pytest.fail("handler opened a SQLite session")
     finally:
         audit._HANDLER.reset(handler)

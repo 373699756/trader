@@ -17,7 +17,7 @@ from trader.download.domain.history_control import (
 from trader.download.domain.prepared_reference import PreparedReference, RecordedHistoryPopulations
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.infra.sqlite_codec import DecodeDate, DecodeHash, DecodeTime, EncodeDate, EncodeHash, EncodeTime
-from trader.infra.sqlite_connection import SqliteConnection, SqliteSchema
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteSchema
 
 ControlKind = Literal["source", "calendar", "universe", "checkpoint", "snapshot"]
 ControlRecord = (
@@ -31,7 +31,7 @@ _TABLES = {
     "snapshot": "history_snapshot",
 }
 
-HISTORY_CONTROL_SCHEMA = SqliteSchema(
+HISTORY_CONTROL_SCHEMA = SQLiteSchema(
     (
         """CREATE TABLE schema_contract(
             singleton INTEGER PRIMARY KEY CHECK(singleton=1),
@@ -101,7 +101,7 @@ def ControlKey(value: ControlRecord) -> tuple[ControlKind, str]:
     return "snapshot", str(value.sequence)
 
 
-def ControlKeys(connection: SqliteConnection, kind: ControlKind) -> tuple[str, ...]:
+def ControlKeys(connection: SQLiteConnection, kind: ControlKind) -> tuple[str, ...]:
     rows = connection.run(f"SELECT id FROM {_TABLES[kind]} ORDER BY id")  # noqa: S608 - fixed table names
     return tuple(DecodeHash(row[0]) if kind in {"source", "calendar", "universe"} else str(row[0]) for row in rows)
 
@@ -124,7 +124,7 @@ def _reference(
 
 
 def ReadControlRecord(
-    connection: SqliteConnection,
+    connection: SQLiteConnection,
     kind: ControlKind,
     key: str,
     index: SQLiteReferenceIndex | None,
@@ -200,7 +200,7 @@ def ReadControlRecord(
 
 
 def WriteControlRecord(
-    connection: SqliteConnection,
+    connection: SQLiteConnection,
     value: ControlRecord,
     index: SQLiteReferenceIndex | None,
     publication_id: str | None = None,

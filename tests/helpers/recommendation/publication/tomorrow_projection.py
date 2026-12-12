@@ -3,7 +3,7 @@ from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from tests.helpers.recommendation.scoring_helpers import BOARD_AMOUNT_EXPOSURE_FIXTURE, BuildUtilityScorer, profile_for
+from tests.helpers.recommendation.scoring_helpers import BOARD_AMOUNT_EXPOSURE_FIXTURE, BuildUtilityScorer, BuildTestProfile
 from trader.recommendation.application.pipeline.local_score.model_router import ModelScoringRouter
 from trader.recommendation.application.ports.loaded_profile import ModelInput, ModelPrediction
 from trader.recommendation.application.ports.scoring import ScoredNativeInput, TomorrowNativeInput
@@ -61,7 +61,7 @@ class IndustryProductionPredictor(_ProductionPredictor):
 
 def BuildModelRouter(predictor: object) -> ModelScoringRouter:
     service = BuildUtilityScorer(
-        profile_for(predictor),
+        BuildTestProfile(predictor),
         Strategy.TOMORROW,
         cost_policy=ExecutionCostPolicy(0.002, 1.0),
     )  # type: ignore[arg-type]

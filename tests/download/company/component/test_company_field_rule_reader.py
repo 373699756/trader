@@ -11,7 +11,7 @@ from tests.helpers.recommendation.company_research import PublishedCompanyResear
 from trader.download.domain.company_evidence import DisclosurePage, DisclosurePartition
 from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
 from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults
-from trader.infra.sqlite_connection import SqliteSession
+from trader.infra.sqlite_connection import SQLiteSession
 
 
 @pytest.mark.parametrize("marker", (None, b"x" * 32))
@@ -30,14 +30,14 @@ def test_old_or_missing_global_rule_marker_never_relabels_fields_or_hides_existi
     before = reader.read(("600001",))
     fields = reader.read_fields(("600001",))
     assert before[0].risk_events and fields.results
-    with SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.facts_path) as formal:
         parent = ReadCompanyPublicationIdentity(formal)
     index._facts.publish((), {}, parent, fixtures.NOW + timedelta(seconds=1),
                          field_results=fields.results, field_rules_hash=marker)
     with pytest.raises(ValueError, match="company_field_rules_unreproved"):
         reader.read_fields(("600001",))
     assert reader.read(("600001",)) == before
-    with SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.facts_path) as formal:
         assert ReadCompanyFieldResults(formal, ("600001",)) == fields.results
     research = PublishedCompanyResearchFixture(
         reader, wall_clock=lambda: fixtures.NOW + timedelta(seconds=1), open_dates=lambda: (fixtures.NOW.date(),),

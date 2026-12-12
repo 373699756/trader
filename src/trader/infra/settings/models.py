@@ -9,7 +9,7 @@ from pathlib import Path
 
 from trader.infra.cache_contracts import CachePolicy
 from trader.infra.settings.data_paths import DataPaths
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.disk_types import DiskKind, DiskMedium
 
 
@@ -181,11 +181,11 @@ class DatabasePerformanceSettings:
 
 
 @dataclass(frozen=True)
-class SqliteSettings:
-    hdd: SqliteIoPolicy
-    ssd: SqliteIoPolicy
+class SQLiteSettings:
+    hdd: SQLiteIoPolicy
+    ssd: SQLiteIoPolicy
 
-    def for_medium(self, medium: DiskKind) -> SqliteIoPolicy:
+    def for_medium(self, medium: DiskKind) -> SQLiteIoPolicy:
         if medium == "hdd":
             return self.hdd
         if medium == "ssd":
@@ -255,5 +255,5 @@ class RuntimeSettings:
     performance_budgets: PerformanceBudgetSettings
     deepseek: DeepSeekSettings
     api: ApiSettings
-    sqlite_policy: SqliteSettings
+    sqlite_policy: SQLiteSettings
     disk_medium: DiskMedium | None = None

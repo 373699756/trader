@@ -11,7 +11,7 @@ import pytest
 from tests.helpers.training.configuration import V1TrainingSettingsFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.profiles.v3.profile import _publish_profile
-from tests.helpers.shared.configuration import RuntimeSettingsFixture, SqlitePolicyFixture
+from tests.helpers.shared.configuration import RuntimeSettingsFixture, SQLitePolicyFixture
 from trader.infra.cache import BoundedLruCache
 from trader.training.domain.d25_assessment import D25ProbabilityAssessment
 from trader.training.domain.probability_calibration import ProbabilityCalibration
@@ -189,7 +189,7 @@ def test_production_observation_tracks_probability_changes_and_absence_without_r
             prediction_targets=LoadPredictionTargets(RuntimeSettingsFixture().strategy_config_path),
             tomorrow_settings=LoadTomorrowFitSettings(RuntimeSettingsFixture().project_root, "v3"),
             maintenance_path=tmp_path / "maintenance.sqlite3", load_expectation=HistoryTrainingExpectationFixture,
-            wall_clock=lambda: datetime(2026, 11, 25, tzinfo=ZoneInfo("Asia/Shanghai")), sqlite_policy=SqlitePolicyFixture(),
+            wall_clock=lambda: datetime(2026, 11, 25, tzinfo=ZoneInfo("Asia/Shanghai")), sqlite_policy=SQLitePolicyFixture(),
         )
 
     state = new_state(loaded.publications)
@@ -256,7 +256,7 @@ def test_tomorrow_observation_uses_the_loaded_target_and_keeps_startup_model(tmp
         tomorrow_settings=LoadTomorrowFitSettings(project, "v3"),
         maintenance_path=tmp_path / "maintenance.sqlite3",
         load_expectation=HistoryTrainingExpectationFixture,
-        wall_clock=lambda: datetime(2026, 11, 25, tzinfo=ZoneInfo("Asia/Shanghai")), sqlite_policy=SqlitePolicyFixture(),
+        wall_clock=lambda: datetime(2026, 11, 25, tzinfo=ZoneInfo("Asia/Shanghai")), sqlite_policy=SQLitePolicyFixture(),
     )
     state.initialize()
     def head():
@@ -593,7 +593,7 @@ def test_model_observation_updates_restart_hint_and_preserves_loaded_identity_on
         maintenance_path=tmp_path / "maintenance.sqlite3",
         load_expectation=HistoryTrainingExpectationFixture,
         wall_clock=lambda: datetime(2026, 11, 8, tzinfo=ZoneInfo("Asia/Shanghai")),
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
     )
     if initial_busy:
         with ProfilePublicationLock(tmp_path / "v3"):
@@ -647,7 +647,7 @@ def test_startup_maintenance_cancels_between_profiles_without_publishing_partial
     state = PublishedTrainingState(
         tmp_path / "history", tmp_path / "models", (), maintenance_path=tmp_path / "maintenance.sqlite3",
         owned_profile="v5", load_expectation=lambda *args: pytest.fail("maintenance continued after cancel"),
-        wall_clock=lambda: datetime.now(ZoneInfo("Asia/Shanghai")), sqlite_policy=SqlitePolicyFixture(),
+        wall_clock=lambda: datetime.now(ZoneInfo("Asia/Shanghai")), sqlite_policy=SQLitePolicyFixture(),
     )
     before = state.status()
     state.initialize(lambda: cancelled[0])

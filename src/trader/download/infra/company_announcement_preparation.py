@@ -23,7 +23,7 @@ from trader.download.infra.company_facts_protocol import EncodeCompanyTime
 from trader.download.infra.company_financial_input_use import ReadUnusedCompanyFinancialInputs
 from trader.download.infra.company_link_codec import DecodeCompanyLink
 from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,7 +44,7 @@ class CompanyAnnouncementCoverage:
 
 
 def ReadCompanyAnnouncementCoverage(
-    collected: SqliteConnection, formal: SqliteConnection, codes: tuple[str, ...], cutoff: datetime,
+    collected: SQLiteConnection, formal: SQLiteConnection, codes: tuple[str, ...], cutoff: datetime,
     extraction_hash: bytes, check: Callable[[], None],
 ) -> dict[str, CompanyAnnouncementCoverage]:
     """Count required missing bodies per issuer and reuse the market's exact range union in this transaction."""
@@ -81,7 +81,7 @@ def ReadCompanyAnnouncementCoverage(
 
 
 def PrepareCompanyAnnouncements(
-    collected: SqliteConnection, formal: SqliteConnection, previous: CompanyFacts, *, cutoff: datetime,
+    collected: SQLiteConnection, formal: SQLiteConnection, previous: CompanyFacts, *, cutoff: datetime,
     extraction_hash: bytes, rule_identity: bytes, event_policy: CompanyEventPolicy,
     read_document: Callable[[bytes], str], check: Callable[[], None],
     unlock_observations: tuple[CompanyRatio, ...] = (),
@@ -217,7 +217,7 @@ def PrepareCompanyAnnouncements(
     return CompanyAnnouncementPreparation(facts, verified_documents, receipts, links, pending_retained + unlock_pending)
 
 
-def _latest_unlock_revision(collected: SqliteConnection, code: str, start: str, cutoff: str) -> str | None:
+def _latest_unlock_revision(collected: SQLiteConnection, code: str, start: str, cutoff: str) -> str | None:
     rows = collected.run("""SELECT d.title,d.published_at FROM disclosure_codes c
         CROSS JOIN disclosures d ON d.id=c.disclosure_id
         JOIN company_document_requirements required ON required.disclosure_id=d.id

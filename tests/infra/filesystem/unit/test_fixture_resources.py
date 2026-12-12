@@ -63,19 +63,19 @@ def test_explicit_resource_settings_do_not_eagerly_load_fixture_defaults(tmp_pat
     from tests.helpers.download.configuration import CompanyEventPolicyFixture
     from tests.helpers.recommendation import company_research as recommendation
     from tests.helpers.recommendation.configuration import CompanyScoringPolicyFixture
-    from tests.helpers.shared.configuration import RuntimeSettingsFixture, SqlitePolicyFixture
+    from tests.helpers.shared.configuration import RuntimeSettingsFixture, SQLitePolicyFixture
 
     event_policy = CompanyEventPolicyFixture()
     company_policy = CompanyScoringPolicyFixture()
     preload = RuntimeSettingsFixture().pipeline.company_preload
-    sqlite_policy = SqlitePolicyFixture()
+    sqlite_policy = SQLitePolicyFixture()
 
     def unexpected_reload():
         pytest.fail("explicit resource inputs must not load fixture defaults")
 
     monkeypatch.setattr(download, "CompanyEventPolicyFixture", unexpected_reload)
     monkeypatch.setattr(download, "CompanySyncConfigurationFixture", unexpected_reload)
-    monkeypatch.setattr(download, "SqlitePolicyFixture", unexpected_reload)
+    monkeypatch.setattr(download, "SQLitePolicyFixture", unexpected_reload)
     monkeypatch.setattr(recommendation, "CompanyScoringPolicyFixture", unexpected_reload)
     monkeypatch.setattr(recommendation, "RuntimeSettingsFixture", unexpected_reload)
 

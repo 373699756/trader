@@ -113,7 +113,7 @@ def test_tomorrow_and_d25_use_refresh_completion_as_the_freeze_time(
 
     PrimeScoringCache(adapter, requested_at)
     for request in requests:
-        adapter.data.refresh(request)
+        adapter.market_inputs.refresh(request)
     freezes = tuple(adapter.freezes.build_local(request) for request in requests)
 
     assert all(freeze is not None for freeze in freezes)
@@ -142,7 +142,7 @@ def test_freeze_time_does_not_trust_a_future_vendor_source_time(
     request = CycleRequestFixture(requested_at, phase="morning")
 
     PrimeScoringCache(adapter, requested_at)
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
 
     with pytest.raises(FreezeUnavailableError, match="future_input_time"):
         adapter.freezes.build_local(request)
@@ -175,7 +175,7 @@ def test_reference_refresh_scheduling_failure_does_not_block_local_freeze(
     request = CycleRequestFixture(observed_at, phase="afternoon")
 
     PrimeScoringCache(adapter, observed_at)
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
 
     freeze = adapter.freezes.build_local(request)
     assert freeze is not None
@@ -191,11 +191,11 @@ def test_close_fallback_can_use_sealed_market_quotes_before_candidate_refresh(ap
         config_version="test-config",
         freeze_build=FreezeDependencies(now=lambda: observed_at),
     )
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.CLOSE_QUOTES, observed_at))
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.CLOSE_QUOTES, observed_at))
     request = CycleRequestFixture(observed_at, phase="close_fallback")
 
-    adapter.data.refresh(request)
-    batch = adapter.data.batch(request)
+    adapter.market_inputs.refresh(request)
+    batch = adapter.market_inputs.batch(request)
 
     assert batch is not None
     assert batch.requested_codes == ("600001",)
@@ -218,19 +218,19 @@ def test_close_fallback_replaces_an_accepted_intraday_candidate_cut(
     adapter = BuildCycleFixture(
         market, config_version="test-config", freeze_build=FreezeDependencies(now=lambda: clock[0]),
     )
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, before_close))
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, before_close))
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, before_close))
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, before_close))
     previous_refreshes = market.candidate_quote_refresh_count
     if not previous_empty:
         assert market.requested_codes == ("600002",)
     current = application_feature_factory("600001", closed_at)
     market._features = (current,)
     clock[0] = closed_at
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.CLOSE_QUOTES, closed_at))
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.CLOSE_QUOTES, closed_at))
     request = CycleRequestFixture(closed_at, strategy=strategy, phase="close_fallback")
 
-    adapter.data.refresh(request)
-    batch = adapter.data.batch(request)
+    adapter.market_inputs.refresh(request)
+    batch = adapter.market_inputs.batch(request)
 
     assert batch is not None
     assert batch.requested_codes == ("600001",)
@@ -267,15 +267,15 @@ def test_freeze_observation_includes_the_bound_population_completion(
         AssembledMarket((feature,)), config_version="test-config", freeze_build=FreezeDependencies(now=lambda: completed_at),
     )
     task = PipelineTask.CLOSE_QUOTES if mode == "close_fallback" else PipelineTask.FULL_MARKET
-    adapter.data.refresh_task(PipelineTaskRequest(task, observed_at, preview_context=preview))
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(task, observed_at, preview_context=preview))
     if mode != "close_fallback":
-        adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at, preview_context=preview))
+        adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at, preview_context=preview))
     request = replace(
         CycleRequestFixture(observed_at, strategy=strategy, phase="close_fallback" if mode == "close_fallback" else "afternoon"),
         preview_context=preview,
     )
-    adapter.data.refresh(request)
-    batch = adapter.data.batch(request)
+    adapter.market_inputs.refresh(request)
+    batch = adapter.market_inputs.batch(request)
 
     assert batch is not None and batch.population_qualifications is not None
     assert batch.population_qualifications.request.evaluated_at == completed_at
@@ -294,9 +294,9 @@ def test_production_freeze_does_not_recompute_missing_discovery(application_feat
     )
     PrimeScoringCache(adapter, TEST_NOW)
     request = CycleRequestFixture(TEST_NOW, phase="afternoon")
-    adapter.data.refresh(request)
-    batch = adapter.data.batch(request)
+    adapter.market_inputs.refresh(request)
+    batch = adapter.market_inputs.batch(request)
     assert batch.population_qualifications is not None
-    monkeypatch.setattr(adapter.data, "batch", lambda _request: replace(batch, population_qualifications=None))
+    monkeypatch.setattr(adapter.market_inputs, "batch", lambda _request: replace(batch, population_qualifications=None))
     with pytest.raises(FreezeUnavailableError, match="discovery population qualifications are unavailable"):
         adapter.freezes.build_local(request)

@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from trader.infra.process_lock import ProcessLock
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.infra.runtime import composition_inputs
 from trader.recommendation.infra.deepseek.budget import DeepSeekBudgetLedger
 from trader.recommendation.infra.deepseek.budget_file import BudgetStateFile
@@ -21,7 +21,7 @@ def BuildPublicationPersistence(
     shared_budget: DeepSeekBudgetLedger | None = None,
     *,
     budget_path: Path,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     tomorrow_target: PredictionTarget | None = None,
 ) -> composition_inputs.RuntimePersistenceContext:
     settings = context.settings

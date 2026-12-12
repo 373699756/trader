@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import base64
 import json
@@ -14,9 +14,9 @@ import pytest
 
 from tests.helpers.recommendation.publication.freeze_identity import BuildScoredFreeze
 from trader.infra.sqlite_connection import (
-    SqliteConnectionOptions,
-    SqliteSession,
-    SqliteTransaction,
+    SQLiteConnectionOptions,
+    SQLiteSession,
+    SQLiteTransaction,
 )
 from trader.recommendation.application.pipeline.freeze_publish.freeze_events import (
     BuildFreezeCommitted,
@@ -76,22 +76,22 @@ def _persistent_event(value):
 
 
 def test_summary_reuses_unchanged_partition_and_observes_external_commit(tmp_path, monkeypatch):
-    from trader.infra.sqlite_connection import SqliteConnection
+    from trader.infra.sqlite_connection import SQLiteConnection
 
-    evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     evidence.record(FreezeObservation(_persistent_event(BuildScoredFreeze()), None))
     assert evidence.status().retained == 1
     statements = []
-    original = SqliteConnection.run
+    original = SQLiteConnection.run
 
     def observe(connection, sql, *args, **kwargs):
         statements.append(sql)
         return original(connection, sql, *args, **kwargs)
 
-    monkeypatch.setattr(SqliteConnection, "run", observe)
+    monkeypatch.setattr(SQLiteConnection, "run", observe)
     assert evidence.status().retained == 1
     assert not any("FROM committed_events" in sql for sql in statements)
-    external = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    external = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     external.record(FreezeObservation(_persistent_event(BuildScoredFreeze(sequence=2)), None))
     statements.clear()
     assert evidence.status().retained == 2
@@ -101,9 +101,9 @@ def test_summary_reuses_unchanged_partition_and_observes_external_commit(tmp_pat
 @pytest.mark.parametrize("limit", ("physical_trade_date_bytes", "physical_total_bytes"))
 def test_physical_capacity_rejection_preserves_old_audit_and_allows_duplicate(tmp_path, limit):
     first = FreezeObservation(_persistent_event(BuildScoredFreeze()), None)
-    existing = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    existing = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     existing.record(first)
-    restricted = SQLiteFreezeTraceIndex(tmp_path, limits=replace(ResearchTraceLimits(), **{limit: 1}), sqlite_policy=SqlitePolicyFixture())
+    restricted = SQLiteFreezeTraceIndex(tmp_path, limits=replace(ResearchTraceLimits(), **{limit: 1}), sqlite_policy=SQLitePolicyFixture())
     restricted.record(first)
     with pytest.raises(ResearchTraceCapacityError, match="physical"):
         restricted.record(FreezeObservation(_persistent_event(BuildScoredFreeze(sequence=2)), None))
@@ -124,7 +124,7 @@ def test_physical_capacity_counts_wal_and_rejects_before_partition_creation(tmp_
     hardlink.hardlink_to(database)
     physical = sum(max(path.stat().st_size, getattr(path.stat(), "st_blocks", 0) * 512) for path in (database, wal))
     TracePhysicalBudget(physical, physical).require((database, hardlink), database)
-    limited = SQLiteFreezeTraceIndex(tmp_path / "limited", limits=ResearchTraceLimits(physical_total_bytes=1), sqlite_policy=SqlitePolicyFixture())
+    limited = SQLiteFreezeTraceIndex(tmp_path / "limited", limits=ResearchTraceLimits(physical_total_bytes=1), sqlite_policy=SQLitePolicyFixture())
     with pytest.raises(ResearchTraceCapacityError, match="physical total"):
         limited.record(FreezeObservation(_persistent_event(BuildScoredFreeze()), None))
     assert not tuple((tmp_path / "limited").rglob("*.sqlite3"))
@@ -134,17 +134,17 @@ def test_physical_commit_admission_rolls_back_index_and_payload_growth(tmp_path)
     from trader.recommendation.infra.persistence.trace_capacity import TracePhysicalBudget
 
     database = tmp_path / "audit.sqlite3"
-    with SqliteSession(database, SqliteConnectionOptions(journal_mode="WAL")) as conn, SqliteTransaction(conn):
+    with SQLiteSession(database, SQLiteConnectionOptions(journal_mode="WAL")) as conn, SQLiteTransaction(conn):
         conn.run("CREATE TABLE audit (id INTEGER PRIMARY KEY, event_bytes BLOB)")
         conn.run("CREATE INDEX payload_idx ON audit(event_bytes)")
         conn.run("INSERT INTO audit VALUES(1, 'old')")
     size_before = database.stat().st_size
     with pytest.raises(ResearchTraceCapacityError, match="physical"):
-        with SqliteSession(database) as conn, SqliteTransaction(conn, immediate=True):
+        with SQLiteSession(database) as conn, SQLiteTransaction(conn, immediate=True):
             conn.run("PRAGMA cache_spill=OFF")
             conn.run("INSERT INTO audit VALUES(2, zeroblob(262144))")
             TracePhysicalBudget(131072, 131072).require_commit(conn, (database,), database)
-    with SqliteSession(database, SqliteConnectionOptions(read_only=True)) as conn:
+    with SQLiteSession(database, SQLiteConnectionOptions(read_only=True)) as conn:
         assert conn.run("SELECT COUNT(*) FROM audit").fetchone()[0] == 1
     assert database.stat().st_size == size_before
 
@@ -153,13 +153,13 @@ def test_committed_event_trace_survives_restart_and_replays_idempotently(tmp_pat
     event = _persistent_event(BuildScoredFreeze())
     audit = _audit(event.freeze_version, event.freeze_hash)
     observation = FreezeObservation(event, audit)
-    first = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    first = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     first.initialize()
 
     first.record(observation)
     first.record(observation)
 
-    reopened = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    reopened = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     reopened.initialize()
     saved = _assert_original_observation(reopened.get(event.freeze_version), observation)
     assert reopened.list_trade_dates(limit=4) == (event.trade_date,)
@@ -170,19 +170,19 @@ def test_committed_event_trace_survives_restart_and_replays_idempotently(tmp_pat
 
 def test_hybrid_audit_requires_matching_persisted_parent_on_write_and_read(tmp_path) -> None:
     local, hybrid = _paired_observations()
-    evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     evidence.record(local)
     evidence.record(hybrid)
     evidence.record(hybrid)
 
-    reopened = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    reopened = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     original = _assert_original_observation(reopened.get(hybrid.event.freeze_version), hybrid)
     assert not HasCompleteResearchEvidence(original.research_audit)
     assert original in reopened.list_by_trade_date(local.event.trade_date)
     assert evidence.status().duplicate == 1
 
     database = tmp_path / "traces" / f"{local.event.trade_date.isoformat()}.sqlite3"
-    with SqliteSession(database) as connection, SqliteTransaction(connection):
+    with SQLiteSession(database) as connection, SQLiteTransaction(connection):
         connection.run("DELETE FROM committed_events WHERE freeze_id = ?", (local.event.freeze_version,))
 
     without_parent = replace(original, research_audit=None)
@@ -193,7 +193,7 @@ def test_hybrid_audit_requires_matching_persisted_parent_on_write_and_read(tmp_p
 @pytest.mark.parametrize("parent_state", ("missing", "without_audit", "different_population", "different_candidates"))
 def test_hybrid_event_survives_unverified_parent_and_repeats_first_wins(tmp_path, parent_state) -> None:
     local, hybrid = _paired_observations()
-    evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     if parent_state == "without_audit":
         evidence.record(replace(local, research_audit=None))
     elif parent_state == "different_population":
@@ -244,7 +244,7 @@ def test_saved_missing_population_is_read_only_and_ineligible_for_current_traini
         historical.event.trade_date, historical.event.strategy
     ) is None
     with pytest.raises(ValueError, match="read-only"):
-        SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SqlitePolicyFixture()).record(historical)
+        SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture()).record(historical)
     assert not tuple(tmp_path.iterdir())
 
 
@@ -277,11 +277,11 @@ def test_point_in_time_population_survives_restart_and_obeys_cutoff(tmp_path) ->
         late_event,
         _point_in_time_audit(late_event.freeze_version, late_event.freeze_hash, late.observed_at),
     )
-    evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     evidence.record(before_observation)
     evidence.record(late_observation)
 
-    reopened = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    reopened = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
 
     saved = _assert_original_observation(reopened.get(before_event.freeze_version), before_observation)
     assert (
@@ -293,7 +293,7 @@ def test_point_in_time_population_survives_restart_and_obeys_cutoff(tmp_path) ->
 
 
 def test_committed_event_trace_reports_first_observation_per_trade_date(tmp_path) -> None:
-    evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     base = BuildScoredFreeze()
     late = replace(base, sequence=2, observed_at=datetime(2026, 8, 11, 15, 1, tzinfo=ZoneInfo("Asia/Shanghai")))
     following = replace(
@@ -314,7 +314,7 @@ def test_committed_event_trace_reports_first_observation_per_trade_date(tmp_path
 
 
 def test_committed_event_trace_rejects_same_identity_with_different_payload(tmp_path) -> None:
-    evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     evidence.initialize()
     event = _persistent_event(BuildScoredFreeze())
     evidence.record(FreezeObservation(event, _audit(event.freeze_version, event.freeze_hash)))
@@ -324,18 +324,18 @@ def test_committed_event_trace_rejects_same_identity_with_different_payload(tmp_
 
 
 def test_trace_reads_preserve_corrupt_bytes_and_writer_quarantines(tmp_path) -> None:
-    evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     evidence.initialize()
     event = _persistent_event(BuildScoredFreeze())
     evidence.record(FreezeObservation(event, _audit(event.freeze_version, event.freeze_hash)))
     database = tmp_path / "traces" / f"{event.trade_date.isoformat()}.sqlite3"
-    with SqliteSession(database) as connection, SqliteTransaction(connection):
+    with SQLiteSession(database) as connection, SQLiteTransaction(connection):
         connection.run(
             "UPDATE committed_events SET event_bytes = ? WHERE freeze_id = ?",
             (b"{}", event.freeze_version),
         )
 
-    reopened = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    reopened = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     reopened.initialize()
 
     before = database.read_bytes()
@@ -350,7 +350,7 @@ def test_trace_reads_preserve_corrupt_bytes_and_writer_quarantines(tmp_path) -> 
 
 
 def test_committed_event_trace_refuses_capacity_without_deleting_immutable_rows(tmp_path) -> None:
-    evidence = SQLiteFreezeTraceIndex(tmp_path, limits=ResearchTraceLimits(events_per_trade_date=1), sqlite_policy=SqlitePolicyFixture())
+    evidence = SQLiteFreezeTraceIndex(tmp_path, limits=ResearchTraceLimits(events_per_trade_date=1), sqlite_policy=SQLitePolicyFixture())
     evidence.initialize()
     first = _persistent_event(BuildScoredFreeze(sequence=1))
     evidence.record(FreezeObservation(first, _audit(first.freeze_version, first.freeze_hash)))
@@ -365,7 +365,7 @@ def test_committed_event_trace_refuses_capacity_without_deleting_immutable_rows(
 def test_committed_event_trace_rejects_payload_over_byte_limit(tmp_path) -> None:
     evidence = SQLiteFreezeTraceIndex(
         tmp_path,
-        limits=ResearchTraceLimits(payload_bytes=64, trade_date_bytes=128), sqlite_policy=SqlitePolicyFixture(),
+        limits=ResearchTraceLimits(payload_bytes=64, trade_date_bytes=128), sqlite_policy=SQLitePolicyFixture(),
     )
 
     with pytest.raises(RuntimeError, match="payload capacity"):
@@ -399,12 +399,12 @@ def test_full_market_research_audit_is_compressed_and_survives_restart(tmp_path)
     logical_payload = ObservationBytes(observation)
     assert len(logical_payload) > 4 * 1024 * 1024
 
-    evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     evidence.record(observation)
 
     assert 0 < evidence.status().retained_bytes < 4 * 1024 * 1024
     _assert_original_observation(
-        SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SqlitePolicyFixture()).get(event.freeze_version), observation
+        SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture()).get(event.freeze_version), observation
     )
 
 
@@ -415,7 +415,7 @@ def test_research_trace_rejects_compressed_payload_over_decoded_limit(tmp_path) 
             payload_bytes=4096,
             decoded_payload_bytes=64,
             trade_date_bytes=8192,
-        ), sqlite_policy=SqlitePolicyFixture(),
+        ), sqlite_policy=SQLitePolicyFixture(),
     )
 
     with pytest.raises(ResearchTraceCapacityError, match="decoded payload capacity"):
@@ -425,12 +425,12 @@ def test_research_trace_rejects_compressed_payload_over_decoded_limit(tmp_path) 
 def test_committed_event_trace_rejects_total_bytes_without_deleting_rows(tmp_path) -> None:
     first = FreezeObservation(_persistent_event(BuildScoredFreeze(sequence=1)), None)
     second = FreezeObservation(_persistent_event(BuildScoredFreeze(sequence=2)), None)
-    probe = SQLiteFreezeTraceIndex(tmp_path / "probe", sqlite_policy=SqlitePolicyFixture())
+    probe = SQLiteFreezeTraceIndex(tmp_path / "probe", sqlite_policy=SQLitePolicyFixture())
     probe.record(first)
     first_bytes = probe.status().retained_bytes
     evidence = SQLiteFreezeTraceIndex(
         tmp_path / "bounded",
-        limits=ResearchTraceLimits(payload_bytes=first_bytes + 1, trade_date_bytes=first_bytes + 1), sqlite_policy=SqlitePolicyFixture(),
+        limits=ResearchTraceLimits(payload_bytes=first_bytes + 1, trade_date_bytes=first_bytes + 1), sqlite_policy=SQLitePolicyFixture(),
     )
     evidence.record(first)
 
@@ -443,7 +443,7 @@ def test_committed_event_trace_rejects_total_bytes_without_deleting_rows(tmp_pat
 
 def test_committed_event_trace_rotates_by_trade_date_and_preserves_previous_partition(tmp_path) -> None:
     first = FreezeObservation(_persistent_event(BuildScoredFreeze(sequence=1)), None)
-    legacy = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    legacy = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     legacy.record(first)
     legacy_path = tmp_path / "traces" / f"{first.event.trade_date.isoformat()}.sqlite3"
     legacy_bytes = legacy_path.read_bytes()
@@ -455,7 +455,7 @@ def test_committed_event_trace_rotates_by_trade_date_and_preserves_previous_part
         observed_at=second_identity.observed_at + timedelta(days=1),
     )
     second = FreezeObservation(_persistent_event(second_identity), None)
-    partitioned = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    partitioned = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     partitioned.record(second)
 
     assert legacy_path.read_bytes() == legacy_bytes
@@ -479,9 +479,9 @@ def test_full_previous_partition_does_not_block_a_new_trade_date(tmp_path) -> No
         events_per_trade_date=1, payload_bytes=payload_bytes,
         trade_date_bytes=payload_bytes, total_bytes=payload_bytes * 3,
     )
-    previous = SQLiteFreezeTraceIndex(tmp_path, limits=limits, sqlite_policy=SqlitePolicyFixture())
+    previous = SQLiteFreezeTraceIndex(tmp_path, limits=limits, sqlite_policy=SQLitePolicyFixture())
     previous.record(first)
-    partitioned = SQLiteFreezeTraceIndex(tmp_path, limits=limits, sqlite_policy=SqlitePolicyFixture())
+    partitioned = SQLiteFreezeTraceIndex(tmp_path, limits=limits, sqlite_policy=SQLitePolicyFixture())
     partitioned.record(second)
 
     assert partitioned.status().retained == 2
@@ -504,7 +504,7 @@ def test_evidence_capacity_rejects_a_new_partition_without_creating_an_empty_dat
         tmp_path,
         limits=ResearchTraceLimits(
             payload_bytes=payload_bytes, trade_date_bytes=payload_bytes, total_bytes=payload_bytes,
-        ), sqlite_policy=SqlitePolicyFixture(),
+        ), sqlite_policy=SQLitePolicyFixture(),
     )
     evidence.record(first)
 
@@ -519,7 +519,7 @@ def test_evidence_capacity_rejects_a_new_partition_without_creating_an_empty_dat
 def test_formal_replay_without_audit_preserves_existing_committed_audit(tmp_path) -> None:
     event = _persistent_event(BuildScoredFreeze())
     audit = _audit(event.freeze_version, event.freeze_hash)
-    evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     evidence.initialize()
     evidence.record(FreezeObservation(event, audit))
     original = evidence.get(event.freeze_version)

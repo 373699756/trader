@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
-from trader.infra.sqlite_publication import PublishSqliteFile, VerifiedSqlitePublication, VerifySqliteFile
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_publication import PublishSQLiteFile, VerifiedSQLitePublication, VerifySQLiteFile
 
 from collections.abc import Iterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -39,12 +39,12 @@ from trader.download.infra.company_evidence_adoption import (
     ProjectCompanyEvidenceAdoptions, ReadCompanyEvidenceAdoptionTime, RestoreCompanyEvidenceAdoptionWitnesses,
 )
 from trader.infra.sqlite_connection import (
-    EnsureSqliteSchema,
-    HasSqliteSchema,
-    SqliteConnection,
-    SqliteConnectionOptions,
-    SqliteSession,
-    SqliteTransaction,
+    EnsureSQLiteSchema,
+    HasSQLiteSchema,
+    SQLiteConnection,
+    SQLiteConnectionOptions,
+    SQLiteSession,
+    SQLiteTransaction,
 )
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 
@@ -74,8 +74,8 @@ class CompanyFactsPublication:
     identity: CompanyPublicationIdentity
 
 
-def ReadCompanyPublicationIdentity(connection: SqliteConnection) -> CompanyPublicationIdentity | None:
-    EnsureSqliteSchema(connection, COMPANY_FACTS_SCHEMA)
+def ReadCompanyPublicationIdentity(connection: SQLiteConnection) -> CompanyPublicationIdentity | None:
+    EnsureSQLiteSchema(connection, COMPANY_FACTS_SCHEMA)
     row = connection.run(
         "SELECT extraction_hash,content_hash,published_at FROM company_publication WHERE singleton=1"
     ).fetchone()
@@ -92,7 +92,7 @@ def ReadCompanyPublicationIdentity(connection: SqliteConnection) -> CompanyPubli
 
 
 def _write_identity(
-    connection: SqliteConnection, extraction_hash: bytes, at: datetime, content_hash: bytes
+    connection: SQLiteConnection, extraction_hash: bytes, at: datetime, content_hash: bytes
 ) -> None:
     """Record a publication generation; file integrity is owned by the file checksum."""
     connection.run(
@@ -113,62 +113,62 @@ class SQLiteCompanyFactsIndex:
         *,
         event_policy: CompanyEventPolicy,
         cancel_requested: Callable[[], bool] | None = None,
-        io_budget: CompanySyncIoBudget | None = None, sqlite_policy: SqliteIoPolicy,
+        io_budget: CompanySyncIoBudget | None = None, sqlite_policy: SQLiteIoPolicy,
         seal_file: bool = True, adoption_clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._sqlite_policy = sqlite_policy
         self.path = path
         self.extraction_hash = CompanyExtractionHash(event_policy)
         self._cancel_requested = cancel_requested
-        self._file_verification: VerifiedSqlitePublication | None = None
+        self._file_verification: VerifiedSQLitePublication | None = None
         self._io_budget = io_budget
         self._seal_file = seal_file
         self._adoption_clock = adoption_clock
 
     @contextmanager
-    def _session(self, path: Path, options: SqliteConnectionOptions | None = None, *,
-        sqlite_policy: SqliteIoPolicy, cancel_requested: Callable[[], bool] | None = None) -> Iterator[SqliteConnection]:
-        actual_options = SqliteConnectionOptions() if options is None else options
+    def _session(self, path: Path, options: SQLiteConnectionOptions | None = None, *,
+        sqlite_policy: SQLiteIoPolicy, cancel_requested: Callable[[], bool] | None = None) -> Iterator[SQLiteConnection]:
+        actual_options = SQLiteConnectionOptions() if options is None else options
         if self._io_budget is not None:
             with self._io_budget.session(path, actual_options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as connection:
                 yield connection
         else:
-            with SqliteSession(path, actual_options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as connection:
+            with SQLiteSession(path, actual_options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as connection:
                 yield connection
 
     def initialize(self) -> None:
         if self.path.exists():
             with self._session(
-                self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy,
+                self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy,
             ) as connection:
-                if HasSqliteSchema(connection, COMPANY_FACTS_SCHEMA, exact=True):
+                if HasSQLiteSchema(connection, COMPANY_FACTS_SCHEMA, exact=True):
                     return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._session(
             self.path,
-            SqliteConnectionOptions(journal_mode="WAL", foreign_keys=True),
+            SQLiteConnectionOptions(journal_mode="WAL", foreign_keys=True),
             cancel_requested=self._cancel_requested, sqlite_policy=self._sqlite_policy,
         ) as connection:
-            EnsureSqliteSchema(connection, COMPANY_FACTS_SCHEMA, allow_create=True, exact=True)
+            EnsureSQLiteSchema(connection, COMPANY_FACTS_SCHEMA, allow_create=True, exact=True)
 
     def publish_file(self) -> None:
         if self._seal_file and self.path.is_file():
             policy = self._io_budget.remaining_policy(self._sqlite_policy) if self._io_budget is not None else self._sqlite_policy
-            PublishSqliteFile(self.path, sqlite_policy=policy, check=self._io_budget.check if self._io_budget is not None else None)
+            PublishSQLiteFile(self.path, sqlite_policy=policy, check=self._io_budget.check if self._io_budget is not None else None)
 
     def validate_existing(self) -> None:
         if self.path.exists():
-            with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
-                EnsureSqliteSchema(connection, COMPANY_FACTS_SCHEMA, exact=True)
+            with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+                EnsureSQLiteSchema(connection, COMPANY_FACTS_SCHEMA, exact=True)
 
     def verify_publication(self) -> None:
         if not self.path.exists():
             return
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             identity = ReadCompanyPublicationIdentity(connection)
         if identity is not None:
             policy = self._io_budget.remaining_policy(self._sqlite_policy) if self._io_budget is not None else self._sqlite_policy
-            self._file_verification = VerifySqliteFile(self.path, sqlite_policy=policy, previous=self._file_verification,
+            self._file_verification = VerifySQLiteFile(self.path, sqlite_policy=policy, previous=self._file_verification,
                 check=self._io_budget.check if self._io_budget is not None else None)
 
     def publish(
@@ -201,10 +201,10 @@ class SQLiteCompanyFactsIndex:
         with (
             self._session(
                 self.path,
-                SqliteConnectionOptions(foreign_keys=True),
+                SQLiteConnectionOptions(foreign_keys=True),
                 cancel_requested=self._cancel_requested, sqlite_policy=self._sqlite_policy,
             ) as connection,
-            SqliteTransaction(connection, immediate=True),
+            SQLiteTransaction(connection, immediate=True),
         ):
             if ReadCompanyPublicationIdentity(connection) != parent:
                 raise RuntimeError("company_publication_parent_changed")
@@ -329,12 +329,12 @@ class SQLiteCompanyFactsIndex:
         if not self.path.exists():
             return ()
         with (
-            self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection),
+            self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection),
         ):
             if ReadCompanyPublicationIdentity(connection) is None:
                 return ()
-            self._file_verification = VerifySqliteFile(
+            self._file_verification = VerifySQLiteFile(
                 self.path,
                 sqlite_policy=self._sqlite_policy,
                 previous=self._file_verification,
@@ -360,10 +360,10 @@ class SQLiteCompanyFactsIndex:
         with (
             self._session(
                 self.path,
-                SqliteConnectionOptions(foreign_keys=True),
+                SQLiteConnectionOptions(foreign_keys=True),
                 cancel_requested=self._cancel_requested, sqlite_policy=self._sqlite_policy,
             ) as connection,
-            SqliteTransaction(connection, immediate=True),
+            SQLiteTransaction(connection, immediate=True),
         ):
             parent = ReadCompanyPublicationIdentity(connection)
             inserted = 0
@@ -413,7 +413,7 @@ class SQLiteCompanyFactsIndex:
 __all__ = ["CompanyInputReceipt", "CompanyPublicationIdentity", "CompanyFactsPublication", "ReadCompanyPublicationIdentity", "SQLiteCompanyFactsIndex"]
 
 
-def _published_link_reference(connection: SqliteConnection, item: CompanyPublishedEvidenceLink) -> bool:
+def _published_link_reference(connection: SQLiteConnection, item: CompanyPublishedEvidenceLink) -> bool:
     if item.source not in EVIDENCE_SOURCES:
         return False
     parameters = (item.code,EVIDENCE_SOURCES[item.source],item.link.evidence_id)
@@ -430,7 +430,7 @@ def _published_link_reference(connection: SqliteConnection, item: CompanyPublish
 
 
 def _publish_document_links(
-    connection: SqliteConnection,
+    connection: SQLiteConnection,
     previous: tuple[CompanyPublishedEvidenceLink, ...],
     supplied: Sequence[CompanyPublishedEvidenceLink],
     codes: tuple[str, ...],

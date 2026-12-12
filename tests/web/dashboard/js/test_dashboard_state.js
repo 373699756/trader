@@ -180,15 +180,15 @@ vm.runInNewContext(source.replace(suffix, `
     selectCurrentDate, toggleDateCalendar, updateDatePickerButton,
     renderSettlementTest(payload) {
       const elements = { sixSeatStatus: {}, sixSeatMeta: {}, outcomeSummary: {} };
-      const previous = Object.fromEntries(Object.keys(elements).map((key) => [key, els[key]]));
-      Object.assign(els, elements);
+      const previous = Object.fromEntries(Object.keys(elements).map((key) => [key, dom[key]]));
+      Object.assign(dom, elements);
       renderSixSeatSummary(payload, payload.items);
       renderOutcomeSummary(payload);
-      Object.assign(els, previous);
+      Object.assign(dom, previous);
       return elements;
     },
     configureDateTest(elements, load) {
-      Object.assign(els, elements);
+      Object.assign(dom, elements);
       updateHistoryWatch = () => {};
       loadRecommendations = load;
       renderCalendar = () => {};
@@ -196,7 +196,7 @@ vm.runInNewContext(source.replace(suffix, `
     configureBatchTest(paint, resync) {
       renderPayload = paint;
       requestRecommendationResync = resync;
-      els.refreshButton = { classList: { add() {}, remove() {} } };
+      dom.refreshButton = { classList: { add() {}, remove() {} } };
       stateRenderer = { renderTableState() {}, setNotice() {} };
     },
   });
@@ -2981,7 +2981,7 @@ function verifyClosedStreamCannotDeliverOrDisconnectItsReplacement() {
   sandbox.window.setTimeout = () => 2;
   sandbox.window.clearTimeout = () => {};
   const controller = sandbox.window.TraderDashboardStream.create({
-    state: streamState, els: { streamStatus: {} }, patches: {},
+    state: streamState, dom: { streamStatus: {} }, patches: {},
     diagnostics: { incrementalSseBytes: 0 }, patchToPaintSamples: [],
     formatters: { utf8Bytes: () => 2 }, applyRecommendationBatch: (payload) => applied.push(payload),
     loadStatus: () => Promise.resolve(null), loadRecommendations() {},

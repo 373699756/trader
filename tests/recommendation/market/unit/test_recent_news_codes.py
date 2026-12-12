@@ -1,6 +1,6 @@
 """Only valid, recent formal lists authorize bounded company news collection."""
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from dataclasses import replace
 from datetime import timedelta
@@ -29,7 +29,7 @@ def _record(day_offset, code):
 
 
 def test_news_population_uses_seven_calendar_days_and_deduplicates_profiles(tmp_path, monkeypatch):
-    sources = tuple(SQLiteFreezeRecords(tmp_path / profile / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture()) for profile in ("v2", "v3"))
+    sources = tuple(SQLiteFreezeRecords(tmp_path / profile / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture()) for profile in ("v2", "v3"))
     for source in sources:
         source.initialize()
         for offset, code in ((-7, "600007"), (-6, "600006"), (0, "600001"), (1, "600002")):
@@ -43,7 +43,7 @@ def test_news_population_uses_seven_calendar_days_and_deduplicates_profiles(tmp_
 
 def test_absent_published_lists_remain_empty_without_creating_database(tmp_path):
     path = tmp_path / "missing/freeze.sqlite3"
-    assert RecentPublishedNewsCodes((SQLiteFreezeRecords(path, sqlite_policy=SqlitePolicyFixture()),), NOW) == ()
+    assert RecentPublishedNewsCodes((SQLiteFreezeRecords(path, sqlite_policy=SQLitePolicyFixture()),), NOW) == ()
     assert not path.parent.exists()
 
 
@@ -53,7 +53,7 @@ def test_company_news_read_budget_cancellation_is_not_treated_as_unavailable_fre
     import pytest
 
     path = tmp_path / "freeze.sqlite3"
-    SQLiteFreezeRecords(path, sqlite_policy=SqlitePolicyFixture()).initialize()
+    SQLiteFreezeRecords(path, sqlite_policy=SQLitePolicyFixture()).initialize()
     error = InterruptedError("company read budget")
 
     @contextmanager
@@ -61,7 +61,7 @@ def test_company_news_read_budget_cancellation_is_not_treated_as_unavailable_fre
         raise error
         yield
 
-    source = SQLiteFreezeRecords(path, sqlite_policy=SqlitePolicyFixture(), read_session=stopped)
+    source = SQLiteFreezeRecords(path, sqlite_policy=SQLitePolicyFixture(), read_session=stopped)
     with pytest.raises(InterruptedError) as caught:
         RecentPublishedNewsCodes((source,), NOW)
     assert caught.value is error

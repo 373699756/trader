@@ -121,7 +121,7 @@ class _History:
         return ()
 
 
-class _RecordingData:
+class _RecordingMarketRefresh:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._calls: list[dict[str, object]] = []
@@ -521,7 +521,7 @@ def _run(
     index = UnifiedFreezeIndex()
     for strategy, code in target_codes.items():
         _seed(index, strategy, simulated_start - timedelta(seconds=1), code)
-    data = _RecordingData()
+    market_refresh = _RecordingMarketRefresh()
     events = UnifiedFreezeEventStream(history_size=64, client_queue_size=16, subscriber_limit=4)
     measurement_started = 0.0
 
@@ -542,7 +542,7 @@ def _run(
             clock=clock,
             calendar=_TradingCalendar(),
             cadence=cadence,
-            data=data,
+            market_refresh=market_refresh,
             freezes=_OverlayOnlyFreezes(),
             reviews=_Reviews(),
             index=index,
@@ -639,17 +639,17 @@ def _run(
         price_cell_index = 2 if target_strategy is Strategy.LONG else 3
         _wait(
             lambda: bool(
-                _execute(base, f"return document.querySelector('#tableBody tr[data-code=\"{code}\"]') !== null;")
+                _execute(base, f"return document.querySelector('#table-body tr[data-code=\"{code}\"]') !== null;")
             )
         )
         _execute(
             base,
             f"""
             window.__intervalRecords = [];
-            const initialRow = document.querySelector('#tableBody tr[data-code="{code}"]');
+            const initialRow = document.querySelector('#table-body tr[data-code="{code}"]');
             window.__intervalLast = initialRow.cells[{price_cell_index}].textContent.trim();
             window.__intervalObserver = new MutationObserver(() => {{
-              const row = document.querySelector('#tableBody tr[data-code="{code}"]');
+              const row = document.querySelector('#table-body tr[data-code="{code}"]');
               if (!row) return;
               const price = row.cells[{price_cell_index}].textContent.trim();
               if (price === window.__intervalLast) return;
@@ -700,7 +700,7 @@ def _run(
                     if server_started:
                         server_thread.join(timeout=5.0)
 
-    refresh_calls = data.snapshot()
+    refresh_calls = market_refresh.snapshot()
     # The current scheduler does not publish overlays from scored cycles.
     # Keep this legacy diagnostic's empty measurements explicit.
     overlay_events: list[dict[str, object]] = []
@@ -897,7 +897,7 @@ def _live_browser(url: str) -> dict[str, object]:
                   const response = await fetch(`/api/freezes/${strategy}/current?profile=${profile}`);
                   if (!response.ok) return {matched: false};
                   const current = await response.json();
-                  const rows = Array.from(document.querySelectorAll('#tableBody tr[data-code]'));
+                  const rows = Array.from(document.querySelectorAll('#table-body tr[data-code]'));
                   let codes = rows.map(r => r.dataset.code);
                   const expected = (current.items || []).map(item => item.code);
                   let visitedGroups = 0;
@@ -906,17 +906,17 @@ def _live_browser(url: str) -> dict[str, object]:
                     longQuotes = expected.length > 0 && current.coverage?.available_quote_count === expected.length;
                     const byCode = new Map((current.items || []).map(item => [item.code, item]));
                     const visited = new Set();
-                    for (const scope of document.querySelectorAll('#longScopeTabs button[data-scope]')) {
+                    for (const scope of document.querySelectorAll('#long-scope-tabs button[data-scope]')) {
                       scope.click();
                       const groups = window.TraderLongGroups.normalized(
                         current, scope.dataset.scope);
                       for (const group of groups) {
-                        const button = Array.from(document.querySelectorAll('#longIndustryTabs button[data-group]'))
+                        const button = Array.from(document.querySelectorAll('#long-industry-tabs button[data-group]'))
                           .find(item => item.dataset.group === group.key);
                         if (!button) { longQuotes = false; continue; }
                         button.click();
                         visitedGroups += 1;
-                        const visible = Array.from(document.querySelectorAll('#tableBody tr[data-code]'));
+                        const visible = Array.from(document.querySelectorAll('#table-body tr[data-code]'));
                         longQuotes = longQuotes && JSON.stringify(visible.map(row => row.dataset.code).sort())
                           === JSON.stringify([...group.codes].sort());
                         for (const row of visible) {
@@ -938,8 +938,8 @@ def _live_browser(url: str) -> dict[str, object]:
                     quotes_complete: longQuotes,
                     visited_groups: visitedGroups,
                     available_quote_count: current.coverage?.available_quote_count ?? null,
-                    publication: document.querySelector('#publicationStatus')?.textContent,
-                    stream: document.querySelector('#streamStatus')?.textContent,
+                    publication: document.querySelector('#publication-status')?.textContent,
+                    stream: document.querySelector('#stream-status')?.textContent,
                     browser_errors: window.TraderDashboardDiagnostics.snapshot().browserErrors.length};
                 })();""")
                 if (isinstance(result, dict) and result.get("matched") and result.get("stream") == "实时"

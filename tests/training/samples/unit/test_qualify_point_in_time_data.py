@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import json
 from datetime import date
@@ -61,8 +61,8 @@ def test_script_assembles_sanitized_fail_closed_report_without_downloading(tmp_p
         command_evidence, "AuditPublishedHistoricalIndustryFacts", lambda _root, **_kw: _industry_report()
     )
     report = QualifyPointInTimeData(
-        lambda: InspectHistorySnapshot(tmp_path, verify_partitions=True, sqlite_policy=SqlitePolicyFixture()),
-        HistoricalIndustryEvidenceReader(tmp_path, sqlite_policy=SqlitePolicyFixture()),
+        lambda: InspectHistorySnapshot(tmp_path, verify_partitions=True, sqlite_policy=SQLitePolicyFixture()),
+        HistoricalIndustryEvidenceReader(tmp_path, sqlite_policy=SQLitePolicyFixture()),
         FreeSourceH1CapabilityProbe(FreeHistorySourceCapability(_Session()), timeout_seconds=1.0),
     ).execute(
         code="600519",

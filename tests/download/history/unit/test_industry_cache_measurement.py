@@ -13,7 +13,7 @@ from scripts.download.history import industry_cache_measurement as measurement_m
 from scripts.download.history.cli import BuildParser, ParseOptions
 from scripts.download.history.commands import BuildCommands
 from scripts.download.history.industry_cache_measurement import IndustryCacheMeasurementRequest, MeasureIndustryCache
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.infra.industry_query_index import IndustrySourceDocument, SQLiteIndustryQueryIndex
 from trader.infra.disk_types import DiskProfile
 
@@ -27,7 +27,7 @@ def _arguments(evidence: Path, output: Path, *extra):
 
 def test_compare_individual_and_batched_lookups_preserves_hits_misses_and_order(tmp_path):
     cut = datetime(2026, 11, 24, 13, tzinfo=ZoneInfo("Asia/Shanghai"))
-    index = SQLiteIndustryQueryIndex(tmp_path / "industry.sqlite3", "cninfo_industry_queries", sqlite_policy=SqlitePolicyFixture())
+    index = SQLiteIndustryQueryIndex(tmp_path / "industry.sqlite3", "cninfo_industry_queries", sqlite_policy=SQLitePolicyFixture())
     index.prepare()
     items = tuple(measurement_module._Input(code, tmp_path / code, "a" * 64, IndustrySourceDocument(
         "cninfo:p_stock2110:" + code, cut.date(), cut.date(), cut, code.encode(),
@@ -84,7 +84,7 @@ def test_actual_non_hdd_is_rejected_before_database_creation(tmp_path, monkeypat
     evidence.mkdir()
     output = tmp_path / "output"
     with pytest.raises(ValueError, match="physical_hdd"):
-        MeasureIndustryCache(IndustryCacheMeasurementRequest(evidence, ("002831", "002832"), output), SqlitePolicyFixture())
+        MeasureIndustryCache(IndustryCacheMeasurementRequest(evidence, ("002831", "002832"), output), SQLitePolicyFixture())
     assert not output.exists()
 
 
@@ -105,7 +105,7 @@ def test_changed_original_is_rejected_without_rewriting_evidence_or_creating_dat
     before = receipt.read_bytes()
     output = tmp_path / "output"
     with pytest.raises(ValueError, match="original_changed"):
-        MeasureIndustryCache(IndustryCacheMeasurementRequest(evidence, ("002831", "002832"), output), SqlitePolicyFixture())
+        MeasureIndustryCache(IndustryCacheMeasurementRequest(evidence, ("002831", "002832"), output), SQLitePolicyFixture())
     assert original.read_bytes() == b"changed" and receipt.read_bytes() == before
     assert not output.exists()
 
@@ -118,5 +118,5 @@ def test_existing_output_is_not_removed_or_reused(tmp_path):
     marker = output / "existing.bin"
     marker.write_bytes(b"retain")
     with pytest.raises(ValueError, match="paths_invalid"):
-        MeasureIndustryCache(IndustryCacheMeasurementRequest(evidence, ("002831", "002832"), output), SqlitePolicyFixture())
+        MeasureIndustryCache(IndustryCacheMeasurementRequest(evidence, ("002831", "002832"), output), SQLitePolicyFixture())
     assert marker.read_bytes() == b"retain"

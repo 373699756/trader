@@ -1,6 +1,6 @@
 """The durable gap index distinguishes retryable gaps from source-unusable qfq dates."""
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from dataclasses import replace
 from datetime import date, timedelta
@@ -14,12 +14,12 @@ from trader.download.domain.history_download import HistoryDownloadBatch, Histor
 from trader.download.infra.history_download_index import HistoryDownloadIndex
 from trader.download.infra.history_price_repair import HistoryPriceRepair
 from trader.download.infra.price_repair_attempts import PriceRepairAttempts
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 
 
 def test_checkpoint_records_only_explicit_tencent_source_and_rolls_it_back_with_failure(tmp_path, monkeypatch):
     path = tmp_path / "catalog.sqlite3"
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     HistoryControlIndex(path, sqlite_policy=policy).initialize()
     index = HistoryDownloadIndex(path, sqlite_policy=policy)
     repair = HistoryPriceRepair(tmp_path, sqlite_policy=policy)
@@ -42,15 +42,15 @@ def test_checkpoint_records_only_explicit_tencent_source_and_rolls_it_back_with_
     monkeypatch.setattr(PriceRepairAttempts, "resolve", fail_resolution)
     with pytest.raises(OSError, match="fixture_confirmation_failed"):
         index.finish((HistoryDownloadCompletion(task, (), None, tencent_source_confirmed=True),))
-    with SqliteSession(path, SqliteConnectionOptions(read_only=True), sqlite_policy=policy) as connection:
+    with SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=policy) as connection:
         assert connection.run("SELECT MAX(sync_sequence) FROM price_source").require_one()[0] == 2
 
 
 def test_nonpositive_qfq_gap_is_deferred_for_20_market_sessions_and_kept_unresolved(tmp_path):
     calendar = tuple(date(2026, 1, 1) + timedelta(days=offset) for offset in range(41))
     task = HistoryDownloadTask("600001", calendar[:2])
-    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
-    HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).initialize()
+    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
+    HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).initialize()
     index.begin(HistoryDownloadBatch(1, "a" * 64, "b" * 64, "c" * 64, calendar[20]), (task,))
     index.finish((HistoryDownloadCompletion(task, task.dates, "tencent_qfq_invalid_price", (task.dates[0],)),))
 
@@ -80,8 +80,8 @@ def test_nonpositive_qfq_gap_is_deferred_for_20_market_sessions_and_kept_unresol
 def test_calendar_membership_limits_summary_and_repairs_without_erasing_old_gaps(tmp_path):
     days = tuple(date(2026, 1, 1) + timedelta(days=offset) for offset in range(5))
     path = tmp_path / "catalog.sqlite3"
-    HistoryControlIndex(path, sqlite_policy=SqlitePolicyFixture()).initialize()
-    index = HistoryDownloadIndex(path, sqlite_policy=SqlitePolicyFixture())
+    HistoryControlIndex(path, sqlite_policy=SQLitePolicyFixture()).initialize()
+    index = HistoryDownloadIndex(path, sqlite_policy=SQLitePolicyFixture())
     task = HistoryDownloadTask("600001", days)
     index.begin(HistoryDownloadBatch(1, "a" * 64, "b" * 64, "c" * 64, days[-1]), (task,))
     index.finish((HistoryDownloadCompletion(task, days, "tencent_qfq_invalid_price", days),))
@@ -106,7 +106,7 @@ def test_calendar_membership_limits_summary_and_repairs_without_erasing_old_gaps
 @pytest.mark.parametrize("state", (None, "requested", "failed", "resolved"))
 def test_bao_recovery_uses_current_unresolved_gaps_without_tencent_cooldown(tmp_path, state):
     path = tmp_path / "catalog.sqlite3"
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     HistoryControlIndex(path, sqlite_policy=policy).initialize()
     index = HistoryDownloadIndex(path, sqlite_policy=policy)
     days = (date(2026, 11, 2), date(2026, 11, 3))
@@ -118,7 +118,7 @@ def test_bao_recovery_uses_current_unresolved_gaps_without_tencent_cooldown(tmp_
         HistoryDownloadCompletion(tasks[2], (), None),
         HistoryDownloadCompletion(tasks[3], days[:1], "tencent_qfq_invalid_price", days[:1]),
     ))
-    with SqliteSession(path, sqlite_policy=policy) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path, sqlite_policy=policy) as connection, SQLiteTransaction(connection):
         attempts = PriceRepairAttempts(connection)
         if state is not None:
             attempts.reserve("600001", days, "old")
@@ -143,8 +143,8 @@ def test_bao_recovery_uses_current_unresolved_gaps_without_tencent_cooldown(tmp_
 @pytest.mark.parametrize("change_population", [False, True])
 def test_rebinding_preserves_tasks_attempts_gaps_and_recheck_dates(tmp_path, change_population):
     path = tmp_path / "catalog.sqlite3"
-    HistoryControlIndex(path, sqlite_policy=SqlitePolicyFixture()).initialize()
-    index = HistoryDownloadIndex(path, sqlite_policy=SqlitePolicyFixture())
+    HistoryControlIndex(path, sqlite_policy=SQLitePolicyFixture()).initialize()
+    index = HistoryDownloadIndex(path, sqlite_policy=SQLitePolicyFixture())
     days = (date(2026, 10, 12), date(2026, 10, 13))
     previous = HistoryDownloadBatch(1, "a" * 64, "b" * 64, "c" * 64, days[-1])
     tasks = (HistoryDownloadTask("600001", days), HistoryDownloadTask("600002", days))
@@ -175,8 +175,8 @@ def test_rebinding_preserves_tasks_attempts_gaps_and_recheck_dates(tmp_path, cha
 
 def test_advancing_pending_batch_atomically_replaces_dates_and_keeps_gap_receipts(tmp_path):
     path = tmp_path / "catalog.sqlite3"
-    HistoryControlIndex(path, sqlite_policy=SqlitePolicyFixture()).initialize()
-    index = HistoryDownloadIndex(path, sqlite_policy=SqlitePolicyFixture())
+    HistoryControlIndex(path, sqlite_policy=SQLitePolicyFixture()).initialize()
+    index = HistoryDownloadIndex(path, sqlite_policy=SQLitePolicyFixture())
     days = tuple(date(2026, 10, 12) + timedelta(days=offset) for offset in range(3))
     previous = HistoryDownloadBatch(1, "a" * 64, "b" * 64, "c" * 64, days[1])
     task = HistoryDownloadTask("600001", days[:2])
@@ -203,8 +203,8 @@ def test_advancing_pending_batch_atomically_replaces_dates_and_keeps_gap_receipt
 
 def test_advancing_and_starting_batches_keep_ineligible_recovery_evidence(tmp_path):
     path = tmp_path / "catalog.sqlite3"
-    HistoryControlIndex(path, sqlite_policy=SqlitePolicyFixture()).initialize()
-    index = HistoryDownloadIndex(path, sqlite_policy=SqlitePolicyFixture())
+    HistoryControlIndex(path, sqlite_policy=SQLitePolicyFixture()).initialize()
+    index = HistoryDownloadIndex(path, sqlite_policy=SQLitePolicyFixture())
     days = tuple(date(2026, 10, 12) + timedelta(days=i) for i in range(3))
     previous = HistoryDownloadBatch(1, "a" * 64, "b" * 64, "c" * 64, days[1])
     tasks = tuple(HistoryDownloadTask(code, days[:2]) for code in ("600001", "600002"))
@@ -224,8 +224,8 @@ def test_advancing_and_starting_batches_keep_ineligible_recovery_evidence(tmp_pa
 
 def test_reopening_a_retained_task_replans_dates_without_losing_failure_evidence(tmp_path):
     path = tmp_path / "catalog.sqlite3"
-    HistoryControlIndex(path, sqlite_policy=SqlitePolicyFixture()).initialize()
-    index = HistoryDownloadIndex(path, sqlite_policy=SqlitePolicyFixture())
+    HistoryControlIndex(path, sqlite_policy=SQLitePolicyFixture()).initialize()
+    index = HistoryDownloadIndex(path, sqlite_policy=SQLitePolicyFixture())
     days = tuple(date(2026, 10, 12) + timedelta(days=i) for i in range(3))
     previous = HistoryDownloadBatch(1, "a" * 64, "b" * 64, "c" * 64, days[-1])
     task = HistoryDownloadTask("600002", days[:1])
@@ -244,8 +244,8 @@ def test_reopening_a_retained_task_replans_dates_without_losing_failure_evidence
 @pytest.mark.skipif(sys.version_info < (3, 11), reason="SQLite runtime limit API requires Python 3.11")
 def test_selected_population_loads_with_999_sqlite_variable_limit(tmp_path, monkeypatch):
     path = tmp_path / "catalog.sqlite3"
-    HistoryControlIndex(path, sqlite_policy=SqlitePolicyFixture()).initialize()
-    index = HistoryDownloadIndex(path, sqlite_policy=SqlitePolicyFixture())
+    HistoryControlIndex(path, sqlite_policy=SQLitePolicyFixture()).initialize()
+    index = HistoryDownloadIndex(path, sqlite_policy=SQLitePolicyFixture())
     day = date(2026, 10, 12)
     tasks = tuple(HistoryDownloadTask(f"{600000 + number:06d}", (day,)) for number in range(1200))
     index.begin(HistoryDownloadBatch(1, "a" * 64, "b" * 64, "c" * 64, day), tasks)

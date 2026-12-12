@@ -18,7 +18,7 @@ from trader.download.infra.company_field_publication import CompanyFieldProofRul
 from trader.download.infra.company_announcement_preparation import CompanyAnnouncementCoverage, PrepareCompanyAnnouncements
 from trader.download.infra.company_facts_index import CompanyInputReceipt
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,7 +32,7 @@ class CompanyIssuerPreparation:
 
 
 def PrepareCompanyIssuerInputs(
-    collected: SqliteConnection, formal: SqliteConnection, previous: CompanyFacts, *, cutoff: datetime,
+    collected: SQLiteConnection, formal: SQLiteConnection, previous: CompanyFacts, *, cutoff: datetime,
     extraction_hash: bytes, event_policy: CompanyEventPolicy, read_document: Callable[[bytes], str],
     check: Callable[[], None], revalidate: bool, include_new_announcements: bool, correct_measurements: bool = True,
     published_links: tuple[CompanyPublishedEvidenceLink, ...] = (),

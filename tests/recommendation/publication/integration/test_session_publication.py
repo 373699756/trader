@@ -136,7 +136,7 @@ def test_old_inflight_result_cannot_replace_visible_snapshot_after_clock_jump(ju
             monotonic=lambda: elapsed[0],
             calendar=TradingCalendar(),
             cadence=CadenceFixture(NOW),
-            data=DataRefresh(),
+            market_refresh=DataRefresh(),
             freezes=BlockingFreezes(),
             reviews=BlockingReviews(),
             index=index,

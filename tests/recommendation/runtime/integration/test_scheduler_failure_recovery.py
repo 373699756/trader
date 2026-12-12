@@ -41,7 +41,7 @@ pytestmark = [pytest.mark.slow_runtime]
 def test_calendar_failure_fails_closed_with_backoff_and_observable_recovery() -> None:
     observed_at = datetime(2026, 8, 11, 10, 0, tzinfo=SHANGHAI)
     clock = FixedClock(observed_at)
-    data = DataRefresh()
+    market_refresh = DataRefresh()
     sealing = Sealing()
 
     class RecoveringCalendar:
@@ -67,7 +67,7 @@ def test_calendar_failure_fails_closed_with_backoff_and_observable_recovery() ->
             monotonic=clock.monotonic,
             calendar=calendar,
             cadence=CadenceFixture(observed_at),
-            data=data,
+            market_refresh=market_refresh,
             freezes=Freezes(),
             reviews=SharedReviews(),
             index=UnifiedFreezeIndex(),
@@ -91,7 +91,7 @@ def test_calendar_failure_fails_closed_with_backoff_and_observable_recovery() ->
         assert failed.calendar.consecutive_failure_count == 1
         assert failed.calendar.next_retry_at == observed_at + timedelta(seconds=30)
         assert failed.last_error_code == "calendar:calendar_unavailable"
-        assert data.task_requests == []
+        assert market_refresh.task_requests == []
         assert sealing.calls == []
 
         class StatusReviewer:
@@ -114,7 +114,7 @@ def test_calendar_failure_fails_closed_with_backoff_and_observable_recovery() ->
         clock.current = observed_at + timedelta(seconds=10)
         assert runtime.submit_due(clock.current) == 20.0
         assert calendar.calls == 1
-        assert data.task_requests == []
+        assert market_refresh.task_requests == []
 
         for offset, expected_delay, expected_calls in (
             (30, 60.0, 2),
@@ -162,7 +162,7 @@ def test_refresh_failure_retains_last_valid_freeze_without_cascading_build_failu
     previous = replace(BuildScoredFreeze(Strategy.TOMORROW, sequence=1), observed_at=NOW - timedelta(minutes=1))
     assert index.publish(previous, expected_version=None).accepted
     freezes = TrackingFreezes()
-    data = FailingData()
+    market_refresh = FailingData()
     clock = FixedClock(NOW)
     runtime = SchedulerRuntime(
         RuntimeDependencies(
@@ -176,7 +176,7 @@ def test_refresh_failure_retains_last_valid_freeze_without_cascading_build_failu
             monotonic=clock.monotonic,
             calendar=TradingCalendar(),
             cadence=CadenceFixture(NOW),
-            data=data,
+            market_refresh=market_refresh,
             freezes=freezes,
             reviews=SharedReviews(),
             index=index,
@@ -256,7 +256,7 @@ def test_refresh_failure_retains_last_valid_freeze_without_cascading_build_failu
     assert payload["scheduler"]["freeze_completed_count"] == 0  # type: ignore[index]
     assert payload["scheduler"]["seal_failure_count"] == 0  # type: ignore[index]
 
-    data.fail = False
+    market_refresh.fail = False
     clock.current = NOW + timedelta(minutes=1)
     runtime.submit_cycle(replace(request, sequence=5, input_version="input-latest", allow_review=False))
     assert runtime.wait_idle(1.0)
@@ -285,7 +285,7 @@ def test_successful_data_task_recovers_only_its_own_refresh_issue() -> None:
         def status(self):
             return {"status": "ready", "budget": {"limit": 168, "used": 0, "remaining": 168}}
 
-    data = FailingTasks()
+    market_refresh = FailingTasks()
     clock = FixedClock(NOW)
     runtime = SchedulerRuntime(
         RuntimeDependencies(
@@ -298,7 +298,7 @@ def test_successful_data_task_recovers_only_its_own_refresh_issue() -> None:
             clock=clock,
             calendar=TradingCalendar(),
             cadence=CadenceFixture(NOW),
-            data=data,
+            market_refresh=market_refresh,
             freezes=Freezes(),
             reviews=SharedReviews(),
             index=UnifiedFreezeIndex(),
@@ -318,7 +318,7 @@ def test_successful_data_task_recovers_only_its_own_refresh_issue() -> None:
         runtime._process_pipeline_task(full_market)
         assert runtime.status().refresh_failure_count == 0
         assert runtime.status().recent_errors == ()
-        data.pending = False
+        market_refresh.pending = False
         runtime._process_pipeline_task(full_market)
         runtime._process_pipeline_task(full_market)
         runtime._process_pipeline_task(candidate_quotes)
@@ -327,7 +327,7 @@ def test_successful_data_task_recovers_only_its_own_refresh_issue() -> None:
         assert len(failed.recent_errors) == 2
         assert next(issue for issue in failed.recent_errors if issue.task is PipelineTask.FULL_MARKET).count == 2
 
-        data.failing_tasks = {PipelineTask.CANDIDATE_QUOTES}
+        market_refresh.failing_tasks = {PipelineTask.CANDIDATE_QUOTES}
         clock.current = NOW + timedelta(minutes=1)
         runtime._process_pipeline_task(full_market)
         assert runtime.wait_idle(1.0)
@@ -341,7 +341,7 @@ def test_successful_data_task_recovers_only_its_own_refresh_issue() -> None:
         assert payload["health"]["issue_count"] == 1
         assert sum(issue["recovery_status"] == "active" for issue in payload["recent_errors"]) == 1
 
-        data.failing_tasks = set()
+        market_refresh.failing_tasks = set()
         clock.current = NOW + timedelta(minutes=2)
         runtime._process_pipeline_task(candidate_quotes)
         payload = RuntimeStatus(runtime, StatusReviewer(), lambda: {})  # type: ignore[arg-type]
@@ -363,7 +363,7 @@ def test_successful_hybrid_publish_recovers_freeze_path_issues() -> None:
             clock=FixedClock(NOW),
             calendar=TradingCalendar(),
             cadence=CadenceFixture(NOW),
-            data=DataRefresh(),
+            market_refresh=DataRefresh(),
             freezes=Freezes(),
             reviews=SharedReviews(),
             index=UnifiedFreezeIndex(),
@@ -401,7 +401,7 @@ def test_runtime_error_history_is_bounded_and_repeated_failures_are_coalesced() 
             clock=FixedClock(NOW),
             calendar=TradingCalendar(),
             cadence=CadenceFixture(NOW),
-            data=DataRefresh(),
+            market_refresh=DataRefresh(),
             freezes=Freezes(),
             reviews=SharedReviews(),
             index=UnifiedFreezeIndex(),
@@ -441,7 +441,7 @@ def test_successful_publish_does_not_recover_an_unrelated_freeze_failure() -> No
             clock=FixedClock(NOW),
             calendar=TradingCalendar(),
             cadence=CadenceFixture(NOW),
-            data=DataRefresh(),
+            market_refresh=DataRefresh(),
             freezes=Freezes(),
             reviews=SharedReviews(),
             index=UnifiedFreezeIndex(),

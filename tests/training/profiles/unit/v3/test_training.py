@@ -3,7 +3,7 @@ from __future__ import annotations
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import json
 import sqlite3
@@ -78,16 +78,16 @@ def _run_training(history_root: Path, train_root: Path, profile: TrainedProfileC
             sample_settings=TrainingSampleSettingsFixture(),
             industry_snapshot=_INPUT_INDUSTRY,
         ),
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
     )
 
 
-def run_v3_training(history_root: Path, train_root: Path):
+def _run_v3_training(history_root: Path, train_root: Path):
     return _run_training(history_root, train_root, V3_TRAINING_PROFILE)
 
 
-def run_tomorrow_training(history_root: Path, train_root: Path):
-    return run_v3_training(history_root, train_root).heads[0]
+def _run_tomorrow_training(history_root: Path, train_root: Path):
+    return _run_v3_training(history_root, train_root).heads[0]
 
 
 def _cadence_history(history_root: Path) -> SimpleNamespace:
@@ -173,7 +173,7 @@ def test_manual_training_does_not_compare_revisions_or_cadence(tmp_path: Path, m
         lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("scan reached")),
     )
 
-    result = run_tomorrow_training(tmp_path / "history", tmp_path / "train")
+    result = _run_tomorrow_training(tmp_path / "history", tmp_path / "train")
 
     assert result.status == "blocked"
     assert result.failure_reasons == ("profile_training_failed",)
@@ -190,7 +190,7 @@ def test_training_rejects_empty_samples_instead_of_reusing_existing_result(
         lambda *_args, **_kwargs: None,
     )
 
-    result = run_tomorrow_training(tmp_path / "history", tmp_path / "train")
+    result = _run_tomorrow_training(tmp_path / "history", tmp_path / "train")
 
     assert result.status == "blocked"
     assert result.failure_reasons == ("profile_training_rows_empty",)
@@ -222,7 +222,7 @@ def test_missing_industry_in_fit_split_blocks_before_history_scan(tmp_path: Path
     history = _cadence_history(tmp_path / "history")
     history.has_industry_window = lambda _dates, _sessions, **kwargs: kwargs.get("anchor_dates") is None
     _patch_history(monkeypatch, history)
-    result = run_tomorrow_training(tmp_path / "history", tmp_path / "train")
+    result = _run_tomorrow_training(tmp_path / "history", tmp_path / "train")
     assert result.status == "blocked"
     assert result.failure_reasons == ("history_industry_split_coverage_insufficient",)
 
@@ -240,7 +240,7 @@ def test_latest_final_day_is_required_before_any_fit_without_resource_ports(tmp_
     monkeypatch.setattr("trader.training.infra.engine.BuildTrainingSamples", build)
     monkeypatch.setattr("trader.training.infra.engine.FitIndustryModels", lambda *_args, **_kwargs: pytest.fail("final dates must be checked before fitting"))
     monkeypatch.setattr("trader.training.infra.engine.RefitIndustryModels", lambda *_args, **_kwargs: pytest.fail("invalid final dates must not refit"))
-    result = run_v3_training(tmp_path / "history", tmp_path / "models")
+    result = _run_v3_training(tmp_path / "history", tmp_path / "models")
     assert result.status == "blocked"
     missing = next(head for head in result.heads if head.strategy is (Strategy.TOMORROW if maturity == 1 else Strategy.D25))
     other = next(head for head in result.heads if head is not missing)
@@ -297,7 +297,7 @@ def test_first_production_fitting_date_requires_the_full_prior_warmup(tmp_path, 
         sample_root=tmp_path / "samples", sample_settings=TrainingSampleSettingsFixture(),
         industry_snapshot=history.snapshot.industry_snapshot,
     )
-    result = RunProfileTraining(request, sqlite_policy=SqlitePolicyFixture())
+    result = RunProfileTraining(request, sqlite_policy=SQLitePolicyFixture())
     assert result.status == "blocked"
     assert all(head.failure_reasons == ("profile_training_effective_dates_insufficient",) for head in result.heads)
     assert all(head.diagnostic_plan == plan for head in result.heads)
@@ -309,7 +309,7 @@ def test_first_production_fitting_date_requires_the_full_prior_warmup(tmp_path, 
 
 @pytest.mark.parametrize("failure", (ValueError, sqlite3.OperationalError))
 def test_fitting_failure_reuses_only_complete_samples_on_retry(tmp_path, monkeypatch, failure):
-    run_training = run_v3_training
+    run_training = _run_v3_training
     profile = "v3"
     history = _cadence_history(tmp_path / "history")
     _patch_history(monkeypatch, history)
@@ -354,7 +354,7 @@ def test_provably_insufficient_industry_rows_fail_before_build(tmp_path: Path, m
     monkeypatch.setattr(
         "trader.training.infra.engine.BuildTrainingSamples", lambda *_args: pytest.fail("must fail early")
     )
-    result = run_tomorrow_training(tmp_path / "history", tmp_path / "train")
+    result = _run_tomorrow_training(tmp_path / "history", tmp_path / "train")
     assert result.status == "blocked"
     assert result.failure_reasons == ("history_industry_training_rows_insufficient",)
 
@@ -370,7 +370,7 @@ def test_training_rejects_insufficient_industry_history_before_sample_scan(
         lambda *_args, **_kwargs: pytest.fail("industry preflight must precede the history scan"),
     )
 
-    result = run_tomorrow_training(tmp_path / "history", tmp_path / "train")
+    result = _run_tomorrow_training(tmp_path / "history", tmp_path / "train")
 
     assert result.status == "blocked"
     assert result.failure_reasons == ("history_industry_coverage_insufficient",)
@@ -431,7 +431,7 @@ def test_v3_training_scans_history_once_then_fits_heads_sequentially(
 
     monkeypatch.setattr("trader.training.infra.engine.PublishProfileBundles", publish)
 
-    result = run_v3_training(tmp_path / "history", tmp_path / "train")
+    result = _run_v3_training(tmp_path / "history", tmp_path / "train")
 
     assert result.status == "engineering_ready"
     assert scan_calls == 1
@@ -443,7 +443,7 @@ def test_v3_training_scans_history_once_then_fits_heads_sequentially(
     assert all(head.status == "engineering_ready" for head in result.heads)
     assert all(head.label_cutoff is not None for head in result.heads)
 
-    repeated = run_v3_training(tmp_path / "history", tmp_path / "train")
+    repeated = _run_v3_training(tmp_path / "history", tmp_path / "train")
 
     assert repeated.status == "engineering_ready"
     assert scan_calls == 2
@@ -496,7 +496,7 @@ def test_v3_training_always_fits_both_heads(tmp_path: Path, monkeypatch: pytest.
     monkeypatch.setattr("trader.training.infra.engine.RefitIndustryModels", _refitted_models)
     monkeypatch.setattr("trader.training.infra.engine.PublishProfileBundles", lambda *_args, **_kwargs: None)
 
-    result = run_v3_training(tmp_path / "history", tmp_path / "train")
+    result = _run_v3_training(tmp_path / "history", tmp_path / "train")
 
     assert fitted == [Strategy.TOMORROW, Strategy.D25]
     assert [head.status for head in result.heads] == ["engineering_ready", "engineering_ready"]
@@ -545,7 +545,7 @@ def test_second_head_refit_failure_blocks_the_pair_and_preserves_published_model
         lambda *_args: pytest.fail("a partial refit must not publish either head"),
     )
 
-    result = run_v3_training(tmp_path / "history", models)
+    result = _run_v3_training(tmp_path / "history", models)
 
     assert refitted == [Strategy.TOMORROW, Strategy.D25]
     assert result.status == "blocked"
@@ -573,7 +573,7 @@ def test_training_reports_both_heads_when_the_shared_scan_fails(
         lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("forced failure")),
     )
 
-    result = run_v3_training(tmp_path / "history", tmp_path / "train")
+    result = _run_v3_training(tmp_path / "history", tmp_path / "train")
 
     assert result.status == "blocked"
     assert all(head.status == "blocked" for head in result.heads)
@@ -608,7 +608,7 @@ def test_training_does_not_open_a_second_snapshot_while_history_maintenance_is_r
     monkeypatch.setattr("trader.training.infra.engine.SQLiteHistoryTrainingInputSnapshot.open", open_history)
     monkeypatch.setattr("trader.training.infra.engine.HistoryMaintenanceLock", BusyMaintenanceLock)
 
-    result = run_v3_training(tmp_path / "history", tmp_path / "train")
+    result = _run_v3_training(tmp_path / "history", tmp_path / "train")
 
     assert all(head.failure_reasons == ("history_maintenance_running",) for head in result.heads)
     assert open_calls == [tmp_path / "history"]
@@ -622,7 +622,7 @@ def test_training_respects_the_history_repack_fence(tmp_path: Path, monkeypatch:
         lambda _root: (_ for _ in ()).throw(HistoryPartitionRepackFenceError("fenced")),
     )
 
-    result = run_v3_training(tmp_path / "history", tmp_path / "train")
+    result = _run_v3_training(tmp_path / "history", tmp_path / "train")
 
     assert all(head.failure_reasons == ("history_archive_repack_activation_pending",) for head in result.heads)
 
@@ -664,7 +664,7 @@ def test_sample_building_creates_t1_through_t5_and_d25_from_one_stream(tmp_path:
     with SQLiteTrainingSampleIndex(
         tmp_path / "samples.sqlite3",
         TOMORROW_HEAD_CONTRACT.feature_manifest.names,
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     ) as index:
         BuildTrainingSamples(TrainingSampleBuildRequest(

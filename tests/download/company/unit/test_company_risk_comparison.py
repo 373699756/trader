@@ -18,12 +18,12 @@ from tests.helpers.download.company import company_evidence as collection_fixtur
 from tests.helpers.download.company.company_startup import _AT, _snapshot
 from tests.helpers.download.company_resources import SQLiteCompanyFactsIndexFixture
 from tests.helpers.download.configuration import CompanyEventPolicyFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
 from trader.download.domain.company_facts import CompileCompanyFacts
 from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity
 from trader.download.infra.company_facts_protocol import EncodeCompanyTime
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 
 
 def _fixture(tmp_path):
@@ -32,8 +32,8 @@ def _fixture(tmp_path):
     facts = CompileCompanyFacts(_snapshot(), CompanyEventPolicyFixture())
     receipt = CompanyInputReceipt("cninfo", "investigation", facts.code, "revision-1", writer.extraction_hash, b"b" * 32, _AT)
     writer.publish((facts,), {"investigation": "cninfo"}, None, _AT, receipts=(receipt,))
-    with SqliteSession(
-        writer.path, SqliteConnectionOptions(read_only=True), sqlite_policy=SqlitePolicyFixture(),
+    with SQLiteSession(
+        writer.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=SQLitePolicyFixture(),
     ) as connection:
         risks = [dict(row) for row in connection.run("SELECT * FROM company_risk_event")]
         links = [dict(row) for row in connection.run(
@@ -58,7 +58,7 @@ def _fixture(tmp_path):
 def _compare(path, baseline_path):
     return CompareCompanyRisks(
         path, baseline_path, deadline=time.monotonic() + 5,
-        sqlite_policy=SqlitePolicyFixture(), cancel_requested=lambda: False,
+        sqlite_policy=SQLitePolicyFixture(), cancel_requested=lambda: False,
     )
 
 
@@ -66,7 +66,7 @@ def test_exported_risk_baseline_round_trips_without_changing_source_or_overwriti
     source, expected = _fixture(tmp_path)
     before = source.read_bytes()
     baseline = tmp_path / "baseline.json"
-    WriteCompanyRiskBaseline(source, baseline, deadline=time.monotonic() + 5, sqlite_policy=SqlitePolicyFixture())
+    WriteCompanyRiskBaseline(source, baseline, deadline=time.monotonic() + 5, sqlite_policy=SQLitePolicyFixture())
     comparison = _compare(source, baseline)
     assert comparison.all_old_risks_and_evidence_preserved and comparison.exactly_preserved == 1
     assert source.read_bytes() == before
@@ -74,7 +74,7 @@ def test_exported_risk_baseline_round_trips_without_changing_source_or_overwriti
     assert payload["evidence"] == expected["evidence"] and "id" not in payload["risks"][0]
     saved = baseline.read_bytes()
     with pytest.raises(FileExistsError):
-        WriteCompanyRiskBaseline(source, baseline, deadline=time.monotonic() + 5, sqlite_policy=SqlitePolicyFixture())
+        WriteCompanyRiskBaseline(source, baseline, deadline=time.monotonic() + 5, sqlite_policy=SQLitePolicyFixture())
     assert baseline.read_bytes() == saved
 
 
@@ -84,7 +84,7 @@ def test_export_rejects_limit_before_creating_baseline(tmp_path, monkeypatch, li
     monkeypatch.setattr(company_risk_comparison, limit, 0)
     target = tmp_path / "baseline.json"
     with pytest.raises(ValueError, match="limit"):
-        WriteCompanyRiskBaseline(source, target, deadline=time.monotonic() + 5, sqlite_policy=SqlitePolicyFixture())
+        WriteCompanyRiskBaseline(source, target, deadline=time.monotonic() + 5, sqlite_policy=SQLitePolicyFixture())
     assert not target.exists()
 
 
@@ -93,7 +93,7 @@ def test_export_deadline_does_not_create_or_modify_files(tmp_path):
     before = source.read_bytes()
     target = tmp_path / "baseline.json"
     with pytest.raises(TimeoutError, match="deadline_exceeded"):
-        WriteCompanyRiskBaseline(source, target, deadline=time.monotonic() - 1, sqlite_policy=SqlitePolicyFixture())
+        WriteCompanyRiskBaseline(source, target, deadline=time.monotonic() - 1, sqlite_policy=SQLitePolicyFixture())
     assert not target.exists() and source.read_bytes() == before
 
 
@@ -182,7 +182,7 @@ def test_invalid_risk_baseline_is_rejected_without_repair_or_writes(tmp_path, in
 @pytest.mark.parametrize("proof", ("no_receipt", "no_body", "failed_only"))
 def test_existing_edges_without_original_valid_body_proof_remain_unconfirmed(tmp_path, proof):
     path, _ = _fixture(tmp_path)
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         if proof == "no_receipt":
             connection.run("DELETE FROM company_input_receipt")
         elif proof == "no_body":
@@ -190,7 +190,7 @@ def test_existing_edges_without_original_valid_body_proof_remain_unconfirmed(tmp
         else:
             connection.run("UPDATE company_input_receipt SET outcome='field_attempted'")
     baseline_path = tmp_path / "baseline.json"
-    WriteCompanyRiskBaseline(path, baseline_path, deadline=time.monotonic() + 5, sqlite_policy=SqlitePolicyFixture())
+    WriteCompanyRiskBaseline(path, baseline_path, deadline=time.monotonic() + 5, sqlite_policy=SQLitePolicyFixture())
     result = _compare(path, baseline_path)
     assert result.exactly_preserved == 0 and not result.all_old_risks_and_evidence_preserved
     change, = result.changed_requires_review
@@ -201,8 +201,8 @@ def test_existing_edges_without_original_valid_body_proof_remain_unconfirmed(tmp
 def test_new_receipt_keeps_original_proof_and_changed_extraction_does_not_erase_it(tmp_path):
     path, _ = _fixture(tmp_path)
     baseline_path = tmp_path / "baseline.json"
-    WriteCompanyRiskBaseline(path, baseline_path, deadline=time.monotonic() + 5, sqlite_policy=SqlitePolicyFixture())
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    WriteCompanyRiskBaseline(path, baseline_path, deadline=time.monotonic() + 5, sqlite_policy=SQLitePolicyFixture())
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run(
             "INSERT INTO company_input_receipt SELECT source,source_key,code,'revision-2',?,body_hash,published_at,outcome,policy_id "
             "FROM company_input_receipt", (b"n" * 32,),
@@ -211,7 +211,7 @@ def test_new_receipt_keeps_original_proof_and_changed_extraction_does_not_erase_
     result = _compare(path, baseline_path)
     assert result.all_old_risks_and_evidence_preserved
     assert result.baseline_publication_hash != result.publication_hash
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run("DELETE FROM company_input_receipt WHERE record_hash='revision-1'")
     lost = _compare(path, baseline_path)
     assert not lost.all_old_risks_and_evidence_preserved
@@ -220,11 +220,11 @@ def test_new_receipt_keeps_original_proof_and_changed_extraction_does_not_erase_
 
 def test_export_with_missing_risk_edge_is_rejected_before_creating_target(tmp_path):
     path, _ = _fixture(tmp_path)
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run("DELETE FROM company_risk_evidence")
     target = tmp_path / "baseline.json"
     with pytest.raises(ValueError, match="original_evidence_missing"):
-        WriteCompanyRiskBaseline(path, target, deadline=time.monotonic() + 5, sqlite_policy=SqlitePolicyFixture())
+        WriteCompanyRiskBaseline(path, target, deadline=time.monotonic() + 5, sqlite_policy=SQLitePolicyFixture())
     assert not target.exists()
 
 
@@ -232,7 +232,7 @@ def test_expired_budget_precedes_missing_baseline_file_and_database_access(tmp_p
     with pytest.raises(sqlite3.OperationalError, match="interrupted"):
         CompareCompanyRisks(
             tmp_path / "missing.sqlite3", tmp_path / "missing.json", deadline=0,
-            sqlite_policy=SqlitePolicyFixture(), cancel_requested=lambda: False,
+            sqlite_policy=SQLitePolicyFixture(), cancel_requested=lambda: False,
         )
     assert list(tmp_path.iterdir()) == []
 
@@ -286,7 +286,7 @@ def test_baseline_read_parse_and_rows_observe_the_same_cancellation(tmp_path, mo
     with pytest.raises(sqlite3.OperationalError, match="interrupted"):
         CompareCompanyRisks(
             tmp_path / "missing.sqlite3", tmp_path / "baseline.json", deadline=time.monotonic() + 5,
-            sqlite_policy=SqlitePolicyFixture(), cancel_requested=lambda: phase == cancel_phase,
+            sqlite_policy=SQLitePolicyFixture(), cancel_requested=lambda: phase == cancel_phase,
         )
     assert phase == cancel_phase and not (tmp_path / "missing.sqlite3").exists()
 
@@ -299,13 +299,13 @@ def test_actual_sqlite_connection_timeout_is_capped_by_remaining_budget(tmp_path
 
     @contextmanager
     def session(*args, **kwargs):
-        with SqliteSession(*args, **kwargs) as connection:
+        with SQLiteSession(*args, **kwargs) as connection:
             observed.append(connection.run("PRAGMA busy_timeout").require_one()[0])
             yield connection
 
-    policy = replace(SqlitePolicyFixture(), connection_timeout_seconds=12)
+    policy = replace(SQLitePolicyFixture(), connection_timeout_seconds=12)
     monkeypatch.setattr(company_risk_comparison.time, "monotonic", lambda: 100.0)
-    monkeypatch.setattr(company_risk_comparison, "SqliteSession", session)
+    monkeypatch.setattr(company_risk_comparison, "SQLiteSession", session)
     result = CompareCompanyRisks(
         path, baseline_path, deadline=100.25, sqlite_policy=policy, cancel_requested=lambda: False,
     )
@@ -326,7 +326,7 @@ def test_baseline_is_a_bounded_regular_file_and_cancelled_reads_do_not_create_da
     with pytest.raises(sqlite3.OperationalError, match="interrupted"):
         CompareCompanyRisks(
             database, baseline, deadline=time.monotonic() + 5,
-            sqlite_policy=SqlitePolicyFixture(), cancel_requested=lambda: True,
+            sqlite_policy=SQLitePolicyFixture(), cancel_requested=lambda: True,
         )
     assert not database.exists()
     linked = tmp_path / "linked.json"
@@ -353,10 +353,10 @@ def test_comparison_reaches_public_report_whitelist(tmp_path):
     index = collection_fixtures.BuildCompanyEvidence(tmp_path)
     index.publish(("600001",), collection_fixtures.NOW)
     baseline = tmp_path / "baseline.json"
-    WriteCompanyRiskBaseline(index.facts_path, baseline, deadline=time.monotonic() + 5, sqlite_policy=SqlitePolicyFixture())
+    WriteCompanyRiskBaseline(index.facts_path, baseline, deadline=time.monotonic() + 5, sqlite_policy=SQLitePolicyFixture())
     report = company_query_audit.AuditCompanyDatabase(
         index.path, now=collection_fixtures.NOW, budget_seconds=30, facts_path=index.facts_path,
-        sqlite_policy=SqlitePolicyFixture(), risk_baseline=baseline,
+        sqlite_policy=SQLitePolicyFixture(), risk_baseline=baseline,
     )
     result = DiagnosticResult("company_resume", 0, 10, report, None)
     public = BuildReport("company-resume", [result])
@@ -371,7 +371,7 @@ def test_comparison_budget_uses_existing_audit_deadline_classification(tmp_path,
     index = collection_fixtures.BuildCompanyEvidence(tmp_path)
     index.publish(("600001",), collection_fixtures.NOW)
     baseline = tmp_path / "baseline.json"
-    WriteCompanyRiskBaseline(index.facts_path, baseline, deadline=time.monotonic() + 5, sqlite_policy=SqlitePolicyFixture())
+    WriteCompanyRiskBaseline(index.facts_path, baseline, deadline=time.monotonic() + 5, sqlite_policy=SQLitePolicyFixture())
 
     def interrupted(*args, cancel_requested, **kwargs):
         monkeypatch.setattr(company_query_audit.time, "monotonic", lambda: float("inf"))
@@ -381,7 +381,7 @@ def test_comparison_budget_uses_existing_audit_deadline_classification(tmp_path,
     monkeypatch.setattr(company_query_audit, "CompareCompanyRisks", interrupted)
     report = company_query_audit.AuditCompanyDatabase(
         index.path, now=collection_fixtures.NOW, budget_seconds=30, facts_path=index.facts_path,
-        sqlite_policy=SqlitePolicyFixture(), risk_baseline=baseline,
+        sqlite_policy=SQLitePolicyFixture(), risk_baseline=baseline,
     )
     assert report["status"] == "failed"
     assert report["findings"] == ["company_database_audit_budget_exhausted"]

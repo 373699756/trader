@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import math
 from pathlib import Path
@@ -83,7 +83,7 @@ def _run_v5_training(
             sample_settings=TrainingSampleSettingsFixture(),
             industry_snapshot=history.snapshot.industry_snapshot,
         ),
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
     )
 
 
@@ -149,7 +149,7 @@ def test_v5_d25_calibration_failure_writes_utility_and_keeps_existing_calibrated
         sample_root=tmp_path / "samples", sample_settings=TrainingSampleSettingsFixture(),
         industry_snapshot=history.snapshot.industry_snapshot, d25_target=target, compute_threads=1,
     )
-    result = RunProfileTraining(request, sqlite_policy=SqlitePolicyFixture())
+    result = RunProfileTraining(request, sqlite_policy=SQLitePolicyFixture())
     assert result.status == "blocked"
     assert result.heads[0].diagnostic.causes[-1].code == "d25_probability_calibration_labels_insufficient"
     assert result.heads[0].utility_model_published and result.heads[0].probability_calibration_failed
@@ -186,7 +186,7 @@ def test_v5_d25_calibration_failure_writes_utility_and_keeps_existing_calibrated
     previous = {path.name: path.read_bytes() for path in directory.iterdir()}
     directory.rename(train_root / (".v5.d25.replaced." + "a" * 32))
     changed = replace(settings, fitting=replace(settings.fitting, minimum_industry_training_rows=11))
-    repeated = RunProfileTraining(replace(request, settings=changed), sqlite_policy=SqlitePolicyFixture())
+    repeated = RunProfileTraining(replace(request, settings=changed), sqlite_policy=SQLitePolicyFixture())
     assert repeated.status == "blocked"
     assert repeated.heads[0].diagnostic.causes[-1].code == "d25_probability_calibration_labels_insufficient"
     assert not repeated.heads[0].utility_model_published and repeated.heads[0].probability_calibration_failed

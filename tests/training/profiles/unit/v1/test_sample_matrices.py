@@ -2,7 +2,7 @@
 
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import math
 import sqlite3
@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate
-from trader.infra.sqlite_connection import SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteTransaction
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.infra.d25.v1.samples import LEARNED_RANK_SAMPLE_COLUMNS, LearnedRankMatrixRequest, LearnedRankSampleIndex
 
@@ -48,9 +48,9 @@ def test_matrix_preserves_bits_order_groups_and_independent_missing_targets_acro
 ) -> None:
     records = _records()
     expected = sorted((r for r in records if r[target_position] is not None), key=lambda r: (r[0], r[1]))
-    with closing(LearnedRankSampleIndex(tmp_path / "samples.sqlite3", sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture(v1_batch_rows=batch_rows, v1_sqlite_cache_bytes=8192))) as index:
+    with closing(LearnedRankSampleIndex(tmp_path / "samples.sqlite3", sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture(v1_batch_rows=batch_rows, v1_sqlite_cache_bytes=8192))) as index:
         assert tuple(index._connection.run("PRAGMA cache_size").require_one()) == (-8,)
-        with SqliteTransaction(index._connection):
+        with SQLiteTransaction(index._connection):
             index._connection.run_many(_INSERT, reversed(records))
         with ExitStack() as resources:
             matrix = index.read_matrices(
@@ -70,8 +70,8 @@ def test_matrix_preserves_bits_order_groups_and_independent_missing_targets_acro
 
 
 def test_named_features_reject_missing_values_and_invalid_negative_zero_flags(tmp_path):
-    with closing(LearnedRankSampleIndex(tmp_path / "samples.sqlite3", sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())) as index:
-        with SqliteTransaction(index._connection):
+    with closing(LearnedRankSampleIndex(tmp_path / "samples.sqlite3", sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())) as index:
+        with SQLiteTransaction(index._connection):
             index._connection.run_many(_INSERT, _records())
             with pytest.raises(sqlite3.IntegrityError):
                 index._connection.run(f"UPDATE samples SET {LEARNED_RANK_SAMPLE_COLUMNS[0]}=NULL")
@@ -81,8 +81,8 @@ def test_named_features_reject_missing_values_and_invalid_negative_zero_flags(tm
 
 
 def test_dual_head_matrices_share_one_scan_but_have_independent_writable_features(tmp_path):
-    with closing(LearnedRankSampleIndex(tmp_path / "samples.sqlite3", sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())) as index:
-        with SqliteTransaction(index._connection):
+    with closing(LearnedRankSampleIndex(tmp_path / "samples.sqlite3", sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())) as index:
+        with SQLiteTransaction(index._connection):
             index._connection.run_many(_INSERT, _records())
         statements = []
         index._connection.observe_statements(statements.append)
@@ -100,8 +100,8 @@ def test_dual_head_matrices_share_one_scan_but_have_independent_writable_feature
 
 
 def test_matrix_rejects_rows_between_nonconsecutive_partition_dates(tmp_path: Path) -> None:
-    with closing(LearnedRankSampleIndex(tmp_path / "samples.sqlite3", sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())) as index:
-        with SqliteTransaction(index._connection):
+    with closing(LearnedRankSampleIndex(tmp_path / "samples.sqlite3", sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())) as index:
+        with SQLiteTransaction(index._connection):
             index._connection.run_many(_INSERT, _records())
         with ExitStack() as resources, pytest.raises(ValueError, match="sample crossed a date partition"):
             index.read_matrices(
@@ -112,8 +112,8 @@ def test_matrix_rejects_rows_between_nonconsecutive_partition_dates(tmp_path: Pa
 
 @pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
 def test_matrix_rejects_a_partition_without_a_target(tmp_path: Path, strategy: Strategy) -> None:
-    with closing(LearnedRankSampleIndex(tmp_path / "samples.sqlite3", sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())) as index:
-        with SqliteTransaction(index._connection):
+    with closing(LearnedRankSampleIndex(tmp_path / "samples.sqlite3", sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())) as index:
+        with SQLiteTransaction(index._connection):
             index._connection.run(_INSERT, _record(_FIRST_DAY, 1, _features(1), None, None))
         with ExitStack() as resources, pytest.raises(ValueError, match="learned_rank_sample_partition_empty"):
             index.read_matrices((LearnedRankMatrixRequest((_FIRST_DAY,), strategy),), tmp_path / "matrix", resources)
@@ -132,8 +132,8 @@ def test_interrupted_dual_head_read_closes_every_mapping_and_allows_a_new_read(t
         return output
 
     monkeypatch.setattr(samples, "_empty_output", track)
-    with closing(LearnedRankSampleIndex(tmp_path / "samples.sqlite3", sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())) as index:
-        with SqliteTransaction(index._connection):
+    with closing(LearnedRankSampleIndex(tmp_path / "samples.sqlite3", sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())) as index:
+        with SQLiteTransaction(index._connection):
             index._connection.run_many(_INSERT, _records())
             if failure == "invalid_values":
                 index._connection.run(
@@ -154,7 +154,7 @@ def test_interrupted_dual_head_read_closes_every_mapping_and_allows_a_new_read(t
         with pytest.raises(InterruptedError if failure == "cancelled" else ValueError), ExitStack() as resources:
             index.read_matrices(requests, tmp_path / "failed", resources, cancel_requested=cancelled)
         assert reads == 2 and len(buffers) == 4 and all(buffer.closed for buffer in buffers)
-        with SqliteTransaction(index._connection):
+        with SQLiteTransaction(index._connection):
             index._connection.run("UPDATE samples SET zero_signs=1")
         with ExitStack() as resources:
             matrices = index.read_matrices(requests, tmp_path / "retry", resources)

@@ -26,7 +26,7 @@ from trader.training.domain.evaluation.risk_cost_uncertainty import (
 )
 
 
-def evaluate_risk_cost_uncertainty(
+def _evaluate_risk_cost(
     parent_hash: str, model_hash: str, samples: tuple[RiskCostUncertaintySample, ...]
 ) -> RiskCostUncertaintyReport:
     """Numerical fixtures declare synthetic identities; application tests prove parent binding."""
@@ -125,7 +125,7 @@ def test_uncertainty_and_deepseek_ablation_reports_all_required_metrics_and_fall
         _sample("600002", signal_score=70.0, actual_net=-0.03, severe=True, review=failed),
     )
 
-    report = evaluate_risk_cost_uncertainty("c" * 64, "d" * 64, samples)
+    report = _evaluate_risk_cost("c" * 64, "d" * 64, samples)
 
     assert report.status == "evaluated"
     assert report.evidence_hash is not None
@@ -161,12 +161,12 @@ def test_deepseek_narrative_cannot_change_penalty_veto_score_or_report_identity(
     first = DeepSeekResearchReview("applied", 80.0, 4.0, True, ("verified_fact",), "看多")
     second = replace(first, narrative="看空、建议直接扣分")
 
-    left = evaluate_risk_cost_uncertainty(
+    left = _evaluate_risk_cost(
         "c" * 64,
         "d" * 64,
         (_sample("600001", signal_score=90.0, actual_net=0.01, severe=False, review=first),),
     )
-    right = evaluate_risk_cost_uncertainty(
+    right = _evaluate_risk_cost(
         "c" * 64,
         "d" * 64,
         (_sample("600001", signal_score=90.0, actual_net=0.01, severe=False, review=second),),
@@ -198,7 +198,7 @@ def test_opportunity_cost_uses_a_separate_constrained_oracle_for_each_day() -> N
         )
     )
 
-    report = evaluate_risk_cost_uncertainty("c" * 64, "d" * 64, samples)
+    report = _evaluate_risk_cost("c" * 64, "d" * 64, samples)
 
     assert all(item.selected_count == 6 for item in report.ablation)
     assert all(item.opportunity_cost == pytest.approx(0.0) for item in report.ablation)
@@ -230,7 +230,7 @@ def test_deepseek_opportunity_cost_uses_exact_crossing_constraint_oracle() -> No
         )
     )
 
-    report = evaluate_risk_cost_uncertainty("c" * 64, "d" * 64, rows)
+    report = _evaluate_risk_cost("c" * 64, "d" * 64, rows)
 
     assert all(item.selected_count == 3 for item in report.ablation)
     assert all(item.opportunity_cost == pytest.approx(0.04) for item in report.ablation)
@@ -246,7 +246,7 @@ def test_cost_sensitivity_counts_empty_days_and_unused_slots_without_dropping_st
     first = _sample("600001", signal_score=90, actual_net=0.001, severe=False, review=review)
     second = replace(first, trade_date=date(2026, 9, 1), risk=replace(first.risk, veto=True))
 
-    report = evaluate_risk_cost_uncertainty("c" * 64, "d" * 64, (first, second))
+    report = _evaluate_risk_cost("c" * 64, "d" * 64, (first, second))
 
     for arm in report.ablation:
         assert arm.mean_selected_net_excess_return == pytest.approx(0.001)
@@ -265,7 +265,7 @@ def test_cost_scenarios_do_not_rerank_or_restore_a_structured_veto() -> None:
     veto = DeepSeekResearchReview("applied", 99, 0, True, ("verified_fact",), "ignored")
     first = _sample("600001", signal_score=90, actual_net=0.02, severe=False, review=veto)
 
-    report = evaluate_risk_cost_uncertainty("c" * 64, "d" * 64, (first,))
+    report = _evaluate_risk_cost("c" * 64, "d" * 64, (first,))
     local, facts, fixed = report.ablation
 
     assert local.selected_count == 1
@@ -289,20 +289,20 @@ def test_missing_or_mislabeled_cost_scenario_fails_closed(bad_cost: float | None
     row = replace(row, cost=replace(row.cost, scenarios=scenarios))
 
     with pytest.raises(ValueError, match="canonical 20/50/100bp"):
-        evaluate_risk_cost_uncertainty("c" * 64, "d" * 64, (row,))
+        _evaluate_risk_cost("c" * 64, "d" * 64, (row,))
 
 
 def test_fixed_fusion_uses_decimal_half_up_without_a_second_local_risk_deduction() -> None:
     review = DeepSeekResearchReview("applied", 77.03125, 0, False, (), "ignored")
     row = _sample("600001", signal_score=57.79, actual_net=0.02, severe=False, review=review)
 
-    report = evaluate_risk_cost_uncertainty("c" * 64, "d" * 64, (row,))
+    report = _evaluate_risk_cost("c" * 64, "d" * 64, (row,))
 
     assert BuildSelectionUtility(row.alpha, row.risk, row.cost).local_score == 47.79
     freeze = next(item for item in report.freezes if item.arm == "fixed_68_32")
     # 47.79 * 0.68 + 77.03125 * 0.32 = 57.1472; use an exact half-cent next.
     tied = replace(row, deepseek=replace(review, score=77.024375))
-    tied_report = evaluate_risk_cost_uncertainty("c" * 64, "d" * 64, (tied,))
+    tied_report = _evaluate_risk_cost("c" * 64, "d" * 64, (tied,))
     assert freeze.score == 57.15
     assert next(item for item in tied_report.freezes if item.arm == "fixed_68_32").score == 57.15
 
@@ -312,7 +312,7 @@ def test_fixed_fusion_uses_decimal_half_up_without_a_second_local_risk_deduction
         deepseek=replace(review, score=81.875, structured_risk_penalty=4, structured_fact_ids=("verified_fact",)),
         structured_facts=(_fact("local_tail_risk", row.trade_date), _fact("verified_fact", row.trade_date)),
     )
-    golden_report = evaluate_risk_cost_uncertainty("c" * 64, "d" * 64, (golden,))
+    golden_report = _evaluate_risk_cost("c" * 64, "d" * 64, (golden,))
     assert next(item for item in golden_report.freezes if item.arm == "fixed_68_32").score == 83.40
 
 
@@ -331,7 +331,7 @@ def test_cost_report_uses_fixed_slots_with_unequal_daily_selected_counts() -> No
         for index in range(3)
     )
 
-    report = evaluate_risk_cost_uncertainty("c" * 64, "d" * 64, (first, *next_day))
+    report = _evaluate_risk_cost("c" * 64, "d" * 64, (first, *next_day))
 
     for arm in report.ablation:
         cost = arm.cost_sensitivity[0]
@@ -345,7 +345,7 @@ def test_cost_report_uses_fixed_slots_with_unequal_daily_selected_counts() -> No
 def test_every_fallback_keeps_local_cost_results_and_score(outcome: str) -> None:
     review = DeepSeekResearchReview(outcome, None, 0.0, False, (), "ignored")
     row = _sample("600001", signal_score=90, actual_net=0.02, severe=False, review=review)
-    report = evaluate_risk_cost_uncertainty("c" * 64, "d" * 64, (row,))
+    report = _evaluate_risk_cost("c" * 64, "d" * 64, (row,))
 
     assert len({item.score for item in report.freezes}) == 1
     assert all(item.cost_sensitivity == report.ablation[0].cost_sensitivity for item in report.ablation)
@@ -357,7 +357,7 @@ def test_cost_report_rejects_partial_dates_false_aggregate_and_changed_oracle() 
     review = DeepSeekResearchReview("failed", None, 0.0, False, (), "ignored")
     first = _sample("600001", signal_score=90, actual_net=0.02, severe=False, review=review)
     second = replace(first, trade_date=date(2026, 9, 1))
-    report = evaluate_risk_cost_uncertainty("c" * 64, "d" * 64, (first, second))
+    report = _evaluate_risk_cost("c" * 64, "d" * 64, (first, second))
     arm = report.ablation[0]
     scenario = arm.cost_sensitivity[0]
     with pytest.raises(ValueError, match="aggregates"):
@@ -391,7 +391,7 @@ def test_cost_report_rejects_partial_dates_false_aggregate_and_changed_oracle() 
 def test_numerical_kernel_requires_model_and_partition_dates_and_hashes_parent_row() -> None:
     review = DeepSeekResearchReview("failed", None, 0, False, (), "ignored")
     sample = _sample("600001", signal_score=90, actual_net=0.02, severe=False, review=review)
-    report = evaluate_risk_cost_uncertainty("c" * 64, "d" * 64, (sample,))
+    report = _evaluate_risk_cost("c" * 64, "d" * 64, (sample,))
     assert report.research_identity is not None
     with pytest.raises(ValueError, match="model identity"):
         evaluate_bound_risk_cost(
@@ -407,7 +407,7 @@ def test_numerical_kernel_requires_model_and_partition_dates_and_hashes_parent_r
             (sample,),
             research_identity=replace(report.research_identity, dates=(date(2026, 9, 1),)),
         )
-    changed = evaluate_risk_cost_uncertainty("c" * 64, "d" * 64, (replace(sample, dataset_row_hash="2" * 64),))
+    changed = _evaluate_risk_cost("c" * 64, "d" * 64, (replace(sample, dataset_row_hash="2" * 64),))
     assert changed.evidence_hash != report.evidence_hash
     assert changed.content_hash != report.content_hash
     assert changed.ablation == report.ablation
@@ -427,8 +427,8 @@ def test_fact_references_require_exact_unique_typed_coverage_and_change_evidence
     for facts in ((), (fact, fact), (fact, _fact("unreferenced_fact", sample.trade_date))):
         with pytest.raises(ValueError, match="exactly the unique"):
             replace(sample, structured_facts=facts)
-    original = evaluate_risk_cost_uncertainty("c" * 64, "d" * 64, (sample,))
-    changed = evaluate_risk_cost_uncertainty(
+    original = _evaluate_risk_cost("c" * 64, "d" * 64, (sample,))
+    changed = _evaluate_risk_cost(
         "c" * 64,
         "d" * 64,
         (replace(sample, structured_facts=(replace(fact, content_hash="b" * 64),)),),

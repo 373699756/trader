@@ -26,7 +26,7 @@ from trader.entrypoints.cli import Main
 from trader.infra.http_contracts import HttpResponse
 from trader.infra.http_transport import RequestsHttpTransport
 from trader.infra.settings.data_paths import DataPaths
-from trader.infra.sqlite_connection import SqliteSession
+from trader.infra.sqlite_connection import SQLiteSession
 from trader.download.entrypoints.sync_progress import SyncProgress
 
 
@@ -64,7 +64,7 @@ def test_normal_composition_runs_local_fields_with_zero_source_allowance(tmp_pat
     assert physical == [] and sum(item.source_calls for item in company.families) == 0
     strategy = bootstrap.LoadStrategySettings(settings.strategy_config_path)
     reader = SQLiteCompanyEvidenceReader(settings.data_paths.company, event_policy=strategy.company_scoring.events,
-        sqlite_policy=bootstrap.BuildSqlitePolicy(settings))
+        sqlite_policy=bootstrap.BuildSQLitePolicy(settings))
     facts = reader.read(company.scope.codes)
     assert len(facts) == len(company.scope.codes) and all(item.financial is None for item in facts)
     assert reader.publication_identity() == company.publication_hash
@@ -116,7 +116,7 @@ def test_normal_sync_can_request_after_30_minutes_until_user_cancels(tmp_path, m
     company = result.tasks[0].company
     assert company is not None and company.cancelled and not company.budget_exhausted
     assert result.exit_code == 130 and physical == ["https://example.test/financial"]
-    with SqliteSession(settings.data_paths.company_sync) as ledger:
+    with SQLiteSession(settings.data_paths.company_sync) as ledger:
         assert ledger.run("SELECT COUNT(*) FROM company_sync_request").require_one()[0] == 1
     logs = "\n".join(RenderProgress(message) for message in messages)
     assert "用时1801.00秒，无单次时限" in logs and "不限步数" in logs
@@ -205,7 +205,7 @@ def test_company_cli_reports_three_databases_and_fixed_ledger_on_resume(tmp_path
     assert Main(argv) == 1
     resumed = capsys.readouterr()
     assert "本次新增0次" in resumed.err and "轮次累计1/1次" in resumed.err and len(physical) == 1
-    with SqliteSession(settings.data_paths.company_sources) as sources, SqliteSession(settings.data_paths.company_sync) as ledger:
+    with SQLiteSession(settings.data_paths.company_sources) as sources, SQLiteSession(settings.data_paths.company_sync) as ledger:
         assert sources.run("SELECT COUNT(*) FROM company_round_page").require_one()[0] == (0 if rejected else 1)
         assert ledger.run("SELECT COUNT(*) FROM company_sync_request").require_one()[0] == 1
 
@@ -216,7 +216,7 @@ def test_normal_composition_creates_only_three_company_databases(tmp_path, monke
     assert result.tasks[0].company is not None and not physical
     paths = settings.data_paths
     assert set(paths.company.parent.rglob("*.sqlite3")) == {paths.company, paths.company_sources, paths.company_sync}
-    with SqliteSession(paths.company_sources) as connection:
+    with SQLiteSession(paths.company_sources) as connection:
         tables = {row[0] for row in connection.run("SELECT name FROM sqlite_schema WHERE type='table'")}
         assert {"disclosures", "company_financial_observation", "company_source_task", "company_round_intent"} <= tables
         assert not {"annual_income", "company_expired_ranges", "company_sync_job", "component_checks", "structured_members", "structured_progress"} & tables
@@ -229,7 +229,7 @@ def test_old_formal_schema_is_identified_before_other_company_databases_are_crea
     settings, physical = _settings(tmp_path, monkeypatch)
     path = settings.data_paths.company
     path.parent.mkdir(parents=True)
-    with SqliteSession(path) as connection:
+    with SQLiteSession(path) as connection:
         connection.run("CREATE TABLE obsolete(value TEXT)")
     before = path.read_bytes()
     result = bootstrap.ExecuteSync(settings.config_path, "company")

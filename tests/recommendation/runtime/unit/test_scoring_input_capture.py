@@ -43,21 +43,21 @@ def test_scoring_epoch_stays_stable_across_strategy_specific_native_batches(
         freeze_build=FreezeDependencies(),
     )
     PrimeScoringCache(adapter, observed_at)
-    shared_epoch = adapter.data.scoring_epoch()
+    shared_epoch = adapter.market_inputs.scoring_epoch()
     scoring_reads: list[bool] = []
-    original_score_features = adapter.data._score_features
+    original_score_features = adapter.market_inputs._score_features
 
     def record_scoring_read(request, shared):
         scoring_reads.append(request.strategy is Strategy.TOMORROW)
         return original_score_features(request, shared)
 
-    monkeypatch.setattr(adapter.data, "_score_features", record_scoring_read)
+    monkeypatch.setattr(adapter.market_inputs, "_score_features", record_scoring_read)
 
-    adapter.data.refresh(CycleRequestFixture(observed_at, strategy=Strategy.TOMORROW))
+    adapter.market_inputs.refresh(CycleRequestFixture(observed_at, strategy=Strategy.TOMORROW))
     assert scoring_reads == [True]
-    adapter.data.refresh(CycleRequestFixture(observed_at, strategy=Strategy.D25))
+    adapter.market_inputs.refresh(CycleRequestFixture(observed_at, strategy=Strategy.D25))
     assert scoring_reads == [True, False]
-    assert adapter.data.scoring_epoch() == shared_epoch
+    assert adapter.market_inputs.scoring_epoch() == shared_epoch
 
     market._features = (
         replace(
@@ -65,9 +65,9 @@ def test_scoring_epoch_stays_stable_across_strategy_specific_native_batches(
             quote=replace(market._features[0].quote, price=(market._features[0].quote.price or 10.0) + 1.0),
         ),
     )
-    changed = adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
+    changed = adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
     assert changed.changed
-    assert adapter.data.scoring_epoch() != shared_epoch
+    assert adapter.market_inputs.scoring_epoch() != shared_epoch
 
 
 def test_pair_capture_keeps_both_populations_when_source_refreshes_during_preparation(
@@ -93,18 +93,18 @@ def test_pair_capture_keeps_both_populations_when_source_refreshes_during_prepar
         CycleRequestFixture(observed_at, phase="afternoon"),
         CycleRequestFixture(observed_at, strategy=Strategy.D25, phase="afternoon"),
     )
-    revision = adapter.data._quality_revision
+    revision = adapter.market_inputs._quality_revision
     with ThreadPoolExecutor(max_workers=1) as pool:
-        pending = pool.submit(adapter.data.refresh_round_heads, requests)
+        pending = pool.submit(adapter.market_inputs.refresh_round_heads, requests)
         try:
             assert entered.wait(2)
             market._features = (replace(original, quote=replace(original.quote, price=99.0)),)
             PrimeScoringCache(adapter, observed_at + timedelta(seconds=1))
-            assert adapter.data._quality_revision > revision
+            assert adapter.market_inputs._quality_revision > revision
         finally:
             release.set()
         pending.result(timeout=2)
-    first, second = (adapter.data.batch(request) for request in requests)
+    first, second = (adapter.market_inputs.batch(request) for request in requests)
     assert first is not None and second is not None
     assert first.market_features is second.market_features
     assert first.population_qualifications.request.features == second.population_qualifications.request.features == (original,)
@@ -133,10 +133,10 @@ def test_head_preparation_failure_leaves_healthy_population_ready_for_the_wave(a
         CycleRequestFixture(TEST_NOW, phase="afternoon"),
         CycleRequestFixture(TEST_NOW, strategy=Strategy.D25, phase="afternoon"),
     )
-    failures = adapter.data.refresh_round_heads(requests)
+    failures = adapter.market_inputs.refresh_round_heads(requests)
     assert [(item.strategy, item.reason) for item in failures] == [(Strategy.D25, "scoring_input_preparation_failed")]
-    assert adapter.data.batch(requests[0]) is not None
-    assert adapter.data.batch(requests[1]) is None
+    assert adapter.market_inputs.batch(requests[0]) is not None
+    assert adapter.market_inputs.batch(requests[1]) is None
 
 
 def test_tomorrow_and_d25_share_one_fast_market_input_cycle(
@@ -163,7 +163,7 @@ def test_tomorrow_and_d25_share_one_fast_market_input_cycle(
 
     def refresh(request: CycleRequest) -> None:
         entered.wait(timeout=1.0)
-        adapter.data.refresh(request)
+        adapter.market_inputs.refresh(request)
 
     with ThreadPoolExecutor(max_workers=len(requests)) as executor:
         tuple(executor.map(refresh, requests))
@@ -213,11 +213,11 @@ def test_tomorrow_scores_a_content_addressed_snapshot_when_tail_changes_during_c
     )
     request = CycleRequestFixture(observed_at, phase="afternoon")
     PrimeScoringCache(adapter, observed_at)
-    market.on_first_read = lambda: adapter.data.refresh_task(
+    market.on_first_read = lambda: adapter.market_inputs.refresh_task(
         PipelineTaskRequest(PipelineTask.INTRADAY_TAIL, observed_at + timedelta(seconds=1))
     )
 
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
     built = adapter.freezes.build_local(request)
 
     assert built is not None
@@ -245,17 +245,17 @@ def test_intraday_changes_invalidate_scoring_only_for_content_or_qualification(a
     market = MinuteMarket((application_feature_factory("600001", observed_at),))
     adapter = BuildCycleFixture(market, config_version="test-config", freeze_build=FreezeDependencies())
     PrimeScoringCache(adapter, observed_at)
-    first = adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.INTRADAY_TAIL, observed_at))
+    first = adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.INTRADAY_TAIL, observed_at))
     assert first.changed and first.changed_codes == ("600001",)
-    adapter.data.refresh(CycleRequestFixture(observed_at, phase="afternoon"))
+    adapter.market_inputs.refresh(CycleRequestFixture(observed_at, phase="afternoon"))
     reads = len(market.candidate_reads)
-    epoch = adapter.data.scoring_epoch()
+    epoch = adapter.market_inputs.scoring_epoch()
 
     checked_at = observed_at + timedelta(seconds=5)
-    repeated = adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.INTRADAY_TAIL, checked_at))
+    repeated = adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.INTRADAY_TAIL, checked_at))
     assert not repeated.changed and repeated.changed_codes == ()
-    assert adapter.data.scoring_epoch() == epoch
-    adapter.data.refresh(CycleRequestFixture(checked_at, phase="afternoon"))
+    assert adapter.market_inputs.scoring_epoch() == epoch
+    adapter.market_inputs.refresh(CycleRequestFixture(checked_at, phase="afternoon"))
     assert len(market.candidate_reads) == reads
 
     for step, (content, restrictions) in enumerate(
@@ -263,18 +263,18 @@ def test_intraday_changes_invalidate_scoring_only_for_content_or_qualification(a
     ):
         market.content, market.restrictions = content, restrictions
         checked_at = observed_at + timedelta(seconds=step * 5)
-        revised = adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.INTRADAY_TAIL, checked_at))
+        revised = adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.INTRADAY_TAIL, checked_at))
         assert revised.changed_codes == ("600001",)
         assert revised.changed and revised.used_fallback == bool(restrictions)
-        assert adapter.data.scoring_epoch() != epoch
-        epoch = adapter.data.scoring_epoch()
-        adapter.data.refresh(CycleRequestFixture(checked_at, phase="afternoon"))
+        assert adapter.market_inputs.scoring_epoch() != epoch
+        epoch = adapter.market_inputs.scoring_epoch()
+        adapter.market_inputs.refresh(CycleRequestFixture(checked_at, phase="afternoon"))
         assert len(market.candidate_reads) > reads
         reads = len(market.candidate_reads)
 
-    old = adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.INTRADAY_TAIL, observed_at))
+    old = adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.INTRADAY_TAIL, observed_at))
     assert not old.changed
-    assert adapter.data.scoring_epoch() == epoch
+    assert adapter.market_inputs.scoring_epoch() == epoch
 
 
 def test_completed_immutable_input_remains_scoreable_after_a_new_quote_epoch(
@@ -290,7 +290,7 @@ def test_completed_immutable_input_remains_scoreable_after_a_new_quote_epoch(
     )
     request = CycleRequestFixture(observed_at, strategy=Strategy.D25, phase="afternoon")
     PrimeScoringCache(adapter, observed_at)
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
     changed = replace(
         market._features[0],
         quote=replace(
@@ -302,7 +302,7 @@ def test_completed_immutable_input_remains_scoreable_after_a_new_quote_epoch(
         observed_at=observed_at + timedelta(seconds=1),
     )
     market._features = (changed,)
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at + timedelta(seconds=1)))
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at + timedelta(seconds=1)))
 
     built = adapter.freezes.build_local(request)
 
@@ -332,9 +332,9 @@ def test_complete_projection_is_released_while_queued_audit_retains_original_fac
 
     def build(strategy):
         request = CycleRequestFixture(observed_at, strategy=strategy, phase="afternoon")
-        adapter.data.refresh(request)
+        adapter.market_inputs.refresh(request)
         result = adapter.freezes.build_local(request)
-        adapter.data.release_scoring_input(request)
+        adapter.market_inputs.release_scoring_input(request)
         assert result is not None
         return result
 
@@ -368,13 +368,13 @@ def test_finished_scoring_input_releases_population_without_removing_replacement
     PrimeScoringCache(adapter, observed_at)
     request = CycleRequestFixture(observed_at, strategy=Strategy.TOMORROW, phase="afternoon")
     replacement = replace(request)
-    adapter.data.refresh(request)
-    adapter.data.refresh(replacement)
-    adapter.data.release_scoring_input(request)
-    assert adapter.data.batch(replacement) is not None
-    adapter.data.release_scoring_input(replacement)
-    assert adapter.data.batch(replacement) is None
-    assert not adapter.data._batches
+    adapter.market_inputs.refresh(request)
+    adapter.market_inputs.refresh(replacement)
+    adapter.market_inputs.release_scoring_input(request)
+    assert adapter.market_inputs.batch(replacement) is not None
+    adapter.market_inputs.release_scoring_input(replacement)
+    assert adapter.market_inputs.batch(replacement) is None
+    assert not adapter.market_inputs._batches
 
 
 @pytest.mark.parametrize("mismatch", ("data_version", "merge_epoch", "missing"))
@@ -384,7 +384,7 @@ def test_source_capture_rejects_discovery_from_another_market_cut(application_fe
         MarketFixture((feature,)), config_version="test-config", freeze_build=FreezeDependencies(),
     )
     PrimeScoringCache(adapter, TEST_NOW)
-    pipeline = adapter.data._candidate_pipeline
+    pipeline = adapter.market_inputs._candidate_pipeline
     qualifications = dict(pipeline.qualifications)
     if mismatch == "missing":
         qualifications.pop(Strategy.TOMORROW)
@@ -393,6 +393,6 @@ def test_source_capture_rejects_discovery_from_another_market_cut(application_fe
         qualifications[Strategy.TOMORROW] = replace(
             original, request=replace(original.request, **{mismatch: "market:wrong-cut"}),
         )
-    adapter.data._candidate_pipeline = replace(pipeline, qualifications=qualifications)
+    adapter.market_inputs._candidate_pipeline = replace(pipeline, qualifications=qualifications)
     with pytest.raises(DataRefreshUnavailableError, match="discovery_population_"):
-        adapter.data.refresh(CycleRequestFixture(TEST_NOW, phase="afternoon"))
+        adapter.market_inputs.refresh(CycleRequestFixture(TEST_NOW, phase="afternoon"))

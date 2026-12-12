@@ -197,14 +197,14 @@ def test_material_conclusions_are_bound_to_the_exact_current_source_version(tmp_
     from scripts.download.company import company_field_audit
     from tests.helpers.download.company import company_evidence as fixtures
     from tests.helpers.download.company.company_annual_income import PublishAnnualContract
-    from tests.helpers.shared.configuration import SqlitePolicyFixture
+    from tests.helpers.shared.configuration import SQLitePolicyFixture
     from trader.download.domain.company_events import CompanySubject
     from trader.download.domain.company_field_results import CompanyFieldEvidence
-    from trader.infra.sqlite_connection import SqliteSession
+    from trader.infra.sqlite_connection import SQLiteSession
 
     index = fixtures.BuildCompanyEvidence(tmp_path, text_root=tmp_path / "raw" / "text")
     PublishAnnualContract(index)
-    with SqliteSession(index.path) as raw, SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.path) as raw, SQLiteSession(index.facts_path) as formal:
         row = raw.run("SELECT record_hash,body_hash,published_at FROM disclosures WHERE source_key='contract-income'").require_one()
         results = company_field_audit.ReadCompanyFieldResults(formal, ("600001",))
     proof = CompanyFieldEvidence(
@@ -217,7 +217,7 @@ def test_material_conclusions_are_bound_to_the_exact_current_source_version(tmp_
                       for item in results)
     monkeypatch.setattr(company_field_audit, "ReadCompanyFieldResults", lambda *_: projected)
     report = company_field_audit.InspectCompanyFieldMaterial(
-        index.path, index.facts_path, ("contract-income",), sqlite_policy=SqlitePolicyFixture(),
+        index.path, index.facts_path, ("contract-income",), sqlite_policy=SQLitePolicyFixture(),
         observed_at=fixtures.NOW, event_policy=CompanyEventPolicyFixture(),
     )
     amounts = [item for item in report["items"][0]["field_conclusions"] if item["field"] == "contract_amount"]

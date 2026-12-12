@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import ctypes
 import json
@@ -113,7 +113,7 @@ def RunResearchCommand(
     command: str,
     config_path: Path,
     runtime: RuntimeSettings,
-    options: ResearchCommandOptions, *, sqlite_policy: SqliteIoPolicy,
+    options: ResearchCommandOptions, *, sqlite_policy: SQLiteIoPolicy,
 ) -> int:
     profile = options.profile or LoadStrategySettings(runtime.strategy_config_path).scoring_profile
     research_root = runtime.data_paths.research(profile)
@@ -257,7 +257,7 @@ def _run_baseline_identity_audit(runtime: RuntimeSettings) -> int:
     return 0 if audit.status == "baseline_identity_consistent" else 1
 
 
-def _read_tomorrow_research_status(research_root: Path, *, sqlite_policy: SqliteIoPolicy) -> dict[str, object]:
+def _read_tomorrow_research_status(research_root: Path, *, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]:
     evidence = TomorrowResearchEvidenceIndex(research_root / "experiments/tomorrow_research")
     try:
         prerequisite = _tomorrow_research_prerequisite(research_root, sqlite_policy=sqlite_policy).inspect()
@@ -349,7 +349,7 @@ def _tomorrow_research_result_payload(
     }
 
 
-def _tomorrow_research_prerequisite(research_root: Path, *, sqlite_policy: SqliteIoPolicy) -> TomorrowLabelReadinessInspector:
+def _tomorrow_research_prerequisite(research_root: Path, *, sqlite_policy: SQLiteIoPolicy) -> TomorrowLabelReadinessInspector:
     snapshot = SQLiteH1PointInTimeSnapshot(research_root, sqlite_policy=sqlite_policy)
     return TomorrowLabelReadinessInspector(HistoricalLabelPreregistrationService(snapshot))
 

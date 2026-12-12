@@ -3,7 +3,7 @@ from __future__ import annotations
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import json
 from datetime import date, datetime
@@ -39,7 +39,7 @@ from trader.download.infra.history_partition_repack_state import (
 )
 from trader.download.infra.history_prices import HistoryPricePartition
 from trader.infra.serialization.canonical import ContentHash
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.infra.history.history_training_due import EvaluateHistoryTrainingDue, HistoryTrainingDueQuery
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
@@ -123,7 +123,7 @@ def _history(tmp_path: Path) -> tuple[Path, Path, HistorySnapshot]:
     source = tmp_path / "data/history"
     target = tmp_path / "data/history-repacked"
     month = source / "prices_2026.sqlite3"
-    index = HistoryPricePartition(month, 2026, 9, sqlite_policy=SqlitePolicyFixture())
+    index = HistoryPricePartition(month, 2026, 9, sqlite_policy=SQLitePolicyFixture())
     index.initialize()
     index.save_revisions(
         (
@@ -133,7 +133,7 @@ def _history(tmp_path: Path) -> tuple[Path, Path, HistorySnapshot]:
             _revision(date(2026, 9, 10), 3, 11.0),
         )
     )
-    with SqliteSession(month) as connection:
+    with SQLiteSession(month) as connection:
         connection.run("PRAGMA wal_checkpoint(TRUNCATE)")
         connection.run("PRAGMA journal_mode=DELETE")
         connection.run("PRAGMA page_size=4096")
@@ -166,7 +166,7 @@ def _history(tmp_path: Path) -> tuple[Path, Path, HistorySnapshot]:
             for item in universe.securities
         ),
     )
-    control = HistoryControlIndex(source / "catalog.sqlite3", reference_path=reference_path, sqlite_policy=SqlitePolicyFixture())
+    control = HistoryControlIndex(source / "catalog.sqlite3", reference_path=reference_path, sqlite_policy=SQLitePolicyFixture())
     control.initialize()
     control.save_source(source_identity)
     control.save_reference(bound_reference, publication_id)
@@ -190,7 +190,7 @@ def _requirements() -> HistoryPartitionRepackRequirements:
 def test_current_repack_state_rejects_extra_fields_even_with_a_recomputed_valid_hash(tmp_path, extra):
     from trader.download.infra.history_partition_repack_codec import ReadHistoryPartitionRepackBuildState
     source, target, _original = _history(tmp_path)
-    HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SqlitePolicyFixture()).build()
+    HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SQLitePolicyFixture()).build()
     path = source.with_name("history-repack-state.json")
     assert ReadHistoryPartitionRepackBuildState(path).completed
     payload = json.loads(path.read_text())
@@ -207,7 +207,7 @@ def test_current_repack_state_rejects_extra_fields_even_with_a_recomputed_valid_
 
 def test_repack_build_is_resumable_and_preserves_revision_replay(tmp_path: Path) -> None:
     source, target, original = _history(tmp_path)
-    coordinator = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SqlitePolicyFixture())
+    coordinator = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SQLitePolicyFixture())
 
     first = coordinator.build()
     repeated = coordinator.build()
@@ -215,13 +215,13 @@ def test_repack_build_is_resumable_and_preserves_revision_replay(tmp_path: Path)
     assert first == repeated
     assert first.state == "completed"
     assert first.target_snapshot_hash == original.content_hash
-    with SqliteSession(target / "prices_2026.sqlite3") as connection, SqliteTransaction(connection):
+    with SQLiteSession(target / "prices_2026.sqlite3") as connection, SQLiteTransaction(connection):
         assert tuple(connection.run("PRAGMA page_size").fetchone()) == (8192,)
         assert tuple(connection.run("PRAGMA freelist_count").fetchone()) == (0,)
-    target_state = HistoryControlIndex(target / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state()
+    target_state = HistoryControlIndex(target / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state()
     assert target_state.published_snapshot is not None
     assert target_state.published_snapshot.sequence == original.sequence
-    target_month = HistoryPricePartition(target / "prices_2026.sqlite3", 2026, 9, sqlite_policy=SqlitePolicyFixture())
+    target_month = HistoryPricePartition(target / "prices_2026.sqlite3", 2026, 9, sqlite_policy=SQLitePolicyFixture())
     assert _qfq_close(target_month.read_day(date(2026, 9, 10), snapshot_sequence=1)[0]) == 10.0
     assert _qfq_close(target_month.read_day(date(2026, 9, 10), snapshot_sequence=2)[0]) == 11.0
     assert _qfq_close(target_month.read_day(date(2026, 9, 10), snapshot_sequence=3)[0]) == 10.0
@@ -230,7 +230,7 @@ def test_repack_build_is_resumable_and_preserves_revision_replay(tmp_path: Path)
 @pytest.mark.parametrize("database", ("catalog.sqlite3", "prices_2026.sqlite3"))
 def test_repack_refuses_changed_publication_receipts_before_moving_the_source(tmp_path: Path, database: str) -> None:
     source, target, _original = _history(tmp_path)
-    coordinator = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SqlitePolicyFixture())
+    coordinator = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SQLitePolicyFixture())
     coordinator.build()
     before = {name: (source / name).read_bytes() for name in (
         "catalog.sqlite3", "catalog.sqlite3.sha256", "prices_2026.sqlite3", "prices_2026.sqlite3.sha256",
@@ -257,10 +257,10 @@ def test_repack_build_recovers_outputs_written_before_their_state_commit(tmp_pat
             source,
             target,
             requirements=_requirements(),
-            fault_injector=interrupt, sqlite_policy=SqlitePolicyFixture(),
+            fault_injector=interrupt, sqlite_policy=SQLitePolicyFixture(),
         ).build()
 
-    completed = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SqlitePolicyFixture()).build()
+    completed = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SQLitePolicyFixture()).build()
 
     assert completed.state == "completed"
     assert (target / "catalog.sqlite3").is_file()
@@ -269,7 +269,7 @@ def test_repack_build_recovers_outputs_written_before_their_state_commit(tmp_pat
 
 def test_activation_recovers_an_interrupted_move_and_can_retry_then_rollback(tmp_path: Path) -> None:
     source, target, original = _history(tmp_path)
-    HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SqlitePolicyFixture()).build()
+    HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SQLitePolicyFixture()).build()
 
     def interrupt(stage: str) -> None:
         if stage == "old_root_moved":
@@ -279,24 +279,24 @@ def test_activation_recovers_an_interrupted_move_and_can_retry_then_rollback(tmp
         source,
         target,
         requirements=_requirements(),
-        fault_injector=interrupt, sqlite_policy=SqlitePolicyFixture(),
+        fault_injector=interrupt, sqlite_policy=SQLitePolicyFixture(),
     )
     with pytest.raises(RuntimeError, match="power loss"):
         interrupted.activate()
 
-    recovered = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SqlitePolicyFixture()).activate()
+    recovered = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SQLitePolicyFixture()).activate()
     assert recovered.state == "rolled_back"
-    assert HistoryControlIndex(source / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot == original
+    assert HistoryControlIndex(source / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot == original
     assert (target / "catalog.sqlite3").is_file()
 
-    activated = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SqlitePolicyFixture()).activate()
+    activated = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SQLitePolicyFixture()).activate()
     assert activated.state == "verified"
     with pytest.raises(HistoryPartitionRepackFenceError, match="activation_pending"):
         RequireHistoryRepackIdle(source)
 
-    rolled_back = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SqlitePolicyFixture()).rollback()
+    rolled_back = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SQLitePolicyFixture()).rollback()
     assert rolled_back.state == "rolled_back"
-    assert HistoryControlIndex(source / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot == original
+    assert HistoryControlIndex(source / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot == original
     RequireHistoryRepackIdle(source)
 
 
@@ -304,7 +304,7 @@ def test_fenced_training_may_proceed_only_for_the_exact_activated_snapshot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source, target, _original = _history(tmp_path)
-    coordinator = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SqlitePolicyFixture())
+    coordinator = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SQLitePolicyFixture())
     built = coordinator.build()
     coordinator.activate()
     assert built.target_snapshot_hash is not None
@@ -320,7 +320,7 @@ def test_fenced_training_may_proceed_only_for_the_exact_activated_snapshot(
         tmp_path / "data/training/models",
         settings=LoadProfileTrainingSettings(PROJECT_ROOT, "v3"),
         sample_root=tmp_path / "samples",
-        expected_history_snapshot_hash=built.target_snapshot_hash, sqlite_policy=SqlitePolicyFixture(),
+        expected_history_snapshot_hash=built.target_snapshot_hash, sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
         industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)),
     )
@@ -332,7 +332,7 @@ def test_fenced_training_may_proceed_only_for_the_exact_activated_snapshot(
         tmp_path / "data/training/models",
         settings=LoadProfileTrainingSettings(PROJECT_ROOT, "v3"),
         sample_root=tmp_path / "samples",
-        expected_history_snapshot_hash="f" * 64, sqlite_policy=SqlitePolicyFixture(),
+        expected_history_snapshot_hash="f" * 64, sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
         industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)),
     )
@@ -343,7 +343,7 @@ def test_fenced_training_may_proceed_only_for_the_exact_activated_snapshot(
 
 def test_fenced_v3_training_uses_one_request_for_all_heads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source, target, _original = _history(tmp_path)
-    coordinator = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SqlitePolicyFixture())
+    coordinator = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SQLitePolicyFixture())
     built = coordinator.build()
     coordinator.activate()
     assert built.target_snapshot_hash is not None
@@ -360,7 +360,7 @@ def test_fenced_v3_training_uses_one_request_for_all_heads(tmp_path: Path, monke
         tmp_path / "data/training/models",
         settings=LoadProfileTrainingSettings(PROJECT_ROOT, "v3"),
         sample_root=tmp_path / "samples",
-        expected_history_snapshot_hash=built.target_snapshot_hash, sqlite_policy=SqlitePolicyFixture(),
+        expected_history_snapshot_hash=built.target_snapshot_hash, sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
         industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)),
     )
@@ -373,7 +373,7 @@ def test_physical_repack_does_not_create_revision_due_or_invalidate_training_cac
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source, target, original = _history(tmp_path)
-    coordinator = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SqlitePolicyFixture())
+    coordinator = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SQLitePolicyFixture())
     built = coordinator.build()
     coordinator.activate()
     contract_hash = "9" * 64
@@ -403,7 +403,7 @@ def test_physical_repack_does_not_create_revision_due_or_invalidate_training_cac
             maintenance_path=tmp_path / "data/training/maintenance.sqlite3",
             expected_training_contract_hash=contract_hash,
             industry_snapshot=industry,
-        ), sqlite_policy=SqlitePolicyFixture()
+        ), sqlite_policy=SQLitePolicyFixture()
     )
 
     assert built.target_snapshot_hash is not None
@@ -421,7 +421,7 @@ def test_finalize_deletes_only_the_verified_backup_after_bundle_and_memory_match
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, interrupted: bool
 ) -> None:
     source, target, original = _history(tmp_path)
-    coordinator = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SqlitePolicyFixture())
+    coordinator = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SQLitePolicyFixture())
     built = coordinator.build()
     coordinator.activate()
     assert built.target_snapshot_hash is not None
@@ -486,7 +486,7 @@ def test_finalize_deletes_only_the_verified_backup_after_bundle_and_memory_match
     (evidence,) = repack_module.FinalizedHistoryRepackEvidence(source)
     ref = original.partitions[0]
     partition = HistoryPricePartition(source / ref.relative_path, ref.calendar_year, ref.calendar_month,
-                                      sqlite_policy=SqlitePolicyFixture())
+                                      sqlite_policy=SQLitePolicyFixture())
     partition.verify_published_year(original.partitions, None, evidence)
     with pytest.raises(repack_module.HistoryPartitionRepackError, match="cannot be rolled back"):
         coordinator.rollback()
@@ -496,7 +496,7 @@ def test_finalize_refuses_to_delete_a_backup_with_unknown_content(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source, target, _original = _history(tmp_path)
-    coordinator = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SqlitePolicyFixture())
+    coordinator = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SQLitePolicyFixture())
     built = coordinator.build()
     coordinator.activate()
     assert built.target_snapshot_hash is not None
@@ -546,7 +546,7 @@ def test_finalize_refuses_to_delete_a_backup_with_unknown_content(
 
 def test_finalize_refuses_a_backup_partition_with_pending_wal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source, target, _original = _history(tmp_path)
-    coordinator = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SqlitePolicyFixture())
+    coordinator = HistoryPartitionRepackCoordinator(source, target, requirements=_requirements(), sqlite_policy=SQLitePolicyFixture())
     built = coordinator.build()
     coordinator.activate()
     assert built.target_snapshot_hash is not None

@@ -398,12 +398,12 @@ class CninfoMarketDisclosureSource:
                 or validator and validator not in (fields.get("ETag"), fields.get("Last-Modified"))):
                 raise CompanyDocumentFailure("disclosure_document_verification_mismatch")
 
-        def chunk(data: bytes) -> None:
+        def chunk(block: bytes) -> None:
             nonlocal received
-            received += len(data)
+            received += len(block)
             if received > size:
                 raise CompanyDocumentFailure("disclosure_document_verification_mismatch")
-            streamed.update(data)
+            streamed.update(block)
 
         def complete() -> None:
             nonlocal completed

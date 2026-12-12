@@ -8,7 +8,7 @@ from functools import partial
 import pytest
 
 from tests.helpers.download.configuration import DownloadFailureConfigurationFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.download.qfq import QFQ_TENCENT_OPTIONS
 from tests.helpers.download.history.tencent_history_supplier import TencentHttp, DAY, SECURITY
 from tests.helpers.download.history.infra.history_sync import NOW
@@ -18,16 +18,16 @@ from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
 from trader.download.infra.tencent_daily import TencentDailyQuery
 from trader.download.infra.tencent_qfq_supplier import TencentQfqDependencies, TencentQfqSupplier
 from trader.infra.http_contracts import HttpCancelled, HttpTimeout
-from trader.infra.sqlite_connection import SqliteSession, SqliteConnectionOptions, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteConnectionOptions, SQLiteTransaction
 
 
 def _recorder(path, **limits):
-    cache = SQLiteQfqWindowCache(path, "v2", sqlite_policy=SqlitePolicyFixture())
-    return DownloadFailureDiagnostics(partial(cache.RecordDownloadFailure, configuration=DownloadFailureConfigurationFixture(**limits)), lambda: NOW)
+    cache = SQLiteQfqWindowCache(path, "v2", sqlite_policy=SQLitePolicyFixture())
+    return DownloadFailureDiagnostics(partial(cache.record_download_failure, configuration=DownloadFailureConfigurationFixture(**limits)), lambda: NOW)
 
 
 def _read(path, **limits):
-    with SqliteSession(path, SqliteConnectionOptions(read_only=True)) as connection:
+    with SQLiteSession(path, SQLiteConnectionOptions(read_only=True)) as connection:
         return ReadDownloadFailures(connection, DownloadFailureConfigurationFixture(**limits))
 
 
@@ -51,7 +51,7 @@ def test_evidence_survives_restart_with_safe_cause_chain_and_distinct_run(tmp_pa
     assert "OperationalError" in previous["causes"] and "test_download_failure_diagnostics.py" in previous["diagnostic"]
     assert "private" not in json.dumps(report) and "secret" not in json.dumps(report)
     assert before == path.read_bytes()
-    assert SQLiteQfqWindowCache(path, "v2", sqlite_policy=SqlitePolicyFixture()).price_issues() == ()
+    assert SQLiteQfqWindowCache(path, "v2", sqlite_policy=SQLitePolicyFixture()).price_issues() == ()
 
 
 def test_company_capacity_evidence_preserves_quota_snapshot_and_document_identity(tmp_path):
@@ -125,18 +125,18 @@ def test_diagnostic_write_failure_is_visible_and_does_not_replace_original_error
 
 def test_retention_and_read_only_missing_table(tmp_path):
     path = tmp_path / "daily.sqlite3"
-    with SqliteSession(path) as connection:
+    with SQLiteSession(path) as connection:
         assert ReadDownloadFailures(connection, DownloadFailureConfigurationFixture())["available"] is False
         assert connection.run("SELECT name FROM sqlite_master WHERE type='table'").fetchall() == []
     recorder = _recorder(path, retention_limit=7, query_limit=2)
     recorder(DownloadFailureContext("validation"), ValueError("invalid"))
-    with SqliteSession(path) as connection, SqliteTransaction(connection, immediate=True):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection, immediate=True):
         connection.run_many(
             "INSERT INTO download_failure SELECT ?,run_id,occurred_at,stage,code,supplier,attempt,maximum_attempts,"
             "elapsed_seconds,timeout_seconds,reason,causes,diagnostic,window_start,window_end,endpoint "
             "FROM download_failure WHERE id=1", ((index,) for index in range(2, 10)),
         )
-    SQLiteQfqWindowCache(path, "v2", sqlite_policy=SqlitePolicyFixture()).publish_file()
+    SQLiteQfqWindowCache(path, "v2", sqlite_policy=SQLitePolicyFixture()).publish_file()
     recorder(DownloadFailureContext("latest_validation"), ValueError("latest"))
     report = _read(path, retention_limit=7, query_limit=2)
     assert report["total"] == report["retention_limit"] == 7

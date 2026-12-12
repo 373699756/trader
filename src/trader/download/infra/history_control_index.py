@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
-from trader.infra.sqlite_publication import PublishSqliteFile, SqlitePublicationError, VerifySqliteFile
-from trader.infra.sqlite_verification_cache import SqliteVerificationCache
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_publication import PublishSQLiteFile, SqlitePublicationError, VerifySQLiteFile
+from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
 
 import os
 import shutil
@@ -43,13 +43,13 @@ from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.infra.process_lock import ProcessLock, ProcessLockError
 from trader.infra.sqlite_codec import DecodeHash, EncodeHash
 from trader.infra.sqlite_connection import (
-    CheckSqliteIntegrity,
-    EnsureSqliteSchema,
-    SqliteConnection,
-    SqliteConnectionOptions,
-    SqliteSchema,
-    SqliteSession,
-    SqliteTransaction,
+    CheckSQLiteIntegrity,
+    EnsureSQLiteSchema,
+    SQLiteConnection,
+    SQLiteConnectionOptions,
+    SQLiteSchema,
+    SQLiteSession,
+    SQLiteTransaction,
 )
 
 FaultInjector = Callable[[str], None]
@@ -153,8 +153,8 @@ class HistoryMaintenanceLock:
 
 class HistoryControlIndex:
     def __init__(
-        self, path: Path, *, reference_path: Path | None = None, fault_injector: FaultInjector | None = None, sqlite_policy: SqliteIoPolicy,
-        verification_cache: SqliteVerificationCache | None = None,
+        self, path: Path, *, reference_path: Path | None = None, fault_injector: FaultInjector | None = None, sqlite_policy: SQLiteIoPolicy,
+        verification_cache: SQLiteVerificationCache | None = None,
     ) -> None:
         self._sqlite_policy = sqlite_policy
         self._verification_cache = verification_cache
@@ -165,12 +165,12 @@ class HistoryControlIndex:
     def initialize(self) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            with SqliteSession(
-                self._path, SqliteConnectionOptions(journal_mode="WAL", foreign_keys=True), sqlite_policy=self._sqlite_policy
+            with SQLiteSession(
+                self._path, SQLiteConnectionOptions(journal_mode="WAL", foreign_keys=True), sqlite_policy=self._sqlite_policy
             ) as connection:
-                EnsureSqliteSchema(
+                EnsureSQLiteSchema(
                     connection,
-                    SqliteSchema(HISTORY_CONTROL_SCHEMA.statements + HISTORY_DOWNLOAD_SCHEMA.statements),
+                    SQLiteSchema(HISTORY_CONTROL_SCHEMA.statements + HISTORY_DOWNLOAD_SCHEMA.statements),
                     allow_create=True, exact=True,
                     initialize=self._initialize_metadata,
                     validate=self._validate_metadata,
@@ -181,7 +181,7 @@ class HistoryControlIndex:
         _fsync_file(self._path)
         _fsync_directory(self._path.parent)
 
-    def _initialize_metadata(self, connection: SqliteConnection) -> None:
+    def _initialize_metadata(self, connection: SQLiteConnection) -> None:
         relative = (
             os.path.relpath(self._reference_path.resolve(), self._path.parent.resolve())
             if self._reference_path
@@ -189,7 +189,7 @@ class HistoryControlIndex:
         )
         connection.run("INSERT INTO schema_contract(singleton,reference_file) VALUES(1,?)", (relative,))
 
-    def _validate_metadata(self, connection: SqliteConnection) -> None:
+    def _validate_metadata(self, connection: SQLiteConnection) -> None:
         row = connection.run(
             "SELECT reference_file FROM schema_contract WHERE singleton=1"
         ).fetchone()
@@ -200,7 +200,7 @@ class HistoryControlIndex:
         ):
             raise HistoryControlError("history_reference_location_conflict")
 
-    def _reference_index(self, connection: SqliteConnection, base: Path | None = None) -> SQLiteReferenceIndex | None:
+    def _reference_index(self, connection: SQLiteConnection, base: Path | None = None) -> SQLiteReferenceIndex | None:
         row = connection.run("SELECT reference_file FROM schema_contract WHERE singleton=1").require_one()
         return SQLiteReferenceIndex(((base or self._path.parent) / row[0]).resolve(), sqlite_policy=self._sqlite_policy) if row[0] is not None else None
 
@@ -208,8 +208,8 @@ class HistoryControlIndex:
         if not self._path.is_file():
             return HistoryControlIntegrityStatus("missing", "control_database_missing")
         try:
-            with SqliteSession(self._path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
-                CheckSqliteIntegrity(connection)
+            with SQLiteSession(self._path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+                CheckSQLiteIntegrity(connection)
                 self._validate_metadata(connection)
         except (sqlite3.Error, ValueError, HistoryControlError):
             return HistoryControlIntegrityStatus("corrupt", "control_database_invalid")
@@ -229,8 +229,8 @@ class HistoryControlIndex:
 
     def save_reference(self, reference: HistoryReferenceSnapshot, publication_id: str) -> None:
         with (
-            SqliteSession(self._path, SqliteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection, immediate=True),
+            SQLiteSession(self._path, SQLiteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection, immediate=True),
         ):
             index = self._reference_index(connection)
             if index is None:
@@ -245,8 +245,8 @@ class HistoryControlIndex:
     ) -> None:
         """Seal the reference and all unpublished parents in one durable transaction."""
         with (
-            SqliteSession(self._path, SqliteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection, immediate=True),
+            SQLiteSession(self._path, SQLiteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection, immediate=True),
         ):
             index = self._reference_index(connection)
             if index is None:
@@ -258,7 +258,7 @@ class HistoryControlIndex:
 
     def read_universe_reference(self, universe_hash: str) -> PreparedReference:
         try:
-            with SqliteSession(self._path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+            with SQLiteSession(self._path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
                 self._validate_metadata(connection)
                 index = self._reference_index(connection)
                 row = connection.run(
@@ -275,7 +275,7 @@ class HistoryControlIndex:
 
     def reference_path(self) -> Path:
         try:
-            with SqliteSession(self._path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+            with SQLiteSession(self._path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
                 self._validate_metadata(connection)
                 index = self._reference_index(connection)
                 if index is None:
@@ -301,8 +301,8 @@ class HistoryControlIndex:
             if reference is not None and bound != reference:
                 raise HistoryControlConflictError("history_reference_identity_conflict")
             with (
-                SqliteSession(self._path, SqliteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection,
-                SqliteTransaction(connection, immediate=True),
+                SQLiteSession(self._path, SQLiteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection,
+                SQLiteTransaction(connection, immediate=True),
             ):
                 index = self._reference_index(connection)
                 parents: tuple[tuple[ControlKind, str], ...] = (
@@ -335,12 +335,12 @@ class HistoryControlIndex:
 
     def publish_file(self) -> None:
         """Finish the catalog publication with the common database file fingerprint."""
-        PublishSqliteFile(self._path, sqlite_policy=self._sqlite_policy, verification_cache=self._verification_cache)
+        PublishSQLiteFile(self._path, sqlite_policy=self._sqlite_policy, verification_cache=self._verification_cache)
 
     def ensure_published_file(self) -> None:
         """Keep the current catalog seal when its file and WAL still verify."""
         try:
-            VerifySqliteFile(self._path, sqlite_policy=self._sqlite_policy, file_only=True,
+            VerifySQLiteFile(self._path, sqlite_policy=self._sqlite_policy, file_only=True,
                              verification_cache=self._verification_cache)
         except SqlitePublicationError:
             self.publish_file()
@@ -348,8 +348,8 @@ class HistoryControlIndex:
     def load_state(self, *, reference_base: Path | None = None) -> HistoryControlState:
         try:
             with (
-                SqliteSession(self._path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
-                SqliteTransaction(connection),
+                SQLiteSession(self._path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
+                SQLiteTransaction(connection),
             ):
                 self._validate_metadata(connection)
                 index = self._reference_index(connection, reference_base)
@@ -392,7 +392,7 @@ class HistoryControlIndex:
 
     @staticmethod
     def _read(
-        connection: SqliteConnection,
+        connection: SQLiteConnection,
         kind: ControlKind,
         key: str,
         index: SQLiteReferenceIndex | None,
@@ -405,7 +405,7 @@ class HistoryControlIndex:
 
     def read_source(self, content_hash: str) -> HistorySourceIdentity:
         try:
-            with SqliteSession(self._path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+            with SQLiteSession(self._path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
                 self._validate_metadata(connection)
                 source = self._read(connection, "source", content_hash, None)
                 if not isinstance(source, HistorySourceIdentity):
@@ -421,9 +421,9 @@ class HistoryControlIndex:
         if not self._path.is_file():
             return None
         try:
-            with SqliteSession(
+            with SQLiteSession(
                 self._path,
-                SqliteConnectionOptions(read_only=True),
+                SQLiteConnectionOptions(read_only=True),
                 cancel_requested=cancel_requested,
                 sqlite_policy=self._sqlite_policy,
             ) as connection:
@@ -450,8 +450,8 @@ class HistoryControlIndex:
             raise ValueError("history publication sequence must be positive")
         try:
             with (
-                SqliteSession(self._path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
-                SqliteTransaction(connection),
+                SQLiteSession(self._path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
+                SQLiteTransaction(connection),
             ):
                 self._validate_metadata(connection)
                 current_snapshot = connection.run(
@@ -489,7 +489,7 @@ class HistoryControlIndex:
         path: Path,
         inputs: HistoryRebuildInput,
         *,
-        fault_injector: FaultInjector | None = None, sqlite_policy: SqliteIoPolicy,
+        fault_injector: FaultInjector | None = None, sqlite_policy: SQLiteIoPolicy,
     ) -> None:
         state = inputs.state
         current = cls(path, reference_path=inputs.reference_path, sqlite_policy=sqlite_policy)
@@ -533,8 +533,8 @@ class HistoryControlIndex:
     def _save(self, value: ControlRecord, publication_id: str | None = None) -> None:
         try:
             with (
-                SqliteSession(self._path, SqliteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection,
-                SqliteTransaction(connection, immediate=True),
+                SQLiteSession(self._path, SQLiteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection,
+                SQLiteTransaction(connection, immediate=True),
             ):
                 WriteControlRecord(connection, value, self._reference_index(connection), publication_id)
         except (sqlite3.Error, ValueError) as exc:
@@ -594,9 +594,9 @@ def _remove_sqlite_sidecars(path: Path) -> None:
             pass
 
 
-def _checkpoint_wal(path: Path, *, sqlite_policy: SqliteIoPolicy) -> None:
+def _checkpoint_wal(path: Path, *, sqlite_policy: SQLiteIoPolicy) -> None:
     try:
-        with SqliteSession(path, sqlite_policy=sqlite_policy) as connection:
+        with SQLiteSession(path, sqlite_policy=sqlite_policy) as connection:
             connection.checkpoint()
     except sqlite3.Error as exc:
         raise HistoryControlError("history control WAL checkpoint failed") from exc

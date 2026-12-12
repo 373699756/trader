@@ -1,6 +1,6 @@
 """Every download filters current and historical ST before business requests."""
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from dataclasses import replace
 from datetime import timedelta
@@ -88,7 +88,7 @@ def st_sources(monkeypatch):
 
 
 def _seed_st(path):
-    SQLiteReferenceIndex(path, sqlite_policy=SqlitePolicyFixture()).merge_st(
+    SQLiteReferenceIndex(path, sqlite_policy=SQLitePolicyFixture()).merge_st(
         (
             HistoryStEvidence("600001", NOW.date(), "clear"),
             HistoryStEvidence("600002", NOW.date(), "clear"),
@@ -137,7 +137,7 @@ def test_price_commands_complete_st_filter_before_calendar_and_prices(
             tmp_path / "history", reference_root, sessions=3, reread_sessions=2, minimum_free_bytes=0
         ),
         shutdown_timeout_seconds=2.0,
-        clock=lambda: NOW, sqlite_policy=SqlitePolicyFixture(),
+        clock=lambda: NOW, sqlite_policy=SQLitePolicyFixture(),
     )
     assert result.state == "completed", result.reason
     assert set(downloaded) == {"600001", "600004", "600005", "600007"}

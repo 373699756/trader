@@ -14,7 +14,7 @@ import pytest
 
 from scripts.training.resources import execution_candidates as candidates
 from scripts.training.resources import execution_selection as selection
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
 from trader.infra.settings import LoadRuntimeSettings
@@ -109,7 +109,7 @@ def test_selected_enables_only_the_requested_winners(tmp_path, monkeypatch, comp
         received.append(current)
         return outcome
 
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     loader = candidates.training_configuration.LoadTrainingResourceSettings
     monkeypatch.setattr(candidates.training_entrypoint, "TrainSelectedProfiles", train)
     with ThreadPoolExecutor(max_workers=1) as pool, candidates.UseTrainingExecutionCandidate(
@@ -192,7 +192,7 @@ def test_fanout_changes_one_configured_dimension_and_observes_actual_requests(
             )
         assert resources.memory == baseline.memory and resources.samples == baseline.samples
         request = _request(tmp_path, resources)
-        assert candidates.training_entrypoint.TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SqlitePolicyFixture(), load_industry_snapshot=lambda _: _INDUSTRY, clock=lambda: _INDUSTRY.observed_at), pool) is outcome
+        assert candidates.training_entrypoint.TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _: _INDUSTRY, clock=lambda: _INDUSTRY.observed_at), pool) is outcome
         assert received[-1].execution_options == TrainingExecutionOptions()
         report = candidates.ProjectTrainingExecutionExperiment(experiment)
         assert report["execution"] == "baseline" and report["components"] == ()

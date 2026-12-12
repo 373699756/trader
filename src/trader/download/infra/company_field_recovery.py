@@ -22,7 +22,7 @@ from trader.download.infra.company_field_result_rows import ReadCompanyFactsWith
 from trader.download.infra.company_financial_publication import ReadCompanyFinancialMaterials
 from trader.download.infra.company_document_files import CompanyDocumentFiles
 from trader.download.infra.company_facts_protocol import DecodeCompanyLabel, EVIDENCE_SOURCES, REVIEW_REASONS, REVIEW_SCOPES
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 COMPANY_FIELD_RULES = (
     ("start_date", "explicit_reduction_start_date"),
@@ -66,8 +66,8 @@ class CompanyMaterialDependency:
         )
 
 def RegisterCompanyMaterialDependencies(
-    collected: SqliteConnection,
-    formal: SqliteConnection,
+    collected: SQLiteConnection,
+    formal: SQLiteConnection,
     facts: Sequence[CompanyFacts],
     extraction_hash: bytes,
     *, row_cache: CompanyFactRowCache | None = None,
@@ -157,7 +157,7 @@ def RegisterCompanyMaterialDependencies(
             )
 
 def _field_material_requirements(
-    formal: SqliteConnection,
+    formal: SQLiteConnection,
     codes: Sequence[str],
     extraction_hash: bytes,
     *, row_cache: CompanyFactRowCache | None = None,
@@ -204,7 +204,7 @@ def _field_material_requirements(
         {code: frozenset(items) for code, items in settled.items()},
     )
 
-def _field_material_source(formal: SqliteConnection, code: str, scope: str, evidence_id: str, source: str) -> bool:
+def _field_material_source(formal: SQLiteConnection, code: str, scope: str, evidence_id: str, source: str) -> bool:
     if scope == "financial" and source in EVIDENCE_SOURCES:
         return formal.run(
             "SELECT 1 FROM company_input_receipt WHERE code=? AND source=? AND source_key=? "
@@ -225,7 +225,7 @@ def _field_material_source(formal: SqliteConnection, code: str, scope: str, evid
         (code, evidence_id, source),
     ).fetchone() is not None
 
-def RestoreCompanyMaterialDependencies(collected: SqliteConnection, formal: SqliteConnection) -> None:
+def RestoreCompanyMaterialDependencies(collected: SQLiteConnection, formal: SQLiteConnection) -> None:
     """Pin exact review and field inputs before startup can discard an older version.
 
     Reviews do not name their original record/body version. Preserve the exact
@@ -300,8 +300,8 @@ def RestoreCompanyMaterialDependencies(collected: SqliteConnection, formal: Sqli
                         )
 
 def RecoverRequiredCompanyText(
-    collected: SqliteConnection,
-    formal: SqliteConnection,
+    collected: SQLiteConnection,
+    formal: SQLiteConnection,
     source_key: str,
     text: str,
     observed_at: datetime,
@@ -352,7 +352,7 @@ def RecoverRequiredCompanyText(
     return True
 
 def ReadRequiredCompanyMaterialDependencies(
-    collected: SqliteConnection,
+    collected: SQLiteConnection,
     extraction_hash: bytes,
 ) -> tuple[CompanyMaterialDependency, ...]:
     """Read still-required original inputs alongside their current source/rule versions."""
@@ -365,7 +365,7 @@ def ReadRequiredCompanyMaterialDependencies(
     ))
 
 def _has_valid_material_receipt(
-    formal: SqliteConnection,
+    formal: SQLiteConnection,
     source: str,
     evidence_id: str,
     code: str,
@@ -380,8 +380,8 @@ def _has_valid_material_receipt(
     ).fetchone() is not None
 
 def ReadCompanyFieldRecovery(
-    formal: SqliteConnection,
-    collected: SqliteConnection,
+    formal: SQLiteConnection,
+    collected: SQLiteConnection,
     codes: Sequence[str],
     observed_at: datetime,
     raw_root: Path,
@@ -463,7 +463,7 @@ def _local_file(root: Path, relative: object) -> bool:
     candidate = (root / relative).resolve()
     return candidate.is_relative_to(root.resolve()) and candidate.is_file()
 
-def _field_gaps(fact: CompanyFacts, connection: SqliteConnection) -> tuple[CompanyFieldGap, ...]:
+def _field_gaps(fact: CompanyFacts, connection: SQLiteConnection) -> tuple[CompanyFieldGap, ...]:
     gaps = list(BuildCompanyFieldGaps(fact))
     for event in fact.positive_events:
         if event.status is not CompanyPositiveStatus.PLANNED:

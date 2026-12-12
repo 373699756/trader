@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from dataclasses import replace
 from datetime import date, timedelta
 
 import pytest
 
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.training.application.historical_screening import HistoricalSecurity
 from trader.training.domain.evaluation.historical_screening import HISTORICAL_SCREENING_SPEC, HistoricalPriceBar
 from trader.training.infra.research.historical_screening_snapshot import (
@@ -33,7 +33,7 @@ def _bar(close: float = 10.5) -> HistoricalPriceBar:
 
 
 def test_historical_screening_evidence_is_idempotent_and_rejects_same_identity_conflicts(tmp_path) -> None:
-    evidence = SQLiteHistoricalScreeningSnapshot(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    evidence = SQLiteHistoricalScreeningSnapshot(tmp_path, sqlite_policy=SQLitePolicyFixture())
     security = HistoricalSecurity("600001", "main", "甲", False, False)
 
     evidence.register_universe(HISTORICAL_SCREENING_SPEC, (security,))
@@ -70,13 +70,13 @@ def test_historical_screening_evidence_is_idempotent_and_rejects_same_identity_c
 
 def test_historical_screening_evidence_manifest_detects_bar_payload_tampering(tmp_path) -> None:
 
-    evidence = SQLiteHistoricalScreeningSnapshot(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    evidence = SQLiteHistoricalScreeningSnapshot(tmp_path, sqlite_policy=SQLitePolicyFixture())
     security = HistoricalSecurity("600001", "main", "甲", False, False)
     evidence.register_universe(HISTORICAL_SCREENING_SPEC, (security,))
     evidence.save_history(HISTORICAL_SCREENING_SPEC, security.code, (_bar(),))
 
     database = tmp_path / "experiments" / HISTORICAL_SCREENING_SPEC.research_identity / "samples.sqlite3"
-    with SqliteSession(database) as connection, SqliteTransaction(connection):
+    with SQLiteSession(database) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE screening_price SET close = 10.7 WHERE code = '600001'")
 
     with pytest.raises(HistoricalScreeningSnapshotConflictError, match="bar payload"):
@@ -84,7 +84,7 @@ def test_historical_screening_evidence_manifest_detects_bar_payload_tampering(tm
 
 
 def test_historical_screening_evidence_status_is_read_only_when_database_does_not_exist(tmp_path) -> None:
-    evidence = SQLiteHistoricalScreeningSnapshot(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    evidence = SQLiteHistoricalScreeningSnapshot(tmp_path, sqlite_policy=SQLitePolicyFixture())
 
     status = evidence.inspect(HISTORICAL_SCREENING_SPEC.research_identity)
 
@@ -93,7 +93,7 @@ def test_historical_screening_evidence_status_is_read_only_when_database_does_no
 
 
 def test_historical_screening_evidence_uses_only_rows_with_61_inputs_and_5_future_labels(tmp_path) -> None:
-    evidence = SQLiteHistoricalScreeningSnapshot(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    evidence = SQLiteHistoricalScreeningSnapshot(tmp_path, sqlite_policy=SQLitePolicyFixture())
     start = date(2024, 8, 1)
     securities = tuple(
         HistoricalSecurity(f"60{index:04d}", "main", f"样本{index}", False, False) for index in range(30)

@@ -32,7 +32,7 @@ def FitTcnBatchTransforms(batches: Iterable[np.ndarray], auxiliary: int, heartbe
 
 
 def FitTcnFeatureTransforms(
-    data: TrainingSampleMatrix, auxiliary: int, batch_size: int, heartbeat: Callable[[], None],
+    matrix: TrainingSampleMatrix, auxiliary: int, batch_size: int, heartbeat: Callable[[], None],
 ) -> tuple[np.ndarray, np.ndarray]:
-    batches = (data.features[start:start + batch_size] for start in range(0, len(data.labels), batch_size))
+    batches = (matrix.features[start:start + batch_size] for start in range(0, len(matrix.labels), batch_size))
     return FitTcnBatchTransforms(batches, auxiliary, heartbeat)

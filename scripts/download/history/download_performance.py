@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import argparse
 import json
@@ -24,7 +24,7 @@ from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceRead
 from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_download_index import HistoryDownloadIndex
 from trader.recommendation.domain.market.history_metrics import BuildHistoryContext, DailyBar, PriceAdjustment
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.infra.settings.models import CompanyPreloadSettings
 from trader.recommendation.infra.market_data.published_company_research import PublishedCompanyResearch
@@ -35,7 +35,7 @@ from scripts.infra.database.company_measurement_inputs import BuildCompanyMeasur
 _PROJECT_ROOT = TOOL_ROOT
 
 
-def _measure(root: Path, *, sqlite_policy: SqliteIoPolicy, preload_settings: CompanyPreloadSettings) -> dict[str, float | int]:
+def _measure(root: Path, *, sqlite_policy: SQLiteIoPolicy, preload_settings: CompanyPreloadSettings) -> dict[str, float | int]:
     usage_before = resource.getrusage(resource.RUSAGE_SELF)
     now = datetime(2026, 10, 18, 9, 15, tzinfo=ZoneInfo("Asia/Shanghai"))
     strategy = LoadStrategySettings(_PROJECT_ROOT / "config/strategy.json")
@@ -63,7 +63,7 @@ def _measure(root: Path, *, sqlite_policy: SqliteIoPolicy, preload_settings: Com
     index.publish((), {}, head, now + timedelta(minutes=1), field_results=())
     repeat_publish = time.monotonic() - started
     assert len(reader.read(codes)) == len(cold)
-    with SqliteSession(index.path, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
+    with SQLiteSession(index.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
         publication_bytes = connection.run("SELECT SUM(pgsize) FROM dbstat").require_one()[0]
     started = time.monotonic()
     reader.read(codes)
@@ -106,13 +106,13 @@ def _measure(root: Path, *, sqlite_policy: SqliteIoPolicy, preload_settings: Com
     derive = time.monotonic() - started
     gaps = HistoryDownloadIndex(root / "catalog.sqlite3", sqlite_policy=sqlite_policy)
     HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=sqlite_policy).initialize()
-    with SqliteSession(root / "catalog.sqlite3", sqlite_policy=sqlite_policy) as connection, SqliteTransaction(connection):
+    with SQLiteSession(root / "catalog.sqlite3", sqlite_policy=sqlite_policy) as connection, SQLiteTransaction(connection):
         connection.run_many("INSERT INTO download_gaps VALUES(?,?)", ((code, "2026-10-16") for code in codes))
     started = time.monotonic()
     # Reproduce the retired per-stock connection/query workload, only on this fixture.
     all_gaps = 0
     for code in codes:
-        with SqliteSession(root / "catalog.sqlite3", sqlite_policy=sqlite_policy) as connection:
+        with SQLiteSession(root / "catalog.sqlite3", sqlite_policy=sqlite_policy) as connection:
             all_gaps += len(
                 connection.run(
                     "SELECT gap.trade_date,unusable.checked_cutoff FROM download_gaps gap "
@@ -202,10 +202,10 @@ def Main() -> int:
     parser.add_argument("--runtime-config", type=Path, default=TOOL_ROOT / "config/runtime.json")
     parser.add_argument("--rounds", type=int, choices=(1, 3), default=3)
     args = parser.parse_args()
-    from trader.bootstrap import BuildSqlitePolicy
+    from trader.bootstrap import BuildSQLitePolicy
     from trader.infra.settings import LoadRuntimeSettings
     settings = LoadRuntimeSettings(args.runtime_config)
-    sqlite_policy = BuildSqlitePolicy(settings)
+    sqlite_policy = BuildSQLitePolicy(settings)
     if args.st_checkpoint_comparison:
         from scripts.download.history.st_checkpoint_comparison import CompareStCheckpoints
 

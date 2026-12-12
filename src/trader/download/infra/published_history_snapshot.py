@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
-from trader.infra.sqlite_verification_cache import SqliteVerificationCache
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
 
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
@@ -36,7 +36,7 @@ class _CatalogSnapshot:
 
 
 class SQLitePublishedHistorySnapshot:
-    def __init__(self, root: Path, *, sqlite_policy: SqliteIoPolicy, verification_cache: SqliteVerificationCache | None = None) -> None:
+    def __init__(self, root: Path, *, sqlite_policy: SQLiteIoPolicy, verification_cache: SQLiteVerificationCache | None = None) -> None:
         self._sqlite_policy = sqlite_policy
         self._verification_cache = verification_cache
         self._root = root

@@ -1,4 +1,4 @@
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from dataclasses import replace
 
@@ -19,7 +19,7 @@ from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
 
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
 
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 from trader.recommendation.domain.evidence.review import RiskFact
 
@@ -427,11 +427,11 @@ def test_compact_publication_roundtrips_all_positive_measurements_and_rejects_in
         )
     )
     event_policy = CompanyEventPolicy()
-    index = SQLiteCompanyFactsIndex(tmp_path / "company_facts.sqlite3", event_policy=event_policy, sqlite_policy=SqlitePolicyFixture())
+    index = SQLiteCompanyFactsIndex(tmp_path / "company_facts.sqlite3", event_policy=event_policy, sqlite_policy=SQLitePolicyFixture())
     index.initialize()
     sources = {key: "cninfo" for event in (*facts.risk_events, *facts.positive_events) for key in event.evidence_ids}
     index.publish((facts,), sources, None, AT)
-    reader = SQLiteCompanyEvidenceReader(index.path, event_policy=event_policy, sqlite_policy=SqlitePolicyFixture())
+    reader = SQLiteCompanyEvidenceReader(index.path, event_policy=event_policy, sqlite_policy=SQLitePolicyFixture())
     restored = reader.read((facts.code,))[0]
     assert restored == replace(
         facts,
@@ -447,7 +447,7 @@ def test_compact_publication_roundtrips_all_positive_measurements_and_rejects_in
     }
     assert {item.positive_level for item in restored.positive_events} == {2, 3}
     assert next(item for item in restored.risk_events if item.reduction_plan is not None).reduction_plan.planned_ratio_pct == 2
-    with SqliteSession(index.path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(index.path) as connection, SQLiteTransaction(connection):
         columns = {row[1] for row in connection.run("PRAGMA table_info(company_facts)")}
         assert not columns.intersection({"payload", "body", "risk_events_json", "positive_events_json"})
         connection.run("PRAGMA ignore_check_constraints=ON")

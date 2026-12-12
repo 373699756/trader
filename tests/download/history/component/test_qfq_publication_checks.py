@@ -18,12 +18,12 @@ from tests.helpers.download.history.qfq_windows import (
     Supplier,
 )
 from tests.helpers.download.qfq import DAYS, PublishWindows, QFQ_CONFIGURATION, QfqWindowFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
 from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
 from trader.infra.settings.models import HistoryPreloadSettings
 from trader.infra.sqlite_codec import EncodeDate
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
 from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
 
@@ -43,7 +43,7 @@ def test_modified_database_is_rejected_before_supplier_calls(tmp_path, profile, 
     observed = datetime.combine(DAYS[-1], datetime.min.time(), tzinfo=SHANGHAI).replace(hour=16)
     assert updater.execute(observed).completed_codes == 1
     cache = updater.v2 if profile == "v2" else updater.v3
-    with SqliteSession(cache.path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(cache.path) as connection, SQLiteTransaction(connection):
         connection.run(f"UPDATE window_binding SET {field}=? WHERE code=? AND profile=?", (value, "600001", profile))
     supplier.calls.clear()
     with pytest.raises(RuntimeError, match="checksum_mismatch"):
@@ -52,7 +52,7 @@ def test_modified_database_is_rejected_before_supplier_calls(tmp_path, profile, 
 
 
 def test_unchanged_eligibility_does_not_scan_price_rows(tmp_path, monkeypatch):
-    cache = SQLiteQfqWindowCache((tmp_path) / "daily_window.sqlite3", "v2", sqlite_policy=SqlitePolicyFixture())
+    cache = SQLiteQfqWindowCache((tmp_path) / "daily_window.sqlite3", "v2", sqlite_policy=SQLitePolicyFixture())
     PublishWindows(cache, (QfqWindowFixture("600001"), QfqWindowFixture("600002")), "fixture")
     read = cache._connection
     statements = []
@@ -63,7 +63,7 @@ def test_unchanged_eligibility_does_not_scan_price_rows(tmp_path, monkeypatch):
         return connection
 
     monkeypatch.setattr(cache, "_connection", traced)
-    peer = SQLiteQfqWindowCache(cache.path, "v3", sqlite_policy=SqlitePolicyFixture())
+    peer = SQLiteQfqWindowCache(cache.path, "v3", sqlite_policy=SQLitePolicyFixture())
     before = DatabaseFingerprints(cache.path.parent)
     assert cache.select_published_codes(peer, frozenset(("600001", "600002"))) == ((), 0)
     assert DatabaseFingerprints(cache.path.parent) == before
@@ -76,7 +76,7 @@ def test_unchanged_eligibility_does_not_scan_price_rows(tmp_path, monkeypatch):
 
 
 def test_window_inspection_only_reads_dates_and_reuses_file_verification(tmp_path, monkeypatch):
-    cache = SQLiteQfqWindowCache(tmp_path / "daily_window.sqlite3", "v2", sqlite_policy=SqlitePolicyFixture())
+    cache = SQLiteQfqWindowCache(tmp_path / "daily_window.sqlite3", "v2", sqlite_policy=SQLitePolicyFixture())
     PublishWindows(cache, (QfqWindowFixture(),), "fixture")
     cache.verify_integrity()
     from trader.infra import sqlite_publication
@@ -161,7 +161,7 @@ def test_explicit_market_sync_rejects_incomplete_database_without_restoring_tabl
     source = supplier.load_qfq_context(DAYS[-1], 251).source_versions
     identity = f"{source.sdk_version}:{source.content_hash}"
     PublishWindows(updater.v2, (QfqWindowFixture("600001"), QfqWindowFixture("600002")), identity)
-    with SqliteSession(updater.v2.path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(updater.v2.path) as connection, SQLiteTransaction(connection):
         connection.run("DROP TABLE window_population")
     updater.v2.publish_file()
     before = updater.v2.path.read_bytes()
@@ -213,11 +213,11 @@ def test_online_projection_matches_full_history_and_keeps_settlement_independent
     assert loaded == expected
     assert projection.summaries(loaded, NOW) == original.summaries(expected, NOW)
     missing = PublishedHistoryCache(
-        ReadPublishedHistoryUseCase(SQLiteQfqWindowCache((tmp_path / "missing") / "daily_window.sqlite3", "v2", sqlite_policy=SqlitePolicyFixture())),
+        ReadPublishedHistoryUseCase(SQLiteQfqWindowCache((tmp_path / "missing") / "daily_window.sqlite3", "v2", sqlite_policy=SQLitePolicyFixture())),
         lookback_sessions=251,
         outcome_history=reader,
         monotonic=time.monotonic,
-        projection_owner=SharedHistoryProjection(ReadPublishedHistoryUseCase(SQLiteQfqWindowCache((tmp_path / "missing") / "daily_window.sqlite3", "v2", sqlite_policy=SqlitePolicyFixture())), monotonic=time.monotonic, settings=HistoryPreloadSettings(warn_after_seconds=300.0)),
+        projection_owner=SharedHistoryProjection(ReadPublishedHistoryUseCase(SQLiteQfqWindowCache((tmp_path / "missing") / "daily_window.sqlite3", "v2", sqlite_policy=SQLitePolicyFixture())), monotonic=time.monotonic, settings=HistoryPreloadSettings(warn_after_seconds=300.0)),
     )
     missing.initialize(cancelled=lambda: False)
     assert missing.read_outcome_bars(("600001",), NOW) == original.read_outcome_bars(("600001",), NOW)
@@ -302,7 +302,7 @@ def test_market_publication_still_rejects_invalid_identity(tmp_path, field, valu
     updater = QfqUpdater(tmp_path, Supplier())
     observed = datetime.combine(DAYS[-1], datetime.min.time(), tzinfo=SHANGHAI).replace(hour=16)
     assert updater.execute(observed).failure_reason is None
-    with SqliteSession(updater.v2.path) as connection, SqliteTransaction(connection, immediate=True):
+    with SQLiteSession(updater.v2.path) as connection, SQLiteTransaction(connection, immediate=True):
         connection.run(f"UPDATE window_binding SET {field}=? WHERE profile='v3'", (value,))
 
     with pytest.raises(RuntimeError, match=reason):
@@ -314,7 +314,7 @@ def test_market_publication_check_rejects_corrupted_pair(tmp_path):
     observed = datetime.combine(DAYS[-1], datetime.min.time(), tzinfo=SHANGHAI).replace(hour=16)
     result = updater.execute(observed)
     assert result.failure_reason is None
-    with SqliteSession(tmp_path / "daily_window.sqlite3") as connection, SqliteTransaction(connection, immediate=True):
+    with SQLiteSession(tmp_path / "daily_window.sqlite3") as connection, SQLiteTransaction(connection, immediate=True):
         connection.run("DELETE FROM window_binding WHERE profile='v3'")
     with pytest.raises(RuntimeError, match="checksum_mismatch"):
         updater.execute(observed)

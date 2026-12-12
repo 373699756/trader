@@ -1,6 +1,6 @@
 """Exercise terminal Ctrl+C through run.sh against disposable local work only."""
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import os
 import select
@@ -20,7 +20,7 @@ from trader.download.infra.download_settings import LoadCompanySyncConfiguration
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.infra.process_lock import ProcessLock
 from trader.infra.signal_cancellation import ManualCancellation
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 _ROOT = Path(__file__).resolve().parents[4]
 
@@ -74,7 +74,7 @@ def test_terminal_ctrl_c_exits_and_releases_lock_and_database(tmp_path, scenario
             time.sleep(0.02)
         assert reaped, "manual cancellation did not terminate its isolated process"
         with ProcessLock(tmp_path / "evidence.lock"):
-            with SqliteSession(tmp_path / "evidence.sqlite3") as connection:
+            with SQLiteSession(tmp_path / "evidence.sqlite3") as connection:
                 assert tuple(connection.run("SELECT next_page,received_rows FROM partitions").require_one()) == (2, 1)
     finally:
         if not reaped:
@@ -96,7 +96,7 @@ def _child_main():
             index = SQLiteCompanyMaterialIndex(
                 root / "evidence.sqlite3",
                 facts=SQLiteCompanyFactsIndex(root / "company_facts.sqlite3", event_policy=event_policy,
-                                              sqlite_policy=SqliteIoPolicy(0.1, 7, 3, "PASSIVE")),
+                                              sqlite_policy=SQLiteIoPolicy(0.1, 7, 3, "PASSIVE")),
                 documents=CompanyDocumentFiles(
                     (root / "evidence.sqlite3").parent / "text",
                     max_text_characters=configuration.extended_document_limits.max_text_characters,
@@ -104,17 +104,17 @@ def _child_main():
                     reserve_bytes=configuration.temporary_disk_reserve_bytes,
                 ),
                 event_policy=event_policy,
-                cancel_requested=cancelled.is_set, sqlite_policy=SqliteIoPolicy(0.1, 7, 3, "PASSIVE"),
+                cancel_requested=cancelled.is_set, sqlite_policy=SQLiteIoPolicy(0.1, 7, 3, "PASSIVE"),
             )
             index.initialize()
-            with index._connect() as connection, SqliteTransaction(connection):
+            with index._connect() as connection, SQLiteTransaction(connection):
                 connection.run(
                     "INSERT INTO partitions(market,start_date,end_date,next_page,received_rows) "
                     "VALUES('sse','2026-10-26','2026-10-26',2,1)"
                 )
             if scenario == "sql":
                 try:
-                    with index._connect() as connection, SqliteTransaction(connection):
+                    with index._connect() as connection, SQLiteTransaction(connection):
                         connection.run("UPDATE partitions SET next_page=999")
                         print("READY", flush=True)
                         connection.run(

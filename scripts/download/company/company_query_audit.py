@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import json
 import hashlib
@@ -41,7 +41,7 @@ from trader.download.infra.download_failure_diagnostics import ReadDownloadFailu
 from trader.download.infra.download_settings import LoadCompanySyncConfiguration, LoadDownloadFailureConfiguration
 from trader.download.domain.company_events import CompanyEventPolicy
 from trader.infra.http_contracts import HttpRequest, HttpResponse
-from trader.infra.sqlite_connection import EnsureSqliteSchema, SqliteConnectionOptions, SqliteSchema, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteConnectionOptions, SQLiteSchema, SQLiteSession, SQLiteTransaction
 
 
 class _CompanyDatabaseAuditBudgetExceeded(TimeoutError):
@@ -84,10 +84,10 @@ class _Capture:
                 self.same_issuer += int(str(row.get("orgId") or "") in issuers)
 
 
-def AuditCompanyQueries(path: Path, *, budget_seconds: float, sqlite_policy: SqliteIoPolicy) -> dict[str, object]:
+def AuditCompanyQueries(path: Path, *, budget_seconds: float, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]:
     configuration = LoadCompanySyncConfiguration(TOOL_ROOT)
     deadline = time.monotonic() + budget_seconds
-    with SqliteSession(path, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
+    with SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
         targets = tuple(
             DisclosurePartition(cast(Market, row[0]), date.fromisoformat(row[1]), date.fromisoformat(row[2]))
             for row in connection.run(
@@ -214,7 +214,7 @@ def AuditCompanyQueries(path: Path, *, budget_seconds: float, sqlite_policy: Sql
 
 
 def AuditCompanyDatabase(
-    path: Path, *, now: datetime, budget_seconds: float, facts_path: Path | None = None, sqlite_policy: SqliteIoPolicy,
+    path: Path, *, now: datetime, budget_seconds: float, facts_path: Path | None = None, sqlite_policy: SQLiteIoPolicy,
     risk_baseline: Path | None = None,
     event_policy: CompanyEventPolicy | None = None,
 ) -> dict[str, object]:
@@ -262,21 +262,21 @@ def _audit_company_database(
     deadline: float,
     cancel_requested: Callable[[], bool],
     facts_path: Path | None,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     risk_baseline: Path | None,
     event_policy: CompanyEventPolicy | None,
 ) -> dict[str, object]:
     incompatible: list[str] = []
-    databases: tuple[tuple[Path, str, SqliteSchema], ...] = ((path, "sources", COMPANY_SOURCE_SCHEMA),)
+    databases: tuple[tuple[Path, str, SQLiteSchema], ...] = ((path, "sources", COMPANY_SOURCE_SCHEMA),)
     if facts_path is not None:
         databases += ((facts_path, "facts", COMPANY_FACTS_SCHEMA),)
     for database_path, database_role, schema in databases:
         if cancel_requested():
             raise _CompanyDatabaseAuditBudgetExceeded("company_database_audit_budget_exhausted")
-        with SqliteSession(database_path, SqliteConnectionOptions(read_only=True, timeout_seconds=5),
+        with SQLiteSession(database_path, SQLiteConnectionOptions(read_only=True, timeout_seconds=5),
             cancel_requested=cancel_requested, sqlite_policy=sqlite_policy) as connection:
             try:
-                EnsureSqliteSchema(connection, schema, exact=True)
+                EnsureSQLiteSchema(connection, schema, exact=True)
             except sqlite3.DatabaseError as exc:
                 if str(exc) != "sqlite_schema_unsupported":
                     raise
@@ -315,12 +315,12 @@ def _audit_company_database(
         maximum_document_bytes=configuration.extended_document_limits.max_bytes,
     )
     with (
-        SqliteSession(
+        SQLiteSession(
             path,
-            SqliteConnectionOptions(read_only=True, timeout_seconds=5),
+            SQLiteConnectionOptions(read_only=True, timeout_seconds=5),
             cancel_requested=cancel_requested, sqlite_policy=sqlite_policy,
         ) as connection,
-        SqliteTransaction(connection),
+        SQLiteTransaction(connection),
         ExitStack() as publication_scope,
     ):
         page_size = connection.run("PRAGMA page_size").require_one()[0]
@@ -381,11 +381,11 @@ def _audit_company_database(
             })
         unused: frozenset[int] = frozenset()
         if facts_path is not None and facts_path.exists() and event_policy is not None:
-            facts_connection = publication_scope.enter_context(SqliteSession(
-                facts_path, SqliteConnectionOptions(read_only=True, timeout_seconds=5),
+            facts_connection = publication_scope.enter_context(SQLiteSession(
+                facts_path, SQLiteConnectionOptions(read_only=True, timeout_seconds=5),
                 cancel_requested=cancel_requested, sqlite_policy=sqlite_policy,
             ))
-            publication_scope.enter_context(SqliteTransaction(facts_connection))
+            publication_scope.enter_context(SQLiteTransaction(facts_connection))
             codes = tuple(row[0] for row in connection.run("SELECT code FROM company_population ORDER BY code"))
             unused = ReadUnusedCompanyFinancialInputs(
                 connection,
@@ -468,10 +468,10 @@ def _audit_company_database(
     failure_receipts: list[dict[str, object]] = []
     failure_objects: dict[str, object] = {"available": False}
     if facts_path is not None and facts_path.exists():
-        with SqliteSession(
-            facts_path, SqliteConnectionOptions(read_only=True, timeout_seconds=5),
+        with SQLiteSession(
+            facts_path, SQLiteConnectionOptions(read_only=True, timeout_seconds=5),
             cancel_requested=cancel_requested, sqlite_policy=sqlite_policy,
-        ) as connection, SqliteTransaction(connection):
+        ) as connection, SQLiteTransaction(connection):
             formal = {
                 "available": True,
                 "database_bytes": facts_path.stat().st_size,

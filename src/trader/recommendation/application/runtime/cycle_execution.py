@@ -4,7 +4,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from trader.infra.sqlite_observation import IndependentSqliteWork
+from trader.infra.sqlite_observation import IndependentSQLiteWork
 
 from trader.recommendation.application.pipeline.freeze_publish.current_publisher import (
     PreparedCurrentPair,
@@ -97,7 +97,7 @@ class RecommendationCycleExecutor:
         except StaleSessionError:
             return
         finally:
-            self._dependencies.data.release_scoring_input(request)
+            self._dependencies.market_refresh.release_scoring_input(request)
 
     def execute_round_pair(
         self,
@@ -115,7 +115,7 @@ class RecommendationCycleExecutor:
                 pass
             started_at = time.perf_counter()
             try:
-                input_failures = self._dependencies.data.refresh_round_heads(scored)
+                input_failures = self._dependencies.market_refresh.refresh_round_heads(scored)
             except DataRefreshUnavailableError as exc:
                 self._hooks.failure("refresh", FailureCode(exc, "refresh_unavailable"), None)
                 return
@@ -176,13 +176,13 @@ class RecommendationCycleExecutor:
                 if request.session is not None:
                     request.session.remember(local.version)
                 self._hooks.batch_published(event, local)
-                with IndependentSqliteWork():
+                with IndependentSQLiteWork():
                     self._continue_after_local_publish(request, local, self._hooks.local_lane(request.strategy))
         except StaleSessionError:
             return
         finally:
             for request in scored:
-                self._dependencies.data.release_scoring_input(request)
+                self._dependencies.market_refresh.release_scoring_input(request)
 
     def _prepare_round_head(self, request: CycleRequest) -> _PreparedHeadCycle | ScoredHeadGap:
         try:
@@ -307,7 +307,7 @@ class RecommendationCycleExecutor:
 
     def _refresh_data(self, request: CycleRequest) -> bool:
         try:
-            self._dependencies.data.refresh(request)
+            self._dependencies.market_refresh.refresh(request)
         except DataRefreshUnavailableError as exc:
             with SessionGuard(request.session):
                 self._hooks.failure("refresh", FailureCode(exc, "refresh_unavailable"), request.strategy)

@@ -18,7 +18,7 @@ from trader.download.infra.company_fact_rows import ReadCompanyFactRows
 from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity
 from trader.download.infra.company_field_publication import PrepareCompanyFieldResults, CompanyFieldProofRulesHash
 from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
 
 
 _AT = fixtures.NOW
@@ -92,7 +92,7 @@ def test_formal_company_totals_separate_verified_no_event_from_missing_coverage(
 
 
 def _identity(index):
-    with SqliteSession(index.facts_path, SqliteConnectionOptions(read_only=True)) as connection:
+    with SQLiteSession(index.facts_path, SQLiteConnectionOptions(read_only=True)) as connection:
         return ReadCompanyPublicationIdentity(connection)
 
 
@@ -122,7 +122,7 @@ def test_formal_event_value_absence_is_independent_of_pending_proof_status(tmp_p
 
 
 def _receipts(index, *, ordinary_only=False):
-    with SqliteSession(index.facts_path, SqliteConnectionOptions(read_only=True)) as connection:
+    with SQLiteSession(index.facts_path, SQLiteConnectionOptions(read_only=True)) as connection:
         return tuple(tuple(row) for row in connection.run(
             "SELECT * FROM company_input_receipt "
             + ("WHERE outcome='valid' " if ordinary_only else "")
@@ -131,7 +131,7 @@ def _receipts(index, *, ordinary_only=False):
 
 
 def _logical_state(index):
-    with SqliteSession(index.facts_path, SqliteConnectionOptions(read_only=True)) as connection:
+    with SQLiteSession(index.facts_path, SQLiteConnectionOptions(read_only=True)) as connection:
         return (
             ReadCompanyPublicationIdentity(connection),
             ReadCompanyFactRows(connection, ("600001",)),
@@ -143,8 +143,8 @@ def _logical_state(index):
 
 
 def _prepare(index, facts, documents):
-    with SqliteSession(index.path, SqliteConnectionOptions(read_only=True)) as collected, SqliteSession(
-        index.facts_path, SqliteConnectionOptions(read_only=True),
+    with SQLiteSession(index.path, SQLiteConnectionOptions(read_only=True)) as collected, SQLiteSession(
+        index.facts_path, SQLiteConnectionOptions(read_only=True),
     ) as formal:
         return PrepareCompanyFieldResults(
             collected,
@@ -180,8 +180,8 @@ def test_actual_rule_content_change_reproves_old_named_proofs_and_attempts_befor
         reads.append(digest)
         return files.read(digest)
 
-    with SqliteSession(index.path, SqliteConnectionOptions(read_only=True)) as collected, SqliteSession(
-        index.facts_path, SqliteConnectionOptions(read_only=True),
+    with SQLiteSession(index.path, SQLiteConnectionOptions(read_only=True)) as collected, SQLiteSession(
+        index.facts_path, SQLiteConnectionOptions(read_only=True),
     ) as formal:
         prepared = PrepareCompanyFieldResults(collected, formal, before, (), observed_at=_AT,
             extraction_hash=_identity(index).extraction_hash, event_policy=CompanyEventPolicyFixture(),
@@ -229,8 +229,8 @@ def test_reduction_fields_publish_with_risk_facts_and_reuse_without_reading_body
     def unexpected_read(_digest):
         raise AssertionError("unchanged field proofs must not read the full body again")
 
-    with SqliteSession(index.path, SqliteConnectionOptions(read_only=True)) as collected, SqliteSession(
-        index.facts_path, SqliteConnectionOptions(read_only=True),
+    with SQLiteSession(index.path, SQLiteConnectionOptions(read_only=True)) as collected, SQLiteSession(
+        index.facts_path, SQLiteConnectionOptions(read_only=True),
     ) as formal:
         publication = PrepareCompanyFieldResults(
             collected, formal, before[0], (), observed_at=_AT,
@@ -252,7 +252,7 @@ def test_cached_verified_fields_require_the_exact_current_valid_receipt(tmp_path
     facts, = reader.read(document.disclosure.codes)
     before = reader.read_fields(document.disclosure.codes).results
     assert before and all(item.state == "verified" for item in before)
-    with SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.facts_path) as formal:
         if mismatch == "missing":
             formal.run("DELETE FROM company_input_receipt WHERE source_key=? AND outcome='valid'", (document.disclosure.identity,))
         else:
@@ -331,13 +331,13 @@ def test_increase_latest_same_body_recheck_publishes_measurement_without_new_val
     index.publish(("600001",), _AT)
     before = _reader(index).read(("600001",))[0].positive_events[0]
     # An isolated prior derivation had accepted the document without its ratio.
-    with SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.facts_path) as formal:
         formal.run("UPDATE company_positive_event SET actual_pct=NULL,level=0")
         formal.run("DELETE FROM company_field_evidence")
         formal.run("UPDATE company_field_result SET state='verification_required',reason='measurement_missing'")
         formal.run("DELETE FROM company_input_receipt WHERE outcome<>'valid'")
     CompanyDocumentFilesFixture(tmp_path / "text").write(text)
-    with SqliteSession(index.path) as collected:
+    with SQLiteSession(index.path) as collected:
         collected.run("UPDATE disclosures SET body_retained=1 WHERE source_key='increase-proof'")
     valid = _receipts(index, ordinary_only=True)
     index.prepare_and_publish(("600001",), _AT)
@@ -412,7 +412,7 @@ def _unproved_publication(tmp_path):
             _AT,
         ),),
     )
-    with SqliteSession(index.facts_path, SqliteConnectionOptions(read_only=True)) as formal:
+    with SQLiteSession(index.facts_path, SQLiteConnectionOptions(read_only=True)) as formal:
         assert {item.state for item in ReadCompanyFieldResults(formal, (facts.code,))} == {"present_unverified"}
     with pytest.raises(ValueError, match="company_field_rules_unreproved"):
         _reader(index).read_fields((facts.code,))

@@ -17,7 +17,7 @@ from tests.helpers.download.company.financial_admission import (
 )
 from tests.helpers.download.company.company_financial_report import AT, ReportDocument
 from tests.helpers.download.configuration import CompanyEventPolicyFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.company_evidence import CompanyEvidenceInput
 from trader.download.domain.company_events import CompanyDataState
 from trader.download.domain.company_facts import CompileCompanyFacts
@@ -43,7 +43,7 @@ from trader.download.infra.company_financial_observations import WriteCompanyFin
 from trader.download.infra.company_evidence_adoption import ProjectCompanyEvidenceAdoptions, ReadCompanyEvidenceAdoptionWitnesses
 from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
 from trader.download.infra.company_source_schema import COMPANY_SOURCE_SCHEMA
-from trader.infra.sqlite_connection import EnsureSqliteSchema, SqliteConnectionOptions, SqliteSession
+from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteConnectionOptions, SQLiteSession
 
 @pytest.mark.parametrize(("title", "period", "matches"), (
     ("发行人2026年一季度报告", date(2026, 3, 31), True),
@@ -123,8 +123,8 @@ def test_closed_window_and_issuer_correction_confirms_exact_original_without_ext
     supplier = AdmissionObservation()
     cutoff = ADMISSION_CUTOFF + timedelta(days=3)
     bodies = {}
-    with SqliteSession(tmp_path / "sources.sqlite3", sqlite_policy=SqlitePolicyFixture()) as collected:
-        EnsureSqliteSchema(collected, COMPANY_SOURCE_SCHEMA, allow_create=True, exact=True)
+    with SQLiteSession(tmp_path / "sources.sqlite3", sqlite_policy=SQLitePolicyFixture()) as collected:
+        EnsureSQLiteSchema(collected, COMPANY_SOURCE_SCHEMA, allow_create=True, exact=True)
         for index, body, title, stamp in (
             (1, original_body, "2026年第三季度报告", AT),
             (2, correction_body, "2026年第三季度报告的更正公告", ADMISSION_CUTOFF),
@@ -145,7 +145,7 @@ def test_closed_window_and_issuer_correction_confirms_exact_original_without_ext
         assert proof.report.parent_net_profit == -170 and proof.revision.confirmation.identity == "issuer-2"
         adopted_at = cutoff + timedelta(days=2)
         events = CompanyEventPolicyFixture()
-        writer = SQLiteCompanyFactsIndex(tmp_path / "formal.sqlite3", event_policy=events, sqlite_policy=SqlitePolicyFixture(),
+        writer = SQLiteCompanyFactsIndex(tmp_path / "formal.sqlite3", event_policy=events, sqlite_policy=SQLitePolicyFixture(),
                                          adoption_clock=lambda: adopted_at)
         writer.initialize()
         receipts = CompanyFinancialAdmissionReceipts(proof, extraction_hash=writer.extraction_hash, published_at=cutoff)
@@ -159,7 +159,7 @@ def test_closed_window_and_issuer_correction_confirms_exact_original_without_ext
         commit = CompanyNormalizationCommit("9"*64, b"g"*32)
         writer.publish((), {}, parent, cutoff, receipts=receipts, normalization=commit)
         WriteCompanyFinancialObservations(collected, (supplier,))
-        with SqliteSession(writer.path, SqliteConnectionOptions(read_only=True), sqlite_policy=SqlitePolicyFixture()) as formal:
+        with SQLiteSession(writer.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=SQLitePolicyFixture()) as formal:
             witness, = ReadCompanyEvidenceAdoptionWitnesses(formal)
             assert witness.published_at == adopted_at
             projected, = ProjectCompanyEvidenceAdoptions(formal, (fact,), writer.extraction_hash)
@@ -242,8 +242,8 @@ def test_extraction_qualified_issuer_body_requires_closed_directory_and_no_corre
     body_hash = hashlib.sha256(ORIGINAL_REPORT.encode()).digest()
     revision = CompanyFinancialRevisionProof(original, REPORT_PERIOD, REPORT_PERIOD, ADMISSION_CUTOFF, supplier.record_hash, b"a" * 32)
     args = (original.source, original.identity, original.kind, original.title, AT.isoformat(), original.url, original.digest, body_hash)
-    with SqliteSession(tmp_path / "collection.sqlite3", sqlite_policy=SqlitePolicyFixture()) as collected:
-        EnsureSqliteSchema(collected, COMPANY_SOURCE_SCHEMA, allow_create=True, exact=True)
+    with SQLiteSession(tmp_path / "collection.sqlite3", sqlite_policy=SQLitePolicyFixture()) as collected:
+        EnsureSQLiteSchema(collected, COMPANY_SOURCE_SCHEMA, allow_create=True, exact=True)
         collected.run("INSERT INTO disclosures VALUES (1,?,?,?,?,?,?,?,?,1,1)", args)
         collected.run("INSERT INTO disclosure_codes VALUES ('600001',1)")
         collected.run("INSERT INTO document_extractions VALUES (1,?,?,'text','pdftotext',NULL,?)", (original.digest, b"p" * 32, AT.isoformat()))
@@ -290,7 +290,7 @@ def test_published_issuer_receipt_traces_filled_value_at_official_time(tmp_path)
                       latest_financial=previous, published_at=original.published_at)
     admitted = ApplyCompanyFinancialAdmission(initial, proof, ADMISSION_CUTOFF)
     assert admitted.latest_financial.book_value_per_share == 10.0
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     events = CompanyEventPolicyFixture()
     writer = SQLiteCompanyFactsIndex(tmp_path / "formal.sqlite3", event_policy=events, sqlite_policy=policy)
     writer.initialize()
@@ -300,10 +300,10 @@ def test_published_issuer_receipt_traces_filled_value_at_official_time(tmp_path)
     raw_path = tmp_path / "collection.sqlite3"
     payload_hash = b"p" * 32
     with (
-        SqliteSession(raw_path, sqlite_policy=policy) as raw,
-        SqliteSession(writer.path, SqliteConnectionOptions(read_only=True), sqlite_policy=policy) as formal,
+        SQLiteSession(raw_path, sqlite_policy=policy) as raw,
+        SQLiteSession(writer.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=policy) as formal,
     ):
-        EnsureSqliteSchema(raw, COMPANY_SOURCE_SCHEMA, allow_create=True, exact=True)
+        EnsureSQLiteSchema(raw, COMPANY_SOURCE_SCHEMA, allow_create=True, exact=True)
         raw.run("INSERT INTO disclosures VALUES (1,?,?,?,?,?,?,?,?,1,1)", (
             original.source, original.identity, original.kind, original.title, original.published_at.isoformat(),
             original.url, original.digest, body_hash,

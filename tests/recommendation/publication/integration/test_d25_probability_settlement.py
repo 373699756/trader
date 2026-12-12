@@ -16,11 +16,11 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
 from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
 from tests.helpers.recommendation.publication.freeze_identity import NOW, BuildScoredFreeze
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 
 def test_frozen_d25_target_settles_without_any_benchmark_rows(tmp_path):
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=policy)
     records.initialize()
     target = PredictionTarget(Strategy.D25, 100)

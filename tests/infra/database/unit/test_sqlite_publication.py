@@ -6,13 +6,13 @@ import json
 
 import pytest
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.infra import sqlite_publication as module
-from trader.infra.sqlite_connection import SqliteConnection, SqliteConnectionOptions, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 
 
 def _create(path: Path) -> None:
-    with SqliteSession(path, sqlite_policy=SqlitePolicyFixture()) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path, sqlite_policy=SQLitePolicyFixture()) as connection, SQLiteTransaction(connection):
         connection.run("CREATE TABLE prices(code TEXT PRIMARY KEY,price REAL)")
         connection.run("INSERT INTO prices VALUES('600001',10)")
         connection.run("PRAGMA user_version=2")
@@ -22,7 +22,7 @@ def test_publication_and_load_never_scan_business_rows(tmp_path, monkeypatch):
     path = tmp_path / "prices.sqlite3"
     _create(path)
     statements = []
-    run = SqliteConnection.run
+    run = SQLiteConnection.run
 
     def tracked(connection, sql, parameters=()):
         statements.append(sql)
@@ -30,9 +30,9 @@ def test_publication_and_load_never_scan_business_rows(tmp_path, monkeypatch):
         assert "integrity_check" not in sql.lower() and "quick_check" not in sql.lower()
         return run(connection, sql, parameters)
 
-    monkeypatch.setattr(SqliteConnection, "run", tracked)
-    published = module.PublishSqliteFile(path, sqlite_policy=SqlitePolicyFixture())
-    loaded = module.VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture())
+    monkeypatch.setattr(SQLiteConnection, "run", tracked)
+    published = module.PublishSQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
+    loaded = module.VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
     assert loaded.fingerprint == published
     assert statements and all("sqlite_master" in statement for statement in statements)
 
@@ -40,72 +40,72 @@ def test_publication_and_load_never_scan_business_rows(tmp_path, monkeypatch):
 def test_file_tampering_invalidates_previous_verification(tmp_path):
     path = tmp_path / "prices.sqlite3"
     _create(path)
-    module.PublishSqliteFile(path, sqlite_policy=SqlitePolicyFixture())
-    previous = module.VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture())
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    module.PublishSQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
+    previous = module.VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE prices SET price=11")
     with pytest.raises(module.SqlitePublicationError, match="checksum_mismatch"):
-        module.VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture(), previous=previous)
-    module.PublishSqliteFile(path, sqlite_policy=SqlitePolicyFixture())
-    assert module.VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture()).fingerprint != previous.fingerprint
+        module.VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture(), previous=previous)
+    module.PublishSQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
+    assert module.VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture()).fingerprint != previous.fingerprint
 
 
 def test_receipts_require_current_fields_and_correct_content_digest(tmp_path):
     path = tmp_path / "prices.sqlite3"
     _create(path)
-    fingerprint = module.PublishSqliteFile(path, sqlite_policy=SqlitePolicyFixture())
+    fingerprint = module.PublishSQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
     receipt = Path(f"{path}.sha256")
     payload = json.loads(receipt.read_text())
     assert "schema_version" not in payload
     payload["schema_version"] = 999
     receipt.write_text(json.dumps(payload))
     with pytest.raises(module.SqlitePublicationError, match="receipt_invalid"):
-        module.VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture())
+        module.VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
     payload.pop("schema_version")
     receipt.write_text(json.dumps(payload))
-    assert module.VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture()).fingerprint == fingerprint
+    assert module.VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture()).fingerprint == fingerprint
     payload["database_sha256"] = "0" * 64
     receipt.write_text(json.dumps(payload))
     with pytest.raises(module.SqlitePublicationError, match="checksum_mismatch"):
-        module.VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture())
+        module.VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
 
 
 def test_unchanged_load_uses_caller_owned_verification(tmp_path, monkeypatch):
     path = tmp_path / "prices.sqlite3"
     _create(path)
-    module.PublishSqliteFile(path, sqlite_policy=SqlitePolicyFixture())
-    previous = module.VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture())
+    module.PublishSQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
+    previous = module.VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
 
     def forbidden(*args):
         raise AssertionError("unchanged file must not be hashed again")
 
     monkeypatch.setattr(module, "_digest", forbidden)
-    assert module.VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture(), previous=previous) is previous
+    assert module.VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture(), previous=previous) is previous
 
 
 def test_wal_changes_are_checked_even_when_main_file_is_unchanged(tmp_path):
     path = tmp_path / "prices.sqlite3"
-    with SqliteSession(path, SqliteConnectionOptions(journal_mode="WAL")) as writer:
-        with SqliteTransaction(writer):
+    with SQLiteSession(path, SQLiteConnectionOptions(journal_mode="WAL")) as writer:
+        with SQLiteTransaction(writer):
             writer.run("CREATE TABLE prices(price REAL)")
             writer.run("INSERT INTO prices VALUES(10)")
             writer.run("PRAGMA user_version=2")
         main_bytes = path.read_bytes()
-        module.PublishSqliteFile(path, sqlite_policy=SqlitePolicyFixture())
-        previous = module.VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture())
+        module.PublishSQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
+        previous = module.VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
         assert previous.fingerprint.wal_size > 0
-        with SqliteTransaction(writer):
+        with SQLiteTransaction(writer):
             writer.run("UPDATE prices SET price=11")
         assert path.read_bytes() == main_bytes
         with pytest.raises(module.SqlitePublicationError, match="checksum_mismatch"):
-            module.VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture(), previous=previous)
+            module.VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture(), previous=previous)
 
 
 def test_rewritten_receipt_is_checked_without_rehashing_unchanged_database(tmp_path, monkeypatch):
     path = tmp_path / "prices.sqlite3"
     _create(path)
-    module.PublishSqliteFile(path, sqlite_policy=SqlitePolicyFixture())
-    previous = module.VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture())
+    module.PublishSQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
+    previous = module.VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
     receipt = Path(str(path) + ".sha256")
     receipt.write_bytes(receipt.read_bytes())
 
@@ -113,25 +113,25 @@ def test_rewritten_receipt_is_checked_without_rehashing_unchanged_database(tmp_p
         pytest.fail("a receipt-only change must not reread the database body")
 
     monkeypatch.setattr(module, "_digest", forbidden)
-    assert module.VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture(), previous=previous).fingerprint == previous.fingerprint
+    assert module.VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture(), previous=previous).fingerprint == previous.fingerprint
     payload = json.loads(receipt.read_text())
     payload["database_sha256"] = "0" * 64
     receipt.write_text(json.dumps(payload))
     with pytest.raises(module.SqlitePublicationError, match="checksum_mismatch"):
-        module.VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture(), previous=previous)
+        module.VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture(), previous=previous)
 
 
 def test_wal_only_change_hashes_only_the_changed_wal(tmp_path, monkeypatch):
     path = tmp_path / "prices.sqlite3"
-    with SqliteSession(path, SqliteConnectionOptions(journal_mode="WAL")) as writer:
-        with SqliteTransaction(writer):
+    with SQLiteSession(path, SQLiteConnectionOptions(journal_mode="WAL")) as writer:
+        with SQLiteTransaction(writer):
             writer.run("CREATE TABLE prices(price REAL)")
             writer.run("INSERT INTO prices VALUES(10)")
-        module.PublishSqliteFile(path, sqlite_policy=SqlitePolicyFixture())
-        previous = module.VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture(), file_only=True)
-        with SqliteTransaction(writer):
+        module.PublishSQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
+        previous = module.VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture(), file_only=True)
+        with SQLiteTransaction(writer):
             writer.run("UPDATE prices SET price=11")
-        module.PublishSqliteFile(path, sqlite_policy=SqlitePolicyFixture())
+        module.PublishSQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
         original = module._digest
         calls = []
 
@@ -140,7 +140,7 @@ def test_wal_only_change_hashes_only_the_changed_wal(tmp_path, monkeypatch):
             return original(source, size, check)
 
         monkeypatch.setattr(module, "_digest", tracked)
-        module.VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture(), previous=previous, file_only=True)
+        module.VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture(), previous=previous, file_only=True)
         assert calls == [Path(str(path) + "-wal")]
 
 
@@ -148,27 +148,27 @@ def test_incomplete_or_cancelled_publication_never_creates_a_receipt(tmp_path):
     path = tmp_path / "prices.sqlite3"
     _create(path)
     with pytest.raises(module.SqlitePublicationError, match="file_missing"):
-        module.VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture())
+        module.VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
 
     def cancelled():
         raise InterruptedError("cancelled")
 
     with pytest.raises(InterruptedError):
-        module.PublishSqliteFile(path, sqlite_policy=SqlitePolicyFixture(), check=cancelled)
+        module.PublishSQLiteFile(path, sqlite_policy=SQLitePolicyFixture(), check=cancelled)
     assert not Path(f"{path}.sha256").exists()
 
 
 def test_non_sqlite_replacement_reports_publication_error_with_cause(tmp_path):
     path = tmp_path / "prices.sqlite3"
     _create(path)
-    module.PublishSqliteFile(path, sqlite_policy=SqlitePolicyFixture())
-    previous = module.VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture())
+    module.PublishSQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
+    previous = module.VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
     replacement = path.with_suffix(".replacement")
     replacement.write_bytes(b"x" * path.stat().st_size)
     replacement.replace(path)
 
     with pytest.raises(module.SqlitePublicationError, match="database_unreadable") as raised:
-        module.VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture(), previous=previous)
+        module.VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture(), previous=previous)
 
     assert isinstance(raised.value.__cause__, sqlite3.DatabaseError)
 
@@ -176,14 +176,14 @@ def test_non_sqlite_replacement_reports_publication_error_with_cause(tmp_path):
 def test_file_only_verification_reuses_receipt_owner_without_opening_sqlite(tmp_path, monkeypatch):
     path = tmp_path / "prices.sqlite3"
     _create(path)
-    published = module.PublishSqliteFile(path, sqlite_policy=SqlitePolicyFixture())
+    published = module.PublishSQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
     before = path.read_bytes()
 
     def forbidden(*_arguments, **_keywords):
         pytest.fail("file-only verification must not open SQLite or create WAL/SHM")
 
-    monkeypatch.setattr(module, "OpenSqliteConnection", forbidden)
-    verified = module.VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture(), file_only=True)
+    monkeypatch.setattr(module, "OpenSQLiteConnection", forbidden)
+    verified = module.VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture(), file_only=True)
     assert verified.fingerprint == published and verified.sqlite_readability_verified is False
     assert path.read_bytes() == before
     receipt = Path(str(path) + ".sha256")
@@ -191,15 +191,15 @@ def test_file_only_verification_reuses_receipt_owner_without_opening_sqlite(tmp_
     payload["database_sha256"] = "0" * 64
     receipt.write_text(json.dumps(payload))
     with pytest.raises(module.SqlitePublicationError, match="checksum_mismatch"):
-        module.VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture(), file_only=True)
+        module.VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture(), file_only=True)
 
 
 def test_file_only_memo_cannot_skip_default_sqlite_readability_check(tmp_path, monkeypatch):
     path = tmp_path / "prices.sqlite3"
     _create(path)
-    module.PublishSqliteFile(path, sqlite_policy=SqlitePolicyFixture())
-    previous = module.VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture(), file_only=True)
-    original = module.OpenSqliteConnection
+    module.PublishSQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
+    previous = module.VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture(), file_only=True)
+    original = module.OpenSQLiteConnection
     calls = 0
 
     def tracked(*arguments, **keywords):
@@ -207,7 +207,7 @@ def test_file_only_memo_cannot_skip_default_sqlite_readability_check(tmp_path, m
         calls += 1
         return original(*arguments, **keywords)
 
-    monkeypatch.setattr(module, "OpenSqliteConnection", tracked)
-    verified = module.VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture(), previous=previous)
+    monkeypatch.setattr(module, "OpenSQLiteConnection", tracked)
+    verified = module.VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture(), previous=previous)
     assert calls == 1 and verified.sqlite_readability_verified is True
     assert verified.fingerprint == previous.fingerprint

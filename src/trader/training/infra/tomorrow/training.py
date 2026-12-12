@@ -25,7 +25,7 @@ from trader.download.infra.history_snapshot_inspection import (
     HistorySnapshotInspectionError, LoadPublishedHistorySnapshot, PublishedHistoryLoader, PublishedHistorySnapshot,
 )
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader, HistorySnapshotReadError
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.serialization.canonical import ContentHash
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.market.tomorrow_probability import (
@@ -185,7 +185,7 @@ class TomorrowHistoryInput:
 
 
 def OpenTomorrowHistoryInput(
-    root: Path, *, sqlite_policy: SqliteIoPolicy, load_snapshot: PublishedHistoryLoader = LoadPublishedHistorySnapshot,
+    root: Path, *, sqlite_policy: SQLiteIoPolicy, load_snapshot: PublishedHistoryLoader = LoadPublishedHistorySnapshot,
 ) -> TomorrowHistoryInput:
     try:
         state = load_snapshot(root, sqlite_policy=sqlite_policy)

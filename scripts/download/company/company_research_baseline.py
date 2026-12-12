@@ -19,12 +19,12 @@ from trader.download.infra.company_normalized_index import CompanyNormalizationB
 from trader.download.infra.company_evidence_adoption import ProjectCompanyEvidenceAdoptions, ReadCompanyEvidenceAdoptionWitnesses
 from trader.download.infra.company_document_link_rows import ReadCompanyDocumentLinks
 from trader.download.infra.company_sync_preparation import PrepareCompanyIssuerInputs
-from trader.infra.sqlite_connection import SqliteConnection, SqliteConnectionOptions, SqliteSession, SqliteTransaction
-from trader.infra.sqlite_policy import SqliteIoPolicy
-from trader.infra.sqlite_publication import VerifySqliteFile
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_publication import VerifySQLiteFile
 
 
-def ReadCompanyResearchIdentity(connection: SqliteConnection) -> CompanyPublicationIdentity:
+def ReadCompanyResearchIdentity(connection: SQLiteConnection) -> CompanyPublicationIdentity:
     row = connection.run("SELECT content_hash,extraction_hash,published_at FROM company_publication WHERE singleton=1").require_one()
     if not isinstance(row[0], bytes) or not isinstance(row[1], bytes) or len(row[0]) != 32 or len(row[1]) != 32:
         raise ValueError("company_normalized_replay_source_identity_invalid")
@@ -45,13 +45,13 @@ def ReadCompanyResearchBaseline(
     documents: CompanyDocumentFiles,
     *,
     event_policy: CompanyEventPolicy,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     check: Callable[[], None],
     cancel_requested: Callable[[], bool],
     document_overlays: tuple[CompanyDocumentFiles, ...] = (),
     cutoff: datetime | None = None,
 ) -> CompanyResearchBaseline:
-    VerifySqliteFile(facts_path, sqlite_policy=sqlite_policy, check=check, file_only=True)
+    VerifySQLiteFile(facts_path, sqlite_policy=sqlite_policy, check=check, file_only=True)
     material_reads = 0
 
     def read_document(digest: bytes) -> str:
@@ -64,11 +64,11 @@ def ReadCompanyResearchBaseline(
                 continue
         raise FileNotFoundError("company_research_original_text_missing")
 
-    options = SqliteConnectionOptions(read_only=True)
+    options = SQLiteConnectionOptions(read_only=True)
     with (
-        SqliteSession(collection_path, options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as raw,
-        SqliteSession(facts_path, options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as formal,
-        SqliteTransaction(raw), SqliteTransaction(formal),
+        SQLiteSession(collection_path, options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as raw,
+        SQLiteSession(facts_path, options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as formal,
+        SQLiteTransaction(raw), SQLiteTransaction(formal),
     ):
         original_identity = ReadCompanyResearchIdentity(formal)
         codes = tuple(row[0] for row in formal.run("SELECT code FROM company_facts ORDER BY code"))

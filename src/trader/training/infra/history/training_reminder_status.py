@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 from datetime import datetime
 from pathlib import Path
@@ -16,7 +16,7 @@ from trader.training.infra.history.training_maintenance_index import TrainingMai
 
 
 def ReadTrainingReminderStatus(
-    history_root: Path, observed_at: datetime, *, maintenance_path: Path, sqlite_policy: SqliteIoPolicy,
+    history_root: Path, observed_at: datetime, *, maintenance_path: Path, sqlite_policy: SQLiteIoPolicy,
 ) -> TrainingReminderStatus:
     publication = HistoryControlIndex(history_root / "catalog.sqlite3", sqlite_policy=sqlite_policy)
     try:

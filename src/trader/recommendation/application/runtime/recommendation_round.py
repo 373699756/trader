@@ -10,7 +10,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
 
-from trader.infra.sqlite_observation import SqliteActivity, SqliteObservation
+from trader.infra.sqlite_observation import SQLiteActivity, SQLiteObservation
 from trader.recommendation.application.pipeline.freeze_publish.current_publisher import (
     PreparedCurrentPair,
     PublishCurrentBatch,
@@ -46,7 +46,7 @@ class RecommendationRoundStatus:
     pending_profiles: tuple[str, ...]
     running_profiles: tuple[str, ...]
     staged_profiles: tuple[str, ...]
-    database: SqliteActivity
+    database: SQLiteActivity
 
 
 class RecommendationRounds:
@@ -84,7 +84,7 @@ class RecommendationRounds:
         self._inputs_pending = False
         self._scoring_inputs_changed = False
         self._inputs: RoundInputs | None = None
-        self._observation = SqliteObservation()
+        self._observation = SQLiteObservation()
         self._round_profiles: tuple[str, ...] = ()
         self._outcome = "running"
         self._revoked_at: float | None = None
@@ -126,7 +126,7 @@ class RecommendationRounds:
                 )
                 self._pending = set(self._profiles)
                 self._round_profiles = tuple(self._profiles)
-                self._observation = SqliteObservation(on_drained=self._workers_drained)
+                self._observation = SQLiteObservation(on_drained=self._workers_drained)
                 self._outcome = "running"
                 self._revoked_at = None
                 self._cancelled = False

@@ -19,8 +19,8 @@ from trader.download.domain.published_history import PublishedHistoryWindow
 from trader.download.infra.history_prices import HistoryPricePartition
 from trader.download.infra.published_history_codec import DecodePublishedHistoryCellPayload
 from trader.infra.sqlite_codec import DecodeDate
-from trader.infra.sqlite_connection import SqliteConnection, SqliteConnectionOptions, SqliteSession, SqliteTransaction
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
 
@@ -40,11 +40,11 @@ def _source_stats(paths: tuple[Path, ...]) -> tuple[tuple[int, int, int, int] | 
     return tuple(result)
 
 
-def _snapshot_options(path: Path) -> SqliteConnectionOptions:
+def _snapshot_options(path: Path) -> SQLiteConnectionOptions:
     wal = Path(str(path) + "-wal")
     # A stopped writer's empty/absent WAL needs no shared-memory sidecars.
     # A nonempty WAL must remain visible to SQLite's read-only backup.
-    return SqliteConnectionOptions(read_only=True, immutable=not wal.exists() or wal.stat().st_size == 0)
+    return SQLiteConnectionOptions(read_only=True, immutable=not wal.exists() or wal.stat().st_size == 0)
 
 
 def _profile_repair_year(
@@ -53,7 +53,7 @@ def _profile_repair_year(
     year: int,
     code: str,
     *,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
 ) -> dict[str, object]:
     from scripts.download.history.history_publication_measurement import HistoryPublicationMeasurement
     from scripts.infra.database.database_measurement import DatabaseMeasurement
@@ -70,7 +70,7 @@ def _profile_repair_year(
     catalog = root / "catalog.sqlite3"
     protected = (catalog, Path(str(catalog) + "-wal"), source, Path(str(source) + "-wal"))
     before = _source_stats(protected)
-    with SqliteSession(catalog, _snapshot_options(catalog), sqlite_policy=sqlite_policy) as connection:
+    with SQLiteSession(catalog, _snapshot_options(catalog), sqlite_policy=sqlite_policy) as connection:
         published = connection.run("SELECT MAX(sync_sequence) FROM published_snapshot").require_one()[0]
         rows = connection.run(
             "SELECT trade_date,sync_sequence,board,source,payload FROM price_replacement WHERE code=? ORDER BY trade_date LIMIT 2001",
@@ -113,16 +113,16 @@ def _profile_repair_year(
     try:
         with measurement.phase("source_backup", source.name):
             with (
-                SqliteSession(source, _snapshot_options(source), sqlite_policy=sqlite_policy) as original,
-                SqliteSession(target, sqlite_policy=sqlite_policy) as duplicate,
+                SQLiteSession(source, _snapshot_options(source), sqlite_policy=sqlite_policy) as original,
+                SQLiteSession(target, sqlite_policy=sqlite_policy) as duplicate,
             ):
                 original.backup_to(duplicate, deadline=monotonic() + 180.0, monotonic=monotonic)
         with DatabaseMeasurement(work, sample_wal=False) as database:
             with (
                 patch.object(HistoryPricePartition, "changed_revisions", changed_revisions),
                 patch.object(HistoryPricePartition, "_save_batch", measurement._timed("repair_write", HistoryPricePartition._save_batch)),
-                patch.object(SqliteTransaction, "commit", measurement._timed("repair_commit", SqliteTransaction.commit)),
-                patch.object(SqliteConnection, "close", measurement._timed("repair_close", SqliteConnection.close)),
+                patch.object(SQLiteTransaction, "commit", measurement._timed("repair_commit", SQLiteTransaction.commit)),
+                patch.object(SQLiteConnection, "close", measurement._timed("repair_close", SQLiteConnection.close)),
                 measurement.phase("repair_replace_total", source.name),
             ):
                 HistoryPricePartition(target, year, 1, sqlite_policy=sqlite_policy).replace_unpublished_code(revisions, sequence)
@@ -149,9 +149,9 @@ def Main() -> int:
     parser.add_argument("--repair-profile-year", type=int, required=True)
     parser.add_argument("--repair-profile-code", required=True)
     args = parser.parse_args()
-    from trader.bootstrap import BuildSqlitePolicy
+    from trader.bootstrap import BuildSQLitePolicy
     from trader.infra.settings import LoadRuntimeSettings
-    sqlite_policy = BuildSqlitePolicy(LoadRuntimeSettings(args.runtime_config))
+    sqlite_policy = BuildSQLitePolicy(LoadRuntimeSettings(args.runtime_config))
     EmitReport({ **_profile_repair_year(
         args.history_root, args.work_root, args.repair_profile_year, args.repair_profile_code,
         sqlite_policy=sqlite_policy,

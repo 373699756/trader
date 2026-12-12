@@ -10,7 +10,7 @@ import pytest
 from tests.helpers.recommendation.market_data import NOW
 from tests.helpers.recommendation.company_research import PublishedCompanyResearchFixture
 from trader.infra.settings.models import CompanyPreloadSettings
-from trader.infra.sqlite_connection import SqliteSession
+from trader.infra.sqlite_connection import SQLiteSession
 
 
 class _FailedReader:
@@ -23,7 +23,7 @@ class _FailedReader:
     def _fail(self):
         try:
             if self.failure == "native":
-                with SqliteSession(":memory:") as connection:
+                with SQLiteSession(":memory:") as connection:
                     connection.run("SELECT * FROM private_company_payload")
             else:
                 raise sqlite3.DatabaseError(self.failure)

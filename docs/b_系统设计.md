@@ -44,7 +44,7 @@ flowchart TD
 
 domain 不读配置、时间、网络、文件或数据库。application 依赖明确端口和真实类型，不导入本业务 infra、Flask 或其它业务实现。适配器不暗中创建客户端、连接池或线程池，由组合根注入并负责释放。`CreateApp()` 只组装应用，无线程、联网、建库、写文件副作用。
 
-无I/O的跨业务技术primitive按具名合同复用：SqliteActivity、SqliteObservation、IndependentSqliteWork只提供上下文内计数和独立工作隔离，不创建连接或执行SQL。应用层与全仓架构测试共用同一导入判定，观测模块也只开放这三个符号；sqlite_connection/session、业务adapter和隐藏I/O仍禁止，不通过扩大模块白名单授予数据库能力。
+无I/O的跨业务技术primitive按具名合同复用：SQLiteActivity、SQLiteObservation、IndependentSQLiteWork只提供上下文内计数和独立工作隔离，不创建连接或执行SQL。应用层与全仓架构测试共用同一导入判定，观测模块也只开放这三个符号；sqlite_connection/session、业务adapter和隐藏I/O仍禁止，不通过扩大模块白名单授予数据库能力。
 
 跨业务交接是有明确类型的不可变对象或已发布工件。JSON 只在配置、供应商解析、存储编码和公开投影边界出现，不用 `dict`、`Any`、反射或空对象掩盖内部合同。活动源码单文件最多1500行，按职责拆分。
 
@@ -225,7 +225,7 @@ flowchart TD
 | 公司正式事实 | company_published.sqlite3 → CompanyEvidenceReadPort/CompanyFacts → PublishedCompanyResearch内存投影 → A过滤/评分/风险 | 评分使用正式事实，保留未知状态及实际披露时点。见d5.4/5.9/5.10、c6/16.4。 |
 | 模型/样本 | 各策略和档位从训练样本产出 model.json 与 metadata.json，荐股按对应身份加载 | Tomorrow 四档按次日达标概率排序。D25 先检查预测净超额，V1/V5 按模型百分位，V2/V3 按已扣风险的本地分。样本、复用及工件字典见 e 第3、7章，选席与动作见 c 第7–12章 |
 | 实时报价/分钟 | A行情adapter → 不可变批次 → 特征/横截面/四档决策 → 只读快照/HTTP/SSE | 固定同轮输入，正常轮不访问业务数据库；Long独立、旧结果保留，不能拿启动查询替代运行轮观测；c1/4/13、b8 |
-| SQLite页缓存/mmap | 公共sqlite.json → SqliteIoPolicy → download/荐股已有连接边界；训练样本连接采用training.json.resources.samples的独立设置 | 技术primitive不成为第二业务owner；保留样本独立作用域，不把纯I/O参数写成模型语义；b7.2、e6.2 |
+| SQLite页缓存/mmap | 公共sqlite.json → SQLiteIoPolicy → download/荐股已有连接边界；训练样本连接采用training.json.resources.samples的独立设置 | 技术primitive不成为第二业务owner；保留样本独立作用域，不把纯I/O参数写成模型语义；b7.2、e6.2 |
 | 执行器/公司预载 | scheduler.json → ExecutionSettings/CompanyPreloadSettings → bootstrap显式创建/注入 → A执行器/共享预载 | 创建、启动、停止、等待见b3；默认容量和30秒/3次保留，生命周期回归见342；改值未签性能 |
 | 训练预约/批读/缓存 | training.json.resources → TrainingResourceSettings/TrainingSampleSettings → C训练组合根/fanout/全部样本读写者 | 每档有界队列、CPU/内存预约、取消清理见e6.2–6.4及7.2–7.3；已提交345资源接线，实测由C后台承接 |
 
@@ -245,7 +245,7 @@ flowchart TD
 
 `runtime.json.disk_medium` 选择本机存储策略。`sqlite.json.sqlite_policy.hdd/ssd` 各有连接超时、读窗、驱动批次和 checkpoint，随仓两组取值相同。`download.history.write_batches` 按介质分别配置。2026-11-05 的训练接续限定当次 HDD 机器，两台机器的样本、报告和待验项分别记录。核对一次实测时，同时查当次的配置值、用户确认的物理介质和检测结果，见 g 第4.5节。
 
-组合根`BuildSqlitePolicy`选择唯一不可变策略，显式配置优先，自动检测unknown使用HDD保守策略。下载、训练及荐股持久化adapter把同一个策略传到公共SQLite边界；只读HTTP/Web不自行选介质或打开业务数据库。`connection_timeout_seconds`进入连接超时，`read_window_rows`限制底层取行窗口，`transaction_batch_rows`限制一次驱动批量提交的行数，`checkpoint_mode`由显式checkpoint操作消费。驱动分批仍处于调用者原有事务内，不按每个小批次分别COMMIT。
+组合根`BuildSQLitePolicy`选择唯一不可变策略，显式配置优先，自动检测unknown使用HDD保守策略。下载、训练及荐股持久化adapter把同一个策略传到公共SQLite边界；只读HTTP/Web不自行选介质或打开业务数据库。`connection_timeout_seconds`进入连接超时，`read_window_rows`限制底层取行窗口，`transaction_batch_rows`限制一次驱动批量提交的行数，`checkpoint_mode`由显式checkpoint操作消费。驱动分批仍处于调用者原有事务内，不按每个小批次分别COMMIT。
 
 history另外通过`ChooseHistoryWriteTuning`选择业务writer的flush阈值：HDD首建8股/16384格，增量16股/8192格；SSD首建及增量16股/8192格，unknown按HDD。它与SQLite驱动批次是不同层的限制，不共享第二套默认值。策略和消费者证据及实测状态只记入g。
 

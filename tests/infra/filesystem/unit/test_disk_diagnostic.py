@@ -6,20 +6,20 @@ from pathlib import Path
 from scripts.core.projections import BuildReport
 from scripts.infra.disk import disk_profile
 from scripts.core.contracts import DiagnosticResult
-from scripts.infra.disk.disk_policy_audit import AuditSqlitePolicyConsumers
+from scripts.infra.disk.disk_policy_audit import AuditSQLitePolicyConsumers
 
 
 def test_policy_audit_reports_missing_and_unpacked_injection_without_touching_source(tmp_path):
     source = tmp_path / "src/trader/download/infra/example.py"
     source.parent.mkdir(parents=True)
     content = (
-        "from trader.infra.sqlite_connection import SqliteSession as Session\n"
+        "from trader.infra.sqlite_connection import SQLiteSession as Session\n"
         "Session(path, sqlite_policy=policy)\n"
-        "SqliteSession(path)\n"
-        "OpenSqliteConnection(path, **arguments)\n"
+        "SQLiteSession(path)\n"
+        "OpenSQLiteConnection(path, **arguments)\n"
     )
     source.write_text(content)
-    report = AuditSqlitePolicyConsumers(tmp_path)
+    report = AuditSQLitePolicyConsumers(tmp_path)
     assert report["connection_calls"] == 3
     assert report["explicit_policy_calls"] == 1
     assert report["missing_policy_calls"][0]["line"] == 3

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 
 class ResearchTraceCapacityError(RuntimeError):
@@ -41,7 +41,7 @@ class TracePhysicalBudget:
         if total + pending_bytes > self.total_bytes:
             raise ResearchTraceCapacityError("research trace physical total capacity exhausted")
 
-    def require_commit(self, conn: SqliteConnection, databases: tuple[Path, ...], target: Path) -> None:
+    def require_commit(self, conn: SQLiteConnection, databases: tuple[Path, ...], target: Path) -> None:
         # With cache spilling disabled, a transaction emits at most one WAL frame per page.
         # Reserve the whole database as a conservative bound, including index splits and growth.
         page_size = int(conn.run("PRAGMA page_size").require_one()[0])

@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import pytest
 
-from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, profile_for
+from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, BuildTestProfile
 
 from tests.helpers.recommendation.scoring.tomorrow_production_model import NOW, BuildModelFeature, TomorrowModelPredictor
 
@@ -38,7 +38,7 @@ def test_v5_sequence_prediction_cost_once_and_missing_input_closes_admission(app
     predictor = SequencePredictor()
     predictor.predicted = prediction
     service = BuildUtilityScorer(
-        profile_for(predictor), Strategy.TOMORROW, cost_policy=ExecutionCostPolicy(0.002, 1.0)
+        BuildTestProfile(predictor), Strategy.TOMORROW, cost_policy=ExecutionCostPolicy(0.002, 1.0)
     )
     base = BuildModelFeature(application_feature_factory("600000", NOW), offset=0, amihud=1)
     dates = tuple(NOW.date() - timedelta(days=61 - i) for i in range(61))
@@ -73,7 +73,7 @@ def test_v5_missing_optional_runtime_is_classified_without_loading_other_models(
 def test_v5_inference_batches_are_bounded_and_report_actual_calls(application_feature_factory):
     predictor = SequencePredictor()
     service = BuildUtilityScorer(
-        profile_for(predictor), Strategy.TOMORROW, cost_policy=ExecutionCostPolicy(0.002, 1.0)
+        BuildTestProfile(predictor), Strategy.TOMORROW, cost_policy=ExecutionCostPolicy(0.002, 1.0)
     )
     dates = tuple(NOW.date() - timedelta(days=61 - i) for i in range(61))
     features = tuple(
@@ -101,7 +101,7 @@ def test_v5_late_batch_does_not_publish_a_result(application_feature_factory):
 
     predictor = _LatePredictor()
     service = BuildUtilityScorer(
-        profile_for(predictor),
+        BuildTestProfile(predictor),
         Strategy.TOMORROW,
         cost_policy=ExecutionCostPolicy(0.002, 1.0),
         monotonic=lambda: clock[0],
@@ -130,7 +130,7 @@ def test_v5_ineligible_peer_cannot_change_cost_population_or_receive_prediction(
 
     predictor = IndustryPredictor()
     service = BuildUtilityScorer(
-        profile_for(predictor), Strategy.TOMORROW, cost_policy=ExecutionCostPolicy(0.002, 1.0)
+        BuildTestProfile(predictor), Strategy.TOMORROW, cost_policy=ExecutionCostPolicy(0.002, 1.0)
     )
     dates = tuple(NOW.date() - timedelta(days=61 - i) for i in range(61))
     industry = ModelIndustryReference("capco:C39", "中国上市公司协会上市公司行业分类标准", NOW.date(), "fixture", "industry")
@@ -176,7 +176,7 @@ def test_model_status_and_nonempty_empty_missing_batches_keep_explicit_authority
 ):
     predictor = SequencePredictor() if profile_id == "v5" else TomorrowModelPredictor()
     predictor.profile_id = profile_id
-    profile = profile_for(predictor)
+    profile = BuildTestProfile(predictor)
     head = profile.heads[Strategy.TOMORROW]
     authority = True
     profile = replace(

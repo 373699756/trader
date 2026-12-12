@@ -33,8 +33,8 @@ from trader.download.infra.company_financial_series import CompanyLatestFinancia
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.serialization.sealing import PublishImmutable
 from trader.infra.settings.data_paths import DataPaths
-from trader.infra.sqlite_connection import SqliteConnection, SqliteConnectionOptions, SqliteSession, SqliteTransaction
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.sqlite_publication import SqlitePublicationError
 from trader.recommendation.domain.market.research import LongResearchPolicy
 
@@ -173,7 +173,7 @@ def _group(observation: CompanyFinancialSourceObservation, policy: LongResearchP
 
 
 def _materials(
-    collected: SqliteConnection,
+    collected: SQLiteConnection,
     documents: CompanyDocumentFiles,
     observation: CompanyFinancialSourceObservation,
     cutoff: datetime,
@@ -239,7 +239,7 @@ def _materials(
 
 
 def ReadCompanyFinancialPages(
-    sources: SqliteConnection, query: StructuredCompanyQuery, scope: CompanySyncRoundScope,
+    sources: SQLiteConnection, query: StructuredCompanyQuery, scope: CompanySyncRoundScope,
 ) -> tuple[str, CompanySourcePages]:
     if isinstance(query, CompanyLatestFinancialQuery):
         root = CompanyLatestFinancialScope(query, scope.codes, scope.cutoff)
@@ -255,7 +255,7 @@ def ReadCompanyFinancialPages(
 
 
 def _review_financial(
-    sources: SqliteConnection,
+    sources: SQLiteConnection,
     documents: CompanyDocumentFiles,
     scope: CompanySyncRoundScope,
     source_scope: str,
@@ -329,7 +329,7 @@ def _review_financial(
 
 
 def _review_ratios(
-    inputs: SqliteConnection,
+    inputs: SQLiteConnection,
     scope: CompanySyncRoundScope,
     query: StructuredCompanyQuery,
     threshold: float,
@@ -390,7 +390,7 @@ def AuditCompanySourceQualification(
     paths: DataPaths,
     *,
     documents: CompanyDocumentFiles,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     policy: LongResearchPolicy,
     unlock_days: int,
     deadline: float,
@@ -421,15 +421,15 @@ def AuditCompanySourceQualification(
             reader = SQLiteCompanyEvidenceReader(
                 databases[-1], event_policy=stock_fields.scoring.events, sqlite_policy=sqlite_policy,
             )
-        options = SqliteConnectionOptions(read_only=True, immutable=True)
+        options = SQLiteConnectionOptions(read_only=True, immutable=True)
         journal, sources, formal = (
-            stack.enter_context(SqliteSession(
+            stack.enter_context(SQLiteSession(
                 path, options, cancel_requested=lambda: monotonic() >= deadline, sqlite_policy=sqlite_policy,
             ))
             for path in databases
         )
         for connection in (journal, sources, formal):
-            stack.enter_context(SqliteTransaction(connection))
+            stack.enter_context(SQLiteTransaction(connection))
         round_id, cutoff_text, round_open = journal.run(
             "SELECT round_id,cutoff,active FROM company_sync_round ORDER BY active DESC,cutoff DESC,round_id LIMIT 1"
         ).require_one()

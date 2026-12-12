@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import argparse
 import time
@@ -99,7 +99,7 @@ def _collect(codes: tuple[str, ...], args: argparse.Namespace) -> dict[str, obje
     }
 
 
-def _audit_transport(args: argparse.Namespace, *, sqlite_policy: SqliteIoPolicy) -> dict[str, object]:
+def _audit_transport(args: argparse.Namespace, *, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]:
     from trader.bootstrap import BuildHttpExecutor, BuildPerformanceExecutor, OpenExternalHttp
     from trader.infra.settings import LoadRuntimeSettings
     from scripts.download.market.market_factor_inputs import ReadReferences
@@ -161,9 +161,9 @@ def _audit_transport(args: argparse.Namespace, *, sqlite_policy: SqliteIoPolicy)
 def Main() -> int:
     parser = _parser()
     args = parser.parse_args()
-    from trader.bootstrap import BuildSqlitePolicy
+    from trader.bootstrap import BuildSQLitePolicy
     from trader.infra.settings import LoadRuntimeSettings
-    sqlite_policy = BuildSqlitePolicy(LoadRuntimeSettings(args.runtime_config))
+    sqlite_policy = BuildSQLitePolicy(LoadRuntimeSettings(args.runtime_config))
     report: dict[str, object]
     try:
         codes = _validate(args)

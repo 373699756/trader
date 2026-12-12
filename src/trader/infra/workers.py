@@ -14,7 +14,7 @@ from typing import ParamSpec, Protocol, TypeVar, cast
 from types import TracebackType
 
 from trader.infra.shutdown import ShutdownDeadline, ShutdownStep
-from trader.infra.sqlite_observation import CurrentSqliteObservation
+from trader.infra.sqlite_observation import CurrentSQLiteObservation
 
 _P = ParamSpec("_P")
 _T = TypeVar("_T")
@@ -276,7 +276,7 @@ class BoundedExecutor:
                         if not use_urgent_lane:
                             self._normal_running_count -= 1
 
-            observation = CurrentSqliteObservation()
+            observation = CurrentSQLiteObservation()
             if observation is not None:
                 observation.worker_submitted()
             try:

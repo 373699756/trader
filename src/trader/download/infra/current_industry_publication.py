@@ -37,7 +37,7 @@ from trader.download.infra.cninfo_industry import (
 from trader.download.infra.industry_query_index import IndustryQuery, IndustrySourceDocument, SQLiteIndustryQueryIndex
 from trader.infra.http_contracts import HttpCancelled, HttpConnectionError, HttpStatusError
 from trader.infra.market_data.observations import JsonScalar, SourceObservation
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 _CONTRACT = "cninfo_industry_queries"
 _SOURCE = "cninfo_industry"
@@ -74,7 +74,7 @@ class CurrentIndustryPublication:
     path: Path
     client: CninfoIndustryClient
     minimum_rows: int = 1
-    sqlite_policy: SqliteIoPolicy = field(kw_only=True)
+    sqlite_policy: SQLiteIoPolicy = field(kw_only=True)
     cancel_requested: Callable[[], bool] = field(default=lambda: False, kw_only=True)
     clock: Callable[[], datetime] = field(default=_now, kw_only=True)
     report: Callable[[ProgressMessage], None] | None = field(default=None, kw_only=True)
@@ -393,7 +393,7 @@ def _row_payload(change: CninfoIndustryChange, category_code: str, category_name
 class CurrentIndustryCache:
     path: Path
     minimum_rows: int = 1
-    sqlite_policy: SqliteIoPolicy = field(kw_only=True)
+    sqlite_policy: SQLiteIoPolicy = field(kw_only=True)
 
     def read_reference_rows(self, observed_at: datetime) -> tuple[SourceObservation, ...]:
         """Read reference rows as of a fixed cut, without enforcing training freshness."""

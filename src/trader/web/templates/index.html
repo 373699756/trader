@@ -33,49 +33,49 @@
         <img src="{{ url_for('static', filename='trader-mark.svg') }}" alt="" width="32" height="32" />
         <div>
           <h1>策略</h1>
-          <span id="marketPhase">等待运行时</span>
+          <span id="market-phase">等待运行时</span>
         </div>
       </div>
       <div class="runtime-strip" aria-label="运行状态">
         <strong class="input-quality-live header-market-status">
-          <span class="header-market-primary"><b id="inputQualityStrategy">明天</b><i aria-hidden="true"> · </i><b id="quoteSource">行情待确认</b><i aria-hidden="true"> · </i><span title="供应商报价时间距今；不代表本轮采集周期">源时间距今</span> <b id="quoteFreshness" data-age-state="unknown">● <time id="quoteAge">--</time></b> <time id="quoteTime">-</time><i aria-hidden="true"> · </i><span id="inputQualityScoreTime">等待本轮评分完成</span></span>
-          <i class="header-funnel-separator" aria-hidden="true"> · </i><span id="funnelMeta" class="header-funnel-summary">完整评分 — · 动作合格 — · 最终入池 — · 正式 — · 观察 —</span>
+          <span class="header-market-primary"><b id="input-quality-strategy">明天</b><i aria-hidden="true"> · </i><b id="quote-source">行情待确认</b><i aria-hidden="true"> · </i><span title="供应商报价时间距今；不代表本轮采集周期">源时间距今</span> <b id="quote-freshness" data-age-state="unknown">● <time id="quote-age">--</time></b> <time id="quote-time">-</time><i aria-hidden="true"> · </i><span id="input-quality-score-time">等待本轮评分完成</span></span>
+          <i class="header-funnel-separator" aria-hidden="true"> · </i><span id="funnel-meta" class="header-funnel-summary">完整评分 — · 动作合格 — · 最终入池 — · 正式 — · 观察 —</span>
         </strong>
-        <span><i id="runtimeDot" class="status-dot" data-state="idle"></i><b id="runtimeStatus">未启动</b></span>
-        <span>推送 <b id="streamStatus">连接中</b></span>
-        <button id="errorDetailsButton" class="runtime-issue-button observation-trigger" type="button" aria-controls="observationDrawer" aria-expanded="false">
-          <b id="healthBadge">观察</b>
+        <span><i id="runtime-dot" class="status-dot" data-state="idle"></i><b id="runtime-status">未启动</b></span>
+        <span>推送 <b id="stream-status">连接中</b></span>
+        <button id="error-details-button" class="runtime-issue-button observation-trigger" type="button" aria-controls="observation-drawer" aria-expanded="false">
+          <b id="health-badge">观察</b>
         </button>
       </div>
-      <button id="refreshButton" class="icon-button" type="button" title="刷新当前策略" aria-label="刷新当前策略">
+      <button id="refresh-button" class="icon-button" type="button" title="刷新当前策略" aria-label="刷新当前策略">
         <svg class="lucide-icon" aria-hidden="true"><use href="{{ url_for('static', filename='lucide.svg') }}#refresh-cw"></use></svg>
       </button>
     </header>
 
     <main class="workspace">
-      <section id="summaryBand" class="summary-band is-three-column" aria-label="运行摘要">
-        <div id="inputQualityPanel" class="summary-item data-status-summary" role="status" aria-live="polite">
+      <section id="summary-band" class="summary-band is-three-column" aria-label="运行摘要">
+        <div id="input-quality-panel" class="summary-item data-status-summary" role="status" aria-live="polite">
           <span>数据状态</span>
-          <strong id="inputQualityStatus">数据状态待确认</strong>
-          <small id="inputQualityMeta">数据更新时间待确认</small>
+          <strong id="input-quality-status">数据状态待确认</strong>
+          <small id="input-quality-meta">数据更新时间待确认</small>
         </div>
-        <div id="sixSeatPanel" class="summary-item" role="group" aria-labelledby="sixSeatTitle">
-          <span id="sixSeatTitle">六席状态</span>
-          <strong id="sixSeatStatus">待评分</strong>
-          <small id="sixSeatMeta">推荐 — · 关注 — · 回避 —</small>
+        <div id="six-seat-panel" class="summary-item" role="group" aria-labelledby="six-seat-title">
+          <span id="six-seat-title">六席状态</span>
+          <strong id="six-seat-status">待评分</strong>
+          <small id="six-seat-meta">推荐 — · 关注 — · 回避 —</small>
         </div>
-        <div id="budgetPanel" class="summary-item" hidden><span>模型预算</span><strong id="budgetStatus">-</strong><small id="budgetMeta">已用 / 剩余 · 上限 168 · 复核 0/0</small></div>
-        <div class="summary-item"><span>发布状态</span><strong id="publicationStatus">-</strong><small id="publicationMeta">等待当前策略快照</small></div>
+        <div id="budget-panel" class="summary-item" hidden><span>模型预算</span><strong id="budget-status">-</strong><small id="budget-meta">已用 / 剩余 · 上限 168 · 复核 0/0</small></div>
+        <div class="summary-item"><span>发布状态</span><strong id="publication-status">-</strong><small id="publication-meta">等待当前策略快照</small></div>
       </section>
       <section class="control-band" aria-label="策略和日期">
         <div class="strategy-choice">
-          <nav class="strategy-tabs" role="tablist" aria-label="推荐策略" aria-describedby="strategyDescription">
+          <nav class="strategy-tabs" role="tablist" aria-label="推荐策略" aria-describedby="strategy-description">
             <button class="strategy-tab is-active" type="button" role="tab" aria-selected="true" data-strategy="tomorrow">明天</button>
             <button class="strategy-tab" type="button" role="tab" aria-selected="false" data-strategy="d25">D25</button>
             <button class="strategy-tab" type="button" role="tab" aria-selected="false" data-strategy="long">长期</button>
           </nav>
-          <p id="strategyDescription" class="strategy-description" aria-live="polite">尾盘策略 · 面向 T+1 · 15:00 冻结</p>
-          <nav id="longScopeTabs" class="long-scope-tabs" role="tablist" aria-label="长期研究类别" hidden>
+          <p id="strategy-description" class="strategy-description" aria-live="polite">尾盘策略 · 面向 T+1 · 15:00 冻结</p>
+          <nav id="long-scope-tabs" class="long-scope-tabs" role="tablist" aria-label="长期研究类别" hidden>
             <button class="long-scope-tab is-active" type="button" role="tab" aria-selected="true" data-scope="chokepoint">卡脖子行业</button>
             <button class="long-scope-tab" type="button" role="tab" aria-selected="false" data-scope="future_growth">高成长赛道</button>
             <button class="long-scope-tab" type="button" role="tab" aria-selected="false" data-scope="low_price_potential">低价潜力股</button>
@@ -91,28 +91,28 @@
           </div>
         </div>
         {% endif %}
-        <div id="dateControl" class="date-control">
+        <div id="date-control" class="date-control">
           <span>推荐日期</span>
-          <button id="dateTodayButton" class="date-today-button" type="button" aria-pressed="true" title="返回当前推荐视图">今天</button>
-          <span id="datePickerLabel" class="date-selection-label" aria-live="polite" hidden></span>
-          <div id="datePicker" class="date-picker">
-            <button id="datePickerButton" class="date-picker-button" type="button" title="查看历史推荐" aria-label="查看历史推荐" aria-haspopup="dialog" aria-expanded="false" aria-controls="dateCalendar">
+          <button id="date-today-button" class="date-today-button" type="button" aria-pressed="true" title="返回当前推荐视图">今天</button>
+          <span id="date-picker-label" class="date-selection-label" aria-live="polite" hidden></span>
+          <div id="date-picker" class="date-picker">
+            <button id="date-picker-button" class="date-picker-button" type="button" title="查看历史推荐" aria-label="查看历史推荐" aria-haspopup="dialog" aria-expanded="false" aria-controls="date-calendar">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 11h18M8 15h2M14 15h2"/></svg>
             </button>
-            <section id="dateCalendar" class="date-calendar" role="dialog" aria-labelledby="dateCalendarTitle" hidden>
+            <section id="date-calendar" class="date-calendar" role="dialog" aria-labelledby="date-calendar-title" hidden>
               <header class="date-calendar-header">
-                <button id="dateCalendarPrevious" class="date-calendar-nav" type="button" aria-label="上一个月">‹</button>
-                <h2 id="dateCalendarTitle">冻结日期</h2>
-                <button id="dateCalendarNext" class="date-calendar-nav" type="button" aria-label="下一个月">›</button>
+                <button id="date-calendar-previous" class="date-calendar-nav" type="button" aria-label="上一个月">‹</button>
+                <h2 id="date-calendar-title">冻结日期</h2>
+                <button id="date-calendar-next" class="date-calendar-nav" type="button" aria-label="下一个月">›</button>
               </header>
               <div class="date-calendar-weekdays" role="row">
                 <span role="columnheader">日</span><span role="columnheader">一</span><span role="columnheader">二</span>
                 <span role="columnheader">三</span><span role="columnheader">四</span><span role="columnheader">五</span><span role="columnheader">六</span>
               </div>
-              <div id="dateCalendarGrid" class="date-calendar-grid" role="grid" aria-labelledby="dateCalendarTitle"></div>
-              <p id="dateCalendarStatus" class="date-calendar-status" aria-live="polite">红色日期有冻结记录</p>
+              <div id="date-calendar-grid" class="date-calendar-grid" role="grid" aria-labelledby="date-calendar-title"></div>
+              <p id="date-calendar-status" class="date-calendar-status" aria-live="polite">红色日期有冻结记录</p>
               <footer class="date-calendar-footer">
-                <button id="dateCalendarClose" class="date-calendar-close" type="button">关闭</button>
+                <button id="date-calendar-close" class="date-calendar-close" type="button">关闭</button>
               </footer>
             </section>
           </div>
@@ -128,22 +128,22 @@
             </div>
             <b id="long-panel-meta">-</b>
           </header>
-          <nav id="longIndustryTabs" class="long-industry-tabs" role="tablist" aria-label="长期行业赛道"></nav>
+          <nav id="long-industry-tabs" class="long-industry-tabs" role="tablist" aria-label="长期行业赛道"></nav>
         </aside>
 
         <section class="table-region" aria-label="股票信息">
-          <header id="longStockHeader" class="long-stock-header" hidden>
+          <header id="long-stock-header" class="long-stock-header" hidden>
             <div>
               <span>长期重点观察池</span>
               <h2>重点股票行情</h2>
             </div>
-            <b id="longStockContext">请选择左侧行业</b>
+            <b id="long-stock-context">请选择左侧行业</b>
           </header>
           <div class="table-scroll">
-            <table id="recommendationTable">
-              <colgroup id="tableColumns"></colgroup>
-              <thead id="tableHead"></thead>
-              <tbody id="tableBody">
+            <table id="recommendation-table">
+              <colgroup id="table-columns"></colgroup>
+              <thead id="table-head"></thead>
+              <tbody id="table-body">
                 <tr><td class="table-state" colspan="10">加载中</td></tr>
               </tbody>
             </table>
@@ -151,60 +151,60 @@
         </section>
       </section>
 
-      <section id="listModel" class="list-model" aria-labelledby="listModelTitle" hidden>
-        <h2 id="listModelTitle">本榜使用的模型</h2>
+      <section id="list-model" class="list-model" aria-labelledby="list-model-title" hidden>
+        <h2 id="list-model-title">本榜使用的模型</h2>
         <details>
-          <summary id="listModelVerdict"></summary>
-          <dl id="modelFacts" class="model-facts"></dl>
+          <summary id="list-model-verdict"></summary>
+          <dl id="model-facts" class="model-facts"></dl>
         </details>
         <details>
-          <summary id="listModelTimes"></summary>
-          <dl id="modelTimeFacts" class="model-facts"></dl>
+          <summary id="list-model-times"></summary>
+          <dl id="model-time-facts" class="model-facts"></dl>
         </details>
       </section>
 
-      <section id="outcomeSummary" class="outcome-summary" aria-label="推荐与关注后续统计" hidden></section>
+      <section id="outcome-summary" class="outcome-summary" aria-label="推荐与关注后续统计" hidden></section>
 
     </main>
 
-    <div id="drawerBackdrop" class="drawer-backdrop" hidden></div>
-    <aside id="detailDrawer" class="detail-drawer" aria-hidden="true" aria-labelledby="drawerTitle">
+    <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
+    <aside id="detail-drawer" class="detail-drawer" aria-hidden="true" aria-labelledby="drawer-title">
       <header class="drawer-header">
         <div>
-          <span id="drawerCode" class="drawer-code">-</span>
-          <h2 id="drawerTitle">股票详情</h2>
+          <span id="drawer-code" class="drawer-code">-</span>
+          <h2 id="drawer-title">股票详情</h2>
         </div>
-        <button id="drawerClose" class="icon-button" type="button" title="关闭详情" aria-label="关闭详情">
+        <button id="drawer-close" class="icon-button" type="button" title="关闭详情" aria-label="关闭详情">
           <svg class="lucide-icon" aria-hidden="true"><use href="{{ url_for('static', filename='lucide.svg') }}#x"></use></svg>
         </button>
       </header>
-      <div id="drawerContent" class="drawer-content"></div>
+      <div id="drawer-content" class="drawer-content"></div>
     </aside>
 
-    <aside id="observationDrawer" class="detail-drawer observation-drawer" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="observationDrawerTitle">
+    <aside id="observation-drawer" class="detail-drawer observation-drawer" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="observation-drawer-title">
       <header class="drawer-header">
         <div>
-          <h2 id="observationDrawerTitle">观察 · 评分链路（只读诊断）</h2>
+          <h2 id="observation-drawer-title">观察 · 评分链路（只读诊断）</h2>
         </div>
-        <button id="observationDrawerClose" class="icon-button" type="button" title="关闭观察面板" aria-label="关闭观察面板">
+        <button id="observation-drawer-close" class="icon-button" type="button" title="关闭观察面板" aria-label="关闭观察面板">
           <svg class="lucide-icon" aria-hidden="true"><use href="{{ url_for('static', filename='lucide.svg') }}#x"></use></svg>
         </button>
       </header>
-      <div id="observationDrawerContent" class="drawer-content observation-drawer-content">
+      <div id="observation-drawer-content" class="drawer-content observation-drawer-content">
         <section class="observation-funnel" aria-label="荐股评分链路">
-          <header><span>荐股评分链路</span><strong id="funnelStatus">等待评分输入</strong></header>
-          <div id="funnelStages" class="funnel-stages">输入、过滤、评分与发布按顺序执行</div>
-          <div id="observationStageList" class="observation-stage-list"></div>
+          <header><span>荐股评分链路</span><strong id="funnel-status">等待评分输入</strong></header>
+          <div id="funnel-stages" class="funnel-stages">输入、过滤、评分与发布按顺序执行</div>
+          <div id="observation-stage-list" class="observation-stage-list"></div>
         </section>
         <section class="observation-errors" aria-label="运行异常">
-          <header><span>全局异常汇总</span><b id="observationErrorCount">0</b></header>
-          <div id="observationErrorContent" class="error-drawer-content"></div>
+          <header><span>全局异常汇总</span><b id="observation-error-count">0</b></header>
+          <div id="observation-error-content" class="error-drawer-content"></div>
         </section>
       </div>
     </aside>
 
-    <div id="inputQualityCompat" hidden aria-hidden="true">
-      <span id="inputQualityStages"></span><span id="inputQualityBlockers"></span><span id="inputQualityDegradations"></span>
+    <div id="input-quality-compat" hidden aria-hidden="true">
+      <span id="input-quality-stages"></span><span id="input-quality-blockers"></span><span id="input-quality-degradations"></span>
     </div>
     <noscript>此看板需要浏览器启用 JavaScript。</noscript>
   </body>

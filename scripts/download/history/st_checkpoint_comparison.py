@@ -14,7 +14,7 @@ from trader.download.infra.history_st_source import HistoryStNameSource
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.infra.http_contracts import HttpRequest, HttpResponse, HttpTransport
 from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.workers import InjectedExecutor
 
 
@@ -50,7 +50,7 @@ class _ChangedCodeCheckpoints(SQLiteReferenceIndex):
 
 
 def _concurrent_checkpoint(
-    path: Path, policy: SqliteIoPolicy, index_class: type[SQLiteReferenceIndex], concurrent: HistoryStEvidence,
+    path: Path, policy: SQLiteIoPolicy, index_class: type[SQLiteReferenceIndex], concurrent: HistoryStEvidence,
 ) -> dict[str, object]:
     day = concurrent.checked_on
     writer = SQLiteReferenceIndex(path, sqlite_policy=policy)
@@ -93,7 +93,7 @@ def _evidence_rows(items: tuple[HistoryStEvidence, ...]) -> list[dict[str, str]]
             for item in items]
 
 
-def _measure(path: Path, policy: SqliteIoPolicy, candidate: bool) -> dict[str, object]:
+def _measure(path: Path, policy: SQLiteIoPolicy, candidate: bool) -> dict[str, object]:
     day = date(2026, 12, 1)
     universe = tuple(ListedSecurity(str(600000 + n), "样本", "main", date(2000, 1, 1), None, "fixture")
                      for n in range(1024))
@@ -113,7 +113,7 @@ def _measure(path: Path, policy: SqliteIoPolicy, candidate: bool) -> dict[str, o
     return phases
 
 
-def CompareStCheckpoints(policy: SqliteIoPolicy) -> dict[str, object]:
+def CompareStCheckpoints(policy: SQLiteIoPolicy) -> dict[str, object]:
     concurrent_cases = []
     findings = []
     pairs: list[dict[str, object]] = []

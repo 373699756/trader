@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pytest
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.configuration import TcnFittingParametersFixture
 from tests.helpers.training.profiles.v1.learned_rank_training import _History, _settings
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
@@ -150,7 +150,7 @@ def test_v1_production_fit_builds_d25_probabilities_from_raw_history_rows(
     def run():
         return RunV1Training(
             VerifiedHistory, model_root, history_root=tmp_path / "history", sample_root=tmp_path / "samples",
-            settings=_settings(), sample_settings=TrainingSampleSettingsFixture(), sqlite_policy=SqlitePolicyFixture(),
+            settings=_settings(), sample_settings=TrainingSampleSettingsFixture(), sqlite_policy=SQLitePolicyFixture(),
             strategies=(Strategy.D25,), d25_target=target, clock=lambda: now,
         )
 
@@ -201,7 +201,7 @@ def test_v1_binary_lambdarank_uses_mature_close_labels_and_reloads(
     model_root = tmp_path / "models"
     assert RunV1Training(
         _History, model_root, history_root=tmp_path / "history", sample_root=tmp_path / "samples",
-        settings=settings, sample_settings=TrainingSampleSettingsFixture(), sqlite_policy=SqlitePolicyFixture(),
+        settings=settings, sample_settings=TrainingSampleSettingsFixture(), sqlite_policy=SQLitePolicyFixture(),
         strategies=(Strategy.D25,),
     ).status == "engineering_ready"
     utility = LoadV1ScoringProfile(model_root, strategies=(Strategy.D25,))
@@ -209,7 +209,7 @@ def test_v1_binary_lambdarank_uses_mature_close_labels_and_reloads(
     binding = D25ProbabilityBinding(_TARGET, published.model_hash, published.training_history_hash, published.metadata_hash)
     split = BuildLearnedRankDateSplit(_CALENDAR, settings, maturity_sessions=5)
     with closing(LearnedRankSampleIndex(
-        tmp_path / "samples.sqlite3", sample_settings=TrainingSampleSettingsFixture(), sqlite_policy=SqlitePolicyFixture(),
+        tmp_path / "samples.sqlite3", sample_settings=TrainingSampleSettingsFixture(), sqlite_policy=SQLitePolicyFixture(),
     )) as samples:
         for position, day in enumerate(split.sample_dates):
             candidates = {}
@@ -323,7 +323,7 @@ def test_d25_industry_models_fit_the_new_event_with_separate_utility_identity(
     with SQLiteTrainingSampleIndex(
         tmp_path / "samples.sqlite3",
         contract.feature_manifest.names,
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(matrix_memory_bytes=1),
     ) as samples:
         samples.add_final(

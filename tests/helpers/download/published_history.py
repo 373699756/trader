@@ -7,7 +7,7 @@ mocked durability, but does not repeat per-stock network/checkpoint orchestratio
 
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from collections import defaultdict
 from datetime import datetime
@@ -59,7 +59,7 @@ def PublishHistoryFixture(
     partitions: list[HistorySnapshotPartition] = []
     for (year, month), revisions in sorted(grouped.items()):
         revisions.sort(key=lambda item: (item.trade_date, item.code, item.first_seen_sequence, item.revision_id))
-        prices = HistoryPricePartition(root / f"prices_{year:04d}.sqlite3", year, month, sqlite_policy=SqlitePolicyFixture())
+        prices = HistoryPricePartition(root / f"prices_{year:04d}.sqlite3", year, month, sqlite_policy=SQLitePolicyFixture())
         prices.initialize()
         prices.save_revisions(tuple(revisions))
         partitions.append(prices.seal())
@@ -70,7 +70,7 @@ def PublishHistoryFixture(
         securities=context.universe,
         open_dates=tuple(sorted({*context.calendar.open_dates, observed_at.date()})),
     )
-    control = HistoryControlIndex(root / "catalog.sqlite3", reference_path=reference_path, sqlite_policy=SqlitePolicyFixture())
+    control = HistoryControlIndex(root / "catalog.sqlite3", reference_path=reference_path, sqlite_policy=SQLitePolicyFixture())
     control.initialize()
     control.save_source(source)
     control.save_reference(reference, publication_id)

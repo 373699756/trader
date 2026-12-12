@@ -20,7 +20,7 @@ from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
 from trader.download.entrypoints.sync_projection import ProjectSyncResult
 from trader.download.infra.history_sync_failure import HistoryFailureCode
 from trader.download.infra.sync_database_failure import AdaptSyncDatabaseFailures
-from trader.infra.sqlite_connection import SqliteSession
+from trader.infra.sqlite_connection import SQLiteSession
 
 _NOW = datetime(2026, 10, 16, tzinfo=ZoneInfo("Asia/Shanghai"))
 
@@ -208,7 +208,7 @@ def test_company_round_exception_reports_its_safe_source_and_cause():
 
 def test_database_adapter_preserves_the_cause_from_the_shared_connection():
     def read_missing_table():
-        with SqliteSession(":memory:") as connection:
+        with SQLiteSession(":memory:") as connection:
             connection.run("SELECT * FROM missing_table")
 
     with pytest.raises(SyncDatabaseError) as failure:

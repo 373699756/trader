@@ -4,7 +4,7 @@ from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOption
 
 from scripts.core.catalog import SelectionArguments
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import json
 import sys
@@ -23,7 +23,7 @@ from scripts.download.company.company_resume import Main
 from scripts.download.company.company_resume import _copy
 from tests.helpers.download.company import company_evidence as fixtures
 from trader.download.domain.company_evidence import CompanyDocumentFailure, DisclosurePage
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 
 
 @pytest.fixture
@@ -67,7 +67,7 @@ def test_ocr_comparison_reuses_seven_identical_pdfs_without_writing_collection(t
     monkeypatch.setattr(company_ocr_audit, "CninfoMarketDisclosureSource", Source)
     monkeypatch.setattr(company_ocr_audit, "CompanyOcrEngine", Engine)
     before = index.path.read_bytes()
-    report = company_ocr_audit.AuditCompanyOcr(index.path, tmp_path / "probe", budget_seconds=30, sqlite_policy=SqlitePolicyFixture())
+    report = company_ocr_audit.AuditCompanyOcr(index.path, tmp_path / "probe", budget_seconds=30, sqlite_policy=SQLitePolicyFixture())
     result = report["summary"]["ocr_audit"]
     assert result["sample_size"] == 7 and not result["active_writes"]
     assert result["passed"] and result["recovered_documents"] == 7
@@ -117,7 +117,7 @@ def test_ocr_timeout_probe_copies_local_failed_pdf_without_downloading(tmp_path,
     monkeypatch.setattr(company_ocr_audit, "CninfoMarketDisclosureSource", Source)
     monkeypatch.setattr(company_ocr_audit, "CompanyOcrEngine", Engine)
     before = index.path.read_bytes(), original.read_bytes()
-    report = company_ocr_audit.AuditCompanyOcr(index.path, tmp_path / "probe", budget_seconds=30, sqlite_policy=SqlitePolicyFixture())
+    report = company_ocr_audit.AuditCompanyOcr(index.path, tmp_path / "probe", budget_seconds=30, sqlite_policy=SQLitePolicyFixture())
     result = report["summary"]["ocr_audit"]
     assert result["sample_size"] == 1 and not result["active_writes"]
     assert result["passed"] is not corrupt
@@ -189,7 +189,7 @@ def test_pipeline_probe_compares_facts_without_observation_time_noise(tmp_path, 
 
     monkeypatch.setattr(company_pipeline_audit, "CninfoMarketDisclosureSource", Source)
     result = company_pipeline_audit.AuditCompanyPipeline(tmp_path / "input" / "unused.sqlite3", tmp_path / "probe",
-        budget_seconds=120, sqlite_policy=SqlitePolicyFixture(), sample=items, observed_at=now)
+        budget_seconds=120, sqlite_policy=SQLitePolicyFixture(), sample=items, observed_at=now)
     assert result["status"] == "passed", result
     assert result["summary"]["pipeline_audit"]["equivalent_facts"]
     assert result["summary"]["pipeline_audit"]["equivalent_documents"]
@@ -221,7 +221,7 @@ def test_pipeline_rejects_changed_pdf_even_when_extracted_text_and_facts_match(t
 
     monkeypatch.setattr(company_pipeline_audit, "CninfoMarketDisclosureSource", Source)
     report = company_pipeline_audit.AuditCompanyPipeline(tmp_path / "input" / "unused.sqlite3", tmp_path / "probe",
-        budget_seconds=120, sqlite_policy=SqlitePolicyFixture(), sample=items, observed_at=now)
+        budget_seconds=120, sqlite_policy=SQLitePolicyFixture(), sample=items, observed_at=now)
     summary = report["summary"]["pipeline_audit"]
     assert summary["equivalent_facts"] and not summary["equivalent_documents"]
     assert report["status"] == "degraded"
@@ -271,7 +271,7 @@ def test_pipeline_probe_does_not_pass_when_both_runs_have_only_deterministic_fai
 
     monkeypatch.setattr(company_pipeline_audit, "CninfoMarketDisclosureSource", Source)
     report = company_pipeline_audit.AuditCompanyPipeline(tmp_path / "input" / "unused.sqlite3", tmp_path / "probe",
-        budget_seconds=120, sqlite_policy=SqlitePolicyFixture(), sample=items, observed_at=now)
+        budget_seconds=120, sqlite_policy=SQLitePolicyFixture(), sample=items, observed_at=now)
     assert capabilities and all(all(item is not None for item in row) for row in capabilities)
     assert report["status"] == "degraded"
     assert report["summary"]["pipeline_audit"]["equivalent_facts"]
@@ -284,15 +284,15 @@ def test_pipeline_probe_does_not_pass_when_both_runs_have_only_deterministic_fai
 
 def test_backup_preserves_source_and_is_independently_writable(tmp_path):
     source, replica = tmp_path / "source.sqlite3", tmp_path / "replica.sqlite3"
-    with SqliteSession(source) as connection, SqliteTransaction(connection):
+    with SQLiteSession(source) as connection, SQLiteTransaction(connection):
         connection.run("CREATE TABLE facts(value INTEGER)")
         connection.run("INSERT INTO facts VALUES(7)")
     before = source.read_bytes()
     # A stale intermediate name must never let the backup write through a source hard link.
     stale = replica.with_suffix(".copying.sqlite3")
     stale.hardlink_to(source)
-    _copy(source, replica, deadline=time.monotonic() + 5, sqlite_policy=SqlitePolicyFixture())
-    with SqliteSession(replica) as connection, SqliteTransaction(connection):
+    _copy(source, replica, deadline=time.monotonic() + 5, sqlite_policy=SQLitePolicyFixture())
+    with SQLiteSession(replica) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE facts SET value=9")
     assert source.read_bytes() == before and stale.samefile(source)
 
@@ -301,15 +301,15 @@ def test_backup_preserves_source_and_is_independently_writable(tmp_path):
 
 def test_backup_includes_committed_wal_without_changing_the_source(tmp_path):
     source, replica = tmp_path / "source.sqlite3", tmp_path / "replica.sqlite3"
-    with SqliteSession(source, SqliteConnectionOptions(journal_mode="WAL")) as writer:
-        with SqliteTransaction(writer):
+    with SQLiteSession(source, SQLiteConnectionOptions(journal_mode="WAL")) as writer:
+        with SQLiteTransaction(writer):
             writer.run("CREATE TABLE facts(value INTEGER)")
             writer.run("INSERT INTO facts VALUES(7)")
         wal = source.with_name(source.name + "-wal")
         before = (source.read_bytes(), wal.read_bytes())
         assert before[1]
-        _copy(source, replica, deadline=time.monotonic() + 5, sqlite_policy=SqlitePolicyFixture())
-        with SqliteSession(replica) as connection:
+        _copy(source, replica, deadline=time.monotonic() + 5, sqlite_policy=SQLitePolicyFixture())
+        with SQLiteSession(replica) as connection:
             assert connection.run("SELECT value FROM facts").require_one()[0] == 7
             connection.run("UPDATE facts SET value=9")
         assert writer.run("SELECT value FROM facts").require_one()[0] == 7
@@ -318,13 +318,13 @@ def test_backup_includes_committed_wal_without_changing_the_source(tmp_path):
 
 def test_backup_timeout_preserves_previous_replica_and_removes_partial_file(tmp_path):
     source, replica = tmp_path / "source.sqlite3", tmp_path / "replica.sqlite3"
-    with SqliteSession(source) as connection:
+    with SQLiteSession(source) as connection:
         connection.run("CREATE TABLE facts(value INTEGER)")
-    with SqliteSession(replica) as connection:
+    with SQLiteSession(replica) as connection:
         connection.run("CREATE TABLE previous(value INTEGER)")
     before = replica.read_bytes()
     with pytest.raises(TimeoutError, match="sqlite_backup_deadline_exceeded"):
-        _copy(source, replica, deadline=time.monotonic() - 1, sqlite_policy=SqlitePolicyFixture())
+        _copy(source, replica, deadline=time.monotonic() - 1, sqlite_policy=SQLitePolicyFixture())
     assert replica.read_bytes() == before
     assert list(tmp_path.glob(".company-copy-*")) == []
 
@@ -333,7 +333,7 @@ def test_backup_timeout_preserves_previous_replica_and_removes_partial_file(tmp_
 
 def test_replay_rejects_hard_link_to_source_database_before_any_write(tmp_path, monkeypatch):
     source = tmp_path / "active.sqlite3"
-    with SqliteSession(source) as connection:
+    with SQLiteSession(source) as connection:
         connection.run("CREATE TABLE facts(value INTEGER)")
     directory = tmp_path / "replay"
     directory.mkdir()

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import argparse
 import hashlib
@@ -24,7 +24,7 @@ import numpy as np
 
 from trader.infra.atomic_files.json import AtomicReadJson, AtomicWriteJson
 from trader.infra.settings.parser import Integer, ProfileMapping, ReadJsonObject, RequireExactKeys, RequireMapping
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.training.application.training_progress import TrainingFitDetail
 from trader.training.application.resources import TrainingSampleSettings
 from trader.training.infra.model_bundles.bundle_codec import TrainedTcnModelSnapshot
@@ -117,7 +117,7 @@ def _sample_signature(source: Path) -> tuple[tuple[int, int, int, int, int], ...
     return tuple((stamp.st_dev, stamp.st_ino, stamp.st_size, stamp.st_mtime_ns, stamp.st_ctime_ns) for stamp in stamps)
 
 
-def _prepare(source: Path, work: Path, deadline: float, fit_dates: int, *, sqlite_policy: SqliteIoPolicy) -> tuple[Path, Path]:
+def _prepare(source: Path, work: Path, deadline: float, fit_dates: int, *, sqlite_policy: SQLiteIoPolicy) -> tuple[Path, Path]:
     if source.is_symlink() or any((source / name).is_symlink() for name in ("complete.json", "samples.sqlite3")):
         raise ValueError("V5 comparison source must not contain symbolic links")
     source_files = (source / "complete.json", source / "samples.sqlite3")
@@ -143,14 +143,14 @@ def _prepare(source: Path, work: Path, deadline: float, fit_dates: int, *, sqlit
     if _digest(baseline, deadline) != manifest.get("sha256") or _digest(candidate, deadline) != manifest.get("sha256"):
         raise ValueError("V5 sample snapshot digest mismatch")
     for path in (baseline, candidate):
-        with SqliteSession(path, SqliteConnectionOptions(timeout_seconds=1), sqlite_policy=sqlite_policy) as connection:
+        with SQLiteSession(path, SQLiteConnectionOptions(timeout_seconds=1), sqlite_policy=sqlite_policy) as connection:
             days = connection.run(
                 "SELECT trade_date FROM sample_split_dates WHERE split_name='training' ORDER BY trade_date"
             ).fetchall()
             if fit_dates < 61 or len(days) < fit_dates:
                 raise ValueError("V5 sample cache has insufficient fitting dates")
             if len(days) > fit_dates:
-                with SqliteTransaction(connection, immediate=True):
+                with SQLiteTransaction(connection, immediate=True):
                     connection.run(
                         "DELETE FROM sample_split_dates WHERE split_name='training' AND trade_date<?", (days[-fit_dates][0],)
                     )
@@ -231,7 +231,7 @@ def _quality(
     work: Path,
     deadline: float,
     baseline: tuple[int, TcnFittingParameters],
-    candidate: tuple[int, TcnFittingParameters], *, sqlite_policy: SqliteIoPolicy,
+    candidate: tuple[int, TcnFittingParameters], *, sqlite_policy: SQLiteIoPolicy,
     sample_settings: TrainingSampleSettings,
 ) -> dict[str, object]:
     if baseline[0] != candidate[0] or baseline[1].minimum_industry_training_rows != candidate[1].minimum_industry_training_rows:
@@ -247,7 +247,7 @@ def _quality(
 
     split_hashes = []
     for path in paths:
-        with SqliteSession(path, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
+        with SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
             split_hashes.append(connection.run("SELECT split_hash FROM sample_contract WHERE singleton=1").require_one()[0].hex())
     feature_names = V5_TRAINING_PROFILE.heads[0].feature_manifest.names
     with (
@@ -416,7 +416,7 @@ def _largest(
     deadline: float,
     configuration: tuple[int, TcnFittingParameters],
     *,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     sample_settings: TrainingSampleSettings,
     cancel_after_batches: int | None = None,
 ) -> dict[str, object]:
@@ -428,7 +428,7 @@ def _largest(
     source_stamps = _sample_signature(source)
     manifest_hash = _digest(source / "complete.json", deadline)
     sample_hash = ReadJsonObject(source / "complete.json")["sha256"]
-    with SqliteSession(paths[1], SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
+    with SQLiteSession(paths[1], SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
         split_hash = connection.run("SELECT split_hash FROM sample_contract WHERE singleton=1").require_one()[0].hex()
     options = configuration[1]
     heads: list[dict[str, object]] = []
@@ -513,7 +513,7 @@ def Main() -> int:
     parser.add_argument("--prepare-samples", action="store_true")
     parser.add_argument("--prepare-only", action="store_true")
     args = parser.parse_args()
-    from trader.bootstrap import BuildSqlitePolicy
+    from trader.bootstrap import BuildSQLitePolicy
     from trader.infra.settings import LoadRuntimeSettings
     from trader.training.infra.resource_settings import LoadTrainingResourceSettings
     work = args.work_root.resolve()
@@ -529,7 +529,7 @@ def Main() -> int:
     if (args.quality_only or args.largest_only) and (args.sample_root is None or args.candidate_config is None):
         raise ValueError("V5 quality-only/largest-only requires samples and a candidate configuration")
     runtime = LoadRuntimeSettings(args.runtime_config or project / "config/runtime.json")
-    sqlite_policy = BuildSqlitePolicy(runtime)
+    sqlite_policy = BuildSQLitePolicy(runtime)
     sample_settings = LoadTrainingResourceSettings(runtime.project_root, runtime.disk_medium or "unknown").samples
     if work.exists() or work.is_relative_to(project):
         raise ValueError("V5 lite diagnostic requires a new external work directory")

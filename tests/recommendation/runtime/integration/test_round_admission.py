@@ -190,7 +190,7 @@ def test_round_rechecks_close_after_preparing_initial_quotes(monkeypatch):
         assert dependencies.rounds.status().outcome == "publication_window_closed"
         assert runtime.status().publish_rejection_count == 2
         assert runtime.status().last_error_code == ""
-        assert dependencies.data.released_requests == list(requests)
+        assert dependencies.market_refresh.released_requests == list(requests)
     finally:
         dependencies.rounds.finish(dependencies.round_profile, admission.sequence)
         runtime.stop(ShutdownDeadline.start(2.0))

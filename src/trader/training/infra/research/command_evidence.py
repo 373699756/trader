@@ -1,6 +1,6 @@
 """Read and publish the existing immutable research evidence formats."""
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import json
 import re
@@ -26,13 +26,13 @@ from trader.training.infra.research.h1_point_in_time_completion import H1Researc
 from trader.training.infra.research.historical_industry_evidence import AuditPublishedHistoricalIndustryFacts
 from trader.training.infra.research.historical_label_evidence import HistoricalLabelEvidenceIndex
 from trader.training.infra.research.point_in_time_dataset_evidence import DecodePointInTimeDateSplit
-from trader.training.infra.research.tomorrow_point_in_time_holdout_reports import (
-    TomorrowPointInTimeHoldoutReportIndex,
+from trader.training.infra.research.tomorrow_holdout_reports import (
+    TomorrowHoldoutReportIndex,
 )
 
 
 class HistoricalIndustryEvidenceReader:
-    def __init__(self, root: Path, *, sqlite_policy: SqliteIoPolicy) -> None:
+    def __init__(self, root: Path, *, sqlite_policy: SQLiteIoPolicy) -> None:
         self._sqlite_policy = sqlite_policy
         self._root = root
 
@@ -120,6 +120,6 @@ class TerminalConclusionPublisher:
         self._root = root
 
     def publish(self, conclusion: CrossStrategyConclusion) -> None:
-        TomorrowPointInTimeHoldoutReportIndex(self._root / "tomorrow").write(conclusion.tomorrow)
+        TomorrowHoldoutReportIndex(self._root / "tomorrow").write(conclusion.tomorrow)
         D25TerminalHoldoutReportIndex(self._root / "d25").write(conclusion.d25)
         CrossStrategyConclusionReportIndex(self._root / "cross_strategy").write(conclusion)

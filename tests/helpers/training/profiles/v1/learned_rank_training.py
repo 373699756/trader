@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 import math
 from collections.abc import Iterator
@@ -81,7 +81,7 @@ def reusable_pair(tmp_path_factory):
         directory / "models",
         history_root=directory / "history",
         sample_root=directory / "samples",
-        settings=_settings(), sqlite_policy=SqlitePolicyFixture(),
+        settings=_settings(), sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     )
     assert result.status == "engineering_ready" and not result.reused

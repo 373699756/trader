@@ -4,7 +4,7 @@ from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOption
 
 from scripts.core.catalog import SelectionArguments
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.scripts.benchmark_history import PrepareBenchmarkHistory, PublishBenchmarkIndustry
 
@@ -25,7 +25,7 @@ import pytest
 
 from scripts.training.jobs.history_inputs import PublishedInputSignature
 from scripts.training.jobs.training_alignment import _probe
-from trader.infra.sqlite_connection import OpenSqliteConnection, SqliteConnectionOptions, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import OpenSQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 
 
 @pytest.mark.parametrize("profile,schema", (
@@ -100,9 +100,9 @@ def test_all_profile_probe_requires_external_isolated_history_and_new_output(tmp
     assert commands[0].name == "training_alignment"
     assert "scripts.training.jobs.training_alignment" in commands[0].argv
     with pytest.raises(ValueError, match="external_history_copy"):
-        _probe(Path(__file__).resolve().parents[4] / "data/history", tmp_path / "probe", sqlite_policy=SqlitePolicyFixture())
+        _probe(Path(__file__).resolve().parents[4] / "data/history", tmp_path / "probe", sqlite_policy=SQLitePolicyFixture())
     with pytest.raises(ValueError, match="new_separate_output"):
-        _probe(tmp_path / "history", tmp_path, sqlite_policy=SqlitePolicyFixture())
+        _probe(tmp_path / "history", tmp_path, sqlite_policy=SQLitePolicyFixture())
 
 
 @pytest.mark.parametrize("failure", ("current_industry_not_published", "current_industry_publication_expired"))
@@ -120,7 +120,7 @@ def test_probe_rejects_unavailable_current_industry_before_creating_output(tmp_p
     monkeypatch.setattr(SQLiteHistoryTrainingInputSnapshot, "open", forbidden)
     work = tmp_path / "output"
     with pytest.raises(ValueError, match=failure):
-        _probe(tmp_path / "history", work, ("v1",), sqlite_policy=SqlitePolicyFixture())
+        _probe(tmp_path / "history", work, ("v1",), sqlite_policy=SQLitePolicyFixture())
     assert not work.exists()
 
 
@@ -139,7 +139,7 @@ def test_entry_selects_checkout_before_loading_its_sqlite_policy(
     policy_module.parent.mkdir(parents=True)
     policy_module.touch()
     config = tmp_path / "custom.json" if explicit_config else product / "config/runtime.json"
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     calls = []
 
     def select(checkout):
@@ -172,7 +172,7 @@ def test_entry_selects_checkout_before_loading_its_sqlite_policy(
     monkeypatch.setattr(sys, "argv", argv)
     monkeypatch.setattr(module, "_select_product", select)
     monkeypatch.setattr(settings, "LoadRuntimeSettings", load)
-    monkeypatch.setattr(bootstrap, "BuildSqlitePolicy", lambda loaded: loaded)
+    monkeypatch.setattr(bootstrap, "BuildSQLitePolicy", lambda loaded: loaded)
     monkeypatch.setattr(module, "InspectHistoryInputs", inputs)
     monkeypatch.setattr(module, "_probe", probe)
     monkeypatch.setattr(module, "EmitReport", lambda report: None)
@@ -258,7 +258,7 @@ def test_history_copy_includes_committed_wal_and_references_without_source_write
     tmp_path, monkeypatch, source_changed
 ):
     from scripts.training.jobs.history_inputs import PrepareTrainingHistoryCopy
-    from trader.infra.sqlite_publication import PublishSqliteFile
+    from trader.infra.sqlite_publication import PublishSQLiteFile
     from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
     from trader import bootstrap
 
@@ -271,17 +271,17 @@ def test_history_copy_includes_committed_wal_and_references_without_source_write
              reference / "company_st.sqlite3", reference / "industry.sqlite3")
     connections = []
     for path in paths:
-        connection = OpenSqliteConnection(path, SqliteConnectionOptions(journal_mode="WAL"), sqlite_policy=SqlitePolicyFixture())
-        with SqliteTransaction(connection):
+        connection = OpenSQLiteConnection(path, SQLiteConnectionOptions(journal_mode="WAL"), sqlite_policy=SQLitePolicyFixture())
+        with SQLiteTransaction(connection):
             connection.run("PRAGMA user_version=2")
             connection.run("CREATE TABLE fixture(value INTEGER)")
             connection.run("INSERT INTO fixture VALUES(17)")
         connections.append(connection)
-    with SqliteTransaction(connections[0]):
+    with SQLiteTransaction(connections[0]):
         connections[0].run("CREATE TABLE schema_contract(singleton INTEGER PRIMARY KEY,reference_file TEXT)")
         connections[0].run("INSERT INTO schema_contract VALUES(1,'../metadata/company_st.sqlite3')")
     for path in paths[:2]:
-        PublishSqliteFile(path, sqlite_policy=SqlitePolicyFixture())
+        PublishSQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
     before = tuple(path.read_bytes() for path in paths)
     industry = CurrentIndustrySnapshotFixture(("600001",))
     snapshot = SimpleNamespace(
@@ -304,17 +304,17 @@ def test_history_copy_includes_committed_wal_and_references_without_source_write
     try:
         if source_changed:
             with pytest.raises(ValueError, match="source_changed"):
-                PrepareTrainingHistoryCopy(history, target, timeout_seconds=30, sqlite_policy=SqlitePolicyFixture())
+                PrepareTrainingHistoryCopy(history, target, timeout_seconds=30, sqlite_policy=SQLitePolicyFixture())
             assert not (target / "copy-summary.json").exists()
         else:
-            report = PrepareTrainingHistoryCopy(history, target, timeout_seconds=30, sqlite_policy=SqlitePolicyFixture())
+            report = PrepareTrainingHistoryCopy(history, target, timeout_seconds=30, sqlite_policy=SQLitePolicyFixture())
             assert report["files"] == 4 and report["source_data_writes"] == 0
             assert report["publication_receipts"] == 2
             assert report["source_identity_unchanged"] is True
             assert report["training_input_hash"] == snapshot.training_input_hash
             assert report["industry_snapshot_hash"] == industry.content_hash
             for path in paths:
-                with SqliteSession(target / path.relative_to(source), SqliteConnectionOptions(read_only=True), sqlite_policy=SqlitePolicyFixture()) as copied:
+                with SQLiteSession(target / path.relative_to(source), SQLiteConnectionOptions(read_only=True), sqlite_policy=SQLitePolicyFixture()) as copied:
                     assert tuple(copied.run("SELECT value FROM fixture").require_one()) == (17,)
         assert tuple(path.read_bytes() for path in paths) == before
         assert all(tuple(connection.run("SELECT value FROM fixture").require_one()) == (17,) for connection in connections)
@@ -326,8 +326,8 @@ def test_history_copy_includes_committed_wal_and_references_without_source_write
 @pytest.mark.parametrize("invalid", ("absolute", "escape", "copy_escape"))
 def test_history_copy_rejects_reference_binding_outside_the_copied_layout(tmp_path, monkeypatch, invalid):
     from scripts.training.jobs.history_inputs import PrepareTrainingHistoryCopy
-    from trader.infra.sqlite_connection import SqliteConnection
-    from trader.infra.sqlite_publication import PublishSqliteFile
+    from trader.infra.sqlite_connection import SQLiteConnection
+    from trader.infra.sqlite_publication import PublishSQLiteFile
     from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
     from trader import bootstrap
 
@@ -339,18 +339,18 @@ def test_history_copy_rejects_reference_binding_outside_the_copied_layout(tmp_pa
     paths = (history / "catalog.sqlite3", history / "prices_2026.sqlite3",
              reference / "company_st.sqlite3", reference / "industry.sqlite3")
     for path in paths:
-        with SqliteSession(path, sqlite_policy=SqlitePolicyFixture()) as connection, SqliteTransaction(connection):
+        with SQLiteSession(path, sqlite_policy=SQLitePolicyFixture()) as connection, SQLiteTransaction(connection):
             connection.run("CREATE TABLE fixture(value INTEGER)")
             connection.run("PRAGMA user_version=2")
     binding = str(paths[2]) if invalid == "absolute" else "../../shared/company_st.sqlite3"
-    with SqliteSession(paths[0], sqlite_policy=SqlitePolicyFixture()) as connection, SqliteTransaction(connection):
+    with SQLiteSession(paths[0], sqlite_policy=SQLitePolicyFixture()) as connection, SQLiteTransaction(connection):
         connection.run("CREATE TABLE schema_contract(singleton INTEGER PRIMARY KEY,reference_file TEXT)")
         connection.run("INSERT INTO schema_contract VALUES(1,?)", (
             "../metadata/company_st.sqlite3" if invalid == "copy_escape" else binding,
         ))
     for path in paths[:2]:
-        PublishSqliteFile(path, sqlite_policy=SqlitePolicyFixture())
-    original_backup = SqliteConnection.backup_to
+        PublishSQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
+    original_backup = SQLiteConnection.backup_to
     backups = []
 
     def backup(original, target, *, deadline, monotonic):
@@ -359,7 +359,7 @@ def test_history_copy_rejects_reference_binding_outside_the_copied_layout(tmp_pa
         if len(backups) == 1:
             target.run("UPDATE schema_contract SET reference_file=?", (binding,))
 
-    monkeypatch.setattr(SqliteConnection, "backup_to", backup)
+    monkeypatch.setattr(SQLiteConnection, "backup_to", backup)
     opened = []
 
     def snapshot(path, *, industry_snapshot, sqlite_policy):
@@ -373,7 +373,7 @@ def test_history_copy_rejects_reference_binding_outside_the_copied_layout(tmp_pa
     destination = tmp_path / "copy"
     before = paths[0].read_bytes()
     with pytest.raises(ValueError, match="training_history_copy_reference_invalid"):
-        PrepareTrainingHistoryCopy(history, destination, timeout_seconds=30, sqlite_policy=SqlitePolicyFixture())
+        PrepareTrainingHistoryCopy(history, destination, timeout_seconds=30, sqlite_policy=SQLitePolicyFixture())
     assert not (destination / "copy-summary.json").exists()
     assert paths[0].read_bytes() == before
     assert opened == ([history] if invalid == "copy_escape" else [])
@@ -390,7 +390,7 @@ def test_real_history_copy_preserves_readable_publication_and_rejects_invalid_so
     from trader.bootstrap import ReadIndustrySnapshot
     from zoneinfo import ZoneInfo
 
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     history = PrepareTrainingHistory(tmp_path / "source", size=2, sessions=40, sqlite_policy=policy)
     PublishBenchmarkIndustry(history, policy)
     database = next(history.glob("prices_*.sqlite3"))
@@ -461,7 +461,7 @@ def test_published_training_source_rejects_writes_and_restores_all_hooks(tmp_pat
     source = tmp_path / "source/history"
     source.mkdir(parents=True)
     database = source / "catalog.sqlite3"
-    with SqliteSession(database, sqlite_policy=SqlitePolicyFixture()) as connection, SqliteTransaction(connection):
+    with SQLiteSession(database, sqlite_policy=SQLitePolicyFixture()) as connection, SQLiteTransaction(connection):
         connection.run("CREATE TABLE sample (value INTEGER)")
     before = database.read_bytes(), database.stat().st_mtime_ns
     queries = []
@@ -471,7 +471,7 @@ def test_published_training_source_rejects_writes_and_restores_all_hooks(tmp_pat
         assert sqlite_policy is policy
         return None
 
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     monkeypatch.setattr(history_training_due, "EvaluateHistoryTrainingDue", observe_due)
     original_connect = sqlite3.connect
     query = history_training_due.HistoryTrainingDueQuery(
@@ -482,11 +482,11 @@ def test_published_training_source_rejects_writes_and_restores_all_hooks(tmp_pat
     )
     with pytest.raises(InterruptedError) if failure else nullcontext():
         with ReadOnlyTrainingSource(source):
-            with pytest.raises(ValueError, match="requires_read_only"), SqliteSession(database, sqlite_policy=policy):
+            with pytest.raises(ValueError, match="requires_read_only"), SQLiteSession(database, sqlite_policy=policy):
                 pytest.fail("writable source opened")
-            with SqliteSession(database, SqliteConnectionOptions(read_only=True), sqlite_policy=policy) as connection:
+            with SQLiteSession(database, SQLiteConnectionOptions(read_only=True), sqlite_policy=policy) as connection:
                 assert tuple(connection.run("SELECT count(*) FROM sample").require_one()) == (0,)
-            with SqliteSession(tmp_path / "output.sqlite3", sqlite_policy=policy) as connection, SqliteTransaction(connection):
+            with SQLiteSession(tmp_path / "output.sqlite3", sqlite_policy=policy) as connection, SQLiteTransaction(connection):
                 connection.run("CREATE TABLE output (value INTEGER)")
             assert history_training_due.EvaluateHistoryTrainingDue(query, sqlite_policy=policy) is None
             if failure:
@@ -593,7 +593,7 @@ def test_real_published_history_training_never_persists_due_observations(tmp_pat
 
     project = Path(__file__).resolve().parents[4]
     runtime = replace(LoadRuntimeSettings(project / "config/runtime.json"), data_paths=DataPaths(tmp_path / "source"))
-    history = PrepareBenchmarkHistory(tmp_path / "source", monkeypatch, SqlitePolicyFixture())
+    history = PrepareBenchmarkHistory(tmp_path / "source", monkeypatch, SQLitePolicyFixture())
     monkeypatch.setattr("trader.infra.settings.LoadRuntimeSettings", lambda _path: runtime)
     before = PublishedInputSignature(history)
     original_builder = engine.BuildTrainingSamples
@@ -603,7 +603,7 @@ def test_real_published_history_training_never_persists_due_observations(tmp_pat
         history,
         tmp_path / "output",
         ("v3",),
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         published_history_read_only=True,
         sample_cache_transfer="hardlink",
         computation_candidate=computation_candidate,
@@ -689,7 +689,7 @@ def test_alignment_keeps_completed_workload_checkpoints_after_later_interruption
     monkeypatch.setattr(training_alignment, "_sample_reuse", interrupt)
     work = tmp_path / "output"
     with pytest.raises(KeyboardInterrupt):
-        _probe(tmp_path / "history", work, ("v1",), sqlite_policy=SqlitePolicyFixture())
+        _probe(tmp_path / "history", work, ("v1",), sqlite_policy=SQLitePolicyFixture())
     saved = json.loads((work / "workload-checkpoints/initial.json").read_text())
     assert saved["result"] == {"complete": True, "seconds": 1.0, "resources": {"cpu_seconds": 0.5}, "run": 1}
     assert saved["audit_state"] == "pending_final_source_and_reuse_audit"

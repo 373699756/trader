@@ -125,9 +125,9 @@ def _ths_reports(payload: Mapping[str, object], code: str) -> tuple[_CandidateRe
     status = payload.get("status_code")
     if type(status) is not int or status != 0:
         raise ValueError("company_financial_alternative_provider_rejected")
-    data = _mapping(payload.get("data"))
-    rows = data.get("data")
-    if data.get("page") != 1 or data.get("size") != 2 or not isinstance(rows, list) or not 1 <= len(rows) <= 2:
+    page = _mapping(payload.get("data"))
+    rows = page.get("data")
+    if page.get("page") != 1 or page.get("size") != 2 or not isinstance(rows, list) or not 1 <= len(rows) <= 2:
         raise ValueError("company_financial_alternative_row_limit")
     result = []
     seen: set[date] = set()

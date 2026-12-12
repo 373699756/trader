@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import argparse
 import calendar
@@ -34,7 +34,7 @@ from trader.download.domain.history_revision import HistoryRevision
 from trader.download.infra.history_control_index import HistoryControlError, HistoryControlIndex
 from trader.download.infra.history_direct_prices import HistoryDirectPrices
 from trader.download.infra.history_prices import HistoryPricePartition
-from trader.download.infra.history_sqlite_activity import HistorySqliteActivity
+from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
 from trader.download.infra.published_history_snapshot import SQLitePublishedHistorySnapshot
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
 from trader.download.infra.current_industry_publication import CurrentIndustryCache
@@ -44,7 +44,7 @@ from trader.infra.settings import LoadRuntimeSettings
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets, LoadStrategySettings
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_codec import DecodeDate
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
 from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
 from trader.recommendation.infra.market_data.published_company_research import PublishedCompanyResearch
@@ -126,9 +126,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def Main() -> int:
     args = _build_parser().parse_args()
-    from trader.bootstrap import BuildSqlitePolicy
+    from trader.bootstrap import BuildSQLitePolicy
     from trader.infra.settings import LoadRuntimeSettings
-    sqlite_policy = BuildSqlitePolicy(LoadRuntimeSettings(args.runtime_config))
+    sqlite_policy = BuildSQLitePolicy(LoadRuntimeSettings(args.runtime_config))
     if args.preload_audit:
         return _measure_preload(args.history_root.resolve(), args.runtime_config, args.preload_profiles, cpu_profile=args.preload_cpu_profile, feature_audit=args.preload_feature_audit, context_candidate=args.preload_context_candidate, sqlite_policy=sqlite_policy)
     if args.preload_context_candidate != "baseline":
@@ -152,7 +152,7 @@ def Main() -> int:
             raise ValueError("history SQLite sample counts are invalid")
         if not 1 <= args.revision_write_sample_count <= 5_000:
             raise ValueError("revision write sample count must be within 1..5000")
-        report = InspectHistorySqlitePerformance(
+        report = InspectHistorySQLitePerformance(
             args.history_root.resolve(),
             args.page_sample_count,
             args.query_rounds,
@@ -207,7 +207,7 @@ def _measure_preload(
     selected: tuple[ScoringProfileId, ...],
     *,
     cpu_profile: bool = False,
-    feature_audit: bool = False, sqlite_policy: SqliteIoPolicy,
+    feature_audit: bool = False, sqlite_policy: SQLiteIoPolicy,
     context_candidate: str = "baseline",
 ) -> int:
     total_started = time.monotonic()
@@ -506,12 +506,12 @@ def _measure_features(
     }
 
 
-def _measure_resume_reads(root: Path, count: int, *, sqlite_policy: SqliteIoPolicy) -> int:
+def _measure_resume_reads(root: Path, count: int, *, sqlite_policy: SQLiteIoPolicy) -> int:
     if not 1 <= count <= 8:
         raise ValueError("history resume sample count must be within 1..8")
     with (
-        SqliteSession(root / "catalog.sqlite3", SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection,
-        SqliteTransaction(connection),
+        SQLiteSession(root / "catalog.sqlite3", SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection,
+        SQLiteTransaction(connection),
     ):
         sequence = int(connection.run("SELECT sequence FROM download_batch").require_one()[0])
         tasks = connection.run(
@@ -522,7 +522,7 @@ def _measure_resume_reads(root: Path, count: int, *, sqlite_policy: SqliteIoPoli
     measurements: list[dict[str, object]] = []
     started = time.monotonic()
     prices = HistoryDirectPrices(
-        root, sequence, None, HistorySqliteActivity(lambda: None, lambda: time.monotonic() - started >= 60), sqlite_policy=sqlite_policy
+        root, sequence, None, HistorySQLiteActivity(lambda: None, lambda: time.monotonic() - started >= 60), sqlite_policy=sqlite_policy
     )
     status = "passed"
     try:
@@ -598,7 +598,7 @@ def InspectHistorySpace(root: Path) -> dict[str, object]:
     }
 
 
-def _inspect_history_sqlite(root: Path, page_sample_count: int = 1, *, sqlite_policy: SqliteIoPolicy) -> _PhysicalSummary:
+def _inspect_history_sqlite(root: Path, page_sample_count: int = 1, *, sqlite_policy: SQLiteIoPolicy) -> _PhysicalSummary:
     state = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=sqlite_policy).load_state()
     current_snapshot = state.published_snapshot
     if current_snapshot is None:
@@ -616,7 +616,7 @@ def _inspect_history_sqlite(root: Path, page_sample_count: int = 1, *, sqlite_po
         if not path.is_file() or path.is_symlink():
             raise RuntimeError("history SQLite partition is unavailable")
         total_bytes += path.stat().st_size
-        with SqliteSession(path, SqliteConnectionOptions(read_only=True, timeout_seconds=5.0), sqlite_policy=sqlite_policy) as connection:
+        with SQLiteSession(path, SQLiteConnectionOptions(read_only=True, timeout_seconds=5.0), sqlite_policy=sqlite_policy) as connection:
             page_size = int(connection.run("PRAGMA page_size").require_one()[0])
             page_sizes.add(page_size)
             page_count += int(connection.run("PRAGMA page_count").require_one()[0])
@@ -646,11 +646,11 @@ def _inspect_history_sqlite(root: Path, page_sample_count: int = 1, *, sqlite_po
     )
 
 
-def InspectHistorySqlitePerformance(
+def InspectHistorySQLitePerformance(
     root: Path,
     page_sample_count: int = 1,
     query_rounds: int = 3,
-    revision_write_sample_count: int = 512, *, sqlite_policy: SqliteIoPolicy,
+    revision_write_sample_count: int = 512, *, sqlite_policy: SQLiteIoPolicy,
 ) -> _HistorySQLitePerformanceReport:
     control = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=sqlite_policy).load_state()
     current_snapshot = control.published_snapshot
@@ -678,14 +678,14 @@ def _measure_queries(
     current_snapshot: HistorySnapshot,
     open_dates: tuple[date, ...],
     rounds: int,
-    revision_sample_count: int, *, sqlite_policy: SqliteIoPolicy,
+    revision_sample_count: int, *, sqlite_policy: SQLiteIoPolicy,
 ) -> tuple[tuple[_QueryMeasurement, ...], tuple[HistoryRevision, ...]]:
     reference = current_snapshot.partitions[-1]
     path, partition = _price_partition(root, reference, sqlite_policy=sqlite_policy)
     year, month = _partition_identity(reference)
     month_start = date(year, month, 1)
     month_end = min(current_snapshot.data_cutoff, date(year, month, calendar.monthrange(year, month)[1]))
-    with SqliteSession(path, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
+    with SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
         seed = connection.run(
             "SELECT trade_date, code, board FROM daily_price_revision ORDER BY trade_date DESC, code LIMIT 1"
         ).fetchone()
@@ -807,13 +807,13 @@ def _timings(
     return tuple(values)
 
 
-def _query_plan(path: Path, statement: str, *, sqlite_policy: SqliteIoPolicy) -> tuple[str, ...]:
-    with SqliteSession(path, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
+def _query_plan(path: Path, statement: str, *, sqlite_policy: SQLiteIoPolicy) -> tuple[str, ...]:
+    with SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
         rows = connection.run(f"EXPLAIN QUERY PLAN {statement}")
         return tuple(str(row[3]) for row in rows)
 
 
-def _measure_revision_write(sample: tuple[HistoryRevision, ...], *, sqlite_policy: SqliteIoPolicy) -> _RevisionWriteMeasurement:
+def _measure_revision_write(sample: tuple[HistoryRevision, ...], *, sqlite_policy: SQLiteIoPolicy) -> _RevisionWriteMeasurement:
     if not sample:
         raise RuntimeError("history SQLite revision write sample is empty")
     first = sample[0]
@@ -848,7 +848,7 @@ def _measure_revision_write(sample: tuple[HistoryRevision, ...], *, sqlite_polic
 
 def _price_partition(
     root: Path,
-    reference: HistorySnapshotPartition, *, sqlite_policy: SqliteIoPolicy,
+    reference: HistorySnapshotPartition, *, sqlite_policy: SQLiteIoPolicy,
 ) -> tuple[Path, HistoryPricePartition]:
     year, month = _partition_identity(reference)
     path = root / reference.relative_path
@@ -874,7 +874,7 @@ def _count_code_window(
     current_snapshot: HistorySnapshot,
     start: date,
     end: date,
-    code: str, *, sqlite_policy: SqliteIoPolicy,
+    code: str, *, sqlite_policy: SQLiteIoPolicy,
 ) -> int:
     total = 0
     for reference in current_snapshot.partitions:

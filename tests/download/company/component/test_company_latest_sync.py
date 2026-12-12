@@ -7,7 +7,7 @@ from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
 from trader.download.domain.company_evidence import Disclosure, DisclosurePage, DisclosurePartition
 from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily
-from trader.infra.sqlite_connection import SqliteSession
+from trader.infra.sqlite_connection import SQLiteSession
 
 
 def test_latest_refresh_uses_new_same_day_cutoff_and_keeps_backfill_cursor(tmp_path, monkeypatch):
@@ -42,7 +42,7 @@ def test_latest_refresh_uses_new_same_day_cutoff_and_keeps_backfill_cursor(tmp_p
         following_day = sync(next_cutoff + timedelta(days=1))
         assert following_day.latest.ready and following_day.scope.cutoff == next_cutoff + timedelta(days=1)
         assert runtime.material.pending_partitions(window) == pending
-        with SqliteSession(runtime.material.path, sqlite_policy=runtime._sqlite_policy) as conn:
+        with SQLiteSession(runtime.material.path, sqlite_policy=runtime._sqlite_policy) as conn:
             assert conn.run("SELECT count(*) FROM disclosures WHERE source_key='accepted-a'").require_one()[0] == 1
         old_fetch = runtime._official_source.fetch
         resumed = []

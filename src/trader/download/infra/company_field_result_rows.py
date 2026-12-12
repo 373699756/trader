@@ -18,7 +18,7 @@ from trader.download.domain.company_field_results import (
 )
 from trader.download.infra.company_fact_rows import CompanyFactRowCache, ReadCompanyFactRows
 from trader.download.infra.company_facts_protocol import CompanyInteger, DecodeCompanyEnum, EncodeCompanyTime, RequireCompanyTime, SUBJECTS
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 
 def _code(value: object) -> str:
@@ -59,7 +59,7 @@ def _bindings(
 
 
 def WriteCompanyFieldResults(
-    connection: SqliteConnection, code: str, results: Sequence[CompanyFieldConclusion]
+    connection: SQLiteConnection, code: str, results: Sequence[CompanyFieldConclusion]
 ) -> None:
     """Replace one issuer's conclusions inside the caller's fact publication transaction."""
     code = _code(code)
@@ -96,13 +96,13 @@ def WriteCompanyFieldResults(
         )
 
 
-def ReadCompanyFieldResults(connection: SqliteConnection, codes: Sequence[str]) -> tuple[CompanyFieldConclusion, ...]:
+def ReadCompanyFieldResults(connection: SQLiteConnection, codes: Sequence[str]) -> tuple[CompanyFieldConclusion, ...]:
     """Read explicit stored conclusions, joining values from the same pinned fact snapshot."""
     return tuple(field for _, fields in _fact_field_batches(connection, codes) for field in fields)
 
 
 def ReadCompanyFactsWithFieldResults(
-    connection: SqliteConnection, codes: Sequence[str], *, row_cache: CompanyFactRowCache | None = None,
+    connection: SQLiteConnection, codes: Sequence[str], *, row_cache: CompanyFactRowCache | None = None,
 ) -> tuple[tuple[CompanyFacts, ...], tuple[CompanyFieldConclusion, ...]]:
     """Read facts with their complete, checked field bindings in one transaction."""
     facts: list[CompanyFacts] = []
@@ -114,7 +114,7 @@ def ReadCompanyFactsWithFieldResults(
 
 
 def _fact_field_batches(
-    connection: SqliteConnection, codes: Sequence[str], *, row_cache: CompanyFactRowCache | None = None,
+    connection: SQLiteConnection, codes: Sequence[str], *, row_cache: CompanyFactRowCache | None = None,
 ) -> Iterator[tuple[tuple[CompanyFacts, ...], tuple[CompanyFieldConclusion, ...]]]:
     requested = tuple(sorted({_code(code) for code in codes}))
     for offset in range(0, len(requested), 512):

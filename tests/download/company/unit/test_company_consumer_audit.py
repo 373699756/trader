@@ -13,7 +13,7 @@ from scripts.core.projections import BuildReport
 from scripts.download.company import company_publication_audit as audit
 from scripts.download.company import company_resume
 from tests.helpers.download.company import company_evidence as fixtures
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
 from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
 from trader.download.domain.company_events import CompanyEvidenceLink
@@ -28,7 +28,7 @@ def _index(tmp_path):
 def _audit(index):
     return audit.AuditCompanyConsumer(
         index.facts_path, now=fixtures.NOW, budget_seconds=30,
-        sqlite_policy=SqlitePolicyFixture(), event_policy=CompanyEventPolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(), event_policy=CompanyEventPolicyFixture(),
     )
 
 
@@ -116,7 +116,7 @@ def test_missing_formal_database_is_not_created(tmp_path):
     with pytest.raises(sqlite3.OperationalError):
         audit.AuditCompanyConsumer(
             missing, now=fixtures.NOW, budget_seconds=30,
-            sqlite_policy=SqlitePolicyFixture(), event_policy=CompanyEventPolicyFixture(),
+            sqlite_policy=SQLitePolicyFixture(), event_policy=CompanyEventPolicyFixture(),
         )
     assert not missing.exists()
 

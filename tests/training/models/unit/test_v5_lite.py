@@ -4,7 +4,7 @@ from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOption
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from scripts.core.catalog import SelectionArguments
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 import hashlib
 import json
 import os
@@ -15,7 +15,7 @@ import pytest
 from scripts.training.models.v5_lite import QualityPassed
 from scripts.training.models.v5_lite import _prepare
 from trader.infra.atomic_files.json import AtomicWriteJson
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.training.infra.sample_sequences import SampleSequenceLayout
 from trader.training.infra.sample_schema import SampleFormatId
 from trader.training.infra.research.close_return.v5_contracts import V5_TRAINING_PROFILE
@@ -64,8 +64,8 @@ def test_real_comparison_snapshots_keep_source_and_evaluation_dates_unchanged(tm
     source.mkdir()
     work.mkdir()
     database = source / "samples.sqlite3"
-    options = SqliteConnectionOptions(timeout_seconds=1)
-    with SqliteSession(database, options) as connection, SqliteTransaction(connection):
+    options = SQLiteConnectionOptions(timeout_seconds=1)
+    with SQLiteSession(database, options) as connection, SQLiteTransaction(connection):
         connection.run("CREATE TABLE sample_contract(singleton INTEGER PRIMARY KEY,split_hash BLOB)")
         connection.run("INSERT INTO sample_contract VALUES(1,?)", (b"a" * 32,))
         connection.run("CREATE TABLE sample_split_dates (split_name TEXT, trade_date INTEGER)")
@@ -83,10 +83,10 @@ def test_real_comparison_snapshots_keep_source_and_evaluation_dates_unchanged(tm
             "sha256": hashlib.sha256(original).hexdigest(),
         },
     )
-    reference, candidate = _prepare(source, work, time.monotonic() + 10, 61, sqlite_policy=SqlitePolicyFixture())
+    reference, candidate = _prepare(source, work, time.monotonic() + 10, 61, sqlite_policy=SQLitePolicyFixture())
     assert database.read_bytes() == original
     assert reference.read_bytes() == candidate.read_bytes()
-    with SqliteSession(candidate, options) as connection:
+    with SQLiteSession(candidate, options) as connection:
         assert tuple(
             connection.run(
                 "SELECT COUNT(*), MIN(trade_date), MAX(trade_date) FROM sample_split_dates WHERE split_name='training'"
@@ -108,7 +108,7 @@ def test_real_comparison_snapshots_keep_source_and_evaluation_dates_unchanged(tm
         },
     )
     with pytest.raises(ValueError, match="digest"):
-        _prepare(source, invalid, time.monotonic() + 10, 61, sqlite_policy=SqlitePolicyFixture())
+        _prepare(source, invalid, time.monotonic() + 10, 61, sqlite_policy=SQLitePolicyFixture())
 
 
 def test_parameter_comparison_rejects_changed_sample_scope_before_copy(tmp_path):
@@ -118,7 +118,7 @@ def test_parameter_comparison_rejects_changed_sample_scope_before_copy(tmp_path)
     parameters = TcnFittingParametersFixture(minimum_industry_training_rows=5000)
     for candidate in ((250, parameters), (61, replace(parameters, minimum_industry_training_rows=10000))):
         with pytest.raises(ValueError, match="identical fit dates"):
-            _quality(tmp_path / "absent", tmp_path, time.monotonic() + 10, (61, parameters), candidate, sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
+            _quality(tmp_path / "absent", tmp_path, time.monotonic() + 10, (61, parameters), candidate, sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
     assert not tuple(tmp_path.iterdir())
 
 
@@ -181,7 +181,7 @@ def test_quality_snapshot_rejects_source_links_before_copying(tmp_path, name):
     protected.write_bytes(b"keep")
     (source / name).symlink_to(protected)
     with pytest.raises(ValueError, match="symbolic links"):
-        _prepare(source, work, time.monotonic() + 10, 61, sqlite_policy=SqlitePolicyFixture())
+        _prepare(source, work, time.monotonic() + 10, 61, sqlite_policy=SQLitePolicyFixture())
     assert protected.read_bytes() == b"keep" and not tuple(work.iterdir())
 
 
@@ -228,6 +228,6 @@ def test_quality_snapshot_rejects_nonregular_inputs_before_reading(tmp_path, nam
         else:
             os.mkfifo(path)
     with pytest.raises(ValueError, match="requires regular files"):
-        _prepare(source, work, time.monotonic() + 10, 61, sqlite_policy=SqlitePolicyFixture())
+        _prepare(source, work, time.monotonic() + 10, 61, sqlite_policy=SQLitePolicyFixture())
     assert all((source / filename).exists() for filename in ("complete.json", "samples.sqlite3"))
     assert not tuple(work.iterdir())

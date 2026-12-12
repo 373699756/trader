@@ -4,8 +4,8 @@ from scripts.core.contracts import DiagnosticResult
 from scripts.core.projections import BuildReport
 from scripts.download.company.company_query_audit import AuditCompanyDatabase
 from tests.helpers.download.company import company_evidence as fixtures
-from tests.helpers.shared.configuration import SqlitePolicyFixture
-from trader.infra.sqlite_connection import SqliteSession
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from trader.infra.sqlite_connection import SQLiteSession
 
 
 def test_incompatible_databases_are_projected_without_scanning_or_modifying_them(tmp_path, monkeypatch):
@@ -13,7 +13,7 @@ def test_incompatible_databases_are_projected_without_scanning_or_modifying_them
 
     collection, formal = tmp_path / "collection.sqlite3", tmp_path / "facts.sqlite3"
     for path in (collection, formal):
-        with SqliteSession(path) as connection:
+        with SQLiteSession(path) as connection:
             connection.run("CREATE TABLE obsolete(value TEXT)")
     before = collection.read_bytes(), formal.read_bytes()
 
@@ -22,7 +22,7 @@ def test_incompatible_databases_are_projected_without_scanning_or_modifying_them
 
     monkeypatch.setattr(company_query_audit, "LoadCompanySyncConfiguration", forbidden)
     report = AuditCompanyDatabase(collection, facts_path=formal, now=fixtures.NOW,
-        budget_seconds=30, sqlite_policy=SqlitePolicyFixture())
+        budget_seconds=30, sqlite_policy=SQLitePolicyFixture())
     assert report["status"] == "failed"
     database = report["summary"]["database"]
     assert database["incompatible_stores"] == ["sources", "facts"]

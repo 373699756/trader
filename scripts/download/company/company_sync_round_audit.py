@@ -13,13 +13,13 @@ from zoneinfo import ZoneInfo
 
 from scripts.download.company.company_field_replay import BackupCompanyCollection
 from scripts.download.company.output_paths import RequireIsolatedReplay
-from trader.bootstrap import BuildSqlitePolicy, CreateSyncProgress, ExecuteCompanySync, LoadStrategySettings
+from trader.bootstrap import BuildSQLitePolicy, CreateSyncProgress, ExecuteCompanySync, LoadStrategySettings
 from trader.download.domain.company_sync import CompanySyncRoundScope
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
 from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
 from trader.infra.settings import RuntimeSettings
 from trader.infra.settings.data_paths import DataPaths
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
 
 
 def PrepareCompanySyncCliAudit(
@@ -128,10 +128,10 @@ def _copy_directory_metadata(settings: RuntimeSettings, source: Path, target: Pa
     if not source.is_absolute() or source.is_symlink():
         raise ValueError("company_sync_audit_source_invalid")
     RequireIsolatedReplay(directory, (source.parent,))
-    policy = BuildSqlitePolicy(settings)
+    policy = BuildSQLitePolicy(settings)
     if not BackupCompanyCollection(source, target, policy, time.monotonic() + 15, material_only=True):
         raise ValueError("company_sync_audit_source_changed_during_copy")
-    with SqliteSession(target, SqliteConnectionOptions(read_only=True), sqlite_policy=policy) as snapshot:
+    with SQLiteSession(target, SQLiteConnectionOptions(read_only=True), sqlite_policy=policy) as snapshot:
         if snapshot.run("SELECT 1 FROM disclosures WHERE body_retained=1 LIMIT 1").fetchone() is not None or snapshot.run(
             "SELECT 1 FROM document_tasks WHERE path IS NOT NULL LIMIT 1").fetchone() is not None:
             raise ValueError("company_sync_audit_requires_directory_only_sample")
@@ -150,7 +150,7 @@ def AuditCompanySyncRestart(
         if (root / "config/download.json").is_file():
             isolated = replace(isolated, project_root=root)
             break
-    policy = BuildSqlitePolicy(isolated)
+    policy = BuildSQLitePolicy(isolated)
     reader = SQLiteCompanyEvidenceReader(isolated.data_paths.company,
         event_policy=LoadStrategySettings(isolated.strategy_config_path).company_scoring.events, sqlite_policy=policy)
     journal = SQLiteCompanySyncRoundJournal(isolated.data_paths.company_sync, sqlite_policy=policy,

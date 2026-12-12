@@ -20,7 +20,7 @@ from tests.helpers.download.company.normalized_round import (
 from tests.helpers.download.company import company_evidence as fixtures
 from tests.helpers.download.company.company_annual_income import PublishAnnualContract
 from tests.helpers.download.company_resources import CompanyDocumentFilesFixture, SQLiteCompanyEvidenceReaderFixture, SQLiteCompanyFactsIndexFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.company_financial_producer import BuildCompanyFinancialRoundQuery, CompanyFinancialProducer
 from trader.download.application.company_sync import RunCompanySyncRound
 from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily, CompanySyncRoundScope
@@ -40,8 +40,8 @@ from trader.download.infra.company_material_index import SQLiteCompanyMaterialIn
 from trader.download.infra.company_normalized_index import SQLiteCompanyNormalizedIndex
 from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.download.infra.company_sync_inputs import SQLiteCompanySyncInputs
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession
-from trader.infra.sqlite_publication import PublishSqliteFile, SqlitePublicationError
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
+from trader.infra.sqlite_publication import PublishSQLiteFile, SqlitePublicationError
 
 
 _QUERY = StructuredCompanyQuery("financial", NOTICE_TIME.date(), NOTICE_TIME.date())
@@ -61,10 +61,10 @@ def test_working_source_writes_preserve_the_formal_publication_seal(tmp_path):
         facts=facts,
         documents=CompanyDocumentFilesFixture(raw_root / "text"),
         event_policy=CompanyEventPolicyFixture(),
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         raw_files=raw_files,
     )
-    inputs = SQLiteCompanySyncInputs(index.path, sqlite_policy=SqlitePolicyFixture())
+    inputs = SQLiteCompanySyncInputs(index.path, sqlite_policy=SQLitePolicyFixture())
     material.initialize()
     index.validate_existing()
     inputs.validate_existing()
@@ -84,7 +84,7 @@ def test_working_source_writes_preserve_the_formal_publication_seal(tmp_path):
     assert not Path(f"{index.path}.sha256").exists()
     assert Path(f"{facts.path}.sha256").is_file()
     facts.verify_publication()
-    with SqliteSession(index.path) as connection:
+    with SQLiteSession(index.path) as connection:
         assert connection.run("SELECT code FROM company_population").require_one()[0] == BASELINE_CODES[0]
         assert connection.run("SELECT path FROM document_tasks").require_one()[0] == str(document.path.relative_to(raw_root))
         assert connection.run("SELECT name FROM sqlite_schema WHERE name IN ('annual_income', 'structured_progress', 'ratios')").fetchall() == []
@@ -168,7 +168,7 @@ def test_financial_scoring_publishes_only_a_closed_visible_report_without_changi
     assert coverage is not None and coverage.coverage is not None
     assert coverage.coverage.financial_scoring_stocks == 1
     assert reader.read(BASELINE_CODES) == baseline.facts
-    with SqliteSession(facts.path, SqliteConnectionOptions(read_only=True)) as formal:
+    with SQLiteSession(facts.path, SQLiteConnectionOptions(read_only=True)) as formal:
         assert ReadCommittedCompanyFinancialReports(formal, BASELINE_CODES, observed_at, facts.extraction_hash) == ()
         assert ReadCompanyFinancialObservations(formal, BASELINE_CODES) == (latest,)
 
@@ -246,7 +246,7 @@ def test_rejected_page_reports_precise_identity_failure_without_acceptance(tmp_p
     with pytest.raises(CompanyInputValidationFailure, match=reason):
         index.accept(query, page, BASELINE_CODES, FINANCIAL_CUTOFF)
     assert reader.publication_identity() == before
-    with SqliteSession(index.path) as normalized:
+    with SQLiteSession(index.path) as normalized:
         assert normalized.run("SELECT COUNT(*) FROM company_round_page").require_one()[0] == 0
 
 
@@ -260,7 +260,7 @@ class _Source:
 
 
 def _run(index, source, *, budget=256, cancel=lambda: False):
-    journal = SQLiteCompanySyncRoundJournal(index.path.with_suffix(".requests.sqlite3"), sqlite_policy=SqlitePolicyFixture(), publication_identity=lambda: "a" * 64)
+    journal = SQLiteCompanySyncRoundJournal(index.path.with_suffix(".requests.sqlite3"), sqlite_policy=SQLitePolicyFixture(), publication_identity=lambda: "a" * 64)
     journal.initialize()
     return RunCompanySyncRound(journal, (CompanyFinancialProducer(index, source, _QUERY,
         qualification_gaps=("latest_financial_population_unverified",), publication_scope="isolated_candidate"),),
@@ -276,7 +276,7 @@ def test_new_report_publishes_values_and_exact_source_identity_with_risk_and_old
     source = _Source({1: FinancialPage(observation)})
     result = _run(index, source)
     assert source.calls == [1] and result.families[0].result.changed_codes == BASELINE_CODES and result.needs_retry
-    with SqliteSession(facts.path) as formal:
+    with SQLiteSession(facts.path) as formal:
         current, = ReadCompanyFactRows(formal, BASELINE_CODES)
         assert current.latest_financial == observation.financial and current.financial == observation.financial
         assert current.risk_events == baseline.facts[0].risk_events and current.checked_at == baseline.facts[0].checked_at
@@ -287,7 +287,7 @@ def test_new_report_publishes_values_and_exact_source_identity_with_risk_and_old
         before = ReadCompanyPublicationIdentity(formal)
     restarted, _ = BuildNormalizedIndex(tmp_path / "candidate", baseline)
     assert _run(restarted, source).families[0].result.changed_codes == BASELINE_CODES and source.calls == [1]
-    with SqliteSession(facts.path) as formal:
+    with SQLiteSession(facts.path) as formal:
         assert ReadCompanyPublicationIdentity(formal) == before
     assert cleaned == []
     index.clean()
@@ -299,7 +299,7 @@ def test_latest_incomplete_report_keeps_the_previous_complete_report_without_cro
     index, facts = BuildNormalizedIndex(tmp_path / "candidate", baseline)
     observation = FinancialObservation(eps=None, parent=-2)
     _run(index, _Source({1: FinancialPage(observation)}))
-    with SqliteSession(facts.path) as formal:
+    with SQLiteSession(facts.path) as formal:
         current, = ReadCompanyFactRows(formal, BASELINE_CODES)
     assert current.financial == baseline.facts[0].financial
     assert current.latest_financial == observation.financial and current.latest_financial.basic_eps is None
@@ -309,10 +309,10 @@ def test_partial_page_budget_resumes_without_repeating_the_committed_page(tmp_pa
     index, facts = BuildNormalizedIndex(tmp_path / "candidate", BuildNormalizationBaseline(tmp_path))
     source = _Source({1: FinancialPage(FinancialObservation(), page=1, pages=2, total=2),
                       2: FinancialPage(FinancialObservation(code="600002"), page=2, pages=2, total=2)})
-    with SqliteSession(facts.path) as formal:
+    with SQLiteSession(facts.path) as formal:
         before = ReadCompanyPublicationIdentity(formal)
     assert not _run(index, source, budget=1).families[0].result.processed_scope_complete
-    with SqliteSession(facts.path) as formal:
+    with SQLiteSession(facts.path) as formal:
         assert ReadCompanyPublicationIdentity(formal) == before
     assert _run(index, source).families[0].result.processed_scope_complete and source.calls == [1, 2]
 
@@ -334,11 +334,11 @@ def test_same_report_changed_values_or_null_without_revision_proof_never_overwri
     later = FINANCIAL_CUTOFF + timedelta(minutes=1)
     changed = FinancialObservation(eps=None, cutoff=later)
     index.accept(_QUERY, FinancialPage(changed), BASELINE_CODES, later)
-    with SqliteSession(index.path) as normalized:
+    with SQLiteSession(index.path) as normalized:
         assert set(ReadCompanyFinancialObservations(normalized, BASELINE_CODES)) == {original, changed}
     with pytest.raises(ValueError, match="revision_unproven"):
         index.normalize(_QUERY, BASELINE_CODES, later)
-    with SqliteSession(facts.path) as formal:
+    with SQLiteSession(facts.path) as formal:
         assert ReadCompanyFactRows(formal, BASELINE_CODES)[0].latest_financial.basic_eps == 2
         assert ReadCompanyFinancialObservations(formal, BASELINE_CODES) == (original,)
         identity = ReadCompanyPublicationIdentity(formal)
@@ -376,7 +376,7 @@ def test_formal_file_seal_failure_recovers_exact_committed_intent_without_new_so
             _run(index, source)
     restarted, _ = BuildNormalizedIndex(tmp_path / "candidate", baseline)
     assert _run(restarted, source).families[0].result.changed_codes == () and source.calls == [1]
-    with SqliteSession(index.path) as normalized:
+    with SQLiteSession(index.path) as normalized:
         assert normalized.run("SELECT confirmed_content_hash IS NOT NULL FROM company_round_intent").require_one()[0]
     assert SQLiteCompanyEvidenceReaderFixture(facts.path).read(BASELINE_CODES)[0].latest_financial == FinancialObservation().financial
 
@@ -390,7 +390,7 @@ def test_marker_recovery_rejects_changed_material_even_if_the_formal_head_was_no
         patch.setattr(facts, "publish_file", lambda: (_ for _ in ()).throw(RuntimeError("fixture_seal_failure")))
         with pytest.raises(RuntimeError, match="fixture_seal_failure"):
             _run(index, source)
-    with SqliteSession(facts.path) as formal:
+    with SQLiteSession(facts.path) as formal:
         head = ReadCompanyPublicationIdentity(formal)
         if kind == "facts":
             formal.run("UPDATE company_facts SET parent_profit=parent_profit+100 WHERE code='600001'")
@@ -407,7 +407,7 @@ def test_marker_recovery_rejects_changed_material_even_if_the_formal_head_was_no
     with pytest.raises(ValueError, match="confirmation_changed"):
         _run(restarted, source)
     assert not sealed and source.calls == [1]
-    with SqliteSession(index.path) as normalized:
+    with SQLiteSession(index.path) as normalized:
         assert normalized.run("SELECT confirmed_content_hash FROM company_round_intent").require_one()[0] is None
 
 
@@ -418,7 +418,7 @@ def test_empty_cohort_does_not_upgrade_or_refresh_an_unreturned_issuer(tmp_path)
     baseline = replace(baseline, facts=(replace(baseline.facts[0], financial_state=CompanyDataState.PARTIAL),))
     index, facts = BuildNormalizedIndex(tmp_path / "candidate", baseline)
     _run(index, _Source({1: FinancialPage()}))
-    with SqliteSession(facts.path) as formal:
+    with SQLiteSession(facts.path) as formal:
         assert ReadCompanyFactRows(formal, BASELINE_CODES) == baseline.facts
 
 
@@ -449,11 +449,11 @@ def test_successor_scope_cannot_be_published_using_the_previous_scope_generation
     query = StructuredCompanyQuery("financial", financial.published_at.date(), financial.published_at.date())
     index.accept(query, FinancialPage(observation), BASELINE_CODES, later)
     index.normalize(query, BASELINE_CODES, later)
-    with SqliteSession(facts.path) as formal:
+    with SQLiteSession(facts.path) as formal:
         before = ReadCompanyPublicationIdentity(formal)
     with pytest.raises(ValueError, match="scope_changed"):
         index.publish_normalized(_QUERY, BASELINE_CODES, FINANCIAL_CUTOFF)
-    with SqliteSession(facts.path) as formal:
+    with SQLiteSession(facts.path) as formal:
         assert ReadCompanyPublicationIdentity(formal) == before
 
 
@@ -488,15 +488,15 @@ def test_explicit_replay_reads_the_current_source_wal_instead_of_the_old_main_fi
     }
     page = tmp_path / "source-page.json"
     page.write_text(json.dumps({"code": 0, "success": True, "result": {"count": 1, "pages": 1, "data": [row]}}))
-    with SqliteSession(legacy.facts_path, SqliteConnectionOptions(journal_mode="WAL")) as writer:
+    with SQLiteSession(legacy.facts_path, SQLiteConnectionOptions(journal_mode="WAL")) as writer:
         writer.run("PRAGMA wal_autocheckpoint=0")
         writer.run("UPDATE company_publication SET content_hash=?", (b"w" * 32,))
         assert legacy.facts_path.with_name(legacy.facts_path.name + "-wal").stat().st_size > 0
-        PublishSqliteFile(legacy.facts_path, sqlite_policy=SqlitePolicyFixture())
+        PublishSQLiteFile(legacy.facts_path, sqlite_policy=SQLitePolicyFixture())
         report = AuditCompanyNormalizedRound(
             collection_path=legacy.path, facts_path=legacy.facts_path, documents=legacy._documents,
             page_paths=(page,), query=_QUERY, observed_at=FINANCIAL_CUTOFF, directory=tmp_path / "replay",
-            event_policy=CompanyEventPolicyFixture(), sqlite_policy=SqlitePolicyFixture(), budget_seconds=30,
+            event_policy=CompanyEventPolicyFixture(), sqlite_policy=SQLitePolicyFixture(), budget_seconds=30,
         )
     assert report["source_publication_hash"] == (b"w" * 32).hex()
     assert report["completed_financial_scope"] and report["consumer_equal"]
@@ -509,13 +509,13 @@ def test_explicit_replay_rejects_unsealed_source_before_text_or_new_candidate_wr
     PublishAnnualContract(legacy)
     monkeypatch.setattr(legacy._documents, "read", lambda *args, **kwargs: pytest.fail("unsealed source must not authorize reproof"))
     directory = tmp_path / "rejected"
-    with SqliteSession(legacy.facts_path, SqliteConnectionOptions(journal_mode="WAL")) as writer:
+    with SQLiteSession(legacy.facts_path, SQLiteConnectionOptions(journal_mode="WAL")) as writer:
         writer.run("UPDATE company_publication SET content_hash=?", (b"w" * 32,))
         with pytest.raises(SqlitePublicationError, match="checksum"):
             AuditCompanyNormalizedRound(
                 collection_path=legacy.path, facts_path=legacy.facts_path, documents=legacy._documents,
                 page_paths=(tmp_path / "unused-page.json",), query=_QUERY, observed_at=FINANCIAL_CUTOFF, directory=directory,
-                event_policy=CompanyEventPolicyFixture(), sqlite_policy=SqlitePolicyFixture(), budget_seconds=30,
+                event_policy=CompanyEventPolicyFixture(), sqlite_policy=SQLitePolicyFixture(), budget_seconds=30,
             )
     assert not directory.exists()
 
@@ -551,14 +551,14 @@ def test_normalized_and_formal_paths_reject_same_file_before_initialization(tmp_
     facts = SQLiteCompanyFactsIndexFixture(tmp_path / "same.sqlite3")
     with pytest.raises(ValueError, match="paths_must_differ"):
         SQLiteCompanyNormalizedIndex(facts.path, facts, event_policy=CompanyEventPolicyFixture(),
-            sqlite_policy=SqlitePolicyFixture(), clean_material=lambda: None)
+            sqlite_policy=SQLitePolicyFixture(), clean_material=lambda: None)
     assert not facts.path.exists()
     facts.path.write_bytes(b"unchanged")
     other = tmp_path / "same-inode.sqlite3"
     other.hardlink_to(facts.path)
     with pytest.raises(ValueError, match="paths_must_differ"):
         SQLiteCompanyNormalizedIndex(other, facts, event_policy=CompanyEventPolicyFixture(),
-            sqlite_policy=SqlitePolicyFixture(), clean_material=lambda: None)
+            sqlite_policy=SQLitePolicyFixture(), clean_material=lambda: None)
     assert facts.path.read_bytes() == b"unchanged"
 
 
@@ -585,11 +585,11 @@ def test_prepared_fields_resume_after_normalized_commit_before_generation(tmp_pa
         index.publish_fields(BASELINE_CODES, fields, (), FINANCIAL_CUTOFF, field_rules_hash=CompanyFieldProofRulesHash())
     restarted, _ = BuildNormalizedIndex(tmp_path / "candidate")
     assert restarted.publish_fields(BASELINE_CODES, fields, (), FINANCIAL_CUTOFF, field_rules_hash=CompanyFieldProofRulesHash()) == BASELINE_CODES
-    with SqliteSession(facts.path) as formal:
+    with SQLiteSession(facts.path) as formal:
         assert ReadCompanyFieldResults(formal, BASELINE_CODES) == tuple(sorted(fields, key=lambda item: (item.code,item.event_id,item.field)))
         head = ReadCompanyPublicationIdentity(formal)
     assert restarted.publish_fields(BASELINE_CODES, fields, (), FINANCIAL_CUTOFF, field_rules_hash=CompanyFieldProofRulesHash()) == ()
-    with SqliteSession(facts.path) as formal:
+    with SQLiteSession(facts.path) as formal:
         assert ReadCompanyPublicationIdentity(formal) == head
 
 
@@ -606,12 +606,12 @@ def test_local_field_reproof_cannot_stamp_a_missing_global_rule_receipt(tmp_path
     head = writer.publish((first,second),dict(baseline.sources),None,FINANCIAL_CUTOFF,field_results=(*fields,*others)).identity
     with pytest.raises(ValueError, match="full_reproof_required"):
         writer.publish((),{},head,FINANCIAL_CUTOFF,field_results=fields,field_rules_hash=CompanyFieldProofRulesHash())
-    with SqliteSession(writer.path) as formal:
+    with SQLiteSession(writer.path) as formal:
         assert ReadCompanyPublicationIdentity(formal) == head
         assert formal.run("SELECT rules_hash FROM company_field_proof_rule").fetchone() is None
     marked = writer.publish((),{},head,FINANCIAL_CUTOFF,field_results=(*fields,*others),field_rules_hash=CompanyFieldProofRulesHash()).identity
     # A normal writer without a current-rule attestation revokes it in the same commit.
     revoked = writer.publish((first,),dict(baseline.sources),marked,FINANCIAL_CUTOFF,field_results=fields).identity
     assert marked != revoked
-    with SqliteSession(writer.path) as formal:
+    with SQLiteSession(writer.path) as formal:
         assert formal.run("SELECT rules_hash FROM company_field_proof_rule").fetchone() is None

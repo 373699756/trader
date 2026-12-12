@@ -4,7 +4,7 @@ from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOption
 
 from scripts.core.catalog import SelectionArguments
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from argparse import Namespace
 from dataclasses import replace
@@ -303,7 +303,7 @@ def test_market_factor_profile_uses_unified_output_and_explicit_bounds(tmp_path)
 
 def test_reference_probe_never_initializes_missing_runtime_database(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="published_reference_unavailable"):
-        ReadReferences(tmp_path, AT, sqlite_policy=SqlitePolicyFixture())
+        ReadReferences(tmp_path, AT, sqlite_policy=SQLitePolicyFixture())
     assert not tuple(tmp_path.iterdir())
 
 
@@ -404,7 +404,7 @@ def test_profiles_share_exactly_one_acquisition_per_route_and_round(monkeypatch:
             interval_seconds=0,
             source_loop_seconds=120,
             task_seconds=600,
-        ), sqlite_policy=SqlitePolicyFixture()
+        ), sqlite_policy=SQLitePolicyFixture()
     )
     assert len(acquired) == 2
     assert len(replayed) == 4
@@ -659,7 +659,7 @@ def test_auxiliary_probe_uses_injected_pool_and_keeps_unavailable_evidence_unkno
             pool,
             company_database=Path("unused/evidence.sqlite3"),
             open_dates=(AT.date(),),
-            company_policy=strategy.company_scoring, sqlite_policy=SqlitePolicyFixture(),
+            company_policy=strategy.company_scoring, sqlite_policy=SQLitePolicyFixture(),
             preload_settings=LoadRuntimeSettings(Path("config/runtime.json")).pipeline.company_preload,
         )
     finally:
@@ -734,11 +734,11 @@ def test_child_sdk_stdout_cannot_corrupt_json_report(
     import os
     import sys
 
-    def Collect(args, *, cpu_profile_dir=None, sqlite_policy):
+    def collect(args, *, cpu_profile_dir=None, sqlite_policy):
         os.write(1, b"supplier login success\n")
         return {"status": "degraded", "summary": {"complete": False}}
 
-    monkeypatch.setattr(comparison, "Collect", Collect)
+    monkeypatch.setattr(comparison, "Collect", collect)
     monkeypatch.setattr(sys, "argv", ["probe", "--config", "config/runtime.json", "--history-root", "data/qfq"])
     assert comparison.Main() == 0
     output = capfd.readouterr()

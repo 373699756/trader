@@ -95,7 +95,7 @@ class CloseControlCoordinator:
             close_input = self._close_input
         if missing and (close_input is None or close_input.completed_at.date() != at.date()):
             try:
-                outcome = self._dependencies.data.refresh_task(
+                outcome = self._dependencies.market_refresh.refresh_task(
                     PipelineTaskRequest(
                         PipelineTask.CLOSE_QUOTES, ShanghaiNow(self._dependencies.clock.now()), (), scheduled.session
                     )

@@ -22,7 +22,7 @@ from tests.helpers.download.configuration import HistorySyncConfigurationFixture
 from tests.helpers.download.history.infra.history_sync import FakeSupplier, NOW
 from tests.helpers.download.history_fixtures import RunHistoryFixture
 from tests.helpers.download.qfq import QFQ_CONFIGURATION, QfqWindowFixture
-from tests.helpers.shared.configuration import PROJECT_ROOT, SqlitePolicyFixture
+from tests.helpers.shared.configuration import PROJECT_ROOT, SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
 from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
@@ -30,8 +30,8 @@ from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.download.infra.history_revision_codec import RevisionColumnValues, RevisionFromColumns
 from trader.infra.sqlite_codec import EncodeDate, EncodeHash
-from trader.infra.sqlite_connection import SqliteConnection, SqliteSession, SqliteTransaction
-from trader.infra.sqlite_publication import PublishSqliteFile
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_publication import PublishSQLiteFile
 
 
 def _seed_history(root: Path, *, days: tuple[date, ...] | None = None) -> None:
@@ -43,14 +43,14 @@ def _seed_history(root: Path, *, days: tuple[date, ...] | None = None) -> None:
 
 
 def _edit(path: Path, sql: str, arguments: tuple[object, ...] = ()) -> None:
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run(sql, arguments)
-    PublishSqliteFile(path, sqlite_policy=SqlitePolicyFixture())
+    PublishSQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
 
 
 def _history_report(root: Path, checkpoint: Path | None = None):
     return audit.AuditHistoryPriceFields(
-        root, sqlite_policy=SqlitePolicyFixture(), budget=audit.PriceAuditBudget(30), checkpoint=checkpoint,
+        root, sqlite_policy=SQLitePolicyFixture(), budget=audit.PriceAuditBudget(30), checkpoint=checkpoint,
     )["summary"]["field_audit"]
 
 
@@ -64,19 +64,19 @@ def _seed_qfq(root: Path, *, closed_day: date | None = None) -> tuple[Path, Path
     # published windows and the explicit local reference use the same dates.
     observed = datetime(2026, 9, 10, 20, tzinfo=ZoneInfo("Asia/Shanghai"))
     reference = PreparedFixture(observed, open_dates=(*dates, observed.date()))
-    SQLiteReferenceIndex(reference_path, sqlite_policy=SqlitePolicyFixture()).publish(reference, reference.st_evidence)
-    primary = SQLiteQfqWindowCache(path, "v2", sqlite_policy=SqlitePolicyFixture())
-    peer = SQLiteQfqWindowCache(path, "v3", sqlite_policy=SqlitePolicyFixture())
+    SQLiteReferenceIndex(reference_path, sqlite_policy=SQLitePolicyFixture()).publish(reference, reference.st_evidence)
+    primary = SQLiteQfqWindowCache(path, "v2", sqlite_policy=SQLitePolicyFixture())
+    peer = SQLiteQfqWindowCache(path, "v3", sqlite_policy=SQLitePolicyFixture())
     primary.replace_paired_windows(peer, (window,), "fixture", QFQ_CONFIGURATION, calendar=dates, completed_day=dates[-1])
     return path, reference_path
 
 
 def _advance_history_publication(root: Path) -> None:
     catalog = root / "catalog.sqlite3"
-    before = HistoryControlIndex(catalog, sqlite_policy=SqlitePolicyFixture()).load_published_state()
+    before = HistoryControlIndex(catalog, sqlite_policy=SQLitePolicyFixture()).load_published_state()
     assert before is not None
     current = replace(before.snapshot, sequence=before.snapshot.sequence + 1)
-    with SqliteSession(catalog) as connection, SqliteTransaction(connection):
+    with SQLiteSession(catalog) as connection, SQLiteTransaction(connection):
         connection.run("INSERT INTO history_snapshot VALUES(?,?,?,?,?,?,?)", (
             current.sequence, EncodeHash(current.content_hash), EncodeDate(current.data_cutoff), EncodeDate(current.label_cutoff),
             EncodeHash(current.calendar_hash), EncodeHash(current.universe_hash), EncodeHash(current.source_identity_hash),
@@ -84,11 +84,11 @@ def _advance_history_publication(root: Path) -> None:
         connection.run("INSERT INTO snapshot_partition SELECT ?,calendar_year,calendar_month,relative_path,logical_hash,row_count,sync_sequence FROM snapshot_partition WHERE snapshot_id=?", (current.sequence, before.snapshot.sequence))
         connection.run("UPDATE published_snapshot SET sync_sequence=?,snapshot_hash=?", (current.sequence, EncodeHash(current.content_hash)))
         connection.run("UPDATE download_batch SET sync_sequence=?", (current.sequence,))
-    PublishSqliteFile(catalog, sqlite_policy=SqlitePolicyFixture())
+    PublishSQLiteFile(catalog, sqlite_policy=SQLitePolicyFixture())
 
 
 def _advance_reference(path: Path) -> None:
-    index = SQLiteReferenceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    index = SQLiteReferenceIndex(path, sqlite_policy=SQLitePolicyFixture())
     before = index.read()
     assert before is not None
     current = replace(before, official_universe=tuple(replace(security, name=security.name + " changed") for security in before.official_universe))
@@ -190,7 +190,7 @@ def test_no_wal_metadata_read_does_not_create_its_own_source_drift(tmp_path):
 def test_history_scan_does_not_substitute_manifest_row_count(tmp_path, monkeypatch):
     root = tmp_path / "history"
     _seed_history(root)
-    plan = audit._history_plan(root, audit.PriceAuditBudget(30), SqlitePolicyFixture())
+    plan = audit._history_plan(root, audit.PriceAuditBudget(30), SQLitePolicyFixture())
     declared = replace(plan, units=tuple(replace(unit, declared_rows=23) for unit in plan.units))
     monkeypatch.setattr(audit, "_history_plan", lambda *_args: declared)
 
@@ -203,14 +203,14 @@ def test_history_scan_does_not_substitute_manifest_row_count(tmp_path, monkeypat
 def test_history_formal_calendar_month_cannot_disappear_from_expected_coverage(tmp_path):
     root = tmp_path / "history"
     _seed_history(root, days=(date(2025, 12, 31), date(2026, 1, 1), date(2026, 1, 2)))
-    published = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_published_state()
+    published = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_published_state()
     assert published is not None
     incomplete = replace(published.snapshot, partitions=tuple(part for part in published.snapshot.partitions if part.calendar_year == 2026))
-    with SqliteSession(root / "catalog.sqlite3") as connection, SqliteTransaction(connection):
+    with SQLiteSession(root / "catalog.sqlite3") as connection, SQLiteTransaction(connection):
         connection.run("DELETE FROM snapshot_partition WHERE snapshot_id=? AND calendar_year=2025", (incomplete.sequence,))
         connection.run("UPDATE history_snapshot SET content_hash=? WHERE id=?", (EncodeHash(incomplete.content_hash), incomplete.sequence))
         connection.run("UPDATE published_snapshot SET snapshot_hash=?", (EncodeHash(incomplete.content_hash),))
-    PublishSqliteFile(root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    PublishSQLiteFile(root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
 
     with pytest.raises(ValueError, match="partition_calendar_mismatch"):
         _history_report(root)
@@ -269,7 +269,7 @@ def test_history_closed_date_observation_is_invalid_only_inside_published_window
     root = tmp_path / "history"
     _seed_history(root, days=days)
     annual = root / "prices_2026.sqlite3"
-    with SqliteSession(annual) as connection, SqliteTransaction(connection):
+    with SQLiteSession(annual) as connection, SQLiteTransaction(connection):
         row = connection.run("SELECT * FROM daily_price_revision ORDER BY trade_date,code LIMIT 1").fetchone()
         revision = RevisionFromColumns(tuple(row))
         assert revision.cell.unadjusted is not None and revision.cell.qfq is not None
@@ -283,7 +283,7 @@ def test_history_closed_date_observation_is_invalid_only_inside_published_window
         values = (EncodeDate(extra_day), extra.code, extra.revision_id, extra.first_seen_sequence, extra.board, *RevisionColumnValues(extra), EncodeHash(extra.content_hash))
         connection.run("INSERT INTO daily_price_revision VALUES(" + ",".join("?" for _ in values) + ")", values)
         connection.run("INSERT INTO daily_price_observation VALUES(?,?,?,?)", (EncodeDate(extra_day), extra.code, extra.first_seen_sequence, extra.revision_id))
-    PublishSqliteFile(annual, sqlite_policy=SqlitePolicyFixture())
+    PublishSQLiteFile(annual, sqlite_policy=SQLitePolicyFixture())
 
     fields = _history_report(root)
 
@@ -298,11 +298,11 @@ def test_history_observations_are_extracted_once_not_queried_per_revision(tmp_pa
     _seed_history(root)
     original = audit.PriceAuditBudget.connection
     statements: list[str] = []
-    opened: list[SqliteConnection] = []
+    opened: list[SQLiteConnection] = []
 
     @contextmanager
     def session(path, *args, **kwargs):
-        with SqliteSession(path, *args, **kwargs) as connection:
+        with SQLiteSession(path, *args, **kwargs) as connection:
             if path == ":memory:":
                 opened.append(connection)
             yield connection
@@ -314,7 +314,7 @@ def test_history_observations_are_extracted_once_not_queried_per_revision(tmp_pa
             yield connection
 
     monkeypatch.setattr(audit.PriceAuditBudget, "connection", traced)
-    monkeypatch.setattr(audit, "SqliteSession", session)
+    monkeypatch.setattr(audit, "SQLiteSession", session)
     fields = _history_report(root)
     observation_queries = [statement for statement in statements if "FROM daily_price_observation" in statement]
     assert fields["actual_selected_rows"] == 6
@@ -366,13 +366,13 @@ def test_checkpoint_rejects_changed_configuration_bytes(tmp_path):
     configuration.parent.mkdir()
     configuration.write_text('{"sample":1}', encoding="utf-8")
     checkpoint = tmp_path / "checkpoint.json"
-    first = audit.AuditHistoryPriceFields(root, sqlite_policy=SqlitePolicyFixture(), budget=audit.PriceAuditBudget(30), checkpoint=checkpoint, configuration=(configuration,))
+    first = audit.AuditHistoryPriceFields(root, sqlite_policy=SQLitePolicyFixture(), budget=audit.PriceAuditBudget(30), checkpoint=checkpoint, configuration=(configuration,))
     assert first["summary"]["field_audit"]["complete"] is True
     saved = json.loads(checkpoint.read_text())
     assert "schema_version" not in saved
     configuration.write_text('{"sample":2}', encoding="utf-8")
 
-    changed = audit.AuditHistoryPriceFields(root, sqlite_policy=SqlitePolicyFixture(), budget=audit.PriceAuditBudget(30), checkpoint=checkpoint, configuration=(configuration,))
+    changed = audit.AuditHistoryPriceFields(root, sqlite_policy=SQLitePolicyFixture(), budget=audit.PriceAuditBudget(30), checkpoint=checkpoint, configuration=(configuration,))
 
     assert changed["summary"]["field_audit"]["failure"] == "price_audit_checkpoint_fingerprint_mismatch"
 
@@ -396,7 +396,7 @@ def test_expired_budget_checks_before_missing_source_and_preserves_partial_repor
     unit = audit.PriceAuditUnit("missing", tmp_path / "missing.sqlite3", (1,), (audit.PriceAuditSecurity("600001", 0, None),))
     plan = audit.PriceAuditPlan("fixture", (unit,), ((unit.path, False),))
     ticks = iter((0.0, 2.0))
-    fields = audit.AuditPriceFields(plan, budget=audit.PriceAuditBudget(1, clock=lambda: next(ticks)), sqlite_policy=SqlitePolicyFixture())
+    fields = audit.AuditPriceFields(plan, budget=audit.PriceAuditBudget(1, clock=lambda: next(ticks)), sqlite_policy=SQLitePolicyFixture())
     assert fields["complete"] is False and fields["failure"] == "price_audit_budget_exhausted"
     assert not unit.path.exists()
 
@@ -415,7 +415,7 @@ def test_cancellation_keeps_completed_unit_and_never_checkpoints_partial_unit(tm
         budget.check()
 
     monkeypatch.setattr(audit, "_scan_unit", interrupt)
-    report = audit.AuditHistoryPriceFields(root, sqlite_policy=SqlitePolicyFixture(), budget=audit.PriceAuditBudget(30, cancelled=lambda: stopped), checkpoint=checkpoint)
+    report = audit.AuditHistoryPriceFields(root, sqlite_policy=SQLitePolicyFixture(), budget=audit.PriceAuditBudget(30, cancelled=lambda: stopped), checkpoint=checkpoint)
     fields = report["summary"]["field_audit"]
     assert fields["complete"] is False and fields["failure"] == "price_audit_cancelled"
     assert fields["actual_selected_rows"] == 6 and fields["completed_units"] == 0
@@ -440,7 +440,7 @@ def test_cancelled_second_year_resumes_only_after_completed_first_year(tmp_path,
         original(scan, budget, policy)
 
     monkeypatch.setattr(audit, "_scan_unit", interrupt)
-    report = audit.AuditHistoryPriceFields(root, sqlite_policy=SqlitePolicyFixture(), budget=audit.PriceAuditBudget(30, cancelled=lambda: stopped), checkpoint=checkpoint)
+    report = audit.AuditHistoryPriceFields(root, sqlite_policy=SQLitePolicyFixture(), budget=audit.PriceAuditBudget(30, cancelled=lambda: stopped), checkpoint=checkpoint)
     partial = report["summary"]["field_audit"]
     assert partial["complete"] is False and partial["completed_units"] == 1
     assert len(json.loads(checkpoint.read_text())["completed_units"]) == 1
@@ -452,7 +452,7 @@ def test_cancelled_second_year_resumes_only_after_completed_first_year(tmp_path,
 
 def test_sql_progress_cancels_only_this_audits_interruption(tmp_path):
     path = tmp_path / "fixture.sqlite3"
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run("CREATE TABLE fixture(value INTEGER)")
     calls = 0
 
@@ -462,9 +462,9 @@ def test_sql_progress_cancels_only_this_audits_interruption(tmp_path):
         return calls > 1
 
     budget = audit.PriceAuditBudget(30, cancelled=cancelled)
-    with pytest.raises(audit.PriceAuditInterrupted, match="cancelled"), budget.connection(path, SqlitePolicyFixture()) as connection:
+    with pytest.raises(audit.PriceAuditInterrupted, match="cancelled"), budget.connection(path, SQLitePolicyFixture()) as connection:
         connection.run("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<10000000) SELECT sum(x) FROM n").fetchone()
-    with pytest.raises(sqlite3.OperationalError, match="no such column"), audit.PriceAuditBudget(30).connection(path, SqlitePolicyFixture()) as connection:
+    with pytest.raises(sqlite3.OperationalError, match="no such column"), audit.PriceAuditBudget(30).connection(path, SQLitePolicyFixture()) as connection:
         connection.run("SELECT missing_column FROM fixture")
 
 
@@ -508,7 +508,7 @@ def test_checkpoint_encoding_and_fsync_check_same_cancellation_budget(tmp_path, 
             stopped = True
 
         monkeypatch.setattr(audit.os, "fsync", fsync)
-    report = audit.AuditHistoryPriceFields(root, sqlite_policy=SqlitePolicyFixture(), budget=audit.PriceAuditBudget(30, cancelled=lambda: stopped), checkpoint=checkpoint)
+    report = audit.AuditHistoryPriceFields(root, sqlite_policy=SQLitePolicyFixture(), budget=audit.PriceAuditBudget(30, cancelled=lambda: stopped), checkpoint=checkpoint)
     fields = report["summary"]["field_audit"]
     assert fields["complete"] is False and fields["failure"] == "price_audit_cancelled"
     assert fields["completed_units"] == 1 and fields["actual_selected_rows"] == 6
@@ -517,7 +517,7 @@ def test_checkpoint_encoding_and_fsync_check_same_cancellation_budget(tmp_path, 
 
 def test_qfq_scan_validates_both_binding_hashes_and_fields(tmp_path):
     path, reference = _seed_qfq(tmp_path)
-    report = AuditQfqPriceFields(path, reference_database=reference, sqlite_policy=SqlitePolicyFixture(), budget=audit.PriceAuditBudget(30))
+    report = AuditQfqPriceFields(path, reference_database=reference, sqlite_policy=SQLitePolicyFixture(), budget=audit.PriceAuditBudget(30))
     fields = report["summary"]["field_audit"]
     assert report["status"] == "passed" and fields["complete"] is True
     assert fields["actual_selected_rows"] == 251 + 61
@@ -532,17 +532,17 @@ def test_qfq_commit_between_metadata_and_sha_cannot_borrow_new_file_proof(tmp_pa
 
     def committed(plan, configuration, budget, policy):
         if source == "database":
-            with SqliteSession(path) as connection, SqliteTransaction(connection):
+            with SQLiteSession(path) as connection, SQLiteTransaction(connection):
                 previous = connection.run("SELECT publication_id FROM window_publication LIMIT 1").fetchone()[0]
                 token = "0" * 32 if previous != "0" * 32 else "1" * 32
                 connection.run("UPDATE window_publication SET publication_id=?", (token,))
-            SQLiteQfqWindowCache(path, "v2", sqlite_policy=SqlitePolicyFixture()).publish_file()
+            SQLiteQfqWindowCache(path, "v2", sqlite_policy=SQLitePolicyFixture()).publish_file()
         else:
             _advance_reference(reference)
         return original(plan, configuration, budget, policy)
 
     monkeypatch.setattr(audit, "_proofs", committed)
-    fields = AuditQfqPriceFields(path, reference_database=reference, sqlite_policy=SqlitePolicyFixture(), budget=audit.PriceAuditBudget(30))["summary"]["field_audit"]
+    fields = AuditQfqPriceFields(path, reference_database=reference, sqlite_policy=SQLitePolicyFixture(), budget=audit.PriceAuditBudget(30))["summary"]["field_audit"]
     assert fields["complete"] is False and fields["failure"] == "price_audit_metadata_source_changed"
     assert fields["actual_selected_rows"] == 0
 
@@ -550,13 +550,13 @@ def test_qfq_commit_between_metadata_and_sha_cannot_borrow_new_file_proof(tmp_pa
 def test_qfq_binding_digest_includes_unexpected_closed_day_without_counting_coverage(tmp_path):
     closed_day = date(2025, 1, 11)
     path, reference = _seed_qfq(tmp_path, closed_day=closed_day)
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         original = connection.run("SELECT * FROM daily_price ORDER BY code,trade_date LIMIT 1").fetchone()
         extra = (original[0], EncodeDate(closed_day), *original[2:])
         connection.run("INSERT INTO daily_price VALUES(" + ",".join("?" for _ in extra) + ")", extra)
-    SQLiteQfqWindowCache(path, "v2", sqlite_policy=SqlitePolicyFixture()).publish_file()
+    SQLiteQfqWindowCache(path, "v2", sqlite_policy=SQLitePolicyFixture()).publish_file()
 
-    fields = AuditQfqPriceFields(path, reference_database=reference, sqlite_policy=SqlitePolicyFixture(), budget=audit.PriceAuditBudget(30))["summary"]["field_audit"]
+    fields = AuditQfqPriceFields(path, reference_database=reference, sqlite_policy=SQLitePolicyFixture(), budget=audit.PriceAuditBudget(30))["summary"]["field_audit"]
 
     assert fields["status"] == "failed" and fields["complete"] is True
     assert fields["unexpected_calendar_stock_days"] == 1
@@ -568,7 +568,7 @@ def test_qfq_binding_digest_includes_unexpected_closed_day_without_counting_cove
 
 def test_qfq_missing_dates_keep_confirmed_inferred_and_unexplained_separate(tmp_path):
     path, reference = _seed_qfq(tmp_path)
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         days = tuple(row[0] for row in connection.run("SELECT trade_date FROM window_calendar WHERE profile='v2' ORDER BY trade_date DESC LIMIT 3"))
         for day in days:
             connection.run("DELETE FROM daily_price WHERE trade_date=?", (day,))
@@ -576,9 +576,9 @@ def test_qfq_missing_dates_keep_confirmed_inferred_and_unexplained_separate(tmp_
             (days[0], "confirmed", EncodeDate(date(2026, 9, 10))),
             (days[1], "inferred", EncodeDate(date(2026, 9, 10))),
         ))
-    SQLiteQfqWindowCache(path, "v2", sqlite_policy=SqlitePolicyFixture()).publish_file()
+    SQLiteQfqWindowCache(path, "v2", sqlite_policy=SQLitePolicyFixture()).publish_file()
 
-    fields = AuditQfqPriceFields(path, reference_database=reference, sqlite_policy=SqlitePolicyFixture(), budget=audit.PriceAuditBudget(30))["summary"]["field_audit"]
+    fields = AuditQfqPriceFields(path, reference_database=reference, sqlite_policy=SQLitePolicyFixture(), budget=audit.PriceAuditBudget(30))["summary"]["field_audit"]
 
     assert fields["confirmed_nontrading_days"] == 2
     assert fields["inferred_nontrading_days"] == 2
@@ -620,11 +620,11 @@ def test_public_audit_rejects_new_output_in_external_sources_before_execution(tm
     history.mkdir()
     external_reference = tmp_path / "custom-reference"
     external_reference.mkdir()
-    with SqliteSession(history / "catalog.sqlite3") as connection, SqliteTransaction(connection):
+    with SQLiteSession(history / "catalog.sqlite3") as connection, SQLiteTransaction(connection):
         connection.run("CREATE TABLE schema_contract(reference_file TEXT)")
         connection.run("INSERT INTO schema_contract VALUES('../custom-reference/company_st.sqlite3')")
-    data = tmp_path / "data"
-    reference = data / "metadata"
+    data_dir = tmp_path / "data"
+    reference = data_dir / "metadata"
     reference.mkdir(parents=True)
     if directory == "history":
         source_directory = history
@@ -633,12 +633,12 @@ def test_public_audit_rejects_new_output_in_external_sources_before_execution(tm
     elif directory == "config":
         source_directory = configuration
     else:
-        source_directory = data
+        source_directory = data_dir
     output = source_directory / "new-audit.json"
     arguments = [*SelectionArguments(identity), "--price-field-audit", "--runtime-config", str(configuration / "runtime.json"), option, str(output)]
     if invalid_budget:
         arguments.extend(("--audit-budget-seconds", "50", "--command-timeout-seconds", "30"))
-    arguments.extend(["--history-root", str(history)] if identity == "history-publication" else ["--qfq-database", str(data / "daily_window.sqlite3")])
+    arguments.extend(["--history-root", str(history)] if identity == "history-publication" else ["--qfq-database", str(data_dir / "daily_window.sqlite3")])
 
     def unexpected(*_arguments, **_keywords):
         pytest.fail("an unsafe output path must be rejected before executing diagnostics")

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
-from trader.infra.sqlite_verification_cache import SqliteVerificationCache
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
 
 import logging
 import time
@@ -208,7 +208,7 @@ def PrepareRuntimeDisk(
     return ConfigureDisk(settings, choose=choose, report=report, report_line=report_line)
 
 
-def BuildSqlitePolicy(settings: RuntimeSettings) -> SqliteIoPolicy:
+def BuildSQLitePolicy(settings: RuntimeSettings) -> SQLiteIoPolicy:
     """Resolve the configured data medium once at composition; unknown uses conservative HDD policy."""
     medium = settings.disk_medium or DiskProbe().inspect(settings.data_paths.root).kind
     return settings.sqlite_policy.for_medium("hdd" if medium == "unknown" else medium)
@@ -223,8 +223,8 @@ def ExecuteSync(
     if retained_company_source is not None and target != "company":
         raise ValueError("retained_company_source_requires_company")
     settings = LoadRuntimeSettings(config_path)
-    sqlite_policy = BuildSqlitePolicy(settings)
-    file_verification = SqliteVerificationCache(settings.runtime_dir / "sqlite-verification")
+    sqlite_policy = BuildSQLitePolicy(settings)
+    file_verification = SQLiteVerificationCache(settings.runtime_dir / "sqlite-verification")
     paths = settings.data_paths
     clock = ShanghaiClock(_utc_now)
     report = report or CreateSyncProgress()
@@ -270,7 +270,7 @@ def ValidateSyncConfiguration(settings: RuntimeSettings, target: SyncTarget) -> 
         LoadCompanyEventPolicy(settings.strategy_config_path)
 
 
-def CreateCompanyEligibilityReader(path: Path, event_policy: company_events.CompanyEventPolicy, *, sqlite_policy: SqliteIoPolicy) -> CompanyEligibility:
+def CreateCompanyEligibilityReader(path: Path, event_policy: company_events.CompanyEventPolicy, *, sqlite_policy: SQLiteIoPolicy) -> CompanyEligibility:
     return CompanyEligibility(
         PublishCompanyExclusions(SQLiteCompanyFactsIndex(path, event_policy=event_policy, sqlite_policy=sqlite_policy)),
         read_only=True,
@@ -286,7 +286,7 @@ def _prepare_reference(
     *,
     report: Callable[[ProgressMessage], None] | None = None,
     cancel_requested: Callable[[], bool],
-    shutdown_timeout_seconds: float, sqlite_policy: SqliteIoPolicy, disk_medium: DiskMedium | None = None,
+    shutdown_timeout_seconds: float, sqlite_policy: SQLiteIoPolicy, disk_medium: DiskMedium | None = None,
     refresh_industry: bool = True,
 ) -> PreparedReference:
     if cancel_requested():
@@ -341,7 +341,7 @@ def _prepare_reference(
         return PrepareReference(universe, observed_at, dependencies, report=report)
 
 
-def ReadIndustrySnapshot(root: Path, observed_at: datetime, sqlite_policy: SqliteIoPolicy) -> CurrentIndustrySnapshot:
+def ReadIndustrySnapshot(root: Path, observed_at: datetime, sqlite_policy: SQLiteIoPolicy) -> CurrentIndustrySnapshot:
     """Read one current industry publication for explicit offline consumers."""
     return CurrentIndustryCache(root / "industry.sqlite3", sqlite_policy=sqlite_policy).read_fresh_snapshot(observed_at)
 
@@ -373,7 +373,7 @@ def ExecuteSelectedTraining(
     if history_root is not None or training_root is not None:
         ConfigureDisk(runtime, additional_paths=tuple(path for path in (history_root, training_root) if path))
     memory_budget = TrainingMemoryBudget(FittingMemoryCapacity(resources.memory))
-    sqlite_policy = BuildSqlitePolicy(runtime)
+    sqlite_policy = BuildSQLitePolicy(runtime)
     industry_reader = (partial(ReadIndustrySnapshot, runtime.data_paths.reference, sqlite_policy=sqlite_policy)
                        if industry_snapshot is None else lambda _as_of: industry_snapshot)
     return RunSelectedTraining(
@@ -429,14 +429,14 @@ def ValidateConfiguration(runtime: RuntimeSettings, profile: ScoringProfileId | 
 
 
 def ExecuteTrainingReminderStatus(settings: RuntimeSettings) -> TrainingReminderStatus:
-    return ReadTrainingReminderStatus(settings.data_paths.history, ShanghaiClock(_utc_now).now(), maintenance_path=settings.data_paths.training_maintenance, sqlite_policy=BuildSqlitePolicy(settings))
+    return ReadTrainingReminderStatus(settings.data_paths.history, ShanghaiClock(_utc_now).now(), maintenance_path=settings.data_paths.training_maintenance, sqlite_policy=BuildSQLitePolicy(settings))
 
 
 def ExecuteHistorySync(
     configuration: HistorySyncConfiguration,
     supplier: HistoryTwoStageSupplier,
     *,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     resources: HistorySyncResources | None = None,
     clock: Callable[[], datetime] | None = None,
     cancel_requested: Callable[[], bool] | None = None,
@@ -471,9 +471,9 @@ def ExecuteHistoryDownload(
     clock: Callable[[], datetime] | None = None,
     cancel_requested: Callable[[], bool] = lambda: False,
     disk_medium: DiskMedium | None = None,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     price_review_budget: PriceReviewBudget | None = None,
-    verification_cache: SqliteVerificationCache | None = None,
+    verification_cache: SQLiteVerificationCache | None = None,
 ) -> HistoryMaintenanceStatus:
     disk_kind = DiskProbe(disk_medium).inspect(configuration.history_root).kind
     if reference is None:
@@ -539,7 +539,7 @@ def ExecuteHistoryDownload(
 
 def ExecuteResearchEvidence(
     command: ResearchEvidenceCommand, *, config_dir: Path, strategy_config_path: Path,
-    sqlite_policy: SqliteIoPolicy, cancel_requested: Callable[[], bool],
+    sqlite_policy: SQLiteIoPolicy, cancel_requested: Callable[[], bool],
 ) -> ResearchEvidenceResult:
     """Lazily assemble one offline research use case; never build the server runtime."""
     from trader.training.application import research_commands
@@ -626,8 +626,8 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
     configuration: composition_inputs.RecommendationConfiguration | None = None,
 ) -> ApplicationSystem[SQLiteFreezeTraceIndex, SQLiteOutcomeEvidenceIndex, UnifiedWebServices, Flask]:
     settings = configuration.runtime if configuration is not None else LoadRuntimeSettings(config_path)
-    sqlite_policy = BuildSqlitePolicy(settings)
-    file_verification = SqliteVerificationCache(settings.runtime_dir / "sqlite-verification")
+    sqlite_policy = BuildSQLitePolicy(settings)
+    file_verification = SQLiteVerificationCache(settings.runtime_dir / "sqlite-verification")
     budget_path = settings.runtime_dir / "deepseek/state.json"
     if runtime_scope is not None:
         settings = replace(settings, runtime_dir=settings.runtime_dir / "profiles" / runtime_scope)
@@ -893,8 +893,8 @@ def BuildProfiledSystem(
 
 def _build_market_inputs(
     context: composition_inputs.RuntimeBuildContext, shared_inputs: composition_inputs.SharedRecommendationInputs | None,
-    training_settings: ProfileTrainingSettings | V1TrainingSettings, sqlite_policy: SqliteIoPolicy,
-    file_verification: SqliteVerificationCache,
+    training_settings: ProfileTrainingSettings | V1TrainingSettings, sqlite_policy: SQLiteIoPolicy,
+    file_verification: SQLiteVerificationCache,
 ) -> composition_inputs.RuntimeMarketInputs:
     settings, strategy, workers, now = context.settings, context.strategy, context.workers, context.now
     paths = settings.data_paths
@@ -960,7 +960,7 @@ def _build_scheduler(
     policy = policy_settings.BuildRecommendationPolicy(context.strategy, quote_sessions=context.cadence_policy.sessions)
     candidate_filtering = CandidateFilteringService(policy, model_scoring)
     local_scoring = LocalScoringService(model_scoring, RankingSelectionService(), RiskControlService())
-    native_data = source_router.MarketInputCoordinator(
+    market_inputs = source_router.MarketInputCoordinator(
         market_data,
         dependencies=source_router.InputRefreshDependencies(
             publication.long_runtime,
@@ -972,7 +972,7 @@ def _build_scheduler(
         ),
     )
     freeze_builder = local_freeze_builder.LocalFreezeBuilder(
-        native_data,
+        market_inputs,
         config_version=context.effective_config_version,
         dependencies=local_freeze_builder.FreezeBuildDependencies(
             policy,
@@ -998,7 +998,7 @@ def _build_scheduler(
             clock=clock,
             calendar=calendar,
             cadence=cadence_planner,
-            data=native_data,
+            market_refresh=market_inputs,
             freezes=freeze_builder,
             reviews=deepseek,
             index=publication.freeze_index,
@@ -1102,8 +1102,8 @@ def _build_market_data(
     *,
     training_settings: ProfileTrainingSettings | V1TrainingSettings,
     eligibility: CompanyEligibility,
-    shared_market: market_feature_service.MarketFeatureService | None = None, sqlite_policy: SqliteIoPolicy,
-    verification_cache: SqliteVerificationCache | None = None,
+    shared_market: market_feature_service.MarketFeatureService | None = None, sqlite_policy: SQLiteIoPolicy,
+    verification_cache: SQLiteVerificationCache | None = None,
 ) -> market_feature_service.MarketFeatureService:
     settings, strategy = context.settings, context.strategy
     paths = settings.data_paths
@@ -1283,7 +1283,7 @@ def _build_publication(
     publication_io: PublicationIoTracker,
     authorized_strategies: frozenset[Strategy],
     publication_lock: threading.RLock | None,
-    freeze_events: UnifiedFreezeEventStream | None, sqlite_policy: SqliteIoPolicy,
+    freeze_events: UnifiedFreezeEventStream | None, sqlite_policy: SQLiteIoPolicy,
 ) -> composition_inputs.RuntimePublicationContext:
     settings, records, market_data = context.settings, dependencies.records, dependencies.market_data
     freeze_index = UnifiedFreezeIndex(transaction_lock=publication_lock)
@@ -1374,7 +1374,7 @@ def ExecuteCompanySync(
         raise ValueError("company_sync_full_scope_required")
     configuration = LoadCompanySyncConfiguration(settings.project_root)
     event_policy = LoadCompanyEventPolicy(settings.strategy_config_path)
-    sqlite_policy, paths = BuildSqlitePolicy(settings), settings.data_paths
+    sqlite_policy, paths = BuildSQLitePolicy(settings), settings.data_paths
     cutoff = ShanghaiClock(lambda: scope.cutoff).now()
     duration = configuration.round_timeout_seconds
     deadline = None if duration is None else time.monotonic() + duration

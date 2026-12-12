@@ -46,13 +46,13 @@ class PreviewData(DataRefresh):
         return super().refresh_task(request)
 
 
-def BuildPreviewDependencies(data: PreviewData) -> RuntimeDependencies:
+def BuildPreviewDependencies(market_refresh: PreviewData) -> RuntimeDependencies:
     return RuntimeDependencies(
         control_pool=BoundedExecutor(worker_count=1, queue_capacity=1, thread_name_prefix="test-preview"),
         clock=FixedClock(STARTED_AT),
         calendar=TradingCalendar(),
         cadence=CadenceFixture(STARTED_AT),
-        data=data,
+        market_refresh=market_refresh,
         freezes=Freezes(),
         reviews=SharedReviews(),
         index=UnifiedFreezeIndex(),

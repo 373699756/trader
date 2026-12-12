@@ -17,10 +17,10 @@ from trader.download.domain.company_source_records import (
 )
 from trader.download.infra.company_facts_protocol import EncodeCompanyTime, RequireCompanyTime
 from trader.download.infra.company_financial_series import CompanyFinancialSeriesState
-from trader.infra.sqlite_connection import SqliteConnection, SqliteSchema
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteSchema
 
 
-COMPANY_FINANCIAL_OBSERVATIONS_SCHEMA = SqliteSchema((
+COMPANY_FINANCIAL_OBSERVATIONS_SCHEMA = SQLiteSchema((
     """CREATE TABLE company_financial_observation (
       code TEXT NOT NULL,report_date TEXT NOT NULL,disclosed_at TEXT NOT NULL,
       eps REAL,bps REAL,revenue_growth_pct REAL,profit_growth_pct REAL,core_profit_growth_pct REAL,
@@ -61,7 +61,7 @@ def CompanyFinancialScoringSourceKey(scope: str, observation: CompanyFinancialSo
 
 
 def WriteCompanyFinancialObservations(
-    connection: SqliteConnection,
+    connection: SQLiteConnection,
     observations: Sequence[CompanyFinancialSourceObservation],
 ) -> None:
     for observation in observations:
@@ -77,7 +77,7 @@ def WriteCompanyFinancialObservations(
 
 
 def ReadCompanyFinancialObservations(
-    connection: SqliteConnection,
+    connection: SQLiteConnection,
     codes: Sequence[str],
 ) -> tuple[CompanyFinancialSourceObservation, ...]:
     result: list[CompanyFinancialSourceObservation] = []
@@ -91,7 +91,7 @@ def ReadCompanyFinancialObservations(
 
 
 def ReadCompanyFinancialObservation(
-    connection: SqliteConnection, code: str, report_date: date, record_hash: str,
+    connection: SQLiteConnection, code: str, report_date: date, record_hash: str,
 ) -> CompanyFinancialSourceObservation | None:
     """Locate the precise supplier row named by an input receipt."""
     row = connection.run(
@@ -102,7 +102,7 @@ def ReadCompanyFinancialObservation(
 
 
 def ReadRoundCompanyFinancialObservations(
-    connection: SqliteConnection,
+    connection: SQLiteConnection,
     scope: str,
 ) -> tuple[CompanyFinancialSourceObservation, ...]:
     return tuple(_decode(row) for row in connection.run(
@@ -114,7 +114,7 @@ def ReadRoundCompanyFinancialObservations(
 
 
 def ReadRoundLatestCompanyFinancialObservations(
-    connection: SqliteConnection, scope: str,
+    connection: SQLiteConnection, scope: str,
 ) -> tuple[CompanyFinancialSourceObservation, ...]:
     """Return the exact latest observation per issuer in one completed round."""
     return tuple(_decode(row) for row in connection.run(
@@ -128,7 +128,7 @@ def ReadRoundLatestCompanyFinancialObservations(
 
 
 def ReadRoundCompanyFinancialBatch(
-    connection: SqliteConnection, scope: str, population: int,
+    connection: SQLiteConnection, scope: str, population: int,
     *, series: CompanyFinancialSeriesState | None = None,
 ) -> CompanyFinancialBatchCoverage:
     """Summarize the frozen pagination and latest observed periods in one read transaction."""
@@ -188,7 +188,7 @@ def ReadRoundCompanyFinancialBatch(
 
 
 def ReadCommittedCompanyFinancialReports(
-    connection: SqliteConnection,
+    connection: SQLiteConnection,
     codes: Sequence[str],
     cutoff: datetime,
     extraction_hash: bytes,
@@ -215,7 +215,7 @@ def ReadCommittedCompanyFinancialReports(
 
 
 def ReadCompanyFinancialScoringObservations(
-    connection: SqliteConnection,
+    connection: SQLiteConnection,
     codes: Sequence[str],
     cutoff: datetime,
     extraction_hash: bytes,
@@ -245,7 +245,7 @@ def ReadCompanyFinancialScoringObservations(
 
 
 def ReadCompanyFinancialScoringScopeObservations(
-    connection: SqliteConnection,
+    connection: SQLiteConnection,
     scope: str,
     extraction_hash: bytes,
 ) -> tuple[CompanyFinancialSourceObservation, ...]:
@@ -257,7 +257,7 @@ def ReadCompanyFinancialScoringScopeObservations(
 
 
 def CountCompanyFinancialScoringObservations(
-    connection: SqliteConnection,
+    connection: SQLiteConnection,
     codes: Sequence[str],
     cutoff: datetime,
     extraction_hash: bytes,

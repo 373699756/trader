@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import argparse
 import re
@@ -16,10 +16,10 @@ from trader.download.infra.download_settings import LoadDownloadFailureConfigura
 from trader.infra.sqlite_codec import DecodeDate
 from trader.infra.sqlite_publication import SqlitePublicationError
 from trader.infra.sqlite_connection import (
-    CheckSqliteIntegrity,
-    SqliteConnectionOptions,
-    SqliteSession,
-    SqliteTransaction,
+    CheckSQLiteIntegrity,
+    SQLiteConnectionOptions,
+    SQLiteSession,
+    SQLiteTransaction,
 )
 
 from scripts.core.reporting import EmitReport
@@ -35,7 +35,7 @@ from scripts.download.history.history_publication_audit import (
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 
 
-def AuditQfqDatabase(path: Path, *, sqlite_policy: SqliteIoPolicy) -> dict[str, object]:
+def AuditQfqDatabase(path: Path, *, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]:
     """Report integrity and bounded missing-price dates without recovery writes."""
     if path.is_symlink() or not path.is_file():
         raise FileNotFoundError("qfq database missing or unsafe")
@@ -58,10 +58,10 @@ def AuditQfqDatabase(path: Path, *, sqlite_policy: SqliteIoPolicy) -> dict[str, 
             "snapshot_hash": manifest.snapshot_hash,
         })
     with (
-        SqliteSession(path, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection,
-        SqliteTransaction(connection),
+        SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection,
+        SQLiteTransaction(connection),
     ):
-        CheckSqliteIntegrity(connection)
+        CheckSQLiteIntegrity(connection)
         mode = str(connection.run("PRAGMA journal_mode").require_one()[0]).lower()
         retained_codes = int(connection.run(
             "SELECT COUNT(DISTINCT b.code) FROM window_binding b WHERE NOT EXISTS "
@@ -155,7 +155,7 @@ def AuditQfqPriceFields(
     path: Path,
     *,
     reference_database: Path,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     budget: PriceAuditBudget,
     checkpoint: Path | None = None,
     configuration: tuple[Path, ...] = (),
@@ -229,7 +229,7 @@ def Main() -> int:
     parser.add_argument("--audit-checkpoint", type=Path)
     parser.add_argument("--audit-budget-seconds", type=float, default=170.0)
     args = parser.parse_args()
-    from trader.bootstrap import BuildSqlitePolicy
+    from trader.bootstrap import BuildSQLitePolicy
     from trader.infra.settings import LoadRuntimeSettings
     report: dict[str, object]
     stopped = False
@@ -240,14 +240,14 @@ def Main() -> int:
     budget = PriceAuditBudget(args.audit_budget_seconds, cancelled=lambda: stopped)
     try:
         settings = LoadRuntimeSettings(args.runtime_config)
-        sqlite_policy = BuildSqlitePolicy(settings)
+        sqlite_policy = BuildSQLitePolicy(settings)
         path = args.database.expanduser().resolve()
         if args.failures_only:
             configuration = LoadDownloadFailureConfiguration(settings.project_root)
             if path.is_symlink() or not path.is_file():
                 raise FileNotFoundError("qfq database missing or unsafe")
-            with SqliteSession(path, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
-                with SqliteTransaction(connection):
+            with SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
+                with SQLiteTransaction(connection):
                     failures = ReadDownloadFailures(connection, configuration)
             report = {
                  "status": "passed",

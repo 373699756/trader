@@ -13,8 +13,8 @@ import pytest
 
 from tests.helpers.recommendation.publication.freeze_identity import BuildScoredFreeze
 from tests.helpers.recommendation.runtime.tomorrow_freezing import TomorrowFreezeClock, TomorrowFreezeTime
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
 from trader.recommendation.application.pipeline.freeze_publish.freeze_coordinator import (
     FreezeRuntimeIdentity,
@@ -65,7 +65,7 @@ def _profiles(
     root: Path,
     *,
     restarted: bool,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     fault: Callable[[str], None] | None = None,
 ) -> tuple[_Profile, ...]:
     lock = RLock()
@@ -106,7 +106,7 @@ def _pair(profile: _Profile, *, restarted: bool) -> UnifiedProfilePair:
     )
 
 
-def _interrupt_writer(root: Path, stop_head: int, fault_point: str, sqlite_policy: SqliteIoPolicy) -> None:
+def _interrupt_writer(root: Path, stop_head: int, fault_point: str, sqlite_policy: SQLiteIoPolicy) -> None:
     current_head = -1
 
     def interrupt(point: str) -> None:
@@ -122,7 +122,7 @@ def _interrupt_writer(root: Path, stop_head: int, fault_point: str, sqlite_polic
     raise AssertionError("the requested hard exit did not happen")
 
 
-def _recover_and_complete(root: Path, committed_heads: int, sqlite_policy: SqliteIoPolicy) -> None:
+def _recover_and_complete(root: Path, committed_heads: int, sqlite_policy: SQLiteIoPolicy) -> None:
     profiles = _profiles(root, restarted=True, sqlite_policy=sqlite_policy)
     queries = tuple((profile.name, profile.queries) for profile in profiles)
     assert all(view.status == "not_ready" for _, views in UnifiedFreezeQueries.current_batch(queries) for view in views)
@@ -195,7 +195,7 @@ def _run_child(target: Callable[..., None], arguments: tuple[object, ...], expec
 def _persisted_bytes(root: Path) -> tuple[tuple[str, str, bytes], ...]:
     rows = []
     for name in SCORING_PROFILE_IDS:
-        with SqliteSession(root / name / "freeze.sqlite3", SqliteConnectionOptions(read_only=True)) as connection:
+        with SQLiteSession(root / name / "freeze.sqlite3", SQLiteConnectionOptions(read_only=True)) as connection:
             rows.extend((name, row[0], bytes(row[1])) for row in connection.run(
                 "SELECT strategy, record_bytes FROM freeze_record ORDER BY strategy",
             ))
@@ -207,9 +207,9 @@ def _persisted_bytes(root: Path) -> tuple[tuple[str, str, bytes], ...]:
 def test_cold_restart_preserves_partial_profile_commits_and_only_fills_missing_heads(
     tmp_path: Path, stop_head: int, fault_point: str,
 ) -> None:
-    from tests.helpers.shared.configuration import SqlitePolicyFixture
+    from tests.helpers.shared.configuration import SQLitePolicyFixture
 
-    sqlite_policy = SqlitePolicyFixture()
+    sqlite_policy = SQLitePolicyFixture()
     _run_child(_interrupt_writer, (tmp_path, stop_head, fault_point, sqlite_policy), _HARD_EXIT_CODE)
     before = _persisted_bytes(tmp_path)
     committed_heads = stop_head + (fault_point == "after_commit")

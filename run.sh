@@ -6,7 +6,7 @@ VENV_DIR="${VENV_DIR:-$ROOT_DIR/.venv}"
 CONFIG_PATH="${TRADER_CONFIG:-$ROOT_DIR/config/runtime.json}"
 MODE=""
 
-usage() {
+show_usage() {
   printf '%s\n' \
     "本地 A 股研究看板" \
     "" \
@@ -35,7 +35,7 @@ usage() {
 
 case "${1:-}" in
   help|-h|--help)
-    usage
+    show_usage
     exit 0
     ;;
   ""|v[0-9]*)

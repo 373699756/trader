@@ -7,10 +7,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
-from trader.infra.sqlite_connection import SqliteResult
+from trader.infra.sqlite_connection import SQLiteResult
 from trader.training.domain.training_dates import BuildTrainingDateSplit, TrainingDateSplit
 from trader.training.infra import model_fitting
 from trader.training.infra.execution_options import TrainingExecutionOptions
@@ -62,7 +62,7 @@ def test_shared_matrix_requires_explicit_option_threshold_and_granted_budget(
         tmp_path / "samples.sqlite3",
         HEAD_CONTRACTS[0].feature_manifest.names,
         sample_settings=TrainingSampleSettingsFixture(matrix_memory_bytes=threshold),
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         execution_options=TrainingExecutionOptions(shared_matrix_memory=enabled),
         shared_matrix_budget_bytes=budget,
     ) as samples:
@@ -81,10 +81,10 @@ def test_shared_matrix_requires_explicit_option_threshold_and_granted_budget(
             assert not samples._shared_rows.features.flags.writeable
             first = samples.industry_counts(HEAD_CONTRACTS[0])[0]
             second = samples.industry_counts(HEAD_CONTRACTS[1])[0]
-            with samples.industry_data(first, HEAD_CONTRACTS[0]) as data:
-                data.training.features[:] = 99
-            with samples.industry_data(second, HEAD_CONTRACTS[1]) as data:
-                np.testing.assert_array_equal(data.training.features, [_sample(1, split.model_fit_dates[0]).features[1:]])
+            with samples.industry_data(first, HEAD_CONTRACTS[0]) as splits:
+                splits.training.features[:] = 99
+            with samples.industry_data(second, HEAD_CONTRACTS[1]) as splits:
+                np.testing.assert_array_equal(splits.training.features, [_sample(1, split.model_fit_dates[0]).features[1:]])
         assert samples._shared_rows is None
         assert not tuple(tmp_path.glob("sample-shared-*"))
 
@@ -94,7 +94,7 @@ def test_shared_budget_can_only_be_granted_once_before_the_first_read(tmp_path: 
         tmp_path / "samples.sqlite3",
         HEAD_CONTRACTS[0].feature_manifest.names,
         sample_settings=TrainingSampleSettingsFixture(),
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         execution_options=TrainingExecutionOptions(shared_matrix_memory=True),
     ) as samples:
         samples.add_final((_sample(1, split.model_fit_dates[0]),))
@@ -117,7 +117,7 @@ def test_shared_budget_is_frozen_after_a_default_read(tmp_path: Path, split: Tra
         tmp_path / "samples.sqlite3",
         HEAD_CONTRACTS[0].feature_manifest.names,
         sample_settings=TrainingSampleSettingsFixture(),
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         execution_options=TrainingExecutionOptions(shared_matrix_memory=True),
     ) as samples:
         samples.prepare_for_model_fitting(split)
@@ -147,7 +147,7 @@ def test_paired_validation_preserves_each_heads_population_batches_and_float_bit
         tmp_path / "samples.sqlite3",
         contracts[0].feature_manifest.names,
         sample_settings=TrainingSampleSettingsFixture(),
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         sequence_layout=SampleSequenceLayout(6, 60, 6) if sequence else None,
     ) as samples:
         samples.add_final(reversed(tuple(
@@ -181,20 +181,20 @@ def test_paired_validation_closes_its_cursor_on_consumer_cancellation(
         tmp_path / "samples.sqlite3",
         HEAD_CONTRACTS[0].feature_manifest.names,
         sample_settings=TrainingSampleSettingsFixture(),
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
     ) as samples:
         samples.add_final(_sample(number, split.confirmation_dates[0]) for number in range(400))
         samples.prepare_for_model_fitting(split)
         stream = samples.iter_validation_pairs(HEAD_CONTRACTS)
         assert next(stream)[1].features.shape[0] == 256
         closed: list[bool] = []
-        close = SqliteResult.close
+        close = SQLiteResult.close
 
-        def observed_close(current: SqliteResult) -> None:
+        def observed_close(current: SQLiteResult) -> None:
             closed.append(True)
             close(current)
 
-        monkeypatch.setattr(SqliteResult, "close", observed_close)
+        monkeypatch.setattr(SQLiteResult, "close", observed_close)
         stream.close()
         assert closed == [True]
         assert samples.count() == 400
@@ -216,7 +216,7 @@ def test_shared_candidates_keep_complete_ridge_results_equal_to_the_baseline(
             tmp_path / f"samples-{enabled}.sqlite3",
             HEAD_CONTRACTS[0].feature_manifest.names,
             sample_settings=TrainingSampleSettingsFixture(),
-            sqlite_policy=SqlitePolicyFixture(),
+            sqlite_policy=SQLitePolicyFixture(),
             execution_options=TrainingExecutionOptions(shared_matrix_memory=enabled, shared_validation=enabled),
         ) as samples:
             # Codes remain unique within each date across both industry populations.

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.training.application.resources import TrainingSampleSettings
 
 import argparse
@@ -52,7 +52,7 @@ from scripts.core.reporting import EmitReport
 
 
 class _FrozenSubsetSupplier:
-    def __init__(self, source: Path, snapshot: HistorySnapshot, context: HistorySupplierContext, *, sqlite_policy: SqliteIoPolicy) -> None:
+    def __init__(self, source: Path, snapshot: HistorySnapshot, context: HistorySupplierContext, *, sqlite_policy: SQLiteIoPolicy) -> None:
         self._sqlite_policy = sqlite_policy
         self._context = context
         if len(context.universe) > 40 or len(context.calendar.open_dates) > 2000:
@@ -101,7 +101,7 @@ class _FrozenSubsetSupplier:
         return tuple(row for row in self._revisions[code] if row.trade_date in allowed)
 
 
-def _probe(source: Path, work: Path, *, sample_settings: TrainingSampleSettings, sqlite_policy: SqliteIoPolicy) -> dict[str, object]:
+def _probe(source: Path, work: Path, *, sample_settings: TrainingSampleSettings, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]:
     import resource
 
     project = TOOL_ROOT
@@ -230,11 +230,11 @@ def Main() -> int:
     parser.add_argument("--kernel-probe", action="store_true")
     parser.add_argument("--runtime-config", type=Path, default=TOOL_ROOT / "config/runtime.json")
     args = parser.parse_args()
-    from trader.bootstrap import BuildSqlitePolicy
+    from trader.bootstrap import BuildSQLitePolicy
     from trader.infra.settings import LoadRuntimeSettings
     from trader.training.infra.resource_settings import LoadTrainingResourceSettings
     runtime = LoadRuntimeSettings(args.runtime_config)
-    sqlite_policy = BuildSqlitePolicy(runtime)
+    sqlite_policy = BuildSQLitePolicy(runtime)
     sample_settings = LoadTrainingResourceSettings(runtime.project_root, runtime.disk_medium or "unknown").samples
     try:
         if args.kernel_probe:

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from scripts.core.paths import PROJECT_ROOT, ExternalPath
 from scripts.download.history.options import HistoryOptions
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
 from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
 from trader.recommendation.infra.performance.candidate_selection import PRELOAD_CONTEXT_CANDIDATES
 
@@ -405,7 +405,7 @@ def _validate_audit_outputs(options: HistoryOptions, report: str) -> None:
         if catalog.is_file():
             deadline = time.monotonic() + 1.0
             try:
-                with SqliteSession(catalog, SqliteConnectionOptions(read_only=True, timeout_seconds=1.0)) as connection:
+                with SQLiteSession(catalog, SQLiteConnectionOptions(read_only=True, timeout_seconds=1.0)) as connection:
                     connection.observe_progress(lambda: int(time.monotonic() >= deadline), 1000)
                     rows = connection.run("SELECT reference_file FROM schema_contract LIMIT 2").fetchall()
                 if len(rows) != 1 or not isinstance(rows[0][0], str) or not rows[0][0]:

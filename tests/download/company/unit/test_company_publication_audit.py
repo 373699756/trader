@@ -1,7 +1,7 @@
 """Publication coverage and receipt diagnostics must not turn missing evidence into success."""
 
 from tests.helpers.download.configuration import CompanyEventPolicyFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import time
 
@@ -11,13 +11,13 @@ from scripts.download.company.company_publication_audit import AuditCompanyPubli
 from scripts.download.company.company_query_audit import AuditCompanyDatabase
 from tests.helpers.download.company import company_evidence as fixtures
 from trader.download.domain.company_evidence import DisclosurePage
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 
 
 
 def _audit(index, now=fixtures.NOW):
-    return AuditCompanyPublication(index.path, index.facts_path, now=now, deadline=time.monotonic() + 10, sqlite_policy=SqlitePolicyFixture())
+    return AuditCompanyPublication(index.path, index.facts_path, now=now, deadline=time.monotonic() + 10, sqlite_policy=SQLitePolicyFixture())
 
 
 
@@ -44,7 +44,7 @@ def _audit(index, now=fixtures.NOW):
 
 def test_known_population_without_formal_publication_cannot_pass(tmp_path):
     index = fixtures.BuildCompanyEvidence(tmp_path)
-    result = AuditCompanyDatabase(index.path, facts_path=index.facts_path, now=fixtures.NOW, budget_seconds=10, sqlite_policy=SqlitePolicyFixture())
+    result = AuditCompanyDatabase(index.path, facts_path=index.facts_path, now=fixtures.NOW, budget_seconds=10, sqlite_policy=SQLitePolicyFixture())
     assert result["status"] == "degraded"
     assert "company_publication_missing" in result["findings"]
     assert "company_population_unpublished" in result["findings"]
@@ -83,7 +83,7 @@ def test_local_material_inspection_verifies_text_and_compares_formal_contract_wi
     index = fixtures.BuildCompanyEvidence(tmp_path, text_root=tmp_path / "raw" / "text")
     PublishAnnualContract(index)
     before = (index.path.read_bytes(), index.facts_path.read_bytes())
-    report = InspectCompanyFieldMaterial(index.path, index.facts_path, ("contract-income",), sqlite_policy=SqlitePolicyFixture(),
+    report = InspectCompanyFieldMaterial(index.path, index.facts_path, ("contract-income",), sqlite_policy=SQLitePolicyFixture(),
                                         observed_at=fixtures.NOW, event_policy=CompanyEventPolicyFixture())
     assert report["stable_read"] and report["read_only"] and not report["field_correctness_verified"]
     item = report["items"][0]
@@ -109,7 +109,7 @@ def test_material_inspection_rejects_unbounded_or_duplicate_keys_before_io(tmp_p
     from scripts.download.company.company_field_audit import InspectCompanyFieldMaterial
 
     with pytest.raises(ValueError, match="company_material_keys_invalid"):
-        InspectCompanyFieldMaterial(tmp_path / "missing.sqlite3", tmp_path / "missing-facts.sqlite3", keys, sqlite_policy=SqlitePolicyFixture(),
+        InspectCompanyFieldMaterial(tmp_path / "missing.sqlite3", tmp_path / "missing-facts.sqlite3", keys, sqlite_policy=SQLitePolicyFixture(),
                                     observed_at=fixtures.NOW, event_policy=CompanyEventPolicyFixture())
     assert not tuple(tmp_path.iterdir())
 
@@ -134,7 +134,7 @@ def test_material_pending_fields_remain_visible_without_text_and_exclude_other_e
     monkeypatch.setattr(company_field_audit.CompanyDocumentFiles, "read", missing_text)
 
     report = company_field_audit.InspectCompanyFieldMaterial(
-        index.path, index.facts_path, ("contract-income",), sqlite_policy=SqlitePolicyFixture(),
+        index.path, index.facts_path, ("contract-income",), sqlite_policy=SQLitePolicyFixture(),
         observed_at=fixtures.NOW, event_policy=CompanyEventPolicyFixture(),
     )
 
@@ -153,10 +153,10 @@ def test_material_inspection_does_not_count_a_previous_extraction_receipt_as_cur
 
     index = fixtures.BuildCompanyEvidence(tmp_path, text_root=tmp_path / "raw" / "text")
     PublishAnnualContract(index)
-    with SqliteSession(index.facts_path) as formal, SqliteTransaction(formal, immediate=True):
+    with SQLiteSession(index.facts_path) as formal, SQLiteTransaction(formal, immediate=True):
         formal.run("UPDATE company_input_receipt SET extraction_hash=? WHERE outcome='valid'", (b"x" * 32,))
     before = (index.path.read_bytes(), index.facts_path.read_bytes())
-    report = InspectCompanyFieldMaterial(index.path, index.facts_path, ("contract-income",), sqlite_policy=SqlitePolicyFixture(),
+    report = InspectCompanyFieldMaterial(index.path, index.facts_path, ("contract-income",), sqlite_policy=SQLitePolicyFixture(),
                                         observed_at=fixtures.NOW, event_policy=CompanyEventPolicyFixture())
     assert report["stable_read"] and report["items"][0]["material_available"]
     assert report["items"][0]["current_receipt"] is False

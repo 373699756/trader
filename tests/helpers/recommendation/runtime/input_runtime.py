@@ -208,8 +208,8 @@ def CycleRequestFixture(
 
 
 def PrimeScoringCache(adapter: CycleFixture, observed_at: datetime) -> None:
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at))
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at))
 
 
 def PolicyFixture() -> RecommendationPolicy:

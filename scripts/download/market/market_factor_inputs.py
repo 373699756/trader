@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import time
 from collections.abc import Mapping
@@ -78,7 +78,7 @@ class FactorInputs:
     history_sessions: int
 
 
-def ReadReferences(reference_root: Path, at: datetime, *, sqlite_policy: SqliteIoPolicy) -> FixedReferences:
+def ReadReferences(reference_root: Path, at: datetime, *, sqlite_policy: SQLiteIoPolicy) -> FixedReferences:
     """Read the same fixed publications as recommendation, without supplier clients."""
     started = time.monotonic()
     publication = SQLiteReferenceIndex(reference_root / "company_st.sqlite3", sqlite_policy=sqlite_policy)
@@ -103,7 +103,7 @@ def ReadReferences(reference_root: Path, at: datetime, *, sqlite_policy: SqliteI
 
 
 def LoadFactorInputs(
-    config: Path, history_root: Path, profile: ScoringProfileId, codes: tuple[str, ...], at: datetime, *, sqlite_policy: SqliteIoPolicy
+    config: Path, history_root: Path, profile: ScoringProfileId, codes: tuple[str, ...], at: datetime, *, sqlite_policy: SQLiteIoPolicy
 ) -> FactorInputs:
     if profile not in ("v2", "v3"):
         raise ValueError("market_factor_inputs_unsupported_profile")

@@ -11,7 +11,7 @@ import sqlite3
 
 from tests.helpers.download.company import company_evidence as fixtures
 from trader.download.domain.company_evidence import CompanySyncConfiguration, DisclosurePage, DisclosurePartition
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from tests.helpers.download.company_resources import CompanyDocumentFilesFixture as CompanyDocumentFiles, SQLiteCompanyEvidenceReaderFixture as SQLiteCompanyEvidenceReader
 
 NOW = fixtures.NOW
@@ -35,7 +35,7 @@ def test_committed_text_is_deleted_and_facts_survive_raw_unavailability(tmp_path
     reader = SQLiteCompanyEvidenceReader(index.facts_path)
     before = reader.read(("600001",))
     assert before[0].risk_events[0].risk_level == 4
-    with SqliteSession(index.path) as connection:
+    with SQLiteSession(index.path) as connection:
         assert tuple(connection.run("SELECT body_checked,body_retained FROM disclosures").require_one()) == (1, 0)
         assert connection.run("SELECT COUNT(*) FROM document_publications").require_one()[0] == 0
     index.path.unlink()
@@ -64,7 +64,7 @@ def test_failed_formal_commit_does_not_delete_input_and_retry_cleans_it(tmp_path
     index = fixtures.BuildCompanyEvidence(tmp_path)
     item = fixtures.DisclosureFixture("case", "关于收到立案告知书的公告")
     _put(index, item, _CASE)
-    with SqliteSession(index.facts_path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(index.facts_path) as connection, SQLiteTransaction(connection):
         connection.run(
             "CREATE TRIGGER refuse_commit BEFORE INSERT ON company_publication BEGIN SELECT RAISE(ABORT,'fixture'); END"
         )
@@ -73,7 +73,7 @@ def test_failed_formal_commit_does_not_delete_input_and_retry_cleans_it(tmp_path
     assert tuple((tmp_path / "text").rglob("*.gz"))
     with pytest.raises(RuntimeError, match="company_snapshot_unreadable"):
         SQLiteCompanyEvidenceReader(index.facts_path).read(item.codes)
-    with SqliteSession(index.facts_path) as connection:
+    with SQLiteSession(index.facts_path) as connection:
         connection.run("DROP TRIGGER refuse_commit")
     assert SQLiteCompanyEvidenceReader(index.facts_path).read(item.codes) == ()
     index.publish(item.codes, NOW)
@@ -118,7 +118,7 @@ def test_cleanup_preserves_only_in_window_single_issuer_financial_directory_rows
 
     index.clean_material(NOW)
 
-    with SqliteSession(index.path) as connection:
+    with SQLiteSession(index.path) as connection:
         assert tuple(tuple(row) for row in connection.run(
             "SELECT source_key,body_checked,body_retained FROM disclosures ORDER BY source_key"
         )) == (("boundary", 0, 0), ("cash-correction", 0, 0), ("income-correction", 0, 0),
@@ -128,7 +128,7 @@ def test_cleanup_preserves_only_in_window_single_issuer_financial_directory_rows
 
     index.clean_material(NOW + timedelta(days=1))
 
-    with SqliteSession(index.path) as connection:
+    with SQLiteSession(index.path) as connection:
         assert tuple(row[0] for row in connection.run(
             "SELECT source_key FROM disclosures ORDER BY source_key"
         )) == ("cash-correction", "income-correction", "original", "revision")
@@ -192,9 +192,9 @@ def test_body_preparation_releases_sql_writer_and_rechecks_exact_version(tmp_pat
     @contextmanager
     def prepare_with_writer(text, **kwargs):
         with prepare(text, **kwargs) as digest:
-            with SqliteSession(
-                index.path, SqliteConnectionOptions(timeout_seconds=0.1), sqlite_policy=index._sqlite_policy,
-            ) as connection, SqliteTransaction(connection, immediate=True):
+            with SQLiteSession(
+                index.path, SQLiteConnectionOptions(timeout_seconds=0.1), sqlite_policy=index._sqlite_policy,
+            ) as connection, SQLiteTransaction(connection, immediate=True):
                 checked.append(True)
                 if revise_during_prepare:
                     connection.run("UPDATE disclosures SET record_hash='revision' WHERE source_key=?", (item.identity,))
@@ -204,7 +204,7 @@ def test_body_preparation_releases_sql_writer_and_rechecks_exact_version(tmp_pat
     extraction = fixtures.DocumentExtraction("本公司收到证监会〔2026〕调查1号通知，调查终结。")
     assert index.commit_document(item, extraction, NOW) is not revise_during_prepare
     assert checked == [True]
-    with SqliteSession(index.path) as connection:
+    with SQLiteSession(index.path) as connection:
         row = connection.run("SELECT record_hash,body_checked,body_hash FROM disclosures").require_one()
         assert row[0] == ("revision" if revise_during_prepare else item.digest)
         assert row[1] == int(not revise_during_prepare)
@@ -219,7 +219,7 @@ def test_body_preparation_releases_pin_after_sql_transaction_rolls_back(tmp_path
     index.commit_page(
         DisclosurePartition("sse", NOW.date(), NOW.date()), DisclosurePage((item,), 1, False), NOW,
     )
-    with SqliteSession(index.path) as connection:
+    with SQLiteSession(index.path) as connection:
         connection.run(
             "CREATE TRIGGER reject_extraction BEFORE INSERT ON document_extractions "
             "BEGIN SELECT RAISE(ABORT,'fixture'); END"
@@ -228,7 +228,7 @@ def test_body_preparation_releases_pin_after_sql_transaction_rolls_back(tmp_path
         index.commit_document(item, fixtures.DocumentExtraction(_CASE), NOW)
     paths = tuple((tmp_path / "text").glob("*/*.txt.gz"))
     assert len(paths) == 1
-    with SqliteSession(index.path) as connection:
+    with SQLiteSession(index.path) as connection:
         assert tuple(connection.run("SELECT body_checked,body_hash FROM disclosures").require_one()) == (0, None)
         assert connection.run("SELECT COUNT(*) FROM document_extractions").require_one()[0] == 0
     index._documents.release(frozenset())

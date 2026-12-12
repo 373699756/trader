@@ -2,7 +2,7 @@ from tests.helpers.training.training_resources import TrainingSampleSettingsFixt
 
 from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 
 import shutil
@@ -97,7 +97,7 @@ def test_selected_train_delivers_four_independent_tomorrow_and_d25_heads(tmp_pat
     targets = replace(targets, v1=replace(targets.v1, tomorrow=PredictionTarget(Strategy.TOMORROW, 600)))
     with ThreadPoolExecutor(max_workers=4) as executor:
         run = TrainSelectedProfiles(SelectedTrainingAdapter(
-            request, sqlite_policy=SqlitePolicyFixture(),
+            request, sqlite_policy=SQLitePolicyFixture(),
             load_industry_snapshot=lambda _: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at,
             train_tomorrow=train_tomorrow,
             prediction_targets=targets,
@@ -172,9 +172,9 @@ def test_shared_reader_closes_nested_streams_even_when_callers_retain_them(tmp_p
     with ThreadPoolExecutor(max_workers=2) as executor:
         if terminal in ("source_failure", "cancelled"):
             with pytest.raises(OSError if terminal == "source_failure" else InterruptedError):
-                TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SqlitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
+                TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
         else:
-            result = TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SqlitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
+            result = TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
             assert all(item.failure == ("fixture_worker_failure" if terminal == "worker_failure" else None)
                        for item in result.outcomes)
     assert source_closed.is_set()
@@ -223,7 +223,7 @@ def test_four_real_workers_one_scan_then_standard_model_or_sample_reuse(
                 LoadDiagnosticScoringProfile(profile, training_root=request.paths.models)
             assert not root.exists()  # The serving reader never repairs a model directory.
     with ThreadPoolExecutor(max_workers=4) as executor:
-        reused = TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SqlitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
+        reused = TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
     assert not scans
     assert reused.history_scan_passes == reused.history_rows_read == 0
     assert all(item.result.reused for item in reused.outcomes)
@@ -243,7 +243,7 @@ def test_four_real_workers_one_scan_then_standard_model_or_sample_reuse(
 
     monkeypatch.setattr(network, "PreserveTcnRuntime", missing_dependency)
     with ThreadPoolExecutor(max_workers=4) as executor:
-        partial_failure = TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SqlitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
+        partial_failure = TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at), executor)
     assert all(item.result.reused for item in partial_failure.outcomes[:3])
     assert partial_failure.outcomes[3].failure == "ImportError"
     assert partial_failure.history_scan_passes == 0

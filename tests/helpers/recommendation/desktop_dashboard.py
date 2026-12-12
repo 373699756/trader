@@ -217,7 +217,7 @@ class _PreviewBrowserFixtures:
         )
 
 
-def main() -> int:
+def _run_dashboard() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--filter-counts-only", action="store_true", help="check filter disposition counts")
@@ -312,7 +312,7 @@ def _run(
             _execute(base, f'document.querySelector(".strategy-tab[data-strategy={strategy}]").click(); return true;')
             _wait(
                 lambda: (
-                    _integer(_execute(base, 'return document.querySelectorAll("#tableBody tr[data-code]").length;'))
+                    _integer(_execute(base, 'return document.querySelectorAll("#table-body tr[data-code]").length;'))
                     == 2
                 ),
                 f"{strategy} scored rows",
@@ -330,7 +330,7 @@ def _run(
                     return ['status', 'freezes/d25/dates', 'freezes/d25/current'].every((path) =>
                       performance.getEntriesByType('resource').some((entry) =>
                         entry.name.includes('/api/' + path) && entry.name.includes('profile={profile}')))
-                      && document.querySelectorAll('#tableBody tr[data-code]').length === 2;
+                      && document.querySelectorAll('#table-body tr[data-code]').length === 2;
                 """,
                     )
                 ),
@@ -344,7 +344,7 @@ def _run(
                   selected_count: document.querySelectorAll('.profile-tab[aria-selected=true]').length,
                   before_date: document.querySelector('.profile-control').getBoundingClientRect().right
                     <= document.querySelector('.date-control').getBoundingClientRect().left,
-                  rows: document.querySelectorAll('#tableBody tr[data-code]').length};
+                  rows: document.querySelectorAll('#table-body tr[data-code]').length};
             """,
                 )
             )
@@ -361,7 +361,7 @@ def _run(
         _execute(base, 'document.querySelector(".strategy-tab[data-strategy=d25]").click(); return true;')
         _execute(base, 'document.querySelector(".strategy-tab[data-strategy=tomorrow]").click(); return true;')
         _wait(
-            lambda: _execute(base, 'return document.querySelector("#tableBody .tier-tag")?.textContent;') == "回避",
+            lambda: _execute(base, 'return document.querySelector("#table-body .tier-tag")?.textContent;') == "回避",
             "avoided scored rows",
         )
         avoided = _six_seat_snapshot(base)
@@ -370,19 +370,19 @@ def _run(
         close_chain = _close_chain(base, output_dir)
         _execute(base, 'document.querySelector(".strategy-tab[data-strategy=long]").click(); return true;')
         _wait(
-            lambda: bool(_execute(base, 'return Boolean(document.querySelector("#tableBody tr[data-code]"));')),
+            lambda: bool(_execute(base, 'return Boolean(document.querySelector("#table-body tr[data-code]"));')),
             "long rows",
         )
         long_state = _execute(
             base,
             """
-            const row = document.querySelector('#tableBody tr[data-code]');
+            const row = document.querySelector('#table-body tr[data-code]');
             row.click();
-            const drawer = document.querySelector('#detailDrawer');
+            const drawer = document.querySelector('#detail-drawer');
             const opened = drawer.classList.contains('is-open');
-            document.querySelector('#drawerClose').click();
-            return {rows: document.querySelectorAll('#tableBody tr[data-code]').length,
-              status: document.querySelector('#sixSeatStatus').textContent,
+            document.querySelector('#drawer-close').click();
+            return {rows: document.querySelectorAll('#table-body tr[data-code]').length,
+              status: document.querySelector('#six-seat-status').textContent,
               opened, closed: !drawer.classList.contains('is-open')};
             """,
         )
@@ -466,19 +466,19 @@ def _preview_acceptance(
     browser_name: str,
 ) -> dict[str, object]:
     def publication_text() -> str:
-        return str(_execute(base, 'return document.querySelector("#publicationStatus")?.textContent || "";'))
+        return str(_execute(base, 'return document.querySelector("#publication-status")?.textContent || "";'))
 
     def refresh() -> None:
-        _execute(base, 'document.querySelector("#refreshButton").click(); return true;')
+        _execute(base, 'document.querySelector("#refresh-button").click(); return true;')
 
     _wait(lambda: publication_text() == "测试预览 · 等待输入", "preview waiting inputs")
     _wait(
-        lambda: _execute(base, 'return document.querySelector("#streamStatus").textContent;') == "实时",
+        lambda: _execute(base, 'return document.querySelector("#stream-status").textContent;') == "实时",
         "preview SSE connection",
     )
     fixture.publish()
     _wait(
-        lambda: _integer(_execute(base, 'return document.querySelectorAll("#tableBody tr[data-code]").length;')) == 1,
+        lambda: _integer(_execute(base, 'return document.querySelectorAll("#table-body tr[data-code]").length;')) == 1,
         "preview SSE rows",
     )
     sse = _execute(base, "return window.TraderDashboardDiagnostics.snapshot().recommendationPatchesApplied;")
@@ -497,7 +497,7 @@ def _preview_acceptance(
                 _execute(
                     base,
                     """return !window.__previewReloadPending
-                      && document.querySelector('#publicationStatus')?.textContent === '测试预览 · 已完成';""",
+                      && document.querySelector('#publication-status')?.textContent === '测试预览 · 已完成';""",
                 )
             ),
             "preview reload completed status",
@@ -515,8 +515,8 @@ def _preview_acceptance(
                     base,
                     f"""const selected = document.querySelector('.profile-tab[aria-selected=true]');
                       return selected?.dataset.profile === '{profile}'
-                      && document.querySelector('#publicationMeta').textContent.includes('2026-08-14')
-                      && document.querySelector('#sixSeatMeta').textContent.includes('测试预览');""",
+                      && document.querySelector('#publication-meta').textContent.includes('2026-08-14')
+                      && document.querySelector('#six-seat-meta').textContent.includes('测试预览');""",
                 )
             ),
             f"{profile} preview display",
@@ -525,15 +525,15 @@ def _preview_acceptance(
             _execute(
                 base,
                 """return {profile: document.querySelector('.profile-tab[aria-selected=true]').dataset.profile,
-                  publication: document.querySelector('#publicationStatus').textContent,
-                  meta: document.querySelector('#publicationMeta').textContent,
-                  six_seat_meta: document.querySelector('#sixSeatMeta').textContent};""",
+                  publication: document.querySelector('#publication-status').textContent,
+                  meta: document.querySelector('#publication-meta').textContent,
+                  six_seat_meta: document.querySelector('#six-seat-meta').textContent};""",
             )
         )
     fixture.set_state("failed", "production_model_contract_conflict")
     refresh()
     _wait(lambda: publication_text() == "测试预览 · 已阻塞", "preview blocked state retains local result")
-    failed = _execute(base, "return document.querySelector('#publicationMeta').textContent;")
+    failed = _execute(base, "return document.querySelector('#publication-meta').textContent;")
     errors = _execute(base, "return window.TraderDashboardDiagnostics.snapshot().browserErrors;")
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / "preview.png").write_bytes(base64.b64decode(str(_screenshot(base))))
@@ -577,8 +577,8 @@ def _filter_counts(base: str | ChromeSession, browser_name: str) -> dict[str, ob
         result = _execute(
             base,
             """
-            const list = document.querySelector('#observationStageList');
-            const drawer = document.querySelector('#observationDrawer');
+            const list = document.querySelector('#observation-stage-list');
+            const drawer = document.querySelector('#observation-drawer');
             drawer.classList.add('is-open');
             const stages = ['local_data', 'static_filter', 'dynamic_market', 'dynamic_filter',
               'market_features', 'model_filter', 'local_score', 'local_risk', 'fixed_selection',
@@ -609,7 +609,7 @@ def _six_seat_snapshot(base: str | ChromeSession) -> dict[str, object]:
     result = _execute(
         base,
         """
-        const rows = Array.from(document.querySelectorAll('#tableBody tr[data-code]'));
+        const rows = Array.from(document.querySelectorAll('#table-body tr[data-code]'));
         const tierColors = ['recommend', 'watch', 'avoid'].map((tier) => {
           const tag = document.createElement('span');
           tag.className = 'tier-tag';
@@ -620,14 +620,14 @@ def _six_seat_snapshot(base: str | ChromeSession) -> dict[str, object]:
           return color;
         });
         return {
-          headers: Array.from(document.querySelectorAll('#tableHead th')).map((cell) => cell.textContent.trim()),
+          headers: Array.from(document.querySelectorAll('#table-head th')).map((cell) => cell.textContent.trim()),
           codes: rows.map((row) => row.dataset.code),
           ranks: rows.map((row) => Number(row.cells[0].textContent)),
           tiers: rows.map((row) => row.cells[1].textContent.trim()),
           cards: document.querySelectorAll('.summary-band > .summary-item:not([hidden])').length,
-          budget_hidden: document.querySelector('#budgetPanel').hidden,
-          six_seat: document.querySelector('#sixSeatStatus').textContent,
-          six_seat_meta: document.querySelector('#sixSeatMeta').textContent,
+          budget_hidden: document.querySelector('#budget-panel').hidden,
+          six_seat: document.querySelector('#six-seat-status').textContent,
+          six_seat_meta: document.querySelector('#six-seat-meta').textContent,
           tier_colors_distinct: new Set(tierColors).size === 3,
           browser_errors: window.TraderDashboardDiagnostics.snapshot().browserErrors,
         };
@@ -642,8 +642,8 @@ def _observation_copyability(base: str | ChromeSession) -> dict[str, object]:
     result = _execute(
         base,
         """
-        document.querySelector('#errorDetailsButton').click();
-        const list = document.querySelector('#observationStageList');
+        document.querySelector('#error-details-button').click();
+        const list = document.querySelector('#observation-stage-list');
         const stage = list.querySelector('[data-stage-keys="dynamic_market"]');
         if (!stage?.querySelector('.observation-stage-detail')?.textContent.trim())
           return {passed: false, reason: 'no_realtime_stage_detail'};
@@ -674,10 +674,10 @@ def _observation_copyability(base: str | ChromeSession) -> dict[str, object]:
         selection.addRange(range);
         const indexSelected = selection.toString().trim() === '03';
         selection.removeAllRanges();
-        document.querySelector('#observationDrawerClose').click();
+        document.querySelector('#observation-drawer-close').click();
         return {passed: button.tagName === 'BUTTON' && !button.contains(detail)
-          && document.querySelector('#observationDrawerTitle').textContent === '观察 · 评分链路（只读诊断）'
-          && getComputedStyle(document.querySelector('#observationDrawerTitle')).fontSize === '16px'
+          && document.querySelector('#observation-drawer-title').textContent === '观察 · 评分链路（只读诊断）'
+          && getComputedStyle(document.querySelector('#observation-drawer-title')).fontSize === '16px'
           && getComputedStyle(detail).userSelect === 'text'
           && getComputedStyle(button).userSelect === 'text'
           && getComputedStyle(index).userSelect === 'text'
@@ -702,8 +702,8 @@ def _close_chain(base: str | ChromeSession, output_dir: Path) -> dict[str, objec
           const published = {...await response.json(), historical: false};
           const full = published.pipeline?.stage_snapshots;
           if (!Array.isArray(full) || full.length !== 11) return {passed: false, reason: 'missing_api_stages'};
-          const els = Object.fromEntries(Array.from(document.querySelectorAll('[id]'), (el) => [el.id, el]));
-          const list = els.observationStageList;
+          const dom = Object.fromEntries(Array.from(document.querySelectorAll('[id]'), (el) => [el.id.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase()), el]));
+          const list = dom.observationStageList;
           const pending = {...published, status: 'not_ready', frozen: false, pipeline: null, items: [],
             draft: null, coverage: {}};
           const quality = {summary: {trade_date: published.trade_date},
@@ -713,13 +713,13 @@ def _close_chain(base: str | ChromeSession, output_dir: Path) -> dict[str, objec
             output_count: stage.stage === 'dynamic_market' ? 3333 : stage.output_count,
             rejected_count: stage.stage === 'dynamic_market' ? 667 : stage.rejected_count}))};
           const draw = (payload, input, phase = 'after_close') => {
-            window.TraderStatusView.renderSummary(els, payload, [], 'closed_market', null,
+            window.TraderStatusView.renderSummary(dom, payload, [], 'closed_market', null,
               window.TraderSelection, window.TraderRender,
               {phase, scheduler: {input_quality: input ? {tomorrow: input} : {}}});
             return {count: list.querySelectorAll('.observation-stage').length,
               dynamic: list.querySelector('[data-stage-keys="dynamic_market"] button span')?.textContent,
               unknown: (list.textContent.match(/缺失字段不代表零/g) || []).length,
-              next_round: els.funnelStages.textContent.includes('新输入轮正在处理')};
+              next_round: dom.funnelStages.textContent.includes('新输入轮正在处理')};
           };
           const cases = [];
           const check = (name, payload, input, phase, expected) => {
@@ -754,8 +754,8 @@ def _close_chain(base: str | ChromeSession, output_dir: Path) -> dict[str, objec
           check('legacy_history', {...frozen, historical: true, view: 'history', pipeline: legacy}, next,
             'after_close', (s) => s.unknown === 11 && !list.textContent.includes('5291'));
           draw(frozen, next);
-          if (!els.observationDrawer.classList.contains('is-open')) els.errorDetailsButton.click();
-          await Promise.all(els.observationDrawer.getAnimations().map((animation) => animation.finished));
+          if (!dom.observationDrawer.classList.contains('is-open')) dom.errorDetailsButton.click();
+          await Promise.all(dom.observationDrawer.getAnimations().map((animation) => animation.finished));
           const stage = list.querySelector('[data-stage-keys="dynamic_market"]');
           const button = stage.querySelector('button');
           if (!stage.classList.contains('is-expanded')) button.click();
@@ -795,7 +795,7 @@ def _close_chain(base: str | ChromeSession, output_dir: Path) -> dict[str, objec
     if not isinstance(result, dict):
         raise RuntimeError("browser close-chain result must be an object")
     (output_dir / "close-chain.png").write_bytes(base64.b64decode(str(_screenshot(base))))
-    _execute(base, "document.querySelector('#observationDrawerClose').click(); return true;")
+    _execute(base, "document.querySelector('#observation-drawer-close').click(); return true;")
     return result
 
 
@@ -1099,7 +1099,7 @@ def _viewport(base: str | ChromeSession, output_dir: Path, width: int, height: i
         const summary = document.querySelector('.summary-band').getBoundingClientRect();
         const controls = document.querySelector('.control-band').getBoundingClientRect();
         const layout = document.querySelector('#recommendation-layout').getBoundingClientRect();
-        const rows = Array.from(document.querySelectorAll('#tableBody tr[data-code]'));
+        const rows = Array.from(document.querySelectorAll('#table-body tr[data-code]'));
         const cards = Array.from(document.querySelectorAll('.summary-band > .summary-item:not([hidden])'));
         const cardWidths = cards.map((item) => item.getBoundingClientRect().width);
         return {
@@ -1109,14 +1109,14 @@ def _viewport(base: str | ChromeSession, output_dir: Path, width: int, height: i
           equal_summary_heights: new Set(cards.map((item) => item.getBoundingClientRect().height)).size === 1,
           equal_summary_widths: Math.max(...cardWidths) - Math.min(...cardWidths) <= 1,
           cards: cards.length,
-          budget_hidden: document.querySelector('#budgetPanel').hidden,
+          budget_hidden: document.querySelector('#budget-panel').hidden,
           rows: rows.length,
           ranks: rows.map((row) => Number(row.cells[0].textContent)),
           tiers: rows.map((row) => row.cells[1].textContent.trim()),
           current_columns: rows[0]?.cells.length,
-          headers_centered: Array.from(document.querySelectorAll('#tableHead th')).every((cell) =>
+          headers_centered: Array.from(document.querySelectorAll('#table-head th')).every((cell) =>
             getComputedStyle(cell).textAlign === 'center'),
-          column_widths: Array.from(document.querySelectorAll('#tableColumns col')).slice(2, 4)
+          column_widths: Array.from(document.querySelectorAll('#table-columns col')).slice(2, 4)
             .map((column) => column.style.width),
           stock_only: !rows[0]?.cells[2].textContent.includes('证监会行业'),
           classified_industry: rows[0]?.cells[3].textContent.includes('中上协行业 G56航空运输业'),
@@ -1248,9 +1248,9 @@ def _request_json(
     method: Literal["GET", "POST", "DELETE"] = "GET",
     payload: dict[str, object] | None = None,
 ) -> dict[str, Any]:
-    data = json.dumps(payload).encode() if payload is not None else None
+    body = json.dumps(payload).encode() if payload is not None else None
     request = HttpRequest(
-        method, url, 45, (("Content-Type", "application/json"),), data, max_response_bytes=32 * 1024 * 1024
+        method, url, 45, (("Content-Type", "application/json"),), body, max_response_bytes=32 * 1024 * 1024
     )
     try:
         with OpenExternalHttp() as transport:
@@ -1267,4 +1267,4 @@ def _request_json(
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(_run_dashboard())

@@ -26,7 +26,7 @@ from trader.download.infra.company_financial_observations import ReadCompanyFina
 from trader.infra.serialization.sealing import PublishImmutableFile
 from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.settings.data_paths import DataPaths
-from trader.infra.sqlite_connection import SqliteConnection, SqliteConnectionOptions, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,10 +72,10 @@ _EVENTS = {
     "contract_amount": "合同金额", "annual_revenue": "合同对照年度收入", "revenue_report_date": "合同对照收入报告期",
     "revenue_disclosed_at": "对照收入披露时间", "contract_revenue_pct": "合同金额占营收比例", "amount_basis": "合同金额口径",
 }
-_READ_ONLY = SqliteConnectionOptions(read_only=True, query_only=True)
+_READ_ONLY = SQLiteConnectionOptions(read_only=True, query_only=True)
 
 
-def _events(connection: SqliteConnection, codes: set[str]) -> tuple[EventFieldCoverage, ...]:
+def _events(connection: SQLiteConnection, codes: set[str]) -> tuple[EventFieldCoverage, ...]:
     # One stock can have several applicable events, some with a value and others still missing.
     by_field: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     for field, code, state in connection.run("SELECT field,code,state FROM company_field_result WHERE applicable=1"):
@@ -90,7 +90,7 @@ def _events(connection: SqliteConnection, codes: set[str]) -> tuple[EventFieldCo
     return tuple(output)
 
 
-def _formal_metrics(connection: SqliteConnection, population: set[str]) -> list[CoverageMetric]:
+def _formal_metrics(connection: SQLiteConnection, population: set[str]) -> list[CoverageMetric]:
     states = [tuple(row)[1:] for row in connection.run(
         "SELECT code,finance_state,pledge_state,unlock_state,announcement_state FROM company_facts") if row[0] in population]
     metrics = []
@@ -128,11 +128,11 @@ def ReadCompanyFieldReport(
     for path in (paths.company_sync, paths.company_sources, paths.company):
         if not path.is_file():
             raise FileNotFoundError(f"缺少公司同步数据库 {path.name}")
-    with (SqliteSession(paths.company_sync, _READ_ONLY) as journal, SqliteSession(paths.company_sources, _READ_ONLY) as source,
-          SqliteSession(paths.company, _READ_ONLY) as formal):
+    with (SQLiteSession(paths.company_sync, _READ_ONLY) as journal, SQLiteSession(paths.company_sources, _READ_ONLY) as source,
+          SQLiteSession(paths.company, _READ_ONLY) as formal):
         connections = (journal, source, formal)
         versions = tuple(c.run("PRAGMA data_version").require_one()[0] for c in connections)
-        with SqliteTransaction(journal):
+        with SQLiteTransaction(journal):
             last = journal.run("SELECT round_id,cutoff FROM company_sync_round ORDER BY active DESC,cutoff DESC,round_id LIMIT 1").fetchone()
             if last is None:
                 raise ValueError("公司库尚无同步轮次")
@@ -146,7 +146,7 @@ def ReadCompanyFieldReport(
             query = ResolveCompanyFinancialScoringQuery(scope.cutoff, CompanySyncPhasePlan(
                 CompanySyncFamily.FINANCIAL, plans[CompanySyncFamily.FINANCIAL]))
         stocks = set(codes)
-        with SqliteTransaction(source):
+        with SQLiteTransaction(source):
             pledge_register = AuditPledgeRegister(pledge_files, source, scope.identity, stocks, scope.cutoff) if pledge_files else None
             financial_scope, pages = ReadCompanyFinancialPages(source, query, scope)
             reports = ReadRoundLatestCompanyFinancialObservations(source, financial_scope)
@@ -181,7 +181,7 @@ def ReadCompanyFieldReport(
             CoverageMetric("结构化来源", "质押日期、比例", len(ratios["pledge"]), "显示为 0.00% 的来源比例也计为有值，舍入后仍可能有质押余额。"),
             CoverageMetric("结构化来源", "未来解禁日期、比例", len(ratios["unlock"]), "至少有一条有值观测，无记录时解禁状态仍待核。"),
         ))
-        with SqliteTransaction(formal):
+        with SQLiteTransaction(formal):
             identity = ReadCompanyPublicationIdentity(formal)
             if identity is None:
                 raise ValueError("公司库尚无正式发布")

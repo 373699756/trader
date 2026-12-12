@@ -21,7 +21,7 @@ from tests.helpers.recommendation.runtime.scheduler import (
     TradingCalendar,
     WaitForCondition,
 )
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.infra.shutdown import ShutdownDeadline
 from trader.infra.workers import BoundedExecutor
 from trader.recommendation.application.pipeline.freeze_publish.freeze_observers import AsyncFreezeObserver
@@ -48,7 +48,7 @@ def test_scheduled_requests_reserve_distinct_pairs_above_restarted_publications(
     assert runtime._scheduled_request(d25, NOW, "afternoon").sequence == 1
 
     path = tmp_path / "publication.sqlite3"
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     previous = PublicationSequence(path, sqlite_policy=policy)
     previous.initialize()
     assert previous.allocate() == 1
@@ -112,7 +112,7 @@ def test_publication_failure_receipts_reach_http_without_changing_valid_current(
             monotonic=clock.monotonic,
             calendar=TradingCalendar(),
             cadence=CadenceFixture(NOW),
-            data=DataRefresh(),
+            market_refresh=DataRefresh(),
             freezes=BrokenOverlay() if failure == "overlay" else builder,
             reviews=SharedReviews(),
             index=index,
@@ -139,7 +139,7 @@ def test_publication_failure_receipts_reach_http_without_changing_valid_current(
         operation = "freeze_event" if failure == "event" else "observer_enqueue"
     payload = RuntimeStatus(runtime, StatusReviewer(), lambda: {})  # type: ignore[arg-type]
     assert payload["health"]["issue_count"] > 0
-    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     queries = UnifiedFreezeQueries(index, UnifiedFreezeDraftIndex(), records, clock)
     stream = UnifiedFreezeEventStream()
@@ -176,7 +176,7 @@ def test_scheduler_atomically_publishes_complete_quotes_for_local_and_hybrid() -
             clock=FixedClock(NOW),
             calendar=TradingCalendar(),
             cadence=CadenceFixture(NOW),
-            data=DataRefresh(),
+            market_refresh=DataRefresh(),
             freezes=Freezes(),
             reviews=SharedReviews(),
             index=index,
@@ -253,7 +253,7 @@ def test_scheduler_publishes_local_before_research_visibility_and_does_not_defer
             clock=FixedClock(NOW),
             calendar=TradingCalendar(),
             cadence=CadenceFixture(NOW),
-            data=DataRefresh(),
+            market_refresh=DataRefresh(),
             freezes=Freezes(),
             reviews=reviews,
             index=index,
@@ -312,7 +312,7 @@ def test_direct_freeze_stream_delivery_survives_a_full_audit_observer_queue() ->
             clock=FixedClock(NOW),
             calendar=TradingCalendar(),
             cadence=CadenceFixture(NOW),
-            data=DataRefresh(),
+            market_refresh=DataRefresh(),
             freezes=Freezes(),
             reviews=SharedReviews(),
             index=index,

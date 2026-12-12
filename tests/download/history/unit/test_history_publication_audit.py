@@ -14,13 +14,13 @@ from scripts.core.contracts import DiagnosticResult
 from scripts.core.projections import BuildReport
 from scripts.download.history.history_publication_audit import AuditHistoryPublication
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.download.history_fixtures import RunHistoryFixture
 from tests.helpers.download.history.infra.history_sync import FakeSupplier, NOW
 from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_prices import HistoryPricePartitionError
 from trader.infra.sqlite_codec import EncodeDate
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 
 def _seed(root):
@@ -36,7 +36,7 @@ def test_complete_history_is_verified_without_mutation_and_projected(tmp_path):
     _seed(root)
     paths = tuple(root.glob("*.sqlite3"))
     before = tuple((p.stat().st_mtime_ns, hashlib.sha256(p.read_bytes()).digest()) for p in paths)
-    report = AuditHistoryPublication(root, sqlite_policy=SqlitePolicyFixture())
+    report = AuditHistoryPublication(root, sqlite_policy=SQLitePolicyFixture())
     assert report["status"] == "passed"
     assert report["summary"]["verified_rows"] == 6
     assert report["summary"]["stocks"] == 2
@@ -61,9 +61,9 @@ def test_complete_history_is_verified_without_mutation_and_projected(tmp_path):
 ])
 def test_published_content_does_not_hide_unfinished_work(tmp_path, sql, reason):
     _seed(tmp_path)
-    with SqliteSession(tmp_path / "catalog.sqlite3") as connection, SqliteTransaction(connection):
+    with SQLiteSession(tmp_path / "catalog.sqlite3") as connection, SQLiteTransaction(connection):
         connection.run(sql)
-    report = AuditHistoryPublication(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    report = AuditHistoryPublication(tmp_path, sqlite_policy=SQLitePolicyFixture())
     assert report["status"] == "degraded"
     assert reason in report["summary"]["pending"]
 
@@ -71,12 +71,12 @@ def test_published_content_does_not_hide_unfinished_work(tmp_path, sql, reason):
 def test_price_gap_and_failed_repair_remain_pending(tmp_path):
     _seed(tmp_path)
     day = EncodeDate(date(2026, 9, 10))
-    with SqliteSession(tmp_path / "catalog.sqlite3") as connection, SqliteTransaction(connection):
+    with SQLiteSession(tmp_path / "catalog.sqlite3") as connection, SQLiteTransaction(connection):
         connection.run("INSERT INTO download_gaps VALUES(?,?)", ("600001", day))
         connection.run(
             "INSERT INTO price_repair_attempt VALUES(?,?,'fixture','failed','timeout',NULL)", ("600001", day)
         )
-    report = AuditHistoryPublication(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    report = AuditHistoryPublication(tmp_path, sqlite_policy=SQLitePolicyFixture())
     assert report["status"] == "degraded"
     assert report["summary"]["receipts"]["unresolved_repair_days"] == 1
     assert "history_price_gaps" in report["summary"]["pending"]
@@ -84,10 +84,10 @@ def test_price_gap_and_failed_repair_remain_pending(tmp_path):
 
 def test_media_content_corruption_is_rejected(tmp_path):
     _seed(tmp_path)
-    with SqliteSession(tmp_path / "prices_2026.sqlite3") as connection, SqliteTransaction(connection):
+    with SQLiteSession(tmp_path / "prices_2026.sqlite3") as connection, SQLiteTransaction(connection):
         connection.run("UPDATE daily_price_revision SET content_hash=?", (b"x" * 32,))
     with pytest.raises(HistoryPricePartitionError):
-        AuditHistoryPublication(tmp_path, sqlite_policy=SqlitePolicyFixture())
+        AuditHistoryPublication(tmp_path, sqlite_policy=SQLitePolicyFixture())
 
 
 def test_changed_publication_cannot_pass(tmp_path, monkeypatch):
@@ -101,12 +101,12 @@ def test_changed_publication_cannot_pass(tmp_path, monkeypatch):
         return original(self) if calls == 1 else None
 
     monkeypatch.setattr(HistoryControlIndex, "load_published_state", load)
-    report = AuditHistoryPublication(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    report = AuditHistoryPublication(tmp_path, sqlite_policy=SQLitePolicyFixture())
     assert report["status"] == "failed"
     assert report["summary"]["failures"] == ["history_changed_during_audit"]
 
 
 def test_missing_database_is_not_initialized(tmp_path):
     with pytest.raises(FileNotFoundError):
-        AuditHistoryPublication(tmp_path, sqlite_policy=SqlitePolicyFixture())
+        AuditHistoryPublication(tmp_path, sqlite_policy=SQLitePolicyFixture())
     assert not tuple(tmp_path.iterdir())

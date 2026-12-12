@@ -1,5 +1,5 @@
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from datetime import date, timedelta
 
 from trader.training.application.h1_point_in_time_completion import CompleteH1Research
@@ -26,7 +26,7 @@ def _h1_research_completion(tmp_path):
         ),
         probe_failures=("eastmoney_historical_minute_probe_failed",),
     )
-    evidence = SQLiteH1PointInTimeSnapshot(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    evidence = SQLiteH1PointInTimeSnapshot(tmp_path, sqlite_policy=SQLitePolicyFixture())
     return CompleteH1Research(
         capability=capability,
         metadata=tuple(evidence.label_metadata(H1PointInTimeSpec(item)) for item in ("tomorrow", "d25")),

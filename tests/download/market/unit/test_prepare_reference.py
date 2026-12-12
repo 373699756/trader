@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.application.prepare_reference import (
     IndustryDatabaseIncompatibleError,
@@ -30,7 +30,7 @@ _SOURCES = ReferencePreparationSources("fixture-ST", "fixture-calendar", "fixtur
 @pytest.mark.parametrize("reused", (False, True))
 def test_calendar_detail_retains_explicit_provider_on_fetch_and_cache_reuse(tmp_path, reused):
     reference = PreparedFixture(_NOW)
-    index = SQLiteReferenceIndex(tmp_path / "reference.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = SQLiteReferenceIndex(tmp_path / "reference.sqlite3", sqlite_policy=SQLitePolicyFixture())
     events, calls = [], []
     if reused:
         index.publish(reference, reference.st_evidence)
@@ -75,7 +75,7 @@ class _Industry:
 
 @pytest.mark.parametrize("cached_industry", (None, "industry"))
 def test_repeated_reference_content_preserves_each_effective_time(tmp_path, cached_industry):
-    index = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     seed = PreparedFixture(_NOW, open_dates=(_NOW.date(),))
     history = []
     for hour, version in ((9, None), (11, "industry"), (14, cached_industry), (15, cached_industry)):
@@ -104,7 +104,7 @@ def test_repeated_reference_content_preserves_each_effective_time(tmp_path, cach
 
 @pytest.mark.parametrize("second_conflict", (False, True))
 def test_concurrent_st_checkpoint_requalifies_industry_and_bounds_publication_retries(tmp_path, second_conflict):
-    index = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     stock = PreparedFixture(_NOW).official_universe[0]
     initial = PreparedFixture(
         _NOW.replace(hour=9), (stock, replace(stock, code="600002"), replace(stock, code="600003")),
@@ -161,8 +161,8 @@ def test_concurrent_st_checkpoint_requalifies_industry_and_bounds_publication_re
 
 def test_later_st_writer_excludes_stock_after_clear_reference_completed(tmp_path):
     path = tmp_path / "company_st.sqlite3"
-    first = SQLiteReferenceIndex(path, sqlite_policy=SqlitePolicyFixture())
-    second = SQLiteReferenceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    first = SQLiteReferenceIndex(path, sqlite_policy=SQLitePolicyFixture())
+    second = SQLiteReferenceIndex(path, sqlite_policy=SQLitePolicyFixture())
     stock = PreparedFixture(_NOW).official_universe[0]
     seed = PreparedFixture(_NOW, (stock, replace(stock, code="600002")), open_dates=(_NOW.date(),))
     first.merge_st(seed.st_evidence)
@@ -182,7 +182,7 @@ def test_later_st_writer_excludes_stock_after_clear_reference_completed(tmp_path
 @pytest.mark.parametrize("target", ("all", "history", "company"))
 @pytest.mark.parametrize("population", ("ever_st", "current_st"))
 def test_no_eligible_stock_stops_before_calendar_industry_publication_and_downloads(tmp_path, target, population):
-    index = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     previous = PreparedFixture(_NOW - timedelta(days=1))
     index.publish(previous, previous.st_evidence)
     before = index.path.read_bytes()
@@ -462,7 +462,7 @@ def test_reference_across_midnight_allows_sync_without_binding_late_industry_or_
     start = _NOW.replace(hour=23, minute=59)
     completed = start + timedelta(minutes=2)
     expected = PreparedFixture(start)
-    index = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
     dependencies = ReferencePreparationDependencies(
         lambda *_args: expected.st_evidence, lambda: expected.open_dates,
         lambda *_args: (_Industry(received_at=completed),),

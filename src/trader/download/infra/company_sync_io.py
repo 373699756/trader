@@ -8,8 +8,8 @@ from math import isfinite
 from pathlib import Path
 
 from trader.download.domain.company_sync import CompanySyncInterrupted
-from trader.infra.sqlite_connection import SqliteConnection, SqliteConnectionOptions, SqliteSession
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
 class CompanySyncIoBudget:
@@ -25,7 +25,7 @@ class CompanySyncIoBudget:
         if self.stopped():
             raise CompanySyncInterrupted("company_sync_io_budget_exhausted")
 
-    def remaining_policy(self, policy: SqliteIoPolicy) -> SqliteIoPolicy:
+    def remaining_policy(self, policy: SQLiteIoPolicy) -> SQLiteIoPolicy:
         self.check()
         if self.deadline is None:
             return policy
@@ -45,10 +45,10 @@ class CompanySyncIoBudget:
             raise
 
     @contextmanager
-    def session(self, path: Path, options: SqliteConnectionOptions, *, sqlite_policy: SqliteIoPolicy,
-        cancel_requested: Callable[[], bool] | None = None) -> Iterator[SqliteConnection]:
+    def session(self, path: Path, options: SQLiteConnectionOptions, *, sqlite_policy: SQLiteIoPolicy,
+        cancel_requested: Callable[[], bool] | None = None) -> Iterator[SQLiteConnection]:
         policy = self.remaining_policy(sqlite_policy)
-        with self.access(), SqliteSession(path, options, sqlite_policy=policy,
+        with self.access(), SQLiteSession(path, options, sqlite_policy=policy,
             cancel_requested=lambda: self.stopped() or cancel_requested is not None and cancel_requested()) as connection:
             yield connection
 

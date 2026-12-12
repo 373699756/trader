@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import sqlite3
 import stat
@@ -16,13 +16,13 @@ from trader.download.domain.history_control import HistorySnapshot
 from trader.infra.process_lock import ProcessLock, ProcessLockError
 from trader.infra.sqlite_codec import DecodeDate, DecodeHash, DecodeTime, EncodeDate, EncodeHash, EncodeTime
 from trader.infra.sqlite_connection import (
-    EnsureSqliteSchema,
-    HasSqliteSchema,
-    SqliteConnection,
-    SqliteConnectionOptions,
-    SqliteSchema,
-    SqliteSession,
-    SqliteTransaction,
+    EnsureSQLiteSchema,
+    HasSQLiteSchema,
+    SQLiteConnection,
+    SQLiteConnectionOptions,
+    SQLiteSchema,
+    SQLiteSession,
+    SQLiteTransaction,
 )
 from trader.training.domain.training_due import TrainingDueReason, TrainingDueState
 from trader.training.domain.training_reminder import (
@@ -35,7 +35,7 @@ from trader.training.domain.training_reminder import (
 MaintenanceKind = Literal["due", "reminder_claim", "reminder"]
 MaintenanceRecord = TrainingDueState | TrainingReminderClaim | TrainingReminderState
 _TABLES = {"due": "training_due", "reminder_claim": "training_reminder_claim", "reminder": "training_reminder"}
-_SCHEMA = SqliteSchema((
+_SCHEMA = SQLiteSchema((
     "CREATE TABLE training_due(due_id TEXT PRIMARY KEY, reason TEXT NOT NULL, baseline_date INTEGER, "
     "cutoff_date INTEGER, matured_days INTEGER NOT NULL CHECK(matured_days>=0), "
     "input_revision INTEGER NOT NULL CHECK(input_revision IN (0,1)), observed_at INTEGER NOT NULL, "
@@ -61,7 +61,7 @@ class TrainingMaintenanceConflictError(TrainingMaintenanceError):
 class TrainingMaintenanceIndex:
     """Own one mutable SQLite database; never modify or reseal download publications."""
 
-    def __init__(self, path: Path, *, sqlite_policy: SqliteIoPolicy) -> None:
+    def __init__(self, path: Path, *, sqlite_policy: SQLiteIoPolicy) -> None:
         self._sqlite_policy = sqlite_policy
         self._path = path
 
@@ -77,28 +77,28 @@ class TrainingMaintenanceIndex:
         return False
 
     @contextmanager
-    def _connection(self, *, write: bool = False) -> Iterator[SqliteConnection]:
+    def _connection(self, *, write: bool = False) -> Iterator[SQLiteConnection]:
         try:
             missing = self._is_missing()
             if write and not missing:
                 # Reject a miswired history catalog before a writable connection
                 # can checkpoint committed WAL content into its database.
-                with SqliteSession(
-                    self._path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy,
+                with SQLiteSession(
+                    self._path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy,
                 ) as existing:
-                    HasSqliteSchema(existing, _SCHEMA, exact=True)
+                    HasSQLiteSchema(existing, _SCHEMA, exact=True)
             if write:
                 self._path.parent.mkdir(parents=True, exist_ok=True)
             lease = ProcessLock(self._path.with_suffix(".lock"), label="training-maintenance") if write else nullcontext()
             with lease:
                 with (
-                    SqliteSession(
-                        self._path, SqliteConnectionOptions(read_only=not write, journal_mode="WAL" if write else None, foreign_keys=True), sqlite_policy=self._sqlite_policy
+                    SQLiteSession(
+                        self._path, SQLiteConnectionOptions(read_only=not write, journal_mode="WAL" if write else None, foreign_keys=True), sqlite_policy=self._sqlite_policy
                     ) as connection,
-                    SqliteTransaction(connection, immediate=write),
+                    SQLiteTransaction(connection, immediate=write),
                 ):
                     if write:
-                        EnsureSqliteSchema(
+                        EnsureSQLiteSchema(
                             connection, _SCHEMA, allow_create=True,
                             exact=True,
                         )
@@ -113,7 +113,7 @@ class TrainingMaintenanceIndex:
         if self._is_missing():
             return None
         with self._connection() as connection:
-            if not HasSqliteSchema(connection, _SCHEMA, exact=True):
+            if not HasSQLiteSchema(connection, _SCHEMA, exact=True):
                 return None
             row = connection.run(
                 "SELECT * FROM training_due WHERE due_id=? OR due_id LIKE ? ORDER BY observed_at DESC,due_id DESC LIMIT 1",
@@ -142,7 +142,7 @@ class TrainingMaintenanceIndex:
         if self._is_missing():
             return TrainingMaintenanceState(published_snapshot, (), (), ())
         with self._connection() as connection:
-            if not HasSqliteSchema(connection, _SCHEMA, exact=True):
+            if not HasSQLiteSchema(connection, _SCHEMA, exact=True):
                 return TrainingMaintenanceState(published_snapshot, (), (), ())
             due = tuple(
                 cast(TrainingDueState, _decode("due", row))

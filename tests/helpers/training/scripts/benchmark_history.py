@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from trader.download.domain.baostock_daily import BaoStockDailyCell
     from trader.download.domain.history_revision import HistoryTrainingPoint
     from trader.infra.http_contracts import HttpRequest, HttpResponse
-    from trader.infra.sqlite_policy import SqliteIoPolicy
+    from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
 def BuildD25HistoryPoint(day: date, index: int, stock: int) -> HistoryTrainingPoint:
@@ -102,7 +102,7 @@ def InstallTomorrowHistory(monkeypatch: MonkeyPatch, dates: tuple[date, ...], sn
     monkeypatch.setattr(selected_training, "OpenTomorrowHistoryInput", open_history)
 
 
-def PublishBenchmarkIndustry(history: Path, sqlite_policy: SqliteIoPolicy) -> None:
+def PublishBenchmarkIndustry(history: Path, sqlite_policy: SQLiteIoPolicy) -> None:
     from urllib.parse import parse_qs, urlsplit
     from zoneinfo import ZoneInfo
     from trader.download.domain.security_master import ListedSecurity
@@ -143,7 +143,7 @@ def PublishBenchmarkIndustry(history: Path, sqlite_policy: SqliteIoPolicy) -> No
 def PrepareBenchmarkHistory(
     root: Path,
     monkeypatch: MonkeyPatch,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
 ) -> Path:
     """Prepare matching industry, Tomorrow and D25 inputs for all scheduling candidates."""
     from scripts.training.samples.training_read_comparison import PrepareTrainingHistory

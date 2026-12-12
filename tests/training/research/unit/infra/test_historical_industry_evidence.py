@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from datetime import date, datetime
 from pathlib import Path
@@ -100,7 +100,7 @@ def test_monthly_source_audit_covers_three_boards_and_keeps_missing_query_time_f
     cells = tuple(cell for security in context.universe for cell in supplier.fetch_code(security, dates).batch.cells)
     PublishHistoryFixture(root, context, cells, NOW)
 
-    report = AuditPublishedHistoricalIndustryFacts(tmp_path / "history", tushare_access_points=120, sqlite_policy=SqlitePolicyFixture())
+    report = AuditPublishedHistoricalIndustryFacts(tmp_path / "history", tushare_access_points=120, sqlite_policy=SQLitePolicyFixture())
 
     baostock, tushare = report.sources
     assert report.daily_manifest_hash == baostock.contract.source_version

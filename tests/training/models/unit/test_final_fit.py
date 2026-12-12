@@ -37,7 +37,7 @@ from trader.training.infra.research.close_return.v2_contracts import V2_TRAINING
 from trader.training.infra.research.close_return.v3_contracts import V3_TRAINING_PROFILE
 from trader.training.infra.research.close_return.v5_contracts import V5_TRAINING_PROFILE
 from trader.training.infra.training_settings import LoadProfileTrainingSettings
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.configuration import TcnFittingParametersFixture
 from tests.helpers.training.execution.selected_profiles import ReadModelFiles
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
@@ -76,7 +76,7 @@ def final_fit_seed(request, tmp_path_factory: pytest.TempPathFactory):
             "trader.training.infra.engine.SQLiteHistoryTrainingInputSnapshot.open",
             lambda _path, *, industry_snapshot, sqlite_policy: history,
         )
-        result = RunProfileTraining(training, sqlite_policy=SqlitePolicyFixture())
+        result = RunProfileTraining(training, sqlite_policy=SQLitePolicyFixture())
     assert result.status == "engineering_ready", result
     files = ReadModelFiles(training.train_root)
     yield profile, history, training, result
@@ -142,7 +142,7 @@ def test_final_weights_end_at_each_heads_latest_mature_day_and_reuse(trained):
         assert public["diagnostic_validation_start"] == head.diagnostic_plan.validation_dates[0].isoformat()
         assert public["diagnostic_validation_end"] == "2023-06-18"
         assert public["diagnostic_maturity_sessions"] == 5
-    _request, _cache, requested_dates, repeated = InspectSelectedProfile(history, training, sqlite_policy=SqlitePolicyFixture())
+    _request, _cache, requested_dates, repeated = InspectSelectedProfile(history, training, sqlite_policy=SQLitePolicyFixture())
     assert repeated is not None
     assert not requested_dates
     assert repeated.status == "engineering_ready"
@@ -274,7 +274,7 @@ def test_legacy_research_refit_schema_is_rejected_and_cannot_reuse_as_recent(tra
             DecodeHeadBundle(model, metadata, head.strategy, profile)
         (path / "metadata.json").write_text(json.dumps(metadata))
     before = {path: path.read_bytes() for path in training.train_root.rglob("*.json")}
-    _request, _cache, requested_dates, repeated = InspectSelectedProfile(history, training, sqlite_policy=SqlitePolicyFixture())
+    _request, _cache, requested_dates, repeated = InspectSelectedProfile(history, training, sqlite_policy=SQLitePolicyFixture())
     assert repeated is None and requested_dates
     assert all(path.read_bytes() == value for path, value in before.items())
 

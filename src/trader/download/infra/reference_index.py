@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import sqlite3
 from collections.abc import Callable, Iterator
@@ -22,11 +22,11 @@ from trader.download.infra.reference_schema import REFERENCE_SCHEMA
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_codec import DecodeDate, DecodeHash, DecodeTime, EncodeDate, EncodeHash, EncodeTime
 from trader.infra.sqlite_connection import (
-    EnsureSqliteSchema,
-    OpenSqliteConnection,
-    SqliteConnection,
-    SqliteConnectionOptions,
-    SqliteTransaction,
+    EnsureSQLiteSchema,
+    OpenSQLiteConnection,
+    SQLiteConnection,
+    SQLiteConnectionOptions,
+    SQLiteTransaction,
 )
 
 
@@ -34,25 +34,25 @@ _SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 
 class SQLiteReferenceIndex:
-    def __init__(self, path: Path, *, sqlite_policy: SqliteIoPolicy) -> None:
+    def __init__(self, path: Path, *, sqlite_policy: SQLiteIoPolicy) -> None:
         self._sqlite_policy = sqlite_policy
         self.path = path
 
     @contextmanager
     def _connection(
         self, *, mode: Literal["read", "write", "publish"] = "read", cancel_requested: Callable[[], bool] | None = None
-    ) -> Iterator[SqliteConnection]:
+    ) -> Iterator[SQLiteConnection]:
         if self.path.is_symlink() or self.path.parent.is_symlink():
             raise ValueError("reference_path_unsafe")
         write = mode != "read"
         if write:
             self.path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            options = SqliteConnectionOptions(read_only=not write, foreign_keys=True, journal_mode="DELETE" if mode == "publish" else None)
-            with closing(OpenSqliteConnection(
+            options = SQLiteConnectionOptions(read_only=not write, foreign_keys=True, journal_mode="DELETE" if mode == "publish" else None)
+            with closing(OpenSQLiteConnection(
                 self.path, options, cancel_requested=cancel_requested, sqlite_policy=self._sqlite_policy,
-            )) as connection, SqliteTransaction(connection, immediate=mode == "write", exclusive=mode == "publish"):
-                EnsureSqliteSchema(
+            )) as connection, SQLiteTransaction(connection, immediate=mode == "write", exclusive=mode == "publish"):
+                EnsureSQLiteSchema(
                     connection,
                     REFERENCE_SCHEMA,
                     allow_create=write,
@@ -273,7 +273,7 @@ class SQLiteReferenceIndex:
 
 
 def _activate_reference(
-    connection: SqliteConnection, reference: PreparedReference, completion_clock: Callable[[], datetime] | None,
+    connection: SQLiteConnection, reference: PreparedReference, completion_clock: Callable[[], datetime] | None,
 ) -> None:
     # The content is verified and competing readers and writers have left. The
     # effective instant and pointer become visible together only if commit succeeds.
@@ -305,7 +305,7 @@ def _activate_reference(
     )
 
 
-def _insert_st(connection: SqliteConnection, evidence: tuple[HistoryStEvidence, ...]) -> None:
+def _insert_st(connection: SQLiteConnection, evidence: tuple[HistoryStEvidence, ...]) -> None:
     connection.run_many(
         "INSERT OR IGNORE INTO security_st_evidence VALUES(?,?,?,?,?)",
         (
@@ -328,7 +328,7 @@ def _evidence(row: sqlite3.Row) -> HistoryStEvidence:
     return item
 
 
-def _current_st(connection: SqliteConnection, codes: tuple[str, ...] | None = None) -> tuple[HistoryStEvidence, ...]:
+def _current_st(connection: SQLiteConnection, codes: tuple[str, ...] | None = None) -> tuple[HistoryStEvidence, ...]:
     projection = (
         "SELECT e.code,e.checked_date,e.st_status,e.content_hash,e.st_id "
         "FROM security_st_current c JOIN security_st_evidence e ON c.code=e.code AND c.st_id=e.st_id"
@@ -354,7 +354,7 @@ def _incoming_wins(
     return incoming.checked_on == previous.checked_on and (previous == observed or incoming.status == "unknown")
 
 
-def _read(connection: SqliteConnection, publication_id: str | None) -> PreparedReference | None:
+def _read(connection: SQLiteConnection, publication_id: str | None) -> PreparedReference | None:
     if publication_id is None:
         current = connection.run("SELECT publication_id FROM reference_current WHERE singleton=1").fetchone()
         if current is None:

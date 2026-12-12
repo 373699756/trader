@@ -73,10 +73,10 @@ def Main(argv: list[str] | None = None) -> int:
     from trader.training.infra.research.close_return.v3_training import RunRepackV3Training
     from trader.training.infra.training_settings import LoadProfileTrainingSettings
 
-    from trader.bootstrap import BuildSqlitePolicy, ReadIndustrySnapshot
+    from trader.bootstrap import BuildSQLitePolicy, ReadIndustrySnapshot
     from datetime import datetime
     from zoneinfo import ZoneInfo
-    sqlite_policy = BuildSqlitePolicy(runtime)
+    sqlite_policy = BuildSQLitePolicy(runtime)
     industry = ReadIndustrySnapshot(
         DataPaths(args.history_root.resolve().parent).reference, datetime.now(ZoneInfo("Asia/Shanghai")), sqlite_policy,
     )

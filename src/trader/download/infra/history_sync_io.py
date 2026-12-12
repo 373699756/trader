@@ -46,13 +46,13 @@ from trader.download.infra.history_prices import HistoryPricePartition, HistoryP
 from trader.download.infra.history_reference_index import ReadBoundHistoryReference
 from trader.download.infra.history_snapshot_inspection import LoadPublishedHistorySnapshot
 from trader.download.infra.history_snapshot_publication import PublishHistorySnapshot
-from trader.download.infra.history_sqlite_activity import HistorySqliteActivity
+from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
 from trader.download.infra.history_sync_failure import HistoryFailureCode, HistoryFailureDetail, HistorySyncFailureError
 from trader.download.infra.history_write_tuning import ChooseHistoryWriteTuning, HistoryWriteTuning
 from trader.infra.disk_types import DiskKind
-from trader.infra.sqlite_policy import SqliteIoPolicy
-from trader.infra.sqlite_publication import PublishSqliteFile, SqlitePublicationError, VerifySqliteFile
-from trader.infra.sqlite_verification_cache import SqliteVerificationCache
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_publication import PublishSQLiteFile, SqlitePublicationError, VerifySQLiteFile
+from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
 from trader.infra.workers import WorkerExecutor
 
 _LOGGER = logging.getLogger(__name__)
@@ -71,7 +71,7 @@ class HistorySyncResources:
     exact_month_ranges: bool = False
     fingerprint_before_statistics: bool = False
     shutdown: ShutdownBudget = field(default_factory=lambda: ShutdownBudget(30.0))
-    verification_cache: SqliteVerificationCache | None = None
+    verification_cache: SQLiteVerificationCache | None = None
 
 
 @dataclass(frozen=True)
@@ -100,7 +100,7 @@ class HistorySyncIo:
     control: HistoryControlIndex
     index: HistoryDownloadIndex
     resources: HistorySyncResources
-    sqlite_policy: SqliteIoPolicy = field(kw_only=True)
+    sqlite_policy: SQLiteIoPolicy = field(kw_only=True)
 
     @contextmanager
     def lease(self) -> Iterator[None]:
@@ -149,7 +149,7 @@ class HistorySyncIo:
         pending_sequence = pending.sequence if pending and pending.sequence == snapshot.sequence + 1 else None
         for completed, (name, references) in enumerate(years.items()):
             path = self.configuration.history_root / name
-            activity = HistorySqliteActivity(
+            activity = HistorySQLiteActivity(
                 partial(PublishHistoryProgress, self.progress, "checking_partitions", "waiting", (completed, len(years)), name),
                 self.cancel,
             )
@@ -179,7 +179,7 @@ class HistorySyncIo:
         counts: Counter[str] = Counter()
         missing_days: set[date] = set()
         requested_files: set[str] = set()
-        activity = HistorySqliteActivity(
+        activity = HistorySQLiteActivity(
             lambda: PublishHistoryProgress(self.progress, "checking_partitions", "waiting"), self.cancel,
         )
         for month, group in groupby(context.calendar.open_dates, key=lambda day: (day.year, day.month)):
@@ -213,7 +213,7 @@ class HistorySyncIo:
             if published.snapshot != snapshot:
                 raise RuntimeError("history_publication_changed")
             for path in sorted(requested_files):
-                VerifySqliteFile(root / path, sqlite_policy=self.sqlite_policy, verification_cache=cache, check=activity.tick)
+                VerifySQLiteFile(root / path, sqlite_policy=self.sqlite_policy, verification_cache=cache, check=activity.tick)
         return HistoryPriceGapSummary(
             len(missing_codes), sum(counts.values()), min(missing_days, default=None), max(missing_days, default=None),
             tuple(HistoryPriceGapReason(reason, cells) for reason, cells in sorted(counts.items())),
@@ -266,7 +266,7 @@ class HistorySyncIo:
             _ReviewPriceFile(path, _review_file_stamp(path), _review_file_stamp(Path(f"{path}-wal")))
             for path in sorted(root.glob("prices_[0-9][0-9][0-9][0-9].sqlite3"))
         )
-        activity = HistorySqliteActivity(
+        activity = HistorySQLiteActivity(
             lambda: PublishHistoryProgress(self.progress, "persisting_partitions", "waiting"), self.cancel,
         )
         prices = HistoryDirectPrices(
@@ -292,7 +292,7 @@ class HistorySyncIo:
             self.configuration.history_root,
             inputs.batch.sequence,
             snapshot,
-            HistorySqliteActivity(lambda: None, self.cancel),
+            HistorySQLiteActivity(lambda: None, self.cancel),
             sqlite_policy=self.sqlite_policy,
             verification_cache=self.resources.verification_cache,
         )
@@ -319,7 +319,7 @@ class HistorySyncIo:
             )
         for completed, path in enumerate(changed, 1):
             PublishHistoryProgress(self.progress, "sealing_partitions", "started", (completed - 1, len(changed)), path.name)
-            PublishSqliteFile(path, sqlite_policy=self.sqlite_policy, verification_cache=self.resources.verification_cache)
+            PublishSQLiteFile(path, sqlite_policy=self.sqlite_policy, verification_cache=self.resources.verification_cache)
             PublishHistoryProgress(self.progress, "sealing_partitions", "completed", (completed, len(changed)), path.name)
         self.control.publish_file()
 
@@ -447,7 +447,7 @@ class _HistoryPriceBatch:
     prices: HistoryDirectPrices
     repair: HistoryPriceRepair
     flow: HistoryDownloadFlow
-    activity: HistorySqliteActivity
+    activity: HistorySQLiteActivity
     files: tuple[_ReviewPriceFile, ...]
 
     def replay_repairs(self, codes: frozenset[str]) -> None:

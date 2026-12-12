@@ -202,11 +202,11 @@ def _refit_industry(
     heartbeat: Callable[[], None],
     compute_threads: int,
 ) -> FittedIndustryModel:
-    with samples.final_fit_data(counts, contract, plan) as data:
-        means = data.features.mean(axis=0)
-        deviations = data.features.std(axis=0)
+    with samples.final_fit_data(counts, contract, plan) as matrix:
+        means = matrix.features.mean(axis=0)
+        deviations = matrix.features.std(axis=0)
         scales = np.where(deviations > _MINIMUM_FEATURE_DEVIATION, deviations, 1.0)
-        normalized = data.features
+        normalized = matrix.features
         normalized -= means
         normalized /= scales
         heartbeat()
@@ -216,13 +216,13 @@ def _refit_industry(
             if not isinstance(original.model, TrainedLightGBMModelSnapshot):
                 raise ValueError("final_fit_diagnostic_algorithm_mismatch")
             rounds = original.model.lightgbm_best_iteration
-            booster = FitD25UtilityTree(data, None, replace(parameters, boosting_rounds=rounds), heartbeat, compute_threads)
+            booster = FitD25UtilityTree(matrix, None, replace(parameters, boosting_rounds=rounds), heartbeat, compute_threads)
             actual_rounds = booster.current_iteration()
             model: FittedModelSnapshot = TrainedLightGBMModelSnapshot(
                 *common, booster.model_to_string(num_iteration=actual_rounds), actual_rounds,
             )
         else:
-            coefficients = FitD25UtilityRidge(data.features, data.labels, parameters.penalty)
+            coefficients = FitD25UtilityRidge(matrix.features, matrix.labels, parameters.penalty)
             model = TrainedRidgeModelSnapshot(
                 *common, float(coefficients[0]), tuple(float(value) for value in coefficients[1:]),
             )
@@ -368,22 +368,22 @@ def _fit_industry(
     heartbeat: Callable[[], None],
     compute_threads: int,
 ) -> FittedIndustryModel:
-    with samples.industry_data(counts, contract) as data:
-        train = data.training
+    with samples.industry_data(counts, contract) as splits:
+        train = splits.training
         means = train.features.mean(axis=0)
         deviations = train.features.std(axis=0)
         scales = np.where(deviations > _MINIMUM_FEATURE_DEVIATION, deviations, 1.0)
         normalized = train.features
         normalized -= means
         normalized /= scales
-        calibration_features = data.calibration.features
+        calibration_features = splits.calibration.features
         calibration_features -= means
         calibration_features /= scales
         if isinstance(parameters, LightGBMFittingParameters):
-            early_features = data.early_stopping.features
+            early_features = splits.early_stopping.features
             early_features -= means
             early_features /= scales
-            booster = FitD25UtilityTree(train, data.early_stopping, parameters, heartbeat, compute_threads)
+            booster = FitD25UtilityTree(train, splits.early_stopping, parameters, heartbeat, compute_threads)
             predicted = np.asarray(
                 booster.predict(calibration_features, num_iteration=booster.best_iteration, num_threads=compute_threads)
             )
@@ -391,7 +391,7 @@ def _fit_industry(
             coefficients = FitD25UtilityRidge(normalized, train.labels, parameters.penalty)
             predicted = PredictRidgeBatch(calibration_features, coefficients[1:], intercept=float(coefficients[0]))
         calibration = CalibrationAccumulator()
-        calibration.add(predicted, data.calibration.labels, data.calibration_dates)
+        calibration.add(predicted, splits.calibration.labels, splits.calibration_dates)
         calibrated = calibration.finish()
         common = (
             tuple(float(value) for value in means),

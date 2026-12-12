@@ -6,12 +6,12 @@ from datetime import datetime
 from trader.download.domain.company_evidence import Disclosure
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
 from trader.download.infra.company_facts_protocol import EVIDENCE_SOURCES, EncodeCompanyTime
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 
 def ReadRetainedCompanyFieldMaterial(
-    retained: SqliteConnection,
-    formal: SqliteConnection,
+    retained: SQLiteConnection,
+    formal: SQLiteConnection,
     codes: frozenset[str],
     cutoff: datetime,
     extraction_hash: bytes,

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from concurrent.futures import ThreadPoolExecutor
 
@@ -20,7 +20,7 @@ from trader.http_api.response.freeze_projection import SerializeEvent, Serialize
 
 
 
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
 
@@ -65,10 +65,10 @@ from tests.helpers.recommendation.publication.freeze_records import (
 
 def test_corrupt_trade_date_marks_history_directory_unavailable(tmp_path: Path) -> None:
     path = tmp_path / "freeze.sqlite3"
-    records = SQLiteFreezeRecords(path, sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords(path, sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     records.commit(BuildCommittedRecord())
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE freeze_record SET trade_date=999999999")
     with pytest.raises(FreezeRecordUnavailableError, match="date invalid"):
         records.list_dates(Strategy.TOMORROW)
@@ -83,10 +83,10 @@ def test_eleven_stage_audit_restarts_and_has_identical_get_sse_projections(tmp_p
 
     current = replace(BuildScoredFreeze(), pipeline=replace(BuildFreezePipeline(), stage_snapshots=BuildStageSnapshots()))
     expected = CommittedFreezeRecord(current, NOW, "scheduled")
-    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     records.commit(expected)
-    restarted = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    restarted = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     restored = restarted.load(Strategy.TOMORROW, current.trade_date)
     assert restored.version == expected.version and restored.payload_hash == expected.payload_hash
     assert CommittedRecordBytes(restored) == CommittedRecordBytes(expected)
@@ -127,7 +127,7 @@ def test_score_ledger_survives_freeze_reload_and_get_sse_without_changing_old_re
         NOW,
         "scheduled",
     )
-    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     records.commit(new)
     restored = records.load(Strategy.TOMORROW, NOW.date())
@@ -141,7 +141,7 @@ def test_score_ledger_survives_freeze_reload_and_get_sse_without_changing_old_re
 
 
 def test_formal_records_are_idempotent_and_isolated_by_strategy_and_date(tmp_path: Path) -> None:
-    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     tomorrow = BuildCommittedRecord()
     today = BuildCommittedRecord(Strategy.TOMORROW)
@@ -156,7 +156,7 @@ def test_formal_records_are_idempotent_and_isolated_by_strategy_and_date(tmp_pat
 
 
 def test_formal_record_dates_are_bounded_and_newest_first(tmp_path: Path) -> None:
-    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     older_at = NOW - timedelta(days=1)
     fixture = BuildScoredFreeze()
@@ -181,7 +181,7 @@ def test_formal_record_dates_are_bounded_and_newest_first(tmp_path: Path) -> Non
 
 
 def test_formal_record_dates_can_be_read_for_any_calendar_month(tmp_path: Path) -> None:
-    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", cache=BuildFreezeReadCache(), sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", cache=BuildFreezeReadCache(), sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     january = date(2025, 1, 15)
     recent_dates = tuple(date(2026, 7, day) for day in range(1, 32)) + tuple(
@@ -206,7 +206,7 @@ def test_formal_record_dates_can_be_read_for_any_calendar_month(tmp_path: Path) 
 
 
 def test_same_strategy_date_hash_conflict_is_rejected(tmp_path: Path) -> None:
-    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     records.commit(BuildCommittedRecord())
 
@@ -216,14 +216,14 @@ def test_same_strategy_date_hash_conflict_is_rejected(tmp_path: Path) -> None:
 
 def test_formal_records_and_payloads_share_one_database(tmp_path):
     path = tmp_path / "freeze.sqlite3"
-    records = SQLiteFreezeRecords(path, sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords(path, sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     for strategy in (Strategy.TOMORROW, Strategy.D25):
         records.commit(BuildCommittedRecord(strategy))
     assert {item.name for item in tmp_path.iterdir() if not item.name.endswith(("-wal", "-shm"))} == {"freeze.sqlite3"}
     assert not tuple(tmp_path.rglob("*.json"))
-    assert SQLiteFreezeRecords(path, sqlite_policy=SqlitePolicyFixture()).load(Strategy.D25, NOW.date()) == BuildCommittedRecord(Strategy.D25)
-    with SqliteSession(path) as connection:
+    assert SQLiteFreezeRecords(path, sqlite_policy=SQLitePolicyFixture()).load(Strategy.D25, NOW.date()) == BuildCommittedRecord(Strategy.D25)
+    with SQLiteSession(path) as connection:
         tables = {row[0] for row in connection.run("SELECT name FROM sqlite_master WHERE type='table'")}
         assert tables == {"freeze_record"}
         assert connection.run("PRAGMA user_version").require_one()[0] == 0
@@ -233,10 +233,10 @@ def test_formal_records_and_payloads_share_one_database(tmp_path):
 
 def test_unversioned_legacy_database_is_rejected(tmp_path):
     path = tmp_path / "freeze.sqlite3"
-    with SqliteSession(path) as connection:
+    with SQLiteSession(path) as connection:
         connection.run("CREATE TABLE legacy(value TEXT)")
     with pytest.raises(FreezeRecordUnavailableError):
-        SQLiteFreezeRecords(path, sqlite_policy=SqlitePolicyFixture()).initialize()
+        SQLiteFreezeRecords(path, sqlite_policy=SQLitePolicyFixture()).initialize()
 
 
 @pytest.mark.parametrize("cached", (False, True))
@@ -246,19 +246,19 @@ def test_failed_transaction_does_not_leave_partial_payload_or_index(tmp_path, ca
             raise KeyboardInterrupt
 
     path = tmp_path / "freeze.sqlite3"
-    records = SQLiteFreezeRecords(path, fault_injector=fail, cache=BuildFreezeReadCache() if cached else None, sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords(path, fault_injector=fail, cache=BuildFreezeReadCache() if cached else None, sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     with pytest.raises(KeyboardInterrupt):
         records.commit(BuildCommittedRecord())
     assert records.load(Strategy.TOMORROW, NOW.date()) is None
     assert records.list_dates(Strategy.TOMORROW) == ()
-    SQLiteFreezeRecords(path, sqlite_policy=SqlitePolicyFixture()).commit(BuildCommittedRecord())
+    SQLiteFreezeRecords(path, sqlite_policy=SQLitePolicyFixture()).commit(BuildCommittedRecord())
     assert records.load(Strategy.TOMORROW, NOW.date()) == BuildCommittedRecord()
 
 
 def test_same_record_is_idempotent_across_concurrent_record_instances(tmp_path: Path) -> None:
-    first = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
-    second = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    first = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
+    second = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     first.initialize()
     expected = BuildCommittedRecord()
 
@@ -275,12 +275,12 @@ def test_staged_half_commit_recovers_the_same_payload(tmp_path: Path) -> None:
             raise RuntimeError("injected")
 
     expected = BuildCommittedRecord()
-    failing = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", fault_injector=fail_after_stage, sqlite_policy=SqlitePolicyFixture())
+    failing = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", fault_injector=fail_after_stage, sqlite_policy=SQLitePolicyFixture())
     failing.initialize()
     with pytest.raises(RuntimeError, match="injected"):
         failing.commit(expected)
 
-    recovered = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    recovered = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     summary = recovered.recover()
 
     assert summary.recovered == 0
@@ -288,7 +288,7 @@ def test_staged_half_commit_recovers_the_same_payload(tmp_path: Path) -> None:
 
 
 def test_committed_load_hashes_file_bytes_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     expected = BuildCommittedRecord()
     records.commit(expected)
@@ -307,7 +307,7 @@ def test_committed_load_hashes_file_bytes_once(tmp_path: Path, monkeypatch: pyte
 
 
 def test_committed_recovery_hashes_each_file_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     records.commit(BuildCommittedRecord())
     original = freeze_records_module._bounded_digest
@@ -327,11 +327,11 @@ def test_committed_recovery_hashes_each_file_once(tmp_path: Path, monkeypatch: p
 
 
 def test_corrupted_committed_record_is_quarantined_and_fails_closed(tmp_path: Path) -> None:
-    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     expected = BuildCommittedRecord()
     records.commit(expected)
-    with SqliteSession(tmp_path / "freeze.sqlite3") as connection, SqliteTransaction(connection):
+    with SQLiteSession(tmp_path / "freeze.sqlite3") as connection, SQLiteTransaction(connection):
         connection.run("UPDATE freeze_record SET record_bytes=?", (b"corrupt",))
 
     summary = records.recover()
@@ -344,14 +344,14 @@ def test_corrupted_committed_record_is_quarantined_and_fails_closed(tmp_path: Pa
 
 def test_invalid_index_identity_is_quarantined_without_rewriting_payload(tmp_path):
     path = tmp_path / "freeze.sqlite3"
-    records = SQLiteFreezeRecords(path, sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords(path, sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     records.commit(BuildCommittedRecord())
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         before = connection.run("SELECT record_bytes FROM freeze_record").require_one()[0]
         connection.run("UPDATE freeze_record SET freeze_id='invalid'")
     assert records.recover().quarantined == 1
-    with SqliteSession(path) as connection:
+    with SQLiteSession(path) as connection:
         assert connection.run("SELECT record_bytes FROM freeze_record").require_one()[0] == before
     with pytest.raises(FreezeRecordUnavailableError):
         records.load(Strategy.TOMORROW, NOW.date())
@@ -359,31 +359,31 @@ def test_invalid_index_identity_is_quarantined_without_rewriting_payload(tmp_pat
 
 def test_startup_skips_integrity_scan_and_historical_payload_decoding(tmp_path, monkeypatch):
     path = tmp_path / "freeze.sqlite3"
-    records = SQLiteFreezeRecords(path, sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords(path, sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     records.commit(BuildCommittedRecord())
     records.commit(BuildCommittedRecord(Strategy.D25))
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE freeze_record SET record_bytes=? WHERE strategy='d25'", (b"corrupt",))
 
     def unexpected(*args, **kwargs):
         pytest.fail("normal startup must not scan or decode historical records")
 
-    restarted = SQLiteFreezeRecords(path, cache=BuildFreezeReadCache(), wall_clock=lambda: NOW, sqlite_policy=SqlitePolicyFixture())
+    restarted = SQLiteFreezeRecords(path, cache=BuildFreezeReadCache(), wall_clock=lambda: NOW, sqlite_policy=SQLitePolicyFixture())
     with monkeypatch.context() as startup:
-        startup.setattr(freeze_records_module, "CheckSqliteIntegrity", unexpected)
+        startup.setattr(freeze_records_module, "CheckSQLiteIntegrity", unexpected)
         startup.setattr(restarted, "_load_record", unexpected)
         restarted.initialize()
     assert restarted.load(Strategy.TOMORROW, NOW.date()) == BuildCommittedRecord()
     with pytest.raises(FreezeRecordUnavailableError, match="hash mismatch"):
         restarted.load(Strategy.D25, NOW.date())
-    with SqliteSession(path) as connection:
+    with SQLiteSession(path) as connection:
         assert connection.run("SELECT status FROM freeze_record WHERE strategy='d25'").require_one()[0] == "committed"
 
 
 def test_repeated_record_and_date_queries_reuse_memory_without_database_access(tmp_path, monkeypatch):
     cache = BuildFreezeReadCache()
-    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", cache=cache, wall_clock=lambda: NOW, sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", cache=cache, wall_clock=lambda: NOW, sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     expected = BuildCommittedRecord()
     records.commit(expected)
@@ -393,7 +393,7 @@ def test_repeated_record_and_date_queries_reuse_memory_without_database_access(t
     def unexpected(*args, **kwargs):
         pytest.fail("repeated freeze queries must not open a database or decode a payload")
 
-    monkeypatch.setattr(freeze_records_module, "SqliteSession", unexpected)
+    monkeypatch.setattr(freeze_records_module, "SQLiteSession", unexpected)
     monkeypatch.setattr(freeze_records_module, "CommittedRecordFromBytes", unexpected)
     for _ in range(5):
         assert records.load(Strategy.TOMORROW, NOW.date()) == expected
@@ -402,7 +402,7 @@ def test_repeated_record_and_date_queries_reuse_memory_without_database_access(t
 
 
 def test_commit_updates_cached_dates_without_allowing_a_conflicting_winner(tmp_path):
-    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", cache=BuildFreezeReadCache(), wall_clock=lambda: NOW, sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", cache=BuildFreezeReadCache(), wall_clock=lambda: NOW, sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     assert records.list_dates(Strategy.TOMORROW) == ()
     assert records.load(Strategy.TOMORROW, NOW.date()) is None
@@ -417,7 +417,7 @@ def test_commit_updates_cached_dates_without_allowing_a_conflicting_winner(tmp_p
 @pytest.mark.parametrize("group_bytes", (100, 1_000_000))
 def test_cache_capacity_and_eviction_preserve_verified_reads(tmp_path, group_bytes):
     cache = BuildFreezeReadCache(capacity=1, group_bytes=group_bytes)
-    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", cache=cache, wall_clock=lambda: NOW, sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", cache=cache, wall_clock=lambda: NOW, sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     for strategy in (Strategy.TOMORROW, Strategy.D25):
         records.commit(BuildCommittedRecord(strategy))
@@ -428,14 +428,14 @@ def test_cache_capacity_and_eviction_preserve_verified_reads(tmp_path, group_byt
 
 def test_shared_cache_isolates_profiles_and_recovery_invalidates_only_its_database(tmp_path):
     cache = BuildFreezeReadCache()
-    first = SQLiteFreezeRecords(tmp_path / "v1.sqlite3", cache=cache, wall_clock=lambda: NOW, sqlite_policy=SqlitePolicyFixture())
-    second = SQLiteFreezeRecords(tmp_path / "v2.sqlite3", cache=cache, wall_clock=lambda: NOW, sqlite_policy=SqlitePolicyFixture())
+    first = SQLiteFreezeRecords(tmp_path / "v1.sqlite3", cache=cache, wall_clock=lambda: NOW, sqlite_policy=SQLitePolicyFixture())
+    second = SQLiteFreezeRecords(tmp_path / "v2.sqlite3", cache=cache, wall_clock=lambda: NOW, sqlite_policy=SQLitePolicyFixture())
     for records, expected in ((first, BuildCommittedRecord()), (second, BuildCommittedRecord(sequence=2))):
         records.initialize()
         records.commit(expected)
         assert records.load(Strategy.TOMORROW, NOW.date()) == expected
         assert records.list_dates(Strategy.TOMORROW) == (NOW.date(),)
-    with SqliteSession(tmp_path / "v1.sqlite3") as connection, SqliteTransaction(connection):
+    with SQLiteSession(tmp_path / "v1.sqlite3") as connection, SQLiteTransaction(connection):
         connection.run("UPDATE freeze_record SET record_bytes=?", (b"corrupt",))
     assert first.recover().quarantined == 1
     assert first.list_dates(Strategy.TOMORROW) == ()

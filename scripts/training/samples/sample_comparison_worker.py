@@ -23,14 +23,14 @@ from typing import TYPE_CHECKING, TypedDict, cast
 if TYPE_CHECKING:
     from cProfile import Profile
 
-    from trader.infra.sqlite_policy import SqliteIoPolicy
+    from trader.infra.sqlite_policy import SQLiteIoPolicy
     from scripts.training.samples.computation_candidates import ComputationCandidate
     from trader.infra.disk_types import DiskKind
     from trader.training.application.resources import TrainingSampleSettings
 
 
-class _SqliteArguments(TypedDict, total=False):
-    sqlite_policy: SqliteIoPolicy
+class _SQLiteArguments(TypedDict, total=False):
+    sqlite_policy: SQLiteIoPolicy
 
 
 class TrainingSampleArguments(TypedDict, total=False):
@@ -62,7 +62,7 @@ def _measure_feature_construction(
     sessions: int,
     *,
     medium: DiskKind,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     computation_candidate: ComputationCandidate = "baseline",
     profile_functions: bool = False,
 ) -> dict[str, object]:
@@ -100,7 +100,7 @@ def _construct_samples(
     sessions: int,
     *,
     medium: DiskKind,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     profile_functions: bool = False,
 ) -> dict[str, object]:
     """Measure actual sample builders on one deterministic full-date fixture; no fitting."""
@@ -114,7 +114,7 @@ def _construct_samples(
     import trader
     from trader.download.domain.baostock_daily import BaoStockCalendar
     from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
-    from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession
+    from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
     from trader.training.application.tomorrow_training import TomorrowTrainingWindow
     from trader.training.domain.training_dates import BuildTrainingDateSplit
     from trader.training.domain.v1.learned_rank import BuildLearnedRankDateSplit
@@ -242,7 +242,7 @@ def _construct_samples(
         cpu_seconds = time.process_time() - cpu_started
         digest = hashlib.sha256()
         count = 0
-        with SqliteSession(path, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
+        with SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
             tables = tuple(row[0] for row in connection.run("SELECT name FROM sqlite_master WHERE type=\"table\" ORDER BY name"))
             for table in tables:
                 digest.update(table.encode())
@@ -357,13 +357,13 @@ def MeasureSamples(
     sessions: int,
     *,
     medium: DiskKind,
-    sqlite_policy: SqliteIoPolicy | None,
+    sqlite_policy: SQLiteIoPolicy | None,
 ) -> dict[str, object]:
     RequireIndependentOutput(root, TOOL_ROOT)
     RequireIndependentOutput(root, checkout)
     # The two explicitly selected offline checkouts have different physical APIs.
     # No compatibility selection is installed in the application.
-    sqlite_arguments: _SqliteArguments = {"sqlite_policy": sqlite_policy} if sqlite_policy is not None else {}
+    sqlite_arguments: _SQLiteArguments = {"sqlite_policy": sqlite_policy} if sqlite_policy is not None else {}
     sample_arguments = SampleArgumentsForCheckout(checkout, medium=medium)
     import numpy as np
     import trader.training.infra.sample_index as sample_module
@@ -380,16 +380,16 @@ def MeasureSamples(
     from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingIndustryData, TrainingSample
     from trader.training.infra.sample_sequences import SampleSequenceLayout
     from trader.training.infra.implementation_identity import TrainingImplementationIdentity
-    from trader.infra.sqlite_connection import SqliteConnection
+    from trader.infra.sqlite_connection import SQLiteConnection
 
     counters = {"connections": 0, "closed_connections": 0, "sql_statements": 0, "transactions": 0}
-    original_init, original_close = SqliteConnection.__init__, SqliteConnection.close
+    original_init, original_close = SQLiteConnection.__init__, SQLiteConnection.close
 
     def trace(sql: str) -> None:
         counters["sql_statements"] += 1
         counters["transactions"] += int(sql.lstrip().upper().startswith("BEGIN"))
 
-    def open_connection(self: SqliteConnection, driver: sqlite3.Connection, policy: SqliteIoPolicy | None = None) -> None:
+    def open_connection(self: SQLiteConnection, driver: sqlite3.Connection, policy: SQLiteIoPolicy | None = None) -> None:
         if policy is None:
             original_init(self, driver)
         else:
@@ -397,13 +397,13 @@ def MeasureSamples(
         counters["connections"] += 1
         self.observe_statements(trace)
 
-    def close_connection(self: SqliteConnection) -> None:
+    def close_connection(self: SQLiteConnection) -> None:
         original_close(self)
         counters["closed_connections"] += 1
 
     # Bounded diagnostic process only; application owners and APIs are unchanged.
-    SqliteConnection.__init__ = open_connection  # type: ignore[method-assign]
-    SqliteConnection.close = close_connection  # type: ignore[method-assign]
+    SQLiteConnection.__init__ = open_connection  # type: ignore[method-assign]
+    SQLiteConnection.close = close_connection  # type: ignore[method-assign]
 
     named = (checkout / "src/trader/training/infra/sample_schema.py").is_file()
     dates = tuple(date(2020, 1, 1) + timedelta(days=i) for i in range(2000))
@@ -440,8 +440,8 @@ def MeasureSamples(
             for head in profile.heads:
                 digest.update(head.model_id.encode())
                 counts = samples.industry_counts(head)[0]
-                data = samples.industry_data(counts, head)
-                with data if named else nullcontext(cast(TrainingIndustryData, data)) as matrix:
+                sample_source = samples.industry_data(counts, head)
+                with sample_source if named else nullcontext(cast(TrainingIndustryData, sample_source)) as matrix:
                     for part in (matrix.training, matrix.early_stopping, matrix.calibration):
                         digest.update(part.features.tobytes())
                         digest.update(part.labels.tobytes())
@@ -527,10 +527,10 @@ def Main() -> int:
         raise ValueError("function_profile_requires_feature_construction")
     sqlite_policy = None
     if (args.checkout / "src/trader/infra/sqlite_policy.py").is_file():
-        from trader.bootstrap import BuildSqlitePolicy
+        from trader.bootstrap import BuildSQLitePolicy
         from trader.infra.settings import LoadRuntimeSettings
 
-        sqlite_policy = BuildSqlitePolicy(LoadRuntimeSettings(args.runtime_config or args.checkout / "config/runtime.json"))
+        sqlite_policy = BuildSQLitePolicy(LoadRuntimeSettings(args.runtime_config or args.checkout / "config/runtime.json"))
     if args.construct_features:
         if sqlite_policy is None:
             raise ValueError("sample_construction_requires_injected_sqlite_policy")

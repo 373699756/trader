@@ -73,7 +73,7 @@ from trader.infra.settings.parser import (
     Text as _text,
 )
 from trader.infra.settings.disk_medium import ParseDiskMedium
-from trader.infra.settings.sqlite_policy import ParseSqliteSettings
+from trader.infra.settings.sqlite_policy import ParseSQLiteSettings
 
 
 def LoadRuntimeSettings(config_path: str | os.PathLike[str]) -> RuntimeSettings:
@@ -280,7 +280,7 @@ def LoadRuntimeSettings(config_path: str | os.PathLike[str]) -> RuntimeSettings:
             cache_policy=_parse_cache_policy(_mapping(market_raw, "cache_policy")),
         ),
         performance_budgets=_parse_performance_budgets(performance_raw),
-        sqlite_policy=ParseSqliteSettings(sqlite_policy_raw),
+        sqlite_policy=ParseSQLiteSettings(sqlite_policy_raw),
         deepseek=DeepSeekSettings(
             enabled=deepseek_enabled,
             base_url=_text(deepseek_raw, "base_url").rstrip("/"),

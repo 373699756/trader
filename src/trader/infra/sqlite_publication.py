@@ -11,11 +11,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypeGuard
 
 if TYPE_CHECKING:
-    from trader.infra.sqlite_verification_cache import SqliteVerificationCache
+    from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
 
 from trader.infra.atomic_files import AtomicReadJson, AtomicWriteJson
-from trader.infra.sqlite_connection import OpenSqliteConnection, SqliteConnectionOptions
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_connection import OpenSQLiteConnection, SQLiteConnectionOptions
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 _CHUNK_BYTES = 4 * 1024 * 1024
 _SQLITE_HEADER = b"SQLite format 3\x00"
@@ -26,7 +26,7 @@ class SqlitePublicationError(RuntimeError):
 
 
 @dataclass(frozen=True)
-class SqliteFileStamp:
+class SQLiteFileStamp:
     device: int
     inode: int
     size: int
@@ -35,7 +35,7 @@ class SqliteFileStamp:
 
 
 @dataclass(frozen=True)
-class SqlitePublicationFingerprint:
+class SQLitePublicationFingerprint:
     database_size: int
     database_sha256: str
     wal_size: int
@@ -43,22 +43,22 @@ class SqlitePublicationFingerprint:
 
 
 @dataclass(frozen=True)
-class VerifiedSqlitePublication:
-    database: SqliteFileStamp
-    wal: SqliteFileStamp | None
-    receipt: SqliteFileStamp
-    fingerprint: SqlitePublicationFingerprint
+class VerifiedSQLitePublication:
+    database: SQLiteFileStamp
+    wal: SQLiteFileStamp | None
+    receipt: SQLiteFileStamp
+    fingerprint: SQLitePublicationFingerprint
     database_header: bytes
     wal_header: bytes | None
     sqlite_readability_verified: bool = True
 
 
 @dataclass(frozen=True)
-class PreparedSqlitePublication:
+class PreparedSQLitePublication:
     path: Path
-    database: SqliteFileStamp
-    wal: SqliteFileStamp | None
-    fingerprint: SqlitePublicationFingerprint
+    database: SQLiteFileStamp
+    wal: SQLiteFileStamp | None
+    fingerprint: SQLitePublicationFingerprint
     database_header: bytes
     wal_header: bytes | None
 
@@ -68,7 +68,7 @@ def _header(path: Path, size: int) -> bytes:
         return source.read(size)
 
 
-def _same_generation(prepared: PreparedSqlitePublication) -> bool:
+def _same_generation(prepared: PreparedSQLitePublication) -> bool:
     """Guard normal SQLite transaction changes even with coarse filesystem stamps.
 
     Writers remain closed across preparation and publication. These SQLite
@@ -89,7 +89,7 @@ def _same_headers(path: Path, database_header: bytes, wal_header: bytes | None) 
     )
 
 
-def _stamp(path: Path, *, optional: bool = False) -> SqliteFileStamp | None:
+def _stamp(path: Path, *, optional: bool = False) -> SQLiteFileStamp | None:
     if path.is_symlink():
         raise SqlitePublicationError("sqlite_publication_path_unsafe")
     try:
@@ -102,7 +102,7 @@ def _stamp(path: Path, *, optional: bool = False) -> SqliteFileStamp | None:
         raise SqlitePublicationError("sqlite_publication_path_unsafe")
     if optional and value.st_size == 0:
         return None
-    return SqliteFileStamp(value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
+    return SQLiteFileStamp(value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
 
 
 def _digest(path: Path, size: int, check: Callable[[], None] | None) -> str:
@@ -124,17 +124,17 @@ def _digest(path: Path, size: int, check: Callable[[], None] | None) -> str:
 def _fingerprint(
     path: Path,
     check: Callable[[], None] | None,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     *,
     file_only: bool = False,
-    previous: VerifiedSqlitePublication | None = None,
-) -> PreparedSqlitePublication:
+    previous: VerifiedSQLitePublication | None = None,
+) -> PreparedSQLitePublication:
     if check is not None:
         check()
     if not file_only:
         try:
-            with closing(OpenSqliteConnection(
-                path, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy,
+            with closing(OpenSQLiteConnection(
+                path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy,
             )) as connection:
                 connection.run("SELECT COUNT(*) FROM sqlite_master").require_one()
         except sqlite3.DatabaseError as exc:
@@ -152,7 +152,7 @@ def _fingerprint(
         or (wal_header is not None and len(wal_header) != 32)
     ):
         raise SqlitePublicationError("sqlite_publication_header_invalid")
-    value = SqlitePublicationFingerprint(
+    value = SQLitePublicationFingerprint(
         before.size,
         previous.fingerprint.database_sha256
         if previous is not None and previous.database == before and previous.database_header == header
@@ -164,13 +164,13 @@ def _fingerprint(
             else _digest(wal_path, wal.size, check)
         ) if wal is not None else None,
     )
-    prepared = PreparedSqlitePublication(path, before, wal, value, header, wal_header)
+    prepared = PreparedSQLitePublication(path, before, wal, value, header, wal_header)
     if not _same_generation(prepared):
         raise SqlitePublicationError("sqlite_publication_changed_during_read")
     return prepared
 
 
-def _read_receipt(path: Path) -> SqlitePublicationFingerprint:
+def _read_receipt(path: Path) -> SQLitePublicationFingerprint:
     if _stamp(path) is None or path.stat().st_size > 4096:
         raise SqlitePublicationError("sqlite_publication_receipt_invalid")
     try:
@@ -191,43 +191,43 @@ def _read_receipt(path: Path) -> SqlitePublicationFingerprint:
         or (wal_size > 0 and not _valid_digest(wal_digest))
     ):
         raise SqlitePublicationError("sqlite_publication_receipt_invalid")
-    return SqlitePublicationFingerprint(size, digest, wal_size, wal_digest)
+    return SQLitePublicationFingerprint(size, digest, wal_size, wal_digest)
 
 
 def _valid_digest(value: object) -> TypeGuard[str]:
     return isinstance(value, str) and len(value) == 64 and all(char in "0123456789abcdef" for char in value)
 
 
-def PublishSqliteFile(
+def PublishSQLiteFile(
     path: Path,
     *,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     check: Callable[[], None] | None = None,
-    verification_cache: SqliteVerificationCache | None = None,
-) -> SqlitePublicationFingerprint:
+    verification_cache: SQLiteVerificationCache | None = None,
+) -> SQLitePublicationFingerprint:
     """Seal closed writer output once; this never reads a business table or changes the database."""
-    prepared = PrepareSqliteFilePublication(path, sqlite_policy=sqlite_policy, check=check, verification_cache=verification_cache)
-    return PublishPreparedSqliteFile(prepared, check=check, verification_cache=verification_cache)
+    prepared = PrepareSQLiteFilePublication(path, sqlite_policy=sqlite_policy, check=check, verification_cache=verification_cache)
+    return PublishPreparedSQLiteFile(prepared, check=check, verification_cache=verification_cache)
 
 
-def PrepareSqliteFilePublication(
+def PrepareSQLiteFilePublication(
     path: Path,
     *,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     check: Callable[[], None] | None = None,
-    verification_cache: SqliteVerificationCache | None = None,
-) -> PreparedSqlitePublication:
+    verification_cache: SQLiteVerificationCache | None = None,
+) -> PreparedSQLitePublication:
     """Read the required full fingerprint without publishing a receipt."""
     previous = verification_cache.load(path) if verification_cache is not None else None
     return _fingerprint(path, check, sqlite_policy, previous=previous)
 
 
-def PublishPreparedSqliteFile(
-    prepared: PreparedSqlitePublication,
+def PublishPreparedSQLiteFile(
+    prepared: PreparedSQLitePublication,
     *,
     check: Callable[[], None] | None = None,
-    verification_cache: SqliteVerificationCache | None = None,
-) -> SqlitePublicationFingerprint:
+    verification_cache: SQLiteVerificationCache | None = None,
+) -> SQLitePublicationFingerprint:
     """Publish after read-only statistics and SQLite generation/stamp checks."""
     if check is not None:
         check()
@@ -248,22 +248,22 @@ def PublishPreparedSqliteFile(
     if verification_cache is not None:
         receipt_stamp = _stamp(receipt)
         assert receipt_stamp is not None
-        verification_cache.remember(path, VerifiedSqlitePublication(
+        verification_cache.remember(path, VerifiedSQLitePublication(
             prepared.database, prepared.wal, receipt_stamp, value, prepared.database_header, prepared.wal_header,
             sqlite_readability_verified=False,
         ))
     return value
 
 
-def VerifySqliteFile(
+def VerifySQLiteFile(
     path: Path,
     *,
-    sqlite_policy: SqliteIoPolicy,
-    previous: VerifiedSqlitePublication | None = None,
+    sqlite_policy: SQLiteIoPolicy,
+    previous: VerifiedSQLitePublication | None = None,
     check: Callable[[], None] | None = None,
     file_only: bool = False,
-    verification_cache: SqliteVerificationCache | None = None,
-) -> VerifiedSqlitePublication:
+    verification_cache: SQLiteVerificationCache | None = None,
+) -> VerifiedSQLitePublication:
     """Verify original receipts/headers/full SHA; file_only leaves SQLite readability to its caller."""
     if check is not None:
         check()
@@ -289,7 +289,7 @@ def VerifySqliteFile(
     actual = _fingerprint(path, check, sqlite_policy, file_only=file_only, previous=previous)
     if expected != actual.fingerprint or receipt != _stamp(receipt_path):
         raise SqlitePublicationError("sqlite_publication_checksum_mismatch")
-    verified = VerifiedSqlitePublication(
+    verified = VerifiedSQLitePublication(
         actual.database, actual.wal, receipt, actual.fingerprint, actual.database_header, actual.wal_header,
         sqlite_readability_verified=not file_only,
     )
@@ -299,13 +299,13 @@ def VerifySqliteFile(
 
 
 __all__ = [
-    "PreparedSqlitePublication",
-    "PrepareSqliteFilePublication",
-    "PublishPreparedSqliteFile",
-    "PublishSqliteFile",
-    "SqliteFileStamp",
+    "PreparedSQLitePublication",
+    "PrepareSQLiteFilePublication",
+    "PublishPreparedSQLiteFile",
+    "PublishSQLiteFile",
+    "SQLiteFileStamp",
     "SqlitePublicationError",
-    "SqlitePublicationFingerprint",
-    "VerifiedSqlitePublication",
-    "VerifySqliteFile",
+    "SQLitePublicationFingerprint",
+    "VerifiedSQLitePublication",
+    "VerifySQLiteFile",
 ]

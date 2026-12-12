@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from trader.download.application.company_failures import IsRetryableCompanySourceFailure
 from trader.download.domain.company_evidence import COMPANY_DOCUMENT_OCR_REQUIRED, IsTransientCompanyDocumentFailure
 from trader.download.domain.company_sync import CompanySyncFamily, CompanySyncFamilyResult, CompanySyncStepResult
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 
 DIRECTORY_RECOVERY_GAP_PREFIX = "directory_response_recovered:"
@@ -44,7 +44,7 @@ class _RequestCounts:
     unobserved: dict[int, str] = field(default_factory=dict)
     unknown: Counter[str] = field(default_factory=Counter)
 
-    def read(self, connection: SqliteConnection, round_id: str) -> None:
+    def read(self, connection: SQLiteConnection, round_id: str) -> None:
         pending = tuple(self.unobserved)
         for offset in range(0, len(pending), 128):
             batch = pending[offset:offset + 128]
@@ -82,7 +82,7 @@ class _FamilySteps:
         self.gaps.subtract(self.removable.pop(step, ()))
         self.errors.pop(step, None)
 
-    def read(self, connection: SqliteConnection, round_id: str, family: CompanySyncFamily) -> None:
+    def read(self, connection: SQLiteConnection, round_id: str, family: CompanySyncFamily) -> None:
         for row in connection.run("""SELECT step,processed,can_continue,accepted,changed_codes,gaps,pending,failure,deferred,state_hash
             FROM company_sync_step WHERE round_id=? AND family=? AND step>? AND complete=1 ORDER BY step""",
             (round_id, family.value, self.step)):
@@ -151,7 +151,7 @@ class _FamilySteps:
 class CompanyJournalProjection:
     """Pull committed deltas inside the caller's transaction; external commits invalidate the whole view."""
 
-    def __init__(self, connection: SqliteConnection) -> None:
+    def __init__(self, connection: SQLiteConnection) -> None:
         self._connection = connection
         self._round_id = ""
         self._version: int | None = None

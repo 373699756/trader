@@ -96,11 +96,11 @@ class _TushareSdkClientAdapter:
             if provider_code is not None:
                 raise _TushareApiError(provider_code)
             raise RuntimeError("Tushare API returned an error")
-        data = payload.get("data")
-        if not isinstance(data, Mapping):
+        table = payload.get("data")
+        if not isinstance(table, Mapping):
             raise ValueError("Tushare API data must be an object")
-        columns = data.get("fields")
-        items = data.get("items")
+        columns = table.get("fields")
+        items = table.get("items")
         if not isinstance(columns, list) or not isinstance(items, list):
             raise ValueError("Tushare API data must be record-oriented")
         names = tuple(str(column) for column in columns)

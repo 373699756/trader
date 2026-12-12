@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import argparse
 import json
@@ -20,7 +20,7 @@ import numpy as np
 
 from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.sqlite_codec import DecodeDate
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
 from trader.infra.disk_probe import DiskProbe
 from trader.training.domain.training_dates import BuildTrainingDateSplit
 from trader.training.infra.research.close_return.v5_contracts import V5_TRAINING_PROFILE
@@ -45,7 +45,7 @@ def ProbeV5Samples(
     *,
     days: int = 256,
     codes: int = 32,
-    wide_source: Path | None = None, sqlite_policy: SqliteIoPolicy,
+    wide_source: Path | None = None, sqlite_policy: SQLiteIoPolicy,
     sample_settings: TrainingSampleSettings,
 ) -> dict[str, object]:
     project = TOOL_ROOT
@@ -153,10 +153,10 @@ def Main() -> int:
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--wide-sample-source", type=Path)
     args = parser.parse_args()
-    from trader.bootstrap import BuildSqlitePolicy
+    from trader.bootstrap import BuildSQLitePolicy
     from trader.training.infra.resource_settings import LoadTrainingResourceSettings
     runtime = LoadRuntimeSettings(args.config)
-    sqlite_policy = BuildSqlitePolicy(runtime)
+    sqlite_policy = BuildSQLitePolicy(runtime)
     sample_settings = LoadTrainingResourceSettings(runtime.project_root, runtime.disk_medium or "unknown").samples
     report = ProbeV5Samples(args.work_root, wide_source=args.wide_sample_source, sqlite_policy=sqlite_policy, sample_settings=sample_settings)
     print(json.dumps(report, ensure_ascii=False, indent=2))
@@ -180,12 +180,12 @@ def _synthetic_batches(days: tuple[date, ...], codes: int) -> Iterator[tuple[Tra
         )
 
 
-def _read_wide_samples(path: Path, *, sqlite_policy: SqliteIoPolicy) -> tuple[TrainingSample, ...]:
+def _read_wide_samples(path: Path, *, sqlite_policy: SQLiteIoPolicy) -> tuple[TrainingSample, ...]:
     """Diagnostic-only import of a bounded wide-table prefix; never a product cache fallback."""
     deadline = time.monotonic() + 30.0
     result = []
     dates: set[date] = set()
-    with SqliteSession(path, SqliteConnectionOptions(read_only=True, timeout_seconds=1.0), sqlite_policy=sqlite_policy) as connection:
+    with SQLiteSession(path, SQLiteConnectionOptions(read_only=True, timeout_seconds=1.0), sqlite_policy=sqlite_policy) as connection:
         connection.observe_progress(lambda: int(time.monotonic() >= deadline), 1000)
         industry = connection.run("SELECT industry FROM samples ORDER BY trade_date,code LIMIT 1").require_one()[0]
         fields = ",".join(V5_TRAINING_PROFILE.heads[0].feature_manifest.names)

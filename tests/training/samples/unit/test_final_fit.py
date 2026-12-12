@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.training.application.tomorrow_training import ProductionTrainingWindow, TomorrowTrainingWindow
 from trader.training.domain.final_fit import BuildFinalFitDatePlan, FinalFitDatePlan
@@ -94,7 +94,7 @@ def test_final_fit_counts_require_head_date_coverage_and_keep_industry_gaps(tmp_
     with SQLiteTrainingSampleIndex(
         tmp_path / "samples.sqlite3",
         TOMORROW_HEAD_CONTRACT.feature_manifest.names,
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     ) as samples:
         samples.add_final((
@@ -126,7 +126,7 @@ def test_final_fit_batches_filter_exact_dates_null_labels_and_preserve_order(tmp
     with SQLiteTrainingSampleIndex(
         tmp_path / "samples.sqlite3",
         TOMORROW_HEAD_CONTRACT.feature_manifest.names,
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     ) as samples:
         samples.add_final((
@@ -154,7 +154,7 @@ def test_final_fit_matrix_releases_mappings_on_success_failure_and_cancel(tmp_pa
     with SQLiteTrainingSampleIndex(
         tmp_path / "samples.sqlite3",
         TOMORROW_HEAD_CONTRACT.feature_manifest.names,
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(matrix_memory_bytes=1),
     ) as samples:
         samples.add_final((_sample(plan.fit_dates[0]),))
@@ -186,7 +186,7 @@ def test_final_fit_tcn_batches_reconstruct_the_existing_sequence_persistence(tmp
     features = (0.1,) * 6 + tuple(index / 100 for index in range(360))
     with SQLiteTrainingSampleIndex(
         tmp_path / "samples.sqlite3", contract.feature_manifest.names, sequence_layout=SampleSequenceLayout(6, 60, 6),
-        sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture(),
+        sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture(),
     ) as samples:
         samples.add_final(tuple(replace(_sample(day), features=features) for day in plan.fit_dates))
         samples.prepare_for_model_fitting(split)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import argparse
 from dataclasses import dataclass
@@ -41,7 +41,7 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def BuildShadowReport(root: Path, *, sqlite_policy: SqliteIoPolicy) -> dict[str, object]:
+def BuildShadowReport(root: Path, *, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]:
     history = LoadPublishedHistorySnapshot(root, sqlite_policy=sqlite_policy)
     cutoff = history.snapshot.data_cutoff
     sessions = tuple(day for day in history.calendar.open_dates if day <= cutoff)
@@ -140,9 +140,9 @@ def BuildShadowReport(root: Path, *, sqlite_policy: SqliteIoPolicy) -> dict[str,
 
 def Main() -> int:
     args = _build_parser().parse_args()
-    from trader.bootstrap import BuildSqlitePolicy
+    from trader.bootstrap import BuildSQLitePolicy
     from trader.infra.settings import LoadRuntimeSettings
-    sqlite_policy = BuildSqlitePolicy(LoadRuntimeSettings(args.runtime_config))
+    sqlite_policy = BuildSQLitePolicy(LoadRuntimeSettings(args.runtime_config))
     try:
         report = BuildShadowReport(args.history_root.resolve(), sqlite_policy=sqlite_policy)
     except (HistorySnapshotInspectionError, OSError, RuntimeError, TypeError, ValueError):

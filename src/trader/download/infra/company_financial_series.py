@@ -7,7 +7,7 @@ import json
 from trader.download.domain.company_evidence import CompanyInputValidationFailure, CompanyLatestFinancialQuery
 from trader.download.domain.company_source_records import CompanyFinancialOrderIncreases, CompanyFinancialSourcePage
 from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 
 def CompanyLatestFinancialScope(query: CompanyLatestFinancialQuery, codes: tuple[str, ...], cutoff: datetime) -> str:
@@ -32,7 +32,7 @@ class _Group:
         return self.accepted == self.declared
 
 
-def _read_group(connection: SqliteConnection, scope: str) -> _Group:
+def _read_group(connection: SQLiteConnection, scope: str) -> _Group:
     results = connection.run("""SELECT p.page,p.pages,p.total,p.raw_count,p.response_hash,t.task
         FROM company_round_page p LEFT JOIN company_source_task t ON t.scope=p.scope AND t.family='financial_order'
         AND t.accepted=p.page AND t.input_hash=p.response_hash WHERE p.scope=? ORDER BY p.page""", (scope,)).fetchall()
@@ -75,7 +75,7 @@ class CompanyFinancialSeriesState:
         return self.watermark is not None
 
 
-def _selection(connection: SqliteConnection, root: str, market: _Group) -> tuple[str, tuple[str, ...]] | None:
+def _selection(connection: SQLiteConnection, root: str, market: _Group) -> tuple[str, tuple[str, ...]] | None:
     rows = connection.run("SELECT task,accepted,input_hash FROM company_source_task WHERE scope=? AND family='financial_prefix'", (root,)).fetchall()
     if not rows:
         if market.complete:
@@ -91,7 +91,7 @@ def _selection(connection: SqliteConnection, root: str, market: _Group) -> tuple
 
 
 def ReadCompanyLatestFinancialSeries(
-    connection: SqliteConnection, query: CompanyLatestFinancialQuery, codes: tuple[str, ...], cutoff: datetime,
+    connection: SQLiteConnection, query: CompanyLatestFinancialQuery, codes: tuple[str, ...], cutoff: datetime,
 ) -> CompanyFinancialSeriesState:
     root = CompanyLatestFinancialScope(query, codes, cutoff)
     market = _read_group(connection, root)
@@ -121,7 +121,7 @@ def ReadCompanyLatestFinancialSeries(
 
 
 def RecordCompanyFinancialSeriesPage(
-    connection: SqliteConnection, root: str, group: str, query: CompanyLatestFinancialQuery,
+    connection: SQLiteConnection, root: str, group: str, query: CompanyLatestFinancialQuery,
     page: CompanyFinancialSourcePage, codes: tuple[str, ...],
 ) -> None:
     """Called inside the same transaction as this page's observations and raw response receipt."""
@@ -165,7 +165,7 @@ def RecordCompanyFinancialSeriesPage(
                    (root, "financial_prefix", json.dumps((witness, missing)), page.page, page.response_hash))
 
 
-def _record_exact_members(connection: SqliteConnection, root: str, group: str, page: CompanyFinancialSourcePage) -> None:
+def _record_exact_members(connection: SQLiteConnection, root: str, group: str, page: CompanyFinancialSourcePage) -> None:
     market = _read_group(connection, root)
     selection = _selection(connection, root, market)
     if selection is None or not selection[1]:

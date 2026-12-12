@@ -16,9 +16,9 @@ from tests.helpers.shared.reference_fixtures import PreparedFixture
 
 
 from trader.infra.sqlite_connection import (
-    SqliteConnectionOptions,
-    SqliteSession,
-    SqliteTransaction,
+    SQLiteConnectionOptions,
+    SQLiteSession,
+    SQLiteTransaction,
 )
 
 from tests.helpers.download.company_resources import CompanyDocumentFilesFixture as CompanyDocumentFiles, CompanyResearchFixture, SQLiteCompanyEvidenceReaderFixture as SQLiteCompanyEvidenceReader, SQLiteCompanyFactsIndexFixture as SQLiteCompanyFactsIndex
@@ -80,8 +80,8 @@ def test_reader_releases_transaction_before_consumers_and_pins_all_requested_row
         if not observed:
             index.publish(codes, NOW + timedelta(days=1))
             with (
-                SqliteSession(index.path, SqliteConnectionOptions(timeout_seconds=0)) as connection,
-                SqliteTransaction(connection),
+                SQLiteSession(index.path, SQLiteConnectionOptions(timeout_seconds=0)) as connection,
+                SQLiteTransaction(connection),
             ):
                 assert connection.run("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
         observed.append(snapshot)
@@ -136,7 +136,7 @@ def test_company_reads_do_not_revisit_disk_after_preload(tmp_path, monkeypatch):
 
 def test_old_database_is_rejected_without_mutation(tmp_path):
     path = tmp_path / "company_evidence.sqlite3"
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run("CREATE TABLE risk_evidence_recent(payload TEXT)")
     before = path.read_bytes()
     SQLiteCompanyFactsIndex(tmp_path / "company_facts.sqlite3").initialize()
@@ -151,7 +151,7 @@ def test_old_database_is_rejected_without_mutation(tmp_path):
 
 def test_unversioned_collection_rejects_writer_and_formal_links_never_inspect_collection(tmp_path):
     path = tmp_path / "company_collection.sqlite3"
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run("CREATE TABLE contract(identity TEXT PRIMARY KEY)")
         connection.run("CREATE TABLE disclosures(source_id TEXT, digest TEXT)")
         connection.run("INSERT INTO disclosures VALUES('first','a')")
@@ -171,7 +171,7 @@ def test_unversioned_collection_rejects_writer_and_formal_links_never_inspect_co
 
 def test_previous_formal_version_is_rejected_without_reinterpreting_facts(tmp_path):
     path = tmp_path / "company_facts.sqlite3"
-    with SqliteSession(path, SqliteConnectionOptions(journal_mode="WAL")) as connection:
+    with SQLiteSession(path, SQLiteConnectionOptions(journal_mode="WAL")) as connection:
         connection.run("PRAGMA user_version=1")
         connection.run("CREATE TABLE company_facts(code TEXT PRIMARY KEY,financial_report_date INTEGER)")
         connection.run("INSERT INTO company_facts VALUES('600001',20741)")
@@ -221,7 +221,7 @@ def test_corrupt_read_model_is_rejected_and_previous_memory_is_retained(tmp_path
     )
     research.initialize(("600001", "600002"), cancelled=lambda: False)
     before = research.load(("600001",), NOW, include_structured=True)
-    with SqliteSession(index.facts_path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(index.facts_path) as connection, SQLiteTransaction(connection):
         connection.run("PRAGMA ignore_check_constraints=ON")
         connection.run("UPDATE company_facts SET announcement_state=999")
     with pytest.raises(RuntimeError, match="sqlite_publication_checksum_mismatch"):

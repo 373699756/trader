@@ -3,7 +3,7 @@ from __future__ import annotations
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from contextlib import ExitStack
 from datetime import date, timedelta
@@ -46,18 +46,18 @@ def test_industry_fitting_matches_after_complete_cache_reopen(
             events.append(event)
 
     feature_count = max(contract.feature_positions) + 1
-    cache = TrainingSampleCache(tmp_path, contract.model_id, profile.heads[0].feature_manifest.names, split.content_hash, sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
+    cache = TrainingSampleCache(tmp_path, contract.model_id, profile.heads[0].feature_manifest.names, split.content_hash, sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
     with cache.open() as index, ExitStack() as resources:
         for day_position, day in enumerate(usable_dates):
             index.add_final(_samples_for_day(day, day_position, feature_count))
         index.prepare_for_model_fitting(split)
         counts = index.industry_counts(contract)[0]
-        data = resources.enter_context(index.industry_data(counts, contract))
-        means = data.training.features.mean(axis=0)
-        deviations = data.training.features.std(axis=0)
+        splits = resources.enter_context(index.industry_data(counts, contract))
+        means = splits.training.features.mean(axis=0)
+        deviations = splits.training.features.std(axis=0)
         scales = np.where(deviations > 1e-12, deviations, 1.0)
-        expected_training = (data.training.features - means) / scales
-        expected_early = (data.early_stopping.features - means) / scales
+        expected_training = (splits.training.features - means) / scales
+        expected_early = (splits.early_stopping.features - means) / scales
         reference_fit = model_fitting.FitD25UtilityTree
 
         def checked_fit(training, early, parameters, heartbeat, compute_threads):

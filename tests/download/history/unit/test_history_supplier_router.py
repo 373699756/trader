@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from dataclasses import replace
 import json
@@ -125,7 +125,7 @@ def test_history_router_does_not_inspect_current_industry_candidates(tmp_path, m
     dates = (date(2026, 10, 8), date(2026, 10, 9))
     baseline = Baseline(dates)
     universe = BuildCurrentUniverse("600001")
-    cache = SQLiteIndustryQueryIndex(tmp_path / "industry.sqlite3", "cninfo", sqlite_policy=SqlitePolicyFixture())
+    cache = SQLiteIndustryQueryIndex(tmp_path / "industry.sqlite3", "cninfo", sqlite_policy=SQLitePolicyFixture())
     payload = json.dumps({
         "resultcode": 200, "count": 1, "records": [{
             "SECCODE": "600001", "SECNAME": "fixture", "ORGNAME": "fixture organization",
@@ -251,8 +251,8 @@ def test_existing_prices_survive_missing_or_conflicting_raw_input(tmp_path: Path
     assert (
         RunHistoryFixture(config, BuildHistoryRouter(Baseline(dates), Prices()), clock=lambda: HistorySyncAfter(dates[-1])).state == "completed"
     )
-    before = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot
-    rows = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).read_day(dates[-1], before)
+    before = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot
+    rows = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).read_day(dates[-1], before)
     new_dates = tuple(day + timedelta(days=1) for day in dates)
     baseline = Baseline(new_dates)
     result = RunHistoryFixture(
@@ -260,17 +260,17 @@ def test_existing_prices_survive_missing_or_conflicting_raw_input(tmp_path: Path
         BuildHistoryRouter(baseline, Prices(shift=1.0, missing=incoming == "missing", conflict=incoming == "raw")),
         clock=lambda: HistorySyncAfter(new_dates[-1]),
     )
-    state = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state()
+    state = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state()
     if incoming == "raw":
         assert result.state == "completed" and result.unresolved_price_cells == 2
-        assert HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).read_day(dates[-1], before) == rows
+        assert HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).read_day(dates[-1], before) == rows
         return
     assert result.state == "completed" and result.unresolved_price_cells == (2 if incoming == "missing" else 0)
     assert state.published_snapshot != before
     assert not any(code == "raw" for code, _dates in baseline.calls)
     assert rows[0].is_st is False
     assert rows[0].cell.qfq.close_price == 9.5
-    current = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    current = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
     assert current.read_day(dates[-1], state.published_snapshot)[0].cell == rows[0].cell
     tail = current.read_day(new_dates[-1], state.published_snapshot)[0].cell
     assert tail.status == "qfq_missing" and tail.qfq is None
@@ -311,7 +311,7 @@ def test_bootstrap_wires_routing_to_real_snapshot_publication(tmp_path, monkeypa
         lambda *_args: BuildCurrentUniverse("600001", "600002"),
     )
     reference = replace(PrepareHistoryReference(BuildCurrentUniverse("600001", "600002"), dates), industry_version="fixture")
-    SQLiteReferenceIndex(tmp_path.parent / "reference" / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture()).publish(reference, reference.st_evidence)
+    SQLiteReferenceIndex(tmp_path.parent / "reference" / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture()).publish(reference, reference.st_evidence)
     result = ExecuteHistoryDownload(
         HistorySyncConfiguration(
             tmp_path,
@@ -323,7 +323,7 @@ def test_bootstrap_wires_routing_to_real_snapshot_publication(tmp_path, monkeypa
         ),
         shutdown_timeout_seconds=2.0,
         reference=reference,
-        clock=lambda: HistorySyncAfter(dates[-1]), sqlite_policy=SqlitePolicyFixture(),
+        clock=lambda: HistorySyncAfter(dates[-1]), sqlite_policy=SQLitePolicyFixture(),
     )
     assert result.state == "completed"
     assert result.industry_readiness is None
@@ -333,9 +333,9 @@ def test_bootstrap_wires_routing_to_real_snapshot_publication(tmp_path, monkeypa
     assert supplier_settings["configuration"].supplier_retries == 3
     assert supplier_settings["price_policy"].retries == 3
     assert supplier_settings["vendor_lock"] is not None
-    snapshot = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot
+    snapshot = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot
     assert snapshot is not None
-    rows = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).read_day(dates[-1], snapshot)
+    rows = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).read_day(dates[-1], snapshot)
     assert rows[0].is_st is False
     assert rows[0].cell.qfq.close_price == 9.5
 
@@ -354,9 +354,9 @@ def test_valid_increment_requests_only_tail_and_publishes_new_day(tmp_path):
     assert result.state == "completed"
     assert prices.calls == [new_dates, new_dates]
     assert baseline.calls == []
-    snapshot = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot
+    snapshot = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot
     assert snapshot.sequence == 2
-    assert len(HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).read_day(new_dates[-1], snapshot)) == 2
+    assert len(HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).read_day(new_dates[-1], snapshot)) == 2
 
 
 def test_exchange_universe_shrink_publishes_only_current_codes(tmp_path) -> None:
@@ -382,7 +382,7 @@ def test_exchange_universe_shrink_publishes_only_current_codes(tmp_path) -> None
     )
 
     assert result.state == "completed"
-    history = SQLitePublishedHistorySnapshot(config.history_root, sqlite_policy=SqlitePolicyFixture())
+    history = SQLitePublishedHistorySnapshot(config.history_root, sqlite_policy=SQLitePolicyFixture())
     manifest = history.manifest()
     assert manifest is not None
     assert manifest.universe_codes == ("600001",)
@@ -390,9 +390,9 @@ def test_exchange_universe_shrink_publishes_only_current_codes(tmp_path) -> None
     assert tuple(window.code for window in history.read_windows(manifest, ("600001", "600002"), sessions=61)) == (
         "600001",
     )
-    snapshot = HistoryControlIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot
+    snapshot = HistoryControlIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot
     assert snapshot is not None
-    assert tuple(row.code for row in HistorySnapshotReader(config.history_root, sqlite_policy=SqlitePolicyFixture()).read_day(dates[-1], snapshot)) == (
+    assert tuple(row.code for row in HistorySnapshotReader(config.history_root, sqlite_policy=SQLitePolicyFixture()).read_day(dates[-1], snapshot)) == (
         "600001",
     )
 
@@ -425,9 +425,9 @@ def test_new_stock_short_history_and_existing_stock_both_use_tencent(tmp_path):
     context = router.load_context(dates[-1], 2000)
     new_stock = replace(context.universe[1], listed_on=dates[-639])
     context = replace(context, universe=(context.universe[0], new_stock))
-    control = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    control = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
     control.initialize()
-    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
     tasks = PlanHistoryDownloadTasks(context, None, frozenset(), index.gaps_by_code(context.calendar.open_dates), 5)
     assert tasks[0].dates == dates
     assert tasks[1].dates == dates[-639:]

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
-from trader.infra.sqlite_publication import VerifiedSqlitePublication, VerifySqliteFile
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_publication import VerifiedSQLitePublication, VerifySQLiteFile
 
 import sqlite3
 from collections.abc import Callable, Iterator, Sequence
@@ -34,11 +34,11 @@ from trader.download.infra.company_field_result_rows import ReadCompanyFieldResu
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
 from trader.download.infra.company_sync_io import CompanySyncIoBudget
 from trader.infra.sqlite_connection import (
-    SqliteConnection,
-    EnsureSqliteSchema,
-    SqliteConnectionOptions,
-    SqliteSession,
-    SqliteTransaction,
+    SQLiteConnection,
+    EnsureSQLiteSchema,
+    SQLiteConnectionOptions,
+    SQLiteSession,
+    SQLiteTransaction,
 )
 
 _FINANCIAL_FIELDS: tuple[CompanyFinancialField, ...] = (
@@ -51,7 +51,7 @@ class SQLiteCompanyEvidenceReader:
     """Only the published, indexed projection is visible to recommendation."""
 
     def __init__(
-        self, path: Path, *, event_policy: CompanyEventPolicy, sqlite_policy: SqliteIoPolicy,
+        self, path: Path, *, event_policy: CompanyEventPolicy, sqlite_policy: SQLiteIoPolicy,
         io_budget: CompanySyncIoBudget | None = None,
     ) -> None:
         self._sqlite_policy = sqlite_policy
@@ -59,29 +59,29 @@ class SQLiteCompanyEvidenceReader:
         self.path = path
         self._extraction_hash = CompanyExtractionHash(event_policy)
         self._unlock_days = event_policy.unlock_days
-        self._file_verification: VerifiedSqlitePublication | None = None
+        self._file_verification: VerifiedSQLitePublication | None = None
 
     @contextmanager
-    def _session(self, *, cancel_requested: Callable[[], bool] | None = None) -> Iterator[SqliteConnection]:
+    def _session(self, *, cancel_requested: Callable[[], bool] | None = None) -> Iterator[SQLiteConnection]:
         if self._io_budget is not None:
-            with self._io_budget.session(self.path, SqliteConnectionOptions(read_only=True),
+            with self._io_budget.session(self.path, SQLiteConnectionOptions(read_only=True),
                 sqlite_policy=self._sqlite_policy, cancel_requested=cancel_requested) as connection:
                 yield connection
         else:
-            with SqliteSession(self.path, SqliteConnectionOptions(read_only=True),
+            with SQLiteSession(self.path, SQLiteConnectionOptions(read_only=True),
                 sqlite_policy=self._sqlite_policy, cancel_requested=cancel_requested) as connection:
                 yield connection
 
-    def _publication_version(self, connection: SqliteConnection, *, check: Callable[[], None] | None = None) -> str:
+    def _publication_version(self, connection: SQLiteConnection, *, check: Callable[[], None] | None = None) -> str:
         if check is not None:
             check()
-        EnsureSqliteSchema(connection, COMPANY_FACTS_SCHEMA, exact=True)
+        EnsureSQLiteSchema(connection, COMPANY_FACTS_SCHEMA, exact=True)
         identity = ReadCompanyPublicationIdentity(connection)
         if check is not None:
             check()
         if identity is None:
             return ""
-        self._file_verification = VerifySqliteFile(
+        self._file_verification = VerifySQLiteFile(
             self.path,
             sqlite_policy=self._sqlite_policy,
             previous=self._file_verification,
@@ -104,7 +104,7 @@ class SQLiteCompanyEvidenceReader:
             return CompanyDocumentLinkSnapshot("", ())
         try:
             with self._session(cancel_requested=cancel_requested) as connection:
-                with SqliteTransaction(connection):
+                with SQLiteTransaction(connection):
                     version = self._publication_version(connection, check=check)
                     links = ReadCompanyDocumentLinks(connection, codes) if version else ()
                     check()
@@ -138,7 +138,7 @@ class SQLiteCompanyEvidenceReader:
             return ()
         requested = tuple(sorted(set(codes)))
         try:
-            with self._session(cancel_requested=cancel_requested) as connection, SqliteTransaction(connection):
+            with self._session(cancel_requested=cancel_requested) as connection, SQLiteTransaction(connection):
                 if not self._publication_version(connection, check=check_cancelled):
                     return ()
                 observations: list[CompanyFinancialScoringObservation] = []
@@ -167,7 +167,7 @@ class SQLiteCompanyEvidenceReader:
             return CompanyFieldSnapshot("", ())
         try:
             with self._session(cancel_requested=cancel_requested) as connection:
-                with SqliteTransaction(connection):
+                with SQLiteTransaction(connection):
                     version = self._publication_version(connection, check=check_cancelled)
                     results = ReadCompanyFieldResults(connection, codes) if version else ()
                     if results:
@@ -180,7 +180,7 @@ class SQLiteCompanyEvidenceReader:
             raise RuntimeError("company_fields_unreadable") from exc
 
     @staticmethod
-    def _require_current_field_rules(connection: SqliteConnection) -> None:
+    def _require_current_field_rules(connection: SQLiteConnection) -> None:
         marker = connection.run("SELECT rules_hash FROM company_field_proof_rule WHERE singleton=1").fetchone()
         if marker is None or marker[0] != CompanyFieldProofRulesHash():
             raise ValueError("company_field_rules_unreproved")
@@ -202,7 +202,7 @@ class SQLiteCompanyEvidenceReader:
         if not self.path.exists():
             return None
         try:
-            with self._session(cancel_requested=cancel_requested) as connection, SqliteTransaction(connection):
+            with self._session(cancel_requested=cancel_requested) as connection, SQLiteTransaction(connection):
                 version = self._publication_version(connection, check=check_cancelled)
                 if not version:
                     return None
@@ -238,7 +238,7 @@ class SQLiteCompanyEvidenceReader:
             raise RuntimeError("company_fields_unreadable") from exc
 
     def _coverage(
-        self, connection: SqliteConnection, codes: Sequence[str], as_of: datetime, check: Callable[[], None],
+        self, connection: SQLiteConnection, codes: Sequence[str], as_of: datetime, check: Callable[[], None],
         *, scoring_as_of: datetime | None = None,
     ) -> CompanyFormalCoverage:
         requested = tuple(sorted(set(codes)))
@@ -377,7 +377,7 @@ class SQLiteCompanyEvidenceReader:
             return ""
         try:
             with self._session(cancel_requested=cancel_requested) as connection:
-                EnsureSqliteSchema(connection, COMPANY_FACTS_SCHEMA, exact=True)
+                EnsureSQLiteSchema(connection, COMPANY_FACTS_SCHEMA, exact=True)
                 identity = ReadCompanyPublicationIdentity(connection)
                 if cancel_requested is not None and cancel_requested():
                     raise InterruptedError("company_observation_cancelled")
@@ -417,7 +417,7 @@ class SQLiteCompanyEvidenceReader:
         captured: list[CompanyFacts] = []
         try:
             with self._session(cancel_requested=cancel_requested) as connection:
-                with SqliteTransaction(connection):
+                with SQLiteTransaction(connection):
                     if not self._publication_version(connection, check=check_cancelled):
                         return
                     for offset in range(0, len(codes), 512):

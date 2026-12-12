@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import hashlib
 import json
@@ -164,7 +164,7 @@ def test_registered_profile_strategy_runs_the_real_bootstrap_and_cli_report(tmp_
     monkeypatch.setattr(bootstrap, "BuildSystem", lambda *_a, **_kw: pytest.fail("must not build a server"))
     execution = bootstrap.ExecuteResearchEvidence(
         SelectionCommand(root), config_dir=config_dir, strategy_config_path=config_dir / "strategy.json",
-        sqlite_policy=SqlitePolicyFixture(), cancel_requested=lambda: False,
+        sqlite_policy=SQLitePolicyFixture(), cancel_requested=lambda: False,
     )
     expected = ProjectSelectionValidation(execution)
     assert execution.report.status == "historical_experiment_completed"
@@ -393,7 +393,7 @@ def test_report_replay_is_idempotent_and_conflicting_content_does_not_overwrite(
     _evidence(root)
     payload = ProjectSelectionValidation(bootstrap.ExecuteResearchEvidence(
         SelectionCommand(root), config_dir=_CONFIG, strategy_config_path=_CONFIG / "strategy.json",
-        sqlite_policy=SqlitePolicyFixture(), cancel_requested=lambda: False,
+        sqlite_policy=SQLitePolicyFixture(), cancel_requested=lambda: False,
     ))
     path = tmp_path / "validation.json"
     PublishSelectionReport(path, payload)

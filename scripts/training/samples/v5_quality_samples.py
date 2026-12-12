@@ -18,7 +18,7 @@ from trader.download.infra.history_control_index import HistoryMaintenanceLock
 from trader.infra.atomic_files.json import AtomicWriteJson
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.settings import RuntimeSettings
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.training.application.tomorrow_training import TomorrowTrainingWindow
 from trader.training.application.training_progress import TrainingProgress
 from trader.training.application.resources import TrainingSampleSettings
@@ -83,7 +83,7 @@ def PrepareV5QualitySamples(
     report_root: Path,
     deadline: float,
     *,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     sample_settings: TrainingSampleSettings,
 ) -> V5QualitySamples:
     """Build or audit an explicitly owned cache; keep history and existing caches intact."""

@@ -44,7 +44,7 @@
   const patches = window.TraderDashboardPatches || fallbackDashboardPatches();
   const streamDependencyMissing = !window.TraderDashboardStream;
   const patchToPaintSamples = [];
-  const els = {};
+  const dom = {};
   const historyViewer = window.crypto?.randomUUID?.() || `history-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   let historyWatchPending = false;
   let historyWatchSequence = 0;
@@ -52,7 +52,7 @@
   function updateHistoryWatch() {
     const months = new Map();
     if (state.strategy !== "long" && document.visibilityState !== "hidden") {
-      if (els.dateCalendar && !els.dateCalendar.hidden) {
+      if (dom.dateCalendar && !dom.dateCalendar.hidden) {
         months.set(`${state.calendarYear}-${state.calendarMonth}`, { year: state.calendarYear, month: state.calendarMonth });
       }
       const selected = monthFromDate(state.date);
@@ -129,7 +129,7 @@
   }
   if (!window.TraderModelQuality) diagnostics.browserErrors.push("dependency_missing:TraderModelQuality");
   const streamController = (window.TraderDashboardStream || fallbackDashboardStream()).create({
-    state, els, patches, formatters, diagnostics, patchToPaintSamples,
+    state, dom, patches, formatters, diagnostics, patchToPaintSamples,
     loadRecommendations, loadStatus, applyRecommendationPatch, applyRecommendationBatch, applyOverlayPatch,
     requestRecommendationResync, recordBrowserError,
   });
@@ -149,7 +149,7 @@
   let stateRenderer;
   document.addEventListener("DOMContentLoaded", init);
   function init() {
-    for (const id of [
+    for (const key of [
       "marketPhase", "runtimeDot", "runtimeStatus", "quoteSource", "quoteTime", "quoteAge", "quoteFreshness", "streamStatus",
       "summaryBand", "budgetPanel", "budgetStatus", "budgetMeta", "publicationStatus", "publicationMeta",
       "refreshButton", "dateControl", "dateTodayButton", "datePicker", "datePickerButton", "datePickerLabel", "dateCalendar", "dateCalendarTitle",
@@ -161,49 +161,52 @@
       "longScopeTabs", "longIndustryTabs", "longStockHeader", "longStockContext",
       "detailDrawer", "drawerBackdrop", "drawerCode", "drawerTitle", "drawerContent", "drawerClose",
       "observationDrawer", "observationErrorContent", "observationDrawerClose", "observationDrawerTitle", "observationErrorCount", "observationStageList",
-    ]) els[id] = document.getElementById(id);
-    Object.assign(els, { resultLayout: document.getElementById("recommendation-layout"), longSidebar: document.getElementById("long-sidebar"), longTitle: document.getElementById("long-panel-title"), longMeta: document.getElementById("long-panel-meta") });
-    stateRenderer = statusView.createDashboardStateRenderer(els, state, selection, window.TraderRender, renderModelPanel);
-    errorDrawer = window.TraderErrorDrawer.createErrorDrawer(els, closeDrawer, syncDrawerBackdrop);
-    detailDrawer = window.TraderDetailDrawer.create(els.drawerContent);
+    ]) {
+      const id = key.replace(/[A-Z]/g, letter => "-" + letter.toLowerCase());
+      dom[key] = document.getElementById(id);
+    }
+    Object.assign(dom, { resultLayout: document.getElementById("recommendation-layout"), longSidebar: document.getElementById("long-sidebar"), longTitle: document.getElementById("long-panel-title"), longMeta: document.getElementById("long-panel-meta") });
+    stateRenderer = statusView.createDashboardStateRenderer(dom, state, selection, window.TraderRender, renderModelPanel);
+    errorDrawer = window.TraderErrorDrawer.createErrorDrawer(dom, closeDrawer, syncDrawerBackdrop);
+    detailDrawer = window.TraderDetailDrawer.create(dom.drawerContent);
     document.querySelectorAll(".strategy-tab").forEach((button) => {
       button.addEventListener("click", () => selectStrategy(button.dataset.strategy));
     });
     document.querySelectorAll(".profile-tab").forEach((button) => {
       button.addEventListener("click", () => selectProfile(button.dataset.profile));
     });
-    els.longScopeTabs.addEventListener("click", (event) => {
+    dom.longScopeTabs.addEventListener("click", (event) => {
       const button = event.target.closest("button[data-scope]");
       if (!button || state.longScope === button.dataset.scope) return;
       state.longScope = button.dataset.scope;
       state.longGroup = "";
       if (state.payload) renderPayload(state.payload);
     });
-    els.longIndustryTabs.addEventListener("click", (event) => {
+    dom.longIndustryTabs.addEventListener("click", (event) => {
       const button = event.target.closest("button[data-group]");
       if (!button || state.longGroup === button.dataset.group) return;
       state.longGroup = button.dataset.group;
       if (state.payload) renderPayload(state.payload);
     });
-    els.datePickerButton.addEventListener("click", toggleDateCalendar);
-    els.dateCalendarPrevious.addEventListener("click", () => changeCalendarMonth(-1));
-    els.dateCalendarNext.addEventListener("click", () => changeCalendarMonth(1));
-    els.dateCalendarGrid.addEventListener("click", selectCalendarDate);
-    els.dateTodayButton.addEventListener("click", selectCurrentDate);
-    els.dateCalendarClose.addEventListener("click", () => closeDateCalendar(true));
+    dom.datePickerButton.addEventListener("click", toggleDateCalendar);
+    dom.dateCalendarPrevious.addEventListener("click", () => changeCalendarMonth(-1));
+    dom.dateCalendarNext.addEventListener("click", () => changeCalendarMonth(1));
+    dom.dateCalendarGrid.addEventListener("click", selectCalendarDate);
+    dom.dateTodayButton.addEventListener("click", selectCurrentDate);
+    dom.dateCalendarClose.addEventListener("click", () => closeDateCalendar(true));
     document.addEventListener("click", (event) => {
-      if (!els.datePicker.contains(event.target)) closeDateCalendar(false);
+      if (!dom.datePicker.contains(event.target)) closeDateCalendar(false);
     });
-    els.refreshButton.addEventListener("click", () => loadRecommendations("manual"));
-    [els.tableBody].forEach((body) => {
+    dom.refreshButton.addEventListener("click", () => loadRecommendations("manual"));
+    [dom.tableBody].forEach((body) => {
       body.addEventListener("click", selectRow);
       body.addEventListener("keydown", (event) => {
         if (event.key === "Enter" || event.key === " ") selectRow(event);
       });
     });
-    els.observationStageList.addEventListener("click", toggleObservationStage);
-    els.drawerClose.addEventListener("click", closeDrawer);
-    els.drawerBackdrop.addEventListener("click", () => {
+    dom.observationStageList.addEventListener("click", toggleObservationStage);
+    dom.drawerClose.addEventListener("click", closeDrawer);
+    dom.drawerBackdrop.addEventListener("click", () => {
       closeDrawer();
       errorDrawer.close(false);
     });
@@ -221,7 +224,7 @@
     });
     window.setInterval(() => {
       updateHistoryWatch();
-      if (document.visibilityState !== "hidden" && !els.dateCalendar.hidden && state.calendarDatesAvailability !== "loading") {
+      if (document.visibilityState !== "hidden" && !dom.dateCalendar.hidden && state.calendarDatesAvailability !== "loading") {
         refreshCalendarDates();
       }
     }, 30000);
@@ -236,7 +239,7 @@
 
   function toggleObservationStage(event) {
     const button = event.target.closest("button[data-stage-toggle]");
-    if (!button || !els.observationStageList.contains(button)) return;
+    if (!button || !dom.observationStageList.contains(button)) return;
     const selection = window.getSelection?.();
     if (selection && !selection.isCollapsed
       && button.contains(selection.anchorNode) && button.contains(selection.focusNode)) return;
@@ -294,10 +297,10 @@
     }
     closeDrawer();
     errorDrawer.close(false);
-    statusView.setObservationTriggerAvailability(els, nextStrategy);
-    els.datePickerButton.disabled = true;
-    els.dateControl.hidden = nextStrategy === "long";
-    els.strategyDescription.textContent = selection.descriptions[nextStrategy];
+    statusView.setObservationTriggerAvailability(dom, nextStrategy);
+    dom.datePickerButton.disabled = true;
+    dom.dateControl.hidden = nextStrategy === "long";
+    dom.strategyDescription.textContent = selection.descriptions[nextStrategy];
     stateRenderer.setLongControls(nextStrategy === "long");
     document.querySelectorAll(".strategy-tab").forEach((button) => {
       const isSelected = button.dataset.strategy === state.strategy;
@@ -324,7 +327,7 @@
     state.selectedDateAvailability = resolved.availability;
     renderCalendar();
     updateDatePickerButton();
-    els.datePickerButton.disabled = state.strategy === "long";
+    dom.datePickerButton.disabled = state.strategy === "long";
     if (resolved.availability === "missing") {
       stateRenderer.renderMissingHistoricalDate(nextStrategy, resolved.date);
       return;
@@ -371,7 +374,7 @@
   }
 
   function toggleDateCalendar() {
-    if (!els.dateCalendar.hidden) {
+    if (!dom.dateCalendar.hidden) {
       closeDateCalendar(false);
       return;
     }
@@ -384,18 +387,18 @@
       state.calendarDatesAvailability = "unknown";
     }
     renderCalendar();
-    els.dateCalendar.hidden = false;
+    dom.dateCalendar.hidden = false;
     updateHistoryWatch();
-    els.datePickerButton.setAttribute("aria-expanded", "true");
+    dom.datePickerButton.setAttribute("aria-expanded", "true");
     refreshCalendarDates();
   }
 
   function closeDateCalendar(restoreFocus) {
-    if (!els.dateCalendar || els.dateCalendar.hidden) return;
-    els.dateCalendar.hidden = true;
+    if (!dom.dateCalendar || dom.dateCalendar.hidden) return;
+    dom.dateCalendar.hidden = true;
     updateHistoryWatch();
-    els.datePickerButton.setAttribute("aria-expanded", "false");
-    if (restoreFocus) els.datePickerButton.focus();
+    dom.datePickerButton.setAttribute("aria-expanded", "false");
+    if (restoreFocus) dom.datePickerButton.focus();
   }
 
   async function refreshCalendarDates() {
@@ -435,20 +438,20 @@
   }
 
   function renderCalendar() {
-    if (!els.dateCalendarGrid) return;
+    if (!dom.dateCalendarGrid) return;
     const year = state.calendarYear;
     const month = state.calendarMonth;
-    els.dateCalendarTitle.textContent = `${year}年${String(month).padStart(2, "0")}月`;
-    els.dateCalendarPrevious.disabled = year === 1 && month === 1;
-    els.dateCalendarNext.disabled = year === 9999 && month === 12;
-    els.dateCalendarGrid.replaceChildren();
+    dom.dateCalendarTitle.textContent = `${year}年${String(month).padStart(2, "0")}月`;
+    dom.dateCalendarPrevious.disabled = year === 1 && month === 1;
+    dom.dateCalendarNext.disabled = year === 9999 && month === 12;
+    dom.dateCalendarGrid.replaceChildren();
     const dates = state.calendarDatesAvailability === "available" ? state.calendarDates : [];
     const today = selection.shanghaiDate();
     for (const cell of selection.calendarCells(year, month, dates, state.date)) {
       if (!cell.date) {
         const empty = document.createElement("span");
         empty.setAttribute("aria-hidden", "true");
-        els.dateCalendarGrid.append(empty);
+        dom.dateCalendarGrid.append(empty);
         continue;
       }
       const button = document.createElement("button");
@@ -467,33 +470,33 @@
         ? (cell.hasFreeze ? "有冻结记录" : "无冻结记录") : "冻结记录待查询";
       button.setAttribute("aria-label", `${cell.date}，${availability}`);
       button.setAttribute("aria-pressed", String(cell.selected));
-      els.dateCalendarGrid.append(button);
+      dom.dateCalendarGrid.append(button);
     }
     if (state.strategy === "long") {
-      els.dateCalendarStatus.textContent = "长期策略没有冻结历史";
+      dom.dateCalendarStatus.textContent = "长期策略没有冻结历史";
     } else if (state.calendarDatesAvailability === "loading") {
-      els.dateCalendarStatus.textContent = "正在读取本月冻结日期…";
+      dom.dateCalendarStatus.textContent = "正在读取本月冻结日期…";
     } else if (state.calendarDatesAvailability === "unknown") {
-      els.dateCalendarStatus.textContent = "日期暂不可用；关闭后重新打开可重试";
+      dom.dateCalendarStatus.textContent = "日期暂不可用；关闭后重新打开可重试";
     } else if (!state.calendarDates.length) {
-      els.dateCalendarStatus.textContent = "本月没有冻结记录";
+      dom.dateCalendarStatus.textContent = "本月没有冻结记录";
     } else {
-      els.dateCalendarStatus.textContent = "红色日期有冻结记录，点击日期查看当天记录";
+      dom.dateCalendarStatus.textContent = "红色日期有冻结记录，点击日期查看当天记录";
     }
   }
 
   function updateDatePickerButton() {
     renderModelPanel();
-    if (!els.datePickerLabel) return;
-    els.datePickerLabel.textContent = state.date;
-    els.datePickerLabel.hidden = !state.date;
-    els.dateTodayButton.setAttribute("aria-pressed", String(!state.date));
-    els.datePickerButton.setAttribute("aria-label", state.date ? `查看历史推荐，已选${state.date}` : "查看历史推荐");
+    if (!dom.datePickerLabel) return;
+    dom.datePickerLabel.textContent = state.date;
+    dom.datePickerLabel.hidden = !state.date;
+    dom.dateTodayButton.setAttribute("aria-pressed", String(!state.date));
+    dom.datePickerButton.setAttribute("aria-label", state.date ? `查看历史推荐，已选${state.date}` : "查看历史推荐");
   }
 
   function selectCalendarDate(event) {
     const button = event.target.closest("button[data-trade-date]");
-    if (!button || button.disabled || !els.dateCalendarGrid.contains(button)) return;
+    if (!button || button.disabled || !dom.dateCalendarGrid.contains(button)) return;
     state.date = button.dataset.tradeDate;
     state.selectedDateAvailability = "available";
     updateDatePickerButton();
@@ -503,7 +506,7 @@
 
   function selectCurrentDate() {
     closeDateCalendar(false);
-    els.dateTodayButton.focus();
+    dom.dateTodayButton.focus();
     if (!state.date) return;
     state.date = "";
     state.selectedDateAvailability = "available";
@@ -515,9 +518,9 @@
     state.calendarMonth = month;
     state.calendarDates = [];
     state.calendarDatesAvailability = "unknown";
-    els.datePickerButton.disabled = state.strategy === "long";
+    dom.datePickerButton.disabled = state.strategy === "long";
     updateDatePickerButton();
-    if (els.dateControl) updateHistoryWatch();
+    if (dom.dateControl) updateHistoryWatch();
     loadRecommendations("date");
   }
 
@@ -537,7 +540,7 @@
     }
     const key = recommendationKey(strategy, selectedDate, view);
     const cached = displayableCachedPayload(key, strategy, selectedDate, view);
-    els.refreshButton.classList.add("is-busy");
+    dom.refreshButton.classList.add("is-busy");
     if (cached) {
       if (state.payload !== cached) {
         state.payload = cached;
@@ -586,7 +589,7 @@
         stateRenderer.setNotice(error instanceof Error ? error.message : "推荐快照读取失败", "error");
       }
     } finally {
-      if (requestId === state.requestSequence) els.refreshButton.classList.remove("is-busy");
+      if (requestId === state.requestSequence) dom.refreshButton.classList.remove("is-busy");
     }
   }
 
@@ -861,14 +864,14 @@
   }
 
   function renderModelPanel() {
-    if (!els.listModel || state.releaseMismatch) return;
+    if (!dom.listModel || state.releaseMismatch) return;
     if (window.TraderModelQuality) {
-      window.TraderModelQuality.render(els, state);
+      window.TraderModelQuality.render(dom, state);
       return;
     }
-    els.listModel.hidden = state.strategy === "long";
-    els.listModelTitle.textContent = "模型说明暂不可读，请刷新页面重试";
-    els.listModel.querySelectorAll("details").forEach((detail) => { detail.hidden = true; });
+    dom.listModel.hidden = state.strategy === "long";
+    dom.listModelTitle.textContent = "模型说明暂不可读，请刷新页面重试";
+    dom.listModel.querySelectorAll("details").forEach((detail) => { detail.hidden = true; });
   }
 
   function renderPayload(payload) {
@@ -878,7 +881,7 @@
     const availability = !historical ? payload.head_availability : null;
     stateRenderer.setLongControls(payload.strategy === "long" && !historical);
     stateRenderer.setLongLayout(payload.strategy === "long" && payload.status === "ready" && !historical);
-    longGroups.renderBar(els, state, payload.status === "ready" ? payload : null);
+    longGroups.renderBar(dom, state, payload.status === "ready" ? payload : null);
     const recommendations = longGroups.visibleRecommendations(
       payload,
       selection.visibleRecommendations(payload),
@@ -888,7 +891,7 @@
     const observationState = selection.observationDisplayState(payload, state.runtimePhase, state.statusPayload);
     const firstVisible = recommendations[0] || items[0];
     statusView.renderSummary(
-      els,
+      dom,
       payload,
       items,
       observationState,
@@ -902,11 +905,11 @@
     refreshSelectedDetail(payload);
     renderHealth(state.statusPayload || {});
     const definition = window.TraderRender.tableDefinition(payload);
-    els.recommendationTable.classList.toggle("is-history", historical);
-    els.recommendationTable.classList.remove("is-anchor-table");
-    els.recommendationTable.classList.toggle("is-long-table", payload.strategy === "long" && !historical);
-    els.tableColumns.innerHTML = definition.columns;
-    els.tableHead.innerHTML = definition.head;
+    dom.recommendationTable.classList.toggle("is-history", historical);
+    dom.recommendationTable.classList.remove("is-anchor-table");
+    dom.recommendationTable.classList.toggle("is-long-table", payload.strategy === "long" && !historical);
+    dom.tableColumns.innerHTML = definition.columns;
+    dom.tableHead.innerHTML = definition.head;
     if (payload.status === "not_ready" && recommendations.length === 0) {
       const readinessStatus = statusView.recommendationReadinessStatus(payload, state.statusPayload);
       const notReady = patches.notReadyMessage(payload, readinessStatus);
@@ -931,7 +934,7 @@
           );
       stateRenderer.renderTableState(emptyMessage, window.TraderRender.tableColumnCount(payload));
     } else {
-      els.tableBody.innerHTML = window.TraderRender.tableRows(recommendations, payload);
+      dom.tableBody.innerHTML = window.TraderRender.tableRows(recommendations, payload);
     }
     const notice = patches.snapshotNotice(
       payload,
@@ -948,8 +951,8 @@
   }
   function renderSixSeatSummary(payload, recommendations) {
     if (payload.strategy === "long") {
-      els.sixSeatStatus.textContent = "不适用";
-      els.sixSeatMeta.textContent = "长期观察名单不评分";
+      dom.sixSeatStatus.textContent = "不适用";
+      dom.sixSeatMeta.textContent = "长期观察名单不评分";
       return;
     }
     const counts = { recommend: 0, watch: 0, avoid: 0 };
@@ -958,20 +961,20 @@
     }
     const presentation = window.TraderRender.scorePresentation(payload);
     const shadow = presentation.shadow;
-    els.sixSeatStatus.textContent = payload.status === "not_ready" && recommendations.length === 0
+    dom.sixSeatStatus.textContent = payload.status === "not_ready" && recommendations.length === 0
       ? "待评分" : recommendations.length ? `${recommendations.length} / 6 只` : "合法空榜";
     const summary = presentation.preview
       ? `测试预览${shadow ? " · Shadow 仅观察" : ""} · 推荐 ${counts.recommend} · 关注 ${counts.watch} · 回避 ${counts.avoid}`
       : shadow
       ? `Shadow 仅观察 · 关注 ${counts.watch} · 回避 ${counts.avoid}`
       : `推荐 ${counts.recommend} · 关注 ${counts.watch} · 回避 ${counts.avoid}`;
-    els.sixSeatMeta.textContent = summary;
+    dom.sixSeatMeta.textContent = summary;
   }
   function renderOutcomeSummary(payload) {
-    if (!els.outcomeSummary) return;
+    if (!dom.outcomeSummary) return;
     const historical = payload && payload.historical === true && payload.strategy !== "long"
       && !window.TraderRender.scorePresentation(payload).shadow;
-    els.outcomeSummary.hidden = !historical;
+    dom.outcomeSummary.hidden = !historical;
     if (!historical) return;
     const summaries = Array.isArray(payload.outcome_summaries) ? payload.outcome_summaries : [];
     const targetIdentity = payload.prediction_target?.identity;
@@ -993,7 +996,7 @@
     });
     const unavailable = Array.isArray(payload.degraded_reasons)
       && payload.degraded_reasons.includes("outcome_summary_unavailable");
-    els.outcomeSummary.textContent = unavailable
+    dom.outcomeSummary.textContent = unavailable
       ? "推荐与关注的后续统计暂不可用"
       : `近 31 个冻结交易日 · 推荐与关注分别统计\n${lines.join("\n") || "暂无可统计样本"}`;
   }
@@ -1009,38 +1012,38 @@
   function showDetail(item, payload) {
     errorDrawer.close(false);
     state.selectedCode = item.code;
-    els.drawerCode.textContent = [item.code || "-", item.industry].filter(Boolean).join(" · ");
-    els.drawerTitle.textContent = `${item.name || "股票"} 股票详情`;
+    dom.drawerCode.textContent = [item.code || "-", item.industry].filter(Boolean).join(" · ");
+    dom.drawerTitle.textContent = `${item.name || "股票"} 股票详情`;
     detailDrawer.render(item, payload, deliveryProfile(payload.strategy));
-    els.detailDrawer.classList.add("is-open");
-    els.detailDrawer.setAttribute("aria-hidden", "false");
+    dom.detailDrawer.classList.add("is-open");
+    dom.detailDrawer.setAttribute("aria-hidden", "false");
     syncDrawerBackdrop();
-    els.drawerClose.focus();
+    dom.drawerClose.focus();
   }
 
   function refreshSelectedDetail(payload) {
-    if (!state.selectedCode || !els.detailDrawer.classList.contains("is-open")) return;
+    if (!state.selectedCode || !dom.detailDrawer.classList.contains("is-open")) return;
     const item = selection.detailItem(payload, state.selectedCode);
     if (!item) {
       closeDrawer();
       return;
     }
-    els.drawerCode.textContent = [item.code, item.industry].filter(Boolean).join(" · ");
-    els.drawerTitle.textContent = `${item.name || "股票"} 股票详情`;
+    dom.drawerCode.textContent = [item.code, item.industry].filter(Boolean).join(" · ");
+    dom.drawerTitle.textContent = `${item.name || "股票"} 股票详情`;
     detailDrawer.render(item, payload, deliveryProfile(payload.strategy));
   }
 
   function closeDrawer() {
     state.selectedCode = "";
     detailDrawer.clear();
-    els.detailDrawer.classList.remove("is-open");
-    els.detailDrawer.setAttribute("aria-hidden", "true");
+    dom.detailDrawer.classList.remove("is-open");
+    dom.detailDrawer.setAttribute("aria-hidden", "true");
     syncDrawerBackdrop();
   }
 
   function syncDrawerBackdrop() {
-    const open = els.detailDrawer.classList.contains("is-open") || errorDrawer && errorDrawer.isOpen();
-    els.drawerBackdrop.hidden = !open;
+    const open = dom.detailDrawer.classList.contains("is-open") || errorDrawer && errorDrawer.isOpen();
+    dom.drawerBackdrop.hidden = !open;
   }
 
   async function loadStatus() {
@@ -1055,8 +1058,8 @@
       if (compatibility.reason === "runtime_status_unavailable") {
         state.statusPayload = payload;
         renderModelPanel();
-        els.runtimeStatus.textContent = "状态暂不可读";
-        els.runtimeDot.dataset.state = "warn";
+        dom.runtimeStatus.textContent = "状态暂不可读";
+        dom.runtimeDot.dataset.state = "warn";
         renderHealth(payload);
         return null;
       }
@@ -1067,18 +1070,18 @@
       const running = Boolean(payload.runtime_started);
       const previousPhase = state.runtimePhase;
       state.runtimePhase = typeof payload.phase === "string" ? payload.phase : "";
-      els.runtimeStatus.textContent = payload.run_mode === "preview" ? "测试预览"
+      dom.runtimeStatus.textContent = payload.run_mode === "preview" ? "测试预览"
         : running ? "运行中" : payload.status === "not_ready" ? "未就绪" : "已停止";
-      els.marketPhase.textContent = formatters.phaseLabel(payload.phase || "closed");
+      dom.marketPhase.textContent = formatters.phaseLabel(payload.phase || "closed");
       const health = renderHealth(payload);
-      els.runtimeDot.dataset.state = health.level === "normal" ? running ? "ok" : "warn" : health.level === "error" ? "error" : "warn";
-      statusView.renderBudgetSummary(els, payload.deepseek_budget, state.payload, payload.deepseek);
+      dom.runtimeDot.dataset.state = health.level === "normal" ? running ? "ok" : "warn" : health.level === "error" ? "error" : "warn";
+      statusView.renderBudgetSummary(dom, payload.deepseek_budget, state.payload, payload.deepseek);
       reconcileRecommendationIdentity(payload);
       if (state.payload && (previousPhase !== state.runtimePhase || state.payload.status === "not_ready")) {
         renderPayload(state.payload);
       } else if (state.payload) {
         statusView.renderSummary(
-          els, state.payload, selection.visibleRecommendations(state.payload),
+          dom, state.payload, selection.visibleRecommendations(state.payload),
           selection.observationDisplayState(state.payload, state.runtimePhase, state.statusPayload),
           selection.visibleRecommendations(state.payload)[0], selection, window.TraderRender, state.statusPayload,
         );
@@ -1106,8 +1109,8 @@
       }
       state.statusPayload = null;
       renderModelPanel();
-      els.runtimeStatus.textContent = "状态不可用";
-      els.runtimeDot.dataset.state = "error";
+      dom.runtimeStatus.textContent = "状态不可用";
+      dom.runtimeDot.dataset.state = "error";
       renderHealth({
         health: { level: "error", issue_count: 1 },
         recent_errors: [{
@@ -1124,20 +1127,20 @@
   }
 
   function renderReleaseMismatch(reason) {
-    if (els.outcomeSummary) els.outcomeSummary.hidden = true;
-    els.sixSeatStatus.textContent = "数据结构不一致";
-    els.sixSeatMeta.textContent = "请刷新页面";
+    if (dom.outcomeSummary) dom.outcomeSummary.hidden = true;
+    dom.sixSeatStatus.textContent = "数据结构不一致";
+    dom.sixSeatMeta.textContent = "请刷新页面";
     state.releaseMismatch = true;
     state.statusPayload = null;
-    if (els.listModel) els.listModel.hidden = true;
+    if (dom.listModel) dom.listModel.hidden = true;
     state.runtimePhase = "";
     window.TraderRender.rememberDiagnostic(
       diagnostics.runtimeDiagnostics,
       `release_contract_mismatch:${reason || "unknown"}`,
     );
-    els.runtimeStatus.textContent = "待检查";
-    els.runtimeDot.dataset.state = "error";
-    els.streamStatus.textContent = "已阻止";
+    dom.runtimeStatus.textContent = "待检查";
+    dom.runtimeDot.dataset.state = "error";
+    dom.streamStatus.textContent = "已阻止";
     if (state.stream) state.stream.close();
     state.stream = null;
     stateRenderer.renderTableState("服务数据结构不一致，请刷新页面");
@@ -1149,7 +1152,7 @@
       ? state.payload.degraded_reasons
       : [];
     const health = statusView.renderHealth(
-      els,
+      dom,
       statusPayload,
       snapshotReasons,
       state.strategy,
@@ -1169,7 +1172,7 @@
   }
 
   function updateQuoteAge() {
-    statusView.updateQuoteAge(els, state.payload, window.TraderRender, state.statusPayload);
+    statusView.updateQuoteAge(dom, state.payload, window.TraderRender, state.statusPayload);
   }
 
   function connectStream() { streamController.connect(); }
@@ -1249,7 +1252,7 @@
     if (!visible) return false;
     state.payload = visible;
     state.projectionVersion = patches.projectionVersion(visible);
-    els.refreshButton.classList.remove("is-busy");
+    dom.refreshButton.classList.remove("is-busy");
     renderPayload(visible);
     return true;
   }
@@ -1334,7 +1337,7 @@
     if (before.length !== after.length) return false;
     const beforeByCode = new Map(before.map((item) => [item.code, item]));
     const recommendationRows = new Map(
-      Array.from(els.tableBody.querySelectorAll("tr[data-code]")).map((row) => [row.dataset.code, row]),
+      Array.from(dom.tableBody.querySelectorAll("tr[data-code]")).map((row) => [row.dataset.code, row]),
     );
     for (const item of after) {
       const prior = beforeByCode.get(item.code);
@@ -1358,7 +1361,7 @@
     const observationState = selection.observationDisplayState(payload, state.runtimePhase, state.statusPayload);
     const observations = selection.observationRecommendations(payload, state.runtimePhase, state.statusPayload);
     statusView.renderSummary(
-      els,
+      dom,
       payload,
       items,
       observationState,
@@ -1424,7 +1427,7 @@
   function fallbackDashboardStream() {
     return Object.freeze({
       create: () => Object.freeze({
-        connect: () => { els.streamStatus.textContent = "已阻止"; },
+        connect: () => { dom.streamStatus.textContent = "已阻止"; },
       }),
     });
   }
@@ -1435,7 +1438,7 @@
 
   function stampRowIdentities(payload) {
     if (!payload || !Array.isArray(payload.items)) return;
-    els.tableBody.querySelectorAll("tr[data-code]").forEach((row) => {
+    dom.tableBody.querySelectorAll("tr[data-code]").forEach((row) => {
       row.dataset.rowIdentity = rowIdentity(payload, row.dataset.code);
     });
   }

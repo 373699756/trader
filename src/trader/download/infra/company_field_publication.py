@@ -26,7 +26,7 @@ from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
 from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity
 from trader.download.infra.company_field_recovery import COMPANY_FIELD_RULES
 from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 
 _PROOF_RULE = "field_source_lines"
@@ -74,8 +74,8 @@ class CompanyFieldPublication:
 
 
 def PrepareCompanyFieldResults(
-    collected: SqliteConnection,
-    formal: SqliteConnection,
+    collected: SQLiteConnection,
+    formal: SQLiteConnection,
     facts: CompanyFacts,
     documents: Sequence[CompanyDocument],
     *,
@@ -235,7 +235,7 @@ def _field_events(facts: CompanyFacts, field: str) -> Sequence[CompanyRiskEvent 
 
 
 def _has_valid_receipt(
-    formal: SqliteConnection,
+    formal: SQLiteConnection,
     code: str,
     source: str,
     source_key: str,
@@ -251,7 +251,7 @@ def _has_valid_receipt(
 
 
 def _current_material(
-    collected: SqliteConnection,
+    collected: SQLiteConnection,
     facts: CompanyFacts,
     source: str,
     source_key: str,

@@ -12,7 +12,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, unquote, urlsplit
 
 if TYPE_CHECKING:
-    from trader.infra.sqlite_policy import SqliteIoPolicy
+    from trader.infra.sqlite_policy import SQLiteIoPolicy
     from trader.training.infra.history.history_training_due import HistoryTrainingDueEvaluation, HistoryTrainingDueQuery
 
 
@@ -75,7 +75,7 @@ def ReadOnlyTrainingSource(history: Path, *, sample_root: Path | None = None) ->
         )
 
     def due(
-        query: HistoryTrainingDueQuery, *, sqlite_policy: SqliteIoPolicy
+        query: HistoryTrainingDueQuery, *, sqlite_policy: SQLiteIoPolicy
     ) -> HistoryTrainingDueEvaluation | None:
         return original_due(replace(query, persist=False), sqlite_policy=sqlite_policy)
 

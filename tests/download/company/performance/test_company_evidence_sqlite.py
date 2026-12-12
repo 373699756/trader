@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from scripts.infra.database.company_measurement_inputs import BuildCompanyMeasurementInputs
 from tests.helpers.download.configuration import CompanyEventPolicyFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
@@ -18,7 +18,7 @@ from tests.helpers.recommendation.company_research import PublishedCompanyResear
 def test_typed_company_publication_reads_full_population_without_network(tmp_path: Path) -> None:
     now = datetime(2026, 10, 18, 9, 15, tzinfo=ZoneInfo("Asia/Shanghai"))
     codes = tuple(f"{600000 + offset:06d}" for offset in range(4402))
-    io, events = SqlitePolicyFixture(), CompanyEventPolicyFixture()
+    io, events = SQLitePolicyFixture(), CompanyEventPolicyFixture()
     index = SQLiteCompanyFactsIndex(tmp_path / "company_facts.sqlite3", event_policy=events, sqlite_policy=io)
     index.initialize()
     started = time.monotonic()

@@ -13,7 +13,7 @@ import pytest
 from scripts.infra.database.database_workspace import DatabaseProbeLocation
 from scripts.training import cli as training_cli, commands as training_commands
 from scripts.training.samples import training_read_comparison, training_samples
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.tool_cli import BuildToolCommands, CommandValue, ParseBusinessOptions, ParseToolArguments
 from trader.infra.settings import LoadRuntimeSettings
 
@@ -25,11 +25,11 @@ def test_training_read_worker_loads_explicit_runtime_and_separates_budget_digest
     performance = runtime.with_name("performance.json")
     performance.write_text('{"fixture":"selected budget"}', encoding="utf-8")
     settings = object()
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     industry = object()
     selected = []
     monkeypatch.setattr("trader.infra.settings.LoadRuntimeSettings", lambda path: selected.append(path) or settings)
-    monkeypatch.setattr("trader.bootstrap.BuildSqlitePolicy", lambda received: policy if received is settings else None)
+    monkeypatch.setattr("trader.bootstrap.BuildSQLitePolicy", lambda received: policy if received is settings else None)
     monkeypatch.setattr("trader.bootstrap.ReadIndustrySnapshot", lambda _root, _at, received: industry if received is policy else None)
 
     def preparation(history, output, mode, *, industry_snapshot, sqlite_policy):
@@ -92,7 +92,7 @@ def test_training_sample_probe_passes_runtime_to_every_nested_worker(tmp_path, m
 
     monkeypatch.setattr(training_samples, "_run", run)
     report = training_samples.ProbeTrainingSamples(
-        work, baseline, runtime, size=4, sessions=64, sqlite_policy=SqlitePolicyFixture(),
+        work, baseline, runtime, size=4, sessions=64, sqlite_policy=SQLitePolicyFixture(),
     )
     assert len(commands) == 4
     assert report["summary"]["runtime_config_hash"] == runtime_hash

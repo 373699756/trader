@@ -105,9 +105,9 @@ def RefitTcnIndustry(
         TrainingFitDetail(counts.industry, counts.rows, "preparation", total_epochs=parameters.epochs), report,
     )
     # The sample index owns the bounded memory/mapped matrix and its cleanup.
-    with samples.final_fit_data(counts, contract, plan) as data:
+    with samples.final_fit_data(counts, contract, plan) as matrix:
         progress.publish("normalization")
-        means, scales = FitTcnFeatureTransforms(data, auxiliary, parameters.batch_size, heartbeat)
+        means, scales = FitTcnFeatureTransforms(matrix, auxiliary, parameters.batch_size, heartbeat)
         torch.manual_seed(parameters.seed)
         network = TcnNetwork(auxiliary, parameters.dropout, parameters.architecture)
         optimizer = torch.optim.AdamW(
@@ -121,8 +121,8 @@ def RefitTcnIndustry(
                 heartbeat()
                 end = start + parameters.batch_size
                 optimizer.zero_grad(set_to_none=True)
-                features = torch.from_numpy((data.features[start:end] - means) / scales).to(network.compute_dtype)
-                labels = torch.from_numpy(data.labels[start:end].copy()).to(network.compute_dtype)
+                features = torch.from_numpy((matrix.features[start:end] - means) / scales).to(network.compute_dtype)
+                labels = torch.from_numpy(matrix.labels[start:end].copy()).to(network.compute_dtype)
                 loss = torch.square(network(features) - labels).mean()
                 if not torch.isfinite(loss):
                     raise ValueError("V5 nonfinite final refit loss")

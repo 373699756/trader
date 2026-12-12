@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from scripts.download.company.company_field_audit import AuditCompanyFields
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import time
 import math
@@ -31,7 +31,7 @@ from trader.download.infra.company_facts_protocol import (
     EncodeCompanyTime,
     CompanyExtractionHash,
 )
-from trader.infra.sqlite_connection import SqliteConnection, SqliteConnectionOptions, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 
 
 class CompanyConsumerAuditBudgetExceeded(TimeoutError):
@@ -43,7 +43,7 @@ def AuditCompanyConsumer(
     *,
     now: datetime,
     budget_seconds: float,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     event_policy: CompanyEventPolicy,
     http_configuration: Path | None = None,
 ) -> dict[str, object]:
@@ -86,11 +86,11 @@ def AuditCompanyConsumer(
             cancel()
             raise CompanyConsumerAuditBudgetExceeded("company_consumer_audit_budget_exhausted")
         policy = replace(sqlite_policy, connection_timeout_seconds=min(sqlite_policy.connection_timeout_seconds, remaining))
-        with SqliteSession(
-            facts_path, SqliteConnectionOptions(read_only=True), cancel_requested=cancel, sqlite_policy=policy,
+        with SQLiteSession(
+            facts_path, SQLiteConnectionOptions(read_only=True), cancel_requested=cancel, sqlite_policy=policy,
         ) as formal:
             version = formal.run("PRAGMA data_version").require_one()[0]
-            with SqliteTransaction(formal):
+            with SQLiteTransaction(formal):
                 identity = ReadCompanyPublicationIdentity(formal)
                 if identity is None:
                     findings.append("company_publication_missing")
@@ -156,11 +156,11 @@ def AuditCompanyConsumer(
 
 
 def _consumer_read(
-    formal: SqliteConnection,
+    formal: SQLiteConnection,
     facts_path: Path,
     codes: tuple[str, ...],
     event_policy: CompanyEventPolicy,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     cancel_requested: Callable[[], bool],
 ) -> dict[str, object]:
     """Compare the real production reader with the caller's pinned SQL snapshot."""
@@ -202,22 +202,22 @@ def _consumer_read(
 
 
 def AuditCompanyPublication(
-    path: Path, facts_path: Path | None, *, now: datetime, deadline: float, sqlite_policy: SqliteIoPolicy,
+    path: Path, facts_path: Path | None, *, now: datetime, deadline: float, sqlite_policy: SQLiteIoPolicy,
     cancel_requested: Callable[[], bool] | None = None,
     event_policy: CompanyEventPolicy | None = None,
 ) -> dict[str, object]:
     """Two read snapshots, with concurrent changes rejected; not a source completeness certificate."""
     if facts_path is None or not facts_path.exists():
         return {"available": False, "findings": ["company_formal_unavailable"]}
-    options = SqliteConnectionOptions(read_only=True, timeout_seconds=5)
+    options = SQLiteConnectionOptions(read_only=True, timeout_seconds=5)
     findings: list[str] = []
     cancel = cancel_requested if cancel_requested is not None else lambda: time.monotonic() >= deadline
     with (
-        SqliteSession(path, options, cancel_requested=cancel, sqlite_policy=sqlite_policy) as raw,
-        SqliteSession(facts_path, options, cancel_requested=cancel, sqlite_policy=sqlite_policy) as formal,
+        SQLiteSession(path, options, cancel_requested=cancel, sqlite_policy=sqlite_policy) as raw,
+        SQLiteSession(facts_path, options, cancel_requested=cancel, sqlite_policy=sqlite_policy) as formal,
     ):
         versions = (raw.run("PRAGMA data_version").require_one()[0], formal.run("PRAGMA data_version").require_one()[0])
-        with SqliteTransaction(raw), SqliteTransaction(formal):
+        with SQLiteTransaction(raw), SQLiteTransaction(formal):
             identity = ReadCompanyPublicationIdentity(formal)
             population = {row[0] for row in raw.run("SELECT code FROM company_population")}
             published = {row[0] for row in formal.run("SELECT code FROM company_facts")}

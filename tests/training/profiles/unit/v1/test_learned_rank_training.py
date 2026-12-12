@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 
 import json
@@ -150,7 +150,7 @@ def test_matching_v1_pair_reuses_without_scanning_fitting_or_republishing(tmp_pa
         model_root,
         history_root=tmp_path / "history",
         sample_root=tmp_path / "samples",
-        settings=_settings(), sqlite_policy=SqlitePolicyFixture(),
+        settings=_settings(), sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     )
     assert result.reused and result.heads == original.heads and result.run_id == original.run_id
@@ -314,7 +314,7 @@ def test_v1_reserves_shared_matrices_and_releases_memory_before_publishing(tmp_p
         history_root=tmp_path / "history",
         sample_root=tmp_path / "samples",
         settings=_settings(),
-        memory_admission=Budget(), sqlite_policy=SqlitePolicyFixture(),
+        memory_admission=Budget(), sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     )
     assert result.status == "engineering_ready" and len(leases) == 1 and not reserved_leases
@@ -479,7 +479,7 @@ def test_production_final_fit_uses_source_cutoff_for_each_head_maturity(tmp_path
     history.iter_training_rows = rows
     result = RunV1Training(
         lambda: history, tmp_path / "models", history_root=tmp_path / "history", sample_root=tmp_path / "samples",
-        settings=_settings(), sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture(),
+        settings=_settings(), sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture(),
     )
     assert result.status == "engineering_ready", result.failure_reasons
     assert requested and max(requested) == cutoff
@@ -495,7 +495,7 @@ def test_d25_scope_trains_and_publishes_only_the_v1_d25_head(tmp_path: Path) -> 
     strategies = (Strategy.D25,)
     result = RunV1Training(
         lambda: history, model_root, history_root=tmp_path / "history", sample_root=tmp_path / "samples",
-        settings=_settings(), sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture(),
+        settings=_settings(), sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture(),
         strategies=strategies,
     )
     assert result.status == "engineering_ready", result.failure_reasons
@@ -532,7 +532,7 @@ def test_failure_in_second_final_refit_preserves_the_complete_previous_pair(tmp_
     def run():
         return RunV1Training(
             _History, model_root, history_root=tmp_path / "history", sample_root=tmp_path / "samples",
-            settings=replace(_settings(), boosting_rounds=13), sqlite_policy=SqlitePolicyFixture(),
+            settings=replace(_settings(), boosting_rounds=13), sqlite_policy=SQLitePolicyFixture(),
             sample_settings=TrainingSampleSettingsFixture(),
         )
 
@@ -600,7 +600,7 @@ def test_training_samples_use_prior_completed_sessions_and_explicit_missing_labe
     splits = tuple(
         BuildLearnedRankDateSplit(history.dates, _settings(), maturity_sessions=maturity) for maturity in (1, 5)
     )
-    with closing(LearnedRankSampleIndex(tmp_path / "samples.sqlite3", sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())) as index:
+    with closing(LearnedRankSampleIndex(tmp_path / "samples.sqlite3", sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())) as index:
         counts = BuildLearnedRankSamples(
             history, (splits[0], splits[1]), index, history_sessions=_settings().history_sessions
         )
@@ -633,7 +633,7 @@ def test_v1_training_samples_reject_legacy_industry_without_relabelling(tmp_path
     plans = tuple(BuildLearnedRankDateSplit(history.dates, _settings(), maturity_sessions=value) for value in (1, 5))
     splits = (plans[0], plans[1])
     with closing(LearnedRankSampleIndex(
-        tmp_path / "samples.sqlite3", sqlite_policy=SqlitePolicyFixture(),
+        tmp_path / "samples.sqlite3", sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     )) as index:
         with pytest.raises(ValueError, match="learned_rank_industry_classification_invalid"):
@@ -658,7 +658,7 @@ def test_v1_missing_t1_keeps_d25_and_fixed_calendar_partitions(tmp_path: Path) -
                     row = replace(row, point=None, cell_status="unknown_missing")
                 yield row
 
-    with closing(LearnedRankSampleIndex(tmp_path / "samples.sqlite3", sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())) as index:
+    with closing(LearnedRankSampleIndex(tmp_path / "samples.sqlite3", sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())) as index:
         counts = BuildLearnedRankSamples(
             MissingHistory(), (splits[0], splits[1]), index, history_sessions=_settings().history_sessions
         )
@@ -705,7 +705,7 @@ def test_missing_required_initial_warmup_blocks_incomplete_diagnostic_dates_befo
         result = RunV1Training(
             lambda: history, tmp_path / "models", history_root=tmp_path / "history",
             sample_root=tmp_path / "samples", settings=settings,
-            sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture(),
+            sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture(),
         )
     except _ReachedFitting:
         pass
@@ -740,7 +740,7 @@ def _run_v1_without_fitting(tmp_path, monkeypatch, history, settings):
         result = RunV1Training(
             lambda: history, tmp_path / "models", history_root=tmp_path / "history",
             sample_root=tmp_path / "samples", settings=settings,
-            sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture(),
+            sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture(),
         )
     except _ReachedFitting:
         pass
@@ -820,7 +820,7 @@ def test_missing_d25_partition_fails_before_either_head_fit_and_reports_coverage
         tmp_path / "models",
         history_root=tmp_path / "history",
         sample_root=tmp_path / "samples",
-        settings=_settings(), sqlite_policy=SqlitePolicyFixture(),
+        settings=_settings(), sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     )
     assert result.status == "blocked"
@@ -847,7 +847,7 @@ def test_real_lightgbm_ridge_pair_trains_reloads_and_refuses_partial_or_tampered
     model_root = tmp_path / "models"
     sample_root = tmp_path / "samples"
     result = RunV1Training(
-        lambda: history, model_root, history_root=tmp_path / "history", sample_root=sample_root, settings=_settings(), sqlite_policy=SqlitePolicyFixture(),
+        lambda: history, model_root, history_root=tmp_path / "history", sample_root=sample_root, settings=_settings(), sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     )
     assert result.status == "engineering_ready", result.failure_reasons
@@ -904,7 +904,7 @@ def test_real_lightgbm_ridge_pair_trains_reloads_and_refuses_partial_or_tampered
         model_root,
         history_root=tmp_path / "history",
         sample_root=sample_root,
-        settings=replace(_settings(), minimum_training_rows=99999), sqlite_policy=SqlitePolicyFixture(),
+        settings=replace(_settings(), minimum_training_rows=99999), sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     )
     assert failed.status == "blocked" and {path.relative_to(profile_root): path.read_bytes() for path in paths} == before
@@ -916,7 +916,7 @@ def test_real_lightgbm_ridge_pair_trains_reloads_and_refuses_partial_or_tampered
             history_root=tmp_path / "history",
             sample_root=sample_root,
             settings=_settings(),
-            cancel_requested=lambda: True, sqlite_policy=SqlitePolicyFixture(),
+            cancel_requested=lambda: True, sqlite_policy=SQLitePolicyFixture(),
             sample_settings=TrainingSampleSettingsFixture(),
         )
     assert {path.relative_to(profile_root): path.read_bytes() for path in paths} == before
@@ -977,7 +977,7 @@ def test_v1_directory_publication_failure_preserves_previous_pair(
         model_root,
         history_root=tmp_path / "history",
         sample_root=tmp_path / "samples",
-        settings=_settings(), sqlite_policy=SqlitePolicyFixture(),
+        settings=_settings(), sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     )
     assert result.status == "engineering_ready", result.failure_reasons
@@ -1011,7 +1011,7 @@ def test_v1_directory_publication_failure_preserves_previous_pair(
         tmp_path / "other_models",
         history_root=tmp_path / "history",
         sample_root=sample_root,
-        settings=_settings(), sqlite_policy=SqlitePolicyFixture(),
+        settings=_settings(), sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     )
     assert blocked.status == "failed" and old_sample.read_bytes() == b"old"
@@ -1031,7 +1031,7 @@ def test_retraining_replaces_obsolete_contract_and_reports_actual_fit_and_public
             model_root,
             history_root=tmp_path / "history",
             sample_root=tmp_path / "samples",
-            settings=_settings(), sqlite_policy=SqlitePolicyFixture(),
+            settings=_settings(), sqlite_policy=SQLitePolicyFixture(),
             sample_settings=TrainingSampleSettingsFixture(),
         )
         assert old.status == "engineering_ready", old.failure_reasons
@@ -1050,7 +1050,7 @@ def test_retraining_replaces_obsolete_contract_and_reports_actual_fit_and_public
         history_root=tmp_path / "history",
         sample_root=tmp_path / "samples",
         settings=_settings(),
-        progress=Progress(), sqlite_policy=SqlitePolicyFixture(),
+        progress=Progress(), sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     )
     assert result.status == "engineering_ready", result.failure_reasons
@@ -1085,7 +1085,7 @@ def test_publication_recovers_damaged_owned_files_but_preserves_unknown_entries(
         model_root,
         history_root=tmp_path / "history",
         sample_root=tmp_path / "samples",
-        settings=_settings(), sqlite_policy=SqlitePolicyFixture(),
+        settings=_settings(), sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     )
     assert result.status == "engineering_ready", result.failure_reasons

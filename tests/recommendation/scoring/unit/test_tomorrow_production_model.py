@@ -8,7 +8,7 @@ from dataclasses import replace
 
 import pytest
 
-from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, profile_for
+from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, BuildTestProfile
 
 from tests.helpers.training.profiles.v3.profile import _publish_profile
 
@@ -320,13 +320,13 @@ def test_v3_heads_share_only_feature_computation_and_keep_prediction_caches_inde
     d25_predictor = _TrendPredictor()
     tomorrow_predictor = _TomorrowPredictor()
     d25 = BuildUtilityScorer(
-        profile_for(d25_predictor, Strategy.D25),
+        BuildTestProfile(d25_predictor, Strategy.D25),
         Strategy.D25,
         cost_policy=_COST_POLICY,
         shared_features=shared,
     )
     tomorrow = BuildUtilityScorer(
-        profile_for(tomorrow_predictor),
+        BuildTestProfile(tomorrow_predictor),
         Strategy.TOMORROW,
         cost_policy=_COST_POLICY,
         shared_features=shared,
@@ -795,7 +795,7 @@ def test_industry_batches_check_deadlines_and_keep_the_last_valid_batch(
     predictor = _BatchPredictor()
     predictor.profile_id = profile_id
     service = BuildUtilityScorer(
-        profile_for(predictor), Strategy.TOMORROW, cost_policy=_COST_POLICY, monotonic=lambda: clock[0]
+        BuildTestProfile(predictor), Strategy.TOMORROW, cost_policy=_COST_POLICY, monotonic=lambda: clock[0]
     )
     features = tuple(
         replace(
@@ -904,7 +904,7 @@ def test_model_status_reads_last_complete_head_snapshots_while_prediction_is_blo
 
     predictor = BlockingPredictor()
     service = BuildUtilityScorer(
-        profile_for(predictor, strategy),
+        BuildTestProfile(predictor, strategy),
         strategy,
         cost_policy=_COST_POLICY,
         monotonic=lambda: elapsed[0],

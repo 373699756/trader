@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
-from trader.infra.sqlite_publication import PublishSqliteFile, VerifiedSqlitePublication, VerifySqliteFile
-from trader.infra.sqlite_verification_cache import SqliteVerificationCache
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_publication import PublishSQLiteFile, VerifiedSQLitePublication, VerifySQLiteFile
+from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
 from trader.download.domain.download_failure import DownloadFailureConfiguration, DownloadFailureRecord
 from trader.download.infra.download_failure_diagnostics import FAILURE_DIAGNOSTICS_SQL, WriteDownloadFailure
 
@@ -28,7 +28,7 @@ from trader.download.domain.qfq_window import QfqWindowConfiguration, QfqWindowS
 from trader.download.domain.qfq_planning import QfqNonTradingFact, QfqPlanningSnapshot, QfqPlanningState
 from trader.download.infra.qfq_nontrading import ReadNonTradingFacts, ReplaceNonTradingFacts
 from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewRequestBudget
-from trader.download.infra.qfq_review_guard import GuardQfqReviewSqlite
+from trader.download.infra.qfq_review_guard import GuardQfqReviewSQLite
 from trader.download.infra.history_sqlite_read_connection import WatchHistoryRead
 from trader.download.infra.price_columns import (
     PRICE_COLUMNS,
@@ -40,13 +40,13 @@ from trader.download.infra.price_columns import (
 )
 from trader.infra.sqlite_codec import DecodeDate, DecodeHash, EncodeDate, EncodeHash
 from trader.infra.sqlite_connection import (
-    EnsureSqliteSchema,
-    HasSqliteSchema,
-    OpenSqliteConnection,
-    SqliteConnection,
-    SqliteConnectionOptions,
-    SqliteSchema,
-    SqliteTransaction,
+    EnsureSQLiteSchema,
+    HasSQLiteSchema,
+    OpenSQLiteConnection,
+    SQLiteConnection,
+    SQLiteConnectionOptions,
+    SQLiteSchema,
+    SQLiteTransaction,
 )
 
 _Rows: TypeAlias = tuple[tuple[int, PriceValues], ...]
@@ -68,7 +68,7 @@ _REPAIR_SQL = (
     "kind TEXT NOT NULL CHECK(kind IN ('confirmed','inferred')),"
     "checked_on INTEGER NOT NULL,source TEXT NOT NULL,PRIMARY KEY(code,trade_date)) WITHOUT ROWID",
 )
-_SCHEMA = SqliteSchema(
+_SCHEMA = SQLiteSchema(
     statements=(
         f"CREATE TABLE daily_price(code TEXT NOT NULL, trade_date INTEGER NOT NULL, {PRICE_WINDOW_SQL}, PRIMARY KEY(code,trade_date)) WITHOUT ROWID",
         "CREATE TABLE window_binding(profile TEXT NOT NULL, code TEXT NOT NULL, content_hash BLOB NOT NULL CHECK(length(content_hash)=32), "
@@ -107,31 +107,31 @@ def _digest(rows: _Rows) -> str:
 class SQLiteQfqWindowCache:
     """Profile view; construction and absent reads have no filesystem side effects."""
 
-    def __init__(self, path: Path, profile: Literal["v2", "v3"], *, sqlite_policy: SqliteIoPolicy, verification_cache: SqliteVerificationCache | None = None) -> None:
+    def __init__(self, path: Path, profile: Literal["v2", "v3"], *, sqlite_policy: SQLiteIoPolicy, verification_cache: SQLiteVerificationCache | None = None) -> None:
         self._sqlite_policy = sqlite_policy
         self._verification_cache = verification_cache
         if profile not in ("v2", "v3"):
             raise ValueError("qfq_profile_invalid")
         self.path = path
         self.profile = profile
-        self._file_verification: VerifiedSqlitePublication | None = None
+        self._file_verification: VerifiedSQLitePublication | None = None
         self._publication_depth = 0
         self._file_dirty = False
 
-    def _connection(self, *, write: bool = False, review_budget: PriceReviewRequestBudget | None = None) -> SqliteConnection:
+    def _connection(self, *, write: bool = False, review_budget: PriceReviewRequestBudget | None = None) -> SQLiteConnection:
         policy = self._sqlite_policy
         if review_budget is not None:
             review_budget.check_deadline()
-            # OpenSqliteConnection takes the effective timeout from the policy,
-            # overriding SqliteConnectionOptions. Keep ordinary I/O unchanged.
+            # OpenSQLiteConnection takes the effective timeout from the policy,
+            # overriding SQLiteConnectionOptions. Keep ordinary I/O unchanged.
             policy = replace(policy, connection_timeout_seconds=0.001)
         if self.path.is_symlink() or self.path.is_dir():
             raise RuntimeError("qfq_path_unsafe")
         if write:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-        connection = OpenSqliteConnection(
+        connection = OpenSQLiteConnection(
             self.path,
-            SqliteConnectionOptions(
+            SQLiteConnectionOptions(
                 read_only=not write,
                 journal_mode="WAL" if write else None,
                 timeout_seconds=0.001 if review_budget is not None else 5.0,
@@ -146,14 +146,14 @@ class SQLiteQfqWindowCache:
         return connection
 
     @contextmanager
-    def _read_connection(self, *, review_budget: PriceReviewRequestBudget | None = None) -> Iterator[SqliteConnection | None]:
+    def _read_connection(self, *, review_budget: PriceReviewRequestBudget | None = None) -> Iterator[SQLiteConnection | None]:
         if not self.path.exists():
             yield None
             return
-        with closing(self._connection(review_budget=review_budget)) as connection, GuardQfqReviewSqlite(connection, review_budget):
+        with closing(self._connection(review_budget=review_budget)) as connection, GuardQfqReviewSQLite(connection, review_budget):
             # A rolled-back first publication has no schema or visible windows.
             # Populated incompatible databases require a fresh download.
-            if not HasSqliteSchema(connection, _SCHEMA, exact=True):
+            if not HasSQLiteSchema(connection, _SCHEMA, exact=True):
                 yield None
                 return
             if self._publication_depth == 0:
@@ -161,14 +161,14 @@ class SQLiteQfqWindowCache:
             yield connection
 
     @contextmanager
-    def _write_connection(self, *, review_budget: PriceReviewRequestBudget | None = None) -> Iterator[SqliteConnection]:
+    def _write_connection(self, *, review_budget: PriceReviewRequestBudget | None = None) -> Iterator[SQLiteConnection]:
         if review_budget is not None:
             review_budget.check_deadline()
         if self._publication_depth == 0 and self.path.is_file():
             self.verify_integrity()
-        with closing(self._connection(write=True, review_budget=review_budget)) as connection, SqliteTransaction(connection, immediate=True):
-            with GuardQfqReviewSqlite(connection, review_budget):
-                EnsureSqliteSchema(connection, _SCHEMA, allow_create=True, exact=True)
+        with closing(self._connection(write=True, review_budget=review_budget)) as connection, SQLiteTransaction(connection, immediate=True):
+            with GuardQfqReviewSQLite(connection, review_budget):
+                EnsureSQLiteSchema(connection, _SCHEMA, allow_create=True, exact=True)
                 yield connection
         self._mark_publication()
 
@@ -196,7 +196,7 @@ class SQLiteQfqWindowCache:
         if self._publication_depth == 0:
             self.publish_file()
 
-    def RecordDownloadFailure(self, record: DownloadFailureRecord, *, configuration: DownloadFailureConfiguration) -> None:
+    def record_download_failure(self, record: DownloadFailureRecord, *, configuration: DownloadFailureConfiguration) -> None:
         with self._write_connection() as connection:
             WriteDownloadFailure(connection, record, configuration)
 
@@ -271,9 +271,9 @@ class SQLiteQfqWindowCache:
         if self.path.is_file():
             if not Path(f"{self.path}.sha256").is_file():
                 with closing(self._connection()) as connection:
-                    if not HasSqliteSchema(connection, _SCHEMA, exact=True):
+                    if not HasSQLiteSchema(connection, _SCHEMA, exact=True):
                         return
-            self._file_verification = VerifySqliteFile(
+            self._file_verification = VerifySQLiteFile(
                 self.path,
                 sqlite_policy=self._sqlite_policy,
                 previous=self._file_verification,
@@ -282,7 +282,7 @@ class SQLiteQfqWindowCache:
 
     def publish_file(self) -> None:
         if self.path.is_file():
-            PublishSqliteFile(self.path, sqlite_policy=self._sqlite_policy, verification_cache=self._verification_cache)
+            PublishSQLiteFile(self.path, sqlite_policy=self._sqlite_policy, verification_cache=self._verification_cache)
             self._file_verification = None
             self._file_dirty = False
 
@@ -309,7 +309,7 @@ class SQLiteQfqWindowCache:
                 is not None
             )
 
-    def _session_limit(self, connection: SqliteConnection) -> int:
+    def _session_limit(self, connection: SQLiteConnection) -> int:
         value = connection.run(
             "SELECT COUNT(*) FROM window_calendar WHERE profile=?", (self.profile,)
         ).require_one()[0]
@@ -317,7 +317,7 @@ class SQLiteQfqWindowCache:
             raise RuntimeError("qfq_calendar_missing")
         return value
 
-    def _batch_rows(self, connection: SqliteConnection, codes: tuple[str, ...]) -> tuple[tuple[str, _Rows], ...]:
+    def _batch_rows(self, connection: SQLiteConnection, codes: tuple[str, ...]) -> tuple[tuple[str, _Rows], ...]:
         placeholders = ",".join("?" for _ in codes)
         identities = {
             str(code): DecodeHash(digest)
@@ -361,7 +361,7 @@ class SQLiteQfqWindowCache:
                     if review_budget is not None:
                         review_budget.check_deadline()
                     batch = requested[start : start + 32]
-                    with SqliteTransaction(connection):
+                    with SQLiteTransaction(connection):
                         raw_rows = self._batch_rows(connection, batch)
                     result.extend(
                         PublishedHistoryWindow(
@@ -405,7 +405,7 @@ class SQLiteQfqWindowCache:
                     states.append(QfqWindowState(code, source, (), False, None, None))
         return QfqWindowSnapshot(tuple(states))
 
-    def _inspect_windows_batched(self, connection: SqliteConnection, allowed_codes: frozenset[str]) -> QfqWindowSnapshot:
+    def _inspect_windows_batched(self, connection: SQLiteConnection, allowed_codes: frozenset[str]) -> QfqWindowSnapshot:
         states: list[QfqWindowState] = []
         session_limit: int | None = None
         codes = tuple(sorted(allowed_codes))
@@ -447,7 +447,7 @@ class SQLiteQfqWindowCache:
         with self._read_connection() as connection:
             if connection is None:
                 return QfqPlanningSnapshot(QfqWindowSnapshot(()), ())
-            with SqliteTransaction(connection):
+            with SQLiteTransaction(connection):
                 if windows is None:
                     windows = self._inspect_windows_batched(connection, allowed_codes)
                 return QfqPlanningSnapshot(windows, self._planning_metadata(connection, tuple(state.code for state in windows.states)))
@@ -458,12 +458,12 @@ class SQLiteQfqWindowCache:
             with self._read_connection(review_budget=review_budget) as connection:
                 if connection is None:
                     return ()
-                with SqliteTransaction(connection):
+                with SQLiteTransaction(connection):
                     return self._planning_metadata(connection, tuple(sorted(allowed_codes)), review_budget=review_budget)
         except sqlite3.Error as exc:
             raise RuntimeError("qfq_price_review_read_failed") from exc
 
-    def _planning_metadata(self, connection: SqliteConnection, codes: tuple[str, ...], *, review_budget: PriceReviewRequestBudget | None = None) -> tuple[QfqPlanningState, ...]:
+    def _planning_metadata(self, connection: SQLiteConnection, codes: tuple[str, ...], *, review_budget: PriceReviewRequestBudget | None = None) -> tuple[QfqPlanningState, ...]:
         metadata: list[QfqPlanningState] = []
         facts: dict[str, list[QfqNonTradingFact]] = {}
         for fact in ReadNonTradingFacts(connection, codes, review_budget=review_budget):
@@ -528,7 +528,7 @@ class SQLiteQfqWindowCache:
         with self._read_connection() as connection:
             if connection is None:
                 return (), 0
-            with SqliteTransaction(connection):
+            with SQLiteTransaction(connection):
                 for cache in (self, peer):
                     desired = tuple(
                         row[0] for row in connection.run(
@@ -565,7 +565,7 @@ class SQLiteQfqWindowCache:
         with self._read_connection() as connection:
             if connection is None:
                 return False
-            with SqliteTransaction(connection):
+            with SQLiteTransaction(connection):
                 # File verification owns persisted content integrity. Compare the
                 # incoming windows to their committed identities without rereading prices.
                 for cache in (self, peer):
@@ -781,12 +781,12 @@ class SQLiteQfqWindowCache:
             with self._read_connection() as connection:
                 if connection is None:
                     return None
-                with SqliteTransaction(connection):
+                with SQLiteTransaction(connection):
                     return self._calculate_manifest(connection)
         except (sqlite3.Error, OSError, ValueError) as exc:
             raise RuntimeError("qfq_manifest_unavailable") from exc
 
-    def _calculate_manifest(self, connection: SqliteConnection) -> PublishedHistoryManifest | None:
+    def _calculate_manifest(self, connection: SQLiteConnection) -> PublishedHistoryManifest | None:
         identities = tuple(
             (row[0], DecodeHash(row[1]), row[2], DecodeDate(row[3]).isoformat(), DecodeDate(row[4]).isoformat())
             for row in connection.run(
@@ -817,7 +817,7 @@ class SQLiteQfqWindowCache:
             digest, 1, calendar[-1], calendar, tuple(row[0] for row in identities), publication_id
         )
 
-    def _publish_identity(self, connection: SqliteConnection) -> None:
+    def _publish_identity(self, connection: SQLiteConnection) -> None:
         if connection.run(
             "SELECT 1 FROM window_binding WHERE profile=? AND code IN "
             "(SELECT code FROM window_population WHERE profile=?) LIMIT 1", (self.profile, self.profile),
@@ -829,7 +829,7 @@ class SQLiteQfqWindowCache:
                 (self.profile, uuid4().hex),
             )
 
-    def _publication_id(self, connection: SqliteConnection) -> str | None:
+    def _publication_id(self, connection: SQLiteConnection) -> str | None:
         row = connection.run(
             "SELECT publication_id FROM window_publication WHERE profile=?", (self.profile,)
         ).fetchone()
@@ -844,7 +844,7 @@ class SQLiteQfqWindowCache:
             raise RuntimeError("qfq_publication_identity_invalid")
         return identity
 
-    def _require_publication(self, connection: SqliteConnection, manifest: PublishedHistoryManifest) -> None:
+    def _require_publication(self, connection: SQLiteConnection, manifest: PublishedHistoryManifest) -> None:
         identity = self._publication_id(connection)
         if identity is None or identity != manifest.publication_id:
             raise RuntimeError("qfq_publication_changed")
@@ -928,7 +928,7 @@ class SQLiteQfqWindowCache:
                     for start in range(0, len(requested), 32):
                         if check is not None:
                             check()
-                        with SqliteTransaction(connection):
+                        with SQLiteTransaction(connection):
                             rows = self._batch_rows(connection, requested[start : start + 32])
                         windows.extend(
                             PublishedHistoryWindow(

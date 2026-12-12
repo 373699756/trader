@@ -19,7 +19,7 @@ from trader.download.domain.company_sync import CompanySyncRoundScope
 from trader.download.infra.company_facts_index import CompanyPublicationIdentity
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
 from trader.download.infra.company_financial_observations import ReadRoundLatestCompanyFinancialObservations
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 from trader.recommendation.domain.market.research import FinancialReportIsFresh, ProjectCompanyFinancialReport
 from trader.recommendation.domain.scoring.company import CompanyScoringPolicy
 
@@ -150,7 +150,7 @@ def _scoring(item: CompanyFinancialScoringObservation | None) -> dict[str, objec
 
 
 def BuildStockFieldReport(
-    request: StockFieldReport, sources: SqliteConnection, reader: SQLiteCompanyEvidenceReader, *, scope: CompanySyncRoundScope,
+    request: StockFieldReport, sources: SQLiteConnection, reader: SQLiteCompanyEvidenceReader, *, scope: CompanySyncRoundScope,
     round_id: str, financial_scope: str, publication: CompanyPublicationIdentity, maximum_age_days: int,
     cancelled: Callable[[], bool], source_pages: dict[str, object], source_windows: dict[str, object],
 ) -> dict[str, object]:

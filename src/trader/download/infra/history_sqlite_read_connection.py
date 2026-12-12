@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import os
 import sqlite3
@@ -11,8 +11,8 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from trader.download.infra.history_sqlite_activity import HistorySqliteActivity
-from trader.infra.sqlite_connection import OpenSqliteConnection, SqliteConnection, SqliteConnectionOptions
+from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
+from trader.infra.sqlite_connection import OpenSQLiteConnection, SQLiteConnection, SQLiteConnectionOptions
 
 # SQLite primary result codes are stable across supported Python versions.
 _RETRYABLE_PRIMARY_CODES = frozenset({5, 6})  # SQLITE_BUSY, SQLITE_LOCKED
@@ -52,15 +52,15 @@ def OpenHistoryPriceReader(
     *,
     statement_trace: Callable[[str], None] | None,
     mmap_bytes: int,
-    activity: HistorySqliteActivity | None, sqlite_policy: SqliteIoPolicy,
+    activity: HistorySQLiteActivity | None, sqlite_policy: SQLiteIoPolicy,
     retry_locks: bool = True,
-) -> SqliteConnection:
+) -> SQLiteConnection:
     """Retry only SQLite lock contention; always close a failed connection."""
     for attempt in range(3 if retry_locks else 1):
         try:
-            return OpenSqliteConnection(
+            return OpenSQLiteConnection(
                 path,
-                SqliteConnectionOptions(
+                SQLiteConnectionOptions(
                     read_only=True, foreign_keys=True, cache_kib=8192, mmap_bytes=mmap_bytes, temp_mode="FILE"
                 ),
                 statement_trace=statement_trace, sqlite_policy=sqlite_policy,
@@ -75,7 +75,7 @@ def OpenHistoryPriceReader(
 
 
 @contextmanager
-def WatchHistoryRead(connection: SqliteConnection, check: Callable[[], None] | None) -> Iterator[None]:
+def WatchHistoryRead(connection: SQLiteConnection, check: Callable[[], None] | None) -> Iterator[None]:
     """Interrupt SQLite work and propagate the caller's bounded-read failure."""
     if check is None:
         yield

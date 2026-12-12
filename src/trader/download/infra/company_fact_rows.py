@@ -48,7 +48,7 @@ from trader.download.infra.company_facts_protocol import (
     EncodeCompanyTime,
     RequireCompanyTime,
 )
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 COMPANY_FACT_COLUMNS = (
     "code",
@@ -78,7 +78,7 @@ COMPANY_FACT_COLUMNS = (
 )
 
 
-def WriteCompanyFactRows(connection: SqliteConnection, facts: CompanyFacts, sources: Mapping[str, str]) -> None:
+def WriteCompanyFactRows(connection: SQLiteConnection, facts: CompanyFacts, sources: Mapping[str, str]) -> None:
     """Replace one issuer inside the caller's publication transaction."""
     f = facts.financial
     values = (
@@ -273,7 +273,7 @@ class CompanyFactRowCache:
 
 
 def ReadCompanyFactRows(
-    connection: SqliteConnection, codes: Sequence[str], *, row_cache: CompanyFactRowCache | None = None,
+    connection: SQLiteConnection, codes: Sequence[str], *, row_cache: CompanyFactRowCache | None = None,
 ) -> tuple[CompanyFacts, ...]:
     """Decode each batch with a fixed number of queries, including all child rows."""
     if not codes:

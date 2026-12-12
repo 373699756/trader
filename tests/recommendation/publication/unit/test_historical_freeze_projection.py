@@ -11,9 +11,9 @@ import pytest
 
 from tests.helpers.recommendation.publication.freeze_records import BuildCommittedRecord
 from tests.helpers.recommendation.publication.freeze_identity import BuildFreezePipeline
-from tests.helpers.shared.configuration import SqlitePolicyFixture
-from trader.infra.sqlite_connection import SqliteSession
-from trader.infra.sqlite_connection import SqliteConnectionOptions
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from trader.infra.sqlite_connection import SQLiteSession
+from trader.infra.sqlite_connection import SQLiteConnectionOptions
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.web import CreateApp
 from trader.http_api.route_services import UnifiedWebServices
@@ -65,14 +65,14 @@ def test_original_writer_bytes_hashes_and_missing_fields_are_not_rebuilt():
 
 
 def test_settlement_scans_past_original_writer_bytes_on_every_pass(tmp_path, caplog):
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     path = tmp_path / "freeze.sqlite3"
     freezes = SQLiteFreezeRecords(path, sqlite_policy=policy)
     freezes.initialize()
     saved = _saved()
     original = base64.b64decode(saved["record_base64"])
     historical = HistoricalRecordFromBytes(original)
-    with SqliteSession(path, sqlite_policy=policy) as connection:
+    with SQLiteSession(path, sqlite_policy=policy) as connection:
         connection.run(next(line for line in saved["freeze_sql_dump"].splitlines()
                             if line.startswith('INSERT INTO "freeze_record"')))
     template = BuildCommittedRecord()
@@ -94,7 +94,7 @@ def test_settlement_scans_past_original_writer_bytes_on_every_pass(tmp_path, cap
         freezes.load(Strategy.TOMORROW, historical.trade_date)
     assert freezes.load_history(Strategy.TOMORROW, historical.trade_date).record_bytes == original
 
-    with SqliteSession(path, sqlite_policy=policy) as connection:
+    with SQLiteSession(path, sqlite_policy=policy) as connection:
         connection.run("DROP TABLE freeze_record")
     with pytest.raises(FreezeRecordUnavailableError):
         index.pending_tomorrow_targets(limit=10)
@@ -103,11 +103,11 @@ def test_settlement_scans_past_original_writer_bytes_on_every_pass(tmp_path, cap
 def test_old_file_is_read_only_and_current_writer_refuses_before_mutation(tmp_path):
     saved = _saved()
     path = tmp_path / "history.sqlite3"
-    with SqliteSession(path, sqlite_policy=SqlitePolicyFixture()) as connection:
+    with SQLiteSession(path, sqlite_policy=SQLitePolicyFixture()) as connection:
         for statement in saved["freeze_sql_dump"].splitlines():
             connection.run(statement)
     before = path.read_bytes()
-    reader = SQLiteFreezeRecords(path, sqlite_policy=SqlitePolicyFixture())
+    reader = SQLiteFreezeRecords(path, sqlite_policy=SQLitePolicyFixture())
     projection = reader.load_history(Strategy.TOMORROW, date(2026, 8, 11))
     assert projection is not None and projection.record_bytes == base64.b64decode(saved["record_base64"])
     assert reader.list_dates(Strategy.TOMORROW) == (date(2026, 8, 11),)
@@ -133,7 +133,7 @@ def test_current_bytes_are_strict_and_history_cannot_be_committed(tmp_path):
     raw = json.loads(payload)
     assert "schema_version" not in raw and "schema_version" not in raw["freeze"] and "fusion_version" not in raw["freeze"]
     historical = HistoricalRecordFromBytes(payload)
-    target = SQLiteFreezeRecords(tmp_path / "current.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    target = SQLiteFreezeRecords(tmp_path / "current.sqlite3", sqlite_policy=SQLitePolicyFixture())
     target.initialize()
     with pytest.raises(ValueError, match="history"):
         target.commit(historical)
@@ -182,11 +182,11 @@ def test_current_payload_cannot_omit_saved_empty_fields_while_retaining_its_comp
 def test_real_history_get_preserves_missing_statistics_as_unknown(tmp_path):
     saved = _saved()
     path = tmp_path / "history.sqlite3"
-    with SqliteSession(path, sqlite_policy=SqlitePolicyFixture()) as connection:
+    with SQLiteSession(path, sqlite_policy=SQLitePolicyFixture()) as connection:
         for statement in saved["freeze_sql_dump"].splitlines():
             connection.run(statement)
     before = path.read_bytes()
-    history = SQLiteFreezeRecords(path, sqlite_policy=SqlitePolicyFixture())
+    history = SQLiteFreezeRecords(path, sqlite_policy=SQLitePolicyFixture())
     historical = HistoricalRecordFromBytes(base64.b64decode(saved["record_base64"]))
 
     class Clock:
@@ -261,7 +261,7 @@ def test_fixed_slope_and_weak_validation_follow_ranked_seats_into_formal_history
     restarted = UnifiedFreezeIndex()
     assert restarted.restore_formal(saved)
     assert restarted.model_adopted_at(Strategy.D25, model.model_hash) == at
-    history = SQLiteFreezeRecords(tmp_path / "history.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    history = SQLiteFreezeRecords(tmp_path / "history.sqlite3", sqlite_policy=SQLitePolicyFixture())
     history.initialize()
     history.commit(saved)
 
@@ -285,16 +285,16 @@ def test_fixed_slope_and_weak_validation_follow_ranked_seats_into_formal_history
 def test_historical_row_identity_mismatch_is_rejected_without_quarantine(tmp_path):
     saved = _saved()
     path = tmp_path / "history.sqlite3"
-    with SqliteSession(path, sqlite_policy=SqlitePolicyFixture()) as connection:
+    with SQLiteSession(path, sqlite_policy=SQLitePolicyFixture()) as connection:
         for statement in saved["freeze_sql_dump"].splitlines():
             connection.run(statement)
         connection.run("UPDATE freeze_record SET freeze_id='mismatched_original_index'")
     before = path.read_bytes()
-    reader = SQLiteFreezeRecords(path, sqlite_policy=SqlitePolicyFixture())
+    reader = SQLiteFreezeRecords(path, sqlite_policy=SQLitePolicyFixture())
     with pytest.raises(FreezeRecordUnavailableError, match="identity mismatch"):
         reader.load_history(Strategy.TOMORROW, date(2026, 8, 11))
     assert path.read_bytes() == before
-    with SqliteSession(path, SqliteConnectionOptions(read_only=True), sqlite_policy=SqlitePolicyFixture()) as connection:
+    with SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=SQLitePolicyFixture()) as connection:
         row = connection.run("SELECT status,record_bytes FROM freeze_record").require_one()
         assert row[0] == "committed" and row[1] == base64.b64decode(saved["record_base64"])
 
@@ -319,5 +319,5 @@ def test_original_missing_research_population_stays_unrecorded_and_unwritable(tm
     assert audit.input_observed_at is None and audit.point_in_time_population is None
     assert audit.point_in_time_population_hash is None and not HasCompleteResearchEvidence(audit)
     with pytest.raises(ValueError, match="read-only"):
-        SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SqlitePolicyFixture()).record(historical)
+        SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture()).record(historical)
     assert not tuple(tmp_path.iterdir())

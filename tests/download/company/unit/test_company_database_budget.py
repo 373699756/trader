@@ -14,8 +14,8 @@ from scripts.core import execution
 from scripts.core.cli import Main as ToolMain
 from scripts.download.company import company_publication_audit, company_query_audit, company_resume
 from tests.helpers.download.company import company_evidence as fixtures
-from tests.helpers.shared.configuration import SqlitePolicyFixture
-from trader.infra.sqlite_connection import SqliteConnection, SqliteSession
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteSession
 
 
 class _Clock:
@@ -40,24 +40,24 @@ def _budget_failure(monkeypatch, *, inventory=False):
 
     monkeypatch.setattr(company_query_audit, "_audit_company_database", interrupted)
     return company_query_audit.AuditCompanyDatabase(
-        Path("unused.sqlite3"), now=fixtures.NOW, budget_seconds=30, sqlite_policy=SqlitePolicyFixture(),
+        Path("unused.sqlite3"), now=fixtures.NOW, budget_seconds=30, sqlite_policy=SQLitePolicyFixture(),
     )
 
 
 def test_real_sqlite_progress_interrupt_during_dbstat_produces_a_failed_budget_report(tmp_path, monkeypatch):
     clock = _Clock()
     attempted = []
-    original_run = SqliteConnection.run
+    original_run = SQLiteConnection.run
     monkeypatch.setattr(company_query_audit.time, "monotonic", clock)
 
     @contextmanager
     def memory_session(path, options, *, cancel_requested, sqlite_policy):
         assert options.read_only
-        with SqliteSession(":memory:", cancel_requested=cancel_requested, sqlite_policy=sqlite_policy) as connection:
+        with SQLiteSession(":memory:", cancel_requested=cancel_requested, sqlite_policy=sqlite_policy) as connection:
             from trader.download.infra.company_source_schema import COMPANY_SOURCE_SCHEMA
-            from trader.infra.sqlite_connection import EnsureSqliteSchema
+            from trader.infra.sqlite_connection import EnsureSQLiteSchema
 
-            EnsureSqliteSchema(connection, COMPANY_SOURCE_SCHEMA, allow_create=True, exact=True)
+            EnsureSQLiteSchema(connection, COMPANY_SOURCE_SCHEMA, allow_create=True, exact=True)
             yield connection
 
     def run(connection, sql, parameters=()):
@@ -71,10 +71,10 @@ def test_real_sqlite_progress_interrupt_during_dbstat_produces_a_failed_budget_r
             ))
         return original_run(connection, sql, parameters)
 
-    monkeypatch.setattr(company_query_audit, "SqliteSession", memory_session)
-    monkeypatch.setattr(SqliteConnection, "run", run)
+    monkeypatch.setattr(company_query_audit, "SQLiteSession", memory_session)
+    monkeypatch.setattr(SQLiteConnection, "run", run)
     result = company_query_audit.AuditCompanyDatabase(
-        tmp_path / "not-opened.sqlite3", now=fixtures.NOW, budget_seconds=30, sqlite_policy=SqlitePolicyFixture(),
+        tmp_path / "not-opened.sqlite3", now=fixtures.NOW, budget_seconds=30, sqlite_policy=SQLitePolicyFixture(),
     )
     assert len(attempted) == 1
     assert result["status"] == "failed"
@@ -114,7 +114,7 @@ def test_unproven_interrupt_and_other_sqlite_errors_keep_their_original_cause(
     monkeypatch.setattr(company_query_audit, "_audit_company_database", failed)
     with pytest.raises(sqlite3.OperationalError) as captured:
         company_query_audit.AuditCompanyDatabase(
-            Path("unused.sqlite3"), now=fixtures.NOW, budget_seconds=30, sqlite_policy=SqlitePolicyFixture(),
+            Path("unused.sqlite3"), now=fixtures.NOW, budget_seconds=30, sqlite_policy=SQLitePolicyFixture(),
         )
     assert captured.value is error and captured.value.__cause__ is cause
 
@@ -134,7 +134,7 @@ def test_unrelated_timeout_keeps_its_identity_and_cause_even_after_deadline_canc
     monkeypatch.setattr(company_query_audit, "_audit_company_database", failed)
     with pytest.raises(TimeoutError) as captured:
         company_query_audit.AuditCompanyDatabase(
-            Path("unused.sqlite3"), now=fixtures.NOW, budget_seconds=30, sqlite_policy=SqlitePolicyFixture(),
+            Path("unused.sqlite3"), now=fixtures.NOW, budget_seconds=30, sqlite_policy=SQLitePolicyFixture(),
         )
     assert captured.value is error and captured.value.__cause__ is cause
 
@@ -142,7 +142,7 @@ def test_unrelated_timeout_keeps_its_identity_and_cause_even_after_deadline_canc
 def test_publication_registers_the_same_caller_budget_for_both_snapshots(tmp_path, monkeypatch):
     index = fixtures.BuildCompanyEvidence(tmp_path)
     registered = []
-    original_session = company_publication_audit.SqliteSession
+    original_session = company_publication_audit.SQLiteSession
 
     def cancel_requested():
         return False
@@ -153,10 +153,10 @@ def test_publication_registers_the_same_caller_budget_for_both_snapshots(tmp_pat
         with original_session(path, options, cancel_requested=cancel_requested, sqlite_policy=sqlite_policy) as connection:
             yield connection
 
-    monkeypatch.setattr(company_publication_audit, "SqliteSession", session)
+    monkeypatch.setattr(company_publication_audit, "SQLiteSession", session)
     company_publication_audit.AuditCompanyPublication(
         index.path, index.facts_path, now=fixtures.NOW, deadline=time.monotonic() + 10,
-        sqlite_policy=SqlitePolicyFixture(), cancel_requested=cancel_requested,
+        sqlite_policy=SQLitePolicyFixture(), cancel_requested=cancel_requested,
     )
     assert registered == [cancel_requested, cancel_requested]
 

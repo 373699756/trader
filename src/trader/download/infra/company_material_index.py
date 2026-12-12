@@ -51,8 +51,8 @@ from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.download.infra.company_sync_inputs import CompanyRecoveredInput, RecordRecoveredCompanyInput
 from trader.download.infra.download_failure_diagnostics import WriteDownloadFailure
 from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.infra.sqlite_connection import EnsureSqliteSchema, SqliteConnection, SqliteConnectionOptions, SqliteSchema, SqliteSession, SqliteTransaction
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteConnection, SQLiteConnectionOptions, SQLiteSchema, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
 class SQLiteCompanyMaterialIndex:
@@ -63,7 +63,7 @@ class SQLiteCompanyMaterialIndex:
         facts: SQLiteCompanyFactsIndex,
         documents: CompanyDocumentFiles,
         event_policy: CompanyEventPolicy,
-        sqlite_policy: SqliteIoPolicy,
+        sqlite_policy: SQLiteIoPolicy,
         raw_files: CompanyRawFiles | None = None,
         cancel_requested: Callable[[], bool] | None = None,
         io_budget: CompanySyncIoBudget | None = None,
@@ -80,11 +80,11 @@ class SQLiteCompanyMaterialIndex:
         """Count the frozen population's registered single-issuer notices awaiting analysis."""
         window = ((cutoff.date() - timedelta(days=365)).isoformat(), cutoff.isoformat())
         total = 0
-        with self._session(self.path, SqliteConnectionOptions(read_only=True),
-            sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection):
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True),
+            sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
             if codes and self.facts_path.is_file():
-                with self._session(self.facts_path, SqliteConnectionOptions(read_only=True),
-                    sqlite_policy=self._sqlite_policy) as formal, SqliteTransaction(formal):
+                with self._session(self.facts_path, SQLiteConnectionOptions(read_only=True),
+                    sqlite_policy=self._sqlite_policy) as formal, SQLiteTransaction(formal):
                     unused = ReadUnusedCompanyFinancialInputs(connection, formal, codes, cutoff,
                         self._facts.extraction_hash, cancel_requested=self._cancel_requested)
                 if unused:
@@ -106,24 +106,24 @@ class SQLiteCompanyMaterialIndex:
         return total
 
     @contextmanager
-    def _session(self, path: Path, options: SqliteConnectionOptions | None = None, *,
-        sqlite_policy: SqliteIoPolicy, cancel_requested: Callable[[], bool] | None = None) -> Iterator[SqliteConnection]:
-        actual_options = SqliteConnectionOptions() if options is None else options
+    def _session(self, path: Path, options: SQLiteConnectionOptions | None = None, *,
+        sqlite_policy: SQLiteIoPolicy, cancel_requested: Callable[[], bool] | None = None) -> Iterator[SQLiteConnection]:
+        actual_options = SQLiteConnectionOptions() if options is None else options
         if self._io_budget is not None:
             with self._io_budget.session(path, actual_options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as connection:
                 yield connection
         else:
-            with SqliteSession(path, actual_options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as connection:
+            with SQLiteSession(path, actual_options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as connection:
                 yield connection
 
     def initialize(self) -> None:
         self._check_cancelled()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as connection:
-            EnsureSqliteSchema(connection, COMPANY_SOURCE_SCHEMA, allow_create=True, exact=True)
+            EnsureSQLiteSchema(connection, COMPANY_SOURCE_SCHEMA, allow_create=True, exact=True)
             if connection.run("PRAGMA journal_mode=WAL").require_one()[0] != "wal":
                 raise RuntimeError("company_material_journal_unavailable")
-            with SqliteTransaction(connection, immediate=True):
+            with SQLiteTransaction(connection, immediate=True):
                 ActivateDisclosureQueryPolicy(connection)
                 PrepareCompanyPipelineQueries(connection)
 
@@ -133,8 +133,8 @@ class SQLiteCompanyMaterialIndex:
 
     def validate_existing(self) -> None:
         if self.path.exists():
-            with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
-                EnsureSqliteSchema(connection, COMPANY_SOURCE_SCHEMA, exact=True)
+            with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+                EnsureSQLiteSchema(connection, COMPANY_SOURCE_SCHEMA, exact=True)
 
     def clean_material(self, cutoff: datetime) -> None:
         """Run physical maintenance independently of any formal publication."""
@@ -147,19 +147,19 @@ class SQLiteCompanyMaterialIndex:
     def register_disclosures(self, rows: Sequence[Disclosure]) -> int:
         if not 1 <= len(rows) <= 500:
             raise ValueError("company_material_batch_invalid")
-        with self._connect() as connection, SqliteTransaction(connection, immediate=True):
+        with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
             return self._write_disclosures(connection, rows)
 
     def set_population(self, codes: tuple[str, ...]) -> None:
         if codes != tuple(sorted(set(codes))) or any(len(code) != 6 or not code.isascii() or not code.isdigit() for code in codes):
             raise ValueError("company_material_population_invalid")
-        with self._connect() as connection, SqliteTransaction(connection, immediate=True):
+        with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
             ReplaceCompanyMaterialPopulation(connection, codes)
 
     def register_partition(self, partition: DisclosurePartition, observed_at: datetime, *, retain_started_edge: bool = False) -> None:
         if observed_at.utcoffset() is None or partition.start < observed_at.date() - timedelta(days=365) or partition.end > observed_at.date():
             raise ValueError("company_material_partition_window_invalid")
-        with self._connect() as connection, SqliteTransaction(connection, immediate=True):
+        with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
             if partition.start == observed_at.date() - timedelta(days=365) and partition.end == observed_at.date() - timedelta(days=1):
                 edges = _unstarted_edges(connection, partition.market, partition.start)
                 if edges is None:
@@ -174,12 +174,12 @@ class SQLiteCompanyMaterialIndex:
 
     def recheck_prior_intraday(self, markets: tuple[Market, ...], day: date, *, since: date | None = None) -> None:
         """Withdraw provisional prior-day coverage before the new scope checks fields."""
-        with self._connect() as connection, SqliteTransaction(connection, immediate=True):
+        with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
             for market in markets:
                 _reopen_intraday_coverage(connection, market, since or day - timedelta(days=365), day - timedelta(days=1))
 
     def can_retain_backfill(self, markets: tuple[Market, ...], previous_day: date, next_day: date) -> bool:
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection):
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
             for market in markets:
                 key = (market, previous_day.isoformat(), previous_day.isoformat())
                 if connection.run("""SELECT 1 FROM partitions p JOIN coverage c USING(market,start_date,end_date)
@@ -203,13 +203,13 @@ class SQLiteCompanyMaterialIndex:
             raise InterruptedError("company_sync_cancelled")
 
     @contextmanager
-    def _connect(self, *, accepted_document: bool = False) -> Iterator[SqliteConnection]:
+    def _connect(self, *, accepted_document: bool = False) -> Iterator[SQLiteConnection]:
         if not accepted_document:
             self._check_cancelled()
         try:
             with self._session(
                 self.path,
-                SqliteConnectionOptions(foreign_keys=True),
+                SQLiteConnectionOptions(foreign_keys=True),
                 cancel_requested=None if accepted_document else self._cancel_requested, sqlite_policy=self._sqlite_policy,
             ) as connection:
                 yield connection
@@ -218,7 +218,7 @@ class SQLiteCompanyMaterialIndex:
                 raise InterruptedError("company_sync_cancelled") from exc
             raise RuntimeError("company_evidence_persistence_unavailable") from exc
 
-    def _add_partition(self, connection: SqliteConnection, market: str, start: date, end: date) -> None:
+    def _add_partition(self, connection: SQLiteConnection, market: str, start: date, end: date) -> None:
         # Seed only dates with no durable owner. Existing child ranges prevent
         # restart/audit from recreating their already covered parent range.
         ranges = connection.run(
@@ -248,7 +248,7 @@ class SQLiteCompanyMaterialIndex:
             replace(partition, end=middle, page=1, expected_rows=None, received_rows=0),
             replace(partition, start=middle + timedelta(days=1), page=1, expected_rows=None, received_rows=0),
         )
-        with self._connect() as connection, SqliteTransaction(connection, immediate=True):
+        with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
             connection.run("DELETE FROM partitions WHERE market=? AND start_date=? AND end_date=?", _key(partition))
             for item in children:
                 self._add_partition(connection, item.market, item.start, item.end)
@@ -362,7 +362,7 @@ class SQLiteCompanyMaterialIndex:
             raise ValueError("company_query_contract_unverified")
         if partition.query is not None:
             try:
-                with self._connect() as connection, SqliteTransaction(connection, immediate=True):
+                with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
                     CheckDisclosureQueryContract(connection, partition)
                     ValidateDisclosureQueryPage(connection, partition, page)
                     changes = self._write_disclosures(connection, page.rows)
@@ -374,7 +374,7 @@ class SQLiteCompanyMaterialIndex:
                 raise
         self._validate_page(partition, page, reset_invalid_cursor=reset_invalid_cursor)
         received = partition.received_rows + len(page.rows)
-        with self._connect() as connection, SqliteTransaction(connection, immediate=True):
+        with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
             CheckDisclosureQueryContract(connection, partition)
             if recheck_parent:
                 connection.run("""UPDATE disclosure_queries SET failure='cninfo_query_coverage_mismatch'
@@ -410,7 +410,7 @@ class SQLiteCompanyMaterialIndex:
         return changes
 
     def _finish_partition(
-        self, connection: SqliteConnection, partition: DisclosurePartition, observed_at: datetime
+        self, connection: SQLiteConnection, partition: DisclosurePartition, observed_at: datetime
     ) -> None:
         connection.run("INSERT OR REPLACE INTO coverage VALUES(?,?,?,?)", (*_key(partition), observed_at.isoformat()))
         stale = connection.run(
@@ -445,7 +445,7 @@ class SQLiteCompanyMaterialIndex:
         if partition.query is None or partition.page != 1:
             raise ValueError("company_query_probe_invalid")
         key = DisclosureQueryKey(partition)
-        with self._connect() as connection, SqliteTransaction(connection, immediate=True):
+        with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
             changed = partition.expected_rows != page.total or any(
                 connection.run(
                     "SELECT 1 FROM disclosure_query_rows WHERE market=? AND start_date=? AND end_date=? "
@@ -477,7 +477,7 @@ class SQLiteCompanyMaterialIndex:
             partition.query is not None and any(query.key == partition.query.key for query in queries)
         ):
             raise CompanyInputValidationFailure("cninfo_query_split_invalid")
-        with self._connect() as connection, SqliteTransaction(connection, immediate=True):
+        with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
             if partition.query is None and connection.run("""SELECT 1 FROM disclosure_queries WHERE market=? AND start_date=?
                 AND end_date=? AND failure='cninfo_query_coverage_mismatch' LIMIT 1""", _key(partition)).fetchone():
                 # The bounded parent has itself drifted beyond the provider's
@@ -498,7 +498,7 @@ class SQLiteCompanyMaterialIndex:
         # A failed parent check does not invalidate successfully saved child pages.
         # Keep them available for targeted issuer repair or a later verification.
         try:
-            with self._connect() as connection, SqliteTransaction(connection, immediate=True):
+            with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
                 ReconcileDisclosureQueries(connection, partition, page)
                 connection.run(
                     "UPDATE partitions SET is_complete=1,next_page=1,expected_rows=?,received_rows=?,checked_at=?,failure='' "
@@ -519,7 +519,7 @@ class SQLiteCompanyMaterialIndex:
             if exc.refresh_required:
                 # A smaller source set or changed sample really invalidates the
                 # saved generation. Preserve its historical issuer membership.
-                with self._connect() as connection, SqliteTransaction(connection, immediate=True):
+                with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
                     connection.run(
                         "UPDATE disclosure_queries SET next_page=1,expected_rows=NULL,received_rows=0,is_complete=0 "
                         "WHERE market=? AND start_date=? AND end_date=?",
@@ -556,7 +556,7 @@ class SQLiteCompanyMaterialIndex:
             return DisclosurePartitionRetry(retry_at, row[1])
 
     def defer_partition(self, partition: DisclosurePartition, retry_after: datetime) -> None:
-        with self._connect() as connection, SqliteTransaction(connection, immediate=True):
+        with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
             DeferDisclosurePartition(connection, partition, retry_after)
 
     def _validate_page(self, partition: DisclosurePartition, page: DisclosurePage, *, reset_invalid_cursor: bool = True) -> None:
@@ -591,7 +591,7 @@ class SQLiteCompanyMaterialIndex:
             raise CompanyInputValidationFailure("cninfo_duplicate_page_links")
 
     def restart_partition(self, partition: DisclosurePartition) -> None:
-        with self._connect() as connection, SqliteTransaction(connection, immediate=True):
+        with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
             if partition.query is not None:
                 RestartDisclosureQuery(connection, partition)
                 return
@@ -602,7 +602,7 @@ class SQLiteCompanyMaterialIndex:
             )
 
     def partition_failure(self, partition: DisclosurePartition, failure: str) -> None:
-        with self._connect() as connection, SqliteTransaction(connection, immediate=True):
+        with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
             if partition.query is not None:
                 connection.run(
                     "UPDATE disclosure_queries SET failure=? WHERE market=? AND start_date=? AND end_date=? AND scope=?",
@@ -613,7 +613,7 @@ class SQLiteCompanyMaterialIndex:
             )
             MarkCompanyMarketDirty(connection, partition.market)
 
-    def _write_disclosures(self, connection: SqliteConnection, rows: Sequence[Disclosure]) -> int:
+    def _write_disclosures(self, connection: SQLiteConnection, rows: Sequence[Disclosure]) -> int:
         existing: dict[tuple[str, str], str] = {}
         previous_codes: dict[tuple[str, str], set[str]] = {}
         for offset in range(0, len(rows), 128):
@@ -670,7 +670,7 @@ class SQLiteCompanyMaterialIndex:
 
     def document_stage(self, item: Disclosure, stage: str) -> None:
         local = self._raw_files.local(item) if self._raw_files is not None else None
-        with self._connect(accepted_document=True) as connection, SqliteTransaction(connection, immediate=True):
+        with self._connect(accepted_document=True) as connection, SQLiteTransaction(connection, immediate=True):
             connection.run(
                 "INSERT INTO document_tasks(source,source_key,record_hash,stage,path,payload_hash,size) VALUES(?,?,?,?,?,?,?) "
                 "ON CONFLICT(source,source_key,record_hash) DO UPDATE SET stage=excluded.stage,"
@@ -680,14 +680,14 @@ class SQLiteCompanyMaterialIndex:
             )
 
     def record_failure(self, record: DownloadFailureRecord, *, configuration: DownloadFailureConfiguration) -> None:
-        with self._connect(accepted_document=True) as connection, SqliteTransaction(connection, immediate=True):
+        with self._connect(accepted_document=True) as connection, SQLiteTransaction(connection, immediate=True):
             WriteDownloadFailure(connection, record, configuration)
 
     def recover_required_text(self, source_key: str, text: str, observed_at: datetime) -> bool:
         self._check_cancelled()
         reserve = partial(self._raw_files.reserve, self._documents.root, analysis=True) if self._raw_files is not None else None
-        with self._connect() as collected, SqliteTransaction(collected, immediate=True), self._session(
-            self.facts_path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy,
+        with self._connect() as collected, SQLiteTransaction(collected, immediate=True), self._session(
+            self.facts_path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy,
             cancel_requested=self._cancel_requested,
         ) as formal:
             return RecoverRequiredCompanyText(
@@ -705,10 +705,10 @@ class SQLiteCompanyMaterialIndex:
             return False
         code = item.codes[0]
         reserve = partial(self._raw_files.reserve, self._documents.root, analysis=True) if self._raw_files is not None else None
-        with self._connect() as collected, SqliteTransaction(collected, immediate=True), self._session(
-            self.facts_path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy,
+        with self._connect() as collected, SQLiteTransaction(collected, immediate=True), self._session(
+            self.facts_path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy,
             cancel_requested=self._cancel_requested,
-        ) as formal, SqliteTransaction(formal):
+        ) as formal, SQLiteTransaction(formal):
             row = collected.run("""SELECT d.*,c.code FROM disclosures d JOIN disclosure_codes c ON c.disclosure_id=d.id
                 JOIN document_extractions x ON x.disclosure_id=d.id AND x.record_hash=d.record_hash
                 WHERE d.source=? AND d.source_key=? AND d.record_hash=? AND c.code=? AND x.payload_hash=?
@@ -741,14 +741,14 @@ class SQLiteCompanyMaterialIndex:
         if (not retained_source.is_file() or any(path.is_symlink() for path in (retained_source, *retained_source.parents))
             or retained_source.samefile(self.path) or retained_source.samefile(self.facts_path)):
             raise ValueError("company_retained_source_path_invalid")
-        options = SqliteConnectionOptions(read_only=True, query_only=True)
+        options = SQLiteConnectionOptions(read_only=True, query_only=True)
         count = 0
         with (self._session(retained_source, options, sqlite_policy=self._sqlite_policy) as retained,
-              SqliteTransaction(retained), self._session(self.facts_path, options, sqlite_policy=self._sqlite_policy) as formal,
-              SqliteTransaction(formal), self._connect() as collected, SqliteTransaction(collected, immediate=True)):
+              SQLiteTransaction(retained), self._session(self.facts_path, options, sqlite_policy=self._sqlite_policy) as formal,
+              SQLiteTransaction(formal), self._connect() as collected, SQLiteTransaction(collected, immediate=True)):
             # Use current material and citation tables only. Structured-source cursors and
             # prior field conclusions stay in the explicitly supplied offline copy.
-            EnsureSqliteSchema(retained, SqliteSchema(COMPANY_MATERIAL_STATEMENTS))
+            EnsureSQLiteSchema(retained, SQLiteSchema(COMPANY_MATERIAL_STATEMENTS))
             if ReadCompanyPublicationIdentity(retained) is None:
                 return 0
             head = ReadCompanyPublicationIdentity(formal)
@@ -809,7 +809,7 @@ class SQLiteCompanyMaterialIndex:
         with (
             self._documents.prepare(extraction.text, reserve=reserve) as digest,
             self._connect(accepted_document=True) as connection,
-            SqliteTransaction(connection, immediate=True),
+            SQLiteTransaction(connection, immediate=True),
         ):
             # A concurrent version/result change cannot acquire a reference or receipt.
             existing = connection.run(
@@ -902,7 +902,7 @@ class SQLiteCompanyMaterialIndex:
         timeout = int(failure in {"disclosure_document_ocr_timeout", "disclosure_document_ocr_timeout_exhausted"})
         if self._raw_files is not None:
             self._raw_files.retain_failure(item, failure, policy, attempted_at.isoformat(), diagnostic)
-        with self._connect() as connection, SqliteTransaction(connection, immediate=True):
+        with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
             connection.run(
                 "INSERT INTO document_tasks(source,source_key,record_hash,stage) VALUES(?,?,?,'failed') "
                 "ON CONFLICT(source,source_key,record_hash) DO UPDATE SET stage='failed'",
@@ -934,7 +934,7 @@ class SQLiteCompanyMaterialIndex:
             )
 
 
-def _reopen_intraday_coverage(connection: SqliteConnection, market: Market, start: date, end: date) -> None:
+def _reopen_intraday_coverage(connection: SQLiteConnection, market: Market, start: date, end: date) -> None:
     # A day sampled before midnight needs a fresh, complete source enumeration.
     rows = connection.run("""SELECT c.market,c.start_date,c.end_date FROM coverage c
         JOIN partitions p USING(market,start_date,end_date) WHERE c.market=? AND c.start_date=c.end_date
@@ -951,7 +951,7 @@ def _reopen_intraday_coverage(connection: SqliteConnection, market: Market, star
         MarkCompanyMarketDirty(connection, market)
 
 
-def _unstarted_edges(connection: SqliteConnection, market: Market, start: date) -> tuple[tuple[str, str, str], ...] | None:
+def _unstarted_edges(connection: SQLiteConnection, market: Market, start: date) -> tuple[tuple[str, str, str], ...] | None:
     day = start.isoformat()
     keys = []
     for row in connection.run("""SELECT market,start_date,end_date,next_page,expected_rows,received_rows,failure

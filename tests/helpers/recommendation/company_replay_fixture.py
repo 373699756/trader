@@ -11,7 +11,7 @@ from tests.helpers.recommendation.publication.tomorrow_projection import (
     _with_model_features,
 )
 from tests.helpers.recommendation.runtime.input_runtime import PolicyFixture
-from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, profile_for
+from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, BuildTestProfile
 from trader.recommendation.application.pipeline.dynamic_filter.filter_executor import (
     FilterFeatureCandidates,
     ScoredSelectionIdentity,
@@ -126,7 +126,7 @@ def BuildCompanyReplayCase(
 
     def runtime() -> ScoredProjectionInputs:
         scorer = BuildUtilityScorer(
-            profile_for(_D25Predictor(profile), strategy),
+            BuildTestProfile(_D25Predictor(profile), strategy),
             strategy,
             cost_policy=ExecutionCostPolicy(0.002, 1.0),
             prediction_target=PredictionTarget(strategy, 100),

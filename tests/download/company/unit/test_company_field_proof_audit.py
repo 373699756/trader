@@ -11,11 +11,11 @@ from scripts.download.company import company_field_proof_audit as audit
 from tests.helpers.download.company import company_evidence as fixtures
 from tests.helpers.download.company.company_field_recovery import CommitCompanyDocument
 from tests.helpers.download.company_resources import CompanyDocumentFilesFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
 from trader.download.infra import company_field_publication
-from trader.infra.sqlite_connection import SqliteSession
-from trader.infra.sqlite_publication import PublishSqliteFile
+from trader.infra.sqlite_connection import SQLiteSession
+from trader.infra.sqlite_publication import PublishSQLiteFile
 
 _TEXT = (
     "证券代码：600001\n本公司控股股东拟减持股份，占公司总股本的比例为2%。\n"
@@ -30,7 +30,7 @@ def _index(tmp_path):
     CommitCompanyDocument(index, item, _TEXT)
     index.publish(item.codes, fixtures.NOW)
     CompanyDocumentFilesFixture(index.path.parent / "raw" / "text").write(_TEXT)
-    with SqliteSession(index.path) as collected:
+    with SQLiteSession(index.path) as collected:
         collected.run("UPDATE disclosures SET body_retained=1 WHERE source_key=?", (item.identity,))
     return index
 
@@ -38,7 +38,7 @@ def _index(tmp_path):
 def _audit(index):
     return audit.AuditCompanyFieldProofs(
         index.path, index.facts_path, now=fixtures.NOW, budget_seconds=30,
-        sqlite_policy=SqlitePolicyFixture(), event_policy=CompanyEventPolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(), event_policy=CompanyEventPolicyFixture(),
     )
 
 
@@ -74,7 +74,7 @@ def test_independent_collection_commit_prevents_a_stable_reproof_pass(tmp_path, 
 
     def concurrent_commit(*args, **kwargs):
         result = prepare(*args, **kwargs)
-        with SqliteSession(index.path) as producer:
+        with SQLiteSession(index.path) as producer:
             producer.run("INSERT INTO company_dirty_codes VALUES('600009')")
         return result
 
@@ -100,17 +100,17 @@ def test_empty_verified_population_does_not_certify_field_reproof(tmp_path):
 def test_missing_or_unbound_originals_cannot_reprove_published_success(tmp_path, failure):
     index = _index(tmp_path)
     if failure in {"released", "released_missing"}:
-        with SqliteSession(index.path) as collected:
+        with SQLiteSession(index.path) as collected:
             collected.run("UPDATE disclosures SET body_retained=0")
     if failure in {"missing", "released_missing"}:
         for path in (index.path.parent / "raw" / "text").glob("*/*.txt.gz"):
             path.unlink()
     elif failure == "receipt":
-        with SqliteSession(index.facts_path) as formal:
+        with SQLiteSession(index.facts_path) as formal:
             formal.run("DELETE FROM company_input_receipt WHERE outcome='valid'")
-        PublishSqliteFile(index.facts_path, sqlite_policy=SqlitePolicyFixture())
+        PublishSQLiteFile(index.facts_path, sqlite_policy=SQLitePolicyFixture())
     elif failure == "body":
-        with SqliteSession(index.path) as collected:
+        with SQLiteSession(index.path) as collected:
             collected.run("UPDATE disclosures SET body_hash=?", (b"x" * 32,))
     before = index.path.read_bytes(), index.facts_path.read_bytes()
     report = _audit(index)

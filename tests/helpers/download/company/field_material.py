@@ -24,7 +24,7 @@ from trader.download.infra.company_field_recovery import (
     RegisterCompanyMaterialDependencies,
 )
 from trader.download.infra.company_raw_files import CompanyLocalDocument, CompanyRawFiles
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 
 MATERIAL_TIME = fixtures.NOW
@@ -65,13 +65,13 @@ def PublishFieldMaterial(root: Path) -> tuple[CompanyResearchFixture, CompanyRaw
     assert len(extracted.positives) == 1
     fact = replace(base, positive_events=extracted.positives, review_reasons=())
     writer = SQLiteCompanyFactsIndexFixture(index.facts_path)
-    with SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.facts_path) as formal:
         parent = ReadCompanyPublicationIdentity(formal)
     body_hash = hashlib.sha256(MATERIAL_TEXT.encode()).digest()
     writer.publish((fact,), {item.identity: item.source}, parent, MATERIAL_TIME,
                    receipts=(CompanyInputReceipt(item.source, item.identity, "600001", item.digest,
                                                  writer.extraction_hash, body_hash, MATERIAL_TIME),))
-    with SqliteSession(index.path) as collected, SqliteTransaction(collected):
+    with SQLiteSession(index.path) as collected, SQLiteTransaction(collected):
         identifier = collected.run("SELECT id FROM disclosures WHERE source_key=?", (item.identity,)).require_one()[0]
         collected.run("INSERT INTO document_publications VALUES(?,?,?,?,?)",
                       (identifier, "600001", item.digest, writer.extraction_hash, MATERIAL_TIME.isoformat()))
@@ -83,7 +83,7 @@ def PublishFieldMaterial(root: Path) -> tuple[CompanyResearchFixture, CompanyRaw
 
 
 def RegisterFieldMaterial(index: CompanyResearchFixture, *, extraction_hash: bytes | None = None) -> None:
-    with SqliteSession(index.path) as collected, SqliteSession(index.facts_path) as formal, SqliteTransaction(collected):
+    with SQLiteSession(index.path) as collected, SQLiteSession(index.facts_path) as formal, SQLiteTransaction(collected):
         RegisterCompanyMaterialDependencies(
             collected, formal, ReadCompanyFactRows(formal, ("600001",)),
             extraction_hash if extraction_hash is not None else index._facts.extraction_hash,
@@ -91,5 +91,5 @@ def RegisterFieldMaterial(index: CompanyResearchFixture, *, extraction_hash: byt
 
 
 def ReadFieldDependencies(index: CompanyResearchFixture) -> tuple[CompanyMaterialDependency, ...]:
-    with SqliteSession(index.path) as collected:
+    with SQLiteSession(index.path) as collected:
         return ReadRequiredCompanyMaterialDependencies(collected, index._facts.extraction_hash)

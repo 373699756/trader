@@ -123,9 +123,9 @@ def test_nonmatching_populations_are_never_shared_and_raw_formula_owns_the_calcu
 
 @pytest.mark.parametrize("profile_id", ("v2", "v3", "v5"))
 def test_full_fixture_sample_rows_partitions_and_sequences_match_baseline(tmp_path, profile_id):
-    from tests.helpers.shared.configuration import SqlitePolicyFixture
+    from tests.helpers.shared.configuration import SQLitePolicyFixture
     from tests.helpers.training.synthetic_history import BuildTrainingHistory
-    from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession
+    from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
     from trader.training.application.tomorrow_training import TomorrowTrainingWindow
     from trader.training.domain.training_dates import BuildTrainingDateSplit
     from trader.training.infra.research.close_return.v2_contracts import V2_TRAINING_PROFILE
@@ -151,13 +151,13 @@ def test_full_fixture_sample_rows_partitions_and_sequences_match_baseline(tmp_pa
         path = tmp_path / (label + ".sqlite3")
         layout = SampleSequenceLayout(6, 60, 6) if profile.algorithm == "tcn" else None
         with UseComputationCandidate(label), sample_index.SQLiteTrainingSampleIndex(
-            path, profile.heads[0].feature_manifest.names, sequence_layout=layout, sqlite_policy=SqlitePolicyFixture(),
+            path, profile.heads[0].feature_manifest.names, sequence_layout=layout, sqlite_policy=SQLitePolicyFixture(),
             sample_settings=TrainingSampleSettingsFixture(),
         ) as index:
             sample_builder.BuildTrainingSamples(sample_builder.TrainingSampleBuildRequest(
                 history, history.snapshot.training_codes, TomorrowTrainingWindow(split), index, profile
             ))
-        with SqliteSession(path, SqliteConnectionOptions(read_only=True), sqlite_policy=SqlitePolicyFixture()) as connection:
+        with SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=SQLitePolicyFixture()) as connection:
             tables = tuple(row[0] for row in connection.run("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"))
             contents = tuple((table, tuple(tuple(row) for row in connection.run('SELECT * FROM "' + table + '"'))) for table in tables)
         results.append(contents)
@@ -167,7 +167,7 @@ def test_full_fixture_sample_rows_partitions_and_sequences_match_baseline(tmp_pa
 
 def test_existing_worker_projects_candidate_counts_without_claiming_performance(tmp_path, monkeypatch):
     from scripts.training.samples import sample_comparison_worker
-    from tests.helpers.shared.configuration import SqlitePolicyFixture
+    from tests.helpers.shared.configuration import SQLitePolicyFixture
 
     def construct(*_args, **_kwargs):
         assert _kwargs["medium"] == "ssd" and _kwargs["profile_functions"] is False
@@ -179,7 +179,7 @@ def test_existing_worker_projects_candidate_counts_without_claiming_performance(
     monkeypatch.setattr(sample_comparison_worker, "_construct_samples", construct)
     report = sample_comparison_worker._measure_feature_construction(
         tmp_path, tmp_path / "output", 6, 2000, medium="ssd",
-        sqlite_policy=SqlitePolicyFixture(), computation_candidate="combined"
+        sqlite_policy=SQLitePolicyFixture(), computation_candidate="combined"
     )
     assert report["computation_candidate"] == {
         "name": "combined", "indexed_anchor_calls": 1, "schema_requests": 2, "schema_computations": 1,

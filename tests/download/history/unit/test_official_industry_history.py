@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra import official_industry_history as history_module
 from trader.download.infra.industry_query_index import IndustrySourceDocument, SQLiteIndustryQueryIndex
@@ -17,7 +17,7 @@ from trader.download.infra.official_industry_history import OfficialIndustryHist
 from trader.download.infra.official_industry_pdf import OfficialIndustryRow, OfficialIndustrySnapshot
 from trader.download.infra.official_industry_release import OfficialIndustryReleaseLink
 from trader.infra.http_contracts import HttpCancelled, HttpResponse, HttpTimeout
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
 
 _ROOT = "https://www.capco.org.cn/"
 _BUNDLE = "https://www.capco.org.cn/assets/index-history.js"
@@ -98,7 +98,7 @@ def sources(monkeypatch):
 
 def _history(tmp_path: Path, transport: _Transport, **kwargs) -> OfficialIndustryHistory:
     return OfficialIndustryHistory(
-        index=SQLiteIndustryQueryIndex(tmp_path / "industry.sqlite3", "cninfo_industry_queries", sqlite_policy=SqlitePolicyFixture()),
+        index=SQLiteIndustryQueryIndex(tmp_path / "industry.sqlite3", "cninfo_industry_queries", sqlite_policy=SQLitePolicyFixture()),
         transport=transport,
         clock=kwargs.pop("clock", lambda: _OBSERVED),
         monotonic=kwargs.pop("monotonic", lambda: 100.0),
@@ -111,7 +111,7 @@ def _evidence(history: OfficialIndustryHistory, observed_at: datetime = _OBSERVE
 
 
 def _parsed_documents(history: OfficialIndustryHistory, observed_at: datetime = _OBSERVED):
-    with SqliteSession(history.index.path, SqliteConnectionOptions(read_only=True)) as connection:
+    with SQLiteSession(history.index.path, SQLiteConnectionOptions(read_only=True)) as connection:
         keys = tuple(row[0] for row in connection.run(
             "SELECT DISTINCT request_key FROM industry_source_document WHERE request_key LIKE 'capco:parsed:%'",
         ))

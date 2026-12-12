@@ -13,7 +13,7 @@ from trader.download.infra.company_facts_index import ReadCompanyPublicationIden
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
 from trader.download.infra.company_annual_field_publication import CanReuseCompanyAnnualFieldResults
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash, PrepareCompanyFieldResults
-from trader.infra.sqlite_connection import SqliteSession
+from trader.infra.sqlite_connection import SQLiteSession
 from trader.download.infra import company_annual_field_publication
 
 
@@ -36,7 +36,7 @@ def _setup(tmp_path, *, disclosed_at=None):
     event = replace(event, measurements=replace(event.measurements, reference_annual_revenue_cny=232728984.8,
                                                reference_disclosed_at=disclosed_at))
     facts = replace(facts, positive_events=(event,))
-    with SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.facts_path) as formal:
         parent = ReadCompanyPublicationIdentity(formal)
     index._facts.publish((facts,), {item.identity: item.source}, parent, fixtures.NOW)
     return index, item
@@ -60,7 +60,7 @@ def test_explicit_annual_revalidation_does_not_reuse_cached_proofs_or_attempts(t
     assert _field(index).state == _field(index, "revenue_disclosed_at").state == "verified"
     documents = CompanyDocumentFilesFixture(index.path.parent / "text")
     documents.write(_ANNUAL)
-    with SqliteSession(index.path) as collected:
+    with SQLiteSession(index.path) as collected:
         collected.run("UPDATE disclosures SET body_retained=1 WHERE source_key=?", (annual.identity,))
     facts = ReadCompanyFacts(index)
     before = index.path.read_bytes(), index.facts_path.read_bytes()
@@ -71,7 +71,7 @@ def test_explicit_annual_revalidation_does_not_reuse_cached_proofs_or_attempts(t
         return None
 
     monkeypatch.setattr(company_annual_field_publication, "ExtractCompanyAnnualReportRevenue", no_longer_supported)
-    with SqliteSession(index.path) as collected, SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.path) as collected, SQLiteSession(index.facts_path) as formal:
         result = PrepareCompanyFieldResults(
             collected, formal, facts, (), observed_at=fixtures.NOW,
             extraction_hash=ReadCompanyPublicationIdentity(formal).extraction_hash,
@@ -133,12 +133,12 @@ def test_annual_revenue_has_exact_external_source_proof_or_explicitly_stays_unve
     else:
         assert field.state == "verified" and field.evidence[0].source_key == annual.identity
         assert field.evidence[0].quote in _ANNUAL and field.evidence[0].published_at == _ANNUAL_AT
-        with SqliteSession(index.path) as collected:
+        with SQLiteSession(index.path) as collected:
             assert collected.run(
                 "SELECT 1 FROM company_material_dependencies m JOIN disclosures d ON d.id=m.disclosure_id "
                 "WHERE d.source_key=? AND m.reason_code='field_source_proof_required'", (annual.identity,),
             ).fetchone() is not None
-    with SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.facts_path) as formal:
         publication = ReadCompanyPublicationIdentity(formal)
 
     def unexpected_read(*args, **kwargs):
@@ -148,7 +148,7 @@ def test_annual_revenue_has_exact_external_source_proof_or_explicitly_stays_unve
     monkeypatch.setattr(restarted._documents, "read", unexpected_read)
     restarted.prepare_and_publish(contract.codes, fixtures.NOW)
     assert _field(restarted) == field
-    with SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.facts_path) as formal:
         assert ReadCompanyPublicationIdentity(formal) == publication
 
 
@@ -159,13 +159,13 @@ def test_annual_attempt_receipt_cannot_replace_missing_current_valid_receipt(tmp
     facts = ReadCompanyFacts(index)
     fields = tuple(_field(index, field) for field in ("annual_revenue", "revenue_disclosed_at"))
     assert all(field.state == "verified" for field in fields)
-    with SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.facts_path) as formal:
         formal.run("DELETE FROM company_input_receipt WHERE source_key=? AND outcome='valid'", (annual.identity,))
 
     def unexpected_read(_digest):
         raise AssertionError("missing valid receipt must not authorize a body read")
 
-    with SqliteSession(index.path) as collected, SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.path) as collected, SQLiteSession(index.facts_path) as formal:
         publication = ReadCompanyPublicationIdentity(formal)
         assert all(CanReuseCompanyAnnualFieldResults(collected, formal, facts, facts.positive_events[0], field, field_rule_hash=CompanyFieldProofRulesHash())
                    for field in fields)

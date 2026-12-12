@@ -19,7 +19,7 @@ from tests.helpers.recommendation.runtime.scheduler import (
     SharedReviews,
     TradingCalendar,
 )
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
 from trader.download.infra.published_history_snapshot import SQLitePublishedHistorySnapshot
 from trader.infra.settings.models import HistoryPreloadSettings
@@ -83,7 +83,7 @@ def test_settlement_retry_exposes_finite_reason_and_preserves_formal_records(rea
             monotonic=clock.monotonic,
             calendar=TradingCalendar(),
             cadence=CadenceFixture(at),
-            data=DataRefresh(),
+            market_refresh=DataRefresh(),
             freezes=Freezes(),
             reviews=SharedReviews(),
             index=index,
@@ -139,7 +139,7 @@ def test_settlement_recovery_matches_system_and_strategy_independently():
 @pytest.mark.parametrize("hour,minute,second", ((15, 0, 0), (15, 0, 1), (15, 5, 0), (19, 30, 0)))
 def test_after_close_cold_start_recovers_missing_scored_strategies_and_long(hour, minute, second) -> None:
     after_close = datetime(2026, 8, 11, hour, minute, second, tzinfo=SHANGHAI)
-    data = DataRefresh()
+    market_refresh = DataRefresh()
     freezes = Freezes()
     reviews = SharedReviews()
     settlement = Settlement()
@@ -158,7 +158,7 @@ def test_after_close_cold_start_recovers_missing_scored_strategies_and_long(hour
             monotonic=clock.monotonic,
             calendar=TradingCalendar(),
             cadence=CadenceFixture(after_close),
-            data=data,
+            market_refresh=market_refresh,
             freezes=freezes,
             reviews=reviews,
             index=index,
@@ -186,7 +186,7 @@ def test_after_close_cold_start_recovers_missing_scored_strategies_and_long(hour
     finally:
         runtime.stop(ShutdownDeadline.start(2.0))
 
-    assert set(data.calls) == {Strategy.TOMORROW, Strategy.D25, Strategy.LONG}
+    assert set(market_refresh.calls) == {Strategy.TOMORROW, Strategy.D25, Strategy.LONG}
     assert reviews.calls == []
     assert {(strategy, recovery_path) for strategy, recovery_path, _version in sealing.close_fallback_calls} == {
         (Strategy.TOMORROW, "close_rebuild"),
@@ -196,7 +196,7 @@ def test_after_close_cold_start_recovers_missing_scored_strategies_and_long(hour
     assert all(index.snapshot(strategy).current is not None for strategy in (Strategy.TOMORROW, Strategy.D25))
     assert index.snapshot(Strategy.LONG).current is not None
     assert settlement.calls == [after_close + timedelta(seconds=10)]
-    assert sum(request.task is PipelineTask.CLOSE_QUOTES for request in data.task_requests) == 1
+    assert sum(request.task is PipelineTask.CLOSE_QUOTES for request in market_refresh.task_requests) == 1
     assert sealing.calls == []
 
 
@@ -211,10 +211,10 @@ def test_after_close_source_failure_retries_before_publishing_formal_records(
 ) -> None:
     after_close = datetime(2026, 8, 11, hour, minute, second, tzinfo=SHANGHAI)
     history = PublishedHistoryCache(
-        ReadPublishedHistoryUseCase(SQLitePublishedHistorySnapshot(tmp_path / "history", sqlite_policy=SqlitePolicyFixture())),
+        ReadPublishedHistoryUseCase(SQLitePublishedHistorySnapshot(tmp_path / "history", sqlite_policy=SQLitePolicyFixture())),
         lookback_sessions=61,
         monotonic=time.monotonic,
-        projection_owner=SharedHistoryProjection(ReadPublishedHistoryUseCase(SQLitePublishedHistorySnapshot(tmp_path / "history", sqlite_policy=SqlitePolicyFixture())), monotonic=time.monotonic, settings=HistoryPreloadSettings(warn_after_seconds=300.0)),
+        projection_owner=SharedHistoryProjection(ReadPublishedHistoryUseCase(SQLitePublishedHistorySnapshot(tmp_path / "history", sqlite_policy=SQLitePolicyFixture())), monotonic=time.monotonic, settings=HistoryPreloadSettings(warn_after_seconds=300.0)),
     )
     history.record_maintenance("loading", stage="reading_published_snapshot")
 
@@ -232,7 +232,7 @@ def test_after_close_source_failure_retries_before_publishing_formal_records(
                     raise DataRefreshUnavailableError("controlled_close_source_failure")
             return outcome
 
-    data = FailingOnceCloseData()
+    market_refresh = FailingOnceCloseData()
     reviews = SharedReviews()
     settlement = Settlement()
     index = UnifiedFreezeIndex()
@@ -250,7 +250,7 @@ def test_after_close_source_failure_retries_before_publishing_formal_records(
             monotonic=clock.monotonic,
             calendar=TradingCalendar(),
             cadence=CadenceFixture(after_close),
-            data=data,
+            market_refresh=market_refresh,
             freezes=Freezes(),
             reviews=reviews,
             index=index,
@@ -280,7 +280,7 @@ def test_after_close_source_failure_retries_before_publishing_formal_records(
         clock.current = after_close + timedelta(milliseconds=999)
         runtime.submit_due(clock.current)
         assert runtime.wait_idle(2.0)
-        assert sum(item.task is PipelineTask.CLOSE_QUOTES for item in data.task_requests) == 1
+        assert sum(item.task is PipelineTask.CLOSE_QUOTES for item in market_refresh.task_requests) == 1
         clock.current = after_close + timedelta(seconds=1)
         runtime.submit_due(clock.current)
         assert runtime.wait_idle(2.0)
@@ -295,7 +295,7 @@ def test_after_close_source_failure_retries_before_publishing_formal_records(
     finally:
         runtime.stop(ShutdownDeadline.start(2.0))
 
-    assert sum(item.task is PipelineTask.CLOSE_QUOTES for item in data.task_requests) == 2
+    assert sum(item.task is PipelineTask.CLOSE_QUOTES for item in market_refresh.task_requests) == 2
     assert len(sealing.close_fallback_calls) == 2
     assert sealing.calls == []
     assert reviews.calls == []
@@ -310,7 +310,7 @@ def test_after_close_source_failure_retries_before_publishing_formal_records(
 def test_after_close_current_reuse_requires_a_non_retained_head(retained_head, retained_shadow) -> None:
     before_close = datetime(2026, 8, 11, 14, 49, 55, tzinfo=SHANGHAI)
     after_close = datetime(2026, 8, 11, 15, 5, tzinfo=SHANGHAI)
-    data = DataRefresh()
+    market_refresh = DataRefresh()
     index = UnifiedFreezeIndex()
     sealing = Sealing(index)
     runtime = SchedulerRuntime(
@@ -324,7 +324,7 @@ def test_after_close_current_reuse_requires_a_non_retained_head(retained_head, r
             clock=FixedClock(after_close),
             calendar=TradingCalendar(),
             cadence=CadenceFixture(after_close),
-            data=data,
+            market_refresh=market_refresh,
             freezes=Freezes(),
             reviews=SharedReviews(),
             index=index,
@@ -358,7 +358,7 @@ def test_after_close_current_reuse_requires_a_non_retained_head(retained_head, r
     runtime.stop(ShutdownDeadline.start(2.0))
 
     expected_requests = {Strategy.LONG} if retained_head is None else {Strategy.LONG, retained_head}
-    assert {request.strategy for request in data.requests if request.phase != "quote_overlay"} == expected_requests
+    assert {request.strategy for request in market_refresh.requests if request.phase != "quote_overlay"} == expected_requests
     assert {(strategy, recovery_path) for strategy, recovery_path, _version in sealing.close_fallback_calls} == {
         (strategy, "close_rebuild" if strategy is retained_head else "current")
         for strategy in (Strategy.TOMORROW, Strategy.D25)
@@ -381,7 +381,7 @@ def test_after_close_target_settlement_does_not_wait_for_new_formal_records(miss
                 raise DataRefreshPendingError("close_input_pending")
             return super().refresh_task(request)
 
-    data = PendingCloseInput()
+    market_refresh = PendingCloseInput()
     index = UnifiedFreezeIndex()
     settlement = Settlement()
     tomorrow_settlements: list[datetime] = []
@@ -410,7 +410,7 @@ def test_after_close_target_settlement_does_not_wait_for_new_formal_records(miss
             clock=FixedClock(after_close),
             calendar=TradingCalendar(),
             cadence=CadenceFixture(after_close),
-            data=data,
+            market_refresh=market_refresh,
             freezes=Freezes(),
             reviews=SharedReviews(),
             index=index,
@@ -441,8 +441,8 @@ def test_after_close_target_settlement_does_not_wait_for_new_formal_records(miss
         assert next(i for i in runtime.status().recent_errors if i.code == code).recovery_status == "recovered"
     runtime.stop(ShutdownDeadline.start(2.0))
 
-    assert (PipelineTask.CLOSE_QUOTES in {request.task for request in data.task_requests}) is (missing_head is not None)
-    assert not [request for request in data.task_requests if request.task is PipelineTask.TOPK_QUOTES]
+    assert (PipelineTask.CLOSE_QUOTES in {request.task for request in market_refresh.task_requests}) is (missing_head is not None)
+    assert not [request for request in market_refresh.task_requests if request.task is PipelineTask.TOPK_QUOTES]
     expected = [after_close, after_close + timedelta(seconds=61)] if missing_head is None else [after_close]
     assert tomorrow_settlements == d25_settlements == expected
     assert settlement.calls == ([after_close] if missing_head is None else [])

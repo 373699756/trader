@@ -13,15 +13,15 @@ from tests.helpers.download.history.industry_evidence import (
     IndustryEvidence,
 )
 from tests.helpers.download.history.industry_query import IndustryProgress, IndustryDocument
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.infra.history_industry_preparation import PrepareHistoricalIndustries
 from trader.download.infra.industry_query_index import SQLiteIndustryQueryIndex
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
-from trader.infra.sqlite_observation import SqliteObservation
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_observation import SQLiteObservation
 
 
 def _index(tmp_path):
-    return SQLiteIndustryQueryIndex(tmp_path / "industry.sqlite3", "cninfo_industry_queries", sqlite_policy=SqlitePolicyFixture())
+    return SQLiteIndustryQueryIndex(tmp_path / "industry.sqlite3", "cninfo_industry_queries", sqlite_policy=SQLitePolicyFixture())
 
 
 def test_candidate_bulk_read_keeps_order_missing_and_time_cutoff_with_one_connection(tmp_path):
@@ -31,7 +31,7 @@ def test_candidate_bulk_read_keeps_order_missing_and_time_cutoff_with_one_connec
     for original in originals:
         index.save_source_documents((original,))
     index.save_source_documents((replace(originals[0], received_at=INDUSTRY_RECEIVED_AT + timedelta(days=1), content=b"future"),))
-    observed = SqliteObservation()
+    observed = SQLiteObservation()
     with observed.bind(), closing(index.iter_source_documents(keys, INDUSTRY_RECEIVED_AT, cancel_requested=lambda: False)) as rows:
         values = tuple(rows)
     assert tuple(item.request_key for item in values) == keys
@@ -46,7 +46,7 @@ def test_one_bad_candidate_receipt_does_not_hide_other_stock_originals(tmp_path)
     index = _index(tmp_path)
     originals = (IndustryDocument("600001"), IndustryDocument("600002"))
     index.save_source_documents(originals)
-    with SqliteSession(index.path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(index.path) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE industry_source_document SET payload=? WHERE request_key=?", (b"bad", originals[0].request_key))
     with closing(index.iter_source_documents(
         tuple(item.request_key for item in originals), INDUSTRY_RECEIVED_AT, cancel_requested=lambda: False,
@@ -66,7 +66,7 @@ def test_bad_diagnostic_cninfo_preserves_independently_validated_official_interv
         original = replace(original, content=b'{"resultcode":200,"count":1,"records":[]}')
     index.save_source_documents((original,))
     if corruption == "digest":
-        with SqliteSession(index.path) as connection, SqliteTransaction(connection):
+        with SQLiteSession(index.path) as connection, SQLiteTransaction(connection):
             connection.run("UPDATE industry_source_document SET payload=?", (b"bad",))
     progress = IndustryProgress()
     prepared = PrepareHistoricalIndustries(

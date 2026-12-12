@@ -11,12 +11,12 @@ from tests.helpers.download.history.industry_query import (
     IndustryProgress,
     IndustryDocument,
 )
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.cninfo_industry import CninfoIndustryClient
 from trader.download.infra.history_industry_preparation import PrepareHistoricalIndustries
 from trader.download.infra.industry_query_index import SQLiteIndustryQueryIndex
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 _UNIVERSE = tuple(
     ListedSecurity(code, "测试股份", "main", date(2000, 1, 1), None, "fixture")
@@ -25,7 +25,7 @@ _UNIVERSE = tuple(
 
 
 def _index(root):
-    return SQLiteIndustryQueryIndex(root / "industry.sqlite3", "cninfo_industry_queries", sqlite_policy=SqlitePolicyFixture())
+    return SQLiteIndustryQueryIndex(root / "industry.sqlite3", "cninfo_industry_queries", sqlite_policy=SQLitePolicyFixture())
 
 
 def _inspect(index, *, universe=_UNIVERSE, observed_at=QUERY_RECEIVED_AT, cancel_requested=lambda: False, progress=None):
@@ -132,7 +132,7 @@ def test_persisted_response_is_reparsed_and_invalid_candidate_is_reported(tmp_pa
 def test_persisted_response_digest_conflict_is_not_silently_skipped_or_repaired(tmp_path):
     index = _index(tmp_path)
     index.save_source_documents((IndustryDocument(),))
-    with SqliteSession(index.path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(index.path) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE industry_source_document SET payload=?", (b"altered",))
     before = index.path.read_bytes()
     readiness = _inspect(index)

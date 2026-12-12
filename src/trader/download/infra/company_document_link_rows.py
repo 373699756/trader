@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
 from trader.download.domain.company_events import CompanyEvidenceLink
 from trader.download.infra.company_facts_protocol import EncodeCompanyTime, RequireCompanyTime
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 COMPANY_DOCUMENT_LINK_SCHEMA = (
     """CREATE TABLE company_document_link (
@@ -20,7 +20,7 @@ COMPANY_DOCUMENT_LINK_SCHEMA = (
 )
 
 
-def WriteCompanyDocumentLinks(connection: SqliteConnection, links: Sequence[CompanyPublishedEvidenceLink]) -> None:
+def WriteCompanyDocumentLinks(connection: SQLiteConnection, links: Sequence[CompanyPublishedEvidenceLink]) -> None:
     identities = tuple((item.code, item.source, item.link.evidence_id) for item in links)
     if len(set(identities)) != len(identities):
         raise ValueError("company_document_link_duplicate")
@@ -40,7 +40,7 @@ def _text(value: object) -> str:
 
 
 def ReadCompanyDocumentLinks(
-    connection: SqliteConnection, codes: Sequence[str],
+    connection: SQLiteConnection, codes: Sequence[str],
 ) -> tuple[CompanyPublishedEvidenceLink, ...]:
     requested = tuple(sorted(set(codes)))
     if len(requested) > 12_000 or any(

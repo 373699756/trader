@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession, SqliteTransaction
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
 @dataclass(frozen=True)
@@ -43,7 +43,7 @@ def AuditCompanyFailureObjects(
     facts_path: Path,
     events: Sequence[Mapping[str, object]],
     *,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     cancel_requested: Callable[[], bool],
 ) -> dict[str, object]:
     grouped: Counter[CompanyFailureIdentity] = Counter()
@@ -59,13 +59,13 @@ def AuditCompanyFailureObjects(
             grouped[identity] += 1
     objects: list[dict[str, object]] = []
     receipts: list[dict[str, object]] = []
-    options = SqliteConnectionOptions(read_only=True, timeout_seconds=5)
+    options = SQLiteConnectionOptions(read_only=True, timeout_seconds=5)
     with (
-        SqliteSession(path, options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as raw,
-        SqliteSession(facts_path, options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as formal,
+        SQLiteSession(path, options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as raw,
+        SQLiteSession(facts_path, options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as formal,
     ):
         versions = (raw.run("PRAGMA data_version").require_one()[0], formal.run("PRAGMA data_version").require_one()[0])
-        with SqliteTransaction(raw), SqliteTransaction(formal):
+        with SQLiteTransaction(raw), SQLiteTransaction(formal):
             publication = ReadCompanyPublicationIdentity(formal)
             population = tuple(row[0] for row in raw.run("SELECT code FROM company_population ORDER BY code"))
             population_hash = hashlib.sha256("\n".join(population).encode()).hexdigest()

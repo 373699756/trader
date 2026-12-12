@@ -10,7 +10,7 @@ from trader.download.domain.company_field_results import CompanyFieldConclusion,
 from trader.download.infra.company_facts_protocol import EncodeCompanyDate, EncodeCompanyTime, RISK_TYPES
 from trader.download.infra.company_facts_schema import COMPANY_FACTS_SCHEMA
 from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults, WriteCompanyFieldResults
-from trader.infra.sqlite_connection import EnsureSqliteSchema, SqliteConnectionOptions, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 
 
 _AT = datetime(2026, 11, 6, 10, 15, 30, 123456, tzinfo=timezone.utc)
@@ -45,8 +45,8 @@ def _complete(results=(), code="600001"):
 
 @pytest.fixture
 def connection(tmp_path):
-    with SqliteSession(tmp_path / "fields.sqlite3", SqliteConnectionOptions(foreign_keys=True)) as connection:
-        EnsureSqliteSchema(connection, COMPANY_FACTS_SCHEMA, allow_create=True)
+    with SQLiteSession(tmp_path / "fields.sqlite3", SQLiteConnectionOptions(foreign_keys=True)) as connection:
+        EnsureSQLiteSchema(connection, COMPANY_FACTS_SCHEMA, allow_create=True)
         _seed(connection)
         yield connection
 
@@ -136,7 +136,7 @@ def test_codec_roundtrips_values_from_fact_columns_and_explicit_states(connectio
         _conclusion(event_id="risk-one", field="end_date", value=None, state="not_disclosed",
                     evidence=(_evidence(subject=CompanySubject.MAJOR_SHAREHOLDER),)),
     )
-    with SqliteTransaction(connection, immediate=True):
+    with SQLiteTransaction(connection, immediate=True):
         WriteCompanyFieldResults(connection, "600001", inputs)
     expected = tuple(sorted(inputs, key=lambda result: (result.code, result.event_id, result.field)))
     assert ReadCompanyFieldResults(connection, ("600001", "600001", "600002")) == expected
@@ -150,7 +150,7 @@ def test_codec_roundtrips_values_from_fact_columns_and_explicit_states(connectio
 @pytest.mark.parametrize("changes", ({"value": 0.2}, {"event_id": "missing"}, {"field": "contract_amount"}))
 def test_writer_rejects_stale_or_wrong_fact_binding_before_deleting_current_rows(connection, changes):
     original = _conclusion()
-    with SqliteTransaction(connection, immediate=True):
+    with SQLiteTransaction(connection, immediate=True):
         WriteCompanyFieldResults(connection, "600001", _complete((original,)))
     with pytest.raises(ValueError, match="company_field_result_value_mismatch"):
         WriteCompanyFieldResults(connection, "600001", _complete((_conclusion(**changes),)))
@@ -171,19 +171,19 @@ def test_writer_rejects_duplicates_wrong_members_and_missing_fact(connection):
 
 def test_codec_replacement_rollback_and_fact_cascade_are_atomic(connection):
     original = _conclusion()
-    with SqliteTransaction(connection, immediate=True):
+    with SQLiteTransaction(connection, immediate=True):
         WriteCompanyFieldResults(connection, "600001", _complete((original,)))
     replacement = _conclusion(state="present_unverified", evidence=())
     with pytest.raises(RuntimeError, match="interrupted"):
-        with SqliteTransaction(connection, immediate=True):
+        with SQLiteTransaction(connection, immediate=True):
             WriteCompanyFieldResults(connection, "600001", _complete((replacement,)))
             raise RuntimeError("interrupted")
     assert ReadCompanyFieldResults(connection, ("600001",)) == _complete((original,))
-    with SqliteTransaction(connection, immediate=True):
+    with SQLiteTransaction(connection, immediate=True):
         WriteCompanyFieldResults(connection, "600001", _complete((replacement,)))
     assert ReadCompanyFieldResults(connection, ("600001",)) == _complete((replacement,))
     assert connection.run("SELECT COUNT(*) FROM company_field_evidence").require_one()[0] == 0
-    with SqliteTransaction(connection, immediate=True):
+    with SQLiteTransaction(connection, immediate=True):
         WriteCompanyFieldResults(connection, "600001", _complete((original,)))
         connection.run("DELETE FROM company_facts WHERE code='600001'")
     assert connection.run("SELECT COUNT(*) FROM company_field_result").require_one()[0] == 0
@@ -194,14 +194,14 @@ def test_read_order_is_stable_across_issuers_and_input_order(connection):
     _seed(connection, "600002")
     first = _conclusion()
     second = _conclusion(code="600002")
-    with SqliteTransaction(connection, immediate=True):
+    with SQLiteTransaction(connection, immediate=True):
         WriteCompanyFieldResults(connection, "600002", _complete((second,), "600002"))
         WriteCompanyFieldResults(connection, "600001", _complete((first,)))
     assert ReadCompanyFieldResults(connection, ("600002", "600001")) == (*_complete((first,)), *_complete((second,), "600002"))
 
 
 def test_reader_rejects_incomplete_evidence_for_a_persisted_verified_claim(connection):
-    with SqliteTransaction(connection, immediate=True):
+    with SQLiteTransaction(connection, immediate=True):
         WriteCompanyFieldResults(connection, "600001", _complete((_conclusion(),)))
         connection.run("DELETE FROM company_field_evidence")
     with pytest.raises(ValueError, match="verified_proof_missing"):
@@ -209,7 +209,7 @@ def test_reader_rejects_incomplete_evidence_for_a_persisted_verified_claim(conne
 
 
 def test_reader_rejects_noncontiguous_evidence_positions(connection):
-    with SqliteTransaction(connection, immediate=True):
+    with SQLiteTransaction(connection, immediate=True):
         WriteCompanyFieldResults(connection, "600001", _complete((_conclusion(),)))
         connection.run("UPDATE company_field_evidence SET position=1")
     with pytest.raises(ValueError, match="evidence_position_invalid"):
@@ -217,7 +217,7 @@ def test_reader_rejects_noncontiguous_evidence_positions(connection):
 
 
 def test_reader_rejects_a_missing_published_field_conclusion(connection):
-    with SqliteTransaction(connection, immediate=True):
+    with SQLiteTransaction(connection, immediate=True):
         WriteCompanyFieldResults(connection, "600001", _complete())
         connection.run("DELETE FROM company_field_result WHERE field='planned_pct'")
     with pytest.raises(ValueError, match="coverage_incomplete"):
@@ -227,7 +227,7 @@ def test_reader_rejects_a_missing_published_field_conclusion(connection):
 @pytest.mark.parametrize("incomplete", ((), (_conclusion(),)))
 def test_writer_requires_explicit_conclusions_for_all_current_fields(connection, incomplete):
     complete = _complete((_conclusion(),))
-    with SqliteTransaction(connection, immediate=True):
+    with SQLiteTransaction(connection, immediate=True):
         WriteCompanyFieldResults(connection, "600001", complete)
     with pytest.raises(ValueError, match="coverage_incomplete"):
         WriteCompanyFieldResults(connection, "600001", incomplete)
@@ -235,7 +235,7 @@ def test_writer_requires_explicit_conclusions_for_all_current_fields(connection,
 
 
 def test_no_event_issuer_may_have_an_empty_field_publication(connection):
-    with SqliteTransaction(connection, immediate=True):
+    with SQLiteTransaction(connection, immediate=True):
         connection.run("DELETE FROM company_positive_event")
         connection.run("DELETE FROM company_risk_event")
         WriteCompanyFieldResults(connection, "600001", ())
@@ -261,7 +261,7 @@ def test_snapshot_keeps_empty_and_published_field_results_distinct():
 
 def test_writer_rejects_equal_values_from_a_different_subject_before_replacing_current_results(connection):
     original = _complete((_conclusion(),))
-    with SqliteTransaction(connection, immediate=True):
+    with SQLiteTransaction(connection, immediate=True):
         WriteCompanyFieldResults(connection, "600001", original)
     wrong = _conclusion(evidence=(_evidence(subject=CompanySubject.CONTROLLING_SHAREHOLDER),))
     with pytest.raises(ValueError, match="subject_mismatch"):
@@ -270,7 +270,7 @@ def test_writer_rejects_equal_values_from_a_different_subject_before_replacing_c
 
 
 def test_reader_rejects_old_verified_proof_after_the_fact_subject_changes(connection):
-    with SqliteTransaction(connection, immediate=True):
+    with SQLiteTransaction(connection, immediate=True):
         WriteCompanyFieldResults(connection, "600001", _complete((_conclusion(),)))
         connection.run("UPDATE company_positive_event SET subject_type=2")
     with pytest.raises(ValueError, match="subject_mismatch"):

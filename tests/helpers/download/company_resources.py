@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from typing import TypedDict
 
 from tests.helpers.download.configuration import CompanyEventPolicyFixture, CompanySyncConfigurationFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.company_events import CompanyEventPolicy
 from trader.download.domain.company_evidence import (
     CompanyDocumentLimits, CompanyDocumentPolicies, CompanyListing, CompanySyncConfiguration,
@@ -30,10 +30,10 @@ from trader.download.infra.company_field_publication import CompanyFieldProofRul
 from trader.download.infra.company_document_link_rows import ReadCompanyDocumentLinks
 from trader.download.infra.company_sync_preparation import PrepareCompanyIssuerInputs
 from trader.download.infra.company_field_recovery import RegisterCompanyMaterialDependencies, RestoreCompanyMaterialDependencies
-from trader.infra.sqlite_connection import SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteTransaction
 from trader.download.domain.company_facts import CompanyFacts, CompileCompanyFacts
 from trader.download.domain.company_evidence import CompanyDocument, CompanyEvidenceInput, CompanyFinancial, CompanyRatio, StructuredCompanyQuery, StructuredCompanyPage
-from trader.infra.sqlite_connection import SqliteSession
+from trader.infra.sqlite_connection import SQLiteSession
 from datetime import timedelta
 from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
@@ -41,7 +41,7 @@ from trader.download.infra.company_http import CompanyRequestPacer
 from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.download.infra.company_structured_source import EastmoneyCompanySource
 from trader.infra.http_contracts import HttpTransport
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
 class _DocumentOptions(TypedDict, total=False):
@@ -53,11 +53,11 @@ class CompanyResearchFixture(SQLiteCompanyMaterialIndex):
     """Explicit local test inputs; no source scheduler, default replenishment or repair loop."""
 
     def __init__(self, path: Path, *, facts_path: Path, documents: CompanyDocumentFiles,
-                 event_policy: CompanyEventPolicy | None = None, sqlite_policy: SqliteIoPolicy | None = None,
+                 event_policy: CompanyEventPolicy | None = None, sqlite_policy: SQLiteIoPolicy | None = None,
                  cancel_requested: Callable[[], bool] | None = None,
                  listings: tuple[CompanyListing, ...] = (), raw_files: CompanyRawFiles | None = None) -> None:
         policy = event_policy if event_policy is not None else CompanyEventPolicyFixture()
-        io = sqlite_policy if sqlite_policy is not None else SqlitePolicyFixture()
+        io = sqlite_policy if sqlite_policy is not None else SQLitePolicyFixture()
         writer = SQLiteCompanyFactsIndex(facts_path, event_policy=policy, sqlite_policy=io, cancel_requested=cancel_requested)
         writer.initialize()
         super().__init__(path, facts=writer, documents=documents, event_policy=policy, sqlite_policy=io,
@@ -69,10 +69,10 @@ class CompanyResearchFixture(SQLiteCompanyMaterialIndex):
 
     def initialize(self) -> None:
         super().initialize()
-        with SqliteSession(self.path, sqlite_policy=self._sqlite_policy) as raw:
+        with SQLiteSession(self.path, sqlite_policy=self._sqlite_policy) as raw:
             raw.run_many("INSERT OR REPLACE INTO company_population VALUES(?)",
                          ((item.code,) for item in self._listings))
-            with SqliteSession(self.facts_path, sqlite_policy=self._sqlite_policy) as formal:
+            with SQLiteSession(self.facts_path, sqlite_policy=self._sqlite_policy) as formal:
                 RestoreCompanyMaterialDependencies(raw, formal)
 
     def commit_structured(self, query: StructuredCompanyQuery, page: StructuredCompanyPage, observed_at: datetime) -> int:
@@ -84,7 +84,7 @@ class CompanyResearchFixture(SQLiteCompanyMaterialIndex):
     def _local_documents(self) -> tuple[tuple[CompanyDocument, ...], tuple[CompanyInputReceipt, ...]]:
         documents = []
         receipts = []
-        with SqliteSession(self.path, sqlite_policy=self._sqlite_policy) as raw:
+        with SQLiteSession(self.path, sqlite_policy=self._sqlite_policy) as raw:
             for row in raw.run("SELECT d.*,c.code FROM disclosures d JOIN disclosure_codes c ON c.disclosure_id=d.id ORDER BY d.id,c.code"):
                 item = DecodeCompanyDisclosure(row)
                 text = self._documents.read(row['body_hash']) if row['body_retained'] and row['body_hash'] else ''
@@ -97,7 +97,7 @@ class CompanyResearchFixture(SQLiteCompanyMaterialIndex):
     def _publish_prepared(self, facts: tuple[CompanyFacts, ...], changed: tuple[CompanyFacts, ...],
                           observed_at: datetime, *, revalidate_codes: frozenset[str] = frozenset(),
                           accepted_codes: frozenset[str]) -> None:
-        with SqliteSession(self.path,sqlite_policy=self._sqlite_policy) as collected:
+        with SQLiteSession(self.path,sqlite_policy=self._sqlite_policy) as collected:
             source_pairs = tuple((row[0],row[1]) for row in collected.run("SELECT source_key,source FROM disclosures"))
             accepted = tuple(CompanyInputReceipt(row['source'],row['source_key'],row['code'],row['record_hash'],
                 self._facts.extraction_hash,row['body_hash'],datetime.fromisoformat(row['published_at']))
@@ -106,9 +106,9 @@ class CompanyResearchFixture(SQLiteCompanyMaterialIndex):
         fields: list[CompanyFieldConclusion] = []
         attempts: list[CompanyInputReceipt] = []
         links: list[CompanyPublishedEvidenceLink] = []
-        with SqliteSession(self.path, sqlite_policy=self._sqlite_policy) as raw, SqliteSession(
+        with SQLiteSession(self.path, sqlite_policy=self._sqlite_policy) as raw, SQLiteSession(
             self.facts_path, sqlite_policy=self._sqlite_policy,
-        ) as formal, SqliteTransaction(formal) as provisional:
+        ) as formal, SQLiteTransaction(formal) as provisional:
             parent = ReadCompanyPublicationIdentity(formal)
             previous_links = ReadCompanyDocumentLinks(formal, tuple(fact.code for fact in facts))
             sources = {row[0]: DecodeCompanyLabel(EVIDENCE_SOURCES, row[1]) for row in formal.run("SELECT source_key,source FROM company_evidence_ref")}
@@ -132,11 +132,11 @@ class CompanyResearchFixture(SQLiteCompanyMaterialIndex):
         sources.update(source_pairs)
         self._facts.publish(changed, sources, parent, observed_at, receipts=(*accepted,*attempts),
                             field_results=tuple(fields), field_rules_hash=CompanyFieldProofRulesHash(), document_links=tuple(links))
-        with SqliteSession(self.path, sqlite_policy=self._sqlite_policy) as raw, SqliteTransaction(raw, immediate=True), SqliteSession(self.facts_path, sqlite_policy=self._sqlite_policy) as formal:
+        with SQLiteSession(self.path, sqlite_policy=self._sqlite_policy) as raw, SQLiteTransaction(raw, immediate=True), SQLiteSession(self.facts_path, sqlite_policy=self._sqlite_policy) as formal:
             RegisterCompanyMaterialDependencies(raw, formal, facts, self._facts.extraction_hash)
 
     def prepare_and_publish(self, codes: tuple[str, ...], observed_at: datetime) -> None:
-        with SqliteSession(self.facts_path, sqlite_policy=self._sqlite_policy) as formal:
+        with SQLiteSession(self.facts_path, sqlite_policy=self._sqlite_policy) as formal:
             all_codes = tuple(row[0] for row in formal.run("SELECT code FROM company_facts ORDER BY code"))
             facts = ReadCompanyFactRows(formal, all_codes)
         if not facts:
@@ -146,7 +146,7 @@ class CompanyResearchFixture(SQLiteCompanyMaterialIndex):
 
     def publish(self, codes: tuple[str, ...], observed_at: datetime) -> int:
         documents, _receipts = self._local_documents()
-        with SqliteSession(self.facts_path, sqlite_policy=self._sqlite_policy) as formal:
+        with SQLiteSession(self.facts_path, sqlite_policy=self._sqlite_policy) as formal:
             all_codes = tuple(row[0] for row in formal.run("SELECT code FROM company_facts ORDER BY code"))
             previous = {fact.code:fact for fact in ReadCompanyFactRows(formal,all_codes)}
         candidates = tuple(CompileCompanyFacts(CompanyEvidenceInput(code, observed_at, observed_at.date()-timedelta(days=365),
@@ -168,12 +168,12 @@ class SQLiteCompanyFactsIndexFixture(SQLiteCompanyFactsIndex):
         path: Path,
         *,
         event_policy: CompanyEventPolicy | None = None,
-        sqlite_policy: SqliteIoPolicy | None = None,
+        sqlite_policy: SQLiteIoPolicy | None = None,
         cancel_requested: Callable[[], bool] | None = None,
     ) -> None:
         super().__init__(
             path, event_policy=event_policy if event_policy is not None else CompanyEventPolicyFixture(),
-            sqlite_policy=sqlite_policy if sqlite_policy is not None else SqlitePolicyFixture(),
+            sqlite_policy=sqlite_policy if sqlite_policy is not None else SQLitePolicyFixture(),
             cancel_requested=cancel_requested,
         )
 
@@ -184,11 +184,11 @@ class SQLiteCompanyEvidenceReaderFixture(SQLiteCompanyEvidenceReader):
         path: Path,
         *,
         event_policy: CompanyEventPolicy | None = None,
-        sqlite_policy: SqliteIoPolicy | None = None,
+        sqlite_policy: SQLiteIoPolicy | None = None,
     ) -> None:
         super().__init__(
             path, event_policy=event_policy if event_policy is not None else CompanyEventPolicyFixture(),
-            sqlite_policy=sqlite_policy if sqlite_policy is not None else SqlitePolicyFixture(),
+            sqlite_policy=sqlite_policy if sqlite_policy is not None else SQLitePolicyFixture(),
         )
 
 

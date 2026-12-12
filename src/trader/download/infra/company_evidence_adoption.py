@@ -10,7 +10,7 @@ from trader.download.domain.company_reduction_scope import IsCompanyJudicialRedu
 from trader.download.domain.company_regulatory_warning import IsCompanyRegulatorWarningNotice
 from trader.download.infra.company_facts_protocol import EncodeCompanyTime, RequireCompanyTime
 from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 
 COMPANY_RISK_ADOPTION = "formal_risk_adoption:"
@@ -53,7 +53,7 @@ def CompanyEvidenceAdoptionWitnessDigest(witnesses: Sequence[CompanyEvidenceAdop
         if w.material.policy == COMPANY_FINANCIAL_ADOPTION else ())) for w in witnesses))
 
 
-def ReadCompanyEvidenceAdoptionWitnesses(connection: SqliteConnection) -> tuple[CompanyEvidenceAdoptionWitness, ...]:
+def ReadCompanyEvidenceAdoptionWitnesses(connection: SQLiteConnection) -> tuple[CompanyEvidenceAdoptionWitness, ...]:
     rows = connection.run("""SELECT r.code,r.source_key,r.record_hash,r.body_hash,r.extraction_hash,
         m.scope,m.generation,m.content_hash,m.extraction_hash,m.published_at,r.source,r.outcome,r.published_at,r.policy_id
         FROM company_input_receipt r LEFT JOIN company_normalization_commit m ON m.scope=substr(r.policy_id,instr(r.policy_id,':')+1)
@@ -71,7 +71,7 @@ def ReadCompanyEvidenceAdoptionWitnesses(connection: SqliteConnection) -> tuple[
     return tuple(result)
 
 
-def RestoreCompanyEvidenceAdoptionWitnesses(connection: SqliteConnection, witnesses: Sequence[CompanyEvidenceAdoptionWitness]) -> None:
+def RestoreCompanyEvidenceAdoptionWitnesses(connection: SQLiteConnection, witnesses: Sequence[CompanyEvidenceAdoptionWitness]) -> None:
     markers = set()
     for w in witnesses:
         item = w.material
@@ -83,7 +83,7 @@ def RestoreCompanyEvidenceAdoptionWitnesses(connection: SqliteConnection, witnes
     connection.run_many("INSERT INTO company_normalization_commit VALUES(?,?,?,?,?)", sorted(markers))
 
 
-def _risk_adoption_inputs(connection: SqliteConnection, fact: CompanyFacts, extraction_hash: bytes) -> tuple[CompanyEvidenceAdoption, ...]:
+def _risk_adoption_inputs(connection: SQLiteConnection, fact: CompanyFacts, extraction_hash: bytes) -> tuple[CompanyEvidenceAdoption, ...]:
     inputs = []
     for event in fact.risk_events:
         if event.risk_type not in (CompanyRiskType.REGULATORY_WARNING, CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION):
@@ -103,7 +103,7 @@ def _risk_adoption_inputs(connection: SqliteConnection, fact: CompanyFacts, extr
     return tuple(inputs)
 
 
-def CompanyEvidenceAdoptionInputs(connection: SqliteConnection, facts: Sequence[CompanyFacts], extraction_hash: bytes) -> tuple[CompanyEvidenceAdoption, ...]:
+def CompanyEvidenceAdoptionInputs(connection: SQLiteConnection, facts: Sequence[CompanyFacts], extraction_hash: bytes) -> tuple[CompanyEvidenceAdoption, ...]:
     inputs = [item for fact in facts for item in _risk_adoption_inputs(connection, fact, extraction_hash)]
     periods = {(fact.code, str(report.report_date)) for fact in facts
                for report in (fact.financial, fact.latest_financial) if report is not None}
@@ -131,7 +131,7 @@ def CompanyFinancialEvidenceAdoption(code: str, source: str, key: str, record: s
     return CompanyEvidenceAdoption(code, key, record, body, signature, COMPANY_FINANCIAL_ADOPTION, source)
 
 
-def ReadCompanyEvidenceAdoptionTime(connection: SqliteConnection, item: CompanyEvidenceAdoption) -> datetime | None:
+def ReadCompanyEvidenceAdoptionTime(connection: SQLiteConnection, item: CompanyEvidenceAdoption) -> datetime | None:
     row = connection.run("""SELECT r.body_hash,r.outcome,r.policy_id,r.published_at,m.published_at
         FROM company_input_receipt r LEFT JOIN company_normalization_commit m
         ON m.scope=substr(r.policy_id,?) WHERE r.source=? AND r.source_key=? AND r.code=?
@@ -144,7 +144,7 @@ def ReadCompanyEvidenceAdoptionTime(connection: SqliteConnection, item: CompanyE
     return RequireCompanyTime(row[3])
 
 
-def ProjectCompanyEvidenceAdoptions(connection: SqliteConnection, facts: Sequence[CompanyFacts], extraction_hash: bytes) -> tuple[CompanyFacts, ...]:
+def ProjectCompanyEvidenceAdoptions(connection: SQLiteConnection, facts: Sequence[CompanyFacts], extraction_hash: bytes) -> tuple[CompanyFacts, ...]:
     available = {fact.code: fact.published_at for fact in facts}
     for item in CompanyEvidenceAdoptionInputs(connection, facts, extraction_hash):
         stamp = ReadCompanyEvidenceAdoptionTime(connection, item)

@@ -52,9 +52,9 @@ from trader.download.infra.company_source_schema import COMPANY_SOURCE_SCHEMA
 from trader.infra.atomic_files.json import SyncDirectory
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import (
-    EnsureSqliteSchema, SqliteConnection, SqliteConnectionOptions, SqliteSession, SqliteTransaction,
+    EnsureSQLiteSchema, SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction,
 )
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,7 +77,7 @@ class SQLiteCompanyNormalizedIndex:
         facts: SQLiteCompanyFactsIndex,
         *,
         event_policy: CompanyEventPolicy,
-        sqlite_policy: SqliteIoPolicy,
+        sqlite_policy: SQLiteIoPolicy,
         clean_material: Callable[[], None],
         cancel_requested: Callable[[], bool] | None = None,
         io_budget: CompanySyncIoBudget | None = None,
@@ -97,19 +97,19 @@ class SQLiteCompanyNormalizedIndex:
         self._io_budget = io_budget
 
     @contextmanager
-    def _session(self, path: Path, options: SqliteConnectionOptions | None = None, *,
-        sqlite_policy: SqliteIoPolicy, cancel_requested: Callable[[], bool] | None = None) -> Iterator[SqliteConnection]:
-        actual_options = SqliteConnectionOptions() if options is None else options
+    def _session(self, path: Path, options: SQLiteConnectionOptions | None = None, *,
+        sqlite_policy: SQLiteIoPolicy, cancel_requested: Callable[[], bool] | None = None) -> Iterator[SQLiteConnection]:
+        actual_options = SQLiteConnectionOptions() if options is None else options
         if self._io_budget is not None:
             with self._io_budget.session(path, actual_options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as connection:
                 yield connection
         else:
-            with SqliteSession(path, actual_options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as connection:
+            with SQLiteSession(path, actual_options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as connection:
                 yield connection
 
     def has_pending_publication(self) -> bool:
-        options = SqliteConnectionOptions(read_only=True)
-        with self._session(self.path, options, sqlite_policy=self._sqlite_policy) as source, SqliteTransaction(source):
+        options = SQLiteConnectionOptions(read_only=True)
+        with self._session(self.path, options, sqlite_policy=self._sqlite_policy) as source, SQLiteTransaction(source):
             if source.run("SELECT 1 FROM company_round_intent WHERE confirmed_content_hash IS NULL LIMIT 1").fetchone():
                 return True
             pending = source.run("""SELECT g.scope,g.normalized_hash FROM company_round_generation g
@@ -120,7 +120,7 @@ class SQLiteCompanyNormalizedIndex:
             # A superseded pre-intent snapshot cannot be published. Require a
             # matching receipt for both current heads before releasing its round.
             current = ReadCompanyPublicationIdentity(source)
-            with self._session(self._facts.path, options, sqlite_policy=self._sqlite_policy) as formal, SqliteTransaction(formal):
+            with self._session(self._facts.path, options, sqlite_policy=self._sqlite_policy) as formal, SQLiteTransaction(formal):
                 head = ReadCompanyPublicationIdentity(formal)
                 if current is None or head is None:
                     return True
@@ -140,14 +140,14 @@ class SQLiteCompanyNormalizedIndex:
 
     def initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self._session(self.path, SqliteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection:
-            EnsureSqliteSchema(connection, COMPANY_SOURCE_SCHEMA, allow_create=True, exact=True)
+        with self._session(self.path, SQLiteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection:
+            EnsureSQLiteSchema(connection, COMPANY_SOURCE_SCHEMA, allow_create=True, exact=True)
         self._facts.initialize()
 
     def validate_existing(self) -> None:
         if self.path.exists():
-            with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
-                EnsureSqliteSchema(connection, COMPANY_SOURCE_SCHEMA, exact=True)
+            with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+                EnsureSQLiteSchema(connection, COMPANY_SOURCE_SCHEMA, exact=True)
 
     def restore_missing_source(self, publication: CompanyPublicationIdentity, release_previous_round: Callable[[], None]) -> None:
         """Start empty collection tables with the facts of the verified formal publication."""
@@ -157,16 +157,16 @@ class SQLiteCompanyNormalizedIndex:
                 raise ValueError("company_source_rebuild_requires_archived_sidecars")
         with TemporaryDirectory(dir=self.path.parent, prefix=".company-source-") as directory:
             staged = Path(directory) / self.path.name
-            options = SqliteConnectionOptions(journal_mode="DELETE", foreign_keys=True)
+            options = SQLiteConnectionOptions(journal_mode="DELETE", foreign_keys=True)
             with (
                 self._session(staged, options, sqlite_policy=self._sqlite_policy) as connection,
-                self._session(self._facts.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as formal,
-                SqliteTransaction(formal),
+                self._session(self._facts.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as formal,
+                SQLiteTransaction(formal),
             ):
-                EnsureSqliteSchema(connection, COMPANY_SOURCE_SCHEMA, allow_create=True, exact=True)
+                EnsureSQLiteSchema(connection, COMPANY_SOURCE_SCHEMA, allow_create=True, exact=True)
                 if ReadCompanyPublicationIdentity(formal) != publication:
                     raise ValueError("company_normalization_source_publication_changed")
-                with SqliteTransaction(connection):
+                with SQLiteTransaction(connection):
                     connection.run("PRAGMA defer_foreign_keys=ON")
                     # Only the current, exact formal schema has passed validation. Its
                     # commit markers and formal adoption witnesses stay with that owner.
@@ -212,12 +212,12 @@ class SQLiteCompanyNormalizedIndex:
                 with self._session(path, sqlite_policy=self._sqlite_policy) as connection:
                     if ReadCompanyPublicationIdentity(connection) is not None:
                         raise ValueError("company_normalization_nonempty_seed_target")
-            with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
+            with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
                 connection.run("INSERT INTO company_normalization_seed VALUES(1,?,?,?,?,0,?)",
                                (baseline.identity.content_hash, baseline.identity.extraction_hash,
                                 EncodeCompanyTime(baseline.identity.published_at), digest, baseline.field_rules_hash))
         for writer in (self._normalized, self._facts):
-            with self._session(writer.path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection):
+            with self._session(writer.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
                 parent = ReadCompanyPublicationIdentity(connection)
                 if parent is not None and (
                     ReadCompanyFactRows(connection, codes) != baseline.facts
@@ -239,7 +239,7 @@ class SQLiteCompanyNormalizedIndex:
                                seed_witnesses=baseline.evidence_adoptions if writer is self._facts else ())
             else:
                 writer.publish_file()
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
+        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             connection.run("UPDATE company_normalization_seed SET complete=1 WHERE singleton=1")
 
     def _scope(self, query: StructuredCompanyQuery, codes: tuple[str, ...], cutoff: datetime) -> str:
@@ -254,7 +254,7 @@ class SQLiteCompanyNormalizedIndex:
 
     def cursor(self, query: StructuredCompanyQuery, codes: tuple[str, ...], cutoff: datetime) -> StructuredCompanyQuery | None:
         scope = self._scope(query, codes, cutoff)
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection):
+        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
             if connection.run("SELECT 1 FROM company_normalization_seed WHERE singleton=1 AND complete=1").fetchone() is None:
                 raise ValueError("company_normalization_baseline_missing")
             if isinstance(query, CompanyLatestFinancialQuery):
@@ -274,8 +274,8 @@ class SQLiteCompanyNormalizedIndex:
         scope = self._scope(query, codes, cutoff)
         self._check_cancelled()
         with self._session(
-            self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy,
-        ) as connection, SqliteTransaction(connection):
+            self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy,
+        ) as connection, SQLiteTransaction(connection):
             series = ReadCompanyLatestFinancialSeries(connection, query, codes, cutoff) if isinstance(query, CompanyLatestFinancialQuery) else None
             return ReadRoundCompanyFinancialBatch(connection, scope, len(codes), series=series)
 
@@ -286,8 +286,8 @@ class SQLiteCompanyNormalizedIndex:
         scope = self._scope(query, codes, cutoff)
         self._check_cancelled()
         with self._session(
-            self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy,
-        ) as connection, SqliteTransaction(connection):
+            self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy,
+        ) as connection, SQLiteTransaction(connection):
             if _financial_watermark(connection, query, scope, codes, cutoff) is None:
                 return ()
             return ReadRoundLatestCompanyFinancialObservations(connection, scope)
@@ -299,8 +299,8 @@ class SQLiteCompanyNormalizedIndex:
         scope = self._scope(query, codes, cutoff)
         self._check_cancelled()
         with self._session(
-            self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy,
-        ) as connection, SqliteTransaction(connection):
+            self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy,
+        ) as connection, SQLiteTransaction(connection):
             return _financial_watermark(connection, query, scope, codes, cutoff)
 
     def accept(self, query: StructuredCompanyQuery, page: CompanyFinancialSourcePage, codes: tuple[str, ...], cutoff: datetime, *, eligible_codes: tuple[str, ...] | None = None) -> None:
@@ -315,7 +315,7 @@ class SQLiteCompanyNormalizedIndex:
         if any(not query.start <= item.source_notice_at.date() <= query.end for item in page.observations):
             raise CompanyInputValidationFailure("company_round_notice_outside_window")
         self._check_cancelled()
-        with self._session(self.path, SqliteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
+        with self._session(self.path, SQLiteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             if isinstance(query, CompanyLatestFinancialQuery) and ReadCompanyLatestFinancialSeries(connection, query, codes, cutoff).cursor != query:
                 raise CompanyInputValidationFailure("company_financial_group_cursor_changed")
             previous = connection.run("SELECT MAX(page),pages,total FROM company_round_page WHERE scope=?", (scope,)).require_one()
@@ -347,7 +347,7 @@ class SQLiteCompanyNormalizedIndex:
         if self.cursor(query, codes, cutoff) is not None:
             raise ValueError("company_round_inputs_incomplete")
         self._check_cancelled()
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection):
+        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
             _require_current_field_rules(connection)
             previous = ReadCompanyFactRows(connection, codes)
             if tuple(item.code for item in previous) != codes:
@@ -369,7 +369,7 @@ class SQLiteCompanyNormalizedIndex:
             sources = _sources(connection)
             parent = ReadCompanyPublicationIdentity(connection)
         normalized_identity = self._normalized.publish(changed, dict(sources), parent, cutoff, field_results=fields, field_rules_hash=CompanyFieldProofRulesHash()).identity if changed else parent
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
+        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             identity = ReadCompanyPublicationIdentity(connection)
             if identity is None or identity != normalized_identity:
                 raise ValueError("company_normalization_identity_missing")
@@ -399,7 +399,7 @@ class SQLiteCompanyNormalizedIndex:
         if available_at.utcoffset() is None or available_at < cutoff or not eligible.issubset(codes):
             raise ValueError("company_financial_scoring_scope_invalid")
         self._check_cancelled()
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as source, SqliteTransaction(source):
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as source, SQLiteTransaction(source):
             watermark = _financial_watermark(source, query, financial_scope, codes, cutoff)
             if watermark is None:
                 return False
@@ -426,7 +426,7 @@ class SQLiteCompanyNormalizedIndex:
             self._publish_scope(scope, codes, cutoff)
             return True
         if not staged:
-            with self._session(self._facts.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as formal:
+            with self._session(self._facts.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as formal:
                 existing = frozenset(tuple(row) for row in formal.run(
                     "SELECT code,record_hash FROM company_input_receipt WHERE source='eastmoney_financial' "
                     "AND extraction_hash=? AND outcome='valid' AND body_hash IS NULL AND policy_id GLOB ?",
@@ -447,7 +447,7 @@ class SQLiteCompanyNormalizedIndex:
             parent = self._normalized.publish(
                 (), {}, parent, cutoff, receipts=receipts, field_results=(),
             ).identity
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as source, SqliteTransaction(source, immediate=True):
+        with self._session(self.path, sqlite_policy=self._sqlite_policy) as source, SQLiteTransaction(source, immediate=True):
             if ReadCompanyPublicationIdentity(source) != parent:
                 raise ValueError("company_normalization_generation_changed")
             generation_hash = bytes.fromhex(CanonicalDigest((scope, _identity_values(parent))))
@@ -459,7 +459,7 @@ class SQLiteCompanyNormalizedIndex:
         row_cache: CompanyFactRowCache | None = None,
     ) -> tuple[str, ...]:
         self._check_cancelled()
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as source, SqliteTransaction(source, immediate=True):
+        with self._session(self.path, sqlite_policy=self._sqlite_policy) as source, SQLiteTransaction(source, immediate=True):
             scoring = _financial_scoring_receipts(source, scope)
             if not restore_only and not scoring:
                 _require_current_field_rules(source)
@@ -470,7 +470,7 @@ class SQLiteCompanyNormalizedIndex:
             normalized_identity = ReadCompanyPublicationIdentity(source)
             if normalized_identity is None or normalized_identity.content_hash != row[1]:
                 raise ValueError("company_normalization_scope_changed")
-            with self._session(self._facts.path, sqlite_policy=self._sqlite_policy) as formal, SqliteTransaction(formal):
+            with self._session(self._facts.path, sqlite_policy=self._sqlite_policy) as formal, SQLiteTransaction(formal):
                 parent = ReadCompanyPublicationIdentity(formal)
                 marker = formal.run("SELECT generation,content_hash,extraction_hash,published_at FROM company_normalization_commit WHERE scope=?", (scope,)).fetchone()
                 intent = source.run("SELECT generation,parent_content_hash,parent_extraction_hash,parent_published_at,confirmed_content_hash FROM company_round_intent WHERE scope=?", (scope,)).fetchone()
@@ -522,7 +522,7 @@ class SQLiteCompanyNormalizedIndex:
                 if parent is None or not recovery_matches:
                     raise ValueError("company_normalization_confirmation_changed")
                 self._facts.publish_file()
-                with self._session(self._facts.path, sqlite_policy=self._sqlite_policy) as formal, SqliteTransaction(formal):
+                with self._session(self._facts.path, sqlite_policy=self._sqlite_policy) as formal, SQLiteTransaction(formal):
                     if ReadCompanyPublicationIdentity(formal) != parent:
                         raise ValueError("company_normalization_confirmation_changed")
                 source.run("UPDATE company_round_intent SET confirmed_content_hash=? WHERE scope=?", (parent.content_hash, scope))
@@ -533,7 +533,7 @@ class SQLiteCompanyNormalizedIndex:
                             parent.extraction_hash if parent else None, EncodeCompanyTime(parent.published_at) if parent else None))
         # The durable intent precedes the formal transaction. Re-open a collection
         # write lock and hold it across formal commit and acknowledgement.
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as source, SqliteTransaction(source, immediate=True):
+        with self._session(self.path, sqlite_policy=self._sqlite_policy) as source, SQLiteTransaction(source, immediate=True):
             current = source.run("SELECT generation FROM company_round_generation WHERE scope=?", (scope,)).require_one()[0]
             if current != generation or ReadCompanyPublicationIdentity(source) != normalized_identity:
                 raise ValueError("company_normalization_generation_changed")
@@ -542,7 +542,7 @@ class SQLiteCompanyNormalizedIndex:
                                               normalization=CompanyNormalizationCommit(scope, generation),
                                               field_rules_hash=None if scoring else CompanyFieldProofRulesHash(),
                                               document_links=links)
-            with self._session(self._facts.path, sqlite_policy=self._sqlite_policy) as formal, SqliteTransaction(formal):
+            with self._session(self._facts.path, sqlite_policy=self._sqlite_policy) as formal, SQLiteTransaction(formal):
                 if ReadCompanyPublicationIdentity(formal) != publication.identity:
                     raise ValueError("company_normalization_confirmation_changed")
             source.run("UPDATE company_round_intent SET confirmed_content_hash=? WHERE scope=?",
@@ -557,12 +557,12 @@ class SQLiteCompanyNormalizedIndex:
         """
         if not self.path.exists() or not self._facts.path.exists():
             return False
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as source, SqliteTransaction(source):
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as source, SQLiteTransaction(source):
             scopes = tuple(row[0] for row in source.run("SELECT scope FROM company_round_intent WHERE confirmed_content_hash IS NULL ORDER BY scope"))
             codes = tuple(row[0] for row in source.run("SELECT code FROM company_facts ORDER BY code"))
         if len(scopes) != 1 or not codes:
             return False
-        with self._session(self._facts.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as formal:
+        with self._session(self._facts.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as formal:
             identity = ReadCompanyPublicationIdentity(formal)
             marker = formal.run("SELECT 1 FROM company_normalization_commit WHERE scope=?", (scopes[0],)).fetchone()
         if identity is None or marker is None:
@@ -584,7 +584,7 @@ class SQLiteCompanyNormalizedIndex:
             or any(item.code not in codes for item in fields) or any(item.code not in codes for item in receipts)
             or field_rules_hash != CompanyFieldProofRulesHash()):
             raise ValueError("company_normalization_fields_invalid")
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection):
+        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
             _require_current_field_rules(connection)
             if tuple(fact.code for fact in ReadCompanyFactRows(connection, codes)) != codes:
                 raise ValueError("company_round_population_missing")
@@ -597,7 +597,7 @@ class SQLiteCompanyNormalizedIndex:
             scope = CanonicalDigest(("field_proof", codes, cutoff, field_rules_hash.hex(), _prepared_digest(ordered, receipts)))
             generation_row = connection.run("SELECT generation FROM company_round_generation WHERE scope=?", (scope,)).fetchone()
             if matches and generation_row is None:
-                with self._session(self._facts.path, sqlite_policy=self._sqlite_policy) as formal, SqliteTransaction(formal):
+                with self._session(self._facts.path, sqlite_policy=self._sqlite_policy) as formal, SQLiteTransaction(formal):
                     if _has_current_field_rules(formal) and ordered == ReadCompanyFieldResults(formal, codes) and set(receipts).issubset(ReadCompanyNormalizationReceipts(formal)):
                         return ()
         if generation_row is not None:
@@ -605,7 +605,7 @@ class SQLiteCompanyNormalizedIndex:
         self._check_cancelled()
         identity = parent if matches else self._normalized.publish((), dict(sources), parent, cutoff,
                                             receipts=receipts, field_results=ordered, field_rules_hash=field_rules_hash).identity
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
+        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             if ReadCompanyPublicationIdentity(connection) != identity:
                 raise ValueError("company_normalization_generation_changed")
             generation = bytes.fromhex(CanonicalDigest((scope, _identity_values(identity))))
@@ -638,7 +638,7 @@ class SQLiteCompanyNormalizedIndex:
             raise ValueError("company_normalization_prepared_invalid")
         ordered = tuple(sorted(fields, key=lambda item: (item.code, item.event_id, item.field)))
         prepared = CanonicalDigest(("prepared", codes, cutoff, facts, _prepared_digest(ordered, receipts), links, sources, field_rules_hash.hex()))
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection):
+        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
             parent = ReadCompanyPublicationIdentity(connection)
             if parent is None:
                 raise ValueError("company_normalization_identity_missing")
@@ -662,7 +662,7 @@ class SQLiteCompanyNormalizedIndex:
         # A previously confirmed payload can become current again after an issuer
         # revision. A retry belongs to the exact normalized head it will publish.
         scope = CanonicalDigest((prepared, _identity_values(identity)))
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
+        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             if ReadCompanyPublicationIdentity(connection) != identity:
                 raise ValueError("company_normalization_generation_changed")
             # The sole writer has checked the complete field key set whenever
@@ -689,7 +689,7 @@ def _intent_parent(row: tuple[object, ...]) -> CompanyPublicationIdentity | None
 
 
 def _financial_watermark(
-    connection: SqliteConnection, query: StructuredCompanyQuery, scope: str, codes: tuple[str, ...], cutoff: datetime,
+    connection: SQLiteConnection, query: StructuredCompanyQuery, scope: str, codes: tuple[str, ...], cutoff: datetime,
 ) -> str | None:
     if isinstance(query, CompanyLatestFinancialQuery):
         return ReadCompanyLatestFinancialSeries(connection, query, codes, cutoff).watermark
@@ -705,25 +705,25 @@ def _financial_watermark(
     return CanonicalDigest((scope, pages))
 
 
-def _has_current_field_rules(connection: SqliteConnection) -> bool:
+def _has_current_field_rules(connection: SQLiteConnection) -> bool:
     row = connection.run("SELECT rules_hash FROM company_field_proof_rule WHERE singleton=1").fetchone()
     return row is not None and row[0] == CompanyFieldProofRulesHash()
 
 
-def _same_field_rules(source: SqliteConnection, formal: SqliteConnection) -> bool:
+def _same_field_rules(source: SQLiteConnection, formal: SQLiteConnection) -> bool:
     source_rule = source.run("SELECT rules_hash FROM company_field_proof_rule WHERE singleton=1").fetchone()
     formal_rule = formal.run("SELECT rules_hash FROM company_field_proof_rule WHERE singleton=1").fetchone()
     seed = source.run("SELECT field_rules_hash FROM company_normalization_seed WHERE singleton=1 AND complete=1").fetchone()
     return source_rule is not None and formal_rule is not None and seed is not None and source_rule[0] == formal_rule[0] == seed[0]
 
 
-def _require_current_field_rules(connection: SqliteConnection) -> None:
+def _require_current_field_rules(connection: SQLiteConnection) -> None:
     row = connection.run("SELECT field_rules_hash FROM company_normalization_seed WHERE singleton=1 AND complete=1").fetchone()
     if row is None or row[0] != CompanyFieldProofRulesHash() or not _has_current_field_rules(connection):
         raise ValueError("company_normalization_field_rules_changed")
 
 
-def _sources(connection: SqliteConnection) -> tuple[tuple[str, str], ...]:
+def _sources(connection: SQLiteConnection) -> tuple[tuple[str, str], ...]:
     return tuple((row[0], DecodeCompanyLabel(EVIDENCE_SOURCES, row[1])) for row in connection.run(
         "SELECT source_key,source FROM company_evidence_ref ORDER BY source_key",
     ))
@@ -733,7 +733,7 @@ def _decode_receipt(row: Row) -> CompanyInputReceipt:
     return CompanyInputReceipt(row[0], row[1], row[2], row[3], row[4], row[5], RequireCompanyTime(row[6]), row[7], row[8])
 
 
-def ReadCompanyNormalizationReceipts(connection: SqliteConnection, *, include_financial_scoring: bool = True) -> tuple[CompanyInputReceipt, ...]:
+def ReadCompanyNormalizationReceipts(connection: SQLiteConnection, *, include_financial_scoring: bool = True) -> tuple[CompanyInputReceipt, ...]:
     # Formal visibility witnesses belong to the committed destination, never to the staged inputs.
     predicate = "" if include_financial_scoring else "AND (source<>'eastmoney_financial' OR source_key NOT GLOB 'scoring:*') "
     return tuple(_decode_receipt(row) for row in connection.run(
@@ -742,7 +742,7 @@ def ReadCompanyNormalizationReceipts(connection: SqliteConnection, *, include_fi
     ))
 
 
-def _financial_scoring_receipts(connection: SqliteConnection, scope: str) -> tuple[CompanyInputReceipt, ...]:
+def _financial_scoring_receipts(connection: SQLiteConnection, scope: str) -> tuple[CompanyInputReceipt, ...]:
     return tuple(_decode_receipt(row) for row in connection.run(
         "SELECT * FROM company_input_receipt WHERE source='eastmoney_financial' AND source_key GLOB ? AND policy_id=? "
         "ORDER BY source_key,code,record_hash,extraction_hash",
@@ -775,7 +775,7 @@ def CompanyNormalizationBaselineDigest(baseline: CompanyNormalizationBaseline) -
     return CanonicalDigest(content)
 
 
-def ReadCompanyNormalizationBaseline(connection: SqliteConnection) -> CompanyNormalizationBaseline:
+def ReadCompanyNormalizationBaseline(connection: SQLiteConnection) -> CompanyNormalizationBaseline:
     """Decode only the current complete schema and its actual current proof stamp."""
     identity = ReadCompanyPublicationIdentity(connection)
     if identity is None or not _has_current_field_rules(connection):

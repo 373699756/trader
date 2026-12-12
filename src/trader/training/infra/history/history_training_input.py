@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field, replace
@@ -124,7 +124,7 @@ class SQLiteHistoryTrainingInputSnapshot:
         current_snapshot: HistorySnapshot,
         calendar: BaoStockCalendar,
         universe: tuple[ListedSecurity, ...],
-        descriptor: FrozenDailyInputDescriptor, *, industry_snapshot: CurrentIndustrySnapshot, sqlite_policy: SqliteIoPolicy,
+        descriptor: FrozenDailyInputDescriptor, *, industry_snapshot: CurrentIndustrySnapshot, sqlite_policy: SQLiteIoPolicy,
     ) -> None:
         self._sqlite_policy = sqlite_policy
         self._root = root
@@ -145,7 +145,7 @@ class SQLiteHistoryTrainingInputSnapshot:
         root: Path,
         *,
         industry_snapshot: CurrentIndustrySnapshot,
-        sqlite_policy: SqliteIoPolicy,
+        sqlite_policy: SQLiteIoPolicy,
         load_snapshot: PublishedHistoryLoader = LoadPublishedHistorySnapshot,
     ) -> SQLiteHistoryTrainingInputSnapshot:
         try:

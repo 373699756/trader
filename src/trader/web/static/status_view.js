@@ -10,94 +10,94 @@
     runtimeErrorRows,
   } = window.TraderStatusHealth;
 
-  function createDashboardStateRenderer(els, state, selection, render, renderModelPanel) {
+  function createDashboardStateRenderer(dom, state, selection, render, renderModelPanel) {
     const renderTableState = (message, columns, body) => {
-      (body || els.tableBody).innerHTML = `<tr><td class="table-state" colspan="${columns || 10}">${render.escapeHtml(message)}</td></tr>`;
+      (body || dom.tableBody).innerHTML = `<tr><td class="table-state" colspan="${columns || 10}">${render.escapeHtml(message)}</td></tr>`;
     };
     const setLongLayout = (enabled) => {
-      if (els.resultLayout) els.resultLayout.classList.toggle("is-long", Boolean(enabled));
+      if (dom.resultLayout) dom.resultLayout.classList.toggle("is-long", Boolean(enabled));
     };
     const setLongControls = (enabled) => {
-      if (els.longScopeTabs) els.longScopeTabs.hidden = !enabled;
+      if (dom.longScopeTabs) dom.longScopeTabs.hidden = !enabled;
     };
     const setNotice = (message, level) => {
       // Recommendation conclusions are rendered with the list and funnel, not as runtime errors.
     };
     const renderLoadingState = () => {
       renderModelPanel?.();
-      if (els.outcomeSummary) els.outcomeSummary.hidden = true;
-      els.sixSeatStatus.textContent = "待评分";
-      els.sixSeatMeta.textContent = "推荐 — · 关注 — · 回避 —";
-      els.inputQualityStatus.textContent = "-";
-      els.inputQualityMeta.textContent = "正在读取评分输入质量";
-      els.inputQualityBlockers.textContent = "本轮阻断：待计算";
-      els.inputQualityDegradations.textContent = "仅降级，不代表股票存在风险：待计算";
-      els.inputQualityStages.textContent = "正在读取评分输入链路";
-      els.funnelStatus.textContent = "等待评分输入";
-      els.funnelStages.textContent = "输入、过滤、评分与发布按顺序执行";
-      els.funnelMeta.textContent = emptyFunnelSummary();
-      renderObservationStages(els, null, null, state.strategy === "long", []);
-      els.quoteTime.textContent = "-";
-      els.quoteAge.textContent = "-";
-      els.quoteSource.textContent = "行情待确认";
-      els.inputQualityStrategy.textContent = selection.strategyLabel(state.strategy);
-      els.inputQualityScoreTime.textContent = "等待本轮评分完成";
-      els.publicationStatus.textContent = "未就绪";
-      els.publicationMeta.textContent = "等待当前策略快照";
-      els.budgetStatus.textContent = "—";
-      els.budgetMeta.textContent = "等待当前策略预算状态";
-      els.recommendationTable.classList.remove("is-history", "is-anchor-table", "is-long-table");
+      if (dom.outcomeSummary) dom.outcomeSummary.hidden = true;
+      dom.sixSeatStatus.textContent = "待评分";
+      dom.sixSeatMeta.textContent = "推荐 — · 关注 — · 回避 —";
+      dom.inputQualityStatus.textContent = "-";
+      dom.inputQualityMeta.textContent = "正在读取评分输入质量";
+      dom.inputQualityBlockers.textContent = "本轮阻断：待计算";
+      dom.inputQualityDegradations.textContent = "仅降级，不代表股票存在风险：待计算";
+      dom.inputQualityStages.textContent = "正在读取评分输入链路";
+      dom.funnelStatus.textContent = "等待评分输入";
+      dom.funnelStages.textContent = "输入、过滤、评分与发布按顺序执行";
+      dom.funnelMeta.textContent = emptyFunnelSummary();
+      renderObservationStages(dom, null, null, state.strategy === "long", []);
+      dom.quoteTime.textContent = "-";
+      dom.quoteAge.textContent = "-";
+      dom.quoteSource.textContent = "行情待确认";
+      dom.inputQualityStrategy.textContent = selection.strategyLabel(state.strategy);
+      dom.inputQualityScoreTime.textContent = "等待本轮评分完成";
+      dom.publicationStatus.textContent = "未就绪";
+      dom.publicationMeta.textContent = "等待当前策略快照";
+      dom.budgetStatus.textContent = "—";
+      dom.budgetMeta.textContent = "等待当前策略预算状态";
+      dom.recommendationTable.classList.remove("is-history", "is-anchor-table", "is-long-table");
       setLongControls(state.strategy === "long");
       setLongLayout(false);
       const definition = render.currentTable();
-      els.tableColumns.innerHTML = definition.columns;
-      els.tableHead.innerHTML = definition.head;
-      if (els.longSidebar) els.longSidebar.hidden = true;
-      if (els.longStockHeader) els.longStockHeader.hidden = true;
+      dom.tableColumns.innerHTML = definition.columns;
+      dom.tableHead.innerHTML = definition.head;
+      if (dom.longSidebar) dom.longSidebar.hidden = true;
+      if (dom.longStockHeader) dom.longStockHeader.hidden = true;
       renderTableState("正在读取推荐快照");
       setNotice("正在读取推荐快照", "idle");
     };
     const renderMissingHistoricalDate = (strategy, selectedDate) => {
-      if (els.outcomeSummary) els.outcomeSummary.hidden = true;
-      els.sixSeatStatus.textContent = "无历史榜单";
-      els.sixSeatMeta.textContent = "推荐 0 · 关注 0 · 回避 0";
+      if (dom.outcomeSummary) dom.outcomeSummary.hidden = true;
+      dom.sixSeatStatus.textContent = "无历史榜单";
+      dom.sixSeatMeta.textContent = "推荐 0 · 关注 0 · 回避 0";
       state.payload = null;
       renderModelPanel?.();
       state.projectionVersion = "";
-      els.inputQualityStatus.textContent = "—";
-      els.inputQualityMeta.textContent = "所选历史快照不重算评分输入";
-      els.inputQualityBlockers.textContent = "本轮阻断：历史快照不适用";
-      els.inputQualityDegradations.textContent = "仅降级，不代表股票存在风险：历史快照不适用";
-      els.inputQualityStages.textContent = "历史快照不重算评分输入链路";
-      els.funnelStatus.textContent = "历史只读";
-      els.funnelStages.textContent = "历史快照不重算逐层推荐漏斗";
-      els.funnelMeta.textContent = funnelSummary(null, null, null, 0, "不保存");
-      renderObservationStages(els, null, null, false, []);
-      els.quoteTime.textContent = "-";
-      els.quoteAge.textContent = "-";
-      els.quoteSource.textContent = "来源不可用";
-      els.inputQualityStrategy.textContent = selection.strategyLabel(strategy);
-      els.inputQualityScoreTime.textContent = "所选历史日期不重算评分";
-      els.publicationStatus.textContent = "历史只读";
-      els.publicationMeta.textContent = "所选日期无正式快照";
-      els.budgetStatus.textContent = "—";
-      els.budgetMeta.textContent = "历史日期无可用预算状态";
-      els.recommendationTable.classList.add("is-history");
-      els.recommendationTable.classList.remove("is-anchor-table", "is-long-table");
+      dom.inputQualityStatus.textContent = "—";
+      dom.inputQualityMeta.textContent = "所选历史快照不重算评分输入";
+      dom.inputQualityBlockers.textContent = "本轮阻断：历史快照不适用";
+      dom.inputQualityDegradations.textContent = "仅降级，不代表股票存在风险：历史快照不适用";
+      dom.inputQualityStages.textContent = "历史快照不重算评分输入链路";
+      dom.funnelStatus.textContent = "历史只读";
+      dom.funnelStages.textContent = "历史快照不重算逐层推荐漏斗";
+      dom.funnelMeta.textContent = funnelSummary(null, null, null, 0, "不保存");
+      renderObservationStages(dom, null, null, false, []);
+      dom.quoteTime.textContent = "-";
+      dom.quoteAge.textContent = "-";
+      dom.quoteSource.textContent = "来源不可用";
+      dom.inputQualityStrategy.textContent = selection.strategyLabel(strategy);
+      dom.inputQualityScoreTime.textContent = "所选历史日期不重算评分";
+      dom.publicationStatus.textContent = "历史只读";
+      dom.publicationMeta.textContent = "所选日期无正式快照";
+      dom.budgetStatus.textContent = "—";
+      dom.budgetMeta.textContent = "历史日期无可用预算状态";
+      dom.recommendationTable.classList.add("is-history");
+      dom.recommendationTable.classList.remove("is-anchor-table", "is-long-table");
       setLongControls(false);
       setLongLayout(false);
-      if (els.longSidebar) els.longSidebar.hidden = true;
-      if (els.longStockHeader) els.longStockHeader.hidden = true;
+      if (dom.longSidebar) dom.longSidebar.hidden = true;
+      if (dom.longStockHeader) dom.longStockHeader.hidden = true;
       const definition = render.historyTable();
-      els.tableColumns.innerHTML = definition.columns;
-      els.tableHead.innerHTML = definition.head;
+      dom.tableColumns.innerHTML = definition.columns;
+      dom.tableHead.innerHTML = definition.head;
       renderTableState(`${selection.strategyLabel(strategy)}策略在 ${selectedDate} 没有荐股数据`, 7);
       setNotice("已保留所选历史日期", "idle");
     };
     return { renderLoadingState, renderMissingHistoricalDate, renderTableState, setLongControls, setLongLayout, setNotice };
   }
 
-  function renderSummary(els, payload, items, observationState, firstVisible, selection, render, statusPayload) {
+  function renderSummary(dom, payload, items, observationState, firstVisible, selection, render, statusPayload) {
     const coverage = payload && payload.coverage || {};
     const strategyQuality = payload && payload.status === "not_ready"
       ? strategyInputQuality(payload, statusPayload) : null;
@@ -133,12 +133,12 @@
     const topScore = highestRuntimeScore == null
       ? visibleScore(scoreSummary.topScore)
       : highestRuntimeScore.toFixed(2);
-    renderInputQuality(els, payload, items, strategyQuality, marketWarmup, pipeline, topScore, evaluated);
+    renderInputQuality(dom, payload, items, strategyQuality, marketWarmup, pipeline, topScore, evaluated);
     if (payload.strategy === "long") {
-      els.funnelStatus.textContent = "不适用";
-      els.funnelStages.textContent = "长期固定观察池不经过短线过滤、评分与正式推荐链路";
-      els.funnelMeta.textContent = "长期固定观察池不评分、不产生推荐";
-      renderObservationStages(els, null, null, true, []);
+      dom.funnelStatus.textContent = "不适用";
+      dom.funnelStages.textContent = "长期固定观察池不经过短线过滤、评分与正式推荐链路";
+      dom.funnelMeta.textContent = "长期固定观察池不评分、不产生推荐";
+      renderObservationStages(dom, null, null, true, []);
     } else if (pipeline) {
       const actionEligible = finiteNonNegativeInteger(action && action.output_count);
       const selected = finiteNonNegativeInteger(concentration && concentration.output_count);
@@ -148,14 +148,14 @@
         && actionEligible != null
         && selected != null;
       if (!hasFunnelProgress) {
-        els.funnelStatus.textContent = "等待评分输入";
-        els.funnelStages.textContent = "评分链路尚未开始";
+        dom.funnelStatus.textContent = "等待评分输入";
+        dom.funnelStages.textContent = "评分链路尚未开始";
       } else {
-        els.funnelStatus.textContent = payload.stage === "hybrid" ? "已发布复核结果"
+        dom.funnelStatus.textContent = payload.stage === "hybrid" ? "已发布复核结果"
           : render.scorePresentation(payload).modelOrder ? "已发布模型排序" : "已发布本地结果";
-        els.funnelStages.textContent = `轮次 ${payload.freeze_version || "未知"} · 本轮至决策 ${formatStageDuration(pipeline.elapsed_ms)} · ${freezePipelineDetails(pipeline)}`;
+        dom.funnelStages.textContent = `轮次 ${payload.freeze_version || "未知"} · 本轮至决策 ${formatStageDuration(pipeline.elapsed_ms)} · ${freezePipelineDetails(pipeline)}`;
       }
-      els.funnelMeta.textContent = pipelineFunnelSummary(
+      dom.funnelMeta.textContent = pipelineFunnelSummary(
         stageSnapshots,
         executableCount,
         observed,
@@ -166,10 +166,10 @@
       const nextStages = nextQuality && nextQuality.stage_snapshots;
       if (Array.isArray(nextStages) && nextStages.length && Array.isArray(stageSnapshots)
         && nextStages[0].output_batch_id !== stageSnapshots[0]?.output_batch_id) {
-        els.funnelStages.textContent += " · 另有新输入轮正在处理";
+        dom.funnelStages.textContent += " · 另有新输入轮正在处理";
       }
       renderObservationStages(
-        els,
+        dom,
         stageSnapshots,
         pipeline,
         false,
@@ -177,26 +177,26 @@
         publicationIo(statusPayload, payload),
       );
     } else if (payload && payload.status === "not_ready") {
-      els.funnelStatus.textContent = "尚无已发布轮";
-      els.funnelStages.textContent = "输入准备中，十一层保留展示当前已取得的进度";
-      els.funnelMeta.textContent = "等待本轮发布";
+      dom.funnelStatus.textContent = "尚无已发布轮";
+      dom.funnelStages.textContent = "输入准备中，十一层保留展示当前已取得的进度";
+      dom.funnelMeta.textContent = "等待本轮发布";
       renderObservationStages(
-        els, strategyQuality && strategyQuality.stage_snapshots,
+        dom, strategyQuality && strategyQuality.stage_snapshots,
         strategyQuality && strategyQuality.pipeline, false, [],
       );
     } else {
       const legacy = legacyFreezeSummary(payload, evaluated, executableCount, observed, topScore);
-      els.funnelStatus.textContent = "阶段观测不可用";
-      els.funnelStages.textContent = "旧快照未保存逐阶段运行观测；不以聚合计数拼接漏斗";
-      els.funnelMeta.textContent = `旧快照 · ${legacy.counts} · 正式 ${executableCount} · 观察 ${observed}`;
-      renderObservationStages(els, null, null, false, [], publicationIo(statusPayload, payload));
+      dom.funnelStatus.textContent = "阶段观测不可用";
+      dom.funnelStages.textContent = "旧快照未保存逐阶段运行观测；不以聚合计数拼接漏斗";
+      dom.funnelMeta.textContent = `旧快照 · ${legacy.counts} · 正式 ${executableCount} · 观察 ${observed}`;
+      renderObservationStages(dom, null, null, false, [], publicationIo(statusPayload, payload));
     }
     const marketFreshness = currentMarketFreshness(payload, statusPayload, strategySummary, firstVisible);
     const runtimeSource = marketFreshness.source;
     const modelBlocked = modelBlockedPreview(payload, statusPayload);
     const availableSource = [runtimeSource, firstVisible && visibleText(firstVisible.source),
       visibleText(strategySummary.latest_quote_source)].find((source) => source && source !== "unavailable");
-    els.quoteSource.textContent = modelBlocked
+    dom.quoteSource.textContent = modelBlocked
       ? availableSource ? render.sourceLabel(availableSource) : "行情尚未准备"
       : runtimeSource
       ? render.sourceLabel(runtimeSource)
@@ -205,36 +205,36 @@
         : visibleText(strategySummary.latest_quote_source)
           ? render.sourceLabel(strategySummary.latest_quote_source)
           : "来源不可用";
-    renderBudgetSummary(els, statusPayload && statusPayload.deepseek_budget, payload,
+    renderBudgetSummary(dom, statusPayload && statusPayload.deepseek_budget, payload,
       statusPayload && statusPayload.deepseek);
-    els.inputQualityStrategy.textContent = selection.strategyLabel(payload.strategy);
-    els.inputQualityScoreTime.textContent = payload.strategy === "long"
+    dom.inputQualityStrategy.textContent = selection.strategyLabel(payload.strategy);
+    dom.inputQualityScoreTime.textContent = payload.strategy === "long"
       ? "长期策略不评分"
       : modelBlocked ? "模型未就绪，预览已阻断"
       : payload.generated_at || payload.observed_at
         ? `评分于 ${payload.run_mode === "preview" ? render.formatDateTime(payload.generated_at) : render.formatTime(payload.observed_at)} 完成`
         : payload.status === "not_ready" ? "等待本轮评分完成" : "评分时间不可用";
-    renderPublicationStatus(els, payload, statusPayload);
+    renderPublicationStatus(dom, payload, statusPayload);
     if (payload && payload.historical !== true && statusPayload) {
       const maintenance = statusPayload.scoring_profile && statusPayload.scoring_profile.maintenance;
       const heads = Array.isArray(maintenance) ? maintenance : [];
       const mismatch = heads.find((head) => head && head.owned === true && head.strategy === "d25"
         && head.publication_observation_failure === "d25_probability_target_mismatch");
       if (mismatch) {
-        els.publicationMeta.textContent += mismatch.restart_required
+        dom.publicationMeta.textContent += mismatch.restart_required
           ? " · D25 磁盘模型与当前目标不符，重启后该模型将不可用"
           : " · D25 缺少与当前目标匹配的模型";
       }
       if (heads.some((head) => head && head.owned && head.strategy === "tomorrow"
         && head.publication_observation_failure === "tomorrow_probability_training_contract_mismatch")) {
-        els.publicationMeta.textContent += " · Tomorrow 磁盘模型与当前训练设置不符，需要重新训练";
+        dom.publicationMeta.textContent += " · Tomorrow 磁盘模型与当前训练设置不符，需要重新训练";
       }
       if (heads.some((head) => head && head.owned && head.publication_observation_failure === "publication_busy")) {
-        els.publicationMeta.textContent += " · 模型正在发布，等待发布完成";
+        dom.publicationMeta.textContent += " · 模型正在发布，等待发布完成";
       }
       const modelChanged = heads.some((head) => head && !head.publication_observation_failure && head.restart_required === true);
       if (modelChanged || statusPayload.market_data && statusPayload.market_data.restart_required === true) {
-        els.publicationMeta.textContent += " · 本地资料或模型已有更新，重启后采用";
+        dom.publicationMeta.textContent += " · 本地资料或模型已有更新，重启后采用";
       }
     }
   }
@@ -358,13 +358,13 @@
       }).join("");
   }
 
-  function renderObservationStages(els, stageSnapshots, pipeline, long, issues, publicationReceipts = []) {
-    if (!els.observationStageList) return;
+  function renderObservationStages(dom, stageSnapshots, pipeline, long, issues, publicationReceipts = []) {
+    if (!dom.observationStageList) return;
     if (long) {
-      els.observationStageList.innerHTML = '<div class="observation-stage-empty">长期固定观察池不经过荐股评分链路</div>';
+      dom.observationStageList.innerHTML = '<div class="observation-stage-empty">长期固定观察池不经过荐股评分链路</div>';
       return;
     }
-    const list = els.observationStageList;
+    const list = dom.observationStageList;
     const selection = typeof window.getSelection === "function" ? window.getSelection() : null;
     if (selection && !selection.isCollapsed && typeof list.contains === "function"
       && list.contains(selection.anchorNode) && list.contains(selection.focusNode)) return;
@@ -430,13 +430,13 @@
     return ({ ready: "已完成", completed: "已完成", running: "采集中", degraded: "已降级", failed: "失败", not_ready: "未就绪", not_applicable: "不适用" })[state] || "待计算";
   }
 
-  function renderInputQuality(els, payload, items, inputQuality, marketWarmup, pipeline, topScore, evaluated) {
+  function renderInputQuality(dom, payload, items, inputQuality, marketWarmup, pipeline, topScore, evaluated) {
     if (payload && payload.strategy === "long") {
-      els.inputQualityStatus.textContent = "不适用";
-      els.inputQualityStages.textContent = "长期固定观察池不经过短线评分输入链路";
-      els.inputQualityMeta.textContent = "长期固定观察池不评分";
-      els.inputQualityBlockers.textContent = "本轮阻断：不适用";
-      els.inputQualityDegradations.textContent = "仅降级，不代表股票存在风险：不适用";
+      dom.inputQualityStatus.textContent = "不适用";
+      dom.inputQualityStages.textContent = "长期固定观察池不经过短线评分输入链路";
+      dom.inputQualityMeta.textContent = "长期固定观察池不评分";
+      dom.inputQualityBlockers.textContent = "本轮阻断：不适用";
+      dom.inputQualityDegradations.textContent = "仅降级，不代表股票存在风险：不适用";
       return;
     }
     const quoteAvailability = quoteAvailabilitySummary(items);
@@ -447,31 +447,31 @@
       const prepared = pipelineStage(pipeline, "market_features");
       const scored = pipelineStage(pipeline, "local_score");
       const missing = prepared && prepared.pending_count;
-      els.inputQualityStages.textContent = inputPipelineDetails(pipeline);
-      els.inputQualityStatus.textContent = `已发布轮 · 评分 ${displayCount(scored && scored.output_count)}`;
-      els.inputQualityMeta.textContent = `完整输入 ${displayCount(prepared && prepared.input_count)} · 就绪 ${displayCount(prepared && prepared.output_count)} · 待补 ${displayCount(missing)}`;
+      dom.inputQualityStages.textContent = inputPipelineDetails(pipeline);
+      dom.inputQualityStatus.textContent = `已发布轮 · 评分 ${displayCount(scored && scored.output_count)}`;
+      dom.inputQualityMeta.textContent = `完整输入 ${displayCount(prepared && prepared.input_count)} · 就绪 ${displayCount(prepared && prepared.output_count)} · 待补 ${displayCount(missing)}`;
       const blocked = pipeline.stages.find((stage) => stage.pending_count || stage.failed_count);
-      els.inputQualityBlockers.textContent = blocked ? `首个断点：${pipelineReasonSuffix(blocked) || blocked.key}` : "本轮无输入断点";
-      els.inputQualityDegradations.textContent = pipeline.stages.some((stage) => stage.state === "degraded")
+      dom.inputQualityBlockers.textContent = blocked ? `首个断点：${pipelineReasonSuffix(blocked) || blocked.key}` : "本轮无输入断点";
+      dom.inputQualityDegradations.textContent = pipeline.stages.some((stage) => stage.state === "degraded")
         ? "已发布轮存在降级，展开对应层查看来源及原因" : "已发布轮未记录降级";
       return;
     }
     if (payload && payload.status === "not_ready") {
-      els.inputQualityStatus.textContent = "尚无已发布轮";
-      els.inputQualityStages.textContent = "运行中输入不与已发布名单拼接";
-      els.inputQualityMeta.textContent = "输入准备中";
-      els.inputQualityBlockers.textContent = "等待本轮完成";
-      els.inputQualityDegradations.textContent = "来源状态见运行诊断";
+      dom.inputQualityStatus.textContent = "尚无已发布轮";
+      dom.inputQualityStages.textContent = "运行中输入不与已发布名单拼接";
+      dom.inputQualityMeta.textContent = "输入准备中";
+      dom.inputQualityBlockers.textContent = "等待本轮完成";
+      dom.inputQualityDegradations.textContent = "来源状态见运行诊断";
       return;
     }
     const executable = items.filter((item) => item.action === "executable").length;
     const observed = items.filter((item) => item.action === "observe").length;
     const legacy = legacyFreezeSummary(payload, evaluated, executable, observed, topScore);
-    els.inputQualityStatus.textContent = `${legacy.scored} / 总体 ${legacy.population}`;
-    els.inputQualityStages.textContent = `旧快照未保存评分输入阶段观测；已保存聚合 ${legacy.counts}${legacy.reasons}`;
-    els.inputQualityMeta.textContent = `最高 ${topScore} · 阶段范围与门槛未保存`;
-    els.inputQualityBlockers.textContent = `本轮阻断：${legacy.blocker}`;
-    els.inputQualityDegradations.textContent = quoteAvailability.total
+    dom.inputQualityStatus.textContent = `${legacy.scored} / 总体 ${legacy.population}`;
+    dom.inputQualityStages.textContent = `旧快照未保存评分输入阶段观测；已保存聚合 ${legacy.counts}${legacy.reasons}`;
+    dom.inputQualityMeta.textContent = `最高 ${topScore} · 阶段范围与门槛未保存`;
+    dom.inputQualityBlockers.textContent = `本轮阻断：${legacy.blocker}`;
+    dom.inputQualityDegradations.textContent = quoteAvailability.total
       ? `仅降级，不代表股票存在风险：当前名单行情 ${quoteAvailability.available} / ${quoteAvailability.total}`
       : "仅降级，不代表股票存在风险：可核验聚合已展示，阶段归属不可恢复";
   }
@@ -549,39 +549,39 @@
     return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "—";
   }
 
-  function renderHealth(els, statusPayload, snapshotReasons, strategy, rememberDiagnostic) {
+  function renderHealth(dom, statusPayload, snapshotReasons, strategy, rememberDiagnostic) {
     const health = healthView(statusPayload, snapshotReasons, strategy);
     const unresolvedIssues = health.issues.filter((issue) => issue.recoveryStatus !== "recovered");
-    const alwaysVisible = Boolean(els.errorDetailsButton.classList && els.errorDetailsButton.classList.contains("observation-trigger"));
-    const observationAvailable = setObservationTriggerAvailability(els, strategy);
-    els.errorDetailsButton.hidden = !alwaysVisible && unresolvedIssues.length === 0;
-    els.errorDetailsButton.dataset.level = health.level;
-    els.healthBadge.textContent = !observationAvailable
+    const alwaysVisible = Boolean(dom.errorDetailsButton.classList && dom.errorDetailsButton.classList.contains("observation-trigger"));
+    const observationAvailable = setObservationTriggerAvailability(dom, strategy);
+    dom.errorDetailsButton.hidden = !alwaysVisible && unresolvedIssues.length === 0;
+    dom.errorDetailsButton.dataset.level = health.level;
+    dom.healthBadge.textContent = !observationAvailable
       ? "观察不适用"
       : alwaysVisible
       ? (unresolvedIssues.length ? `观察 · ${unresolvedIssues.length}项诊断` : "观察")
       : `${health.level === "error" ? "错误" : "异常"} ${unresolvedIssues.length}`;
-    if (els.observationErrorCount) els.observationErrorCount.textContent = String(unresolvedIssues.length);
+    if (dom.observationErrorCount) dom.observationErrorCount.textContent = String(unresolvedIssues.length);
     if (typeof rememberDiagnostic === "function") {
       health.issues.forEach((issue) => rememberDiagnostic(issue.code));
     }
     return { ...health, visibleIssues: unresolvedIssues };
   }
 
-  function setObservationTriggerAvailability(els, strategy) {
+  function setObservationTriggerAvailability(dom, strategy) {
     const available = strategy !== "long";
-    els.errorDetailsButton.disabled = !available;
-    els.errorDetailsButton.title = available
+    dom.errorDetailsButton.disabled = !available;
+    dom.errorDetailsButton.title = available
       ? "查看评分链路观察面板"
       : "长期策略不展示评分链路观察面板";
-    if (!available) els.errorDetailsButton.setAttribute?.("aria-expanded", "false");
+    if (!available) dom.errorDetailsButton.setAttribute?.("aria-expanded", "false");
     return available;
   }
 
-  function renderBudgetSummary(els, budget, payload, deepseek) {
+  function renderBudgetSummary(dom, budget, payload, deepseek) {
     const budgetHidden = !deepseek || deepseek.enabled !== true;
-    if (els.budgetPanel) els.budgetPanel.hidden = budgetHidden;
-    if (els.summaryBand) els.summaryBand.classList.toggle("is-three-column", budgetHidden);
+    if (dom.budgetPanel) dom.budgetPanel.hidden = budgetHidden;
+    if (dom.summaryBand) dom.summaryBand.classList.toggle("is-three-column", budgetHidden);
     const available = budget && budget.available !== false;
     const used = available ? displayCount(budget.used) : "—";
     const remaining = available ? displayCount(budget.remaining) : "—";
@@ -591,16 +591,16 @@
     const limit = explicitLimit == null && usedValue != null && remainingValue != null
       ? String(usedValue + remainingValue)
       : explicitLimit == null ? "—" : String(explicitLimit);
-    els.budgetStatus.textContent = available ? `${used} / ${remaining}` : "不可用";
+    dom.budgetStatus.textContent = available ? `${used} / ${remaining}` : "不可用";
     const items = payload && Array.isArray(payload.items) ? payload.items : [];
     const executable = items.filter((item) => item.action === "executable").length;
     const reviewed = items.filter((item) => item.action === "executable" && item.review_outcome === "applied").length;
-    els.budgetMeta.textContent = payload && payload.score_status === "not_applicable"
+    dom.budgetMeta.textContent = payload && payload.score_status === "not_applicable"
       ? "长期策略不使用模型预算"
       : `已用 / 剩余 · 上限 ${limit} · 复核 ${reviewed}/${executable}`;
   }
 
-  function renderPublicationStatus(els, payload, statusPayload) {
+  function renderPublicationStatus(dom, payload, statusPayload) {
     const preview = payload && payload.run_mode === "preview" ? payload
       : payload && payload.historical !== true && payload.strategy !== "long"
         && statusPayload && statusPayload.run_mode === "preview" ? statusPayload : null;
@@ -611,59 +611,59 @@
         ? statusPayload : null;
       const state = states[runStatus && runStatus.preview_state]
         || (payload && payload.run_mode === "preview" && payload.status === "ready" ? "已完成" : "等待输入");
-      els.publicationStatus.textContent = `测试预览 · ${state}`;
+      dom.publicationStatus.textContent = `测试预览 · ${state}`;
       const generated = preview.generated_at || preview.preview_started_at;
       const shadow = window.TraderRender.scorePresentation(payload).shadow ? " · Shadow 观察" : "";
       const error = runStatus && runStatus.preview_error;
-      els.publicationMeta.textContent = `数据 ${preview.market_trade_date} 收盘 · ${preview.generated_at ? "计算" : "开始"} ${window.TraderRender.formatDateTime(generated)}${shadow} · 不冻结、不计入业绩${error ? ` · 阻塞：${error}` : ""}`;
+      dom.publicationMeta.textContent = `数据 ${preview.market_trade_date} 收盘 · ${preview.generated_at ? "计算" : "开始"} ${window.TraderRender.formatDateTime(generated)}${shadow} · 不冻结、不计入业绩${error ? ` · 阻塞：${error}` : ""}`;
       return;
     }
     if (window.TraderRender.scorePresentation(payload).shadow) {
-      els.publicationStatus.textContent = "Shadow 观察";
-      els.publicationMeta.textContent = "尚无生产授权，不计入正式推荐业绩";
+      dom.publicationStatus.textContent = "Shadow 观察";
+      dom.publicationMeta.textContent = "尚无生产授权，不计入正式推荐业绩";
       return;
     }
     if (!payload || payload.status === "not_ready") {
       const collecting = strategyLaneCollecting(payload, statusPayload);
-      els.publicationStatus.textContent = collecting ? "采集中" : "未就绪";
-      els.publicationMeta.textContent = collecting ? "等待本轮正式结果" : "等待当前策略快照";
+      dom.publicationStatus.textContent = collecting ? "采集中" : "未就绪";
+      dom.publicationMeta.textContent = collecting ? "等待本轮正式结果" : "等待当前策略快照";
       return;
     }
     if (payload.view === "history" || payload.historical === true) {
-      els.publicationStatus.textContent = "历史只读";
-      els.publicationMeta.textContent = "不会改变正式记录";
+      dom.publicationStatus.textContent = "历史只读";
+      dom.publicationMeta.textContent = "不会改变正式记录";
       return;
     }
     if (payload.strategy === "long") {
-      els.publicationStatus.textContent = "不适用";
-      els.publicationMeta.textContent = "长期固定观察池，不评分、不冻结";
+      dom.publicationStatus.textContent = "不适用";
+      dom.publicationMeta.textContent = "长期固定观察池，不评分、不冻结";
       return;
     }
     const cutoff = "15:00";
     const strategy = STRATEGIES.has(payload.strategy) ? strategyLabel(payload.strategy) : "当前策略";
     if (payload.frozen) {
-      els.publicationStatus.textContent = "已冻结";
-      els.publicationMeta.textContent = `${strategy} ${cutoff} 已固化`;
+      dom.publicationStatus.textContent = "已冻结";
+      dom.publicationMeta.textContent = `${strategy} ${cutoff} 已固化`;
       return;
     }
-    els.publicationStatus.textContent = "实时滚动";
-    els.publicationMeta.textContent = `${strategy} ${cutoff} 固化`;
+    dom.publicationStatus.textContent = "实时滚动";
+    dom.publicationMeta.textContent = `${strategy} ${cutoff} 固化`;
   }
 
-  function updateQuoteAge(els, payload, render, statusPayload) {
+  function updateQuoteAge(dom, payload, render, statusPayload) {
     const freshness = currentMarketFreshness(payload, statusPayload, null, null);
     const sourceTime = freshness.sourceTime;
     const timestamp = new Date(sourceTime || "").getTime();
     if (!Number.isFinite(timestamp)) {
-      els.quoteAge.textContent = "-";
-      els.quoteTime.textContent = "-";
-      if (els.quoteFreshness) els.quoteFreshness.dataset.ageState = "unknown";
+      dom.quoteAge.textContent = "-";
+      dom.quoteTime.textContent = "-";
+      if (dom.quoteFreshness) dom.quoteFreshness.dataset.ageState = "unknown";
       return;
     }
     const seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
-    els.quoteAge.textContent = formatDurationHms(seconds);
-    els.quoteTime.textContent = render.formatTime(sourceTime);
-    if (els.quoteFreshness) els.quoteFreshness.dataset.ageState = quoteAgeState(seconds);
+    dom.quoteAge.textContent = formatDurationHms(seconds);
+    dom.quoteTime.textContent = render.formatTime(sourceTime);
+    if (dom.quoteFreshness) dom.quoteFreshness.dataset.ageState = quoteAgeState(seconds);
   }
 
   function currentMarketFreshness(payload, statusPayload, strategySummary, firstVisible) {

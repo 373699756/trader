@@ -6,7 +6,7 @@ import argparse
 import json
 from pathlib import Path
 
-from trader.bootstrap import BuildSqlitePolicy
+from trader.bootstrap import BuildSQLitePolicy
 from trader.infra.settings import LoadRuntimeSettings
 
 from trader.training.domain.evaluation.h1_point_in_time import H1PointInTimeSpec
@@ -21,7 +21,7 @@ def Main(argv: list[str] | None = None) -> int:
     parser.add_argument("--runtime-dir", type=Path, required=True)
     parser.add_argument("--config", type=Path, default=Path("config/runtime.json").resolve())
     args = parser.parse_args(argv)
-    snapshot = SQLiteH1PointInTimeSnapshot(args.runtime_dir, sqlite_policy=BuildSqlitePolicy(LoadRuntimeSettings(args.config)))
+    snapshot = SQLiteH1PointInTimeSnapshot(args.runtime_dir, sqlite_policy=BuildSQLitePolicy(LoadRuntimeSettings(args.config)))
     audits: list[dict[str, object]] = []
     failed = False
     for strategy in ("tomorrow", "d25"):

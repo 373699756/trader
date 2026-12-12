@@ -7,10 +7,10 @@ import pytest
 
 from tests.helpers.recommendation.publication.freeze_identity import NOW, BuildScoredFreeze
 from tests.helpers.recommendation.publication.tomorrow_projection import EVALUATED_AT, PROJECT_ROOT, _native_input, _verified_feature
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.http_api.response.freeze_projection import SerializeFreezeView
 from trader.infra.sqlite_codec import EncodeDate, EncodeHash, EncodeTime
-from trader.infra.sqlite_connection import EnsureSqliteSchema, SqliteConnectionOptions, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.recommendation.application.pipeline.final_selection.freeze_projection import (
     BuildScoredLocal,
     ScoredProjectionInputs,
@@ -73,7 +73,7 @@ def test_formal_tomorrow_rejects_an_intraday_quote_even_with_a_claimed_close():
 
 
 def test_independent_tomorrow_freezes_preserve_read_only_grouped_history_and_its_hit_rate(tmp_path):
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     shared = SQLiteFreezeRecords(tmp_path / "shared" / "freeze.sqlite3", sqlite_policy=policy)
     grouped_path = tmp_path / "shared" / "targets.sqlite3"
     grouped = SQLiteFreezeRecords(grouped_path, sqlite_policy=policy, grouped=True)
@@ -91,10 +91,10 @@ def test_independent_tomorrow_freezes_preserve_read_only_grouped_history_and_its
     legacy_bytes = CommittedRecordBytes(legacy_record)
     grouped_path.parent.mkdir()
     with (
-        SqliteSession(grouped_path, SqliteConnectionOptions(), sqlite_policy=policy) as connection,
-        SqliteTransaction(connection, immediate=True),
+        SQLiteSession(grouped_path, SQLiteConnectionOptions(), sqlite_policy=policy) as connection,
+        SQLiteTransaction(connection, immediate=True),
     ):
-        EnsureSqliteSchema(connection, _GROUPED_SCHEMA, allow_create=True, exact=True)
+        EnsureSQLiteSchema(connection, _GROUPED_SCHEMA, allow_create=True, exact=True)
         connection.run(
             "INSERT INTO freeze_record VALUES (?,?,?,?,?,?,?,?,'committed',NULL,?)",
             (

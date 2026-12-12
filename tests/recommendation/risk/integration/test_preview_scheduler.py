@@ -176,7 +176,7 @@ def test_preview_subset_publishes_only_a_complete_round(outcome, profiles):
                 assert (snapshot.current is not None) == (publishes and not has_gap)
                 assert (snapshot.head_gap is not None) == has_gap
                 assert snapshot.formal is None
-            requests = runtime._dependencies.data.preview_requests
+            requests = runtime._dependencies.market_refresh.preview_requests
             assert all(request.round_deadline == STARTED_AT + timedelta(seconds=120) for request in requests)
         if events:
             assert {profile for profile, _ in events[0][1]} == set(profiles)
@@ -250,14 +250,14 @@ def test_long_close_refresh_is_independent_of_short_model_preparation(applicatio
 
 
 def test_saturday_after_close_runs_one_preview_without_freeze_settlement_or_evidence() -> None:
-    data = PreviewData()
+    market_refresh = PreviewData()
     clock = FixedClock(STARTED_AT.replace(hour=16))
     scope = RecommendationRunScope(
         True, lambda: None, lambda: (MARKET_DATE, MARKET_DATE.replace(day=26)), clock.now, lambda: "preview-a"
     )
     published = []
     deps = replace(
-        BuildPreviewDependencies(data),
+        BuildPreviewDependencies(market_refresh),
         clock=clock,
         freezes=PreviewFreezes(),
         research_factory=RejectResearch,
@@ -273,8 +273,8 @@ def test_saturday_after_close_runs_one_preview_without_freeze_settlement_or_evid
         status = runtime.status()
         assert status.preview_state == "ready" and status.preview_error is None
         assert status.preview_context is scope.preview and scope.is_preview
-        assert len(data.contexts) == 1
-        assert [request.task for request in data.preview_requests] == [
+        assert len(market_refresh.contexts) == 1
+        assert [request.task for request in market_refresh.preview_requests] == [
             PipelineTask.FULL_MARKET,
             PipelineTask.INDUSTRY_HEAT,
             PipelineTask.CANDIDATE_QUOTES,
@@ -296,7 +296,7 @@ def test_saturday_after_close_runs_one_preview_without_freeze_settlement_or_evid
         assert len(published) == 3
         assert runtime.submit_due() == 30.0
         assert runtime.wait_idle(3.0)
-        assert len(data.contexts) == 1 and len(published) == 3
+        assert len(market_refresh.contexts) == 1 and len(published) == 3
     finally:
         assert runtime.stop(ShutdownDeadline.start(3.0)).completed
 
@@ -315,8 +315,8 @@ def test_preview_waits_for_risk_review_and_reports_failure_with_local_result(fai
                 raise ReviewUnavailableError("preview_review_unavailable")
             return super().build_hybrid(local, request)
 
-    data = PreviewData()
-    deps = BuildPreviewDependencies(data)
+    market_refresh = PreviewData()
+    deps = BuildPreviewDependencies(market_refresh)
     scope = RecommendationRunScope(
         True, lambda: None, lambda: (MARKET_DATE, MARKET_DATE.replace(day=26)), deps.clock.now, lambda: "preview-a"
     )
@@ -344,7 +344,7 @@ def test_preview_waits_for_risk_review_and_reports_failure_with_local_result(fai
             assert "preview_review_unavailable" in status.preview_error
             assert deps.index.snapshot(Strategy.TOMORROW).current.stage == "local"
         assert runtime.submit_due() == 30.0
-        assert len(data.contexts) == 1
+        assert len(market_refresh.contexts) == 1
     finally:
         release.set()
         assert runtime.stop(ShutdownDeadline.start(3.0)).completed

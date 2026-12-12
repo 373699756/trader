@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import json
 import sqlite3
@@ -61,11 +61,11 @@ from trader.infra.serialization.research_trace_validation import (
 )
 from trader.infra.sqlite_codec import DecodeDate, DecodeHash, DecodeTime, EncodeDate, EncodeHash, EncodeTime
 from trader.infra.sqlite_connection import (
-    EnsureSqliteSchema,
-    SqliteConnection,
-    SqliteConnectionOptions,
-    SqliteSession,
-    SqliteTransaction,
+    EnsureSQLiteSchema,
+    SQLiteConnection,
+    SQLiteConnectionOptions,
+    SQLiteSession,
+    SQLiteTransaction,
 )
 from trader.recommendation.application.pipeline.freeze_publish.freeze_events import (
     CommittedFreezeItem,
@@ -85,7 +85,7 @@ from trader.recommendation.infra.persistence.trace_codec import (
 )
 from trader.recommendation.infra.persistence.trace_projection import ObservationBytes
 from trader.recommendation.infra.persistence.trace_schema import (
-    SCHEMA,
+    TRACE_SCHEMA,
     InitializeDatabase,
     PartitionDate,
     QuarantineRow,
@@ -200,7 +200,7 @@ class SQLiteFreezeTraceIndex:
         self,
         runtime_root: Path,
         *,
-        limits: ResearchTraceLimits | None = None, sqlite_policy: SqliteIoPolicy,
+        limits: ResearchTraceLimits | None = None, sqlite_policy: SQLiteIoPolicy,
     ) -> None:
         self._sqlite_policy = sqlite_policy
         limits = limits or ResearchTraceLimits()
@@ -285,7 +285,7 @@ class SQLiteFreezeTraceIndex:
             raise ResearchTraceCapacityError("research trace total capacity exhausted")
         self._physical_budget.require(self._source_databases(), database, pending_bytes=65536)
         self._initialize_database(database)
-        with SqliteSession(database, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
+        with SQLiteSession(database, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             connection.run("PRAGMA cache_spill = OFF")
             totals = connection.run("SELECT COUNT(*), COALESCE(SUM(LENGTH(event_bytes)), 0) FROM committed_events").require_one()
             retained, retained_bytes = int(totals[0]), int(totals[1])
@@ -336,7 +336,7 @@ class SQLiteFreezeTraceIndex:
     def get(self, freeze_version: str) -> HistoricalFreezeObservation | None:
         with self._lock:
             for database in self._source_databases():
-                with SqliteSession(database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+                with SQLiteSession(database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
                     row = connection.run(
                         "SELECT * FROM committed_events WHERE freeze_id = ?",
                         (freeze_version,),
@@ -368,7 +368,7 @@ class SQLiteFreezeTraceIndex:
         dates: set[date] = set()
         with self._lock:
             for database in self._source_databases():
-                with SqliteSession(database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+                with SQLiteSession(database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
                     rows = connection.run("SELECT DISTINCT trade_date FROM committed_events").fetchall()
                 dates.update(DecodeDate(row["trade_date"]) for row in rows)
         return tuple(sorted(dates, reverse=True)[:limit])
@@ -381,7 +381,7 @@ class SQLiteFreezeTraceIndex:
         earliest: dict[date, datetime] = {}
         with self._lock:
             for database in self._source_databases():
-                with SqliteSession(database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+                with SQLiteSession(database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
                     rows = connection.run(
                         """
                         SELECT trade_date, MIN(observed_at) AS observed_at
@@ -405,7 +405,7 @@ class SQLiteFreezeTraceIndex:
         observations: dict[str, HistoricalFreezeObservation] = {}
         with self._lock:
             for database in self._source_databases(trade_date):
-                with SqliteSession(database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+                with SQLiteSession(database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
                     rows = connection.run(
                         "SELECT * FROM committed_events WHERE trade_date = ?",
                         (EncodeDate(trade_date),),
@@ -459,7 +459,7 @@ class SQLiteFreezeTraceIndex:
             return
         self._physical_budget.require(self._source_databases(), database, pending_bytes=262144)
         InitializeDatabase(database, self._initialized_databases, sqlite_policy=self._sqlite_policy)
-        with SqliteSession(database, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
+        with SQLiteSession(database, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             connection.run("PRAGMA cache_spill = OFF")
             quarantined = self._quarantine_invalid_rows(connection)
             if quarantined:
@@ -484,8 +484,8 @@ class SQLiteFreezeTraceIndex:
     def _existing_row(self, freeze_version: str, database: Path) -> sqlite3.Row | None:
         if not database.is_file():
             return None
-        with SqliteSession(database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
-            EnsureSqliteSchema(connection, SCHEMA, exact=True)
+        with SQLiteSession(database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+            EnsureSQLiteSchema(connection, TRACE_SCHEMA, exact=True)
             return connection.run("SELECT * FROM committed_events WHERE freeze_id = ?", (freeze_version,)).fetchone()
 
     def _verified_parent_row(self, row: sqlite3.Row | None) -> HistoricalFreezeObservation | None:
@@ -506,7 +506,7 @@ class SQLiteFreezeTraceIndex:
             signature = _partition_signature(database)
             cached = self._summaries.get(database)
             if cached is None or cached.signature != signature:
-                with SqliteSession(database, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+                with SQLiteSession(database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
                     rows = connection.run("SELECT trade_date,COUNT(*),COALESCE(SUM(LENGTH(event_bytes)),0) FROM committed_events GROUP BY trade_date").fetchall()
                 summary = TraceIndexSummary(sum(int(row[1]) for row in rows), sum(int(row[2]) for row in rows), frozenset(DecodeDate(row[0]) for row in rows))
                 cached = _PartitionSummary(signature, summary)
@@ -517,7 +517,7 @@ class SQLiteFreezeTraceIndex:
             dates.update(cached.summary.trade_dates)
         return TraceIndexSummary(retained, retained_bytes, frozenset(dates))
 
-    def _quarantine_invalid_rows(self, connection: SqliteConnection) -> int:
+    def _quarantine_invalid_rows(self, connection: SQLiteConnection) -> int:
         quarantined = 0
         rows = connection.run("SELECT * FROM committed_events").fetchall()
         for row in rows:
@@ -530,7 +530,7 @@ class SQLiteFreezeTraceIndex:
                 quarantined += 1
         return quarantined
 
-    def _quarantine_row(self, connection: SqliteConnection, freeze_version: str, reason: str) -> None:
+    def _quarantine_row(self, connection: SQLiteConnection, freeze_version: str, reason: str) -> None:
         QuarantineRow(connection, freeze_version, reason)
 
 

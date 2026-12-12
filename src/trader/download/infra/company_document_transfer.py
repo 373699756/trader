@@ -11,7 +11,7 @@ from trader.download.infra.company_journal_projection import DOCUMENT_RETRY_AT_P
 from trader.infra.atomic_files import AtomicWriteJson
 from trader.infra.regular_file import OpenRegularFile
 from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 
 def CompanyDocumentVerificationRetryFailure(wire_failure: str) -> str | None:
@@ -39,7 +39,7 @@ def RetainCompanyDocumentTransfer(
 
 
 def ReadCompanyDocumentRequest(
-    connection: SqliteConnection,
+    connection: SQLiteConnection,
     round_id: str,
     path: Path,
     check: Callable[[], None] | None,

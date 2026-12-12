@@ -1,5 +1,5 @@
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from datetime import date
 
 import pytest
@@ -24,7 +24,7 @@ def _completion(tmp_path):
             H1CapabilityProbe("eastmoney_historical_minute", None, False, "unsupported", False, 0, 8000000, 500, 0.1),
         )
     )
-    evidence = SQLiteH1PointInTimeSnapshot(tmp_path / "archive", sqlite_policy=SqlitePolicyFixture())
+    evidence = SQLiteH1PointInTimeSnapshot(tmp_path / "archive", sqlite_policy=SQLitePolicyFixture())
     return CompleteH1Research(
         capability=capability,
         metadata=tuple(evidence.label_metadata(H1PointInTimeSpec(item)) for item in ("tomorrow", "d25")),

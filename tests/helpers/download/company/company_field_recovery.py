@@ -9,7 +9,7 @@ from trader.download.domain.company_event_extraction import ExtractCompanyEvents
 from trader.download.domain.company_evidence import CompanyDocument, DisclosurePage, DisclosurePartition
 from trader.download.domain.company_events import CompanyEventStatus, CompanyPositiveStatus, CompanyReviewReason, CompanyRiskEvent, CompanyRiskType, CompanySeverityBasis, CompanySubject, ReductionPlan, RepurchasePurpose
 from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 from trader.download.domain.company_event_extraction import CompanyLinkCandidate
 from trader.download.infra.company_link_codec import EncodeCompanyLink
@@ -34,7 +34,7 @@ def ReadCompanyFacts(index):
 
 
 def _state(index):
-    with SqliteSession(index.path) as connection:
+    with SQLiteSession(index.path) as connection:
         return tuple(connection.run(
             "SELECT field,state FROM company_field_repairs ORDER BY field"
         ))
@@ -71,7 +71,7 @@ def SeedReductionReceipt(tmp_path, body=_PLAN):
     )
     formal_index = SQLiteCompanyFactsIndexFixture(index.facts_path)
     extraction = fixtures.DocumentExtraction(body)
-    with SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.facts_path) as formal:
         parent = ReadCompanyPublicationIdentity(formal)
     formal_index.publish(
         (legacy,), {item.identity: item.source}, parent, NOW,
@@ -80,7 +80,7 @@ def SeedReductionReceipt(tmp_path, body=_PLAN):
             extraction.payload_hash, NOW,
         ),),
     )
-    with SqliteSession(index.path) as collected, SqliteTransaction(collected):
+    with SQLiteSession(index.path) as collected, SQLiteTransaction(collected):
         collected.run(
             "UPDATE disclosures SET body_checked=1,body_retained=0,body_hash=? WHERE source=? AND source_key=?",
             (extraction.payload_hash, item.source, item.identity),
@@ -116,7 +116,7 @@ def SeedRepurchaseReceipt(tmp_path, body):
     )
     body_hash = CompanyDocumentFilesFixture(tmp_path / "text").write(extraction.text)
     formal_index = SQLiteCompanyFactsIndexFixture(index.facts_path)
-    with SqliteSession(index.path) as collected, SqliteTransaction(collected):
+    with SQLiteSession(index.path) as collected, SQLiteTransaction(collected):
         collected.run("UPDATE disclosures SET body_checked=1,body_retained=1,body_hash=?", (body_hash,))
         collected.run(
             "INSERT INTO company_field_repairs SELECT id,?,record_hash,?,'repurchase_purpose',"
@@ -125,14 +125,14 @@ def SeedRepurchaseReceipt(tmp_path, body):
         )
         old_attempts = (CompanyInputReceipt(item.source, item.identity, item.codes[0], item.digest,
             formal_index.extraction_hash, body_hash, NOW, "field_attempted", "required_field_evidence"),)
-    with SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.facts_path) as formal:
         parent = ReadCompanyPublicationIdentity(formal)
     formal_index.publish(
         (legacy,), {item.identity: item.source}, parent, NOW,
         receipts=(CompanyInputReceipt(item.source, item.identity, item.codes[0], item.digest,
                                      formal_index.extraction_hash, body_hash, NOW), *old_attempts),
     )
-    with SqliteSession(index.path) as collected, SqliteTransaction(collected):
+    with SQLiteSession(index.path) as collected, SQLiteTransaction(collected):
         collected.run("UPDATE company_field_repairs SET state='attempted'")
         collected.run(
             "INSERT INTO document_publications SELECT id,?,?,?,? FROM disclosures",
@@ -150,7 +150,7 @@ def _publish_latest_ratio(index, item, *, different_event=False):
         reduction_plan=replace(event.reduction_plan, planned_ratio_pct=2),
     )
     updated = replace(prior, risk_events=(event, latest) if different_event else (latest,))
-    with SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.facts_path) as formal:
         parent = ReadCompanyPublicationIdentity(formal)
     SQLiteCompanyFactsIndexFixture(index.facts_path).publish(
         (updated,), {item.identity: item.source}, parent, NOW + timedelta(minutes=1),
@@ -171,7 +171,7 @@ def _legacy_repurchase_template(tmp_path):
         measurements=replace(current.measurements, actual_ratio_pct=None, purpose=RepurchasePurpose.EMPLOYEE_PLAN),
     )
     formal_index = SQLiteCompanyFactsIndexFixture(index.facts_path)
-    with SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.facts_path) as formal:
         parent = ReadCompanyPublicationIdentity(formal)
     formal_index.publish((replace(facts, positive_events=(old,)),), {item.identity: item.source}, parent, NOW)
     return index, item
@@ -190,9 +190,9 @@ def _legacy_holder_table(tmp_path, title="关于回购股份事项前十大股�
     assert index.commit_document(item, fixtures.DocumentExtraction(body), NOW)
     legacy = ExtractCompanyEvents((CompanyDocument(replace(item, title="关于回购股份的公告"), "本公司拟回购股份。", True),),
                                   NOW, CompanyEventPolicyFixture()).positives[0]
-    with SqliteSession(index.facts_path) as formal:
+    with SQLiteSession(index.facts_path) as formal:
         parent = ReadCompanyPublicationIdentity(formal)
-    with SqliteSession(index.path) as collected:
+    with SQLiteSession(index.path) as collected:
         digest = collected.run("SELECT body_hash FROM disclosures WHERE source_key=?", (item.identity,)).require_one()[0]
     SQLiteCompanyFactsIndexFixture(index.facts_path).publish(
         (replace(ReadCompanyFacts(index), positive_events=(legacy,), review_reasons=(
@@ -201,7 +201,7 @@ def _legacy_holder_table(tmp_path, title="关于回购股份事项前十大股�
         receipts=(CompanyInputReceipt(item.source, item.identity, item.codes[0], item.digest,
                                       parent.extraction_hash, digest, NOW),),
     )
-    with SqliteSession(index.path) as collected, SqliteTransaction(collected):
+    with SQLiteSession(index.path) as collected, SQLiteTransaction(collected):
         disclosure_id = collected.run("SELECT id FROM disclosures WHERE source_key=?", (item.identity,)).require_one()[0]
         collected.run("INSERT OR REPLACE INTO document_publications VALUES(?,?,?,?,?)",
                       (disclosure_id, item.codes[0], item.digest, parent.extraction_hash, NOW.isoformat()))

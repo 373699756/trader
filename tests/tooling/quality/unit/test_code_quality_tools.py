@@ -155,6 +155,28 @@ def test_name_categories_and_external_literals() -> None:
     assert any(f.rule == "NAME010" for f in findings)
 
 
+def test_naming_audit_distinguishes_scopes_and_keeps_common_abbreviations() -> None:
+    source = SourceFile("tests/example.py", b"""from concurrent.futures import TimeoutError as FutureTimeoutError
+Row = tuple[str, int]
+@pytest.fixture()
+def sample_row():
+    def make_row(idx, cnt, num, flag, ret, tmp):
+        return idx, tmp
+    return make_row
+def bad_public():
+    def BadLocal():
+        pass
+class Reader:
+    def open(self):
+        pass
+    def test_BadName(self):
+        pass
+""")
+    assert {(finding.name, finding.rule) for finding in Audit(source)} == {
+        ("bad_public", "NAME008"), ("BadLocal", "NAME008"), ("test_BadName", "NAME008"),
+    }
+
+
 @pytest.fixture
 def workspace(tmp_path: Path) -> Path:
     (tmp_path / "src/trader").mkdir(parents=True)

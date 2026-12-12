@@ -11,12 +11,12 @@ from unittest.mock import Mock, call
 
 import pytest
 
-from trader.bootstrap import BuildSqlitePolicy
+from trader.bootstrap import BuildSQLitePolicy
 from trader.infra.settings import LoadRuntimeSettings
-from trader.infra.settings.models import SqliteSettings
-from trader.infra.sqlite_connection import OpenSqliteConnection, SqliteConnectionOptions, SqliteSession, SqliteTransaction
-from trader.infra.sqlite_policy import SqliteIoPolicy
-from trader.infra.sqlite_observation import SqliteObservation
+from trader.infra.settings.models import SQLiteSettings
+from trader.infra.sqlite_connection import OpenSQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_observation import SQLiteObservation
 from trader.infra.disk_types import DiskProfile
 
 
@@ -42,7 +42,7 @@ def test_sqlite_json_reaches_download_training_and_recommendation_adapters(tmp_p
         "checkpoint_mode": "PASSIVE",
     }
     policy_path.write_text(json.dumps(policy_config))
-    policy = BuildSqlitePolicy(LoadRuntimeSettings(runtime_path))
+    policy = BuildSQLitePolicy(LoadRuntimeSettings(runtime_path))
     seen = []
     configure = sqlite_connection._configure_database
 
@@ -60,18 +60,18 @@ def test_sqlite_json_reaches_download_training_and_recommendation_adapters(tmp_p
 
 def test_composition_selects_explicit_detected_and_unknown_medium(monkeypatch):
     settings = LoadRuntimeSettings(Path(__file__).resolve().parents[4] / "config/runtime.json")
-    hdd = SqliteIoPolicy(0.03, 3, 2, "PASSIVE")
-    ssd = SqliteIoPolicy(0.07, 7, 5, "RESTART")
-    settings = replace(settings, sqlite_policy=SqliteSettings(hdd, ssd))
-    assert BuildSqlitePolicy(replace(settings, disk_medium="hdd")) is hdd
-    assert BuildSqlitePolicy(replace(settings, disk_medium="ssd")) is ssd
+    hdd = SQLiteIoPolicy(0.03, 3, 2, "PASSIVE")
+    ssd = SQLiteIoPolicy(0.07, 7, 5, "RESTART")
+    settings = replace(settings, sqlite_policy=SQLiteSettings(hdd, ssd))
+    assert BuildSQLitePolicy(replace(settings, disk_medium="hdd")) is hdd
+    assert BuildSQLitePolicy(replace(settings, disk_medium="ssd")) is ssd
     for medium, expected in (("ssd", ssd), ("hdd", hdd), ("unknown", hdd)):
         monkeypatch.setattr("trader.bootstrap.DiskProbe.inspect", lambda _self, _path, kind=medium: DiskProfile(kind, "test", "automatic", "test"))
-        assert BuildSqlitePolicy(replace(settings, disk_medium=None)) is expected
+        assert BuildSQLitePolicy(replace(settings, disk_medium=None)) is expected
 
 
 def test_policy_bounds_driver_batches_but_keeps_one_atomic_transaction():
-    connection = OpenSqliteConnection(":memory:", sqlite_policy=SqliteIoPolicy(0.05, 3, 2, "TRUNCATE"))
+    connection = OpenSQLiteConnection(":memory:", sqlite_policy=SQLiteIoPolicy(0.05, 3, 2, "TRUNCATE"))
     statements = []
     changes_before_consumption = []
 
@@ -83,7 +83,7 @@ def test_policy_bounds_driver_batches_but_keeps_one_atomic_transaction():
     connection.observe_statements(statements.append)
     try:
         connection.run("CREATE TABLE facts(value INTEGER PRIMARY KEY)")
-        with SqliteTransaction(connection):
+        with SQLiteTransaction(connection):
             result = connection.run_many("INSERT INTO facts VALUES (?)", rows())
             assert result.rowcount == 7
             result.close()
@@ -95,7 +95,7 @@ def test_policy_bounds_driver_batches_but_keeps_one_atomic_transaction():
         assert [row["value"] for row in result.fetchmany(5)] == [0, 1, 2, 3, 4]
         assert [row["value"] for row in result.fetchall()] == [5, 6]
         assert cursor.fetchmany.call_args_list == [call(3), call(2), call(3), call(3)]
-        with pytest.raises(sqlite3.IntegrityError), SqliteTransaction(connection):
+        with pytest.raises(sqlite3.IntegrityError), SQLiteTransaction(connection):
             connection.run_many("INSERT INTO facts VALUES (?)", ((7,), (8,), (0,)))
         assert connection.run("SELECT COUNT(*) FROM facts").require_one()[0] == 7
         assert statements.count("COMMIT") == 1
@@ -108,26 +108,26 @@ def test_policy_bounds_driver_batches_but_keeps_one_atomic_transaction():
 
 @pytest.mark.parametrize("mode", ("PASSIVE", "RESTART", "TRUNCATE"))
 def test_configured_timeout_and_checkpoint_reach_sqlite(tmp_path, mode):
-    policy = SqliteIoPolicy(0.023, 3, 2, mode)
-    with SqliteSession(tmp_path / "facts.sqlite3", SqliteConnectionOptions(journal_mode="WAL"), sqlite_policy=policy) as connection:
+    policy = SQLiteIoPolicy(0.023, 3, 2, mode)
+    with SQLiteSession(tmp_path / "facts.sqlite3", SQLiteConnectionOptions(journal_mode="WAL"), sqlite_policy=policy) as connection:
         assert connection.run("PRAGMA busy_timeout").require_one()[0] == 23
         statements = []
         connection.observe_statements(statements.append)
         connection.run("CREATE TABLE facts(value INTEGER)")
-        with SqliteTransaction(connection):
+        with SQLiteTransaction(connection):
             connection.run("INSERT INTO facts VALUES (1)")
         connection.checkpoint()
         assert f"PRAGMA wal_checkpoint({mode})" in statements
 
 
 def test_passive_checkpoint_rejects_incomplete_wal_before_file_publication(tmp_path):
-    policy = SqliteIoPolicy(0.01, 3, 2, "PASSIVE")
+    policy = SQLiteIoPolicy(0.01, 3, 2, "PASSIVE")
     path = tmp_path / "facts.sqlite3"
-    with SqliteSession(path, SqliteConnectionOptions(journal_mode="WAL"), sqlite_policy=policy) as writer:
+    with SQLiteSession(path, SQLiteConnectionOptions(journal_mode="WAL"), sqlite_policy=policy) as writer:
         writer.run("CREATE TABLE facts(value INTEGER)")
         writer.run("INSERT INTO facts VALUES (1)")
-        with SqliteSession(path, SqliteConnectionOptions(read_only=True), sqlite_policy=policy) as reader:
-            with SqliteTransaction(reader):
+        with SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=policy) as reader:
+            with SQLiteTransaction(reader):
                 assert reader.run("SELECT value FROM facts").require_one()[0] == 1
                 writer.run("INSERT INTO facts VALUES (2)")
                 with pytest.raises(sqlite3.OperationalError, match="checkpoint_incomplete"):
@@ -136,10 +136,10 @@ def test_passive_checkpoint_rejects_incomplete_wal_before_file_publication(tmp_p
 
 
 def test_batched_failure_counts_only_rows_attempted_by_sqlite():
-    observation = SqliteObservation()
-    with SqliteSession(":memory:", sqlite_policy=SqliteIoPolicy(0.01, 3, 2, "PASSIVE")) as connection:
+    observation = SQLiteObservation()
+    with SQLiteSession(":memory:", sqlite_policy=SQLiteIoPolicy(0.01, 3, 2, "PASSIVE")) as connection:
         connection.run("CREATE TABLE facts(value INTEGER PRIMARY KEY)")
-        with pytest.raises(sqlite3.IntegrityError), SqliteTransaction(connection):
+        with pytest.raises(sqlite3.IntegrityError), SQLiteTransaction(connection):
             with observation.bind():
                 connection.run_many("INSERT INTO facts VALUES (?)", ((1,), (2,), (1,), (3,)))
         assert observation.snapshot().statements == 3
@@ -153,8 +153,8 @@ def test_batching_snapshots_reused_mutable_parameter_rows():
             row[0] = value
             yield row
 
-    with SqliteSession(":memory:", sqlite_policy=SqliteIoPolicy(0.01, 3, 2, "PASSIVE")) as connection:
+    with SQLiteSession(":memory:", sqlite_policy=SQLiteIoPolicy(0.01, 3, 2, "PASSIVE")) as connection:
         connection.run("CREATE TABLE facts(value INTEGER PRIMARY KEY)")
-        with SqliteTransaction(connection):
+        with SQLiteTransaction(connection):
             connection.run_many("INSERT INTO facts VALUES (?)", parameters())
         assert [row[0] for row in connection.run("SELECT value FROM facts ORDER BY value")] == list(range(5))

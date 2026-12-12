@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.download.domain.current_industry import CurrentIndustrySnapshot
 from trader.training.domain.training_input_identity import TRAINING_INDUSTRY_POLICY
 from trader.training.application.resources import TrainingSampleSettings
@@ -218,7 +218,7 @@ class _TrainingInputDocumentContext:
     training_run_hash: str
 
 
-def RunProfileTraining(request: ProfileTrainingRequest, *, sqlite_policy: SqliteIoPolicy) -> TrainingRunResult:
+def RunProfileTraining(request: ProfileTrainingRequest, *, sqlite_policy: SQLiteIoPolicy) -> TrainingRunResult:
     return _run_training(
         replace(
             request,
@@ -228,13 +228,13 @@ def RunProfileTraining(request: ProfileTrainingRequest, *, sqlite_policy: Sqlite
     )
 
 
-def RunRepackProfileTraining(request: ProfileTrainingRequest, *, sqlite_policy: SqliteIoPolicy) -> TrainingRunResult:
+def RunRepackProfileTraining(request: ProfileTrainingRequest, *, sqlite_policy: SQLiteIoPolicy) -> TrainingRunResult:
     if request.expected_history_snapshot_hash is None:
         raise ValueError("repack training requires an expected history snapshot hash")
     return RunProfileTraining(request, sqlite_policy=sqlite_policy)
 
 
-def _run_training(request: ProfileTrainingRequest, *, sqlite_policy: SqliteIoPolicy) -> TrainingRunResult:
+def _run_training(request: ProfileTrainingRequest, *, sqlite_policy: SQLiteIoPolicy) -> TrainingRunResult:
     _publish(request.progress, TrainingProgress("resource_preflight", "completed", 1, 1))
     _publish(request.progress, TrainingProgress("input_read", "started", 0, 1))
     try:
@@ -281,7 +281,7 @@ def FitSelectedProfile(
     history: _TrainingInputSnapshot,
     request: ProfileTrainingRequest,
     cache: TrainingSampleCache,
-    aligned_rows: Iterator[HistoryTrainingRow], *, sqlite_policy: SqliteIoPolicy,
+    aligned_rows: Iterator[HistoryTrainingRow], *, sqlite_policy: SQLiteIoPolicy,
 ) -> TrainingRunResult:
     """Caller owns history/profile locks; connections belong exclusively to this worker."""
     return _run_profile_training(history, request, prepared_cache=cache, aligned_rows=aligned_rows, sqlite_policy=sqlite_policy)
@@ -289,7 +289,7 @@ def FitSelectedProfile(
 
 def InspectSelectedProfile(
     history: _TrainingInputSnapshot,
-    request: ProfileTrainingRequest, *, sqlite_policy: SqliteIoPolicy,
+    request: ProfileTrainingRequest, *, sqlite_policy: SQLiteIoPolicy,
 ) -> tuple[ProfileTrainingRequest, TrainingSampleCache, frozenset[date], TrainingRunResult | None]:
     request = replace(
         request,
@@ -320,7 +320,7 @@ def _run_profile_training(
     *,
     prepared_cache: TrainingSampleCache | None = None,
     aligned_rows: Iterator[HistoryTrainingRow] | None = None,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
 ) -> TrainingRunResult:
     return TrainProfile(
         _ProfileTrainingAdapter(history, request, sqlite_policy, prepared_cache, aligned_rows),
@@ -342,7 +342,7 @@ def _training_errors() -> Iterator[None]:
 class _ProfileTrainingAdapter:
     history: _TrainingInputSnapshot
     request: ProfileTrainingRequest
-    sqlite_policy: SqliteIoPolicy
+    sqlite_policy: SQLiteIoPolicy
     cache: TrainingSampleCache | None
     aligned_rows: Iterator[HistoryTrainingRow] | None
     metrics: tuple[TargetMetric, ...] = ()
@@ -596,7 +596,7 @@ class _ProfileFittingAdapter:
 def _sample_cache_for(
     snapshot: HistoryTrainingInputSnapshot,
     split: ProductionDiagnosticDatePlan,
-    request: ProfileTrainingRequest, *, sqlite_policy: SqliteIoPolicy,
+    request: ProfileTrainingRequest, *, sqlite_policy: SQLiteIoPolicy,
 ) -> TrainingSampleCache:
     feature_names = TrainingFeatureNames(request.profile.heads)
     feature_count = len(feature_names)
@@ -682,7 +682,7 @@ def _final_fit_plan(
 
 def _reopen_expected_snapshot(
     history: _TrainingInputSnapshot,
-    expected_snapshot_hash: str | None, *, sqlite_policy: SqliteIoPolicy,
+    expected_snapshot_hash: str | None, *, sqlite_policy: SQLiteIoPolicy,
 ) -> tuple[_TrainingInputSnapshot, bool]:
     if expected_snapshot_hash is None:
         return history, True

@@ -7,7 +7,7 @@ import pytest
 
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
 from tests.helpers.download.company.sync_scope import SYNC_SCOPE
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.company_financial_producer import BuildCompanyFinancialRoundQuery
 from trader.download.domain.company_evidence import CompanyDatabaseIncompatibleError, CompanyDatabaseRole, CompanyInputValidationFailure, CompanyRatio, Disclosure, DisclosurePage, DisclosurePartition, DisclosureQuery, StructuredCompanyPage, StructuredCompanyQuery
 from trader.download.domain.company_financial_admission import CompanyFinancialRevisionProof
@@ -24,13 +24,13 @@ from trader.download.infra.company_sync_runtime import _FieldProducer
 from trader.download.infra.company_sync_producers import CompanyAnnouncementProducer
 from trader.infra.http_contracts import HttpRequest
 from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.infra.sqlite_connection import SqliteSession
+from trader.infra.sqlite_connection import SQLiteSession
 
 
 @pytest.mark.parametrize("component", ["pledge", "unlock"])
 def test_ratio_resume_checks_raw_page_boundary_before_population_filter(tmp_path, component):
     path = tmp_path / "company_sources.sqlite3"
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     inputs = SQLiteCompanySyncInputs(path, sqlite_policy=policy)
     inputs.initialize()
     cutoff = SYNC_SCOPE.cutoff
@@ -81,7 +81,7 @@ def test_field_step_joins_fields_to_facts_in_the_current_formal_transaction(tmp_
     runtime, reader, _, physical = BuildCompanyRuntime(tmp_path)
     eligible = SYNC_SCOPE.codes
     full_population = (*eligible, "600002")
-    sqlite_policy = SqlitePolicyFixture()
+    sqlite_policy = SQLitePolicyFixture()
     runtime.initialize(full_population, SYNC_SCOPE.cutoff)
     producer = _FieldProducer(runtime, lambda: 0, eligible, BuildCompanyFinancialRoundQuery(SYNC_SCOPE.cutoff))
     read_facts = company_sync_runtime.ReadCompanyFactRows
@@ -102,14 +102,14 @@ def test_field_step_joins_fields_to_facts_in_the_current_formal_transaction(tmp_
     monkeypatch.setattr(company_sync_runtime, "ReadCompanyFactsWithFieldResults", read_prepared)
     producer.state(SYNC_SCOPE)
     if change == "publication":
-        with SqliteSession(runtime.facts.path, sqlite_policy=sqlite_policy) as formal:
+        with SQLiteSession(runtime.facts.path, sqlite_policy=sqlite_policy) as formal:
             parent = ReadCompanyPublicationIdentity(formal)
         fact = reader.read(eligible)[0]
         publication = runtime.facts.publish((replace(fact, pending_document_count=1),), {}, parent, SYNC_SCOPE.cutoff,
             field_rules_hash=CompanyFieldProofRulesHash())
         assert publication.identity != parent
     elif change == "global_rules":
-        with SqliteSession(runtime.facts.path, sqlite_policy=sqlite_policy) as formal:
+        with SQLiteSession(runtime.facts.path, sqlite_policy=sqlite_policy) as formal:
             formal.run("UPDATE company_field_proof_rule SET rules_hash=?", (b"a" * 32,))
         runtime.facts.publish_file()
 
@@ -127,7 +127,7 @@ def test_field_row_reuse_observes_current_scalars_and_children_without_a_new_hea
     codes = ("600001", "600002")
     runtime.initialize(codes, SYNC_SCOPE.cutoff)
     cache = CompanyFactRowCache(codes[:1])
-    with SqliteSession(runtime.facts.path, sqlite_policy=SqlitePolicyFixture()) as formal:
+    with SQLiteSession(runtime.facts.path, sqlite_policy=SQLitePolicyFixture()) as formal:
         def read():
             return ReadCompanyFactRows(formal, codes, row_cache=cache)
 
@@ -184,7 +184,7 @@ def test_clean_download_reuses_the_ledger_but_not_the_previous_round_cursor(tmp_
 def test_removed_source_restarts_with_sealed_facts_old_proof_and_charged_requests(tmp_path):
     runtime, reader, transport, _ = BuildCompanyRuntime(tmp_path)
     runtime.initialize(SYNC_SCOPE.codes, SYNC_SCOPE.cutoff)
-    with SqliteSession(runtime.facts.path, sqlite_policy=SqlitePolicyFixture()) as formal:
+    with SQLiteSession(runtime.facts.path, sqlite_policy=SQLitePolicyFixture()) as formal:
         formal.run("UPDATE company_field_proof_rule SET rules_hash=?", (b"p" * 32,))
     runtime.facts.publish_file()
     facts = reader.read(SYNC_SCOPE.codes)
@@ -214,7 +214,7 @@ def test_removed_source_restarts_with_sealed_facts_old_proof_and_charged_request
         runtime.initialize(SYNC_SCOPE.codes, SYNC_SCOPE.cutoff + timedelta(days=1))
     assert runtime.journal.unfinished_round() is None and runtime.journal.source_calls(previous) == 1
     assert runtime.facts.path.read_bytes() == formal_bytes
-    with SqliteSession(runtime.material.path, sqlite_policy=SqlitePolicyFixture()) as source:
+    with SQLiteSession(runtime.material.path, sqlite_policy=SQLitePolicyFixture()) as source:
         assert ReadCompanyFactRows(source, SYNC_SCOPE.codes) == facts
         assert source.run("SELECT field_rules_hash,complete FROM company_normalization_seed").require_one()[:] == (b"p" * 32, 1)
         assert source.run("SELECT COUNT(*) FROM company_source_page").require_one()[0] == 0
@@ -250,7 +250,7 @@ def test_latest_uncovered_directory_precedes_another_markets_older_backfill(tmp_
             return DisclosurePage((), 0, False)
 
     producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, Source(), scope,
-        sqlite_policy=SqlitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash)
+        sqlite_policy=SQLitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash)
     day = scope.cutoff.date()
     with transport:
         producer.advance(scope, cancel_requested=lambda: False, deadline=10)
@@ -278,7 +278,7 @@ def test_broad_directory_duplicates_refine_durable_dates_without_accepting_dupli
             return DisclosurePage((item, item), 2, False)
 
     producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, Source(), SYNC_SCOPE,
-        sqlite_policy=SqlitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash)
+        sqlite_policy=SQLitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash)
     for _ in range(3):
         result = producer.advance(SYNC_SCOPE, cancel_requested=lambda: False, deadline=10)
     assert result.can_continue and result.accepted_inputs == 0 and result.source_calls == 1
@@ -288,7 +288,7 @@ def test_broad_directory_duplicates_refine_durable_dates_without_accepting_dupli
     assert all(item.page == 1 and item.start <= item.end for item in children)
     assert all((item.start, item.end) != (whole.start, whole.end) for item in children)
     assert reader.read(SYNC_SCOPE.codes) == before
-    with SqliteSession(runtime.material.path) as connection:
+    with SQLiteSession(runtime.material.path) as connection:
         assert connection.run("SELECT COUNT(*) FROM disclosures").require_one()[0] == 0
     transport.close()
 
@@ -312,7 +312,7 @@ def test_single_day_directory_uses_existing_query_splits_and_checks_parent_union
 
     source = Source()
     producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, source, SYNC_SCOPE,
-        sqlite_policy=SqlitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash)
+        sqlite_policy=SQLitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash)
     for _ in range(5):
         result = producer.advance(SYNC_SCOPE, cancel_requested=lambda: False, deadline=10)
     today = producer._partitions[0]
@@ -335,7 +335,7 @@ def test_unsplittable_single_day_duplicates_remain_rejected(tmp_path):
             raise CompanyInputValidationFailure("cninfo_query_unsplittable")
 
     producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, Source(), SYNC_SCOPE,
-        sqlite_policy=SqlitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash)
+        sqlite_policy=SQLitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash)
     producer.advance(SYNC_SCOPE, cancel_requested=lambda: False, deadline=10)
     with pytest.raises(CompanyInputValidationFailure, match="cninfo_query_unsplittable"):
         producer.advance(SYNC_SCOPE, cancel_requested=lambda: False, deadline=10)
@@ -413,7 +413,7 @@ def test_new_runtime_scope_excludes_news_and_resumes_same_request_budget(tmp_pat
     assert runtime.journal.unfinished_round().max_source_calls == 20
     assert all(family.value != "news" for family in resumed.scope.families)
     assert "https://example.test/news" not in physical
-    with SqliteSession(runtime.inputs.path) as connection:
+    with SQLiteSession(runtime.inputs.path) as connection:
         assert connection.run("SELECT COUNT(*) FROM company_source_task WHERE family IN ('news','news_scope')").require_one()[0] == 0
 
 
@@ -424,7 +424,7 @@ def test_unsupported_plan_admission_preserves_charged_requests(tmp_path, round_o
     plans = tuple(CompanySyncPhasePlan(family, CanonicalDigest(family)) for family in SYNC_SCOPE.families)
     round_id = runtime.journal.begin(SYNC_SCOPE, plans, max_source_calls=20)
     request_hash = CanonicalDigest("recorded_request")
-    with SqliteSession(runtime.journal.path) as connection:
+    with SQLiteSession(runtime.journal.path) as connection:
         connection.run("UPDATE company_sync_plan SET position=6 WHERE round_id=? AND family='fields'", (round_id,))
         connection.run("INSERT INTO company_sync_plan VALUES(?,'news',5,?,'[]',0)",
             (round_id, CanonicalDigest("retired_news")))
@@ -450,7 +450,7 @@ def test_unsupported_plan_admission_preserves_charged_requests(tmp_path, round_o
             result = runtime.run(SYNC_SCOPE.codes, next_cutoff, CompanySyncBudget(1, 20, 20, 10),
                 cancel_requested=lambda: False, monotonic=lambda: 0)
             assert result.round_id != round_id and result.scope.cutoff == next_cutoff
-    with SqliteSession(runtime.journal.path) as connection:
+    with SQLiteSession(runtime.journal.path) as connection:
         original = connection.run("SELECT active,max_source_calls FROM company_sync_round WHERE round_id=?", (round_id,))
         assert tuple(original.require_one()) == (int(round_open), 20)
         assert tuple(connection.run("SELECT family,request_hash,observed FROM company_sync_request").require_one()) == (
@@ -473,7 +473,7 @@ def test_unfinished_round_resumes_original_time_and_does_not_refill_request_allo
 
 def test_old_formal_schema_rejected_before_other_databases_or_requests_are_created(tmp_path):
     runtime, reader, transport, physical = BuildCompanyRuntime(tmp_path)
-    with SqliteSession(runtime.facts.path) as connection:
+    with SQLiteSession(runtime.facts.path) as connection:
         connection.run("CREATE TABLE obsolete(value TEXT)")
     with pytest.raises(CompanyDatabaseIncompatibleError) as error:
         runtime.initialize(SYNC_SCOPE.codes, SYNC_SCOPE.cutoff)
@@ -508,7 +508,7 @@ def test_normal_financial_download_collects_multiple_issuers_in_one_page_without
     for previous, current in zip(before, reader.read(codes), strict=True):
         _assert_only_directory_coverage_advanced(previous, current)
     assert physical.count("https://example.test/financial") == 1
-    with SqliteSession(runtime.normalized.path) as normalized, SqliteSession(runtime.facts.path) as formal:
+    with SQLiteSession(runtime.normalized.path) as normalized, SQLiteSession(runtime.facts.path) as formal:
         assert ReadCompanyFinancialObservations(normalized, codes) == tuple(observations)
         assert ReadCompanyFinancialObservations(formal, codes) == ()
         assert formal.run("SELECT COUNT(*) FROM company_input_receipt WHERE source='eastmoney_financial'").require_one()[0] == 0
@@ -547,7 +547,7 @@ def test_actual_local_rule_change_reproves_without_resetting_source_round_or_all
     assert final.round_id == first.round_id and final.scope == first.scope and not physical
     assert runtime.journal.unfinished_round().max_source_calls == 20
     assert sum(item.source_calls for item in final.families) == consumed
-    with SqliteSession(runtime.facts.path) as formal:
+    with SQLiteSession(runtime.facts.path) as formal:
         assert formal.run("SELECT rules_hash FROM company_field_proof_rule").require_one()[0] == company_field_publication.CompanyFieldProofRulesHash()
 
 
@@ -576,7 +576,7 @@ def test_corrupt_formal_payload_is_rejected_before_new_database_or_budget_writes
     runtime.initialize(SYNC_SCOPE.codes, SYNC_SCOPE.cutoff)
     head = reader.publication_identity()
     journal_before = runtime.journal.path.read_bytes()
-    with SqliteSession(runtime.facts.path) as formal:
+    with SQLiteSession(runtime.facts.path) as formal:
         formal.run("UPDATE company_facts SET pending_docs=99 WHERE code='600001'")
     with pytest.raises(SqlitePublicationError):
         runtime.initialize(SYNC_SCOPE.codes, SYNC_SCOPE.cutoff)

@@ -10,7 +10,7 @@ from pathlib import Path
 from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.disk_probe import DiskProbe
 from trader.infra.disk_runtime import DisplayDiskPath, InspectDataDisk, ReportDiskProfiles
-from scripts.infra.disk.disk_policy_audit import AuditSqlitePolicyConsumers
+from scripts.infra.disk.disk_policy_audit import AuditSQLitePolicyConsumers
 
 
 def Main() -> int:
@@ -24,11 +24,11 @@ def Main() -> int:
     ReportDiskProfiles(settings, locations)
     actual_probe = DiskProbe()
     actual_profiles = tuple(actual_probe.inspect(item.path) for item in locations)
-    policy_audit = AuditSqlitePolicyConsumers(TOOL_ROOT) if args.policy_audit else None
+    policy_audit = AuditSQLitePolicyConsumers(TOOL_ROOT) if args.policy_audit else None
     if policy_audit is not None:
-        from trader.bootstrap import BuildSqlitePolicy
+        from trader.bootstrap import BuildSQLitePolicy
 
-        selected_policy = BuildSqlitePolicy(settings)
+        selected_policy = BuildSQLitePolicy(settings)
         policy_audit["configured_medium"] = settings.disk_medium
         policy_audit["selected_sqlite_policy"] = {
             "connection_timeout_seconds": selected_policy.connection_timeout_seconds,

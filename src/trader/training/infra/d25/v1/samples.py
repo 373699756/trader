@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.training.application.resources import TrainingSampleSettings
 
 import math
@@ -21,12 +21,12 @@ import numpy as np
 from trader.download.domain.history_revision import HistoryTrainingRow
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate
 from trader.infra.sqlite_connection import (
-    EnsureSqliteSchema,
-    OpenSqliteConnection,
-    SqliteConnection,
-    SqliteConnectionOptions,
-    SqliteSchema,
-    SqliteTransaction,
+    EnsureSQLiteSchema,
+    OpenSQLiteConnection,
+    SQLiteConnection,
+    SQLiteConnectionOptions,
+    SQLiteSchema,
+    SQLiteTransaction,
 )
 from trader.recommendation.domain.market.v1.features import (
     LEARNED_RANK_FEATURE_IDS,
@@ -51,7 +51,7 @@ LEARNED_RANK_SAMPLE_COLUMNS = (
     "return_1d", "return_3d", "return_5d", "return_20d", "return_60d",
     "return_120d", "return_250d", "volatility_20d", "drawdown_60d", "log_avg_amount_20d",
 )
-_SAMPLE_SCHEMA = SqliteSchema(
+_SAMPLE_SCHEMA = SQLiteSchema(
     (
         "CREATE TABLE sample_contract (singleton INTEGER PRIMARY KEY CHECK(singleton=1),"
         "feature_hash BLOB NOT NULL CHECK(length(feature_hash)=32))",
@@ -147,12 +147,12 @@ class _RollingCode:
 class LearnedRankSampleIndex:
     """Own a disposable sample database; no production/history writes occur here."""
 
-    def __init__(self, path: Path, *, sample_settings: TrainingSampleSettings, read_only: bool = False, sqlite_policy: SqliteIoPolicy) -> None:
+    def __init__(self, path: Path, *, sample_settings: TrainingSampleSettings, read_only: bool = False, sqlite_policy: SQLiteIoPolicy) -> None:
         self._sqlite_policy = sqlite_policy
         self._sample_settings = sample_settings
-        self._connection = OpenSqliteConnection(
+        self._connection = OpenSQLiteConnection(
             path,
-            SqliteConnectionOptions(
+            SQLiteConnectionOptions(
                 read_only=read_only,
                 journal_mode=None if read_only else "OFF",
                 durability="durable" if read_only else "rebuildable",
@@ -160,7 +160,7 @@ class LearnedRankSampleIndex:
             ), sqlite_policy=self._sqlite_policy,
         )
         try:
-            EnsureSqliteSchema(
+            EnsureSQLiteSchema(
                 self._connection,
                 _SAMPLE_SCHEMA,
                 allow_create=not read_only,
@@ -172,11 +172,11 @@ class LearnedRankSampleIndex:
             raise
 
     @staticmethod
-    def _initialize_contract(connection: SqliteConnection) -> None:
+    def _initialize_contract(connection: SQLiteConnection) -> None:
         connection.run("INSERT INTO sample_contract VALUES(1,?)", (SampleFeatureHash(LEARNED_RANK_FEATURE_IDS, None),))
 
     @staticmethod
-    def _validate_contract(connection: SqliteConnection) -> None:
+    def _validate_contract(connection: SQLiteConnection) -> None:
         row = connection.run("SELECT feature_hash FROM sample_contract WHERE singleton=1").require_one()
         if row[0] != SampleFeatureHash(LEARNED_RANK_FEATURE_IDS, None):
             raise ValueError("learned_rank_sample_feature_contract_mismatch")
@@ -202,7 +202,7 @@ class LearnedRankSampleIndex:
         )
         converted = missing_t1 = missing_d25 = 0
         rows: list[tuple[object, ...]] = []
-        with SqliteTransaction(self._connection):
+        with SQLiteTransaction(self._connection):
             for item in candidates:
                 excess = tuple(
                     value - benchmark if value is not None and benchmark is not None else None

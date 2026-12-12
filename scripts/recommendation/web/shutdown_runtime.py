@@ -78,10 +78,10 @@ class _BusyEvidence:
 
 def ReadCommittedFreezeEvidence(config_path: Path, trade_date: date) -> tuple[CommittedFreezeEvidence, ...]:
     """Use the formal reader's byte/hash validation; never initialize or recover a database."""
-    from trader.bootstrap import BuildSqlitePolicy
+    from trader.bootstrap import BuildSQLitePolicy
 
     settings = LoadRuntimeSettings(config_path)
-    policy = BuildSqlitePolicy(settings)
+    policy = BuildSQLitePolicy(settings)
     evidence: list[CommittedFreezeEvidence] = []
     for profile in SCORING_PROFILE_IDS:
         records = SQLiteFreezeRecords(settings.data_paths.recommendation(profile) / "freeze.sqlite3", sqlite_policy=policy)

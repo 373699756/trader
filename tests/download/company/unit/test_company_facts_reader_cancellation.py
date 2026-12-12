@@ -39,7 +39,7 @@ def test_already_cancelled_small_read_fails_before_hash_or_sql_delivery(reader, 
     def forbidden(*_args, **_kwargs):
         raise AssertionError("cancelled reader must not start file verification")
 
-    monkeypatch.setattr(company_facts_reader, "VerifySqliteFile", forbidden)
+    monkeypatch.setattr(company_facts_reader, "VerifySQLiteFile", forbidden)
     consumed = []
     with pytest.raises(InterruptedError, match="company_field_read_cancelled" if operation == "fields" else "company_preload_cancelled"):
         if operation == "fields":

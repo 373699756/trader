@@ -36,9 +36,9 @@ from trader.infra.http_contracts import HttpAttempt, HttpRequest, HttpResponse
 from trader.infra.regular_file import OpenRegularFile
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import (
-    EnsureSqliteSchema, SqliteConnection, SqliteConnectionOptions, SqliteSchema, SqliteSession, SqliteTransaction,
+    EnsureSQLiteSchema, SQLiteConnection, SQLiteConnectionOptions, SQLiteSchema, SQLiteSession, SQLiteTransaction,
 )
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
 _DIRECTORY_HOST = urlsplit(CNINFO_DIRECTORY_URL).hostname
@@ -48,7 +48,7 @@ _DIRECTORY_RESPONSE_LIMIT = 16 * 1024 * 1024
 _UNLIMITED_REQUESTS = -1
 
 
-_SCHEMA = SqliteSchema((
+_SCHEMA = SQLiteSchema((
     """CREATE TABLE company_sync_round (
       round_id TEXT PRIMARY KEY,cutoff TEXT NOT NULL,max_source_calls INTEGER NOT NULL,
       active INTEGER NOT NULL CHECK(active IN (0,1))
@@ -92,7 +92,7 @@ class SQLiteCompanySyncRoundJournal:
         self,
         path: Path,
         *,
-        sqlite_policy: SqliteIoPolicy,
+        sqlite_policy: SQLiteIoPolicy,
         publication_identity: Callable[[], str],
         io_budget: CompanySyncIoBudget | None = None,
         observe_requests: Callable[[CompanyRequestProgress], None] | None = None,
@@ -105,7 +105,7 @@ class SQLiteCompanySyncRoundJournal:
         self._latest_request_progress: CompanyRequestProgress | None = None
         self._executing: tuple[str, CompanySyncFamily, int] | None = None
         self._verification: tuple[CompanyDocumentRequestIntent, Callable[[], datetime]] | None = None
-        self._writer: SqliteConnection | None = None
+        self._writer: SQLiteConnection | None = None
         self._writer_thread: int | None = None
         self._writer_identity: tuple[int, int] | None = None
         self._projection: CompanyJournalProjection | None = None
@@ -131,7 +131,7 @@ class SQLiteCompanySyncRoundJournal:
             return
         stopped = self._io_budget.stopped if self._io_budget is not None else None
         stamp = self.path.stat()
-        with SqliteSession(self.path, sqlite_policy=self._sqlite_policy, cancel_requested=stopped) as connection:
+        with SQLiteSession(self.path, sqlite_policy=self._sqlite_policy, cancel_requested=stopped) as connection:
             opened = self.path.stat()
             if (opened.st_dev, opened.st_ino) != (stamp.st_dev, stamp.st_ino):
                 raise ValueError("company_sync_journal_replaced_during_run")
@@ -144,9 +144,9 @@ class SQLiteCompanySyncRoundJournal:
                 self._projection = self._writer = self._writer_thread = self._writer_identity = None
 
     @contextmanager
-    def _session(self, path: Path, options: SqliteConnectionOptions | None = None, *,
-        sqlite_policy: SqliteIoPolicy, cancel_requested: Callable[[], bool] | None = None) -> Iterator[SqliteConnection]:
-        actual_options = SqliteConnectionOptions() if options is None else options
+    def _session(self, path: Path, options: SQLiteConnectionOptions | None = None, *,
+        sqlite_policy: SQLiteIoPolicy, cancel_requested: Callable[[], bool] | None = None) -> Iterator[SQLiteConnection]:
+        actual_options = SQLiteConnectionOptions() if options is None else options
         if self._writer is not None and self._writer_thread == get_ident() and cancel_requested is None:
             stamp = path.stat()
             if (stamp.st_dev, stamp.st_ino) != self._writer_identity:
@@ -157,27 +157,27 @@ class SQLiteCompanySyncRoundJournal:
             with self._io_budget.session(path, actual_options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as connection:
                 yield connection
         else:
-            with SqliteSession(path, actual_options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as connection:
+            with SQLiteSession(path, actual_options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as connection:
                 yield connection
 
     def initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection:
-            EnsureSqliteSchema(connection, _SCHEMA, allow_create=True, exact=True)
+            EnsureSQLiteSchema(connection, _SCHEMA, allow_create=True, exact=True)
 
-    def _write_transaction(self, connection: SqliteConnection) -> SqliteTransaction:
+    def _write_transaction(self, connection: SQLiteConnection) -> SQLiteTransaction:
         # A diagnostic's one-operation native wait already consumes its shrinking
         # time budget. Only ordinary cancellable writes may wait for a reader again.
         check = self._io_budget.check if self._io_budget is not None and self._io_budget.deadline is None else None
-        return SqliteTransaction(connection, immediate=True, check_commit_retry=check)
+        return SQLiteTransaction(connection, immediate=True, check_commit_retry=check)
 
     def validate_existing(self) -> None:
         if self.path.exists():
-            with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
-                EnsureSqliteSchema(connection, _SCHEMA, validate=_validate_unfinished_families, exact=True)
+            with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+                EnsureSQLiteSchema(connection, _SCHEMA, validate=_validate_unfinished_families, exact=True)
 
     def unfinished_round(self) -> CompanySyncResume | None:
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection):
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
             row = connection.run("SELECT round_id,cutoff,max_source_calls FROM company_sync_round WHERE active=1").fetchone()
             if row is None:
                 return None
@@ -210,7 +210,7 @@ class SQLiteCompanySyncRoundJournal:
 
     @staticmethod
     def _begin(
-        connection: SqliteConnection,
+        connection: SQLiteConnection,
         round_id: str,
         scope: CompanySyncRoundScope,
         plans: tuple[CompanySyncPhasePlan, ...],
@@ -251,11 +251,11 @@ class SQLiteCompanySyncRoundJournal:
             connection.run("UPDATE company_sync_round SET active=0 WHERE round_id=? AND active=1", (round_id,))
 
     def can_handoff_backfill(self, round_id: str, next_cutoff: datetime, *, latest_only: bool = False) -> bool:
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection):
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
             return _only_backfill(connection, round_id, next_cutoff, allow_local_step=True, latest_only=latest_only)
 
     @staticmethod
-    def _steps_finished(connection: SqliteConnection, round_id: str, *, source_removed: bool) -> bool:
+    def _steps_finished(connection: SQLiteConnection, round_id: str, *, source_removed: bool) -> bool:
         if source_removed and connection.run("SELECT 1 FROM company_sync_step WHERE round_id=? AND complete=0 LIMIT 1", (round_id,)).fetchone():
             return False
         for (family,) in connection.run("SELECT family FROM company_sync_plan WHERE round_id=?", (round_id,)):
@@ -269,7 +269,7 @@ class SQLiteCompanySyncRoundJournal:
         return True
 
     def can_refresh(self, round_id: str, *, source_removed: bool = False) -> bool:
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection):
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
             if not self._steps_finished(connection, round_id, source_removed=source_removed):
                 return False
             return connection.run("SELECT 1 FROM company_sync_request WHERE round_id=? AND observed=0 LIMIT 1", (round_id,)).fetchone() is None
@@ -307,7 +307,7 @@ class SQLiteCompanySyncRoundJournal:
             connection.run("UPDATE company_sync_round SET active=0 WHERE round_id=? AND active=1", (round_id,))
         return True
 
-    def _request_counts(self, connection: SqliteConnection, round_id: str) -> tuple[int, int]:
+    def _request_counts(self, connection: SQLiteConnection, round_id: str) -> tuple[int, int]:
         if connection is self._writer and self._projection is not None:
             return self._projection.request_counts(round_id)
         used, unknown = connection.run("""SELECT COUNT(*),COUNT(CASE WHEN observed=0 THEN 1 END)
@@ -315,26 +315,26 @@ class SQLiteCompanySyncRoundJournal:
         return used, unknown
 
     def source_calls(self, round_id: str) -> int:
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection):
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
             return self._request_counts(connection, round_id)[0]
 
     def family(self, round_id: str, family: CompanySyncFamily) -> CompanySyncFamilyResult | None:
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection):
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
             projection = self._projection if connection is self._writer else None
             return (projection or CompanyJournalProjection(connection)).family(round_id, family)
 
     def outstanding(self, round_id: str, family: CompanySyncFamily) -> CompanySyncPhaseState | None:
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             row = connection.run("SELECT state_hash,source_required FROM company_sync_step WHERE round_id=? AND family=? AND complete=0", (round_id, family.value)).fetchone()
             return None if row is None else CompanySyncPhaseState(row[0], bool(row[1]))
 
     def completed_state(self, round_id: str, family: CompanySyncFamily) -> CompanySyncPhaseState | None:
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             row = connection.run("SELECT state_hash,source_required FROM company_sync_step WHERE round_id=? AND family=? AND complete=1 ORDER BY step DESC LIMIT 1", (round_id, family.value)).fetchone()
             return None if row is None else CompanySyncPhaseState(row[0], bool(row[1]))
 
     def outstanding_family(self, round_id: str) -> CompanySyncFamily | None:
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             rows = connection.run("SELECT family FROM company_sync_step WHERE round_id=? AND complete=0", (round_id,)).fetchall()
             if len(rows) > 1:
                 raise ValueError("company_sync_multiple_unacknowledged_steps")
@@ -349,14 +349,14 @@ class SQLiteCompanySyncRoundJournal:
         self._executing = (round_id, family, step)
 
     def outstanding_calls(self, round_id: str, family: CompanySyncFamily) -> int:
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             value: object = connection.run("SELECT COUNT(*) FROM company_sync_request r JOIN company_sync_step s ON s.round_id=r.round_id AND s.family=r.family AND s.step=r.step WHERE s.round_id=? AND s.family=? AND s.complete=0", (round_id, family.value)).require_one()[0]
             if type(value) is not int:
                 raise ValueError("company_sync_journal_request_count_invalid")
             return value
 
     def outstanding_has_unobserved_request(self, round_id: str, family: CompanySyncFamily) -> bool:
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             return connection.run("""SELECT 1 FROM company_sync_request r
                 JOIN company_sync_step s ON s.round_id=r.round_id AND s.family=r.family AND s.step=r.step
                 WHERE s.round_id=? AND s.family=? AND s.complete=0 AND r.observed=0 LIMIT 1""",
@@ -368,7 +368,7 @@ class SQLiteCompanySyncRoundJournal:
         self._executing = None
 
     @staticmethod
-    def _finish(connection: SqliteConnection, round_id: str, family: str, result: CompanySyncStepResult) -> None:
+    def _finish(connection: SQLiteConnection, round_id: str, family: str, result: CompanySyncStepResult) -> None:
         if family == "announcements" and result.failure == "source_attempt_unconfirmed":
             previous = connection.run("SELECT gaps FROM company_sync_step WHERE round_id=? AND family=? AND complete=0",
                                       (round_id, family)).require_one()[0]
@@ -380,7 +380,7 @@ class SQLiteCompanySyncRoundJournal:
         if changed != 1:
             raise ValueError("company_sync_step_acknowledgement_missing")
 
-    def _can_verify_document(self, connection: SqliteConnection, intent: CompanyDocumentRequestIntent) -> bool:
+    def _can_verify_document(self, connection: SQLiteConnection, intent: CompanyDocumentRequestIntent) -> bool:
         if intent.transfer is not None or intent.status not in (200, 206) and intent.retry is None:
             return False
         check = self._io_budget.check if self._io_budget is not None else None
@@ -400,7 +400,7 @@ class SQLiteCompanySyncRoundJournal:
         """Only an actual new GET creates its step and consumes its own allowance."""
         if self._verification is not None:
             raise ValueError("company_document_verification_already_running")
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             allowed = self._can_verify_document(connection, intent)
         if not allowed:
             yield None
@@ -430,7 +430,7 @@ class SQLiteCompanySyncRoundJournal:
         finally:
             self._verification = None
 
-    def _start_document_verification(self, connection: SqliteConnection, request: HttpRequest,
+    def _start_document_verification(self, connection: SQLiteConnection, request: HttpRequest,
                                      intent: CompanyDocumentRequestIntent) -> tuple[str, CompanySyncFamily, int]:
         if (request.method != "GET" or request.body is not None or CompanySyncRequestHash("GET", request.url) != intent.request_hash
             or not self._can_verify_document(connection, intent)):
@@ -496,7 +496,7 @@ class SQLiteCompanySyncRoundJournal:
             return
         round_id, family, step = executing
         request_hash = CompanySyncRequestHash(request.method, request.url, request.body)
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             row = connection.run("""SELECT r.attempt,s.state_hash FROM company_sync_request r
                 JOIN company_sync_step s USING(round_id,family,step)
                 WHERE r.round_id=? AND r.family=? AND r.step=? AND r.request_hash=? AND r.observed=0
@@ -518,7 +518,7 @@ class SQLiteCompanySyncRoundJournal:
         receipt = _read_directory_receipt(self._directory_response_path, check=check)
         if receipt is None or receipt.round_id != round_id:
             return None
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             return receipt if _directory_recovery_step(connection, receipt) is not None else None
 
     def confirm_directory_recovery(self, receipt: CompanyDirectoryResponseReceipt, result: CompanySyncStepResult) -> None:
@@ -562,7 +562,7 @@ class SQLiteCompanySyncRoundJournal:
             raise ValueError("company_document_transfer_outside_source_step")
         round_id, family, step = executing
         request_hash = CompanySyncRequestHash("GET", item.url)
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             row = connection.run("""SELECT r.attempt,s.state_hash FROM company_sync_request r
                 JOIN company_sync_step s USING(round_id,family,step)
                 WHERE r.round_id=? AND r.family=? AND r.step=? AND r.request_hash=? AND r.observed=0
@@ -575,7 +575,7 @@ class SQLiteCompanySyncRoundJournal:
 
     def document_request(self, round_id: str) -> CompanyDocumentRequestIntent | None:
         check = self._io_budget.check if self._io_budget is not None else None
-        with self._session(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             return ReadCompanyDocumentRequest(connection, round_id, self._document_response_path, check)
 
     def confirm_document_recovery(self, intent: CompanyDocumentRequestIntent, result: CompanySyncStepResult) -> None:
@@ -634,7 +634,7 @@ class SQLiteCompanySyncRoundJournal:
             if previous is not None:
                 self._report_requests(replace(previous, unknown=previous.unknown - 1))
 
-    def _request_progress(self, connection: SqliteConnection, round_id: str) -> CompanyRequestProgress | None:
+    def _request_progress(self, connection: SQLiteConnection, round_id: str) -> CompanyRequestProgress | None:
         if self._observe_requests is None:
             return None
         limit = connection.run("SELECT max_source_calls FROM company_sync_round WHERE round_id=?", (round_id,)).require_one()[0]
@@ -652,7 +652,7 @@ def _phase_family(value: object) -> CompanySyncFamily:
         raise CompanyDatabaseIncompatibleError(CompanyDatabaseRole.REQUEST_JOURNAL) from exc
 
 
-def _only_backfill(connection: SqliteConnection, round_id: str, next_cutoff: datetime, *, allow_local_step: bool,
+def _only_backfill(connection: SQLiteConnection, round_id: str, next_cutoff: datetime, *, allow_local_step: bool,
                    latest_only: bool) -> bool:
     old = connection.run("SELECT cutoff FROM company_sync_round WHERE round_id=? AND active=1", (round_id,)).fetchone()
     if old is None or next_cutoff <= datetime.fromisoformat(old[0]):
@@ -674,7 +674,7 @@ def _only_backfill(connection: SqliteConnection, round_id: str, next_cutoff: dat
     return not pending or allow_local_step and len(pending) == 1 and tuple(pending[0]) == ("fields", 0)
 
 
-def _validate_unfinished_families(connection: SqliteConnection) -> None:
+def _validate_unfinished_families(connection: SQLiteConnection) -> None:
     for (family,) in connection.run("""
         SELECT plan.family FROM company_sync_round round JOIN company_sync_plan plan USING(round_id)
         WHERE round.active=1
@@ -715,7 +715,7 @@ def _read_directory_receipt(
 
 
 def _directory_recovery_step(
-    connection: SqliteConnection, receipt: CompanyDirectoryResponseReceipt,
+    connection: SQLiteConnection, receipt: CompanyDirectoryResponseReceipt,
 ) -> tuple[bool, bool] | None:
     row = connection.run("""SELECT s.complete,r.observed FROM company_sync_request r
         JOIN company_sync_step s USING(round_id,family,step) JOIN company_sync_round active USING(round_id)

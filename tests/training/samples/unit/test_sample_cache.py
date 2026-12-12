@@ -1,7 +1,7 @@
 
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 import os
 import sqlite3
 from datetime import date, timedelta
@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from trader.download.infra.history_control_index import HistoryMaintenanceLock
-from trader.infra.sqlite_connection import OpenSqliteConnection, SqliteSession
+from trader.infra.sqlite_connection import OpenSQLiteConnection, SQLiteSession
 from trader.training.domain.training_dates import BuildTrainingDateSplit, TrainingDateSplit
 from trader.training.infra.sample_cache import PruneEmptySampleDirectories, TrainingSampleCache
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, TrainingSample
@@ -24,7 +24,7 @@ def test_read_only_samples_check_structure_and_split_without_a_format_number(tmp
         tuple(date(2020, 1, 1) + timedelta(days=i) for i in range(2000)), parent_manifest_hash="a" * 64
     )
     path = tmp_path / "samples.sqlite3"
-    with SQLiteTrainingSampleIndex(path, ("first", "second"), sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture()) as samples:
+    with SQLiteTrainingSampleIndex(path, ("first", "second"), sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture()) as samples:
         samples.prepare_for_model_fitting(split)
     original = path.read_bytes()
     for names, identity, error, reason in (
@@ -32,27 +32,27 @@ def test_read_only_samples_check_structure_and_split_without_a_format_number(tmp
         (("first", "second"), "b" * 64, ValueError, "contract"),
     ):
         with pytest.raises(error, match=reason):
-            SQLiteTrainingSampleIndex(path, names, prepared_split_hash=identity, sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
+            SQLiteTrainingSampleIndex(path, names, prepared_split_hash=identity, sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
         assert path.read_bytes() == original
-    with SqliteSession(path) as connection:
+    with SQLiteSession(path) as connection:
         connection.run("PRAGMA user_version=1")
     original = path.read_bytes()
     with pytest.raises(sqlite3.DatabaseError, match="schema_unsupported"):
-        SQLiteTrainingSampleIndex(path, ("first", "second"), prepared_split_hash=split.content_hash, sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
+        SQLiteTrainingSampleIndex(path, ("first", "second"), prepared_split_hash=split.content_hash, sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
     assert path.read_bytes() == original
-    with SqliteSession(path) as connection:
+    with SQLiteSession(path) as connection:
         connection.run("PRAGMA user_version=0")
         connection.run("DROP TABLE sample_statistics")
     original = path.read_bytes()
     with pytest.raises(sqlite3.DatabaseError, match="schema_unsupported"):
-        SQLiteTrainingSampleIndex(path, ("first", "second"), prepared_split_hash=split.content_hash, sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
+        SQLiteTrainingSampleIndex(path, ("first", "second"), prepared_split_hash=split.content_hash, sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
     assert path.read_bytes() == original
 
 
 def test_complete_cache_reopens_read_only_and_input_change_rebuilds(tmp_path):
     dates = tuple(date(2020, 1, 1) + timedelta(days=index) for index in range(2000))
     split = BuildTrainingDateSplit(dates, parent_manifest_hash="a" * 64)
-    cache = TrainingSampleCache(tmp_path, "first-input", ("signal",), split.content_hash, sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
+    cache = TrainingSampleCache(tmp_path, "first-input", ("signal",), split.content_hash, sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
     with cache.open() as samples:
         samples.add_final(
             (
@@ -85,7 +85,7 @@ def test_complete_cache_reopens_read_only_and_input_change_rebuilds(tmp_path):
         handle.write(b"corrupted-tail")
     with cache.open() as samples:
         assert not cache.reused and samples.count() == 0
-    changed = TrainingSampleCache(tmp_path, "changed-input", ("signal",), split.content_hash, sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
+    changed = TrainingSampleCache(tmp_path, "changed-input", ("signal",), split.content_hash, sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
     with changed.open() as samples:
         assert not changed.reused and samples.count() == 0
     changed.clear()
@@ -94,7 +94,7 @@ def test_complete_cache_reopens_read_only_and_input_change_rebuilds(tmp_path):
 
 def test_normal_reuse_skips_digest_but_explicit_audit_reads_content(tmp_path, monkeypatch):
     split = BuildTrainingDateSplit(tuple(date(2020, 1, 1) + timedelta(days=i) for i in range(2000)), parent_manifest_hash="a" * 64)
-    cache = TrainingSampleCache(tmp_path, "input", ("signal",), split.content_hash, sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
+    cache = TrainingSampleCache(tmp_path, "input", ("signal",), split.content_hash, sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
     with cache.open() as samples:
         samples.prepare_for_model_fitting(split)
         with pytest.raises(RuntimeError, match="sealed"):
@@ -102,7 +102,7 @@ def test_normal_reuse_skips_digest_but_explicit_audit_reads_content(tmp_path, mo
         cache.seal(samples)
     calls = []
     monkeypatch.setattr("trader.training.infra.sample_cache._digest", lambda *args: calls.append(args) or "0" * 64)
-    reused = TrainingSampleCache(tmp_path, "input", ("signal",), split.content_hash, sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
+    reused = TrainingSampleCache(tmp_path, "input", ("signal",), split.content_hash, sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
     assert reused.inspect() and reused.inspect()
     assert calls == []
     assert not reused.audit()
@@ -110,7 +110,7 @@ def test_normal_reuse_skips_digest_but_explicit_audit_reads_content(tmp_path, mo
 
 
 def test_partial_cache_is_never_reused(tmp_path):
-    cache = TrainingSampleCache(tmp_path, "same-input", ("signal",), "split", sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
+    cache = TrainingSampleCache(tmp_path, "same-input", ("signal",), "split", sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
     with cache.open():
         pass
     with cache.open() as samples:
@@ -121,16 +121,16 @@ def test_failed_sample_initialization_closes_sqlite_connection(tmp_path, monkeyp
     connections = []
 
     def failing_connect(*args, **kwargs):
-        connection = OpenSqliteConnection(*args, **kwargs)
+        connection = OpenSQLiteConnection(*args, **kwargs)
         connections.append(connection)
         return connection
 
     def fail_schema(*args, **kwargs):
         raise sqlite3.OperationalError("fixture cannot initialize database")
 
-    monkeypatch.setattr("trader.training.infra.sample_index.OpenSqliteConnection", failing_connect)
-    monkeypatch.setattr("trader.training.infra.sample_index.EnsureSqliteSchema", fail_schema)
-    cache = TrainingSampleCache(tmp_path, "input", ("signal",), "split", sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
+    monkeypatch.setattr("trader.training.infra.sample_index.OpenSQLiteConnection", failing_connect)
+    monkeypatch.setattr("trader.training.infra.sample_index.EnsureSQLiteSchema", fail_schema)
+    cache = TrainingSampleCache(tmp_path, "input", ("signal",), "split", sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
     with pytest.raises(sqlite3.OperationalError, match="cannot initialize"):
         cache.open()
     assert not cache.manifest.exists()
@@ -163,7 +163,7 @@ def test_cache_reports_separate_byte_progress_and_cancelled_seal_is_not_reusable
         tuple(date(2020, 1, 1) + timedelta(days=i) for i in range(2000)), parent_manifest_hash="a" * 64
     )
     events = []
-    cache = TrainingSampleCache(tmp_path, "input", ("signal",), split.content_hash, progress=lambda *event: events.append(event), sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
+    cache = TrainingSampleCache(tmp_path, "input", ("signal",), split.content_hash, progress=lambda *event: events.append(event), sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
     with cache.open() as samples:
         samples.add_final(
             (
@@ -186,7 +186,7 @@ def test_cache_reports_separate_byte_progress_and_cancelled_seal_is_not_reusable
         if phase == "sealing" and state == "running":
             raise InterruptedError("cancelled")
 
-    interrupted = TrainingSampleCache(tmp_path, "new-input", ("signal",), split.content_hash, progress=cancel, sqlite_policy=SqlitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
+    interrupted = TrainingSampleCache(tmp_path, "new-input", ("signal",), split.content_hash, progress=cancel, sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
     with interrupted.open() as samples:
         samples.prepare_for_model_fitting(split)
         with pytest.raises(InterruptedError):
@@ -205,7 +205,7 @@ def _matrix_cache(root: Path) -> tuple[TrainingSampleCache, TrainingDateSplit]:
             "matrix-fixture",
             TrainingFeatureNames(V3_TRAINING_PROFILE.heads),
             split.content_hash,
-            sqlite_policy=SqlitePolicyFixture(),
+            sqlite_policy=SQLitePolicyFixture(),
             sample_settings=TrainingSampleSettingsFixture(matrix_memory_bytes=0),
         ),
         split,

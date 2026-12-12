@@ -20,8 +20,8 @@ from scripts.download.history.history_publication_audit import (
     PriceAuditSourcesUnchanged,
 )
 from trader.infra.sqlite_codec import DecodeDate
-from trader.infra.sqlite_connection import SqliteConnection, SqliteConnectionOptions, SqliteSession, SqliteTransaction
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 _MAX_PRICE_ROWS = 512
 _MAX_SOURCE_ROWS = 512
@@ -58,14 +58,14 @@ class _PriceEvidence:
 
 
 class _Readers:
-    def __init__(self, stack: ExitStack, budget: PriceAuditBudget, policy: SqliteIoPolicy) -> None:
+    def __init__(self, stack: ExitStack, budget: PriceAuditBudget, policy: SQLiteIoPolicy) -> None:
         self.budget = budget
         self._policy = policy
         self._stack = stack
-        self.connections: dict[Path, SqliteConnection] = {}
+        self.connections: dict[Path, SQLiteConnection] = {}
         self.sources: list[PriceAuditSource] = []
 
-    def open(self, path: Path) -> SqliteConnection:
+    def open(self, path: Path) -> SQLiteConnection:
         self.budget.check()
         if path in self.connections:
             return self.connections[path]
@@ -74,13 +74,13 @@ class _Readers:
         policy = replace(self._policy, connection_timeout_seconds=min(
             self._policy.connection_timeout_seconds, 0.2, max(0.001, self.budget.deadline - self.budget.clock()),
         ))
-        connection = self._stack.enter_context(SqliteSession(
+        connection = self._stack.enter_context(SQLiteSession(
             path,
-            SqliteConnectionOptions(read_only=True, query_only=True, immutable=source.wal is None or source.wal.size == 0),
+            SQLiteConnectionOptions(read_only=True, query_only=True, immutable=source.wal is None or source.wal.size == 0),
             sqlite_policy=policy,
         ))
         self.connections[path] = connection
-        self._stack.enter_context(SqliteTransaction(connection))
+        self._stack.enter_context(SQLiteTransaction(connection))
         connection.observe_progress(self.budget.progress, 1000)
         return connection
 
@@ -227,7 +227,7 @@ def _market(
 
 
 def AuditPricePercentageUnits(
-    history_root: Path, *, market_path: Path, sqlite_policy: SqliteIoPolicy, budget: PriceAuditBudget,
+    history_root: Path, *, market_path: Path, sqlite_policy: SQLiteIoPolicy, budget: PriceAuditBudget,
 ) -> dict[str, object]:
     """Inspect at most 512 named published prices; never infer a population-wide impact count."""
     if not 0 < budget.seconds <= 15:

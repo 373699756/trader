@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import argparse
 import json
@@ -170,13 +170,13 @@ def Main(argv: list[str] | None = None) -> int:  # noqa: PLR0911 - explicit CLI 
         print(json.dumps(baseline, ensure_ascii=False, sort_keys=True, indent=2))
         return 0 if isinstance(baseline, dict) and baseline.get("status") == "passed" else 1
     if args.command == "eligibility-list":
-        from trader.bootstrap import BuildSqlitePolicy
+        from trader.bootstrap import BuildSQLitePolicy
 
-        return _run_eligibility_list(runtime, as_of=args.as_of, sqlite_policy=BuildSqlitePolicy(runtime))
+        return _run_eligibility_list(runtime, as_of=args.as_of, sqlite_policy=BuildSQLitePolicy(runtime))
     if args.command.startswith("research-"):
-        from trader.bootstrap import BuildSqlitePolicy
+        from trader.bootstrap import BuildSQLitePolicy
 
-        return _run_training_command(args, config_path, runtime, parser, sqlite_policy=BuildSqlitePolicy(runtime))
+        return _run_training_command(args, config_path, runtime, parser, sqlite_policy=BuildSQLitePolicy(runtime))
     parser.error("unsupported command")
 
 
@@ -286,7 +286,7 @@ def _sync_error(progress: SyncProgress, text: str) -> None:
 
 
 def _run_training_command(
-    args: argparse.Namespace, config_path: Path, runtime: RuntimeSettings, parser: argparse.ArgumentParser, *, sqlite_policy: SqliteIoPolicy
+    args: argparse.Namespace, config_path: Path, runtime: RuntimeSettings, parser: argparse.ArgumentParser, *, sqlite_policy: SQLiteIoPolicy
 ) -> int:
     if args.command in COMMAND_SCHEMAS:
         if args.profile is not None:
@@ -403,7 +403,7 @@ def _shanghai_now() -> datetime:
     return datetime.now(ZoneInfo("Asia/Shanghai"))
 
 
-def _run_eligibility_list(runtime: RuntimeSettings, *, as_of: str | None, sqlite_policy: SqliteIoPolicy) -> int:
+def _run_eligibility_list(runtime: RuntimeSettings, *, as_of: str | None, sqlite_policy: SQLiteIoPolicy) -> int:
     from trader.bootstrap import CreateCompanyEligibilityReader
 
     observed_at = datetime.fromisoformat(as_of) if as_of else datetime.now(ZoneInfo("Asia/Shanghai"))

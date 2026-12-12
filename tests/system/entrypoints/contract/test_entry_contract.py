@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.cold_start import BuildColdStartConfig
 
 import ast
@@ -758,7 +758,7 @@ def test_tomorrow_training_resource_policy_is_two_threads_and_lower_priority(
 
 
 def test_research_status_and_h1_audit_read_the_same_registered_snapshot(tmp_path: Path, capsys) -> None:
-    from tests.helpers.shared.configuration import SqlitePolicyFixture
+    from tests.helpers.shared.configuration import SQLitePolicyFixture
     from trader.training.application.historical_label import HistoricalLabelPreregistrationService
     from trader.training.application.historical_screening import HistoricalSecurity
     from trader.training.domain.evaluation.h1_point_in_time import H1PointInTimeSpec
@@ -768,7 +768,7 @@ def test_research_status_and_h1_audit_read_the_same_registered_snapshot(tmp_path
     config = _runtime_config(tmp_path)
     runtime = LoadRuntimeSettings(config)
     root = runtime.data_paths.research("v2")
-    snapshot = SQLiteH1PointInTimeSnapshot(root, sqlite_policy=SqlitePolicyFixture(runtime))
+    snapshot = SQLiteH1PointInTimeSnapshot(root, sqlite_policy=SQLitePolicyFixture(runtime))
     securities = (HistoricalSecurity("600001", "main", "A", False, False),)
     for spec in (H1PointInTimeSpec("tomorrow"), H1PointInTimeSpec("d25")):
         snapshot.register_universe(spec, securities)
@@ -800,7 +800,7 @@ def test_research_status_keeps_tomorrow_graph_conflict_out_of_h1_input_blockers(
         lambda _project: (_ for _ in ()).throw(TomorrowResearchEvidenceIndexError("graph invalid")),
     )
 
-    result = research_commands._read_tomorrow_research_status(LoadRuntimeSettings(config).data_paths.research("v2"), sqlite_policy=SqlitePolicyFixture())
+    result = research_commands._read_tomorrow_research_status(LoadRuntimeSettings(config).data_paths.research("v2"), sqlite_policy=SQLitePolicyFixture())
 
     assert result["status"] == "artifact_conflict"
     assert result["input_prerequisite_status"] == "ready"
@@ -818,7 +818,7 @@ def test_research_status_reports_h1_conflict_as_the_input_boundary(tmp_path: Pat
 
     monkeypatch.setattr(research_commands, "_tomorrow_research_prerequisite", lambda _runtime, *, sqlite_policy: _BrokenPrerequisite())
 
-    result = research_commands._read_tomorrow_research_status(LoadRuntimeSettings(config).data_paths.research("v2"), sqlite_policy=SqlitePolicyFixture())
+    result = research_commands._read_tomorrow_research_status(LoadRuntimeSettings(config).data_paths.research("v2"), sqlite_policy=SQLitePolicyFixture())
 
     assert result["status"] == "artifact_conflict"
     assert result["input_prerequisite_status"] == "artifact_conflict"

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from contextlib import nullcontext
 from dataclasses import replace
@@ -32,7 +32,7 @@ from trader.download.infra.history_supplier_router import HistorySupplierRouter
 from trader.download.infra.published_history_snapshot import PublishedHistoryReadError, SQLitePublishedHistorySnapshot
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.infra.sqlite_codec import EncodeDate, EncodeHash
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 
 @pytest.mark.parametrize(
@@ -111,9 +111,9 @@ def test_st_filter_downloads_unknown_without_claiming_verified_non_st(tmp_path):
     )
     assert result.state == "completed"
     assert baseline.calls == []
-    published = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_published_state()
+    published = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_published_state()
     assert tuple(item.code for item in published.universe.securities) == ("600001", "600003")
-    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
     rows = reader.read_day(dates[-1], published.snapshot)
     assert {row.code: row.is_st for row in rows} == {"600001": False, "600003": None}
     assert reference.st_evidence[-1].status == "unknown"
@@ -162,23 +162,23 @@ def test_expanded_unknown_population_reuses_prices_and_resumes_only_new_stock(tm
             clock=lambda: HistorySyncAfter(dates[-1]), progress=Progress(), cancel_requested=lambda: cancelled,
         )
     assert first.state == ("cancelled" if initial_state == "pending" else "completed"), first.reason
-    control = HistoryControlIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    control = HistoryControlIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
     recorded = control.load_state()
     assert tuple(len(item.securities) for item in recorded.universes) == (1,)
     copied = HistoryControlIndex(
         tmp_path / "identity-copy" / "catalog.sqlite3",
-        reference_path=config.reference_root / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture(),
+        reference_path=config.reference_root / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture(),
     )
     copied.initialize()
     recorded_reference = ReadHistoryReference(
         config.history_root / "catalog.sqlite3", recorded.sources[0].supplier_contract[12:76],
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
     )
     copied.save_inputs((recorded.sources[0], recorded.calendars[0], recorded.universes[0]), recorded_reference, reference.identity)
     assert copied.load_state().universes == recorded.universes
     original_snapshot = control.load_published_state()
     prices_path = config.history_root / "prices_2026.sqlite3"
-    with SqliteSession(prices_path) as connection:
+    with SQLiteSession(prices_path) as connection:
         original_rows = tuple(tuple(row) for row in connection.run(
             "SELECT * FROM daily_price_revision WHERE code='600001' ORDER BY trade_date,revision_id"
         ))
@@ -193,12 +193,12 @@ def test_expanded_unknown_population_reuses_prices_and_resumes_only_new_stock(tm
     assert requests == [("600002", dates)]
     published = control.load_published_state()
     assert tuple(item.code for item in published.universe.securities) == ("600001", "600002")
-    with SqliteSession(prices_path) as connection:
+    with SQLiteSession(prices_path) as connection:
         assert tuple(tuple(row) for row in connection.run(
             "SELECT * FROM daily_price_revision WHERE code='600001' ORDER BY trade_date,revision_id"
         )) == original_rows
     if original_snapshot is not None:
-        reader = HistorySnapshotReader(config.history_root, sqlite_policy=SqlitePolicyFixture())
+        reader = HistorySnapshotReader(config.history_root, sqlite_policy=SQLitePolicyFixture())
         assert {row.code for row in reader.read_day(dates[-1], original_snapshot.snapshot)} == {"600001"}
     requests.clear()
     current = RunHistoryFixture(
@@ -241,9 +241,9 @@ def test_unknown_tencent_date_breaks_training_window_and_is_refetched(tmp_path):
     )
     result = RunHistoryFixture(config, Sparse(dates, industry="bank"), clock=lambda: NOW)
     assert result.state == "completed" and result.unresolved_price_cells == 1
-    control = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    control = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
     snapshot = control.load_state().published_snapshot
-    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
     rows = tuple(reader.iter_training_rows(
         snapshot, dates, {"600001"}, industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)),
     ))
@@ -290,11 +290,11 @@ def test_reference_files_validate_hash_and_preserve_dated_industries(tmp_path):
     path = tmp_path / "catalog.sqlite3"
     reference_path = tmp_path / "company_st.sqlite3"
     publication_id = PublishHistoryReferenceFixture(reference_path, reference)
-    control = HistoryControlIndex(path, reference_path=reference_path, sqlite_policy=SqlitePolicyFixture())
+    control = HistoryControlIndex(path, reference_path=reference_path, sqlite_policy=SQLitePolicyFixture())
     control.initialize()
     control.save_reference(reference, publication_id)
-    assert ReadHistoryReference(path, reference.content_hash, sqlite_policy=SqlitePolicyFixture()) == reference
-    with SqliteSession(path) as connection:
+    assert ReadHistoryReference(path, reference.content_hash, sqlite_policy=SQLitePolicyFixture()) == reference
+    with SQLiteSession(path) as connection:
         rows = connection.run(
             "SELECT code,start_date,end_date,industry,classification FROM history_industry ORDER BY start_date"
         ).fetchall()
@@ -302,10 +302,10 @@ def test_reference_files_validate_hash_and_preserve_dated_industries(tmp_path):
         (code, EncodeDate(date(2020, 1, 1)), EncodeDate(date(2023, 1, 1)), "bank", "csrc"),
         (code, EncodeDate(date(2023, 1, 1)), None, "finance", "csrc"),
     ]
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE history_industry SET industry='changed'")
     with pytest.raises(ValueError):
-        ReadHistoryReference(path, reference.content_hash, sqlite_policy=SqlitePolicyFixture())
+        ReadHistoryReference(path, reference.content_hash, sqlite_policy=SQLitePolicyFixture())
 
 
 def test_reference_index_requires_a_continuous_industry_window() -> None:
@@ -360,7 +360,7 @@ def test_st_checkpoints_cache_clear_and_permanently_keep_ever_st(tmp_path):
         return Response("*ST曾用 正常公司" if "600002" in url else "正常公司")
 
     source = HistoryStNameSource(
-        SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture()),
+        SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture()),
         lambda: nullcontext(SimpleNamespace(get=get)),
         InjectedExecutor(None),
         lambda: False,
@@ -381,11 +381,11 @@ def test_changed_key_checkpoint_returns_ever_st_committed_after_warm_read(tmp_pa
 
     day = date(2026, 10, 9)
     path = tmp_path / "company_st.sqlite3"
-    writer = SQLiteReferenceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    writer = SQLiteReferenceIndex(path, sqlite_policy=SQLitePolicyFixture())
     clear = HistoryStEvidence("600001", day, "clear")
     permanent = replace(clear, status="ever_st")
     writer.merge_st((clear,))
-    reader = _ChangedCodeCheckpoints(path, sqlite_policy=SqlitePolicyFixture())
+    reader = _ChangedCodeCheckpoints(path, sqlite_policy=SQLitePolicyFixture())
     read = reader.read_st
 
     def read_before_concurrent_commit():
@@ -405,7 +405,7 @@ def test_st_checkpoint_comparison_accepts_baseline_self_comparison(monkeypatch):
 
     monkeypatch.setattr(comparison, "_ChangedCodeCheckpoints", SQLiteReferenceIndex)
     monkeypatch.setattr(comparison, "_measure", lambda *_: {})
-    report = comparison.CompareStCheckpoints(SqlitePolicyFixture())
+    report = comparison.CompareStCheckpoints(SQLitePolicyFixture())
 
     assert report["status"] == "passed" and report["findings"] == []
     assert len(report["summary"]["alternating_pairs"]) == 5
@@ -430,7 +430,7 @@ def test_st_checkpoint_comparison_refuses_timing_if_another_writers_evidence_is_
 
     monkeypatch.setattr(comparison, "_ChangedCodeCheckpoints", DiscardsCommitReceipt)
     monkeypatch.setattr(comparison, "_measure", lambda *_: pytest.fail("incorrect candidate must not be timed"))
-    report = comparison.CompareStCheckpoints(SqlitePolicyFixture())
+    report = comparison.CompareStCheckpoints(SQLitePolicyFixture())
 
     assert report["status"] == "failed" and report["summary"]["alternating_pairs"] == []
     cases = {case["concurrent_status"]: case for case in report["summary"]["concurrent_cases"]}
@@ -450,17 +450,17 @@ def test_missing_reference_fails_closed_for_training(tmp_path):
         tmp_path, sessions=65, minimum_free_bytes=0, reference_root=(tmp_path).parent / "reference"
     )
     assert RunHistoryFixture(config, FakeSupplier(dates, industry="bank"), clock=lambda: NOW).state == "completed"
-    snapshot = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_published_state().snapshot
-    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    snapshot = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_published_state().snapshot
+    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
     current_industry = CurrentIndustrySnapshotFixture(("600001",))
     assert tuple(reader.iter_training_rows(snapshot, dates, {"600001"}, industry_snapshot=current_industry))
-    source = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).read_source(snapshot.source_identity_hash)
-    with SqliteSession(tmp_path / "catalog.sqlite3") as connection, SqliteTransaction(connection):
+    source = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).read_source(snapshot.source_identity_hash)
+    with SQLiteSession(tmp_path / "catalog.sqlite3") as connection, SQLiteTransaction(connection):
         connection.run(
             "DELETE FROM reference_binding WHERE reference_hash=?", (EncodeHash(source.supplier_contract[12:76]),)
         )
     with pytest.raises(HistorySnapshotReadError, match="history_reference_unavailable"):
-        tuple(HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).iter_training_rows(
+        tuple(HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).iter_training_rows(
             snapshot, dates, {"600001"}, industry_snapshot=current_industry,
         ))
 
@@ -481,7 +481,7 @@ def test_pinned_history_reuses_verified_catalog_and_rejects_unpublished_referenc
         return load(*args, **kwargs)
 
     monkeypatch.setattr(publication, "LoadPublishedHistorySnapshot", observed)
-    reader = SQLitePublishedHistorySnapshot(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    reader = SQLitePublishedHistorySnapshot(tmp_path, sqlite_policy=SQLitePolicyFixture())
     manifest = reader.manifest()
     assert manifest is not None
     first = reader.read_windows(manifest, ("600001",), sessions=2)
@@ -497,8 +497,8 @@ def test_pinned_history_reuses_verified_catalog_and_rejects_unpublished_referenc
     assert len(loads) == 1
     receipt = tmp_path / "catalog.sqlite3.sha256"
     original_receipt = receipt.read_bytes()
-    with SqliteSession(tmp_path / "catalog.sqlite3") as writer:
-        with SqliteTransaction(writer):
+    with SQLiteSession(tmp_path / "catalog.sqlite3") as writer:
+        with SQLiteTransaction(writer):
             writer.run("UPDATE reference_binding SET publication_id='missing'")
         with pytest.raises(PublishedHistoryReadError, match="history_control_invalid") as rejected:
             reader.read_range(manifest, ("600001",), dates[0], dates[-1])
@@ -524,8 +524,8 @@ def test_tencent_missing_dates_publish_sparse_rows_for_every_stock(tmp_path):
     result = RunHistoryFixture(config, supplier, clock=lambda: NOW)
     assert result.state == "completed" and result.unresolved_price_cells == 4
     assert supplier.calls == []
-    snapshot = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot
-    rows = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).read_day(dates[-1], snapshot)
+    snapshot = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot
+    rows = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).read_day(dates[-1], snapshot)
     assert [(row.code, row.cell.obtained) for row in rows] == [("600001", False), ("600002", False)]
 
 
@@ -554,7 +554,7 @@ def test_small_worker_pool_checks_every_code_without_rejection(tmp_path):
     reports = []
     try:
         source = HistoryStNameSource(
-            SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture()),
+            SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture()),
             lambda: nullcontext(SimpleNamespace(get=get)),
             executor,
             lambda: False,
@@ -598,7 +598,7 @@ def test_st_checks_wait_for_transient_worker_capacity(tmp_path):
     with ThreadPoolExecutor(max_workers=2) as pool:
         worker = RejectOnce(pool)
         source = HistoryStNameSource(
-            SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture()),
+            SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture()),
             lambda: nullcontext(SimpleNamespace(get=lambda *_args, **_kwargs: Response())),
             worker,
             lambda: False,
@@ -639,7 +639,7 @@ def test_st_checks_refill_available_worker_without_waiting_for_slowest_stock(tmp
     executor.start()
     try:
         source = HistoryStNameSource(
-            SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture()),
+            SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture()),
             lambda: nullcontext(SimpleNamespace(get=get)),
             executor,
             lambda: False,
@@ -664,17 +664,17 @@ def test_sync_recovers_missing_reference_binding_without_redownloading_prices(tm
         root, sessions=2, reread_sessions=2, minimum_free_bytes=0, reference_root=(root).parent / "reference"
     )
     assert RunHistoryFixture(config, supplier, clock=lambda: NOW).state == "completed"
-    snapshot = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_published_state().snapshot
-    HistorySnapshotReader(root, sqlite_policy=SqlitePolicyFixture()).reference_index(snapshot)
-    HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).read_source(snapshot.source_identity_hash)
-    with SqliteSession(root / "catalog.sqlite3") as connection, SqliteTransaction(connection):
+    snapshot = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_published_state().snapshot
+    HistorySnapshotReader(root, sqlite_policy=SQLitePolicyFixture()).reference_index(snapshot)
+    HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).read_source(snapshot.source_identity_hash)
+    with SQLiteSession(root / "catalog.sqlite3") as connection, SQLiteTransaction(connection):
         if damage == "missing":
             connection.run("DELETE FROM reference_binding")
         else:
             connection.run("UPDATE reference_binding SET publication_id='missing'")
     # Exercise the binding contract after sealing the deliberately changed bytes.
-    HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).publish_file()
-    assert InspectHistorySnapshot(root, verify_partitions=True, sqlite_policy=SqlitePolicyFixture()).reason == "history_reference_unavailable"
+    HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).publish_file()
+    assert InspectHistorySnapshot(root, verify_partitions=True, sqlite_policy=SQLitePolicyFixture()).reason == "history_reference_unavailable"
     supplier.calls.clear()
     result = RunHistoryFixture(config, supplier, clock=lambda: NOW)
     if damage == "tampered":
@@ -682,7 +682,7 @@ def test_sync_recovers_missing_reference_binding_without_redownloading_prices(tm
         return
     assert result.state == "already_current"
     assert supplier.calls == []
-    assert InspectHistorySnapshot(root, verify_partitions=True, sqlite_policy=SqlitePolicyFixture()).state == "published"
+    assert InspectHistorySnapshot(root, verify_partitions=True, sqlite_policy=SQLitePolicyFixture()).state == "published"
 
 
 def test_new_st_exclusion_preserves_committed_rows_for_frozen_outcomes_only(tmp_path):
@@ -713,8 +713,8 @@ def test_new_st_exclusion_preserves_committed_rows_for_frozen_outcomes_only(tmp_
             )
 
     assert RunHistoryFixture(config, Excluding(dates, industry="bank"), clock=lambda: NOW).state == "completed"
-    snapshot = HistoryControlIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_published_state().snapshot
-    reader = HistorySnapshotReader(config.history_root, sqlite_policy=SqlitePolicyFixture())
+    snapshot = HistoryControlIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_published_state().snapshot
+    reader = HistorySnapshotReader(config.history_root, sqlite_policy=SQLitePolicyFixture())
     assert {item.code for item in reader.read_day(dates[0], snapshot)} == {"600001"}
     assert reader.count_range(dates[0], dates[-1], snapshot, codes=("600001", "600002")) == len(dates)
     assert reader.count_range(dates[0], dates[-1], snapshot, codes=("600002",)) == 0
@@ -727,7 +727,7 @@ def test_new_st_exclusion_preserves_committed_rows_for_frozen_outcomes_only(tmp_
         snapshot, dates, {"600001", "600002"},
         industry_snapshot=CurrentIndustrySnapshotFixture(("600001", "600002")),
     )} == {"600001"}
-    published = SQLitePublishedHistorySnapshot(config.history_root, sqlite_policy=SqlitePolicyFixture())
+    published = SQLitePublishedHistorySnapshot(config.history_root, sqlite_policy=SQLitePolicyFixture())
     manifest = published.manifest()
     assert manifest is not None
     assert manifest.universe_codes == ("600001",)
@@ -745,7 +745,7 @@ def test_new_st_exclusion_preserves_committed_rows_for_frozen_outcomes_only(tmp_
         use_case.read_range(manifest, ("坏代码",), dates[0], dates[-1], frozen_outcomes=True)
 
     with (
-        SqliteSession(config.history_root / snapshot.partitions[0].relative_path) as connection,
-        SqliteTransaction(connection),
+        SQLiteSession(config.history_root / snapshot.partitions[0].relative_path) as connection,
+        SQLiteTransaction(connection),
     ):
         assert connection.run("SELECT COUNT(*) FROM daily_price_revision WHERE code='600002'").fetchone()[0] > 0

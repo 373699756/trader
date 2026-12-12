@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from dataclasses import field
 
 import hashlib
@@ -23,11 +23,11 @@ from trader.download.infra.industry_evidence_codec import IndustryEvidencePayloa
 
 from trader.infra.sqlite_codec import DecodeHash, EncodeHash
 from trader.infra.sqlite_connection import (
-    EnsureSqliteSchema,
-    SqliteConnectionOptions,
-    SqliteSchema,
-    SqliteSession,
-    SqliteTransaction,
+    EnsureSQLiteSchema,
+    SQLiteConnectionOptions,
+    SQLiteSchema,
+    SQLiteSession,
+    SQLiteTransaction,
 )
 
 _EVIDENCE_DDL = """CREATE TABLE official_industry_evidence(
@@ -44,7 +44,7 @@ _SOURCE_DDL = """CREATE TABLE industry_source_document(
     PRIMARY KEY(request_key,received_at,content_hash)
 ) WITHOUT ROWID"""
 
-_SCHEMA = SqliteSchema(
+_SCHEMA = SQLiteSchema(
     tuple(
         f"CREATE TABLE {table} ({date_column} TEXT PRIMARY KEY, source TEXT NOT NULL, "
         "checked_date TEXT NOT NULL, members_json TEXT NOT NULL, "
@@ -125,7 +125,7 @@ class SQLiteIndustryQueryIndex:
     contract: str
     table: str = "current_industry_query"
 
-    sqlite_policy: SqliteIoPolicy = field(kw_only=True)
+    sqlite_policy: SQLiteIoPolicy = field(kw_only=True)
 
     def __post_init__(self) -> None:
         if self.table != "current_industry_query":
@@ -140,8 +140,8 @@ class SQLiteIndustryQueryIndex:
             raise ValueError("industry_query_path_unsafe")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            with SqliteSession(self.path, SqliteConnectionOptions(), sqlite_policy=self.sqlite_policy) as connection:
-                EnsureSqliteSchema(connection, _SCHEMA, allow_create=True)
+            with SQLiteSession(self.path, SQLiteConnectionOptions(), sqlite_policy=self.sqlite_policy) as connection:
+                EnsureSQLiteSchema(connection, _SCHEMA, allow_create=True)
         except sqlite3.Error as exc:
             if str(exc) == "sqlite_schema_unsupported":
                 raise IndustryDatabaseIncompatibleError("industry_database_incompatible") from exc
@@ -153,8 +153,8 @@ class SQLiteIndustryQueryIndex:
         if not self.path.is_file():
             return None
         try:
-            with SqliteSession(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self.sqlite_policy) as connection:
-                EnsureSqliteSchema(connection, _SCHEMA)
+            with SQLiteSession(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self.sqlite_policy) as connection:
+                EnsureSQLiteSchema(connection, _SCHEMA)
                 row = connection.run(
                     "SELECT request_key,requested_start,requested_end,received_at,payload,content_hash,receipt_hash "
                     "FROM industry_source_document WHERE request_key=? AND received_at<=? "
@@ -190,11 +190,11 @@ class SQLiteIndustryQueryIndex:
         # A chunk contains at most 128 MiB of declared supplier payloads and 65 parameters.
         batch_rows = min(64, self.sqlite_policy.read_window_rows)
         try:
-            with SqliteSession(
-                self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self.sqlite_policy,
+            with SQLiteSession(
+                self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self.sqlite_policy,
                 cancel_requested=cancel_requested,
             ) as connection:
-                EnsureSqliteSchema(connection, _SCHEMA)
+                EnsureSQLiteSchema(connection, _SCHEMA)
                 for start in range(0, len(request_keys), batch_rows):
                     if cancel_requested():
                         raise RuntimeError("supplier_cancelled")
@@ -241,8 +241,8 @@ class SQLiteIndustryQueryIndex:
         if not self.path.is_file():
             return None
         try:
-            with SqliteSession(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self.sqlite_policy) as connection:
-                EnsureSqliteSchema(connection, _SCHEMA)
+            with SQLiteSession(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self.sqlite_policy) as connection:
+                EnsureSQLiteSchema(connection, _SCHEMA)
                 row = connection.run(
                     "SELECT request_key,requested_start,requested_end,received_at,payload,content_hash,receipt_hash "
                     "FROM industry_source_document WHERE request_key=? AND received_at<=? AND content_hash!=? "
@@ -287,8 +287,8 @@ class SQLiteIndustryQueryIndex:
         self.prepare()
         try:
             with (
-                SqliteSession(self.path, SqliteConnectionOptions(), sqlite_policy=self.sqlite_policy) as connection,
-                SqliteTransaction(connection),
+                SQLiteSession(self.path, SQLiteConnectionOptions(), sqlite_policy=self.sqlite_policy) as connection,
+                SQLiteTransaction(connection),
             ):
                 for document in documents:
                     previous = connection.run(
@@ -323,8 +323,8 @@ class SQLiteIndustryQueryIndex:
         if not self.path.is_file():
             return None
         try:
-            with SqliteSession(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self.sqlite_policy) as connection:
-                EnsureSqliteSchema(connection, _SCHEMA)
+            with SQLiteSession(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self.sqlite_policy) as connection:
+                EnsureSQLiteSchema(connection, _SCHEMA)
                 checked = "" if strict else " AND checked_date<=?"
                 parameters = (as_of.isoformat(),) if strict else (as_of.isoformat(), as_of.isoformat())
                 limit = 1 if strict else 256
@@ -348,8 +348,8 @@ class SQLiteIndustryQueryIndex:
         if not self.path.is_file():
             return None
         try:
-            with SqliteSession(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self.sqlite_policy) as connection:
-                EnsureSqliteSchema(connection, _SCHEMA)
+            with SQLiteSession(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self.sqlite_policy) as connection:
+                EnsureSQLiteSchema(connection, _SCHEMA)
                 row = connection.run(
                     f"SELECT {self._date_column},source,checked_date,members_json,content_hash FROM {self.table} WHERE "
                     + predicate
@@ -384,8 +384,8 @@ class SQLiteIndustryQueryIndex:
         self.prepare()
         try:
             with (
-                SqliteSession(self.path, SqliteConnectionOptions(), sqlite_policy=self.sqlite_policy) as connection,
-                SqliteTransaction(connection),
+                SQLiteSession(self.path, SQLiteConnectionOptions(), sqlite_policy=self.sqlite_policy) as connection,
+                SQLiteTransaction(connection),
             ):
                 connection.run(
                     f"INSERT OR REPLACE INTO {self.table} VALUES (?,?,?,?,?)",
@@ -427,8 +427,8 @@ class SQLiteIndustryQueryIndex:
         replace_ids: set[str] = set()
         self.prepare()
         with (
-            SqliteSession(self.path, SqliteConnectionOptions(), sqlite_policy=self.sqlite_policy) as connection,
-            SqliteTransaction(connection, immediate=True),
+            SQLiteSession(self.path, SQLiteConnectionOptions(), sqlite_policy=self.sqlite_policy) as connection,
+            SQLiteTransaction(connection, immediate=True),
         ):
             previous_by_code: dict[str, list[OfficialIndustryEvidence]] = {}
             codes = tuple(by_code)
@@ -503,8 +503,8 @@ class SQLiteIndustryQueryIndex:
         if not self.path.is_file():
             return ()
         try:
-            with SqliteSession(self.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self.sqlite_policy) as connection:
-                EnsureSqliteSchema(connection, _SCHEMA)
+            with SQLiteSession(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self.sqlite_policy) as connection:
+                EnsureSQLiteSchema(connection, _SCHEMA)
                 result = connection.run(
                     "SELECT evidence_id,code,disclosed_at,effective_from,effective_to,received_at,payload "
                     "FROM official_industry_evidence WHERE effective_from<=? AND effective_to>? "

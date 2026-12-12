@@ -10,9 +10,9 @@ from collections import Counter
 from datetime import date, datetime
 from math import isfinite
 
-from trader.infra.sqlite_connection import SqliteConnection
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession, SqliteTransaction
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_connection import SQLiteConnection
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.download.domain.company_events import CompanyEventPolicy, CompanyPositiveEvent, ContractMeasurements, IncreaseMeasurements, RepurchaseMeasurements
 from trader.download.domain.company_field_results import CompanyFieldConclusion
 from trader.download.domain.company_event_extraction import ExtractCompanyLinkCandidate
@@ -34,7 +34,7 @@ from trader.download.infra.download_settings import LoadCompanySyncConfiguration
 
 
 def InspectCompanyFieldMaterial(
-    raw_path: Path, facts_path: Path, source_keys: tuple[str, ...], *, sqlite_policy: SqliteIoPolicy,
+    raw_path: Path, facts_path: Path, source_keys: tuple[str, ...], *, sqlite_policy: SQLiteIoPolicy,
     observed_at: datetime, event_policy: CompanyEventPolicy,
 ) -> dict[str, object]:
     """Project bounded local excerpts and contract facts for source-value annotation.
@@ -55,12 +55,12 @@ def InspectCompanyFieldMaterial(
     )
     items: list[dict[str, object]] = []
     found: set[str] = set()
-    options = SqliteConnectionOptions(read_only=True, timeout_seconds=3)
-    with SqliteSession(raw_path, options, sqlite_policy=sqlite_policy) as raw, SqliteSession(
+    options = SQLiteConnectionOptions(read_only=True, timeout_seconds=3)
+    with SQLiteSession(raw_path, options, sqlite_policy=sqlite_policy) as raw, SQLiteSession(
         facts_path, options, sqlite_policy=sqlite_policy,
     ) as formal:
         before = (raw.run("PRAGMA data_version").require_one()[0], formal.run("PRAGMA data_version").require_one()[0])
-        with SqliteTransaction(raw), SqliteTransaction(formal):
+        with SQLiteTransaction(raw), SQLiteTransaction(formal):
             publication = ReadCompanyPublicationIdentity(formal)
             placeholders = ",".join("?" for _ in source_keys)
             rows = raw.run(
@@ -188,7 +188,7 @@ def _contract_details(event: CompanyPositiveEvent, measurements: ContractMeasure
     }
 
 
-def _financial_sources(formal: SqliteConnection, raw: SqliteConnection, observed_at: datetime) -> dict[str, object]:
+def _financial_sources(formal: SQLiteConnection, raw: SQLiteConnection, observed_at: datetime) -> dict[str, object]:
     columns = ("eps", "bps", "revenue_growth_pct", "profit_growth_pct", "core_profit_growth_pct", "roe_pct", "parent_profit", "core_profit")
     identity = ReadCompanyPublicationIdentity(formal)
     codes = tuple(row[0] for row in formal.run("SELECT code FROM company_facts ORDER BY code"))
@@ -279,7 +279,7 @@ def _financial_sources(formal: SqliteConnection, raw: SqliteConnection, observed
 
 
 def AuditCompanyFields(
-    formal: SqliteConnection, raw_path: Path, *, raw: SqliteConnection, observed_at: datetime
+    formal: SQLiteConnection, raw_path: Path, *, raw: SQLiteConnection, observed_at: datetime
 ) -> dict[str, object]:
     formal.run("ATTACH DATABASE ? AS collected", (raw_path.resolve().as_uri() + "?mode=ro",))
     tables: list[dict[str, object]] = []

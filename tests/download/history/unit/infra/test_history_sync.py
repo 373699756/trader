@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import sqlite3
 
@@ -40,7 +40,7 @@ from trader.download.infra.history_download_index import HistoryDownloadIndex
 
 from trader.download.infra.history_prices import HistoryPricePartition, HistoryPriceWriteSession
 from trader.download.infra.history_direct_prices import HistoryDirectPrices
-from trader.download.infra.history_sqlite_activity import HistorySqliteActivity
+from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
 
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
 
@@ -48,7 +48,7 @@ from trader.download.infra.history_write_tuning import HistoryWriteTuning
 
 from trader.infra.sqlite_codec import EncodeDate
 
-from trader.infra.sqlite_connection import OpenSqliteConnection, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import OpenSQLiteConnection, SQLiteSession, SQLiteTransaction
 
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture as HistorySyncConfiguration
 
@@ -83,7 +83,7 @@ def test_transient_month_reader_lock_allows_download_to_finish(tmp_path, monkeyp
     days = (date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10))
     assert RunHistoryFixture(BuildHistoryConfiguration(tmp_path), FakeSupplier(days), clock=lambda: NOW).state == "completed"
     previous = ReadHistorySnapshot(tmp_path)
-    original_connect = OpenSqliteConnection
+    original_connect = OpenSQLiteConnection
     failed = False
 
     class FirstReader:
@@ -111,12 +111,12 @@ def test_transient_month_reader_lock_allows_download_to_finish(tmp_path, monkeyp
             return FirstReader(connection)
         return connection
 
-    monkeypatch.setattr(history_sqlite_read_connection, "OpenSqliteConnection", connect)
+    monkeypatch.setattr(history_sqlite_read_connection, "OpenSQLiteConnection", connect)
     advanced = (*days[1:], date(2026, 9, 11))
     result = RunHistoryFixture(BuildHistoryConfiguration(tmp_path), FakeSupplier(advanced), clock=lambda: NOW + timedelta(days=1))
     assert failed and result.state == "completed" and result.unresolved_price_cells == 0
     assert ReadHistorySnapshot(tmp_path) != previous
-    assert HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).read_day(days[-1], previous)
+    assert HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).read_day(days[-1], previous)
 
 
 def test_initial_cross_month_sync_batches_publication_proofs(tmp_path: Path) -> None:
@@ -183,8 +183,8 @@ def test_incremental_partition_check_heartbeats_preserve_the_published_snapshot(
         return result
 
     monkeypatch.setattr(
-        history_sync_module, "HistorySqliteActivity",
-        lambda report, cancel: HistorySqliteActivity(report, cancel, monotonic=advance),
+        history_sync_module, "HistorySQLiteActivity",
+        lambda report, cancel: HistorySQLiteActivity(report, cancel, monotonic=advance),
     )
     monkeypatch.setattr(HistoryPricePartition, "changed_months_since", check)
     advanced = (*days[1:], date(2026, 9, 11))
@@ -198,7 +198,7 @@ def test_incremental_partition_check_heartbeats_preserve_the_published_snapshot(
         assert not any(value.stage == "publishing_snapshot" for value in progress.values)
     else:
         assert ReadHistorySnapshot(tmp_path).sequence == previous.sequence + 1
-    assert HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).read_day(days[-1], previous)
+    assert HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).read_day(days[-1], previous)
 
 
 @pytest.mark.parametrize("cancel_during_check", (False, True))
@@ -206,13 +206,13 @@ def test_annual_publication_check_recovers_new_observations_and_keeps_unchanged_
     days = (date(2025, 12, 31), date(2026, 1, 2), date(2026, 2, 2))
     references = []
     for day in days:
-        partition = HistoryPricePartition(tmp_path / f"prices_{day.year}.sqlite3", day.year, day.month, sqlite_policy=SqlitePolicyFixture())
+        partition = HistoryPricePartition(tmp_path / f"prices_{day.year}.sqlite3", day.year, day.month, sqlite_policy=SQLitePolicyFixture())
         partition.initialize()
         cell = BuildCodeDownload("600001", (day,)).batch.cells[0]
         partition.save_revisions((HistoryRevision(1, "main", cell, None, None, None),))
         references.append(partition.seal(1))
     previous = HistorySnapshot(1, days[-1], days[-1], "a" * 64, "b" * 64, "c" * 64, tuple(references))
-    january = HistoryPricePartition(tmp_path / "prices_2026.sqlite3", 2026, 1, sqlite_policy=SqlitePolicyFixture())
+    january = HistoryPricePartition(tmp_path / "prices_2026.sqlite3", 2026, 1, sqlite_policy=SQLitePolicyFixture())
     old_rows = january.read_day(days[1], snapshot_sequence=previous.sequence)
     january.save_revisions((replace(old_rows[0], first_seen_sequence=previous.sequence + 1),))
     probes = []
@@ -228,8 +228,8 @@ def test_annual_publication_check_recovers_new_observations_and_keeps_unchanged_
 
     monkeypatch.setattr(HistoryPricePartition, "changed_months_since", probe)
     prices = HistoryDirectPrices(
-        tmp_path, previous.sequence + 1, previous, HistorySqliteActivity(lambda: None, lambda: cancelled),
-        sqlite_policy=SqlitePolicyFixture(),
+        tmp_path, previous.sequence + 1, previous, HistorySQLiteActivity(lambda: None, lambda: cancelled),
+        sqlite_policy=SQLitePolicyFixture(),
     )
     if cancel_during_check:
         with pytest.raises(KeyboardInterrupt):
@@ -257,10 +257,10 @@ def test_initial_sync_publishes_verified_snapshot_and_same_cutoff_is_noop(
 
     completed = RunHistoryFixture(BuildHistoryConfiguration(tmp_path), supplier, clock=lambda: NOW)
     assert supplier.events == ["tencent", "tencent"]
-    state = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state()
+    state = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state()
     snapshot = state.published_snapshot
     assert snapshot is not None
-    assert len(HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).read_day(dates[-1], snapshot)) == 2
+    assert len(HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).read_day(dates[-1], snapshot)) == 2
     monkeypatch.setattr(
         HistoryPricePartition,
         "verify",
@@ -312,8 +312,8 @@ def test_restoring_an_older_sealed_year_cannot_hide_a_published_month(tmp_path):
     previous = ReadHistorySnapshot(tmp_path)
     assert len({part.sequence for part in previous.partitions}) == 2
     assert RunHistoryFixture(config, supplier, clock=lambda: base + timedelta(days=1)).state == "already_current"
-    for path, data in zip(files, original, strict=True):
-        path.write_bytes(data)
+    for path, contents in zip(files, original, strict=True):
+        path.write_bytes(contents)
     supplier.calls.clear()
     failed = RunHistoryFixture(config, supplier, clock=lambda: base + timedelta(days=1))
     assert failed.state == "failed" and failed.reason == "history_published_price_identity_conflict"
@@ -341,7 +341,7 @@ def test_only_intact_pending_price_writes_can_resume(tmp_path, monkeypatch, dama
         assert interrupted.state == "failed" and ReadHistorySnapshot(tmp_path) == previous
 
     if damaged:
-        with SqliteSession(tmp_path / "prices_2026.sqlite3") as connection, SqliteTransaction(connection):
+        with SQLiteSession(tmp_path / "prices_2026.sqlite3") as connection, SQLiteTransaction(connection):
             connection.run("UPDATE daily_price_revision SET content_hash=zeroblob(32) WHERE trade_date=?",
                            (EncodeDate(days[0]),))
     supplier.calls.clear()
@@ -380,7 +380,7 @@ def earlier_target(tmp_path: Path) -> tuple[HistorySupplierRouter, Prices]:
     router = BuildHistoryRouter(Baseline(days), prices)
     reference = router._reference
     index = SQLiteReferenceIndex(
-        BuildHistoryConfiguration(tmp_path).reference_root / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture()
+        BuildHistoryConfiguration(tmp_path).reference_root / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture()
     )
     index.publish(reference, reference.st_evidence)
     return router, prices
@@ -406,7 +406,7 @@ def test_earlier_history_target_checks_published_dates_and_members(
     assert first.published, first.reason
     published = ReadHistorySnapshot(tmp_path)
     request, supplier = earlier_target
-    result = ExecuteHistorySync(config, request, sqlite_policy=SqlitePolicyFixture(), clock=lambda: NOW)
+    result = ExecuteHistorySync(config, request, sqlite_policy=SQLitePolicyFixture(), clock=lambda: NOW)
     assert result.state == "already_current" and result.needs_retry == bool(gaps)
     assert result.price_gap_summary.stocks == stocks and result.unresolved_price_cells == gaps
     assert [(item.reason, item.cells) for item in result.price_gap_summary.reasons] == (
@@ -429,14 +429,14 @@ def test_earlier_target_counts_published_gaps_despite_unpublished_repair(tmp_pat
 
     monkeypatch.setattr(history_sync_module, "PublishHistorySnapshot", interrupt)
     assert RunHistoryFixture(config, FakeSupplier(days), clock=lambda: newer_run).state == "cancelled"
-    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
     pending = index.pending(published.sequence)
     assert pending is not None
     tasks = index.tasks()
     assert not index.gaps_by_code(days)
     request, supplier = earlier_target
     result = ExecuteHistorySync(
-        replace(config, sessions=3), request, sqlite_policy=SqlitePolicyFixture(), clock=lambda: NOW
+        replace(config, sessions=3), request, sqlite_policy=SQLitePolicyFixture(), clock=lambda: NOW
     )
     assert result.reason == "history_price_gaps_remaining" and result.unresolved_price_cells == 3
     assert result.price_gap_summary.stocks == 1
@@ -456,7 +456,7 @@ def test_earlier_target_requires_public_catalog_receipt_without_resealing(tmp_pa
     receipt = tmp_path / "catalog.sqlite3.sha256"
     receipt.unlink()
     request, supplier = earlier_target
-    result = ExecuteHistorySync(config, request, sqlite_policy=SqlitePolicyFixture(), clock=lambda: NOW)
+    result = ExecuteHistorySync(config, request, sqlite_policy=SQLitePolicyFixture(), clock=lambda: NOW)
     assert (result.state, result.reason) == ("failed", "history_control_invalid")
     assert not receipt.exists() and not supplier.calls and result.snapshot_hash == first.snapshot_hash
 
@@ -468,11 +468,11 @@ def test_same_window_length_reuses_earlier_days_retained_by_incremental_publicat
     newer = RunHistoryFixture(config, FakeSupplier(days[1:]), clock=lambda: NOW + timedelta(days=1))
     assert newer.published
     request, supplier = earlier_target
-    result = ExecuteHistorySync(config, request, sqlite_policy=SqlitePolicyFixture(), clock=lambda: NOW)
+    result = ExecuteHistorySync(config, request, sqlite_policy=SQLitePolicyFixture(), clock=lambda: NOW)
     assert result.state == "already_current" and not result.needs_retry and not supplier.calls
     snapshot = ReadHistorySnapshot(tmp_path)
     assert snapshot.content_hash == result.snapshot_hash == newer.snapshot_hash
-    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
     assert all(len(reader.read_day(day, snapshot)) == 2 for day in days[:3])
 
 
@@ -492,14 +492,14 @@ def test_earlier_target_rejects_unsealed_candidate_year_even_when_published_rows
     monkeypatch.setattr(history_sync_module, "PublishHistorySnapshot", interrupt)
     assert RunHistoryFixture(config, FakeSupplier(days), clock=lambda: NOW + timedelta(days=2)).state == "cancelled"
     catalog = tmp_path / "catalog.sqlite3"
-    HistoryControlIndex(catalog, sqlite_policy=SqlitePolicyFixture()).publish_file()
+    HistoryControlIndex(catalog, sqlite_policy=SQLitePolicyFixture()).publish_file()
     receipt.write_bytes(original)
-    index = HistoryDownloadIndex(catalog, sqlite_policy=SqlitePolicyFixture())
+    index = HistoryDownloadIndex(catalog, sqlite_policy=SQLitePolicyFixture())
     pending = index.pending(ReadHistorySnapshot(tmp_path).sequence)
     assert pending is not None
     request, supplier = earlier_target
     result = ExecuteHistorySync(
-        replace(config, sessions=3), request, sqlite_policy=SqlitePolicyFixture(), clock=lambda: NOW
+        replace(config, sessions=3), request, sqlite_policy=SQLitePolicyFixture(), clock=lambda: NOW
     )
     assert (result.state, result.reason) == ("failed", "sqlite_publication_checksum_mismatch")
     assert not supplier.calls and receipt.read_bytes() == original
@@ -517,7 +517,7 @@ def test_incremental_updates_only_new_days_and_keeps_cumulative_history(tmp_path
     first = RunHistoryFixture(configuration, supplier, clock=lambda: first_now)
     assert first.state == "completed", first.reason
     old_snapshot = ReadHistorySnapshot(tmp_path)
-    old_rows = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).read_day(days[0], old_snapshot)
+    old_rows = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).read_day(days[0], old_snapshot)
     supplier.calls.clear()
     new_now = first_now + timedelta(days=gap)
     supplier.dates = days[: 20 + gap]
@@ -526,7 +526,7 @@ def test_incremental_updates_only_new_days_and_keeps_cumulative_history(tmp_path
     assert len(supplier.calls) == 2
     assert all(len(requested) == gap + 5 for _, requested in supplier.calls)
     published_snapshot = ReadHistorySnapshot(tmp_path)
-    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
     assert reader.read_day(days[0], old_snapshot) == old_rows
     assert reader.read_day(days[0], published_snapshot) == old_rows
     assert len(reader.read_day(new_now.date(), published_snapshot)) == 2
@@ -553,7 +553,7 @@ def test_partial_tencent_pairs_are_committed_without_baostock(tmp_path):
     assert result.state == "completed", result.reason
     assert result.unresolved_price_cells == 2
     assert supplier.events == ["tencent"] * 2
-    rows = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).read_day(days[-1], ReadHistorySnapshot(tmp_path))
+    rows = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).read_day(days[-1], ReadHistorySnapshot(tmp_path))
     assert len(rows) == 2 and all(row.cell.status == "qfq_missing" and row.cell.qfq is None for row in rows)
 
 
@@ -592,7 +592,7 @@ def test_publication_failure_resumes_without_redownloading(tmp_path, monkeypatch
     monkeypatch.setattr(history_sync_module, "PublishHistorySnapshot", fail)
     failed = RunHistoryFixture(BuildHistoryConfiguration(tmp_path), supplier, clock=lambda: NOW)
     assert failed.state == "failed"
-    assert HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot is None
+    assert HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot is None
     monkeypatch.setattr(history_sync_module, "PublishHistorySnapshot", original)
     supplier.calls.clear()
     result = RunHistoryFixture(BuildHistoryConfiguration(tmp_path), supplier, clock=lambda: NOW)
@@ -618,9 +618,9 @@ def test_unpublished_gap_repair_resumes_same_sequence_without_changing_complete_
     monkeypatch.setattr(history_sync_module, "PublishHistorySnapshot", fail_publish)
     first = RunHistoryFixture(BuildHistoryConfiguration(tmp_path), supplier, clock=lambda: NOW)
     assert first.state == "failed"
-    assert HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot is None
-    assert HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).gaps_by_code().get("600001", ()) == days
-    month = HistoryPricePartition(tmp_path / "prices_2026.sqlite3", 2026, 9, sqlite_policy=SqlitePolicyFixture())
+    assert HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot is None
+    assert HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).gaps_by_code().get("600001", ()) == days
+    month = HistoryPricePartition(tmp_path / "prices_2026.sqlite3", 2026, 9, sqlite_policy=SQLitePolicyFixture())
     assert month.read_code("600001", days[0], days[-1], snapshot_sequence=1)[0].cell.status == "unknown_missing"
     complete_before = month.read_code("600002", days[0], days[-1], snapshot_sequence=1)
 
@@ -683,8 +683,8 @@ def test_pending_batch_replaces_incomplete_day_before_first_publication(tmp_path
 
     monkeypatch.setattr(history_sync_module, "PublishHistorySnapshot", interrupt_publication)
     assert RunHistoryFixture(configuration(root), supplier, clock=lambda: NOW).state == "failed"
-    assert HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot is None
-    assert len(HistoryDownloadIndex(root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).gaps_by_code().get("600001", ())) == 1
+    assert HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot is None
+    assert len(HistoryDownloadIndex(root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).gaps_by_code().get("600001", ())) == 1
 
     monkeypatch.setattr(history_sync_module, "PublishHistorySnapshot", publish)
     supplier.partial = False
@@ -693,7 +693,7 @@ def test_pending_batch_replaces_incomplete_day_before_first_publication(tmp_path
     assert resumed.state == "completed" and resumed.unresolved_price_cells == 0
     assert supplier.calls == [("600001", (days[0], *days[-5:]))]
     published_snapshot = ReadHistorySnapshot(root)
-    assert len(HistorySnapshotReader(root, sqlite_policy=SqlitePolicyFixture()).read_day(days[0], published_snapshot)) == 2
+    assert len(HistorySnapshotReader(root, sqlite_policy=SQLitePolicyFixture()).read_day(days[0], published_snapshot)) == 2
     clean = tmp_path / "clean"
     assert RunHistoryFixture(configuration(clean), FakeSupplier(days), clock=lambda: NOW).state == "completed"
     clean_snapshot = ReadHistorySnapshot(clean)
@@ -794,29 +794,29 @@ def test_file_fingerprint_rejects_unpublished_changes_and_preserves_old_sequence
     assert RunHistoryFixture(BuildHistoryConfiguration(tmp_path), FakeSupplier(days), clock=lambda: NOW).state == "completed"
     snapshot = ReadHistorySnapshot(tmp_path)
     path = tmp_path / "prices_2026.sqlite3"
-    month = HistoryPricePartition(path, 2026, 9, sqlite_policy=SqlitePolicyFixture())
+    month = HistoryPricePartition(path, 2026, 9, sqlite_policy=SQLitePolicyFixture())
     month.save_revisions(
         (HistoryRevision(2, "main", BuildCodeDownload("600001", (date(2026, 9, 11),)).batch.cells[0], None, None, None),)
     )
     with pytest.raises(HistoryPricePartitionError):
-        HistoryPricePartition.verify(path, snapshot.partitions[0], sqlite_policy=SqlitePolicyFixture())
+        HistoryPricePartition.verify(path, snapshot.partitions[0], sqlite_policy=SQLitePolicyFixture())
     month.seal(2)
-    HistoryPricePartition.verify(path, snapshot.partitions[0], sqlite_policy=SqlitePolicyFixture())
+    HistoryPricePartition.verify(path, snapshot.partitions[0], sqlite_policy=SQLitePolicyFixture())
     assert (
         len(tuple(month.iter_training_rows(days[0], days[-1], snapshot_sequence=snapshot.partitions[0].sequence))) == 6
     )
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run(
             "UPDATE daily_price_revision SET content_hash=? WHERE code='600001' AND trade_date=?",
             (bytes(32), EncodeDate(days[0])),
         )
     with pytest.raises(HistoryPricePartitionError):
-        HistoryPricePartition.verify(path, snapshot.partitions[0], sqlite_policy=SqlitePolicyFixture())
+        HistoryPricePartition.verify(path, snapshot.partitions[0], sqlite_policy=SQLitePolicyFixture())
 
 
 def test_old_database_format_is_rejected_without_conversion(tmp_path):
     path = tmp_path / "catalog.sqlite3"
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run("CREATE TABLE metadata(singleton INTEGER PRIMARY KEY,schema_identity TEXT)")
         connection.run("INSERT INTO metadata VALUES(1,'history_control')")
     result = RunHistoryFixture(
@@ -825,7 +825,7 @@ def test_old_database_format_is_rejected_without_conversion(tmp_path):
         clock=lambda: NOW,
     )
     assert result.state == "failed"
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         assert tuple(connection.run("SELECT schema_identity FROM metadata").fetchone()) == ("history_control",)
 
 
@@ -851,7 +851,7 @@ def test_cross_year_interruption_only_requests_missing_dates_and_five_anchors(tm
     assert resumed.state == "completed", resumed.reason
     assert len(supplier.calls) == 2
     assert all(dates == days[-9:] for _, dates in supplier.calls)
-    assert len(HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).read_day(days[0], ReadHistorySnapshot(tmp_path))) == 2
+    assert len(HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).read_day(days[0], ReadHistorySnapshot(tmp_path))) == 2
 
 
 def test_resume_advances_old_cutoff_and_publishes_only_latest_snapshot(tmp_path, monkeypatch):
@@ -912,7 +912,7 @@ def test_cross_day_resume_merges_unfinished_and_new_dates_with_durable_reuse(
 
     supplier = Dated(days[:8])
     old = old_rows = None
-    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
     if existing_snapshot:
         assert RunHistoryFixture(config, supplier, clock=lambda: NOW.replace(day=9)).state == "completed"
         old = ReadHistorySnapshot(tmp_path)
@@ -930,7 +930,7 @@ def test_cross_day_resume_merges_unfinished_and_new_dates_with_durable_reuse(
         write_tuning=HistoryWriteTuning(1, 8, max_codes=1, max_cells=8),
     )
     assert stopped.state == "cancelled"
-    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
     pending = index.pending(old.sequence if old else 0)
     assert pending is not None
     assert [task.tencent_done for task in index.tasks()] == [True, False]
@@ -1012,7 +1012,7 @@ def test_cross_day_resume_repairs_old_price_gap_and_new_day_in_one_request(tmp_p
 
     monkeypatch.setattr(history_sync_module, "PublishHistorySnapshot", fail)
     assert RunHistoryFixture(config, Partial(days[:5]), clock=lambda: NOW).state == "failed"
-    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
     assert index.gaps_by_code() == {"600001": (days[4],)}
     monkeypatch.setattr(history_sync_module, "PublishHistorySnapshot", publish)
     supplier = FakeSupplier(days)
@@ -1033,7 +1033,7 @@ def test_cross_day_resume_rejects_changed_overlap_calendar_without_rebinding(tmp
     monkeypatch.setattr(history_sync_module, "PublishHistorySnapshot", fail)
     config = BuildHistoryConfiguration(tmp_path)
     assert RunHistoryFixture(config, FakeSupplier(days), clock=lambda: NOW).state == "failed"
-    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
     pending, tasks = index.pending(0), index.tasks()
     supplier = FakeSupplier((days[0], days[2], date(2026, 9, 11)))
     result = RunHistoryFixture(config, supplier, clock=lambda: NOW + timedelta(days=1))
@@ -1058,7 +1058,7 @@ def test_changed_reference_keeps_old_snapshot_readable_without_price_requests(tm
     supplier = FakeSupplier(days, industry="old_industry")
     assert RunHistoryFixture(BuildHistoryConfiguration(tmp_path), supplier, clock=lambda: NOW).state == "completed"
     old = ReadHistorySnapshot(tmp_path)
-    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
     previous = reader.read_day(days[-1], old)
     supplier.industry = "new_industry"
     supplier.calls.clear()
@@ -1066,7 +1066,7 @@ def test_changed_reference_keeps_old_snapshot_readable_without_price_requests(tm
     current = ReadHistorySnapshot(tmp_path)
     assert not supplier.calls
     assert old.partitions == current.partitions
-    assert HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).read_day(days[-1], old) == previous
+    assert HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).read_day(days[-1], old) == previous
     assert reader.read_day(days[-1], current) != previous
 
 
@@ -1086,7 +1086,7 @@ def test_pending_batch_rebinds_versions_and_names_without_redownloading(tmp_path
     config = BuildHistoryConfiguration(tmp_path)
     assert RunHistoryFixture(config, supplier, clock=lambda: NOW).state == "completed"
     old = ReadHistorySnapshot(tmp_path)
-    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
     old_rows = reader.read_day(days[-1], old)
     supplier.dates = (*days[1:], date(2026, 9, 11))
     original = history_sync_module.PublishHistorySnapshot
@@ -1097,7 +1097,7 @@ def test_pending_batch_rebinds_versions_and_names_without_redownloading(tmp_path
     monkeypatch.setattr(history_sync_module, "PublishHistorySnapshot", fail)
     now = NOW + timedelta(days=1)
     assert RunHistoryFixture(config, supplier, clock=lambda: now).state == "failed"
-    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
     pending = index.pending(old.sequence)
     tasks = index.tasks()
 
@@ -1125,7 +1125,7 @@ def test_pending_batch_rebinds_versions_and_names_without_redownloading(tmp_path
     assert not changed.calls
     current = ReadHistorySnapshot(tmp_path)
     assert current.source_identity_hash == rebound.source_hash
-    state = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state()
+    state = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state()
     latest_universe = next(item for item in state.universes if item.content_hash == current.universe_hash)
     if renamed:
         assert all(item.name == "新简称" for item in latest_universe.securities)
@@ -1148,7 +1148,7 @@ def test_changed_environment_resumes_only_unconfirmed_stock(tmp_path, monkeypatc
     tuning = HistoryWriteTuning(1, 3, max_codes=1, max_cells=3)
     result = RunHistoryFixture(config, FakeSupplier(days), clock=lambda: NOW, write_tuning=tuning)
     assert result.state == "cancelled"
-    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
     assert [task.tencent_done for task in index.tasks()] == [True, False]
     previous = index.pending(0)
     tasks = index.tasks()
@@ -1177,7 +1177,7 @@ def test_changed_environment_resumes_only_unconfirmed_stock(tmp_path, monkeypatc
     result = RunHistoryFixture(config, supplier, clock=lambda: NOW)
     assert result.state == "completed", result.reason
     assert supplier.calls == [("600002", days)]
-    assert len(HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).read_day(days[-1], ReadHistorySnapshot(tmp_path))) == 2
+    assert len(HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).read_day(days[-1], ReadHistorySnapshot(tmp_path))) == 2
 
 
 @pytest.mark.parametrize(
@@ -1198,7 +1198,7 @@ def test_pending_batch_still_rejects_changed_dates_or_securities(tmp_path, monke
 
     monkeypatch.setattr(history_sync_module, "PublishHistorySnapshot", fail)
     assert RunHistoryFixture(BuildHistoryConfiguration(tmp_path), FakeSupplier(days), clock=lambda: NOW).state == "failed"
-    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
     pending, tasks = index.pending(0), index.tasks()
 
     class Changed(FakeSupplier):
@@ -1242,7 +1242,7 @@ def test_pending_population_changes_preserve_progress_and_publish_current_refere
             securities = tuple(ListedSecurity(code, code, "main", date(2000, 1, 1), None, "test") for code in codes)
             return super().load_context(as_of, sessions, universe=securities)
 
-    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
     supplier = Changed(days)
     progress = ProgressRecorder()
     result = RunHistoryFixture(BuildHistoryConfiguration(tmp_path), supplier, clock=lambda: NOW, progress=progress)
@@ -1253,7 +1253,7 @@ def test_pending_population_changes_preserve_progress_and_publish_current_refere
     summaries = [item.tencent_summary for item in progress.values if item.tencent_summary is not None]
     assert summaries[-1].processed_codes == len(codes)
     snapshot = ReadHistorySnapshot(tmp_path)
-    assert {cell.code for cell in HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).read_day(days[-1], snapshot)} == set(codes)
+    assert {cell.code for cell in HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).read_day(days[-1], snapshot)} == set(codes)
 
 
 
@@ -1270,7 +1270,7 @@ def test_retained_success_rejoins_pending_window_after_inactive_days(tmp_path, m
     monkeypatch.setattr(history_sync_module, "PublishHistorySnapshot", interrupted)
     supplier = EligibilitySupplier(days[:3])
     assert RunHistoryFixture(config, supplier, clock=lambda: NOW.replace(day=8)).state == "failed"
-    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
     retained = index.tasks(codes=frozenset({"600002"}))
     assert retained[0].tencent_done
     supplier.eligible_codes, supplier.dates = ("600001",), days[:4]
@@ -1285,6 +1285,6 @@ def test_retained_success_rejoins_pending_window_after_inactive_days(tmp_path, m
     assert result.state == "completed", result.reason
     expected_dates = supplier.dates[-3:]
     assert ("600002", expected_dates) in supplier.calls
-    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
     assert [row.cell.trade_date for day in expected_dates for row in reader.read_day(day, ReadHistorySnapshot(tmp_path))
             if row.code == "600002"] == list(expected_dates)

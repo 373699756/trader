@@ -44,7 +44,7 @@ def _build_parser(action: HistoryPartitionRepackAction) -> argparse.ArgumentPars
 
 
 def _coordinator(args: argparse.Namespace, action: HistoryPartitionRepackAction) -> HistoryPartitionRepackCoordinator:
-    from trader.bootstrap import BuildSqlitePolicy
+    from trader.bootstrap import BuildSQLitePolicy
     from trader.download.infra.history_partition_repack import HistoryPartitionRepackCoordinator
     from trader.infra.settings import LoadRuntimeSettings
 
@@ -52,7 +52,7 @@ def _coordinator(args: argparse.Namespace, action: HistoryPartitionRepackAction)
         args.source,
         args.target,
         progress=_progress if action == "build" else None,
-        sqlite_policy=BuildSqlitePolicy(LoadRuntimeSettings(args.runtime_config)),
+        sqlite_policy=BuildSQLitePolicy(LoadRuntimeSettings(args.runtime_config)),
     )
 
 

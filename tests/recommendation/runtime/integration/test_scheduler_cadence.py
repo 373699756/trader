@@ -41,7 +41,7 @@ pytestmark = [pytest.mark.slow_runtime]
 @pytest.mark.parametrize("block_full_market", (False, True))
 def test_periodic_tick_does_not_score_until_a_scoring_input_finishes(block_full_market: bool) -> None:
     observed_at = datetime(2026, 8, 11, 10, 0, tzinfo=SHANGHAI)
-    data = BlockingScoringInputs(block_full_market=block_full_market)
+    market_refresh = BlockingScoringInputs(block_full_market=block_full_market)
     index = UnifiedFreezeIndex()
 
     class TrackingFreezes(Freezes):
@@ -65,7 +65,7 @@ def test_periodic_tick_does_not_score_until_a_scoring_input_finishes(block_full_
             clock=FixedClock(observed_at),
             calendar=TradingCalendar(),
             cadence=CadenceFixture(observed_at),
-            data=data,
+            market_refresh=market_refresh,
             freezes=freezes,
             reviews=SharedReviews(),
             index=index,
@@ -83,10 +83,10 @@ def test_periodic_tick_does_not_score_until_a_scoring_input_finishes(block_full_
     try:
         runtime.submit_due(observed_at)
         if block_full_market:
-            assert data.full_market_started.wait(1.0)
-            assert not data.candidate_started.is_set()
-            data.release_full_market.set()
-        assert data.candidate_started.wait(1.0)
+            assert market_refresh.full_market_started.wait(1.0)
+            assert not market_refresh.candidate_started.is_set()
+            market_refresh.release_full_market.set()
+        assert market_refresh.candidate_started.wait(1.0)
         runtime.submit_due(observed_at + timedelta(seconds=2))
         candidate_lane = next(
             lane for lane in runtime.status().task_lanes if lane.name == "trader-task-score-wave"
@@ -96,11 +96,11 @@ def test_periodic_tick_does_not_score_until_a_scoring_input_finishes(block_full_
         assert not freezes.build_started.wait(0.2)
         assert index.snapshot(Strategy.TOMORROW).current is None
 
-        data.release_candidate.set()
+        market_refresh.release_candidate.set()
         assert runtime.wait_idle(2.0)
     finally:
-        data.release_full_market.set()
-        data.release_candidate.set()
+        market_refresh.release_full_market.set()
+        market_refresh.release_candidate.set()
         runtime.stop(ShutdownDeadline.start(2.0))
 
     assert isinstance(index.snapshot(Strategy.TOMORROW).current, ScoredFreeze)
@@ -119,7 +119,7 @@ def test_scoring_input_refresh_triggers_score_only_when_changed(task, changed) -
                 return replace(outcome, changed=changed, data_version="input:stable")
             return outcome
 
-    data = UnchangedCandidates()
+    market_refresh = UnchangedCandidates()
     freezes = Freezes()
     runtime = SchedulerRuntime(
         RuntimeDependencies(
@@ -132,7 +132,7 @@ def test_scoring_input_refresh_triggers_score_only_when_changed(task, changed) -
             clock=FixedClock(observed_at),
             calendar=TradingCalendar(),
             cadence=CadenceFixture(observed_at),
-            data=data,
+            market_refresh=market_refresh,
             freezes=freezes,
             reviews=SharedReviews(),
             index=UnifiedFreezeIndex(),
@@ -154,13 +154,13 @@ def test_scoring_input_refresh_triggers_score_only_when_changed(task, changed) -
     runtime.stop(ShutdownDeadline.start(2.0))
 
     assert freezes.input_quality_status() == ()
-    assert data.calls == ([Strategy.TOMORROW, Strategy.D25] if changed else [])
+    assert market_refresh.calls == ([Strategy.TOMORROW, Strategy.D25] if changed else [])
 
 
 def test_midday_continues_ten_second_scoring_and_review() -> None:
     midday = datetime(2026, 8, 11, 12, 15, tzinfo=SHANGHAI)
     clock = FixedClock(midday)
-    data = DataRefresh()
+    market_refresh = DataRefresh()
     reviews = SharedReviews()
     index = UnifiedFreezeIndex()
     runtime = SchedulerRuntime(
@@ -174,7 +174,7 @@ def test_midday_continues_ten_second_scoring_and_review() -> None:
             clock=clock,
             calendar=TradingCalendar(),
             cadence=CadenceFixture(midday),
-            data=data,
+            market_refresh=market_refresh,
             freezes=Freezes(),
             reviews=reviews,
             index=index,
@@ -196,7 +196,7 @@ def test_midday_continues_ten_second_scoring_and_review() -> None:
     assert runtime.wait_idle(2.0)
     runtime.stop(ShutdownDeadline.start(2.0))
 
-    scoring_calls = [request.strategy for request in data.requests if request.phase != "quote_overlay"]
+    scoring_calls = [request.strategy for request in market_refresh.requests if request.phase != "quote_overlay"]
     assert {
         strategy: scoring_calls.count(strategy) for strategy in (Strategy.TOMORROW, Strategy.D25, Strategy.LONG)
     } == {
@@ -204,8 +204,8 @@ def test_midday_continues_ten_second_scoring_and_review() -> None:
         Strategy.D25: 2,
         Strategy.LONG: 2,
     }
-    assert {request.phase for request in data.requests} <= {"before_close", "quote_overlay"}
-    assert all(request.allow_review for request in data.requests if request.strategy is not Strategy.LONG)
+    assert {request.phase for request in market_refresh.requests} <= {"before_close", "quote_overlay"}
+    assert all(request.allow_review for request in market_refresh.requests if request.strategy is not Strategy.LONG)
     assert set(reviews.calls) == {Strategy.TOMORROW, Strategy.D25}
     assert all(index.snapshot(strategy).current is not None for strategy in Strategy)
 
@@ -227,7 +227,7 @@ def test_midday_pending_draft_does_not_disable_later_scoring() -> None:
                 raise FreezeUnavailableError("security_master_coverage_incomplete")
             return super().build_local(request)
 
-    data = DataRefresh()
+    market_refresh = DataRefresh()
     freezes = DraftOnlyFreezes()
     runtime = SchedulerRuntime(
         RuntimeDependencies(
@@ -240,7 +240,7 @@ def test_midday_pending_draft_does_not_disable_later_scoring() -> None:
             clock=clock,
             calendar=TradingCalendar(),
             cadence=CadenceFixture(midday),
-            data=data,
+            market_refresh=market_refresh,
             freezes=freezes,
             reviews=SharedReviews(),
             index=UnifiedFreezeIndex(),
@@ -262,7 +262,7 @@ def test_midday_pending_draft_does_not_disable_later_scoring() -> None:
     assert runtime.wait_idle(2.0)
     runtime.stop(ShutdownDeadline.start(2.0))
 
-    assert data.calls.count(Strategy.TOMORROW) == 2
+    assert market_refresh.calls.count(Strategy.TOMORROW) == 2
     assert freezes.has_local_draft(Strategy.TOMORROW, midday.date())
 
 
@@ -281,7 +281,7 @@ def test_midday_continuous_loop_retries_failed_input() -> None:
                 self.failed = True
                 raise DataRefreshUnavailableError("source_unavailable")
 
-    data = FailingOnceData()
+    market_refresh = FailingOnceData()
     index = UnifiedFreezeIndex()
     runtime = SchedulerRuntime(
         RuntimeDependencies(
@@ -294,7 +294,7 @@ def test_midday_continuous_loop_retries_failed_input() -> None:
             clock=clock,
             calendar=TradingCalendar(),
             cadence=CadenceFixture(midday),
-            data=data,
+            market_refresh=market_refresh,
             freezes=Freezes(),
             reviews=SharedReviews(),
             index=index,
@@ -316,7 +316,7 @@ def test_midday_continuous_loop_retries_failed_input() -> None:
     assert runtime.wait_idle(2.0)
     runtime.stop(ShutdownDeadline.start(2.0))
 
-    scoring_calls = [request.strategy for request in data.requests if request.phase != "quote_overlay"]
+    scoring_calls = [request.strategy for request in market_refresh.requests if request.phase != "quote_overlay"]
     assert scoring_calls.count(Strategy.TOMORROW) == 2
     assert scoring_calls.count(Strategy.D25) == 1
     assert scoring_calls.count(Strategy.LONG) == 2
@@ -347,7 +347,7 @@ def test_midday_recovery_does_not_queue_duplicate_while_lane_is_running() -> Non
             clock=clock,
             calendar=TradingCalendar(),
             cadence=CadenceFixture(midday),
-            data=BlockingData(),
+            market_refresh=BlockingData(),
             freezes=Freezes(),
             reviews=SharedReviews(),
             index=UnifiedFreezeIndex(),
@@ -378,7 +378,7 @@ def test_midday_recovery_does_not_queue_duplicate_while_lane_is_running() -> Non
 
 def test_afternoon_schedule_keeps_tomorrow_d25_and_long_running() -> None:
     afternoon = datetime(2026, 8, 11, 13, 30, tzinfo=SHANGHAI)
-    data = DataRefresh()
+    market_refresh = DataRefresh()
     runtime = SchedulerRuntime(
         RuntimeDependencies(
             control_pool=BoundedExecutor(
@@ -390,7 +390,7 @@ def test_afternoon_schedule_keeps_tomorrow_d25_and_long_running() -> None:
             clock=FixedClock(afternoon),
             calendar=TradingCalendar(),
             cadence=CadenceFixture(afternoon),
-            data=data,
+            market_refresh=market_refresh,
             freezes=Freezes(),
             reviews=SharedReviews(),
             index=UnifiedFreezeIndex(),
@@ -410,6 +410,6 @@ def test_afternoon_schedule_keeps_tomorrow_d25_and_long_running() -> None:
     status = runtime.status()
     runtime.stop(ShutdownDeadline.start(1.0))
 
-    assert set(data.calls) == {Strategy.TOMORROW, Strategy.D25, Strategy.LONG}
+    assert set(market_refresh.calls) == {Strategy.TOMORROW, Strategy.D25, Strategy.LONG}
     assert status.publish_rejection_count == 0
     assert status.strategy_error_codes == ()

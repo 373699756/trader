@@ -66,7 +66,7 @@ def test_current_fixture_runs_without_the_legacy_pipeline_through_shutdown() -> 
     final_window_at = datetime(2026, 8, 11, 14, 59, tzinfo=SHANGHAI)
     close_at = datetime(2026, 8, 11, 15, 0, tzinfo=SHANGHAI)
     clock = FixedClock(morning)
-    data = DataRefresh()
+    market_refresh = DataRefresh()
     reviews = SharedReviews()
     settlement = Settlement()
     observed: list[str] = []
@@ -89,7 +89,7 @@ def test_current_fixture_runs_without_the_legacy_pipeline_through_shutdown() -> 
             monotonic=clock.monotonic,
             calendar=TradingCalendar(),
             cadence=CadenceFixture(morning),
-            data=data,
+            market_refresh=market_refresh,
             freezes=Freezes(),
             reviews=reviews,
             index=index,
@@ -135,7 +135,7 @@ def test_current_fixture_runs_without_the_legacy_pipeline_through_shutdown() -> 
         report = runtime.stop(ShutdownDeadline.start(2.0))
 
     assert report.completed
-    assert set(data.calls) == {Strategy.TOMORROW, Strategy.D25, Strategy.LONG}
+    assert set(market_refresh.calls) == {Strategy.TOMORROW, Strategy.D25, Strategy.LONG}
     assert set(reviews.calls) == {Strategy.TOMORROW, Strategy.D25}
     assert len(observed) == 8
     assert {strategy for strategy, version in sealing.calls if version} == {Strategy.TOMORROW, Strategy.D25}

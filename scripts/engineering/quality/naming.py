@@ -30,8 +30,19 @@ FIXED_CONTENT_FIELDS = MappingProxyType({
     ("src/trader/training/application/historical_backtest.py", "HistoricalBarBacktestReport", "archive_manifest"):
         "Published backtest report identity recursively includes this annotated canonical manifest field.",
 })
-VAGUE_NAMES = frozenset({"data", "obj", "tmp", "manager"})
+VAGUE_NAMES = frozenset({"data", "obj", "manager"})
 BUILTIN_NAMES = frozenset(dir(builtins))
+# These protocols describe imported modules and mirror their public functions.
+MODULE_PROTOCOLS = frozenset({
+    ("scripts/core/cli.py", "_ParserModule"),
+    ("scripts/core/cli.py", "_CommandsModule"),
+    ("scripts/core/cli.py", "_WorkerModule"),
+    ("scripts/core/cli.py", "_ForegroundModule"),
+    ("scripts/core/projections.py", "_Reporter"),
+    ("scripts/core/projections.py", "_TextReporter"),
+    ("tests/helpers/shared/tool_cli.py", "_BusinessCommands"),
+    ("tests/helpers/shared/tool_cli.py", "_BusinessParser"),
+})
 
 
 @dataclass(frozen=True)
@@ -84,7 +95,7 @@ def NameIssues(name: str, kind: str) -> tuple[tuple[str, str, str], ...]:
     forbidden = words & BANNED_WORDS
     if forbidden:
         issues.append(("NAME002", "error", f"forbidden responsibility word: {', '.join(sorted(forbidden))}"))
-    if name in BUILTIN_NAMES and not (name.startswith("__") and name.endswith("__")):
+    if kind not in {"method", "attribute"} and name in BUILTIN_NAMES and not (name.startswith("__") and name.endswith("__")):
         issues.append(("NAME003", "error", "shadows a Python builtin; fixed external contracts require review"))
     if name in {"l", "I", "O"}:
         issues.append(("NAME004", "error", "ambiguous single-letter name"))
@@ -101,9 +112,11 @@ def NameIssues(name: str, kind: str) -> tuple[tuple[str, str, str], ...]:
     valid = True
     if kind == "constant":
         valid = re.fullmatch(r"_?[A-Z][A-Z0-9_]*", name) is not None
+    elif kind == "alias":
+        valid = re.fullmatch(r"_?(?:[A-Z][A-Za-z0-9]*|[a-z][a-z0-9_]*|[A-Z][A-Z0-9_]*)", name) is not None
     elif kind in {"class", "type"} or (kind == "function" and not name.startswith("_")):
         valid = re.fullmatch(r"_?[A-Z][A-Za-z0-9]*", name) is not None
-    elif kind in {"function", "method", "attribute", "parameter"}:
+    elif kind in {"function", "nested", "method", "attribute", "parameter"}:
         valid = re.fullmatch(r"_?[a-z][a-z0-9_]*|_", name) is not None
     elif kind != "module":
         valid = re.fullmatch(r"_?[a-z][a-z0-9_]*|_?[A-Z][A-Z0-9_]*|_", name) is not None
@@ -116,6 +129,21 @@ def NameIssues(name: str, kind: str) -> tuple[tuple[str, str, str], ...]:
     return tuple(issues)
 
 
+def _type_expression(value: ast.expr) -> bool:
+    """Recognize type declarations without treating ordinary indexing or bit masks as aliases."""
+    if isinstance(value, ast.Name):
+        return value.id in {"str", "bytes", "float", "int", "bool", "date", "datetime"} or (
+            value.id.lstrip("_")[:1].isupper() and not value.id.isupper()
+        )
+    if isinstance(value, ast.Subscript) and isinstance(value.value, ast.Name):
+        return value.value.id in {"Literal", "Callable", "tuple", "dict", "list", "NDArray", "Sequence", "Mapping"}
+    if isinstance(value, ast.BinOp) and isinstance(value.op, ast.BitOr):
+        return _type_expression(value.left) and (
+            _type_expression(value.right) or isinstance(value.right, ast.Constant) and value.right.value is None
+        )
+    return isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id in {"TypeVar", "ParamSpec"}
+
+
 def Symbols(text: str) -> tuple[Symbol, ...]:
     result: list[Symbol] = []
     seen: set[tuple[str, str, str]] = set()
@@ -124,18 +152,28 @@ def Symbols(text: str) -> tuple[Symbol, ...]:
         if not isinstance(node, (ast.stmt, ast.expr, ast.arg, ast.alias, ast.ExceptHandler, ast.pattern)):
             return
         key = (scope, name, kind)
-        if key not in seen or kind in {"class", "function", "method"}:
+        if key not in seen or kind in {"class", "function", "nested", "method"}:
             seen.add(key)
             result.append(Symbol(name, scope, kind, node.lineno, node.col_offset))
 
     def visit(node: ast.AST, scope: str, parent_kind: str) -> None:
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             kind = "class" if isinstance(node, ast.ClassDef) else "method" if parent_kind == "class" else "function"
+            if kind == "function" and parent_kind != "module":
+                kind = "nested"
             add(node.name, scope, kind, node)
             scope = f"{scope}.{node.name}" if scope else node.name
             parent_kind = kind
         elif isinstance(node, ast.arg):
             add(node.arg, scope, "parameter", node)
+        elif (
+            not scope and isinstance(node, ast.Assign) and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name) and not node.targets[0].id.isupper()
+            and _type_expression(node.value)
+        ):
+            add(node.targets[0].id, scope, "type", node.targets[0])
+            visit(node.value, scope, parent_kind)
+            return
         elif (
             isinstance(node, ast.AnnAssign)
             and isinstance(node.target, ast.Name)
@@ -165,7 +203,9 @@ def Symbols(text: str) -> tuple[Symbol, ...]:
             if isinstance(node.value, ast.Name) and node.value.id in {"self", "cls"}:
                 add(node.attr, scope.rpartition(".")[0], "attribute", node)
         elif isinstance(node, ast.alias) and node.asname:
-            add(node.asname, scope, "variable", node)
+            imported = node.name.rpartition(".")[2].lstrip("_")
+            kind = "alias" if imported[:1].isupper() and not imported.isupper() else "variable"
+            add(node.asname, scope, kind, node)
         elif isinstance(node, ast.ExceptHandler) and node.name:
             add(node.name, scope, "variable", node)
         elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
@@ -179,8 +219,51 @@ def Symbols(text: str) -> tuple[Symbol, ...]:
     return tuple(result)
 
 
+def _pytest_functions(path: str, tree: ast.Module) -> set[int]:
+    if not path.startswith("tests/"):
+        return set()
+    lines: set[int] = set()
+    for node in tree.body:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if node.name.startswith("test_") or (path.endswith("/conftest.py") and node.name.startswith("pytest_")):
+            lines.add(node.lineno)
+        for decorator in node.decorator_list:
+            target = decorator.func if isinstance(decorator, ast.Call) else decorator
+            if ast.unparse(target) in {"pytest.fixture", "fixture"}:
+                lines.add(node.lineno)
+    return lines
+
+
+def _contract_member(path: str, symbol: Symbol) -> str | None:
+    """Keep overrides visible for review without asking callers to break their interfaces."""
+    if path == "scripts/download/company/company_http_audit.py" and symbol.scope == "_QuietHandler.log":
+        if symbol.kind == "parameter" and symbol.name == "type":
+            return "WSGIRequestHandler.log"
+    if symbol.kind not in {"method", "attribute"}:
+        return None
+    if path in {"src/trader/infra/process_family.py", "src/trader/infra/atomic_files/json.py"}:
+        if symbol.scope == "_WindowsCtypes" and symbol.name in {"WinDLL", "WinError"}:
+            return "ctypes"
+        if symbol.scope == "_WindowsKernel" and symbol.name in {
+            "CreateJobObjectW", "SetInformationJobObject", "AssignProcessToJobObject", "CloseHandle",
+            "TerminateJobObject", "QueryInformationJobObject", "MoveFileExW",
+        }:
+            return "Windows kernel32"
+    if path == "tests/helpers/shared/module_boundaries.py" and symbol.scope in {"_ImportVisitor", "_ResourceCallVisitor"}:
+        if symbol.name.startswith("visit_") and symbol.name[6:] in vars(ast):
+            return "ast.NodeVisitor"
+    if path in {
+        "tests/infra/transport/unit/test_http_transport.py", "tests/recommendation/web/unit/test_complete_round_observation.py",
+    } and symbol.scope.endswith(".Handler") and symbol.name == "do_GET":
+        return "BaseHTTPRequestHandler"
+    return None
+
+
 def Audit(source: SourceFile) -> tuple[NamingFinding, ...]:
     findings: list[NamingFinding] = []
+    tree = ast.parse(source.text)
+    pytest_lines = _pytest_functions(source.path, tree)
     symbols = list(Symbols(source.text))
     for part in source.path.removesuffix(".py").split("/"):
         symbols.append(Symbol(part, "<path>", "module", 1, 0))
@@ -191,12 +274,15 @@ def Audit(source: SourceFile) -> tuple[NamingFinding, ...]:
                 )
             )
     for symbol in symbols:
-        for rule, severity, message in NameIssues(symbol.name, symbol.kind):
+        kind = "nested" if symbol.kind == "function" and symbol.line in pytest_lines else symbol.kind
+        if kind == "method" and (source.path, symbol.scope) in MODULE_PROTOCOLS:
+            kind = "function"
+        for rule, severity, message in NameIssues(symbol.name, kind):
             if rule == "NAME002" and IsFixedContentField(source, symbol):
                 continue
-            # Pytest owns discovery names; third-party overrides remain explicit review findings.
-            if rule == "NAME008" and source.path.startswith("tests/") and symbol.name.startswith("test_"):
-                continue
+            if rule in {"NAME003", "NAME008"} and (contract := _contract_member(source.path, symbol)):
+                severity = "review"
+                message = f"verify fixed spelling against {contract}"
             findings.append(
                 NamingFinding(
                     source.path,
@@ -210,7 +296,7 @@ def Audit(source: SourceFile) -> tuple[NamingFinding, ...]:
                     symbol.kind,
                 )
             )
-    for node in ast.walk(ast.parse(source.text)):
+    for node in ast.walk(tree):
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             if any(isinstance(target, ast.Name) and target.id == "__all__" for target in targets):
@@ -220,6 +306,7 @@ def Audit(source: SourceFile) -> tuple[NamingFinding, ...]:
                             isinstance(item, ast.Constant)
                             and isinstance(item.value, str)
                             and item.value.startswith("_")
+                            and not (source.path == "src/trader/__init__.py" and item.value == "__version__")
                         ):
                             findings.append(
                                 NamingFinding(

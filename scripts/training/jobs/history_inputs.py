@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 
 if TYPE_CHECKING:
-    from trader.infra.sqlite_policy import SqliteIoPolicy
+    from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
 def PrepareTrainingHistoryCopy(
@@ -24,12 +24,12 @@ def PrepareTrainingHistoryCopy(
     destination: Path,
     *,
     timeout_seconds: float,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
 ) -> dict[str, object]:
     """Back up a published input and its references into a new external directory."""
     from trader.infra.atomic_files.json import AtomicWriteJson
-    from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession
-    from trader.infra.sqlite_publication import PublishSqliteFile, VerifySqliteFile
+    from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
+    from trader.infra.sqlite_publication import PublishSQLiteFile, VerifySQLiteFile
     from trader.infra.settings.data_paths import DataPaths
     from trader.bootstrap import ReadIndustrySnapshot
     from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
@@ -70,7 +70,7 @@ def PrepareTrainingHistoryCopy(
 
     for path, relative in files:
         if relative.parent == Path("history"):
-            VerifySqliteFile(path, sqlite_policy=sqlite_policy, check=check_deadline)
+            VerifySQLiteFile(path, sqlite_policy=sqlite_policy, check=check_deadline)
     destination.mkdir(parents=True, exist_ok=False)
     receipts = 0
     for number, (path, relative) in enumerate(files, 1):
@@ -79,14 +79,14 @@ def PrepareTrainingHistoryCopy(
         target.parent.mkdir(parents=True, exist_ok=True)
         pending = target.with_suffix(".pending")
         with (
-            SqliteSession(path, SqliteConnectionOptions(read_only=True, timeout_seconds=5),
+            SQLiteSession(path, SQLiteConnectionOptions(read_only=True, timeout_seconds=5),
                           sqlite_policy=sqlite_policy) as original,
-            SqliteSession(pending, SqliteConnectionOptions(timeout_seconds=5), sqlite_policy=sqlite_policy) as replica,
+            SQLiteSession(pending, SQLiteConnectionOptions(timeout_seconds=5), sqlite_policy=sqlite_policy) as replica,
         ):
             original.backup_to(replica, deadline=deadline, monotonic=time.monotonic)
         pending.replace(target)
         if relative.parent == Path("history"):
-            PublishSqliteFile(target, sqlite_policy=sqlite_policy, check=check_deadline)
+            PublishSQLiteFile(target, sqlite_policy=sqlite_policy, check=check_deadline)
             receipts += 1
         print(f"训练历史副本 | 已备份 {number}/{len(files)} 个数据库", file=sys.stderr, flush=True)
     RequireHistoryCopyReference(destination / "history", sqlite_policy)
@@ -122,15 +122,15 @@ def PrepareTrainingHistoryCopy(
     return report
 
 
-def RequireHistoryCopyReference(history: Path, sqlite_policy: SqliteIoPolicy) -> None:
+def RequireHistoryCopyReference(history: Path, sqlite_policy: SQLiteIoPolicy) -> None:
     from trader.infra.settings.data_paths import DataPaths
-    from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession
+    from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
 
     catalog = history / "catalog.sqlite3"
     reference = DataPaths(history.parent).reference_database
     if catalog.is_symlink() or reference.is_symlink() or reference.parent.is_symlink():
         raise ValueError("training_history_copy_reference_invalid")
-    with SqliteSession(catalog, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
+    with SQLiteSession(catalog, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
         row = connection.run("SELECT reference_file FROM schema_contract WHERE singleton=1").fetchone()
     if row is None or not isinstance(row[0], str):
         raise ValueError("training_history_copy_reference_invalid")
@@ -141,7 +141,7 @@ def RequireHistoryCopyReference(history: Path, sqlite_policy: SqliteIoPolicy) ->
         raise ValueError("training_history_copy_reference_invalid")
 
 
-def InspectHistoryInputs(history: Path, runtime_config: Path, *, sqlite_policy: SqliteIoPolicy) -> dict[str, object]:
+def InspectHistoryInputs(history: Path, runtime_config: Path, *, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]:
     from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
     from trader.download.infra.published_history_snapshot import SQLitePublishedHistorySnapshot
     from trader.infra.settings import LoadRuntimeSettings

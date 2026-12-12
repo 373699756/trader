@@ -7,7 +7,7 @@ import pytest
 
 from tests.helpers.download.history.qfq_windows import IncompleteSupplier, PlainFeedback, QfqUpdater, SHANGHAI, Supplier
 from tests.helpers.download.qfq import DAYS, PublishWindows, QfqWindowFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 
 def test_batch_progress_handles_out_of_order_completion_partial_batch_and_reuse(tmp_path, monkeypatch):
@@ -105,7 +105,7 @@ def test_tencent_diagnostic_counts_pending_with_new_batch_feedback():
     supplier = IncompleteSupplier(codes=("600001", "600002"))
     context = supplier.load_qfq_context(DAYS[-1], 251)
     observed = datetime.combine(DAYS[-1], datetime.min.time(), tzinfo=SHANGHAI).replace(hour=16)
-    report = _benchmark(supplier, context, 2, 2, observed, sqlite_policy=SqlitePolicyFixture())
+    report = _benchmark(supplier, context, 2, 2, observed, sqlite_policy=SQLitePolicyFixture())
     assert report["completed"] == report["pending"] == 1
     assert report["failure_categories"] == {"qfq_incomplete_raw_4_qfq_4": 1}
     assert report["restart_failure_categories"] == report["failure_categories"]

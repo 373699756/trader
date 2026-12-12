@@ -2,10 +2,10 @@
 
 from trader.download.infra.company_evidence_sql import COMPANY_MATERIAL_STATEMENTS
 from trader.download.infra.company_facts_schema import COMPANY_FACTS_SCHEMA
-from trader.infra.sqlite_connection import SqliteSchema
+from trader.infra.sqlite_connection import SQLiteSchema
 
 
-COMPANY_SOURCE_SCHEMA = SqliteSchema((
+COMPANY_SOURCE_SCHEMA = SQLiteSchema((
     *COMPANY_MATERIAL_STATEMENTS,
     *COMPANY_FACTS_SCHEMA.statements,
     """CREATE TABLE company_normalization_seed (

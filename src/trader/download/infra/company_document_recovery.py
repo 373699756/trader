@@ -15,7 +15,7 @@ from trader.download.infra.company_document_files import CompanyDocumentFiles
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
 from trader.download.infra.company_pipeline_queries import MarkCompanyDirty
 from trader.download.infra.company_raw_files import CompanyRawFiles
-from trader.infra.sqlite_connection import SqliteConnection, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteTransaction
 
 
 @dataclass(frozen=True)
@@ -35,7 +35,7 @@ class _DocumentMaterialRepair:
 
 
 def RepairCompanyDocumentFiles(
-    connect: Callable[[], AbstractContextManager[SqliteConnection]],
+    connect: Callable[[], AbstractContextManager[SQLiteConnection]],
     documents: CompanyDocumentFiles,
     check: Callable[[], None],
 ) -> None:
@@ -69,7 +69,7 @@ def RepairCompanyDocumentFiles(
                 numbers = ExtractCompanyAnnouncementNumbers(text)
             prepared.append(_DocumentMaterialRepair(row[0], row[1], row[2], numbers))
         check()
-        with connect() as connection, SqliteTransaction(connection, immediate=True):
+        with connect() as connection, SQLiteTransaction(connection, immediate=True):
             for item in prepared:
                 check()
                 current = connection.run(
@@ -95,7 +95,7 @@ def RepairCompanyDocumentFiles(
 
 
 def RestoreCompanyDocumentTasks(
-    connect: Callable[[], AbstractContextManager[SqliteConnection]],
+    connect: Callable[[], AbstractContextManager[SQLiteConnection]],
     raw_files: CompanyRawFiles,
     root: Path,
     *,
@@ -134,7 +134,7 @@ def RestoreCompanyDocumentTasks(
                     and current["size"] == target.size
                 ):
                     continue
-            with SqliteTransaction(connection, immediate=True):
+            with SQLiteTransaction(connection, immediate=True):
                 connection.run(
                     "UPDATE document_tasks SET stage=?,path=?,payload_hash=?,size=? "
                     "WHERE source=? AND source_key=? AND record_hash=?",

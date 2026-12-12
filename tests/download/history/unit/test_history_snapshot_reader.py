@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import os
 import sqlite3
@@ -34,8 +34,8 @@ from trader.download.infra.history_snapshot_reader import (
 )
 from trader.download.infra.history_sqlite_read_connection import PrefetchHistoryPricePages
 from trader.infra.sqlite_codec import EncodeDate
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
-from trader.infra.sqlite_publication import PublishSqliteFile
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_publication import PublishSQLiteFile
 
 
 def _side(code: str, day: date, adjustment: str, close: float) -> BaoStockDailySide:
@@ -98,7 +98,7 @@ def test_training_stream_releases_pages_after_each_annual_file(
 
     monkeypatch.setattr(HistoryPricePartition, "iter_training_rows", consuming)
     monkeypatch.setattr(HistoryPricePartition, "release_read_pages", releasing)
-    rows = tuple(HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).iter_training_rows(
+    rows = tuple(HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).iter_training_rows(
         snapshot, dates, ("600001",), industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)),
     ))
     assert len(rows) == 2
@@ -116,7 +116,7 @@ def test_training_stream_early_close_releases_open_annual_file(tmp_path: Path, m
         release(self)
 
     monkeypatch.setattr(HistoryPricePartition, "release_read_pages", releasing)
-    stream = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).iter_training_rows(
+    stream = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).iter_training_rows(
         snapshot, dates, ("600001",), industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)),
     )
     assert next(stream).trade_date == dates[0]
@@ -128,13 +128,13 @@ def test_training_stream_reports_invalid_projected_field_as_snapshot_error(tmp_p
     day = date(2026, 9, 1)
     snapshot = _build_snapshot(tmp_path, (_revision("600001", day),))
     path = tmp_path / snapshot.partitions[0].relative_path
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE daily_price_revision SET qfq_trading_status='invalid'")
     # This fixture tests typed projection errors after a valid file publication.
-    PublishSqliteFile(path, sqlite_policy=SqlitePolicyFixture())
+    PublishSQLiteFile(path, sqlite_policy=SQLitePolicyFixture())
 
     with pytest.raises(HistorySnapshotReadError, match="history training partition read failed"):
-        tuple(HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).iter_training_rows(
+        tuple(HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).iter_training_rows(
             snapshot, (day,), ("600001",), industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)),
         ))
 
@@ -146,7 +146,7 @@ def _build_snapshot(root: Path, rows: tuple[HistoryRevision, ...]) -> HistorySna
     references: list[HistorySnapshotPartition] = []
     for (year, month), month_rows in sorted(grouped.items()):
         path = root / f"prices_{year:04d}.sqlite3"
-        index = HistoryPricePartition(path, year, month, sqlite_policy=SqlitePolicyFixture())
+        index = HistoryPricePartition(path, year, month, sqlite_policy=SQLitePolicyFixture())
         index.initialize()
         index.save_revisions(tuple(month_rows))
         references.append(index.seal())
@@ -164,7 +164,7 @@ def _build_snapshot(root: Path, rows: tuple[HistoryRevision, ...]) -> HistorySna
     )
     reference_path = root / "company_st.sqlite3"
     publication_id = PublishHistoryReferenceFixture(reference_path, reference)
-    control = HistoryControlIndex(root / "catalog.sqlite3", reference_path=reference_path, sqlite_policy=SqlitePolicyFixture())
+    control = HistoryControlIndex(root / "catalog.sqlite3", reference_path=reference_path, sqlite_policy=SQLitePolicyFixture())
     control.initialize()
     control.save_reference(reference, publication_id)
     control.save_source(source)
@@ -188,7 +188,7 @@ def test_history_reader_routes_single_day_code_window_and_cross_month_training_r
     first = replace(first, cell=replace(first.cell, qfq=replace(first.cell.qfq, reconstructed_from=dates[1])))
     rows = (first, *rows[1:])
     snapshot = _build_snapshot(root, rows)
-    history = HistorySnapshotReader(root, sqlite_policy=SqlitePolicyFixture())
+    history = HistorySnapshotReader(root, sqlite_policy=SQLitePolicyFixture())
 
     assert RouteHistoryMonths(dates[0], dates[-1]) == ((2026, 8), (2026, 9), (2026, 10))
     assert tuple(row.code for row in history.read_day(dates[31], snapshot)) == ("600001", "600002")
@@ -244,7 +244,7 @@ def test_history_reader_streams_2000_sessions_without_directory_scan_or_unbounde
     dates = tuple(date(2020, 1, 1) + timedelta(days=offset) for offset in range(2000))
     rows = tuple(_revision("600001", day) for day in dates)
     snapshot = _build_snapshot(root, rows)
-    history = HistorySnapshotReader(root, sqlite_policy=SqlitePolicyFixture())
+    history = HistorySnapshotReader(root, sqlite_policy=SQLitePolicyFixture())
 
     descriptor_root = Path("/proc/self/fd")
     baseline_descriptors = len(tuple(descriptor_root.iterdir())) if descriptor_root.is_dir() else None
@@ -282,7 +282,7 @@ def test_verified_snapshot_reuses_each_file_checksum_and_counts_latest_rows(tmp_
         return original(path, size, check)
 
     monkeypatch.setattr(sqlite_publication, "_digest", digest)
-    history = HistorySnapshotReader(root, sqlite_policy=SqlitePolicyFixture())
+    history = HistorySnapshotReader(root, sqlite_policy=SQLitePolicyFixture())
     observed = []
     history.verify_snapshot(snapshot, lambda *values: observed.append(values))
     assert history.count_range(dates[0], dates[-1], snapshot, codes=("600001",)) == len(dates)
@@ -296,9 +296,9 @@ def test_snapshot_loading_never_selects_business_rows_for_verification(tmp_path,
     root = tmp_path / "history"
     dates = tuple(date(2026, 8, 30) + timedelta(days=offset) for offset in range(4))
     snapshot = _build_snapshot(root, tuple(_revision("600001", day) for day in dates))
-    reader = HistorySnapshotReader(root, sqlite_policy=SqlitePolicyFixture())
-    from trader.infra.sqlite_connection import SqliteConnection
-    original = SqliteConnection.run
+    reader = HistorySnapshotReader(root, sqlite_policy=SQLitePolicyFixture())
+    from trader.infra.sqlite_connection import SQLiteConnection
+    original = SQLiteConnection.run
     statements = []
 
     def execute(connection, sql, parameters=()):
@@ -308,7 +308,7 @@ def test_snapshot_loading_never_selects_business_rows_for_verification(tmp_path,
         return original(connection, sql, parameters)
 
     with monkeypatch.context() as isolated:
-        isolated.setattr(SqliteConnection, "run", execute)
+        isolated.setattr(SQLiteConnection, "run", execute)
         reader.verify_snapshot(snapshot)
     assert statements
     assert reader.count_range(dates[0], dates[-1], snapshot, codes=("600001",)) == len(dates)
@@ -319,11 +319,11 @@ def test_published_snapshot_hash_trust_rejects_changed_bytes(tmp_path: Path) -> 
     day = date(2026, 9, 1)
     snapshot = _build_snapshot(root, (_revision("600001", day),))
     path = root / snapshot.partitions[0].relative_path
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE daily_price_revision SET content_hash=?", (bytes(32),))
 
     with pytest.raises(HistorySnapshotReadError, match="verification failed"):
-        HistorySnapshotReader(root, sqlite_policy=SqlitePolicyFixture()).verify_snapshot(snapshot)
+        HistorySnapshotReader(root, sqlite_policy=SQLitePolicyFixture()).verify_snapshot(snapshot)
 
 
 def test_repeated_snapshot_load_reuses_verified_file_fingerprint(tmp_path, monkeypatch):
@@ -338,7 +338,7 @@ def test_repeated_snapshot_load_reuses_verified_file_fingerprint(tmp_path, monke
         return original(path, size, check)
 
     monkeypatch.setattr(sqlite_publication, "_digest", digest)
-    reader = HistorySnapshotReader(root, sqlite_policy=SqlitePolicyFixture())
+    reader = HistorySnapshotReader(root, sqlite_policy=SQLitePolicyFixture())
     reader.verify_snapshot(snapshot)
     reader.verify_snapshot(snapshot)
     assert calls == [root / "prices_2026.sqlite3"]
@@ -358,7 +358,7 @@ def test_revision_comparison_uses_one_current_physical_partition_for_both_sequen
     snapshot = _build_snapshot(root, (original, revised, unchanged))
     comparison = HistoryPartitionRevisionComparison(snapshot.partitions[0], 1, 2)
 
-    changed = HistorySnapshotReader(root, sqlite_policy=SqlitePolicyFixture()).revised_dates(first, second, comparison)
+    changed = HistorySnapshotReader(root, sqlite_policy=SQLitePolicyFixture()).revised_dates(first, second, comparison)
 
     assert changed == (first,)
 
@@ -372,9 +372,9 @@ def test_published_daily_projection_preserves_facts_without_revision_decode(tmp_
     ordered = tuple(sorted(rows, key=lambda row: (row.trade_date, row.code, row.first_seen_sequence, row.revision_id)))
     snapshot = replace(_build_snapshot(root, ordered), sequence=2)
     expected = tuple(
-        ProjectHistoryCell(row.cell) for row in HistorySnapshotReader(root, sqlite_policy=SqlitePolicyFixture()).read_code_window("600001", dates, snapshot)
+        ProjectHistoryCell(row.cell) for row in HistorySnapshotReader(root, sqlite_policy=SQLitePolicyFixture()).read_code_window("600001", dates, snapshot)
     )
-    reader = HistorySnapshotReader(root, sqlite_policy=SqlitePolicyFixture())
+    reader = HistorySnapshotReader(root, sqlite_policy=SQLitePolicyFixture())
 
     def unexpected_revision_decode(_row):
         pytest.fail("published daily projection must not decode or hash complete revisions")
@@ -400,7 +400,7 @@ def test_selected_published_stream_filters_before_decode_and_opens_each_year_onc
     days = (date(2026, 12, 31), date(2027, 1, 1))
     codes = tuple(f"600{number:03d}" for number in range(503))
     snapshot = _build_snapshot(root, tuple(_revision(code, day) for day in days for code in codes))
-    reader = HistorySnapshotReader(root, sqlite_policy=SqlitePolicyFixture())
+    reader = HistorySnapshotReader(root, sqlite_policy=SQLitePolicyFixture())
     selected = frozenset(codes[:selected_count])
     connections, decoded = [], []
     open_connection = HistoryPricePartition._read_connection
@@ -427,7 +427,7 @@ def test_selected_published_stream_cancellation_closes_open_connections(tmp_path
     root = tmp_path / "history"
     days = (date(2026, 12, 31), date(2027, 1, 1))
     snapshot = _build_snapshot(root, tuple(_revision("600001", day) for day in days))
-    reader = HistorySnapshotReader(root, sqlite_policy=SqlitePolicyFixture())
+    reader = HistorySnapshotReader(root, sqlite_policy=SQLitePolicyFixture())
     connections = []
     cancelled = False
     original = HistoryPricePartition._read_connection
@@ -460,7 +460,7 @@ def test_published_read_cancellation_reaches_the_full_file_checksum(tmp_path, mo
     root = tmp_path / "history"
     day = date(2026, 1, 5)
     snapshot = _build_snapshot(root, (_revision("600001", day),))
-    reader = HistorySnapshotReader(root, sqlite_policy=SqlitePolicyFixture())
+    reader = HistorySnapshotReader(root, sqlite_policy=SQLitePolicyFixture())
     cancelled = [False]
     digest = sqlite_publication._digest
     target = root / snapshot.partitions[0].relative_path
@@ -490,10 +490,10 @@ def test_published_read_skips_payload_revalidation_but_explicit_audit_rejects_co
     dates = tuple(date(2025, 1, 1) + timedelta(days=offset) for offset in range(300))
     rows = tuple(_revision("600001", day) for day in dates)
     snapshot = _build_snapshot(root, rows)
-    reader = HistorySnapshotReader(root, sqlite_policy=SqlitePolicyFixture())
+    reader = HistorySnapshotReader(root, sqlite_policy=SQLitePolicyFixture())
     assert len(reader.read_published_code_window("600001", dates, snapshot)) == 300
     reference = snapshot.partitions[-1]
-    with SqliteSession(root / reference.relative_path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(root / reference.relative_path) as connection, SQLiteTransaction(connection):
         connection.run(
             "UPDATE daily_price_revision SET qfq_amount=qfq_amount+1 WHERE trade_date=?", (EncodeDate(dates[-1]),)
         )
@@ -516,12 +516,12 @@ def test_cached_partition_trust_detects_physical_changes(tmp_path, change, monke
         return verify(cls, path, reference, progress, sqlite_policy=sqlite_policy)
 
     monkeypatch.setattr(HistoryPricePartition, "verify", classmethod(observed))
-    reader = HistorySnapshotReader(root, sqlite_policy=SqlitePolicyFixture())
+    reader = HistorySnapshotReader(root, sqlite_policy=SQLitePolicyFixture())
     reader.verify_snapshot(snapshot)
     path = root / snapshot.partitions[0].relative_path
     previous = path.stat()
     if change == "same_size_corruption":
-        with SqliteSession(path) as connection, SqliteTransaction(connection):
+        with SQLiteSession(path) as connection, SQLiteTransaction(connection):
             connection.run("UPDATE daily_price_revision SET content_hash=?", (bytes(32),))
         os.utime(path, ns=(previous.st_atime_ns, previous.st_mtime_ns))
     elif change == "atomic_replace":
@@ -551,12 +551,12 @@ def test_file_verification_preserves_sequence_reads_and_detects_later_changes(tm
     )
     snapshot = _build_snapshot(root, (original, revised))
     path = root / snapshot.partitions[0].relative_path
-    old_reference = HistoryPricePartition(path, 2026, 9, sqlite_policy=SqlitePolicyFixture()).seal(1)
-    reader = HistorySnapshotReader(root, sqlite_policy=SqlitePolicyFixture())
+    old_reference = HistoryPricePartition(path, 2026, 9, sqlite_policy=SQLitePolicyFixture()).seal(1)
+    reader = HistorySnapshotReader(root, sqlite_policy=SQLitePolicyFixture())
     old_snapshot = replace(snapshot, sequence=1, partitions=(old_reference,))
     assert reader.read_published_code_window("600001", (day,), old_snapshot) == (ProjectHistoryCell(original.cell),)
     assert reader.read_published_code_window("600001", (day,), snapshot) == (ProjectHistoryCell(revised.cell),)
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE daily_price_revision SET qfq_amount=qfq_amount+1")
     with pytest.raises(HistorySnapshotReadError):
         reader.verify_snapshot(snapshot)
@@ -575,11 +575,11 @@ def test_annual_published_stream_keeps_each_months_sequence_and_ignores_unpublis
         )
         for row in (rows[0], rows[2])
     )
-    partition = HistoryPricePartition(tmp_path / snapshot.partitions[0].relative_path, 2026, 9, sqlite_policy=SqlitePolicyFixture())
+    partition = HistoryPricePartition(tmp_path / snapshot.partitions[0].relative_path, 2026, 9, sqlite_policy=SQLitePolicyFixture())
     partition.save_revisions(revisions)
     latest = partition.seal(2)
     snapshot = replace(snapshot, sequence=2, partitions=(*snapshot.partitions[:2], latest))
-    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
     expected = (
         ProjectHistoryCell(rows[0].cell),
         ProjectHistoryCell(rows[1].cell),

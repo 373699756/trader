@@ -14,7 +14,7 @@ from trader.download.domain.company_evidence import (
     DisclosureQuery,
     DisclosureSecurity,
 )
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 
 DISCLOSURE_PAGE_DRIFT = frozenset({
@@ -30,7 +30,7 @@ def DisclosureQueryKey(partition: DisclosurePartition) -> tuple[str, str, str, s
     return (*DisclosurePartitionKey(partition), partition.query.key if partition.query is not None else "")
 
 
-def ActivateDisclosureQueryPolicy(connection: SqliteConnection) -> None:
+def ActivateDisclosureQueryPolicy(connection: SQLiteConnection) -> None:
     identity = "issuer_union_board_retry_2"
     row = connection.run("SELECT query_policy_id FROM disclosure_query_policy WHERE singleton=1").fetchone()
     if row is not None and row[0] == identity:
@@ -50,7 +50,7 @@ def ActivateDisclosureQueryPolicy(connection: SqliteConnection) -> None:
 
 
 def ReadDisclosureQueries(
-    connection: SqliteConnection, partition: DisclosurePartition, *, include_completed: bool = False
+    connection: SQLiteConnection, partition: DisclosurePartition, *, include_completed: bool = False
 ) -> tuple[DisclosurePartition, ...] | None:
     rows = connection.run(
         "SELECT * FROM disclosure_queries WHERE market=? AND start_date=? AND end_date=? "
@@ -73,7 +73,7 @@ def ReadDisclosureQueries(
 
 
 def SeedDisclosureQueries(
-    connection: SqliteConnection,
+    connection: SQLiteConnection,
     partition: DisclosurePartition,
     queries: tuple[DisclosureQuery, ...],
 ) -> None:
@@ -94,7 +94,7 @@ def SeedDisclosureQueries(
 
 
 def ValidateDisclosureQueryPage(
-    connection: SqliteConnection, partition: DisclosurePartition, page: DisclosurePage
+    connection: SQLiteConnection, partition: DisclosurePartition, page: DisclosurePage
 ) -> None:
     if partition.expected_rows is not None and partition.expected_rows != page.total:
         raise CompanyInputValidationFailure("cninfo_partition_changed")
@@ -119,7 +119,7 @@ def ValidateDisclosureQueryPage(
 
 
 def CommitDisclosureQueryPage(
-    connection: SqliteConnection, partition: DisclosurePartition, page: DisclosurePage
+    connection: SQLiteConnection, partition: DisclosurePartition, page: DisclosurePage
 ) -> None:
     key = DisclosureQueryKey(partition)
     if partition.page == 1:
@@ -141,7 +141,7 @@ def CommitDisclosureQueryPage(
 
 
 def ReconcileDisclosureQueries(
-    connection: SqliteConnection, partition: DisclosurePartition, page: DisclosurePage
+    connection: SQLiteConnection, partition: DisclosurePartition, page: DisclosurePage
 ) -> None:
     key = DisclosurePartitionKey(partition)
     counts = connection.run(
@@ -173,7 +173,7 @@ def ReconcileDisclosureQueries(
     )
 
 
-def RestartDisclosureQuery(connection: SqliteConnection, partition: DisclosurePartition) -> None:
+def RestartDisclosureQuery(connection: SQLiteConnection, partition: DisclosurePartition) -> None:
     connection.run(
         "UPDATE disclosure_queries SET next_page=1,expected_rows=NULL,received_rows=0,is_complete=0 "
         "WHERE market=? AND start_date=? AND end_date=? AND scope=?",
@@ -186,7 +186,7 @@ def RestartDisclosureQuery(connection: SqliteConnection, partition: DisclosurePa
 
 
 def DeferDisclosurePartition(
-    connection: SqliteConnection, partition: DisclosurePartition, retry_after: datetime
+    connection: SQLiteConnection, partition: DisclosurePartition, retry_after: datetime
 ) -> None:
     connection.run(
         "INSERT OR REPLACE INTO partition_retries VALUES(?,?,?,?,?)",

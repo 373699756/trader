@@ -1,12 +1,12 @@
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 import json
 from dataclasses import replace
 from datetime import date
 
 import pytest
 
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.training.domain.evaluation.historical_residual_ledger import (
     HistoricalOutcomeRecord,
     HistoricalPredictionRecord,
@@ -56,7 +56,7 @@ def _outcome() -> HistoricalOutcomeRecord:
 
 
 def test_sqlite_ledger_is_append_only_idempotent_and_detects_conflicts(tmp_path) -> None:
-    ledger = SQLiteHistoricalResidualLedger(tmp_path / "ledger.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    ledger = SQLiteHistoricalResidualLedger(tmp_path / "ledger.sqlite3", sqlite_policy=SQLitePolicyFixture())
     prediction = _prediction()
     outcome = _outcome()
 
@@ -74,7 +74,7 @@ def test_sqlite_ledger_is_append_only_idempotent_and_detects_conflicts(tmp_path)
 
 
 def test_sqlite_ledger_does_not_join_different_parent_split(tmp_path) -> None:
-    ledger = SQLiteHistoricalResidualLedger(tmp_path / "ledger.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    ledger = SQLiteHistoricalResidualLedger(tmp_path / "ledger.sqlite3", sqlite_policy=SQLitePolicyFixture())
     ledger.append_predictions((_prediction(),))
     ledger.append_outcomes((replace(_outcome(), parent_split_hash=_HASH_B),))
 
@@ -83,10 +83,10 @@ def test_sqlite_ledger_does_not_join_different_parent_split(tmp_path) -> None:
 
 def test_sqlite_ledger_rejects_prediction_payload_tampering(tmp_path) -> None:
     path = tmp_path / "ledger.sqlite3"
-    ledger = SQLiteHistoricalResidualLedger(path, sqlite_policy=SqlitePolicyFixture())
+    ledger = SQLiteHistoricalResidualLedger(path, sqlite_policy=SQLitePolicyFixture())
     ledger.append_predictions((_prediction(),))
     ledger.append_outcomes((_outcome(),))
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE historical_prediction SET content_hash = ?", (bytes.fromhex("f" * 64),))
 
     with pytest.raises(HistoricalResidualLedgerCorruptionError, match="prediction"):
@@ -95,9 +95,9 @@ def test_sqlite_ledger_rejects_prediction_payload_tampering(tmp_path) -> None:
 
 def test_sqlite_ledger_rejects_unknown_payload_fields(tmp_path) -> None:
     path = tmp_path / "ledger.sqlite3"
-    ledger = SQLiteHistoricalResidualLedger(path, sqlite_policy=SqlitePolicyFixture())
+    ledger = SQLiteHistoricalResidualLedger(path, sqlite_policy=SQLitePolicyFixture())
     ledger.append_predictions((_prediction(),))
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         payload = json.loads(connection.run("SELECT prediction_json FROM historical_prediction").fetchone()[0])
         payload["unexpected"] = True
         connection.run(

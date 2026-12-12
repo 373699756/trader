@@ -13,8 +13,8 @@ from trader.download.domain.baostock_daily import BaoStockDailyCell
 from trader.download.domain.history_sync import HistorySupplierContext
 from trader.download.domain.price_review import PriceReviewBudget, PriceReviewBudgetExhausted, PriceReviewConfiguration
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate
-from trader.infra.sqlite_connection import SqliteConnection, SqliteConnectionOptions, SqliteSession, SqliteTransaction
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 HISTORY_INFERRED_REVIEW_SQL = (
     """CREATE TABLE IF NOT EXISTS download_inferred_suspension (
@@ -39,7 +39,7 @@ def IsHistoryReviewBusy(exc: sqlite3.OperationalError) -> bool:
 
 
 def RecordHistoryInferredSuspensions(
-    connection: SqliteConnection,
+    connection: SQLiteConnection,
     code: str,
     dates: tuple[date, ...],
     inferred_dates: tuple[date, ...],
@@ -66,7 +66,7 @@ def RecordHistoryInferredSuspensions(
 
 
 @contextmanager
-def _watch_budget(connection: SqliteConnection, budget: PriceReviewBudget) -> Iterator[None]:
+def _watch_budget(connection: SQLiteConnection, budget: PriceReviewBudget) -> Iterator[None]:
     expired: PriceReviewBudgetExhausted | None = None
 
     def check() -> int:
@@ -93,7 +93,7 @@ def _watch_budget(connection: SqliteConnection, budget: PriceReviewBudget) -> It
 class HistoryInferredReviewIndex:
     """Metadata never changes old prices, publication identities, or ordinary gaps."""
 
-    def __init__(self, path: Path, *, sqlite_policy: SqliteIoPolicy) -> None:
+    def __init__(self, path: Path, *, sqlite_policy: SQLiteIoPolicy) -> None:
         self._path = path
         self._sqlite_policy = replace(
             sqlite_policy, connection_timeout_seconds=min(sqlite_policy.connection_timeout_seconds, 0.001),
@@ -103,7 +103,7 @@ class HistoryInferredReviewIndex:
         """Return a budgeted inventory count, or the safe lower bound on exhaustion."""
         try:
             with (
-                SqliteSession(self._path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
+                SQLiteSession(self._path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
                 _watch_budget(connection, budget),
             ):
                 return int(connection.run("SELECT COUNT(DISTINCT code) FROM download_inferred_suspension").require_one()[0])
@@ -129,7 +129,7 @@ class HistoryInferredReviewIndex:
         eligible = {item.code: item for item in context.universe}
         threshold = calendar[-1 - configuration.interval_sessions] if len(calendar) > configuration.interval_sessions else date.min
         grouped: dict[str, list[date]] = {}
-        with SqliteSession(self._path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with SQLiteSession(self._path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             with _watch_budget(connection, budget):
                 rows = connection.run(
                     "SELECT code,trade_date FROM download_inferred_suspension "
@@ -162,9 +162,9 @@ class HistoryInferredReviewIndex:
     ) -> None:
         """A durable review result advances age without touching download task state."""
         with (
-            SqliteSession(self._path, sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteSession(self._path, sqlite_policy=self._sqlite_policy) as connection,
             _watch_budget(connection, budget),
-            SqliteTransaction(connection, immediate=True),
+            SQLiteTransaction(connection, immediate=True),
         ):
             RecordHistoryInferredSuspensions(
                 connection,

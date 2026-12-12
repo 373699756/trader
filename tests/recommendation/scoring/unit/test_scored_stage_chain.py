@@ -8,7 +8,7 @@ import pytest
 
 from tests.helpers.recommendation.cycle_fixture import BuildCycleFixture
 from tests.helpers.recommendation.review_helpers import BuildDeepSeekReview
-from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, profile_for
+from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, BuildTestProfile
 from tests.helpers.recommendation.runtime.input_runtime import (
     FreezeDependencies,
     MarketFixture,
@@ -294,7 +294,7 @@ def test_non_trading_day_real_adapters_predict_and_register_review_after_15(appl
             "v2",
             {
                 strategy: BuildUtilityScorer(
-                    profile_for(predictor, strategy), strategy, cost_policy=ExecutionCostPolicy(0.002, 1.0)
+                    BuildTestProfile(predictor, strategy), strategy, cost_policy=ExecutionCostPolicy(0.002, 1.0)
                 )
             },
         )
@@ -320,7 +320,7 @@ def test_non_trading_day_real_adapters_predict_and_register_review_after_15(appl
         review_deadline=observed_at + timedelta(seconds=30),
     )
     PrimeScoringCache(adapter, observed_at)
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
     local = adapter.freezes.build_local(request)
     assert local is not None and local.preview_context is context
     assert local.trade_date == observed_at.date() and local.observed_at == observed_at
@@ -378,11 +378,11 @@ def test_non_trading_day_real_adapter_publishes_empty_seats_when_population_is_i
         review_deadline=observed_at + timedelta(seconds=30),
     )
     PrimeScoringCache(adapter, observed_at)
-    tail = adapter.data.refresh_task(
+    tail = adapter.market_inputs.refresh_task(
         PipelineTaskRequest(PipelineTask.INTRADAY_TAIL, observed_at, preview_context=context)
     )
     assert tail.data_version == "intraday:empty"
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
     local = adapter.freezes.build_local(request)
     assert local is not None and local.preview_context is context
     assert not VisibleScoredSeats(local) and not local.items
@@ -405,7 +405,7 @@ def test_non_trading_day_real_adapter_fails_empty_population_without_pending_ret
         MarketFixture(()), config_version="preview-missing-fixture", freeze_build=FreezeDependencies(now=lambda: observed_at)
     )
     with pytest.raises(DataRefreshUnavailableError, match=code) as error:
-        adapter.data.refresh_task(PipelineTaskRequest(task, observed_at, preview_context=context))
+        adapter.market_inputs.refresh_task(PipelineTaskRequest(task, observed_at, preview_context=context))
     assert not isinstance(error.value, DataRefreshPendingError)
 
 
@@ -508,10 +508,10 @@ def test_review_adapter_records_failure_and_cannot_overwrite_new_input_observati
     )
     request = CycleRequestFixture(EVALUATED_AT, phase="afternoon")
     PrimeScoringCache(adapter, EVALUATED_AT)
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
     local = adapter.freezes.build_local(request)
     assert local is not None
-    initial_status = next(item for item in adapter.data.input_quality_status() if item.strategy is Strategy.TOMORROW)
+    initial_status = next(item for item in adapter.market_inputs.input_quality_status() if item.strategy is Strategy.TOMORROW)
     assert local.pipeline is not None
     assert local.pipeline.stage_snapshots == initial_status.stage_snapshots
     ValidateStageBatchContinuity(local.pipeline.stage_snapshots)
@@ -525,7 +525,7 @@ def test_review_adapter_records_failure_and_cannot_overwrite_new_input_observati
         assert isinstance(error.value.__cause__, OSError if failure == "exception" else ValueError)
     else:
         assert reviewer.build_hybrid(local, request) is None
-    status = next(item for item in adapter.data.input_quality_status() if item.strategy is Strategy.TOMORROW)
+    status = next(item for item in adapter.market_inputs.input_quality_status() if item.strategy is Strategy.TOMORROW)
     ValidateStageBatchContinuity(status.stage_snapshots)
     expected = {
         "exception": "deepseek_review_unavailable",
@@ -548,10 +548,10 @@ def test_review_adapter_records_failure_and_cannot_overwrite_new_input_observati
     observed = BuildScoredHybrid(projection, PolicyFixture(), {}, review_deadline=request.review_deadline)
     assert observed is not None
     later = EVALUATED_AT + timedelta(seconds=1)
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, later))
-    pending = adapter.data.input_quality_status()
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, later))
+    pending = adapter.market_inputs.input_quality_status()
     assert adapter.freezes.register_review(projection, observed) is None
-    assert adapter.data.input_quality_status() == pending
+    assert adapter.market_inputs.input_quality_status() == pending
 
 
 @pytest.mark.parametrize("successful", (True, False))
@@ -572,7 +572,7 @@ def test_review_writes_require_current_parent_input_session_and_open_day(
         session = TradingSession(lambda: clock[0], lambda: clock[0].timestamp())
         request = replace(request, session=session.capture())
     PrimeScoringCache(adapter, EVALUATED_AT)
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
     local = adapter.freezes.build_local(request)
     projection = adapter.freezes.projection(local.version)
     assert projection is not None and projection.review_candidates
@@ -587,10 +587,10 @@ def test_review_writes_require_current_parent_input_session_and_open_day(
     assert result is not None
     assert (result.freeze is not None) == successful
     if superseded_by == "input":
-        adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, EVALUATED_AT + timedelta(seconds=1)))
+        adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, EVALUATED_AT + timedelta(seconds=1)))
     elif superseded_by == "local":
         newer = replace(request, sequence=2, input_version="newer-local")
-        adapter.data.refresh(newer)
+        adapter.market_inputs.refresh(newer)
         assert adapter.freezes.build_local(newer).version != local.version
     elif superseded_by == "date":
         clock[0] += timedelta(days=1)
@@ -608,15 +608,15 @@ def test_review_writes_require_current_parent_input_session_and_open_day(
             if superseded_by == "cas_close":
                 clock[0] = clock[0].replace(hour=15, minute=0)
             else:
-                adapter.data.refresh_task(
+                adapter.market_inputs.refresh_task(
                     PipelineTaskRequest(PipelineTask.FULL_MARKET, EVALUATED_AT + timedelta(seconds=1))
                 )
             return quality
 
         monkeypatch.setattr(local_freeze_builder, "UpdateSupplyStatusFreeze", advance_before_commit)
-    before = adapter.data.input_quality_status()
+    before = adapter.market_inputs.input_quality_status()
     accepted = adapter.freezes.register_review(projection, result)
-    after = adapter.data.input_quality_status()
+    after = adapter.market_inputs.input_quality_status()
     if superseded_by != "none":
         assert accepted is None
         assert after == before
@@ -645,21 +645,21 @@ def test_local_diagnostics_cannot_commit_after_inputs_advance_during_scoring(app
     )
     request = CycleRequestFixture(EVALUATED_AT, phase="afternoon")
     PrimeScoringCache(adapter, EVALUATED_AT)
-    adapter.data.refresh(request)
-    before = adapter.data.input_quality_status()
+    adapter.market_inputs.refresh(request)
+    before = adapter.market_inputs.input_quality_status()
     build = local_freeze_builder.BuildSupplyStatus
 
     def advance_before_commit(*args, **kwargs):
         quality = build(*args, **kwargs)
-        adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, EVALUATED_AT + timedelta(seconds=1)))
+        adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, EVALUATED_AT + timedelta(seconds=1)))
         return quality
 
     monkeypatch.setattr(local_freeze_builder, "BuildSupplyStatus", advance_before_commit)
     local = adapter.freezes.build_local(request)
     assert local is not None
-    assert adapter.data.input_quality_status() == before
+    assert adapter.market_inputs.input_quality_status() == before
     projection = adapter.freezes.projection(local.version)
     observed = BuildScoredHybrid(projection, PolicyFixture(), {}, review_deadline=request.review_deadline)
     assert observed is not None
     assert adapter.freezes.register_review(projection, observed) is None
-    assert adapter.data.input_quality_status() == before
+    assert adapter.market_inputs.input_quality_status() == before

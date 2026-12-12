@@ -34,15 +34,15 @@ from trader.download.infra.company_evidence_adoption import ProjectCompanyEviden
 from trader.download.infra.company_material_index import SQLiteCompanyMaterialIndex
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash, PrepareCompanyFieldResults
 from trader.download.infra.company_field_recovery import RegisterCompanyMaterialDependencies
-from trader.infra.sqlite_connection import SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteTransaction
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
 from trader.download.infra.download_settings import LoadCompanySyncConfiguration
 from trader.infra.atomic_files import AtomicWriteJson
-from trader.infra.sqlite_connection import EnsureSqliteSchema, SqliteConnectionOptions, SqliteSession
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteConnectionOptions, SQLiteSession
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.settings.data_paths import DataPaths
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
-from trader.infra.sqlite_publication import PublishSqliteFile, VerifySqliteFile
+from trader.infra.sqlite_publication import PublishSQLiteFile, VerifySQLiteFile
 
 
 _MAX_TEXT_BYTES = 256 * 1024 * 1024
@@ -126,25 +126,25 @@ def _source_files(path: Path, deadline: float) -> tuple[str | None, ...]:
 
 
 def BackupCompanyCollection(
-    source_path: Path, target_path: Path, policy: SqliteIoPolicy, deadline: float, *, material_only: bool = False,
+    source_path: Path, target_path: Path, policy: SQLiteIoPolicy, deadline: float, *, material_only: bool = False,
 ) -> bool:
     """Copy a current source store, optionally keeping only material for a new isolated round."""
     target_path.parent.mkdir(parents=True, exist_ok=True)
     with target_path.open("xb"):
         pass
-    with SqliteSession(
-        source_path, SqliteConnectionOptions(read_only=True), sqlite_policy=policy,
+    with SQLiteSession(
+        source_path, SQLiteConnectionOptions(read_only=True), sqlite_policy=policy,
         cancel_requested=lambda: time.monotonic() >= deadline,
-    ) as source, SqliteSession(
-        target_path, SqliteConnectionOptions(foreign_keys=not material_only), sqlite_policy=policy,
+    ) as source, SQLiteSession(
+        target_path, SQLiteConnectionOptions(foreign_keys=not material_only), sqlite_policy=policy,
         cancel_requested=lambda: time.monotonic() >= deadline,
     ) as target:
         version = source.run("PRAGMA data_version").require_one()[0]
-        EnsureSqliteSchema(source, COMPANY_SOURCE_SCHEMA, exact=True)
+        EnsureSQLiteSchema(source, COMPANY_SOURCE_SCHEMA, exact=True)
         source.backup_to(target, deadline=deadline, monotonic=time.monotonic)
         stable = bool(version == source.run("PRAGMA data_version").require_one()[0])
         if material_only:
-            with SqliteTransaction(target, immediate=True):
+            with SQLiteTransaction(target, immediate=True):
                 tables = tuple(row[0] for row in target.run(
                     "SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' ORDER BY name"
                 ))
@@ -159,17 +159,17 @@ def BackupCompanyCollection(
 
 
 def BackupCompanyFacts(
-    source_path: Path, target_path: Path, policy: SqliteIoPolicy, event_policy: CompanyEventPolicy, deadline: float,
+    source_path: Path, target_path: Path, policy: SQLiteIoPolicy, event_policy: CompanyEventPolicy, deadline: float,
 ) -> bool:
     def cancelled() -> bool:
         return time.monotonic() >= deadline
-    VerifySqliteFile(source_path, sqlite_policy=policy, check=lambda: _check_deadline(deadline), file_only=True)
+    VerifySQLiteFile(source_path, sqlite_policy=policy, check=lambda: _check_deadline(deadline), file_only=True)
     target_path.parent.mkdir(parents=True, exist_ok=True)
     with target_path.open("xb"):
         pass
-    with SqliteSession(
-        source_path, SqliteConnectionOptions(read_only=True), sqlite_policy=policy, cancel_requested=cancelled,
-    ) as source, SqliteSession(target_path, sqlite_policy=policy, cancel_requested=cancelled) as target:
+    with SQLiteSession(
+        source_path, SQLiteConnectionOptions(read_only=True), sqlite_policy=policy, cancel_requested=cancelled,
+    ) as source, SQLiteSession(target_path, sqlite_policy=policy, cancel_requested=cancelled) as target:
         identity = ReadCompanyResearchIdentity(source)
         generation = source.run("PRAGMA data_version").require_one()[0]
         source.backup_to(target, deadline=deadline, monotonic=time.monotonic)
@@ -180,13 +180,13 @@ def BackupCompanyFacts(
         if target.run("PRAGMA foreign_key_check").fetchone() is not None:
             raise ValueError("company_field_replay_facts_foreign_keys_failed")
         stable = bool(generation == source.run("PRAGMA data_version").require_one()[0])
-    PublishSqliteFile(target_path, sqlite_policy=policy, check=lambda: _check_deadline(deadline))
+    PublishSQLiteFile(target_path, sqlite_policy=policy, check=lambda: _check_deadline(deadline))
     return stable
 
 
-def _text_hashes(path: Path, policy: SqliteIoPolicy, deadline: float) -> tuple[bytes, ...]:
-    with SqliteSession(
-        path, SqliteConnectionOptions(read_only=True), sqlite_policy=policy,
+def _text_hashes(path: Path, policy: SQLiteIoPolicy, deadline: float) -> tuple[bytes, ...]:
+    with SQLiteSession(
+        path, SQLiteConnectionOptions(read_only=True), sqlite_policy=policy,
         cancel_requested=lambda: time.monotonic() >= deadline,
     ) as connection:
         hashes = {row[0] for row in connection.run("SELECT body_hash FROM disclosures WHERE body_retained=1")}
@@ -242,11 +242,11 @@ def _copy_texts(
 
 def _selected_codes(
     raw_path: Path, reader: SQLiteCompanyEvidenceReader, keys: tuple[str, ...], observed_at: datetime,
-    policy: SqliteIoPolicy, deadline: float,
+    policy: SQLiteIoPolicy, deadline: float,
 ) -> tuple[str, ...]:
     codes: set[str] = set()
-    with SqliteSession(
-        raw_path, SqliteConnectionOptions(read_only=True), sqlite_policy=policy,
+    with SQLiteSession(
+        raw_path, SQLiteConnectionOptions(read_only=True), sqlite_policy=policy,
         cancel_requested=lambda: time.monotonic() >= deadline,
     ) as connection:
         for key in keys:
@@ -280,13 +280,13 @@ def _selected_codes(
 
 
 def _state(
-    facts_path: Path, reader: SQLiteCompanyEvidenceReader, codes: tuple[str, ...], policy: SqliteIoPolicy,
+    facts_path: Path, reader: SQLiteCompanyEvidenceReader, codes: tuple[str, ...], policy: SQLiteIoPolicy,
     deadline: float,
 ) -> _ReplayState:
     _check_deadline(deadline)
     fields = reader.read_fields(codes, cancel_requested=lambda: time.monotonic() >= deadline)
-    with SqliteSession(
-        facts_path, SqliteConnectionOptions(read_only=True), sqlite_policy=policy,
+    with SQLiteSession(
+        facts_path, SQLiteConnectionOptions(read_only=True), sqlite_policy=policy,
         cancel_requested=lambda: time.monotonic() >= deadline,
     ) as connection:
         identity = ReadCompanyPublicationIdentity(connection)
@@ -330,7 +330,7 @@ def AuditCompanyFieldReplay(
     *,
     observed_at: datetime,
     budget_seconds: float,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     event_policy: CompanyEventPolicy,
     protected_roots: Sequence[Path],
     recovered_text: Path | None = None,
@@ -365,7 +365,7 @@ def AuditCompanyFieldReplay(
     }
     try:
         before = (_source_files(collection_path, deadline), _source_files(facts_path, deadline))
-        with SqliteSession(facts_path, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as formal:
+        with SQLiteSession(facts_path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as formal:
             if ReadCompanyPublicationIdentity(formal) is None:
                 raise ValueError("company_field_replay_facts_publication_missing")
         target_facts = directory / "company_published.sqlite3"
@@ -413,8 +413,8 @@ def AuditCompanyFieldReplay(
             _check_deadline(deadline)
             startup_reads = documents.read_calls
             if round_number == 1 and recovered_text is not None:
-                with SqliteSession(target_raw, sqlite_policy=sqlite_policy) as raw, SqliteTransaction(raw, immediate=True), SqliteSession(
-                    target_facts, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy,
+                with SQLiteSession(target_raw, sqlite_policy=sqlite_policy) as raw, SQLiteTransaction(raw, immediate=True), SQLiteSession(
+                    target_facts, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy,
                 ) as formal:
                     facts = tuple(fact for fact in research.baseline.facts if fact.code in codes)
                     RegisterCompanyMaterialDependencies(raw, formal, facts, writer.extraction_hash)
@@ -426,9 +426,9 @@ def AuditCompanyFieldReplay(
                     source_keys[0], payload.decode("utf-8").strip(), observed_at)
             prepared_fields: list[CompanyFieldConclusion] = []
             prepared_receipts: list[CompanyInputReceipt] = []
-            with SqliteSession(target_raw, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as raw, SqliteSession(
-                target_facts, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy,
-            ) as formal, SqliteTransaction(raw), SqliteTransaction(formal):
+            with SQLiteSession(target_raw, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as raw, SQLiteSession(
+                target_facts, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy,
+            ) as formal, SQLiteTransaction(raw), SQLiteTransaction(formal):
                 for fact in research.baseline.facts:
                     if fact.code in codes:
                         prepared = PrepareCompanyFieldResults(raw, formal, fact, (), observed_at=fact.checked_at,
@@ -507,7 +507,7 @@ def AuditCompanyFieldReplay(
 def PrepareCompanyNormalNamespace(
     *, original_facts_path: Path, proven_facts_path: Path, collection_path: Path,
     documents: tuple[CompanyDocumentFiles, ...], directory: Path,
-    event_policy: CompanyEventPolicy, sqlite_policy: SqliteIoPolicy, budget_seconds: float,
+    event_policy: CompanyEventPolicy, sqlite_policy: SQLiteIoPolicy, budget_seconds: float,
 ) -> dict[str, object]:
     """Explicit isolated typed input, preserving the original financial baseline.
 
@@ -524,11 +524,11 @@ def PrepareCompanyNormalNamespace(
         if time.monotonic() >= deadline:
             raise TimeoutError("company_normal_namespace_deadline_exceeded")
     for path in (original_facts_path, proven_facts_path):
-        VerifySqliteFile(path, sqlite_policy=sqlite_policy, file_only=True, check=check)
-    options = SqliteConnectionOptions(read_only=True)
-    with (SqliteSession(proven_facts_path, options, sqlite_policy=sqlite_policy) as proven,
-        SqliteSession(original_facts_path, options, sqlite_policy=sqlite_policy) as original,
-        SqliteTransaction(proven), SqliteTransaction(original)):
+        VerifySQLiteFile(path, sqlite_policy=sqlite_policy, file_only=True, check=check)
+    options = SQLiteConnectionOptions(read_only=True)
+    with (SQLiteSession(proven_facts_path, options, sqlite_policy=sqlite_policy) as proven,
+        SQLiteSession(original_facts_path, options, sqlite_policy=sqlite_policy) as original,
+        SQLiteTransaction(proven), SQLiteTransaction(original)):
         prepared = ReadCompanyNormalizationBaseline(proven)
         codes = tuple(fact.code for fact in prepared.facts)
         source_identity = ReadCompanyResearchIdentity(original)
@@ -548,7 +548,7 @@ def PrepareCompanyNormalNamespace(
     target_documents = CompanyDocumentFiles(paths.company_documents, max_text_characters=2_000_000,
         max_bytes=2 * 1024 * 1024 * 1024, reserve_bytes=1)
     copied = missing = 0
-    with SqliteSession(paths.company_sources, options, sqlite_policy=sqlite_policy) as raw:
+    with SQLiteSession(paths.company_sources, options, sqlite_policy=sqlite_policy) as raw:
         hashes = tuple(row[0] for row in raw.run("SELECT DISTINCT body_hash FROM disclosures WHERE body_retained=1 AND body_hash IS NOT NULL ORDER BY body_hash"))
     for digest in hashes:
         check()

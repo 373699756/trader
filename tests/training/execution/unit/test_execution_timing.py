@@ -545,7 +545,7 @@ def test_entry_reports_finished_reservations_on_success_failure_and_cancel(
 ):
     from scripts.core.reporting import ReadJsonReports
     from tests.helpers.shared.cold_start import BuildColdStartConfig
-    from tests.helpers.shared.configuration import SqlitePolicyFixture
+    from tests.helpers.shared.configuration import SQLitePolicyFixture
     from trader.infra.settings import LoadRuntimeSettings
     from trader.infra.workers import BoundedExecutor
     from trader.training.application.selected_training import SelectedTrainingOutcome, SelectedTrainingRun, TrainingLocations
@@ -558,7 +558,7 @@ def test_entry_reports_finished_reservations_on_success_failure_and_cancel(
     def train(operations, _executor):
         request = operations.request
         sqlite_policy = operations.sqlite_policy
-        assert sqlite_policy == SqlitePolicyFixture()
+        assert sqlite_policy == SQLitePolicyFixture()
         measured = request.measurements
         with (
             measured.task("v1"),
@@ -582,9 +582,9 @@ def test_entry_reports_finished_reservations_on_success_failure_and_cancel(
         memory_admission=memory_budget,
         cpu_budget=cpu_budget,
         paths=TrainingLocations(tmp_path / "history", tmp_path / "models", tmp_path / "samples", tmp_path / "maintenance.sqlite3"),
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         load_expectation=HistoryTrainingExpectationFixture,
-        prepare_training=lambda request: SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SqlitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at),
+        prepare_training=lambda request: SelectedTrainingAdapter(request, prediction_targets=CloseReturnResearchMode.BOTH_HEADS, sqlite_policy=SQLitePolicyFixture(), load_industry_snapshot=lambda _observed: _CURRENT_INDUSTRY, clock=lambda: _CURRENT_INDUSTRY.observed_at),
         fanout_settings=TrainingResourceSettingsFixture().fanout,
         sample_settings=TrainingSampleSettingsFixture(),
     ) == expected_exit

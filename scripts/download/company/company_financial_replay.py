@@ -46,9 +46,9 @@ from trader.download.infra.company_field_publication import CompanyFieldProofRul
 from trader.download.infra.company_financial_observations import ReadCommittedCompanyFinancialReports, ReadCompanyFinancialObservations
 from trader.download.infra.company_structured_source import DecodeCompanyFinancialSourcePage
 from trader.infra.atomic_files import AtomicWriteJson
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession, SqliteTransaction
-from trader.infra.sqlite_policy import SqliteIoPolicy
-from trader.infra.sqlite_publication import VerifySqliteFile
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_publication import VerifySQLiteFile
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,7 +164,7 @@ def AuditCompanyFinancialHoldout(
 
 def AuditCompanyFinancialAdoption(
     collection_path: Path, facts_path: Path, annotations: Path, *, observed_at: datetime,
-    event_policy: CompanyEventPolicy, sqlite_policy: SqliteIoPolicy, budget_seconds: float,
+    event_policy: CompanyEventPolicy, sqlite_policy: SQLiteIoPolicy, budget_seconds: float,
 ) -> dict[str, object]:
     """Compare reviewed cells and original PDFs with the live writer's exact receipts."""
     if not 30 <= budget_seconds <= 900 or observed_at.utcoffset() is None:
@@ -175,12 +175,12 @@ def AuditCompanyFinancialAdoption(
     expected = _expectations(annotations)
     codes = tuple(sorted({cell.code for cell in expected}))
     observations: list[dict[str, object]] = []
-    options = SqliteConnectionOptions(read_only=True)
-    with SqliteSession(collection_path, options, sqlite_policy=sqlite_policy, cancel_requested=cancel) as raw, SqliteSession(
+    options = SQLiteConnectionOptions(read_only=True)
+    with SQLiteSession(collection_path, options, sqlite_policy=sqlite_policy, cancel_requested=cancel) as raw, SQLiteSession(
         facts_path, options, sqlite_policy=sqlite_policy, cancel_requested=cancel,
     ) as formal:
         versions = raw.run("PRAGMA data_version").require_one()[0], formal.run("PRAGMA data_version").require_one()[0]
-        with SqliteTransaction(raw), SqliteTransaction(formal):
+        with SQLiteTransaction(raw), SQLiteTransaction(formal):
             facts = ReadCompanyFactRows(formal, codes)
             identity = ReadCompanyPublicationIdentity(formal)
             originals = {
@@ -275,7 +275,7 @@ def AuditCompanyNormalizedRound(
     observed_at: datetime,
     directory: Path,
     event_policy: CompanyEventPolicy,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     budget_seconds: float,
     document_overlays: tuple[CompanyDocumentFiles, ...] = (),
 ) -> dict[str, object]:
@@ -290,14 +290,14 @@ def AuditCompanyNormalizedRound(
             raise TimeoutError("company_normalized_replay_deadline_exceeded")
 
     before = (_source_file_identity(collection_path), _source_file_identity(facts_path))
-    VerifySqliteFile(facts_path, sqlite_policy=sqlite_policy, check=check, file_only=True)
+    VerifySQLiteFile(facts_path, sqlite_policy=sqlite_policy, check=check, file_only=True)
     research = ReadCompanyResearchBaseline(collection_path, facts_path, documents,
         event_policy=event_policy, sqlite_policy=sqlite_policy, check=check,
         cancel_requested=lambda: time.monotonic() >= deadline, document_overlays=document_overlays, cutoff=observed_at)
     baseline, original_fields, material_reads = research.baseline, research.original_fields, research.material_reads
     original_facts, original_identity, receipts = baseline.facts, baseline.identity, baseline.receipts
     codes = tuple(fact.code for fact in original_facts)
-    options = SqliteConnectionOptions(read_only=True)
+    options = SQLiteConnectionOptions(read_only=True)
     pages = tuple(_decode_frozen_page(path, replace(query, page=position), observed_at)
                   for position, path in enumerate(page_paths, 1))
     source = _FrozenFinancialPages(pages)
@@ -325,7 +325,7 @@ def AuditCompanyNormalizedRound(
         if str(exc) != "company_normalization_revision_unproven":
             raise
         failed = str(exc)
-    with SqliteSession(formal_writer.path, options, sqlite_policy=sqlite_policy) as formal:
+    with SQLiteSession(formal_writer.path, options, sqlite_policy=sqlite_policy) as formal:
         current_facts = ReadCompanyFactRows(formal, codes)
         expected_consumer_facts = ProjectCompanyEvidenceAdoptions(formal, current_facts, baseline.identity.extraction_hash)
         current_fields = ReadCompanyFieldResults(formal, codes)
@@ -369,7 +369,7 @@ def AuditCompanyNormalizedRestart(
     query: StructuredCompanyQuery,
     observed_at: datetime,
     event_policy: CompanyEventPolicy,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     budget_seconds: float,
 ) -> dict[str, object]:
     """Resume exactly the existing isolated cohort without reseeding or reproving text."""
@@ -383,8 +383,8 @@ def AuditCompanyNormalizedRestart(
     index = SQLiteCompanyNormalizedIndex(directory / "company_sources.sqlite3", facts, event_policy=event_policy,
                                          sqlite_policy=sqlite_policy, clean_material=lambda: None)
     index.initialize()
-    options = SqliteConnectionOptions(read_only=True)
-    with SqliteSession(facts.path, options, sqlite_policy=sqlite_policy, cancel_requested=cancel) as formal, SqliteTransaction(formal):
+    options = SQLiteConnectionOptions(read_only=True)
+    with SQLiteSession(facts.path, options, sqlite_policy=sqlite_policy, cancel_requested=cancel) as formal, SQLiteTransaction(formal):
         codes = tuple(row[0] for row in formal.run("SELECT code FROM company_facts ORDER BY code"))
         before_head = ReadCompanyPublicationIdentity(formal)
         before_fields = ReadCompanyFieldResults(formal, codes)
@@ -398,7 +398,7 @@ def AuditCompanyNormalizedRestart(
         qualification_gaps=("latest_financial_population_unverified", "financial_first_disclosure_revision_unverified"), publication_scope="isolated_candidate"),),
         CompanySyncRoundScope(codes, observed_at, (CompanySyncFamily.FINANCIAL,)), CompanySyncBudget(512, 2048, 256, deadline),
         monotonic=time.monotonic, cancel_requested=cancel)
-    with SqliteSession(facts.path, options, sqlite_policy=sqlite_policy, cancel_requested=cancel) as formal, SqliteTransaction(formal):
+    with SQLiteSession(facts.path, options, sqlite_policy=sqlite_policy, cancel_requested=cancel) as formal, SQLiteTransaction(formal):
         after_head = ReadCompanyPublicationIdentity(formal)
         fields_equal = before_fields == ReadCompanyFieldResults(formal, codes)
         metadata_equal = before_metadata == ReadCompanyFinancialObservations(formal, codes)
@@ -419,7 +419,7 @@ def AuditCompanyNormalizedSourceStability(
     collection_path: Path,
     facts_path: Path,
     directory: Path,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     budget_seconds: float,
 ) -> dict[str, object]:
     """Audit current payloads and bind the explicit source codec to the existing typed seed.
@@ -453,15 +453,15 @@ def AuditCompanyNormalizedSourceStability(
         return tuple(values)
     before_stat = (_source_file_identity(collection_path),_source_file_identity(facts_path))
     before_payload = (payload(collection_path),payload(facts_path))
-    VerifySqliteFile(facts_path, sqlite_policy=sqlite_policy, file_only=True, check=check)
-    options = SqliteConnectionOptions(read_only=True)
+    VerifySQLiteFile(facts_path, sqlite_policy=sqlite_policy, file_only=True, check=check)
+    options = SQLiteConnectionOptions(read_only=True)
     with (
-        SqliteSession(collection_path,options,sqlite_policy=sqlite_policy,cancel_requested=cancelled) as raw,
-        SqliteSession(facts_path,options,sqlite_policy=sqlite_policy,cancel_requested=cancelled) as formal,
-        SqliteSession(directory/"normalized.sqlite3",options,sqlite_policy=sqlite_policy,cancel_requested=cancelled) as normalized,
+        SQLiteSession(collection_path,options,sqlite_policy=sqlite_policy,cancel_requested=cancelled) as raw,
+        SQLiteSession(facts_path,options,sqlite_policy=sqlite_policy,cancel_requested=cancelled) as formal,
+        SQLiteSession(directory/"normalized.sqlite3",options,sqlite_policy=sqlite_policy,cancel_requested=cancelled) as normalized,
     ):
         versions = tuple(connection.run("PRAGMA data_version").require_one()[0] for connection in (raw,formal,normalized))
-        with SqliteTransaction(raw),SqliteTransaction(formal),SqliteTransaction(normalized):
+        with SQLiteTransaction(raw),SQLiteTransaction(formal),SQLiteTransaction(normalized):
             source_identity = ReadCompanyResearchIdentity(formal)
             codes = tuple(row[0] for row in formal.run("SELECT code FROM company_facts ORDER BY code"))
             source_facts = ReadCompanyFactRows(formal,codes)
@@ -475,7 +475,7 @@ def AuditCompanyNormalizedSourceStability(
             bound = seed[0] == CompanyNormalizationBaselineDigest(baseline) and seed[1] == source_identity.content_hash and seed[2] == baseline.field_rules_hash and seed[3] == 1
             values_equal = tuple((item.code,item.event_id,item.field,item.value) for item in source_fields) == tuple((item.code,item.event_id,item.field,item.value) for item in normalized_fields)
         stable_view = versions == tuple(connection.run("PRAGMA data_version").require_one()[0] for connection in (raw,formal,normalized))
-    VerifySqliteFile(facts_path, sqlite_policy=sqlite_policy, file_only=True, check=check)
+    VerifySQLiteFile(facts_path, sqlite_policy=sqlite_policy, file_only=True, check=check)
     after_payload = (payload(collection_path),payload(facts_path))
     after_stat = (_source_file_identity(collection_path),_source_file_identity(facts_path))
     original = directory/"replay.json"

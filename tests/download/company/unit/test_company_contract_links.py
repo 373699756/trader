@@ -18,7 +18,7 @@ from trader.download.infra.company_contract_link_rules import (
 )
 from trader.download.infra.company_link_codec import EncodeCompanyLink
 from trader.download.infra.company_evidence_sql import CONTRACT_LINK_SCHEMA
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 _NOW = datetime(2026, 11, 5, 10, tzinfo=ZoneInfo("Asia/Shanghai"))
 _EXTRACTION = b"e" * 32
@@ -32,7 +32,7 @@ _SUBSIDIARY = (
 
 @pytest.fixture
 def connection():
-    with SqliteSession(":memory:") as connection, SqliteTransaction(connection):
+    with SQLiteSession(":memory:") as connection, SQLiteTransaction(connection):
         connection.run(CONTRACT_LINK_SCHEMA)
         connection.run(
             "CREATE TABLE disclosures(id INTEGER PRIMARY KEY,source TEXT,source_key TEXT,record_hash TEXT,"

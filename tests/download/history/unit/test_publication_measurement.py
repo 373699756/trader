@@ -11,7 +11,7 @@ import pytest
 
 from scripts.download.history import history_write_benchmark as worker
 from scripts.download.history.history_publication_measurement import HistoryPublicationMeasurement, ProfilePublishedHistory
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.infra.download_settings import LoadHistorySyncConfiguration
 from trader.bootstrap import ExecuteHistorySync
 from trader.infra.settings.data_paths import DataPaths
@@ -21,7 +21,7 @@ from trader.infra.settings.data_paths import DataPaths
 def published_history(tmp_path_factory: pytest.TempPathFactory) -> Path:
     directory = tmp_path_factory.mktemp("history-publication-candidates")
     days = tuple(date(2025, 12, 29) + timedelta(days=index) for index in range(8))
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     supplier = worker.HistoryFixtureSupplier(days, 2, sqlite_policy=policy)
     config = replace(
         LoadHistorySyncConfiguration(Path(__file__).resolve().parents[4], DataPaths(directory / "data")),
@@ -45,7 +45,7 @@ def test_candidates_preserve_inputs_and_publish_equivalent_copies(
 ) -> None:
     before = {path: path.read_bytes() for path in published_history.iterdir() if path.is_file()}
     report = ProfilePublishedHistory(
-        published_history, sqlite_policy=SqlitePolicyFixture(), candidate=candidate, profiler=profiler
+        published_history, sqlite_policy=SQLitePolicyFixture(), candidate=candidate, profiler=profiler
     )
     assert report["status"] == "passed"
     summary = report["summary"]
@@ -63,8 +63,8 @@ def test_candidates_preserve_inputs_and_publish_equivalent_copies(
         assert item["fingerprint_before_statistics"] is (candidate in {"fingerprint-first", "combined"})
         if profiler:
             assert item["operation_calls"]["_digest"] == 1
-            assert item["operation_calls"]["PrepareSqliteFilePublication"] == 1
-            assert item["operation_calls"]["PublishPreparedSqliteFile"] == 1
+            assert item["operation_calls"]["PrepareSQLiteFilePublication"] == 1
+            assert item["operation_calls"]["PublishPreparedSQLiteFile"] == 1
         else:
             assert "operation_calls" not in item
             assert "primitive_seconds" not in item
@@ -101,7 +101,7 @@ def test_private_worker_passes_candidate_and_profiler_without_global_tool_regist
         return {"status": "passed"}
 
     monkeypatch.setattr(settings, "LoadRuntimeSettings", lambda _path: None)
-    monkeypatch.setattr(bootstrap, "BuildSqlitePolicy", lambda _settings: SqlitePolicyFixture())
+    monkeypatch.setattr(bootstrap, "BuildSQLitePolicy", lambda _settings: SQLitePolicyFixture())
     monkeypatch.setattr(worker, "ProfilePublishedHistory", profile)
     monkeypatch.setattr(worker, "EmitReport", lambda _report: None)
     monkeypatch.setattr(sys, "argv", [

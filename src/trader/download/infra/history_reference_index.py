@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import sqlite3
 from bisect import bisect_left, bisect_right
@@ -18,7 +18,7 @@ from trader.download.domain.history_revision import HistoryRevision
 from trader.download.domain.prepared_reference import PreparedReference, RecordedHistoryPopulations
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate, EncodeHash
-from trader.infra.sqlite_connection import SqliteConnection, SqliteConnectionOptions, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 
 
 class HistoryReferenceIndex:
@@ -105,7 +105,7 @@ class HistoryReferenceIndex:
 
 
 def WriteHistoryReference(
-    connection: SqliteConnection,
+    connection: SQLiteConnection,
     reference: HistoryReferenceSnapshot,
     index: SQLiteReferenceIndex,
     publication_id: str,
@@ -156,12 +156,12 @@ def WriteHistoryReference(
 
 
 def ReadHistoryReference(
-    path: Path, digest: str, *, references: dict[str, PreparedReference] | None = None, sqlite_policy: SqliteIoPolicy
+    path: Path, digest: str, *, references: dict[str, PreparedReference] | None = None, sqlite_policy: SQLiteIoPolicy
 ) -> HistoryReferenceSnapshot:
     try:
         with (
-            SqliteSession(path, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection,
-            SqliteTransaction(connection),
+            SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection,
+            SQLiteTransaction(connection),
         ):
             location = connection.run("SELECT reference_file FROM schema_contract WHERE singleton=1").fetchone()
             if location is None or location[0] is None:
@@ -173,7 +173,7 @@ def ReadHistoryReference(
 
 
 def _read(
-    connection: SqliteConnection,
+    connection: SQLiteConnection,
     digest: str,
     index: SQLiteReferenceIndex,
     references: dict[str, PreparedReference] | None = None,
@@ -220,7 +220,7 @@ def _read(
 
 
 def ReadBoundHistoryReference(
-    root: Path, supplier_contract: str, *, references: dict[str, PreparedReference] | None = None, sqlite_policy: SqliteIoPolicy
+    root: Path, supplier_contract: str, *, references: dict[str, PreparedReference] | None = None, sqlite_policy: SQLiteIoPolicy
 ) -> HistoryReferenceSnapshot:
     if not supplier_contract.startswith("history_ref_"):
         raise ValueError("history_reference_contract_invalid")

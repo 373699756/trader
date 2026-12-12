@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import argparse
 import json
@@ -17,7 +17,7 @@ from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 from scripts.core.reporting import EmitReport
 
@@ -28,7 +28,7 @@ from trader.download.infra.reference_index import SQLiteReferenceIndex  # noqa: 
 from trader.recommendation.infra.settings.loading import LoadLongWatchlist, LoadStrategySettings  # noqa: E402
 from trader.infra.settings.runtime_loader import LoadRuntimeSettings  # noqa: E402
 from trader.infra.settings.models import CompanyPreloadSettings  # noqa: E402
-from trader.infra.sqlite_connection import SqliteConnectionOptions  # noqa: E402
+from trader.infra.sqlite_connection import SQLiteConnectionOptions  # noqa: E402
 from trader.recommendation.domain.market.eligibility import (  # noqa: E402
     IsPermanentExclusionReason,
     IssuerEligibilityReason,
@@ -94,11 +94,11 @@ def AssessFinancialAdmission(code: str, history: tuple[FinancialReport, ...], co
     )
 
 
-def HistoricalExclusions(paths: tuple[Path, ...], observed_at: datetime, *, sqlite_policy: SqliteIoPolicy) -> dict[str, tuple[str, ...]]:
+def HistoricalExclusions(paths: tuple[Path, ...], observed_at: datetime, *, sqlite_policy: SQLiteIoPolicy) -> dict[str, tuple[str, ...]]:
     """Read historical fact databases without migrating or writing active state."""
     evidence: dict[str, list[str]] = {}
     for path in paths:
-        with SqliteSession(path, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection, SqliteTransaction(connection):
+        with SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection, SQLiteTransaction(connection):
             for code, reason, effective_at, evidence_id in connection.run(
                 "SELECT code, reason, effective_at, evidence_id FROM issuer_eligibility_facts"
             ):
@@ -122,7 +122,7 @@ def AuditCode(
     financial_max_age_days: int,
     exclusions: dict[str, tuple[str, ...]],
     evidence_database: Path,
-    open_dates: tuple[date, ...], sqlite_policy: SqliteIoPolicy,
+    open_dates: tuple[date, ...], sqlite_policy: SQLiteIoPolicy,
 ) -> Admission:
     if code in exclusions:
         return Admission(code, "excluded", ("existing_permanent_exclusion",), exclusions[code])
@@ -170,9 +170,9 @@ def Main() -> int:
     parser.add_argument("--runtime-config", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=8)
     args = parser.parse_args()
-    from trader.bootstrap import BuildSqlitePolicy
+    from trader.bootstrap import BuildSQLitePolicy
     settings = LoadRuntimeSettings(args.runtime_config)
-    sqlite_policy = BuildSqlitePolicy(settings)
+    sqlite_policy = BuildSQLitePolicy(settings)
     if not 1 <= args.workers <= 8:
         parser.error("workers must be 1..8")
     if args.evidence_output:

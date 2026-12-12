@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Literal, NoReturn
 
 from tests.helpers.download.configuration import CompanyEventPolicyFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.company_annual_income import CompanyAnnualIncomeRequest
 from trader.download.domain.company_evidence import (
     Disclosure, DisclosurePage, DisclosurePartition, DocumentRoute, StructuredCompanyPage, StructuredCompanyQuery,
@@ -97,7 +97,7 @@ def BuildCompanyRuntime(
     observe_scope: Callable[[CompanySyncRoundScope, StructuredCompanyQuery], None] | None = None,
     financial_revision_proofs: tuple[CompanyFinancialRevisionProof, ...] = (),
 ) -> tuple[CompanySyncRuntime, SQLiteCompanyEvidenceReader, RequestsHttpTransport, list[str]]:
-    policy, event_policy = SqlitePolicyFixture(), CompanyEventPolicyFixture()
+    policy, event_policy = SQLitePolicyFixture(), CompanyEventPolicyFixture()
     facts = SQLiteCompanyFactsIndex(tmp_path / "formal.sqlite3", event_policy=event_policy, sqlite_policy=policy)
     reader = SQLiteCompanyEvidenceReader(facts.path, event_policy=event_policy, sqlite_policy=policy)
     documents = CompanyDocumentFiles(tmp_path / "raw/text", max_text_characters=100000, max_bytes=1000000, reserve_bytes=1)

@@ -17,8 +17,8 @@ from trader.download.infra.company_document_ocr import CompanyOcrEngine, DetectC
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
 from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.download.infra.download_settings import LoadCompanySyncConfiguration
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.atomic_files import AtomicWriteJson
 from trader.infra.regular_file import OpenRegularFile
 
@@ -53,9 +53,9 @@ def _copy_local_pdf(
 
 
 def AuditCompanyOcr(
-    path: Path, directory: Path, *, budget_seconds: float, sqlite_policy: SqliteIoPolicy,
+    path: Path, directory: Path, *, budget_seconds: float, sqlite_policy: SQLiteIoPolicy,
 ) -> dict[str, object]:
-    with SqliteSession(path, SqliteConnectionOptions(read_only=True, timeout_seconds=3), sqlite_policy=sqlite_policy) as connection:
+    with SQLiteSession(path, SQLiteConnectionOptions(read_only=True, timeout_seconds=3), sqlite_policy=sqlite_policy) as connection:
         rows = connection.run(
             "SELECT d.source,d.source_key,d.kind,d.title,d.published_at,d.url,d.record_hash,MIN(c.code) AS code,r.payload_hash "
             "FROM document_retries r JOIN disclosures d ON d.id=r.disclosure_id "

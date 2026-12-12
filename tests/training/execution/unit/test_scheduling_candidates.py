@@ -207,7 +207,7 @@ def test_candidate_runs_real_isolated_fit_and_zero_scan_model_and_sample_reuse(t
     from pathlib import Path
 
     from scripts.training.jobs import training_alignment
-    from tests.helpers.shared.configuration import SqlitePolicyFixture
+    from tests.helpers.shared.configuration import SQLitePolicyFixture
     from tests.helpers.training.scripts.benchmark_history import PrepareBenchmarkHistory
     from trader.infra.settings import LoadRuntimeSettings
     from trader.infra.settings.data_paths import DataPaths
@@ -217,7 +217,7 @@ def test_candidate_runs_real_isolated_fit_and_zero_scan_model_and_sample_reuse(t
 
     project = Path(__file__).resolve().parents[4]
     runtime = replace(LoadRuntimeSettings(project / "config/runtime.json"), data_paths=DataPaths(tmp_path / "source"), disk_medium="hdd")
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     history = PrepareBenchmarkHistory(tmp_path / "source", monkeypatch, policy)
     monkeypatch.setattr("trader.infra.settings.LoadRuntimeSettings", lambda _path: runtime)
     source = LoadPublishedHistorySnapshot(history, sqlite_policy=policy)
@@ -234,7 +234,7 @@ def test_candidate_runs_real_isolated_fit_and_zero_scan_model_and_sample_reuse(t
     path = tmp_path / "evidence.json"
     path.write_text(json.dumps(raw))
     report = training_alignment._probe(
-        history, tmp_path / "output", ("v3",), sqlite_policy=SqlitePolicyFixture(),
+        history, tmp_path / "output", ("v3",), sqlite_policy=SQLitePolicyFixture(),
         published_history_read_only=True, sample_cache_transfer="hardlink",
         scheduling_candidate=candidate, scheduling_evidence=path,
     )

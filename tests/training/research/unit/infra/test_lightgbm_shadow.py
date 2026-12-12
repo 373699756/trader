@@ -5,7 +5,7 @@ import pytest
 from tests.helpers.training.research.application.shadow_model_evaluation import BuildShadowLabeledDay, RecordingTrainer
 from trader.training.application.shadow_model_evaluation import TomorrowShadowModelEvaluator
 from trader.training.application.shadow_model_ports import ShadowFitRequest
-from trader.training.infra.research.lightgbm_shadow import LightGbmShadowTrainer
+from trader.training.infra.research.lightgbm_shadow import LightGBMShadowTrainer
 from trader.training.infra.research.shadow_model_reports import (
     ShadowModelReportConflictError,
     ShadowModelReportIndex,
@@ -30,7 +30,7 @@ def test_lightgbm_shadow_trainer_is_shallow_deterministic_and_hashable(objective
         prediction_x=((81.0, 1.0), (82.0, 2.0)),
         seed=20260828,
     )
-    trainer = LightGbmShadowTrainer()
+    trainer = LightGBMShadowTrainer()
 
     first = trainer.fit_predict(request)
     second = trainer.fit_predict(request)

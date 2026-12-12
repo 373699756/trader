@@ -12,7 +12,7 @@ from datetime import date
 from typing import Literal, cast
 
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 RepairState = Literal["requested", "failed", "resolved"]
 RepairSource = Literal["tencent", "baostock"]
@@ -29,12 +29,12 @@ CREATE TABLE price_repair_attempt (
 PRICE_SOURCE_CHECK_SQL = "CREATE TABLE IF NOT EXISTS price_tencent_check(code TEXT PRIMARY KEY, trade_date INTEGER NOT NULL) WITHOUT ROWID"
 
 
-def TencentRecheckDue(connection: SqliteConnection, code: str, calendar: tuple[date, ...]) -> bool:
+def TencentRecheckDue(connection: SQLiteConnection, code: str, calendar: tuple[date, ...]) -> bool:
     row = connection.run("SELECT trade_date FROM price_tencent_check WHERE code=?", (code,)).fetchone()
     return row is None or sum(day > DecodeDate(row[0]) for day in calendar) >= 20
 
 
-def RecordTencentCheck(connection: SqliteConnection, code: str, day: date, *, initial: bool = False) -> None:
+def RecordTencentCheck(connection: SQLiteConnection, code: str, day: date, *, initial: bool = False) -> None:
     if not connection.in_transaction:
         raise RuntimeError("price_repair_requires_transaction")
     statement = "INSERT OR IGNORE" if initial else "INSERT OR REPLACE"
@@ -54,7 +54,7 @@ class PriceRepairAttempt:
 class PriceRepairAttempts:
     """Use the history or market writer's connection, never a third database."""
 
-    def __init__(self, connection: SqliteConnection) -> None:
+    def __init__(self, connection: SQLiteConnection) -> None:
         self._connection = connection
 
     def read(self, code: str) -> tuple[PriceRepairAttempt, ...]:

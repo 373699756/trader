@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import hashlib
 import os
@@ -44,8 +44,8 @@ from trader.download.infra.history_partition_repack_state import (
 from trader.download.infra.history_prices import HistoryPricePartition
 from trader.download.infra.price_columns import PRICE_COLUMNS
 from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.infra.sqlite_connection import OpenSqliteConnection, SqliteConnection, SqliteConnectionOptions
-from trader.infra.sqlite_publication import PublishSqliteFile, SqlitePublicationError, VerifySqliteFile
+from trader.infra.sqlite_connection import OpenSQLiteConnection, SQLiteConnection, SQLiteConnectionOptions
+from trader.infra.sqlite_publication import PublishSQLiteFile, SqlitePublicationError, VerifySQLiteFile
 
 RepackProgress = Callable[[int, int, str], None]
 FaultInjector = Callable[[str], None]
@@ -115,7 +115,7 @@ class HistoryPartitionRepackCoordinator:
         *,
         requirements: HistoryPartitionRepackRequirements | None = None,
         progress: RepackProgress | None = None,
-        fault_injector: FaultInjector | None = None, sqlite_policy: SqliteIoPolicy,
+        fault_injector: FaultInjector | None = None, sqlite_policy: SQLiteIoPolicy,
     ) -> None:
         self._sqlite_policy = sqlite_policy
         source, target = source_root.expanduser().resolve(), target_root.expanduser().resolve()
@@ -192,7 +192,7 @@ class HistoryPartitionRepackCoordinator:
             target_control = layout.target_root / _CONTROL_NAME
             shutil.copyfile(layout.source_root / _CONTROL_NAME, target_control)
             _fsync_file(target_control)
-            PublishSqliteFile(target_control, sqlite_policy=self._sqlite_policy)
+            PublishSQLiteFile(target_control, sqlite_policy=self._sqlite_policy)
             _fsync_directory(layout.target_root)
             # Physical compaction changes no logical snapshot or reference identity.
             state = replace(state, target_snapshot_hash=context.current_snapshot.content_hash, completed=True)
@@ -329,10 +329,10 @@ def FinalizedHistoryRepackEvidence(history_root: Path) -> tuple[HistoryRepackPar
     return state.partitions
 
 
-def _verify_candidate(root: Path, state: HistoryPartitionRepackBuildState, *, target: bool, sqlite_policy: SqliteIoPolicy) -> None:
+def _verify_candidate(root: Path, state: HistoryPartitionRepackBuildState, *, target: bool, sqlite_policy: SQLiteIoPolicy) -> None:
     _require_clean_source(root)
     try:
-        VerifySqliteFile(root / _CONTROL_NAME, sqlite_policy=sqlite_policy)
+        VerifySQLiteFile(root / _CONTROL_NAME, sqlite_policy=sqlite_policy)
     except SqlitePublicationError as exc:
         raise HistoryPartitionRepackError("history repack control publication is invalid") from exc
     reference_base = Path(state.source_root)
@@ -360,7 +360,7 @@ def _verify_candidate(root: Path, state: HistoryPartitionRepackBuildState, *, ta
         HistoryPricePartition.verify(root / reference.relative_path, reference, sqlite_policy=sqlite_policy)
 
 
-def _load_source_context(root: Path, requirements: HistoryPartitionRepackRequirements, *, sqlite_policy: SqliteIoPolicy) -> _SourceContext:
+def _load_source_context(root: Path, requirements: HistoryPartitionRepackRequirements, *, sqlite_policy: SQLiteIoPolicy) -> _SourceContext:
     if not root.is_dir() or root.is_symlink():
         raise HistoryPartitionRepackError("history repack source archive is missing or unsafe")
     _require_clean_source(root)
@@ -471,7 +471,7 @@ def _repack_partition(
     target_root: Path,
     reference: HistorySnapshotPartition,
     snapshot_sequence: int,
-    page_size: int, *, sqlite_policy: SqliteIoPolicy,
+    page_size: int, *, sqlite_policy: SQLiteIoPolicy,
 ) -> HistoryRepackPartitionEvidence:
     source = source_root / reference.relative_path
     destination = target_root / reference.relative_path
@@ -505,7 +505,7 @@ def _repack_partition(
             raise HistoryPartitionRepackError("history repack target foreign key check failed")
     target_sha = _sha256_file(pending)
     target_reference = reference
-    PublishSqliteFile(pending, sqlite_policy=sqlite_policy)
+    PublishSQLiteFile(pending, sqlite_policy=sqlite_policy)
     HistoryPricePartition.verify(pending, target_reference, sqlite_policy=sqlite_policy)
     os.replace(pending, destination)
     os.replace(Path(f"{pending}.sha256"), Path(f"{destination}.sha256"))
@@ -527,7 +527,7 @@ def _repack_partition(
     )
 
 
-def _partition_facts(path: Path, snapshot_sequence: int, *, sqlite_policy: SqliteIoPolicy) -> _PartitionFacts:
+def _partition_facts(path: Path, snapshot_sequence: int, *, sqlite_policy: SQLiteIoPolicy) -> _PartitionFacts:
     try:
         with closing(_read_connection(path, sqlite_policy=sqlite_policy)) as connection:
             records_count, records_hash = _hash_query(connection, _TABLE_QUERIES[0][1])
@@ -548,7 +548,7 @@ def _partition_facts(path: Path, snapshot_sequence: int, *, sqlite_policy: Sqlit
     return _PartitionFacts(records_count, observations_count, latest, records_hash, observations_hash)
 
 
-def _hash_query(connection: SqliteConnection, query: str) -> tuple[int, str]:
+def _hash_query(connection: SQLiteConnection, query: str) -> tuple[int, str]:
     digest = hashlib.sha256()
     count = 0
     cursor = connection.run(query)
@@ -617,7 +617,7 @@ def _optional_journal(path: Path) -> HistoryPartitionRepackActivationJournal | N
     return ReadHistoryPartitionRepackActivationJournal(path) if path.exists() else None
 
 
-def _require_stable_snapshot(root: Path, expected_hash: str, reference_base: Path, *, sqlite_policy: SqliteIoPolicy) -> None:
+def _require_stable_snapshot(root: Path, expected_hash: str, reference_base: Path, *, sqlite_policy: SQLiteIoPolicy) -> None:
     try:
         current_snapshot = (
             HistoryControlIndex(root / _CONTROL_NAME, sqlite_policy=sqlite_policy).load_state(reference_base=reference_base).published_snapshot
@@ -629,7 +629,7 @@ def _require_stable_snapshot(root: Path, expected_hash: str, reference_base: Pat
     _clear_empty_control_sidecars(root / _CONTROL_NAME)
 
 
-def _stable_snapshot_hash(root: Path, *, sqlite_policy: SqliteIoPolicy) -> str | None:
+def _stable_snapshot_hash(root: Path, *, sqlite_policy: SQLiteIoPolicy) -> str | None:
     try:
         current_snapshot = HistoryControlIndex(root / _CONTROL_NAME, sqlite_policy=sqlite_policy).load_state().published_snapshot
     except (HistoryControlError, OSError):
@@ -677,10 +677,10 @@ def _status(action: str, state_name: str, state: HistoryPartitionRepackBuildStat
     )
 
 
-def _read_connection(path: Path, *, copy_destination: bool = False, sqlite_policy: SqliteIoPolicy) -> SqliteConnection:
-    return OpenSqliteConnection(
+def _read_connection(path: Path, *, copy_destination: bool = False, sqlite_policy: SQLiteIoPolicy) -> SQLiteConnection:
+    return OpenSQLiteConnection(
         path,
-        SqliteConnectionOptions(
+        SQLiteConnectionOptions(
             read_only=True,
             foreign_keys=True,
             query_only=not copy_destination,

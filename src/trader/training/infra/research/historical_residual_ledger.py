@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import json
 from dataclasses import dataclass
@@ -12,11 +12,11 @@ from typing import cast
 
 from trader.infra.sqlite_codec import DecodeHash, EncodeDate, EncodeHash
 from trader.infra.sqlite_connection import (
-    EnsureSqliteSchema,
-    SqliteConnection,
-    SqliteSchema,
-    SqliteSession,
-    SqliteTransaction,
+    EnsureSQLiteSchema,
+    SQLiteConnection,
+    SQLiteSchema,
+    SQLiteSession,
+    SQLiteTransaction,
 )
 from trader.training.domain.evaluation.h1_point_in_time import ResearchStrategy
 from trader.training.domain.evaluation.historical_residual_ledger import (
@@ -51,14 +51,14 @@ class _LedgerRow:
 
 
 class SQLiteHistoricalResidualLedger:
-    def __init__(self, path: Path, *, sqlite_policy: SqliteIoPolicy) -> None:
+    def __init__(self, path: Path, *, sqlite_policy: SQLiteIoPolicy) -> None:
         self._sqlite_policy = sqlite_policy
         self._path = path
         path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
 
     def append_predictions(self, records: tuple[HistoricalPredictionRecord, ...]) -> None:
-        with SqliteSession(self._path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection):
+        with SQLiteSession(self._path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
             for record in records:
                 self._append_row(
                     connection,
@@ -74,7 +74,7 @@ class SQLiteHistoricalResidualLedger:
                 )
 
     def append_outcomes(self, records: tuple[HistoricalOutcomeRecord, ...]) -> None:
-        with SqliteSession(self._path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection):
+        with SQLiteSession(self._path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
             for record in records:
                 self._append_row(
                     connection,
@@ -89,7 +89,7 @@ class SQLiteHistoricalResidualLedger:
                 )
 
     def read_joined(self, strategy: ResearchStrategy, parent_split_hash: str) -> tuple[JoinedHistoricalResidual, ...]:
-        with SqliteSession(self._path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection):
+        with SQLiteSession(self._path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
             outcomes = connection.run(
                 "SELECT content_hash, outcome_json FROM historical_outcome WHERE strategy = ? AND parent_split_hash = ?",
                 (strategy, EncodeHash(parent_split_hash)),
@@ -110,7 +110,7 @@ class SQLiteHistoricalResidualLedger:
     def read_predictions(
         self, strategy: ResearchStrategy, parent_split_hash: str
     ) -> tuple[HistoricalPredictionRecord, ...]:
-        with SqliteSession(self._path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection):
+        with SQLiteSession(self._path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
             rows = connection.run(
                 "SELECT content_hash, prediction_json FROM historical_prediction "
                 "WHERE strategy = ? AND parent_split_hash = ? "
@@ -126,12 +126,12 @@ class SQLiteHistoricalResidualLedger:
         return tuple(result)
 
     def _initialize(self) -> None:
-        with SqliteSession(self._path, sqlite_policy=self._sqlite_policy) as connection:
-            EnsureSqliteSchema(connection, _SCHEMA, allow_create=True)
+        with SQLiteSession(self._path, sqlite_policy=self._sqlite_policy) as connection:
+            EnsureSQLiteSchema(connection, _SCHEMA, allow_create=True)
 
     @staticmethod
     def _append_row(
-        connection: SqliteConnection,
+        connection: SQLiteConnection,
         row: _LedgerRow,
     ) -> None:
         identity_column = "prediction_id" if row.table == "historical_prediction" else "outcome_id"
@@ -356,7 +356,7 @@ __all__ = [
 ]
 
 
-_SCHEMA = SqliteSchema(
+_SCHEMA = SQLiteSchema(
     (
         """
         CREATE TABLE historical_prediction (

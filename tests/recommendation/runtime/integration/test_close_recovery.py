@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import threading
 from dataclasses import replace
@@ -59,7 +59,7 @@ def test_close_recovery_retries_downstream_without_recollecting(tmp_path: Path, 
     attempts = []
     builds = []
 
-    class Data(DataRefresh):
+    class RetryMarketRefresh(DataRefresh):
         def refresh(self, request):
             super().refresh(request)
             if failure == "prepare" and self.calls.count(Strategy.TOMORROW) == 1:
@@ -91,7 +91,7 @@ def test_close_recovery_retries_downstream_without_recollecting(tmp_path: Path, 
             if failure == "settlement" and len(self.calls) == 1:
                 raise SettlementUnavailableError("controlled_settlement_failure")
 
-    records = RecoverableFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = RecoverableFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     freezers = tuple(
         ScoredFreezeCoordinator(
@@ -103,7 +103,7 @@ def test_close_recovery_retries_downstream_without_recollecting(tmp_path: Path, 
         )
         for strategy in (Strategy.TOMORROW, Strategy.D25)
     )
-    data, reviews, settlement = Data(), SharedReviews(), Outcomes()
+    market_refresh, reviews, settlement = RetryMarketRefresh(), SharedReviews(), Outcomes()
     runtime = SchedulerRuntime(
         RuntimeDependencies(
             control_pool=BoundedExecutor(
@@ -115,7 +115,7 @@ def test_close_recovery_retries_downstream_without_recollecting(tmp_path: Path, 
             clock=clock,
             calendar=TradingCalendar(),
             cadence=CadenceFixture(at),
-            data=data,
+            market_refresh=market_refresh,
             freezes=Builder(),
             reviews=reviews,
             index=index,
@@ -178,7 +178,7 @@ def test_close_recovery_retries_downstream_without_recollecting(tmp_path: Path, 
         assert index.snapshot(Strategy.TOMORROW).formal == formal
         assert runtime.status().settlement_completed_count == 1
         assert runtime.status().settlement_failure_count == (1 if failure == "settlement" else 0)
-        assert sum(request.task is PipelineTask.CLOSE_QUOTES for request in data.task_requests) == 1
+        assert sum(request.task is PipelineTask.CLOSE_QUOTES for request in market_refresh.task_requests) == 1
         assert builds.count(Strategy.D25) == 1
         assert reviews.calls == []
         assert index.snapshot(Strategy.LONG).formal is None
@@ -190,7 +190,7 @@ def test_close_recovery_retries_downstream_without_recollecting(tmp_path: Path, 
 def test_close_retry_does_not_duplicate_inflight_work(blocking_stage: str) -> None:
     # Reuse the full scheduler fixture while holding local scoring across retry ticks.
     at = datetime(2026, 8, 11, 15, 5, tzinfo=SHANGHAI)
-    clock, data, index = FixedClock(at), DataRefresh(), UnifiedFreezeIndex()
+    clock, market_refresh, index = FixedClock(at), DataRefresh(), UnifiedFreezeIndex()
     started, release = threading.Event(), threading.Event()
     calls = []
 
@@ -221,7 +221,7 @@ def test_close_retry_does_not_duplicate_inflight_work(blocking_stage: str) -> No
             clock=clock,
             calendar=TradingCalendar(),
             cadence=CadenceFixture(at),
-            data=data,
+            market_refresh=market_refresh,
             freezes=Builder(),
             reviews=SharedReviews(),
             index=index,
@@ -249,7 +249,7 @@ def test_close_retry_does_not_duplicate_inflight_work(blocking_stage: str) -> No
         assert runtime.wait_idle(WAIT_IDLE_SECONDS)
         assert calls.count(Strategy.TOMORROW) == 1
         assert index.snapshot(Strategy.TOMORROW).formal is not None
-        assert sum(request.task is PipelineTask.CLOSE_QUOTES for request in data.task_requests) == 1
+        assert sum(request.task is PipelineTask.CLOSE_QUOTES for request in market_refresh.task_requests) == 1
         if blocking_stage == "settlement":
             assert len(settlement.calls) == 1
             key = SchedulePointKey(at.date().isoformat(), SchedulePoint.CLOSE_QUOTES, "-")
@@ -262,9 +262,9 @@ def test_close_retry_does_not_duplicate_inflight_work(blocking_stage: str) -> No
 @pytest.mark.parametrize("transition", ("session", "next_day", "fast_handoff"))
 def test_close_receipt_lifetime_and_fast_handoff(tmp_path: Path, monkeypatch, transition: str) -> None:
     at = datetime(2026, 8, 11, 15, 5, tzinfo=SHANGHAI)
-    clock, data, index = FixedClock(at), DataRefresh(), UnifiedFreezeIndex()
+    clock, market_refresh, index = FixedClock(at), DataRefresh(), UnifiedFreezeIndex()
     cadence, settlement = CadenceFixture(at), Settlement()
-    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords((tmp_path) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     freezers = tuple(
         ScoredFreezeCoordinator(
@@ -276,7 +276,7 @@ def test_close_receipt_lifetime_and_fast_handoff(tmp_path: Path, monkeypatch, tr
         )
         for strategy in (Strategy.TOMORROW, Strategy.D25)
     )
-    runtime = _close_runtime(clock, cadence, index, FreezeAdapter(*freezers), settlement, data)
+    runtime = _close_runtime(clock, cadence, index, FreezeAdapter(*freezers), settlement, market_refresh)
     if transition == "fast_handoff":
         lane = runtime._task_lanes[PipelineTask.CLOSE_QUOTES]  # noqa: SLF001
         offer = lane.offer
@@ -314,7 +314,7 @@ def test_close_receipt_lifetime_and_fast_handoff(tmp_path: Path, monkeypatch, tr
             runtime.submit_due(clock.current)
             assert runtime.wait_idle(WAIT_IDLE_SECONDS)
         expected = 2 if transition == "next_day" else 1
-        assert sum(request.task is PipelineTask.CLOSE_QUOTES for request in data.task_requests) == expected
+        assert sum(request.task is PipelineTask.CLOSE_QUOTES for request in market_refresh.task_requests) == expected
         assert runtime.status().settlement_completed_count == expected
         assert len(settlement.calls) == expected
     finally:
@@ -322,7 +322,7 @@ def test_close_receipt_lifetime_and_fast_handoff(tmp_path: Path, monkeypatch, tr
 
 
 def _close_runtime(
-    clock, cadence, index, sealing, settlement, data, *, formal_strategies=frozenset({Strategy.TOMORROW, Strategy.D25}),
+    clock, cadence, index, sealing, settlement, market_refresh, *, formal_strategies=frozenset({Strategy.TOMORROW, Strategy.D25}),
 ):
     return SchedulerRuntime(
         RuntimeDependencies(
@@ -335,7 +335,7 @@ def _close_runtime(
             clock=clock,
             calendar=TradingCalendar(),
             cadence=cadence,
-            data=data,
+            market_refresh=market_refresh,
             freezes=Freezes(),
             reviews=SharedReviews(),
             index=index,
@@ -355,7 +355,7 @@ def _close_runtime(
 def test_freeze_point_follows_formal_record_and_preserves_close_recovery(tmp_path, scenario):
     close = datetime(2026, 8, 11, 15, 0, tzinfo=SHANGHAI)
     clock, index = FixedClock(close), UnifiedFreezeIndex()
-    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     tomorrow, d25 = Strategy.TOMORROW, Strategy.D25
     original = CommittedFreezeRecord(FormalScoredFreeze(BuildScoredFreeze(d25)), close, "scheduled")
@@ -373,9 +373,9 @@ def test_freeze_point_follows_formal_record_and_preserves_close_recovery(tmp_pat
         )
         for strategy in (tomorrow, d25)
     ))
-    settlement, data = Settlement(), DataRefresh()
+    settlement, market_refresh = Settlement(), DataRefresh()
     runtime = _close_runtime(
-        clock, CadenceFixture(close - timedelta(seconds=1)), index, sealing, settlement, data,
+        clock, CadenceFixture(close - timedelta(seconds=1)), index, sealing, settlement, market_refresh,
         formal_strategies=frozenset({d25} if scenario == "shadow" else {tomorrow, d25}),
     )
     key = SchedulePointKey(close.date().isoformat(), SchedulePoint.AFTERNOON_FREEZE, tomorrow.value)
@@ -414,7 +414,7 @@ def test_freeze_point_follows_formal_record_and_preserves_close_recovery(tmp_pat
                 runtime.submit_due(clock.current)
                 assert runtime.wait_idle(WAIT_IDLE_SECONDS)
                 assert settlement.calls == [clock.current]
-                assert not any(req.strategy is tomorrow and req.phase == "close_fallback" for req in data.requests)
+                assert not any(req.strategy is tomorrow and req.phase == "close_fallback" for req in market_refresh.requests)
     finally:
         assert runtime.stop(ShutdownDeadline.start(2)).completed
 
@@ -431,9 +431,9 @@ def test_after_close_start_settles_with_shadow_head(has_shadow_snapshot):
         versions = (*source.input_versions, ("execution_mode", "shadow"), ("production_authority", "false"))
         shadow = replace(source, items=(), input_versions=versions)
         assert index.publish(shadow, expected_version=None).accepted
-    data, settlement, sealing = DataRefresh(), Settlement(), Sealing(index)
+    market_refresh, settlement, sealing = DataRefresh(), Settlement(), Sealing(index)
     runtime = _close_runtime(
-        clock, CadenceFixture(at), index, sealing, settlement, data,
+        clock, CadenceFixture(at), index, sealing, settlement, market_refresh,
         formal_strategies=frozenset({tomorrow, d25} if has_shadow_snapshot else {d25}),
     )
     runtime.start()
@@ -444,7 +444,7 @@ def test_after_close_start_settles_with_shadow_head(has_shadow_snapshot):
             clock.current += timedelta(seconds=10)
         assert len(settlement.calls) == 1
         assert not sealing.close_fallback_calls
-        assert not any(req.strategy is tomorrow and req.phase == "close_fallback" for req in data.requests)
+        assert not any(req.strategy is tomorrow and req.phase == "close_fallback" for req in market_refresh.requests)
         assert index.snapshot(tomorrow).formal is None
         assert index.snapshot(d25).formal == formal
     finally:
@@ -455,7 +455,7 @@ def test_after_close_start_settles_with_shadow_head(has_shadow_snapshot):
 def test_close_settlement_waits_for_benchmark_independently_of_due_targets(tmp_path, application_feature_factory, existing):
     at = datetime(2026, 8, 11, 15, 10, tzinfo=SHANGHAI)
     clock, index = FixedClock(at), UnifiedFreezeIndex()
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=policy)
     records.initialize()
     evidence = SQLiteOutcomeEvidenceIndex(tmp_path, records, sqlite_policy=policy)

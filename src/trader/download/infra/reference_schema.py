@@ -1,8 +1,8 @@
 """Versioned securities, ST evidence and atomic reference publications."""
 
-from trader.infra.sqlite_connection import SqliteSchema
+from trader.infra.sqlite_connection import SQLiteSchema
 
-REFERENCE_SCHEMA = SqliteSchema(
+REFERENCE_SCHEMA = SQLiteSchema(
     (
         """CREATE TABLE security(
             security_id BLOB PRIMARY KEY CHECK(length(security_id)=32),

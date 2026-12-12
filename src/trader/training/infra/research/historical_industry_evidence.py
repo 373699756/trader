@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 from datetime import date
 from pathlib import Path
@@ -32,7 +32,7 @@ def AuditPublishedHistoricalIndustryFacts(
     history_root: Path,
     *,
     required_sample_codes: int = 300,
-    tushare_access_points: int = 0, sqlite_policy: SqliteIoPolicy,
+    tushare_access_points: int = 0, sqlite_policy: SQLiteIoPolicy,
 ) -> HistoricalIndustryDatasetReport:
     """Audit the immutable published snapshot without changing its partitions."""
 

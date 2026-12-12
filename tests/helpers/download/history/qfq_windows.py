@@ -1,5 +1,5 @@
 from __future__ import annotations
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 import hashlib
 import re
 from dataclasses import dataclass, field
@@ -83,8 +83,8 @@ class Supplier:
 
 def QfqUpdater(tmp_path: Path, supplier: Supplier) -> UpdateQfqWindows:
     return UpdateQfqWindows(
-        SQLiteQfqWindowCache((tmp_path) / "daily_window.sqlite3", "v2", sqlite_policy=SqlitePolicyFixture()),
-        SQLiteQfqWindowCache((tmp_path) / "daily_window.sqlite3", "v3", sqlite_policy=SqlitePolicyFixture()),
+        SQLiteQfqWindowCache((tmp_path) / "daily_window.sqlite3", "v2", sqlite_policy=SQLitePolicyFixture()),
+        SQLiteQfqWindowCache((tmp_path) / "daily_window.sqlite3", "v3", sqlite_policy=SQLitePolicyFixture()),
         supplier,
         lambda: False,
         lambda _message: None,

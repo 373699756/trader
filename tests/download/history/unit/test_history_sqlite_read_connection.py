@@ -1,6 +1,6 @@
 """A transient SQLite lock cannot abort a resumable history download."""
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import sqlite3
 
@@ -9,7 +9,7 @@ import pytest
 from trader.download.infra import history_sqlite_read_connection
 from trader.download.infra.history_sync_failure import HistoryFailureDetail
 from trader.infra import sqlite_connection
-from trader.infra.sqlite_connection import SqliteSession
+from trader.infra.sqlite_connection import SQLiteSession
 
 
 def test_read_ahead_is_read_only_and_cancellable_between_bounded_chunks(tmp_path):
@@ -40,7 +40,7 @@ def test_read_budget_interrupts_sqlite_before_first_row_and_removes_callback(tmp
         if calls >= 3:
             raise RuntimeError("history_preload_deadline")
 
-    with SqliteSession(tmp_path / "bounded.sqlite3") as connection:
+    with SQLiteSession(tmp_path / "bounded.sqlite3") as connection:
         with pytest.raises(RuntimeError, match="history_preload_deadline") as failure:
             with history_sqlite_read_connection.WatchHistoryRead(connection, deadline):
                 connection.run(
@@ -88,14 +88,14 @@ def test_month_reader_retries_only_lock_contention_and_closes_failed_handle(tmp_
     monkeypatch.setattr(history_sqlite_read_connection.time, "sleep", lambda seconds: None)
     if code != sqlite3.SQLITE_IOERR:
         connection = history_sqlite_read_connection.OpenHistoryPriceReader(
-            tmp_path / "month.sqlite3", statement_trace=None, mmap_bytes=0, activity=None, sqlite_policy=SqlitePolicyFixture()
+            tmp_path / "month.sqlite3", statement_trace=None, mmap_bytes=0, activity=None, sqlite_policy=SQLitePolicyFixture()
         )
         connection.close()
         assert opened[1].closed
     else:
         with pytest.raises(sqlite3.OperationalError) as failure:
             history_sqlite_read_connection.OpenHistoryPriceReader(
-                tmp_path / "month.sqlite3", statement_trace=None, mmap_bytes=0, activity=None, sqlite_policy=SqlitePolicyFixture()
+                tmp_path / "month.sqlite3", statement_trace=None, mmap_bytes=0, activity=None, sqlite_policy=SQLitePolicyFixture()
             )
         assert "SQLITE_IOERR" in HistoryFailureDetail(failure.value)
     assert len(opened) == attempts

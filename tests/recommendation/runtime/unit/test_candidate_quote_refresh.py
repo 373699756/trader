@@ -39,9 +39,9 @@ def test_refresh_outcome_is_versioned_and_identical_candidate_data_does_not_chan
         freeze_build=FreezeDependencies(),
     )
 
-    market = adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
-    first = adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at))
-    second = adapter.data.refresh_task(
+    market = adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
+    first = adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at))
+    second = adapter.market_inputs.refresh_task(
         PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at + timedelta(seconds=1))
     )
 
@@ -84,15 +84,15 @@ def test_invalid_candidate_refresh_cannot_replace_the_previous_valid_projection(
     )
     request = CycleRequestFixture(observed_at, strategy=strategy, phase=phase)
     PrimeScoringCache(adapter, observed_at)
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
     previous = adapter.freezes.build_local(request)
     assert previous is not None
     previous_projection = adapter.freezes.projection(previous.version)
 
     market._features = (replace(feature, quote=replace(feature.quote, price=None)),)
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at))
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at))
     updated_request = replace(request, input_version=request.input_version + ":invalid")
-    adapter.data.refresh(updated_request)
+    adapter.market_inputs.refresh(updated_request)
 
     with pytest.raises(FreezeUnavailableError, match="transient_invalid_empty"):
         adapter.freezes.build_local(updated_request)
@@ -102,7 +102,7 @@ def test_invalid_candidate_refresh_cannot_replace_the_previous_valid_projection(
     draft = drafts.snapshot(strategy)
     assert draft is not None
     assert adapter.freezes.projection(draft.version) is None
-    status = next(item for item in adapter.data.input_quality_status() if item.strategy is strategy)
+    status = next(item for item in adapter.market_inputs.input_quality_status() if item.strategy is strategy)
     assert not status.publishable
     assert status.status == "transient_invalid_empty"
 
@@ -120,13 +120,13 @@ def test_invalid_market_input_does_not_block_another_eligible_stock(application_
     )
     request = CycleRequestFixture(observed_at, strategy=strategy, phase="afternoon")
     PrimeScoringCache(adapter, observed_at)
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
 
     result = adapter.freezes.build_local(request)
 
     assert result is not None
     assert {item.code for item in result.items} == {"600001"}
-    status = next(item for item in adapter.data.input_quality_status() if item.strategy is strategy)
+    status = next(item for item in adapter.market_inputs.input_quality_status() if item.strategy is strategy)
     assert status.publishable
     assert status.candidate_scored_count == 1
     assert status.population_rejected_count == 0
@@ -221,11 +221,11 @@ def test_qualification_precedes_one_complete_quote_request_without_refill(
         freeze_build=FreezeDependencies(now=lambda: observed_at),
     )
 
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at))
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at))
 
     assert market.candidate_requests == [("600002", "600003")]
-    statuses = {item.strategy: item for item in adapter.data.input_quality_status()}
+    statuses = {item.strategy: item for item in adapter.market_inputs.input_quality_status()}
     assert all(item.pipeline.stage("market_features").pending_count == 2 for item in statuses.values())
 
 
@@ -261,13 +261,13 @@ def test_all_121_inputs_are_requested_once_even_when_first_quote_fails(
         freeze_build=FreezeDependencies(now=lambda: observed_at),
     )
 
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at))
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at))
 
     assert market.candidate_requests == [tuple(f"600{index:03d}" for index in range(121))]
     assert len(tuple(code for wave in market.candidate_requests for code in wave)) == 121
     assert len(set(code for wave in market.candidate_requests for code in wave)) == 121
-    assert adapter.data._strategy_requested_codes[Strategy.TOMORROW] == tuple(f"600{index:03d}" for index in range(121))
+    assert adapter.market_inputs._strategy_requested_codes[Strategy.TOMORROW] == tuple(f"600{index:03d}" for index in range(121))
 
 
 def test_candidate_refresh_retains_unrequested_history_pending_reasons(application_feature_factory) -> None:
@@ -279,10 +279,10 @@ def test_candidate_refresh_retains_unrequested_history_pending_reasons(applicati
         config_version="test-config",
         freeze_build=FreezeDependencies(now=lambda: observed_at),
     )
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at))
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at))
 
-    for status in adapter.data.input_quality_status():
+    for status in adapter.market_inputs.input_quality_status():
         stage = next(item for item in status.stage_snapshots if item.stage.value == "market_features")
         assert stage.input_count == 2
         assert stage.output_count == 1
@@ -326,12 +326,12 @@ def test_deadline_stops_refresh_and_preserves_the_last_complete_candidate_batch(
         config_version="test-config",
         freeze_build=FreezeDependencies(now=lambda: current_time[0]),
     )
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
-    first = adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at))
-    first_codes = adapter.data._strategy_requested_codes[Strategy.TOMORROW]
-    first_features = adapter.data._strategy_candidate_features[Strategy.TOMORROW]
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
+    first = adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at))
+    first_codes = adapter.market_inputs._strategy_requested_codes[Strategy.TOMORROW]
+    first_features = adapter.market_inputs._strategy_candidate_features[Strategy.TOMORROW]
 
-    second = adapter.data.refresh_task(
+    second = adapter.market_inputs.refresh_task(
         PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at + timedelta(seconds=1))
     )
 
@@ -339,8 +339,8 @@ def test_deadline_stops_refresh_and_preserves_the_last_complete_candidate_batch(
     assert second.used_fallback is True
     assert second.data_version == first.data_version
     assert market.candidate_quote_refresh_count == 2
-    assert adapter.data._strategy_requested_codes[Strategy.TOMORROW] == first_codes
-    assert adapter.data._strategy_candidate_features[Strategy.TOMORROW] == first_features
+    assert adapter.market_inputs._strategy_requested_codes[Strategy.TOMORROW] == first_codes
+    assert adapter.market_inputs._strategy_candidate_features[Strategy.TOMORROW] == first_features
 
 
 def test_candidate_quote_exhaustion_is_reported_as_transient_empty(
@@ -370,15 +370,15 @@ def test_candidate_quote_exhaustion_is_reported_as_transient_empty(
         config_version="test-config",
         freeze_build=FreezeDependencies(),
     )
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at))
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at))
     request = CycleRequestFixture(observed_at, phase="morning")
 
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
 
     with pytest.raises(FreezeUnavailableError, match="not_ready"):
         adapter.freezes.build_local(request)
-    status = next(item for item in adapter.data.input_quality_status() if item.strategy is Strategy.TOMORROW)
+    status = next(item for item in adapter.market_inputs.input_quality_status() if item.strategy is Strategy.TOMORROW)
     assert status.status == "not_ready"
     assert status.publishable is False
 
@@ -433,11 +433,11 @@ def test_unrequested_vendor_candidate_is_discarded_before_scoring(
     request = CycleRequestFixture(observed_at, phase="morning")
 
     PrimeScoringCache(adapter, observed_at)
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
     built = adapter.freezes.build_local(request)
 
     assert built is not None
-    batch = adapter.data._batches[(Strategy.TOMORROW, request.input_version)]
+    batch = adapter.market_inputs._batches[(Strategy.TOMORROW, request.input_version)]
     assert tuple(feature.quote.code for feature in batch.candidate_features) == ("600001",)
     assert all(item.code != "600999" for item in built.items)
 
@@ -512,11 +512,11 @@ def test_stale_candidate_quote_stays_pending_without_a_replacement(
         freeze_build=FreezeDependencies(now=lambda: observed_at),
     )
 
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at))
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at))
 
     assert market.candidate_requests == [("600002", "600003", "600004")]
-    assert adapter.data._strategy_requested_codes[Strategy.TOMORROW] == ("600002", "600003", "600004")
+    assert adapter.market_inputs._strategy_requested_codes[Strategy.TOMORROW] == ("600002", "600003", "600004")
 
 
 def test_two_strategy_candidate_windows_share_deduplicated_quote_io(
@@ -577,14 +577,14 @@ def test_two_strategy_candidate_windows_share_deduplicated_quote_io(
         CycleRequestFixture(observed_at, strategy=strategy, phase="morning_main") for strategy in (Strategy.TOMORROW, Strategy.D25)
     )
     for request in requests:
-        adapter.data.refresh(request)
+        adapter.market_inputs.refresh(request)
 
     assert set(market.candidate_requests[0]) == {"600001", "600002"}
     requested_by_strategy = {code for request in market.candidate_reads for code in request[0]}
     assert requested_by_strategy == {"600001", "600002"}
     assert any(codes == ("600001", "600002") for codes, _tail, _research in market.candidate_reads)
     batches = {
-        request.strategy: adapter.data._batches[(request.strategy, request.input_version)] for request in requests
+        request.strategy: adapter.market_inputs._batches[(request.strategy, request.input_version)] for request in requests
     }
     assert batches[Strategy.TOMORROW].requested_codes == ("600001", "600002")
     assert batches[Strategy.D25].requested_codes == ("600001", "600002")
@@ -600,7 +600,7 @@ def test_candidate_refresh_rejects_results_from_a_superseded_observed_population
 
     class SupersedingMarket(MarketFixture):
         def refresh_candidate_quotes(self, codes, observed_at, **kwargs):
-            adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at + timedelta(seconds=1)))
+            adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at + timedelta(seconds=1)))
             return super().refresh_candidate_quotes(codes, observed_at, **kwargs)
 
     adapter = BuildCycleFixture(
@@ -608,11 +608,11 @@ def test_candidate_refresh_rejects_results_from_a_superseded_observed_population
         config_version="test-config",
         freeze_build=FreezeDependencies(now=lambda: observed_at),
     )
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, observed_at))
     with pytest.raises(DataRefreshUnavailableError, match="candidate_population_superseded"):
-        adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at))
-    assert all(item.primary_blocker == "candidate_quotes_pending" for item in adapter.data.input_quality_status())
+        adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.CANDIDATE_QUOTES, observed_at))
+    assert all(item.primary_blocker == "candidate_quotes_pending" for item in adapter.market_inputs.input_quality_status())
     assert all(
         item.stage_snapshots[4].as_of == observed_at + timedelta(seconds=1)
-        for item in adapter.data.input_quality_status()
+        for item in adapter.market_inputs.input_quality_status()
     )

@@ -15,7 +15,7 @@ from trader.download.domain.company_field_results import CompanyFieldConclusion,
 from trader.download.domain.company_field_source import BuildCompanyFieldEvidence
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
 from trader.download.infra.company_facts_index import CompanyInputReceipt
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 
 
@@ -51,7 +51,7 @@ def IsCompanyAnnualFieldEvidence(
             and f"{measurement.reference_report_date.year}年" in "".join(proof.quote.split()))
 
 
-def _source_rows(collected: SqliteConnection, facts: CompanyFacts, event: CompanyPositiveEvent) -> tuple[_AnnualSource, ...]:
+def _source_rows(collected: SQLiteConnection, facts: CompanyFacts, event: CompanyPositiveEvent) -> tuple[_AnnualSource, ...]:
     measurement = event.measurements
     if not isinstance(measurement, ContractMeasurements) or measurement.reference_report_date is None:
         return ()
@@ -82,8 +82,8 @@ def _policy(event: CompanyPositiveEvent, item: CompanyFieldConclusion, rows: Seq
 
 
 def CanReuseCompanyAnnualFieldResults(
-    collected: SqliteConnection,
-    formal: SqliteConnection,
+    collected: SQLiteConnection,
+    formal: SQLiteConnection,
     facts: CompanyFacts,
     event: CompanyPositiveEvent,
     item: CompanyFieldConclusion,
@@ -108,8 +108,8 @@ def CanReuseCompanyAnnualFieldResults(
 
 
 def PrepareCompanyAnnualFieldResults(
-    collected: SqliteConnection,
-    formal: SqliteConnection,
+    collected: SQLiteConnection,
+    formal: SQLiteConnection,
     facts: CompanyFacts,
     results: Sequence[CompanyFieldConclusion],
     documents: Sequence[CompanyDocument],

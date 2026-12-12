@@ -37,7 +37,7 @@ def BuildUtilityScorer(
     )
 
 
-def profile_for(
+def BuildTestProfile(
     predictor,  # noqa: ANN001 - structural test double
     strategy: Strategy = Strategy.TOMORROW,
 ) -> LoadedScoringProfile:

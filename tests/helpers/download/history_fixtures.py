@@ -1,6 +1,6 @@
 """Explicit reference publication before isolated history synchronization fixtures."""
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time
@@ -40,7 +40,7 @@ class PublishedHistorySupplier:
                 datetime.combine(checked_on, time(20), ZoneInfo("Asia/Shanghai")),
                 (*open_dates, checked_on) if checked_on > open_dates[-1] else open_dates,
             )
-        SQLiteReferenceIndex(self.reference_path, sqlite_policy=SqlitePolicyFixture()).publish(reference, reference.st_evidence)
+        SQLiteReferenceIndex(self.reference_path, sqlite_policy=SQLitePolicyFixture()).publish(reference, reference.st_evidence)
         return replace(context, reference_id=reference.identity)
 
     def fetch_tencent_window(self, security, dates):
@@ -67,5 +67,5 @@ def RunHistoryFixture(configuration, supplier, **options):
         PublishedHistorySupplier(supplier, configuration.reference_root / "company_st.sqlite3"),
         **options,
         resources=resources,
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
     )

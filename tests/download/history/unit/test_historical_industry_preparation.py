@@ -17,17 +17,17 @@ from tests.helpers.download.history.industry_evidence import (
 from tests.helpers.download.history.history_supplier_router import Baseline, Prices, PrepareHistoryReference
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture
 from tests.helpers.download.history_fixtures import RunHistoryFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.historical_industry import BuildHistoricalIndustryPreparation
 from trader.download.infra.history_industry_preparation import PrepareHistoricalIndustries
 from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
 from trader.download.infra.history_supplier_router import HistorySupplierRouter
 from trader.download.infra.industry_query_index import IndustrySourceDocument, SQLiteIndustryQueryIndex
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 def _index(root):
-    return SQLiteIndustryQueryIndex(root / "industry.sqlite3", "cninfo_industry_queries", sqlite_policy=SqlitePolicyFixture())
+    return SQLiteIndustryQueryIndex(root / "industry.sqlite3", "cninfo_industry_queries", sqlite_policy=SQLitePolicyFixture())
 
 
 def _build(evidence, *, universe=(INDUSTRY_SECURITY,), calendar=INDUSTRY_DATES):
@@ -119,7 +119,7 @@ def test_same_official_source_bound_updates_keep_one_projection_and_original_rec
     assert index.import_evidence((extended,)) == 1
     assert index.read_evidence_window(INDUSTRY_DATES[0], INDUSTRY_DATES[-1], INDUSTRY_RECEIVED_AT) == (extended,)
     assert index.read_source_document(original.request_key, INDUSTRY_RECEIVED_AT) == original
-    with SqliteSession(index.path) as connection:
+    with SQLiteSession(index.path) as connection:
         assert connection.run("SELECT count(*) FROM official_industry_evidence").require_one()[0] == 1
 
 
@@ -136,7 +136,7 @@ def test_previous_different_original_survives_repeated_revised_content_and_obser
     assert index.read_previous_source_document(key, INDUSTRY_RECEIVED_AT, differing_from=original.content_hash) == repeated
     assert index.read_previous_source_document(key, original.received_at, differing_from=original.content_hash) is None
     assert index.read_previous_source_document(key, original.received_at, differing_from=revised.content_hash) == original
-    with SqliteSession(index.path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(index.path) as connection, SQLiteTransaction(connection):
         connection.run(
             "UPDATE industry_source_document SET receipt_hash=? WHERE request_key=? AND content_hash=?",
             (b"x" * 32, key, bytes.fromhex(original.content_hash)),
@@ -158,7 +158,7 @@ def test_reclassification_conflict_rolls_back_every_projection_in_the_batch(tmp_
 def test_projection_payload_tampering_is_rejected_without_repair(tmp_path):
     index = _index(tmp_path)
     index.import_evidence((IndustryEvidence(),))
-    with SqliteSession(index.path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(index.path) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE official_industry_evidence SET code='600002'")
     with pytest.raises(ValueError, match="industry_evidence_hash_conflict"):
         index.read_evidence_window(INDUSTRY_DATES[0], INDUSTRY_DATES[-1], INDUSTRY_RECEIVED_AT)
@@ -261,9 +261,9 @@ def test_independent_industry_evidence_does_not_republish_price_history(tmp_path
         clock=lambda: observed,
     )
     assert first.published
-    control = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    control = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
     before = control.load_published_state().snapshot
-    reader = HistorySnapshotReader(root, sqlite_policy=SqlitePolicyFixture())
+    reader = HistorySnapshotReader(root, sqlite_policy=SQLitePolicyFixture())
     old_rows = reader.read_day(INDUSTRY_DATES[-1], before)
     assert reader.reference_index(before).reference.industry_intervals == ()
     index = _index(tmp_path / "official")

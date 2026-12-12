@@ -8,9 +8,9 @@ from trader.training.infra.research.terminal_holdout_reports import (
 )
 
 
-class TomorrowPointInTimeHoldoutReportIndex(TerminalHoldoutReportIndex):
+class TomorrowHoldoutReportIndex(TerminalHoldoutReportIndex):
     def __init__(self, root: Path):
         super().__init__(root, strategy="tomorrow")
 
 
-__all__ = ["TomorrowPointInTimeHoldoutReportIndex", "TerminalHoldoutReportConflictError"]
+__all__ = ["TomorrowHoldoutReportIndex", "TerminalHoldoutReportConflictError"]

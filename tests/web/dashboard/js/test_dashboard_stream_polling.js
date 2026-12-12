@@ -21,7 +21,7 @@ test("断线轮询在运行状态降级时继续读取当前榜单", async () =>
   let readStatus = async () => null;
   const controller = window.TraderDashboardStream.create({
     state,
-    els: { streamStatus: {} },
+    dom: { streamStatus: {} },
     loadStatus: () => readStatus(),
     loadRecommendations: (source) => loads.push(source),
     requestRecommendationResync() {},

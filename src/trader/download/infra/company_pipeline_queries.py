@@ -15,7 +15,7 @@ from trader.download.domain.company_evidence import (
 from trader.download.domain.company_unlock_notice import IsCompanyUnlockListingNotice, IsCompanyUnlockListingRevision
 import hashlib
 from pathlib import Path
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 def _work_policy() -> str:
     domain = Path(__file__).resolve().parents[1] / "domain"
@@ -27,7 +27,7 @@ def _requires_document(title: str) -> bool:
     return CompanyDocumentNeedsReview(title) or IsCompanyUnlockListingNotice(title) or IsCompanyUnlockListingRevision(title)
 
 
-def PrepareCompanyPipelineQueries(connection: SqliteConnection) -> None:
+def PrepareCompanyPipelineQueries(connection: SQLiteConnection) -> None:
     connection.run(
         "INSERT OR IGNORE INTO disclosure_query_contracts SELECT market,start_date,end_date,'',30,'all_announcements' FROM partitions"
     )
@@ -54,7 +54,7 @@ def PrepareCompanyPipelineQueries(connection: SqliteConnection) -> None:
     connection.run("INSERT OR REPLACE INTO company_work_policy VALUES(1,?)", (work_policy,))
 
 
-def CheckDisclosureQueryContract(connection: SqliteConnection, partition: DisclosurePartition) -> None:
+def CheckDisclosureQueryContract(connection: SQLiteConnection, partition: DisclosurePartition) -> None:
     key = (partition.market, str(partition.start), str(partition.end), partition.query.key if partition.query else "")
     if partition.page_size != 30 or partition.filter_identity != "all_announcements":
         raise ValueError("company_query_contract_unverified")
@@ -70,11 +70,11 @@ def CheckDisclosureQueryContract(connection: SqliteConnection, partition: Disclo
     )
 
 
-def MarkCompanyDirty(connection: SqliteConnection, codes: Sequence[str]) -> None:
+def MarkCompanyDirty(connection: SQLiteConnection, codes: Sequence[str]) -> None:
     connection.run_many("INSERT OR IGNORE INTO company_dirty_codes VALUES(?)", ((code,) for code in codes))
 
 
-def ReleaseCompletedCompanyQueryRows(connection: SqliteConnection) -> None:
+def ReleaseCompletedCompanyQueryRows(connection: SQLiteConnection) -> None:
     """Completed parent coverage owns the proof; only pending ranges need page members."""
     for table in ("partition_rows", "disclosure_query_rows"):
         connection.run(
@@ -83,7 +83,7 @@ def ReleaseCompletedCompanyQueryRows(connection: SqliteConnection) -> None:
         )
 
 
-def ReleaseUnusedCompanyDisclosures(connection: SqliteConnection, referenced: tuple[tuple[str, str], ...]) -> None:
+def ReleaseUnusedCompanyDisclosures(connection: SQLiteConnection, referenced: tuple[tuple[str, str], ...]) -> None:
     """Release irrelevant directory rows, preserving formal evidence and pending page proofs."""
     connection.run(
         "CREATE TEMP TABLE retained_evidence(source TEXT,source_key TEXT,PRIMARY KEY(source,source_key)) WITHOUT ROWID"
@@ -99,7 +99,7 @@ def ReleaseUnusedCompanyDisclosures(connection: SqliteConnection, referenced: tu
     )
 
 
-def MarkCompanyMarketDirty(connection: SqliteConnection, market: Market) -> None:
+def MarkCompanyMarketDirty(connection: SQLiteConnection, market: Market) -> None:
     MarkCompanyDirty(
         connection,
         tuple(
@@ -110,7 +110,7 @@ def MarkCompanyMarketDirty(connection: SqliteConnection, market: Market) -> None
     )
 
 
-def IndexCompanyDocument(connection: SqliteConnection, rows: Sequence[Disclosure]) -> None:
+def IndexCompanyDocument(connection: SQLiteConnection, rows: Sequence[Disclosure]) -> None:
     connection.run_many(
         "INSERT OR IGNORE INTO company_document_exclusions SELECT id,'subject_outside_scope' "
         "FROM disclosures WHERE source=? AND source_key=?",
@@ -143,7 +143,7 @@ def IndexCompanyDocument(connection: SqliteConnection, rows: Sequence[Disclosure
     )
 
 
-def ReplaceCompanyMaterialPopulation(connection: SqliteConnection, codes: tuple[str, ...]) -> None:
+def ReplaceCompanyMaterialPopulation(connection: SQLiteConnection, codes: tuple[str, ...]) -> None:
     if tuple(row[0] for row in connection.run("SELECT code FROM company_population ORDER BY code")) == codes:
         return
     connection.run("DELETE FROM company_population")

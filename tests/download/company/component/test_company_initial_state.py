@@ -8,14 +8,14 @@ import pytest
 from tests.helpers.download.company import company_evidence as fixtures
 from trader.download.domain.company_events import CompanyDataState
 from trader.download.domain.company_evidence import CompanyListing, Disclosure, DisclosurePage, DisclosurePartition
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from tests.helpers.download.company_resources import CompanyResearchFixture, CompanyDocumentFilesFixture as CompanyDocumentFiles, SQLiteCompanyEvidenceReaderFixture as SQLiteCompanyEvidenceReader
 
 _AT = datetime(2026, 10, 27, 10, tzinfo=ZoneInfo("Asia/Shanghai"))
 
 
 def _coverage(index, start):
-    with SqliteSession(index.path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(index.path) as connection, SQLiteTransaction(connection):
         connection.run(
             "INSERT OR REPLACE INTO coverage VALUES('sse',?,?,?)",
             (start.isoformat(), _AT.date().isoformat(), _AT.isoformat()),
@@ -26,7 +26,7 @@ def _old_document(index, body):
     old = _AT - timedelta(days=400)
     partition = DisclosurePartition("sse", old.date(), old.date())
     document = Disclosure("cninfo", "old-case", ("600001",), "收到立案告知书", old, "https://example.test/old", "a" * 64)
-    with SqliteSession(index.path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(index.path) as connection, SQLiteTransaction(connection):
         connection.run("INSERT INTO partitions(market,start_date,end_date) VALUES('sse',?,?)", (str(old.date()), str(old.date())))
     index.commit_page(partition, DisclosurePage((document,), 1, False), _AT)
     if body is not None:
@@ -115,7 +115,7 @@ def test_old_extraction_identity_cannot_be_silently_loaded_under_new_rules(tmp_p
     )
     index.initialize()
     index.publish(("600001",), _AT)
-    with SqliteSession(index.facts_path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(index.facts_path) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE company_publication SET extraction_hash=?", (b"0" * 32,))
     index._facts.publish_file()
     with pytest.raises(ValueError, match="company_publication_identity_mismatch"):

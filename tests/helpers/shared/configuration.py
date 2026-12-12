@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
@@ -14,6 +14,6 @@ def RuntimeSettingsFixture() -> RuntimeSettings:
     return LoadRuntimeSettings(PROJECT_ROOT / "config/runtime.json")
 
 
-def SqlitePolicyFixture(settings: RuntimeSettings | None = None) -> SqliteIoPolicy:
+def SQLitePolicyFixture(settings: RuntimeSettings | None = None) -> SQLiteIoPolicy:
     effective = settings if settings is not None else RuntimeSettingsFixture()
     return effective.sqlite_policy.hdd

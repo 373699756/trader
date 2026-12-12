@@ -76,16 +76,16 @@
       .filter((group) => group.codes.length > 0);
   }
 
-  function renderBar(els, state, payload) {
-    if (!els.longSidebar) return;
+  function renderBar(dom, state, payload) {
+    if (!dom.longSidebar) return;
     const isLong = payload && payload.strategy === "long";
-    els.longSidebar.hidden = !isLong;
-    if (els.longStockHeader) els.longStockHeader.hidden = !isLong;
+    dom.longSidebar.hidden = !isLong;
+    if (dom.longStockHeader) dom.longStockHeader.hidden = !isLong;
     if (!isLong) return;
     const scope = categories.includes(state.longScope) ? state.longScope : "chokepoint";
     state.longScope = scope;
-    if (els.longTitle) els.longTitle.textContent = scopeLabel(scope);
-    els.longScopeTabs.querySelectorAll("button[data-scope]").forEach((button) => {
+    if (dom.longTitle) dom.longTitle.textContent = scopeLabel(scope);
+    dom.longScopeTabs.querySelectorAll("button[data-scope]").forEach((button) => {
       const isSelected = button.dataset.scope === scope;
       button.classList.toggle("is-active", isSelected);
       button.setAttribute("aria-selected", isSelected ? "true" : "false");
@@ -97,12 +97,12 @@
       const namedGroup = scopedGroups.find((group) => group.name === state.longGroup);
       state.longGroup = namedGroup ? namedGroup.key : state.longGroup;
     }
-    els.longIndustryTabs.innerHTML = scopedGroups
+    dom.longIndustryTabs.innerHTML = scopedGroups
       .map((group) => industryButton(group, state.longGroup, payload.items))
       .join("");
-    if (els.longMeta) els.longMeta.textContent = `${scopedGroups.length} 个分组`;
+    if (dom.longMeta) dom.longMeta.textContent = `${scopedGroups.length} 个分组`;
     const selectedGroup = scopedGroups.find((group) => group.key === state.longGroup);
-    if (els.longStockContext) els.longStockContext.textContent = selectedGroup ? selectedGroup.name : scopeLabel(scope);
+    if (dom.longStockContext) dom.longStockContext.textContent = selectedGroup ? selectedGroup.name : scopeLabel(scope);
   }
 
   function groupAveragePct(group, items) {

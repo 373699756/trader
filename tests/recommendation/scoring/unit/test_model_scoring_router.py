@@ -5,7 +5,7 @@ from datetime import timedelta
 
 import pytest
 
-from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, profile_for
+from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, BuildTestProfile
 from tests.helpers.recommendation.scoring.tomorrow_production_model import NOW, _COST_POLICY
 from trader.recommendation.application.pipeline.local_score.model_router import ModelScoringRouter
 from trader.recommendation.application.pipeline.local_score.model_scoring import SharedModelFeatureCache
@@ -166,7 +166,7 @@ def test_model_inputs_match_training_population_before_industry_prediction_filte
         for code in modeled_codes
     }
     assert tuple(expected[code][residual_position] for code in modeled_codes) == pytest.approx((-0.01, 0.01))
-    service = BuildUtilityScorer(profile_for(predictor, strategy), strategy, cost_policy=_COST_POLICY)
+    service = BuildUtilityScorer(BuildTestProfile(predictor, strategy), strategy, cost_policy=_COST_POLICY)
     router = ModelScoringRouter(profile.profile_id, {strategy: service})
     batch = router.score(strategy, tuple(population), context=ModelScoringContext(population_features=tuple(population)))
     assert batch is not None
@@ -196,7 +196,7 @@ def test_unverified_history_price_basis_never_reaches_any_industry_predictor(
         replace(feature, model_history_quality=ModelHistoryQuality("history_price_basis_unavailable"))
         for feature in population
     )
-    service = BuildUtilityScorer(profile_for(predictor, strategy), strategy, cost_policy=_COST_POLICY)
+    service = BuildUtilityScorer(BuildTestProfile(predictor, strategy), strategy, cost_policy=_COST_POLICY)
     assert all(not service.is_input_eligible(feature) for feature in blocked)
     batch = service.score(blocked, context=ModelScoringContext(population_features=blocked))
     assert predictor.inputs == () and batch.predictions == ()
@@ -224,7 +224,7 @@ def test_invalid_reference_peers_do_not_enter_the_v5_training_residual_populatio
     contract = profile.head_for_strategy(strategy)
     auxiliary_count = len(contract.feature_manifest.names) - 360
     predictor = _InputRecordingPredictor("v5", contract.feature_manifest.names[:auxiliary_count])
-    service = BuildUtilityScorer(profile_for(predictor, strategy), strategy, cost_policy=_COST_POLICY)
+    service = BuildUtilityScorer(BuildTestProfile(predictor, strategy), strategy, cost_policy=_COST_POLICY)
     batch = service.score((*population[:2], *reference), context=ModelScoringContext(population_features=(*population[:2], *reference)))
     expected = {sample.code: sample for sample in _finalize_sample_day(pending[:2], profile)}
     assert {item.code for item in predictor.inputs} == {feature.quote.code for feature in population[:2]}
@@ -250,7 +250,7 @@ def test_v5_model_coverage_and_head_replacement_do_not_change_shared_population_
         predictor.industry_ids = industries
         predictor.model_hash = ("a" if strategy is Strategy.TOMORROW else "b") * 64
         service = BuildUtilityScorer(
-            profile_for(predictor, strategy), strategy, cost_policy=_COST_POLICY, shared_features=shared,
+            BuildTestProfile(predictor, strategy), strategy, cost_policy=_COST_POLICY, shared_features=shared,
         )
         service.score(population[:2], context=ModelScoringContext(population_features=population))
         assert {item.code for item in predictor.inputs} == {feature.quote.code for feature in population[:2]}
@@ -269,7 +269,7 @@ def test_same_v5_service_invalidates_residual_cache_when_only_unmodeled_referenc
     contract = profile.head_for_strategy(strategy)
     auxiliary_count = len(contract.feature_manifest.names) - 360
     predictor = _InputRecordingPredictor("v5", contract.feature_manifest.names[:auxiliary_count])
-    service = BuildUtilityScorer(profile_for(predictor, strategy), strategy, cost_policy=_COST_POLICY)
+    service = BuildUtilityScorer(BuildTestProfile(predictor, strategy), strategy, cost_policy=_COST_POLICY)
     first = service.score(population[:2], context=ModelScoringContext(
         population_features=population, population_identity="fixed-population-identity",
     ))

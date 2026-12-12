@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import argparse
 import hashlib
@@ -28,14 +28,14 @@ from trader.download.infra.history_snapshot_inspection import LoadPublishedHisto
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
 from trader.bootstrap import ExecuteHistorySync
 from trader.infra.settings.data_paths import DataPaths
-from trader.infra.sqlite_publication import PublishSqliteFile
+from trader.infra.sqlite_publication import PublishSQLiteFile
 from trader.training.infra.history.aligned_training_rows import AlignTrainingRows
 
 from scripts.download.history.history_parquet import ParquetHistoryProjection
 from scripts.download.history.history_write_benchmark import HistoryFixtureSupplier, SyntheticIndustrySnapshot
 
 
-def PrepareTrainingHistory(root: Path, *, size: int, sessions: int, sqlite_policy: SqliteIoPolicy) -> Path:
+def PrepareTrainingHistory(root: Path, *, size: int, sessions: int, sqlite_policy: SQLiteIoPolicy) -> Path:
     days = tuple(date(2024, 1, 1) + timedelta(days=i) for i in range(sessions))
     supplier = HistoryFixtureSupplier(days, size, varying_prices=True, sqlite_policy=sqlite_policy)
     project = TOOL_ROOT
@@ -66,7 +66,7 @@ def PrepareTrainingHistory(root: Path, *, size: int, sessions: int, sqlite_polic
     # A third committed revision is deliberately not published and must be invisible.
     hidden = replace(source, qfq=replace(source.qfq, amount=source.qfq.amount + 9876))
     partition.save_revisions((HistoryRevision(3, "main", hidden, False, "fixture", "fixture"),))
-    PublishSqliteFile(config.history_root / reference.relative_path, sqlite_policy=sqlite_policy)
+    PublishSQLiteFile(config.history_root / reference.relative_path, sqlite_policy=sqlite_policy)
     return Path(config.history_root)
 
 
@@ -87,7 +87,7 @@ def TrainingRowsHash(rows: Iterable[HistoryTrainingRow]) -> tuple[str, int]:
 
 def MeasurePreparation(
     history_root: Path, output: Path, mode: str, *,
-    industry_snapshot: CurrentIndustrySnapshot, sqlite_policy: SqliteIoPolicy,
+    industry_snapshot: CurrentIndustrySnapshot, sqlite_policy: SQLiteIoPolicy,
 ) -> dict[str, object]:
     initial = LoadPublishedHistorySnapshot(history_root, sequence=1, sqlite_policy=sqlite_policy)
     updated = LoadPublishedHistorySnapshot(history_root, sequence=2, sqlite_policy=sqlite_policy)
@@ -136,14 +136,14 @@ def Main() -> int:
     parser.add_argument("--synthetic-industry", action="store_true", help="仅为显式合成量价fixture采用固定金融行业")
     parser.add_argument("--runtime-config", type=Path, default=TOOL_ROOT / "config/runtime.json")
     args = parser.parse_args()
-    from trader.bootstrap import BuildSqlitePolicy, ReadIndustrySnapshot
+    from trader.bootstrap import BuildSQLitePolicy, ReadIndustrySnapshot
     from trader.infra.settings import LoadRuntimeSettings
 
     runtime_config = args.runtime_config.expanduser().resolve()
     performance_config = runtime_config.parent / "performance.json"
     runtime_hash = hashlib.sha256(runtime_config.read_bytes()).hexdigest()
     performance_hash = hashlib.sha256(performance_config.read_bytes()).hexdigest()
-    sqlite_policy = BuildSqlitePolicy(LoadRuntimeSettings(runtime_config))
+    sqlite_policy = BuildSQLitePolicy(LoadRuntimeSettings(runtime_config))
     observed_at = datetime.now(ZoneInfo("Asia/Shanghai"))
     if args.synthetic_industry:
         fixture = LoadPublishedHistorySnapshot(args.history, sequence=1, sqlite_policy=sqlite_policy)

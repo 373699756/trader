@@ -14,7 +14,7 @@ from trader.download.domain.company_evidence import Disclosure, StructuredCompan
 from trader.download.domain.company_events import CompanyDataState
 from trader.download.domain.company_sync import CompanySyncRoundScope
 from trader.download.infra.company_financial_publication import ReadCompanyFinancialIssuerEvidence
-from trader.infra.sqlite_connection import SqliteSession
+from trader.infra.sqlite_connection import SQLiteSession
 
 _BODY = ORIGINAL_REPORT.replace("证券代码：600001", "证券代码：600001  公告编号：2026-012").replace(
     "总资产（元）", "归属于上市公司股东的每股净资产（元/股）  9.00  8.00\n总资产（元）")
@@ -39,7 +39,7 @@ def test_changed_issuer_inputs_get_current_receipts_and_disputed_values_leave_th
         return reader.read(scope.codes)[0]
 
     def trace(financial):
-        with SqliteSession(runtime.material.path) as raw, SqliteSession(runtime.facts.path) as formal:
+        with SQLiteSession(runtime.material.path) as raw, SQLiteSession(runtime.facts.path) as formal:
             return ReadCompanyFinancialIssuerEvidence(raw, formal, financial, cutoff, runtime.facts.extraction_hash)
 
     with transport:
@@ -48,7 +48,7 @@ def test_changed_issuer_inputs_get_current_receipts_and_disputed_values_leave_th
         runtime.material.register_disclosures((original, support))
         runtime.material.commit_document(original, DocumentExtraction(_BODY), AT)
         runtime.material.commit_document(support, DocumentExtraction(_SUPPORT), ADMISSION_CUTOFF)
-        with SqliteSession(runtime.material.path) as raw:
+        with SQLiteSession(runtime.material.path) as raw:
             raw.run("INSERT INTO coverage VALUES ('sse','2026-10-01',?,?)", (cutoff.date().isoformat(), cutoff.isoformat()))
         first = prepare()
         assert first.financial_state is CompanyDataState.COMPLETE
@@ -63,7 +63,7 @@ def test_changed_issuer_inputs_get_current_receipts_and_disputed_values_leave_th
         unchanged = prepare()
         assert unchanged.financial == first.financial and unchanged.financial_state is CompanyDataState.COMPLETE
         assert trace(unchanged.financial)
-        with SqliteSession(runtime.facts.path) as formal:
+        with SQLiteSession(runtime.facts.path) as formal:
             records = {row[0] for row in formal.run("""SELECT record_hash FROM company_input_receipt WHERE
                 policy_id GLOB 'financial_issuer_original:*' OR policy_id GLOB 'financial_revision_support:*'""")}
         assert records == {original.digest, support.digest, current_original.digest, current_support.digest}

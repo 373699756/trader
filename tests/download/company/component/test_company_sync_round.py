@@ -6,7 +6,7 @@ from datetime import timedelta
 import pytest
 
 from tests.helpers.download.company.sync_scope import SYNC_SCOPE
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.company_round_progress import CompanyRequestProgress
 from trader.download.application.company_sync import ResumeCompanySyncPendingStep, RunCompanySyncRound
 from trader.download.application.sync_data import SyncResult, SyncTaskResult
@@ -23,7 +23,7 @@ from trader.infra.http_contracts import HttpAttempt, HttpRequest, HttpResponse
 from trader.download.domain.company_sync import CompanySourceCancelled
 from trader.infra.http_transport import RequestsHttpTransport
 from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
 
 
 class _Producer:
@@ -56,7 +56,7 @@ class _Producer:
 
 
 def _resources(tmp_path, *, maximum=8, crash=False, cancel=None):
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     journal = SQLiteCompanySyncRoundJournal(tmp_path / "journal.sqlite3", sqlite_policy=policy, publication_identity=lambda: "a" * 64)
     journal.initialize()
     inputs = SQLiteCompanySyncInputs(tmp_path / "inputs.sqlite3", sqlite_policy=policy)
@@ -643,7 +643,7 @@ def test_capacity_block_resumes_in_same_round_after_disk_space_recovers(tmp_path
         recovered = RunCompanySyncRound(restarted, producers, SYNC_SCOPE, budget, monotonic=lambda: 0, cancel_requested=lambda: False)
     assert recovered.round_id == first.round_id and recovered.business_complete and restarted.can_refresh(first.round_id)
     assert calls == ["announcements"] and new_requests == [] and len(physical) == 2
-    with SqliteSession(restarted.path) as conn:
+    with SQLiteSession(restarted.path) as conn:
         steps = conn.run("SELECT gaps FROM company_sync_step WHERE round_id=? AND family='announcements' ORDER BY step", (first.round_id,))
         assert [row[0] for row in steps] == ['["company_raw_capacity_unavailable"]'] * 2 + ["[]"]
 
@@ -699,7 +699,7 @@ def test_request_progress_tracks_durable_retries_and_resumes_without_reset(tmp_p
     scope = replace(SYNC_SCOPE, families=(family,))
     plans = (CompanySyncPhasePlan(family, CanonicalDigest(family)),)
     progress: list[CompanyRequestProgress] = []
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     journal = SQLiteCompanySyncRoundJournal(
         path,
         sqlite_policy=policy,
@@ -747,7 +747,7 @@ def test_request_progress_keeps_an_observation_committed_at_deadline(tmp_path):
 
     journal = SQLiteCompanySyncRoundJournal(
         path,
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         publication_identity=lambda: "",
         io_budget=CompanySyncIoBudget(deadline=10, monotonic=lambda: clock[0], cancel_requested=lambda: False),
         observe_requests=observe,
@@ -760,5 +760,5 @@ def test_request_progress_keeps_an_observation_committed_at_deadline(tmp_path):
         journal.observe_attempt(HttpAttempt("example.test", "GET", 0.1, 1, 200, ""))
 
     assert progress[-1] == CompanyRequestProgress(round_id, 1, 1, 0)
-    with SqliteSession(path, SqliteConnectionOptions(read_only=True)) as connection:
+    with SQLiteSession(path, SQLiteConnectionOptions(read_only=True)) as connection:
         assert tuple(connection.run("SELECT observed,status FROM company_sync_request").require_one()) == (1, 200)

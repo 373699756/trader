@@ -13,25 +13,25 @@ from typing import cast
 from trader.infra.atomic_files import AtomicWriteJson
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_publication import (
-    SqliteFileStamp, SqlitePublicationError, SqlitePublicationFingerprint, VerifiedSqlitePublication,
+    SQLiteFileStamp, SqlitePublicationError, SQLitePublicationFingerprint, VerifiedSQLitePublication,
 )
 
 _MAX_CACHE_BYTES = 8192
 _LOGGER = logging.getLogger(__name__)
 
 
-def _stamp(value: os.stat_result) -> SqliteFileStamp:
-    return SqliteFileStamp(value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
+def _stamp(value: os.stat_result) -> SQLiteFileStamp:
+    return SQLiteFileStamp(value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
 
 
-def _stamp_document(value: SqliteFileStamp | None) -> list[int] | None:
+def _stamp_document(value: SQLiteFileStamp | None) -> list[int] | None:
     return None if value is None else [value.device, value.inode, value.size, value.modified_ns, value.changed_ns]
 
 
-def _decode_stamp(value: object) -> SqliteFileStamp:
+def _decode_stamp(value: object) -> SQLiteFileStamp:
     if not isinstance(value, list) or len(value) != 5 or any(type(item) is not int or item < 0 for item in value):
         raise SqlitePublicationError("sqlite_verification_cache_invalid")
-    return SqliteFileStamp(*cast(list[int], value))
+    return SQLiteFileStamp(*cast(list[int], value))
 
 
 def _digest(value: object) -> str:
@@ -49,7 +49,7 @@ def _header(value: object, size: int) -> bytes:
         raise SqlitePublicationError("sqlite_verification_cache_invalid") from exc
 
 
-def _document(proof: VerifiedSqlitePublication) -> list[object]:
+def _document(proof: VerifiedSQLitePublication) -> list[object]:
     fingerprint = proof.fingerprint
     return [
         _stamp_document(proof.database), _stamp_document(proof.wal), _stamp_document(proof.receipt),
@@ -58,7 +58,7 @@ def _document(proof: VerifiedSqlitePublication) -> list[object]:
     ]
 
 
-def _decode(value: object) -> VerifiedSqlitePublication:
+def _decode(value: object) -> VerifiedSQLitePublication:
     if not isinstance(value, list) or len(value) != 6:
         raise SqlitePublicationError("sqlite_verification_cache_invalid")
     database, wal, receipt = _decode_stamp(value[0]), _decode_stamp(value[1]) if value[1] is not None else None, _decode_stamp(value[2])
@@ -69,9 +69,9 @@ def _decode(value: object) -> VerifiedSqlitePublication:
         or fingerprint[0] != database.size or fingerprint[2] != (wal.size if wal else 0)
     ):
         raise SqlitePublicationError("sqlite_verification_cache_invalid")
-    result = VerifiedSqlitePublication(
+    result = VerifiedSQLitePublication(
         database, wal, receipt,
-        SqlitePublicationFingerprint(database.size, _digest(fingerprint[1]), wal.size if wal else 0,
+        SQLitePublicationFingerprint(database.size, _digest(fingerprint[1]), wal.size if wal else 0,
                                      _digest(fingerprint[3]) if fingerprint[3] is not None else None),
         _header(value[4], 100), _header(value[5], 32) if value[5] is not None else None,
         sqlite_readability_verified=False,
@@ -81,13 +81,13 @@ def _decode(value: object) -> VerifiedSqlitePublication:
     return result
 
 
-class SqliteVerificationCache:
+class SQLiteVerificationCache:
     """Explicitly injected runtime directory; construction performs no file I/O."""
 
     def __init__(self, directory: Path) -> None:
         self.directory = directory
         self._lock = threading.RLock()
-        self._memory: dict[str, tuple[SqliteFileStamp | None, VerifiedSqlitePublication]] = {}
+        self._memory: dict[str, tuple[SQLiteFileStamp | None, VerifiedSQLitePublication]] = {}
         self._write_failures: set[str] = set()
 
     def _path(self, source: Path) -> tuple[str, Path]:
@@ -98,7 +98,7 @@ class SqliteVerificationCache:
             raise SqlitePublicationError("sqlite_verification_cache_unsafe")
         return key, path
 
-    def load(self, source: Path) -> VerifiedSqlitePublication | None:
+    def load(self, source: Path) -> VerifiedSQLitePublication | None:
         with self._lock:
             key, path = self._path(source)
             cached = self._memory.get(key)
@@ -131,7 +131,7 @@ class SqliteVerificationCache:
             self._memory[key] = (current, proof)
             return proof
 
-    def remember(self, source: Path, proof: VerifiedSqlitePublication) -> None:
+    def remember(self, source: Path, proof: VerifiedSQLitePublication) -> None:
         with self._lock:
             key, path = self._path(source)
             document = _document(proof)

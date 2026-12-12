@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 
-from trader.infra.sqlite_connection import SqliteSchema
+from trader.infra.sqlite_connection import SQLiteSchema
 from trader.training.infra.model_bundles.contracts import TrainedHeadContract
 from trader.training.infra.sample_sequences import SEQUENCE_FORMAT, SampleSequenceLayout
 
@@ -42,7 +42,7 @@ def SampleFeatureHash(names: tuple[str, ...], layout: SampleSequenceLayout | Non
     return hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode()).digest()
 
 
-def TrainingSampleSchema(names: tuple[str, ...], layout: SampleSequenceLayout | None) -> SqliteSchema:
+def TrainingSampleSchema(names: tuple[str, ...], layout: SampleSequenceLayout | None) -> SQLiteSchema:
     SampleFeatureHash(names, layout)
     columns = names[:layout.auxiliary] if layout else names
     features = ",".join(f'"{name}" REAL NOT NULL' for name in columns)
@@ -70,7 +70,7 @@ def TrainingSampleSchema(names: tuple[str, ...], layout: SampleSequenceLayout | 
             "CREATE TABLE sample_sequence_blocks (code TEXT NOT NULL,block_id INTEGER NOT NULL,"
             "sequence_bytes BLOB NOT NULL,PRIMARY KEY(code,block_id))",
         )
-    return SqliteSchema(statements)
+    return SQLiteSchema(statements)
 
 
 def SampleFormatId(names: tuple[str, ...], layout: SampleSequenceLayout | None) -> str:

@@ -1,6 +1,6 @@
 """Published pairs are atomic at load time and model failures have explicit categories."""
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import json
 import threading
@@ -288,7 +288,7 @@ def test_model_publication_state_is_fixed_until_restart_without_constructing_new
     projection = PublishedTrainingState(
         tmp_path / "history", tmp_path, loaded.publications, owned_profile="v3", wall_clock=lambda: now,
         maintenance_path=tmp_path / "maintenance.sqlite3",
-        load_expectation=HistoryTrainingExpectationFixture, sqlite_policy=SqlitePolicyFixture()
+        load_expectation=HistoryTrainingExpectationFixture, sqlite_policy=SQLitePolicyFixture()
     )
     projection.initialize()
     before = projection.status()
@@ -317,7 +317,7 @@ def test_model_publication_state_is_fixed_until_restart_without_constructing_new
     restarted = PublishedTrainingState(
         tmp_path / "history", tmp_path, updated.publications, owned_profile="v3", wall_clock=lambda: now,
         maintenance_path=tmp_path / "maintenance.sqlite3",
-        load_expectation=HistoryTrainingExpectationFixture, sqlite_policy=SqlitePolicyFixture()
+        load_expectation=HistoryTrainingExpectationFixture, sqlite_policy=SQLitePolicyFixture()
     )
     restarted.initialize()
     assert tuple(head.disk for head in restarted.status() if head.owned) == updated.publications

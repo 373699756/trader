@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from scripts.download.market import market_factor_inputs, tencent_quotes
-from tests.helpers.shared.configuration import RuntimeSettingsFixture, SqlitePolicyFixture
+from tests.helpers.shared.configuration import RuntimeSettingsFixture, SQLitePolicyFixture
 from trader import bootstrap
 from trader.infra import settings as settings_module
 from trader.infra.shutdown import ShutdownStep
@@ -73,13 +73,13 @@ def test_transport_audit_uses_composed_resources_and_reports_incomplete_shutdown
     arguments = Namespace(runtime_config=Path("unused.json"), timeout_seconds=3)
 
     if failure is None:
-        report = tencent_quotes._audit_transport(arguments, sqlite_policy=SqlitePolicyFixture())
+        report = tencent_quotes._audit_transport(arguments, sqlite_policy=SQLitePolicyFixture())
         assert report["status"] == "degraded"
         assert transports == [None, http.execute]
     else:
         reason = "fixture_startup_failed" if failure == "startup" else "shutdown_incomplete"
         with pytest.raises(RuntimeError, match=reason):
-            tencent_quotes._audit_transport(arguments, sqlite_policy=SqlitePolicyFixture())
+            tencent_quotes._audit_transport(arguments, sqlite_policy=SQLitePolicyFixture())
 
     assert events == [("workers", "start"), ("http", "start"), ("workers", "stop"), ("http", "stop")]
     assert len(deadlines) == 2 and deadlines[0] is deadlines[1]

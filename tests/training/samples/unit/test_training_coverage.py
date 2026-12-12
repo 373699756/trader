@@ -1,16 +1,16 @@
 """A cached coverage audit uses narrow statistics and reports conservative label bounds."""
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import pytest
 
 from scripts.training.samples.training_coverage import _audit
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 
 def test_statistics_audit_does_not_read_wide_samples_and_separates_projection(tmp_path):
     path = tmp_path / "samples.sqlite3"
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run("CREATE TABLE samples (trade_date INTEGER, code TEXT)")
         connection.run("CREATE TABLE sample_contract (feature_hash BLOB)")
         connection.run("CREATE TABLE sample_split_dates (trade_date INTEGER, split_name TEXT)")
@@ -33,7 +33,7 @@ def test_statistics_audit_does_not_read_wide_samples_and_separates_projection(tm
         connection.run("INSERT INTO sample_day_diagnostics VALUES (20459, 5, 5, 5, 5, 5, 5)")
         connection.run("PRAGMA user_version=2")
     before = path.read_bytes()
-    result = _audit(path, sqlite_policy=SqlitePolicyFixture())
+    result = _audit(path, sqlite_policy=SQLitePolicyFixture())
     assert result["expected_dates"] == 3 and len(result["missing"]) == 3
     assert result["projection_is_training_result"] is False
     assert result["observed_label_projection"] == [
@@ -52,10 +52,10 @@ def test_statistics_audit_does_not_read_wide_samples_and_separates_projection(tm
 
 def test_old_cache_audit_requires_rebuild_without_compatibility_read(tmp_path):
     path = tmp_path / "legacy.sqlite3"
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run("CREATE TABLE sample_split_dates (trade_date INTEGER, split_name TEXT)")
         connection.run("CREATE TABLE samples (trade_date INTEGER, target_t1 REAL, target_d25_aggregate REAL)")
         connection.run("INSERT INTO sample_split_dates VALUES (20458, 'training')")
         connection.run("INSERT INTO samples VALUES (20458, 0.1, NULL)")
     with pytest.raises(ValueError, match="requires_rebuild"):
-        _audit(path, sqlite_policy=SqlitePolicyFixture())
+        _audit(path, sqlite_policy=SQLitePolicyFixture())

@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from scripts.training.models import v5_lite
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.configuration import TcnFittingParametersFixture
 from trader.training.domain.training_dates import BuildTrainingDateSplit
 from trader.training.infra.research.close_return.v5_contracts import V5_TRAINING_PROFILE
@@ -34,7 +34,7 @@ def _source(root, fit_dates=61):
     )
     cache = TrainingSampleCache(
         root, "independent-hdd-fixture", contract.feature_manifest.names, split.content_hash,
-        sequence_layout=SampleSequenceLayout(6, 60, 6), sqlite_policy=SqlitePolicyFixture(),
+        sequence_layout=SampleSequenceLayout(6, 60, 6), sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     )
     rng = np.random.default_rng(344)
@@ -82,7 +82,7 @@ def test_largest_real_dual_head_fit_or_cancel_closes_mappings_and_preserves_sour
     result = v5_lite._largest(
         source, work, time.monotonic() + 60,
         (61, TcnFittingParametersFixture(minimum_industry_training_rows=1, batch_size=4, compute_threads=1)),
-        sqlite_policy=SqlitePolicyFixture(), cancel_after_batches=cancel,
+        sqlite_policy=SQLitePolicyFixture(), cancel_after_batches=cancel,
         sample_settings=TrainingSampleSettingsFixture(tcn_batch_memory_bytes=1),
     )
     assert result["passed"] and result["source_unchanged"]

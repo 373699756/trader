@@ -3,12 +3,12 @@
 import sqlite3
 
 from trader.download.infra.history_sync_failure import HistoryFailureDetail
-from trader.infra.sqlite_connection import OpenSqliteConnection
+from trader.infra.sqlite_connection import OpenSQLiteConnection
 from trader.infra.http_contracts import HttpStatusError
 
 
 def test_sqlite_failure_detail_keeps_safe_error_name_without_message() -> None:
-    connection = OpenSqliteConnection(":memory:")
+    connection = OpenSQLiteConnection(":memory:")
     try:
         try:
             connection.run("SELECT * FROM missing_private_table")

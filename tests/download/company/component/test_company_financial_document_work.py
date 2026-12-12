@@ -6,7 +6,7 @@ import pytest
 from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
 from tests.helpers.download.configuration import CompanySyncConfigurationFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.company_sync import RunCompanySyncRound
 from trader.download.domain.company_evidence import (
     BuildCompanyDocumentPolicies, CompanyDocumentExtraction, CompanyFinancial, CompanySourceFailure, Disclosure, DisclosurePage,
@@ -17,7 +17,7 @@ from trader.download.domain.company_source_records import (
 from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily
 from trader.download.infra.company_financial_document_work import CompanyFinancialDocumentWork
 from trader.download.infra.company_sync_producers import CompanyAnnouncementProducer
-from trader.infra.sqlite_connection import SqliteSession
+from trader.infra.sqlite_connection import SQLiteSession
 
 
 def _observation(code, missing=True):
@@ -73,7 +73,7 @@ def test_latest_report_null_targets_use_local_documents_and_new_cutoff_uses_same
 
     for current in (scope, replace(scope, cutoff=scope.cutoff + timedelta(days=1))):
         config = CompanySyncConfigurationFixture()
-        producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, Source(), current, sqlite_policy=SqlitePolicyFixture(),
+        producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, Source(), current, sqlite_policy=SQLitePolicyFixture(),
             extraction_hash=runtime.facts.extraction_hash, configuration=config,
             policies=BuildCompanyDocumentPolicies(config, "ocr", text_identity="plain"), wall_clock=lambda: current.cutoff + timedelta(hours=1),
             latest_only=latest_only, financial_documents=CompanyFinancialDocumentWork(lambda: observations, current.codes, current, ()))
@@ -84,7 +84,7 @@ def test_latest_report_null_targets_use_local_documents_and_new_cutoff_uses_same
             if result.processed_scope_complete:
                 break
         assert len(directory) == 1 and bodies == [original.identity]
-        with SqliteSession(runtime.material.path) as raw:
+        with SQLiteSession(runtime.material.path) as raw:
             acquired_at = raw.run("SELECT extracted_at FROM document_extractions").require_one()[0]
             assert acquired_at == (scope.cutoff + timedelta(hours=1)).isoformat()
 
@@ -99,7 +99,7 @@ def test_new_period_correction_reopens_settled_full_report_only_for_matching_iss
     original = _document("a", "2026年第三季度报告")
     correction = _document("b", title, days=2)
     runtime.material.register_disclosures((original,))
-    with SqliteSession(runtime.material.path) as raw:
+    with SQLiteSession(runtime.material.path) as raw:
         assert work.next_material(raw, lambda _: True) is None
         runtime.material.register_disclosures((correction,))
         work.observe_directory((correction,))
@@ -129,7 +129,7 @@ def test_closed_annual_directory_reopens_for_later_financial_batch_and_599_retri
             return DisclosurePage((), 0, False)
 
     config = CompanySyncConfigurationFixture()
-    producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, Source(), scope, sqlite_policy=SqlitePolicyFixture(),
+    producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, Source(), scope, sqlite_policy=SQLitePolicyFixture(),
         extraction_hash=runtime.facts.extraction_hash, configuration=config,
         policies=BuildCompanyDocumentPolicies(config, "ocr", text_identity="plain"), wall_clock=lambda: scope.cutoff,
         financial_documents=CompanyFinancialDocumentWork(lambda: tuple(reports) if reports else None, scope.codes, scope, ()))

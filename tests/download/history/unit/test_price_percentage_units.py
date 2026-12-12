@@ -11,13 +11,13 @@ import pytest
 from scripts.core.catalog import SelectionArguments
 from scripts.download.history import history_publication_audit as entry
 from scripts.download.history import price_percentage_units as audit
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
 from trader.download.infra import history_prices, qfq_sqlite
 from trader.download.infra.history_control_rows import HISTORY_CONTROL_SCHEMA
 from trader.download.infra.price_repair_attempts import PRICE_REPAIR_ATTEMPT_SQL
 from trader.infra.sqlite_codec import EncodeDate
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 _DAY = date(2026, 9, 9)
 _ENCODED = EncodeDate(_DAY)
@@ -26,7 +26,7 @@ _ENCODED = EncodeDate(_DAY)
 def _seed(root: Path, *, history_codes=("600001",)):
     history = root / "history"
     history.mkdir()
-    with SqliteSession(history / "catalog.sqlite3") as connection, SqliteTransaction(connection):
+    with SQLiteSession(history / "catalog.sqlite3") as connection, SQLiteTransaction(connection):
         for statement in (*HISTORY_CONTROL_SCHEMA.statements, PRICE_REPAIR_ATTEMPT_SQL):
             connection.run(statement)
         connection.run("INSERT INTO history_snapshot VALUES(2,?,?,?,?,?,?)", (b"a" * 32, _ENCODED, _ENCODED,
@@ -36,7 +36,7 @@ def _seed(root: Path, *, history_codes=("600001",)):
         for code in history_codes:
             connection.run("INSERT INTO price_repair_attempt VALUES(?,?,'fixture','resolved','repaired','baostock')",
                            (code, _ENCODED))
-    with SqliteSession(history / "prices_2026.sqlite3") as connection, SqliteTransaction(connection):
+    with SQLiteSession(history / "prices_2026.sqlite3") as connection, SQLiteTransaction(connection):
         for statement in history_prices._SCHEMA.statements:
             connection.run(statement)
         for code in history_codes:
@@ -50,7 +50,7 @@ def _seed(root: Path, *, history_codes=("600001",)):
                 )
                 connection.run("INSERT INTO daily_price_observation VALUES(?,?,?,?)", (_ENCODED, code, sequence, revision))
     market = root / "daily_window.sqlite3"
-    with SqliteSession(market) as connection, SqliteTransaction(connection):
+    with SQLiteSession(market) as connection, SQLiteTransaction(connection):
         for statement in qfq_sqlite._SCHEMA.statements:
             connection.run(statement)
         connection.run("INSERT INTO window_publication VALUES('v2','fixture-v2')")
@@ -58,7 +58,7 @@ def _seed(root: Path, *, history_codes=("600001",)):
 
 
 def _market_price(path, code, source, *, pct=0.02, close=10.2, preclose=10.0, receipt=False):
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run("INSERT INTO window_binding VALUES('v2',?,?,?,?,?)", (code, b"g" * 32, source, _ENCODED, _ENCODED))
         connection.run("INSERT INTO window_population VALUES('v2',?)", (code,))
         connection.run(
@@ -72,7 +72,7 @@ def _market_price(path, code, source, *, pct=0.02, close=10.2, preclose=10.0, re
 
 def _run(history, market, *, budget=None):
     return audit.AuditPricePercentageUnits(
-        history, market_path=market, sqlite_policy=SqlitePolicyFixture(), budget=budget or entry.PriceAuditBudget(15),
+        history, market_path=market, sqlite_policy=SQLitePolicyFixture(), budget=budget or entry.PriceAuditBudget(15),
     )
 
 
@@ -91,7 +91,7 @@ def test_named_published_revision_and_only_explicit_market_sources_are_read_with
     _market_price(market, "600005", "tencent", receipt=True)
     before = _files(tmp_path)
     statements = []
-    original = audit.SqliteSession
+    original = audit.SQLiteSession
 
     @contextmanager
     def traced(*args, **kwargs):
@@ -99,7 +99,7 @@ def test_named_published_revision_and_only_explicit_market_sources_are_read_with
             connection.observe_statements(statements.append)
             yield connection
 
-    monkeypatch.setattr(audit, "SqliteSession", traced)
+    monkeypatch.setattr(audit, "SQLiteSession", traced)
     monkeypatch.setattr(entry.PriceAuditBudget, "connection", lambda *_: pytest.fail("no raw SQLite audit connection"))
     monkeypatch.setattr(entry, "_hash_file", lambda *_: pytest.fail("no file hashing"))
     report = _run(history, market)
@@ -168,7 +168,7 @@ def test_budget_expiry_keeps_collected_evidence_and_read_only_stat_proof(tmp_pat
 
 def test_sqlite_budget_interrupt_does_not_claim_an_empty_baostock_population(tmp_path):
     history, market = _seed(tmp_path, history_codes=())
-    with SqliteSession(history / "catalog.sqlite3") as connection, SqliteTransaction(connection):
+    with SQLiteSession(history / "catalog.sqlite3") as connection, SQLiteTransaction(connection):
         connection.run_many(
             "INSERT INTO price_repair_attempt VALUES(?,?,'fixture','resolved','repaired','tencent')",
             ((f"{600000 + index:06d}", _ENCODED) for index in range(1000)),
@@ -240,7 +240,7 @@ def test_module_entry_selects_percentage_mode_without_running_the_full_publicati
 
     history, market = _seed(tmp_path)
     reports = []
-    monkeypatch.setattr(bootstrap, "BuildSqlitePolicy", lambda _: SqlitePolicyFixture())
+    monkeypatch.setattr(bootstrap, "BuildSQLitePolicy", lambda _: SQLitePolicyFixture())
     monkeypatch.setattr(settings, "LoadRuntimeSettings", lambda _: object())
     monkeypatch.setattr(entry, "EmitReport", reports.append)
     monkeypatch.setattr(entry, "AuditHistoryPublication", lambda *args, **kwargs: pytest.fail("no full audit"))

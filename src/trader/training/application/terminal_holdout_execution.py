@@ -60,7 +60,7 @@ class ExecuteTerminalHoldout:
     def __init__(
         self,
         parents: TerminalParentsPort,
-        data: TerminalHoldoutDataPort,
+        holdout_source: TerminalHoldoutDataPort,
         publisher: TerminalConclusionPublicationPort,
         plan: ResearchExecutionPlan,
         memory_admission: TrainingMemoryAdmission,
@@ -71,7 +71,7 @@ class ExecuteTerminalHoldout:
         admission_timeout_seconds: float = 30.0,
     ) -> None:
         self._parents = parents
-        self._data = data
+        self._holdout_source = holdout_source
         self._publisher = publisher
         self._plan = plan
         if not 0 < admission_timeout_seconds <= 60:
@@ -104,13 +104,13 @@ class ExecuteTerminalHoldout:
                     if parent.registration is None:
                         raise ValueError("terminal_registration_missing")
                     parent.registration.validate_before_read(self._now())
-            evidence = self._data.inspect()
+            evidence = self._holdout_source.inspect()
             evidence.validate(self._plan, parents)
             for partition in (evidence.tomorrow, evidence.d25):
                 state = partition.state_registration
                 if partition.strategy in strategies and state is not None and state.registered_at > self._now():
                     raise ValueError("terminal_state_registered_after_read")
-            with self._data.prepare(evidence, strategies) as prepared:
+            with self._holdout_source.prepare(evidence, strategies) as prepared:
                 deadline = self._monotonic() + self._admission_timeout
 
                 def heartbeat() -> None:

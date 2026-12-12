@@ -119,7 +119,7 @@
     if (element.innerHTML !== html) element.innerHTML = html;
   }
 
-  function render(els, state) {
+  function render(dom, state) {
     const historical = Boolean(state.date);
     const profile = state.profile;
     const row = !historical && state.statusPayload?.model_overview?.find((item) =>
@@ -136,8 +136,8 @@
         snapshot = payload;
       }
     }
-    els.listModel.hidden = state.strategy === "long" || (!snapshot && (historical || !profile));
-    if (els.listModel.hidden) return;
+    dom.listModel.hidden = state.strategy === "long" || (!snapshot && (historical || !profile));
+    if (dom.listModel.hidden) return;
 
     const quality = snapshot ? snapshot.model_quality : row?.loaded?.quality;
     const sameModel = Boolean(row?.loaded && (!snapshot || row.loaded.model_hash === snapshot.model_hash));
@@ -147,14 +147,14 @@
     const role = historical ? "冻结时使用的模型" : retained ? "上次有效榜使用的模型"
       : snapshot && snapshot !== payload ? "本轮观察草稿使用的模型" : snapshot ? "本榜使用的模型"
         : row?.loaded ? "当前加载的模型" : "模型状态";
-    els.listModelTitle.textContent = `${name}｜${role}`;
+    dom.listModelTitle.textContent = `${name}｜${role}`;
 
-    els.listModelVerdict.textContent = quality ? calibrationSummary(quality.calibration) + validationSummary(quality, state.strategy)
+    dom.listModelVerdict.textContent = quality ? calibrationSummary(quality.calibration) + validationSummary(quality, state.strategy)
       : historical ? "这条历史冻结没有记录模型质量。" : snapshot ? "本榜没有记录模型质量。"
         : row?.loaded ? "当前模型没有记录校准和验证依据。" : row ? "本档尚未加载模型。" : "暂未取得本档模型状态。";
-    els.listModelVerdict.classList.toggle("model-warn", !quality || quality.calibration?.method !== "fitted"
+    dom.listModelVerdict.classList.toggle("model-warn", !quality || quality.calibration?.method !== "fitted"
       || !hasComparison(quality) || quality.brier >= quality.baseline_brier);
-    writeFacts(els.modelFacts, qualityFacts(quality, state.strategy));
+    writeFacts(dom.modelFacts, qualityFacts(quality, state.strategy));
 
     const reference = row?.expected_history_cutoff;
     let summary = `训练完成：${trainingTime(quality?.trained_at, reference)}　｜　训练资料截至：${shortDate(quality?.source_cutoff, reference)}`;
@@ -169,9 +169,9 @@
     if (row?.restart_required) notes.push("已有新模型或磁盘状态已变，待重启核实");
     if (row?.latest_attempt?.status === "failed") notes.push("本档最近训练失败");
     if (row?.latest_attempt?.status === "cancelled") notes.push("本档最近训练已取消");
-    els.listModelTimes.textContent = summary + "。" + (notes.length ? notes.join("；") + "。" : "");
-    els.listModelTimes.classList.toggle("model-warn", trainingLag > 0 || notes.length > 0);
-    writeFacts(els.modelTimeFacts, timeFacts(quality, snapshot, row, sameModel));
+    dom.listModelTimes.textContent = summary + "。" + (notes.length ? notes.join("；") + "。" : "");
+    dom.listModelTimes.classList.toggle("model-warn", trainingLag > 0 || notes.length > 0);
+    writeFacts(dom.modelTimeFacts, timeFacts(quality, snapshot, row, sameModel));
   }
 
   window.TraderModelQuality = Object.freeze({ render });

@@ -42,9 +42,9 @@ from trader.download.infra.company_sync_inputs import SQLiteCompanySyncInputs
 from trader.download.infra.company_sync_io import CompanySyncIoBudget
 from trader.infra.http_contracts import HttpResponse
 from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.infra.sqlite_connection import SqliteConnection, SqliteConnectionOptions, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from pathlib import Path
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
 class CompanyRatioProducer:
@@ -128,7 +128,7 @@ class _NewDocument:
 
 class CompanyAnnouncementProducer:
     def __init__(self, inputs: SQLiteCompanySyncInputs, material: SQLiteCompanyMaterialIndex,
-        source: CompanyOfficialDocumentSource, scope: CompanySyncRoundScope, *, sqlite_policy: SqliteIoPolicy, extraction_hash: bytes,
+        source: CompanyOfficialDocumentSource, scope: CompanySyncRoundScope, *, sqlite_policy: SQLiteIoPolicy, extraction_hash: bytes,
         io_budget: CompanySyncIoBudget | None = None, current_codes: tuple[str, ...] | None = None,
         configuration: CompanySyncConfiguration | None = None, policies: CompanyDocumentPolicies | None = None,
         wall_clock: Callable[[], datetime] | None = None,
@@ -158,12 +158,12 @@ class CompanyAnnouncementProducer:
         ))
 
     @contextmanager
-    def _session(self, path: Path) -> Iterator[SqliteConnection]:
+    def _session(self, path: Path) -> Iterator[SQLiteConnection]:
         if self._io_budget is not None:
-            with self._io_budget.session(path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+            with self._io_budget.session(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
                 yield connection
         else:
-            with SqliteSession(path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+            with SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
                 yield connection
 
     @property
@@ -262,7 +262,7 @@ class CompanyAnnouncementProducer:
         if self._configuration is None or self._policies is None or self._wall_clock is None:
             return None
         deferred: _RequiredDocument | None = None
-        with self._session(self._material.path) as connection, SqliteTransaction(connection):
+        with self._session(self._material.path) as connection, SQLiteTransaction(connection):
             dependencies = ReadRequiredCompanyMaterialDependencies(connection, self._extraction_hash)
             if not dependencies:
                 return None
@@ -273,7 +273,7 @@ class CompanyAnnouncementProducer:
             if not dependencies:
                 return None
             dependency_codes = tuple(sorted({item.code for item in dependencies}))
-            with self._session(self._material.facts_path) as formal, SqliteTransaction(formal):
+            with self._session(self._material.facts_path) as formal, SQLiteTransaction(formal):
                 recoveries = ReadCompanyFieldRecovery(formal, connection, dependency_codes, scope.cutoff, self._material.raw_root, field_rule_hash=CompanyFieldProofRulesHash())
                 valid = frozenset((item.code, item.source, item.evidence_id, item.record_hash, item.body_hash) for item in dependencies
                     if formal.run("SELECT 1 FROM company_input_receipt WHERE code=? AND source=? AND source_key=? AND record_hash=? AND body_hash=? AND extraction_hash=? AND outcome='valid'",
@@ -666,7 +666,7 @@ class CompanyAnnouncementProducer:
         scope_id = scope.identity
         unlock_window = (today.isoformat(), (today + timedelta(days=180)).isoformat())
         date_only_cutoff = scope.cutoff.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-        with self._session(self._material.path) as connection, SqliteTransaction(connection):
+        with self._session(self._material.path) as connection, SQLiteTransaction(connection):
             starts = {w.market: w.start.isoformat() for w in self._latest_windows}
             revision = """EXISTS(SELECT 1 FROM company_material_dependencies m WHERE m.disclosure_id=d.id
                 AND m.code=c.code AND m.record_hash<>d.record_hash)"""
@@ -706,7 +706,7 @@ class CompanyAnnouncementProducer:
                 if IsCompanyUnlockListingRevision(title) and not CompanyDocumentNeedsReview(title):
                     continue
                 if not self._latest_only and CompanyFinancialOnlyReportPeriod(title) is not None:
-                    with self._session(self._material.facts_path) as formal, SqliteTransaction(formal):
+                    with self._session(self._material.facts_path) as formal, SQLiteTransaction(formal):
                         unused = ReadUnusedCompanyFinancialInputs(
                             connection, formal, (row["code"],), scope.cutoff, self._extraction_hash,
                             cancel_requested=self._io_budget.stopped if self._io_budget is not None else None,

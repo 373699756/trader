@@ -29,11 +29,11 @@ from zoneinfo import ZoneInfo
 
 if TYPE_CHECKING:
     from trader.download.domain.history_sync import HistorySyncConfiguration
-    from trader.infra.sqlite_policy import SqliteIoPolicy
+    from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
-class _SqliteArguments(TypedDict, total=False):
-    sqlite_policy: SqliteIoPolicy
+class _SQLiteArguments(TypedDict, total=False):
+    sqlite_policy: SQLiteIoPolicy
 
 
 class _MeasuredCase(TypedDict):
@@ -213,13 +213,13 @@ def _compare_publications(baseline: Path, current: Path, *, rounds: int, size: i
     }
 
 
-def _window_worker(checkout: Path, size: int, sessions: int, *, sqlite_policy: SqliteIoPolicy | None) -> dict[str, dict[str, float]]:
-    sqlite_arguments: _SqliteArguments = {"sqlite_policy": sqlite_policy} if sqlite_policy is not None else {}
+def _window_worker(checkout: Path, size: int, sessions: int, *, sqlite_policy: SQLiteIoPolicy | None) -> dict[str, dict[str, float]]:
+    sqlite_arguments: _SQLiteArguments = {"sqlite_policy": sqlite_policy} if sqlite_policy is not None else {}
     sys.path[:0] = [str(checkout / "src"), str(checkout)]
     from trader.infra import sqlite_connection
 
     counters = {"connections": 0, "transactions": 0}
-    original_open = sqlite_connection.OpenSqliteConnection
+    original_open = sqlite_connection.OpenSQLiteConnection
 
     def trace(sql: str) -> None:
         if sql.lstrip().upper().startswith("BEGIN"):
@@ -231,14 +231,14 @@ def _window_worker(checkout: Path, size: int, sessions: int, *, sqlite_policy: S
         connection.observe_statements(trace)
         return connection
 
-    sqlite_connection.OpenSqliteConnection = open_connection
+    sqlite_connection.OpenSQLiteConnection = open_connection
     from trader.download.domain.published_history import (
         PublishedHistoryCell,
         PublishedHistorySide,
         PublishedHistoryWindow,
     )
     from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
-    from trader.infra.sqlite_connection import SqliteConnection
+    from trader.infra.sqlite_connection import SQLiteConnection
 
     try:
         from trader.download.infra.download_settings import LoadQfqWindowConfiguration
@@ -248,7 +248,7 @@ def _window_worker(checkout: Path, size: int, sessions: int, *, sqlite_policy: S
         qfq_configuration = None
 
     scans = 0
-    original = SqliteConnection.run
+    original = SQLiteConnection.run
 
     def observed(connection, sql, parameters=()):  # type: ignore[no-untyped-def]
         nonlocal scans
@@ -261,7 +261,7 @@ def _window_worker(checkout: Path, size: int, sessions: int, *, sqlite_policy: S
             scans += 1
         return original(connection, sql, parameters)
 
-    SqliteConnection.run = observed  # type: ignore[method-assign]  # Process-local SQL instrumentation.
+    SQLiteConnection.run = observed  # type: ignore[method-assign]  # Process-local SQL instrumentation.
     days = tuple(date(2026, 1, 1) + timedelta(days=offset) for offset in range(sessions))
     result: dict[str, dict[str, float]] = {}
 
@@ -376,10 +376,10 @@ def _window_worker(checkout: Path, size: int, sessions: int, *, sqlite_policy: S
 
 
 def _sqlite_adapter_cases(
-    root: Path, size: int, measure: Callable[[str, Callable[[], object]], None], *, checkout: Path, sqlite_policy: SqliteIoPolicy | None
+    root: Path, size: int, measure: Callable[[str, Callable[[], object]], None], *, checkout: Path, sqlite_policy: SQLiteIoPolicy | None
 ) -> None:
     """Exercise unchanged adapter contracts against each checkout, using identical typed inputs."""
-    sqlite_arguments: _SqliteArguments = {"sqlite_policy": sqlite_policy} if sqlite_policy is not None else {}
+    sqlite_arguments: _SQLiteArguments = {"sqlite_policy": sqlite_policy} if sqlite_policy is not None else {}
     from trader.download.domain.baostock_daily import BaoStockDailyCell, BaoStockDailySide
     from trader.download.domain.history_revision import HistoryRevision
     from trader.download.infra.company_facts_index import CompanyPublicationIdentity, SQLiteCompanyFactsIndex
@@ -444,8 +444,8 @@ def _sqlite_adapter_cases(
         with SQLiteTrainingSampleIndex(sample_path, features, prepared_split_hash=split.content_hash, **sqlite_arguments, **sample_arguments) as index:  # type: ignore[arg-type]
             counts = index.industry_counts(TOMORROW_HEAD_CONTRACT)
             assert len(counts) == 1
-            data = index.industry_data(counts[0], TOMORROW_HEAD_CONTRACT)
-            with data if named else nullcontext(cast(TrainingIndustryData, data)) as matrix:
+            sample_source = index.industry_data(counts[0], TOMORROW_HEAD_CONTRACT)
+            with sample_source if named else nullcontext(cast(TrainingIndustryData, sample_source)) as matrix:
                 assert matrix.training.features.shape == (size * 20, 6)
                 assert abs(float(matrix.training.labels.sum()) - size * 20 * 0.02) < 1e-6
 
@@ -488,13 +488,13 @@ def _annual_history_configuration(checkout: Path, root: Path, history: Path) -> 
     )
 
 
-def _worker(checkout: Path, layout: str, size: int, *, sqlite_policy: SqliteIoPolicy | None) -> dict[str, object]:
-    sqlite_arguments: _SqliteArguments = {"sqlite_policy": sqlite_policy} if sqlite_policy is not None else {}
+def _worker(checkout: Path, layout: str, size: int, *, sqlite_policy: SQLiteIoPolicy | None) -> dict[str, object]:
+    sqlite_arguments: _SQLiteArguments = {"sqlite_policy": sqlite_policy} if sqlite_policy is not None else {}
     sys.path[:0] = [str(checkout / "src"), str(checkout)]
     from trader.infra import sqlite_connection
 
     counters = {"connections": 0, "transactions": 0}
-    original_open = sqlite_connection.OpenSqliteConnection
+    original_open = sqlite_connection.OpenSQLiteConnection
 
     def trace(sql: str) -> None:
         if sql.lstrip().upper().startswith("BEGIN"):
@@ -509,7 +509,7 @@ def _worker(checkout: Path, layout: str, size: int, *, sqlite_policy: SqliteIoPo
             connection.set_trace_callback(trace)  # type: ignore[attr-defined]  # Retired checkout returns the driver.
         return connection
 
-    sqlite_connection.OpenSqliteConnection = observed_open
+    sqlite_connection.OpenSQLiteConnection = observed_open
     if TYPE_CHECKING or layout == "annual":
         from scripts.download.history.history_write_benchmark import HistoryFixtureSupplier as SupplierBase
     else:
@@ -715,10 +715,10 @@ def Main() -> int:
     checkout = args.checkout.resolve(strict=True)
     sqlite_policy = None
     if (checkout / "src/trader/infra/sqlite_policy.py").is_file():
-        from trader.bootstrap import BuildSqlitePolicy
+        from trader.bootstrap import BuildSQLitePolicy
         from trader.infra.settings import LoadRuntimeSettings
 
-        sqlite_policy = BuildSqlitePolicy(LoadRuntimeSettings(checkout / "config/runtime.json"))
+        sqlite_policy = BuildSQLitePolicy(LoadRuntimeSettings(checkout / "config/runtime.json"))
     report = (
         _window_worker(checkout, args.size, args.sessions, sqlite_policy=sqlite_policy)
         if args.worker == "window"

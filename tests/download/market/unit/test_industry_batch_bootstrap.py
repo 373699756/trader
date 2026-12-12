@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader import bootstrap
 from trader.download.domain.security_master import ListedSecurity
@@ -58,12 +58,12 @@ def test_reference_uses_hdd_batch_and_preserves_population_and_publication(
 
     result = bootstrap._prepare_reference(
         tmp_path, now, None, cancel_requested=lambda: False, shutdown_timeout_seconds=5,
-        sqlite_policy=SqlitePolicyFixture(), disk_medium=configured,
+        sqlite_policy=SQLitePolicyFixture(), disk_medium=configured,
     )
 
     assert batches == [expected]
     assert result.eligible_universe == reference.eligible_universe
-    assert bootstrap.SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SqlitePolicyFixture()).read() == result
+    assert bootstrap.SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture()).read() == result
 
 
 @pytest.mark.parametrize("target", ("all", "history", "company"))

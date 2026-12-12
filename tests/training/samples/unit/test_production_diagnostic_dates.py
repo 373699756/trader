@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.training.application.tomorrow_training import ProductionTrainingWindow, TomorrowTrainingWindow
 from trader.training.domain.final_fit import BuildFinalFitDatePlan
@@ -157,7 +157,7 @@ def test_sample_index_uses_production_partitions_without_changing_schema_or_fina
     with SQLiteTrainingSampleIndex(
         tmp_path / "samples.sqlite3",
         TOMORROW_HEAD_CONTRACT.feature_manifest.names,
-        sqlite_policy=SqlitePolicyFixture(),
+        sqlite_policy=SQLitePolicyFixture(),
         sample_settings=TrainingSampleSettingsFixture(),
     ) as samples:
         samples.add_final(

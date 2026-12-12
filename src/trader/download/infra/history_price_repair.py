@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 from datetime import date
 from pathlib import Path
@@ -20,16 +20,16 @@ from trader.download.infra.history_inferred_review import RecordHistoryInferredS
 from trader.download.infra.price_repair_attempts import PriceRepairAttempts, RepairSource, TencentRecheckDue, RecordTencentCheck
 from trader.download.infra.published_history_codec import DecodePublishedHistoryCellPayload, EncodePublishedHistoryCell
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 
 
 class HistoryPriceRepair:
-    def __init__(self, root: Path, *, sqlite_policy: SqliteIoPolicy) -> None:
+    def __init__(self, root: Path, *, sqlite_policy: SQLiteIoPolicy) -> None:
         self._sqlite_policy = sqlite_policy
         self._path = root / "catalog.sqlite3"
 
     def source(self, code: str, sequence: int) -> RepairSource:
-        with SqliteSession(self._path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with SQLiteSession(self._path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             row = connection.run(
                 "SELECT source FROM price_source WHERE code=? AND sync_sequence<=? ORDER BY sync_sequence DESC LIMIT 1",
                 (code, sequence),
@@ -37,23 +37,23 @@ class HistoryPriceRepair:
         return cast(RepairSource, row[0]) if row else "tencent"
 
     def source_codes(self, source: RepairSource) -> frozenset[str]:
-        with SqliteSession(self._path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with SQLiteSession(self._path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             return frozenset(row[0] for row in connection.run("SELECT p.code FROM price_source p WHERE p.source=? AND p.sync_sequence=(SELECT MAX(s.sync_sequence) FROM price_source s WHERE s.code=p.code)", (source,)))
 
     def recheck_due(self, codes: frozenset[str], calendar: tuple[date, ...]) -> frozenset[str]:
-        with SqliteSession(self._path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with SQLiteSession(self._path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             return frozenset(code for code in codes if TencentRecheckDue(connection, code, calendar))
 
     def record_tencent_check(self, code: str, day: date) -> None:
-        with SqliteSession(self._path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
+        with SQLiteSession(self._path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             RecordTencentCheck(connection, code, day)
 
     def reserve(self, code: str, dates: tuple[date, ...], batch: str) -> tuple[date, ...]:
-        with SqliteSession(self._path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
+        with SQLiteSession(self._path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             return PriceRepairAttempts(connection).reserve(code, dates, batch)
 
     def fail(self, code: str, batch: str, reason: str) -> None:
-        with SqliteSession(self._path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
+        with SQLiteSession(self._path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             PriceRepairAttempts(connection).fail(code, batch, reason)
 
     def replace(
@@ -73,7 +73,7 @@ class HistoryPriceRepair:
             if timing:
                 timing.qualification_seconds += timing.monotonic() - started
         started = timing.monotonic() if timing else 0.0
-        with SqliteSession(self._path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
+        with SQLiteSession(self._path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             self._require_unpublished(connection.run(
                 "SELECT MAX(sync_sequence) FROM published_snapshot"
             ).require_one()[0], sequence)
@@ -94,14 +94,14 @@ class HistoryPriceRepair:
     def replay(self, sequence: int, prices: HistoryDirectPrices, *, codes: frozenset[str]) -> None:
         # The complete validated candidate is durable before touching annual files.
         # A crash may leave some annual writes; replay needs no second supplier call.
-        with SqliteSession(self._path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with SQLiteSession(self._path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             self._require_unpublished(connection.run("SELECT MAX(sync_sequence) FROM published_snapshot").require_one()[0], sequence)
             selected = tuple(
                 row[0] for row in connection.run("SELECT DISTINCT code FROM price_replacement ORDER BY code")
                 if row[0] in codes
             )
         for code in selected:
-            with SqliteSession(self._path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+            with SQLiteSession(self._path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
                 rows = connection.run(
                     "SELECT trade_date,sync_sequence,board,source,payload FROM price_replacement WHERE code=? ORDER BY trade_date", (code,)
                 ).fetchall()
@@ -120,7 +120,7 @@ class HistoryPriceRepair:
                 partition.replace_unpublished_code(
                     tuple(HistoryRevision(sequence, board, cell, None, None, None) for cell in cells if cell.trade_date.year == year), sequence
                 )
-            with SqliteSession(self._path, sqlite_policy=self._sqlite_policy) as connection, SqliteTransaction(connection, immediate=True):
+            with SQLiteSession(self._path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
                 connection.run("INSERT OR REPLACE INTO price_source VALUES(?,?,?)", (code, sequence, source))
                 RecordHistoryInferredSuspensions(connection, code, dates, (), sequence, dates[-1])
                 RecordTencentCheck(connection, code, dates[-1], initial=source == "baostock")

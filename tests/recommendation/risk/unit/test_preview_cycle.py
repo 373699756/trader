@@ -64,8 +64,8 @@ def test_preview_close_collection_has_a_bounded_budget_independent_of_live_refre
 
 
 def test_preview_runner_refreshes_fresh_inputs_and_executes_both_strategies_once() -> None:
-    data = PreviewData()
-    deps = BuildPreviewDependencies(data)
+    market_refresh = PreviewData()
+    deps = BuildPreviewDependencies(market_refresh)
     session = TradingSession(deps.clock.now, deps.monotonic).capture()
     context = PreviewContext("preview-a", MARKET_DATE, STARTED_AT)
     calls: list[tuple[CycleRequest, CycleRequest]] = []
@@ -79,13 +79,13 @@ def test_preview_runner_refreshes_fresh_inputs_and_executes_both_strategies_once
     scheduled = BuildScheduledPreviewTask(deps, session)
     runner.execute(context, scheduled)
     assert runner.status().state == "ready" and runner.status().error is None
-    assert [request.task for request in data.preview_requests] == [
+    assert [request.task for request in market_refresh.preview_requests] == [
         PipelineTask.FULL_MARKET,
         PipelineTask.INDUSTRY_HEAT,
         PipelineTask.CANDIDATE_QUOTES,
         PipelineTask.INTRADAY_TAIL,
     ]
-    assert all(request.preview_context == context and request.session is session for request in data.preview_requests)
+    assert all(request.preview_context == context and request.session is session for request in market_refresh.preview_requests)
     assert [request.strategy for request in calls[0]] == [Strategy.TOMORROW, Strategy.D25]
     assert all(
         request.trade_date == STARTED_AT.date()
@@ -94,10 +94,10 @@ def test_preview_runner_refreshes_fresh_inputs_and_executes_both_strategies_once
         and request.session is session
         for request in calls[0]
     )
-    assert all(request.round_deadline == scheduled.round_deadline for request in data.preview_requests)
+    assert all(request.round_deadline == scheduled.round_deadline for request in market_refresh.preview_requests)
     assert all(request.round_deadline_monotonic == scheduled.round_deadline_monotonic for request in calls[0])
     runner.execute(context, scheduled)
-    assert data.contexts == [context] and len(calls) == 1
+    assert market_refresh.contexts == [context] and len(calls) == 1
     assert not deps.control_pool.status().running and not deps.observer.status().running
 
 
@@ -106,9 +106,9 @@ def test_preview_runner_refreshes_fresh_inputs_and_executes_both_strategies_once
     (PipelineTask.FULL_MARKET, PipelineTask.INDUSTRY_HEAT, PipelineTask.CANDIDATE_QUOTES, PipelineTask.INTRADAY_TAIL),
 )
 def test_pending_preview_inputs_retry_without_computing_or_persisting(task: PipelineTask) -> None:
-    data = PreviewData()
-    data.failure_task, data.failure = task, DataRefreshPendingError("history_projection_pending")
-    deps = BuildPreviewDependencies(data)
+    market_refresh = PreviewData()
+    market_refresh.failure_task, market_refresh.failure = task, DataRefreshPendingError("history_projection_pending")
+    deps = BuildPreviewDependencies(market_refresh)
     context = PreviewContext("preview-a", MARKET_DATE, STARTED_AT)
     calls: list[tuple[CycleRequest, CycleRequest]] = []
 
@@ -124,7 +124,7 @@ def test_pending_preview_inputs_retry_without_computing_or_persisting(task: Pipe
     assert runner.status().error == "history_projection_pending"
     assert not calls and deps.index.snapshot(Strategy.TOMORROW).current is None
     deps.rounds.finish(deps.round_profile, scheduled.round_sequence)
-    data.failure = None
+    market_refresh.failure = None
     runner.execute(context, BuildScheduledPreviewTask(deps))
     assert runner.status().state == "ready" and len(calls) == 1
 
@@ -133,9 +133,9 @@ def test_pending_preview_inputs_retry_without_computing_or_persisting(task: Pipe
     "failure", (DataRefreshUnavailableError("close_quote_unavailable"), OSError("unsupported input [details]"))
 )
 def test_failed_preview_retains_old_currents_and_does_not_repeat(failure: Exception) -> None:
-    data = PreviewData()
-    data.failure_task, data.failure = PipelineTask.CANDIDATE_QUOTES, failure
-    deps = BuildPreviewDependencies(data)
+    market_refresh = PreviewData()
+    market_refresh.failure_task, market_refresh.failure = PipelineTask.CANDIDATE_QUOTES, failure
+    deps = BuildPreviewDependencies(market_refresh)
     old = BuildScoredFreeze()
     assert deps.index.publish(old, expected_version=None).accepted
     runner = PreviewCycleRunner(deps, lambda _requests, _sequence: pytest.fail("failed inputs scored"), BuildPreviewRequest)
@@ -146,9 +146,9 @@ def test_failed_preview_retains_old_currents_and_does_not_repeat(failure: Except
     assert runner.status().state == "failed"
     assert runner.status().error in {"close_quote_unavailable", "preview_run_failed"}
     assert deps.index.snapshot(Strategy.TOMORROW).current is old
-    count = len(data.preview_requests)
+    count = len(market_refresh.preview_requests)
     runner.execute(context, scheduled)
-    assert len(data.preview_requests) == count
+    assert len(market_refresh.preview_requests) == count
 
 
 def test_preview_is_ready_only_when_both_current_freezes_belong_to_the_run() -> None:
@@ -192,9 +192,9 @@ def test_running_preview_claim_rejects_duplicate_concurrent_execution() -> None:
 
 
 def test_preview_refresh_latency_uses_milliseconds() -> None:
-    data = PreviewData()
+    market_refresh = PreviewData()
     ticks = iter((1.0, 1.25, 2.0, 2.25, 3.0, 3.25, 4.0, 4.25))
-    deps = replace(BuildPreviewDependencies(data), monotonic=lambda: next(ticks))
+    deps = replace(BuildPreviewDependencies(market_refresh), monotonic=lambda: next(ticks))
     runner = PreviewCycleRunner(deps, BuildPairPublisher(deps), BuildPreviewRequest)
     deps.rounds.register(deps.round_profile)
     runner.execute(PreviewContext("preview-a", MARKET_DATE, STARTED_AT), BuildScheduledPreviewTask(deps))
@@ -217,8 +217,8 @@ def test_preview_stops_dispatching_when_the_shared_deadline_expires(expire_at):
             elapsed[0] = 120.0
             return result
 
-    data = SlowInputs()
-    deps = replace(BuildPreviewDependencies(data), rounds=RecommendationRounds(monotonic=lambda: elapsed[0]))
+    market_refresh = SlowInputs()
+    deps = replace(BuildPreviewDependencies(market_refresh), rounds=RecommendationRounds(monotonic=lambda: elapsed[0]))
     deps.rounds.register(deps.round_profile)
     scheduled = BuildScheduledPreviewTask(deps)
     runner = PreviewCycleRunner(deps, lambda _requests, _sequence: pytest.fail("expired preview scored"), BuildPreviewRequest)
@@ -227,6 +227,6 @@ def test_preview_stops_dispatching_when_the_shared_deadline_expires(expire_at):
     runner.execute(PreviewContext("preview-a", MARKET_DATE, STARTED_AT), scheduled)
     assert runner.status().state == "failed"
     assert runner.status().error == "preview_round_cancelled"
-    assert len(data.preview_requests) == (1 if expire_at == "full_market" else 0)
+    assert len(market_refresh.preview_requests) == (1 if expire_at == "full_market" else 0)
     assert deps.index.snapshot(Strategy.TOMORROW).current is None
     assert deps.index.snapshot(Strategy.D25).current is None

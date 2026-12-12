@@ -15,8 +15,8 @@ from pathlib import Path
 from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
 from trader.download.infra.company_facts_protocol import DecodeCompanyLabel, EVIDENCE_SOURCES
 from trader.infra.regular_file import ReadRegularFile
-from trader.infra.sqlite_connection import SqliteConnection, SqliteConnectionOptions, SqliteSession, SqliteTransaction
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 _BASELINE_BYTES = 4 * 1024 * 1024
 _RISK_LIMIT = 10_000
@@ -267,7 +267,7 @@ def _changed_fields(before: _RiskRecord, after: _RiskRecord) -> tuple[str, ...]:
 
 
 def _read_receipts(
-    connection: SqliteConnection,
+    connection: SQLiteConnection,
     code: str,
     source: int,
     source_key: str,
@@ -300,7 +300,7 @@ def _project_receipt(receipt: _ReceiptIdentity) -> dict[str, object]:
 
 
 def WriteCompanyRiskBaseline(
-    facts_path: Path, target: Path, *, deadline: float, sqlite_policy: SqliteIoPolicy,
+    facts_path: Path, target: Path, *, deadline: float, sqlite_policy: SQLiteIoPolicy,
 ) -> None:
     """Pin every risk, evidence edge and matching valid input receipt to one publication."""
     def check() -> None:
@@ -312,10 +312,10 @@ def WriteCompanyRiskBaseline(
     if remaining <= 0:
         raise TimeoutError("company_risk_baseline_deadline_exceeded")
     policy = replace(sqlite_policy, connection_timeout_seconds=min(sqlite_policy.connection_timeout_seconds, remaining))
-    with SqliteSession(
-        facts_path, SqliteConnectionOptions(read_only=True), sqlite_policy=policy,
+    with SQLiteSession(
+        facts_path, SQLiteConnectionOptions(read_only=True), sqlite_policy=policy,
         cancel_requested=lambda: time.monotonic() >= deadline,
-    ) as connection, SqliteTransaction(connection):
+    ) as connection, SQLiteTransaction(connection):
         publication = ReadCompanyPublicationIdentity(connection)
         if publication is None:
             raise ValueError("company_risk_baseline_publication_missing")
@@ -365,7 +365,7 @@ def CompareCompanyRisks(
     baseline_path: Path,
     *,
     deadline: float,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     cancel_requested: Callable[[], bool],
 ) -> CompanyRiskComparison:
     """Compare fields and original evidence; a missing risk is never treated as resolved."""
@@ -389,12 +389,12 @@ def CompareCompanyRisks(
     missing: list[_RiskIdentity] = []
     changed: list[CompanyRiskChange] = []
     preserved = evidence_rows = receipt_rows = 0
-    with SqliteSession(
-        facts_path, SqliteConnectionOptions(read_only=True),
+    with SQLiteSession(
+        facts_path, SQLiteConnectionOptions(read_only=True),
         cancel_requested=cancel_requested, sqlite_policy=policy,
     ) as connection:
         version = connection.run("PRAGMA data_version").require_one()[0]
-        with SqliteTransaction(connection):
+        with SQLiteTransaction(connection):
             identity = ReadCompanyPublicationIdentity(connection)
             total = connection.run("SELECT COUNT(*) FROM company_risk_event").require_one()[0]
             for baseline in risks:

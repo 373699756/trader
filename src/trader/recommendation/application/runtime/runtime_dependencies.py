@@ -42,7 +42,7 @@ class RuntimeDependencies:
     clock: Clock
     calendar: TradingCalendarPort
     cadence: CadencePlanner
-    data: DataRefreshPort
+    market_refresh: DataRefreshPort
     freezes: FreezeBuilderPort
     reviews: DeepSeekUpgradePort
     index: UnifiedFreezeIndex

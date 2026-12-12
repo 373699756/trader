@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 from collections.abc import Callable
 from contextlib import nullcontext
@@ -14,19 +14,19 @@ from trader.download.domain.history_download import HistoryDownloadTask, History
 from trader.download.domain.history_maintenance import HistoryPriceGapReason, HistoryPriceGapSummary
 from trader.download.infra.price_repair_attempts import PRICE_REPAIR_ATTEMPT_SQL, PRICE_SOURCE_CHECK_SQL, PriceRepairAttempts
 from trader.download.infra.history_inferred_review import HISTORY_INFERRED_REVIEW_SQL, RecordHistoryInferredSuspensions
-from trader.download.infra.history_sqlite_activity import HistorySqliteActivity
+from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
 from trader.infra.sqlite_codec import DecodeDate, DecodeHash, EncodeDate, EncodeHash
 from trader.infra.sqlite_connection import (
-    SqliteConnectionOptions,
-    SqliteSchema,
-    SqliteSession,
-    SqliteTransaction,
+    SQLiteConnectionOptions,
+    SQLiteSchema,
+    SQLiteSession,
+    SQLiteTransaction,
 )
 
 _QFQ_UNUSABLE_RECHECK_SESSIONS = 20
 
 
-HISTORY_DOWNLOAD_SCHEMA = SqliteSchema(
+HISTORY_DOWNLOAD_SCHEMA = SQLiteSchema(
     (
         PRICE_REPAIR_ATTEMPT_SQL.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ", 1),
         PRICE_SOURCE_CHECK_SQL,
@@ -73,12 +73,12 @@ HISTORY_DOWNLOAD_SCHEMA = SqliteSchema(
 
 
 class HistoryDownloadIndex:
-    def __init__(self, path: Path, *, sqlite_policy: SqliteIoPolicy) -> None:
+    def __init__(self, path: Path, *, sqlite_policy: SQLiteIoPolicy) -> None:
         self._sqlite_policy = sqlite_policy
         self._path = path
 
     def pending(self, published_sequence: int) -> HistoryDownloadBatch | None:
-        with SqliteSession(self._path, SqliteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection:
+        with SQLiteSession(self._path, SQLiteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection:
             row = connection.run(
                 "SELECT sync_sequence,source_hash,calendar_hash,universe_hash,cutoff_date FROM download_batch"
             ).fetchone()
@@ -90,8 +90,8 @@ class HistoryDownloadIndex:
 
     def begin(self, batch: HistoryDownloadBatch, tasks: tuple[HistoryDownloadTask, ...]) -> None:
         with (
-            SqliteSession(self._path, SqliteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection, immediate=True),
+            SQLiteSession(self._path, SQLiteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection, immediate=True),
         ):
             # Tasks outside this batch retain their recovery evidence.
             connection.run_many("DELETE FROM download_tasks WHERE code=?", ((task.code,) for task in tasks))
@@ -125,8 +125,8 @@ class HistoryDownloadIndex:
         result: list[HistoryDownloadTask] = []
         completed = 0
         with (
-            SqliteSession(self._path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection),
+            SQLiteSession(self._path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection),
         ):
             for batch in batches:
                 clause = f" WHERE code IN ({','.join('?' for _ in batch)})" if codes is not None else ""
@@ -165,8 +165,8 @@ class HistoryDownloadIndex:
         ):
             raise ValueError("history_download_identity_conflict")
         with (
-            SqliteSession(self._path, SqliteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection, immediate=True),
+            SQLiteSession(self._path, SQLiteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection, immediate=True),
         ):
             updated = connection.run(
                 """UPDATE download_batch SET source_hash=?,calendar_hash=?,universe_hash=?,cutoff_date=?
@@ -211,7 +211,7 @@ class HistoryDownloadIndex:
 
     def gap_codes(self) -> frozenset[str]:
         """Read the recovery population once, without one connection per stock."""
-        with SqliteSession(self._path, SqliteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection:
+        with SQLiteSession(self._path, SQLiteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection:
             return frozenset(row[0] for row in connection.run("SELECT DISTINCT code FROM download_gaps"))
 
     def retryable_repair_codes(
@@ -223,7 +223,7 @@ class HistoryDownloadIndex:
         if not codes:
             return frozenset()
         calendar = frozenset(calendar_dates)
-        with SqliteSession(self._path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with SQLiteSession(self._path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             return frozenset(
                 code for code, day in connection.run(
                     "SELECT g.code,g.trade_date FROM download_gaps g LEFT JOIN price_repair_attempt a "
@@ -235,7 +235,7 @@ class HistoryDownloadIndex:
 
     def gaps_by_code(
         self, calendar_dates: tuple[date, ...] | None = None, *, retryable_only: bool = True,
-        activity: HistorySqliteActivity | None = None,
+        activity: HistorySQLiteActivity | None = None,
     ) -> dict[str, tuple[date, ...]]:
         """Select calendar members; only Tencent retries apply the qfq cooldown."""
         if calendar_dates is not None and (not calendar_dates or calendar_dates != tuple(sorted(set(calendar_dates)))):
@@ -244,7 +244,7 @@ class HistoryDownloadIndex:
         last = len(positions) - 1
         grouped: dict[str, list[date]] = {}
         with (
-            SqliteSession(self._path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteSession(self._path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection,
             activity.watch(connection) if activity is not None else nullcontext(),
         ):
             for code, day, checked in connection.run(
@@ -275,8 +275,8 @@ class HistoryDownloadIndex:
         if not completions or len({item.task.code for item in completions}) != len(completions):
             raise ValueError("history_download_completions_invalid")
         with (
-            SqliteSession(self._path, SqliteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection, immediate=True),
+            SQLiteSession(self._path, SQLiteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection, immediate=True),
         ):
             cutoff_row = connection.run("SELECT cutoff_date,sync_sequence FROM download_batch WHERE singleton=1").fetchone()
             if cutoff_row is None:
@@ -339,7 +339,7 @@ class HistoryDownloadIndex:
             self._sqlite_policy,
             connection_timeout_seconds=min(self._sqlite_policy.connection_timeout_seconds, 0.001),
         )
-        with SqliteSession(self._path, SqliteConnectionOptions(read_only=True), sqlite_policy=policy) as connection:
+        with SQLiteSession(self._path, SQLiteConnectionOptions(read_only=True), sqlite_policy=policy) as connection:
             row = connection.run(
                 "SELECT sync_sequence FROM download_batch WHERE singleton=1 AND sync_sequence=? "
                 "AND NOT EXISTS(SELECT 1 FROM published_snapshot WHERE sync_sequence>=?)", (sequence, sequence),
@@ -349,8 +349,8 @@ class HistoryDownloadIndex:
 
     def begin_attempt(self, code: str) -> int:
         with (
-            SqliteSession(self._path, SqliteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection,
-            SqliteTransaction(connection, immediate=True),
+            SQLiteSession(self._path, SQLiteConnectionOptions(foreign_keys=True), sqlite_policy=self._sqlite_policy) as connection,
+            SQLiteTransaction(connection, immediate=True),
         ):
             connection.run("UPDATE download_tasks SET attempts=attempts+1 WHERE code=? AND attempts<3", (code,))
             return int(connection.run("SELECT attempts FROM download_tasks WHERE code=?", (code,)).require_one()[0])
@@ -364,7 +364,7 @@ class HistoryDownloadIndex:
         reasons: dict[str, int] = {}
         first_date: date | None = None
         last_date: date | None = None
-        with SqliteSession(self._path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+        with SQLiteSession(self._path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             rows = connection.run(
                 "SELECT g.code,CASE WHEN u.trade_date IS NOT NULL THEN 'tencent_qfq_invalid_price' "
                 "ELSE COALESCE(NULLIF(t.failure,'tencent_qfq_invalid_price'),'history_price_pending') "

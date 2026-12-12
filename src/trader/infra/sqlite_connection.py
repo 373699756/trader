@@ -15,18 +15,18 @@ from time import monotonic, sleep
 from types import TracebackType
 from typing import Literal, TypeAlias, cast
 
-from trader.infra.sqlite_observation import CurrentSqliteObservation, ObserveSqliteConnection, ObserveSqliteStatement
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_observation import CurrentSQLiteObservation, ObserveSQLiteConnection, ObserveSQLiteStatement
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
-SqliteParameter: TypeAlias = str | int | float | bytes | None
-SqliteParameters: TypeAlias = Sequence[object] | Mapping[str, object]
-_BoundParameters: TypeAlias = tuple[SqliteParameter, ...] | dict[str, SqliteParameter]
+SQLiteParameter: TypeAlias = str | int | float | bytes | None
+SQLiteParameters: TypeAlias = Sequence[object] | Mapping[str, object]
+_BoundParameters: TypeAlias = tuple[SQLiteParameter, ...] | dict[str, SQLiteParameter]
 
 
-class SqliteResult:
+class SQLiteResult:
     """A bounded cursor view; driver handles never leave this module."""
 
-    def __init__(self, cursor: sqlite3.Cursor, policy: SqliteIoPolicy | None = None, *, rowcount: int | None = None) -> None:
+    def __init__(self, cursor: sqlite3.Cursor, policy: SQLiteIoPolicy | None = None, *, rowcount: int | None = None) -> None:
         self._cursor = cursor
         self._policy = policy
         self._rowcount = rowcount
@@ -60,14 +60,14 @@ class SqliteResult:
             rows.extend(batch)
         return rows
 
-    def fetch_values(self, size: int) -> list[tuple[SqliteParameter, ...]]:
+    def fetch_values(self, size: int) -> list[tuple[SQLiteParameter, ...]]:
         """Read positional values without constructing per-row name lookup wrappers."""
         if size < 1:
             raise ValueError("sqlite_batch_size_invalid")
         factory = self._cursor.row_factory
         self._cursor.row_factory = None
         try:
-            return cast(list[tuple[SqliteParameter, ...]], self.fetchmany(size))
+            return cast(list[tuple[SQLiteParameter, ...]], self.fetchmany(size))
         finally:
             self._cursor.row_factory = factory
 
@@ -82,22 +82,22 @@ class SqliteResult:
         self._cursor.close()
 
 
-class SqliteConnection:
+class SQLiteConnection:
     """Thread-owned driver handle exposing bounded statement operations."""
 
-    def __init__(self, driver: sqlite3.Connection, policy: SqliteIoPolicy | None = None) -> None:
+    def __init__(self, driver: sqlite3.Connection, policy: SQLiteIoPolicy | None = None) -> None:
         self._driver = driver
         self._policy = policy
         driver.row_factory = sqlite3.Row
 
-    def run(self, sql: str, parameters: SqliteParameters = ()) -> SqliteResult:
-        ObserveSqliteStatement()
-        return SqliteResult(self._driver.execute(sql, _parameters(parameters)), self._policy)
+    def run(self, sql: str, parameters: SQLiteParameters = ()) -> SQLiteResult:
+        ObserveSQLiteStatement()
+        return SQLiteResult(self._driver.execute(sql, _parameters(parameters)), self._policy)
 
-    def run_many(self, sql: str, parameters: Iterable[SqliteParameters]) -> SqliteResult:
-        observation = CurrentSqliteObservation()
+    def run_many(self, sql: str, parameters: Iterable[SQLiteParameters]) -> SQLiteResult:
+        observation = CurrentSQLiteObservation()
         if observation is None and self._policy is None:
-            return SqliteResult(self._driver.executemany(sql, (_parameters(row) for row in parameters)))
+            return SQLiteResult(self._driver.executemany(sql, (_parameters(row) for row in parameters)))
 
         def rows(values: Iterable[_BoundParameters]) -> Iterator[_BoundParameters]:
             for row in values:
@@ -107,7 +107,7 @@ class SqliteConnection:
 
         pending = (_parameters(row) for row in parameters)
         if self._policy is None:
-            return SqliteResult(self._driver.executemany(sql, rows(pending)))
+            return SQLiteResult(self._driver.executemany(sql, rows(pending)))
         # Bound executemany submissions inside the caller's transaction; never commit a chunk.
         cursor = self._driver.cursor()
         count = 0
@@ -120,7 +120,7 @@ class SqliteConnection:
             if not submitted:
                 cursor.executemany(sql, ())
                 count = cursor.rowcount
-            return SqliteResult(cursor, self._policy, rowcount=count)
+            return SQLiteResult(cursor, self._policy, rowcount=count)
         except BaseException:
             cursor.close()
             raise
@@ -147,7 +147,7 @@ class SqliteConnection:
     def observe_progress(self, callback: Callable[[], int] | None, steps: int) -> None:
         self._driver.set_progress_handler(callback, steps)
 
-    def backup_to(self, target: SqliteConnection, *, deadline: float, monotonic: Callable[[], float]) -> None:
+    def backup_to(self, target: SQLiteConnection, *, deadline: float, monotonic: Callable[[], float]) -> None:
         """Copy a consistent snapshot, including committed WAL pages, within a caller-owned deadline."""
         if not isfinite(deadline):
             raise ValueError("sqlite_backup_deadline_invalid")
@@ -164,16 +164,16 @@ class SqliteConnection:
         self._driver.close()
 
 
-def _parameters(values: SqliteParameters) -> tuple[SqliteParameter, ...] | dict[str, SqliteParameter]:
+def _parameters(values: SQLiteParameters) -> tuple[SQLiteParameter, ...] | dict[str, SQLiteParameter]:
     parameters = dict(values) if isinstance(values, Mapping) else tuple(values)
     for value in parameters.values() if isinstance(parameters, dict) else parameters:
         if value is not None and not isinstance(value, (str, int, float, bytes)):
             raise ValueError("sqlite_parameter_type_invalid")
-    return cast(tuple[SqliteParameter, ...] | dict[str, SqliteParameter], parameters)
+    return cast(tuple[SQLiteParameter, ...] | dict[str, SQLiteParameter], parameters)
 
 
 @dataclass(frozen=True)
-class SqliteConnectionOptions:
+class SQLiteConnectionOptions:
     read_only: bool = False
     timeout_seconds: float = 5.0
     journal_mode: Literal["WAL", "DELETE", "OFF"] | None = None
@@ -212,15 +212,15 @@ class SqliteConnectionOptions:
             raise ValueError("invalid_sqlite_connection_options")
 
 
-_DEFAULT_OPTIONS = SqliteConnectionOptions()
+_DEFAULT_OPTIONS = SQLiteConnectionOptions()
 
 
 def _configure_statement(connection: sqlite3.Connection, sql: str) -> sqlite3.Cursor:
-    ObserveSqliteStatement()
+    ObserveSQLiteStatement()
     return connection.execute(sql)
 
 
-def _set_journal_mode(connection: sqlite3.Connection, options: SqliteConnectionOptions) -> None:
+def _set_journal_mode(connection: sqlite3.Connection, options: SQLiteConnectionOptions) -> None:
     deadline = monotonic() + options.timeout_seconds
     try:
         while True:
@@ -242,7 +242,7 @@ def _set_journal_mode(connection: sqlite3.Connection, options: SqliteConnectionO
         _configure_statement(connection, f"PRAGMA busy_timeout={int(options.timeout_seconds * 1000)}")
 
 
-def _configure_database(connection: sqlite3.Connection, options: SqliteConnectionOptions) -> None:
+def _configure_database(connection: sqlite3.Connection, options: SQLiteConnectionOptions) -> None:
     query_only = options.query_only if options.query_only is not None else options.read_only
     if query_only:
         _configure_statement(connection, "PRAGMA query_only=ON")
@@ -256,16 +256,16 @@ def _configure_database(connection: sqlite3.Connection, options: SqliteConnectio
         _configure_statement(connection, "PRAGMA foreign_keys=ON")
 
 
-def OpenSqliteConnection(
+def OpenSQLiteConnection(
     path: Path | Literal[":memory:"],
-    options: SqliteConnectionOptions = _DEFAULT_OPTIONS,
+    options: SQLiteConnectionOptions = _DEFAULT_OPTIONS,
     *,
     cancel_requested: Callable[[], bool] | None = None,
     statement_trace: Callable[[str], None] | None = None,
-    sqlite_policy: SqliteIoPolicy | None = None,
-) -> SqliteConnection:
+    sqlite_policy: SQLiteIoPolicy | None = None,
+) -> SQLiteConnection:
     """Caller closes the handle; immutable is only for offline, unchanging copies."""
-    ObserveSqliteConnection()
+    ObserveSQLiteConnection()
     if sqlite_policy is not None:
         options = replace(options, timeout_seconds=sqlite_policy.connection_timeout_seconds)
     connection = sqlite3.connect(
@@ -287,13 +287,13 @@ def OpenSqliteConnection(
             _configure_statement(connection, f"PRAGMA mmap_size={options.mmap_bytes}")
         if options.temp_mode is not None:
             _configure_statement(connection, f"PRAGMA temp_store={options.temp_mode}")
-        return SqliteConnection(connection, sqlite_policy)
+        return SQLiteConnection(connection, sqlite_policy)
     except BaseException:
         connection.close()
         raise
 
 
-def _connection_target(path: Path | Literal[":memory:"], options: SqliteConnectionOptions) -> Path | str:
+def _connection_target(path: Path | Literal[":memory:"], options: SQLiteConnectionOptions) -> Path | str:
     if path == ":memory:":
         if options.read_only:
             raise ValueError("sqlite_memory_database_cannot_be_read_only")
@@ -305,16 +305,16 @@ def _connection_target(path: Path | Literal[":memory:"], options: SqliteConnecti
 
 
 @contextmanager
-def SqliteSession(
+def SQLiteSession(
     path: Path | Literal[":memory:"],
-    options: SqliteConnectionOptions = _DEFAULT_OPTIONS,
+    options: SQLiteConnectionOptions = _DEFAULT_OPTIONS,
     *,
     cancel_requested: Callable[[], bool] | None = None,
     statement_trace: Callable[[str], None] | None = None,
-    sqlite_policy: SqliteIoPolicy | None = None,
-) -> Iterator[SqliteConnection]:
+    sqlite_policy: SQLiteIoPolicy | None = None,
+) -> Iterator[SQLiteConnection]:
     """Own a connection lifetime; transactions are explicit and never committed on close."""
-    connection = OpenSqliteConnection(
+    connection = OpenSQLiteConnection(
         path, options, cancel_requested=cancel_requested, statement_trace=statement_trace, sqlite_policy=sqlite_policy
     )
     try:
@@ -323,11 +323,11 @@ def SqliteSession(
         connection.close()
 
 
-class SqliteTransaction:
+class SQLiteTransaction:
     """One explicit transaction, optionally spanning methods on a thread-owned session."""
 
     def __init__(
-        self, connection: SqliteConnection, *, immediate: bool = False,
+        self, connection: SQLiteConnection, *, immediate: bool = False,
         check_commit_retry: Callable[[], None] | None = None, exclusive: bool = False,
     ) -> None:
         if immediate and exclusive:
@@ -372,7 +372,7 @@ class SqliteTransaction:
             finally:
                 self._is_open = False
 
-    def __enter__(self) -> SqliteTransaction:
+    def __enter__(self) -> SQLiteTransaction:
         self.begin()
         return self
 
@@ -386,7 +386,7 @@ class SqliteTransaction:
 
 
 @dataclass(frozen=True)
-class SqliteSchema:
+class SQLiteSchema:
     """Adapter-owned DDL statements; infrastructure owns their atomic installation."""
 
     statements: tuple[str, ...]
@@ -406,7 +406,7 @@ def _schema_tokens(statement: str) -> tuple[str, ...]:
     return tuple(token if token.startswith(("'", '"')) else token.lower() for token in tokens)
 
 
-def _validate_schema(connection: SqliteConnection, schema: SqliteSchema, *, exact: bool) -> None:
+def _validate_schema(connection: SQLiteConnection, schema: SQLiteSchema, *, exact: bool) -> None:
     """Validate the adapter-owned definitions independently of database numbering."""
     actual = {str(row[0]): str(row[1]) for row in connection.run(
         "SELECT name,sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*'"
@@ -425,10 +425,10 @@ def _validate_schema(connection: SqliteConnection, schema: SqliteSchema, *, exac
         raise sqlite3.DatabaseError("sqlite_schema_unsupported")
 
 
-def HasSqliteSchema(
-    connection: SqliteConnection,
-    schema: SqliteSchema,
-    validate: Callable[[SqliteConnection], None] | None = None,
+def HasSQLiteSchema(
+    connection: SQLiteConnection,
+    schema: SQLiteSchema,
+    validate: Callable[[SQLiteConnection], None] | None = None,
     *,
     exact: bool = False,
 ) -> bool:
@@ -446,64 +446,64 @@ def HasSqliteSchema(
     return True
 
 
-def EnsureSqliteSchema(
-    connection: SqliteConnection,
-    schema: SqliteSchema,
+def EnsureSQLiteSchema(
+    connection: SQLiteConnection,
+    schema: SQLiteSchema,
     *,
     allow_create: bool = False,
-    initialize: Callable[[SqliteConnection], None] | None = None,
-    validate: Callable[[SqliteConnection], None] | None = None,
+    initialize: Callable[[SQLiteConnection], None] | None = None,
+    validate: Callable[[SQLiteConnection], None] | None = None,
     exact: bool = False,
 ) -> None:
     """Validate or initialize an empty database inside the caller's transaction when supplied."""
-    if HasSqliteSchema(connection, schema, validate, exact=exact):
+    if HasSQLiteSchema(connection, schema, validate, exact=exact):
         return
     if not allow_create:
         raise sqlite3.DatabaseError("sqlite_schema_unsupported")
     if connection.in_transaction:
         _initialize_schema(connection, schema, initialize, validate, exact=exact)
         return
-    with SqliteTransaction(connection, immediate=True):
+    with SQLiteTransaction(connection, immediate=True):
         _initialize_schema(connection, schema, initialize, validate, exact=exact)
 
 
 def _initialize_schema(
-    connection: SqliteConnection,
-    schema: SqliteSchema,
-    initialize: Callable[[SqliteConnection], None] | None,
-    validate: Callable[[SqliteConnection], None] | None,
+    connection: SQLiteConnection,
+    schema: SQLiteSchema,
+    initialize: Callable[[SQLiteConnection], None] | None,
+    validate: Callable[[SQLiteConnection], None] | None,
     *,
     exact: bool,
 ) -> None:
-    if HasSqliteSchema(connection, schema, validate, exact=exact):
+    if HasSQLiteSchema(connection, schema, validate, exact=exact):
         return
     for statement in schema.statements:
         connection.run(statement)
     if initialize is not None:
         initialize(connection)
-    if not HasSqliteSchema(connection, schema, exact=exact):
+    if not HasSQLiteSchema(connection, schema, exact=exact):
         raise sqlite3.DatabaseError("sqlite_schema_unsupported")
     if validate is not None:
         validate(connection)
 
 
-def CheckSqliteIntegrity(connection: SqliteConnection) -> None:
+def CheckSQLiteIntegrity(connection: SQLiteConnection) -> None:
     """Check SQLite structural integrity without changing the database."""
     if [tuple(row) for row in connection.run("PRAGMA quick_check")] != [("ok",)]:
         raise sqlite3.DatabaseError("sqlite_integrity_failed")
 
 
 __all__ = [
-    "CheckSqliteIntegrity",
-    "EnsureSqliteSchema",
-    "HasSqliteSchema",
-    "OpenSqliteConnection",
-    "SqliteConnection",
-    "SqliteConnectionOptions",
-    "SqliteParameter",
-    "SqliteParameters",
-    "SqliteResult",
-    "SqliteSchema",
-    "SqliteSession",
-    "SqliteTransaction",
+    "CheckSQLiteIntegrity",
+    "EnsureSQLiteSchema",
+    "HasSQLiteSchema",
+    "OpenSQLiteConnection",
+    "SQLiteConnection",
+    "SQLiteConnectionOptions",
+    "SQLiteParameter",
+    "SQLiteParameters",
+    "SQLiteResult",
+    "SQLiteSchema",
+    "SQLiteSession",
+    "SQLiteTransaction",
 ]

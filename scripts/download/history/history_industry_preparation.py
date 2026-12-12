@@ -26,7 +26,7 @@ def Main() -> int:
     parser.add_argument("--budget-seconds", type=float, default=180)
     parser.add_argument("--timeout-seconds", type=float, default=15)
     args = parser.parse_args()
-    from trader.bootstrap import BuildSqlitePolicy, OpenExternalHttp
+    from trader.bootstrap import BuildSQLitePolicy, OpenExternalHttp
 
     try:
         if args.cninfo_cache_evidence is not None:
@@ -40,7 +40,7 @@ def Main() -> int:
                     args.cninfo_cache_evidence, tuple(args.cninfo_cache_codes or ()),
                     args.industry_work_root, args.budget_seconds, args.cninfo_cache_candidate,
                 ),
-                BuildSqlitePolicy(LoadRuntimeSettings(args.runtime_config)),
+                BuildSQLitePolicy(LoadRuntimeSettings(args.runtime_config)),
             )
         elif args.cninfo_query_codes:
             with OpenExternalHttp(identity_content_encodings=("normal",)) as transport:

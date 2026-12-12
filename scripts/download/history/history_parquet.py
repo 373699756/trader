@@ -5,7 +5,7 @@ This experiment has no production caller. SQLite remains the only fact owner.
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import hashlib
 import json
@@ -80,7 +80,7 @@ def _record(row: HistoryTrainingRow) -> tuple[object, ...]:
 
 
 class ParquetHistoryProjection:
-    def __init__(self, root: Path, *, industry_snapshot: CurrentIndustrySnapshot, sqlite_policy: SqliteIoPolicy) -> None:
+    def __init__(self, root: Path, *, industry_snapshot: CurrentIndustrySnapshot, sqlite_policy: SQLiteIoPolicy) -> None:
         self._sqlite_policy = sqlite_policy
         self._industry_snapshot = industry_snapshot
         self.root = root

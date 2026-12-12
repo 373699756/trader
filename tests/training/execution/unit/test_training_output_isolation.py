@@ -13,7 +13,7 @@ from scripts.training.jobs import training_alignment, training_performance
 from scripts.training.options import TrainingOptions
 from scripts.training.output_paths import RequireIndependentOutput
 from scripts.training.samples import sample_comparison_worker, training_samples
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 
 @pytest.mark.parametrize("relation", ("equal", "child", "ancestor"))
@@ -90,7 +90,7 @@ def test_sample_probe_rejects_baseline_overlap_before_workspace_preparation(tmp_
     )
     with pytest.raises(ValueError, match="overlaps_product_checkout"):
         training_samples.ProbeTrainingSamples(
-            output, checkout, config, size=4, sessions=64, sqlite_policy=SqlitePolicyFixture(),
+            output, checkout, config, size=4, sessions=64, sqlite_policy=SQLitePolicyFixture(),
         )
     assert not output.exists()
 
@@ -101,11 +101,11 @@ def test_sample_worker_library_boundaries_reject_output_before_checkout_reads(tm
     with pytest.raises(ValueError, match="overlaps_product_checkout"):
         if construct_features:
             sample_comparison_worker._construct_samples(
-                checkout, output, 4, 2000, medium="ssd", sqlite_policy=SqlitePolicyFixture(),
+                checkout, output, 4, 2000, medium="ssd", sqlite_policy=SQLitePolicyFixture(),
             )
         else:
             sample_comparison_worker.MeasureSamples(
-                checkout, output, 4, 64, medium="ssd", sqlite_policy=SqlitePolicyFixture(),
+                checkout, output, 4, 64, medium="ssd", sqlite_policy=SQLitePolicyFixture(),
             )
     assert not checkout.exists()
 
@@ -186,7 +186,7 @@ def test_function_profile_rejects_existing_profiler_without_changing_it(tmp_path
         with pytest.raises(ValueError, match="sample_function_profile_already_running"):
             sample_comparison_worker._construct_samples(
                 checkout, output, 1, 2000,
-                medium="ssd", sqlite_policy=SqlitePolicyFixture(), profile_functions=True,
+                medium="ssd", sqlite_policy=SQLitePolicyFixture(), profile_functions=True,
             )
         assert sys.getprofile() is installed_hook
         if sys.version_info >= (3, 12):
@@ -216,7 +216,7 @@ def test_function_profile_releases_its_state_when_sample_builder_fails(tmp_path,
     with pytest.raises(type(failure)) as observed:
         sample_comparison_worker._construct_samples(
             sample_comparison_worker.TOOL_ROOT, tmp_path / "output", 1, 2000,
-            medium="ssd", sqlite_policy=SqlitePolicyFixture(), profile_functions=True,
+            medium="ssd", sqlite_policy=SQLitePolicyFixture(), profile_functions=True,
         )
     assert observed.value is failure
     assert sys.getprofile() is None
@@ -277,11 +277,11 @@ def test_real_sample_profiler_preserves_all_four_numeric_results_and_is_opt_in(t
         scope.setattr(cProfile, "Profile", lambda **_: pytest.fail("default mode must not enable cProfile"))
         baseline = sample_comparison_worker._construct_samples(
             arguments[0], tmp_path / "baseline", arguments[1], arguments[2],
-            medium="ssd", sqlite_policy=SqlitePolicyFixture(),
+            medium="ssd", sqlite_policy=SQLitePolicyFixture(),
         )
     measured = sample_comparison_worker._construct_samples(
         arguments[0], tmp_path / "profiled", arguments[1], arguments[2],
-        medium="ssd", sqlite_policy=SqlitePolicyFixture(), profile_functions=True,
+        medium="ssd", sqlite_policy=SQLitePolicyFixture(), profile_functions=True,
     )
     assert baseline["sample_policy_medium"] == measured["sample_policy_medium"] == "ssd"
     assert "function_profile" not in baseline

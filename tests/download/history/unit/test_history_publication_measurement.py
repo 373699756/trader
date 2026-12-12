@@ -16,18 +16,18 @@ from scripts.download.history.history_publication_measurement import HistoryPubl
 from scripts.download.history.history_publication_measurement import ProfilePublishedHistory
 from scripts.download.history.history_write_benchmark import HistoryFixtureSupplier
 from scripts.download.history.history_write_benchmark import MeasureHistoryWrites
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.infra.download_settings import LoadHistorySyncConfiguration
 from trader.download.infra.history_prices import HistoryPricePartition
 from trader.bootstrap import ExecuteHistorySync
 from trader.infra.settings.data_paths import DataPaths
-from trader.infra.sqlite_publication import SqlitePublicationError, VerifySqliteFile
-from trader.infra.sqlite_verification_cache import SqliteVerificationCache
+from trader.infra.sqlite_publication import SqlitePublicationError, VerifySQLiteFile
+from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
 
 
 def _published_fixture(directory: Path) -> Path:
     days = tuple(date(2025, 12, 29) + timedelta(days=index) for index in range(8))
-    policy = SqlitePolicyFixture()
+    policy = SQLitePolicyFixture()
     supplier = HistoryFixtureSupplier(days, 2, sqlite_policy=policy)
     config = replace(
         LoadHistorySyncConfiguration(PROJECT_ROOT, DataPaths(directory / "data")),
@@ -47,7 +47,7 @@ def _published_fixture(directory: Path) -> Path:
 def test_real_republication_uses_copies_and_preserves_input_bytes(tmp_path: Path) -> None:
     root = _published_fixture(tmp_path)
     inputs = {path: path.read_bytes() for path in root.iterdir() if path.is_file()}
-    report = ProfilePublishedHistory(root, sqlite_policy=SqlitePolicyFixture())
+    report = ProfilePublishedHistory(root, sqlite_policy=SQLitePolicyFixture())
     assert report["status"] == "passed"
     summary = report["summary"]
     assert summary["fixture"] is False
@@ -59,7 +59,7 @@ def test_real_republication_uses_copies_and_preserves_input_bytes(tmp_path: Path
     annual = [item for item in publication["phases"] if item["phase"] == "annual_seal"]
     assert {item["file"] for item in annual} == {"prices_2025.sqlite3", "prices_2026.sqlite3"}
     assert all(item["operation_calls"]["_digest"] == 1 for item in annual)
-    assert all(item["operation_calls"]["PublishSqliteFile"] == 1 for item in annual)
+    assert all(item["operation_calls"]["PublishSQLiteFile"] == 1 for item in annual)
     assert all(item["primitive_seconds"]["sha256_update"] > 0 for item in annual)
     assert all(item["primitive_seconds"]["sqlite_execute_fetch"] > 0 for item in annual)
     assert all(item["primitive_seconds"]["fsync"] > 0 for item in annual)
@@ -71,14 +71,14 @@ def test_missing_source_receipt_is_rejected_without_signing_it(tmp_path: Path) -
     receipt.unlink()
     before = (root / "prices_2025.sqlite3").read_bytes()
     with pytest.raises(SqlitePublicationError, match="file_missing"):
-        ProfilePublishedHistory(root, sqlite_policy=SqlitePolicyFixture())
+        ProfilePublishedHistory(root, sqlite_policy=SQLitePolicyFixture())
     assert not receipt.exists()
     assert (root / "prices_2025.sqlite3").read_bytes() == before
 
 
 def test_sync_profile_records_one_catalog_seal_and_keeps_original_results() -> None:
-    baseline = MeasureHistoryWrites(2, 5, sqlite_policy=SqlitePolicyFixture())
-    profiled = MeasureHistoryWrites(2, 5, sqlite_policy=SqlitePolicyFixture(), publication_profile=True)
+    baseline = MeasureHistoryWrites(2, 5, sqlite_policy=SQLitePolicyFixture())
+    profiled = MeasureHistoryWrites(2, 5, sqlite_policy=SQLitePolicyFixture(), publication_profile=True)
     assert baseline["status"] == profiled["status"] == "passed"
     before = baseline["summary"]["cases"]
     after = profiled["summary"]["cases"]
@@ -92,15 +92,15 @@ def test_sync_profile_records_one_catalog_seal_and_keeps_original_results() -> N
     sealed, = (item for item in phases if item["phase"] == "file_seal" and item["file"] == "catalog.sqlite3")
     assert catalog["completed"] and sealed["completed"]
     assert sealed["parent_id"] == catalog["id"]
-    assert catalog["operation_calls"]["PublishSqliteFile"] == 1
+    assert catalog["operation_calls"]["PublishSQLiteFile"] == 1
     assert len(sealed["database_sha256"]) == 64
     assert any(item["phase"] == "annual_seal" and item["parent_id"] is not None for item in phases)
 
 
 def test_measurement_preserves_runtime_cache_through_each_publication_path(tmp_path, monkeypatch) -> None:
     path = tmp_path / "prices_2026.sqlite3"
-    cache = SqliteVerificationCache(tmp_path / "runtime")
-    prices = HistoryPricePartition(path, 2026, 1, sqlite_policy=SqlitePolicyFixture(), verification_cache=cache)
+    cache = SQLiteVerificationCache(tmp_path / "runtime")
+    prices = HistoryPricePartition(path, 2026, 1, sqlite_policy=SQLitePolicyFixture(), verification_cache=cache)
     prices.initialize()
     measurement = HistoryPublicationMeasurement(profiler=False)
     with measurement:
@@ -112,7 +112,7 @@ def test_measurement_preserves_runtime_cache_through_each_publication_path(tmp_p
         pytest.fail("diagnostic wrappers must preserve the producer's reusable file digest")
 
     monkeypatch.setattr("trader.infra.sqlite_publication._digest", forbidden)
-    VerifySqliteFile(path, sqlite_policy=SqlitePolicyFixture(), verification_cache=SqliteVerificationCache(cache.directory))
+    VerifySQLiteFile(path, sqlite_policy=SQLitePolicyFixture(), verification_cache=SQLiteVerificationCache(cache.directory))
     assert any(phase["phase"] == "change_probe" for phase in measurement.report()["phases"])
 
 

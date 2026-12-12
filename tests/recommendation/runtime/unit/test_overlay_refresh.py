@@ -77,7 +77,7 @@ def test_production_adapter_builds_current_overlay_from_another_scored_lane_batc
     )
 
     PrimeScoringCache(adapter, observed_at)
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
     overlay = adapter.freezes.refreshed_overlay(frozen, request, previous)
 
     assert overlay is not None
@@ -129,7 +129,7 @@ def test_topk_overlay_batch_is_independent_from_full_market_and_scoring_cache(
     previous = FreezeOverlay(frozen.strategy, frozen.trade_date, frozen.version, frozen_at, (frozen_quote,), sequence=1)
     request = CycleRequestFixture(observed_at, strategy=Strategy.TOMORROW, phase="quote_overlay")
 
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.TOPK_QUOTES, observed_at, ("600001", "600002")))
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.TOPK_QUOTES, observed_at, ("600001", "600002")))
     overlay = adapter.freezes.refreshed_overlay(frozen, request, previous)
 
     assert overlay is not None
@@ -154,7 +154,7 @@ def test_topk_refresh_reuses_returned_features_without_a_second_feature_read(
         freeze_build=FreezeDependencies(),
     )
 
-    outcome = adapter.data.refresh_task(
+    outcome = adapter.market_inputs.refresh_task(
         PipelineTaskRequest(PipelineTask.TOPK_QUOTES, observed_at, selected_codes=("600001",))
     )
 
@@ -200,13 +200,13 @@ def test_research_intent_prioritizes_published_output_before_bounded_candidates(
     request = CycleRequestFixture(observed_at, phase="afternoon")
 
     PrimeScoringCache(adapter, observed_at)
-    adapter.data.refresh(request)
+    adapter.market_inputs.refresh(request)
     freeze = adapter.freezes.build_local(request)
 
     assert freeze is not None
     diagnostics = freeze.selection_diagnostics
     assert diagnostics is not None
-    status = next(item for item in adapter.data.input_quality_status() if item.strategy is Strategy.TOMORROW)
+    status = next(item for item in adapter.market_inputs.input_quality_status() if item.strategy is Strategy.TOMORROW)
     assert freeze.pipeline is not None
     assert freeze.pipeline == status.pipeline
     assert len(freeze.pipeline.stages) == len(PIPELINE_STAGE_ORDER)
@@ -220,11 +220,11 @@ def test_research_intent_prioritizes_published_output_before_bounded_candidates(
     assert intent.priority_codes == tuple(item.code for item in freeze.items)
     assert intent.candidate_codes == market.requested_codes
     next_refresh = observed_at + timedelta(seconds=10)
-    adapter.data.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, next_refresh))
-    pending = next(item for item in adapter.data.input_quality_status() if item.strategy is Strategy.TOMORROW)
+    adapter.market_inputs.refresh_task(PipelineTaskRequest(PipelineTask.FULL_MARKET, next_refresh))
+    pending = next(item for item in adapter.market_inputs.input_quality_status() if item.strategy is Strategy.TOMORROW)
     assert pending is status
     with pytest.raises(DataRefreshUnavailableError, match="candidate_quotes_pending"):
-        adapter.data.refresh(CycleRequestFixture(next_refresh, phase="afternoon"))
+        adapter.market_inputs.refresh(CycleRequestFixture(next_refresh, phase="afternoon"))
     assert pending.stage_snapshots[4].as_of == observed_at
     assert pending.stage_snapshots[4].output_batch_id == status.stage_snapshots[4].output_batch_id
     assert adapter.freezes.projection(freeze.version).local is freeze

@@ -26,13 +26,13 @@ from trader.download.infra.company_facts_protocol import CompanyExtractionHash, 
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
 from trader.download.infra.company_facts_index import CompanyInputReceipt, ReadCompanyPublicationIdentity
 from trader.download.infra.company_facts_schema import COMPANY_FACTS_SCHEMA
-from trader.infra.sqlite_connection import EnsureSqliteSchema, SqliteConnectionOptions, SqliteSession
-from trader.infra.sqlite_policy import SqliteIoPolicy
-from trader.infra.sqlite_publication import PublishSqliteFile
+from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteConnectionOptions, SQLiteSession
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_publication import PublishSQLiteFile
 
 
 _AT = fixtures.NOW
-_IO = SqliteIoPolicy(1.0, 128, 128, "PASSIVE")
+_IO = SQLiteIoPolicy(1.0, 128, 128, "PASSIVE")
 _KEY = "replay-material"
 _TEXT = (
     "证券代码：600001\n本公告披露本次回购的实际执行情况，相关信息请以正式公告为准。\n"
@@ -60,15 +60,15 @@ def _sources(root):
     extraction = fixtures.DocumentExtraction(_TEXT)
     assert extraction.text == _TEXT
     assert index.commit_document(item, extraction, _AT)
-    with SqliteSession(raw, sqlite_policy=_IO) as collected:
+    with SQLiteSession(raw, sqlite_policy=_IO) as collected:
         collected.run("INSERT OR IGNORE INTO company_population VALUES('600001')")
         collected.run("INSERT INTO company_normalization_seed VALUES(1,?,?,?,?,1,?)",
             (b"o" * 32, b"e" * 32, EncodeCompanyTime(_AT), "prior-source-baseline", b"r" * 32))
     # Both sources use the current structure; replay never upgrades a database.
     source = incoming / "company_published.sqlite3"
     at = EncodeCompanyTime(_AT)
-    with SqliteSession(source) as connection:
-        EnsureSqliteSchema(connection, COMPANY_FACTS_SCHEMA, allow_create=True)
+    with SQLiteSession(source) as connection:
+        EnsureSQLiteSchema(connection, COMPANY_FACTS_SCHEMA, allow_create=True)
         connection.run(
             "INSERT INTO company_facts(code,finance_state,pledge_state,unlock_state,pending_docs,announcement_state,"
             "announcement_start_date,announcement_end_date,checked_at,published_at) VALUES('600001',0,0,0,0,1,?,?,?,?)",
@@ -94,7 +94,7 @@ def _sources(root):
                                        item.state, item.applicable, item.reason, ())
                 for item in BuildCompanyFieldResults(fact)
             ))
-    PublishSqliteFile(source, sqlite_policy=_IO)
+    PublishSQLiteFile(source, sqlite_policy=_IO)
     return raw, source, policy
 
 
@@ -118,7 +118,7 @@ def test_worker_replays_at_explicit_snapshot_time_without_rewriting_source_cover
         "--field-replay-keys", _KEY, "--directory", str(tmp_path / "historical"),
         "--budget-seconds", "30", "--replay-observed-at", _AT.isoformat(),
     ])
-    with SqliteSession(raw, SqliteConnectionOptions(read_only=True), sqlite_policy=_IO) as existing_reader:
+    with SQLiteSession(raw, SQLiteConnectionOptions(read_only=True), sqlite_policy=_IO) as existing_reader:
         existing_reader.run("SELECT COUNT(*) FROM disclosures").require_one()
         assert company_resume.Main() == 0
     report = json.loads(capsys.readouterr().out)
@@ -152,7 +152,7 @@ def test_real_publication_proves_local_fields_and_second_restart_reuses_them(tmp
     directory = tmp_path / "replay"
     # An existing reader is a normal live-collection lifecycle. Its WAL
     # sidecars already exist before the audit pins source file fingerprints.
-    with SqliteSession(raw, SqliteConnectionOptions(read_only=True), sqlite_policy=_IO) as existing_reader:
+    with SQLiteSession(raw, SQLiteConnectionOptions(read_only=True), sqlite_policy=_IO) as existing_reader:
         existing_reader.run("SELECT COUNT(*) FROM disclosures").require_one()
         report = _run(raw, facts, directory, policy)
 
@@ -201,14 +201,14 @@ def test_missing_local_material_is_counted_and_never_downloaded(tmp_path, monkey
 
 def test_missing_unrequired_body_is_reported_without_implicit_material_cleanup(tmp_path):
     raw, facts, policy = _sources(tmp_path)
-    with SqliteSession(raw, sqlite_policy=_IO) as connection:
+    with SQLiteSession(raw, sqlite_policy=_IO) as connection:
         connection.run(
             "INSERT INTO disclosures(source,source_key,kind,title,published_at,url,record_hash,body_hash,body_checked,body_retained) "
             "VALUES('cninfo','ordinary','announcement','普通事项公告',?,'','ordinary',?,1,1)",
             (_AT.isoformat(), b"m" * 32),
         )
         connection.run("INSERT INTO disclosure_codes SELECT '600001',id FROM disclosures WHERE source_key='ordinary'")
-    with SqliteSession(raw, SqliteConnectionOptions(read_only=True), sqlite_policy=_IO) as existing_reader:
+    with SQLiteSession(raw, SQLiteConnectionOptions(read_only=True), sqlite_policy=_IO) as existing_reader:
         existing_reader.run("SELECT COUNT(*) FROM disclosures").require_one()
         report = _run(raw, facts, tmp_path / "replay", policy)
     assert report["initial_missing_texts"] == 1 and report["missing_texts"] == 1
@@ -220,7 +220,7 @@ def test_missing_unrequired_body_is_reported_without_implicit_material_cleanup(t
 def test_global_old_risks_and_unselected_facts_are_checked_independently_of_valid_receipts(tmp_path, monkeypatch, mutation):
     raw, facts, policy = _sources(tmp_path)
     old_risk = CompileCompanyFacts(_snapshot(), policy)
-    with SqliteSession(facts, sqlite_policy=_IO) as connection:
+    with SQLiteSession(facts, sqlite_policy=_IO) as connection:
         parent = ReadCompanyPublicationIdentity(connection)
         current, = ReadCompanyFactRows(connection, ("600001",))
     code = "600002" if mutation in (None, "unselected_financial") else "600001"
@@ -235,13 +235,13 @@ def test_global_old_risks_and_unselected_facts_are_checked_independently_of_vali
     writer.publish((retained,), {_KEY: "cninfo", "investigation": "cninfo"}, parent, _AT, receipts=(
         CompanyInputReceipt("cninfo", "investigation", code, "risk-revision", writer.extraction_hash, b"r" * 32, _AT),
     ))
-    PublishSqliteFile(facts, sqlite_policy=_IO)
+    PublishSQLiteFile(facts, sqlite_policy=_IO)
     original_publish = replay.SQLiteCompanyNormalizedIndex.publish_fields
 
     def publish(index, *args, **kwargs):
         result = original_publish(index, *args, **kwargs)
         if mutation is not None and not kwargs.get("changed_only", False):
-            with SqliteSession(index._facts.path, SqliteConnectionOptions(foreign_keys=True), sqlite_policy=_IO) as connection:
+            with SQLiteSession(index._facts.path, SQLiteConnectionOptions(foreign_keys=True), sqlite_policy=_IO) as connection:
                 if mutation == "unselected_financial":
                     connection.run("UPDATE company_facts SET eps=eps+1 WHERE code='600002'")
                 elif mutation == "risk":
@@ -251,7 +251,7 @@ def test_global_old_risks_and_unselected_facts_are_checked_independently_of_vali
         return result
 
     monkeypatch.setattr(replay.SQLiteCompanyNormalizedIndex, "publish_fields", publish)
-    with SqliteSession(raw, SqliteConnectionOptions(read_only=True), sqlite_policy=_IO) as existing_reader:
+    with SQLiteSession(raw, SQLiteConnectionOptions(read_only=True), sqlite_policy=_IO) as existing_reader:
         existing_reader.run("SELECT COUNT(*) FROM disclosures").require_one()
         report = _run(raw, facts, tmp_path / "replay", policy)
     if mutation is None:
@@ -294,11 +294,11 @@ def test_recovered_text_requires_exact_current_hash_and_formal_receipt(tmp_path,
     supplied = tmp_path / "recovered.txt"
     supplied.write_text(_TEXT + ("different" if guard == "text" else ""), encoding="utf-8")
     if guard == "receipt":
-        with SqliteSession(facts, sqlite_policy=_IO) as connection:
+        with SQLiteSession(facts, sqlite_policy=_IO) as connection:
             connection.run("DELETE FROM company_input_receipt")
-        PublishSqliteFile(facts, sqlite_policy=_IO)
+        PublishSQLiteFile(facts, sqlite_policy=_IO)
     if guard == "revision":
-        with SqliteSession(raw, sqlite_policy=_IO) as connection:
+        with SQLiteSession(raw, sqlite_policy=_IO) as connection:
             connection.run("UPDATE disclosures SET record_hash='new-directory-version'")
     report = _run(raw, facts, tmp_path / "replay", policy, recovered_text=supplied)
     assert report["status"] == "failed"
@@ -324,7 +324,7 @@ def test_external_nonempty_wal_change_cannot_be_reported_unchanged(tmp_path, mon
     backup = replay.BackupCompanyCollection
     # This writer represents the independent live producer, after the audit's
     # consistent collection snapshot. It is not a replay-owned write path.
-    with SqliteSession(raw, sqlite_policy=_IO) as producer:
+    with SQLiteSession(raw, sqlite_policy=_IO) as producer:
         producer.run("INSERT INTO company_dirty_codes VALUES('600009')")
 
         def backup_then_external_commit(*args, **kwargs):
@@ -383,12 +383,12 @@ def test_source_context_and_text_path_must_be_unambiguous(tmp_path, problem):
     if problem == "missing":
         keys = ("missing-key",)
     elif problem == "multiple_codes":
-        with SqliteSession(raw) as connection:
+        with SQLiteSession(raw) as connection:
             connection.run("INSERT INTO disclosure_codes SELECT '600002',id FROM disclosures")
     elif problem == "listing_context":
-        with SqliteSession(facts) as connection:
+        with SQLiteSession(facts) as connection:
             connection.run("UPDATE company_facts SET announcement_start_date=?", (EncodeCompanyDate(_AT.date()),))
-        PublishSqliteFile(facts, sqlite_policy=_IO)
+        PublishSQLiteFile(facts, sqlite_policy=_IO)
     else:
         text_path, = (raw.parent / "raw" / "text").glob("*/*.txt.gz")
         outside = tmp_path / "untrusted.gz"
@@ -405,9 +405,9 @@ def test_source_context_and_text_path_must_be_unambiguous(tmp_path, problem):
 
 def test_incompatible_facts_are_rejected_without_conversion_or_replay(tmp_path):
     raw, facts, policy = _sources(tmp_path)
-    with SqliteSession(facts) as connection:
+    with SQLiteSession(facts) as connection:
         connection.run("DROP TABLE company_field_result")
-    PublishSqliteFile(facts, sqlite_policy=_IO)
+    PublishSQLiteFile(facts, sqlite_policy=_IO)
     before = facts.read_bytes()
     report = _run(raw, facts, tmp_path / "replay", policy)
     assert report["status"] == "failed" and "facts_backup_generation_stable" not in report

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import argparse
 import math
@@ -67,7 +67,7 @@ class _SampleSupplier:
 
 
 def _benchmark(
-    supplier: TencentQfqSupplier, context: HistorySupplierContext, size: int, workers: int, observed_at: datetime, *, sqlite_policy: SqliteIoPolicy, configuration_root: Path = PROJECT_ROOT
+    supplier: TencentQfqSupplier, context: HistorySupplierContext, size: int, workers: int, observed_at: datetime, *, sqlite_policy: SQLiteIoPolicy, configuration_root: Path = PROJECT_ROOT
 ) -> dict[str, object]:
     configuration = LoadQfqWindowConfiguration(configuration_root)
     eligible = tuple(
@@ -162,7 +162,7 @@ def _compare_windows(reference: PublishedHistoryWindow, incoming: PublishedHisto
 
 
 def _shadow(
-    supplier: TencentQfqSupplier, context: HistorySupplierContext, args: argparse.Namespace, *, sqlite_policy: SqliteIoPolicy
+    supplier: TencentQfqSupplier, context: HistorySupplierContext, args: argparse.Namespace, *, sqlite_policy: SQLiteIoPolicy
 ) -> dict[str, object]:
     reader = ReadPublishedHistoryUseCase(SQLitePublishedHistorySnapshot(args.history_root, sqlite_policy=sqlite_policy))
     manifest = reader.manifest()
@@ -204,10 +204,10 @@ def _parser() -> argparse.ArgumentParser:
 
 def Main() -> int:
     args = _parser().parse_args()
-    from trader.bootstrap import BuildSqlitePolicy
+    from trader.bootstrap import BuildSQLitePolicy
     from trader.infra.settings import LoadRuntimeSettings
     runtime = LoadRuntimeSettings(args.runtime_config)
-    sqlite_policy = BuildSqlitePolicy(runtime)
+    sqlite_policy = BuildSQLitePolicy(runtime)
     if args.whole_window:
         return _whole_window_probe(args)
     sessions: tuple[HttpTransport, ...] = ()
@@ -380,8 +380,8 @@ def _observe_history_response(
     }
     try:
         payload = DecodeTencentDailyPayload(response.text)
-        data = payload.get("data") if isinstance(payload, Mapping) else None
-        stock = data.get(param[0]) if isinstance(data, Mapping) else None
+        quotes_by_symbol = payload.get("data") if isinstance(payload, Mapping) else None
+        stock = quotes_by_symbol.get(param[0]) if isinstance(quotes_by_symbol, Mapping) else None
         if not isinstance(stock, Mapping):
             raise ValueError("invalid response stock container")
         row_kind = "qfqday" if param[5] == "qfq" and "qfqday" in stock else "day"

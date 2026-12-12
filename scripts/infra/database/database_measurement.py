@@ -15,7 +15,7 @@ from typing import ParamSpec, TypeVar
 from unittest.mock import patch
 
 from trader.infra import sqlite_connection
-from trader.infra.sqlite_connection import SqliteConnection, SqliteParameters, SqliteResult, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteParameters, SQLiteResult, SQLiteTransaction
 
 _Parameters = ParamSpec("_Parameters")
 _Value = TypeVar("_Value")
@@ -23,7 +23,7 @@ _MAX_PENDING_CALLS = 1024
 
 
 @dataclass(frozen=True)
-class _PendingSqliteCall:
+class _PendingSQLiteCall:
     operation: str
     started: float
 
@@ -52,14 +52,14 @@ class DatabaseMeasurement:
         self._cpu = 0.0
         self._before_io: tuple[int, int] | None = None
         self._measuring = False
-        self._pending: dict[object, _PendingSqliteCall] = {}
+        self._pending: dict[object, _PendingSQLiteCall] = {}
         self._untracked_calls = 0
         self.result: dict[str, object] = {}
 
     def __enter__(self) -> DatabaseMeasurement:
-        run, run_many = SqliteConnection.run, SqliteConnection.run_many
+        run, run_many = SQLiteConnection.run, SQLiteConnection.run_many
 
-        def counted_run(connection: SqliteConnection, sql: str, parameters: SqliteParameters = ()) -> SqliteResult:
+        def counted_run(connection: SQLiteConnection, sql: str, parameters: SQLiteParameters = ()) -> SQLiteResult:
             words = sql.lstrip().split(None, 1)
             command = words[0].upper() if words else ""
             with self._lock:
@@ -75,9 +75,9 @@ class DatabaseMeasurement:
                 self._elapsed(token, started, commit=command == "COMMIT")
 
         def counted_many(
-            connection: SqliteConnection, sql: str, parameters: Iterable[SqliteParameters]
-        ) -> SqliteResult:
-            def counted_rows() -> Iterator[SqliteParameters]:
+            connection: SQLiteConnection, sql: str, parameters: Iterable[SQLiteParameters]
+        ) -> SQLiteResult:
+            def counted_rows() -> Iterator[SQLiteParameters]:
                 for row in parameters:
                     with self._lock:
                         self._statements += 1
@@ -90,16 +90,16 @@ class DatabaseMeasurement:
                 self._elapsed(token, started)
 
         for owner, name, replacement in (
-            (sqlite_connection, "OpenSqliteConnection", self._timed_call(sqlite_connection.OpenSqliteConnection, category="connection_open")),
-            (SqliteConnection, "__init__", self._count_connection(SqliteConnection.__init__)),
-            (SqliteConnection, "close", self._timed_call(SqliteConnection.close, category="connection_close")),
-            (SqliteConnection, "run", counted_run),
-            (SqliteConnection, "run_many", counted_many),
-            (SqliteTransaction, "commit", self._count_commit(SqliteTransaction.commit)),
-            (SqliteResult, "fetchone", self._timed_call(SqliteResult.fetchone)),
-            (SqliteResult, "fetchmany", self._timed_call(SqliteResult.fetchmany)),
-            (SqliteResult, "fetchall", self._timed_call(SqliteResult.fetchall)),
-            (SqliteResult, "__iter__", self._timed_iterator(SqliteResult.__iter__)),
+            (sqlite_connection, "OpenSQLiteConnection", self._timed_call(sqlite_connection.OpenSQLiteConnection, category="connection_open")),
+            (SQLiteConnection, "__init__", self._count_connection(SQLiteConnection.__init__)),
+            (SQLiteConnection, "close", self._timed_call(SQLiteConnection.close, category="connection_close")),
+            (SQLiteConnection, "run", counted_run),
+            (SQLiteConnection, "run_many", counted_many),
+            (SQLiteTransaction, "commit", self._count_commit(SQLiteTransaction.commit)),
+            (SQLiteResult, "fetchone", self._timed_call(SQLiteResult.fetchone)),
+            (SQLiteResult, "fetchmany", self._timed_call(SQLiteResult.fetchmany)),
+            (SQLiteResult, "fetchall", self._timed_call(SQLiteResult.fetchall)),
+            (SQLiteResult, "__iter__", self._timed_iterator(SQLiteResult.__iter__)),
         ):
             self._stack.enter_context(patch.object(owner, name, replacement))
         self._before_io = _physical_io()
@@ -125,8 +125,8 @@ class DatabaseMeasurement:
 
         return counted
 
-    def _count_commit(self, operation: Callable[[SqliteTransaction], None]) -> Callable[[SqliteTransaction], None]:
-        def counted(transaction: SqliteTransaction) -> None:
+    def _count_commit(self, operation: Callable[[SQLiteTransaction], None]) -> Callable[[SQLiteTransaction], None]:
+        def counted(transaction: SQLiteTransaction) -> None:
             token, started = self._begin_call("commit")
             try:
                 operation(transaction)
@@ -246,7 +246,7 @@ class DatabaseMeasurement:
         token, started = object(), time.perf_counter()
         with self._lock:
             if len(self._pending) < _MAX_PENDING_CALLS:
-                self._pending[token] = _PendingSqliteCall(operation, started)
+                self._pending[token] = _PendingSQLiteCall(operation, started)
             else:
                 self._untracked_calls += 1
         return token, started

@@ -41,20 +41,20 @@ from tests.helpers.recommendation.market_data import (
 
 
 def test_queued_source_request_uses_its_own_sqlite_observation():
-    from trader.infra.sqlite_connection import SqliteSession
-    from trader.infra.sqlite_observation import SqliteObservation
+    from trader.infra.sqlite_connection import SQLiteSession
+    from trader.infra.sqlite_observation import SQLiteObservation
 
     pool = BoundedExecutor(worker_count=1, queue_capacity=1, thread_name_prefix="source-observation")
     pool.start()
     lane = LatestRequestLane("tencent_market", pool)
     started, release = threading.Event(), threading.Event()
-    first, second = SqliteObservation(), SqliteObservation()
+    first, second = SQLiteObservation(), SQLiteObservation()
 
     def query(block):
         if block:
             started.set()
             assert release.wait(3)
-        with SqliteSession(":memory:") as connection:
+        with SQLiteSession(":memory:") as connection:
             connection.run("SELECT 1").close()
 
     try:

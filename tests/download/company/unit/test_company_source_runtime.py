@@ -38,7 +38,7 @@ def test_st_worker_binds_one_readonly_reference_and_cannot_create_missing_codes(
     reads = []
     selected = SimpleNamespace(data_paths=SimpleNamespace(reference_database=tmp_path / "reference.sqlite3"))
     policy = object()
-    monkeypatch.setattr(worker, "BuildSqlitePolicy", lambda runtime: policy if runtime is selected else pytest.fail("wrong runtime"))
+    monkeypatch.setattr(worker, "BuildSQLitePolicy", lambda runtime: policy if runtime is selected else pytest.fail("wrong runtime"))
 
     class Index:
         def __init__(self, path, *, sqlite_policy):

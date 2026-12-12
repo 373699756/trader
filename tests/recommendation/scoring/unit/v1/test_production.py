@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from dataclasses import replace
 from datetime import timedelta
@@ -56,11 +56,11 @@ def test_production_rank_freeze_and_history_keep_identity(
         source, observed_at=observed_at, items=(replace(item, quote=replace(item.quote, source_time=observed_at)),)
     )
     path = tmp_path / "v1/freeze.sqlite3"
-    records = SQLiteFreezeRecords(path, sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords(path, sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     index = UnifiedFreezeIndex()
     if cold:
-        records = SQLiteFreezeRecords(path, sqlite_policy=SqlitePolicyFixture())
+        records = SQLiteFreezeRecords(path, sqlite_policy=SQLitePolicyFixture())
     else:
         assert index.publish(current, expected_version=None).accepted
     clock = TomorrowFreezeClock(now)
@@ -90,7 +90,7 @@ def test_production_rank_freeze_and_history_keep_identity(
     )
     restored = UnifiedFreezeIndex()
     assert (
-        BuildFreezeCoordinator(restored, SQLiteFreezeRecords(path, sqlite_policy=SqlitePolicyFixture()), clock, strategy).restore(now.date()).record == result.record
+        BuildFreezeCoordinator(restored, SQLiteFreezeRecords(path, sqlite_policy=SQLitePolicyFixture()), clock, strategy).restore(now.date()).record == result.record
     )
     assert restored.snapshot(strategy).current == result.record.freeze
 
@@ -98,7 +98,7 @@ def test_production_rank_freeze_and_history_keep_identity(
 @pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
 def test_production_rank_close_fallback_is_first_wins_and_preview_remains_ephemeral(tmp_path: Path, strategy: Strategy):
     clock = TomorrowFreezeClock(TomorrowFreezeTime(15, 10))
-    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     index = UnifiedFreezeIndex()
     coordinator = BuildFreezeCoordinator(index, records, clock, strategy)
@@ -124,7 +124,7 @@ def test_production_rank_close_fallback_is_first_wins_and_preview_remains_epheme
     assert result.record.commit_kind == "close_fallback"
     assert coordinator.freeze_scheduled().record == result.record
     assert records.list_dates(strategy) == (source.trade_date,)
-    targets = SQLiteOutcomeEvidenceIndex(tmp_path / "research", records, sqlite_policy=SqlitePolicyFixture()).pending_outcome_targets(limit=10)
+    targets = SQLiteOutcomeEvidenceIndex(tmp_path / "research", records, sqlite_policy=SQLitePolicyFixture()).pending_outcome_targets(limit=10)
     assert len(targets) == 1
     assert targets[0].snapshot_id == result.record.version
     assert targets[0].strategy is strategy

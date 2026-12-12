@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import argparse
 import platform
@@ -68,7 +68,7 @@ class _ComparisonSupplier:
         return PublishedHistoryWindow(security.code, tuple(ProjectHistoryCell(cell) for cell in result.batch.cells))
 
 
-def _compare(root: Path, codes: tuple[str, ...], sessions: int, timeout: float, *, sqlite_policy: SqliteIoPolicy) -> dict[str, object]:
+def _compare(root: Path, codes: tuple[str, ...], sessions: int, timeout: float, *, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]:
     state = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=sqlite_policy).load_published_state()
     if state is None:
         raise ValueError("comparison_requires_published_calendar")
@@ -172,9 +172,9 @@ def Main() -> int:
     parser.add_argument("--sessions", type=int, default=251)
     parser.add_argument("--timeout-seconds", type=float, default=20)
     args = parser.parse_args()
-    from trader.bootstrap import BuildSqlitePolicy
+    from trader.bootstrap import BuildSQLitePolicy
     from trader.infra.settings import LoadRuntimeSettings
-    sqlite_policy = BuildSqlitePolicy(LoadRuntimeSettings(args.runtime_config))
+    sqlite_policy = BuildSQLitePolicy(LoadRuntimeSettings(args.runtime_config))
     if not 1 <= len(args.codes) <= 10 or not 1 <= args.sessions <= 2000 or not 1 <= args.timeout_seconds <= 45:
         parser.error("comparison requires 1..10 codes, 1..2000 sessions and 1..45 second attempts")
     try:

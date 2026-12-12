@@ -46,15 +46,15 @@ class EastmoneySpotClient:
         )
         response.raise_for_status()
         payload = response.json()
-        data = payload.get("data") if isinstance(payload, dict) else None
-        if not isinstance(data, dict) or not isinstance(data.get("diff"), list):
+        page = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(page, dict) or not isinstance(page.get("diff"), list):
             raise ValueError("eastmoney malformed page")
         quotes = tuple(
             quote
-            for row in data["diff"]
+            for row in page["diff"]
             if isinstance(row, dict) and (quote := ParseEastmoneySpotQuote(row, received_at)) is not None
         )
-        return EastmoneySpotPage(quotes, int(data.get("total", 0)))
+        return EastmoneySpotPage(quotes, int(page.get("total", 0)))
 
 
 def ParseEastmoneySpotQuote(row: Mapping[str, object], received_at: datetime) -> MarketQuote | None:

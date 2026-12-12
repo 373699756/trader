@@ -1,12 +1,12 @@
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 import sqlite3
 from dataclasses import replace
 from datetime import date, datetime, timezone
 
 import pytest
 
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.training.application.historical_screening import HistoricalSecurity
 from trader.training.domain.evaluation.h1_point_in_time import H1PointInTimeRecord, H1PointInTimeSpec
 from trader.training.domain.evaluation.historical_screening import HistoricalPriceBar
@@ -36,7 +36,7 @@ def _record(close: float = 10.2):
 
 
 def test_h1_snapshot_is_idempotent_and_detects_tampering(tmp_path):
-    snapshot = SQLiteH1PointInTimeSnapshot(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    snapshot = SQLiteH1PointInTimeSnapshot(tmp_path, sqlite_policy=SQLitePolicyFixture())
     spec = H1PointInTimeSpec("tomorrow")
     snapshot.register_universe(spec, (HistoricalSecurity("600001", "main", "A", False, False),))
     snapshot.save_records(spec, "600001", (_record(),))
@@ -46,8 +46,8 @@ def test_h1_snapshot_is_idempotent_and_detects_tampering(tmp_path):
     assert manifest.completed_codes == 1
     assert snapshot.completed_codes("tomorrow") == frozenset({"600001"})
     with (
-        SqliteSession(tmp_path / "experiments/h1_point_in_time/samples.sqlite3") as connection,
-        SqliteTransaction(connection),
+        SQLiteSession(tmp_path / "experiments/h1_point_in_time/samples.sqlite3") as connection,
+        SQLiteTransaction(connection),
     ):
         connection.run("UPDATE h1_price SET close = 10.7 WHERE code = '600001'")
     with pytest.raises(H1PointInTimeSnapshotConflictError, match="payload"):
@@ -55,14 +55,14 @@ def test_h1_snapshot_is_idempotent_and_detects_tampering(tmp_path):
 
 
 def test_h1_snapshot_audit_marks_insufficient_without_opening_holdout(tmp_path):
-    snapshot = SQLiteH1PointInTimeSnapshot(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    snapshot = SQLiteH1PointInTimeSnapshot(tmp_path, sqlite_policy=SQLitePolicyFixture())
     audit = snapshot.audit(H1PointInTimeSpec("d25"))
     assert audit.manifest.state == "historical_data_insufficient"
     assert audit.terminal_holdout_opened is False
 
 
 def test_h1_snapshot_preserves_utc_observation_identity(tmp_path):
-    snapshot = SQLiteH1PointInTimeSnapshot(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    snapshot = SQLiteH1PointInTimeSnapshot(tmp_path, sqlite_policy=SQLitePolicyFixture())
     spec = H1PointInTimeSpec("tomorrow")
     snapshot.register_universe(spec, (HistoricalSecurity("600001", "main", "A", False, False),))
     original = _record()
@@ -76,11 +76,11 @@ def test_h1_snapshot_preserves_utc_observation_identity(tmp_path):
 
 
 def test_h1_reader_rejects_unsupported_schema_without_writing(tmp_path):
-    snapshot = SQLiteH1PointInTimeSnapshot(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    snapshot = SQLiteH1PointInTimeSnapshot(tmp_path, sqlite_policy=SQLitePolicyFixture())
     spec = H1PointInTimeSpec("tomorrow")
     snapshot.register_universe(spec, (HistoricalSecurity("600001", "main", "A", False, False),))
     database = tmp_path / "experiments/h1_point_in_time/samples.sqlite3"
-    with SqliteSession(database) as connection, SqliteTransaction(connection):
+    with SQLiteSession(database) as connection, SQLiteTransaction(connection):
         connection.run("ALTER TABLE h1_universe ADD COLUMN unexpected TEXT")
     before = database.read_bytes()
 
@@ -90,11 +90,11 @@ def test_h1_reader_rejects_unsupported_schema_without_writing(tmp_path):
 
 
 def test_h1_snapshot_rejects_retired_spec_identity_without_migration(tmp_path):
-    snapshot = SQLiteH1PointInTimeSnapshot(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    snapshot = SQLiteH1PointInTimeSnapshot(tmp_path, sqlite_policy=SQLitePolicyFixture())
     spec = H1PointInTimeSpec("tomorrow")
     snapshot.register_universe(spec, (HistoricalSecurity("600001", "main", "A", False, False),))
     database = tmp_path / "experiments/h1_point_in_time/samples.sqlite3"
-    with SqliteSession(database) as connection, SqliteTransaction(connection):
+    with SQLiteSession(database) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE h1_spec SET spec_hash = ? WHERE strategy = 'tomorrow'", (bytes.fromhex("f" * 64),))
 
     with pytest.raises(H1PointInTimeSnapshotConflictError, match="spec"):
@@ -102,13 +102,13 @@ def test_h1_snapshot_rejects_retired_spec_identity_without_migration(tmp_path):
 
 
 def test_h1_snapshot_rejects_direct_identity_mismatch_and_universe_tampering(tmp_path):
-    snapshot = SQLiteH1PointInTimeSnapshot(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    snapshot = SQLiteH1PointInTimeSnapshot(tmp_path, sqlite_policy=SQLitePolicyFixture())
     spec = H1PointInTimeSpec("tomorrow")
     snapshot.register_universe(spec, (HistoricalSecurity("600001", "main", "A", False, False),))
     with pytest.raises(ValueError, match="identity"):
         snapshot.save_records(spec, "600002", (_record(),))
     database = tmp_path / "experiments/h1_point_in_time/samples.sqlite3"
-    with SqliteSession(database) as connection, SqliteTransaction(connection):
+    with SQLiteSession(database) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE h1_universe SET name = 'tampered' WHERE code = '600001'")
     with pytest.raises(H1PointInTimeSnapshotConflictError, match="universe payload"):
         snapshot.manifest(spec)

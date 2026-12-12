@@ -27,16 +27,16 @@ def test_replay_rejects_every_overlap_before_writing(tmp_path: Path, relation: s
 def test_public_replay_rejects_external_current_data_before_dispatch(tmp_path: Path, monkeypatch) -> None:
     import trader.infra.settings
 
-    data = tmp_path / "current" / "data"
+    data_dir = tmp_path / "current" / "data"
     runtime = SimpleNamespace(
         project_root=tmp_path / "product", runtime_dir=tmp_path / "current" / "runtime",
-        data_paths=SimpleNamespace(root=data, company=data / "facts.sqlite3", company_sources=data / "raw.sqlite3"),
+        data_paths=SimpleNamespace(root=data_dir, company=data_dir / "facts.sqlite3", company_sources=data_dir / "raw.sqlite3"),
     )
     monkeypatch.setattr(trader.infra.settings, "LoadRuntimeSettings", lambda config: runtime)
-    options = CompanyOptions("company-resume", company_replay_directory=data / "replay")
+    options = CompanyOptions("company-resume", company_replay_directory=data_dir / "replay")
     with pytest.raises(ValueError, match="company_replay_overlaps"):
         BuildCommands(options)
-    assert not data.exists()
+    assert not data_dir.exists()
 
 
 def test_independent_replay_is_only_validated_without_creating_it(tmp_path: Path) -> None:

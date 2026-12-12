@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from trader.bootstrap import BuildSqlitePolicy, OpenExternalHttp
+from trader.bootstrap import BuildSQLitePolicy, OpenExternalHttp
 from trader.download.domain.company_evidence import BuildCompanyDocumentPolicies, DisclosurePartition, StructuredCompanyQuery
 from trader.download.domain.company_annual_income import CompanyAnnualIncomeRequest
 from trader.download.infra.company_disclosure_source import CninfoMarketDisclosureSource
@@ -39,7 +39,7 @@ _SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 def _st_requests(runtime: RuntimeSettings, codes: tuple[str, ...]) -> tuple[tuple[CompanyStSourceRequest, ...], str]:
     reference = SQLiteReferenceIndex(
-        runtime.data_paths.reference_database, sqlite_policy=BuildSqlitePolicy(runtime),
+        runtime.data_paths.reference_database, sqlite_policy=BuildSQLitePolicy(runtime),
     ).read()
     if reference is None:
         raise ValueError("company_st_source_reference_missing")

@@ -1,5 +1,5 @@
 from __future__ import annotations
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
@@ -163,7 +163,7 @@ class ProgressRecorder:
 
 
 def ReadHistorySnapshot(root: Path) -> HistorySnapshot:
-    result = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot
+    result = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot
     assert result is not None
     return result
 

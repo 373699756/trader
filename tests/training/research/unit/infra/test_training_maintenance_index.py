@@ -11,9 +11,9 @@ from zoneinfo import ZoneInfo
 import pytest
 
 import trader.training.infra.history.training_maintenance_index as maintenance_module
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.infra.process_lock import ProcessLock
-from trader.infra.sqlite_connection import SqliteConnection, SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteSession, SQLiteTransaction
 from trader.training.domain.training_due import TrainingDueState
 from trader.training.domain.training_reminder import TrainingReminderClaim, TrainingReminderState
 from trader.training.infra.history.training_maintenance_index import (
@@ -51,7 +51,7 @@ def _committed_files(root: Path) -> dict[str, bytes]:
 
 def test_missing_maintenance_reads_do_not_create_directories_or_database(tmp_path: Path) -> None:
     path = tmp_path / "missing" / "maintenance.sqlite3"
-    index = TrainingMaintenanceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    index = TrainingMaintenanceIndex(path, sqlite_policy=SQLitePolicyFixture())
 
     assert index.read_due_state("due-20260910") is None
     state = index.load_state()
@@ -62,12 +62,12 @@ def test_missing_maintenance_reads_do_not_create_directories_or_database(tmp_pat
 
 def test_first_write_creates_current_schema_and_complete_transaction(tmp_path: Path) -> None:
     path = tmp_path / "training" / "maintenance.sqlite3"
-    index = TrainingMaintenanceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    index = TrainingMaintenanceIndex(path, sqlite_policy=SQLitePolicyFixture())
     due = _records()[0]
 
     index.save_due_state(due)
 
-    with SqliteSession(path) as connection:
+    with SQLiteSession(path) as connection:
         tables = {row[0] for row in connection.run("SELECT name FROM sqlite_master WHERE type='table'")}
         assert tables == {"training_due", "training_reminder_claim", "training_reminder"}
     assert index.read_due_state(due.due_identity) == due
@@ -76,7 +76,7 @@ def test_first_write_creates_current_schema_and_complete_transaction(tmp_path: P
 
 def test_records_retain_logical_hashes_and_replay_without_rewriting(tmp_path: Path) -> None:
     path = tmp_path / "maintenance.sqlite3"
-    index = TrainingMaintenanceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    index = TrainingMaintenanceIndex(path, sqlite_policy=SQLitePolicyFixture())
     due, claim, reminder = _records()
     _save_records(index)
     state = index.load_state()
@@ -96,12 +96,12 @@ def test_records_retain_logical_hashes_and_replay_without_rewriting(tmp_path: Pa
     index.save_reminder(reminder)
 
     assert path.read_bytes() == before
-    assert TrainingMaintenanceIndex(path, sqlite_policy=SqlitePolicyFixture()).load_state() == state
+    assert TrainingMaintenanceIndex(path, sqlite_policy=SQLitePolicyFixture()).load_state() == state
 
 
 def test_conflicting_identity_does_not_replace_committed_due_or_reminder(tmp_path: Path) -> None:
     path = tmp_path / "maintenance.sqlite3"
-    index = TrainingMaintenanceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    index = TrainingMaintenanceIndex(path, sqlite_policy=SQLitePolicyFixture())
     due, _claim, reminder = _records()
     _save_records(index)
     before = index.load_state(), path.read_bytes()
@@ -118,20 +118,20 @@ def test_training_contract_due_round_trips_without_history_catalog(tmp_path: Pat
     path = tmp_path / "maintenance.sqlite3"
     due = TrainingDueState("due-contract", "training_contract_due", date(2026, 9, 9), NOW.date(), 1, False, NOW)
 
-    TrainingMaintenanceIndex(path, sqlite_policy=SqlitePolicyFixture()).save_due_state(due)
+    TrainingMaintenanceIndex(path, sqlite_policy=SQLitePolicyFixture()).save_due_state(due)
 
-    assert TrainingMaintenanceIndex(path, sqlite_policy=SqlitePolicyFixture()).load_state().due_states == (due,)
+    assert TrainingMaintenanceIndex(path, sqlite_policy=SQLitePolicyFixture()).load_state().due_states == (due,)
     assert not (tmp_path / "catalog.sqlite3").exists()
 
 
 def test_reminder_claim_is_first_wins_across_restart_and_dates(tmp_path: Path) -> None:
     path = tmp_path / "maintenance.sqlite3"
-    index = TrainingMaintenanceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    index = TrainingMaintenanceIndex(path, sqlite_policy=SQLitePolicyFixture())
     due, first, _reminder = _records()
     index.save_due_state(due)
 
     assert index.claim_reminder(first) is True
-    restarted = TrainingMaintenanceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    restarted = TrainingMaintenanceIndex(path, sqlite_policy=SQLitePolicyFixture())
     assert restarted.claim_reminder(first) is False
     next_day = replace(first, reminder_date=date(2026, 9, 11), claimed_at=NOW.replace(day=11))
     assert restarted.claim_reminder(next_day) is True
@@ -140,7 +140,7 @@ def test_reminder_claim_is_first_wins_across_restart_and_dates(tmp_path: Path) -
 
 def test_reminder_claim_is_committed_before_hard_exit_and_not_repeated(tmp_path: Path) -> None:
     path = tmp_path / "maintenance.sqlite3"
-    index = TrainingMaintenanceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    index = TrainingMaintenanceIndex(path, sqlite_policy=SQLitePolicyFixture())
     due, claim, _reminder = _records()
     index.save_due_state(due)
     command = """
@@ -149,10 +149,10 @@ import sys
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.training.domain.training_reminder import TrainingReminderClaim
 from trader.training.infra.history.training_maintenance_index import TrainingMaintenanceIndex
-index = TrainingMaintenanceIndex(Path(sys.argv[1]), sqlite_policy=SqlitePolicyFixture())
+index = TrainingMaintenanceIndex(Path(sys.argv[1]), sqlite_policy=SQLitePolicyFixture())
 now = datetime(2026, 9, 10, 20, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
 if not index.claim_reminder(TrainingReminderClaim("due-20260910", date(2026, 9, 10), now)):
     raise SystemExit(2)
@@ -162,7 +162,7 @@ os._exit(19)
     completed = subprocess.run([sys.executable, "-c", command, str(path)], capture_output=True, text=True, timeout=15, check=False)
 
     assert completed.returncode == 19, completed.stderr
-    restarted = TrainingMaintenanceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    restarted = TrainingMaintenanceIndex(path, sqlite_policy=SQLitePolicyFixture())
     assert restarted.load_state().reminder_claims == (claim,)
     assert restarted.claim_reminder(claim) is False
 
@@ -170,7 +170,7 @@ os._exit(19)
 @pytest.mark.parametrize("initialized", (False, True))
 def test_uncommitted_hard_exit_recovers_and_allows_the_same_due_to_retry(tmp_path: Path, initialized: bool) -> None:
     path = tmp_path / "maintenance.sqlite3"
-    index = TrainingMaintenanceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    index = TrainingMaintenanceIndex(path, sqlite_policy=SQLitePolicyFixture())
     if initialized:
         _save_records(index)
         before = index.load_state()
@@ -180,11 +180,11 @@ import sys
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.infra.sqlite_codec import EncodeDate, EncodeHash, EncodeTime
 from trader.training.domain.training_due import TrainingDueState
 from trader.training.infra.history.training_maintenance_index import TrainingMaintenanceIndex
-index = TrainingMaintenanceIndex(Path(sys.argv[1]), sqlite_policy=SqlitePolicyFixture())
+index = TrainingMaintenanceIndex(Path(sys.argv[1]), sqlite_policy=SQLitePolicyFixture())
 now = datetime(2026, 9, 10, 20, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
 with index._connection(write=True) as connection:
     connection.run("PRAGMA cache_size=1")
@@ -201,7 +201,7 @@ with index._connection(write=True) as connection:
     assert completed.returncode == 23, completed.stderr
     journals = tuple(candidate for candidate in (Path(f"{path}-wal"), Path(f"{path}-journal")) if candidate.exists())
     assert journals and max(candidate.stat().st_size for candidate in journals) > 512
-    restarted = TrainingMaintenanceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    restarted = TrainingMaintenanceIndex(path, sqlite_policy=SQLitePolicyFixture())
     if initialized:
         assert restarted.load_state() == before
         assert restarted.read_due_state("uncommitted-0") is None
@@ -220,12 +220,12 @@ with index._connection(write=True) as connection:
 @pytest.mark.parametrize("initialized", (False, True))
 def test_transaction_failure_rolls_back_and_same_record_can_retry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, initialized: bool) -> None:
     path = tmp_path / "maintenance.sqlite3"
-    index = TrainingMaintenanceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    index = TrainingMaintenanceIndex(path, sqlite_policy=SQLitePolicyFixture())
     due = _records()[0]
     if initialized:
         _save_records(index)
         due = replace(due, due_identity="due-new")
-    original_run = SqliteConnection.run
+    original_run = SQLiteConnection.run
 
     def fail_after_insert(connection, statement, parameters=()):
         result = original_run(connection, statement, parameters)
@@ -234,7 +234,7 @@ def test_transaction_failure_rolls_back_and_same_record_can_retry(tmp_path: Path
         return result
 
     with monkeypatch.context() as scope:
-        scope.setattr(SqliteConnection, "run", fail_after_insert)
+        scope.setattr(SQLiteConnection, "run", fail_after_insert)
         with pytest.raises(TrainingMaintenanceError) as rejected:
             index.save_due_state(due)
     assert isinstance(rejected.value.__cause__, OSError)
@@ -242,7 +242,7 @@ def test_transaction_failure_rolls_back_and_same_record_can_retry(tmp_path: Path
         assert index.read_due_state(due.due_identity) is None
         assert index.load_state().due_states == (_records()[0],)
     else:
-        with SqliteSession(path) as connection:
+        with SQLiteSession(path) as connection:
             assert connection.run("SELECT name FROM sqlite_master").fetchall() == []
         assert index.read_due_state(due.due_identity) is None
         empty = index.load_state()
@@ -250,7 +250,7 @@ def test_transaction_failure_rolls_back_and_same_record_can_retry(tmp_path: Path
 
     index.save_due_state(due)
 
-    assert TrainingMaintenanceIndex(path, sqlite_policy=SqlitePolicyFixture()).read_due_state(due.due_identity) == due
+    assert TrainingMaintenanceIndex(path, sqlite_policy=SQLitePolicyFixture()).read_due_state(due.due_identity) == due
 
 
 @pytest.mark.parametrize("table,column", (
@@ -260,9 +260,9 @@ def test_transaction_failure_rolls_back_and_same_record_can_retry(tmp_path: Path
 ))
 def test_tampered_records_fail_hash_validation_without_rewriting(tmp_path: Path, table: str, column: str) -> None:
     path = tmp_path / "maintenance.sqlite3"
-    index = TrainingMaintenanceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    index = TrainingMaintenanceIndex(path, sqlite_policy=SQLitePolicyFixture())
     _save_records(index)
-    with SqliteSession(path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(path) as connection, SQLiteTransaction(connection):
         connection.run(f"UPDATE {table} SET {column}={column}+1")
     before = path.read_bytes()
 
@@ -275,17 +275,17 @@ def test_tampered_records_fail_hash_validation_without_rewriting(tmp_path: Path,
 @pytest.mark.parametrize("damage", ("unrelated", "missing_table", "old_marker", "corrupt"))
 def test_incompatible_maintenance_is_rejected_without_upgrade_or_clear(tmp_path: Path, damage: str) -> None:
     path = tmp_path / "maintenance.sqlite3"
-    index = TrainingMaintenanceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    index = TrainingMaintenanceIndex(path, sqlite_policy=SQLitePolicyFixture())
     if damage == "unrelated":
-        with SqliteSession(path) as connection, SqliteTransaction(connection):
+        with SQLiteSession(path) as connection, SQLiteTransaction(connection):
             connection.run("CREATE TABLE unrelated(value TEXT)")
     elif damage == "missing_table":
         _save_records(index)
-        with SqliteSession(path) as connection, SqliteTransaction(connection):
+        with SQLiteSession(path) as connection, SQLiteTransaction(connection):
             connection.run("DROP TABLE training_reminder")
     elif damage == "old_marker":
         _save_records(index)
-        with SqliteSession(path) as connection, SqliteTransaction(connection):
+        with SQLiteSession(path) as connection, SQLiteTransaction(connection):
             connection.run("CREATE TABLE schema_contract(schema_id TEXT)")
             connection.run("INSERT INTO schema_contract VALUES('training_maintenance')")
     else:
@@ -310,7 +310,7 @@ def test_unsafe_maintenance_path_is_rejected_without_creating_target(tmp_path: P
         if kind == "link":
             target.write_bytes(b"existing target")
         path.symlink_to(target)
-    index = TrainingMaintenanceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    index = TrainingMaintenanceIndex(path, sqlite_policy=SQLitePolicyFixture())
     before = target.read_bytes() if target.exists() else None
 
     with pytest.raises(TrainingMaintenanceError, match="unsafe"):
@@ -326,7 +326,7 @@ def test_unsafe_maintenance_path_is_rejected_without_creating_target(tmp_path: P
 
 def test_maintenance_writer_uses_its_own_nonblocking_lock(tmp_path: Path) -> None:
     path = tmp_path / "maintenance.sqlite3"
-    index = TrainingMaintenanceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    index = TrainingMaintenanceIndex(path, sqlite_policy=SQLitePolicyFixture())
     _save_records(index)
     before = path.read_bytes()
 
@@ -339,7 +339,7 @@ def test_maintenance_writer_uses_its_own_nonblocking_lock(tmp_path: Path) -> Non
 
 def test_orphan_reminder_claim_is_rejected_by_foreign_key(tmp_path: Path) -> None:
     path = tmp_path / "maintenance.sqlite3"
-    index = TrainingMaintenanceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    index = TrainingMaintenanceIndex(path, sqlite_policy=SQLitePolicyFixture())
 
     with pytest.raises(TrainingMaintenanceError) as rejected:
         index.claim_reminder(_records()[1])
@@ -349,7 +349,7 @@ def test_orphan_reminder_claim_is_rejected_by_foreign_key(tmp_path: Path) -> Non
 
 def test_maintenance_decodes_only_its_typed_records(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = tmp_path / "maintenance.sqlite3"
-    index = TrainingMaintenanceIndex(path, sqlite_policy=SqlitePolicyFixture())
+    index = TrainingMaintenanceIndex(path, sqlite_policy=SQLitePolicyFixture())
     _save_records(index)
     decoded: list[str] = []
     original_decode = maintenance_module._decode

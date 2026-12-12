@@ -1,6 +1,6 @@
 """Second-source publication, restart and cross-basis regression boundaries."""
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 from dataclasses import replace
 from datetime import date, datetime, timedelta
@@ -19,7 +19,7 @@ from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_download_index import HistoryDownloadIndex
 from trader.download.infra.history_price_repair import HistoryPriceRepair
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
-from trader.infra.sqlite_connection import SqliteSession
+from trader.infra.sqlite_connection import SQLiteSession
 
 
 class RepairHistory(FakeSupplier):
@@ -55,13 +55,13 @@ def test_history_waits_for_tencent_and_replaces_entire_basis(tmp_path):
     result = RunHistoryFixture(config, supplier, clock=lambda: _now(days[-1]))
     assert result.state == "completed" and result.unresolved_price_cells == 0
     assert supplier.events == ["tencent", "tencent", "baostock"]
-    snapshot = HistoryControlIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot
+    snapshot = HistoryControlIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot
     for day in days:
-        rows = HistorySnapshotReader(config.history_root, sqlite_policy=SqlitePolicyFixture()).read_day(day, snapshot)
+        rows = HistorySnapshotReader(config.history_root, sqlite_policy=SQLitePolicyFixture()).read_day(day, snapshot)
         cell = next(row.cell for row in rows if row.code == "600001")
         assert cell.qfq.close_price == day.day + 2.0
-    assert HistoryDownloadIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).gap_codes() == frozenset()
-    assert HistoryPriceRepair(config.history_root, sqlite_policy=SqlitePolicyFixture()).source("600001", snapshot.sequence) == "baostock"
+    assert HistoryDownloadIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).gap_codes() == frozenset()
+    assert HistoryPriceRepair(config.history_root, sqlite_policy=SQLitePolicyFixture()).source("600001", snapshot.sequence) == "baostock"
 
 
 @pytest.mark.parametrize("failure_mode", ("none", "read", "write", "supplier"))
@@ -130,7 +130,7 @@ def test_history_reports_obtained_before_replacement_and_stops_on_database_failu
         assert entered == ([] if failure_mode == "read" else ["600001"])
         assert sum(item.state == "obtained" for item in stock_reports) == int(failure_mode == "write")
         assert not any(item.repair_summary is not None and item.repair_summary.repaired for item in reports)
-        with SqliteSession(config.history_root / "catalog.sqlite3") as connection:
+        with SQLiteSession(config.history_root / "catalog.sqlite3") as connection:
             assert [tuple(row) for row in connection.run(
                 "SELECT code,state,resolved_source FROM price_repair_attempt ORDER BY code",
             )] == [("600001", "requested", None)]
@@ -189,13 +189,13 @@ def test_history_conflicting_bao_candidate_keeps_old_prices_and_repairs_next_sto
     ]
     assert reports[-1].repair_summary.repaired == 1
     path = config.history_root / "catalog.sqlite3"
-    with SqliteSession(path) as connection:
+    with SQLiteSession(path) as connection:
         assert [tuple(row) for row in connection.run(
             "SELECT code,state,resolved_source FROM price_repair_attempt ORDER BY code",
         )] == [("600001", "failed", None), ("600002", "resolved", "baostock")]
         assert connection.run("SELECT COUNT(*) FROM price_replacement").require_one()[0] == 0
-    snapshot = HistoryControlIndex(path, sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot
-    cells = HistorySnapshotReader(config.history_root, sqlite_policy=SqlitePolicyFixture()).read_published_code_window(
+    snapshot = HistoryControlIndex(path, sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot
+    cells = HistorySnapshotReader(config.history_root, sqlite_policy=SQLitePolicyFixture()).read_published_code_window(
         "600001", days, snapshot,
     )
     assert tuple(ProjectHistoryCell(cell) for cell in cells) == prior["600001"].cells
@@ -234,15 +234,15 @@ def test_failed_history_gap_is_retried_in_a_new_run_and_old_snapshot_is_immutabl
     config = _config(tmp_path, days)
     first = RunHistoryFixture(config, supplier, clock=lambda: _now(days[-1]))
     assert first.unresolved_price_cells == 1
-    snapshot = HistoryControlIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot
-    previous = HistorySnapshotReader(config.history_root, sqlite_policy=SqlitePolicyFixture()).read_day(days[0], snapshot)
+    snapshot = HistoryControlIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot
+    previous = HistorySnapshotReader(config.history_root, sqlite_policy=SQLitePolicyFixture()).read_day(days[0], snapshot)
     supplier.fail_repair = False
     supplier.events.clear()
     second = RunHistoryFixture(config, supplier, clock=lambda: _now(days[-1]))
     assert second.state == "completed" and second.unresolved_price_cells == 0
     assert supplier.events == ["baostock"]
-    assert HistorySnapshotReader(config.history_root, sqlite_policy=SqlitePolicyFixture()).read_day(days[0], snapshot) == previous
-    with SqliteSession(config.history_root / "catalog.sqlite3") as connection:
+    assert HistorySnapshotReader(config.history_root, sqlite_policy=SQLitePolicyFixture()).read_day(days[0], snapshot) == previous
+    with SQLiteSession(config.history_root / "catalog.sqlite3") as connection:
         assert [tuple(row) for row in connection.run("SELECT state,resolved_source FROM price_repair_attempt")] == [("resolved", "baostock")]
     supplier.events.clear()
     third = RunHistoryFixture(config, supplier, clock=lambda: _now(days[-1]))
@@ -267,15 +267,15 @@ def test_same_day_history_retries_timed_out_bao_without_repeating_tencent_or_cha
     assert first.state == "completed" and first.unresolved_price_cells == 1
     assert supplier.events == ["tencent", "tencent", "baostock"]
     path = config.history_root / "catalog.sqlite3"
-    control = HistoryControlIndex(path, sqlite_policy=SqlitePolicyFixture())
+    control = HistoryControlIndex(path, sqlite_policy=SQLitePolicyFixture())
     previous = control.load_state().published_snapshot
-    reader = HistorySnapshotReader(config.history_root, sqlite_policy=SqlitePolicyFixture())
+    reader = HistorySnapshotReader(config.history_root, sqlite_policy=SQLitePolicyFixture())
     old_rows = reader.read_day(days[0], previous)
-    index = HistoryDownloadIndex(path, sqlite_policy=SqlitePolicyFixture())
+    index = HistoryDownloadIndex(path, sqlite_policy=SQLitePolicyFixture())
     # Tencent's same-day qfq cooldown remains in force; Bao alone must be reachable.
     assert index.gaps_by_code(days) == {}
     assert index.gaps_by_code(days, retryable_only=False) == {"600001": days[:1]}
-    with SqliteSession(path) as connection:
+    with SQLiteSession(path) as connection:
         receipt = connection.run("SELECT batch_id,state,reason,resolved_source FROM price_repair_attempt").require_one()
         first_batch = receipt[0]
         assert tuple(receipt[1:]) == ("failed", "supplier_price_total_timeout", None)
@@ -292,7 +292,7 @@ def test_same_day_history_retries_timed_out_bao_without_repeating_tencent_or_cha
     assert next(row.cell for row in current_rows if row.code == "600002") == next(
         row.cell for row in old_rows if row.code == "600002"
     )
-    with SqliteSession(path) as connection:
+    with SQLiteSession(path) as connection:
         receipt = connection.run("SELECT batch_id,state,resolved_source FROM price_repair_attempt").require_one()
         assert receipt[0] != first_batch and tuple(receipt[1:]) == ("resolved", "baostock")
     supplier.events.clear()
@@ -309,9 +309,9 @@ def test_rolling_calendar_ignores_old_gap_and_repeat_makes_no_supplier_requests(
     config = _config(tmp_path, days[:2])
     assert RunHistoryFixture(config, supplier, clock=lambda: _now(days[1])).unresolved_price_cells == 1
     path = config.history_root / "catalog.sqlite3"
-    control = HistoryControlIndex(path, sqlite_policy=SqlitePolicyFixture())
+    control = HistoryControlIndex(path, sqlite_policy=SQLitePolicyFixture())
     previous = control.load_state().published_snapshot
-    reader = HistorySnapshotReader(config.history_root, sqlite_policy=SqlitePolicyFixture())
+    reader = HistorySnapshotReader(config.history_root, sqlite_policy=SQLitePolicyFixture())
     old_cells = reader.read_day(days[0], previous)
 
     current_supplier = FakeSupplier(days)
@@ -324,9 +324,9 @@ def test_rolling_calendar_ignores_old_gap_and_repeat_makes_no_supplier_requests(
     assert repeated.state == "already_current" and repeated.unresolved_price_cells == 0
     assert repeated.reason is None and repeated.price_gap_summary.cells == 0
     assert current_supplier.events == [] and current_supplier.calls == []
-    assert HistoryDownloadIndex(path, sqlite_policy=SqlitePolicyFixture()).gaps_by_code() == {"600001": days[:1]}
+    assert HistoryDownloadIndex(path, sqlite_policy=SQLitePolicyFixture()).gaps_by_code() == {"600001": days[:1]}
     assert reader.read_day(days[0], previous) == old_cells
-    with SqliteSession(path) as connection:
+    with SQLiteSession(path) as connection:
         assert [row[0] for row in connection.run("SELECT state FROM price_repair_attempt")] == ["failed"]
 
 
@@ -345,7 +345,7 @@ def test_history_replays_interrupted_whole_stock_without_another_request(tmp_pat
 
     monkeypatch.setattr(HistoryPricePartition, "replace_unpublished_code", fail_second_year)
     assert RunHistoryFixture(config, supplier, clock=lambda: _now(days[-1])).state == "failed"
-    assert HistoryControlIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot is None
+    assert HistoryControlIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot is None
     supplier.events.clear()
     monkeypatch.setattr(HistoryPricePartition, "replace_unpublished_code", original)
     result = RunHistoryFixture(config, supplier, clock=lambda: _now(days[-1]))
@@ -385,7 +385,7 @@ def test_excluded_replacement_is_retained_without_decode_and_never_rebased_after
     monkeypatch.setattr(HistoryPricePartition, "replace_unpublished_code", interrupted)
     assert RunHistoryFixture(config, supplier, clock=lambda: _now(days[-1])).state == "failed"
     path = config.history_root / "catalog.sqlite3"
-    with SqliteSession(path) as connection:
+    with SQLiteSession(path) as connection:
         retained = tuple(tuple(row) for row in connection.run("SELECT * FROM price_replacement ORDER BY code,trade_date"))
     assert len(retained) == 2
     monkeypatch.setattr(HistoryPricePartition, "replace_unpublished_code", original)
@@ -401,18 +401,18 @@ def test_excluded_replacement_is_retained_without_decode_and_never_rebased_after
     result = RunHistoryFixture(config, supplier, clock=lambda: _now(days[-1]))
     assert result.state == "completed" and result.unresolved_price_cells == 0
     assert supplier.events == []
-    with SqliteSession(path) as connection:
+    with SQLiteSession(path) as connection:
         assert tuple(tuple(row) for row in connection.run("SELECT * FROM price_replacement ORDER BY code,trade_date")) == retained
-    snapshot = HistoryControlIndex(path, sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot
-    reader = HistorySnapshotReader(config.history_root, sqlite_policy=SqlitePolicyFixture())
+    snapshot = HistoryControlIndex(path, sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot
+    reader = HistorySnapshotReader(config.history_root, sqlite_policy=SQLitePolicyFixture())
     assert {row.code for row in reader.read_day(days[-1], snapshot)} == {"600002"}
 
     supplier.eligible_codes = ("600001", "600002")
     rejected = RunHistoryFixture(config, supplier, clock=lambda: _now(days[-1]))
     assert rejected.state == "failed" and rejected.reason == "history_replacement_sequence_conflict"
     assert supplier.events == []
-    assert HistoryControlIndex(path, sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot == snapshot
-    with SqliteSession(path) as connection:
+    assert HistoryControlIndex(path, sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot == snapshot
+    with SQLiteSession(path) as connection:
         assert tuple(tuple(row) for row in connection.run("SELECT * FROM price_replacement ORDER BY code,trade_date")) == retained
 
 
@@ -482,7 +482,7 @@ def test_same_day_market_retries_timed_out_bao_and_reuses_successfully_published
     assert events[-1] == ("baostock", "600001")
     retained = updater.v2.read_code("600002")
     path = tmp_path / "daily_window.sqlite3"
-    with SqliteSession(path) as connection:
+    with SQLiteSession(path) as connection:
         first_batch = connection.run("SELECT batch_id FROM price_repair_attempt").require_one()[0]
     bao.timeout = False
     events.clear()
@@ -491,7 +491,7 @@ def test_same_day_market_retries_timed_out_bao_and_reuses_successfully_published
     assert events == [("tencent", "600001"), ("baostock", "600001")]
     assert updater.v2.read_code("600002") == retained
     assert all(cell.qfq.close_price == 20.0 for cell in updater.v2.read_code("600001").cells)
-    with SqliteSession(path) as connection:
+    with SQLiteSession(path) as connection:
         receipt = connection.run("SELECT batch_id,state,resolved_source FROM price_repair_attempt").require_one()
         assert receipt[0] != first_batch and tuple(receipt[1:]) == ("resolved", "baostock")
     events.clear()
@@ -512,9 +512,9 @@ def test_new_history_day_uses_tencent_tail_then_same_source_bao_tail(tmp_path):
     assert result.state == "completed" and result.unresolved_price_cells == 0
     assert supplier.events[-1] == "baostock"
     assert supplier.events.count("tencent") == 2  # One request per stock, with no second pass.
-    snapshot = HistoryControlIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot
+    snapshot = HistoryControlIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot
     for day in days[1:]:
-        rows = HistorySnapshotReader(config.history_root, sqlite_policy=SqlitePolicyFixture()).read_day(day, snapshot)
+        rows = HistorySnapshotReader(config.history_root, sqlite_policy=SQLitePolicyFixture()).read_day(day, snapshot)
         assert next(row.cell for row in rows if row.code == "600001").qfq.close_price == day.day + 2
 
 
@@ -554,9 +554,9 @@ def test_one_day_gap_replaces_all_2000_days_on_basis_change(tmp_path, initial_so
     supplier = DailySupplier(days[:2000])
     first = RunHistoryFixture(config, supplier, clock=lambda: _now(days[1999]))
     assert first.state == "completed" and first.unresolved_price_cells == 0
-    control = HistoryControlIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    control = HistoryControlIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
     previous_snapshot = control.load_state().published_snapshot
-    reader = HistorySnapshotReader(config.history_root, sqlite_policy=SqlitePolicyFixture())
+    reader = HistorySnapshotReader(config.history_root, sqlite_policy=SQLitePolicyFixture())
     previous = reader.read_published_code_window("600001", days[:2000], previous_snapshot)
     supplier.seed = False
     supplier.dates = days
@@ -576,12 +576,12 @@ def test_one_day_gap_replaces_all_2000_days_on_basis_change(tmp_path, initial_so
     if incomplete:
         assert current[:-1] == previous[1:]
         assert current[-1].status != "complete"
-        assert HistoryDownloadIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).gaps_by_code() == {"600001": days[-1:]}
+        assert HistoryDownloadIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).gaps_by_code() == {"600001": days[-1:]}
     else:
         shift = 4.0 if basis_changed else 2.0
         assert all(cell.status == "complete" and cell.qfq.close_price == cell.trade_date.day + shift for cell in current)
-        assert HistoryDownloadIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).gap_codes() == frozenset()
-        assert HistoryPriceRepair(config.history_root, sqlite_policy=SqlitePolicyFixture()).source("600001", snapshot.sequence) == "baostock"
+        assert HistoryDownloadIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).gap_codes() == frozenset()
+        assert HistoryPriceRepair(config.history_root, sqlite_policy=SQLitePolicyFixture()).source("600001", snapshot.sequence) == "baostock"
     assert reader.read_published_code_window("600001", days[:2000], previous_snapshot) == previous
 
 

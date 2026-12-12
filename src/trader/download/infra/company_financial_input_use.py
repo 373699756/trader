@@ -18,7 +18,7 @@ from trader.download.infra.company_financial_observations import ReadCommittedCo
 from trader.download.infra.company_financial_publication import (
     FindCompanyFinancialRevisionConflict, ReadCompanyFinancialIssuerEvidence, ReadCompanyFinancialRevisionNotices,
 )
-from trader.infra.sqlite_connection import SqliteConnection
+from trader.infra.sqlite_connection import SQLiteConnection
 
 _QUARTER_REPORT_TITLE = re.compile(r"(20[0-9]{2})年(?:第三季度|三季度|三季)报告(?:全文|正文)?")
 
@@ -30,8 +30,8 @@ def CompanyFinancialOnlyReportPeriod(title: str) -> date | None:
 
 
 def ReadUnusedCompanyFinancialInputs(
-    collected: SqliteConnection,
-    formal: SqliteConnection,
+    collected: SQLiteConnection,
+    formal: SQLiteConnection,
     codes: Sequence[str],
     observed_at: datetime,
     extraction_hash: bytes,
@@ -119,7 +119,7 @@ def ReadUnusedCompanyFinancialInputs(
     return frozenset(unused)
 
 
-def _has_formal_use(formal: SqliteConnection, source: str, source_key: str, code: str) -> bool:
+def _has_formal_use(formal: SQLiteConnection, source: str, source_key: str, code: str) -> bool:
     return any(
         formal.run(query, parameters).fetchone() is not None
         for query, parameters in (

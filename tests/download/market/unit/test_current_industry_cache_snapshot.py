@@ -8,14 +8,14 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.infra.cninfo_industry import CninfoIndustryClient
 from trader.download.infra.current_industry_publication import CurrentIndustryCache, CurrentIndustryPublication
 from trader.download.infra.industry_query_index import SQLiteIndustryQueryIndex
 from trader.infra.http_contracts import HttpResponse
 from trader.infra.http_transport import RequestsHttpTransport
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 _AT = datetime(2026, 11, 6, 12, tzinfo=ZoneInfo("Asia/Shanghai"))
 _STANDARD = "中国上市公司协会上市公司行业分类标准"
@@ -49,7 +49,7 @@ def publication(tmp_path):
         source = CurrentIndustryPublication(
             tmp_path / "industry.sqlite3",
             CninfoIndustryClient(transport, request_headers=lambda: (("Accept-Enckey", "fixture"),)),
-            sqlite_policy=SqlitePolicyFixture(),
+            sqlite_policy=SQLitePolicyFixture(),
             clock=lambda: now[0],
         )
         security = PreparedFixture(_AT).official_universe[0]
@@ -112,7 +112,7 @@ def test_refresh_changes_evidence_but_not_semantic_grouping_identity(publication
 ))
 def test_snapshot_rejects_missing_or_damaged_original_receipts(publication, table, assignment):
     source, _universe, _now, _calls = publication
-    with SqliteSession(source.path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(source.path) as connection, SQLiteTransaction(connection):
         connection.run(f"UPDATE {table} SET {assignment} WHERE request_key='cninfo:p_stock2110:600001'")
     with pytest.raises(ValueError, match="current_industry_source_evidence_invalid"):
         _cache(source).read_fresh_snapshot(_AT)
@@ -126,7 +126,7 @@ def test_strict_latest_rejects_bad_newest_publication_instead_of_using_older_goo
     now[0] += timedelta(days=1)
     source.fetch(now[0], (*universe, replace(universe[0], code="600003")), (date(2024, 1, 1), now[0].date()))
     if damage in ("digest", "checked_date"):
-        with SqliteSession(source.path) as connection, SqliteTransaction(connection):
+        with SQLiteSession(source.path) as connection, SQLiteTransaction(connection):
             assignment = "content_hash=zeroblob(32)" if damage == "digest" else "checked_date='invalid'"
             connection.run(f"UPDATE current_industry_query SET {assignment} WHERE as_of_date=?", (now[0].date().isoformat(),))
         assert index.latest(now[0].date()) == old

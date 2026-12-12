@@ -247,7 +247,7 @@ def RoundCleanupRuntime() -> SchedulerRuntime:
         RuntimeDependencies(
             control_pool=BoundedExecutor(worker_count=1, queue_capacity=4, thread_name_prefix="test-round-cleanup"),
             clock=FixedClock(NOW), calendar=TradingCalendar(), cadence=CadenceFixture(NOW),
-            data=DataRefresh(), freezes=Freezes(), reviews=SharedReviews(), index=UnifiedFreezeIndex(),
+            market_refresh=DataRefresh(), freezes=Freezes(), reviews=SharedReviews(), index=UnifiedFreezeIndex(),
             observer=AsyncFreezeObserver((), capacity=4, thread_name="test-round-cleanup-observer"),
             sealing=Sealing(), settlement=Settlement(), research_factory=NoopResearchRuntime,
             publish_freeze=lambda _event: None,

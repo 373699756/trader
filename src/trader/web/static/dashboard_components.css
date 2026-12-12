@@ -19,8 +19,8 @@
 .list-model summary::marker { color: var(--muted); }
 .list-model summary:hover { background: var(--surface-hover); }
 .list-model summary:focus-visible { outline: 2px solid var(--blue); }
-#listModelTimes { color: var(--muted); font-size: 12px; }
-.list-model summary.model-warn, #listModelTimes.model-warn { color: var(--amber); }
+#list-model-times { color: var(--muted); font-size: 12px; }
+.list-model summary.model-warn, #list-model-times.model-warn { color: var(--amber); }
 .model-facts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));

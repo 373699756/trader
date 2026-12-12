@@ -22,16 +22,16 @@ from trader.download.infra import history_control_index, history_prices, history
 from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_direct_prices import HistoryDirectPrices
 from trader.download.infra.history_prices import HistoryPricePartition
-from trader.infra.sqlite_policy import SqliteIoPolicy
-from trader.infra.sqlite_verification_cache import SqliteVerificationCache
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
 from trader.infra.sqlite_publication import (
-    PreparedSqlitePublication,
-    PrepareSqliteFilePublication,
-    PublishPreparedSqliteFile,
-    PublishSqliteFile,
-    SqlitePublicationFingerprint,
-    VerifiedSqlitePublication,
-    VerifySqliteFile,
+    PreparedSQLitePublication,
+    PrepareSQLiteFilePublication,
+    PublishPreparedSQLiteFile,
+    PublishSQLiteFile,
+    SQLitePublicationFingerprint,
+    VerifiedSQLitePublication,
+    VerifySQLiteFile,
 )
 
 from scripts.infra.database.database_measurement import DatabaseMeasurement
@@ -130,8 +130,8 @@ class HistoryPublicationMeasurement:
                         if not isinstance(entry.code, str) and entry.code.co_name == name
                     )
                     for name in (
-                        "_digest", "PublishSqliteFile", "PrepareSqliteFilePublication", "PublishPreparedSqliteFile",
-                        "VerifySqliteFile", "_read_connection", "_require_schema",
+                        "_digest", "PublishSQLiteFile", "PrepareSQLiteFilePublication", "PublishPreparedSQLiteFile",
+                        "VerifySQLiteFile", "_read_connection", "_require_schema",
                     )
                 }
 
@@ -163,12 +163,12 @@ class HistoryPublicationMeasurement:
         def measured_publish(
             path: Path,
             *,
-            sqlite_policy: SqliteIoPolicy,
+            sqlite_policy: SQLiteIoPolicy,
             check: Callable[[], None] | None = None,
-            verification_cache: SqliteVerificationCache | None = None,
-        ) -> SqlitePublicationFingerprint:
+            verification_cache: SQLiteVerificationCache | None = None,
+        ) -> SQLitePublicationFingerprint:
             with self.phase("file_seal", path.name) as record:
-                fingerprint = PublishSqliteFile(path, sqlite_policy=sqlite_policy, check=check, verification_cache=verification_cache)
+                fingerprint = PublishSQLiteFile(path, sqlite_policy=sqlite_policy, check=check, verification_cache=verification_cache)
                 record.update({
                     "database_bytes": fingerprint.database_size, "database_sha256": fingerprint.database_sha256,
                     "wal_bytes": fingerprint.wal_size, "wal_sha256": fingerprint.wal_sha256,
@@ -178,24 +178,24 @@ class HistoryPublicationMeasurement:
         def measured_prepare(
             path: Path,
             *,
-            sqlite_policy: SqliteIoPolicy,
+            sqlite_policy: SQLiteIoPolicy,
             check: Callable[[], None] | None = None,
-            verification_cache: SqliteVerificationCache | None = None,
-        ) -> PreparedSqlitePublication:
+            verification_cache: SQLiteVerificationCache | None = None,
+        ) -> PreparedSQLitePublication:
             with self.phase("file_fingerprint", path.name) as record:
-                prepared = PrepareSqliteFilePublication(path, sqlite_policy=sqlite_policy, check=check, verification_cache=verification_cache)
+                prepared = PrepareSQLiteFilePublication(path, sqlite_policy=sqlite_policy, check=check, verification_cache=verification_cache)
                 record["database_bytes"] = prepared.fingerprint.database_size
                 record["wal_bytes"] = prepared.fingerprint.wal_size
                 return prepared
 
         def measured_finalize(
-            prepared: PreparedSqlitePublication,
+            prepared: PreparedSQLitePublication,
             *,
             check: Callable[[], None] | None = None,
-            verification_cache: SqliteVerificationCache | None = None,
-        ) -> SqlitePublicationFingerprint:
+            verification_cache: SQLiteVerificationCache | None = None,
+        ) -> SQLitePublicationFingerprint:
             with self.phase("file_receipt", prepared.path.name) as record:
-                fingerprint = PublishPreparedSqliteFile(prepared, check=check, verification_cache=verification_cache)
+                fingerprint = PublishPreparedSQLiteFile(prepared, check=check, verification_cache=verification_cache)
                 record.update({
                     "database_bytes": fingerprint.database_size, "database_sha256": fingerprint.database_sha256,
                     "wal_bytes": fingerprint.wal_size, "wal_sha256": fingerprint.wal_sha256,
@@ -203,10 +203,10 @@ class HistoryPublicationMeasurement:
                 return fingerprint
 
         try:
-            self._stack.enter_context(patch.object(history_prices, "PrepareSqliteFilePublication", measured_prepare))
-            self._stack.enter_context(patch.object(history_prices, "PublishPreparedSqliteFile", measured_finalize))
+            self._stack.enter_context(patch.object(history_prices, "PrepareSQLiteFilePublication", measured_prepare))
+            self._stack.enter_context(patch.object(history_prices, "PublishPreparedSQLiteFile", measured_finalize))
             for module in (history_control_index, history_prices, history_sync_io):
-                self._stack.enter_context(patch.object(module, "PublishSqliteFile", measured_publish))
+                self._stack.enter_context(patch.object(module, "PublishSQLiteFile", measured_publish))
             for owner, name, replacement in (
                 (HistoryPricePartition, "seal_months", measured_seal),
                 (HistoryPricePartition, "changed_months_since", self._timed("change_probe", HistoryPricePartition.changed_months_since)),
@@ -276,7 +276,7 @@ def _primitive_seconds(profiler: cProfile.Profile) -> dict[str, float]:
 def ProfilePublishedHistory(
     root: Path,
     *,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     candidate: HistoryPublicationCandidate = "baseline",
     profiler: bool = True,
 ) -> dict[str, object]:
@@ -288,7 +288,7 @@ def ProfilePublishedHistory(
     started = time.perf_counter()
     with HistoryPublicationMeasurement(profiler=profiler) as publication, DatabaseMeasurement(root, sample_wal=False) as database:
         with publication.phase("source_verification", catalog.name):
-            catalog_verified = VerifySqliteFile(catalog, sqlite_policy=sqlite_policy)
+            catalog_verified = VerifySQLiteFile(catalog, sqlite_policy=sqlite_policy)
         if catalog_verified.wal is not None:
             raise ValueError("history_publication_profile_requires_closed_writers")
         with publication.phase("published_metadata", catalog.name):
@@ -300,11 +300,11 @@ def ProfilePublishedHistory(
         for reference in snapshot.partitions:
             groups.setdefault(reference.relative_path, []).append(reference)
         files: list[dict[str, object]] = []
-        inputs: dict[Path, VerifiedSqlitePublication] = {catalog: catalog_verified}
+        inputs: dict[Path, VerifiedSQLitePublication] = {catalog: catalog_verified}
         for name, references in sorted(groups.items()):
             source = root / name
             with publication.phase("source_verification", name):
-                verified = VerifySqliteFile(source, sqlite_policy=sqlite_policy)
+                verified = VerifySQLiteFile(source, sqlite_policy=sqlite_policy)
             inputs[source] = verified
             if verified.wal is not None:
                 raise ValueError("history_publication_profile_requires_closed_writers")
@@ -313,7 +313,7 @@ def ProfilePublishedHistory(
                 with publication.phase("copy_preparation", name, profile=False):
                     shutil.copyfile(source, target)
                 with publication.phase("source_stability", name):
-                    if VerifySqliteFile(source, sqlite_policy=sqlite_policy, previous=verified) != verified:
+                    if VerifySQLiteFile(source, sqlite_policy=sqlite_policy, previous=verified) != verified:
                         raise RuntimeError("history_publication_profile_source_changed")
                 ordered = tuple(sorted(references, key=lambda item: item.calendar_month))
                 sealed = HistoryPricePartition(
@@ -324,7 +324,7 @@ def ProfilePublishedHistory(
                     fingerprint_before_statistics=candidate in {"fingerprint-first", "combined"},
                 )
                 with publication.phase("copy_verification", name):
-                    copy_verified = VerifySqliteFile(target, sqlite_policy=sqlite_policy)
+                    copy_verified = VerifySQLiteFile(target, sqlite_policy=sqlite_policy)
                 equal = (
                     tuple(item.row_count for item in sealed) == tuple(item.row_count for item in ordered)
                     and copy_verified.fingerprint == verified.fingerprint
@@ -336,14 +336,14 @@ def ProfilePublishedHistory(
                 shutil.copyfile(catalog, target)
             HistoryControlIndex(target, sqlite_policy=sqlite_policy).publish_file()
             with publication.phase("copy_verification", catalog.name):
-                copied = VerifySqliteFile(target, sqlite_policy=sqlite_policy)
+                copied = VerifySQLiteFile(target, sqlite_policy=sqlite_policy)
             files.append({
                 "file": catalog.name, "bytes": catalog_verified.fingerprint.database_size,
                 "counts_and_bytes_equal": copied.fingerprint == catalog_verified.fingerprint,
             })
         with publication.phase("final_source_stability", "history"):
             for source, previous in inputs.items():
-                if VerifySqliteFile(source, sqlite_policy=sqlite_policy, previous=previous) != previous:
+                if VerifySQLiteFile(source, sqlite_policy=sqlite_policy, previous=previous) != previous:
                     raise RuntimeError("history_publication_profile_source_changed")
     return {
         "status": "passed" if all(item["counts_and_bytes_equal"] for item in files) else "failed",

@@ -1,6 +1,6 @@
 """Coverage evidence and durable asynchronous writes share one completion boundary."""
 
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -29,7 +29,7 @@ from trader.download.infra.history_direct_prices import HistoryDirectPrices
 from trader.download.infra.history_download_index import HistoryDownloadIndex
 from trader.download.infra.history_prices import HistoryPricePartition, HistoryPriceWriteSession
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
-from trader.download.infra.history_sqlite_activity import HistorySqliteActivity
+from trader.download.infra.history_sqlite_activity import HistorySQLiteActivity
 from trader.training.infra.research.close_return.v2_contracts import V2_TRAINING_PROFILE
 from trader.training.infra.research.close_return.v3_contracts import V3_TRAINING_PROFILE
 from trader.training.infra.sample_builder import _SampleBuildState
@@ -108,7 +108,7 @@ def test_initial_resume_keeps_bulk_hdd_write_tuning_until_publication(tmp_path, 
         disk_kind="hdd",
     )
     assert first.state == "cancelled"
-    assert HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot is None
+    assert HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot is None
     resumed = RunHistoryFixture(configuration, FakeSupplier(DAYS), clock=lambda: NOW, disk_kind="hdd")
     assert resumed.state == "completed"
     assert len(tunings) == 2 and tunings[0] == tunings[1]
@@ -119,7 +119,7 @@ def test_recovery_reads_each_physical_year_once_and_keeps_sequence_visibility(tm
     days = (date(2025, 1, 2), date(2025, 2, 3), date(2025, 12, 4), date(2026, 1, 5))
     cells = BuildCodeDownload("600001", days).batch.cells
     for year in (2025, 2026):
-        partition = HistoryPricePartition(tmp_path / f"prices_{year}.sqlite3", year, 1, sqlite_policy=SqlitePolicyFixture())
+        partition = HistoryPricePartition(tmp_path / f"prices_{year}.sqlite3", year, 1, sqlite_policy=SQLitePolicyFixture())
         partition.initialize()
         partition.save_revisions(
             tuple(
@@ -136,7 +136,7 @@ def test_recovery_reads_each_physical_year_once_and_keeps_sequence_visibility(tm
         return read_connection(partition)
 
     monkeypatch.setattr(HistoryPricePartition, "_read_connection", counted_read)
-    prices = HistoryDirectPrices(tmp_path, 1, None, HistorySqliteActivity(lambda: None, lambda: False), sqlite_policy=SqlitePolicyFixture())
+    prices = HistoryDirectPrices(tmp_path, 1, None, HistorySQLiteActivity(lambda: None, lambda: False), sqlite_policy=SQLitePolicyFixture())
     assert prices.read_for_download("600001", days) == cells[:-1]
     assert opened == ["prices_2025.sqlite3", "prices_2026.sqlite3"]
 
@@ -215,8 +215,8 @@ def test_inferred_suspension_is_published_without_a_price_or_retry_gap(tmp_path,
     result = RunHistoryFixture(BuildHistoryConfiguration(tmp_path), supplier, clock=lambda: NOW, progress=progress)
     progress.publish_result(result)
     assert result.state == "completed" and result.unresolved_price_cells == 0
-    current_snapshot = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot
-    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    current_snapshot = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot
+    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
     suspended = reader.read_day(DAYS[1], current_snapshot)
     assert tuple(row.code for row in suspended) == ("600001", "600002")
     assert all(row.cell.status == "tencent_inferred_suspended" for row in suspended)
@@ -245,8 +245,8 @@ def test_explicit_unknown_tencent_cell_remains_retryable_without_baostock(tmp_pa
     assert result.state == "completed", result.reason
     assert result.unresolved_price_cells == 2
     assert "baostock_prices" not in supplier.events
-    current_snapshot = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot
-    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture())
+    current_snapshot = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot
+    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
     cells = reader.read_day(DAYS[1], current_snapshot)
     assert all(row.cell.status == "unknown_missing" for row in cells)
     assert all(row.cell.qfq is None or row.cell.qfq.close_price is None for row in cells)
@@ -404,7 +404,7 @@ def test_slow_writer_keeps_network_busy_and_checkpoint_waits_for_commit(tmp_path
                 and value.pipeline is not None and value.state in {"completed", "failed"}
                 for value in progress.values
             ), "a real request must not become a durable acknowledgement while the writer is blocked"
-            tasks = HistoryDownloadIndex(tmp_path / "parallel/catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).tasks()
+            tasks = HistoryDownloadIndex(tmp_path / "parallel/catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).tasks()
             assert not any(task.tencent_done for task in tasks)
         return original(prices, results)
 
@@ -417,7 +417,7 @@ def test_slow_writer_keeps_network_busy_and_checkpoint_waits_for_commit(tmp_path
         )
     assert result.state == "completed", result.reason
     assert count_at_write[0] < 64
-    assert all(task.tencent_done for task in HistoryDownloadIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).tasks())
+    assert all(task.tencent_done for task in HistoryDownloadIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).tasks())
     requests = [value.request for value in progress.values if value.request is not None]
     confirmations = [
         value for value in progress.values
@@ -445,8 +445,8 @@ def test_slow_writer_keeps_network_busy_and_checkpoint_waits_for_commit(tmp_path
     monkeypatch.setattr(HistoryDirectPrices, "commit_pipeline", original)
     serial = tmp_path / "serial"
     assert RunHistoryFixture(BuildHistoryConfiguration(serial), ManySecurities(DAYS), clock=lambda: NOW).state == "completed"
-    parallel_snapshot = HistoryControlIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot
-    serial_snapshot = HistoryControlIndex(serial / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot
+    parallel_snapshot = HistoryControlIndex(config.history_root / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot
+    serial_snapshot = HistoryControlIndex(serial / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot
     # Completion order may change SQLite bytes and their file fingerprints.
     # The publication metadata, coverage and every visible price must agree.
     assert replace(parallel_snapshot, partitions=serial_snapshot.partitions) == serial_snapshot
@@ -455,8 +455,8 @@ def test_slow_writer_keeps_network_busy_and_checkpoint_waits_for_commit(tmp_path
     ] == [
         (part.relative_path, part.calendar_month, part.row_count, part.sequence) for part in serial_snapshot.partitions
     ]
-    parallel_reader = HistorySnapshotReader(config.history_root, sqlite_policy=SqlitePolicyFixture())
-    serial_reader = HistorySnapshotReader(serial, sqlite_policy=SqlitePolicyFixture())
+    parallel_reader = HistorySnapshotReader(config.history_root, sqlite_policy=SQLitePolicyFixture())
+    serial_reader = HistorySnapshotReader(serial, sqlite_policy=SQLitePolicyFixture())
     for day in DAYS:
         assert parallel_reader.read_day(day, parallel_snapshot) == serial_reader.read_day(day, serial_snapshot)
 
@@ -546,10 +546,10 @@ def test_transient_worker_and_writer_rejection_preserves_complete_history(tmp_pa
     assert result.state == "completed", result.reason
     assert download_pool.rejections == write_pool.rejections == 1
     assert len(supplier.calls) == 2
-    assert all(task.tencent_done for task in HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).tasks())
-    current_snapshot = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot
+    assert all(task.tencent_done for task in HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).tasks())
+    current_snapshot = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot
     assert current_snapshot is not None
-    assert len(HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).read_day(DAYS[-1], current_snapshot)) == 2
+    assert len(HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).read_day(DAYS[-1], current_snapshot)) == 2
     supplier.calls.clear()
     assert RunHistoryFixture(BuildHistoryConfiguration(tmp_path), supplier, clock=lambda: NOW).state == "already_current"
     assert not supplier.calls
@@ -572,13 +572,13 @@ def test_permanent_worker_rejection_reports_capacity_failure_and_resumes(tmp_pat
     assert failed.state == "failed" and failed.reason == "history_worker_unavailable"
     assert len(pool.codes) == 1 and 4.5 <= elapsed < 9
     assert not supplier.calls
-    assert not any(task.tencent_done for task in HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).tasks())
-    assert HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot is None
+    assert not any(task.tencent_done for task in HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).tasks())
+    assert HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot is None
 
     resumed = RunHistoryFixture(BuildHistoryConfiguration(tmp_path), supplier, clock=lambda: NOW)
     assert resumed.state == "completed", resumed.reason
     assert len(supplier.calls) == 2
-    assert all(task.tencent_done for task in HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).tasks())
+    assert all(task.tencent_done for task in HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).tasks())
 
 
 @pytest.mark.parametrize("failure", [OSError("disk_full"), KeyboardInterrupt()])
@@ -603,7 +603,7 @@ def test_async_write_failure_never_acknowledges_or_enters_baostock(tmp_path, mon
         and value.pipeline is not None and value.state in {"completed", "failed"}
         for value in progress.values
     )
-    assert not any(task.tencent_done for task in HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).tasks())
+    assert not any(task.tencent_done for task in HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).tasks())
     assert "baostock_prices" not in supplier.events
     monkeypatch.setattr(HistoryDirectPrices, "commit_pipeline", original)
     assert RunHistoryFixture(BuildHistoryConfiguration(tmp_path), supplier, clock=lambda: NOW).state == "completed"
@@ -625,7 +625,7 @@ def test_price_commit_before_checkpoint_failure_reuses_prices_without_a_fake_req
     first = RunHistoryFixture(BuildHistoryConfiguration(tmp_path), supplier, clock=lambda: NOW)
     assert first.state == "failed" and len(supplier.calls) == 1
     assert not any(task.tencent_done for task in HistoryDownloadIndex(
-        tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture(),
+        tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture(),
     ).tasks())
     monkeypatch.setattr(HistoryDownloadIndex, "finish", finish)
     monkeypatch.setattr(supplier, "fetch_tencent_window", lambda *_args: pytest.fail("durable prices need no request"))
@@ -658,12 +658,12 @@ def test_async_cross_year_failure_reuses_durable_rows_on_restart(tmp_path, monke
             BuildHistoryConfiguration(tmp_path), supplier, clock=lambda: NOW, worker_pool=network, writer_pool=writer
         )
     assert result.state == "failed"
-    assert not any(task.tencent_done for task in HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).tasks())
+    assert not any(task.tencent_done for task in HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).tasks())
     monkeypatch.setattr(HistoryPriceWriteSession, "save_revision_batches", original)
     monkeypatch.setattr(supplier, "fetch_tencent_window", lambda *_args: (_ for _ in ()).throw(RuntimeError("offline")))
     result = RunHistoryFixture(BuildHistoryConfiguration(tmp_path), supplier, clock=lambda: NOW)
     assert result.state == "completed" and result.unresolved_price_cells == 4
-    current_snapshot = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot
+    current_snapshot = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot
     assert all(
-        row.cell.status == "complete" for row in HistorySnapshotReader(tmp_path, sqlite_policy=SqlitePolicyFixture()).read_day(days[0], current_snapshot)
+        row.cell.status == "complete" for row in HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).read_day(days[0], current_snapshot)
     )

@@ -8,7 +8,7 @@
 
   function create(dependencies) {
     const {
-      state, els, patches, formatters, diagnostics, patchToPaintSamples,
+      state, dom, patches, formatters, diagnostics, patchToPaintSamples,
       loadRecommendations, loadStatus, applyRecommendationPatch, applyRecommendationBatch, applyOverlayPatch,
       requestRecommendationResync, recordBrowserError,
     } = dependencies;
@@ -42,7 +42,7 @@
       if (state.stream) state.stream.close();
       if (state.releaseMismatch) {
         state.stream = null;
-        els.streamStatus.textContent = "已阻止";
+        dom.streamStatus.textContent = "已阻止";
         return;
       }
       const parameters = new URLSearchParams();
@@ -52,10 +52,10 @@
       const query = parameters.size ? `?${parameters.toString()}` : "";
       const stream = new EventSource(`/api/events${query}`);
       state.stream = stream;
-      els.streamStatus.textContent = "连接中";
+      dom.streamStatus.textContent = "连接中";
       stream.onopen = () => {
         if (state.stream !== stream) return;
-        els.streamStatus.textContent = "实时";
+        dom.streamStatus.textContent = "实时";
         stopPolling();
         if (state.streamRetry) window.clearTimeout(state.streamRetry);
         state.streamRetry = null;
@@ -109,7 +109,7 @@
         stream.close();
         reconnecting = true;
         if (state.stream === stream) state.stream = null;
-        els.streamStatus.textContent = "轮询";
+        dom.streamStatus.textContent = "轮询";
         startPolling();
         if (!state.date && !state.releaseMismatch) {
           loadStatus().finally(() => {

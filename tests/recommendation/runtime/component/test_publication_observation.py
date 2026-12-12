@@ -15,13 +15,13 @@ from tests.helpers.recommendation.company_research import PublishedCompanyResear
 from tests.helpers.recommendation.market.candidate_history_tail import HistoryInput, NOW
 from tests.helpers.recommendation.runtime.official_static_population import BuildStaticPopulationFixture
 from tests.helpers.recommendation.runtime.published_input_preloader import BuildPublishedInputCache
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.domain.company_facts import CompileCompanyFacts
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
 from trader.infra.shutdown import ShutdownDeadline
-from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
 from trader.recommendation.application.pipeline.static_market.static_market_cache import StaticMarketCache
 from trader.recommendation.application.pipeline.static_market.static_pipeline import StaticMarketPipeline
 from trader.recommendation.application.runtime.run_scope import RecommendationRunScope
@@ -66,7 +66,7 @@ def test_history_observation_preserves_loaded_projection_and_reports_recovery(mo
 
 
 def test_reference_observation_uses_real_pointer_and_status_does_no_io(tmp_path, monkeypatch):
-    index = SQLiteReferenceIndex(tmp_path / "reference.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    index = SQLiteReferenceIndex(tmp_path / "reference.sqlite3", sqlite_policy=SQLitePolicyFixture())
     first = PreparedFixture(NOW)
     index.publish(first, first.st_evidence)
     references = PublishedReferences(index.read, index.identity, lambda _at: (), max_age_seconds=3600)
@@ -235,7 +235,7 @@ def test_company_observation_sees_new_commit_without_replacing_loaded_facts(tmp_
     research.initialize((facts.code,), cancelled=lambda: False)
     before = research.cached((facts.code,), include_structured=True, as_of=_AT)
     first_identity = research.status().loaded_identity
-    with SqliteSession(writer.path, SqliteConnectionOptions(read_only=True), sqlite_policy=SqlitePolicyFixture()) as connection:
+    with SQLiteSession(writer.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=SQLitePolicyFixture()) as connection:
         parent = ReadCompanyPublicationIdentity(connection)
     writer.publish((replace(facts, checked_at=_AT + timedelta(seconds=1), published_at=_AT + timedelta(seconds=1)),), sources, parent, _AT + timedelta(seconds=1))
     monkeypatch.setattr(reader, "visit", lambda *args, **kwargs: pytest.fail("observer reloaded company facts"))

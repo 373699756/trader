@@ -2,22 +2,22 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import sqlite3
 import threading
 from pathlib import Path
 
 from trader.infra.sqlite_connection import (
-    EnsureSqliteSchema,
-    SqliteConnection,
-    SqliteConnectionOptions,
-    SqliteSchema,
-    SqliteSession,
-    SqliteTransaction,
+    EnsureSQLiteSchema,
+    SQLiteConnection,
+    SQLiteConnectionOptions,
+    SQLiteSchema,
+    SQLiteSession,
+    SQLiteTransaction,
 )
 
-_SCHEMA = SqliteSchema(
+_SCHEMA = SQLiteSchema(
     (
         "CREATE TABLE publication_sequence(singleton INTEGER NOT NULL PRIMARY KEY CHECK(singleton=1),"
         "reserved_until INTEGER NOT NULL CHECK(reserved_until>=0))",
@@ -25,14 +25,14 @@ _SCHEMA = SqliteSchema(
 )
 
 
-def _initialize_schema(connection: SqliteConnection) -> None:
+def _initialize_schema(connection: SQLiteConnection) -> None:
     connection.run("INSERT INTO publication_sequence VALUES (1,0)")
 
 
 class PublicationSequence:
     """Reserve blocks before publishing; a crash may skip numbers, never reuse them."""
 
-    def __init__(self, path: Path, *, block_size: int = 1_048_576, sqlite_policy: SqliteIoPolicy) -> None:
+    def __init__(self, path: Path, *, block_size: int = 1_048_576, sqlite_policy: SQLiteIoPolicy) -> None:
         self._sqlite_policy = sqlite_policy
         if block_size < 2:
             raise ValueError("publication sequence block must contain at least two numbers")
@@ -84,10 +84,10 @@ class PublicationSequence:
     def _reserve(self, *, minimum: int = 1, allow_create: bool = False) -> None:
         try:
             with (
-                SqliteSession(self._path, SqliteConnectionOptions(), sqlite_policy=self._sqlite_policy) as connection,
-                SqliteTransaction(connection, immediate=True),
+                SQLiteSession(self._path, SQLiteConnectionOptions(), sqlite_policy=self._sqlite_policy) as connection,
+                SQLiteTransaction(connection, immediate=True),
             ):
-                EnsureSqliteSchema(
+                EnsureSQLiteSchema(
                     connection,
                     _SCHEMA,
                     allow_create=allow_create,

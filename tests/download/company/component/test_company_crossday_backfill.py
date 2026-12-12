@@ -12,14 +12,14 @@ from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFa
 from trader.download.infra import company_field_publication
 from trader.infra.http_contracts import HttpRequest
 from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.infra.sqlite_connection import SqliteSession
+from trader.infra.sqlite_connection import SQLiteSession
 
 
 def test_only_superseded_pre_intent_can_release_with_receipts_for_both_current_heads(tmp_path):
     runtime, _, _, _ = BuildCompanyRuntime(tmp_path)
     runtime.initialize(SYNC_SCOPE.codes, SYNC_SCOPE.cutoff)
     pending = runtime.normalized.has_pending_publication
-    with SqliteSession(runtime.material.path) as raw, SqliteSession(runtime.facts.path) as formal:
+    with SQLiteSession(runtime.material.path) as raw, SQLiteSession(runtime.facts.path) as formal:
         generation = b"g" * 32
         current, = raw.run("SELECT content_hash FROM company_publication").require_one()
         head = formal.run("SELECT content_hash,extraction_hash,published_at FROM company_publication").require_one()
@@ -62,7 +62,7 @@ def test_pending_registered_documents_counts_only_unchecked_in_scope_single_issu
         replace(notice, identity="no-review", title="股东大会通知"),
         replace(notice, identity="checked"),
     ))
-    with SqliteSession(material.path) as source:
+    with SQLiteSession(material.path) as source:
         source.run("UPDATE disclosures SET body_checked=1 WHERE source_key='checked'")
     assert material.pending_registered_documents((), cutoff) == 0
     assert material.pending_registered_documents((codes[0],), cutoff) == 1
@@ -97,18 +97,18 @@ def test_shifted_window_keeps_partial_edges_and_rechecks_the_whole_prior_intrada
     positions = material.pending_partitions(next_history)
     assert any(partition.start == next_history.start and partition.page == 1 for partition in positions)
     assert old_day in positions
-    with SqliteSession(material.path) as db:
+    with SQLiteSession(material.path) as db:
         assert db.run("SELECT COUNT(*) FROM coverage WHERE end_date=?", (day.isoformat(),)).require_one()[0] == 0
     material.commit_page(old_day, DisclosurePage((today_row,), 2, True), tomorrow)
     second = replace(old_day, page=2, received_rows=1, expected_rows=2)
     with pytest.raises(CompanyInputValidationFailure, match="duplicate_page_links"):
         material.commit_page(second, DisclosurePage((today_row,), 2, False), tomorrow)
-    with SqliteSession(material.path) as db:
+    with SQLiteSession(material.path) as db:
         assert db.run("SELECT COUNT(*) FROM coverage WHERE end_date=?", (day.isoformat(),)).require_one()[0] == 0
     material.commit_page(old_day, DisclosurePage((today_row,), 2, True), tomorrow)
     afternoon = replace(today_row, identity="afternoon", published_at=SYNC_SCOPE.cutoff+timedelta(hours=2), digest="c"*64)
     material.commit_page(second, DisclosurePage((afternoon,), 2, False), tomorrow)
-    with SqliteSession(material.path) as db:
+    with SQLiteSession(material.path) as db:
         assert db.run("SELECT checked_at FROM coverage WHERE end_date=?", (day.isoformat(),)).require_one()[0] == tomorrow.isoformat()
     material.register_partition(next_history, tomorrow)
     assert old_day not in material.pending_partitions(next_history)
@@ -181,10 +181,10 @@ def test_changed_local_rules_settle_old_intent_and_reprove_before_new_day(tmp_pa
     assert tuple(physical) == calls_before and journal.outstanding_family(prior.round_id) is None
     assert published == [scope.cutoff] * (2 if financial_deferred else 1)
     assert journal.family(prior.round_id, CompanySyncFamily.ANNOUNCEMENTS).result.can_continue
-    with SqliteSession(journal.path) as db:
+    with SQLiteSession(journal.path) as db:
         assert db.run("SELECT COUNT(*) FROM company_sync_local_plan WHERE round_id=? AND family='fields'",
             (prior.round_id,)).require_one()[0] == 2
         assert [tuple(row) for row in db.run("""SELECT processed,can_continue,accepted FROM company_sync_step
             WHERE round_id=? AND family='fields' ORDER BY step DESC LIMIT 2""", (prior.round_id,))] == [(1, 0, 1), (0, 1, None)]
-    with SqliteSession(runtime.facts.path) as formal:
+    with SQLiteSession(runtime.facts.path) as formal:
         assert formal.run("SELECT rules_hash FROM company_field_proof_rule").require_one()[0] == company_field_publication.CompanyFieldProofRulesHash()

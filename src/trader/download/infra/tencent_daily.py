@@ -115,8 +115,8 @@ def FetchTencentDailyRows(
 def _suspended_day(payload: object, query: TencentDailyQuery) -> date | None:
     if not isinstance(payload, Mapping):
         return None
-    data = payload.get("data")
-    stock = data.get(query.symbol) if isinstance(data, Mapping) else None
+    quotes_by_symbol = payload.get("data")
+    stock = quotes_by_symbol.get(query.symbol) if isinstance(quotes_by_symbol, Mapping) else None
     quotes = stock.get("qt") if isinstance(stock, Mapping) else None
     fields = quotes.get(query.symbol) if isinstance(quotes, Mapping) else None
     if (
@@ -147,8 +147,8 @@ def _daily_rows(payload: object, query: TencentDailyQuery) -> tuple[TencentDaily
     rows = tuple(_row(row) for row in _rows(payload, query))
     if query.mode != "bfq" or not isinstance(payload, Mapping):
         return rows
-    data = payload.get("data")
-    stock = data.get(query.symbol) if isinstance(data, Mapping) else None
+    quotes_by_symbol = payload.get("data")
+    stock = quotes_by_symbol.get(query.symbol) if isinstance(quotes_by_symbol, Mapping) else None
     quotes = stock.get("qt") if isinstance(stock, Mapping) else None
     fields = quotes.get(query.symbol) if isinstance(quotes, Mapping) else None
     if (
@@ -195,8 +195,8 @@ def _daily_rows(payload: object, query: TencentDailyQuery) -> tuple[TencentDaily
 def _rows(payload: object, query: TencentDailyQuery) -> list[object]:
     if not isinstance(payload, Mapping) or payload.get("code", 0) != 0:
         raise ValueError("tencent_daily_response_rejected")
-    data = payload.get("data")
-    stock = data.get(query.symbol) if isinstance(data, Mapping) else None
+    quotes_by_symbol = payload.get("data")
+    stock = quotes_by_symbol.get(query.symbol) if isinstance(quotes_by_symbol, Mapping) else None
     if not isinstance(stock, Mapping):
         raise ValueError("tencent_daily_stock_data_missing")
     rows = stock.get("qfqday" if query.mode == "qfq" else "day")

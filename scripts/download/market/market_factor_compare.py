@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import argparse
 import cProfile
@@ -899,7 +899,7 @@ def _official_references(
         return previous, "cached_exchange_degraded"
 
 
-def Collect(args: argparse.Namespace, *, cpu_profile_dir: Path | None = None, sqlite_policy: SqliteIoPolicy) -> dict[str, object]:
+def Collect(args: argparse.Namespace, *, cpu_profile_dir: Path | None = None, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]:
     budget = DiagnosticBudget(args.source_loop_seconds, args.task_seconds)
     settings = LoadRuntimeSettings(args.config)
     strategy_settings = LoadStrategySettings(settings.strategy_config_path)
@@ -1202,9 +1202,9 @@ def Main() -> int:
     parser.add_argument("--source-loop-seconds", type=float, default=MARKET_SOURCE_LOOP_LIMIT_SECONDS)
     parser.add_argument("--task-seconds", type=float, default=MARKET_TASK_LIMIT_SECONDS)
     args = parser.parse_args()
-    from trader.bootstrap import BuildSqlitePolicy
+    from trader.bootstrap import BuildSQLitePolicy
     from trader.infra.settings import LoadRuntimeSettings
-    sqlite_policy = BuildSqlitePolicy(LoadRuntimeSettings(args.config))
+    sqlite_policy = BuildSQLitePolicy(LoadRuntimeSettings(args.config))
     if (
         not 1 <= args.rounds <= 100
         or len(args.sizes) > 3

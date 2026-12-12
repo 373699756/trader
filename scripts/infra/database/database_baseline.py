@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 
-from trader.infra.sqlite_policy import SqliteIoPolicy
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import argparse
 import hashlib
@@ -51,7 +51,7 @@ from trader.infra.settings.data_paths import DataPaths
 from trader.infra.settings import LoadRuntimeSettings
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.infra.disk_types import DiskKind
-from trader.infra.sqlite_connection import SqliteConnection, SqliteConnectionOptions, SqliteSession
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession
 from trader.recommendation.infra.market_data.published_company_research import PublishedCompanyResearch
 from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
 from trader.recommendation.infra.market_data.published_references import PublishedReferences
@@ -106,7 +106,7 @@ class _Supplier(HistoryFixtureSupplier):
 class _SyncFixture:
     """Real sync coordinator and persistence adapters with finite synthetic supplier facts."""
 
-    def __init__(self, root: Path, size: int, sessions: int, disk_kind: DiskKind, *, sqlite_policy: SqliteIoPolicy) -> None:
+    def __init__(self, root: Path, size: int, sessions: int, disk_kind: DiskKind, *, sqlite_policy: SQLiteIoPolicy) -> None:
         self._sqlite_policy = sqlite_policy
         pipeline = LoadRuntimeSettings(PROJECT_ROOT / "config/runtime.json").pipeline
         self.preload_settings = pipeline.history_preload
@@ -177,7 +177,7 @@ class _SyncFixture:
             index.initialize()
             codes = tuple(item.code for item in reference.eligible_universe)
             inputs = BuildCompanyMeasurementInputs(codes, _NOW, index.extraction_hash)
-            with SqliteSession(index.path, SqliteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+            with SQLiteSession(index.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
                 parent = ReadCompanyPublicationIdentity(connection)
                 current = {fact.code: fact for fact in ReadCompanyFactRows(connection, codes)}
             published = index.publish(
@@ -304,7 +304,7 @@ class _SyncFixture:
         )
 
 
-def MeasureSyncBaseline(root: Path, *, size: int, sessions: int, disk_kind: DiskKind, sqlite_policy: SqliteIoPolicy) -> dict[str, object]:
+def MeasureSyncBaseline(root: Path, *, size: int, sessions: int, disk_kind: DiskKind, sqlite_policy: SQLiteIoPolicy) -> dict[str, object]:
     targets: tuple[SyncTarget, ...] = ("all", "history", "company")
     runs: dict[str, dict[str, object]] = {}
     identities: dict[str, _InputIdentities] = {}
@@ -350,7 +350,7 @@ def _worker(
     sessions: int,
     disk_kind: DiskKind,
     *,
-    sqlite_policy: SqliteIoPolicy,
+    sqlite_policy: SQLiteIoPolicy,
     include_training: bool = False,
 ) -> dict[str, object]:
     with TemporaryDirectory(prefix="trader-database-baseline-") as scratch:
@@ -361,8 +361,8 @@ def _worker(
             from scripts.training.samples.sample_comparison_worker import MeasureSamples
 
             with (
-                patch.object(SqliteConnection, "__init__", SqliteConnection.__init__),
-                patch.object(SqliteConnection, "close", SqliteConnection.close),
+                patch.object(SQLiteConnection, "__init__", SQLiteConnection.__init__),
+                patch.object(SQLiteConnection, "close", SQLiteConnection.close),
                 DatabaseMeasurement(Path(scratch)) as measurement,
             ):
                 samples = MeasureSamples(
@@ -602,10 +602,10 @@ def Main() -> int:
     parser.add_argument("--expected-product-root", type=Path, default=PROJECT_ROOT)
     parser.add_argument("--runtime-config", type=Path, default=TOOL_ROOT / "config/runtime.json")
     args = parser.parse_args()
-    from trader.bootstrap import BuildSqlitePolicy
+    from trader.bootstrap import BuildSQLitePolicy
     from trader.infra.settings import LoadRuntimeSettings
     runtime_hash = hashlib.sha256(args.runtime_config.read_bytes()).hexdigest()
-    sqlite_policy = BuildSqlitePolicy(LoadRuntimeSettings(args.runtime_config))
+    sqlite_policy = BuildSQLitePolicy(LoadRuntimeSettings(args.runtime_config))
     if not 1 <= args.size <= 32 or not 5 <= args.sessions <= 2000:
         parser.error("database baseline requires 1..32 stocks and 5..2000 sessions")
     if args.include_training and args.baseline_checkout is not None:

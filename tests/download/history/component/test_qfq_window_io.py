@@ -9,16 +9,16 @@ import pytest
 
 from tests.helpers.download.history.qfq_windows import DatabaseFingerprints, QfqUpdater, SHANGHAI, Supplier
 from tests.helpers.download.qfq import DAYS, PublishWindows, QFQ_CONFIGURATION, QfqWindowFixture
-from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.update_qfq import QfqPairPublicationError, QfqWriterDrainError, UpdateQfqWindows
 from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
 from trader.infra.shutdown import ShutdownBudget
-from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 
 def test_shared_pair_and_checkpoint_commit_once_and_noop_preserves_bytes(tmp_path):
-    primary = SQLiteQfqWindowCache(tmp_path / "daily_window.sqlite3", "v2", sqlite_policy=SqlitePolicyFixture())
-    peer = SQLiteQfqWindowCache(primary.path, "v3", sqlite_policy=SqlitePolicyFixture())
+    primary = SQLiteQfqWindowCache(tmp_path / "daily_window.sqlite3", "v2", sqlite_policy=SQLitePolicyFixture())
+    peer = SQLiteQfqWindowCache(primary.path, "v3", sqlite_policy=SQLitePolicyFixture())
     windows = (QfqWindowFixture(days=DAYS[-251:]), QfqWindowFixture("300001", days=DAYS[-251:]))
     changed, rows = primary.replace_paired_windows(
         peer, windows, "fixture", QFQ_CONFIGURATION, calendar=DAYS[-251:], completed_day=DAYS[-1]
@@ -99,20 +99,20 @@ def test_qfq_cancelled_writer_keeps_deferred_publication_pending(tmp_path, monke
 def test_batch_iteration_opens_once_per_32_codes_and_closes_before_yield(tmp_path, monkeypatch):
     from trader.download.infra import qfq_sqlite as module
 
-    primary = SQLiteQfqWindowCache(tmp_path / "daily_window.sqlite3", "v2", sqlite_policy=SqlitePolicyFixture())
+    primary = SQLiteQfqWindowCache(tmp_path / "daily_window.sqlite3", "v2", sqlite_policy=SQLitePolicyFixture())
     windows = tuple(QfqWindowFixture(f"600{number:03d}", days=DAYS[-5:]) for number in range(65))
     PublishWindows(primary, windows, "fixture")
     manifest = primary.manifest()
     assert manifest is not None
     opened = []
-    original = module.OpenSqliteConnection
+    original = module.OpenSQLiteConnection
 
     def connect(*args, **kwargs):
         connection = original(*args, **kwargs)
         opened.append(connection)
         return connection
 
-    monkeypatch.setattr(module, "OpenSqliteConnection", connect)
+    monkeypatch.setattr(module, "OpenSQLiteConnection", connect)
     iterator = primary.iter_windows(manifest, sessions=5)
     assert next(iterator) == windows[0]
     assert len(opened) == 1
@@ -128,19 +128,19 @@ def test_batch_iteration_opens_once_per_32_codes_and_closes_before_yield(tmp_pat
 
 
 def test_pair_failure_rolls_back_prices_both_identities_and_checkpoint(tmp_path, monkeypatch):
-    from trader.infra.sqlite_connection import SqliteConnection
+    from trader.infra.sqlite_connection import SQLiteConnection
 
-    primary = SQLiteQfqWindowCache(tmp_path / "daily_window.sqlite3", "v2", sqlite_policy=SqlitePolicyFixture())
-    peer = SQLiteQfqWindowCache(primary.path, "v3", sqlite_policy=SqlitePolicyFixture())
+    primary = SQLiteQfqWindowCache(tmp_path / "daily_window.sqlite3", "v2", sqlite_policy=SQLitePolicyFixture())
+    peer = SQLiteQfqWindowCache(primary.path, "v3", sqlite_policy=SQLitePolicyFixture())
     PublishWindows(primary, (QfqWindowFixture(),), "old")
-    original = SqliteConnection.run
+    original = SQLiteConnection.run
 
     def fail(self, sql, parameters=()):
         if sql.startswith("INSERT OR REPLACE INTO window_binding") and parameters[0] == "v3":
             raise sqlite3.OperationalError("fixture interrupted")
         return original(self, sql, parameters)
 
-    monkeypatch.setattr(SqliteConnection, "run", fail)
+    monkeypatch.setattr(SQLiteConnection, "run", fail)
     with pytest.raises(QfqPairPublicationError) as error:
         primary.replace_paired_windows(
             peer,
@@ -157,8 +157,8 @@ def test_pair_failure_rolls_back_prices_both_identities_and_checkpoint(tmp_path,
 
 
 def test_sparse_windows_use_market_calendar_not_last_traded_rows(tmp_path):
-    primary = SQLiteQfqWindowCache(tmp_path / "daily_window.sqlite3", "v2", sqlite_policy=SqlitePolicyFixture())
-    peer = SQLiteQfqWindowCache(primary.path, "v3", sqlite_policy=SqlitePolicyFixture())
+    primary = SQLiteQfqWindowCache(tmp_path / "daily_window.sqlite3", "v2", sqlite_policy=SQLitePolicyFixture())
+    peer = SQLiteQfqWindowCache(primary.path, "v3", sqlite_policy=SQLitePolicyFixture())
     window = QfqWindowFixture(days=tuple(day for index, day in enumerate(DAYS[-251:]) if index % 3 == 0))
     primary.replace_paired_windows(
         peer, (window,), "fixture", QFQ_CONFIGURATION, calendar=DAYS[-251:], completed_day=DAYS[-1]
@@ -169,7 +169,7 @@ def test_sparse_windows_use_market_calendar_not_last_traded_rows(tmp_path):
 
 @pytest.mark.parametrize("code", ("123", "../000001", "ABCDEF"))
 def test_invalid_code_creates_no_database(tmp_path, code):
-    cache = SQLiteQfqWindowCache(tmp_path / "daily_window.sqlite3", "v2", sqlite_policy=SqlitePolicyFixture())
+    cache = SQLiteQfqWindowCache(tmp_path / "daily_window.sqlite3", "v2", sqlite_policy=SQLitePolicyFixture())
     with pytest.raises(ValueError):
         cache.read_code(code)
     assert not cache.path.exists()
@@ -177,9 +177,9 @@ def test_invalid_code_creates_no_database(tmp_path, code):
 
 @pytest.mark.parametrize("corrupt_price", (999, b"invalid"))
 def test_corrupt_prices_fail_closed(tmp_path, corrupt_price):
-    cache = SQLiteQfqWindowCache(tmp_path / "daily_window.sqlite3", "v2", sqlite_policy=SqlitePolicyFixture())
+    cache = SQLiteQfqWindowCache(tmp_path / "daily_window.sqlite3", "v2", sqlite_policy=SQLitePolicyFixture())
     PublishWindows(cache, (QfqWindowFixture(),), "fixture")
-    with SqliteSession(cache.path) as connection, SqliteTransaction(connection):
+    with SQLiteSession(cache.path) as connection, SQLiteTransaction(connection):
         connection.run("UPDATE daily_price SET qfq_close=? WHERE code='600001'", (corrupt_price,))
     with pytest.raises(RuntimeError, match="checksum_mismatch"):
         cache.read_code("600001")
@@ -192,8 +192,8 @@ def test_projection_decode_releases_reader_before_concurrent_commit(tmp_path, mo
 
     from trader.download.infra import qfq_sqlite as module
 
-    primary = SQLiteQfqWindowCache(tmp_path / "daily_window.sqlite3", "v2", sqlite_policy=SqlitePolicyFixture())
-    peer = SQLiteQfqWindowCache(primary.path, "v3", sqlite_policy=SqlitePolicyFixture())
+    primary = SQLiteQfqWindowCache(tmp_path / "daily_window.sqlite3", "v2", sqlite_policy=SQLitePolicyFixture())
+    peer = SQLiteQfqWindowCache(primary.path, "v3", sqlite_policy=SQLitePolicyFixture())
     PublishWindows(primary, (QfqWindowFixture(),), "old")
     manifest = primary.manifest()
     assert manifest is not None
@@ -239,8 +239,8 @@ def test_non_default_configuration_controls_supplier_and_both_published_windows(
     configuration = replace(QFQ_CONFIGURATION, v2_sessions=200, v3_sessions=50)
     supplier = Supplier(requested_sessions=200)
     updater = UpdateQfqWindows(
-        SQLiteQfqWindowCache(tmp_path / "daily_window.sqlite3", "v2", sqlite_policy=SqlitePolicyFixture()),
-        SQLiteQfqWindowCache(tmp_path / "daily_window.sqlite3", "v3", sqlite_policy=SqlitePolicyFixture()),
+        SQLiteQfqWindowCache(tmp_path / "daily_window.sqlite3", "v2", sqlite_policy=SQLitePolicyFixture()),
+        SQLiteQfqWindowCache(tmp_path / "daily_window.sqlite3", "v3", sqlite_policy=SQLitePolicyFixture()),
         supplier,
         lambda: False,
         lambda _message: None,
