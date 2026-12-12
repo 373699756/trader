@@ -96,6 +96,8 @@ Tomorrow 在打开历史、准备模型、构建样本、拟合、校准、验�
 
 Tomorrow 的六项信号日输入为收盘相对开盘的收益、日内高低价的对数差、收盘在高低区间的位置、成交股数的 `log1p`、创业板标记、科创板标记。V5 另外使用信号日之前的量价序列。V5 达标模型固定训练 10 轮。D25 V5 的行业样本门为 5,000 行。资源和参数见[第6.1节](#61-trainingjson现有逐叶配置)。[Tomorrow 特征定义](../src/trader/recommendation/domain/market/tomorrow_probability.py)
 
+Tomorrow V5 把六项信号日特征和 60×6 个序列值一起写入 `float32` 样本矩阵。标准化以这些值为准。网络的 `compute_dtype` 只决定后续计算精度。
+
 ## 3. 用什么数据库、字段做什么
 
 ### 3.1 原始历史与参考

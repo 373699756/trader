@@ -1,10 +1,16 @@
 from dataclasses import replace
 from datetime import timedelta
+from math import prod
 
+import numpy as np
 import pytest
 
 from tests.helpers.recommendation.publication.tomorrow_projection import EVALUATED_AT
-from trader.recommendation.application.pipeline.local_score.tomorrow_probability import TomorrowProbabilityCapability
+from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
+from trader.recommendation.application.pipeline.local_score.tomorrow_probability import (
+    BuildQuoteFeatures,
+    TomorrowProbabilityCapability,
+)
 from trader.recommendation.application.ports.loaded_profile import ModelScoringContext, ModelScoringDeadlineError
 from trader.recommendation.application.tomorrow.v1.plan import V1_TOMORROW_PLAN
 from trader.recommendation.application.tomorrow.v2.plan import V2_TOMORROW_PLAN
@@ -15,10 +21,23 @@ from trader.recommendation.domain.market.tomorrow_probability import (
     TOMORROW_FEATURE_NAMES,
     TOMORROW_SEQUENCE_FEATURE_NAMES,
 )
-from trader.recommendation.domain.market.v5.features import SEQUENCE_CHANNELS, SEQUENCE_STEPS, ModelPriceVolumeSequence
+from trader.recommendation.domain.market.v5.features import (
+    SEQUENCE_CHANNELS,
+    SEQUENCE_STEPS,
+    CalculatePriceVolumeSequence,
+    ModelPriceVolumeSequence,
+    PriceVolumePoint,
+)
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.publication.preview import PreviewContext
+from trader.training.domain.probability_calibration import ProbabilityCalibration
+from trader.training.domain.tomorrow_probability import TomorrowDiagnosticAssessment
+from trader.training.infra.tcn.settings import TcnArchitecture
+from trader.training.infra.tcn.tensors import TcnTensor, TensorShapes
+from trader.training.infra.tomorrow.probability_model import LoadedTomorrowProbabilityModel, TomorrowProbabilityModel
+from trader.training.infra.tomorrow.training import _collect_samples
+from trader.training.infra.tomorrow.v5.model import LoadTomorrowNetwork, TomorrowTcnModel
 
 
 class _RecordingPredictor:
@@ -70,7 +89,7 @@ def test_each_tomorrow_profile_supplies_the_model_input_contract(profile, applic
     feature = application_feature_factory("600001", EVALUATED_AT)
     quote = replace(feature.quote, open_price=10.0, high=12.0, low=9.0, price=11.0, volume=2_000_000.0)
     dates = tuple(EVALUATED_AT.date() - timedelta(days=61 - index) for index in range(61))
-    values = tuple(float(index) for index in range(SEQUENCE_STEPS * len(SEQUENCE_CHANNELS)))
+    values = tuple(index / 1000 for index in range(SEQUENCE_STEPS * len(SEQUENCE_CHANNELS)))
     sequence = ModelPriceVolumeSequence(quote.code, dates, values, "published-history")
     feature = replace(feature, quote=quote, model_sequence=sequence if profile == "v5" else None)
     predictor = _RecordingPredictor()
@@ -82,12 +101,64 @@ def test_each_tomorrow_profile_supplies_the_model_input_contract(profile, applic
     assert capability.is_input_eligible(feature)
     assert capability.score((feature,)).missing_codes == ()
     row = predictor.batches[0][0]
+    base = BuildQuoteFeatures(feature)
+    assert base is not None
     assert row[0] == pytest.approx(0.1)
     if profile == "v5":
         assert len(row) == len(TOMORROW_SEQUENCE_FEATURE_NAMES) == 366
-        assert row[len(TOMORROW_FEATURE_NAMES):] == sequence.values
+        assert row == tuple(np.asarray((*base, *sequence.values), dtype=np.float32).tolist())
     else:
         assert len(row) == len(TOMORROW_FEATURE_NAMES) == 6
+        assert row == base
+
+
+@pytest.mark.parametrize("precision", ("float32", "float64"))
+def test_v5_tomorrow_standardizes_the_same_row_as_training(application_feature_factory, precision):
+    torch = pytest.importorskip("torch")
+    from trader.training.infra.tcn.network import PreserveTcnRuntime
+
+    days = tuple(EVALUATED_AT.date() + timedelta(days=index - 61) for index in range(63))
+    target = PredictionTarget(Strategy.TOMORROW, 500)
+    rows = tuple(
+        HistoryTrainingRow("600001", day, "main", None, HistoryTrainingPoint(
+            day, 11., 20_000_000., 10., 12., 9., 2_000_000.,
+            raw_open=10., raw_high=12., raw_low=9., raw_close_price=11., raw_preclose=11.,
+        ), "complete")
+        for day in days
+    )
+    samples = _collect_samples(rows, days, 1, lambda: None, target, warmup=61, source_identity="a" * 64)
+    feature = application_feature_factory("600001", EVALUATED_AT)
+    quote = replace(feature.quote, open_price=10., high=12., low=9., price=11., volume=2_000_000.)
+    sequence = CalculatePriceVolumeSequence(
+        quote.code, tuple(PriceVolumePoint(day, 10., 12., 9., 11., 2_000_000., 20_000_000.) for day in days[:-2]),
+        expected_dates=days[:-2], source_identity="a" * 64,
+    )
+    feature = replace(feature, quote=quote, model_sequence=sequence)
+    means = tuple(samples.features[0].tolist())
+    assert V5_TOMORROW_PLAN.build_features(feature) == means
+
+    # Centering on the training row must give a zero logit for a network with no biases.
+    architecture = TcnArchitecture(4, precision)
+    tensors = tuple(
+        TcnTensor(name, shape, (float(name.endswith(".weight")),) * prod(shape))
+        for name, shape in TensorShapes(len(TOMORROW_FEATURE_NAMES), architecture)
+    )
+    tcn = TomorrowTcnModel(means, (0.5,) * len(means), 0., tensors, architecture)
+    calibration = ProbabilityCalibration("fitted", 1., 0., 1., 2, 1, 0.5, False)
+    model = TomorrowProbabilityModel(
+        "v5", target, "a" * 64, "b" * 64, days[20:30], days[40:60], calibration, None, None, tcn,
+        fit_settings_hash="c" * 64, early_stopping_dates=(), source_cutoff=days[60], trained_at=EVALUATED_AT,
+        diagnostic=TomorrowDiagnosticAssessment(
+            "d" * 64, days[:10], (), days[15:35], days[40:60], 2, 1, 0.25, 1, 2, 0, calibration, 0.25,
+        ),
+    )
+    with PreserveTcnRuntime(), torch.random.fork_rng(devices=[]):
+        loaded = LoadedTomorrowProbabilityModel("e" * 64, model, None, LoadTomorrowNetwork(tcn))
+        base = BuildQuoteFeatures(feature)
+        assert base is not None
+        assert loaded.predict_probability((*base, *sequence.values)) != 0.5
+        result = TomorrowProbabilityCapability(V5_TOMORROW_PLAN, loaded, target).score((feature,))
+    assert result.predictions[0].probability == 0.5
 
 
 def test_v5_tomorrow_keeps_incomplete_or_wrong_session_sequences_unready(application_feature_factory):
@@ -106,6 +177,7 @@ def test_v5_tomorrow_keeps_incomplete_or_wrong_session_sequences_unready(applica
     invalid_inputs = (
         feature,
         replace(feature, model_sequence=replace(sequence, code="600002")),
+        replace(feature, model_sequence=replace(sequence, values=(1e39, *values[1:]))),
         replace(feature, model_sequence=replace(sequence, dates=(*dates[:-1], preview.market_trade_date))),
         replace(feature, model_sequence=sequence, model_history_quality=ModelHistoryQuality("history_model_date_mismatch")),
         replace(feature, model_sequence=sequence, quote=replace(quote, source_time=started)),
