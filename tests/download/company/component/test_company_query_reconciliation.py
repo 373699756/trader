@@ -1,22 +1,35 @@
 """An intraday directory can acquire a row after split queries are complete."""
 
+import json
 from dataclasses import replace
 from datetime import timedelta
+from urllib.parse import urlencode
 
+import pytest
+
+from tests.helpers.download.company.company_sources import Session
 from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
+from tests.helpers.download.company_resources import CninfoMarketDisclosureSourceFixture
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from trader.download.application.company_sync import RunCompanySyncRound
 from trader.download.domain.company_evidence import (
+    CompanyDocumentExtraction,
+    CompanyInputValidationFailure,
     Disclosure,
     DisclosurePage,
     DisclosurePartition,
     DisclosureQuery,
     DisclosureSecurity,
 )
-from trader.download.domain.company_sync import CompanySyncBudget
+from trader.download.domain.company_sync import CompanyDisclosureDownloadProgress, CompanyDownloadIssue, CompanySyncBudget, CompanySyncFamily
 from trader.download.infra.company_announcement_preparation import (
     IsCompanyAnnouncementDirectoryComplete,
     ReadCompanyAnnouncementCoverage,
 )
+from trader.download.infra.company_disclosure_source import DecodeCninfoDirectoryResponse
+from trader.download.infra.company_sync_producers import CompanyAnnouncementProducer
+from trader.infra.http_contracts import HttpResponse
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
@@ -78,7 +91,8 @@ def test_only_a_new_sample_of_a_closed_day_replans_issuer_queries(tmp_path):
     assert second == replace(child, page=2, received_rows=1, expected_rows=2)
     other = replace(notice, identity="afternoon", digest="b" * 64)
     index.commit_page(second, DisclosurePage((other,), 2, False), cutoff)
-    assert index.commit_query_coverage(parent, DisclosurePage((notice, other), 2, False), cutoff)
+    result = index.commit_query_coverage(parent, DisclosurePage((notice, other), 2, False), cutoff)
+    assert result.complete and result.accepted_inputs == 0
     index.register_partition(parent, cutoff)
     assert not index.pending_partitions(parent)
     index.register_partition(parent, later, daily=True)
@@ -106,7 +120,7 @@ def test_latest_sync_reads_new_days_separately_then_fill_resumes_annual_range(tm
     child, = index.split_query(parent, (DisclosureQuery("shmb"),))
     empty = DisclosurePage((), 0, False)
     index.commit_page(child, empty, prior)
-    assert index.commit_query_coverage(parent, empty, prior)
+    assert index.commit_query_coverage(parent, empty, prior).complete
     requested = []
     original = runtime._official_source.fetch
 
@@ -135,7 +149,207 @@ def test_latest_sync_reads_new_days_separately_then_fill_resumes_annual_range(tm
     ]
 
 
-def test_completed_child_union_resumes_parent_from_exact_saved_response(tmp_path):
+def test_corrected_parent_sample_invalidates_child_body_with_same_notice_id(tmp_path):
+    runtime, _, transport, requests = BuildCompanyRuntime(tmp_path)
+    cutoff = SYNC_SCOPE.cutoff
+    runtime.initialize(SYNC_SCOPE.codes, cutoff)
+    index = runtime.material
+    parent = DisclosurePartition("sse", cutoff.date(), cutoff.date())
+    notice = Disclosure("cninfo", "same-id", SYNC_SCOPE.codes, "普通公告", cutoff, "old.pdf", "a" * 64)
+    corrected = replace(notice, url="new.pdf", digest="b" * 64)
+    with transport:
+        index.register_partition(parent, cutoff)
+        child, = index.split_query(parent, (DisclosureQuery("shmb"),))
+        index.commit_page(child, DisclosurePage((notice,), 1, False), cutoff)
+        text = CompanyDocumentExtraction("公告正文" * 30, "text", b"a" * 32, "text")
+        assert index.commit_document(notice, text, cutoff)
+        page = DisclosurePage((corrected,), 1, False)
+        result = index.commit_query_coverage(parent, page, cutoff)
+        with SQLiteSession(index.path) as db:
+            assert tuple(db.run("SELECT url,record_hash,body_checked,body_hash FROM disclosures").require_one()) == (
+                corrected.url, corrected.digest, 0, None,
+            )
+            assert db.run("SELECT count(*) FROM document_extractions").require_one()[0] == 0
+        assert not index.commit_document(notice, text, cutoff)
+        assert not requests and not index.pending_partitions(parent)
+        assert result.complete and result.accepted_inputs == 1 and not result.reconciled
+        assert index.recover_directory_page(parent, page, cutoff, CanonicalDigest(parent)) == result
+
+
+@pytest.mark.parametrize("total", (0, 1))
+def test_single_page_parent_reread_reports_an_accepted_page_even_when_empty(tmp_path, monkeypatch, total):
+    runtime, _, transport, requests = BuildCompanyRuntime(tmp_path)
+    cutoff = SYNC_SCOPE.cutoff
+    runtime.initialize(SYNC_SCOPE.codes, cutoff)
+    index = runtime.material
+    events = []
+    producer = CompanyAnnouncementProducer(
+        runtime.inputs, index, runtime._official_source, SYNC_SCOPE, sqlite_policy=SQLitePolicyFixture(),
+        extraction_hash=runtime.facts.extraction_hash, observe_download=events.append,
+    )
+    notice = Disclosure("cninfo", "one", SYNC_SCOPE.codes, "公告", cutoff, "", "a" * 64)
+    page = DisclosurePage((replace(notice, digest="b" * 64),) if total else (), total, False)
+    monkeypatch.setattr(runtime._official_source, "fetch", lambda partition, *, order: page)
+    with transport:
+        producer.advance(SYNC_SCOPE, cancel_requested=lambda: False, deadline=10)
+        parent = producer._partitions[0]
+        child, = index.split_query(parent, (DisclosureQuery("shmb"),))
+        index.commit_page(child, DisclosurePage((notice,), 1, False), cutoff)
+        step = producer.advance(SYNC_SCOPE, cancel_requested=lambda: False, deadline=10)
+        assert step.accepted_inputs == total and step.source_calls == 1
+        assert events[-1] == CompanyDisclosureDownloadProgress(parent, "accepted", total, total)
+        assert not any(isinstance(event, CompanyDownloadIssue) for event in events)
+        replay = index.recover_directory_page(parent, page, cutoff, CanonicalDigest(parent))
+        assert replay.complete and not replay.reconciled and replay.accepted_inputs == total
+        assert not requests and not index.pending_partitions(parent)
+
+
+def test_parent_sample_rejects_contradictory_counts_and_duplicate_links_before_and_after_coverage(tmp_path):
+    runtime, _, transport, requests = BuildCompanyRuntime(tmp_path)
+    cutoff = SYNC_SCOPE.cutoff
+    runtime.initialize(SYNC_SCOPE.codes, cutoff)
+    index = runtime.material
+    parent = DisclosurePartition("sse", cutoff.date(), cutoff.date())
+    digest = CanonicalDigest(parent)
+    raw = [{"announcementId": str(i), "secCode": SYNC_SCOPE.codes[0], "announcementTitle": "公告",
+            "announcementTime": int(cutoff.timestamp() * 1000)} for i in range(31)]
+    session = Session({"totalRecordNum": 2, "announcements": raw[:2], "hasMore": False})
+    source = CninfoMarketDisclosureSourceFixture(session, monotonic=lambda: 0, sleeper=lambda _: None)
+    valid = source.fetch(parent, order="desc")
+    body = urlencode(session.requests[0]["data"]).encode("ascii")
+    session.payload = {"totalRecordNum": 1, "hasMore": False,
+                       "announcements": [{**raw[0], "secCode": "600001,600001"}]}
+    with pytest.raises(CompanyInputValidationFailure, match="cninfo_duplicate_page_links"):
+        source.fetch(parent, order="desc")
+    assert DecodeCninfoDirectoryResponse(body, HttpResponse(200, json.dumps(session.payload).encode())) is None
+    invalid = []
+    for ids, total, more in (((), 2, False), ((0,), 2, False), ((0, 1), 2, True), ((0, 0), 2, False),
+                             (tuple(range(31)), 31, False)):
+        session.payload = {"totalRecordNum": total, "announcements": [raw[i] for i in ids], "hasMore": more}
+        with pytest.raises(CompanyInputValidationFailure):
+            source.fetch(parent, order="desc")
+        response = HttpResponse(200, json.dumps(session.payload).encode())
+        assert DecodeCninfoDirectoryResponse(body, response, children_complete=lambda _: True) is None
+        rows = tuple(replace(valid.rows[i % 2], identity=str(i)) for i in ids)
+        invalid.append(DisclosurePage(rows, total, more))
+    with transport:
+        index.register_partition(parent, cutoff)
+        child, = index.split_query(parent, (DisclosureQuery("shmb"),))
+        with pytest.raises(CompanyInputValidationFailure, match="cninfo_query_incomplete"):
+            index.commit_query_coverage(parent, valid, cutoff)
+        index.commit_page(child, valid, cutoff)
+        for page in invalid:
+            assert index.recover_directory_page(parent, page, cutoff, digest) is None
+            with pytest.raises(CompanyInputValidationFailure):
+                index.commit_query_coverage(parent, page, cutoff)
+            with pytest.raises(CompanyInputValidationFailure):
+                index.refresh_disclosure_query(replace(child, expected_rows=page.total), page)
+        assert index.pending_partitions(parent) == (parent,) and index.disclosure_queries(parent) == ()
+        with SQLiteSession(index.path) as db:
+            assert db.run("SELECT count(*) FROM coverage").require_one()[0] == 0
+            assert db.run("SELECT count(*) FROM disclosure_query_rows").require_one()[0] == 2
+        assert index.commit_query_coverage(parent, valid, cutoff).reconciled
+        assert index.recover_directory_page(parent, valid, cutoff, digest).reconciled
+        for page in invalid:
+            assert index.recover_directory_page(parent, page, cutoff, digest) is None
+        with SQLiteSession(index.path) as db:
+            db.run("UPDATE disclosure_queries SET received_rows=1")
+        assert index.recover_directory_page(parent, valid, cutoff, digest) is None
+        assert not requests
+
+
+def test_parent_requires_every_issuer_link_of_a_shared_child_record(tmp_path):
+    runtime, _, transport, _ = BuildCompanyRuntime(tmp_path)
+    cutoff = SYNC_SCOPE.cutoff
+    runtime.initialize(SYNC_SCOPE.codes, cutoff)
+    index = runtime.material
+    parent = DisclosurePartition("sse", cutoff.date(), cutoff.date())
+    notice = Disclosure("cninfo", "shared", ("600001", "600002"), "公告", cutoff, "", "a" * 64)
+    page = DisclosurePage((notice,), 1, False)
+    with transport:
+        index.register_partition(parent, cutoff)
+        child, = index.split_query(parent, (DisclosureQuery("shmb"),))
+        index.commit_page(child, page, cutoff)
+        with SQLiteSession(index.path) as db:
+            db.run("DELETE FROM disclosure_query_rows WHERE code='600002'")
+        # The surviving link contains the same serialized record key. It cannot
+        # prove both links, so this bounded parent must be accepted directly.
+        result = index.commit_query_coverage(parent, page, cutoff)
+        assert result.complete and not result.reconciled and result.accepted_inputs == 1
+        with SQLiteSession(index.path) as db:
+            assert db.run("SELECT count(*) FROM disclosure_codes").require_one()[0] == 2
+
+
+def test_over_limit_live_parent_with_missing_child_rows_reports_a_rejected_step(tmp_path, monkeypatch):
+    runtime, _, transport, requests = BuildCompanyRuntime(tmp_path)
+    scope = replace(SYNC_SCOPE, families=(CompanySyncFamily.ANNOUNCEMENTS,))
+    runtime.initialize(scope.codes, scope.cutoff)
+    index = runtime.material
+    producer = CompanyAnnouncementProducer(
+        runtime.inputs, index, runtime._official_source, scope, sqlite_policy=SQLitePolicyFixture(),
+        extraction_hash=runtime.facts.extraction_hash,
+    )
+    notice = Disclosure("cninfo", "one", scope.codes, "公告", scope.cutoff, "", "a" * 64)
+    original = runtime._official_source.fetch
+
+    def fetch(partition, *, order):
+        original(partition, order=order)
+        return DisclosurePage((notice,), 3001, True)
+
+    monkeypatch.setattr(runtime._official_source, "fetch", fetch)
+    with transport:
+        producer.advance(scope, cancel_requested=lambda: False, deadline=10)
+        parent = producer._partitions[0]
+        child, = index.split_query(parent, (DisclosureQuery("shmb"),))
+        index.commit_page(child, DisclosurePage((notice,), 1, False), scope.cutoff)
+        result = RunCompanySyncRound(
+            runtime.journal, (producer,), scope, CompanySyncBudget(1, 1, 1, 10),
+            monotonic=lambda: 0, cancel_requested=lambda: False,
+        )
+        family, = result.families
+        assert family.result.failure == "cninfo_query_coverage_mismatch"
+        assert family.accepted_inputs == 0 and family.source_calls == len(requests) == 1
+        assert index.pending_partitions(parent) == (parent,) and index.disclosure_queries(parent) == ()
+        with SQLiteSession(index.path) as db:
+            assert db.run("SELECT count(*) FROM coverage").require_one()[0] == 0
+            assert db.run("SELECT count(*) FROM disclosure_query_rows").require_one()[0] == 1
+
+
+@pytest.mark.parametrize("total", (0, 1, 31))
+def test_reconciled_parent_replays_only_matching_coverage_without_counting_child_rows(tmp_path, total):
+    runtime, _, transport, requests = BuildCompanyRuntime(tmp_path)
+    cutoff = SYNC_SCOPE.cutoff
+    runtime.initialize(SYNC_SCOPE.codes, cutoff)
+    index = runtime.material
+    parent = DisclosurePartition("sse", cutoff.date(), cutoff.date())
+    rows = tuple(Disclosure("cninfo", f"id-{number}", SYNC_SCOPE.codes, "公告", cutoff, "", f"{number:064x}")
+                 for number in range(total))
+    page = DisclosurePage(rows[:30], total, total > 30)
+    digest = CanonicalDigest(parent)
+    with transport:
+        index.register_partition(parent, cutoff)
+        child, = index.split_query(parent, (DisclosureQuery("shmb"),))
+        index.commit_page(child, page, cutoff)
+        if page.has_more:
+            last, = index.disclosure_queries(parent)
+            index.commit_page(last, DisclosurePage(rows[30:], total, False), cutoff)
+        accepted = index.recover_directory_page(parent, page, cutoff, digest)
+        replay = index.recover_directory_page(parent, page, cutoff, digest)
+        assert accepted == replay and replay.complete and replay.accepted_inputs == 0
+        assert not requests and not index.pending_partitions(parent)
+        assert index.recover_directory_page(parent, page, cutoff, "wrong") is None
+        assert index.recover_directory_page(parent, page, cutoff + timedelta(seconds=1), digest) is None
+        assert index.recover_directory_page(parent, replace(page, total=total + 1), cutoff, digest) is None
+        if rows:
+            edited = replace(page, rows=(replace(rows[0], digest="e" * 64), *page.rows[1:]))
+            assert index.recover_directory_page(parent, edited, cutoff, digest) is None
+        with SQLiteSession(index.path) as db:
+            db.run("DELETE FROM coverage")
+        assert index.recover_directory_page(parent, page, cutoff, digest) is None
+
+
+@pytest.mark.parametrize("total", (31, 3000))
+def test_completed_child_union_resumes_parent_from_exact_saved_response(tmp_path, total):
     runtime, _, transport, requests = BuildCompanyRuntime(tmp_path)
     cutoff = SYNC_SCOPE.cutoff
     runtime.initialize(SYNC_SCOPE.codes, cutoff)
@@ -147,17 +361,20 @@ def test_completed_child_union_resumes_parent_from_exact_saved_response(tmp_path
                  for number in range(31))
     index.commit_page(child, DisclosurePage(rows[:30], 30, False), cutoff)
     assert index.disclosure_queries(parent) == ()
-    head = DisclosurePage(rows[:30], 31, True)
+    head = DisclosurePage(rows[:30], total, True)
     with transport:
-        assert not index.recover_directory_page(parent, head, cutoff, "wrong")
-        assert index.recover_directory_page(parent, head, cutoff, CanonicalDigest(parent))
-        assert index.recover_directory_page(parent, head, cutoff, CanonicalDigest(parent))
+        assert index.recover_directory_page(parent, head, cutoff, "wrong") is None
+        result = index.recover_directory_page(parent, head, cutoff, CanonicalDigest(parent))
+        assert not result.complete and result.accepted_inputs == 30
+        assert index.recover_directory_page(parent, head, cutoff, CanonicalDigest(parent)) == result
         assert not requests and index.disclosure_queries(parent) is None
         with SQLiteSession(index.path) as db:
             assert db.run("SELECT count(*) FROM coverage").require_one()[0] == 0
             assert db.run("SELECT count(*) FROM disclosure_query_rows").require_one()[0] == 30
         second, = index.pending_partitions(parent)
-        assert second == replace(parent, page=2, expected_rows=31, received_rows=30)
+        assert second == replace(parent, page=2, expected_rows=total, received_rows=30)
+        if total == 3000:
+            return
         # A separate temporary transport cooldown must not discard the saved parent cursor.
         old_retry = cutoff + timedelta(minutes=15)
         short_retry = cutoff + timedelta(seconds=1)

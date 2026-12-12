@@ -159,7 +159,7 @@ class CompanySourceFailure(RuntimeError):
         super().__init__(category)
 
 
-class DisclosureCoverageMismatchError(ValueError):
+class DisclosureCoverageMismatchError(CompanyInputValidationFailure):
     def __init__(self, missing_rows: int, *, refresh_required: bool = False) -> None:
         self.missing_rows = missing_rows
         self.refresh_required = refresh_required
@@ -326,6 +326,37 @@ class DisclosurePage:
     rows: tuple[Disclosure, ...]
     total: int
     has_more: bool
+
+    def validate_sample(self, partition: DisclosurePartition) -> None:
+        """Check what the response alone proves, even without a saved cursor."""
+        size = len(self.rows)
+        if size > partition.page_size or (self.has_more and not size):
+            raise CompanyInputValidationFailure("cninfo_page_count_inconsistent")
+        if partition.page == 1 and not self.has_more and size != self.total:
+            raise CompanyInputValidationFailure("cninfo_page_truncated")
+        if size > self.total or (self.has_more and size == self.total):
+            raise CompanyInputValidationFailure("cninfo_page_count_inconsistent")
+        links = tuple((item.identity, code) for item in self.rows for code in item.codes)
+        if len(links) != len(set(links)):
+            raise CompanyInputValidationFailure("cninfo_duplicate_page_links")
+        if len({item.identity for item in self.rows}) != len({(item.identity, item.digest) for item in self.rows}):
+            raise CompanyInputValidationFailure("cninfo_partition_changed")
+
+    def validate_cursor(self, partition: DisclosurePartition) -> None:
+        self.validate_sample(partition)
+        if partition.page > 100 or self.total > 100 * partition.page_size:
+            raise CompanyInputValidationFailure("cninfo_page_limit")
+        if partition.page == 100 and self.has_more:
+            raise CompanyInputValidationFailure("cninfo_page_count_inconsistent")
+        if partition.expected_rows is not None and partition.expected_rows != self.total:
+            raise CompanyInputValidationFailure("cninfo_partition_changed")
+        if partition.page > 1 and (not self.rows or partition.received_rows < partition.page - 1):
+            raise CompanyInputValidationFailure("cninfo_page_count_inconsistent")
+        received = partition.received_rows + len(self.rows)
+        if not self.has_more and received != self.total:
+            raise CompanyInputValidationFailure("cninfo_page_truncated")
+        if self.has_more and received >= self.total:
+            raise CompanyInputValidationFailure("cninfo_page_count_inconsistent")
 
 
 @dataclass(frozen=True)

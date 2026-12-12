@@ -8,7 +8,7 @@ import sqlite3
 import zlib
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -29,8 +29,8 @@ from trader.download.infra.company_announcement_links import WriteCompanyAnnounc
 from trader.download.infra.company_announcement_preparation import IsCompanyAnnouncementDirectoryComplete
 from trader.download.infra.company_contract_link_rules import WriteCompanyContractLinkRules
 from trader.download.infra.company_disclosure_queries import (
-    DISCLOSURE_PAGE_DRIFT, ActivateDisclosureQueryPolicy, CommitDisclosureQueryPage, DeferDisclosurePartition, DisclosureQueryKey,
-    ReadDisclosureQueries, ReconcileDisclosureQueries, RestartDisclosureQuery, SeedDisclosureQueries,
+    DISCLOSURE_PAGE_DRIFT, ActivateDisclosureQueryPolicy, ClosedDisclosureQueryTotal, CommitDisclosureQueryPage, DeferDisclosurePartition, DisclosureQueryKey,
+    DisclosureSampleMatches, ReadDisclosureQueries, ReconcileDisclosureQueries, RestartDisclosureQuery, SeedDisclosureQueries,
     ValidateDisclosureQueryPage,
 )
 from trader.download.infra.company_document_files import CompanyDocumentFiles
@@ -55,6 +55,15 @@ from trader.download.infra.download_failure_diagnostics import WriteDownloadFail
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteConnection, SQLiteConnectionOptions, SQLiteSchema, SQLiteSession, SQLiteTransaction
 from trader.infra.sqlite_policy import SQLiteIoPolicy
+
+
+@dataclass(frozen=True, slots=True)
+class DirectoryPageAcceptance:
+    """Rows credited to this request, independently of the partition's total coverage."""
+
+    complete: bool
+    accepted_inputs: int
+    reconciled: bool = False
 
 
 class SQLiteCompanyMaterialIndex:
@@ -323,11 +332,16 @@ class SQLiteCompanyMaterialIndex:
         page: DisclosurePage,
         observed_at: datetime,
         state_hash: str,
-    ) -> bool:
+    ) -> DirectoryPageAcceptance | None:
         """Restore the exact unsettled page, including acceptance before its journal acknowledgement."""
-        if partition.query is not None:
-            return False
-        with self._connect() as connection:
+        if partition.query is not None or partition.page_size != 30 or partition.page > 100:
+            return None
+        try:
+            page.validate_sample(partition)
+        except CompanyInputValidationFailure:
+            return None
+        over_limit = page.total > 100 * partition.page_size
+        with self._connect() as connection, SQLiteTransaction(connection):
             row = connection.run("""SELECT next_page,expected_rows,received_rows,is_complete,checked_at,
                 EXISTS(SELECT 1 FROM disclosure_queries q WHERE q.market=p.market AND q.start_date=p.start_date
                     AND q.end_date=p.end_date AND q.failure='cninfo_query_coverage_mismatch'),
@@ -335,25 +349,36 @@ class SQLiteCompanyMaterialIndex:
                     AND q.start_date=p.start_date AND q.end_date=p.end_date) FROM partitions p
                 WHERE market=? AND start_date=? AND end_date=?""", _key(partition)).fetchone()
             if row is None:
-                return False
+                return None
             next_page, expected, received, complete, checked_at, rechecking, split = row
+            # The parent probe stays at page 1 after a successful child union.
+            # An ordinary page, including a bounded parent reread, advances it.
             reconcile = split and not complete and not rechecking
+            reconciled = split and complete and next_page == 1
+            if reconcile or reconciled:
+                if partition.page != 1 or partition.start != partition.end or rechecking:
+                    return None
+            elif over_limit:
+                return None
             if reconcile:
-                if partition.page != 1 or ReadDisclosureQueries(connection, partition) != ():
-                    return False
-                prior = replace(partition, expected_rows=expected, received_rows=received)
+                prior = partition
             elif next_page == partition.page and not complete:
                 prior = replace(partition, expected_rows=expected, received_rows=received)
-            elif (
-                next_page == partition.page + 1 and received >= len(page.rows) and expected == page.total
-                and bool(complete) == (not page.has_more) and checked_at == observed_at.isoformat()
-            ):
-                prior = replace(
-                    partition, expected_rows=None if partition.page == 1 else expected,
-                    received_rows=received - len(page.rows),
-                )
+            elif expected == page.total and checked_at == observed_at.isoformat():
+                if reconciled:
+                    closed_total = ClosedDisclosureQueryTotal(connection, partition, parent_complete=True)
+                    if received != page.total or closed_total is None or closed_total < page.total:
+                        return None
+                    prior = partition
+                elif next_page == partition.page + 1 and received >= len(page.rows) and bool(complete) == (not page.has_more):
+                    prior = replace(
+                        partition, expected_rows=None if partition.page == 1 else expected,
+                        received_rows=received - len(page.rows),
+                    )
+                else:
+                    return None
                 if CanonicalDigest(prior) != state_hash:
-                    return False
+                    return None
                 if complete:
                     # Final acceptance drops its temporary page membership.
                     # The exact coverage record and retained source identities
@@ -362,31 +387,38 @@ class SQLiteCompanyMaterialIndex:
                         "SELECT 1 FROM coverage WHERE market=? AND start_date=? AND end_date=? AND checked_at=?",
                         (*_key(partition), observed_at.isoformat()),
                     ).fetchone() is None:
-                        return False
-                    return all(
+                        return None
+                    matches = all(
                         connection.run("""SELECT 1 FROM disclosures d JOIN disclosure_codes c ON c.disclosure_id=d.id
                             WHERE d.source='cninfo' AND d.source_key=? AND c.code=? AND d.record_hash=?""",
                             (item.identity, code, item.digest)).fetchone() is not None
                         for item in page.rows for code in item.codes
                     )
-                return all(
-                    connection.run("""SELECT 1 FROM partition_rows p JOIN disclosures d ON d.source='cninfo' AND d.source_key=p.source_key
-                        WHERE p.market=? AND p.start_date=? AND p.end_date=? AND p.source_key=? AND p.code=? AND d.record_hash=?""",
-                        (*_key(partition), item.identity, code, item.digest)).fetchone() is not None
-                    for item in page.rows for code in item.codes
-                )
+                else:
+                    matches = all(
+                        connection.run("""SELECT 1 FROM partition_rows p JOIN disclosures d ON d.source='cninfo' AND d.source_key=p.source_key
+                            WHERE p.market=? AND p.start_date=? AND p.end_date=? AND p.source_key=? AND p.code=? AND d.record_hash=?""",
+                            (*_key(partition), item.identity, code, item.digest)).fetchone() is not None
+                        for item in page.rows for code in item.codes
+                    )
+                if not matches:
+                    return None
+                return DirectoryPageAcceptance(bool(complete), 0 if reconciled else len(page.rows), reconciled=bool(reconciled))
             else:
-                return False
+                return None
         if CanonicalDigest(prior) != state_hash:
-            return False
+            return None
         try:
             if reconcile:
-                self.commit_query_coverage(prior, page, observed_at)
-            else:
-                self._commit_page(prior, page, observed_at, reset_invalid_cursor=False)
+                if over_limit:
+                    # A saved sample can confirm the union but cannot reset a child
+                    # cursor or start a new split on a mismatched response.
+                    return self._commit_child_union(prior, page, observed_at)
+                return self.commit_query_coverage(prior, page, observed_at)
+            self._commit_page(prior, page, observed_at, reset_invalid_cursor=False)
         except CompanyInputValidationFailure:
-            return False
-        return True
+            return None
+        return DirectoryPageAcceptance(not page.has_more, len(page.rows))
 
     def _commit_page(
         self,
@@ -399,54 +431,49 @@ class SQLiteCompanyMaterialIndex:
     ) -> int:
         if partition.page_size != 30 or partition.filter_identity != "all_announcements":
             raise ValueError("company_query_contract_unverified")
-        if partition.query is not None:
-            try:
-                with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
-                    CheckDisclosureQueryContract(connection, partition)
-                    ValidateDisclosureQueryPage(connection, partition, page)
-                    changes = self._write_disclosures(connection, page.rows)
+        try:
+            with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
+                CheckDisclosureQueryContract(connection, partition)
+                ValidateDisclosureQueryPage(connection, partition, page)
+                changes = self._write_disclosures(connection, page.rows)
+                if partition.query is not None:
                     CommitDisclosureQueryPage(connection, partition, page)
-                return changes
-            except CompanyInputValidationFailure:
-                if reset_invalid_cursor:
-                    self.restart_partition(partition)
-                raise
-        self._validate_page(partition, page, reset_invalid_cursor=reset_invalid_cursor)
+                else:
+                    self._record_parent_page(connection, partition, page, observed_at, recheck_parent=recheck_parent)
+            return changes
+        except CompanyInputValidationFailure:
+            if reset_invalid_cursor:
+                self.restart_partition(partition)
+            raise
+
+    def _record_parent_page(
+        self, connection: SQLiteConnection, partition: DisclosurePartition, page: DisclosurePage,
+        observed_at: datetime, *, recheck_parent: bool,
+    ) -> None:
         received = partition.received_rows + len(page.rows)
-        with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
-            CheckDisclosureQueryContract(connection, partition)
-            if recheck_parent:
-                connection.run("""UPDATE disclosure_queries SET failure='cninfo_query_coverage_mismatch'
-                    WHERE market=? AND start_date=? AND end_date=?""", _key(partition))
-            if partition.page == 1:
-                connection.run("DELETE FROM partition_rows WHERE market=? AND start_date=? AND end_date=?", _key(partition))
-            changes = self._write_disclosures(connection, page.rows)
-            for item in page.rows:
-                for code in item.codes:
-                    connection.run(
-                        "INSERT OR IGNORE INTO partition_rows VALUES(?,?,?,?,?)",
-                        (*_key(partition), item.identity, code),
-                    )
-            connection.run(
-                "UPDATE partitions SET next_page=?,expected_rows=?,received_rows=?,is_complete=?,checked_at=?,failure='' "
-                "WHERE market=? AND start_date=? AND end_date=?",
-                (
-                    partition.page + 1,
-                    page.total,
-                    received,
-                    int(not page.has_more),
-                    observed_at.isoformat(),
-                    *_key(partition),
-                ),
-            )
-            connection.run(
-                "DELETE FROM partition_retries WHERE market=? AND start_date=? AND end_date=? AND scope=?",
-                DisclosureQueryKey(partition),
-            )
-            # Removed/corrected listings are recognized only after a complete date slice, never after a failed page.
-            if not page.has_more:
-                self._finish_partition(connection, partition, observed_at)
-        return changes
+        if recheck_parent:
+            connection.run("""UPDATE disclosure_queries SET failure='cninfo_query_coverage_mismatch'
+                WHERE market=? AND start_date=? AND end_date=?""", _key(partition))
+        if partition.page == 1:
+            connection.run("DELETE FROM partition_rows WHERE market=? AND start_date=? AND end_date=?", _key(partition))
+        for item in page.rows:
+            for code in item.codes:
+                connection.run(
+                    "INSERT OR IGNORE INTO partition_rows VALUES(?,?,?,?,?)",
+                    (*_key(partition), item.identity, code),
+                )
+        connection.run(
+            "UPDATE partitions SET next_page=?,expected_rows=?,received_rows=?,is_complete=?,checked_at=?,failure='' "
+            "WHERE market=? AND start_date=? AND end_date=?",
+            (partition.page + 1, page.total, received, int(not page.has_more), observed_at.isoformat(), *_key(partition)),
+        )
+        connection.run(
+            "DELETE FROM partition_retries WHERE market=? AND start_date=? AND end_date=? AND scope=?",
+            DisclosureQueryKey(partition),
+        )
+        # Removed/corrected listings are recognized only after a complete date slice, never after a failed page.
+        if not page.has_more:
+            self._finish_partition(connection, partition, observed_at)
 
     def _finish_partition(
         self, connection: SQLiteConnection, partition: DisclosurePartition, observed_at: datetime
@@ -490,19 +517,12 @@ class SQLiteCompanyMaterialIndex:
     def refresh_disclosure_query(self, partition: DisclosurePartition, page: DisclosurePage) -> int | None:
         if partition.query is None or partition.page != 1:
             raise ValueError("company_query_probe_invalid")
-        key = DisclosureQueryKey(partition)
         with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
-            changed = partition.expected_rows != page.total or any(
-                connection.run(
-                    "SELECT 1 FROM disclosure_query_rows WHERE market=? AND start_date=? AND end_date=? "
-                    "AND scope=? AND record_key=? LIMIT 1",
-                    (*key, json.dumps([item.identity, item.codes], separators=(",", ":"))),
-                ).fetchone() is None for item in page.rows
-            )
-            if not changed:
-                return None
             fresh = replace(partition, received_rows=0, expected_rows=None)
+            CheckDisclosureQueryContract(connection, fresh)
             ValidateDisclosureQueryPage(connection, fresh, page)
+            if partition.expected_rows == page.total and DisclosureSampleMatches(connection, partition, page):
+                return None
             RestartDisclosureQuery(connection, fresh)
             changes = self._write_disclosures(connection, page.rows)
             CommitDisclosureQueryPage(connection, fresh, page)
@@ -538,22 +558,28 @@ class SQLiteCompanyMaterialIndex:
             raise RuntimeError("company_disclosure_queries_missing")
         return pending
 
+    def _commit_child_union(
+        self, partition: DisclosurePartition, page: DisclosurePage, observed_at: datetime
+    ) -> DirectoryPageAcceptance:
+        with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
+            CheckDisclosureQueryContract(connection, partition)
+            ReconcileDisclosureQueries(connection, partition, page)
+            connection.run(
+                "UPDATE partitions SET is_complete=1,next_page=1,expected_rows=?,received_rows=?,checked_at=?,failure='' "
+                "WHERE market=? AND start_date=? AND end_date=?",
+                (page.total, page.total, observed_at.isoformat(), *_key(partition)),
+            )
+            self._finish_partition(connection, partition, observed_at)
+            connection.run("DELETE FROM partition_retries WHERE market=? AND start_date=? AND end_date=?", _key(partition))
+        return DirectoryPageAcceptance(complete=True, accepted_inputs=0, reconciled=True)
+
     def commit_query_coverage(
         self, partition: DisclosurePartition, page: DisclosurePage, observed_at: datetime
-    ) -> bool:
+    ) -> DirectoryPageAcceptance:
         # A failed parent check does not invalidate successfully saved child pages.
         # Keep them available for targeted issuer repair or a later verification.
         try:
-            with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
-                ReconcileDisclosureQueries(connection, partition, page)
-                connection.run(
-                    "UPDATE partitions SET is_complete=1,next_page=1,expected_rows=?,received_rows=?,checked_at=?,failure='' "
-                    "WHERE market=? AND start_date=? AND end_date=?",
-                    (page.total, page.total, observed_at.isoformat(), *_key(partition)),
-                )
-                self._finish_partition(connection, partition, observed_at)
-                connection.run("DELETE FROM partition_retries WHERE market=? AND start_date=? AND end_date=?", _key(partition))
-            return True
+            return self._commit_child_union(partition, page, observed_at)
         except DisclosureCoverageMismatchError as exc:
             if partition.page == 1 and page.total <= 100 * partition.page_size:
                 # The checked children describe an earlier supplier population.
@@ -561,7 +587,7 @@ class SQLiteCompanyMaterialIndex:
                 # Keep every child row until a complete directory proves membership.
                 self._commit_page(replace(partition, expected_rows=None, received_rows=0), page, observed_at,
                                   reset_invalid_cursor=False, recheck_parent=True)
-                return not page.has_more
+                return DirectoryPageAcceptance(not page.has_more, len(page.rows))
             if exc.refresh_required:
                 # A smaller source set or changed sample really invalidates the
                 # saved generation. Preserve its historical issuer membership.
@@ -604,37 +630,6 @@ class SQLiteCompanyMaterialIndex:
     def defer_partition(self, partition: DisclosurePartition, retry_after: datetime) -> None:
         with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
             DeferDisclosurePartition(connection, partition, retry_after)
-
-    def _validate_page(self, partition: DisclosurePartition, page: DisclosurePage, *, reset_invalid_cursor: bool = True) -> None:
-        if partition.expected_rows is not None and partition.expected_rows != page.total:
-            if reset_invalid_cursor:
-                self.restart_partition(partition)
-            raise CompanyInputValidationFailure("cninfo_partition_changed")
-        received = partition.received_rows + len(page.rows)
-        if not page.has_more and received != page.total:
-            if reset_invalid_cursor:
-                self.restart_partition(partition)
-            raise CompanyInputValidationFailure("cninfo_page_truncated")
-        if page.has_more and received >= page.total:
-            if reset_invalid_cursor:
-                self.restart_partition(partition)
-            raise CompanyInputValidationFailure("cninfo_page_count_inconsistent")
-        links = tuple((item.identity, code) for item in page.rows for code in item.codes)
-        duplicate = len(links) != len(set(links))
-        if partition.page > 1:
-            with self._connect() as connection:
-                duplicate = duplicate or any(
-                    connection.run(
-                        "SELECT 1 FROM partition_rows WHERE market=? AND start_date=? AND end_date=? AND source_key=? AND code=?",
-                        (*_key(partition), identity, code),
-                    ).fetchone()
-                    is not None
-                    for identity, code in links
-                )
-        if duplicate:
-            if reset_invalid_cursor:
-                self.restart_partition(partition)
-            raise CompanyInputValidationFailure("cninfo_duplicate_page_links")
 
     def restart_partition(self, partition: DisclosurePartition) -> None:
         with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
@@ -1034,4 +1029,4 @@ def _key(partition: DisclosurePartition) -> tuple[str, str, str]:
     return partition.market, partition.start.isoformat(), partition.end.isoformat()
 
 
-__all__ = ["SQLiteCompanyMaterialIndex"]
+__all__ = ["DirectoryPageAcceptance", "SQLiteCompanyMaterialIndex"]

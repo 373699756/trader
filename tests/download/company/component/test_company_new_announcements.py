@@ -15,15 +15,16 @@ from tests.helpers.download.company.announcement_material import (
     REPURCHASE_PROGRESS,
     RunAnnouncementRound,
 )
+from tests.helpers.download.company.company_sources import Session
 from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
 from tests.helpers.download.configuration import CompanySyncConfigurationFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.company_financial_producer import BuildCompanyFinancialRoundQuery
 from trader.download.application.company_sync import ResumeCompanySyncPendingStep, RunCompanySyncRound
-from trader.download.domain.company_evidence import BuildCompanyDocumentPolicies, CompanyDocumentExtraction, CompanyDocumentFailure, CompanyRatio, Disclosure, DisclosurePage, DisclosurePartition, StructuredCompanyPage, StructuredCompanyQuery
+from trader.download.domain.company_evidence import BuildCompanyDocumentPolicies, CompanyDocumentExtraction, CompanyDocumentFailure, CompanyRatio, Disclosure, DisclosurePage, DisclosurePartition, DisclosureQuery, StructuredCompanyPage, StructuredCompanyQuery
 from trader.download.domain.company_events import CompanyDataState, CompanyEventStatus, CompanyRiskType
-from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily, CompanySyncPhaseState, CompanySyncStepResult
+from trader.download.domain.company_sync import CompanyDisclosureDownloadProgress, CompanySyncBudget, CompanySyncFamily, CompanySyncPhaseState, CompanySyncStepResult
 from trader.download.entrypoints.company_evidence_progress import CompanyRoundProgress
 from trader.download.entrypoints.sync_progress import SyncProgress
 from trader.download.infra.company_disclosure_source import CninfoMarketDisclosureSource
@@ -1128,11 +1129,13 @@ def test_latest_unlock_dispatch_reuses_cached_or_explicitly_dated_older_material
 
 
 @pytest.mark.parametrize(
-    "terminal,already_accepted,receipt_fault",
-    ((False, False, None), (True, False, None), (True, True, None), (True, False, "digest"), (True, False, "missing")),
+    "terminal,already_accepted,receipt_fault,child_rows",
+    ((False, False, None, 0), (True, False, None, 0), (True, True, None, 0),
+     (True, False, "digest", 0), (True, False, "missing", 0),
+     (False, False, None, 1), (True, True, None, 1), (False, False, None, 3001), (True, True, None, 3001)),
 )
 def test_directory_response_recovers_exact_unsettled_slot_without_fetch(
-    tmp_path, terminal, already_accepted, receipt_fault,
+    tmp_path, terminal, already_accepted, receipt_fault, child_rows,
 ):
     runtime, reader, fixture_transport, _ = BuildCompanyRuntime(tmp_path)
     fixture_transport.close()
@@ -1142,44 +1145,75 @@ def test_directory_response_recovers_exact_unsettled_slot_without_fetch(
     policy = SQLitePolicyFixture()
     config = CompanySyncConfigurationFixture()
     physical = []
+    payload = {
+        "totalRecordNum": child_rows or 1,
+        "hasMore": child_rows > 1,
+        "announcements": [{
+            "announcementId": "recovered",
+            "secCode": scope.codes[0],
+            "announcementTitle": "普通公告",
+            "announcementTime": int(scope.cutoff.timestamp() * 1000),
+            "adjunctUrl": "finalpage/2026-11-17/recovered.PDF",
+        }],
+    }
 
     def execute(request):
         physical.append(request)
-        return HttpResponse(200, json.dumps({
-            "totalRecordNum": 1,
-            "hasMore": False,
-            "announcements": [{
-                "announcementId": "recovered",
-                "secCode": scope.codes[0],
-                "announcementTitle": "普通公告",
-                "announcementTime": int(scope.cutoff.timestamp() * 1000),
-                "adjunctUrl": "finalpage/2026-11-17/recovered.PDF",
-            }],
-        }).encode("utf-8"))
+        return HttpResponse(200, json.dumps(payload).encode("utf-8"))
 
-    with RequestsHttpTransport(
-        authorize=journal.authorize_request, inspect_response=journal.retain_directory_response,
-        execute_request=execute, monotonic=lambda: 0,
-    ) as transport:
-        source = CninfoMarketDisclosureSource(
+    def source_for(transport):
+        return CninfoMarketDisclosureSource(
             transport, monotonic=lambda: 0, sleeper=lambda _: None, timeout_seconds=1,
             document_download_timeout_seconds=1, document_parse_timeout_seconds=1, request_interval_seconds=0,
             document_limits=config.document_limits, extended_document_limits=config.extended_document_limits,
         )
+
+    with runtime.material.keep_wal_open(), RequestsHttpTransport(
+        authorize=journal.authorize_request, inspect_response=journal.retain_directory_response,
+        execute_request=execute, monotonic=lambda: 0,
+    ) as transport:
+        source = source_for(transport)
+        events = []
         producer = CompanyAnnouncementProducer(
             runtime.inputs, runtime.material, source, scope, sqlite_policy=policy,
-            extraction_hash=runtime.facts.extraction_hash,
+            extraction_hash=runtime.facts.extraction_hash, observe_download=events.append,
         )
         budget = CompanySyncBudget(1, 1, 1, 10)
         round_id = journal.begin(scope, (producer.plan,), max_source_calls=budget.max_source_calls)
         journal.start(round_id, CompanySyncFamily.ANNOUNCEMENTS, producer.state(scope))
         initialized = producer.advance(scope, cancel_requested=lambda: False, deadline=budget.deadline)
         journal.finish(round_id, CompanySyncFamily.ANNOUNCEMENTS, initialized)
-        journal.start(round_id, CompanySyncFamily.ANNOUNCEMENTS, producer.state(scope))
         partition = producer._partitions[0]
-        page = source.fetch(partition, order="desc")
+        if child_rows:
+            # The split happened only after an ordinary prefix was already saved.
+            # The new first-page probe must be replayable even after that prefix is gone.
+            page = source_for(Session(payload)).fetch(partition, order="desc")
+            digest = CanonicalDigest(partition)
+            assert runtime.material.recover_directory_page(partition, replace(page, total=3001, has_more=True),
+                                                           scope.cutoff, digest) is None
+            runtime.material.commit_page(partition, replace(page, total=2999, has_more=True), scope.cutoff)
+            second, = runtime.material.pending_partitions(partition)
+            main, star = runtime.material.split_query(second, (DisclosureQuery("shmb"), DisclosureQuery("shkcp")))
+            runtime.material.commit_page(main, DisclosurePage(page.rows, 1, False), scope.cutoff)
+            assert runtime.material.recover_directory_page(partition, page, scope.cutoff, digest) is None
+            if child_rows > 3000:
+                for number in range(100):
+                    rows = tuple(replace(page.rows[0], identity=f"star-{i}", codes=("688001",), digest=f"{i:064x}")
+                                 for i in range(number * 30, number * 30 + 30))
+                    child = replace(star, page=number + 1, received_rows=number * 30, expected_rows=3000 if number else None)
+                    runtime.material.commit_page(child, DisclosurePage(rows, 3000, number < 99), scope.cutoff)
+                changed = replace(page, rows=(replace(page.rows[0], digest="e" * 64),))
+                assert runtime.material.recover_directory_page(partition, changed, scope.cutoff, digest) is None
+            else:
+                runtime.material.commit_page(star, DisclosurePage((), 0, False), scope.cutoff)
+            assert runtime.material.disclosure_queries(partition) == ()
+            assert producer.state(scope).identity == digest
+        journal.start(round_id, CompanySyncFamily.ANNOUNCEMENTS, producer.state(scope))
         if already_accepted:
-            runtime.material.commit_page(partition, page, scope.cutoff)
+            result = producer.advance(scope, cancel_requested=lambda: False, deadline=budget.deadline)
+            assert result.accepted_inputs == (0 if child_rows else 1)
+        else:
+            source.fetch(partition, order="desc")
         if terminal:
             journal.finish(round_id, CompanySyncFamily.ANNOUNCEMENTS, CompanySyncStepResult(
                 False, False, gaps=("source_attempt_unconfirmed",), failure="source_attempt_unconfirmed",
@@ -1211,7 +1245,10 @@ def test_directory_response_recovers_exact_unsettled_slot_without_fetch(
         assert runtime.material.pending_partitions(partition) == (partition,)
         return
     assert family.unknown_attempts == 0 and family.result.failure is None
-    assert family.accepted_inputs == 1 and "source_attempt_unconfirmed" not in family.result.gaps
+    assert events[-1] == CompanyDisclosureDownloadProgress(
+        partition, "reconciled" if child_rows else "recovered", child_rows or 1, child_rows or 1,
+    )
+    assert family.accepted_inputs == (0 if child_rows else 1) and "source_attempt_unconfirmed" not in family.result.gaps
     assert all(not gap.startswith("directory_response_recovered:") for gap in family.result.gaps)
     assert runtime.material.pending_partitions(partition) == ()
     assert restarted.directory_response(round_id) is None

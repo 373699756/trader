@@ -96,25 +96,18 @@ def SeedDisclosureQueries(
 def ValidateDisclosureQueryPage(
     connection: SQLiteConnection, partition: DisclosurePartition, page: DisclosurePage
 ) -> None:
-    if partition.expected_rows is not None and partition.expected_rows != page.total:
-        raise CompanyInputValidationFailure("cninfo_partition_changed")
-    received = partition.received_rows + len(page.rows)
-    if not page.has_more and received != page.total:
-        raise CompanyInputValidationFailure("cninfo_page_truncated")
-    if page.has_more and received >= page.total:
-        raise CompanyInputValidationFailure("cninfo_page_count_inconsistent")
-    links = tuple((item.identity, code) for item in page.rows for code in item.codes)
-    if len(links) != len(set(links)) or (
-        partition.page > 1
-        and any(
-            connection.run(
-                "SELECT 1 FROM disclosure_query_rows WHERE market=? AND start_date=? AND end_date=? AND scope=? AND source_key=? AND code=?",
-                (*DisclosureQueryKey(partition), identity, code),
-            ).fetchone()
-            is not None
-            for identity, code in links
-        )
-    ):
+    page.validate_cursor(partition)
+    if partition.page == 1:
+        return
+    if partition.query is None:
+        sql = "SELECT 1 FROM partition_rows WHERE market=? AND start_date=? AND end_date=? AND source_key=? AND code=?"
+        key: tuple[str, ...] = DisclosurePartitionKey(partition)
+    else:
+        sql = """SELECT 1 FROM disclosure_query_rows WHERE market=? AND start_date=? AND end_date=?
+                 AND scope=? AND source_key=? AND code=?"""
+        key = DisclosureQueryKey(partition)
+    if any(connection.run(sql, (*key, item.identity, code)).fetchone() is not None
+           for item in page.rows for code in item.codes):
         raise CompanyInputValidationFailure("cninfo_duplicate_page_links")
 
 
@@ -140,31 +133,59 @@ def CommitDisclosureQueryPage(
     connection.run("DELETE FROM partition_retries WHERE market=? AND start_date=? AND end_date=? AND scope=?", key)
 
 
+def DisclosureSampleMatches(
+    connection: SQLiteConnection, partition: DisclosurePartition, page: DisclosurePage
+) -> bool:
+    """Check both issuer membership and the current version of each sampled notice."""
+    key = DisclosurePartitionKey(partition)
+    scope = partition.query.key if partition.query is not None else None
+    return all(
+        connection.run(
+            """SELECT 1 FROM disclosure_query_rows q
+               JOIN disclosures d ON d.source=? AND d.source_key=q.source_key
+               JOIN disclosure_codes c ON c.disclosure_id=d.id AND c.code=q.code
+               WHERE q.market=? AND q.start_date=? AND q.end_date=? AND q.source_key=? AND q.code=?
+                 AND (? IS NULL OR q.scope=?) AND q.record_key=? AND d.record_hash=? LIMIT 1""",
+            (item.source, *key, item.identity, code, scope, scope,
+             json.dumps([item.identity, item.codes], separators=(",", ":")), item.digest),
+        ).fetchone() is not None
+        for item in page.rows for code in item.codes
+    )
+
+
+def ClosedDisclosureQueryTotal(
+    connection: SQLiteConnection, partition: DisclosurePartition, *, parent_complete: bool,
+) -> int | None:
+    """The closed child row sum is an upper bound when queries overlap."""
+    counts = connection.run(
+        """SELECT count(*),count(CASE WHEN q.is_complete=1 AND q.received_rows=q.expected_rows
+                              AND q.failure<>'cninfo_query_coverage_mismatch' THEN 1 END),sum(q.expected_rows)
+           FROM disclosure_queries q JOIN partitions p USING(market,start_date,end_date)
+           WHERE market=? AND start_date=? AND end_date=? AND p.is_complete=?""",
+        (*DisclosurePartitionKey(partition), int(parent_complete)),
+    ).require_one()
+    return int(counts[2]) if counts[0] and counts[0] == counts[1] else None
+
+
 def ReconcileDisclosureQueries(
     connection: SQLiteConnection, partition: DisclosurePartition, page: DisclosurePage
 ) -> None:
+    if partition.query is not None or partition.page != 1 or partition.start != partition.end:
+        raise CompanyInputValidationFailure("company_query_probe_invalid")
+    page.validate_sample(partition)
     key = DisclosurePartitionKey(partition)
-    counts = connection.run(
-        "SELECT count(*),sum(is_complete),sum(expected_rows) FROM disclosure_queries WHERE market=? AND start_date=? AND end_date=?",
-        key,
-    ).require_one()
+    closed_total = ClosedDisclosureQueryTotal(connection, partition, parent_complete=False)
+    if closed_total is None:
+        raise CompanyInputValidationFailure("cninfo_query_incomplete")
     unique = connection.run(
         "SELECT count(DISTINCT record_key) FROM disclosure_query_rows WHERE market=? AND start_date=? AND end_date=?", key
     ).require_one()[0]
     # Issuer aliases can make separate stock filters return the same records.
     # Only the exact union, not the sum of overlapping query counts, proves coverage.
-    if not counts[0] or counts[0] != counts[1] or counts[2] < page.total or unique != page.total:
+    if closed_total < page.total or unique != page.total:
         raise DisclosureCoverageMismatchError(max(0, page.total - unique), refresh_required=unique > page.total)
-    # Verify that the fresh parent sample is represented, not just that counts happen to agree.
-    for item in page.rows:
-        if (
-            connection.run(
-                "SELECT 1 FROM disclosure_query_rows WHERE market=? AND start_date=? AND end_date=? AND record_key=? LIMIT 1",
-                (*key, json.dumps([item.identity, item.codes], separators=(",", ":"))),
-            ).fetchone()
-            is None
-        ):
-            raise DisclosureCoverageMismatchError(0, refresh_required=True)
+    if not DisclosureSampleMatches(connection, partition, page):
+        raise DisclosureCoverageMismatchError(0, refresh_required=True)
     connection.run("DELETE FROM partition_rows WHERE market=? AND start_date=? AND end_date=?", key)
     connection.run(
         "INSERT INTO partition_rows SELECT DISTINCT market,start_date,end_date,source_key,code FROM disclosure_query_rows "
@@ -211,6 +232,8 @@ __all__ = [
     "SeedDisclosureQueries",
     "ValidateDisclosureQueryPage",
     "CommitDisclosureQueryPage",
+    "ClosedDisclosureQueryTotal",
+    "DisclosureSampleMatches",
     "ReconcileDisclosureQueries",
     "RestartDisclosureQuery",
     "DeferDisclosurePartition",

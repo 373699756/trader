@@ -278,7 +278,9 @@ class CompanyAnnouncementProducer:
             elif queries:
                 candidates = queries
             else:
-                candidates = (replace(parent, page=1),)
+                # A split may have started on a later page. Its old prefix
+                # does not belong to the new, independently replayable probe.
+                candidates = (replace(parent, page=1, expected_rows=None, received_rows=0),)
             for pending in candidates:
                 if self._wall_clock is not None:
                     drift_retry_by = (self._wall_clock() + timedelta(seconds=self._configuration.request_interval_seconds)
@@ -297,6 +299,26 @@ class CompanyAnnouncementProducer:
             # Reuse the source's board/issuer split and the material owner's
             # exact union reconciliation; never deduplicate into coverage.
             self._material.split_query(partition, self._source.split_queries(partition))
+
+    def _directory_drift(
+        self, partition: DisclosurePartition, scope: CompanySyncRoundScope, operation: CompanyDownloadOperation,
+        failure: str, total: int | None,
+    ) -> CompanySyncStepResult:
+        if partition.query is None and self._material.disclosure_queries(partition, include_completed=True):
+            # During a bounded parent reread keep the accepted child inventory
+            # and let the other market run while this supplier view settles.
+            recheck_at = None
+            if self._wall_clock is not None and self._configuration is not None:
+                recheck_at = self._wall_clock() + timedelta(seconds=self._configuration.request_interval_seconds)
+                self._material.partition_failure(partition, failure)
+                self._material.defer_partition(partition, recheck_at)
+            self._emit_download(CompanyDownloadIssue(operation, failure, material_accepted=False,
+                                                     action="retry", retry_at=recheck_at))
+        else:
+            self._refine_partition(partition, scope)
+            self._emit_download(CompanyDownloadIssue(operation, failure, material_accepted=False, action="split"))
+            self._emit_download(CompanyDisclosureDownloadProgress(partition, "split", None, total))
+        return CompanySyncStepResult(False, True, source_calls=1)
 
     def _document(self, scope: CompanySyncRoundScope) -> _RequiredDocument | None:
         if self._configuration is None or self._policies is None or self._wall_clock is None:
@@ -558,6 +580,7 @@ class CompanyAnnouncementProducer:
             return None
         restored = DecodeCninfoDirectoryResponse(
             receipt.request_body, HttpResponse(200, receipt.response_content, encoding=receipt.encoding),
+            children_complete=lambda parent: self._material.disclosure_queries(parent) == (),
         )
         if restored is None:
             return None
@@ -569,16 +592,19 @@ class CompanyAnnouncementProducer:
         ):
             return None
         self._emit_download(CompanyDownloadOperation(self._plan.family, "announcement_recover", partition))
-        if not self._material.recover_directory_page(partition, page, scope.cutoff, receipt.state_hash):
+        acceptance = self._material.recover_directory_page(partition, page, scope.cutoff, receipt.state_hash)
+        if acceptance is None:
             return None
         if self._financial_documents is not None:
-            self._financial_documents.observe_directory(page.rows, window_changed=not page.has_more)
+            self._financial_documents.observe_directory(page.rows, window_changed=acceptance.complete)
         if self._observe_download is not None:
             # The saved request carries the page number but only the material
             # index knows the accepted prefix of an intermediate recovered page.
-            accepted_rows = page.total if not page.has_more else len(page.rows) if partition.page == 1 else None
-            self._observe_download(CompanyDisclosureDownloadProgress(partition, "recovered", accepted_rows, page.total))
-        return CompanySyncStepResult(False, True, accepted_inputs=len(page.rows))
+            accepted_rows = page.total if acceptance.complete else len(page.rows) if partition.page == 1 else None
+            self._observe_download(CompanyDisclosureDownloadProgress(
+                partition, "reconciled" if acceptance.reconciled else "recovered", accepted_rows, page.total,
+            ))
+        return CompanySyncStepResult(False, True, accepted_inputs=acceptance.accepted_inputs)
 
     def advance(self, scope: CompanySyncRoundScope, *, cancel_requested: Callable[[], bool], deadline: float) -> CompanySyncStepResult:
         if not self._initialized(scope):
@@ -635,8 +661,14 @@ class CompanyAnnouncementProducer:
                 return CompanySyncStepResult(False, True, gaps=("population_members_became_ineligible",))
             operation = CompanyDownloadOperation(self._plan.family, "announcement_page", partition)
             self._emit_download(operation)
+            checking_union = partition.query is None and self._material.disclosure_queries(partition) == ()
             try:
                 page = self._source.fetch(partition, order="desc")
+            except CompanyInputValidationFailure as exc:
+                if checking_union or str(exc) not in DISCLOSURE_PAGE_DRIFT:
+                    raise
+                self._material.restart_partition(partition)
+                return self._directory_drift(partition, scope, operation, str(exc), None)
             except CompanySourceFailure as exc:
                 code = CompanyFailureCode(exc)
                 if (self._wall_clock is not None and self._configuration is not None
@@ -647,16 +679,19 @@ class CompanyAnnouncementProducer:
                     self._emit_download(CompanyDownloadIssue(operation, code, material_accepted=False, action="defer", retry_at=retry_at))
                     return CompanySyncStepResult(False, True, failure=code, gaps=("announcement_directory_retry",))
                 raise
-            if self._financial_documents is not None:
-                self._financial_documents.observe_directory(page.rows, window_changed=not page.has_more)
-            if partition.query is None and self._material.disclosure_queries(partition) == ():
-                complete = self._material.commit_query_coverage(partition, page, scope.cutoff)
-                if complete:
+            if checking_union:
+                acceptance = self._material.commit_query_coverage(partition, page, scope.cutoff)
+                if self._financial_documents is not None:
+                    self._financial_documents.observe_directory(page.rows, window_changed=acceptance.complete)
+                if acceptance.reconciled:
                     self._emit_download(CompanyDisclosureDownloadProgress(partition, "reconciled", page.total, page.total))
                 else:
-                    self._emit_download(CompanyDownloadIssue(operation, "cninfo_query_coverage_mismatch", material_accepted=True, action="retry"))
-                    self._emit_download(CompanyDisclosureDownloadProgress(partition, "accepted", len(page.rows), page.total))
-                return CompanySyncStepResult(False, True, accepted_inputs=0 if complete else len(page.rows), source_calls=1)
+                    if not acceptance.complete:
+                        self._emit_download(CompanyDownloadIssue(operation, "cninfo_query_coverage_mismatch", material_accepted=True, action="retry"))
+                    self._emit_download(CompanyDisclosureDownloadProgress(partition, "accepted", acceptance.accepted_inputs, page.total))
+                return CompanySyncStepResult(False, True, accepted_inputs=acceptance.accepted_inputs, source_calls=1)
+            if self._financial_documents is not None:
+                self._financial_documents.observe_directory(page.rows, window_changed=not page.has_more)
             if page.total > 100 * partition.page_size:
                 self._refine_partition(partition, scope)
                 self._emit_download(CompanyDownloadIssue(
@@ -669,25 +704,7 @@ class CompanyAnnouncementProducer:
             except CompanyInputValidationFailure as exc:
                 if str(exc) not in DISCLOSURE_PAGE_DRIFT:
                     raise
-                if (partition.query is None and page.total <= 100 * partition.page_size
-                    and self._material.disclosure_queries(partition, include_completed=True)):
-                    # commit_page already reopened this parent's first page.
-                    # Keep the accepted child inventory while the live supplier
-                    # is changing, and let the other market run during cooldown.
-                    recheck_at = None
-                    if self._wall_clock is not None and self._configuration is not None:
-                        recheck_at = self._wall_clock() + timedelta(seconds=self._configuration.request_interval_seconds)
-                        self._material.partition_failure(partition, str(exc))
-                        self._material.defer_partition(partition, recheck_at)
-                    self._emit_download(CompanyDownloadIssue(operation, str(exc), material_accepted=False,
-                                                             action="retry", retry_at=recheck_at))
-                    return CompanySyncStepResult(False, True, source_calls=1)
-                # A drifting broad range cannot establish coverage. Refine
-                # its durable owner instead of repeating the rejected page.
-                self._refine_partition(partition, scope)
-                self._emit_download(CompanyDownloadIssue(operation, str(exc), material_accepted=False, action="split"))
-                self._emit_download(CompanyDisclosureDownloadProgress(partition, "split", None, page.total))
-                return CompanySyncStepResult(False, True, source_calls=1)
+                return self._directory_drift(partition, scope, operation, str(exc), page.total)
             self._emit_download(CompanyDisclosureDownloadProgress(
                 partition, "accepted", partition.received_rows + len(page.rows), page.total,
             ))

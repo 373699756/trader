@@ -741,8 +741,10 @@ def _directory_page_form(partition: DisclosurePartition, *, order: str) -> dict[
     }
 
 
-def DecodeCninfoDirectoryResponse(body: bytes, response: HttpResponse) -> tuple[DisclosurePartition, DisclosurePage] | None:
-    """Replay a complete ordinary directory response against its exact supplier form."""
+def DecodeCninfoDirectoryResponse(
+    body: bytes, response: HttpResponse, *, children_complete: Callable[[DisclosurePartition], bool] | None = None,
+) -> tuple[DisclosurePartition, DisclosurePage] | None:
+    """Decode an ordinary page or the first parent sample after all child queries finish."""
     try:
         form = dict(parse_qsl(body.decode("ascii"), keep_blank_values=True, strict_parsing=True, max_num_fields=14))
         market = form["column"]
@@ -761,7 +763,10 @@ def DecodeCninfoDirectoryResponse(body: bytes, response: HttpResponse) -> tuple[
         page = _parse_page(_response_json(response), partition)
     except (KeyError, ValueError, DownloadValidationFailure, HttpError):
         return None
-    if len(page.rows) > partition.page_size or page.total > 100 * partition.page_size:
+    if page.total > 100 * partition.page_size and (
+        partition.page != 1 or partition.start != partition.end or not page.has_more
+        or children_complete is None or not children_complete(partition)
+    ):
         return None
     return partition, page
 
@@ -803,14 +808,17 @@ def _parse_page(payload: object, partition: DisclosurePartition) -> DisclosurePa
         result.append(item)
     if more and not result:
         raise DownloadValidationFailure("cninfo_empty_nonterminal_page", "announcements.length", "nonempty_when_hasMore", 0)
-    return DisclosurePage(tuple(result), total, more)
+    page = DisclosurePage(tuple(result), total, more)
+    page.validate_sample(partition)
+    return page
 
 
 def _parse_disclosure(row: object, partition: DisclosurePartition) -> Disclosure:
     if not isinstance(row, Mapping):
         raise DownloadValidationFailure("cninfo_row_invalid", "announcement", "mapping", type(row).__name__)
     identity = str(row.get("announcementId") or "")
-    codes = tuple(sorted(set(str(row.get("secCode") or "").split(","))))
+    # Keep every supplied link until the page validator has checked duplicates.
+    codes = tuple(sorted(str(row.get("secCode") or "").split(",")))
     title = html.unescape(re.sub(r"<[^>]+>", "", str(row.get("announcementTitle") or ""))).strip()
     stamp = row.get("announcementTime")
     adjunct = str(row.get("adjunctUrl") or "")
