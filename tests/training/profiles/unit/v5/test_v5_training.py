@@ -16,7 +16,7 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 
 from trader.training.application.profile_training import TrainingRunResult
 from trader.training.application.training_progress import TrainingProgressPort
-from trader.training.infra.d25.artifact import LoadD25ScoringProfile
+from trader.training.infra.d25.probability_model import LoadD25ScoringProfile
 from trader.training.infra.d25.calibration import D25ProbabilityCalibrationError
 from trader.training.infra.engine import ProfileTrainingRequest, RunProfileTraining
 from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE

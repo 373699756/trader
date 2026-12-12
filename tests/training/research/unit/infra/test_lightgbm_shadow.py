@@ -44,7 +44,7 @@ def test_lightgbm_shadow_trainer_is_shallow_deterministic_and_hashable(objective
         assert all(0.0 <= value <= 1.0 for value in first.prediction_predictions)
 
 
-def test_shadow_report_artifact_is_idempotent_and_tamper_evident(tmp_path) -> None:
+def test_shadow_report_is_idempotent_and_tamper_evident(tmp_path) -> None:
     days = tuple(day for index in range(66) for day in (BuildShadowLabeledDay(index, "tomorrow"), BuildShadowLabeledDay(index, "d25")))
     report = TomorrowShadowModelEvaluator((RecordingTrainer("linear"), RecordingTrainer("lightgbm"))).build(days)
     evidence = ShadowModelReportIndex(tmp_path)
@@ -60,9 +60,9 @@ def test_shadow_report_artifact_is_idempotent_and_tamper_evident(tmp_path) -> No
     assert evidence.seal(later_report) == later_report.content_hash
     assert len(tuple(tmp_path.glob("**/shadow-report.json"))) == 2
     window = f"{report.training_window_start.isoformat()}_{report.training_window_end.isoformat()}"
-    artifact = tmp_path / report.spec_hash / window / "shadow-report.json"
-    artifact.write_text(
-        artifact.read_text(encoding="utf-8").replace('"cost_bps":20', '"cost_bps":21'), encoding="utf-8"
+    report_path = tmp_path / report.spec_hash / window / "shadow-report.json"
+    report_path.write_text(
+        report_path.read_text(encoding="utf-8").replace('"cost_bps":20', '"cost_bps":21'), encoding="utf-8"
     )
 
     with pytest.raises(ShadowModelReportConflictError, match="hash or schema"):

@@ -59,17 +59,17 @@ def _outcome() -> TomorrowHistoricalRiskValidationOutcome:
     return TomorrowHistoricalRiskValidationOutcome(report, model)
 
 
-def test_historical_risk_model_and_report_are_bound_idempotent_artifacts(tmp_path) -> None:  # noqa: ANN001
+def test_historical_risk_report_binds_the_model_idempotently(tmp_path) -> None:  # noqa: ANN001
     evidence = TomorrowHistoricalRiskEvidenceIndex(tmp_path)
     outcome = _outcome()
-    assert outcome.model_artifact is not None
+    assert outcome.model is not None
 
     assert evidence.seal(outcome) == outcome.report.content_hash
     assert evidence.seal(outcome) == outcome.report.content_hash
     assert evidence.inspect() == {
         "status": "historical_validated",
         "report_hash": outcome.report.content_hash,
-        "model_artifact_hash": outcome.model_artifact.content_hash,
+        "model_artifact_hash": outcome.model.content_hash,
         "brier_score": 0.10,
         "baseline_brier_score": 0.12,
         "expected_calibration_error": 0.04,
@@ -77,7 +77,7 @@ def test_historical_risk_model_and_report_are_bound_idempotent_artifacts(tmp_pat
     }
 
 
-def test_historical_risk_artifact_tampering_fails_closed(tmp_path) -> None:  # noqa: ANN001
+def test_historical_risk_model_tampering_fails_closed(tmp_path) -> None:  # noqa: ANN001
     evidence = TomorrowHistoricalRiskEvidenceIndex(tmp_path)
     evidence.seal(_outcome())
     model_path = (

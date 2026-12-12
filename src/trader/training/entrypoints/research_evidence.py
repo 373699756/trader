@@ -102,9 +102,9 @@ def AddResearchEvidenceParsers(subparsers: argparse._SubParsersAction) -> None:
             )
         elif name == "research-h1-capability":
             parser.add_argument("--h1-runtime-dir", type=Path, required=True)
-            parser.add_argument("--artifact-dir", type=Path, required=True)
+            parser.add_argument("--artifact-dir", dest="output_dir", type=Path, required=True)
         elif name == "research-terminal-holdout":
-            parser.add_argument("--parent-artifact-dir", type=Path, required=True)
+            parser.add_argument("--parent-artifact-dir", dest="parent_dir", type=Path, required=True)
             parser.add_argument("--evidence-dir", type=Path, required=True, help="sealed terminal inputs")
             action = parser.add_mutually_exclusive_group(required=True)
             action.add_argument("--output-dir", type=Path)
@@ -206,7 +206,7 @@ def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_r
     if args.command == "research-h1-capability":
         return CapabilityCommand(
             args.h1_runtime_dir.expanduser().resolve(),
-            ExternalPath(args.artifact_dir, project_root=project_root, option="--artifact-dir"),
+            ExternalPath(args.output_dir, project_root=project_root, option="--artifact-dir"),
             args.code,
             args.historical_anchor_date,
             _timeout(args.timeout_seconds),
@@ -225,7 +225,7 @@ def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_r
             args.history_root.expanduser().resolve(), args.required_sample_codes, args.tushare_access_points
         )
     if args.command == "research-terminal-holdout":
-        parent = ExternalPath(args.parent_artifact_dir, project_root=project_root, option="--parent-artifact-dir")
+        parent = ExternalPath(args.parent_dir, project_root=project_root, option="--parent-artifact-dir")
         evidence = ExternalPath(args.evidence_dir, project_root=project_root, option="--evidence-dir")
         if args.preflight:
             if _overlap(parent, evidence) or args.output != "-":
@@ -301,11 +301,11 @@ def RunResearchEvidence(
 def _validate_output_separation(command: ResearchEvidenceCommand, summary: Path | None) -> None:
     roots: tuple[Path, ...]
     if isinstance(command, CapabilityCommand):
-        roots = (command.runtime_dir, command.artifact_dir)
-        if _overlap(command.runtime_dir, command.artifact_dir):
-            raise ValueError("H1 input and artifact directories must be separate")
+        roots = (command.runtime_dir, command.output_dir)
+        if _overlap(command.runtime_dir, command.output_dir):
+            raise ValueError("H1 input and output directories must be separate")
     elif isinstance(command, HoldoutCommand):
-        roots = (command.parent_artifact_dir, command.evidence_dir, command.data_root)
+        roots = (command.parent_dir, command.evidence_dir, command.data_root)
         if command.output_dir is not None:
             roots += (command.output_dir,)
     elif isinstance(command, (BaselineCommand, DailyStudyCommand)):

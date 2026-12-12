@@ -24,7 +24,7 @@ class TomorrowHistoricalRiskEvidenceIndex:
 
     def seal(self, outcome: TomorrowHistoricalRiskValidationOutcome) -> str:
         report = outcome.report
-        model = outcome.model_artifact
+        model = outcome.model
         if report.status == "historical_data_insufficient" or model is None:
             raise ValueError("insufficient historical risk evidence is not a terminal artifact")
         self._write(self._model_path(), model, model.content_hash)

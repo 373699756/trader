@@ -11,7 +11,7 @@ from pathlib import Path
 from trader.infra.regular_file import ReadRegularFile
 from trader.infra.serialization.canonical import CanonicalJsonText, ContentHash
 from trader.infra.serialization.fields import IsSha256Text
-from trader.training.infra.d25.artifact_values import D25ArtifactObject
+from trader.training.infra.d25.model_fields import ParseD25ModelFields
 
 _MAXIMUM_MODEL_BYTES = 160 * 1024**2
 _MAXIMUM_METADATA_BYTES = 32 * 1024**2
@@ -24,7 +24,7 @@ class D25ModelDocuments:
 
     def decode_metadata(self, keys: set[str]) -> tuple[Mapping[str, object], str, str]:
         """Check the published metadata without opening a numerical model."""
-        document = D25ArtifactObject(json.loads(self.metadata), keys | {"model_hash", "metadata_hash"})
+        document = ParseD25ModelFields(json.loads(self.metadata), keys | {"model_hash", "metadata_hash"})
         body = dict(document)
         metadata_hash = body.pop("metadata_hash")
         model_hash = body["model_hash"]
@@ -35,7 +35,7 @@ class D25ModelDocuments:
     def decode_models(self, metadata: Mapping[str, object]) -> list[object]:
         if self.model is None:
             raise ValueError("d25_probability_model_missing")
-        model = D25ArtifactObject(json.loads(self.model), {"models"})
+        model = ParseD25ModelFields(json.loads(self.model), {"models"})
         body = {key: value for key, value in metadata.items() if key not in {"metadata_hash", "model_hash"}}
         if ContentHash((body, model)) != metadata["model_hash"]:
             raise ValueError("d25_probability_model_hash_mismatch")

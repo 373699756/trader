@@ -5,10 +5,10 @@ from dataclasses import replace
 
 import pytest
 
-from tests.helpers.training.profiles.v3.profile import D25_TARGET, TreeArtifactFixture, _publish_profile
+from tests.helpers.training.profiles.v3.profile import D25_TARGET, TreeModelFixture, _publish_profile
 from trader.infra.serialization.canonical import ContentHash
 from trader.recommendation.infra.scoring.profile_factory import LoadProductionD25Profile, ScoringModelsUnavailableError
-from trader.training.infra.d25.artifact import (
+from trader.training.infra.d25.probability_model import (
     D25ProbabilityModelInvalidError, LoadD25ScoringProfile, PublishD25Probability, ReadD25Metadata,
     ReadD25ProbabilityReceipt, RecoverD25ProbabilityModel,
 )
@@ -17,7 +17,7 @@ from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 
 @pytest.mark.parametrize("damage", ("missing", "malformed", "wrong_target", "unknown_component", "wrong_features"))
 def test_loading_classifies_document_failures(tmp_path, damage):
-    model = TreeArtifactFixture(V3_D25_PROFILE)
+    model = TreeModelFixture(V3_D25_PROFILE)
     target = D25_TARGET
     if damage != "missing":
         _publish_profile(tmp_path, V3_D25_PROFILE)
@@ -53,7 +53,7 @@ def test_installed_old_pair_cannot_load_observe_recover_or_reuse(tmp_path, profi
         pytest.importorskip("torch")
     with pytest.raises(D25ProbabilityModelInvalidError, match="retrain_required"):
         LoadD25ScoringProfile(tmp_path, profile, D25_TARGET)
-    assert ReadD25ProbabilityReceipt(tmp_path, profile, TreeArtifactFixture(V3_D25_PROFILE).binding) is None
+    assert ReadD25ProbabilityReceipt(tmp_path, profile, TreeModelFixture(V3_D25_PROFILE).binding) is None
     backup = tmp_path / (f".{profile}.d25.replaced." + "1" * 32)
     directory.rename(backup)
     with pytest.raises(ValueError):
@@ -62,7 +62,7 @@ def test_installed_old_pair_cannot_load_observe_recover_or_reuse(tmp_path, profi
 
 
 def test_d25_publication_replaces_only_its_two_files_and_keeps_loaded_predictor_immutable(tmp_path):
-    original = TreeArtifactFixture(V3_D25_PROFILE)
+    original = TreeModelFixture(V3_D25_PROFILE)
     identity = PublishD25Probability(tmp_path, original)
     sibling = tmp_path / "v3/tomorrow"
     sibling.mkdir()

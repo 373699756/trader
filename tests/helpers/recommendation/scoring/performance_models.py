@@ -56,7 +56,7 @@ def _install_performance_models(monkeypatch) -> None:
 
     monkeypatch.setattr(performance, "LoadProductionD25Profile", bind_d25)
     monkeypatch.setattr(
-        "trader.training.infra.tomorrow.artifact.LoadTomorrowProbabilityModel",
+        "trader.training.infra.tomorrow.probability_model.LoadTomorrowProbabilityModel",
         lambda _root, profile, _target, **_settings: _TomorrowFixturePredictor(profile),
     )
 

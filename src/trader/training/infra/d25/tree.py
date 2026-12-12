@@ -7,7 +7,7 @@ import lightgbm as lgb
 import numpy as np
 
 from trader.recommendation.application.ports.loaded_profile import ModelInput
-from trader.training.infra.d25.artifact_values import D25ArtifactObject
+from trader.training.infra.d25.model_fields import ParseD25ModelFields
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,7 +26,7 @@ def _load_booster(tree: str, objective: str, width: int) -> lgb.Booster:
 
 
 def DecodeD25Tree(value: object, objective: str, width: int) -> D25TreeModel:
-    tree = D25ArtifactObject(value, {"tree"})["tree"]
+    tree = ParseD25ModelFields(value, {"tree"})["tree"]
     if not isinstance(tree, str):
         raise ValueError("d25_probability_tree_invalid")
     _load_booster(tree, objective, width)

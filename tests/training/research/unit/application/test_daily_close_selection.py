@@ -95,9 +95,9 @@ def test_daily_close_model_selection_freeze_refits_selected_pipeline_without_ope
     trainer = DailyCloseModelSelectionService(_FitPort(), DailyCloseCandidateEvaluator())
     development = trainer.develop(dataset, split)
 
-    artifact = trainer.freeze(dataset, split, development, confirmation_report_hash=_HASH_A)
+    model = trainer.freeze(dataset, split, development, confirmation_report_hash=_HASH_A)
 
-    assert artifact.candidate_id == development.selected_candidate_id
-    assert artifact.trained_through < split.terminal_holdout_dates[0]
-    assert artifact.production_authority is False
-    assert artifact.automatic_model_update is False
+    assert model.candidate_id == development.selected_candidate_id
+    assert model.trained_through < split.terminal_holdout_dates[0]
+    assert model.production_authority is False
+    assert model.automatic_model_update is False

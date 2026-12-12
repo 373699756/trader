@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 @dataclass(frozen=True)
 class CapabilityCommand:
     runtime_dir: Path
-    artifact_dir: Path
+    output_dir: Path
     code: str
     anchor_date: date
     timeout_seconds: float
@@ -60,7 +60,7 @@ class IndustryAuditCommand:
 
 @dataclass(frozen=True)
 class HoldoutCommand:
-    parent_artifact_dir: Path
+    parent_dir: Path
     evidence_dir: Path
     output_dir: Path | None
     data_root: Path
@@ -71,7 +71,7 @@ class HoldoutCommand:
 
     def __post_init__(self) -> None:
         root = self.openings
-        for directory in (self.parent_artifact_dir, self.evidence_dir, self.output_dir):
+        for directory in (self.parent_dir, self.evidence_dir, self.output_dir):
             if directory is not None and (directory == root or root in directory.parents or directory in root.parents):
                 raise ValueError("terminal_opening_directory_overlap")
 

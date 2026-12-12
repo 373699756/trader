@@ -66,7 +66,7 @@ def test_missing_profile_does_not_disable_a_complete_other_profile(tmp_path, mon
         seen.append((loaded.profile_id, target.threshold_bps))
         return loaded
 
-    monkeypatch.setattr("trader.training.infra.d25.artifact.LoadD25ScoringProfile", load_target)
+    monkeypatch.setattr("trader.training.infra.d25.probability_model.LoadD25ScoringProfile", load_target)
     system = BuildProfiledSystem(config, profiles=("v2", "v3"))
     client = system.app.test_client()
 
@@ -86,7 +86,7 @@ def test_all_tomorrow_profiles_load_independently_with_equal_targets(tmp_path, m
         calls.append((profile, target.threshold_bps))
         return TomorrowPredictor(profile, profile[-1] * 64)
 
-    monkeypatch.setattr("trader.training.infra.tomorrow.artifact.LoadTomorrowProbabilityModel", load)
+    monkeypatch.setattr("trader.training.infra.tomorrow.probability_model.LoadTomorrowProbabilityModel", load)
     system = BuildProfiledSystem(BuildColdStartConfig(tmp_path))
     client = system.app.test_client()
     assert sorted(calls) == [(profile, 500) for profile in SCORING_PROFILE_IDS]
@@ -112,7 +112,7 @@ def test_changing_one_tomorrow_target_does_not_disable_other_profiles(tmp_path, 
             raise FileNotFoundError
         return TomorrowPredictor(profile, "a" * 64)
 
-    monkeypatch.setattr("trader.training.infra.tomorrow.artifact.LoadTomorrowProbabilityModel", load)
+    monkeypatch.setattr("trader.training.infra.tomorrow.probability_model.LoadTomorrowProbabilityModel", load)
     system = BuildProfiledSystem(config, profiles=("v1", "v5", "v3", "v2"))
     assert sorted(loaded) == [("v1", 600), ("v2", 500), ("v3", 500), ("v5", 500)]
     client = system.app.test_client()

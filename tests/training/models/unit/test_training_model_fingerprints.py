@@ -21,12 +21,12 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.d25_assessment import D25ProbabilityAssessment
 from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
-from trader.training.infra.d25.artifact import D25ProbabilityArtifact, D25ProbabilityBinding, PublishD25Probability
+from trader.training.infra.d25.probability_model import D25ProbabilityModel, D25ProbabilityBinding, PublishD25Probability
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.d25.tree import D25TreeModel
 
 
-def _tree_artifact(profile, tree):
+def _tree_model(profile, tree):
     days = tuple(date(2026, 1, 1) + timedelta(days=offset) for offset in range(100))
     snapshot = CurrentIndustrySnapshotFixture(("600001", "600002"), sectors=(("J66", "银行"), ("I65", "软件")))
     binding = D25ProbabilityBinding(
@@ -35,7 +35,7 @@ def _tree_artifact(profile, tree):
     )
     industries = ("",) if profile == "v3" else tuple(sorted(member.reference.industry_id for member in snapshot.members))
     validation = days[-25:-5]
-    return D25ProbabilityArtifact(
+    return D25ProbabilityModel(
         profile, binding, StandardD25Profile(profile).heads[0].feature_manifest.names, days[:40], days[50:70],
         ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 40, 20, 0.5, False),
         tuple((industry, D25TreeModel(tree)) for industry in industries),
@@ -60,15 +60,15 @@ def test_each_strategy_fingerprint_includes_only_its_own_model(strategy):
 def test_real_event_model_fingerprint_retains_numeric_changes_and_excludes_run_metadata(tmp_path, fitted_models):
     runtime = LoadRuntimeSettings(Path(__file__).resolve().parents[4] / "config/runtime.json")
     profile = fitted_models.profile
-    artifact = _tree_artifact(profile, fitted_models.two_threads)
+    model = _tree_model(profile, fitted_models.two_threads)
 
     def fingerprint(candidate):
         model_hash = PublishD25Probability(tmp_path, candidate)
         before = {path: path.read_bytes() for path in tmp_path.rglob("*.json")}
         identities, values = LoadModelEvidence(runtime, tmp_path, (profile,), d25_only=True)
         assert identities == [{
-            "profile": profile, "strategy": "d25", "target": artifact.binding.target.identity,
-            "input_hash": artifact.binding.input_hash, "model_hash": model_hash, "probability_model_hash": model_hash,
+            "profile": profile, "strategy": "d25", "target": model.binding.target.identity,
+            "input_hash": model.binding.input_hash, "model_hash": model_hash, "probability_model_hash": model_hash,
             "report_hash": ContentHash(candidate.assessment),
         }]
         result = BuildModelFingerprints((profile,), values, d25_only=True)
@@ -77,17 +77,17 @@ def test_real_event_model_fingerprint_retains_numeric_changes_and_excludes_run_m
 
     def change_tree(tree):
         # For V2 alter only one of the two industries.
-        models = (*artifact.industry_models[:-1], (artifact.industry_models[-1][0], D25TreeModel(tree)))
-        return replace(artifact, industry_models=models)
+        models = (*model.industry_models[:-1], (model.industry_models[-1][0], D25TreeModel(tree)))
+        return replace(model, industry_models=models)
 
-    original = fingerprint(artifact)
+    original = fingerprint(model)
     assert fingerprint(replace(
-        change_tree(fitted_models.single_thread), trained_at=artifact.trained_at + timedelta(hours=1),
+        change_tree(fitted_models.single_thread), trained_at=model.trained_at + timedelta(hours=1),
     )) == original
     assert fingerprint(change_tree(fitted_models.changed_leaf)) != original
     assert fingerprint(change_tree(fitted_models.fewer_trees)) != original
-    assert fingerprint(replace(artifact, calibration=replace(artifact.calibration, intercept=0.01))) != original
-    assert fingerprint(replace(artifact, assessment=replace(artifact.assessment, brier=0.21))) != original
+    assert fingerprint(replace(model, calibration=replace(model.calibration, intercept=0.01))) != original
+    assert fingerprint(replace(model, assessment=replace(model.assessment, brier=0.21))) != original
 
 
 def test_semantic_projection_preserves_every_sdk_dump_field_and_all_iterations(fitted_models):

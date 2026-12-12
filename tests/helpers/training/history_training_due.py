@@ -8,7 +8,7 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.model_publication import ModelPublicationIdentity
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
-from trader.training.infra.d25.artifact import D25ProbabilityBinding
+from trader.training.infra.d25.probability_model import D25ProbabilityBinding
 from trader.training.infra.history.profile_inspection import D25Publication
 from trader.training.infra.history.history_training_expectation import HistoryTrainingExpectation
 from trader.training.infra.model_bundles.contracts import TrainedProfileContract

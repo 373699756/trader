@@ -13,7 +13,7 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.training_progress import TrainingStage
 from trader.training.infra.memory_evidence import D25TrainingMemoryEvidence, D25TrainingStageDuration
-from trader.training.infra.d25.artifact import ReadD25Metadata, LoadD25ScoringProfile, ReadD25ProbabilityArtifact
+from trader.training.infra.d25.probability_model import ReadD25Metadata, LoadD25ScoringProfile, ReadD25ProbabilityModel
 
 
 class TrainingRepackEvidenceError(ValueError):
@@ -30,7 +30,7 @@ def VerifyHistoryRepackTraining(
     if target.strategy is not Strategy.D25 or binding.target != target:
         raise TrainingRepackEvidenceError("D25 training target does not match configuration")
     profile = LoadD25ScoringProfile(training_root, "v3", target)
-    model = ReadD25ProbabilityArtifact(profile)
+    model = ReadD25ProbabilityModel(profile)
     if model.binding != binding or profile.publications != (identity,):
         raise TrainingRepackEvidenceError("D25 training publication changed")
     report_hash = ContentHash(model.assessment)

@@ -20,7 +20,7 @@ from tests.helpers.training.synthetic_history import BuildTrainingHistory
 from trader.infra.settings import LoadRuntimeSettings
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
-from trader.training.infra.d25.artifact import LoadD25ScoringProfile, D25ProbabilityModelMissingError
+from trader.training.infra.d25.probability_model import LoadD25ScoringProfile, D25ProbabilityModelMissingError
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
 from trader.training.application.selected_training import SelectedTrainingTask, TrainingLocations
 from trader.training.infra.memory_admission import TrainingMemoryBudget

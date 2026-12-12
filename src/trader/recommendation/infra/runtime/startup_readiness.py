@@ -14,7 +14,7 @@ from trader.training.domain.model_publication import ModelPublicationIdentity
 
 if TYPE_CHECKING:
     from trader.recommendation.application.ports.loaded_profile import LoadedScoringProfile
-    from trader.training.infra.tomorrow.artifact import LoadedTomorrowProbabilityModel
+    from trader.training.infra.tomorrow.probability_model import LoadedTomorrowProbabilityModel
 
 _LOGGER = logging.getLogger(__name__)
 

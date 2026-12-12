@@ -20,9 +20,9 @@ def LoadModelEvidence(
     from trader.infra.serialization.canonical import CanonicalValue, ContentHash
     from trader.recommendation.domain.publication.models import Strategy
     from trader.recommendation.infra.settings.loading import LoadPredictionTargets
-    from trader.training.infra.d25.artifact import LoadD25ScoringProfile, ReadD25ProbabilityArtifact
+    from trader.training.infra.d25.probability_model import LoadD25ScoringProfile, ReadD25ProbabilityModel
     from trader.training.infra.d25.tree import D25TreeModel
-    from trader.training.infra.tomorrow.artifact import LoadTomorrowProbabilityModel
+    from trader.training.infra.tomorrow.probability_model import LoadTomorrowProbabilityModel
 
     targets = LoadPredictionTargets(runtime.strategy_config_path)
     identities: list[dict[str, str]] = []
@@ -32,21 +32,21 @@ def LoadModelEvidence(
             model_root, profile, targets.for_profile(profile, Strategy.TOMORROW), project_root=runtime.project_root,
         )
         if tomorrow is not None:
-            artifact = tomorrow.artifact
+            tomorrow_model = tomorrow.model
             identities.append({
-                "profile": profile, "strategy": "tomorrow", "target": artifact.target.identity,
-                "input_hash": artifact.history_snapshot_hash, "model_hash": tomorrow.identity,
+                "profile": profile, "strategy": "tomorrow", "target": tomorrow_model.target.identity,
+                "input_hash": tomorrow_model.history_snapshot_hash, "model_hash": tomorrow.identity,
             })
             values[(profile, "tomorrow")] = (
-                *artifact.calibration_evidence.weights,
-                ProjectLightGBMModel(artifact.lightgbm) if artifact.lightgbm is not None else
-                asdict(artifact.logistic) if artifact.logistic is not None else
-                asdict(artifact.tcn) if artifact.tcn is not None else None,
+                *tomorrow_model.calibration_evidence.weights,
+                ProjectLightGBMModel(tomorrow_model.lightgbm) if tomorrow_model.lightgbm is not None else
+                asdict(tomorrow_model.logistic) if tomorrow_model.logistic is not None else
+                asdict(tomorrow_model.tcn) if tomorrow_model.tcn is not None else None,
             )
         target = targets.for_profile(profile, Strategy.D25)
         loaded = LoadD25ScoringProfile(model_root, profile, target)
         model_hash = loaded.heads[Strategy.D25].predictor.model_hash
-        d25 = ReadD25ProbabilityArtifact(loaded)
+        d25 = ReadD25ProbabilityModel(loaded)
         publication, = loaded.publications
         if publication.probability_hash != model_hash or publication.model_hash != model_hash:
             raise ValueError("training_alignment_d25_probability_publication_mismatch")

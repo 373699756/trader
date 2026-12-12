@@ -57,7 +57,7 @@ def _check_report_location(
     arguments: list[str],
     report: Path,
 ) -> None:
-    options = (*definition.artifact_output_arguments, *definition.artifact_directory_arguments)
+    options = (*definition.protected_file_options, *definition.protected_directory_options)
     for index, token in enumerate(arguments):
         name, separator, value = token.partition("=")
         if name not in options:
@@ -66,9 +66,9 @@ def _check_report_location(
             if index + 1 == len(arguments):
                 parser.error(f"{name} requires a path")
             value = arguments[index + 1]
-        artifact = Path(value).expanduser().resolve()
-        siblings = tuple((artifact.parent / item).resolve() for item in definition.reserved_siblings)
-        for protected in (artifact, *siblings):
+        action_path = Path(value).expanduser().resolve()
+        siblings = tuple((action_path.parent / item).resolve() for item in definition.reserved_siblings)
+        for protected in (action_path, *siblings):
             if report.is_relative_to(protected) or protected.is_relative_to(report):
                 parser.error("the public report must be separate from the selected action's artifacts")
 
@@ -105,9 +105,9 @@ def ParseArguments(argv: list[str]) -> tuple[ToolDefinition, argparse.Namespace]
         args.report_format = definition.stdout_report_format if args.report == "-" else "json"
     if args.report_format == "text" and not definition.supports_text:
         parser.error("the selected action does not support --report-format text")
-    if args.report != "-" and (definition.artifact_output_arguments or definition.artifact_directory_arguments):
-        artifact_arguments = args.native_arguments if definition.handler_package is None else argv
-        _check_report_location(parser, definition, artifact_arguments, Path(args.report))
+    if args.report != "-" and (definition.protected_file_options or definition.protected_directory_options):
+        action_arguments = args.native_arguments if definition.handler_package is None else argv
+        _check_report_location(parser, definition, action_arguments, Path(args.report))
     if definition.execution == "foreground":
         if args.command_timeout_seconds is not None:
             parser.error("foreground maintenance actions do not accept a child-process deadline")

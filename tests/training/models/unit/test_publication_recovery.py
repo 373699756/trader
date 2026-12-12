@@ -13,10 +13,10 @@ from trader.training.infra.model_bundles.profile_publication import (
     ProfilePublicationLock,
 )
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
-from trader.training.infra.d25.artifact import LoadD25ScoringProfile, RecoverD25ProbabilityModel
+from trader.training.infra.d25.probability_model import LoadD25ScoringProfile, RecoverD25ProbabilityModel
 from tests.helpers.training.profiles.v3.profile import D25_TARGET, _publish_profile
-from tests.helpers.training.tomorrow_probability import TomorrowV3ArtifactFixture
-from trader.training.infra.tomorrow.artifact import LoadTomorrowProbabilityModel, PublishTomorrowProbabilityModel, RecoverTomorrowProbabilityModel
+from tests.helpers.training.tomorrow_probability import TomorrowV3ModelFixture
+from trader.training.infra.tomorrow.probability_model import LoadTomorrowProbabilityModel, PublishTomorrowProbabilityModel, RecoverTomorrowProbabilityModel
 
 
 @pytest.mark.parametrize("damage", ("ambiguous", "symlink", "extra_file", "model", "metadata", "suffix"))
@@ -61,8 +61,8 @@ def test_d25_recovery_requires_the_lock_and_never_promotes_an_unpublished_candid
 
 def test_explicit_recovery_after_strategy_publisher_hard_exit(tmp_path):
     project = Path(__file__).resolve().parents[4]
-    artifact = TomorrowV3ArtifactFixture(project)
-    old_identity = PublishTomorrowProbabilityModel(tmp_path, artifact)
+    model = TomorrowV3ModelFixture(project)
+    old_identity = PublishTomorrowProbabilityModel(tmp_path, model)
     sibling = tmp_path / "v3/d25"
     sibling.mkdir()
     (sibling / "model.json").write_bytes(b"sibling")
@@ -72,18 +72,18 @@ def test_explicit_recovery_after_strategy_publisher_hard_exit(tmp_path):
         "import sys; InterruptTomorrowPublication(*sys.argv[1:])", str(tmp_path), str(project),
     ], cwd=project, env={**os.environ, "PYTHONPATH": str(project / "src")}, timeout=45, check=False)
     assert completed.returncode == 79
-    assert LoadTomorrowProbabilityModel(tmp_path, "v3", artifact.target, project_root=project) is None
+    assert LoadTomorrowProbabilityModel(tmp_path, "v3", model.target, project_root=project) is None
     RecoverTomorrowProbabilityModel(tmp_path, "v3")
     RecoverTomorrowProbabilityModel(tmp_path, "v3")
-    loaded = LoadTomorrowProbabilityModel(tmp_path, "v3", artifact.target, project_root=project)
+    loaded = LoadTomorrowProbabilityModel(tmp_path, "v3", model.target, project_root=project)
     assert loaded is not None and loaded.identity == old_identity
     assert (sibling / "model.json").read_bytes() == b"sibling"
 
 
 @pytest.mark.parametrize("damage", ("ambiguous", "invalid", "link"))
 def test_strategy_recovery_rejects_ambiguous_or_invalid_backup_without_replacement(tmp_path, damage):
-    artifact = TomorrowV3ArtifactFixture(Path(__file__).resolve().parents[4])
-    PublishTomorrowProbabilityModel(tmp_path, artifact)
+    model = TomorrowV3ModelFixture(Path(__file__).resolve().parents[4])
+    PublishTomorrowProbabilityModel(tmp_path, model)
     head = tmp_path / "v3/tomorrow"
     backup = tmp_path / (".v3.tomorrow.replaced." + "a" * 32)
     head.rename(backup)
@@ -97,5 +97,5 @@ def test_strategy_recovery_rejects_ambiguous_or_invalid_backup_without_replaceme
     with pytest.raises(ValueError):
         RecoverTomorrowProbabilityModel(tmp_path, "v3")
     with pytest.raises(ValueError, match="unresolved previous strategy"):
-        PublishTomorrowProbabilityModel(tmp_path, artifact)
+        PublishTomorrowProbabilityModel(tmp_path, model)
     assert not head.exists() and backup.exists()

@@ -9,13 +9,13 @@ import pytest
 
 from tests.helpers.shared.configuration import RuntimeSettingsFixture, SQLitePolicyFixture
 from tests.helpers.training.history_training_due import HistoryTrainingExpectationFixture
-from tests.helpers.training.profiles.v3.profile import D25_TARGET, TreeArtifactFixture, _publish_profile
+from tests.helpers.training.profiles.v3.profile import D25_TARGET, TreeModelFixture, _publish_profile
 from trader.infra.regular_file import ReadRegularFile
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
 from trader.training.infra.d25 import model_document
-from trader.training.infra.d25.artifact import (
+from trader.training.infra.d25.probability_model import (
     D25ProbabilityModelInvalidError, LoadD25ScoringProfile, PublishD25Probability, ReadD25Metadata,
 )
 from trader.training.infra.d25.contracts import StandardD25Profile
@@ -102,12 +102,12 @@ def test_production_observation_tracks_probability_changes_and_absence_without_r
     profile = StandardD25Profile("v3")
     root = tmp_path / "v3"
     target = D25_TARGET
-    artifact = TreeArtifactFixture(profile)
+    initial_model = TreeModelFixture(profile)
 
     def publish(model):
         PublishD25Probability(tmp_path, model)
 
-    publish(artifact)
+    publish(initial_model)
     reads = []
 
     def read(path, *, maximum_bytes):
@@ -118,10 +118,10 @@ def test_production_observation_tracks_probability_changes_and_absence_without_r
     loaded = LoadD25ScoringProfile(tmp_path, "v3", target)
     assert sorted(reads) == ["metadata.json", "model.json"]
     reads.clear()
-    assert ReadD25Metadata(tmp_path, "v3", cancel_requested=lambda: False) == (artifact.binding, loaded.publications[0])
+    assert ReadD25Metadata(tmp_path, "v3", cancel_requested=lambda: False) == (initial_model.binding, loaded.publications[0])
     assert reads == ["metadata.json"]
     with monkeypatch.context() as scope:
-        scope.setattr("trader.training.infra.d25.artifact.LaneTrainingImplementationIdentity", lambda *_args: "f" * 64)
+        scope.setattr("trader.training.infra.d25.probability_model.LaneTrainingImplementationIdentity", lambda *_args: "f" * 64)
         with pytest.raises(D25ProbabilityModelInvalidError, match="retrain_required"):
             LoadD25ScoringProfile(tmp_path, "v3", target)
 
@@ -138,13 +138,13 @@ def test_production_observation_tracks_probability_changes_and_absence_without_r
     state.initialize()
     initial = next(item for item in state.status() if item.owned and item.strategy is Strategy.D25)
     assert initial.disk == initial.loaded and not initial.restart_required
-    publish(replace(artifact, calibration=replace(artifact.calibration, intercept=0.2)))
+    publish(replace(initial_model, calibration=replace(initial_model.calibration, intercept=0.2)))
     state.observe_publication(lambda: False)
     updated = next(item for item in state.status() if item.owned and item.strategy is Strategy.D25)
     assert updated.loaded == initial.loaded and updated.disk != initial.disk and updated.restart_required
     assert updated.disk == LoadD25ScoringProfile(tmp_path, "v3", target).publications[0]
     other_target = PredictionTarget(Strategy.D25, 200)
-    publish(replace(artifact, binding=replace(artifact.binding, target=other_target)))
+    publish(replace(initial_model, binding=replace(initial_model.binding, target=other_target)))
     state.observe_publication(lambda: False)
     mismatch = next(item for item in state.status() if item.owned and item.strategy is Strategy.D25)
     assert mismatch.disk is None and mismatch.loaded == initial.loaded and mismatch.restart_required
@@ -160,7 +160,7 @@ def test_production_observation_tracks_probability_changes_and_absence_without_r
     unavailable = next(item for item in restarted.status() if item.owned and item.strategy is Strategy.D25)
     assert unavailable.loaded is None and unavailable.disk is None and not unavailable.restart_required
     assert unavailable.publication_observation_failure == "d25_probability_target_mismatch"
-    publish(artifact)
+    publish(initial_model)
     state.observe_publication(lambda: False)
     restored = next(item for item in state.status() if item.owned and item.strategy is Strategy.D25)
     assert restored.disk == initial.disk and restored.publication_observation_failure is None
@@ -172,16 +172,16 @@ def test_production_observation_tracks_probability_changes_and_absence_without_r
 
 
 def test_tomorrow_observation_uses_the_loaded_target_and_keeps_startup_model(tmp_path, monkeypatch):
-    from trader.training.infra.tomorrow.artifact import (
+    from trader.training.infra.tomorrow.probability_model import (
         LoadTomorrowProbabilityModel, PublishTomorrowProbabilityModel,
     )
-    from tests.helpers.training.tomorrow_probability import TomorrowV3ArtifactFixture
+    from tests.helpers.training.tomorrow_probability import TomorrowV3ModelFixture
     from pathlib import Path
 
     target = PredictionTarget(Strategy.TOMORROW, 500)
     project = Path(__file__).resolve().parents[4]
-    artifact = TomorrowV3ArtifactFixture(project)
-    PublishTomorrowProbabilityModel(tmp_path, artifact)
+    initial_model = TomorrowV3ModelFixture(project)
+    PublishTomorrowProbabilityModel(tmp_path, initial_model)
     loaded = LoadTomorrowProbabilityModel(tmp_path, "v3", target, project_root=project)
     assert loaded is not None
     with monkeypatch.context() as scope:
@@ -208,9 +208,9 @@ def test_tomorrow_observation_uses_the_loaded_target_and_keeps_startup_model(tmp
         assert path.name == "metadata.json"
         return ReadRegularFile(path, maximum_bytes=maximum_bytes)
 
-    monkeypatch.setattr("trader.training.infra.tomorrow.artifact.ReadRegularFile", metadata_only)
+    monkeypatch.setattr("trader.training.infra.tomorrow.probability_model.ReadRegularFile", metadata_only)
     changed = PublishTomorrowProbabilityModel(
-        tmp_path, replace(artifact, calibration_evidence=replace(artifact.calibration_evidence, intercept=0.1)),
+        tmp_path, replace(initial_model, calibration_evidence=replace(initial_model.calibration_evidence, intercept=0.1)),
     )
     with monkeypatch.context() as observation:
         observation.setattr(
@@ -226,7 +226,7 @@ def test_tomorrow_observation_uses_the_loaded_target_and_keeps_startup_model(tmp
     settings = LoadTomorrowFitSettings(project, "v3")
     stale = replace(settings, fit_dates=settings.fit_dates + 1)
     PublishTomorrowProbabilityModel(tmp_path, replace(
-        artifact, fit_settings_hash=stale.fitting_identity, training_contract_hash=stale.identity,
+        initial_model, fit_settings_hash=stale.fitting_identity, training_contract_hash=stale.identity,
     ))
     state.observe_publication(lambda: False)
     assert head().loaded == loaded.publication and head().disk is None
@@ -234,10 +234,10 @@ def test_tomorrow_observation_uses_the_loaded_target_and_keeps_startup_model(tmp
     assert not head().restart_required
     state.refresh()
     assert head().disk is None and not head().restart_required
-    PublishTomorrowProbabilityModel(tmp_path, artifact)
+    PublishTomorrowProbabilityModel(tmp_path, initial_model)
     state.observe_publication(lambda: False)
     assert head().disk == loaded.publication and head().publication_observation_failure is None
-    PublishTomorrowProbabilityModel(tmp_path, replace(artifact, target=PredictionTarget(Strategy.TOMORROW, 600)))
+    PublishTomorrowProbabilityModel(tmp_path, replace(initial_model, target=PredictionTarget(Strategy.TOMORROW, 600)))
     state.observe_publication(lambda: False)
     assert head().disk is None and head().restart_required
     assert head().failure == "tomorrow_probability_model_unavailable"
@@ -265,7 +265,7 @@ def test_model_observation_updates_restart_hint_and_preserves_loaded_identity_on
     changed = tuple(replace(item, metadata_hash="f" * 64) for item in loaded)
 
     def observe(root, profile, **kwargs):
-        return (TreeArtifactFixture(StandardD25Profile("v3")).binding, changed[0]) if profile == "v3" else None
+        return (TreeModelFixture(StandardD25Profile("v3")).binding, changed[0]) if profile == "v3" else None
 
     monkeypatch.setattr("trader.training.infra.history.history_training_due.ReadD25Metadata", observe)
     state.observe_publication(lambda: False)

@@ -18,15 +18,15 @@ _SHARED_INPUT = (
     "training/infra/probability_calibration.py",
 )
 _TOMORROW = (
-    "training/infra/tomorrow/artifact.py", "training/infra/tomorrow/settings.py", "training/infra/tomorrow/training.py",
+    "training/infra/tomorrow/probability_model.py", "training/infra/tomorrow/settings.py", "training/infra/tomorrow/training.py",
     "recommendation/domain/market/tomorrow_probability.py", "training/domain/tomorrow_probability.py",
     "training/infra/tomorrow/dates.py",
 )
 _D25 = (
     "download/domain/current_industry.py", "training/domain/training_input_identity.py",
     "recommendation/domain/market/history_alignment.py", "training/infra/history/aligned_training_rows.py",
-    "training/infra/history/history_training_input.py", "training/infra/d25/artifact.py",
-    "training/infra/d25/artifact_values.py",
+    "training/infra/history/history_training_input.py", "training/infra/d25/probability_model.py",
+    "training/infra/d25/model_fields.py",
     "training/domain/d25_assessment.py", "training/infra/training_industry_metadata.py",
     "training/infra/d25/calibration.py", "training/infra/d25/labels.py", "training/infra/d25/model_document.py",
 )
@@ -58,7 +58,7 @@ def _digest(root: Path, files: Iterable[Path]) -> str:
 
 @lru_cache(maxsize=8)
 def LaneTrainingImplementationIdentity(strategy: Strategy, profile: ScoringProfileId) -> str:
-    """Hash the strategy/profile owner and the sources that affect its input or fitted artifact."""
+    """Hash the strategy/profile owner and the sources that affect its input or fitted model."""
     if strategy not in {Strategy.TOMORROW, Strategy.D25}:
         raise ValueError("strategy_has_no_training_implementation")
     root = Path(__file__).resolve().parents[2]

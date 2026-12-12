@@ -99,10 +99,10 @@ def test_historical_risk_validation_uses_ordered_60_20_40_splits_without_future_
     assert report.embargo_trade_dates == 2
     assert report.status in {"historical_validated", "historical_rejected"}
     assert report.production_authority is False
-    assert outcome.model_artifact is not None
-    assert report.model_artifact_hash == outcome.model_artifact.content_hash
-    assert outcome.model_artifact.production_authority is False
-    probabilities = outcome.model_artifact.predict(((0.01, 0.1, 0.5, 0.02),))
+    assert outcome.model is not None
+    assert report.model_artifact_hash == outcome.model.content_hash
+    assert outcome.model.production_authority is False
+    probabilities = outcome.model.predict(((0.01, 0.1, 0.5, 0.02),))
     assert len(probabilities) == 1 and 0.0 <= probabilities[0] <= 1.0
     assert 0.0 <= report.brier_score <= 1.0
     assert 0.0 <= report.expected_calibration_error <= 1.0

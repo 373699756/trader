@@ -11,7 +11,7 @@ import numpy as np
 from trader.infra.clock.shanghai import InShanghaiTime
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.training_progress import TrainingProgress
-from trader.training.infra.d25.artifact import D25ProbabilityArtifact
+from trader.training.infra.d25.probability_model import D25ProbabilityModel
 from trader.training.infra.d25.calibration import (
     AssessD25Probabilities, CalibrateD25Probability, HasD25ProbabilityLabels, ReportD25Calibration,
 )
@@ -31,7 +31,7 @@ def FitV3D25Probability(
     *,
     progress: Callable[[TrainingProgress], None] | None,
     clock: Callable[[], datetime],
-) -> D25ProbabilityArtifact:
+) -> D25ProbabilityModel:
     parameters = request.parameters
     if not isinstance(parameters, LightGBMFittingParameters):
         raise ValueError("d25_v3_event_ranker_parameters_missing")
@@ -87,7 +87,7 @@ def FitV3D25Probability(
             sample_rows=sample_rows, labeled_rows=labeled_rows, training_rows=training_rows,
             training_positive_rows=training_positive_rows,
         )
-    return D25ProbabilityArtifact(
+    return D25ProbabilityModel(
         "v3", request.binding, contract.feature_manifest.names,
         (*split.fitting_dates, *split.early_stopping_dates), split.calibration_dates,
         calibrated, (("", D25TreeModel(tree.model_to_string())),), assessment, InShanghaiTime(clock()),

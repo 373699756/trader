@@ -29,10 +29,10 @@ class RiskCostResearchIdentity:
     dates: tuple[date, ...]
     profile_id: ScoringProfileId
     model_id: str
-    model_artifact_hash: str
+    model_hash: str
 
     def __post_init__(self) -> None:
-        hashes = (self.dataset_report_hash, self.dataset_manifest_hash, self.partition_hash, self.model_artifact_hash)
+        hashes = (self.dataset_report_hash, self.dataset_manifest_hash, self.partition_hash, self.model_hash)
         if any(_HASH.fullmatch(item) is None for item in hashes):
             raise ValueError("risk-cost research identity hashes are invalid")
         if self.partition not in {"calibration", "confirmation"} or self.profile_id not in SCORING_PROFILE_IDS:
@@ -48,7 +48,7 @@ def BindRiskCostPopulation(
     partition: RiskCostResearchPartition,
     profile_id: ScoringProfileId,
     model_id: str,
-    model_artifact_hash: str,
+    model_hash: str,
 ) -> RiskCostResearchIdentity:
     if dataset.state != "historical_point_in_time_parity" or dataset.manifest is None:
         raise ValueError("risk-cost point-in-time dataset is unavailable")
@@ -70,7 +70,7 @@ def BindRiskCostPopulation(
         selected.dates,
         profile_id,
         model_id,
-        model_artifact_hash,
+        model_hash,
     )
 
 
@@ -80,7 +80,7 @@ def ValidateRiskCostSamples(
     samples: tuple[RiskCostUncertaintySample, ...],
 ) -> None:
     expected_identity = BindRiskCostPopulation(
-        dataset, identity.partition, identity.profile_id, identity.model_id, identity.model_artifact_hash
+        dataset, identity.partition, identity.profile_id, identity.model_id, identity.model_hash
     )
     if identity != expected_identity:
         raise ValueError("risk-cost dataset identity does not match parent")
@@ -106,7 +106,7 @@ def _validate_parent_row(
         or sample.board != row.board.value
         or sample.industry != row.industry
         or sample.alpha.feature_vector_hash != CanonicalResearchHash(row.feature_vector)
-        or sample.alpha.model_hash != identity.model_artifact_hash
+        or sample.alpha.model_hash != identity.model_hash
         or sample.alpha.model_id != identity.model_id
         or sample.alpha.profile_id != identity.profile_id
     ):

@@ -53,8 +53,8 @@ from trader.recommendation.domain.scoring.profile_identity import ScoringProfile
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
 from trader.training.infra.training_settings import LoadRuntimeTrainingSettings
-from trader.training.infra.tomorrow.artifact import LoadTomorrowProbabilityModel
-from trader.training.infra.d25.artifact import LoadD25ScoringProfile
+from trader.training.infra.tomorrow.probability_model import LoadTomorrowProbabilityModel
+from trader.training.infra.d25.probability_model import LoadD25ScoringProfile
 from trader.recommendation.infra.runtime.initialization import FixedCacheTtl
 from trader.recommendation.infra.normalization.features import FeatureBuilder
 from trader.recommendation.infra.performance.history_context_reuse import ReusableHistoryContexts

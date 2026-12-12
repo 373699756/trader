@@ -70,14 +70,14 @@ class FrozenKronosMini:
     """Locally loaded, frozen CPU encoder and the independently pinned identity of its weights and tokenizer."""
 
     encoder: Callable[[Features], Features]
-    artifact_digest: str
+    encoder_sha256: str
     evidence: KronosEvidence
     last_pretraining_day: int | None
 
     def verify(self, first_fit_day: int) -> None:
         if not isinstance(self.evidence, KronosEvidence):
             raise StudyAlgorithmUnavailableError("kronos_resources_unverified")
-        if self.artifact_digest != self.evidence.encoder_sha256:
+        if self.encoder_sha256 != self.evidence.encoder_sha256:
             raise StudyAlgorithmUnavailableError("kronos_artifact_untrusted")
         if type(self.last_pretraining_day) is not int or self.last_pretraining_day >= first_fit_day:
             raise StudyAlgorithmUnavailableError("kronos_cutoff_unverified")

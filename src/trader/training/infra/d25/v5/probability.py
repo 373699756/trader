@@ -7,7 +7,7 @@ import numpy as np
 
 from trader.recommendation.application.ports.loaded_profile import ModelInput
 from trader.recommendation.domain.market.v5.features import SEQUENCE_CONTRACT
-from trader.training.infra.d25.artifact_values import D25ArtifactObject, D25ArtifactVector
+from trader.training.infra.d25.model_fields import ParseD25ModelFields, ParseD25ModelVector
 from trader.training.infra.sample_index import TrainingSampleMatrix
 from trader.training.infra.tcn.binary_fitting import FitBinaryTcn
 from trader.training.infra.tcn.manifest import SEQUENCE_FEATURE_IDS
@@ -51,8 +51,8 @@ def EncodeD25Tcn(model: D25TcnModel) -> dict[str, object]:
 
 
 def DecodeD25Tcn(value: object, width: int) -> D25TcnModel:
-    raw = D25ArtifactObject(value, {"means", "scales", "network"})
-    means, scales = D25ArtifactVector(raw["means"], width), D25ArtifactVector(raw["scales"], width)
+    raw = ParseD25ModelFields(value, {"means", "scales", "network"})
+    means, scales = ParseD25ModelVector(raw["means"], width), ParseD25ModelVector(raw["scales"], width)
     if min(scales) <= 0:
         raise ValueError("d25_probability_transform_invalid")
     dropout, tensors, architecture = DecodeTcnNetwork(raw["network"], width - len(SEQUENCE_FEATURE_IDS))

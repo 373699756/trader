@@ -466,7 +466,7 @@ def _prepare_profiles(
     inputs: tuple[MarketQuoteInput, ...] = ()
     quotes: tuple[MarketQuote, ...] = ()
     fixture_seconds = 0.0
-    from trader.training.infra.tomorrow.artifact import LoadTomorrowProbabilityModel
+    from trader.training.infra.tomorrow.probability_model import LoadTomorrowProbabilityModel
 
     targets = LoadPredictionTargets(settings.strategy_config_path)
     for profile_id in selected:

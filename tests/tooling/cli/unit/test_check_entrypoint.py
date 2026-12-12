@@ -171,7 +171,7 @@ def test_public_report_rejects_existing_inputs_without_changing_them(tmp_path, k
     assert target.is_symlink() if kind == "symlink" else target.exists()
 
 
-def test_memory_artifact_and_public_report_require_distinct_files(tmp_path) -> None:
+def test_memory_results_and_public_report_require_distinct_files(tmp_path) -> None:
     target = str(tmp_path / "report.json")
     with pytest.raises(SystemExit) as error:
         ParseArguments([*SelectionArguments("memory"), "--report", target, "--", "--output", target])
@@ -223,7 +223,7 @@ def test_public_report_rejects_a_file_parent_before_running_business(tmp_path) -
 
 
 @pytest.mark.parametrize("suffix", ("report.json", "nested/report.json"))
-def test_skill_artifact_directory_cannot_contain_the_public_report(tmp_path, suffix: str) -> None:
+def test_skill_output_directory_cannot_contain_the_public_report(tmp_path, suffix: str) -> None:
     output = tmp_path / "skill-results"
     with pytest.raises(SystemExit) as error:
         ParseArguments([

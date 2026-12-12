@@ -17,15 +17,15 @@ from trader.training.application.tomorrow_research_evidence import (
 
 
 def _ref(
-    artifact_id: str,
+    evidence_id: str,
     *,
-    artifact_kind: str | None = None,
+    kind: str | None = None,
     parents: tuple[str, ...] = (),
 ) -> TomorrowResearchEvidenceRef:
     return TomorrowResearchEvidenceRef(
-        artifact_id=artifact_id,
-        artifact_kind=artifact_kind or artifact_id,
-        content_hash=hashlib.sha256(artifact_id.encode("ascii")).hexdigest(),
+        artifact_id=evidence_id,
+        artifact_kind=kind or evidence_id,
+        content_hash=hashlib.sha256(evidence_id.encode("ascii")).hexdigest(),
         parent_hashes=parents,
     )
 
@@ -63,8 +63,8 @@ def test_graph_is_canonical_and_rejects_missing_or_conflicting_parents() -> None
         TomorrowResearchEvidenceGraph((left, right))
 
 
-def test_stage_handoff_binds_exact_required_artifacts_and_resource_limits() -> None:
-    probe_ref = _ref("resource_probe_report", artifact_kind="resource_probe")
+def test_stage_handoff_binds_exact_required_evidence_and_resource_limits() -> None:
+    probe_ref = _ref("resource_probe_report", kind="resource_probe")
     probe_handoff = TomorrowResearchStageHandoff(
         stage="resource_probe",
         parent_graph_hash=None,
@@ -72,7 +72,7 @@ def test_stage_handoff_binds_exact_required_artifacts_and_resource_limits() -> N
         resource_probe=_probe(),
     )
     evidence_refs = (
-        _ref("h1_coverage_audit", artifact_kind="h1_research_completion"),
+        _ref("h1_coverage_audit", kind="h1_research_completion"),
         _ref("daily_close_model_selection"),
         _ref("filter_confirmation"),
     )

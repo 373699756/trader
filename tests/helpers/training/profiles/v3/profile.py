@@ -14,7 +14,7 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.d25_assessment import D25ProbabilityAssessment
 from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
-from trader.training.infra.d25.artifact import D25ProbabilityArtifact, D25ProbabilityBinding, PublishD25Probability
+from trader.training.infra.d25.probability_model import D25ProbabilityModel, D25ProbabilityBinding, PublishD25Probability
 from trader.training.infra.d25.tree import D25TreeModel
 from trader.training.infra.model_bundles.contracts import TrainedProfileContract
 
@@ -22,7 +22,7 @@ D25_TARGET = PredictionTarget(Strategy.D25, 100)
 
 
 @lru_cache(maxsize=2)
-def TreeArtifactFixture(profile: TrainedProfileContract) -> D25ProbabilityArtifact:
+def TreeModelFixture(profile: TrainedProfileContract) -> D25ProbabilityModel:
     if profile.profile_id not in {"v2", "v3"}:
         raise ValueError("tree fixture requires a LightGBM profile")
     rank = profile.profile_id == "v3"
@@ -41,7 +41,7 @@ def TreeArtifactFixture(profile: TrainedProfileContract) -> D25ProbabilityArtifa
         D25_TARGET, BuildTrainingInputHash("a" * 64, snapshot.content_hash), "9" * 64,
         days[-1], validation[-1], "a" * 64, snapshot.content_hash, "c" * 64, snapshot,
     )
-    return D25ProbabilityArtifact(
+    return D25ProbabilityModel(
         profile.profile_id, binding, features, days[:40], days[50:70],
         ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 40, 20, 0.5, False),
         (("" if rank else snapshot.members[0].reference.industry_id, D25TreeModel(tree.model_to_string())),),
@@ -51,4 +51,4 @@ def TreeArtifactFixture(profile: TrainedProfileContract) -> D25ProbabilityArtifa
 
 
 def _publish_profile(training_root: Path, profile: TrainedProfileContract) -> None:
-    PublishD25Probability(training_root, TreeArtifactFixture(profile))
+    PublishD25Probability(training_root, TreeModelFixture(profile))

@@ -82,7 +82,7 @@ def TomorrowFeatureNames(profile: ScoringProfileId) -> tuple[str, ...]:
 
 
 @dataclass(frozen=True, slots=True)
-class TomorrowProbabilityArtifact:
+class TomorrowProbabilityModel:
     profile: ScoringProfileId
     target: PredictionTarget
     history_snapshot_hash: str
@@ -129,17 +129,17 @@ class TomorrowProbabilityArtifact:
 @dataclass(frozen=True, slots=True)
 class LoadedTomorrowProbabilityModel:
     identity: str
-    artifact: TomorrowProbabilityArtifact
+    model: TomorrowProbabilityModel
     booster: lgb.Booster | None
     network: TcnNetwork | None = None
 
     @property
     def publication(self) -> ModelPublicationIdentity:
-        artifact = self.artifact
+        model = self.model
         return _publication_identity(
-            artifact.profile, self.identity, artifact.history_snapshot_hash,
-            _quality(artifact.trained_at, artifact.source_cutoff, artifact.calibration_dates,
-                     artifact.calibration_evidence, artifact.diagnostic),
+            model.profile, self.identity, model.history_snapshot_hash,
+            _quality(model.trained_at, model.source_cutoff, model.calibration_dates,
+                     model.calibration_evidence, model.diagnostic),
         )
 
     def predict_probability(self, features: tuple[float, ...]) -> float:
@@ -151,32 +151,32 @@ class LoadedTomorrowProbabilityModel:
     def predict_probabilities(self, rows: tuple[tuple[float, ...], ...]) -> tuple[float | None, ...]:
         if not rows:
             return ()
-        width = len(TomorrowFeatureNames(self.artifact.profile))
+        width = len(TomorrowFeatureNames(self.model.profile))
         if any(
             len(features) != width or not all(math.isfinite(value) for value in features)
             for features in rows
         ):
             raise ValueError("tomorrow_prediction_features_invalid")
         matrix = np.asarray(rows, dtype=np.float64)
-        coefficients = self.artifact.logistic
+        coefficients = self.model.logistic
         if coefficients is not None:
             scores = TomorrowLogisticScores(coefficients, matrix)
         elif self.network is not None:
-            transforms = self.artifact.tcn
+            transforms = self.model.tcn
             assert transforms is not None
             means, scales = np.asarray(transforms.means), np.asarray(transforms.scales)
             scores = self.network.predict((matrix - means) / scales)
         else:
             assert self.booster is not None
             scores = TomorrowTreeScores(self.booster, matrix)
-        calibration = self.artifact.calibration_evidence
+        calibration = self.model.calibration_evidence
         logits = calibration.intercept + calibration.slope * scores
         if logits.shape != (len(rows),):
             raise ValueError("tomorrow_prediction_invalid")
         finite = np.isfinite(logits)
         if np.all(finite):
             return tuple(float(value) for value in np.exp(-np.logaddexp(0.0, -logits)))
-        if self.artifact.profile != "v1":
+        if self.model.profile != "v1":
             raise ValueError("tomorrow_prediction_invalid")
         # Preserve the original indices. Infinite logits cannot stand in for 0% or 100%.
         probabilities: list[float | None] = [None] * len(rows)
@@ -186,24 +186,24 @@ class LoadedTomorrowProbabilityModel:
         return tuple(probabilities)
 
 
-def _document(artifact: TomorrowProbabilityArtifact) -> dict[str, object]:
-    logistic = artifact.logistic
-    tcn = artifact.tcn
-    diagnostic = artifact.diagnostic
+def _document(model: TomorrowProbabilityModel) -> dict[str, object]:
+    logistic = model.logistic
+    tcn = model.tcn
+    diagnostic = model.diagnostic
     return {
-        "profile": artifact.profile,
-        "algorithm": artifact.algorithm,
-        "target": artifact.target.identity,
-        "features": TomorrowFeatureNames(artifact.profile),
-        "history_snapshot_hash": artifact.history_snapshot_hash,
-        "trained_at": artifact.trained_at.isoformat(),
-        "source_cutoff": artifact.source_cutoff.isoformat(),
-        "calibration_evidence": EncodeProbabilityCalibration(artifact.calibration_evidence),
-        "training_contract_hash": artifact.training_contract_hash,
-        "fit_settings_hash": artifact.fit_settings_hash,
-        "fitting_dates": tuple(day.isoformat() for day in artifact.fitting_dates),
-        "early_stopping_dates": tuple(day.isoformat() for day in artifact.early_stopping_dates),
-        "calibration_dates": tuple(day.isoformat() for day in artifact.calibration_dates),
+        "profile": model.profile,
+        "algorithm": model.algorithm,
+        "target": model.target.identity,
+        "features": TomorrowFeatureNames(model.profile),
+        "history_snapshot_hash": model.history_snapshot_hash,
+        "trained_at": model.trained_at.isoformat(),
+        "source_cutoff": model.source_cutoff.isoformat(),
+        "calibration_evidence": EncodeProbabilityCalibration(model.calibration_evidence),
+        "training_contract_hash": model.training_contract_hash,
+        "fit_settings_hash": model.fit_settings_hash,
+        "fitting_dates": tuple(day.isoformat() for day in model.fitting_dates),
+        "early_stopping_dates": tuple(day.isoformat() for day in model.early_stopping_dates),
+        "calibration_dates": tuple(day.isoformat() for day in model.calibration_dates),
         "diagnostic": {
             "model_identity": diagnostic.model_identity,
             "fitting_dates": tuple(day.isoformat() for day in diagnostic.fitting_dates),
@@ -219,7 +219,7 @@ def _document(artifact: TomorrowProbabilityArtifact) -> dict[str, object]:
             "intercept": logistic.intercept, "weights": logistic.weights,
             "means": logistic.means, "scales": logistic.scales,
         },
-        "lightgbm": artifact.lightgbm,
+        "lightgbm": model.lightgbm,
         "tcn": None if tcn is None else {
             "means": tcn.means, "scales": tcn.scales,
             "network": {
@@ -228,7 +228,7 @@ def _document(artifact: TomorrowProbabilityArtifact) -> dict[str, object]:
                 "dropout": tcn.dropout, "weights": tuple(asdict(tensor) for tensor in tcn.tensors),
             },
         },
-        "calibration": artifact.calibration_evidence.weights,
+        "calibration": model.calibration_evidence.weights,
     }
 
 
@@ -236,19 +236,19 @@ def TomorrowProbabilityModelPath(model_root: Path, profile: ScoringProfileId) ->
     return model_root / profile / Strategy.TOMORROW.value / "model.json"
 
 
-def PublishTomorrowProbabilityModel(model_root: Path, artifact: TomorrowProbabilityArtifact) -> str:
-    document = _document(artifact)
+def PublishTomorrowProbabilityModel(model_root: Path, model: TomorrowProbabilityModel) -> str:
+    document = _document(model)
     identity = ContentHash(document)
     model_text = json.dumps({key: document[key] for key in _MODEL_FIELDS}, ensure_ascii=True, allow_nan=False)
     metadata = {"identity": identity, **{key: document[key] for key in _METADATA_FIELDS}}
     metadata_text = json.dumps(metadata, ensure_ascii=True, allow_nan=False)
     if len(model_text) > _MAX_MODEL_BYTES or len(metadata_text) > _MAX_METADATA_BYTES:
         raise ValueError("tomorrow_probability_artifact_too_large")
-    if artifact.lightgbm is not None:
-        _load_tree(artifact.lightgbm, artifact.profile)
-    if artifact.tcn is not None:
+    if model.lightgbm is not None:
+        _load_tree(model.lightgbm, model.profile)
+    if model.tcn is not None:
         _decode_tcn(json.loads(model_text)["tcn"])
-    PublishStrategyModelFiles(model_root / artifact.profile, Strategy.TOMORROW, model_text, metadata_text)
+    PublishStrategyModelFiles(model_root / model.profile, Strategy.TOMORROW, model_text, metadata_text)
     return identity
 
 
@@ -281,7 +281,7 @@ def LoadTomorrowProbabilityModel(
         or (linear is not None and (not isinstance(linear, dict) or set(linear) != {"intercept", "weights", "means", "scales"}))
     ):
         raise ValueError("tomorrow_probability_artifact_invalid")
-    artifact = TomorrowProbabilityArtifact(
+    model = TomorrowProbabilityModel(
         profile, target, snapshot, training_identity, _dates(source["fitting_dates"]), _dates(source["calibration_dates"]),
         evidence,
         logistic=None if linear is None else LogisticTomorrowModel(
@@ -295,14 +295,14 @@ def LoadTomorrowProbabilityModel(
     )
     windows = TomorrowWindows(settings)
     if (
-        len(artifact.fitting_dates) != windows.fitting
-        or len(artifact.diagnostic.calibration_dates) != windows.calibration
-        or len(artifact.diagnostic.assessment_dates) != windows.assessment
+        len(model.fitting_dates) != windows.fitting
+        or len(model.diagnostic.calibration_dates) != windows.calibration
+        or len(model.diagnostic.assessment_dates) != windows.assessment
     ):
         raise ValueError("tomorrow_probability_artifact_date_windows_invalid")
     return LoadedTomorrowProbabilityModel(
-        identity, artifact, None if tree is None else _load_tree(tree, profile),
-        None if artifact.tcn is None else LoadTomorrowNetwork(artifact.tcn),
+        identity, model, None if tree is None else _load_tree(tree, profile),
+        None if model.tcn is None else LoadTomorrowNetwork(model.tcn),
     )
 
 
@@ -506,7 +506,7 @@ __all__ = [
     "RecoverTomorrowProbabilityModel",
     "ReadTomorrowPublicationIdentity",
     "PublishTomorrowProbabilityModel",
-    "TomorrowProbabilityArtifact",
+    "TomorrowProbabilityModel",
     "TomorrowProbabilityModelPath",
     "TomorrowTrainingContractMismatch",
     "TomorrowTrainingContract",

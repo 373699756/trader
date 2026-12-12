@@ -21,7 +21,7 @@ def _batch():
     return PreregisterHistoricalLabels(metadata)
 
 
-def test_historical_label_artifact_evidence_round_trips_idempotently(tmp_path) -> None:
+def test_historical_label_evidence_round_trips_idempotently(tmp_path) -> None:
     batch = _batch()
     evidence = HistoricalLabelEvidenceIndex(tmp_path)
 
@@ -30,7 +30,7 @@ def test_historical_label_artifact_evidence_round_trips_idempotently(tmp_path) -
     assert evidence.verify().content_hash == batch.content_hash
 
 
-def test_historical_label_artifact_evidence_rejects_conflicts_and_tampering(tmp_path) -> None:
+def test_historical_label_evidence_rejects_conflicts_and_tampering(tmp_path) -> None:
     batch = _batch()
     evidence = HistoricalLabelEvidenceIndex(tmp_path)
     evidence.write(batch)

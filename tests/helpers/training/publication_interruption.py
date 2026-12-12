@@ -4,9 +4,9 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.helpers.training.tomorrow_probability import TomorrowV3ArtifactFixture
+from tests.helpers.training.tomorrow_probability import TomorrowV3ModelFixture
 from trader.training.infra.model_bundles import profile_publication
-from trader.training.infra.tomorrow.artifact import PublishTomorrowProbabilityModel
+from trader.training.infra.tomorrow.probability_model import PublishTomorrowProbabilityModel
 
 
 def InterruptTomorrowPublication(model_root: str, project_root: str) -> None:
@@ -18,4 +18,4 @@ def InterruptTomorrowPublication(model_root: str, project_root: str) -> None:
             os._exit(79)
 
     with patch.object(profile_publication.os, "replace", stop_after_rename):
-        PublishTomorrowProbabilityModel(Path(model_root), TomorrowV3ArtifactFixture(Path(project_root)))
+        PublishTomorrowProbabilityModel(Path(model_root), TomorrowV3ModelFixture(Path(project_root)))

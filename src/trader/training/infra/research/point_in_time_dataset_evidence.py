@@ -81,8 +81,8 @@ class PointInTimeDatasetEvidenceIndex:
     def verify(self) -> PointInTimeDatasetReport:
         try:
             root = _read_object(self._root / "point-in-time-dataset.json")
-            artifact_hash = _pop_string(root, "artifact_hash")
-            if CanonicalResearchHash(root) != artifact_hash:
+            dataset_hash = _pop_string(root, "artifact_hash")
+            if CanonicalResearchHash(root) != dataset_hash:
                 raise ValueError("point-in-time dataset root hash mismatch")
             day_entries = root.pop("days")
             if not isinstance(day_entries, list) or not all(isinstance(item, dict) for item in day_entries):

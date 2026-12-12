@@ -45,7 +45,7 @@ def test_explicit_v1_build_is_lazy_authorized_and_binds_complete_published_histo
     )
 
 
-def test_v1_cli_and_diagnostics_require_its_own_model_artifacts(tmp_path: Path) -> None:
+def test_v1_cli_and_diagnostics_require_its_own_d25_model(tmp_path: Path) -> None:
     parser = CliParser()
     assert parser.parse_args(["train", "v1"]).profiles == ("v1",)
     assert parser.parse_args(["train", "v1,v5"]).profiles == ("v1", "v5")

@@ -63,7 +63,7 @@ def test_v5_sequence_prediction_and_missing_input_closes_admission(application_f
 
 
 def test_v5_missing_optional_runtime_is_classified_without_loading_other_models(tmp_path, monkeypatch):
-    monkeypatch.setattr("trader.training.infra.d25.artifact.find_spec", lambda _name: None)
+    monkeypatch.setattr("trader.training.infra.d25.probability_model.find_spec", lambda _name: None)
     with pytest.raises(ScoringModelsUnavailableError) as error:
         LoadProductionD25Profile(tmp_path, "v5", PredictionTarget(Strategy.D25, 100))
     assert error.value.reason == "dependency_missing"

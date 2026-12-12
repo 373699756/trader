@@ -72,7 +72,7 @@ def _read_measurement(path: Path) -> dict[str, object]:
 
 
 def Run(action_identity: str, arguments: list[str]) -> ToolOutcome:
-    """Require an explicit new measurement artifact; preserve CLI failure and cancellation."""
+    """Write a new measurement report and preserve CLI failure and cancellation."""
     if action_identity != "company-live-sync":
         raise ValueError("unknown_company_live_sync_action")
     parser = argparse.ArgumentParser(

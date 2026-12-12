@@ -194,9 +194,9 @@ def test_current_and_events_keep_equal_tomorrow_thresholds_in_independent_profil
                     ("prediction_target", target.identity),
                     ("scoring_profile", profile),
                     ("score_scale", WEIGHTED_EVIDENCE_SCORE_SCALE if profile == "v1" else TOMORROW_PROBABILITY_SCORE_SCALE),
-                    ("score_model", "artifact"),
-                    ("score_model_id", "artifact"),
-                    ("score_contract_hash", "artifact"),
+                    ("score_model", "fixture_model"),
+                    ("score_model_id", "fixture_model"),
+                    ("score_contract_hash", "b" * 64),
                 ),
             )
             assert index.publish(current, expected_version=None).accepted

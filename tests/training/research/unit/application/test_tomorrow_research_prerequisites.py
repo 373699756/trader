@@ -22,7 +22,7 @@ class _MetadataPort:
         )
 
 
-def test_label_readiness_prerequisite_blocks_on_tomorrow_h1_metadata_without_sealing_artifacts() -> None:
+def test_label_readiness_prerequisite_blocks_on_tomorrow_h1_metadata_without_sealing_evidence() -> None:
     prerequisite = TomorrowLabelReadinessInspector(
         HistoricalLabelPreregistrationService(_MetadataPort(ready=False))
     ).inspect()

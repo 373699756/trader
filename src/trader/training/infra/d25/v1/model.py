@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from trader.recommendation.application.ports.loaded_profile import ModelInput
-from trader.training.infra.d25.artifact_values import D25ArtifactNumber, D25ArtifactObject, D25ArtifactVector
+from trader.training.infra.d25.model_fields import ParseD25ModelNumber, ParseD25ModelFields, ParseD25ModelVector
 from trader.training.infra.logistic_fitting import FitBinaryLogistic
 
 ALGORITHM = "l2_logistic"
@@ -35,11 +35,11 @@ def FitD25Logistic(
 
 
 def DecodeD25Logistic(value: object, width: int) -> D25LogisticModel:
-    raw = D25ArtifactObject(value, {"means", "scales", "intercept", "weights"})
-    means, scales = D25ArtifactVector(raw["means"], width), D25ArtifactVector(raw["scales"], width)
+    raw = ParseD25ModelFields(value, {"means", "scales", "intercept", "weights"})
+    means, scales = ParseD25ModelVector(raw["means"], width), ParseD25ModelVector(raw["scales"], width)
     if min(scales) <= 0:
         raise ValueError("d25_probability_transform_invalid")
-    return D25LogisticModel(means, scales, D25ArtifactNumber(raw["intercept"]), D25ArtifactVector(raw["weights"], width))
+    return D25LogisticModel(means, scales, ParseD25ModelNumber(raw["intercept"]), ParseD25ModelVector(raw["weights"], width))
 
 
 def LoadD25LogisticScorer(model: D25LogisticModel) -> Callable[[Sequence[ModelInput]], np.ndarray]:

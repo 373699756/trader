@@ -26,15 +26,15 @@ class TomorrowHistoricalEvidenceIndex:
     def seal(
         self,
         report: TomorrowHistoricalReport,
-        model_artifact: TomorrowHistoricalModelSnapshot | None,
+        model: TomorrowHistoricalModelSnapshot | None,
     ) -> str:
         if report.research_spec_hash != TOMORROW_HISTORICAL_SPEC.content_hash:
             raise ValueError("Tomorrow historical report spec binding is invalid")
-        expected_model_hash = model_artifact.content_hash if model_artifact is not None else None
+        expected_model_hash = model.content_hash if model is not None else None
         if report.model_artifact_hash != expected_model_hash:
             raise ValueError("Tomorrow historical report model binding is invalid")
-        if model_artifact is not None:
-            self._seal_value(self._model_path(), model_artifact, model_artifact.content_hash)
+        if model is not None:
+            self._seal_value(self._model_path(), model, model.content_hash)
         return self._seal_value(self._report_path(), report, report.content_hash)
 
     def read_report_payload(self) -> dict[str, object] | None:

@@ -10,12 +10,12 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.tomorrow_probability import TomorrowDiagnosticAssessment
 from trader.training.domain.probability_calibration import ProbabilityCalibration
-from trader.training.infra.tomorrow.artifact import TomorrowProbabilityArtifact, TomorrowFeatureNames
+from trader.training.infra.tomorrow.probability_model import TomorrowProbabilityModel, TomorrowFeatureNames
 from trader.training.infra.tomorrow.dates import PRODUCTION_CALIBRATION_DAYS, TomorrowWindows
 from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
 
 
-def TomorrowV3ArtifactFixture(project_root: Path) -> TomorrowProbabilityArtifact:
+def TomorrowV3ModelFixture(project_root: Path) -> TomorrowProbabilityModel:
     settings = LoadTomorrowFitSettings(project_root, "v3")
     windows = TomorrowWindows(settings)
     days = tuple(date(2022, 1, 1) + timedelta(days=i) for i in range(windows.fitting + windows.reserve))
@@ -35,7 +35,7 @@ def TomorrowV3ArtifactFixture(project_root: Path) -> TomorrowProbabilityArtifact
         num_boost_round=1,
     )
     calibration = ProbabilityCalibration("fitted", 1.0, 0., 1.0, 2, 1, 0.5, False)
-    return TomorrowProbabilityArtifact(
+    return TomorrowProbabilityModel(
         "v3", PredictionTarget(Strategy.TOMORROW, 500), "a" * 64, settings.identity,
         days[production_fit_end - windows.fitting:production_fit_end], days[-PRODUCTION_CALIBRATION_DAYS:],
         calibration, None, tree.model_to_string(),

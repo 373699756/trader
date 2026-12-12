@@ -125,8 +125,8 @@ class TomorrowResearchEvidenceGraph:
         object.__setattr__(self, "artifacts", evidence_refs)
         object.__setattr__(self, "content_hash", CanonicalResearchHash(self))
 
-    def extend(self, artifacts: tuple[TomorrowResearchEvidenceRef, ...]) -> TomorrowResearchEvidenceGraph:
-        return TomorrowResearchEvidenceGraph((*self.artifacts, *artifacts))
+    def extend(self, references: tuple[TomorrowResearchEvidenceRef, ...]) -> TomorrowResearchEvidenceGraph:
+        return TomorrowResearchEvidenceGraph((*self.artifacts, *references))
 
 
 @dataclass(frozen=True)
@@ -291,8 +291,8 @@ def ProductionReadinessAudit(
     )
 
 
-def _evidence(graph: TomorrowResearchEvidenceGraph, artifact_id: str) -> TomorrowResearchEvidenceRef | None:
-    return next((item for item in graph.artifacts if item.artifact_id == artifact_id), None)
+def _evidence(graph: TomorrowResearchEvidenceGraph, evidence_id: str) -> TomorrowResearchEvidenceRef | None:
+    return next((item for item in graph.artifacts if item.artifact_id == evidence_id), None)
 
 
 def _stage_has_negative_terminal(graph: TomorrowResearchEvidenceGraph, stage: TomorrowResearchStage) -> bool:

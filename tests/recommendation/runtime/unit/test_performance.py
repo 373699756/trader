@@ -59,7 +59,7 @@ def test_replay_identity_binds_each_loaded_tomorrow_and_d25_model(monkeypatch) -
         return {"identity": identity, "profile_results": performance._project_profile_loads(prepared.profiles)}
 
     monkeypatch.setattr(performance, "LoadProductionD25Profile", bind_d25)
-    monkeypatch.setattr("trader.training.infra.tomorrow.artifact.LoadTomorrowProbabilityModel", load_tomorrow)
+    monkeypatch.setattr("trader.training.infra.tomorrow.probability_model.LoadTomorrowProbabilityModel", load_tomorrow)
     monkeypatch.setattr(performance, "BuildPerformanceFixtures", lambda *_args, **_options: ((), (), (1,)))
     monkeypatch.setattr(performance, "_continuous_report", report_preparation)
     first = performance.Run(config, scoring_profile=",".join(profiles), replay_ticks=1)

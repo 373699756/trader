@@ -32,8 +32,8 @@ from trader.recommendation.infra.market_data.published_references import Publish
 from trader.recommendation.infra.normalization.features import FeatureBuilder
 from trader.recommendation.infra.policy_settings import BuildRecommendationPolicy
 from trader.recommendation.infra.scoring.profile_factory import BuildProfileScoring
-from trader.training.infra.d25.artifact import LoadD25ScoringProfile
-from trader.training.infra.tomorrow.artifact import LoadTomorrowProbabilityModel
+from trader.training.infra.d25.probability_model import LoadD25ScoringProfile
+from trader.training.infra.tomorrow.probability_model import LoadTomorrowProbabilityModel
 from trader.training.infra.training_settings import LoadD25TrainingSettings
 
 

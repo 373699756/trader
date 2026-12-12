@@ -5,12 +5,12 @@ from dataclasses import replace
 
 import pytest
 
-from tests.helpers.training.profiles.v3.profile import D25_TARGET, TreeArtifactFixture, _publish_profile
+from tests.helpers.training.profiles.v3.profile import D25_TARGET, TreeModelFixture, _publish_profile
 from trader.recommendation.application.ports.loaded_profile import ModelInput
 from trader.recommendation.domain.publication.models import Strategy
-from trader.training.infra.d25.artifact import (
+from trader.training.infra.d25.probability_model import (
     D25ProbabilityModelInvalidError, D25ProbabilityModelMissingError,
-    LoadD25ScoringProfile, PublishD25Probability, ReadD25ProbabilityArtifact,
+    LoadD25ScoringProfile, PublishD25Probability, ReadD25ProbabilityModel,
 )
 from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
@@ -20,14 +20,14 @@ from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 def test_one_published_model_drives_probability_and_optional_raw_rank(tmp_path, profile):
     _publish_profile(tmp_path, profile)
     loaded = LoadD25ScoringProfile(tmp_path, profile.profile_id, D25_TARGET)
-    artifact = ReadD25ProbabilityArtifact(loaded)
-    assert artifact == TreeArtifactFixture(profile)
+    model = ReadD25ProbabilityModel(loaded)
+    assert model == TreeModelFixture(profile)
     assert tuple(loaded.heads) == (Strategy.D25,)
     predictor = loaded.heads[Strategy.D25].predictor
     assert predictor.model_hash == loaded.publications[0].model_hash == loaded.publications[0].probability_hash
     assert predictor.model_id == profile.heads[0].model_id
-    industry = artifact.binding.industry_snapshot.members[0].reference.industry_id
-    inputs = tuple(ModelInput(f"{code:06d}", (float(code % 17),) * len(artifact.features), industry)
+    industry = model.binding.industry_snapshot.members[0].reference.industry_id
+    inputs = tuple(ModelInput(f"{code:06d}", (float(code % 17),) * len(model.features), industry)
                    for code in reversed(range(600000, 600258)))
     predictions = predictor.predict(inputs)
     assert tuple(row.code for row in predictions) == tuple(row.code for row in inputs)
@@ -52,8 +52,8 @@ def test_missing_or_tampered_file_invalidates_the_strategy(tmp_path, profile, na
 
 
 def test_publication_validates_tree_objective_industry_and_dates_before_replacing_a_model(tmp_path):
-    model = TreeArtifactFixture(V3_D25_PROFILE)
-    other = TreeArtifactFixture(V2_D25_PROFILE)
+    model = TreeModelFixture(V3_D25_PROFILE)
+    other = TreeModelFixture(V2_D25_PROFILE)
     identity = PublishD25Probability(tmp_path, model)
     for invalid in (
         replace(model, features=other.features),

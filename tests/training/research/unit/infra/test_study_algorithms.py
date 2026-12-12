@@ -341,7 +341,7 @@ def test_kronos_requires_verified_frozen_local_evidence_before_invoking_the_enco
     fit, early, prediction = (_matrix(day, sequence=True, blind=day == 30) for day in (10, 20, 30))
     for candidate, code in (
         (None, "artifact_missing"),
-        (replace(model, artifact_digest="b" * 64), "artifact_untrusted"),
+        (replace(model, encoder_sha256="b" * 64), "artifact_untrusted"),
         (replace(model, last_pretraining_day=None), "cutoff_unverified"),
         (replace(model, last_pretraining_day=10), "cutoff_unverified"),
         (replace(model, evidence=True), "resources_unverified"),

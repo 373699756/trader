@@ -16,9 +16,9 @@ from trader.training.application.training_progress import (
     TrainingProgress, TrainingProgressState, TrainingFitCounts, TrainingFitDetail,
 )
 from trader.training.domain.production_diagnostic_dates import ProductionDiagnosticDatePlan
-from trader.training.infra.d25.artifact import (
+from trader.training.infra.d25.probability_model import (
     D25Model,
-    D25ProbabilityArtifact,
+    D25ProbabilityModel,
     D25ProbabilityBinding,
 )
 from trader.training.infra.d25.calibration import (
@@ -50,7 +50,7 @@ def FitD25Probability(
     *,
     progress: Callable[[TrainingProgress], None] | None = None,
     clock: Callable[[], datetime] = UtcNow,
-) -> D25ProbabilityArtifact:
+) -> D25ProbabilityModel:
     if request.profile == "v3":
         return FitV3D25Probability(samples, request, check, progress=progress, clock=clock)
     minimum_rows = request.parameters.minimum_industry_training_rows
@@ -144,7 +144,7 @@ def FitD25Probability(
         validation_dates=request.split.validation_dates, scored_dates=validation_dates, sample_rows=sample_rows,
         labeled_rows=labeled_rows, training_rows=training_rows, training_positive_rows=training_positive_rows,
     )
-    return D25ProbabilityArtifact(
+    return D25ProbabilityModel(
         request.profile, request.binding, request.contract.feature_manifest.names,
         tuple(sorted(fitted_dates)), tuple(sorted(calibration_dates)),
         calibration, tuple(models), assessment, InShanghaiTime(clock()),

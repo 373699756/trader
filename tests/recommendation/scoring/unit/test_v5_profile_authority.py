@@ -19,7 +19,7 @@ def _scoring(profile_id, loaded):
 
 @pytest.mark.parametrize("profile_id", ("v1", "v2", "v3", "v5"))
 @pytest.mark.parametrize("authority", (True, False))
-def test_loaded_target_authority_matches_artifact_admission(profile_id, authority):
+def test_loaded_target_authority_matches_model_admission(profile_id, authority):
     profile = _profile(profile_id)
     head = profile.heads[Strategy.D25]
     head = replace(head, evidence=replace(head.evidence, production_authority=authority))

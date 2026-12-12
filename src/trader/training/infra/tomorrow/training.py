@@ -64,11 +64,11 @@ from trader.training.infra.memory_admission import TrainingMemoryRequestExceedsB
 from trader.training.infra.fitting_settings import LightGBMFittingParameters
 from trader.training.infra.ranking import DailyBinaryRankRows
 from trader.training.infra.tcn.settings import TcnFittingParameters
-from trader.training.infra.tomorrow.artifact import (
+from trader.training.infra.tomorrow.probability_model import (
     LoadTomorrowProbabilityModel,
     PublishTomorrowProbabilityModel,
     RecoverTomorrowProbabilityModel,
-    TomorrowProbabilityArtifact,
+    TomorrowProbabilityModel,
     TomorrowFeatureNames,
 )
 from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings, TomorrowFitSettings
@@ -248,13 +248,13 @@ def TrainTomorrowProbability(
             current = LoadTomorrowProbabilityModel(model_root, profile, target, project_root=project_root)
         except (OSError, RuntimeError, ValueError):
             current = None
-        if current is not None and current.artifact.history_snapshot_hash == history.snapshot_hash:
+        if current is not None and current.model.history_snapshot_hash == history.snapshot_hash:
             result = TomorrowProbabilityTrainingResult(
-                history.snapshot_hash, current.identity, current.artifact.algorithm, diagnostic=current.artifact.diagnostic,
-                fitting_dates=current.artifact.fitting_dates, early_stopping_dates=current.artifact.early_stopping_dates,
-                calibration_dates=current.artifact.calibration_dates, reused=True,
-                calibration_evidence=current.artifact.calibration_evidence,
-                trained_at=current.artifact.trained_at, source_cutoff=current.artifact.source_cutoff,
+                history.snapshot_hash, current.identity, current.model.algorithm, diagnostic=current.model.diagnostic,
+                fitting_dates=current.model.fitting_dates, early_stopping_dates=current.model.early_stopping_dates,
+                calibration_dates=current.model.calibration_dates, reused=True,
+                calibration_evidence=current.model.calibration_evidence,
+                trained_at=current.model.trained_at, source_cutoff=current.model.source_cutoff,
             )
             results[profile] = TomorrowProbabilityProfileResult(target, profile, result)
             reporter.stage("training_preparation", "completed")
@@ -740,7 +740,7 @@ def _train(
     fitted_dates = signal_dates[slice(*production.fitting)]
     calibrated_dates = signal_dates[slice(*production.calibration)]
     early_dates = signal_dates[slice(*production.early)]
-    artifact = TomorrowProbabilityArtifact(
+    model = TomorrowProbabilityModel(
         request.profile, request.target, snapshot_hash, request.settings.identity, fitted_dates, calibrated_dates,
         calibration, fitted.logistic, fitted.tree, fitted.tcn,
         fit_settings_hash=request.settings.fitting_identity,
@@ -749,12 +749,12 @@ def _train(
     )
     check()
     progress.stage("artifact_publish", "started")
-    identity = PublishTomorrowProbabilityModel(model_root, artifact)
+    identity = PublishTomorrowProbabilityModel(model_root, model)
     progress.stage("artifact_publish", "completed")
     return TomorrowProbabilityTrainingResult(
-        snapshot_hash, identity, artifact.algorithm,
+        snapshot_hash, identity, model.algorithm,
         diagnostic=diagnostic, fitting_dates=fitted_dates, calibration_dates=calibrated_dates, early_stopping_dates=early_dates,
-        calibration_evidence=calibration, trained_at=artifact.trained_at, source_cutoff=artifact.source_cutoff,
+        calibration_evidence=calibration, trained_at=model.trained_at, source_cutoff=model.source_cutoff,
     )
 
 

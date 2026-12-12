@@ -127,7 +127,7 @@ def test_p2_screen_fits_the_only_candidate_once_and_evaluates_the_frozen_validat
     assert execution.report.metrics.candidate_severe_loss_rate == 0.0
     assert execution.report.metrics.baseline_severe_loss_rate == 1.0
     assert execution.report.production_authority is False
-    assert execution.model_artifact is not None
+    assert execution.model is not None
 
 
 def test_p2_screen_rejects_incomplete_h0_before_training_and_does_not_try_an_alternative() -> None:
@@ -140,7 +140,7 @@ def test_p2_screen_rejects_incomplete_h0_before_training_and_does_not_try_an_alt
     assert trainer.calls == 0
     assert execution.report.status == "historical_rejected"
     assert execution.report.failure_reasons == ("score_h0_archive_coverage_incomplete",)
-    assert execution.model_artifact is None
+    assert execution.model is None
 
 
 def test_p2_screen_records_a_legal_empty_portfolio_as_a_gate_rejection() -> None:

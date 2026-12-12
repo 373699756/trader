@@ -14,10 +14,10 @@ from trader.training.application.tomorrow_research_orchestrator import (
 )
 
 
-def _ref(artifact_id: str, hash_char: str, *, artifact_kind: str | None = None) -> TomorrowResearchEvidenceRef:
+def _ref(evidence_id: str, hash_char: str, *, kind: str | None = None) -> TomorrowResearchEvidenceRef:
     return TomorrowResearchEvidenceRef(
-        artifact_id=artifact_id,
-        artifact_kind=artifact_kind or artifact_id,
+        artifact_id=evidence_id,
+        artifact_kind=kind or evidence_id,
         content_hash=hash_char * 64,
     )
 
@@ -26,7 +26,7 @@ def _resource_handoff() -> TomorrowResearchStageHandoff:
     return TomorrowResearchStageHandoff(
         stage="resource_probe",
         parent_graph_hash=None,
-        artifacts=(_ref("resource_probe_report", "a", artifact_kind="resource_probe"),),
+        artifacts=(_ref("resource_probe_report", "a", kind="resource_probe"),),
         resource_probe=TomorrowResearchResourceProbe(100, 120, 2, 1024, 40.0, 8.0),
     )
 
@@ -62,7 +62,7 @@ def _ready_prerequisite() -> FixedPrerequisite:
     return FixedPrerequisite(TomorrowResearchPrerequisiteStatus("ready", "f" * 64, ()))
 
 
-def test_missing_upstream_artifacts_block_without_mutating_research_state() -> None:
+def test_missing_upstream_evidence_blocks_without_mutating_research_state() -> None:
     index = MemoryOrchestrationIndex()
 
     result = TomorrowResearchOrchestrator(index, _ready_prerequisite()).advance()

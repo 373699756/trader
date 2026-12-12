@@ -40,11 +40,11 @@ from trader.training.domain.training_due import (
     TrainingDueState,
 )
 from trader.training.infra.d25.contracts import StandardD25Profile
-from trader.training.infra.d25.artifact import ReadD25Metadata
+from trader.training.infra.d25.probability_model import ReadD25Metadata
 from trader.training.infra.history.training_maintenance_index import TrainingMaintenanceError, TrainingMaintenanceIndex
 from trader.training.infra.model_bundles.contracts import TrainedProfileContract
 from trader.training.infra.model_bundles.profile_publication import ProfilePublicationBusyError
-from trader.training.infra.tomorrow.artifact import ReadTomorrowPublicationIdentity, TomorrowTrainingContract, TomorrowTrainingContractMismatch
+from trader.training.infra.tomorrow.probability_model import ReadTomorrowPublicationIdentity, TomorrowTrainingContract, TomorrowTrainingContractMismatch
 from trader.training.infra.tomorrow.settings import TomorrowFitSettings
 
 

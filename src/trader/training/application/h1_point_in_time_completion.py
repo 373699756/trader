@@ -124,15 +124,15 @@ class H1ResearchCompletion:
         self,
         *,
         parent_graph_hash: str,
-        resource_probe_artifact_hash: str,
+        resource_probe_hash: str,
     ) -> TomorrowResearchStageHandoff:
         _hash(parent_graph_hash, "Tomorrow research parent graph")
-        _hash(resource_probe_artifact_hash, "Tomorrow resource probe")
+        _hash(resource_probe_hash, "Tomorrow resource probe")
         evidence = TomorrowResearchEvidenceRef(
             artifact_id="h1_coverage_audit",
             artifact_kind="h1_research_completion",
             content_hash=self.content_hash,
-            parent_hashes=(resource_probe_artifact_hash,),
+            parent_hashes=(resource_probe_hash,),
             terminal_status="historical_data_insufficient",
             evidence_markers=("capability_audited", "terminal_holdout_not_opened"),
         )

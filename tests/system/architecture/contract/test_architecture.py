@@ -252,7 +252,7 @@ def test_v2_and_v3_profiles_share_one_neutral_trained_head_owner() -> None:
     assert "TomorrowHistoricalModelSnapshot" not in model_port
     assert "ModelPredictorPort" in model_port
     assert "LoadD25ScoringProfile" in factory
-    d25_loader = ReadSourceText(SOURCE_ROOT / "training/infra/d25/artifact.py")
+    d25_loader = ReadSourceText(SOURCE_ROOT / "training/infra/d25/probability_model.py")
     assert "BuildTrainedScoringProfile" not in d25_loader
     assert "D25_MODEL_IDS" in d25_loader
     assert "predicted_excess_return" not in model_port

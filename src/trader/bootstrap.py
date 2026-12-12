@@ -162,7 +162,7 @@ from trader.training.infra.resource_settings import LoadTrainingResourceSettings
 from trader.web import CreateApp
 
 if TYPE_CHECKING:
-    from trader.training.infra.tomorrow.artifact import LoadedTomorrowProbabilityModel
+    from trader.training.infra.tomorrow.probability_model import LoadedTomorrowProbabilityModel
     from trader.training.entrypoints.report_output import TrainingReportOutput
     from trader.training.application.research_commands import ResearchEvidenceCommand, ResearchEvidenceResult
 
@@ -580,7 +580,7 @@ def ExecuteResearchEvidence(
         from trader.training.application.terminal_holdout_execution import ExecuteTerminalHoldout, InspectTerminalHoldout
         from trader.training.infra.research.terminal_holdout_inputs import TerminalHoldoutInputFiles
 
-        parents = command_evidence.TerminalHoldoutParentsReader(command.parent_artifact_dir, command.openings)
+        parents = command_evidence.TerminalHoldoutParentsReader(command.parent_dir, command.openings)
         source = TerminalHoldoutInputFiles(command.evidence_dir, command.openings, cancel_requested=cancel_requested)
         plan = LoadResearchPlan(config_dir, strategy_config_path)
         if command.output_dir is None:
@@ -605,7 +605,7 @@ def ExecuteResearchEvidence(
             return CompleteCapabilityEvidence(
                 probe,
                 SQLiteH1PointInTimeSnapshot(command.runtime_dir, sqlite_policy=sqlite_policy),
-                command_evidence.CapabilityEvidencePublisher(command.artifact_dir),
+                command_evidence.CapabilityEvidencePublisher(command.output_dir),
             ).execute(code=command.code, historical_anchor_date=command.anchor_date)
         if isinstance(command, research_commands.QualificationCommand):
             from trader.download.infra.history_snapshot_inspection import InspectHistorySnapshot
@@ -646,7 +646,7 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
     tomorrow_target = targets.for_profile(profile_id, Strategy.TOMORROW)
     d25_target = targets.for_profile(profile_id, Strategy.D25)
     paths = settings.data_paths
-    from trader.training.infra.tomorrow.artifact import LoadTomorrowProbabilityModel
+    from trader.training.infra.tomorrow.probability_model import LoadTomorrowProbabilityModel
     from trader.training.infra.tomorrow.settings import TomorrowFitSettings
 
     tomorrow_predictor: LoadedTomorrowProbabilityModel | None = None

@@ -138,7 +138,7 @@ def test_parent_historical_insufficiency_returns_typed_report_without_reading_ev
     prerequisite = replace(
         _prerequisite(dataset),
         status="historical_data_insufficient",
-        model_artifact_hash=None,
+        model_hash=None,
         point_in_time_parity=False,
         failure_reasons=("daily_close_proxy_not_point_in_time",),
     )

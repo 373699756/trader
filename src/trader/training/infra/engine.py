@@ -57,8 +57,8 @@ from trader.training.infra.history.history_training_input import (
 )
 from trader.training.infra.implementation_identity import LaneTrainingImplementationIdentity
 from trader.training.infra.execution_options import TrainingExecutionOptions
-from trader.training.infra.d25.artifact import (
-    D25ProbabilityArtifact, D25ProbabilityBinding, ReadD25ProbabilityReceipt, PublishD25Probability, RecoverD25ProbabilityModel,
+from trader.training.infra.d25.probability_model import (
+    D25ProbabilityModel, D25ProbabilityBinding, ReadD25ProbabilityReceipt, PublishD25Probability, RecoverD25ProbabilityModel,
 )
 from trader.training.domain.d25_assessment import D25ProbabilityReceipt
 from trader.training.infra.d25.calibration import D25ProbabilityCalibrationError
@@ -392,7 +392,7 @@ class _ProfileFittingAdapter:
     plan: ProfileTrainingPlan
     samples: SQLiteTrainingSampleIndex
     reservation: TrainingFittingReservation
-    fitted: D25ProbabilityArtifact | None = None
+    fitted: D25ProbabilityModel | None = None
 
     def prepare_head(self, head: PlannedTrainingHead) -> PreparedTrainingHead:
         request = self.owner.request

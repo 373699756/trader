@@ -63,11 +63,11 @@ def _static_bootstrap_models(monkeypatch):
     """Use published D25 fixtures and an in-memory Tomorrow predictor."""
 
     monkeypatch.setattr(
-        "trader.training.infra.tomorrow.artifact.LoadTomorrowProbabilityModel",
+        "trader.training.infra.tomorrow.probability_model.LoadTomorrowProbabilityModel",
         lambda _root, profile, _target, **_kwargs: TomorrowPredictor(profile, "a" * 64),
     )
     monkeypatch.setattr(
-        "trader.training.infra.d25.artifact.LoadD25ScoringProfile",
+        "trader.training.infra.d25.probability_model.LoadD25ScoringProfile",
         lambda root, profile, _target: LoadD25Fixture(root, profile),
     )
 

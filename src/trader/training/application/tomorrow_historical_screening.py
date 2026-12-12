@@ -110,10 +110,10 @@ class TomorrowHistoricalModelFit:
 @dataclass(frozen=True)
 class TomorrowHistoricalExecution:
     report: TomorrowHistoricalReport
-    model_artifact: TomorrowHistoricalModelSnapshot | None
+    model: TomorrowHistoricalModelSnapshot | None
 
     def __post_init__(self) -> None:
-        expected = self.model_artifact.content_hash if self.model_artifact is not None else None
+        expected = self.model.content_hash if self.model is not None else None
         if self.report.model_artifact_hash != expected:
             raise ValueError("Tomorrow historical execution model binding is invalid")
 

@@ -39,7 +39,7 @@ def _batch(tmp_path, *, failure: str = "eastmoney_historical_minute_probe_failed
 
 def test_historical_confirmation_evidence_is_idempotent_and_hash_bound(tmp_path) -> None:
     batch = _batch(tmp_path)
-    evidence = HistoricalConfirmationReportPublication(tmp_path / "artifacts")
+    evidence = HistoricalConfirmationReportPublication(tmp_path / "reports")
 
     index = evidence.write(batch)
 
@@ -48,7 +48,7 @@ def test_historical_confirmation_evidence_is_idempotent_and_hash_bound(tmp_path)
 
     assert evidence.write(batch) == index
 
-    path = tmp_path / "artifacts" / "historical_confirmation_terminal.json"
+    path = tmp_path / "reports" / "historical_confirmation_terminal.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["daily_close_selection_hash"] = "0" * 64
     path.write_text(json.dumps(payload), encoding="utf-8")
@@ -59,7 +59,7 @@ def test_historical_confirmation_evidence_is_idempotent_and_hash_bound(tmp_path)
 def test_historical_confirmation_evidence_rejects_different_batch(tmp_path) -> None:
     first = _batch(tmp_path / "first")
     second = _batch(tmp_path / "second", failure="historical_minute_probe_failed_again")
-    evidence = HistoricalConfirmationReportPublication(tmp_path / "artifacts")
+    evidence = HistoricalConfirmationReportPublication(tmp_path / "reports")
     evidence.write(first)
 
     with pytest.raises(HistoricalConfirmationReportConflictError, match="identity conflict"):

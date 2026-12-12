@@ -10,7 +10,7 @@ from trader.recommendation.application.ports.loaded_profile import LoadedScoring
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.model_publication import ModelPublicationIdentity
-from trader.training.infra.d25.artifact import LoadD25ScoringProfile
+from trader.training.infra.d25.probability_model import LoadD25ScoringProfile
 from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 

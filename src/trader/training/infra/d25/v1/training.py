@@ -35,8 +35,8 @@ from trader.training.domain.v1.training_plan import (
 )
 from trader.training.domain.training_date_coverage import TrainingDateCoverage
 from trader.training.infra.execution_options import BASELINE_EXECUTION_OPTIONS, TrainingExecutionOptions
-from trader.training.infra.d25.artifact import (
-    D25ProbabilityArtifact, D25ProbabilityBinding, ReadD25ProbabilityReceipt, PublishD25Probability, RecoverD25ProbabilityModel,
+from trader.training.infra.d25.probability_model import (
+    D25ProbabilityModel, D25ProbabilityBinding, ReadD25ProbabilityReceipt, PublishD25Probability, RecoverD25ProbabilityModel,
 )
 from trader.training.infra.d25.v1.probability import FitV1D25Probability
 from trader.training.domain.d25_assessment import D25ProbabilityReceipt
@@ -176,7 +176,7 @@ class LearnedRankTrainingAdapter:
 
 @dataclass
 class _LearnedRankFittedModels:
-    d25_probability: D25ProbabilityArtifact | None = None
+    d25_probability: D25ProbabilityModel | None = None
 
 
 @dataclass(frozen=True)

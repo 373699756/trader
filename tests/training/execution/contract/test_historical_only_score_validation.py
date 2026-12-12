@@ -123,8 +123,8 @@ def test_research_and_manual_production_override_remain_explicit() -> None:
     assert "automatic_t1_outcome_settlement" in runtime_sources
     assert "manual_user_override" in runtime_sources
     assert 'loss_probability_status: Literal["not_modeled"] = "not_modeled"' in runtime_sources
-    artifact_hash = "27034e52813f1776e2ed218c1c397f481b244fb852b01be08ddc21249d887da5"
-    assert artifact_hash not in strategy
+    historical_model_hash = "27034e52813f1776e2ed218c1c397f481b244fb852b01be08ddc21249d887da5"
+    assert historical_model_hash not in strategy
 
 
 def test_historical_evidence_does_not_create_a_running_collection_gate() -> None:

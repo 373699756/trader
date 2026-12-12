@@ -69,7 +69,7 @@ def test_h1_research_completion_projects_a_terminal_development_handoff_with_par
 
     handoff = completion.to_development_handoff(
         parent_graph_hash="f" * 64,
-        resource_probe_artifact_hash="e" * 64,
+        resource_probe_hash="e" * 64,
     )
 
     assert handoff.stage == "development_training"

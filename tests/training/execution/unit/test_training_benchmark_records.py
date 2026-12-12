@@ -315,7 +315,7 @@ def test_external_history_and_copied_samples_keep_the_original_evidence_contract
 
 @pytest.mark.parametrize("mutation", (
     "not_passed", "source_writes_bool", "source_files", "source_identity", "guard", "initial_scan",
-    "initial_rows", "initial_reused", "missing_head", "repeat_scan", "repeat_artifact", "repeat_numeric",
+    "initial_rows", "initial_reused", "missing_head", "repeat_scan", "repeat_model", "repeat_numeric",
     "sample_scan", "sample_reused", "sample_numeric", "sample_signature", "hardlink_retained", "resources",
     "sampling_failed", "baseline_candidate", "initial_post_commit_cleanup", "repeat_delivery_issues",
     "repeat_results_mismatch", "repeat_missing_outcome", "sample_shutdown_incomplete", "sample_exit_bool",
@@ -343,7 +343,7 @@ def test_incomplete_or_changed_evidence_never_seals_an_identity(tmp_path: Path, 
         RequireBenchmarkMapping((initial if mutation == "initial_reused" else sample)["profiles"][0])["reused"] = True
     elif mutation == "missing_head":
         RequireBenchmarkMapping(initial["profiles"][0])["heads"].pop()
-    elif mutation == "repeat_artifact":
+    elif mutation == "repeat_model":
         RequireBenchmarkMapping(RequireBenchmarkMapping(repeat["profiles"][0])["heads"][0])["model_hash"] = "f" * 64
     elif mutation in {"repeat_numeric", "sample_numeric"}:
         RequireBenchmarkMapping((repeat if mutation == "repeat_numeric" else sample)["numeric_fingerprints"][0])["model_values_and_metrics_sha256"] = "f" * 64

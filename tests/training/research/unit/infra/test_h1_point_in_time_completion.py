@@ -33,7 +33,7 @@ def _completion(tmp_path):
 
 def test_completion_index_seals_every_terminal_hash_and_rejects_tampering(tmp_path) -> None:
     completion = _completion(tmp_path)
-    evidence = H1ResearchCompletionEvidenceFiles(tmp_path / "artifacts")
+    evidence = H1ResearchCompletionEvidenceFiles(tmp_path / "reports")
 
     index = evidence.write(completion)
 
@@ -44,7 +44,7 @@ def test_completion_index_seals_every_terminal_hash_and_rejects_tampering(tmp_pa
     )
     assert index.daily_close_selection_hash == completion.daily_close_selection.content_hash
     assert evidence.write(completion) == index
-    path = tmp_path / "artifacts" / "h1_research_terminal.json"
+    path = tmp_path / "reports" / "h1_research_terminal.json"
     path.write_text(path.read_text().replace(completion.daily_close_selection.content_hash, "0" * 64), encoding="utf-8")
     with pytest.raises(H1ResearchCompletionEvidenceConflictError, match="schema or hash"):
         evidence.verify()

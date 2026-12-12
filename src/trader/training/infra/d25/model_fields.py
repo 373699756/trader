@@ -1,16 +1,16 @@
-"""Checked primitive values for D25 artifact documents."""
+"""Checked primitive values for D25 model documents."""
 
 import math
 from collections.abc import Mapping
 
 
-def D25ArtifactObject(value: object, keys: set[str]) -> Mapping[str, object]:
+def ParseD25ModelFields(value: object, keys: set[str]) -> Mapping[str, object]:
     if not isinstance(value, dict) or set(value) != keys:
         raise ValueError("d25_probability_artifact_fields_invalid")
     return value
 
 
-def D25ArtifactNumber(value: object) -> float:
+def ParseD25ModelNumber(value: object) -> float:
     if type(value) not in (int, float):
         raise ValueError("d25_probability_number_invalid")
     assert isinstance(value, (int, float))
@@ -23,7 +23,7 @@ def D25ArtifactNumber(value: object) -> float:
     return number
 
 
-def D25ArtifactVector(value: object, count: int) -> tuple[float, ...]:
+def ParseD25ModelVector(value: object, count: int) -> tuple[float, ...]:
     if not isinstance(value, list) or len(value) != count:
         raise ValueError("d25_probability_vector_invalid")
-    return tuple(D25ArtifactNumber(item) for item in value)
+    return tuple(ParseD25ModelNumber(item) for item in value)

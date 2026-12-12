@@ -26,7 +26,7 @@ def MeasureTrainingRun(
     runtime: RuntimeSettings, history: Path, work: Path, profiles: tuple[ScoringProfileId, ...],
     *, industry_snapshot: CurrentIndustrySnapshot, d25_only: bool = False,
 ) -> dict[str, object]:
-    from scripts.training.jobs.training_performance import TrainingArtifactEvidence, TrainingSuccessfulReceipt
+    from scripts.training.jobs.training_performance import TrainingModelEvidence, TrainingSuccessfulReceipt
     from trader.bootstrap import ExecuteSelectedTraining
     from trader.recommendation.domain.publication.models import Strategy
     from trader.training.entrypoints.report_output import TrainingReportOutput
@@ -58,7 +58,7 @@ def MeasureTrainingRun(
     model_evidence, event_values = LoadModelEvidence(runtime, work, profiles, d25_only=d25_only)
     result["artifacts"] = model_evidence
     result["reloaded_heads"] = len(model_evidence)
-    if TrainingArtifactEvidence(result, profiles, d25_only=d25_only) is not None:
+    if TrainingModelEvidence(result, profiles, d25_only=d25_only) is not None:
         result["complete"] = True
         result["numeric_fingerprints"] = BuildModelFingerprints(
             profiles, event_values, d25_only=d25_only,

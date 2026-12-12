@@ -116,7 +116,7 @@ def test_fold_training_rows_exclude_labels_not_mature_before_validation_start() 
     assert all(row.label_maturity_date < split.confirmation_dates[0] for row in confirmation_rows)
 
 
-def _artifact() -> CandidateModelSnapshot:
+def _candidate_model() -> CandidateModelSnapshot:
     return CandidateModelSnapshot(
         model_id="tomorrow_daily_close_candidate_v1",
         candidate_id="ridge_lightgbm_ensemble_with_shrinkage",
@@ -140,8 +140,8 @@ def _artifact() -> CandidateModelSnapshot:
     )
 
 
-def test_candidate_artifact_and_terminal_report_are_tamper_evident_and_non_production() -> None:
-    artifact = _artifact()
+def test_candidate_model_and_terminal_report_are_tamper_evident_and_non_production() -> None:
+    model = _candidate_model()
     metrics = ValidationMetrics(
         evaluated_trade_dates=200,
         evaluated_rows=10_000,
@@ -158,17 +158,17 @@ def test_candidate_artifact_and_terminal_report_are_tamper_evident_and_non_produ
     report = ValidationReport(
         status="historical_daily_close_proxy_validated",
         manifest_hash=_HASH_A,
-        candidate_model_artifact_hash=artifact.content_hash,
+        candidate_model_artifact_hash=model.content_hash,
         metrics=metrics,
         failure_reasons=(),
     )
 
-    assert len(artifact.content_hash) == 64
+    assert len(model.content_hash) == 64
     assert len(report.content_hash) == 64
-    assert artifact.production_authority is False
+    assert model.production_authority is False
     assert report.production_authority is False
     with pytest.raises(ValueError, match="cannot authorize production"):
-        replace(artifact, production_authority=True)
+        replace(model, production_authority=True)
     with pytest.raises(ValueError, match="requires no failure reasons"):
         replace(report, failure_reasons=("unexpected_failure",))
     with pytest.raises(ValueError, match="return and risk gates"):
@@ -177,8 +177,8 @@ def test_candidate_artifact_and_terminal_report_are_tamper_evident_and_non_produ
         replace(report, metrics=replace(metrics, candidate_severe_loss_rate=0.05))
 
 
-def test_candidate_artifact_represents_each_registered_base_model_without_fake_placeholders() -> None:
-    ensemble = _artifact()
+def test_candidate_snapshot_represents_each_registered_base_model_without_fake_placeholders() -> None:
+    ensemble = _candidate_model()
     ridge = replace(
         ensemble,
         candidate_id="ridge",

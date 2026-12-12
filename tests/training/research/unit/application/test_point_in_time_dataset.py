@@ -392,7 +392,7 @@ def test_close_anchor_outcomes_do_not_require_a_post_entry_intraday_window(appli
     )
 
 
-def test_artifact_evidence_round_trips_idempotently_and_rejects_tampering(
+def test_dataset_evidence_round_trips_idempotently_and_rejects_tampering(
     tmp_path,
     application_feature_factory,
 ) -> None:

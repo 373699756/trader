@@ -19,7 +19,7 @@ from trader.recommendation.domain.market.v1.features import CalculateLearnedRank
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.v1.learned_rank import BuildLearnedRankDateSplit
 from trader.training.entrypoints.profile_training import ProjectLearnedRankTrainingResult
-from trader.training.infra.d25.artifact import LoadD25ScoringProfile, PublishD25Probability, ReadD25ProbabilityArtifact
+from trader.training.infra.d25.probability_model import LoadD25ScoringProfile, PublishD25Probability, ReadD25ProbabilityModel
 from trader.training.infra.d25.v1 import training as v1_training
 from trader.training.infra.d25.v1.samples import BuildLearnedRankSamples, LearnedRankMatrixRequest, LearnedRankSampleIndex
 from trader.training.infra.d25.v1.training import InspectV1Training, RunV1Training
@@ -428,7 +428,7 @@ def test_v1_directory_publication_failure_preserves_model_and_foreign_files(tmp_
     model_root = tmp_path / "models"
     shutil.copytree(root, model_root)
     loaded = LoadD25ScoringProfile(model_root, "v1", D25_TARGET)
-    model = ReadD25ProbabilityArtifact(loaded)
+    model = ReadD25ProbabilityModel(loaded)
     previous = loaded.publications
     changed = replace(model, trained_at=model.trained_at + timedelta(minutes=1))
     original_replace = profile_publication.os.replace

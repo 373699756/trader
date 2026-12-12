@@ -62,7 +62,7 @@ def _report() -> TerminalHoldoutReport:
     )
 
 
-def test_terminal_holdout_artifact_evidence_is_idempotent_and_detects_tampering(tmp_path: Path) -> None:
+def test_terminal_holdout_report_is_idempotent_and_detects_tampering(tmp_path: Path) -> None:
     report = _report()
     evidence = TerminalHoldoutReportIndex(tmp_path, strategy="tomorrow")
 
@@ -75,7 +75,7 @@ def test_terminal_holdout_artifact_evidence_is_idempotent_and_detects_tampering(
         evidence.verify()
 
 
-def test_terminal_holdout_artifact_evidence_rejects_different_content(tmp_path: Path) -> None:
+def test_terminal_holdout_report_rejects_different_content(tmp_path: Path) -> None:
     report = _report()
     evidence = TerminalHoldoutReportIndex(tmp_path, strategy="tomorrow")
     evidence.write(report)
@@ -107,7 +107,7 @@ def test_an_unopened_insufficient_report_can_preserve_an_unknown_profile(tmp_pat
     assert evidence.write(report).content_hash == evidence.verify().content_hash == report.content_hash
 
 
-def test_terminal_holdout_artifact_evidence_rejects_strategy_and_schema_mismatch(tmp_path: Path) -> None:
+def test_terminal_holdout_report_rejects_strategy_and_schema_mismatch(tmp_path: Path) -> None:
     report = _report()
     evidence = TerminalHoldoutReportIndex(tmp_path, strategy="d25")
     with pytest.raises(TerminalHoldoutReportConflictError, match="strategy mismatch"):
@@ -122,7 +122,7 @@ def test_terminal_holdout_artifact_evidence_rejects_strategy_and_schema_mismatch
         evidence.verify()
 
 
-def test_cross_strategy_conclusion_artifact_evidence_round_trips_and_detects_conflicts(tmp_path: Path) -> None:
+def test_cross_strategy_conclusion_round_trips_and_detects_conflicts(tmp_path: Path) -> None:
     tomorrow = _report()
     d25 = EvaluateTerminalHoldout(
         TerminalHoldoutEvaluation(

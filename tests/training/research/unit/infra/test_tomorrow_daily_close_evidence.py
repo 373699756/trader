@@ -22,7 +22,7 @@ from trader.training.infra.research.tomorrow_daily_close_evidence import (
 )
 
 
-def _artifact() -> CandidateModelSnapshot:
+def _candidate_model() -> CandidateModelSnapshot:
     return CandidateModelSnapshot(
         model_id="tomorrow_daily_close_candidate_v1",
         candidate_id="ridge_lightgbm_ensemble",
@@ -47,20 +47,20 @@ def _artifact() -> CandidateModelSnapshot:
 
 
 def test_json_codec_round_trips_candidate_model_without_pickle() -> None:
-    artifact = _artifact()
+    model = _candidate_model()
 
-    encoded = TomorrowDailyCloseEvidenceCodec.encode(artifact)
+    encoded = TomorrowDailyCloseEvidenceCodec.encode(model)
     decoded = TomorrowDailyCloseEvidenceCodec.decode_candidate_model(encoded)
 
-    assert decoded == artifact
-    assert decoded.content_hash == artifact.content_hash
+    assert decoded == model
+    assert decoded.content_hash == model.content_hash
     assert "pickle" not in encoded.lower()
 
 
 @pytest.mark.parametrize("base_model_kind", ("ridge", "lightgbm", "ridge_lightgbm_ensemble"))
 def test_json_codec_round_trips_each_base_model_kind_and_shrinkage_contract(base_model_kind: str) -> None:
-    artifact = replace(
-        _artifact(),
+    model = replace(
+        _candidate_model(),
         base_model_kind=base_model_kind,
         ridge_intercept=None if base_model_kind == "lightgbm" else 0.0,
         ridge_coefficients=None if base_model_kind == "lightgbm" else (0.3,),
@@ -70,9 +70,9 @@ def test_json_codec_round_trips_each_base_model_kind_and_shrinkage_contract(base
         stock_residual_corrections=(StockResidualCorrection("600001", 250, 120, 1_000.0, 0.02, 0.002),),
     )
 
-    decoded = TomorrowDailyCloseEvidenceCodec.decode_candidate_model(TomorrowDailyCloseEvidenceCodec.encode(artifact))
+    decoded = TomorrowDailyCloseEvidenceCodec.decode_candidate_model(TomorrowDailyCloseEvidenceCodec.encode(model))
 
-    assert decoded == artifact
+    assert decoded == model
 
 
 def test_json_codec_round_trips_manifest_feature_dataset_and_validation_report() -> None:
@@ -120,13 +120,13 @@ def test_json_codec_round_trips_manifest_feature_dataset_and_validation_report()
 
 
 def test_json_codec_rejects_content_tampering_and_unknown_fields() -> None:
-    payload = json.loads(TomorrowDailyCloseEvidenceCodec.encode(_artifact()))
+    payload = json.loads(TomorrowDailyCloseEvidenceCodec.encode(_candidate_model()))
     payload["ridge_intercept"] = 99.0
 
     with pytest.raises(TomorrowDailyCloseEvidenceError, match="hash"):
         TomorrowDailyCloseEvidenceCodec.decode_candidate_model(json.dumps(payload))
 
-    payload = json.loads(TomorrowDailyCloseEvidenceCodec.encode(_artifact()))
+    payload = json.loads(TomorrowDailyCloseEvidenceCodec.encode(_candidate_model()))
     payload["unexpected"] = True
     payload_without_hash = {key: value for key, value in payload.items() if key != "content_hash"}
     from trader.training.domain.evaluation.research_identity import CanonicalResearchHash

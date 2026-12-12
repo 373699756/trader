@@ -102,7 +102,7 @@ class ScoringModelsUnavailableError(RuntimeError):
 
 
 class ScoringModelsMissingError(ScoringModelsUnavailableError):
-    """The selected profile has no published D25 target artifact."""
+    """The selected profile has no published D25 target model."""
 
     def __init__(self) -> None:
         super().__init__("missing")
@@ -112,7 +112,7 @@ def LoadProductionD25Profile(
     model_root: Path, profile_id: ScoringProfileId, target: PredictionTarget,
 ) -> LoadedScoringProfile:
     """Load the current D25 model and classify expected startup failures."""
-    from trader.training.infra.d25.artifact import (
+    from trader.training.infra.d25.probability_model import (
         D25ProbabilityModelInvalidError,
         D25ProbabilityModelMissingError,
         LoadD25ScoringProfile,

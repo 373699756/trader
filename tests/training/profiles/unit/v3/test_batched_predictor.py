@@ -7,11 +7,11 @@ import pytest
 
 from trader.recommendation.application.ports.loaded_profile import ModelInput
 from trader.training.domain.probability_calibration import ProbabilityCalibration
-from trader.training.infra.d25.artifact import _D25Predictor
+from trader.training.infra.d25.probability_model import _D25Predictor
 
 
 @dataclass(frozen=True)
-class _Artifact:
+class _ProbabilityModel:
     profile: str
     features: tuple[str, ...] = ("qfq_return_3d",)
     calibration: ProbabilityCalibration = ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 40, 20, 0.5, False)
@@ -26,7 +26,7 @@ def test_batch_prediction_preserves_input_order_and_calibrates_the_same_raw_scor
         return np.array([row.alpha_features[0] for row in rows])
 
     models = {"": model} if profile == "v3" else {"bank": model, "energy": model}
-    predictor = _D25Predictor(_Artifact(profile), "a" * 64, models)
+    predictor = _D25Predictor(_ProbabilityModel(profile), "a" * 64, models)
     inputs = tuple(
         ModelInput(f"{index:06d}", (float(index - 2),), "bank" if index % 2 == 0 else "energy")
         for index in range(513)
@@ -46,7 +46,7 @@ def test_invalid_batches_fail_before_native_prediction(profile, failure):
     def unexpected(rows):
         raise AssertionError("invalid batch reached inference")
 
-    predictor = _D25Predictor(_Artifact(profile), "a" * 64, {"" if profile == "v3" else "bank": unexpected})
+    predictor = _D25Predictor(_ProbabilityModel(profile), "a" * 64, {"" if profile == "v3" else "bank": unexpected})
     first = ModelInput("600000", (1.0,), "bank")
     other = ModelInput(
         "600000" if failure == "duplicate" else "600001",
@@ -58,7 +58,7 @@ def test_invalid_batches_fail_before_native_prediction(profile, failure):
 
 
 def test_v3_nonfinite_scores_do_not_turn_into_extreme_probabilities():
-    predictor = _D25Predictor(_Artifact("v3"), "a" * 64, {"": lambda rows: np.array([np.inf, 0.0, -np.inf])})
+    predictor = _D25Predictor(_ProbabilityModel("v3"), "a" * 64, {"": lambda rows: np.array([np.inf, 0.0, -np.inf])})
     actual = predictor.predict(tuple(ModelInput(f"60000{i}", (1.0,), "bank") for i in range(3)))
     assert tuple(row.rank_raw for row in actual) == (None, 0.0, None)
     assert tuple(row.target_probability for row in actual) == (None, 0.5, None)

@@ -4,12 +4,12 @@ from dataclasses import replace
 from pathlib import Path
 
 from tests.helpers.shared.configuration import RuntimeSettingsFixture
-from tests.helpers.training.tomorrow_probability import TomorrowV3ArtifactFixture
+from tests.helpers.training.tomorrow_probability import TomorrowV3ModelFixture
 from trader.entrypoints.cli import BuildParser
 from trader.infra.settings.data_paths import DataPaths
 from trader.training.application.baseline_identity_audit import BaselineIdentityAuditService
 from trader.training.infra.research.baseline_identity_sources import LoadBaselineIdentityEvidence
-from trader.training.infra.tomorrow.artifact import PublishTomorrowProbabilityModel
+from trader.training.infra.tomorrow.probability_model import PublishTomorrowProbabilityModel
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -27,7 +27,7 @@ def test_baseline_audit_projection_has_no_future_or_production_authority_fields(
     assert "research-baseline-audit" in source
 
 
-def test_baseline_audit_requires_distinct_production_artifacts(tmp_path: Path) -> None:
+def test_baseline_audit_requires_distinct_production_models(tmp_path: Path) -> None:
     runtime = replace(RuntimeSettingsFixture(), data_paths=DataPaths(tmp_path / "data"))
 
     initial = BaselineIdentityAuditService(LoadBaselineIdentityEvidence(runtime)).execute()
@@ -38,7 +38,7 @@ def test_baseline_audit_requires_distinct_production_artifacts(tmp_path: Path) -
         retired = runtime.data_paths.models / profile / "tomorrow" / "model.json"
         retired.parent.mkdir(parents=True)
         retired.write_text("retired model", encoding="utf-8")
-    model = TomorrowV3ArtifactFixture(runtime.project_root)
+    model = TomorrowV3ModelFixture(runtime.project_root)
     identity = PublishTomorrowProbabilityModel(runtime.data_paths.models, model)
 
     result = BaselineIdentityAuditService(LoadBaselineIdentityEvidence(runtime)).execute()

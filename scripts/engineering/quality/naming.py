@@ -106,7 +106,7 @@ def NameIssues(name: str, kind: str) -> tuple[tuple[str, str, str], ...]:
         issues.append(("NAME004", "error", "ambiguous single-letter name"))
     elif len(name) == 1 and name != "_":
         issues.append(("NAME005", "review", "confirm loop-index or mathematical meaning"))
-    if name.strip("_").lower() in VAGUE_NAMES or words & {"manager", "artifacts"}:
+    if name.strip("_").lower() in VAGUE_NAMES or words & {"manager", "artifact", "artifacts"}:
         issues.append(("NAME006", "review", "describe the actual responsibility; no automatic replacement"))
     if name.startswith("__") and name.endswith("__"):
         return tuple(issues)

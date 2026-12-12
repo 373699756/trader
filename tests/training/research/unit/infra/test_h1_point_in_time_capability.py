@@ -71,7 +71,7 @@ def test_free_source_probe_preserves_success_when_another_supplier_fails(tmp_pat
     assert restored.content_hash == report.content_hash
 
 
-def test_capability_artifact_is_immutable_and_tamper_evident(tmp_path) -> None:
+def test_capability_report_is_immutable_and_tamper_evident(tmp_path) -> None:
     report = FreeSourceH1CapabilityProbe(FreeHistorySourceCapability(_Session()), timeout_seconds=3.0).run(
         code="600519", historical_anchor_date=date(2022, 1, 4)
     )

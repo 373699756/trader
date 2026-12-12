@@ -568,7 +568,7 @@ def test_sample_preparation_uses_real_engine_retention_then_normal_refit_clears_
     assert (work / "sample-preparation/samples/v3/complete.json").is_file() is (transfer == "copy")
     assert result["run"]["execution"]["history_scan_passes"] == 0
     assert result["run"]["execution"]["strategy"] == result["preparation"]["execution"]["strategy"] == "d25"
-    assert {artifact["strategy"] for artifact in result["run"]["artifacts"]} == {"d25"}
+    assert {model["strategy"] for model in result["run"]["artifacts"]} == {"d25"}
     assert result["source_cache_unchanged"] and result["target_cache_cleared"]
     assert not (work / "sample-reuse/samples/v3").exists()
     assert result["cache_transfer_method"] == transfer

@@ -1,7 +1,7 @@
-"""Immutable artifact publication must have exactly one implementation.
+"""Immutable file publication must have exactly one implementation.
 
 ``os.link`` is what gives publication its create-or-conflict semantics: a path that
-already exists is never overwritten. Every artifact family must reuse
+already exists is never overwritten. Every immutable file publisher must reuse
 ``trader.infra.serialization.sealing`` so the temporary-file, flush and hard-link mechanics
 stay reviewable in one place.
 """

@@ -346,7 +346,7 @@ class DeepSeekAblationMetrics:
 class RiskCostUncertaintyReport:
     status: RiskCostUncertaintyStatus
     parent_report_hash: str
-    model_artifact_hash: str | None
+    model_hash: str | None
     evidence_hash: str | None
     sample_count: int
     calibration: UncertaintyCalibrationMetrics | None
@@ -390,7 +390,7 @@ def _validate_report_identity(report: RiskCostUncertaintyReport) -> None:
         raise ValueError("risk-cost report status is invalid")
     if _SHA256.fullmatch(report.parent_report_hash) is None:
         raise ValueError("risk-cost report parent hash is invalid")
-    if report.model_artifact_hash is not None and _SHA256.fullmatch(report.model_artifact_hash) is None:
+    if report.model_hash is not None and _SHA256.fullmatch(report.model_hash) is None:
         raise ValueError("risk-cost report model hash is invalid")
     if report.evidence_hash is not None and _SHA256.fullmatch(report.evidence_hash) is None:
         raise ValueError("risk-cost report evidence hash is invalid")
@@ -402,13 +402,13 @@ def _validate_evaluated_report(
 ) -> None:
     if report.sample_count < 1 or report.calibration is None:
         raise ValueError("evaluated risk-cost report is incomplete")
-    if report.research_identity is None or report.research_identity.model_artifact_hash != report.model_artifact_hash:
+    if report.research_identity is None or report.research_identity.model_hash != report.model_hash:
         raise ValueError("evaluated risk-cost report requires bound research identity")
     if report.calibration.sample_count != report.sample_count:
         raise ValueError("evaluated risk-cost calibration count is inconsistent")
     if tuple(item.arm for item in report.ablation) != _ARMS:
         raise ValueError("evaluated risk-cost report is incomplete")
-    if reasons or report.model_artifact_hash is None or report.evidence_hash is None:
+    if reasons or report.model_hash is None or report.evidence_hash is None:
         raise ValueError("evaluated risk-cost report identity is inconsistent")
     if len(report.freezes) != report.sample_count * len(_ARMS):
         raise ValueError("evaluated risk-cost report identity is inconsistent")
@@ -483,19 +483,19 @@ def _validate_blocked_report(
 
 def EvaluateRiskCostUncertainty(
     parent_report_hash: str,
-    model_artifact_hash: str,
+    model_hash: str,
     samples: tuple[RiskCostUncertaintySample, ...],
     *,
     research_identity: RiskCostResearchIdentity,
 ) -> RiskCostUncertaintyReport:
-    if _SHA256.fullmatch(parent_report_hash) is None or _SHA256.fullmatch(model_artifact_hash) is None:
+    if _SHA256.fullmatch(parent_report_hash) is None or _SHA256.fullmatch(model_hash) is None:
         raise ValueError("risk-cost parent identities must be SHA-256")
     ordered = tuple(sorted(samples, key=lambda item: (item.trade_date, item.code)))
     keys = tuple((item.trade_date, item.code) for item in ordered)
     if not ordered or len(keys) != len(set(keys)):
         raise ValueError("risk-cost samples must be non-empty and unique")
-    if research_identity.model_artifact_hash != model_artifact_hash or any(
-        sample.alpha.model_hash != model_artifact_hash
+    if research_identity.model_hash != model_hash or any(
+        sample.alpha.model_hash != model_hash
         or sample.alpha.model_id != research_identity.model_id
         or sample.alpha.profile_id != research_identity.profile_id
         for sample in ordered
@@ -506,7 +506,7 @@ def EvaluateRiskCostUncertainty(
     return RiskCostUncertaintyReport(
         "evaluated",
         parent_report_hash,
-        model_artifact_hash,
+        model_hash,
         _sample_evidence_hash(ordered),
         len(ordered),
         _calibration(ordered),
@@ -519,7 +519,7 @@ def EvaluateRiskCostUncertainty(
 
 def InsufficientRiskCostUncertaintyReport(
     parent_report_hash: str,
-    model_artifact_hash: str | None,
+    model_hash: str | None,
     reasons: tuple[str, ...],
     *,
     rejected: bool = False,
@@ -527,7 +527,7 @@ def InsufficientRiskCostUncertaintyReport(
     return RiskCostUncertaintyReport(
         "historical_rejected" if rejected else "historical_data_insufficient",
         parent_report_hash,
-        model_artifact_hash,
+        model_hash,
         None,
         0,
         None,
@@ -818,7 +818,7 @@ def _content_hash(report: RiskCostUncertaintyReport) -> str:
     payload = {
         "status": report.status,
         "parent_report_hash": report.parent_report_hash,
-        "model_artifact_hash": report.model_artifact_hash,
+        "model_artifact_hash": report.model_hash,
         "research_identity": (
             None
             if report.research_identity is None
@@ -830,7 +830,7 @@ def _content_hash(report: RiskCostUncertaintyReport) -> str:
                 "dates": tuple(item.isoformat() for item in report.research_identity.dates),
                 "profile_id": report.research_identity.profile_id,
                 "model_id": report.research_identity.model_id,
-                "model_artifact_hash": report.research_identity.model_artifact_hash,
+                "model_artifact_hash": report.research_identity.model_hash,
             }
         ),
         "evidence_hash": report.evidence_hash,

@@ -43,7 +43,7 @@ from trader.infra.settings.data_paths import DataPaths
 from trader.infra.disk_probe import DiskProbe
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
-from trader.training.infra.d25.artifact import LoadD25ScoringProfile
+from trader.training.infra.d25.probability_model import LoadD25ScoringProfile
 from trader.training.infra.engine import ProfileTrainingRequest, RunProfileTraining
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.tcn.network import ConfigureTcnRuntime

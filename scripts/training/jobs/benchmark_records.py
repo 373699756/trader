@@ -11,7 +11,7 @@ from pathlib import Path
 from scripts.core.contracts import DiagnosticResult
 from scripts.training.jobs.training_performance import (
     SummarizeTrainingBenchmark,
-    TrainingArtifactEvidence,
+    TrainingModelEvidence,
     TrainingReuseFailures,
     TrainingSampleReuseFailures,
 )
@@ -287,7 +287,7 @@ def _head_values(
         raise ValueError("training_benchmark_profiles_incomplete")
     if any(_mapping(value, "training_benchmark_profile_invalid").get("reused") is not reused for value in profiles):
         raise ValueError("training_benchmark_profile_invalid")
-    evidence = TrainingArtifactEvidence(run, expected, d25_only=d25_only)
+    evidence = TrainingModelEvidence(run, expected, d25_only=d25_only)
     if evidence is None:
         raise ValueError("training_benchmark_heads_incomplete")
     return evidence

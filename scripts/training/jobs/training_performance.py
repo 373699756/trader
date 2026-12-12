@@ -46,7 +46,7 @@ class _CheckoutRound(TypedDict):
 
 
 def TrainingReuseFailures(initial: object, repeat: object, profiles: Sequence[str]) -> tuple[str, ...]:
-    """Check explicit execution and immutable artifact evidence at the JSON boundary."""
+    """Check explicit execution and immutable model evidence at the JSON boundary."""
     if not isinstance(initial, Mapping) or not isinstance(repeat, Mapping):
         return ("reuse_run_missing",)
     failures: list[str] = []
@@ -64,8 +64,8 @@ def TrainingReuseFailures(initial: object, repeat: object, profiles: Sequence[st
         if (not isinstance(selected, (list, tuple)) or not all(isinstance(item, str) for item in selected)
                 or tuple(sorted(selected)) != tuple(sorted(profiles))):
             failures.append("reuse_execution_profiles_mismatch")
-    before = TrainingArtifactEvidence(initial, profiles)
-    after = TrainingArtifactEvidence(repeat, profiles)
+    before = TrainingModelEvidence(initial, profiles)
+    after = TrainingModelEvidence(repeat, profiles)
     if before is None or after is None or before != after:
         failures.append("reuse_artifact_identity_mismatch")
     runs = repeat.get("profiles")
@@ -118,11 +118,11 @@ def TrainingSampleReuseFailures(initial: object, scenario: object, profiles: Seq
     if not isinstance(runs, list):
         failures.append("sample_reuse_profile_results_missing")
     else:
-        before = TrainingArtifactEvidence(initial, profiles)
-        after = TrainingArtifactEvidence(run, selected, d25_only=True)
+        before = TrainingModelEvidence(initial, profiles)
+        after = TrainingModelEvidence(run, selected, d25_only=True)
         if before is None or after is None:
             failures.append("sample_reuse_artifacts_incomplete")
-        elif _artifact_inputs(tuple(row for row in before if row["profile"] in selected and row["strategy"] == "d25")) != _artifact_inputs(after):
+        elif _model_inputs(tuple(row for row in before if row["profile"] in selected and row["strategy"] == "d25")) != _model_inputs(after):
             failures.append("sample_reuse_input_mismatch")
         if not runs or any(not isinstance(item, Mapping) or item.get("reused") is not False for item in runs):
             failures.append("sample_reuse_did_not_refit")
@@ -202,7 +202,7 @@ def TrainingSamplePreparationFailures(
             input_hash, target = item.get("training_input_hash"), item.get("d25_target")
             if (not isinstance(profile, str) or profile not in profiles or profile in seen
                     or item.get("status") != "blocked" or item.get("reused") is not False
-                    or not _artifact_hash(input_hash) or not isinstance(target, Mapping)
+                    or not _is_sha256(input_hash) or not isinstance(target, Mapping)
                     or (input_hash, target) != expected.get(profile)
                     or not isinstance(heads, list) or len(heads) != 1
                     or any(not isinstance(head, Mapping) for head in heads)):
@@ -281,7 +281,7 @@ def TrainingSuccessfulReceipt(outcomes: object, execution: object, profiles: Seq
     return True
 
 
-def _artifact_hash(value: object) -> bool:
+def _is_sha256(value: object) -> bool:
     return isinstance(value, str) and len(value) == 64 and all(char in "0123456789abcdef" for char in value)
 
 
@@ -307,7 +307,7 @@ def _d25_evidence(identity: Mapping[str, object], outcome: Mapping[str, object])
         and _matches_threshold(identity["target"], target.get("threshold_bps"))
         and identity["model_hash"] == identity["probability_model_hash"]
         and event.get("model_hash") == event.get("probability_model_hash") == identity["model_hash"]
-        and event.get("report_hash") == identity["report_hash"] and _artifact_hash(identity["report_hash"])
+        and event.get("report_hash") == identity["report_hash"] and _is_sha256(identity["report_hash"])
     )
 
 
@@ -315,7 +315,7 @@ def _matches_threshold(identity: object, threshold: object) -> bool:
     return isinstance(identity, str) and type(threshold) is int and threshold >= 0 and identity.endswith(f"_{threshold}_bps")
 
 
-def TrainingArtifactEvidence(
+def TrainingModelEvidence(
     value: object, profiles: Sequence[str], *, d25_only: bool = False,
 ) -> tuple[dict[str, str], ...] | None:
     """Validate the native readback against the unique current CLI receipt."""
@@ -347,7 +347,7 @@ def TrainingArtifactEvidence(
         fields = {"profile", "strategy", "input_hash", "target", "model_hash"}
         if strategy == "d25":
             fields.update(("probability_model_hash", "report_hash"))
-        if (set(item) != fields or not _artifact_hash(item["input_hash"]) or not _artifact_hash(item["model_hash"])
+        if (set(item) != fields or not _is_sha256(item["input_hash"]) or not _is_sha256(item["model_hash"])
                 or not _matches_target(strategy, item["target"])):
             return None
         if strategy == "d25":
@@ -361,7 +361,7 @@ def TrainingArtifactEvidence(
                     or not _matches_threshold(item["target"], head.get("threshold_bps"))
                     or type(assessment_rows) is not int or assessment_rows <= 0 or not isinstance(diagnostic, Mapping)
                     or not {"positive_rows", "brier", "daily_close_proxy"} <= diagnostic.keys()
-                    or not _artifact_hash(diagnostic.get("model_identity")) or diagnostic.get("rows") != assessment_rows
+                    or not _is_sha256(diagnostic.get("model_identity")) or diagnostic.get("rows") != assessment_rows
                     or any(head.get(summary) != diagnostic.get(detail) for summary, detail in (
                         ("assessment_positive_rows", "positive_rows"), ("assessment_brier", "brier"),
                         ("assessment_daily_close_proxy", "daily_close_proxy"),
@@ -372,7 +372,7 @@ def TrainingArtifactEvidence(
     return tuple(identities[key] for key in sorted(identities))
 
 
-def _artifact_inputs(identities: Sequence[Mapping[str, str]]) -> tuple[tuple[str, str, str, str], ...]:
+def _model_inputs(identities: Sequence[Mapping[str, str]]) -> tuple[tuple[str, str, str, str], ...]:
     return tuple((row["profile"], row["strategy"], row["input_hash"], row["target"]) for row in identities)
 
 
@@ -517,12 +517,12 @@ def _summarize_single(results: Sequence[DiagnosticResult]) -> dict[str, object]:
                 seconds = _seconds(sample_run.get("seconds")) if isinstance(sample_run, Mapping) else None
                 if seconds is not None:
                     sample_times.append(seconds)
-            artifact_evidence = TrainingArtifactEvidence(initial, expected)
-            if artifact_evidence is None:
+            model_evidence = TrainingModelEvidence(initial, expected)
+            if model_evidence is None:
                 ready = False
                 continue
             peak = max(peak, int(summary.get("process_peak_rss_bytes") or 0))
-            fingerprints.extend(tuple(sorted(row.items())) for row in artifact_evidence)
+            fingerprints.extend(tuple(sorted(row.items())) for row in model_evidence)
         identities.append(tuple(sorted(fingerprints)))
         rounds.append(
             {
@@ -629,7 +629,7 @@ def _repeated_identity(result: DiagnosticResult) -> tuple[object, ...] | None:
     if not isinstance(initial, Mapping):
         return None
     expected = ("v1", "v2", "v3", "v5")
-    identities = TrainingArtifactEvidence(initial, expected)
+    identities = TrainingModelEvidence(initial, expected)
     fingerprints = _fingerprint_values(initial.get("numeric_fingerprints"), expected)
     if identities is None or fingerprints is None:
         return None
@@ -639,7 +639,7 @@ def _repeated_identity(result: DiagnosticResult) -> tuple[object, ...] | None:
     if type(writes) is not int or writes != 0 or summary.get("source_files_unchanged") is not True:
         return None
     # Model/report hashes legitimately include source and CPU-request identities.
-    return summary.get("training_configuration_sha256"), _artifact_inputs(identities), fingerprints
+    return summary.get("training_configuration_sha256"), _model_inputs(identities), fingerprints
 
 
 def _repeated_policy(result: DiagnosticResult) -> str | None:
@@ -729,8 +729,8 @@ def _summarize_checkouts(results: Sequence[DiagnosticResult]) -> dict[str, objec
             initial, repeat = {}, {}
             complete = False
         expected = selected[0].name.rsplit(":", 1)[-1].split(",") if selected else []
-        artifact_evidence = TrainingArtifactEvidence(initial, expected)
-        profiles.append(_artifact_inputs(artifact_evidence) if artifact_evidence is not None else None)
+        model_evidence = TrainingModelEvidence(initial, expected)
+        profiles.append(_model_inputs(model_evidence) if model_evidence is not None else None)
         reuse_failures = TrainingReuseFailures(initial, repeat, expected)
         sample_reuse = summary.get("sample_reuse")
         sample_failures = TrainingSampleReuseFailures(initial, sample_reuse, expected)
@@ -743,8 +743,8 @@ def _summarize_checkouts(results: Sequence[DiagnosticResult]) -> dict[str, objec
             and bool(initial.get("complete"))
             and bool(repeat.get("complete"))
             and bool(summary.get("source_identity_unchanged"))
-            and artifact_evidence is not None
-            and TrainingArtifactEvidence(repeat, expected) is not None
+            and model_evidence is not None
+            and TrainingModelEvidence(repeat, expected) is not None
             and (mode != "candidate" or not reuse_failures)
             and not sample_failures
         )

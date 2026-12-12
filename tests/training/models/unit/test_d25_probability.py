@@ -26,7 +26,7 @@ from trader.training.infra.d25.calibration import (
     AssessD25Probabilities, CalibrateD25Probability, CalibratedD25Probabilities, D25ProbabilityCalibrationError,
 )
 from trader.training.infra.d25.labels import D25HitLabel, VerifiedD25Close
-from trader.training.infra.d25.artifact import (
+from trader.training.infra.d25.probability_model import (
     D25ProbabilityBinding,
     D25ProbabilityModelInvalidError,
     D25ProbabilityModelMissingError,
@@ -370,7 +370,7 @@ def test_d25_models_fit_publish_recover_and_score_only_the_target_event(
                 assert [event.state for event in updates if event.stage == "model_calibration"] == ["started", "failed"]
                 assert not tuple(tmp_path.glob("sample-fit-*"))
                 return
-            artifact = FitD25Probability(samples, request, lambda: None, progress=updates.append)
+            model = FitD25Probability(samples, request, lambda: None, progress=updates.append)
         assert not tuple(tmp_path.glob("sample-fit-*"))
         with pytest.raises(InterruptedError, match="training_cancelled"):
             FitD25Probability(samples, request, cancelled)
@@ -378,20 +378,20 @@ def test_d25_models_fit_publish_recover_and_score_only_the_target_event(
     assert (updates[-1].stage, updates[-1].state) == ("model_calibration", "completed")
     assert any(event.stage == "event_model_fit" and event.completed_units == 1 for event in updates)
     if profile_id == "v3":
-        assert artifact.industry_models[0][0] == ""
-        assert isinstance(artifact.industry_models[0][1], D25TreeModel)
-        assert artifact.fitting_dates == (*split.fitting_dates, *split.early_stopping_dates)
+        assert model.industry_models[0][0] == ""
+        assert isinstance(model.industry_models[0][1], D25TreeModel)
+        assert model.fitting_dates == (*split.fitting_dates, *split.early_stopping_dates)
     if profile_id == "v5":
         assert {event.fit_detail.epoch for event in updates if event.fit_detail and event.fit_detail.phase == "training"} == set(range(1, 11))
     root = tmp_path / "models"
-    assert artifact.calibration.slope == 1.0 and artifact.calibration.method == "fixed_negative"
-    identity = PublishD25Probability(root, artifact)
+    assert model.calibration.slope == 1.0 and model.calibration.method == "fixed_negative"
+    identity = PublishD25Probability(root, model)
     assert len(identity) == 64
     (root / profile_id / "d25").rename(root / (f".{profile_id}.d25.replaced." + "a" * 32))
     RecoverD25ProbabilityModel(root, profile_id)
-    receipt = ReadD25ProbabilityReceipt(root, profile_id, artifact.binding)
-    assert receipt == artifact.receipt(identity) and receipt.model_count == 1
-    assessment = artifact.assessment
+    receipt = ReadD25ProbabilityReceipt(root, profile_id, model.binding)
+    assert receipt == model.receipt(identity) and receipt.model_count == 1
+    assessment = model.assessment
     assert assessment.scored_dates == split.validation_dates and assessment.baseline_brier == 0.25
     expected = len(labels) * len(split.validation_dates)
     assert assessment.scored_rows == expected + (profile_id == "v3")

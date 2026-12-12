@@ -146,7 +146,8 @@ def test_name_categories_and_external_literals() -> None:
     assert Words("HTTPActiveCache") == ("http", "active", "cache")
     assert NameIssues("class", "variable")[0][0] == "NAME001"
     assert any(rule == "NAME003" for rule, _, _ in NameIssues("list", "parameter"))
-    assert any(severity == "review" for _, severity, _ in NameIssues("Artifacts", "class"))
+    for name, kind in (("Artifacts", "class"), ("ModelArtifact", "class"), ("parent_artifact_dir", "attribute")):
+        assert any(rule == "NAME006" and severity == "review" for rule, severity, _ in NameIssues(name, kind))
     source = SourceFile(
         "scripts/example.py", b'from external import Registry\nvalue = {"active": "store"}\n# ActiveStore\n'
     )

@@ -71,7 +71,7 @@ def _bind_repack_publication(monkeypatch, snapshot_hash: str) -> str:
         lambda *_args: SimpleNamespace(publications=(publication.identity,)),
     )
     monkeypatch.setattr(
-        training_evidence_module, "ReadD25ProbabilityArtifact",
+        training_evidence_module, "ReadD25ProbabilityModel",
         lambda _profile: SimpleNamespace(binding=publication.binding, assessment=("assessed",)),
     )
     return publication.binding.input_hash

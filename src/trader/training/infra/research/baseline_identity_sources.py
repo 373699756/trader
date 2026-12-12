@@ -18,7 +18,7 @@ from trader.training.infra.research.tomorrow_historical_evidence import (
     TomorrowHistoricalEvidenceConflictError,
     TomorrowHistoricalEvidenceIndex,
 )
-from trader.training.infra.tomorrow.artifact import LoadTomorrowProbabilityModel, TomorrowProbabilityModelPath
+from trader.training.infra.tomorrow.probability_model import LoadTomorrowProbabilityModel, TomorrowProbabilityModelPath
 
 
 @dataclass(frozen=True)
@@ -121,12 +121,12 @@ def _tomorrow_model_claim(
     identity = SourceHash(source)
     actual: str | None = None
     try:
-        model = LoadTomorrowProbabilityModel(models, profile, target, project_root=runtime.project_root)
+        loaded = LoadTomorrowProbabilityModel(models, profile, target, project_root=runtime.project_root)
     except (OSError, ProfilePublicationBusyError, ValueError):
         actual = "artifact_conflict"
     else:
-        if model is not None:
-            actual, identity = model.artifact.target.identity, model.identity
+        if loaded is not None:
+            actual, identity = loaded.model.target.identity, loaded.identity
     return BaselineIdentityClaim(
         f"tomorrow_probability_{profile}_target_{target.threshold_bps}", target.identity, actual, source, identity,
     )

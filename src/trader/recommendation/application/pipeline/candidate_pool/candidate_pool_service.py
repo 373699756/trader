@@ -2,7 +2,7 @@
 
 The scheduler owns refresh timing, while this module owns the candidate
 qualification contract.  It deliberately returns immutable plans and never
-mutates the market reader, model bundle, or training artifacts.
+mutates the market reader, model bundle, or training outputs.
 """
 
 from __future__ import annotations

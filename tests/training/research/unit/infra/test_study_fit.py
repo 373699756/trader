@@ -150,7 +150,7 @@ def test_untrusted_kronos_never_opens_history_or_invokes_injected_scorer() -> No
         (replace(frozen, last_pretraining_day=None), "kronos_cutoff_unverified"),
         (replace(frozen, last_pretraining_day=65), "kronos_cutoff_unverified"),
         (replace(frozen, evidence=None), "kronos_resources_unverified"),
-        (replace(frozen, artifact_digest="b" * 64), "kronos_artifact_untrusted"),
+        (replace(frozen, encoder_sha256="b" * 64), "kronos_artifact_untrusted"),
     ):
         local = Mock(spec=LocalKronosMini) if encoder is not None else None
         if local is not None:

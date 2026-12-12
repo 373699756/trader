@@ -21,7 +21,7 @@ from trader.training.infra.research.tomorrow_historical_evidence import (
 )
 
 
-def _artifact() -> TomorrowHistoricalModelSnapshot:
+def _model() -> TomorrowHistoricalModelSnapshot:
     return TomorrowHistoricalModelSnapshot(
         candidate_id=TOMORROW_HISTORICAL_CANDIDATE_ID,
         feature_ids=("a", "b"),
@@ -36,7 +36,7 @@ def _artifact() -> TomorrowHistoricalModelSnapshot:
     )
 
 
-def _report(artifact: TomorrowHistoricalModelSnapshot) -> TomorrowHistoricalReport:
+def _report(model: TomorrowHistoricalModelSnapshot) -> TomorrowHistoricalReport:
     metrics = TomorrowHistoricalGateMetrics(
         archive_coverage=0.98,
         training_trade_dates=10,
@@ -66,18 +66,18 @@ def _report(artifact: TomorrowHistoricalModelSnapshot) -> TomorrowHistoricalRepo
         metrics=metrics,
         training_evidence_hash="4" * 64,
         validation_evidence_hash="5" * 64,
-        model_artifact_hash=artifact.content_hash,
+        model_artifact_hash=model.content_hash,
         failure_reasons=("mean_increment_not_positive",),
     )
 
 
 def test_p2_report_and_model_are_idempotent_tamper_evident_and_inspectable(tmp_path) -> None:  # noqa: ANN001
-    artifact = _artifact()
-    report = _report(artifact)
+    model = _model()
+    report = _report(model)
     evidence = TomorrowHistoricalEvidenceIndex(tmp_path)
 
-    assert evidence.seal(report, artifact) == report.content_hash
-    assert evidence.seal(report, artifact) == report.content_hash
+    assert evidence.seal(report, model) == report.content_hash
+    assert evidence.seal(report, model) == report.content_hash
     assert evidence.inspect() == {
         "report_hash": report.content_hash,
         "status": "historical_rejected",
@@ -96,21 +96,21 @@ def test_p2_report_and_model_are_idempotent_tamper_evident_and_inspectable(tmp_p
 
 
 def test_p2_evidence_rejects_a_report_bound_to_another_model(tmp_path) -> None:  # noqa: ANN001
-    artifact = _artifact()
-    report = _report(artifact)
+    model = _model()
+    report = _report(model)
 
     with pytest.raises(ValueError, match="model binding"):
         TomorrowHistoricalEvidenceIndex(tmp_path).seal(
             replace(report, model_artifact_hash="f" * 64),
-            artifact,
+            model,
         )
 
 
 def test_p2_evidence_rejects_a_tampered_bound_model_on_direct_report_replay(tmp_path) -> None:  # noqa: ANN001
-    artifact = _artifact()
-    report = _report(artifact)
+    model = _model()
+    report = _report(model)
     evidence = TomorrowHistoricalEvidenceIndex(tmp_path)
-    evidence.seal(report, artifact)
+    evidence.seal(report, model)
     path = tmp_path / TOMORROW_HISTORICAL_SPEC.research_identity / "model-artifact.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["lightgbm_model"] = "tampered"
