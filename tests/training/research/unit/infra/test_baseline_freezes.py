@@ -1,0 +1,165 @@
+"""Only independent, formal C-group records enter the comparison."""
+
+from dataclasses import replace
+from datetime import date, datetime, timedelta
+
+import pytest
+
+from tests.helpers.recommendation.publication.freeze_identity import SHANGHAI
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.training.research.baseline_freezes import BuildBaselineRecord, WriteBaselineFreeze
+from tests.helpers.training.research.baseline_training import BaselineModelIdentity
+from trader.infra.settings.data_paths import DataPaths
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.recommendation.application.ports.freeze_records import FreezeRecordUnavailableError
+from trader.recommendation.application.ports.outcomes import OutcomeEvidenceConflictError
+from trader.recommendation.domain.market.models import Board
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
+from trader.recommendation.domain.publication.freeze_identity import FreezeModelDiagnostics
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, TOMORROW_PROBABILITY_SCORE_SCALE
+from trader.recommendation.infra.persistence import freeze_records, outcome_evidence_index
+from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
+from trader.training.domain.evaluation.frozen_baseline import BaselineSeat
+from trader.training.domain.model_quality import ModelQuality
+from trader.training.domain.probability_calibration import ProbabilityCalibration
+from trader.training.infra.research.baseline_freezes import BaselineFreezeReader
+
+DAY = date(2026, 8, 17)
+TOMORROW = PredictionTarget(Strategy.TOMORROW, 500)
+D25 = PredictionTarget(Strategy.D25, 100)
+
+
+def _commit(root, profile, record):
+    records = SQLiteFreezeRecords(DataPaths(root).recommendation(profile) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
+    records.initialize()
+    records.commit(record)
+
+
+def test_eight_lanes_read_saved_probabilities_and_mature_outcomes_in_rank_order(tmp_path, monkeypatch):
+    reader = BaselineFreezeReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
+    records = {}
+    for target in (TOMORROW, D25):
+        for profile in SCORING_PROFILE_IDS:
+            probabilities = (0.0, 1.0) if profile == "v1" else (0.745678912, 0.745671234)
+            records[profile, target] = WriteBaselineFreeze(
+                tmp_path, profile, target.strategy, DAY, probabilities=probabilities,
+            )
+
+    def read_only_session(path, options, **kwargs):
+        assert options.read_only and options.journal_mode is None
+        return SQLiteSession(path, options, **kwargs)
+
+    monkeypatch.setattr(freeze_records, "SQLiteSession", read_only_session)
+    monkeypatch.setattr(outcome_evidence_index, "SQLiteSession", read_only_session)
+    for (profile, target), record in records.items():
+        assert reader.dates(profile, target.strategy) == (DAY,)
+        observation = reader.read(profile, target.strategy, target, DAY)
+        day = observation.day
+        assert day is not None and day.complete and observation.reason is None
+        assert day.model_identity == BaselineModelIdentity(profile, target.strategy)
+        assert day.record_version == record.version and day.payload_hash == record.payload_hash
+        assert day.committed_at == record.committed_at and day.quality is None
+        assert (day.model_inputs, day.model_outputs) == (3, 2)
+        assert tuple(item.probability for item in day.seats) == pytest.approx(
+            (0.0, 1.0) if profile == "v1" else (0.745678912, 0.745671234), abs=1e-12,
+        )
+        assert tuple(item.outcome for item in day.seats) == (TargetOutcome.HIT, TargetOutcome.MISS)
+        assert tuple(item.actual_return_pct for item in day.seats) == (target.threshold_bps / 100, -5.0)
+
+
+def test_read_missing_empty_and_partially_settled_days_are_distinct(tmp_path):
+    reader = BaselineFreezeReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
+    assert reader.dates("v3", Strategy.D25) == ()
+    assert reader.read("v3", Strategy.D25, D25, DAY).reason == "freeze_missing"
+    assert not tuple(tmp_path.iterdir())
+    WriteBaselineFreeze(tmp_path, "v3", Strategy.D25, DAY, probabilities=())
+    empty = reader.read("v3", Strategy.D25, D25, DAY).day
+    assert empty is not None and empty.complete and not empty.seats
+    assert not (tmp_path / "research").exists()
+    next_day = DAY + timedelta(days=1)
+    WriteBaselineFreeze(
+        tmp_path, "v3", Strategy.D25, next_day, outcomes=(TargetOutcome.PENDING, TargetOutcome.MISS),
+    )
+    assert reader.dates("v3", Strategy.D25) == (next_day, DAY)
+    partial = reader.read("v3", Strategy.D25, D25, next_day).day
+    assert partial is not None and not partial.complete
+    assert partial.seats == (
+        BaselineSeat(0.75, TargetOutcome.PENDING, None), BaselineSeat(0.25, TargetOutcome.MISS, -5.0),
+    )
+    assert reader.read("v3", Strategy.D25, PredictionTarget(Strategy.D25, 200), next_day).reason == "freeze_target_mismatch"
+
+
+def test_unsettled_seats_keep_frozen_quality_without_creating_evidence(tmp_path):
+    quality = ModelQuality(
+        datetime(2026, 8, 14, 18, tzinfo=SHANGHAI), date(2026, 8, 14), date(2026, 8, 13),
+        ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 200, 40, 0.2, False),
+        date(2026, 7, 17), date(2026, 8, 13), 200, 0.14, 0.16, True,
+    )
+    WriteBaselineFreeze(
+        tmp_path, "v1", Strategy.TOMORROW, DAY, probabilities=(0.0,), outcomes=(TargetOutcome.PENDING,), quality=quality,
+    )
+    day = BaselineFreezeReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).read("v1", Strategy.TOMORROW, TOMORROW, DAY).day
+    assert day is not None and day.quality == quality and day.quality.hits is None
+    assert day.seats == (BaselineSeat(0.0, TargetOutcome.PENDING, None),)
+    assert not (tmp_path / "research").exists()
+
+
+@pytest.mark.parametrize("target", (TOMORROW, D25))
+def test_old_v1_decisions_do_not_gain_the_current_seat_rule(tmp_path, target):
+    original = BuildBaselineRecord("v1", target, DAY, "a" * 64, (0.8,))
+    versions = dict(original.freeze.input_versions)
+    item, = original.freeze.items
+    if target.strategy is Strategy.TOMORROW:
+        versions["score_scale"] = TOMORROW_PROBABILITY_SCORE_SCALE
+        item = replace(item, tomorrow_probability=None, final_score=80.0)
+    else:
+        versions["score_model_id"] = "previous_ranker"
+        versions["score_model"] = "previous_ranker:" + "b" * 64
+        item = replace(
+            item, d25_probability=None, model_diagnostics=FreezeModelDiagnostics(50.0, 2.0, 1.0, 1.0, target_probability=0.8),
+        )
+    old = replace(original.freeze, input_versions=tuple(versions.items()), items=(item,))
+    _commit(tmp_path, "v1", replace(original, freeze=old))
+    reader = BaselineFreezeReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
+    assert reader.read("v1", target.strategy, target, DAY).reason == "freeze_model_mismatch"
+
+
+@pytest.mark.parametrize("case", ("board", "count", "rank", "selection_rank", "nonformal", "wrong_profile"))
+def test_rejects_inconsistent_freezes_without_reranking(tmp_path, case):
+    count = 7 if case == "count" else 6
+    record = BuildBaselineRecord("v2", D25, DAY, "a" * 64, (0.5,) * count)
+    items = list(record.freeze.items)
+    if case == "board":
+        items[-1] = replace(items[-1], board=Board.MAIN)
+    elif case == "rank":
+        items[0] = replace(items[0], final_score=1.0)
+    elif case == "selection_rank":
+        items[0] = replace(items[0], selection_rank=2)
+    profile = "v5" if case == "wrong_profile" else "v2"
+    freeze = replace(record.freeze, items=tuple(items), is_formal=case != "nonformal")
+    _commit(tmp_path, profile, replace(record, freeze=freeze))
+    reader = BaselineFreezeReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
+    expected = {"wrong_profile": "freeze_model_mismatch", "nonformal": "freeze_not_production"}
+    assert reader.read(profile, Strategy.D25, D25, DAY).reason == expected.get(case, "freeze_seats_invalid")
+
+
+@pytest.mark.parametrize("corrupt_outcome", (True, False))
+def test_corrupt_evidence_cannot_be_relabelled_as_pending(tmp_path, corrupt_outcome):
+    WriteBaselineFreeze(tmp_path, "v2", Strategy.D25, DAY)
+    paths = DataPaths(tmp_path)
+    if corrupt_outcome:
+        database = paths.research("v2") / "outcomes.sqlite3"
+        statement = "UPDATE recommendation_outcomes SET record_hash=zeroblob(32)"
+        error = OutcomeEvidenceConflictError
+    else:
+        database = paths.recommendation("v2") / "freeze.sqlite3"
+        statement = "UPDATE freeze_record SET record_hash=zeroblob(32)"
+        error = FreezeRecordUnavailableError
+    with SQLiteSession(database, SQLiteConnectionOptions(), sqlite_policy=SQLitePolicyFixture()) as connection:
+        with SQLiteTransaction(connection, immediate=True):
+            connection.run(statement)
+    reader = BaselineFreezeReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
+    with pytest.raises(error, match="hash mismatch"):
+        reader.read("v2", Strategy.D25, D25, DAY)

@@ -543,8 +543,16 @@ def ExecuteResearchEvidence(
     from trader.training.infra.research_settings import LoadResearchPlan
     from trader.training.infra.research import command_evidence
 
+    if isinstance(command, research_commands.BaselineCommand):
+        from trader.training.application.research_baseline import ExecuteResearchBaseline
+        from trader.training.infra.research.baseline_freezes import BaselineFreezeReader
+        from trader.training.infra.research.baseline_training import ReadBaselineTraining
+
+        targets = LoadPredictionTargets(strategy_config_path)
+        training = ReadBaselineTraining(command.diagnostics, targets) if command.diagnostics is not None else None
+        evidence = BaselineFreezeReader(command.evidence_dir, sqlite_policy=sqlite_policy)
+        return ExecuteResearchBaseline(evidence, targets, training, command.dates, cancel_requested=cancel_requested)
     if isinstance(command, research_commands.CompanyReplayCommand):
-        from trader.recommendation.infra.settings.loading import LoadPredictionTargets
         from trader.training.application.company_replay import ExecuteCompanyReplay
         from trader.training.infra.research.company_replay_evidence import CompanyReplayEvidenceReader
 

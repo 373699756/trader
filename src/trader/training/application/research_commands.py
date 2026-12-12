@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from trader.training.application.capability_completion import CapabilityExecution
     from trader.training.application.company_replay import CompanyReplayReport
     from trader.training.application.cross_strategy_conclusion import CrossStrategyConclusion
+    from trader.training.application.research_baseline import ResearchBaseline
     from trader.training.application.selection_execution import SelectionResearchExecution
     from trader.training.domain.evaluation.historical_industry_facts import HistoricalIndustryDatasetReport
     from trader.training.domain.evaluation.point_in_time_data_qualification import PointInTimeDataQualificationReport
@@ -21,6 +22,7 @@ if TYPE_CHECKING:
         | CrossStrategyConclusion
         | HistoricalIndustryDatasetReport
         | PointInTimeDataQualificationReport
+        | ResearchBaseline
         | SelectionResearchExecution
     )
 
@@ -57,6 +59,13 @@ class HoldoutCommand:
 
 
 @dataclass(frozen=True)
+class BaselineCommand:
+    evidence_dir: Path
+    diagnostics: Path | None
+    dates: tuple[date, ...]
+
+
+@dataclass(frozen=True)
 class SelectionCommand:
     evidence_dir: Path
 
@@ -67,5 +76,6 @@ class CompanyReplayCommand:
 
 
 ResearchEvidenceCommand = (
-    CapabilityCommand | CompanyReplayCommand | QualificationCommand | IndustryAuditCommand | HoldoutCommand | SelectionCommand
+    BaselineCommand | CapabilityCommand | CompanyReplayCommand | QualificationCommand
+    | IndustryAuditCommand | HoldoutCommand | SelectionCommand
 )

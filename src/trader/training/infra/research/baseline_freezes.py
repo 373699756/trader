@@ -1,0 +1,153 @@
+"""Read each profile's saved C-group seats and their published closing outcomes."""
+
+from collections import Counter
+from collections.abc import Mapping
+from datetime import date
+from pathlib import Path
+
+from trader.infra.serialization.fields import IsSha256Text
+from trader.infra.settings.data_paths import DataPaths
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.recommendation.application.ports.outcomes import OutcomeEvidenceConflictError
+from trader.recommendation.domain.market.models import Board
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
+from trader.recommendation.domain.publication.freeze_identity import FreezeItem, VisibleScoredSeats
+from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeSnapshot
+from trader.recommendation.domain.publication.historical_pipeline import HistoricalPipelineStage
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.scoring.profile_identity import (
+    D25_MODEL_IDS,
+    D25ScoreScale,
+    ScoringProfileId,
+    TomorrowScoreScale,
+)
+from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
+from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
+from trader.training.domain.evaluation.frozen_baseline import BASELINE_SEATS, BaselineDay, BaselineObservation, BaselineSeat
+
+
+class BaselineFreezeReader:
+    """Keep old shared Tomorrow and grouped freezes outside the eight independent lanes."""
+
+    def __init__(self, root: Path, *, sqlite_policy: SQLiteIoPolicy) -> None:
+        self._paths = DataPaths(root)
+        self._sqlite_policy = sqlite_policy
+
+    def _records(self, profile: ScoringProfileId, strategy: Strategy) -> SQLiteFreezeRecords:
+        if strategy not in (Strategy.TOMORROW, Strategy.D25):
+            raise ValueError("baseline_strategy_invalid")
+        return SQLiteFreezeRecords(
+            self._paths.recommendation(profile) / "freeze.sqlite3", sqlite_policy=self._sqlite_policy,
+        )
+
+    def dates(self, profile: ScoringProfileId, strategy: Strategy) -> tuple[date, ...]:
+        return self._records(profile, strategy).list_dates(strategy, limit=366)
+
+    def read(
+        self, profile: ScoringProfileId, strategy: Strategy, target: PredictionTarget, trade_date: date,
+    ) -> BaselineObservation:
+        records = self._records(profile, strategy)
+        record = records.load_history(strategy, trade_date)
+        if record is None:
+            return BaselineObservation(None, "freeze_missing")
+        freeze = record.freeze
+        versions = dict(freeze.input_versions)
+        if (
+            freeze.is_formal is not True or freeze.strategy is not strategy or freeze.trade_date != trade_date
+            or len(versions) != len(freeze.input_versions)
+            or versions.get("execution_mode") != "production" or versions.get("production_authority") != "true"
+            or not versions.get("native")
+            or versions.get(f"{strategy.value}_close_evidence") != f"official-close:{versions['native']}"
+        ):
+            return BaselineObservation(None, "freeze_not_production")
+        if target.strategy is not strategy or versions.get("prediction_target") != target.identity:
+            return BaselineObservation(None, "freeze_target_mismatch")
+        identity = _model_identity(versions, profile, strategy)
+        if identity is None:
+            return BaselineObservation(None, "freeze_model_mismatch")
+
+        seats = VisibleScoredSeats(freeze)
+        if len(seats) != len(freeze.items) or not _fixed_seats(seats, profile):
+            return BaselineObservation(None, "freeze_seats_invalid")
+        probabilities = tuple(_probability(item, profile, strategy) for item in seats)
+        if any(value is None for value in probabilities):
+            return BaselineObservation(None, "freeze_probability_invalid")
+
+        index = SQLiteOutcomeEvidenceIndex(
+            self._paths.research(profile), records, sqlite_policy=self._sqlite_policy,
+            tomorrow_database=self._paths.root / "research/tomorrow/outcomes.sqlite3",
+        )
+        outcomes = index.target_outcomes(record.version, strategy, target.identity)
+        by_code = {outcome.code: outcome for outcome in outcomes}
+        if len(by_code) != len(outcomes) or by_code.keys() - {item.code for item in seats}:
+            raise OutcomeEvidenceConflictError("baseline_outcome_seats_mismatch")
+        observations: list[BaselineSeat] = []
+        for item, probability in zip(seats, probabilities, strict=True):
+            assert probability is not None
+            outcome = by_code.get(item.code)
+            observations.append(BaselineSeat(
+                probability,
+                outcome.label if outcome is not None else TargetOutcome.PENDING,
+                outcome.actual_return_pct if outcome is not None else None,
+            ))
+        inputs, outputs = _model_counts(freeze)
+        day = BaselineDay(
+            trade_date, identity, record.version, tuple(observations), inputs, outputs,
+            freeze.model_use.quality if freeze.model_use is not None else None, record.committed_at, record.payload_hash,
+        )
+        return BaselineObservation(day, None)
+
+
+def _model_identity(
+    versions: Mapping[str, str], profile: ScoringProfileId, strategy: Strategy,
+) -> str | None:
+    model = versions.get("score_model", "")
+    model_id = versions.get("score_model_id")
+    contract = versions.get("score_contract_hash")
+    if strategy is Strategy.TOMORROW:
+        if (
+            versions.get("scoring_profile") != profile or versions.get("score_scale") != TomorrowScoreScale(profile)
+            or model_id != model or contract != model
+        ):
+            return None
+        return model if IsSha256Text(model) else None
+    name, _, identity = model.partition(":")
+    if (
+        versions.get("scoring_profile", profile) != profile or versions.get("score_scale") != D25ScoreScale(profile)
+        or model_id != D25_MODEL_IDS[profile] or name != model_id or not IsSha256Text(identity)
+        or not IsSha256Text(contract) or (profile != "v1" and not versions.get("rank_population"))
+    ):
+        return None
+    return identity
+
+
+def _fixed_seats(seats: tuple[FreezeItem, ...], profile: ScoringProfileId) -> bool:
+    boards = Counter(item.board for item in seats)
+    return (
+        len(seats) <= BASELINE_SEATS and Board.UNSUPPORTED not in boards and all(count <= 4 for count in boards.values())
+        and all(item.selection_rank == item.rank for item in seats)
+        and (profile != "v1" or all(item.final_score == item.local_score for item in seats))
+        and seats == tuple(sorted(seats, key=lambda item: (-item.final_score, item.code)))
+    )
+
+
+def _probability(item: FreezeItem, profile: ScoringProfileId, strategy: Strategy) -> float | None:
+    if item.model_diagnostics is not None:
+        return None
+    if strategy is Strategy.D25:
+        return item.d25_probability
+    if profile == "v1":
+        return item.tomorrow_probability
+    return item.final_score / 100.0 if item.target_probability is None else None
+
+
+def _model_counts(freeze: HistoricalFreezeSnapshot) -> tuple[int | None, int | None]:
+    if freeze.pipeline is not None:
+        for stage in freeze.pipeline.stage_snapshots:
+            if stage.stage is HistoricalPipelineStage.MODEL_FILTER:
+                return stage.input_count, stage.output_count
+    return None, None
+
+
+__all__ = ["BaselineFreezeReader"]

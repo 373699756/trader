@@ -14,6 +14,7 @@ from collections.abc import Callable
 from trader.infra.http_contracts import HttpError, HttpTimeout
 
 from trader.training.application.research_commands import (
+    BaselineCommand,
     CapabilityCommand,
     CompanyReplayCommand,
     HoldoutCommand,
@@ -24,6 +25,7 @@ from trader.training.application.research_commands import (
 )
 
 COMMAND_SCHEMAS = {
+    "research-baseline": ("formal_seat_baseline", "execution_failed"),
     "research-h1-capability": ("h1_capability_execution", "probe_failed"),
     "research-data-qualification": ("point_in_time_data_qualification", "probe_failed"),
     "research-industry-audit": ("historical_industry_dataset", "audit_failed"),
@@ -35,6 +37,7 @@ COMMAND_SCHEMAS = {
 
 def AddResearchEvidenceParsers(subparsers: argparse._SubParsersAction) -> None:
     descriptions = (
+        ("research-baseline", "Summarize both strategies across all four profiles from existing evidence only."),
         ("research-h1-capability", "Probe two suppliers and seal fail-closed H1 evidence outside the repository."),
         ("research-data-qualification", "Read archive evidence and probe two suppliers without archive writes."),
         (
@@ -60,7 +63,13 @@ def AddResearchEvidenceParsers(subparsers: argparse._SubParsersAction) -> None:
                 default=8.0,
                 help="per-request timeout in (0,60]; two attempts total, no retries or proxy fallback",
             )
-        if name == "research-h1-capability":
+        if name == "research-baseline":
+            parser.add_argument("--evidence-dir", type=Path, help="absolute data root, defaults to configured data")
+            parser.add_argument("--training-diagnostics", type=Path, help="existing joint train --diagnostics file")
+            parser.add_argument(
+                "--dates", type=date.fromisoformat, nargs="+", help="up to 366 ascending signal dates (YYYY-MM-DD)",
+            )
+        elif name == "research-h1-capability":
             parser.add_argument("--h1-runtime-dir", type=Path, required=True)
             parser.add_argument("--artifact-dir", type=Path, required=True)
         elif name == "research-terminal-holdout":
@@ -96,7 +105,17 @@ def ExternalPath(value: Path, *, project_root: Path, option: str) -> Path:
     return resolved
 
 
-def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path) -> ResearchEvidenceCommand:
+def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_root: Path) -> ResearchEvidenceCommand:
+    if args.command == "research-baseline":
+        root = data_root if args.evidence_dir is None else args.evidence_dir.expanduser()
+        if not root.is_absolute() or args.evidence_dir is not None and not root.is_dir():
+            raise ValueError("baseline evidence must be an absolute data directory")
+        diagnostics = args.training_diagnostics
+        if diagnostics is not None:
+            diagnostics = diagnostics.expanduser()
+            if not diagnostics.is_absolute():
+                raise ValueError("training diagnostics must be an absolute path")
+        return BaselineCommand(root.resolve(), diagnostics, tuple(args.dates or ()))
     if args.command == "research-selection":
         return SelectionCommand(
             ExternalPath(args.evidence_dir, project_root=project_root, option="--evidence-dir")
@@ -148,7 +167,7 @@ def _timeout(value: float) -> float:
 
 
 def RunResearchEvidence(
-    args: argparse.Namespace, *, project_root: Path, config_dir: Path, strategy_config_path: Path,
+    args: argparse.Namespace, *, project_root: Path, data_root: Path, config_dir: Path, strategy_config_path: Path,
     sqlite_policy: SQLiteIoPolicy, cancel_requested: Callable[[], bool],
 ) -> int:
 
@@ -162,14 +181,14 @@ def RunResearchEvidence(
         include_details = args.command == "research-industry-audit" and args.include_details
         if include_details and output is None:
             raise ValueError("--include-details requires an external --output path")
-        command = ParseEvidenceCommand(args, project_root=project_root)
+        command = ParseEvidenceCommand(args, project_root=project_root, data_root=data_root)
         _validate_output_separation(command, output)
         report = ExecuteResearchEvidence(
             command, config_dir=config_dir, strategy_config_path=strategy_config_path,
             sqlite_policy=sqlite_policy, cancel_requested=cancel_requested,
         )
         payload, exit_code = ProjectEvidenceResult(report, include_details=include_details)
-        if args.command in {"research-selection", "research-company-replay"} and output is not None:
+        if args.command in {"research-baseline", "research-selection", "research-company-replay"} and output is not None:
             from trader.training.infra.research.selection_reports import PublishSelectionReport
 
             PublishSelectionReport(output, payload)
@@ -199,6 +218,10 @@ def _validate_output_separation(command: ResearchEvidenceCommand, summary: Path 
             raise ValueError("H1 input and artifact directories must be separate")
     elif isinstance(command, HoldoutCommand):
         roots = (command.parent_artifact_dir, command.evidence_dir, command.output_dir)
+    elif isinstance(command, BaselineCommand):
+        roots = (command.evidence_dir,)
+        if command.diagnostics is not None and summary == command.diagnostics.resolve():
+            raise ValueError("baseline report must be separate from training diagnostics")
     elif isinstance(command, (SelectionCommand, CompanyReplayCommand)):
         roots = (command.evidence_dir,)
     else:
@@ -223,6 +246,7 @@ def _write(payload: dict[str, object], output: Path | None) -> None:
 def _error_code(exc: BaseException, command: str) -> str:
     from trader.training.application.terminal_holdout_execution import ResearchCancelledError, TerminalHoldoutAlreadyOpenedError
     from trader.training.domain.evaluation.research_registration import ResearchNotReadyError
+    from trader.training.infra.research.selection_reports import SelectionReportConflictError
 
     if isinstance(exc, ResearchCancelledError):
         return "research_cancelled"
@@ -245,7 +269,10 @@ def _error_code(exc: BaseException, command: str) -> str:
         "research-company-replay",
     }:
         return "artifact_conflict"
+    if isinstance(exc, SelectionReportConflictError):
+        return "artifact_conflict"
     return {
+        "research-baseline": "invalid_baseline_evidence",
         "research-h1-capability": "invalid_capability_evidence",
         "research-data-qualification": "invalid_qualification_evidence",
         "research-industry-audit": "invalid_industry_evidence",

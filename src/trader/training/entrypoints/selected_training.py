@@ -18,7 +18,7 @@ from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.workers import ManagedWorkerExecutor, WorkerFutureExecutor
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import (
-    SCORING_PROFILE_IDS, TOMORROW_PROBABILITY_SCORE_SCALE, ScoringProfileId, TomorrowScoreScale,
+    SCORING_PROFILE_IDS, TOMORROW_PROBABILITY_SCORE_SCALE, RankingSource, ScoringProfileId, TomorrowScoreScale,
 )
 from trader.training.application.resources import TrainingFanoutSettings, TrainingMemoryAdmission, TrainingSampleSettings
 from trader.training.application.selected_training import SelectedD25IndustryUnavailable, SelectedProfileResult, SelectedTrainingOutcome, SelectedTrainingPort, SelectedTrainingRun, TrainSelectedProfiles, TrainingLocations
@@ -486,7 +486,8 @@ def _finish_command(
 def _project_tomorrow(head: TomorrowProbabilityProfileResult) -> dict[str, object]:
     result = head.result
     diagnostic = result.diagnostic
-    probability_ranking = TomorrowScoreScale(head.profile) == TOMORROW_PROBABILITY_SCORE_SCALE
+    scale = TomorrowScoreScale(head.profile)
+    probability_ranking = scale == TOMORROW_PROBABILITY_SCORE_SCALE
     return {
         "target": head.target.identity,
         "threshold_bps": head.target.threshold_bps,
@@ -501,7 +502,7 @@ def _project_tomorrow(head: TomorrowProbabilityProfileResult) -> dict[str, objec
             EncodeProbabilityCalibration(result.calibration_evidence) if result.calibration_evidence is not None else None
         ),
         "algorithm": result.algorithm,
-        "ranking_source": "target_probability" if probability_ranking else "local_score",
+        "ranking_source": RankingSource(scale),
         "failure": result.failure,
         "window_shortfall": None if result.window_shortfall is None else {
             "partition": result.window_shortfall.partition, "required_days": result.window_shortfall.required_days,

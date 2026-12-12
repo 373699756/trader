@@ -71,6 +71,14 @@ train只使用本地已发布资料，不下载资料，也不是普通启动的
 
 通过 `trader-cli --config /绝对路径/config/runtime.json training-reminder-status` 可查看已保存的训练到期与提醒状态。
 
+在仓库根目录执行以下命令，可只读汇总 Tomorrow 和 D25 四档的正式冻结与结算，不会触发训练。
+
+```bash
+.venv/bin/trader-cli --config "$PWD/config/runtime.json" research-baseline
+```
+
+默认汇总最近最多 366 个冻结日期。可用 `--dates 2026-08-17 2026-08-18` 固定信号日，用 `--training-diagnostics /绝对路径/train-diagnostic.json` 核对已有的四档合训回执。缺回执或结算不齐时仍输出可核实的汇总及缺口，退出码为 1。详见[基线口径](docs/c_评分设计.md#151-建立八个模型头的收益基线)。
+
 每个下载命令都会准备公共参考，只缺某类资料时使用对应命令。train不准备在线参考，不更新历史、在线短窗口或公司资料。
 同一业务的写入受锁保护，冲突会拒绝执行。训练与 `sync history` 共享历史锁，公司资料使用独立的锁。
 

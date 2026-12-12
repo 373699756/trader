@@ -23,6 +23,7 @@ from trader.training.domain.evaluation.constrained_oracle import (
 )
 from trader.training.domain.evaluation.historical import SUPPORTED_RESEARCH_BOARDS, ResearchBoard
 from trader.training.domain.evaluation.point_in_time_dataset import PointInTimeEventFact
+from trader.training.domain.evaluation.probability_errors import MeasureProbabilityErrors
 from trader.training.domain.evaluation.risk_cost_population import RiskCostResearchIdentity
 
 DeepSeekResearchOutcome = Literal["applied", "failed", "late", "budget_exhausted", "abstained"]
@@ -619,6 +620,7 @@ def _calibration(samples: tuple[RiskCostUncertaintySample, ...]) -> UncertaintyC
         if sample.risk.uncertainty.severe_loss_probability is not None
     )
     probability_values = tuple((float(probability), target) for probability, target in probabilities)
+    errors = MeasureProbabilityErrors(probability_values)
     intervals = tuple(sample for sample in samples if sample.risk.uncertainty.prediction_interval is not None)
     interval_hits = tuple(
         sample.risk.uncertainty.prediction_interval.lower_excess_return
@@ -631,10 +633,8 @@ def _calibration(samples: tuple[RiskCostUncertaintySample, ...]) -> UncertaintyC
     return UncertaintyCalibrationMetrics(
         total,
         len(probability_values),
-        fmean((probability - target) ** 2 for probability, target in probability_values)
-        if probability_values
-        else None,
-        _ece(probability_values) if probability_values else None,
+        errors.brier,
+        errors.ece,
         len(probability_values) / total,
         fmean(interval_hits) if interval_hits else None,
         len(intervals) / total,
@@ -644,18 +644,6 @@ def _calibration(samples: tuple[RiskCostUncertaintySample, ...]) -> UncertaintyC
         _coverage(tuple(item.risk.uncertainty.missing_uncertainty for item in samples)),
         _uncertainty_buckets(samples),
     )
-
-
-def _ece(values: tuple[tuple[float, float], ...]) -> float:
-    total = len(values)
-    error = 0.0
-    for bin_index in range(10):
-        lower = bin_index / 10.0
-        upper = (bin_index + 1) / 10.0
-        members = tuple(item for item in values if lower <= item[0] < upper or bin_index == 9 and item[0] == 1.0)
-        if members:
-            error += len(members) / total * abs(fmean(item[0] for item in members) - fmean(item[1] for item in members))
-    return error
 
 
 def _coverage(values: tuple[float | None, ...]) -> float:

@@ -34,6 +34,15 @@ def D25ScoreScale(profile_id: ScoringProfileId) -> str:
     return MODEL_PREDICTION_RANK_SCORE_SCALE
 
 
+def RankingSource(score_scale: str) -> str:
+    return {
+        WEIGHTED_EVIDENCE_SCORE_SCALE: "local_score",
+        TOMORROW_PROBABILITY_SCORE_SCALE: "target_probability",
+        MODEL_PREDICTION_RANK_SCORE_SCALE: "d25_target_probability_percentile",
+        LEARNED_RANK_SCORE_SCALE: "d25_event_lambdarank_raw_percentile",
+    }[score_scale]
+
+
 def ParseScoringProfile(value: str) -> ScoringProfileId:
     if value not in SCORING_PROFILE_IDS:
         raise ValueError("scoring profile must be v1, v2, v3 or v5")
@@ -46,6 +55,7 @@ __all__ = [
     "LEARNED_RANK_SCORE_SCALE",
     "MODEL_PREDICTION_RANK_SCORE_SCALE",
     "MODEL_RANK_SCORE_SCALES",
+    "RankingSource",
     "SCORING_PROFILE_IDS",
     "ScoringProfileId",
     "TOMORROW_PROBABILITY_SCORE_SCALE",

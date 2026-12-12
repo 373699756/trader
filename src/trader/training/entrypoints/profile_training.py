@@ -6,10 +6,8 @@ from __future__ import annotations
 from trader.infra.serialization.canonical import CanonicalValue, ContentHash
 from trader.recommendation.domain.scoring.profile_identity import (
     D25ScoreScale,
-    LEARNED_RANK_SCORE_SCALE,
-    MODEL_PREDICTION_RANK_SCORE_SCALE,
+    RankingSource,
     ScoringProfileId,
-    WEIGHTED_EVIDENCE_SCORE_SCALE,
 )
 from trader.training.application.profile_training import TrainingRunResult
 from trader.training.application.learned_rank_training import V1TrainingResult
@@ -20,14 +18,6 @@ from trader.training.infra.probability_calibration import EncodeProbabilityCalib
 from trader.download.domain.current_industry import CurrentIndustrySnapshot
 from trader.training.domain.training_input_identity import TRAINING_INDUSTRY_POLICY
 from trader.training.entrypoints.report_output import ProjectTrainingError
-
-
-def _ranking_source(profile: ScoringProfileId) -> str:
-    return {
-        WEIGHTED_EVIDENCE_SCORE_SCALE: "local_score",
-        MODEL_PREDICTION_RANK_SCORE_SCALE: "d25_target_probability_percentile",
-        LEARNED_RANK_SCORE_SCALE: "d25_event_lambdarank_raw_percentile",
-    }[D25ScoreScale(profile)]
 
 
 def _probability_assessment(assessment: D25ProbabilityAssessment | None) -> dict[str, object] | None:
@@ -74,7 +64,7 @@ def ProjectProfileTrainingResult(profile: ScoringProfileId, result: TrainingRunR
                 "diagnostic": ProjectTrainingError(head.diagnostic) if head.diagnostic is not None else None,
                 "model_hash": head.model_hash,
                 **_event_evidence(head.probability),
-                "ranking_source": _ranking_source(profile) if head.probability else None,
+                "ranking_source": RankingSource(D25ScoreScale(profile)) if head.probability else None,
                 "probability_calibration_failed": head.probability_calibration_failed,
                 "report_hash": head.report_hash,
                 "training_rows": head.training_rows,
@@ -148,7 +138,7 @@ def ProjectLearnedRankTrainingResult(result: V1TrainingResult) -> dict[str, obje
                 "status": "engineering_ready",
                 "model_hash": result.probability.probability_hash,
                 **_event_evidence(result.probability),
-                "ranking_source": _ranking_source("v1"),
+                "ranking_source": RankingSource(D25ScoreScale("v1")),
                 "report_hash": ContentHash(result.probability.assessment),
                 "training_rows": result.probability.assessment.training_rows,
                 "validation_rows": result.probability.assessment.scored_rows,

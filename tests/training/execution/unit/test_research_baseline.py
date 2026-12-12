@@ -1,0 +1,181 @@
+"""Offline CLI contract for eight independent formal freeze and settlement histories."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from dataclasses import replace
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.training.research.baseline_freezes import WriteBaselineFreeze
+from tests.helpers.training.research.baseline_training import WriteBaselineTraining
+from trader.entrypoints.cli import Main
+from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.infra.settings.loading import LoadPredictionTargets
+from trader.training.application.research_baseline import ExecuteResearchBaseline
+from trader.training.application.terminal_holdout_execution import ResearchCancelledError
+from trader.training.infra.research.baseline_freezes import BaselineFreezeReader
+from trader.training.infra.research.baseline_training import ReadBaselineTraining
+
+_CONFIG = Path(__file__).resolve().parents[4] / "config"
+_ARGUMENTS = ["--config", str(_CONFIG / "runtime.json"), "research-baseline"]
+_DAY = date(2026, 8, 17)
+_LATER = date(2026, 8, 18)
+
+
+@pytest.fixture(scope="module")
+def evidence(tmp_path_factory):
+    root = tmp_path_factory.mktemp("joint-baseline")
+    targets = LoadPredictionTargets(_CONFIG / "strategy.json")
+    diagnostics = WriteBaselineTraining(root / "diagnostics.json", targets)
+    data = root / "data"
+    for model in ReadBaselineTraining(diagnostics, targets).models:
+        WriteBaselineFreeze(data, model.profile, model.strategy, _DAY, quality=model.quality)
+    WriteBaselineFreeze(
+        data, "v1", Strategy.TOMORROW, _LATER,
+        outcomes=(TargetOutcome.HIT, TargetOutcome.PENDING),
+    )
+    WriteBaselineFreeze(data, "v1", Strategy.D25, _LATER, probabilities=())
+    WriteBaselineFreeze(data, "v2", Strategy.D25, _LATER, model_identity="0" * 64)
+    return [*_ARGUMENTS, "--evidence-dir", str(data), "--training-diagnostics", str(diagnostics)]
+
+
+def test_joint_report_uses_only_bound_models_and_the_job_wall_clock(evidence, capsys):
+    assert Main([*evidence, "--dates", _DAY.isoformat()]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "baseline_completed" and not payload["gaps"]
+    assert payload["production_authority"] is payload["terminal_holdout_opened"] is False
+    assert payload["return_validation_passed"] is payload["full_population_parity_proven"] is False
+    assert payload["group"] == "C"
+    assert payload["common_settled_dates"] == payload["dates"] == [_DAY.isoformat()]
+    assert payload["training"]["mode"] == "cold"
+    assert payload["training"]["elapsed_seconds"] == 12.5
+    assert len(payload["profiles"]) == 8
+    assert len({row["evidence_hash"] for row in payload["profiles"]}) == 8
+    for row in payload["profiles"]:
+        assert row["observed"] == row["common_settled"]
+        totals = row["observed"]
+        assert totals["known_hits"] == 1 and totals["empty_seats"] == 4
+        assert totals["fixed_six_hit_rate"] == 1 / 6 and totals["selected_hit_rate"] == 0.5
+        assert totals["model_filter"]["coverage"] == 2 / 3
+        assert totals["realized_returns"]["loss_at_least_5pct_rate"] == 0.5
+        assert totals["realized_returns"]["mean_pct"] == (0 if row["strategy"] == "tomorrow" else -2)
+        assert totals["mature_seat_calibration"] == {"rows": 2, "brier": 0.0625, "ece": 0.25}
+        training = row["training"]
+        validation = training["daily_close_validation"]
+        assert validation["brier"] == 0.14 and validation["baseline_brier"] == 0.16
+        assert (training["production_model_identity"] == validation["model_identity"]) == (row["strategy"] == "d25")
+        if row["profile"] == "v1":
+            assert row["score_scale"] == "weighted_evidence_quality_0_100"
+            assert row["ranking_source"] == "local_score"
+    text = json.dumps(payload)
+    assert "600001" not in text and "record:" not in text and "diagnostics.json" not in text
+
+
+def test_date_union_keeps_missing_days_pending_seats_and_empty_freezes_distinct(evidence, capsys):
+    assert Main(evidence) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["dates"] == [_DAY.isoformat(), _LATER.isoformat()]
+    assert report["common_settled_dates"] == [_DAY.isoformat()]
+    assert report["status"] == "historical_data_insufficient"
+    assert {"formal_freezes_incomplete", "settlements_pending"} <= set(report["gaps"])
+    rows = {(row["profile"], row["strategy"]): row for row in report["profiles"]}
+    tomorrow = rows["v1", "tomorrow"]["observed"]
+    assert tomorrow["fixed_six_hit_rate"] == 1 / 6
+    assert tomorrow["fixed_six_hit_rate_lower"] == 2 / 12
+    assert tomorrow["fixed_six_hit_rate_upper"] == 3 / 12
+    assert tomorrow["pending"] == 1 and tomorrow["mature"] == 3
+    d25 = rows["v1", "d25"]["observed"]
+    assert d25["empty_seats"] == 10 and d25["fixed_six_hit_rate"] == 1 / 12
+    assert rows["v2", "d25"]["excluded_days_by_reason"] == {"training_model_mismatch": 1}
+    missing = rows["v5", "tomorrow"]["observed"]
+    assert missing["missing_days"] == 1 and missing["empty_seats"] == 4
+    assert missing["fixed_six_hit_rate_upper"] == 7 / 12
+    assert all(row["common_settled"]["fixed_six_hit_rate"] == 1 / 6 for row in rows.values())
+
+
+def test_absent_training_report_cannot_claim_a_complete_baseline(evidence, capsys):
+    assert Main([*evidence[:-2], "--dates", _DAY.isoformat()]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["training"] is None and report["gaps"] == ["joint_training_diagnostics_missing"]
+    assert all(row["training"] is None and row["observed"]["known_hits"] == 1 for row in report["profiles"])
+
+
+def test_no_data_does_not_create_runtime_or_treat_no_freezes_as_empty_seats(tmp_path, capsys):
+    shutil.copytree(_CONFIG, tmp_path / "config")
+    assert Main(["--config", str(tmp_path / "config/runtime.json"), "research-baseline"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert "no_evaluation_dates" in report["gaps"]
+    assert len(report["profiles"]) == 8
+    assert all(row["observed"]["fixed_six_hit_rate"] is None for row in report["profiles"])
+    assert {path.name for path in tmp_path.iterdir()} == {"config"}
+
+
+def test_baseline_output_is_external_immutable_and_contains_no_per_stock_file(evidence, tmp_path, capsys):
+    output = tmp_path / "summary.json"
+    command = [*evidence, "--output", str(output)]
+    assert Main([*command, "--dates", _DAY.isoformat()]) == 0
+    original = output.read_bytes()
+    assert Main([*command, "--dates", _DAY.isoformat()]) == 0
+    assert Main(command) == 2
+    assert json.loads(capsys.readouterr().out)["error_code"] == "artifact_conflict"
+    assert output.read_bytes() == original
+    assert list(tmp_path.iterdir()) == [output]
+    for path in (_CONFIG / "strategy.json", Path(evidence[-3]) / "summary.json", Path(evidence[-1])):
+        assert Main([*evidence, "--output", str(path)]) == 2
+        assert json.loads(capsys.readouterr().out)["error_code"] == "invalid_baseline_evidence"
+
+
+def test_baseline_rejects_unordered_or_duplicate_dates_before_observation(evidence, capsys):
+    for first in (_DAY, _LATER):
+        assert Main([*evidence, "--dates", first.isoformat(), _DAY.isoformat()]) == 2
+        assert json.loads(capsys.readouterr().out)["error_code"] == "invalid_baseline_evidence"
+
+
+def test_freeze_before_training_and_missing_requested_date_are_unknown(evidence, tmp_path, capsys):
+    before = date(2026, 8, 14)
+    WriteBaselineFreeze(tmp_path, "v1", Strategy.TOMORROW, before)
+    assert Main([
+        *_ARGUMENTS, "--evidence-dir", str(tmp_path), "--training-diagnostics", evidence[-1],
+        "--dates", before.isoformat(), _DAY.isoformat(),
+    ]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["common_settled_dates"] == []
+    row = report["profiles"][0]
+    assert row["excluded_days_by_reason"] == {"future_training_evidence": 1, "freeze_missing": 1}
+    assert row["observed"]["unknown_seat_rate"] == 1
+    assert row["observed"]["fixed_six_hit_rate"] is None
+    assert row["observed"]["empty_seats"] == 0
+
+
+def test_inconsistent_production_calibration_cannot_be_paired_with_diagnostics(evidence, tmp_path, capsys):
+    targets = LoadPredictionTargets(_CONFIG / "strategy.json")
+    model = ReadBaselineTraining(Path(evidence[-1]), targets).models[0]
+    altered = replace(model.quality.calibration, intercept=0.2)
+    WriteBaselineFreeze(tmp_path, model.profile, model.strategy, _DAY, quality=replace(model.quality, calibration=altered))
+    assert Main([*_ARGUMENTS, "--evidence-dir", str(tmp_path), "--training-diagnostics", evidence[-1]]) == 1
+    row = json.loads(capsys.readouterr().out)["profiles"][0]
+    assert row["excluded_days_by_reason"] == {"training_quality_mismatch": 1}
+
+
+def test_different_targets_cannot_form_a_comparable_baseline(tmp_path):
+    targets = LoadPredictionTargets(_CONFIG / "strategy.json")
+    changed = replace(targets.v1, tomorrow=replace(targets.v1.tomorrow, threshold_bps=200))
+    report = ExecuteResearchBaseline(
+        BaselineFreezeReader(tmp_path, sqlite_policy=SQLitePolicyFixture()),
+        replace(targets, v1=changed), None, (_DAY,), cancel_requested=lambda: False,
+    )
+    assert "profile_targets_differ" in report.gaps
+
+
+def test_cancellation_does_not_open_evidence(tmp_path):
+    with pytest.raises(ResearchCancelledError):
+        ExecuteResearchBaseline(
+            BaselineFreezeReader(tmp_path, sqlite_policy=SQLitePolicyFixture()),
+            LoadPredictionTargets(_CONFIG / "strategy.json"), None, (), cancel_requested=lambda: True,
+        )
