@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1024" viewBox="0 0 1440 1024" role="img" aria-labelledby="title desc">
+  <title id="title">终端留出预检与防重开</title>
+  <desc id="desc">Tomorrow 与 D25 分别核准。两种模式都核对父凭据、既有开启记录和计划日期。预检只输出核验结果。正式执行先固定文件并预约内存，独占写入开启记录后才能读取收益。记录一经持久化，即使后续失败也不得重开。</desc>
+  <defs>
+    <style>
+      text { font-family:'Noto Sans CJK SC','Microsoft YaHei','WenQuanYi Micro Hei',sans-serif; font-size:22px; fill:#3c5469 }
+      .title { font-size:38px; font-weight:700; fill:white }
+      .subtitle { font-size:21px; fill:#d4e3ef }
+      .heading { font-size:27px; font-weight:700; fill:#102c46 }
+      .step { font-size:24px; font-weight:700; fill:#102c46 }
+      .teal { fill:#087f78 }
+      .blue { fill:#2858bc }
+      .amber { fill:#b25a08 }
+      .bold { font-weight:700 }
+      .panel { fill:white; stroke:#d7e2ec; stroke-width:1.5 }
+      .icon { fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+      .route { fill:none; stroke:#91a8bb; stroke-width:2.5; stroke-linecap:round; stroke-linejoin:round }
+    </style>
+    <g id="shield" class="icon">
+      <path d="M12 2 3 5v6c0 5 3 8 9 11 6-3 9-6 9-11V5Z"/>
+      <path d="m8 12 3 3 5-6"/>
+    </g>
+    <g id="search" class="icon">
+      <circle cx="10" cy="10" r="7.5"/><path d="m16 16 6 6M7 10h6M10 7v6"/>
+    </g>
+    <g id="file" class="icon">
+      <path d="M5 2h9l5 5v15H5ZM14 2v6h5M9 12h6M9 16h6"/>
+    </g>
+    <g id="lock" class="icon">
+      <rect x="4" y="10" width="16" height="12" rx="3"/>
+      <path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2"/>
+    </g>
+    <g id="arrow" class="route"><path d="M0 0h32m-8-8 8 8-8 8"/></g>
+  </defs>
+
+  <rect width="1440" height="1024" fill="#f3f6fa"/>
+  <rect width="1440" height="138" fill="#102c46"/>
+  <text x="54" y="60" class="title">终端留出预检与防重开</text>
+  <text x="55" y="104" class="subtitle">Tomorrow 与 D25 分别核准。只有正式执行并写入开启记录，才会消耗获准策略的留出资格。</text>
+  <use href="#shield" transform="translate(1204 46) scale(1.9)" color="#7ddcd1"/>
+  <text x="1386" y="79" text-anchor="end" style="font-size:26px;fill:white;letter-spacing:2px" class="bold">03 / 07</text>
+
+  <!-- Both execution paths perform the same eligibility checks. -->
+  <rect x="46" y="164" width="1348" height="216" rx="22" class="panel"/>
+  <text x="78" y="213" class="heading">两种模式都先核验</text>
+  <path d="M334 204H770" stroke="#d7e2ec" stroke-width="2"/>
+  <rect x="795" y="180" width="568" height="46" rx="23" fill="#fff3e1"/>
+  <g class="icon" color="#b25a08" transform="translate(816 190)">
+    <rect x="2" y="4" width="20" height="18" rx="3"/><path d="M7 2v5M17 2v5M2 10h20M10 14l4 4m0-4-4 4"/>
+  </g>
+  <text x="855" y="211" class="amber bold">同一档位、同一策略，重叠一个交易日即拒绝</text>
+
+  <g transform="translate(78 248)">
+    <text y="22" class="step">01　核对父凭据与候选登记</text>
+    <text y="62">有正式候选才继续核验，</text>
+    <text y="95">否则报告资格不足，不读收益。</text>
+  </g>
+  <use href="#arrow" x="456" y="293"/>
+  <g transform="translate(524 248)">
+    <text y="22" class="step">02　检查登记路径和历史</text>
+    <text y="62">路径不符、记录损坏或缺号，</text>
+    <text y="95">均拒绝开启。</text>
+  </g>
+  <use href="#arrow" x="894" y="293"/>
+  <g transform="translate(960 248)">
+    <text y="22" class="step">03　核对计划与分区元数据</text>
+    <text y="62">留出日期须逐日匹配父计划，</text>
+    <text y="95">并满足日数与隔离要求。</text>
+  </g>
+
+  <path d="M720 380v18H302v16m418-16h414v16" class="route"/>
+  <circle cx="720" cy="398" r="5" fill="#839caf"/>
+  <path d="m295 409 7 10 7-10" fill="#087f78"/>
+  <path d="m1127 409 7 10 7-10" fill="#2858bc"/>
+
+  <!-- The read-only path ends without pinning any outcome files. -->
+  <rect x="46" y="420" width="512" height="562" rx="22" class="panel"/>
+  <path d="M46 442q0-22 22-22h468q22 0 22 22v58H46Z" fill="#ddf3f0"/>
+  <use href="#search" transform="translate(78 442) scale(1.4)" color="#087f78"/>
+  <text x="130" y="470" class="heading teal">只读预检</text>
+  <text x="526" y="469" text-anchor="end" class="teal bold">--preflight</text>
+  <text x="78" y="551" class="step">仅在终端输出核验结果</text>
+  <text x="78" y="591">不打开收益文件，不预约内存，</text>
+  <text x="78" y="625">不写入开启记录。</text>
+  <rect x="76" y="658" width="452" height="154" rx="14" fill="#f2f9f8"/>
+  <path d="M96 709h412M96 760h412" stroke="#cde4e0"/>
+  <text x="98" y="692">两项通过</text>
+  <text x="504" y="692" text-anchor="end" class="teal bold">退出码 0</text>
+  <text x="98" y="743">仅一项通过</text>
+  <text x="504" y="743" text-anchor="end" class="bold">退出码 1</text>
+  <text x="98" y="794">均无资格</text>
+  <text x="504" y="794" text-anchor="end" class="bold">退出码 1</text>
+  <use href="#shield" transform="translate(77 853) scale(1.25)" color="#087f78"/>
+  <text x="122" y="880" class="step teal">留出资格保持不变</text>
+  <text x="78" y="921">预检只验证声明。正式执行时</text>
+  <text x="78" y="954">还要重新核验，收益仍待评价。</text>
+
+  <!-- The opening record is the only irreversible transition. -->
+  <rect x="582" y="420" width="812" height="562" rx="22" class="panel"/>
+  <path d="M582 442q0-22 22-22h768q22 0 22 22v58H582Z" fill="#e4ecff"/>
+  <use href="#file" transform="translate(614 441) scale(1.45)" color="#2858bc"/>
+  <text x="665" y="470" class="heading blue">正式开启</text>
+  <text x="1360" y="469" text-anchor="end" class="blue bold">--output-dir　报告目录</text>
+
+  <path d="M638 548v361" stroke="#aec5f5" stroke-width="3"/>
+  <circle cx="638" cy="549" r="11" fill="#2858bc" stroke="#e4ecff" stroke-width="6"/>
+  <text x="674" y="557" class="step">固定文件并预约内存</text>
+  <text x="674" y="597">只固定获准策略的文件句柄，</text>
+  <text x="674" y="630">复核父凭据、计划和文件状态。</text>
+  <path d="M1054 534v104" stroke="#d7e2ec" stroke-width="2"/>
+  <text x="1081" y="557" class="amber bold">登记前停止</text>
+  <text x="1081" y="597">预约超时、复核失败或</text>
+  <text x="1081" y="630">并发登记冲突，均不读收益。</text>
+
+  <rect x="604" y="660" width="768" height="108" rx="16" fill="#fff3e1" stroke="#e9bd84" stroke-width="1.5"/>
+  <circle cx="638" cy="714" r="24" fill="#b25a08"/>
+  <use href="#lock" transform="translate(625 700) scale(1.1)" color="white"/>
+  <text x="680" y="705" class="step amber">独占写入开启记录</text>
+  <text x="680" y="743" class="amber">按档位追加连续序号，记录获准策略和留出日期。</text>
+  <rect x="1194" y="677" width="154" height="38" rx="19" fill="#b25a08"/>
+  <text x="1271" y="704" text-anchor="middle" style="fill:white" class="bold">不可撤销</text>
+
+  <circle cx="638" cy="815" r="11" fill="#2858bc" stroke="#e4ecff" stroke-width="6"/>
+  <text x="674" y="823" class="step">读取收益并评价</text>
+  <text x="674" y="860">仅读取已登记策略的收益行。</text>
+  <circle cx="638" cy="907" r="11" fill="#2858bc" stroke="#e4ecff" stroke-width="6"/>
+  <text x="674" y="915" class="step">发布报告</text>
+  <text x="674" y="951">两份策略报告和一份联合结论。</text>
+  <path d="M1054 799v156" stroke="#d7e2ec" stroke-width="2"/>
+  <text x="1081" y="823" class="amber bold">登记后失败或取消</text>
+  <text x="1081" y="860">读取、评价或发布失败，</text>
+  <text x="1081" y="893">开启记录仍然有效。</text>
+  <text x="1081" y="939" class="amber bold">换候选或目录也不能重开。</text>
+</svg>

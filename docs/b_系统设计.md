@@ -11,7 +11,11 @@
 | download | 人工 `sync history/company` | 数据源、已提交断点、下载配置 | 可用资料版本、覆盖和失败记录 | 不训练、不评分、不触发 Web 更新用例 |
 | training | 人工 `train` | 固定资料身份、训练配置和涨幅目标 | 所选档位各自的 Tomorrow 和 D25 模型及报告 | 不自动下载，不发布推荐 |
 | recommendation | 本地服务启动 | 已发布资料、模型、实时行情 | 不可变推荐批次和只读状态 | 不补历史、不训练、不日更新 |
-| http_api、web | 浏览器请求和事件订阅 | recommendation/application 只读用例 | JSON 白名单和桌面展示 | 不抓取、评分、访问业务数据库或写业务状态 |
+| http_api、web | 浏览器请求和事件订阅 | recommendation/application 只读用例 | JSON 白名单和桌面展示 | 不抓取、评分或访问业务数据库。第 8.1 节的 PUT、DELETE 仅登记或释放短期历史查看需求 |
+
+![业务数据流。已发布资料分别供训练和荐股读取，短线八组榜单和 Long 快照在桌面分别展示。](diagrams/system.svg)
+
+下载、训练和荐股各有独立入口。图中箭头表示资料流向，代码依赖见[第 2 章](#2-模块与依赖)。
 
 荐股、History 和 Company 都先读取证券名称和 ST 状态。确认当前或曾 ST 及退市按合同排除。unknown 通过 ST 门并保留未核实标记，后续资格独立生效。荐股从已发布本地资料读状态，放行中的未知与业务排除分别计数。
 
@@ -40,7 +44,7 @@
 | `research-data-qualification --offline --history-root /绝对路径/data/history` | 核对每天的证券总体、原始和前复权行情、ST、行业、公司披露及到期标签 | 省略 `--offline` 仍为原有供应商探测，不能同时传开发日期 |
 | `research-heat` | 列出四档双策略 A–F 的过滤统计及资源缺口 | `--fit` 才按每组重新生成特征并拟合、选席、比较 |
 | `research-factors` | 核对生产因子和研究公式，默认筛选 5 日收益、收盘位置、5 日量比和上影线 | `--features` 后按顺序给出因子名，完整清单见输出的 `factors.candidates` |
-| `research-models` | 核对当前八组输入、候选、分区及预算，已有合训回执可用 `--training-diagnostics` 单独列出 | `--profiles v1,v3` 按档选取，`--trials` 使用报告中的 `trial_key`，也可用 `--algorithms`、`--features` 和 `--window` 指定独立对照 |
+| `research-models` | 核对当前八组输入、候选、分区及预算，已有合训回执可用 `--training-diagnostics` 单独列出 | `--profiles v1,v3` 按档选取，`--trials` 使用报告中的 `trial_key`，也可用 `--algorithms`、`--features` 和 `--window` 指定独立对照。仅显式 `--fit` 才拟合，V5 本地 Kronos-mini 的证据要求见 [e 第 8.1 节](e_训练设计.md#81-只读日线研究与隔离拟合) |
 | `research-terminal-holdout --preflight` | 只读父资格与分区元数据，只输出到标准输出 | 同时指定分离的仓库外 `--parent-artifact-dir` 和 `--evidence-dir`，不能传 `--output-dir`，不读样本、不预约、不消耗开启机会 |
 
 前四项可指定 `--evaluation-days` 或升序唯一的 `--dates`，默认取开发区最后 60 日，上限 366 日。过热、因子和模型命令的 `--evidence-dir` 为数据根绝对路径，省略则用配置数据根。过热和模型拟合可用 `--folds` 指定 1 至 12 折。模型命令的 `--confirm-days` 从开发期末尾另留确认日期，仅在 `--fit` 下使用。
@@ -120,13 +124,18 @@ Tomorrow和D25各档的评分能力独立。共享市场切片失败时保留上
 
 ```mermaid
 flowchart TD
-    B[程序启动] --> S[读取股票名单和ST状态]
-    S --> F[先ST过滤 再处理其他资格]
-    F --> P[只为合格股票预加载资料并准备模型]
-    P --> I[全部启用档位初始化完成]
-    I --> R[采集并锁定批次 整轮最多120秒]
-    R --> W[Web一次替换全部短线结果]
-    W --> N{是否请求停止}
+    B[程序启动] --> S{共享证券参考是否就绪}
+    S -->|临时读取失败| T[按第 1 章间隔重试]
+    T --> S
+    S -->|需修复| X[报告未就绪，修复后重启]
+    S -->|是| F[先核 ST 和其他资格，再预载资料及模型]
+    F --> R[启动短线轮次，共用 120 秒上限]
+    R --> I[按报价复核 ST，采集分钟并锁定行情后按组合评分]
+    I --> V{整批能否提交}
+    V -->|共享输入失败、超时或拒绝提交| K[保留上一完整批，回收本轮任务]
+    V -->|能| W[一次发布就绪组合及失败组合的状态]
+    K --> N{是否请求停止}
+    W --> N
     N -->|否| R
     N -->|是| C[禁止新任务 取消并回收在途任务]
     C --> E[报告退出结果或具体失败]
@@ -614,7 +623,14 @@ flowchart TD
 
 ### 8.1 页面展示
 
-空榜解释使用当批保存的评分尺度、动作人数和空榜原因。仅本地分与本地门槛比较，达标概率、模型排名百分位和缺失尺度均不计算分差。D25 当前榜单提供达标概率，V3 同时核验排名原始分。旧冻结保留当时的收益预测及成本证据。
+| 短线组合状态 | 看板展示 | 验收要点 |
+| --- | --- | --- |
+| 已选席 | 实际席数及固定排名 | 关注和回避仍在原席位，最多 6 席 |
+| 合法空榜 | 当批保存的空榜原因、评分尺度和动作人数 | 本轮输入有效且有选席前拒绝证据。仅本地分可与本地门槛比较，达标概率、排名百分位或尺度缺失时不算分差 |
+| 本轮失败，有上次结果 | `retained`、原榜、原时点和本次失败原因 | 不能把保留结果用于本轮冻结 |
+| 本轮失败，无上次结果 | `unavailable` 和失败原因 | 不显示为合法空榜 |
+
+D25 当前榜单提供达标概率，V3 同时核验排名原始分。旧冻结保留当时的收益预测及成本证据。
 
 历史冻结行情按日历所示月份异步预取全部已启用档位的Tomorrow/D25正式席位，股票跨档位／策略／日期去重。独立`HistoryQuotes`拥有月份需求、任务和行情池，不使用Long或盘中候选缓存；只复用供应商解析及HTTP技术primitive。`config/history_quotes.json`为其唯一配置：interval_seconds=60、max_age_seconds=120、timeout_seconds=10、lease_seconds=120、maximum_viewers=32，严格接受当前字段。交易日盘前不抓取，已有报价仅按保留状态展示。交易时段每60秒采集。休市期间刷新和展示按同一来源时点校验，午休和提前停止采集时要求达到相应时段结束点，15:00后须补齐真实当日收盘，非交易日使用前一交易日收盘；有效休市快照不重复采集，缺失／失败按60秒重试。失败保留有效报价与真实来源时间，过期标记retained。
 
@@ -692,14 +708,18 @@ Tomorrow/D25 × V1/V2/V3/V5 八个组合各自保留最多六席。API、SSE、�
 
 ```mermaid
 flowchart TD
-    R[推荐发布完整短线批次及轮次序号] --> A[只读边界生成一个batch事件]
-    A --> W[浏览器校验身份和全部成员]
-    W --> C[一次替换所有短线缓存和页面]
-    C --> E{事件是否连续且连接正常}
-    E -->|是| A
-    E -->|否| H[浏览器请求current完整批次]
-    H --> V[核对序号 丢弃迟到旧响应]
-    V --> W
+    P[用户切换短线档位] --> S[重置游标，递增请求序号，按新档位重连 SSE]
+    S --> D[读取状态，核对所选策略及日期]
+    D -->|当前榜| H[HTTP 读取完整当前批次]
+    D -->|历史日期| F[读取该日正式冻结，缺记录时提示]
+    B[当前连接收到 batch 事件] --> G{批次完整且无组合失败标记}
+    G -->|是| V[逐组合核对交易日、冻结身份和发布序号]
+    G -->|否| H
+    E[当前榜断线重连或游标失效] --> H
+    H --> V
+    V --> C[忽略过旧结果，一次更新可采用的当前榜缓存]
+    C -->|所选档位与策略仍在当前视图| W[更新可见榜单]
+    F -->|选择和日期仍匹配| W
 ```
 
 事件丢失、队列溢出、重连时重新读取完整批次；迟到响应不能覆盖较新事件。名单、分数、报价、原因和诊断同批替换；连接状态、来源年龄、错误提示可以单独更新。桌面验收用稳定版 Chrome、Edge 或 Firefox，检查可读性、操作和数据一致性，不定死分辨率。
@@ -720,7 +740,7 @@ flowchart TD
 
 ### 9.2 一个入口，按三层参数选择功能
 
-公开入口使用 `scripts/tools.py 业务 模块 动作 [选项]`。三个位置参数依次指定要执行的动作。单用 `--list` 列出所有组合，业务或模块后加 `--list` 可以缩小范围。动作后加 `--help` 查看参数。内部 worker 参数仍用 `--` 分隔。
+公开入口使用 `.venv/bin/python3 scripts/tools.py 业务 模块 动作 [选项]`。单用 `--list` 列出所有组合，业务或模块后加 `--list` 可以缩小范围。动作后加 `--help` 查看参数。内部 worker 参数仍用 `--` 分隔。
 
 ```text
 recommendation pipeline latency
@@ -733,7 +753,9 @@ infra disk profile
 engineering packaging install
 ```
 
-`business`选择业务，`module`选择业务内部功能，`action`选择具体动作。可执行的组合以[工具目录](../scripts/core/catalog.py)为准，可用 `scripts/tools.py --list` 列出。公司逐股字段检查使用 `download/company/field-coverage`。公司coverage另以互斥具名参数公开pacing及材料键审计，沿用所属业务的事实输入、外部目录及回收预算围栏；公司I/O候选由B独立交付，不纳入本批候选或功能验收。根帮助只展示中立公共选项；选中动作的帮助只导入其参数模块，展示该动作输入、上限和副作用。原profile分派、`--check`及live/full/sources/runtime别名删除，无参数拒绝执行；内部worker仅由同一入口在隔离子进程调用，不保留旧独立入口或转发模块。普通产品CLI合同仍由产品实现拥有。
+可执行的组合及副作用以[工具目录](../scripts/core/catalog.py)为准。无参数只显示帮助，执行时必须选全业务、模块和动作。根帮助只展示公共选项，选中动作后才加载对应的参数模块。内部 worker 仅由同一入口在隔离子进程调用。普通产品 CLI 由产品实现维护。
+
+公司逐股字段检查使用 `download company field-coverage`。公司请求节奏和材料键审计使用 `download company coverage` 的互斥选项，输入、外部目录和执行预算见[工具说明](../scripts/README.md)。
 
 `recommendation/web/shutdown`经同一入口在前台观测显式`--pid`、`--birth-ticks`及已有普通日志文件`--shutdown-log`，默认只读；只有显式`--send-sigterm`才向经当前boot/PID/出生时刻复核的pidfd发送一次SIGTERM。调用者每次必须重新核对当前身份；CLI不接收预期boot，不能自动拒绝跨重启的旧参数。观测默认40秒、最多60秒，超时只结束观测，不强杀目标；该动作归工具层，产品HTTP/Web继续只读。
 
@@ -816,7 +838,16 @@ CodexC唯一后台对冻结版本在空闲或独立机器实测。A/B/C交付合
 | 测试基础设施或全仓测试调整 | 完整功能回归，显式排除未授权格式及无关脚本的触发用例 |
 | 正式发布候选 | 完整lint、Long资源一致性、工程债务门、功能、类型、构建、仓库外wheel安装及下列真实专项分别有完整结果；格式门须明确授权，未执行就保留欠项，性能、平台和绝对预算单列 |
 
-`make test`/`make test-fast`是非slow快速集，不代替完整功能回归；`make test-history`、`make test-train`、`make test-recommendation`按业务包含各自慢用例，`make test-full`是全量入口，`PYTEST_WORKERS`控制worker数量。`make lint`包含Long资产一致性、Ruff和工程债务检查；`make format-check`是须另获明确授权的格式门。运行前必须检查Make依赖、收集钩子及实际调用范围：格式检查、自动格式化和无关脚本只有用户明确授权才执行，不通过聚合目标或测试间接触发。含禁止项的入口须拆开；无法拆分则跳过并记录未执行范围，不宣称完整发布门禁通过。类型、构建分别核对现有`make type-check`和`make package`的实际依赖。
+测试按 `tests/<业务或边界>/<功能>/<测试类型>/` 归组。优先按受影响的功能选择路径，目录和标记见[测试说明](../tests/README.md)。
+
+| 验证范围 | 入口 | 覆盖边界 |
+| --- | --- | --- |
+| 单项功能 | 如 `.venv/bin/python3 -m pytest tests/web/dashboard -m js` | 只选看板 JavaScript 用例，需 Node |
+| 快速回归 | `make test` 或 `make test-fast` | 排除 `slow` |
+| 业务回归 | `make test-history`、`make test-train`、`make test-recommendation` | 分别覆盖下载、训练、荐股及其 HTTP 和 Web 边界，包含各自慢用例 |
+| 跨业务回归 | `make test-full` | 包含慢用例，默认仍排除 `format_tools` |
+
+`PYTEST_WORKERS` 控制并行进程数。`make lint` 包含 Long 资产一致性、Ruff 和工程债务检查。运行前核对 Make 依赖、收集钩子和实际调用范围，包括 `make type-check` 和 `make package`。格式检查、自动格式化和无关脚本须获用户明确授权，包括 `make format-check` 和 `--run-format-tools` 涉及的用例。含未授权项的入口须拆开，无法拆分则跳过并记录未执行范围，不宣称完整发布门禁通过。
 
 测试只读种子先关闭，写入或损坏场景复制独立文件，禁止共享可变SQLite连接或硬链接。mock、fixture、真实供应商、全市场、收益和发布是不同证据范围；失败、中断、缺XML及旧进程结果不得写成通过。
 

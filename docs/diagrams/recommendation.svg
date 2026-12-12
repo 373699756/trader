@@ -1,0 +1,180 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1350" viewBox="0 0 1440 1350" role="img" aria-labelledby="title desc">
+  <title id="title">荐股服务从启动到整批发布与正式冻结</title>
+  <desc id="desc">服务按交易时段采集行情。短线先核资格再预载，四档双策略共用行情，独立选席。单个组合失败时保留原榜或标为不可用，其他就绪结果同批发布。共享行情失败、超时或拒绝提交时保留上一完整批。交易日十五点按组合冻结，已有记录不可覆盖。Long 独立更新，不参与短线排名和冻结。</desc>
+  <defs>
+    <style>
+      text { font-family:'Noto Sans CJK SC','Microsoft YaHei','WenQuanYi Micro Hei',sans-serif; font-size:22px; fill:#3c5469 }
+      .title { font-size:38px; font-weight:700; fill:#fff }
+      .subtitle { font-size:21px; fill:#d5e5f4 }
+      .heading { font-size:28px; font-weight:700; fill:#102c46 }
+      .step { font-size:25px; font-weight:700; fill:#102c46 }
+      .teal { fill:#087f78 }
+      .blue { fill:#2858bc }
+      .amber { fill:#b25a08 }
+      .bold { font-weight:700 }
+      .panel { fill:#fff; stroke:#d7e2ec; stroke-width:1.5 }
+      .icon { fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+      .route { fill:none; stroke:currentColor; stroke-width:2.5; stroke-linecap:round; stroke-linejoin:round }
+    </style>
+    <g id="server" class="icon">
+      <rect x="2" y="3" width="20" height="7" rx="2"/>
+      <rect x="2" y="14" width="20" height="7" rx="2"/>
+      <path d="M6 6.5h.1m0 11h.1M15 6.5h3m-3 11h3"/>
+    </g>
+    <g id="clock" class="icon">
+      <circle cx="12" cy="12" r="10"/><path d="M12 6v6l5 3"/>
+    </g>
+    <g id="calendar" class="icon">
+      <rect x="2" y="5" width="20" height="17" rx="3"/>
+      <path d="M7 2v6M17 2v6M2 11h20m-14 5 3 3 5-5"/>
+    </g>
+    <g id="chart" class="icon">
+      <path d="M2 3v18h20M6 15l5-6 4 3 7-8M16 4h6v6"/>
+    </g>
+    <g id="watch" class="icon">
+      <path d="M1 12Q12-4 23 12 12 28 1 12Z"/><circle cx="12" cy="12" r="4"/>
+    </g>
+    <g id="retry" class="icon">
+      <path d="M3 12a9 9 0 1 1 2 6M3 5v7h7M12 7v6l4 2"/>
+    </g>
+    <g id="lock" class="icon">
+      <rect x="4" y="10" width="16" height="12" rx="3"/>
+      <path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2"/>
+    </g>
+    <g id="screen" class="icon">
+      <rect x="2" y="3" width="20" height="14" rx="2"/>
+      <path d="M12 17v4m-5 0h10M6 8h12M6 12h7"/>
+    </g>
+    <g id="down" class="route">
+      <path d="m-6-4 6 6 6-6"/>
+    </g>
+  </defs>
+
+  <rect width="1440" height="1350" fill="#f3f6fa"/>
+  <rect width="1440" height="128" fill="#102c46"/>
+  <text x="54" y="57" class="title">从行情采集到荐股发布</text>
+  <text x="54" y="99" class="subtitle">短线共用行情，各档独立选席。Long 单独更新。收盘时逐组合核对正式冻结资格。</text>
+  <use href="#chart" transform="translate(1198 40) scale(1.9)" color="#7ddcd1"/>
+  <path d="M1262 35v58" stroke="#43617b" stroke-width="2"/>
+  <text x="1385" y="74" class="subtitle bold" text-anchor="end" letter-spacing="2">06 / 07</text>
+
+  <rect x="48" y="152" width="1344" height="112" rx="20" class="panel"/>
+  <path d="M456 174v68M942 174v68" stroke="#d7e2ec" stroke-width="1.5"/>
+  <use href="#server" transform="translate(76 173) scale(1.3)" color="#345672"/>
+  <text x="123" y="200" class="step">./run.sh 启动本地服务</text>
+  <text x="78" y="238">trader-server 默认启用四档。</text>
+  <use href="#clock" transform="translate(488 173) scale(1.3)" color="#345672"/>
+  <text x="535" y="200" class="step">按上海时间和交易日历取数</text>
+  <text x="488" y="238">盘前不采集，午休沿用上午收盘快照。</text>
+  <use href="#calendar" transform="translate(970 173) scale(1.3)" color="#345672"/>
+  <text x="1017" y="200" class="step">核对真实收盘时点</text>
+  <text x="970" y="238">非交易日仅预览前一交易日收盘。</text>
+
+  <path d="M720 264v21H498v17m222-17h471v17" class="route" color="#91a8bb"/>
+  <circle cx="720" cy="285" r="5" fill="#91a8bb"/>
+  <path d="m490 296 8 11 8-11" fill="#087f78"/>
+  <path d="m1183 296 8 11 8-11" fill="#2858bc"/>
+
+  <!-- Short-term recommendation cycle. -->
+  <rect x="48" y="308" width="900" height="790" rx="20" class="panel"/>
+  <path d="M48 328q0-20 20-20h860q20 0 20 20v56H48Z" fill="#dbf3ef"/>
+  <use href="#chart" transform="translate(77 328) scale(1.45)" color="#087f78"/>
+  <text x="130" y="357" class="heading teal">短线　Tomorrow 与 D25</text>
+  <text x="918" y="355" text-anchor="end" class="teal bold">V1 / V2 / V3 / V5　共八个组合</text>
+
+  <path d="M91 432v367" stroke="#a8dcd5" stroke-width="3"/>
+  <g fill="#087f78" stroke="#dbf3ef" stroke-width="6">
+    <circle cx="91" cy="432" r="11"/>
+    <circle cx="91" cy="554" r="11"/>
+    <circle cx="91" cy="676" r="11"/>
+    <circle cx="91" cy="799" r="11"/>
+  </g>
+  <use href="#down" x="91" y="510" color="#58a9a2"/>
+  <use href="#down" x="91" y="632" color="#58a9a2"/>
+  <use href="#down" x="91" y="754" color="#58a9a2"/>
+  <text x="124" y="440" class="step">启动先核名单与资格，再预载已发布资料</text>
+  <text x="124" y="478">排除已确认当前 ST、曾 ST 或退市的股票。未知者保留未核实标记并放行。</text>
+  <text x="124" y="511">为合格股票加载历史、行业及公司事实，按组合准备模型，不补下载或训练。</text>
+
+  <text x="124" y="562" class="step">采集并锁定本轮行情</text>
+  <rect x="557" y="532" width="360" height="43" rx="21" fill="#e8f7f4"/>
+  <use href="#clock" x="578" y="541" color="#087f78"/>
+  <text x="617" y="561" class="teal bold">采集到发布共用 120 秒上限</text>
+  <text x="124" y="600">先用报价剔除新增 ST 或退市股票，再为仍合格者取分钟数据。</text>
+  <text x="124" y="633">四档共用同一批次，保留各来源真实时点。动态过滤后确定总体并计算特征。</text>
+
+  <text x="124" y="684" class="step">按组合评分、选席并判断动作</text>
+  <text x="124" y="722">核验达标概率。每榜最多 6 席，每板最多 4 席。关注和回避仍展示。</text>
+  <text x="124" y="755">可选的 DeepSeek 复核不改分、不换席。复核失败时保留合法本地结果。</text>
+
+  <text x="124" y="807" class="step">核对共享输入、整轮期限与提交结果</text>
+  <text x="918" y="807" text-anchor="end" class="amber bold">整轮未提交</text>
+  <path d="M930 799h53m-9-8 9 8-9 8" class="route" color="#b25a08"/>
+  <text x="124" y="845" class="teal bold">提交成功时，一次发布所有就绪结果和失败组合的状态。</text>
+
+  <path d="M521 853v10H317v12m204-12h204v12" class="route" color="#58a9a2"/>
+  <use href="#down" x="317" y="874" color="#58a9a2"/>
+  <use href="#down" x="725" y="874" color="#58a9a2"/>
+  <rect x="123" y="882" width="388" height="128" rx="15" fill="#eff9f7"/>
+  <rect x="528" y="882" width="390" height="128" rx="15" fill="#f0f5ff"/>
+  <text x="144" y="918" class="teal bold">组合就绪</text>
+  <text x="144" y="955">按实际席数展示。合法空榜须有</text>
+  <text x="144" y="988">有效输入和选席前的拒绝证据。</text>
+  <text x="549" y="918" class="blue bold">单个组合失败</text>
+  <text x="549" y="955">保留原榜和原时点，注明原因。</text>
+  <text x="549" y="988">没有旧结果时显示不可用。</text>
+  <use href="#screen" transform="translate(123 1036) scale(1.28)" color="#345672"/>
+  <text x="172" y="1061">看板通过 HTTP 和 SSE 同步当前批次，迟到响应不能覆盖新榜。</text>
+
+  <!-- Long does not depend on the short-term scoring cycle. -->
+  <rect x="990" y="308" width="402" height="431" rx="20" class="panel"/>
+  <path d="M990 328q0-20 20-20h362q20 0 20 20v56H990Z" fill="#e3edff"/>
+  <use href="#watch" transform="translate(1019 328) scale(1.45)" color="#2858bc"/>
+  <text x="1071" y="357" class="heading blue">Long　独立刷新</text>
+  <path d="M1030 432v209" stroke="#b6cdf6" stroke-width="3"/>
+  <g fill="#2858bc" stroke="#e3edff" stroke-width="6">
+    <circle cx="1030" cy="432" r="11"/>
+    <circle cx="1030" cy="535" r="11"/>
+    <circle cx="1030" cy="641" r="11"/>
+  </g>
+  <use href="#down" x="1030" y="494" color="#7ea5e4"/>
+  <use href="#down" x="1030" y="598" color="#7ea5e4"/>
+  <text x="1062" y="440" class="step">读取完整观察名单</text>
+  <text x="1062" y="479">保留加入时的价格锚点。</text>
+  <text x="1062" y="543" class="step">单独更新报价</text>
+  <text x="1062" y="582">无需等待短线评分完成。</text>
+  <text x="1062" y="649" class="step">缺价仍展示名单</text>
+  <text x="1062" y="685">标明保留报价或缺价。</text>
+  <text x="1062" y="718" class="blue bold">不评分、不排名、不冻结。</text>
+
+  <rect x="990" y="761" width="402" height="337" rx="20" fill="#fff8ec" stroke="#ecd5b6" stroke-width="1.5"/>
+  <use href="#retry" transform="translate(1019 781) scale(1.45)" color="#b25a08"/>
+  <text x="1071" y="808" class="heading amber">保留上一完整批</text>
+  <text x="1020" y="851">共享行情失败、整轮超时，</text>
+  <text x="1020" y="884">或批次提交被拒，均不换榜。</text>
+  <path d="M1020 909h342" stroke="#e6cfac" stroke-width="1.5"/>
+  <text x="1020" y="949" class="amber bold">停止并回收本轮任务</text>
+  <text x="1020" y="988">状态、检查点和事件不前进。</text>
+  <text x="1020" y="1021">回收完成后再开始新一轮，</text>
+  <text x="1020" y="1054">丢弃本轮迟到结果。</text>
+
+  <!-- The close-time freeze is independent of an unfinished round. -->
+  <path d="M498 1098v33m-8-8 8 8 8-8" class="route" color="#91a8bb"/>
+  <rect x="48" y="1138" width="1344" height="180" rx="20" class="panel"/>
+  <path d="M487 1165v126M935 1165v126" stroke="#d7e2ec" stroke-width="1.5"/>
+  <use href="#clock" transform="translate(77 1160) scale(1.3)" color="#345672"/>
+  <text x="123" y="1187" class="step">交易日 15:00 核对冻结</text>
+  <text x="78" y="1225">逐组合核对当日收盘快照与来源。</text>
+  <text x="78" y="1258">不等待在途轮次，失败时保留的</text>
+  <text x="78" y="1291">旧结果不能参加本轮冻结。</text>
+  <use href="#lock" transform="translate(517 1160) scale(1.3)" color="#087f78"/>
+  <text x="562" y="1187" class="step teal">同日首份正式记录生效</text>
+  <text x="518" y="1225">先持久化，再标为正式。已有记录</text>
+  <text x="518" y="1258">不得覆盖。同日缺失且符合条件，</text>
+  <text x="518" y="1291">才允许一次收盘补算。</text>
+  <use href="#calendar" transform="translate(965 1160) scale(1.3)" color="#345672"/>
+  <text x="1011" y="1187" class="step">历史回看与结算</text>
+  <text x="966" y="1225">保留原席位、分数、动作与证据。</text>
+  <text x="966" y="1258">到期后按冻结时的目标核对行情，</text>
+  <text x="966" y="1291">缺少必要证据时保持待结算。</text>
+</svg>

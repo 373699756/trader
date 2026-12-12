@@ -1,0 +1,161 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1320" viewBox="0 0 1440 1320" role="img" aria-labelledby="title desc">
+  <title id="title">下载业务流程与中断恢复</title>
+  <desc id="desc">同步先核对证券、ST 资格和公共参考。全量同步先更新历史行情，再更新公司资料。腾讯确认后，仍有缺口时由 BaoStock 串行补齐整窗。公司同步按请求账本接续东方财富和巨潮资料，核验事实后发布。历史发布和公司发布各自核对凭据，保留断点。</desc>
+  <defs>
+    <style>
+      text { font-family:'Noto Sans CJK SC','Microsoft YaHei','WenQuanYi Micro Hei',sans-serif; font-size:22px; fill:#3c5469 }
+      .title { font-size:38px; font-weight:700; fill:#fff }
+      .subtitle { font-size:21px; fill:#d5e5f4 }
+      .heading { font-size:28px; font-weight:700; fill:#102c46 }
+      .step { font-size:25px; font-weight:700; fill:#102c46 }
+      .teal { fill:#087f78 }
+      .blue { fill:#2858bc }
+      .amber { fill:#b25a08 }
+      .bold { font-weight:700 }
+      .panel { fill:#fff; stroke:#d7e2ec; stroke-width:1.5 }
+      .icon { fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+      .route { fill:none; stroke:currentColor; stroke-width:2.5; stroke-linecap:round; stroke-linejoin:round }
+    </style>
+    <g id="download" class="icon">
+      <path d="M12 2v13m-6-6 6 6 6-6M3 15v5a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5"/>
+    </g>
+    <g id="shield" class="icon">
+      <path d="M12 2 3 5v6c0 5 3 8 9 11 6-3 9-6 9-11V5ZM8 12l3 3 5-6"/>
+    </g>
+    <g id="chart" class="icon">
+      <path d="M2 3v18h20M6 15l5-6 4 3 7-8M16 4h6v6"/>
+    </g>
+    <g id="file" class="icon">
+      <path d="M4 2h10l6 6v14H4ZM14 2v6h6M8 12h8M8 17h6"/>
+    </g>
+    <g id="calendar" class="icon">
+      <rect x="2" y="5" width="20" height="17" rx="3"/>
+      <path d="M7 2v6M17 2v6M2 11h20m-14 5 3 3 5-5"/>
+    </g>
+    <g id="notice" class="icon">
+      <path d="M10 4q2-4 4 0l9 15q1 3-2 3H3q-3 0-2-3ZM12 10v5m0 3v.2"/>
+    </g>
+    <g id="retry" class="icon">
+      <path d="M3 12a9 9 0 1 1 2 6M3 5v7h7M12 7v6l4 2"/>
+    </g>
+    <g id="next" class="route" color="#91a8bb">
+      <path d="M0 0h30m-8-8 8 8-8 8"/>
+    </g>
+    <g id="split" class="route">
+      <path d="M276 0v12H135v12m141-12h141v12m-289-6 7 7 7-7m268 0 7 7 7-7"/>
+    </g>
+    <g id="merge" class="route">
+      <path d="M135 0v12h282V0M276 12v13m-7-7 7 7 7-7"/>
+    </g>
+  </defs>
+
+  <rect width="1440" height="1320" fill="#f3f6fa"/>
+  <rect width="1440" height="128" fill="#102c46"/>
+  <text x="54" y="57" class="title">从下载请求到正式发布</text>
+  <text x="54" y="99" class="subtitle">全量 ./run.sh sync 先更新历史行情，再更新公司资料。单项可独立执行，均须先准备公共参考。</text>
+  <use href="#download" transform="translate(1198 40) scale(1.9)" color="#7ddcd1"/>
+  <path d="M1262 35v58" stroke="#43617b" stroke-width="2"/>
+  <text x="1385" y="74" class="subtitle bold" text-anchor="end" letter-spacing="2">04 / 07</text>
+
+  <rect x="48" y="152" width="1344" height="212" rx="20" class="panel"/>
+  <use href="#file" transform="translate(77 175) scale(1.3)" color="#345672"/>
+  <text x="122" y="201" class="step">检查配置与证券名单</text>
+  <text x="78" y="240">核对下载项配置，获取沪深名单。</text>
+  <text x="78" y="273">校验板块、证券代码和名称。</text>
+  <use href="#next" x="448" y="229"/>
+  <use href="#shield" transform="translate(516 175) scale(1.3)" color="#345672"/>
+  <text x="561" y="201" class="step">核验 ST 与下载资格</text>
+  <text x="516" y="240">排除当前 ST 及有曾 ST 证据的股票。</text>
+  <text x="516" y="273">待核股保留标记，继续检查资格。</text>
+  <use href="#next" x="913" y="229"/>
+  <use href="#calendar" transform="translate(979 175) scale(1.3)" color="#345672"/>
+  <text x="1024" y="201" class="step">发布公共参考</text>
+  <text x="979" y="240">准备交易日历与当前行业。</text>
+  <text x="979" y="273">发布前复核同批 ST 证据。</text>
+  <rect x="74" y="294" width="1292" height="49" rx="13" fill="#fff3e1"/>
+  <use href="#notice" x="94" y="305" color="#b25a08"/>
+  <text x="137" y="327" class="amber bold">参考准备失败或无合格证券，两项均不启动。</text>
+  <text x="773" y="327" class="amber">行业无有效资料时可保留空行业版本。</text>
+
+  <path d="M720 364v21H377v20m343-20h343v20" class="route" color="#91a8bb"/>
+  <circle cx="720" cy="385" r="5" fill="#91a8bb"/>
+  <path d="m369 398 8 11 8-11" fill="#087f78"/>
+  <path d="m1055 398 8 11 8-11" fill="#2858bc"/>
+
+  <rect x="48" y="410" width="658" height="692" rx="20" class="panel"/>
+  <path d="M48 430q0-20 20-20h618q20 0 20 20v56H48Z" fill="#dbf3ef"/>
+  <use href="#chart" transform="translate(77 430) scale(1.45)" color="#087f78"/>
+  <text x="131" y="459" class="heading teal">历史行情</text>
+  <text x="676" y="457" class="teal bold" text-anchor="end">sync history</text>
+  <path d="M91 528v482" stroke="#a8dcd5" stroke-width="3"/>
+  <g fill="#087f78" stroke="#dbf3ef" stroke-width="6">
+    <circle cx="91" cy="528" r="11"/>
+    <circle cx="91" cy="652" r="11"/>
+    <circle cx="91" cy="885" r="11"/>
+    <circle cx="91" cy="1010" r="11"/>
+  </g>
+  <text x="124" y="536" class="step">检查年库，逐股规划缺口</text>
+  <text x="124" y="573">核对已发布年库和封签，恢复未完成批次。</text>
+  <text x="124" y="606">目标为最近 2000 个交易日，新股从上市日算起。</text>
+  <text x="124" y="660" class="step">从腾讯获取日线</text>
+  <text x="124" y="697">原始价与前复权价须同源、同窗，逐股持久确认。</text>
+  <use href="#split" x="124" y="710" color="#58a9a2"/>
+  <rect x="124" y="740" width="270" height="94" rx="14" fill="#eff9f7"/>
+  <rect x="406" y="740" width="270" height="94" rx="14" fill="#eff9f7"/>
+  <text x="259" y="776" class="teal bold" text-anchor="middle">配对齐全</text>
+  <text x="259" y="812" text-anchor="middle">保留已确认结果</text>
+  <text x="541" y="776" class="teal bold" text-anchor="middle">仍有缺口</text>
+  <text x="541" y="812" text-anchor="middle">BaoStock 串行整窗补缺</text>
+  <use href="#merge" x="124" y="837" color="#58a9a2"/>
+  <text x="124" y="893" class="step">核验价格，封存年库</text>
+  <text x="124" y="930">检查日期、价格配对和停牌证据，按月发布。</text>
+  <text x="124" y="963">保留修订凭据，单列仍未补齐的价格缺口。</text>
+  <text x="124" y="1018" class="step teal">读取已发布的历史快照</text>
+  <text x="124" y="1059">供训练、荐股与正式冻结的收益结算使用。</text>
+
+  <rect x="734" y="410" width="658" height="692" rx="20" class="panel"/>
+  <path d="M734 430q0-20 20-20h618q20 0 20 20v56H734Z" fill="#e3edff"/>
+  <use href="#file" transform="translate(763 430) scale(1.45)" color="#2858bc"/>
+  <text x="817" y="459" class="heading blue">公司资料</text>
+  <text x="1362" y="457" class="blue bold" text-anchor="end">sync company</text>
+  <path d="M777 528v482" stroke="#b6cdf6" stroke-width="3"/>
+  <g fill="#2858bc" stroke="#e3edff" stroke-width="6">
+    <circle cx="777" cy="528" r="11"/>
+    <circle cx="777" cy="652" r="11"/>
+    <circle cx="777" cy="885" r="11"/>
+    <circle cx="777" cy="1010" r="11"/>
+  </g>
+  <text x="810" y="536" class="step">固定名单、截止时点与请求账本</text>
+  <text x="810" y="573">默认查增量，sync company fill 补采年度公告。</text>
+  <text x="810" y="606">请求前预占额度，再记录响应和步骤确认。</text>
+  <text x="810" y="660" class="step">按资料类型轮流采集</text>
+  <text x="810" y="697">从已确认页续传，按字段需求复用或下载原件。</text>
+  <use href="#split" x="810" y="710" color="#7ea5e4"/>
+  <rect x="810" y="740" width="270" height="94" rx="14" fill="#f0f5ff"/>
+  <rect x="1092" y="740" width="270" height="94" rx="14" fill="#f0f5ff"/>
+  <text x="945" y="776" class="blue bold" text-anchor="middle">东方财富</text>
+  <text x="945" y="812" text-anchor="middle">财务、质押、解禁</text>
+  <text x="1227" y="776" class="blue bold" text-anchor="middle">巨潮资讯</text>
+  <text x="1227" y="812" text-anchor="middle">目录、PDF、必要的 OCR</text>
+  <use href="#merge" x="810" y="837" color="#7ea5e4"/>
+  <text x="810" y="893" class="step">核实字段并发布正式事实</text>
+  <text x="810" y="930">检查主体、报告期、单位与修订关系。</text>
+  <text x="810" y="963">事实、字段结论及回执同事务提交，再封签。</text>
+  <text x="810" y="1018" class="step blue">核对正式发布身份</text>
+  <text x="810" y="1059">来源库确认发布。荐股按决策时点读取正式证据。</text>
+
+  <rect x="48" y="1128" width="1344" height="159" rx="20" fill="#fff8ec" stroke="#ecd5b6" stroke-width="1.5"/>
+  <path d="M484 1154v106M930 1154v106" stroke="#e6cfac" stroke-width="1.5"/>
+  <use href="#retry" transform="translate(77 1152) scale(1.24)" color="#b25a08"/>
+  <text x="122" y="1177" class="step amber">历史发布中断</text>
+  <text x="78" y="1218">保留原快照，重跑原命令，</text>
+  <text x="78" y="1251">核对已提交断点和待回放候选。</text>
+  <use href="#shield" transform="translate(516 1152) scale(1.24)" color="#b25a08"/>
+  <text x="562" y="1177" class="step amber">公司提交后尚未确认</text>
+  <text x="516" y="1218">核对发布意图、同代提交和事实。</text>
+  <text x="516" y="1251">匹配只补确认，冲突时停止发布。</text>
+  <use href="#notice" transform="translate(962 1151) scale(1.24)" color="#b25a08"/>
+  <text x="1009" y="1177" class="step amber">公司单项退出判定</text>
+  <text x="962" y="1218">待续退出 1，取消退出 130。</text>
+  <text x="962" y="1251">仅余证据待核时可完成，退出 0。</text>
+</svg>

@@ -4,6 +4,12 @@
 
 ## 1. 待完成任务
 
+### 阶段407／12月12日设计文档和图表核对
+
+状态为 `completed`，核对截至 `d12532d1` 的已提交变更。更新文档导航、设计、需求、研究方案和复查记录。七张 SVG 覆盖业务架构、四档选席、一次性留出、下载、训练、荐股及评分算例，补充故障恢复和验证范围对照表。
+
+Chrome 逐图预览，414 个本地链接与文档锚点核对、完整差异复核和 `git diff --check` 通过。仅改文档，未运行产品测试，Mermaid 仅核对源码。本批无遗留，业务实测仍按原记录跟进。
+
 ### 阶段405／全工程冗余代码清理
 
 状态为 `completed`，核查起点 `44a180e0`，交付前基线 `cd35ba32`。复核入口、下载、训练、荐股、脚本及测试的静态引用、动态补丁和导出。删除无消费者的行情加载、静态参考解析和发布协议模块，删除两个训练转发模块，保留筛选消融和预登记规则的领域实现。清理重复启动路径、无用缓存计算、未使用的研究命令包装和测试辅助代码，研究证据分区共用一处解码。23 个 Python 文件净减 781 行。未改数据库、配置或正式记录。
@@ -272,58 +278,23 @@ Long 在线展示服务实际采用的名单、分组和就绪状态，离线时
 
 ### 3.1 12月12日复查修复计划
 
-基线 `bf68fe23`，在 `5a1a129b` 的隔离副本复验。[复查证据见人工审核第25节](f_人工审核.md#25-修复复查2026-12-12)。按原阶段写回修复回执，全程保留数据库字段、正式模型和冻结记录。
+计划内代码修复为 `completed`。原始基线 `bf68fe23`，复验基线 `5a1a129b`。原始反例和现行判断见[人工审核第 25 节](f_人工审核.md#25-修复复查2026-12-12)。详细修复方案和初始用例提取命令可用 `git show 44a180e0:docs/g_施工进度.md` 回查。
 
-本次计划内代码修复为 `completed`。原 52 项及相邻 102 项复验通过，修复批次 Ruff、851 个源码文件 mypy、差异检查通过。首轮并发回归暴露超时、架构与命名问题。修正后含阶段405清理的串行回归 11,291 通过、19 失败、1 项因当前解释器缺少 pidfd 跳过，41 项格式工具用例排除。恢复公司配置的按需导入后，8 个公司同步失败项所在文件连同留出、行数和网页合同 73 项通过。另 11 项因共享内存目录剩余空间不足触发 V5 保护，在包含后续改名的副本切换至空间充足的临时目录后，两个文件 18 项通过。未降低空间和时限要求。全仓结果与分组复验分开记录，未在最终提交重新全跑。未触及真实训练、留出、发布和第 4.5 节性能作业。
+| 范围 | 代码交付 | 验证结论 |
+| --- | --- | --- |
+| 阶段392、393、396、402 的修复 | `cd35ba32` | 原 52 项逐项通过，所在六个文件 102 项通过。Chrome 的完整页面、预览和过滤计数均用构造快照验证。Ruff、源码 mypy 851 个文件及差异检查通过 |
+| 含阶段405清理的隔离副本 | `2567d5ac` | 串行功能回归 11,291 通过、19 失败、1 跳过。解释器缺少 pidfd，另排除 41 项格式工具。下表分列失败项的复验 |
+| 阶段393 命名补充 | `d12532d1` | 1,261 通过、1 失败、2 项格式工具排除。修正后原 52 项按新名称再验通过，源码与脚本 mypy 1,050 个文件通过 |
 
-1. 修改前固定 52 项清单。A 先修荐股输入，C 先修留出，B 可并行处理重打包和公司正文。A 负责组合根和公共发布原语，与 C、B 分别一次切换全部调用方。
-2. A 恢复启动测试、分策略回放和桌面验收，C 修复日线统计。各自同步命名、引用及文档合同。原 52 项中，启动和重打包占 41 项、回放 6 项、文档 4 项、硬链接 1 项。研究与桌面另验。
-3. 核对同一提交上的定向、全仓和桌面结果。任何一组失败都保留用例与触发输入，修复后重跑受影响组。真实数据与性能另记。
+| 复验对象 | 触发原因 | 处理与结果 |
+| --- | --- | --- |
+| 公司同步 8 项 | 合并导入后，组合根未使用用例注入的请求限额 | 恢复按需导入。公司同步、留出、源码行数及网页合同合计 73 项通过 |
+| V5 11 项 | 共享内存临时目录余量不足，触发快照和样本空间保护 | 在含后续改名的副本使用空间充足的临时目录，两个文件 18 项通过。未降低保护阈值 |
+| 后续改名中的网页合同 1 项 | Tomorrow 夹具的模型标识不一致 | 统一标识，所在文件 39 项通过 |
 
-| 优先级及归属 | 具体改动 | 验收条件 |
-|---|---|---|
-| P1 · 402 训练留出 | 由 `bootstrap.py` 注入固定的研究登记位置，预检和实际开启共用。按已封存的档位、策略和交易日核对分区，路径及候选改名不能重置资格。保留原开启记录，历史使用情况无法核实时拒绝开启。预约成功并复核输入后，原子登记本次获准分区，持久化后才读取收益。 | 用合成凭据覆盖换父目录、换输出目录、重复请求、部分策略就绪及双进程竞争。预检零写入、零收益读取，竞争仅一方可读，开启前取消不消耗，开启后异常不恢复资格。 |
-| P1 · 396 荐股输入 | 在 `tomorrow_probability.py` 让准入检查和批量评分共用价格基准判断，保留现有选席拦截。分策略核对 `model_workload.py` 的实际预测次数、输入身份与结果摘要。 | 八组错误基准均不送模、不入席，恢复后可重新评分。覆盖行情不变、价格改变和仅时间变化。核清各档复用约定后修正实现或过时断言，保留预测计数检查。回放 6 项通过。 |
-| P2 · 396 启动和重打包 | 删除 `test_bootstrap.py` 的失效替换和旧树文本构造，沿用现行 D25 工件夹具。重打包替身接收并核对第三个参数 `runtime`。结合冷启动用例核对 V1 的 `d25_target_model_missing`。 | 31 项进入测试正文并全部通过，9 项覆盖四种操作及各自完成态，1 项验证缺模型时未测量、未联网。 |
-| P2 · 402 研究结果 | `study_features.py` 先按过热前总体计算行业强度再投影给 `study_local.py`。从 `study_history.py` 传递前置公司排除原因和成熟结果，与后续否决分开计数。`daily_study_projection.py` 补逐日新增、替换和共同覆盖。 | 三股反例两条路径行业强度一致。以含重大风险股、重复原因和未结算股的读库夹具验证不漏计、不重复、不放回候选。逐日与区间汇总可对账。 |
-| P2 · 392 下载发布 | 公司正文从 `company_document_files.py` 的私有 `_write` 切到 `infra/serialization/sealing.py` 的不可覆盖发布原语，支持二进制并删除独立硬链接。保留压缩、摘要、空间预留、引用保护与临时文件清理。 | 竞争写入不得覆盖，已存在文件须核验，损坏时拒绝复用。通过中断、回滚、清理用例和原架构断言 1 项，不新增豁免。 |
-| P2 · 393 桌面 | `desktop_dashboard.py` 预览各档共享事务锁。显式安排首屏发布与后续刷新，切档按 `/api/freezes/current` 的整批快照校验所选档位和行内容。 | 验证首屏两策略、切档、抽屉、预览推送与重载。真实 Chrome 的完整、预览、过滤统计三份报告均通过，保留错误清单与截图。 |
-| P3 · 393／396 文档及命名 | 修复 `docs/README.md`、`docs/f_人工审核.md` 的第 7 节链接，按现行单模型合同更新旧 Ridge、净效用和额外收益门断言。修正 `scripts/README.md` 两处为 `download/history/unit/test_publication_measurement.py`。核实 `StudyAlgorithmUnavailable`、`_MissingInput` 未用作外部身份后统一加 `Error` 并同步消费者。 | 文档合同 4 项通过，旧活动路径和引用清零，保留 `idx/cnt/num/flag/ret/tmp` 及固定对外标识。 |
+以上批次有交集，数量不相加。所有已列失败项均有定向复验，最终提交未重新全跑。原 52 项包括启动及缺模型 32 项、历史重打包 9 项、模型回放 6 项、文档合同 4 项和硬链接发布 1 项。重新比对清单时，将 `test_v1_cli_and_diagnostics_require_its_own_model_artifacts` 映射到 `test_v1_cli_and_diagnostics_require_its_own_d25_model`，其余用例沿用原名。
 
-**执行和复验**。在隔离副本根目录用 Bash 执行。修改前先在基线运行下面第一段，保留同一份用例清单。若与 31 项初始化错误、21 项失败不符，先逐项核对差异。六个文件还包含相邻测试。
-
-```bash
-out=$(mktemp -d /tmp/trader-review.XXXXXXXX)
-export PYTHONPATH="$PWD/src"
-suites=(
-  tests/system/bootstrap/contract/test_{bootstrap,learned_rank_bootstrap}.py
-  tests/download/history/unit/test_history_repack_options.py
-  tests/recommendation/runtime/unit/test_performance_pipeline.py
-  tests/system/architecture/contract/test_{authoritative_document_consistency,evidence_publication_contract}.py
-)
-.venv/bin/python3 -m pytest -q -m 'not format_tools' --tb=short -r fE "${suites[@]}" > "$out/before.log" 2>&1
-awk '/^(FAILED|ERROR) tests\// {print $2}' "$out/before.log" | sort -u > "$out/failed.ids"
-wc -l "$out/failed.ids"
-```
-
-修后在同一环境逐项复验。先核原 52 项全部执行并通过，再查六文件和新增边界。新增失败单独定位，不删除断言或隐藏跳过。涉及代码时按改动范围执行 Ruff 和 mypy，最后核对 `git diff --check`。
-
-```bash
-mapfile -t cases < "$out/failed.ids"
-test "${#cases[@]}" -eq 52 && .venv/bin/python3 -m pytest -q -m 'not format_tools' "${cases[@]}"
-.venv/bin/python3 -m pytest -q -m 'not format_tools' "${suites[@]}"
-.venv/bin/python3 -m pytest -q -m 'not format_tools' \
-  tests/training/execution/unit/test_{terminal_holdout_inputs,daily_study}.py \
-  tests/training/research/unit/infra/test_study_{history,features,reports}.py \
-  tests/training/research/unit/domain/test_study_selection.py \
-  tests/download/company/component/test_company_batch_cleanup.py \
-  tests/web/dashboard tests/http_api/recommendations/contract/test_{web,preview_web}_contract.py
-.venv/bin/python3 -m pytest -q -m 'not format_tools' tests
-```
-
-完整功能回归要求零失败、零初始化错误，逐项说明跳过和排除。桌面专项以 `.venv/bin/python3 -m tests.helpers.recommendation.desktop_dashboard --chrome-binary /opt/google/chrome/chrome --output "$out/full.json"` 验完整页面，再分别加 `--preview-only`、`--filter-counts-only`，改用独立报告路径。各次退出 0 且 `passed=true`。不运行格式工具。
-
-**单列验收**。公司补采沿原轮核对超时页重试、游标、请求确认、预算、发布摘要、最终退出与 `business_complete`，区分可重试和资料待核。整机耗时、HDD、P61 与盘中连续五轮沿 4.5。402 的 Kronos-mini 先用隔离工件验证加载和拒评路径，再由组合根注入只读编码器，缺可信本地工件、预训练截止或资源证明时拒评。八组真实质量、收益、严格留出、前瞻和正式采用单列，当前不启动真实训练、留出或发布。
+**后续验收**　公司补采沿原轮核对超时重试、游标、请求确认、预算、摘要和业务完成情况。真实模型工件、八组收益、严格留出和前瞻分别取证。整机耗时、HDD、P61 和盘中五轮见[第 4.5 节](#45-codexc后台承接原d全部性能实测)。
 
 ## 4. CodexA/B/C三项并行任务与全部欠项接续
 

@@ -1,0 +1,193 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1332" viewBox="0 0 1440 1332" role="img" aria-labelledby="title desc">
+  <title id="title">从历史快照到四档达标模型</title>
+  <desc id="desc">联合训练固定历史快照，先处理 Tomorrow，再处理 D25。每档独立核验复用条件、样本与训练窗口。Tomorrow 分别拟合诊断模型与生产模型，D25 验证后直接发布同一套权重和校准参数。发布按策略独立切换，失败时保留已有结果。</desc>
+  <defs>
+    <style>
+      text { font-family:'Noto Sans CJK SC','Microsoft YaHei','WenQuanYi Micro Hei',sans-serif; font-size:22px; fill:#3c5469 }
+      .title { font-size:38px; font-weight:700; fill:#fff }
+      .subtitle { font-size:21px; fill:#d5e5f4 }
+      .heading { font-size:28px; font-weight:700; fill:#102c46 }
+      .step { font-size:25px; font-weight:700; fill:#102c46 }
+      .teal { fill:#087f78 }
+      .blue { fill:#2858bc }
+      .amber { fill:#b25a08 }
+      .bold { font-weight:700 }
+      .pill { fill:#fff; font-weight:700; text-anchor:middle }
+      .panel { fill:#fff; stroke:#d7e2ec; stroke-width:1.5 }
+      .icon { fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+      .route { fill:none; stroke:currentColor; stroke-width:2.5; stroke-linecap:round; stroke-linejoin:round }
+      .rule { stroke:#dce6ef; stroke-width:1.5; fill:none }
+    </style>
+    <g id="network" class="icon">
+      <path d="m6 5 5 5m-5 9 5-5m3-4 5-5m-5 9 5 5"/>
+      <circle cx="4" cy="4" r="2.5"/><circle cx="4" cy="20" r="2.5"/>
+      <circle cx="12" cy="12" r="3"/><circle cx="20" cy="4" r="2.5"/><circle cx="20" cy="20" r="2.5"/>
+    </g>
+    <g id="settings" class="icon">
+      <path d="M2 5h4m5 0h11M2 12h12m5 0h3M2 19h6m5 0h9"/>
+      <circle cx="8.5" cy="5" r="2.5"/><circle cx="16.5" cy="12" r="2.5"/><circle cx="10.5" cy="19" r="2.5"/>
+    </g>
+    <g id="database" class="icon">
+      <ellipse cx="12" cy="5" rx="9" ry="3.5"/>
+      <path d="M3 5v14c0 4.5 18 4.5 18 0V5M3 12c0 4.5 18 4.5 18 0"/>
+    </g>
+    <g id="shield" class="icon">
+      <path d="M12 2 3 5v6c0 5 3 8 9 11 6-3 9-6 9-11V5ZM8 12l3 3 5-6"/>
+    </g>
+    <g id="calendar" class="icon">
+      <rect x="2" y="5" width="20" height="17" rx="3"/>
+      <path d="M7 2v6M17 2v6M2 11h20m-14 5 3 3 5-5"/>
+    </g>
+    <g id="chart" class="icon">
+      <path d="M2 3v18h20M6 15l5-6 4 3 7-8M16 4h6v6"/>
+    </g>
+    <g id="file" class="icon">
+      <path d="M4 2h10l6 6v14H4ZM14 2v6h6M8 12h8M8 17h6"/>
+    </g>
+    <g id="retry" class="icon">
+      <path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v6l4 2"/>
+    </g>
+    <g id="notice" class="icon">
+      <path d="M10 4q2-4 4 0l9 15q1 3-2 3H3q-3 0-2-3ZM12 10v5m0 3v.2"/>
+    </g>
+    <g id="next" class="route" color="#91a8bb">
+      <path d="M0 10h30m-9-9 9 9-9 9"/>
+    </g>
+    <g id="timeline">
+      <rect width="122" height="46" rx="12" fill="currentColor"/>
+      <rect x="175" width="151" height="46" rx="12" fill="currentColor"/>
+      <rect x="379" width="151" height="46" rx="12" fill="currentColor"/>
+      <path d="M134 23h27m-7-7 7 7-7 7M338 23h27m-7-7 7 7-7 7" class="route"/>
+      <text x="61" y="31" class="pill">拟合 N 日</text>
+      <text x="250" y="31" class="pill">校准 20 日</text>
+      <text x="454" y="31" class="pill">验证 20 日</text>
+    </g>
+    <g id="matrix">
+      <rect width="600" height="218" rx="14" fill="#f7f9fc" stroke="#dfe8f1"/>
+      <path d="M1 46h598M1 89h598M1 132h598M1 175h598" class="rule"/>
+      <text x="18" y="32" class="bold">档位</text>
+      <text x="98" y="32" class="bold">拟合日数 N</text>
+      <text x="255" y="32" class="bold">模型</text>
+      <text x="574" y="32" text-anchor="end" class="bold">输入列数</text>
+      <g fill="currentColor">
+        <rect x="16" y="52" width="50" height="32" rx="8"/>
+        <rect x="16" y="95" width="50" height="32" rx="8"/>
+        <rect x="16" y="138" width="50" height="32" rx="8"/>
+        <rect x="16" y="181" width="50" height="32" rx="8"/>
+      </g>
+      <text x="41" y="76" class="pill">V1</text>
+      <text x="41" y="119" class="pill">V2</text>
+      <text x="41" y="162" class="pill">V3</text>
+      <text x="41" y="205" class="pill">V5</text>
+      <g text-anchor="middle">
+        <text x="150" y="76">750</text><text x="150" y="119">1000</text>
+        <text x="150" y="162">750</text><text x="150" y="205">61</text>
+      </g>
+    </g>
+  </defs>
+
+  <rect width="1440" height="1332" fill="#f3f6fa"/>
+  <rect width="1440" height="128" fill="#102c46"/>
+  <text x="54" y="57" class="title">从历史快照到四档达标模型</text>
+  <text x="54" y="99" class="subtitle">合训先处理 Tomorrow，再处理 D25。两策略共享价格快照，各档独立拟合、校准和发布。</text>
+  <use href="#network" transform="translate(1198 40) scale(1.9)" color="#7ddcd1"/>
+  <path d="M1262 35v58" stroke="#43617b" stroke-width="2"/>
+  <text x="1385" y="74" class="subtitle bold" text-anchor="end" letter-spacing="2">05 / 07</text>
+
+  <rect x="48" y="152" width="1344" height="150" rx="20" class="panel"/>
+  <use href="#settings" transform="translate(77 175) scale(1.3)" color="#345672"/>
+  <text x="122" y="201" class="step">选择训练范围</text>
+  <text x="78" y="240">train 按策略和档位读取目标、</text>
+  <text x="78" y="273">拟合参数及 CPU、内存预算。</text>
+  <use href="#next" x="443" y="218"/>
+  <use href="#database" transform="translate(511 175) scale(1.3)" color="#345672"/>
+  <text x="556" y="201" class="step">锁定本地已发布历史</text>
+  <text x="511" y="240">核对封签、快照摘要和交易日历。</text>
+  <text x="511" y="273">历史不足时报告缺口，不补下载。</text>
+  <use href="#next" x="906" y="218"/>
+  <use href="#shield" transform="translate(970 175) scale(1.3)" color="#345672"/>
+  <text x="1015" y="201" class="step">逐档检查模型复用</text>
+  <text x="970" y="240">核对输入、目标、配置和实现。</text>
+  <text x="970" y="273">完整匹配则复用，保留原训练时间。</text>
+
+  <path d="M720 302v19H377v20m343-20h343v20" class="route" color="#91a8bb"/>
+  <circle cx="720" cy="321" r="5" fill="#91a8bb"/>
+  <path d="m369 334 8 11 8-11" fill="#087f78"/>
+  <path d="m1055 334 8 11 8-11" fill="#2858bc"/>
+
+  <rect x="48" y="346" width="658" height="712" rx="20" class="panel"/>
+  <rect x="734" y="346" width="658" height="712" rx="20" class="panel"/>
+  <path d="M48 412v-46q0-20 20-20h618q20 0 20 20v46Z" fill="#dbf3ef"/>
+  <path d="M734 412v-46q0-20 20-20h618q20 0 20 20v46Z" fill="#e3edff"/>
+  <text x="77" y="389" class="heading teal">01　Tomorrow</text>
+  <text x="677" y="388" text-anchor="end" class="teal bold">下一交易日收盘涨幅 ≥ 5%</text>
+  <text x="763" y="389" class="heading blue">02　D25</text>
+  <text x="1363" y="388" text-anchor="end" class="blue bold">第 2 至 5 日累计涨幅均值 ≥ 1%</text>
+
+  <use href="#calendar" transform="translate(77 433) scale(1.25)" color="#087f78"/>
+  <text x="121" y="458" class="step">以价格截止日前一交易日为成熟信号末日</text>
+  <text x="77" y="495">全市场按信号日量价及板块构造 6 项输入。</text>
+  <text x="77" y="528">V5 另取此前 61 个完成日，生成 60 步 × 6 通道。</text>
+  <use href="#calendar" transform="translate(763 433) scale(1.25)" color="#2858bc"/>
+  <text x="807" y="458" class="step">从价格截止日回退 5 个交易日取成熟信号</text>
+  <text x="763" y="495">先固定当前有效行业映射，再核验各档输入。</text>
+  <text x="763" y="528">四期价格齐全才判定达标，缺失标签保留待定。</text>
+
+  <use href="#matrix" x="77" y="550" color="#087f78"/>
+  <use href="#matrix" x="763" y="550" color="#2858bc"/>
+  <text x="332" y="626">L2 Logistic</text>
+  <text x="332" y="669">LightGBM 二分类</text>
+  <text x="332" y="712">按日分组 LambdaRank</text>
+  <text x="332" y="755">TCN · 10 轮</text>
+  <text x="1018" y="626">全市场 L2 Logistic</text>
+  <text x="1018" y="669">行业 LightGBM</text>
+  <text x="1018" y="712">全市场 LambdaRank</text>
+  <text x="1018" y="755">行业 TCN · 10 轮</text>
+  <g text-anchor="end">
+    <text x="630" y="626">6</text><text x="630" y="669">6</text>
+    <text x="630" y="712">6</text><text x="630" y="755">366</text>
+    <text x="1316" y="626">10</text><text x="1316" y="669">9</text>
+    <text x="1316" y="712">5</text><text x="1316" y="755">365</text>
+  </g>
+
+  <use href="#chart" transform="translate(77 791) scale(1.25)" color="#087f78"/>
+  <text x="121" y="817" class="step">先做独立诊断，再拟合生产模型</text>
+  <use href="#timeline" x="112" y="838" color="#087f78"/>
+  <text x="77" y="922">诊断各段间隔 5 日。仅 V3 增设 20 日早停区。</text>
+  <text x="77" y="956">生产模型另取 N 日拟合，固定权重后，</text>
+  <text x="77" y="989">用最近 20 个成熟信号日校准概率。</text>
+  <rect x="77" y="1006" width="600" height="38" rx="10" fill="#e7f7f4"/>
+  <text x="377" y="1033" text-anchor="middle" class="teal bold">分开保存诊断证据与生产模型身份</text>
+
+  <use href="#chart" transform="translate(763 791) scale(1.25)" color="#2858bc"/>
+  <text x="807" y="817" class="step">只拟合达标模型，固定权重后验证</text>
+  <use href="#timeline" x="798" y="838" color="#2858bc"/>
+  <text x="763" y="922">V3 在拟合后增加 20 日早停，各段间隔 5 日。</text>
+  <text x="763" y="956">V1、V2、V5 在拟合与校准间留 30 日空档，</text>
+  <text x="763" y="989">校准与验证间隔 5 日。验证后不再重拟合。</text>
+  <rect x="763" y="1006" width="600" height="38" rx="10" fill="#edf3ff"/>
+  <text x="1063" y="1033" text-anchor="middle" class="blue bold">沿用已验证的模型权重与校准参数</text>
+
+  <path d="M377 1058v19h686v-19M720 1077v19" class="route" color="#91a8bb"/>
+  <circle cx="720" cy="1077" r="5" fill="#91a8bb"/>
+  <path d="m712 1090 8 11 8-11" fill="#527189"/>
+  <rect x="48" y="1102" width="1344" height="204" rx="20" class="panel"/>
+  <use href="#chart" transform="translate(77 1122) scale(1.3)" color="#345672"/>
+  <text x="122" y="1148" class="step">核对预测质量</text>
+  <text x="78" y="1186">以拟合期命中率为常数基准，</text>
+  <text x="78" y="1219">对同批验证样本比较 Brier 分数。</text>
+  <use href="#next" x="443" y="1176"/>
+  <use href="#file" transform="translate(511 1122) scale(1.3)" color="#345672"/>
+  <text x="556" y="1148" class="step">按档位和策略分别发布</text>
+  <text x="511" y="1186">复读 model.json 和 metadata.json，</text>
+  <text x="511" y="1219">在发布锁内切换目录并记录回执。</text>
+  <use href="#next" x="906" y="1176"/>
+  <use href="#retry" transform="translate(970 1122) scale(1.3)" color="#345672"/>
+  <text x="1015" y="1148" class="step">中断后由训练入口恢复</text>
+  <text x="970" y="1186">正式目录缺失时核验唯一备份。</text>
+  <text x="970" y="1219">有歧义或损坏则保留现场。</text>
+  <rect x="74" y="1239" width="1292" height="49" rx="13" fill="#fff3e1"/>
+  <use href="#notice" x="94" y="1251" color="#b25a08"/>
+  <text x="136" y="1272" class="amber bold">D25 缺少有效行业资料时，保留 Tomorrow 已有结果。</text>
+  <text x="794" y="1272" class="amber">预测诊断与收益验收、生产授权分别判断。</text>
+</svg>
