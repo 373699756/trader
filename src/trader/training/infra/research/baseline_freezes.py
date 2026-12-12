@@ -13,8 +13,7 @@ from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.freeze_identity import FreezeItem, VisibleScoredSeats
-from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeSnapshot
-from trader.recommendation.domain.publication.historical_pipeline import HistoricalPipelineStage
+from trader.recommendation.domain.publication.historical_pipeline import HistoricalPipelineStage, HistoricalStageSnapshot
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import (
     D25_MODEL_IDS,
@@ -93,11 +92,16 @@ class BaselineFreezeReader:
                 item.board,
                 item.code,
                 outcome.d25_returns_pct if outcome is not None else None,
+                action=item.action,
+                veto_origins=tuple(dict.fromkeys(detail.origin for detail in item.risk_details if detail.veto_applied)),
+                veto_without_origin=item.reason == "risk_veto" and not item.risk_details,
             ))
-        inputs, outputs = _model_counts(freeze)
+        snapshots = freeze.pipeline.stage_snapshots if freeze.pipeline is not None else ()
+        inputs, outputs = _model_counts(snapshots)
         day = BaselineDay(
             trade_date, identity, record.version, tuple(observations), inputs, outputs,
             freeze.model_use.quality if freeze.model_use is not None else None, record.committed_at, record.payload_hash,
+            stage_snapshots=snapshots,
         )
         return BaselineObservation(day, None)
 
@@ -145,11 +149,10 @@ def _probability(item: FreezeItem, profile: ScoringProfileId, strategy: Strategy
     return item.final_score / 100.0 if item.target_probability is None else None
 
 
-def _model_counts(freeze: HistoricalFreezeSnapshot) -> tuple[int | None, int | None]:
-    if freeze.pipeline is not None:
-        for stage in freeze.pipeline.stage_snapshots:
-            if stage.stage is HistoricalPipelineStage.MODEL_FILTER:
-                return stage.input_count, stage.output_count
+def _model_counts(snapshots: tuple[HistoricalStageSnapshot, ...]) -> tuple[int | None, int | None]:
+    for stage in snapshots:
+        if stage.stage is HistoricalPipelineStage.MODEL_FILTER:
+            return stage.input_count, stage.output_count
     return None, None
 
 

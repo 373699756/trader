@@ -33,6 +33,20 @@
 
 默认只向标准输出写汇总 JSON。`--output` 指定仓库外且与输入隔离的绝对路径，重复写入须内容一致。退出码 0 表示所选窗口的基线证据齐备，1 表示证据不足并列出缺口，2 表示输入无效、输出冲突或执行失败，130 表示取消。基线报告不授予收益验收、发布或生产采用权限。
 
+本地开发研究共用已发布历史及其交易日历。以下入口均不启动服务、补采或调用 DeepSeek。
+
+| 命令 | 默认行为 | 可选参数 |
+| --- | --- | --- |
+| `research-data-qualification --offline --history-root /绝对路径/data/history` | 核对每天的证券总体、原始和前复权行情、ST、行业、公司披露及到期标签 | 省略 `--offline` 仍为原有供应商探测，不能同时传开发日期 |
+| `research-heat` | 列出四档双策略 A–F 的过滤统计及资源缺口 | `--fit` 才按每组重新生成特征并拟合、选席、比较 |
+| `research-factors` | 核对生产因子和研究公式，默认筛选 5 日收益、收盘位置、5 日量比和上影线 | `--features` 后按顺序给出因子名，完整清单见输出的 `factors.candidates` |
+| `research-models` | 核对当前八组输入、候选、分区及预算，已有合训回执可用 `--training-diagnostics` 单独列出 | `--profiles v1,v3` 按档选取，`--trials` 使用报告中的 `trial_key`，也可用 `--algorithms`、`--features` 和 `--window` 指定独立对照 |
+| `research-terminal-holdout --preflight` | 只读父资格与分区元数据，只输出到标准输出 | 同时指定分离的仓库外 `--parent-artifact-dir` 和 `--evidence-dir`，不能传 `--output-dir`，不读样本、不预约、不消耗开启机会 |
+
+前四项可指定 `--evaluation-days` 或升序唯一的 `--dates`，默认取开发区最后 60 日，上限 366 日。过热、因子和模型命令的 `--evidence-dir` 为数据根绝对路径，省略则用配置数据根。过热和模型拟合可用 `--folds` 指定 1 至 12 折。模型命令的 `--confirm-days` 从开发期末尾另留确认日期，仅在 `--fit` 下使用。
+
+汇总默认写标准输出。前四项也可指定仓库外独立目录的 `--output` 绝对文件名。目录总量限 100 MiB，超限拒写，不清理旧报告。已有文件只接受内容完全相同的重放。退出码 0 表示所选开发运算完成或两策略元数据齐备，1 表示部分完成、未要求拟合或证据不足，2 表示非法输入、证据冲突或写入失败，130 表示取消。研究结果不进入运行库或模型目录。
+
 盘后结算逐条核验正式冻结。单条记录不满足现行字段、摘要或身份要求时，日志按策略、日期和记录摘要标出原因，后续可核验的冻结继续参与结算。数据库访问失败按结算故障上报。系统、Tomorrow 和 D25 分别按各自的成功回调恢复。观察面板的公司资料计数显示已读取的证券数，以及其中带来源问题的证券数。
 
 ```mermaid
@@ -513,7 +527,7 @@ flowchart TD
 | `terminal_holdout_sessions` | 一次终端留出交易日数 | `200` | 整数 |
 | `embargo_sessions.tomorrow` | tomorrow研究分区隔离交易日数 | `5` | 整数 |
 | `embargo_sessions.d25` | d25研究分区隔离交易日数 | `5` | 整数 |
-| `fit_date_candidates` | 按profile、dates[]声明候选拟合日期跨度；V1空数组表示未登记候选，不是生产训练设置 | `[{"profile":"v1","dates":[]},{"profile":"v2","dates":[750,1000,1250]},{"profile":"v3","dates":[500,750,1000]},{"profile":"v5","dates":[61,120,250]}]` | 有序数组 |
+| `fit_date_candidates` | 按 profile、dates[] 独立登记离线候选拟合跨度 | `[{"profile":"v1","dates":[500,750,1000]},{"profile":"v2","dates":[750,1000,1250]},{"profile":"v3","dates":[500,750,1000]},{"profile":"v5","dates":[61,120,250]}]` | 有序数组 |
 | `ablation_arms` | 离线消融方案集合 | `["rule_only","rule_model_gate","profile_model_utility","pooled_model_utility"]` | 有序数组 |
 | `deepseek_comparison_arms` | 复核对照方案集合 | `["local_only","structured_facts_veto"]` | 有序数组 |
 

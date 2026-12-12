@@ -1,0 +1,170 @@
+"""Aggregate experiment evidence only. No per-security samples, scores, weights or file paths."""
+
+from __future__ import annotations
+
+from datetime import date
+from statistics import fmean
+
+from trader.training.application.daily_study import DailyStudyReport, StudyExecution
+from trader.training.domain.evaluation.frozen_baseline import BASELINE_SEATS
+from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
+from trader.training.domain.evaluation.study_metrics import CandidateMetrics, SegmentMetrics
+from trader.training.domain.evaluation.study_schedule import INTERACTION_PAIRS
+from trader.training.domain.evaluation.study_selection import HeatDay, StudyCount, SumCounts
+from trader.training.entrypoints.baseline_projection import ProjectBaselineTraining, ProjectBaselineValidation
+from trader.training.entrypoints.factor_study_projection import ProjectFactorStudy
+from trader.training.entrypoints.history_qualification_projection import ProjectHistoryQualification
+from trader.training.entrypoints.study_inference_projection import ProjectCoefficientStability, ProjectStudyInference
+
+
+def _counts(count: StudyCount) -> dict[str, object]:
+    return {
+        "rows": count.count, "hits": count.hits, "pending": count.pending,
+        "mature_hit_rate": count.hits / count.mature if count.mature else None,
+    }
+
+
+def _heat(days: tuple[HeatDay, ...]) -> dict[str, object] | None:
+    if not days:
+        return None
+    return {
+        "before": _counts(SumCounts(tuple(day.before for day in days))),
+        "rejected": _counts(SumCounts(tuple(day.rejected for day in days))),
+        "retained": _counts(SumCounts(tuple(day.retained for day in days))),
+        "missing_change": sum(day.missing_change for day in days),
+        "missing_structure": sum(day.missing_structure for day in days),
+        "daily": [{
+            "trade_date": day.trade_date.isoformat(), "before": _counts(day.before),
+            "rejected": _counts(day.rejected), "retained": _counts(day.retained),
+            "missing_change": day.missing_change, "missing_structure": day.missing_structure,
+        } for day in days],
+    }
+
+
+def _segment(row: SegmentMetrics) -> dict[str, object]:
+    scores = row.calibration
+    return {
+        "dimension": row.dimension, "segment": row.segment, "expected": row.expected, "covered": row.covered,
+        "coverage": row.covered / row.expected if row.expected else None,
+        "mature": scores.count, "brier": scores.brier, "log_loss": scores.log_loss,
+        "ece": scores.ece, "fitting_prevalence_brier": scores.prevalence_brier,
+        "probability_at_least_half": scores.high_count, "high_hit_rate": scores.high_hit_rate,
+        "unique_probabilities": scores.unique_probabilities,
+    }
+
+
+def _metrics(metrics: CandidateMetrics) -> dict[str, object]:
+    days = metrics.days
+    mature = tuple(day for day in days if not day.selected.pending)
+    entrants = tuple(day.entrants for day in days if day.entrants is not None)
+    replaced = tuple(day.replaced for day in days if day.replaced is not None)
+    limited = tuple(day.action_limited for day in days if day.action_limited is not None)
+    common = tuple(day for day in days if day.common_hits is not None and day.common_control_hits is not None)
+    return {
+        "issues": list(metrics.issues),
+        "paired_probability_rows": metrics.paired_probability_rows,
+        "paired_brier_candidate_minus_control": metrics.paired_brier_delta,
+        "probability_ties": metrics.probability_ties, "raw_score_ties": metrics.raw_score_ties,
+        "coverage_and_calibration": [_segment(item) for item in metrics.segments],
+        "folds": [{
+            "method": item.method, "raw_slope": item.raw_slope, "slope": item.slope, "constant": item.constant,
+            "calibration_rows": item.rows, "training_rows": item.training_rows, "early_rows": item.early_rows,
+            "training_prevalence": item.training_prevalence,
+            "rolling_local_weights": list(item.rolling_local_weights) if item.rolling_local_weights else None,
+            "timings": {
+                "history_seconds": item.timings.history_seconds, "features_seconds": item.timings.feature_seconds,
+                "model_fit_and_prediction_seconds": item.timings.scoring_seconds,
+                "calibration_seconds": item.timings.calibration_seconds, "process_cpu_seconds": item.timings.cpu_seconds,
+            } if item.timings else None,
+        } for item in metrics.receipts],
+        "coefficient_stability": ProjectCoefficientStability(metrics.receipts),
+        "mature_days": len(mature),
+        "fixed_six_hit_rate": fmean(day.selected.hits / BASELINE_SEATS for day in mature) if mature else None,
+        "mean_hits": fmean(day.selected.hits for day in mature) if mature else None,
+        "days_with_hits": [sum(day.selected.hits == n for day in mature) for n in range(BASELINE_SEATS + 1)],
+        "selected": _counts(SumCounts(tuple(day.selected for day in days))),
+        "entrants": _counts(SumCounts(entrants)) if entrants else None,
+        "replaced": _counts(SumCounts(replaced)) if replaced else None,
+        "net_seat_hits": sum(item.hits for item in entrants) - sum(item.hits for item in replaced)
+        if entrants and replaced and not any(item.pending for item in (*entrants, *replaced)) else None,
+        "weak_structure_action_only_no_refill": _counts(SumCounts(limited)) if limited else None,
+        "common_population": {
+            "mature_days": len(common),
+            "hits": sum(day.common_hits for day in common if day.common_hits is not None),
+            "control_hits": sum(day.common_control_hits for day in common if day.common_control_hits is not None),
+        } if common else None,
+        "missing_features": _counts(SumCounts(tuple(day.missing_features for day in days))),
+        "additional_company_vetoes": _counts(SumCounts(tuple(day.company_vetoes for day in days))),
+        "model_unavailable": _counts(SumCounts(tuple(day.model_unavailable for day in days))),
+        "board_limited": _counts(SumCounts(tuple(day.board_limited for day in days))),
+        "lower_rank": _counts(SumCounts(tuple(day.lower_rank for day in days))),
+        "daily": [{
+            "trade_date": day.trade_date.isoformat(), "regime": day.regime,
+            "selected": day.selected.count, "hits": day.selected.hits, "pending": day.selected.pending,
+            "precision_at_6": day.selected.hits / BASELINE_SEATS if not day.selected.pending else None,
+            "first_hit": day.first_hit, "top_three_hits": day.top_three_hits, "severe_losses": day.severe_losses,
+            "priced": day.priced, "mean_return_pct": day.mean_return_pct, "benchmark_pct": day.benchmark_pct,
+            "net_excess_pct": list(day.net_excess_pct) or None,
+            "rank_ic": day.rank_ic, "ndcg_at_6": day.ndcg, "recall_at_20": day.recall20,
+            "recall_at_50": day.recall50, "turnover": day.turnover, "mean_seat_probability": day.seat_probability,
+        } for day in days],
+    }
+
+
+def _period(days: tuple[date, ...]) -> dict[str, object]:
+    return {"start": days[0].isoformat(), "end": days[-1].isoformat(), "sessions": len(days)}
+
+
+def _execution(item: StudyExecution) -> dict[str, object]:
+    c = item.candidate
+    return {
+        "candidate": c.identifier, "change": c.change, "trial_key": c.trial_key, "profile": c.profile,
+        "strategy": c.target.strategy.value, "target": c.target.identity, "algorithm": c.algorithm,
+        "window": c.window, "calibration": c.calibration, "heat_group": c.group, "local_rule": c.local_rule,
+        "feature_width": c.width, "additional_factors": list(c.factors), "epochs": 10 if c.profile == "v5" else None,
+        "interactions": [list(pair) for pair in INTERACTION_PAIRS] if c.algorithm == "logistic_interactions" else [],
+        "input_audit": {
+            "days": len(item.input_coverage),
+            "retained": sum(row.retained for row in item.input_coverage),
+            "complete_features": sum(row.complete for row in item.input_coverage),
+            "missing_industry": sum(row.missing_industry for row in item.input_coverage),
+            "missing_target": sum(row.missing_target for row in item.input_coverage),
+            "local_scores": sum(row.local_scores for row in item.input_coverage if row.local_scores is not None)
+            if c.profile == "v1" else None,
+        } if item.input_coverage else None,
+        "splits": [{
+            "fitting": _period(split.fitting), "early": _period(split.early),
+            "calibration": _period(split.calibration), "evaluation": _period(split.evaluation),
+        } for split in item.splits],
+        "workspace_estimate_bytes": item.required_bytes, "unavailable": item.unavailable,
+        "elapsed_seconds": item.elapsed_seconds, "heat": _heat(item.heat),
+        "metrics": _metrics(item.metrics) if item.metrics else None,
+        "inference": ProjectStudyInference(item.inference) if item.inference else None,
+        "development_passed": item.passed,
+    }
+
+
+def ProjectDailyStudy(report: DailyStudyReport) -> dict[str, object]:
+    training = report.training
+    return {
+        "status": "daily_study_completed" if report.complete else "historical_data_insufficient",
+        "study": report.kind, "scope": "published_daily_close_proxy", "fit_requested": report.fit_requested,
+        "registration_hash": report.registration_hash, "implementation_hash": report.implementation_hash,
+        "confirmation_registration_hash": report.confirmation_hash,
+        "observed_input_hash": CanonicalResearchHash((report.source_hash, report.qualification.days)),
+        "history_snapshot_hash": report.source_hash, "plan_hash": report.plan_hash,
+        "dates": [day.isoformat() for day in report.dates], "costs_bps": [20, 50, 100],
+        "memory_capacity_bytes": report.capacity_bytes, "scan_estimate_bytes": report.scan_bytes,
+        "gaps": list(report.gaps), "qualification": ProjectHistoryQualification(report.qualification),
+        "training": ProjectBaselineTraining(training),
+        "observed_models": [{
+            "profile": model.profile, "strategy": model.strategy.value, "target": model.target.identity,
+            "reused": model.reused, "model_identity": model.model_identity,
+            "daily_close_validation": ProjectBaselineValidation(model),
+        } for model in training.models] if training else None,
+        "factors": ProjectFactorStudy(report.factors) if report.factors else None,
+        "results": [_execution(item) for item in report.results],
+        "v1_local_score_scope": "daily_price_volume_proxy",
+        "terminal_holdout_opened": False, "terminal_eligible": False, "production_authority": False,
+        "return_validation_passed": False, "performance_validated": False,
+    }

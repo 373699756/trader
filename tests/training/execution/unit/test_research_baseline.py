@@ -19,6 +19,7 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
 from trader.training.application.research_baseline import ExecuteResearchBaseline
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
+from trader.training.domain.evaluation.frozen_baseline import MeasureFormalObservation
 from trader.training.infra.research.baseline_freezes import BaselineFreezeReader
 from trader.training.infra.research.baseline_training import ReadBaselineTraining
 
@@ -81,6 +82,32 @@ def test_joint_report_uses_only_bound_models_and_the_job_wall_clock(evidence, ca
         assert totals["realized_returns"]["loss_at_least_5pct_rate"] == 0.5
         assert totals["realized_returns"]["mean_pct"] == (0 if row["strategy"] == "tomorrow" else -2)
         assert totals["mature_seat_calibration"] == {"rows": 2, "brier": 0.0625, "ece": 0.25}
+        attribution = totals["attribution"]
+        assert attribution["days_with_verified_stages"] == 1
+        assert len(attribution["stages"]) == 11
+        model_stage = next(stage for stage in attribution["stages"] if stage["stage"] == "model_filter")
+        assert model_stage["pending"] == 1
+        assert attribution["model_inputs_unavailable"] == 0
+        assert attribution["named_history_failures"] == {}
+        assert attribution["unproven"]["missing_industry_models"] == "model_routing_evidence_required"
+        assert attribution["seat_actions_and_vetoes"]["risk_veto"]["selected"] == 0
+        forward = row["forward_observation"]
+        assert forward["first_date"] == forward["last_date"] == _DAY.isoformat()
+        assert forward["ready_pipeline_days"] == forward["bound_days"] == forward["settled_days"] == 1
+        assert forward["preregistered_observation_proven"] is False
+        observed, = forward["daily"]
+        assert observed["model_age_seconds_at_commit"] == 69 * 3600
+        assert observed["model_filter_coverage"] == 2 / 3 and observed["slowest_stage_ms"] == 10
+        assert observed["gaps"] == ["model_filter_coverage_below_95pct"]
+        assert observed["hits"] == 1 and observed["priced"] == 2
+        adoption = row["adoption"]
+        assert adoption["decision"] == "retain_current" and adoption["production_authority"] is False
+        assert {
+            "model_filter_coverage_below_95pct", "historical_return_validation_unverified",
+            "forward_preregistration_and_stop_rules_unverified", "hdd_performance_acceptance_unverified",
+        } <= set(adoption["blockers"])
+        assert adoption["rollback"]["automatic"] is False
+        assert "restore_complete_release_with_matching_copy" in adoption["rollback"]["requirements"]
         training = row["training"]
         validation = training["daily_close_validation"]
         assert validation["brier"] == 0.14 and validation["baseline_brier"] == 0.16
@@ -101,6 +128,11 @@ def test_date_union_keeps_missing_days_pending_seats_and_empty_freezes_distinct(
     assert {"formal_freezes_incomplete", "settlements_pending"} <= set(report["gaps"])
     rows = {(row["profile"], row["strategy"]): row for row in report["profiles"]}
     tomorrow = rows["v1", "tomorrow"]["observed"]
+    forward = rows["v1", "tomorrow"]["forward_observation"]
+    assert "observation_dates_not_explicit" in forward["gaps"]
+    assert forward["bound_days"] == 2 and forward["settled_days"] == 1
+    assert forward["daily"][1]["hits"] is forward["daily"][1]["mean_return_pct"] is None
+    assert "settlements_pending" in forward["daily"][1]["gaps"]
     assert tomorrow["fixed_six_hit_rate"] == 1 / 6
     assert tomorrow["fixed_six_hit_rate_lower"] == 2 / 12
     assert tomorrow["fixed_six_hit_rate_upper"] == 3 / 12
@@ -115,6 +147,7 @@ def test_date_union_keeps_missing_days_pending_seats_and_empty_freezes_distinct(
     assert empty["selected_hit_rate"] is None and d25["longest_miss_streak_on_requested_dates"] == 1
     assert d25["turnover_pairs"] == 1 and d25["turnover"] == 0
     assert rows["v2", "d25"]["excluded_days_by_reason"] == {"training_model_mismatch": 1}
+    assert rows["v2", "d25"]["forward_observation"]["excluded_days_by_reason"] == {"training_model_mismatch": 1}
     missing = rows["v5", "tomorrow"]["observed"]
     gap = rows["v5", "tomorrow"]["daily"][1]
     assert gap["status"] == "missing" and gap["hits"] is gap["selected"] is None
@@ -129,6 +162,8 @@ def test_absent_training_report_cannot_claim_a_complete_baseline(evidence, capsy
     report = json.loads(capsys.readouterr().out)
     assert report["training"] is None and report["gaps"] == ["joint_training_diagnostics_missing"]
     assert all(row["training"] is None and row["observed"]["known_hits"] == 1 for row in report["profiles"])
+    assert all(row["forward_observation"]["bound_days"] == 0 for row in report["profiles"])
+    assert all("joint_training_diagnostics_missing" in row["adoption"]["blockers"] for row in report["profiles"])
 
 
 def test_no_data_does_not_create_runtime_or_treat_no_freezes_as_empty_seats(tmp_path, capsys):
@@ -186,6 +221,25 @@ def test_inconsistent_production_calibration_cannot_be_paired_with_diagnostics(e
     assert Main([*_ARGUMENTS, "--evidence-dir", str(tmp_path), "--training-diagnostics", evidence[-1]]) == 1
     row = json.loads(capsys.readouterr().out)["profiles"][0]
     assert row["excluded_days_by_reason"] == {"training_quality_mismatch": 1}
+
+
+def test_same_training_date_is_not_a_forward_observation_and_runtime_evidence_is_checked(evidence):
+    targets = LoadPredictionTargets(_CONFIG / "strategy.json")
+    model = ReadBaselineTraining(Path(evidence[-1]), targets).models[0]
+    record = BaselineFreezeReader(Path(evidence[-3]), sqlite_policy=SQLitePolicyFixture()).read(
+        model.profile, model.strategy, model.target, _DAY,
+    ).day
+    assert record is not None
+    quality = replace(model.quality, trained_at=record.committed_at.replace(hour=9))
+    same_day = MeasureFormalObservation(
+        (replace(record, quality=quality),), replace(model, quality=quality), (), explicit_dates=True,
+    )
+    assert same_day.days == () and same_day.excluded == (("freeze_not_after_training_date", 1),)
+    missing = MeasureFormalObservation((replace(record, stage_snapshots=()),), model, (), explicit_dates=True)
+    assert missing.days[0].inputs is None
+    assert {"pipeline_unknown", "model_filter_coverage_unknown"} <= set(missing.gaps)
+    with pytest.raises(ValueError, match="baseline_model_stage_counts_mismatch"):
+        MeasureFormalObservation((replace(record, model_inputs=4),), model, (), explicit_dates=True)
 
 
 def test_different_targets_cannot_form_a_comparable_baseline(tmp_path):

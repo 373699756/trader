@@ -79,6 +79,17 @@ train只使用本地已发布资料，不下载资料，也不是普通启动的
 
 默认汇总最近最多 366 个冻结日期。可用 `--dates 2026-08-17 2026-08-18` 固定信号日，用 `--training-diagnostics /绝对路径/train-diagnostic.json` 核对已有的四档合训回执。缺回执或结算不齐时仍输出可核实的汇总及缺口，退出码为 1。详见[基线口径](docs/c_评分设计.md#151-建立八个模型头的收益基线)。
 
+研究命令默认只读已发布的本地资料。以下示例不会启动模型训练。
+
+```bash
+.venv/bin/trader-cli --config "$PWD/config/runtime.json" research-data-qualification --offline --history-root "$PWD/data/history" --evaluation-days 1
+.venv/bin/trader-cli --config "$PWD/config/runtime.json" research-heat --evaluation-days 1
+.venv/bin/trader-cli --config "$PWD/config/runtime.json" research-factors --features return_5d close_location --evaluation-days 60
+.venv/bin/trader-cli --config "$PWD/config/runtime.json" research-models --profiles v1,v3 --evaluation-days 1
+```
+
+过热对照默认给出 48 组过滤统计，模型对照默认核对输入覆盖、候选、窗口和内存预算。未要求拟合时，这两类命令以退出码 1 报告待验证项。只有手动添加 `--fit` 才会启动隔离研究拟合。日线结果没有生产采用权限。详见[研究命令](docs/b_系统设计.md#2-模块与依赖)和[训练边界](docs/e_训练设计.md#8-质量和收益的边界)。
+
 每个下载命令都会准备公共参考，只缺某类资料时使用对应命令。train不准备在线参考，不更新历史、在线短窗口或公司资料。
 同一业务的写入受锁保护，冲突会拒绝执行。训练与 `sync history` 共享历史锁，公司资料使用独立的锁。
 

@@ -5,6 +5,7 @@ from tests.helpers.shared.configuration import SQLitePolicyFixture
 import hashlib
 import json
 import shutil
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from tests.helpers.training.research.registrations import CandidateRegistrationFixture, RegistrationPayloadFixture
@@ -156,11 +157,6 @@ def _evidence(
 def test_registered_profile_strategy_runs_the_real_bootstrap_and_cli_report(tmp_path, monkeypatch, profile_id, fit_dates, strategy):
     config_dir = tmp_path / "project/config"
     shutil.copytree(PROJECT_ROOT / "config", config_dir)
-    if profile_id == "v1":
-        path = config_dir / "research.json"
-        configuration = json.loads(path.read_text())
-        next(item for item in configuration["fit_date_candidates"] if item["profile"] == "v1")["dates"] = [750]
-        path.write_text(json.dumps(configuration))
     root = tmp_path / "evidence"
     _evidence(root, strategy=strategy, profile_id=profile_id, fit_dates=fit_dates, config_dir=config_dir)
     monkeypatch.setattr(bootstrap, "OpenExternalHttp", lambda: pytest.fail("offline study must not open HTTP"))
@@ -284,8 +280,11 @@ def test_invalid_preregistered_metadata_is_rejected_before_any_outcome_read(tmp_
             "missing_v1": "research_candidates_unregistered", "registration": "research_candidate_registration_missing",
             "future_registration": "research_registration_not_sealed_before_read",
         }[conflict]
+        plan = _plan()
+        if conflict == "missing_v1":
+            plan = replace(plan, settings=replace(plan.settings, v1_fit_date_candidates=()))
         with pytest.raises(ValueError, match=reason):
-            _execute(SelectionEvidenceReader(root), _plan())
+            _execute(SelectionEvidenceReader(root), plan)
     assert reads == []
 
 

@@ -19,6 +19,7 @@ import pytest
 
 from trader.training.application.terminal_holdout_execution import (
     ExecuteTerminalHoldout,
+    InspectTerminalHoldout,
     ResearchCancelledError,
     TerminalHoldoutAlreadyOpenedError,
 )
@@ -86,7 +87,7 @@ def _seal_parents(root, parents):
     )
 
 
-def _inputs(root, parents, *, config_dir=_CONFIG, vary_state=False):
+def _inputs(root, parents, *, config_dir=_CONFIG, vary_state=False, metadata_only=False):
     root.mkdir()
     plan = LoadResearchPlan(config_dir, config_dir / "strategy.json")
     manifest = {"research_plan_hash": plan.content_hash}
@@ -114,7 +115,8 @@ def _inputs(root, parents, *, config_dir=_CONFIG, vary_state=False):
             payload["trade_date"] = day.isoformat()
             encoded.append(json.dumps(payload, sort_keys=True) + "\n")
         content = "".join(encoded).encode()
-        (root / f"{strategy}.jsonl").write_bytes(content)
+        if not metadata_only:
+            (root / f"{strategy}.jsonl").write_bytes(content)
         manifest[strategy] = {
             "parent_hash": parent.parent_hash, "candidate_hash": parent.candidate_hash,
             "trade_dates": [value.isoformat() for value in dates],
@@ -577,6 +579,107 @@ def test_cli_reopening_has_a_specific_error_even_after_a_burned_read(tmp_path, c
     assert (parent_root / "terminal_opened.json").read_bytes() == marker
     assert not (tmp_path / "different-inputs").exists()
     assert not (tmp_path / "different-output").exists()
+
+
+def _preflight_args(root: Path) -> list[str]:
+    return [
+        "--config", str(_CONFIG / "runtime.json"), "research-terminal-holdout", "--preflight",
+        "--parent-artifact-dir", str(root / "parents"), "--evidence-dir", str(root / "inputs"),
+    ]
+
+
+@pytest.mark.parametrize(("scope", "status", "strategies"), (
+    ("both", "terminal_metadata_verified", ["tomorrow", "d25"]),
+    ("partial", "terminal_metadata_partially_verified", ["tomorrow"]),
+    ("daily_proxy", "historical_data_insufficient", []),
+))
+def test_preflight_cli_checks_only_declared_metadata_and_never_consumes_a_partition(
+    tmp_path, monkeypatch, capsys, scope, status, strategies,
+):
+    from trader.entrypoints.cli import Main
+
+    parents = _Parents()
+    if scope == "daily_proxy":
+        parents.values = tuple(
+            replace(item, candidate_status="historical_daily_close_proxy_validated") for item in parents.values
+        )
+    else:
+        _inputs(tmp_path / "inputs", parents, metadata_only=True)
+        if scope == "partial":
+            parents.values = (parents.values[0], replace(
+                parents.values[1], candidate_status="historical_data_insufficient", failure_reasons=("missing_cost",),
+                registration=None, date_split=None,
+            ))
+    _seal_parents(tmp_path / "parents", parents)
+    access = _observe_outcome_reads(monkeypatch)
+    before = {file: file.read_bytes() for file in tmp_path.glob("*/*.json")}
+    for _ in range(2):
+        assert Main(_preflight_args(tmp_path)) == (0 if scope == "both" else 1)
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["status"] == status
+        assert payload["scope"] == "terminal_metadata_only"
+        assert payload["verified_strategies"] == strategies
+        assert payload["minimum_sessions"] == 200
+        assert bool(payload["evidence_hash"]) == bool(strategies)
+        for key in ("memory_reserved", "outcome_rows_verified", "terminal_holdout_opened",
+                    "return_validation_passed", "production_authority"):
+            assert payload[key] is False
+        for strategy in ("tomorrow", "d25"):
+            item = payload[strategy]
+            assert item["metadata_verified"] == (strategy in strategies)
+            if strategy in strategies:
+                assert item["declared_sessions"] == item["declared_rows"] == 200
+                assert item["failure_reasons"] == []
+            else:
+                assert item["declared_sessions"] is item["declared_rows"] is None
+                assert item["failure_reasons"] == (
+                    ["missing_cost"] if scope == "partial" else ["historical_daily_close_proxy_validated"]
+                )
+    assert access.descriptors == access.read_calls == []
+    assert {file: file.read_bytes() for file in tmp_path.rglob("*") if file.is_file()} == before
+    assert (tmp_path / "inputs").exists() == bool(strategies)
+
+
+def test_preflight_cli_rejects_writes_and_respects_the_durable_opening(tmp_path, capsys):
+    from trader.entrypoints.cli import Main
+
+    args = _preflight_args(tmp_path)
+    output = tmp_path / "report.json"
+    with pytest.raises(SystemExit) as incompatible:
+        Main([*args, "--output-dir", str(tmp_path / "reports")])
+    assert incompatible.value.code == 2
+    assert Main([*args, "--output", str(output)]) == 2
+    assert not output.exists() and not (tmp_path / "reports").exists()
+    capsys.readouterr()
+    marker = tmp_path / "parents/terminal_opened.json"
+    marker.parent.mkdir()
+    marker.write_bytes(b"already-opened")
+    assert Main(args) == 2
+    assert json.loads(capsys.readouterr().out)["error_code"] == "terminal_holdout_already_opened"
+    assert marker.read_bytes() == b"already-opened"
+    assert not (tmp_path / "inputs").exists()
+
+
+def test_preflight_rejects_drift_future_registration_and_cancellation_before_access(tmp_path, monkeypatch):
+    parents = _Parents()
+    source, plan = _inputs(tmp_path / "inputs", parents, metadata_only=True)
+    access = _observe_outcome_reads(monkeypatch)
+
+    def inspect(*, year=2026, cancel=False):
+        return InspectTerminalHoldout(
+            parents, source, plan, now=lambda: datetime(year, 1, 1, tzinfo=ZoneInfo("Asia/Shanghai")),
+            cancel_requested=lambda: cancel,
+        )
+
+    with pytest.raises(ResearchCancelledError):
+        inspect(cancel=True)
+    with pytest.raises(ValueError, match="research_registration_not_sealed_before_read"):
+        inspect(year=2019)
+    parents.values = (replace(parents.values[0], candidate_hash="e" * 64), parents.values[1])
+    with pytest.raises(ValueError, match="sealed parents"):
+        inspect()
+    assert access.descriptors == access.read_calls == []
+    assert not (tmp_path / "inputs/opened.json").exists()
 
 
 @pytest.mark.parametrize("conflict", ["missing_split", "null_ready_split", "overlapping_dates", "opened"])

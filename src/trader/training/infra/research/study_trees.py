@@ -1,0 +1,276 @@
+"""Ephemeral CPU classifiers and whole-day ranking experiments."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from functools import wraps
+from typing import ParamSpec
+
+import lightgbm as lgb
+import numpy as np
+from numpy.typing import NDArray
+
+from trader.recommendation.domain.publication.models import Strategy
+from trader.training.infra.d25.v2.probability import FitD25LightGBM
+from trader.training.infra.fitting_settings import LightGBMFittingParameters
+from trader.training.infra.logistic_fitting import FitBinaryLogistic
+from trader.training.infra.ranking import DailyBinaryRankRows, FitDailyBinaryRanker
+from trader.training.infra.research.study_algorithms import (
+    Check, DailyGroups, Features, Scores, StudyAlgorithmUnavailable, StudyMatrix, TomorrowAuxiliaryTargets,
+)
+from trader.training.infra.sample_index import TrainingSampleMatrix
+
+_TREE = LightGBMFittingParameters(None, 0.05, 3, 7, 20, 200, 20, 63, 64, 0)
+_Predictor = Callable[[Features], Scores]
+_Inputs = ParamSpec("_Inputs")
+
+
+def _tree_operation(operation: Callable[_Inputs, Scores]) -> Callable[_Inputs, Scores]:
+    @wraps(operation)
+    def run(*args: _Inputs.args, **kwargs: _Inputs.kwargs) -> Scores:
+        try:
+            return operation(*args, **kwargs)
+        except lgb.basic.LightGBMError as exc:
+            raise StudyAlgorithmUnavailable("study_lightgbm_failed") from exc
+
+    return run
+
+
+def _parameters() -> dict[str, object]:
+    return {
+        "learning_rate": _TREE.learning_rate, "max_depth": _TREE.max_depth, "num_leaves": _TREE.num_leaves,
+        "min_data_in_leaf": _TREE.minimum_leaf_rows, "max_bin": _TREE.maximum_bins,
+        "histogram_pool_size": _TREE.histogram_pool_mib, "num_threads": 1, "device_type": "cpu",
+        "deterministic": True, "force_col_wise": True, "seed": _TREE.seed, "verbosity": -1,
+    }
+
+
+def _predict(model: lgb.Booster, features: Features, check: Check) -> Scores:
+    scores = np.empty(len(features), dtype=np.float64)
+    for start in range(0, len(features), 4096):
+        check()
+        rows = slice(start, start + 4096)
+        scores[rows] = model.predict(features[rows], raw_score=True, num_threads=1)
+    return scores
+
+
+def _lightgbm(
+    fitting: StudyMatrix, labels: NDArray[np.int8] | Scores, check: Check, *,
+    recent: bool = False, regression: bool = False, industry: bool = False,
+) -> _Predictor:
+    if not regression and (np.all(labels == 0) or np.all(labels == 1)):
+        raise StudyAlgorithmUnavailable("study_tree_single_class")
+    if not (recent or regression or industry):
+        _, predictor = FitD25LightGBM(TrainingSampleMatrix(fitting.features, labels), _TREE, 1, check)
+
+        def predict(features: Features) -> Scores:
+            scores = np.empty(len(features), dtype=np.float64)
+            for start in range(0, len(features), 4096):
+                check()
+                rows = slice(start, start + 4096)
+                scores[rows] = predictor(features[rows])
+            return scores
+
+        return predict
+    weights = None
+    if recent:
+        weights = np.exp2((fitting.dates - fitting.dates[-1]) / 250.0)
+        weights /= weights.mean()
+    x = fitting.features
+    y = labels
+    if industry:
+        present = fitting.industries >= 0
+        x = np.column_stack((x[present], fitting.industries[present].astype(np.float32)))
+        y = labels[present]
+        if not np.any(y == 0) or not np.any(y == 1):
+            raise StudyAlgorithmUnavailable("study_industry_sample_missing")
+    model = lgb.train(
+        {**_parameters(), "objective": "regression" if regression else "binary"},
+        lgb.Dataset(x, label=y, weight=weights, categorical_feature=[x.shape[1] - 1] if industry else "auto"),
+        num_boost_round=_TREE.boosting_rounds, callbacks=[lambda _environment: check()],
+    )
+    return lambda features: _predict(model, features, check)
+
+
+def _catboost(
+    fitting: StudyMatrix, predictions: tuple[Features, ...], check: Check, *,
+    industries: NDArray[np.int32] | None = None,
+) -> tuple[Scores, ...]:
+    try:
+        from catboost import CatBoostClassifier, CatBoostError, FeaturesData
+    except (ImportError, OSError, ValueError) as exc:
+        raise StudyAlgorithmUnavailable("study_catboost_unavailable") from exc
+
+    class StopCheck:
+        def after_iteration(self, _info: object) -> bool:
+            check()
+            return True
+
+    def inputs(rows: Features, codes: NDArray[np.int32] | None) -> Features | FeaturesData:
+        if codes is None:
+            return rows
+        categories = codes.astype("S11").astype(object).reshape(-1, 1)
+        return FeaturesData(num_feature_data=np.ascontiguousarray(rows), cat_feature_data=categories)
+
+    x, y = fitting.features, fitting.labels
+    fit_industries = None
+    if industries is not None:
+        present = fitting.industries >= 0
+        x, y, fit_industries = x[present], y[present], fitting.industries[present]
+        if not np.any(y == 0) or not np.any(y == 1):
+            raise StudyAlgorithmUnavailable("study_industry_sample_missing")
+    model = CatBoostClassifier(
+        iterations=_TREE.boosting_rounds, learning_rate=_TREE.learning_rate, depth=_TREE.max_depth,
+        task_type="CPU", thread_count=1, random_seed=_TREE.seed, loss_function="Logloss",
+        allow_writing_files=False, verbose=False, has_time=True,
+    )
+    try:
+        model.fit(inputs(x, fit_industries), y, callbacks=[StopCheck()])
+        results = []
+        for features in predictions:
+            scores = np.empty(len(features), dtype=np.float64)
+            for start in range(0, len(features), 4096):
+                check()
+                rows = slice(start, start + 4096)
+                batch = inputs(features[rows], industries[rows] if industries is not None else None)
+                scores[rows] = model.predict(batch, prediction_type="RawFormulaVal", thread_count=1)
+            results.append(scores)
+        return tuple(results)
+    except CatBoostError as exc:
+        check()
+        raise StudyAlgorithmUnavailable("study_catboost_fit_failed") from exc
+
+
+@_tree_operation
+def TreeScores(algorithm: str, fitting: StudyMatrix, prediction: Features, check: Check) -> Scores:
+    if algorithm == "catboost":
+        return _catboost(fitting, (prediction,), check)[0]
+    return _lightgbm(fitting, fitting.labels, check, recent=algorithm == "lightgbm_recent")(prediction)
+
+
+def _probability(scores: Scores) -> Scores:
+    return np.asarray(np.exp(-np.logaddexp(0, -scores)), dtype=np.float64)
+
+
+def _combination_weight(primary: Scores, alternative: Scores, labels: NDArray[np.int8]) -> float:
+    """Constrained least squares on predictions from an earlier, disjoint period."""
+    delta = primary - alternative
+    denominator = float(delta @ delta)
+    if denominator == 0:
+        raise StudyAlgorithmUnavailable("study_tree_weights_unidentified")
+    return float(np.clip((labels - alternative) @ delta / denominator, 0, 1))
+
+
+@_tree_operation
+def MarketTreeScores(
+    algorithm: str, fitting: StudyMatrix, early: StudyMatrix, prediction: StudyMatrix, check: Check,
+) -> Scores:
+    if algorithm == "lightgbm_market":
+        predictor = _lightgbm(fitting, fitting.labels, check, industry=True)
+        return predictor(np.column_stack((prediction.features, prediction.industries.astype(np.float32))))
+    if algorithm == "catboost_market":
+        return _catboost(fitting, (prediction.features,), check, industries=prediction.industries)[0]
+    if algorithm == "tree_auxiliary":
+        # Every input to the second level comes from a model fitted strictly before its first day.
+        early_columns: list[Scores] = []
+        prediction_columns: list[Scores] = []
+        targets: tuple[NDArray[np.int8] | Scores, ...] = (fitting.labels, *TomorrowAuxiliaryTargets(fitting))
+        for index, target in enumerate(targets):
+            check()
+            predictor = _lightgbm(fitting, target, check, regression=index == 4)
+            early_columns.append(predictor(early.features))
+            prediction_columns.append(predictor(prediction.features))
+        intercept, weights = FitBinaryLogistic(
+            np.column_stack(early_columns), early.labels.astype(np.float64), 10, check,
+        )
+        return np.asarray(np.column_stack(prediction_columns) @ weights + intercept, dtype=np.float64)
+    classifier = _lightgbm(fitting, fitting.labels, check)
+    early_cat, future_cat = _catboost(fitting, (early.features, prediction.features), check)
+    weight = 0.5 if algorithm == "tree_equal" else _combination_weight(
+        _probability(classifier(early.features)), _probability(early_cat), early.labels,
+    )
+    combined = weight * _probability(classifier(prediction.features)) + (1 - weight) * _probability(future_cat)
+    bounded = np.clip(combined, 1e-12, 1 - 1e-12)
+    return np.asarray(np.log(bounded) - np.log1p(-bounded), dtype=np.float64)
+
+
+def Relevance(strategy: Strategy, returns_pct: Features) -> NDArray[np.int8]:
+    if not np.isfinite(returns_pct).all():
+        raise StudyAlgorithmUnavailable("study_grade_returns_missing")
+    # Each exact band edge belongs to the higher grade. D25 uses its own four-close mean.
+    edges = (-5, 0, 3, 5, 8) if strategy is Strategy.TOMORROW else (-5, 0, 0.5, 1, 3)
+    return np.searchsorted(edges, returns_pct, side="right").astype(np.int8)
+
+
+def HeadPairs(labels: NDArray[np.int8], scores: Scores) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+    """Pair every leading positive with negatives and every displaced positive with leading negatives."""
+    top = np.argsort(-scores, kind="stable")[:6]
+    positive = np.flatnonzero(labels == 1)
+    negative = np.flatnonzero(labels == 0)
+    leading = top[labels[top] == 1]
+    contenders = top[labels[top] == 0]
+    displaced = np.setdiff1d(positive, leading, assume_unique=True)
+    return (
+        np.concatenate((np.repeat(leading, len(negative)), np.repeat(displaced, len(contenders)))).astype(np.int64),
+        np.concatenate((np.tile(negative, len(leading)), np.tile(contenders, len(displaced)))).astype(np.int64),
+    )
+
+
+def _head_objective(scores: Scores, data: lgb.Dataset) -> tuple[Scores, Scores]:
+    labels = np.asarray(data.get_label(), dtype=np.int8)
+    gradient, hessian = np.zeros_like(scores), np.zeros_like(scores)
+    start = 0
+    groups = data.get_group()
+    for count in groups:
+        end = start + int(count)
+        positive, negative = HeadPairs(labels[start:end], scores[start:end])
+        if len(positive):
+            positive += start
+            negative += start
+            error = _probability(scores[negative] - scores[positive])
+            scale = len(scores) / (len(groups) * len(error))
+            curvature = scale * error * (1 - error)
+            np.add.at(gradient, positive, -error * scale)
+            np.add.at(gradient, negative, error * scale)
+            np.add.at(hessian, positive, curvature)
+            np.add.at(hessian, negative, curvature)
+        start = end
+    return gradient, hessian
+
+
+@_tree_operation
+def RankScores(
+    strategy: Strategy, algorithm: str, fitting: StudyMatrix, early: StudyMatrix, prediction: Features, check: Check,
+) -> Scores:
+    def cancel_requested() -> bool:
+        check()
+        return False
+
+    def rank_rows(part: StudyMatrix) -> DailyBinaryRankRows:
+        return DailyBinaryRankRows(part.features, part.labels, DailyGroups(part.dates))
+
+    if algorithm == "lambdarank":
+        model = FitDailyBinaryRanker(
+            rank_rows(fitting), rank_rows(early), _TREE, compute_threads=1, cancel_requested=cancel_requested,
+        )
+        return _predict(model, prediction, check)
+    graded = algorithm == "lambdarank_graded"
+    pairs = algorithm == "lambdarank_pairs"
+
+    def dataset(part: StudyMatrix) -> lgb.Dataset:
+        groups = DailyGroups(part.dates)
+        labels = Relevance(strategy, part.returns_pct) if graded else part.labels
+        weights = None if pairs else np.repeat(len(labels) / (len(groups) * np.asarray(groups)), groups)
+        return lgb.Dataset(part.features, label=labels, group=np.asarray(groups, dtype=np.int32), weight=weights)
+
+    level = {"lambdarank_6": 6, "lambdarank_20": 20}.get(algorithm, 10)
+    model = lgb.train(
+        {
+            **_parameters(), "objective": _head_objective if pairs else "lambdarank",
+            "metric": "ndcg", "ndcg_eval_at": [6], "label_gain": [0, 1, 3, 7, 15, 31] if graded else [0, 1],
+            "lambdarank_truncation_level": level, "lambdarank_norm": False,
+        },
+        dataset(fitting), num_boost_round=_TREE.boosting_rounds, valid_sets=[dataset(early)],
+        callbacks=[lambda _environment: check(), lgb.early_stopping(20, verbose=False)],
+    )
+    return _predict(model, prediction, check)

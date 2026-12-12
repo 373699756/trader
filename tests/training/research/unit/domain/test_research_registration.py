@@ -40,7 +40,21 @@ def test_all_profile_strategy_registrations_round_trip_without_changing_hash(
         assert decoded.candidate_components[0].epochs == 10
 
 
-@pytest.mark.parametrize("profile_id,family", [("v1", "lambdarank"), ("v3", "logistic")])
+@pytest.mark.parametrize("profile_id,family", [("v2", "catboost"), ("v3", "rankglu")])
+@pytest.mark.parametrize("strategy", ["tomorrow", "d25"])
+def test_single_research_model_preserves_the_registered_production_control(
+    profile_id: ScoringProfileId, family: ResearchModelFamily, strategy: ResearchStrategy,
+) -> None:
+    registration = CandidateRegistrationFixture(profile_id, strategy, fit_dates=750)
+    candidate = replace(registration.candidate_components[0], family=family)
+    registration = replace(registration, candidate_components=(candidate,))
+    assert DecodeCandidateRegistration(RegistrationPayloadFixture(registration)) == registration
+    assert registration.control_components[0].family != family
+
+
+@pytest.mark.parametrize("profile_id,family", [
+    ("v1", "lambdarank"), ("v3", "logistic"), ("v2", "rankglu"), ("v3", "catboost"),
+])
 def test_tomorrow_registration_rejects_a_mismatched_event_model(
     profile_id: ScoringProfileId, family: ResearchModelFamily,
 ) -> None:

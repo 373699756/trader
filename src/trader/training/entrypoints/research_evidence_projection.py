@@ -28,6 +28,17 @@ if TYPE_CHECKING:
 def ProjectEvidenceResult(
     report: ResearchEvidenceResult, *, include_details: bool = False
 ) -> tuple[dict[str, object], int]:
+    from trader.training.application.daily_study import DailyStudyReport
+    from trader.training.application.terminal_holdout_execution import TerminalPreflightReport
+
+    if isinstance(report, TerminalPreflightReport):
+        from trader.training.entrypoints.terminal_preflight_projection import ProjectTerminalPreflight
+
+        return ProjectTerminalPreflight(report), 0 if report.complete else 1
+    if isinstance(report, DailyStudyReport):
+        from trader.training.entrypoints.daily_study_projection import ProjectDailyStudy
+
+        return ProjectDailyStudy(report), 0 if report.complete else 1
     if isinstance(report, ResearchBaseline):
         return ProjectResearchBaseline(report), 0 if report.complete else 1
     if isinstance(report, SelectionResearchExecution):

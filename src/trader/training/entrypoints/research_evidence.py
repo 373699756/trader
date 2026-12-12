@@ -12,11 +12,13 @@ from pathlib import Path
 from collections.abc import Callable
 
 from trader.infra.http_contracts import HttpError, HttpTimeout
+from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
 
 from trader.training.application.research_commands import (
     BaselineCommand,
     CapabilityCommand,
     CompanyReplayCommand,
+    DailyStudyCommand,
     HoldoutCommand,
     IndustryAuditCommand,
     QualificationCommand,
@@ -25,6 +27,9 @@ from trader.training.application.research_commands import (
 )
 
 COMMAND_SCHEMAS = {
+    "research-heat": ("heat_comparison", "execution_failed"),
+    "research-models": ("model_comparison", "execution_failed"),
+    "research-factors": ("factor_comparison", "execution_failed"),
     "research-baseline": ("formal_seat_baseline", "execution_failed"),
     "research-h1-capability": ("h1_capability_execution", "probe_failed"),
     "research-data-qualification": ("point_in_time_data_qualification", "probe_failed"),
@@ -37,6 +42,9 @@ COMMAND_SCHEMAS = {
 
 def AddResearchEvidenceParsers(subparsers: argparse._SubParsersAction) -> None:
     descriptions = (
+        ("research-heat", "Compare six preselection heat policies on published daily data."),
+        ("research-models", "Audit candidate resources and optionally fit offline studies."),
+        ("research-factors", "Measure factor coverage and rolling out-of-sample ablations."),
         ("research-baseline", "Summarize both strategies across all four profiles from existing evidence only."),
         ("research-h1-capability", "Probe two suppliers and seal fail-closed H1 evidence outside the repository."),
         ("research-data-qualification", "Read archive evidence and probe two suppliers without archive writes."),
@@ -63,7 +71,24 @@ def AddResearchEvidenceParsers(subparsers: argparse._SubParsersAction) -> None:
                 default=8.0,
                 help="per-request timeout in (0,60]; two attempts total, no retries or proxy fallback",
             )
-        if name == "research-baseline":
+        if name in {"research-heat", "research-models", "research-factors", "research-data-qualification"}:
+            period = parser.add_mutually_exclusive_group()
+            period.add_argument("--dates", type=date.fromisoformat, nargs="+")
+            period.add_argument("--evaluation-days", type=int)
+        if name in {"research-heat", "research-models", "research-factors"}:
+            parser.add_argument("--evidence-dir", type=Path, help="absolute published data root")
+            parser.add_argument("--features", nargs="+", help="ordered research factor names")
+            if name != "research-factors":
+                parser.add_argument("--fit", action="store_true", help="explicitly fit isolated research candidates")
+                parser.add_argument("--folds", type=int, default=1)
+            if name == "research-models":
+                parser.add_argument("--profiles", default="v1,v2,v3,v5")
+                parser.add_argument("--algorithms", nargs="+")
+                parser.add_argument("--trials", nargs="+", help="up to three comparison keys listed in the study audit")
+                parser.add_argument("--confirm-days", type=int, default=0, help="reserve trailing development days for combinations")
+                parser.add_argument("--window", type=int, help="registered fitting sessions for the selected profile")
+                parser.add_argument("--training-diagnostics", type=Path)
+        elif name == "research-baseline":
             parser.add_argument("--evidence-dir", type=Path, help="absolute data root, defaults to configured data")
             parser.add_argument("--training-diagnostics", type=Path, help="existing joint train --diagnostics file")
             parser.add_argument(
@@ -75,7 +100,9 @@ def AddResearchEvidenceParsers(subparsers: argparse._SubParsersAction) -> None:
         elif name == "research-terminal-holdout":
             parser.add_argument("--parent-artifact-dir", type=Path, required=True)
             parser.add_argument("--evidence-dir", type=Path, required=True, help="sealed terminal inputs and durable opening record")
-            parser.add_argument("--output-dir", type=Path, required=True)
+            action = parser.add_mutually_exclusive_group(required=True)
+            action.add_argument("--output-dir", type=Path)
+            action.add_argument("--preflight", action="store_true", help="validate registration and metadata without opening rows")
         elif name == "research-selection":
             parser.add_argument(
                 "--evidence-dir", type=Path, required=True, help="external plan.json and rows.jsonl directory"
@@ -93,6 +120,8 @@ def AddResearchEvidenceParsers(subparsers: argparse._SubParsersAction) -> None:
             parser.add_argument("--required-sample-codes", type=int, default=300)
             parser.add_argument("--tushare-access-points", type=int, default=0, help="metadata only; no Tushare call")
             parser.add_argument("--include-details", action="store_true")
+        if name == "research-data-qualification":
+            parser.add_argument("--offline", action="store_true", help="read only published history and dated local evidence")
 
 
 def ExternalPath(value: Path, *, project_root: Path, option: str) -> Path:
@@ -106,6 +135,34 @@ def ExternalPath(value: Path, *, project_root: Path, option: str) -> Path:
 
 
 def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_root: Path) -> ResearchEvidenceCommand:
+    if args.command == "research-data-qualification" and not args.offline and (
+        args.dates is not None or args.evaluation_days is not None
+    ):
+        raise ValueError("local study dates require --offline")
+    if args.command == "research-data-qualification" and args.offline:
+        history = args.history_root.expanduser().resolve()
+        if not args.history_root.expanduser().is_absolute() or history.name != "history":
+            raise ValueError("offline history root must name the history directory under the data root")
+        return DailyStudyCommand("qualification", history.parent, tuple(args.dates or ()),
+                                 60 if args.evaluation_days is None else args.evaluation_days)
+    if args.command in {"research-heat", "research-models", "research-factors"}:
+        root = data_root if args.evidence_dir is None else args.evidence_dir.expanduser()
+        if not root.is_absolute() or args.evidence_dir is not None and not root.is_dir():
+            raise ValueError("study requires an absolute existing data directory")
+        dates, features = tuple(args.dates or ()), tuple(args.features or ())
+        count = 60 if args.evaluation_days is None else args.evaluation_days
+        if args.command == "research-factors":
+            return DailyStudyCommand("factors", root.resolve(), dates, count, features)
+        if args.command == "research-heat":
+            return DailyStudyCommand("heat", root.resolve(), dates, count, features, fit=args.fit, folds=args.folds)
+        diagnostics = args.training_diagnostics
+        if diagnostics is not None and not diagnostics.is_absolute():
+            raise ValueError("diagnostics path must be absolute")
+        return DailyStudyCommand(
+            "models", root.resolve(), dates, count, features,
+            ParseProfileSelection(args.profiles), tuple(args.algorithms or ()), args.fit, args.window, args.folds, diagnostics,
+            args.confirm_days, tuple(args.trials or ()),
+        )
     if args.command == "research-baseline":
         root = data_root if args.evidence_dir is None else args.evidence_dir.expanduser()
         if not root.is_absolute() or args.evidence_dir is not None and not root.is_dir():
@@ -153,6 +210,10 @@ def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_r
     if args.command == "research-terminal-holdout":
         parent = ExternalPath(args.parent_artifact_dir, project_root=project_root, option="--parent-artifact-dir")
         evidence = ExternalPath(args.evidence_dir, project_root=project_root, option="--evidence-dir")
+        if args.preflight:
+            if _overlap(parent, evidence) or args.output != "-":
+                raise ValueError("preflight requires separate inputs and stdout")
+            return HoldoutCommand(parent, evidence, None)
         output = ExternalPath(args.output_dir, project_root=project_root, option="--output-dir")
         if any(_overlap(first, second) for first, second in ((parent, output), (parent, evidence), (evidence, output))):
             raise ValueError("terminal parent, evidence and output directories must be separate")
@@ -183,12 +244,22 @@ def RunResearchEvidence(
             raise ValueError("--include-details requires an external --output path")
         command = ParseEvidenceCommand(args, project_root=project_root, data_root=data_root)
         _validate_output_separation(command, output)
+        if isinstance(command, DailyStudyCommand) and output is not None and any(
+            _overlap(root.resolve(), output) for root in (data_root, config_dir)
+        ):
+            raise ValueError("study output overlaps runtime files")
         report = ExecuteResearchEvidence(
             command, config_dir=config_dir, strategy_config_path=strategy_config_path,
             sqlite_policy=sqlite_policy, cancel_requested=cancel_requested,
         )
         payload, exit_code = ProjectEvidenceResult(report, include_details=include_details)
-        if args.command in {"research-baseline", "research-selection", "research-company-replay"} and output is not None:
+        if output is not None and isinstance(command, DailyStudyCommand):
+            from trader.training.infra.research.selection_reports import PublishStudyReport
+
+            PublishStudyReport(output, payload)
+        elif output is not None and (
+            isinstance(command, (BaselineCommand, SelectionCommand, CompanyReplayCommand))
+        ):
             from trader.training.infra.research.selection_reports import PublishSelectionReport
 
             PublishSelectionReport(output, payload)
@@ -217,8 +288,10 @@ def _validate_output_separation(command: ResearchEvidenceCommand, summary: Path 
         if _overlap(command.runtime_dir, command.artifact_dir):
             raise ValueError("H1 input and artifact directories must be separate")
     elif isinstance(command, HoldoutCommand):
-        roots = (command.parent_artifact_dir, command.evidence_dir, command.output_dir)
-    elif isinstance(command, BaselineCommand):
+        roots = (command.parent_artifact_dir, command.evidence_dir)
+        if command.output_dir is not None:
+            roots += (command.output_dir,)
+    elif isinstance(command, (BaselineCommand, DailyStudyCommand)):
         roots = (command.evidence_dir,)
         if command.diagnostics is not None and summary == command.diagnostics.resolve():
             raise ValueError("baseline report must be separate from training diagnostics")
@@ -246,8 +319,10 @@ def _write(payload: dict[str, object], output: Path | None) -> None:
 def _error_code(exc: BaseException, command: str) -> str:
     from trader.training.application.terminal_holdout_execution import ResearchCancelledError, TerminalHoldoutAlreadyOpenedError
     from trader.training.domain.evaluation.research_registration import ResearchNotReadyError
-    from trader.training.infra.research.selection_reports import SelectionReportConflictError
+    from trader.training.infra.research.selection_reports import SelectionReportConflictError, StudyReportBudgetExceededError
 
+    if isinstance(exc, StudyReportBudgetExceededError):
+        return "study_report_budget_exceeded"
     if isinstance(exc, ResearchCancelledError):
         return "research_cancelled"
     if isinstance(exc, ResearchNotReadyError):
@@ -272,6 +347,9 @@ def _error_code(exc: BaseException, command: str) -> str:
     if isinstance(exc, SelectionReportConflictError):
         return "artifact_conflict"
     return {
+        "research-heat": "invalid_study_evidence",
+        "research-models": "invalid_study_evidence",
+        "research-factors": "invalid_study_evidence",
         "research-baseline": "invalid_baseline_evidence",
         "research-h1-capability": "invalid_capability_evidence",
         "research-data-qualification": "invalid_qualification_evidence",

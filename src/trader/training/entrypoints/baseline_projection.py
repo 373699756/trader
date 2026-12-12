@@ -32,6 +32,36 @@ def _daily(row: DailyPrecision) -> dict[str, object]:
     }
 
 
+def _attribution(metrics: BaselineMetrics) -> dict[str, object]:
+    evidence = metrics.pipeline_losses
+    return {
+        "days_with_verified_stages": evidence.evidence_days,
+        "days_without_verified_stages": metrics.requested_days - evidence.evidence_days,
+        "stages": [{
+            "stage": stage.stage.value, "inputs": stage.input_count, "outputs": stage.output_count,
+            "rejected": stage.rejected_count, "pending": stage.pending_count, "failed": stage.failed_count,
+            "not_selected": stage.not_selected_count,
+        } for stage in evidence.stages],
+        "heat_rejections": {board.value: count for board, count in evidence.heat_by_board} if evidence.evidence_days else None,
+        "named_history_failures": dict(evidence.history_failures) if evidence.evidence_days else None,
+        "model_inputs_unavailable": evidence.model_inputs_unavailable,
+        "seat_actions_and_vetoes": {
+            item.category: {
+                "selected": item.selected, "hits": item.hits, "pending": item.pending,
+                "misses": item.selected - item.hits - item.pending,
+            } for item in metrics.actions
+        } if metrics.frozen_days else None,
+        "unproven": {
+            "static_qualification_errors": "point_in_time_qualification_required",
+            "excluded_hits": "unselected_settlements_required",
+            "factor_or_model_error": "paired_ablation_required",
+            "missing_industry_models": "model_routing_evidence_required",
+            "rank_vs_board_limit": "preselection_population_required",
+            "previous_model_replacements": "matching_group_b_required",
+        },
+    }
+
+
 def _metrics(metrics: BaselineMetrics, performance: SeatPerformance, strategy: Strategy) -> dict[str, object]:
     missing_days = metrics.requested_days - metrics.frozen_days
     seats = metrics.requested_days * BASELINE_SEATS
@@ -40,6 +70,7 @@ def _metrics(metrics: BaselineMetrics, performance: SeatPerformance, strategy: S
     mature = metrics.selected - metrics.pending
     return {
         "requested_days": metrics.requested_days,
+        "attribution": _attribution(metrics),
         "frozen_days": metrics.frozen_days,
         "missing_days": missing_days,
         "settled_days": metrics.settled_days,
@@ -104,7 +135,7 @@ def _metrics(metrics: BaselineMetrics, performance: SeatPerformance, strategy: S
     }
 
 
-def _validation(model: BaselineModel) -> dict[str, object]:
+def ProjectBaselineValidation(model: BaselineModel) -> dict[str, object]:
     calibration = model.quality.diagnostic_calibration or model.quality.calibration
     return {
         "model_identity": model.diagnostic_model_identity,
@@ -128,6 +159,48 @@ def _validation(model: BaselineModel) -> dict[str, object]:
     }
 
 
+def _observation(item: ProfileBaseline) -> dict[str, object]:
+    observation = item.observation
+    days = observation.days
+    complete = tuple(day for day in days if not day.pending)
+    return {
+        "scope": "post_training_formal_freezes",
+        "model_identity": item.model.model_identity if item.model is not None else None,
+        "training_time": item.model.quality.trained_at.isoformat() if item.model is not None else None,
+        "first_date": days[0].trade_date.isoformat() if days else None,
+        "last_date": days[-1].trade_date.isoformat() if days else None,
+        "requested_days": item.observed.requested_days,
+        "bound_days": len(days),
+        "excluded_days_by_reason": dict(observation.excluded),
+        "settled_days": len(complete),
+        "settled_fixed_six_hit_rate": _rate(sum(day.known_hits for day in complete), len(complete) * BASELINE_SEATS),
+        "ready_pipeline_days": sum(day.pipeline_state == "ready" for day in days),
+        "degraded_pipeline_days": sum(day.pipeline_state == "degraded" for day in days),
+        "failed_pipeline_days": sum(day.pipeline_state == "failed" for day in days),
+        "unverified_pipeline_days": sum(day.pipeline_state == "unknown" for day in days),
+        "gaps": list(observation.gaps),
+        "preregistered_observation_proven": False,
+        "daily": [{
+            "trade_date": day.trade_date.isoformat(),
+            "model_age_seconds_at_commit": day.model_age_seconds,
+            "model_filter_inputs": day.inputs,
+            "model_filter_outputs": day.outputs,
+            "model_filter_coverage": _rate(day.outputs, day.inputs) if day.outputs is not None and day.inputs else None,
+            "selected": day.selected,
+            "pending": day.pending,
+            "known_hits": day.known_hits,
+            "hits": day.known_hits if not day.pending else None,
+            "priced": day.priced,
+            "mean_return_pct": day.mean_return_pct,
+            "risk_vetoes": day.vetoes,
+            "pipeline_state": day.pipeline_state,
+            "maximum_source_age_seconds": day.maximum_source_age_seconds,
+            "slowest_stage_ms": day.slowest_stage_ms,
+            "gaps": list(day.gaps),
+        } for day in days],
+    }
+
+
 def _profile(item: ProfileBaseline) -> dict[str, object]:
     model = item.model
     scale = TomorrowScoreScale(item.profile) if item.target.strategy is Strategy.TOMORROW else D25ScoreScale(item.profile)
@@ -143,17 +216,34 @@ def _profile(item: ProfileBaseline) -> dict[str, object]:
         "daily": [_daily(row) for row in item.observed.daily],
         "observed": _metrics(item.observed, item.observed_performance, item.target.strategy),
         "common_settled": _metrics(item.common, item.common_performance, item.target.strategy),
+        "forward_observation": _observation(item),
+        "adoption": {
+            "decision": "retain_current",
+            "production_authority": False,
+            "blockers": list(item.observation.adoption_blockers),
+            "rollback": {
+                "automatic": False,
+                "requires_manual_authorization": True,
+                "requirements": [
+                    "verify_prior_release_and_matching_data_copy",
+                    "restore_complete_release_with_matching_copy",
+                    "never_write_new_data_into_prior_database",
+                    "preserve_formal_and_shadow_identities",
+                    "verify_other_profiles_and_strategies_unchanged",
+                ],
+            },
+        },
         "training": None if model is None else {
             "production_model_identity": model.model_identity,
             "reused": model.reused,
             "source_cutoff": model.quality.source_cutoff.isoformat(),
             "trained_at": model.quality.trained_at.isoformat(),
-            "daily_close_validation": _validation(model),
+            "daily_close_validation": ProjectBaselineValidation(model),
         },
     }
 
 
-def _training(job: BaselineTraining | None) -> dict[str, object] | None:
+def ProjectBaselineTraining(job: BaselineTraining | None) -> dict[str, object] | None:
     if job is None:
         return None
     reused = sum(model.reused for model in job.models)
@@ -181,7 +271,7 @@ def ProjectResearchBaseline(report: ResearchBaseline) -> dict[str, object]:
             "excess_over_eligible_universe", "net_excess_after_costs", "portfolio_maximum_drawdown",
             "intraday_maximum_adverse_excursion",
         ],
-        "training": _training(report.training),
+        "training": ProjectBaselineTraining(report.training),
         "profiles": [_profile(item) for item in report.profiles],
         "full_population_parity_proven": False,
         "return_validation_passed": False,

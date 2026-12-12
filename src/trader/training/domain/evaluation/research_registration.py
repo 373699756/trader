@@ -25,7 +25,7 @@ _HASH = re.compile(r"[0-9a-f]{64}")
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,95}")
 ResearchStrategy = Literal["tomorrow", "d25"]
 ResearchComponentRole = Literal["target_probability"]
-ResearchModelFamily = Literal["lambdarank", "lightgbm", "logistic", "tcn"]
+ResearchModelFamily = Literal["lambdarank", "lightgbm", "logistic", "tcn", "catboost", "rankglu"]
 
 
 class ResearchNotReadyError(ValueError):
@@ -60,7 +60,7 @@ class ResearchModelComponent:
 
     def __post_init__(self) -> None:
         if self.role != "target_probability" or self.family not in {
-            "lambdarank", "lightgbm", "logistic", "tcn",
+            "lambdarank", "lightgbm", "logistic", "tcn", "catboost", "rankglu",
         }:
             raise ValueError("research_model_component_invalid")
         if any(_HASH.fullmatch(value) is None for value in (self.model_hash, self.training_hash, self.feature_hash)):
@@ -77,8 +77,10 @@ def ValidateResearchComponents(
 ) -> None:
     if strategy not in {"tomorrow", "d25"} or profile_id not in SCORING_PROFILE_IDS:
         raise ValueError("research_profile_components_mismatch")
-    probability_families = {"v1": "logistic", "v2": "lightgbm", "v3": "lambdarank", "v5": "tcn"}
-    if len(components) != 1 or components[0].family != probability_families[profile_id]:
+    probability_families = {
+        "v1": ("logistic",), "v2": ("lightgbm", "catboost"), "v3": ("lambdarank", "rankglu"), "v5": ("tcn",),
+    }
+    if len(components) != 1 or components[0].family not in probability_families[profile_id]:
         raise ValueError("research_profile_components_mismatch")
 
 
@@ -147,7 +149,8 @@ class CandidateResearchRegistration:
         candidate, = self.candidate_components
         control, = self.control_components
         if (
-            control.role != "target_probability"
+            candidate.family != ("logistic" if self.profile_id == "v1" else "lambdarank")
+            or control.role != "target_probability"
             or control.family != ("lambdarank" if self.profile_id == "v1" else "logistic")
             or control.feature_hash != candidate.feature_hash
             or control.model_hash == candidate.model_hash

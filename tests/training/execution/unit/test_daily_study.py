@@ -1,0 +1,285 @@
+"""Daily studies use synthetic histories, isolated scores and a calendar with a reserved tail."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+
+from trader import bootstrap
+from trader.download.domain.history_revision import HistoryTrainingPoint
+from trader.entrypoints.cli import Main
+from trader.recommendation.domain.market.models import Board
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.publication.models import Strategy
+from trader.training.application.daily_study import ExecuteDailyStudy
+from trader.training.application import daily_study
+from trader.training.application.research_commands import DailyStudyCommand
+from trader.training.application.terminal_holdout_execution import ResearchCancelledError
+from trader.training.domain.evaluation.history_qualification import HistoryCoverage, HistoryDayQualification
+from trader.training.domain.evaluation.study_inputs import StudyDay, StudyHeatPasses, StudySecurity
+from trader.training.domain.evaluation.study_local import ConstrainedLocalWeights, LocalRanks, MeasureLocalSpread
+from trader.training.domain.evaluation.study_run import CalibrationReceipt, StudyRun
+from trader.training.domain.evaluation.study_schedule import RollingStudySplits, StudyCandidate, StudyEvaluationDates
+from trader.training.domain.evaluation.study_selection import StudyForecast, StudyRealization, StudySignal
+from trader.training.infra.research import study_history
+from trader.training.infra import memory_admission
+from trader.training.infra.research.study_fit import StudyFitRunner
+from trader.training.infra.memory_admission import TrainingMemoryBudget
+from trader.training.infra.research_settings import LoadResearchPlan
+
+_CONFIG = Path(__file__).resolve().parents[4] / "config"
+_ARGUMENTS = ["--config", str(_CONFIG / "runtime.json")]
+_CALENDAR = tuple(date(2018, 1, 1) + timedelta(days=n) for n in range(2000))
+_LAST = _CALENDAR[-206]
+_TARGET = PredictionTarget(Strategy.TOMORROW, 500)
+
+
+def _row(day, i=0, board=Board.MAIN, change=8.0):
+    point = HistoryTrainingPoint(
+        day, 100 + change, 1000, raw_high=120, raw_low=100, raw_close_price=100 + change, raw_preclose=100,
+    )
+    return StudySecurity(str(601500 + i), board, (point,), "one", True, 5.0 if i % 2 else -2.0, 1.0)
+
+
+class _Data:
+    calendar = _CALENDAR
+    snapshot_hash = "d" * 64
+    universe_size = 8
+
+    def __init__(self):
+        self.read = []
+
+    def days(self, dates, *, lookback=120):
+        self.read.append(dates)
+        for day in dates:
+            assert day <= _LAST
+            rows = tuple(_row(day, i, Board.MAIN if i < 4 else Board.STAR, 9 if i == 1 else 5) for i in range(8))
+            yield StudyDay(day, rows, HistoryDayQualification(day, HistoryCoverage(8, 8, 8)))
+
+
+@pytest.fixture
+def source(monkeypatch):
+    data = _Data()
+    monkeypatch.setattr(memory_admission, "FittingMemoryCapacity", lambda settings: 3 * 1024**3)
+    monkeypatch.setattr(study_history, "StudyHistory", lambda *args, **kwargs: data)
+    monkeypatch.setattr(bootstrap, "OpenExternalHttp", lambda: pytest.fail("unexpected HTTP"))
+    monkeypatch.setattr(StudyFitRunner, "run", lambda *args: pytest.fail("unexpected fit"))
+    return data
+
+
+@pytest.mark.parametrize("name", ["research-heat", "research-models", "research-factors", "research-data-qualification"])
+def test_default_cli_uses_only_development_dates_and_emits_no_individual_data(name, source, tmp_path, capsys):
+    options = ["--offline", "--history-root", str(tmp_path / "history")] if name == "research-data-qualification" else []
+    assert Main([*_ARGUMENTS, name, "--evaluation-days", "2", *options]) == 1
+    raw = capsys.readouterr().out
+    report = json.loads(raw)
+    assert "601500" not in raw and str(tmp_path) not in raw
+    assert not report["production_authority"] and not report["terminal_holdout_opened"] and not report["fit_requested"]
+    assert source.read == [_CALENDAR[-207:-205]]
+    assert report["dates"][-1] == _LAST.isoformat() and len(report["registration_hash"]) == 64
+    assert "historical_universe_not_proven" in report["qualification"]["failure_reasons"]
+    if name == "research-heat":
+        assert len(report["results"]) == 48
+        assert all(result["metrics"] is None and result["unavailable"] == "fit_not_requested" for result in report["results"])
+        assert report["results"][0]["heat"]["rejected"] == {"hits": 2, "rows": 2, "pending": 0, "mature_hit_rate": 1}
+    elif name == "research-models":
+        results = report["results"]
+        assert {item["window"] for item in results if item["profile"] == "v5"} == {61, 120, 250}
+        assert {item["window"] for item in results if item["profile"] == "v1"} == {500, 750, 1000}
+        assert len([item for item in results if item["change"] == "control"]) == 8
+        assert all(item["input_audit"]["retained"] == 14 for item in results if item["change"] == "control")
+        assert all(item["epochs"] == 10 for item in results if item["profile"] == "v5")
+        assert not any(item["algorithm"] == "tree_equal" and item["strategy"] == "d25" for item in results)
+    elif name == "research-factors":
+        assert report["factors"] and not report["results"]
+
+
+def test_high_level_output_is_external_idempotent_and_cannot_overlap_inputs(source, tmp_path, capsys):
+    root = tmp_path / "data"
+    root.mkdir()
+    argv = [*_ARGUMENTS, "research-heat", "--evaluation-days", "1", "--evidence-dir", str(root), "--output"]
+    assert Main([*argv, str(root / "bad.json")]) == 2
+    assert not source.read and not (root / "bad.json").exists()
+    path = tmp_path / "reports" / "summary.json"
+    assert Main([*argv, str(path)]) == Main([*argv, str(path)]) == 1
+    old = path.read_bytes()
+    assert json.loads(old)["study"] == "heat"
+    assert Main([*argv, str(path), "--features", "return_5d"]) == 2
+    assert path.read_bytes() == old
+    assert "artifact_conflict" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("options", [
+    ["--dates", _CALENDAR[-205].isoformat()], ["--dates", _LAST.isoformat(), _LAST.isoformat()],
+    ["--evaluation-days", "0"], ["--profiles", "v1", "--window", "120"],
+    ["--profiles", "v1", "--algorithms", "rankglu"], ["--features", "no_such_factor"],
+    ["--folds", "13"], ["--confirm-days", "20"], ["--fit", "--confirm-days", "58"],
+    ["--trials", "bogus"], ["--trials", "rolling", "rolling"],
+    ["--trials", "equal", "rolling", "no_risk", "probability"],
+])
+def test_reject_invalid_registration_before_reading_any_label(options, source, capsys):
+    assert Main([*_ARGUMENTS, "research-models", *options]) == 2
+    assert not source.read
+    assert json.loads(capsys.readouterr().out)["error_code"] == "invalid_study_evidence"
+
+
+def test_memory_and_cancellation_block_input_scan(source, tmp_path):
+    plan = LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json")
+    command = DailyStudyCommand("heat", tmp_path, fit=True)
+    runner = StudyFitRunner(source, TrainingMemoryBudget(1), monotonic=lambda: 0, cpu_time=lambda: 0)
+    def execute(cancel):
+        return ExecuteDailyStudy(
+            command, plan, source, runner, capacity_bytes=1, implementation_hash="1" * 64,
+            diagnostics=None, cancel_requested=lambda: cancel, monotonic=lambda: 0.0,
+        )
+    with pytest.raises(ResearchCancelledError):
+        execute(True)
+    assert execute(False).gaps == ("study_memory_budget_insufficient",)
+    assert not source.read
+
+
+def test_combination_freezes_only_passing_dimensions_before_reading_reserved_days(source, tmp_path, monkeypatch):
+    plan = LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json")
+    command = DailyStudyCommand("models", tmp_path, profiles=("v1",), trials=("equal", "window_500", "features"),
+                                fit=True, confirm_days=10)
+    runner = StudyFitRunner(source, TrainingMemoryBudget(1), monotonic=lambda: 0, cpu_time=lambda: 0)
+    consumed = []
+
+    def compare(family, dates, identity, *unused, blocked=False):
+        assert not blocked
+        if family[0].change == "control":
+            assert len(source.read) == 1 and dates == _CALENDAR[-265:-220]
+        else:
+            assert len(source.read) == 2 and dates == _CALENDAR[-215:-205]
+            combined = family[-1]
+            assert combined.change == "combined" and combined.window == 500
+            assert combined.local_rule == "equal" and not combined.factors
+        consumed.append(identity)
+        return tuple(daily_study.StudyExecution(item, (), 0, (), None) for item in family)
+
+    monkeypatch.setattr(daily_study, "_execute_family", compare)
+    monkeypatch.setattr(daily_study.StudyExecution, "passed",
+                        property(lambda item: item.candidate.trial_key in {"equal", "window_500"}))
+    result = ExecuteDailyStudy(
+        command, plan, source, runner, capacity_bytes=3 * 1024**3, implementation_hash="e" * 64,
+        diagnostics=None, cancel_requested=lambda: False, monotonic=lambda: 0.0,
+    )
+    assert len(consumed) == 4 and consumed[0] == consumed[1] != consumed[2] == consumed[3]
+    assert consumed[0] == result.registration_hash and len(result.qualification.days) == 55
+    assert consumed[2] == result.confirmation_hash
+
+
+def test_rolling_weights_use_only_mature_fitting_spreads_and_stay_inside_bounds():
+    rows = (LocalRanks("a", (100, 50, 0), 0), LocalRanks("b", (0, 50, 100), 10))
+    assert MeasureLocalSpread(rows, (("a", True),)) is None
+    spread = MeasureLocalSpread(rows, (("a", True), ("b", False)))
+    assert spread == (100.0, 0.0, -100.0)
+    assert ConstrainedLocalWeights((spread,)) == pytest.approx((0.6, 0.2, 0.2))
+    assert ConstrainedLocalWeights(((0, 0, -1),)) is None
+
+
+def test_model_trial_budget_and_frozen_window_controls(source, tmp_path):
+    plan = LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json")
+    command = DailyStudyCommand("models", tmp_path, fit=True)
+    runner = StudyFitRunner(source, TrainingMemoryBudget(1), monotonic=lambda: 0, cpu_time=lambda: 0)
+    families = daily_study._families(command, plan, runner)
+    assert len(families) == 8
+    assert all(family[0].change == "control" and len(family) <= 4 for family in families)
+    assert tuple(item.window for item in families[-1]) == (61, 120, 250)
+    candidate = replace(command, profiles=("v1",), trials=("logistic_interactions", "rolling", "heat_structure"))
+    for control, interactions, structure, rolling in daily_study._families(candidate, plan, runner):
+        assert len(interactions.factors) == 10 and structure.group == "E"
+        assert rolling.local_rule == "rolling" and control.local_rule == "full"
+    with pytest.raises(ValueError, match="budget_exceeded"):
+        daily_study._families(replace(command, algorithms=(
+            "logistic_interactions", "elastic_net", "logistic_experts", "logistic_daily_zscore",
+        )), plan, runner)
+    assert source.read == []
+
+
+def test_an_unverified_company_publication_keeps_counts_and_disables_fitting(source, monkeypatch, capsys):
+    days = source.days
+
+    def damaged(dates, *, lookback):
+        for day in days(dates, lookback=lookback):
+            yield replace(day, qualification=replace(day.qualification, company_issue="company_publication_checksum_mismatch"))
+
+    monkeypatch.setattr(source, "days", damaged)
+    assert Main([*_ARGUMENTS, "research-heat", "--fit", "--evaluation-days", "1"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert "company_publication_checksum_mismatch" in report["gaps"]
+    assert report["qualification"]["requested_days"] == 1
+    assert not any(row["metrics"] for row in report["results"])
+
+
+def test_chronological_windows_reserve_every_embargo_and_refuse_partial_periods():
+    plan = LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json")
+    candidate = StudyCandidate("v1", _TARGET, "logistic", 500, (), calibration="logistic_120")
+    dates = StudyEvaluationDates(_CALENDAR, (), 61, plan)
+    splits = RollingStudySplits(candidate, _CALENDAR, dates, 3, plan)
+    assert tuple(day for split in splits for day in split.evaluation) == dates
+    for split in splits:
+        assert (len(split.fitting), len(split.early), len(split.calibration)) == (500, 20, 120)
+        periods = split.fitting, split.early, split.calibration, split.evaluation
+        for before, after in zip(periods, periods[1:]):
+            assert _CALENDAR.index(after[0]) - _CALENDAR.index(before[-1]) == 6
+    assert RollingStudySplits(candidate, _CALENDAR, _CALENDAR[500:510], 1, plan) == ()
+
+
+@pytest.mark.parametrize("board,multiplier", [(Board.MAIN, 1), (Board.STAR, 2), (Board.CHINEXT, 2)])
+def test_heat_comparison_uses_unrounded_strict_thresholds_and_missing_structure_fails_closed(board, multiplier):
+    for group, bound in zip("ABCD", (6, 8, 9, 9.5), strict=True):
+        assert StudyHeatPasses(_row(_LAST, board=board, change=bound * multiplier), group)
+        hot = _row(_LAST, board=board, change=bound * multiplier + 0.001)
+        assert not StudyHeatPasses(hot, group) and StudyHeatPasses(hot, "E")
+    hot = _row(_LAST, board=board, change=9 * multiplier)
+    assert StudyHeatPasses(hot, "F")
+    assert not StudyHeatPasses(replace(hot, history=(replace(hot.history[-1], raw_high=None),)), "F")
+    assert not StudyHeatPasses(replace(hot, history=(replace(hot.history[-1], raw_high=200),)), "F")
+
+
+def test_inconsistent_or_future_points_cannot_supply_an_anchor_or_determinate_label():
+    row = _row(_LAST, i=1)
+    assert row.hit(_TARGET) is True
+    assert replace(row, tomorrow_raw_return_pct=4.99).hit(_TARGET) is None
+    assert replace(row, confirmed_suspended=True).hit(_TARGET) is False
+    with pytest.raises(ValueError, match="history_invalid"):
+        replace(row, history=row.history * 2)
+    with pytest.raises(ValueError, match="date_mismatch"):
+        StudyDay(_LAST, (replace(row, eligible=False, history=(_row(_CALENDAR[-1]).history[0], None)),),
+                 HistoryDayQualification(_LAST, HistoryCoverage(1, 1, 0)))
+
+
+def test_explicit_48_arm_comparison_reranks_against_matching_controls(source, monkeypatch, capsys):
+    executed = []
+    def synthetic_run(self, candidate, splits, required, check):
+        check()
+        executed.append(candidate.identifier)
+        forecasts = []
+        for split in splits:
+            for day in source.days(split.evaluation):
+                signals = tuple(
+                    StudySignal(row.code, row.board, row.industry, 1.0 - i / 10, 1.0 - i / 10, 100 - i)
+                    for i, row in enumerate(day.rows) if StudyHeatPasses(row, candidate.group)
+                )
+                forecasts.append(StudyForecast(
+                    day.trade_date, 0, signals,
+                    tuple(StudyRealization(row.code, row.hit(candidate.target), row.realized(candidate.target.strategy))
+                          for row in day.rows),
+                    tuple(row.code for row in day.rows),
+                    tuple((signal.code, signal.board, signal.industry) for signal in signals), (), (),
+                ))
+        return StudyRun(tuple(forecasts), (CalibrationReceipt("production", 1, 1, False, 8, 400, 10, 0.5),) * len(splits))
+    monkeypatch.setattr(StudyFitRunner, "run", synthetic_run)
+    assert Main([*_ARGUMENTS, "research-heat", "--evaluation-days", "2", "--folds", "2", "--fit"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert len(executed) == len(set(executed)) == len(report["results"]) == 48
+    control, _, expanded = report["results"][:3]
+    assert control["heat_group"] == "B" and control["inference"] is None
+    assert expanded["heat_group"] == "C" and expanded["metrics"]["entrants"]["hits"] == 2
+    assert expanded["metrics"]["replaced"]["rows"] == 2
+    assert not expanded["development_passed"] and not report["return_validation_passed"]

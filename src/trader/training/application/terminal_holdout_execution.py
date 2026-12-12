@@ -4,21 +4,22 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import AbstractContextManager
+from dataclasses import dataclass, replace
 from datetime import datetime
-from dataclasses import replace
 from typing import Protocol
-
-from trader.training.application.resources import TrainingMemoryAdmissionPort
 
 from trader.training.application.cross_strategy_conclusion import (
     CrossStrategyConclusion,
     CrossStrategyConclusionService,
 )
 from trader.training.application.d25_terminal_holdout import D25TerminalHoldoutService
+from trader.training.application.resources import TrainingMemoryAdmissionPort
 from trader.training.application.tomorrow_point_in_time_holdout import TomorrowPointInTimeHoldoutService
 from trader.training.domain.evaluation.research_plan import ResearchExecutionPlan
-from trader.training.domain.evaluation.terminal_inputs import TerminalHoldoutEvidence
 from trader.training.domain.evaluation.terminal_holdout import TerminalHoldoutParentState, TerminalHoldoutRow, TerminalStrategy
+from trader.training.domain.evaluation.terminal_inputs import TerminalHoldoutEvidence
+
+_STRATEGIES: tuple[TerminalStrategy, ...] = ("tomorrow", "d25")
 
 
 class TerminalHoldoutAlreadyOpenedError(RuntimeError):
@@ -36,11 +37,13 @@ class TerminalPreparedInputsPort(Protocol):
     def open_once(self) -> tuple[tuple[TerminalHoldoutRow, ...], tuple[TerminalHoldoutRow, ...]]: ...
 
 
-class TerminalHoldoutDataPort(Protocol):
+class TerminalMetadataPort(Protocol):
     def inspect(self) -> TerminalHoldoutEvidence:
         """Read bounded metadata, without opening any outcomes."""
         ...
 
+
+class TerminalHoldoutDataPort(TerminalMetadataPort, Protocol):
     def prepare(
         self, evidence: TerminalHoldoutEvidence, strategies: tuple[TerminalStrategy, ...]
     ) -> AbstractContextManager[TerminalPreparedInputsPort]:
@@ -54,6 +57,57 @@ class TerminalParentsPort(Protocol):
 
 class TerminalConclusionPublicationPort(Protocol):
     def publish(self, conclusion: CrossStrategyConclusion) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class TerminalPreflightReport:
+    """Verified declarations only. No outcome file has been pinned or read."""
+
+    plan_hash: str
+    minimum_sessions: int
+    parents: tuple[TerminalHoldoutParentState, TerminalHoldoutParentState]
+    evidence: TerminalHoldoutEvidence | None
+
+    @property
+    def strategies(self) -> tuple[TerminalStrategy, ...]:
+        return tuple(
+            strategy for strategy, parent in zip(_STRATEGIES, self.parents, strict=True)
+            if parent.ready and self.evidence is not None
+        )
+
+    @property
+    def complete(self) -> bool:
+        return self.strategies == _STRATEGIES
+
+
+def InspectTerminalHoldout(
+    parents: TerminalParentsPort, holdout_source: TerminalMetadataPort, plan: ResearchExecutionPlan,
+    *, now: Callable[[], datetime], cancel_requested: Callable[[], bool],
+) -> TerminalPreflightReport:
+    """Check the same sealed parents and plan on every preflight and actual opening."""
+    if cancel_requested():
+        raise ResearchCancelledError("research_cancelled")
+    states = parents.read()
+    if any(parent.already_opened for parent in states):
+        raise TerminalHoldoutAlreadyOpenedError("terminal_holdout_already_opened")
+    evidence = None
+    if any(parent.ready for parent in states):
+        inspected_at = now()
+        for strategy, parent in zip(_STRATEGIES, states, strict=True):
+            if parent.ready:
+                plan.validate_terminal_parent(strategy, parent)
+                if parent.registration is None:
+                    raise ValueError("terminal_registration_missing")
+                parent.registration.validate_before_read(inspected_at)
+        evidence = holdout_source.inspect()
+        evidence.validate(plan, states)
+        for partition, parent in zip((evidence.tomorrow, evidence.d25), states, strict=True):
+            state = partition.state_registration
+            if parent.ready and state is not None and state.registered_at > inspected_at:
+                raise ValueError("terminal_state_registered_after_read")
+    if cancel_requested():
+        raise ResearchCancelledError("research_cancelled")
+    return TerminalPreflightReport(plan.content_hash, plan.settings.terminal_holdout_sessions, states, evidence)
 
 
 class ExecuteTerminalHoldout:
@@ -85,32 +139,15 @@ class ExecuteTerminalHoldout:
             raise ResearchCancelledError("research_cancelled")
 
     def execute(self) -> CrossStrategyConclusion:
-        tomorrow_parent, d25_parent = self._parents.read()
-        parents = tomorrow_parent, d25_parent
-        ordered_strategies: tuple[TerminalStrategy, ...] = ("tomorrow", "d25")
-        strategies = tuple(
-            strategy for strategy, parent in zip(ordered_strategies, parents, strict=True)
-            if parent.ready
+        preflight = InspectTerminalHoldout(
+            self._parents, self._holdout_source, self._plan, now=self._now, cancel_requested=self._cancel,
         )
+        tomorrow_parent, d25_parent = preflight.parents
+        evidence = preflight.evidence
         tomorrow_rows: tuple[TerminalHoldoutRow, ...] = ()
         d25_rows: tuple[TerminalHoldoutRow, ...] = ()
-        if strategies:
-            self._check_cancel()
-            if any(parent.already_opened for parent in parents):
-                raise TerminalHoldoutAlreadyOpenedError("terminal_holdout_already_opened")
-            for strategy, parent in zip(ordered_strategies, parents, strict=True):
-                if parent.ready:
-                    self._plan.validate_terminal_parent(strategy, parent)
-                    if parent.registration is None:
-                        raise ValueError("terminal_registration_missing")
-                    parent.registration.validate_before_read(self._now())
-            evidence = self._holdout_source.inspect()
-            evidence.validate(self._plan, parents)
-            for partition in (evidence.tomorrow, evidence.d25):
-                state = partition.state_registration
-                if partition.strategy in strategies and state is not None and state.registered_at > self._now():
-                    raise ValueError("terminal_state_registered_after_read")
-            with self._holdout_source.prepare(evidence, strategies) as prepared:
+        if evidence is not None:
+            with self._holdout_source.prepare(evidence, preflight.strategies) as prepared:
                 deadline = self._monotonic() + self._admission_timeout
 
                 def heartbeat() -> None:

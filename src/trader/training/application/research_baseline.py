@@ -14,7 +14,12 @@ from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFIL
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
 from trader.training.domain.evaluation.baseline_training import BaselineModel, BaselineTraining
 from trader.training.domain.evaluation.frozen_baseline import (
-    BaselineDay, BaselineMetrics, BaselineObservation, MeasureBaseline,
+    BaselineDay,
+    BaselineMetrics,
+    BaselineObservation,
+    FormalObservation,
+    MeasureBaseline,
+    MeasureFormalObservation,
 )
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.domain.evaluation.seat_performance import MeasureSeatPerformance, SeatPerformance
@@ -43,6 +48,7 @@ class ProfileBaseline:
     observed_performance: SeatPerformance
     common_performance: SeatPerformance
     evidence_hash: str
+    observation: FormalObservation
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,7 +90,7 @@ def _model_conflict(day: BaselineDay, model: BaselineModel | None) -> str | None
 
 
 def _summarize(
-    observations: _ProfileObservations, dates: tuple[date, ...], common_dates: frozenset[date],
+    observations: _ProfileObservations, dates: tuple[date, ...], common_dates: frozenset[date], *, explicit_dates: bool,
 ) -> ProfileBaseline:
     days = observations.days
     common = tuple(day for day in days if day.trade_date in common_dates)
@@ -93,6 +99,7 @@ def _summarize(
         observations.excluded, MeasureBaseline(days, dates), MeasureBaseline(common, dates, common_only=True),
         MeasureSeatPerformance(days, dates), MeasureSeatPerformance(common, dates),
         CanonicalResearchHash((dates, observations)),
+        MeasureFormalObservation(days, observations.model, observations.excluded, explicit_dates=explicit_dates),
     )
 
 
@@ -146,7 +153,7 @@ def ExecuteResearchBaseline(
         common = common.intersection(day.trade_date for day in days if day.complete)
         selected.append(_ProfileObservations(profile, target, model, tuple(days), tuple(sorted(reasons.items()))))
 
-    profiles = tuple(_summarize(item, dates, common) for item in selected)
+    profiles = tuple(_summarize(item, dates, common, explicit_dates=explicit) for item in selected)
     gaps: list[str] = []
     if len({item.target for item in profiles}) != 2:
         gaps.append("profile_targets_differ")

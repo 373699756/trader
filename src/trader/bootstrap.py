@@ -43,9 +43,7 @@ from trader.download.infra.cninfo_headers import CninfoIndustryHeaders
 from trader.download.infra.baostock_sync_supplier import BaoStockHistorySupplier, BaoStockRequestPolicy
 from trader.download.infra.company_facts_index import SQLiteCompanyFactsIndex
 from trader.download.infra.current_industry_publication import CurrentIndustryCache, CurrentIndustryPublication
-from trader.download.infra.download_settings import (
-    LoadHistorySyncConfiguration,
-)
+from trader.download.infra.download_settings import LoadHistorySyncConfiguration
 from trader.download.infra.exchange_security_master import FetchSseListings, FetchSzseListings
 from trader.download.infra.exchange_security_universe import LoadCurrentAShareUniverse
 from trader.download.infra.history_st_source import HistoryStNameSource
@@ -59,10 +57,7 @@ from trader.download.infra.published_history_snapshot import SQLitePublishedHist
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.download.infra.sync_database_failure import AdaptSyncDatabaseFailures
 from trader.download.infra.tencent_qfq_supplier import (
-    TencentQfqDependencies,
-    TencentQfqOptions,
-    TencentQfqSupplier,
-    TencentSessionPool,
+    TencentQfqDependencies, TencentQfqOptions, TencentQfqSupplier, TencentSessionPool,
 )
 from trader.download.infra.terminal_progress import TerminalDownloadProgress
 from trader.http_api.route_services import ProfiledWebServices, UnifiedWebServices, WebApiConfig
@@ -497,17 +492,12 @@ def ExecuteHistoryDownload(
                                          configuration.supplier_timeout_seconds, configuration.supplier_retries
                                      )) as baseline:
             http_pool = TencentSessionPool(
-                tuple(
-                    http_resources.enter_context(OpenExternalHttp()) for _index in range(configuration.history_workers)
-                )
+                tuple(http_resources.enter_context(OpenExternalHttp()) for _index in range(configuration.history_workers))
             )
             prices = TencentQfqSupplier(
                 TencentQfqDependencies(
-                    http_pool.borrow,
-                    lambda _as_of: reference.eligible_universe,
-                    cancel_requested,
-                    reference.calendar,
-                    progress=progress,
+                    http_pool.borrow, lambda _as_of: reference.eligible_universe,
+                    cancel_requested, reference.calendar, progress=progress,
                 ),
                 TencentQfqOptions(
                     timeout_seconds=configuration.tencent_timeout_seconds,
@@ -516,16 +506,8 @@ def ExecuteHistoryDownload(
             )
             return ExecuteHistorySync(
                 configuration,
-                HistorySupplierRouter(
-                    baseline,
-                    prices,
-                    reference,
-                    cancel_requested=cancel_requested,
-                ),
-                clock=clock,
-                progress=progress,
-                cancel_requested=cancel_requested,
-                sqlite_policy=sqlite_policy,
+                HistorySupplierRouter(baseline, prices, reference, cancel_requested=cancel_requested),
+                clock=clock, progress=progress, cancel_requested=cancel_requested, sqlite_policy=sqlite_policy,
                 resources=HistorySyncResources(
                     history_pool, history_writer, disk_kind=disk_kind,
                     price_review_budget=price_review_budget if price_review_budget is not None else TencentRequestBudget(configuration.price_review),
@@ -542,11 +524,30 @@ def ExecuteResearchEvidence(
     from trader.training.application import research_commands
     from trader.training.infra.research_settings import LoadResearchPlan
     from trader.training.infra.research import command_evidence
+    from trader.training.infra.memory_admission import FittingMemoryCapacity, TrainingMemoryBudget
+    from trader.training.infra.research.baseline_training import ReadBaselineTraining
 
+    if isinstance(command, research_commands.DailyStudyCommand):
+        from trader.training.application.daily_study import ExecuteDailyStudy
+        from trader.training.infra.implementation_identity import TrainingImplementationIdentity
+        from trader.training.infra.research.study_fit import StudyFitRunner
+        from trader.training.infra.research.study_history import StudyHistory
+
+        plan = LoadResearchPlan(config_dir, strategy_config_path)
+        budget = TrainingMemoryBudget(FittingMemoryCapacity(LoadTrainingResourceSettings(config_dir.parent, "unknown").memory))
+        history = StudyHistory(
+            command.evidence_dir, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested,
+            company_policy=LoadCompanyScoringPolicy(strategy_config_path).events,
+        )
+        runner = StudyFitRunner(history, budget, monotonic=time.monotonic, cpu_time=time.process_time)
+        return ExecuteDailyStudy(
+            command, plan, history, runner, capacity_bytes=budget.capacity_bytes,
+            implementation_hash=TrainingImplementationIdentity(), monotonic=time.monotonic, cancel_requested=cancel_requested,
+            diagnostics=ReadBaselineTraining(command.diagnostics, plan.prediction_targets) if command.diagnostics else None,
+        )
     if isinstance(command, research_commands.BaselineCommand):
         from trader.training.application.research_baseline import ExecuteResearchBaseline
         from trader.training.infra.research.baseline_freezes import BaselineFreezeReader
-        from trader.training.infra.research.baseline_training import ReadBaselineTraining
 
         targets = LoadPredictionTargets(strategy_config_path)
         training = ReadBaselineTraining(command.diagnostics, targets) if command.diagnostics is not None else None
@@ -558,8 +559,7 @@ def ExecuteResearchEvidence(
 
         return ExecuteCompanyReplay(
             CompanyReplayEvidenceReader(command.evidence_dir, cancel_requested=cancel_requested),
-            LoadPredictionTargets(strategy_config_path),
-            evaluation_at=ShanghaiClock(_utc_now).now(),
+            LoadPredictionTargets(strategy_config_path), evaluation_at=ShanghaiClock(_utc_now).now(),
         )
     if isinstance(command, research_commands.SelectionCommand):
         from trader.training.application.selection_execution import ExecuteSelectionResearch
@@ -576,14 +576,17 @@ def ExecuteResearchEvidence(
             required_sample_codes=command.required_sample_codes, tushare_access_points=command.tushare_access_points
         )
     if isinstance(command, research_commands.HoldoutCommand):
-        from trader.training.application.terminal_holdout_execution import ExecuteTerminalHoldout
+        from trader.training.application.terminal_holdout_execution import ExecuteTerminalHoldout, InspectTerminalHoldout
         from trader.training.infra.research.terminal_holdout_inputs import TerminalHoldoutInputFiles
-        from trader.training.infra.memory_admission import FittingMemoryCapacity, TrainingMemoryBudget
 
+        record = command.parent_artifact_dir / "terminal_opened.json"
+        parents = command_evidence.TerminalHoldoutParentsReader(command.parent_artifact_dir, record)
+        source = TerminalHoldoutInputFiles(command.evidence_dir, record, cancel_requested=cancel_requested)
+        plan = LoadResearchPlan(config_dir, strategy_config_path)
+        if command.output_dir is None:
+            return InspectTerminalHoldout(parents, source, plan, now=ShanghaiClock(_utc_now).now, cancel_requested=cancel_requested)
         return ExecuteTerminalHoldout(
-            command_evidence.TerminalHoldoutParentsReader(command.parent_artifact_dir, command.parent_artifact_dir / "terminal_opened.json"),
-            TerminalHoldoutInputFiles(command.evidence_dir, command.parent_artifact_dir / "terminal_opened.json", cancel_requested=cancel_requested),
-            command_evidence.TerminalConclusionPublisher(command.output_dir), LoadResearchPlan(config_dir, strategy_config_path),
+            parents, source, command_evidence.TerminalConclusionPublisher(command.output_dir), plan,
             TrainingMemoryBudget(FittingMemoryCapacity(LoadTrainingResourceSettings(config_dir.parent, "unknown").memory)),
             now=ShanghaiClock(_utc_now).now, monotonic=time.monotonic, cancel_requested=cancel_requested,
         ).execute()
@@ -594,9 +597,7 @@ def ExecuteResearchEvidence(
 
     with OpenExternalHttp() as session:
         transport = BoundedCapabilitySession(session, timeout_seconds=command.timeout_seconds, monotonic=time.monotonic)
-        probe = FreeSourceH1CapabilityProbe(
-            FreeHistorySourceCapability(transport), timeout_seconds=command.timeout_seconds
-        )
+        probe = FreeSourceH1CapabilityProbe(FreeHistorySourceCapability(transport), timeout_seconds=command.timeout_seconds)
         if isinstance(command, research_commands.CapabilityCommand):
             from trader.training.application.capability_completion import CompleteCapabilityEvidence
             from trader.training.infra.research.h1_point_in_time_snapshot import SQLiteH1PointInTimeSnapshot

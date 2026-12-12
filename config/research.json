@@ -5,7 +5,7 @@
     "d25": 5
   },
   "fit_date_candidates": [
-    {"profile": "v1", "dates": []},
+    {"profile": "v1", "dates": [500, 750, 1000]},
     {"profile": "v2", "dates": [750, 1000, 1250]},
     {"profile": "v3", "dates": [500, 750, 1000]},
     {"profile": "v5", "dates": [61, 120, 250]}
