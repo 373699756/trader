@@ -10,9 +10,10 @@ import pytest
 from tests.helpers.download.company.announcement_material import CommitAnnouncement, DISCLOSURE_DETAIL
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
 from tests.helpers.download.company.sync_scope import SYNC_SCOPE
+from tests.helpers.download.configuration import CompanySyncConfigurationFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.company_financial_producer import BuildCompanyFinancialRoundQuery
-from trader.download.domain.company_evidence import CompanyDatabaseIncompatibleError, CompanyDatabaseRole, CompanyInputValidationFailure, CompanyRatio, Disclosure, DisclosurePage, DisclosurePartition, DisclosureQuery, StructuredCompanyPage, StructuredCompanyQuery
+from trader.download.domain.company_evidence import BuildCompanyDocumentPolicies, CompanyDatabaseIncompatibleError, CompanyDatabaseRole, CompanyInputValidationFailure, CompanyRatio, Disclosure, DisclosurePage, DisclosurePartition, DisclosureQuery, StructuredCompanyPage, StructuredCompanyQuery
 from trader.download.domain.company_financial_admission import CompanyFinancialRevisionProof
 from trader.download.domain.company_source_records import CompanyFinancialSourcePage
 from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily, CompanySyncInterrupted, CompanySyncPhasePlan, CompanySyncPhaseState, CompanySyncRoundRebuildBlocked, CompanySyncStepResult
@@ -22,12 +23,13 @@ from trader.download.infra.company_facts_index import ReadCompanyPublicationIden
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
 from trader.download.infra.company_financial_observations import ReadCompanyFinancialObservations
 from trader.download.infra.company_sync_inputs import CompanyRecoveredInput, SQLiteCompanySyncInputs
-from trader.download.infra import company_sync_runtime
+from trader.download.infra.company_sync_io import CompanySyncIoBudget
+from trader.download.infra import company_sync_producers, company_sync_runtime
 from trader.download.infra.company_sync_runtime import _FieldProducer
 from trader.download.infra.company_sync_producers import CompanyAnnouncementProducer
 from trader.infra.http_contracts import HttpRequest
 from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.infra.sqlite_connection import SQLiteSession
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteSession
 
 
 @pytest.mark.parametrize("component", ["pledge", "unlock"])
@@ -291,6 +293,49 @@ def test_candidate_watermark_includes_exact_financial_original_and_authority_dig
     assert physical == []
 
 
+def _announcement_dispatch(tmp_path):
+    scope = replace(SYNC_SCOPE, codes=("600001", "600002"))
+    runtime, _, _, _ = BuildCompanyRuntime(tmp_path)
+    runtime.initialize(scope.codes, scope.cutoff)
+    config = CompanySyncConfigurationFixture()
+    producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, runtime._official_source, scope,
+        sqlite_policy=SQLitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash,
+        current_codes=SYNC_SCOPE.codes, configuration=config, wall_clock=lambda: scope.cutoff,
+        policies=BuildCompanyDocumentPolicies(config, "ocr-test", text_identity="text-test"))
+    return runtime, producer, scope
+
+
+def test_retained_original_skips_dependency_loading_but_counts_towards_limit(tmp_path, monkeypatch):
+    runtime, producer, scope = _announcement_dispatch(tmp_path)
+    text = "证券代码：600001 本公司收到中国证券监督管理委员会出具的立案告知书，因涉嫌信息披露违法违规被立案调查。" + DISCLOSURE_DETAIL
+    item = CommitAnnouncement(runtime, text)
+    with SQLiteSession(runtime.material.path) as raw:
+        raw.run("""INSERT INTO company_material_dependencies SELECT id,?,record_hash,body_hash,?,'risk','conclusion_unverified'
+            FROM disclosures WHERE source_key=?""", (item.codes[0], runtime.facts.extraction_hash, item.identity))
+
+    def unexpected_load(*args, **kwargs):
+        pytest.fail("retained material must not trigger dependency loading")
+
+    monkeypatch.setattr(company_sync_producers, "ReadRequiredCompanyMaterialDependencies", unexpected_load)
+    monkeypatch.setattr(company_sync_producers, "_REQUIRED_MATERIAL_LIMIT", 1)
+    assert producer._document(scope) is None
+    monkeypatch.setattr(company_sync_producers, "_REQUIRED_MATERIAL_LIMIT", 0)
+    with pytest.raises(ValueError, match="company_required_material_scope_limit"):
+        producer._document(scope)
+
+
+def test_new_document_breaks_time_ties_by_key_after_issuer_checks(tmp_path):
+    runtime, producer, scope = _announcement_dispatch(tmp_path)
+    first = Disclosure("cninfo", "c", SYNC_SCOPE.codes, "关于收到中国证券监督管理委员会立案告知书的公告",
+        scope.cutoff, "https://example.test/c.PDF", "c" * 64)
+    runtime.material.register_disclosures((
+        replace(first, identity="a", codes=scope.codes),
+        replace(first, identity="b", codes=("600002",)),
+        replace(first, identity="d"), first,
+    ))
+    assert producer._new_document(scope, priority_only=True, prefer_unlock=False) == first
+
+
 def test_latest_uncovered_directory_precedes_another_markets_older_backfill(tmp_path):
     scope = replace(SYNC_SCOPE, codes=("000001", "600001"))
     runtime, _, transport, _ = BuildCompanyRuntime(tmp_path)
@@ -439,6 +484,41 @@ def test_source_wal_recovers_accepted_page_after_process_exit(tmp_path):
             assert raw.run("SELECT code FROM partition_rows WHERE source_key='first'").require_one()[0] == SYNC_SCOPE.codes[0]
         runtime.facts.verify_publication()
     assert not physical
+
+
+@pytest.mark.parametrize("deadline", (None, 10))
+def test_field_publication_keeps_separate_commits_and_only_reuses_unlimited_writer(tmp_path, monkeypatch, deadline):
+    runtime, reader, _, physical = BuildCompanyRuntime(tmp_path)
+    scope = SYNC_SCOPE
+    runtime.initialize(scope.codes, scope.cutoff)
+    runtime.normalized._io_budget = CompanySyncIoBudget(deadline=deadline, monotonic=lambda: 0, cancel_requested=lambda: False)
+    fact, = reader.read(scope.codes)
+    connections = []
+    original_run = SQLiteConnection.run
+    original_publish = runtime.facts.publish
+
+    def track(connection, sql, parameters=()):
+        if sql.startswith(("INSERT INTO company_round_generation", "INSERT INTO company_round_intent",
+                           "UPDATE company_round_intent SET confirmed_content_hash")):
+            connections.append(connection)
+        if sql.startswith("INSERT INTO company_round_intent"):
+            with SQLiteSession(runtime.material.path) as source:
+                assert source.run("SELECT 1 FROM company_round_generation WHERE scope=?", (parameters[0],)).fetchone()
+        return original_run(connection, sql, parameters)
+
+    def publish(*args, **kwargs):
+        # An independent reader must see the durable intent before formal publication.
+        with SQLiteSession(runtime.material.path) as source:
+            assert source.run("SELECT 1 FROM company_round_intent WHERE scope=? AND confirmed_content_hash IS NULL",
+                (kwargs["normalization"].scope,)).fetchone()
+        return original_publish(*args, **kwargs)
+
+    monkeypatch.setattr(SQLiteConnection, "run", track)
+    monkeypatch.setattr(runtime.facts, "publish", publish)
+    runtime.normalized.publish_prepared(scope.codes, (replace(fact, pending_document_count=1),),
+        (), (), (), scope.cutoff, field_rules_hash=CompanyFieldProofRulesHash())
+    assert len(connections) == 3 and len(set(connections)) == (1 if deadline is None else 3)
+    assert not runtime.normalized.has_pending_publication() and physical == []
 
 
 @pytest.mark.parametrize("deadline", (10, float("inf")))

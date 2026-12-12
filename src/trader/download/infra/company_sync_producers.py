@@ -52,6 +52,8 @@ from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOpt
 from pathlib import Path
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 
+_REQUIRED_MATERIAL_LIMIT = 120_000
+
 
 class CompanyRatioProducer:
     def __init__(
@@ -301,10 +303,10 @@ class CompanyAnnouncementProducer:
             return None
         deferred: _RequiredDocument | None = None
         with self._session(self._material.path) as connection, SQLiteTransaction(connection):
-            dependencies = ReadRequiredCompanyMaterialDependencies(connection, self._extraction_hash)
-            if not dependencies:
+            count = connection.run("SELECT COUNT(*) FROM company_material_dependencies").require_one()[0]
+            if not count:
                 return None
-            if len(dependencies) > 120000:
+            if count > _REQUIRED_MATERIAL_LIMIT:
                 raise ValueError("company_required_material_scope_limit")
             # Only an absent original with a matching extraction can reach the
             # request below. Keep all dependencies of its issuer for reproof.
@@ -313,10 +315,11 @@ class CompanyAnnouncementProducer:
                 JOIN disclosures d ON d.id=m.disclosure_id
                 JOIN document_extractions x ON x.disclosure_id=d.id AND x.record_hash=d.record_hash
                 WHERE d.body_retained=0 AND length(x.payload_hash)=32"""))
-            dependencies = tuple(item for item in dependencies if item.code in candidates)
-            if not dependencies:
+            if not candidates:
                 return None
-            dependency_codes = tuple(sorted({item.code for item in dependencies}))
+            dependency_codes = tuple(sorted(candidates))
+            dependencies = tuple(item for item in ReadRequiredCompanyMaterialDependencies(connection, self._extraction_hash)
+                                 if item.code in candidates)
             with self._session(self._material.facts_path) as formal, SQLiteTransaction(formal):
                 recoveries = ReadCompanyFieldRecovery(formal, connection, dependency_codes, scope.cutoff, self._material.raw_root, field_rule_hash=CompanyFieldProofRulesHash())
                 valid = frozenset((item.code, item.source, item.evidence_id, item.record_hash, item.body_hash) for item in dependencies
@@ -745,9 +748,11 @@ class CompanyAnnouncementProducer:
             selection = ("AND (d.published_at>=? OR revised OR retry.failure IS NOT NULL OR d.title LIKE '%限售%')"
                          if self._latest_only else "")
             bounds = (min(starts.values()),) if self._latest_only else ()
-            rows = connection.run(f"""SELECT d.*,c.code,retry.failure AS retry_failure,retry.retry_at,{projection} AS revised FROM disclosures d
-                JOIN disclosure_codes c ON c.disclosure_id=d.id
-                JOIN company_document_requirements required ON required.disclosure_id=d.id
+            # Visit required bodies first, avoiding a date scan of every announcement.
+            rows = connection.run(f"""SELECT d.*,c.code,retry.failure AS retry_failure,retry.retry_at,{projection} AS revised
+                FROM company_document_requirements required
+                CROSS JOIN disclosures d ON d.id=required.disclosure_id
+                CROSS JOIN disclosure_codes c ON c.disclosure_id=d.id
                 LEFT JOIN document_retries retry ON retry.disclosure_id=d.id AND retry.record_hash=d.record_hash AND retry.retry_policy_id=?
                 WHERE d.source='cninfo' AND d.kind='announcement' AND d.body_checked=0
                 AND d.published_at>=? AND d.published_at<=?

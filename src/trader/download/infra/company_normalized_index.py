@@ -1,11 +1,12 @@
 """Persist normalized inputs before a pure formal commit and exact acknowledgement."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from collections.abc import Iterator, Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from itertools import chain
-from os import link
+from os import link, stat_result
+from os.path import samestat
 from pathlib import Path
 from sqlite3 import Row
 from tempfile import TemporaryDirectory
@@ -68,6 +69,12 @@ class CompanyNormalizationBaseline:
     document_links: tuple[CompanyPublishedEvidenceLink, ...] = ()
     financial_observations: tuple[CompanyFinancialSourceObservation, ...] = ()
     evidence_adoptions: tuple[CompanyEvidenceAdoptionWitness, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class _PublicationWriter:
+    connection: SQLiteConnection
+    opened: stat_result
 
 
 class SQLiteCompanyNormalizedIndex:
@@ -455,11 +462,23 @@ class SQLiteCompanyNormalizedIndex:
         self._publish_scope(scope, codes, cutoff)
         return True
 
+    @contextmanager
+    def _publication_write(self, writer: _PublicationWriter | None) -> Iterator[SQLiteConnection]:
+        if writer is None:
+            with self._session(self.path, sqlite_policy=self._sqlite_policy) as source, SQLiteTransaction(source, immediate=True):
+                yield source
+            return
+        with self._io_budget.access() if self._io_budget is not None else nullcontext():
+            if not samestat(writer.opened, self.path.stat()):
+                raise ValueError("company_normalization_source_replaced")
+            with SQLiteTransaction(writer.connection, immediate=True):
+                yield writer.connection
+
     def _publish_scope(self, scope: str, codes: tuple[str, ...], cutoff: datetime, *, restore_only: bool = False,
-        row_cache: CompanyFactRowCache | None = None,
+        row_cache: CompanyFactRowCache | None = None, writer: _PublicationWriter | None = None,
     ) -> tuple[str, ...]:
         self._check_cancelled()
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as source, SQLiteTransaction(source, immediate=True):
+        with self._publication_write(writer) as source:
             scoring = _financial_scoring_receipts(source, scope)
             if not restore_only and not scoring:
                 _require_current_field_rules(source)
@@ -535,7 +554,7 @@ class SQLiteCompanyNormalizedIndex:
                             parent.extraction_hash if parent else None, EncodeCompanyTime(parent.published_at) if parent else None))
         # The durable intent precedes the formal transaction. Re-open a collection
         # write lock and hold it across formal commit and acknowledgement.
-        with self._session(self.path, sqlite_policy=self._sqlite_policy) as source, SQLiteTransaction(source, immediate=True):
+        with self._publication_write(writer) as source:
             current = source.run("SELECT generation FROM company_round_generation WHERE scope=?", (scope,)).require_one()[0]
             if current != generation or ReadCompanyPublicationIdentity(source) != normalized_identity:
                 raise ValueError("company_normalization_generation_changed")
@@ -659,10 +678,11 @@ class SQLiteCompanyNormalizedIndex:
             raise ValueError("company_normalization_prepared_invalid")
         ordered = tuple(sorted(fields, key=lambda item: (item.code, item.event_id, item.field)))
         prepared = CanonicalDigest(("prepared", codes, cutoff, facts, _prepared_digest(ordered, receipts), links, sources, field_rules_hash.hex()))
-        # Keep the collection WAL open for this one publication. End the
-        # read transaction before writing and give each writer a fresh
-        # timeout from the current budget. No formal handle is retained.
+        # Only the collection handle is shared, never a transaction or formal
+        # reader. A finite deadline needs a fresh busy timeout for each write.
+        stamp = self.path.stat() if self._io_budget is None or self._io_budget.deadline is None else None
         with self._session(self.path, sqlite_policy=self._sqlite_policy) as snapshot:
+            writer = _PublicationWriter(snapshot, stamp) if stamp is not None else None
             with SQLiteTransaction(snapshot):
                 parent = ReadCompanyPublicationIdentity(snapshot)
                 if parent is None:
@@ -677,7 +697,7 @@ class SQLiteCompanyNormalizedIndex:
                 changed = tuple(item for item in facts if item != previous.get(item.code))
                 source_pairs = _sources(snapshot)
             if generation is not None:
-                return self._publish_scope(scope, codes, cutoff, row_cache=row_cache)
+                return self._publish_scope(scope, codes, cutoff, row_cache=row_cache, writer=writer)
             self._check_cancelled()
             bound_sources = dict(source_pairs)
             for key, supplier in sources:
@@ -687,7 +707,7 @@ class SQLiteCompanyNormalizedIndex:
             # A previously confirmed payload can become current again after an issuer
             # revision. A retry belongs to the exact normalized head it will publish.
             scope = CanonicalDigest((prepared, _identity_values(identity)))
-            with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
+            with self._publication_write(writer) as connection:
                 if ReadCompanyPublicationIdentity(connection) != identity:
                     raise ValueError("company_normalization_generation_changed")
                 # The sole writer has checked the complete field key set whenever
@@ -696,7 +716,7 @@ class SQLiteCompanyNormalizedIndex:
                 connection.run("UPDATE company_normalization_seed SET field_rules_hash=? WHERE singleton=1 AND complete=1", (field_rules_hash,))
                 connection.run("INSERT INTO company_round_generation VALUES(?,?,?)",
                     (scope, bytes.fromhex(CanonicalDigest((scope, _identity_values(identity)))), identity.content_hash))
-            return self._publish_scope(scope, codes, cutoff, row_cache=row_cache)
+            return self._publish_scope(scope, codes, cutoff, row_cache=row_cache, writer=writer)
 
     def _check_cancelled(self) -> None:
         if self._io_budget is not None:
