@@ -300,15 +300,14 @@ def _run_training_command(
                 strategy_config_path=runtime.strategy_config_path, sqlite_policy=sqlite_policy,
                 cancel_requested=cancelled.is_set,
             )
-    from trader.training.entrypoints.commands import ResearchCommandOptions, RunResearchCommand
+    from trader.training.entrypoints.commands import RunResearchCommand
 
     return RunResearchCommand(
         args.command,
         config_path,
         runtime,
-        ResearchCommandOptions(
-            workers=int(getattr(args, "workers", 5)), profile=cast(ScoringProfileId | None, args.profile)
-        ), sqlite_policy=sqlite_policy,
+        profile=cast(ScoringProfileId | None, args.profile),
+        sqlite_policy=sqlite_policy,
     )
 
 
@@ -398,10 +397,6 @@ def _run_selected_training(
         reports.emit({"status": "failed", "category": type(exc).__name__,
                       "diagnostic": ProjectTrainingError(diagnostic)})
         return 1
-
-
-def _shanghai_now() -> datetime:
-    return datetime.now(ZoneInfo("Asia/Shanghai"))
 
 
 def _run_eligibility_list(runtime: RuntimeSettings, *, as_of: str | None, sqlite_policy: SQLiteIoPolicy) -> int:

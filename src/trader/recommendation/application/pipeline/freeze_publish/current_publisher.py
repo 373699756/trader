@@ -24,7 +24,7 @@ from trader.recommendation.application.runtime.schedule import ShanghaiNow
 from trader.recommendation.application.runtime.trading_session import SessionGuard, SessionLease, StaleSessionError
 from trader.recommendation.domain.evidence.pipeline import StageState
 from trader.recommendation.domain.publication.freeze_identity import FreezeIdentity, FreezeOverlay, ScoredFreeze
-from trader.recommendation.domain.publication.models import ScoredHeadGap, Strategy
+from trader.recommendation.domain.publication.models import ScoredHeadGap
 
 
 @dataclass(frozen=True)

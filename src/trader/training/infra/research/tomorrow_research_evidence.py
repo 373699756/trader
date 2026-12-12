@@ -416,36 +416,12 @@ def _read_report_checkpoint(
         raw = _verified_object(path.read_text(encoding="utf-8"))
         resource = raw["resource_probe"]
         probe = None if resource is None else _decode_resource_probe(_object(resource))
-        evidence = tuple(_decode_report_evidence(_object(item)) for item in _array(raw["evidence_partitions"]))
+        evidence = tuple(_decode_evidence_partition(_object(item)) for item in _array(raw["evidence_partitions"]))
         return probe, evidence
     except FileNotFoundError:
         return None, ()
     except (KeyError, OSError, TypeError, ValueError) as exc:
         raise TomorrowResearchEvidenceIndexError("Tomorrow research report checkpoint is invalid") from exc
-
-
-def _decode_report_evidence(raw: dict[str, object]) -> TomorrowResearchEvidencePartitionRef:
-    _exact_fields(
-        raw,
-        {
-            "relative_path",
-            "content_hash",
-            "schema_hash",
-            "row_count",
-            "first_trade_date",
-            "last_trade_date",
-            "file_format",
-        },
-    )
-    return TomorrowResearchEvidencePartitionRef(
-        relative_path=_string(raw["relative_path"]),
-        content_hash=_string(raw["content_hash"]),
-        schema_hash=_string(raw["schema_hash"]),
-        row_count=_integer(raw["row_count"]),
-        first_trade_date=_date(raw["first_trade_date"]),
-        last_trade_date=_date(raw["last_trade_date"]),
-        file_format=cast(Literal["parquet"], _string(raw["file_format"])),
-    )
 
 
 def _verified_object(encoded: str) -> dict[str, object]:

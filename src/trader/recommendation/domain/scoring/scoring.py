@@ -469,22 +469,6 @@ def _strategy_scoring_values(snapshot: FeatureSnapshot, strategy: Strategy) -> M
     }
 
 
-def _weighted_known(
-    snapshot: FeatureSnapshot,
-    fields: tuple[str, ...],
-    weights: Mapping[str, float],
-) -> float:
-    if set(weights) != set(fields):
-        raise ValueError("known-value component weights do not match its fields")
-    known = tuple(field for field in fields if snapshot.optional_value(field) is not None)
-    if not known:
-        return 50.0
-    known_weight = sum(weights[field] for field in known)
-    if known_weight <= 0.0:
-        return 50.0
-    return Clamp(sum(snapshot.value(field) * weights[field] for field in known) / known_weight)
-
-
 __all__ = [
 
     "BoardCrossSection",

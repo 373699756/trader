@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
@@ -14,7 +13,7 @@ if TYPE_CHECKING:
 from tests.helpers.recommendation.configuration import StrategySettingsFixture
 from tests.helpers.shared.configuration import PROJECT_ROOT
 from trader.download.domain.company_events import CompanyEventPolicy
-from trader.download.domain.company_evidence import CompanyEvidenceRequest, CompanyListing, CompanySyncConfiguration
+from trader.download.domain.company_evidence import CompanySyncConfiguration
 from trader.download.domain.download_failure import DownloadFailureConfiguration
 from trader.download.domain.history_sync import HistorySyncConfiguration, HistoryWriteBatchPolicy
 from trader.download.domain.price_review import PriceReviewConfiguration
@@ -85,19 +84,3 @@ def HistorySyncConfigurationFixture(
         PROJECT_ROOT, DataPaths(history_root.parent / "fixture-data"),
     )
     return replace(effective, history_root=history_root, reference_root=reference_root, **changes)
-
-
-def CompanyEvidenceRequestFixture(
-    codes: tuple[str, ...],
-    observed_at: datetime,
-    configuration: CompanySyncConfiguration,
-    event_policy: CompanyEventPolicy | None = None,
-    *,
-    stock_names: tuple[tuple[str, str], ...] = (),
-    listings: tuple[CompanyListing, ...] = (),
-) -> CompanyEvidenceRequest:
-    return CompanyEvidenceRequest(
-        codes, observed_at, configuration,
-        event_policy if event_policy is not None else CompanyEventPolicyFixture(),
-        stock_names=stock_names, listings=listings,
-    )

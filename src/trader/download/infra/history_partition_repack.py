@@ -629,15 +629,6 @@ def _require_stable_snapshot(root: Path, expected_hash: str, reference_base: Pat
     _clear_empty_control_sidecars(root / _CONTROL_NAME)
 
 
-def _stable_snapshot_hash(root: Path, *, sqlite_policy: SQLiteIoPolicy) -> str | None:
-    try:
-        current_snapshot = HistoryControlIndex(root / _CONTROL_NAME, sqlite_policy=sqlite_policy).load_state().published_snapshot
-    except (HistoryControlError, OSError):
-        return None
-    _clear_empty_control_sidecars(root / _CONTROL_NAME)
-    return current_snapshot.content_hash if current_snapshot is not None else None
-
-
 def _clear_empty_control_sidecars(path: Path) -> None:
     wal = Path(f"{path}-wal")
     if wal.exists() and wal.stat().st_size > 0:
@@ -689,11 +680,6 @@ def _read_connection(path: Path, *, copy_destination: bool = False, sqlite_polic
             temp_mode="FILE",
         ), sqlite_policy=sqlite_policy,
     )
-
-
-def _remove_sqlite_files(path: Path) -> None:
-    path.unlink(missing_ok=True)
-    _remove_sqlite_sidecars(path)
 
 
 def _remove_sqlite_sidecars(path: Path) -> None:

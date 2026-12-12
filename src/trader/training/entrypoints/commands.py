@@ -7,9 +7,7 @@ from trader.infra.sqlite_policy import SQLiteIoPolicy
 import ctypes
 import json
 import os
-import sys
-import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from pathlib import Path
 
 from trader.download.domain.history_snapshot_status import HistorySnapshotStatus
@@ -24,11 +22,6 @@ from trader.training.application.tomorrow_research_evidence import (
     DeriveTomorrowResearchRunId,
     NextResearchStage,
     ProductionReadinessAudit,
-    TomorrowResearchStage,
-)
-from trader.training.application.tomorrow_research_orchestrator import (
-    TomorrowResearchAdvanceResult,
-    TomorrowResearchProgressPort,
 )
 from trader.training.application.tomorrow_research_prerequisites import TomorrowLabelReadinessInspector
 from trader.training.domain.evaluation.historical_screening import HISTORICAL_SCREENING_SPEC
@@ -52,12 +45,6 @@ from trader.training.infra.research.tomorrow_research_evidence import (
 )
 
 _TRAINING_PRIORITY_LOWERED = False
-
-
-@dataclass(frozen=True)
-class ResearchCommandOptions:
-    workers: int = 5
-    profile: ScoringProfileId | None = None
 
 
 def ConfigureTrainingResources(native_threads: int) -> None:
@@ -88,34 +75,15 @@ def _lower_training_priority() -> None:
     _TRAINING_PRIORITY_LOWERED = True
 
 
-class _TomorrowResearchProgress(TomorrowResearchProgressPort):
-    def __init__(self) -> None:
-        self._started_at: dict[TomorrowResearchStage, float] = {}
-
-    def update(self, stage: TomorrowResearchStage, status: str) -> None:
-        now = time.monotonic()
-        started_at = self._started_at.setdefault(stage, now)
-        print(
-            json.dumps(
-                {
-                    "stage": stage,
-                    "status": status,
-                    "elapsed_seconds": round(now - started_at, 3),
-                },
-                sort_keys=True, indent=2, ensure_ascii=False,
-            ),
-            file=sys.stderr,
-            flush=True,
-        )
-
-
 def RunResearchCommand(
     command: str,
     config_path: Path,
     runtime: RuntimeSettings,
-    options: ResearchCommandOptions, *, sqlite_policy: SQLiteIoPolicy,
+    *, profile: ScoringProfileId | None, sqlite_policy: SQLiteIoPolicy,
 ) -> int:
-    profile = options.profile or LoadStrategySettings(runtime.strategy_config_path).scoring_profile
+    if command == "research-baseline-audit":
+        return _run_baseline_identity_audit(runtime)
+    profile = profile or LoadStrategySettings(runtime.strategy_config_path).scoring_profile
     research_root = runtime.data_paths.research(profile)
     if command == "research-status":
         from trader.recommendation.domain.evidence.pipeline import PIPELINE_STAGE_ORDER
@@ -208,8 +176,6 @@ def RunResearchCommand(
             )
         )
         return 0
-    if command == "research-baseline-audit":
-        return _run_baseline_identity_audit(runtime)
     raise ValueError(f"unsupported research command: {command}")
 
 
@@ -317,38 +283,6 @@ def _read_tomorrow_research_status(research_root: Path, *, sqlite_policy: SQLite
     }
 
 
-def _tomorrow_research_result_payload(
-    result: TomorrowResearchAdvanceResult,
-    available_disk_gb: float,
-) -> dict[str, object]:
-    return {
-        "status": result.status,
-        "run_id": result.run_id,
-        "graph_hash": result.graph_hash,
-        "completed_stages": list(result.completed_stages),
-        "next_stage": result.next_stage,
-        "blockers": list(result.blockers),
-        "input_prerequisite_hash": result.prerequisite_hash,
-        "resource_contract": {
-            "pilot_stocks": 100,
-            "pilot_trade_dates": 120,
-            "max_cpu_threads": 2,
-            "max_peak_rss_mb": 2048,
-            "minimum_available_disk_gb": 30,
-            "maximum_estimated_full_run_hours": 18,
-            "host_available_disk_gb": available_disk_gb,
-        },
-        "production_readiness": {
-            "status": result.readiness.status,
-            "blockers": list(result.readiness.blockers),
-            "audit_hash": result.readiness.content_hash,
-        },
-        "production_authority": result.production_authority,
-        "automatic_model_update": result.automatic_model_update,
-        "content_hash": result.content_hash,
-    }
-
-
 def _tomorrow_research_prerequisite(research_root: Path, *, sqlite_policy: SQLiteIoPolicy) -> TomorrowLabelReadinessInspector:
     snapshot = SQLiteH1PointInTimeSnapshot(research_root, sqlite_policy=sqlite_policy)
     return TomorrowLabelReadinessInspector(HistoricalLabelPreregistrationService(snapshot))
@@ -380,4 +314,4 @@ def _read_tomorrow_historical_risk_status(research_root: Path) -> dict[str, obje
         }
 
 
-__all__ = ["ConfigureTrainingResources", "ResearchCommandOptions", "RunResearchCommand"]
+__all__ = ["ConfigureTrainingResources", "RunResearchCommand"]

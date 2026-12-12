@@ -6,7 +6,7 @@ import hashlib
 import json
 import threading
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -20,7 +20,6 @@ from scripts.download.history.history_fallback import FallbackHistoryClient
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra import tushare_records as tushare_records_module
-from trader.download.infra.exchange_security_master import ExchangeSecurityMasterClient
 from tests.helpers.download.market_client import TushareClientFixture as TushareClient
 from trader.infra.cache import BoundedLruCache
 from trader.recommendation.domain.market.history_metrics import (
@@ -31,7 +30,6 @@ from trader.recommendation.domain.market.history_metrics import (
     PriceAdjustment,
 )
 from trader.infra.market_data.observations import SourceObservation
-from trader.infra.market_data.source_health import ReferenceSourceHealth
 from trader.infra.settings import ConfigurationError, LoadRuntimeSettings
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.infra.workers import BoundedExecutor, InjectedExecutor
@@ -51,26 +49,15 @@ from trader.recommendation.application.runtime.source_lanes import (
 )
 from trader.recommendation.domain.market.eligibility import IssuerEligibilitySnapshot, IssuerEligibilityView
 from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
-from trader.recommendation.domain.market.models import (
-    Board,
-    Evidence,
-    FeatureSnapshot,
-    MarketQuote,
-)
+from trader.recommendation.domain.market.models import Board, MarketQuote
 from trader.recommendation.domain.market.news import NewsSignalPolicy
 from trader.recommendation.domain.market.price_basis import HistoryPriceAnchor, HistoryPriceBasis
-from trader.recommendation.domain.market.research import FinancialReport, ResearchObservation
-from trader.recommendation.domain.market.static import StaticIssuer, StaticMarketReference
 from trader.recommendation.domain.market.tail import MinuteBar, TailSignalPolicy
 from trader.recommendation.infra.market_data import gateway as gateway_module
 from trader.recommendation.infra.market_data.candidate_quote_cache import QuoteCache, QuoteCacheDependencies
 from trader.recommendation.infra.market_data.gateway import MarketDataGateway
 from trader.recommendation.infra.market_data.gateway_health import MarketGatewayHealthStatus, SecurityMasterHealthStatus
 from trader.recommendation.infra.market_data.intraday_loader import IntradayLoader
-from trader.recommendation.infra.market_data.market_cache_identity import (
-    SelectHistoryPopulationCodes,
-    _history_preload_codes,
-)
 from trader.recommendation.infra.market_data.market_data_health import MarketDataHealth, MarketDataHealthDependencies
 from trader.recommendation.infra.market_data.market_feature_service import (
     MarketFeatureDependencies,
@@ -83,11 +70,6 @@ from trader.recommendation.infra.market_data.providers.tencent import TencentCli
 from tests.helpers.recommendation.company_research import PublishedCompanyResearchFixture as PublishedCompanyResearch
 from trader.recommendation.infra.market_data.published_history_cache import CompletedModelInput
 from trader.recommendation.infra.market_data.published_references import PublishedReferences
-from trader.recommendation.infra.market_data.research_load_status import RESEARCH_COMPONENT_IDS
-from trader.recommendation.infra.market_data.trading_calendar import (
-    ChinaTradingCalendar,
-    TradingCalendarUnavailableError,
-)
 from trader.recommendation.infra.market_data.vendor_routing import Route, VendorRoute, VendorSeverity
 from trader.recommendation.infra.normalization.columnar import NormalizedMarketChangeSet
 from trader.recommendation.infra.normalization.features import FeatureBuilder
@@ -225,14 +207,6 @@ class _FixtureHistory:
 
     def update_coverage(self, codes, _versions=None):
         self._universe = len(tuple(codes))
-
-    def apply_source_bars(self, bars_by_code, *, source):
-        del source
-        for code, bars in bars_by_code.items():
-            ordered = tuple(sorted(bars, key=lambda item: item.trade_date))
-            if ordered:
-                self._bars[code] = ordered[-20:]
-                self._contexts[code] = BuildHistoryContext(ordered, lookback_sessions=61)
 
     def entries(self):
         return {
@@ -496,22 +470,6 @@ class BlockingMarketClient(StaticMarketClient):
         return super().fetch_market()
 
 
-class CoordinatedMarketClient(StaticMarketClient):
-    def __init__(self, quotes, started: threading.Barrier, release: threading.Event) -> None:
-        super().__init__(quotes)
-        self._started = started
-        self._release = release
-        self.calls = 0
-        self.thread_name = ""
-
-    def fetch_market(self):
-        self.calls += 1
-        self.thread_name = threading.current_thread().name
-        self._started.wait(1.0)
-        assert self._release.wait(1.0)
-        return super().fetch_market()
-
-
 class FakeTushareFrame:
     def __init__(self, rows) -> None:
         self._rows = rows
@@ -578,37 +536,6 @@ def _empty_gateway_health() -> MarketGatewayHealthStatus:
         sources={},
         cache=None,
         latency_waterfall=LatencyWaterfall().status(),
-    )
-
-
-def _tushare_health(
-    *,
-    enabled: bool,
-    history_mode: str,
-    degraded_reason: str | None = None,
-) -> ReferenceSourceHealth:
-    return ReferenceSourceHealth(
-        enabled=enabled,
-        access_points=0,
-        history_mode=history_mode,
-        minute_call_limit=0,
-        daily_call_limit=0,
-        process_api_attempts_last_minute=0,
-        process_api_attempts_today=0,
-        process_remaining_calls_today=0,
-        local_rate_limit_count=0,
-        planned_count=0,
-        success_count=0,
-        error_count=0,
-        consecutive_failures=0,
-        circuit_open=False,
-        timeout_count=0,
-        last_latency_ms=0.0,
-        p50_latency_ms=None,
-        p95_latency_ms=None,
-        degraded_reason=degraded_reason,
-        timeout_seconds=8.0,
-        data_age_seconds=None,
     )
 
 
@@ -683,16 +610,6 @@ class CountingHistoryClient:
         return self._bars
 
 
-class BlockingHistoryClient(CountingHistoryClient):
-    def __init__(self, bars, *, price_anchors: tuple[HistoryPriceAnchor, ...] = ()) -> None:
-        super().__init__(bars, price_anchors=price_anchors)
-        self.release = threading.Event()
-
-    def fetch_history(self, code, *, days):
-        self.release.wait(1.0)
-        return super().fetch_history(code, days=days)
-
-
 class ThreadRecordingHistoryClient(CountingHistoryClient):
     def __init__(self, bars, *, price_anchors: tuple[HistoryPriceAnchor, ...] = ()) -> None:
         super().__init__(bars, price_anchors=price_anchors)
@@ -703,90 +620,11 @@ class ThreadRecordingHistoryClient(CountingHistoryClient):
         return super().fetch_history(code, days=days)
 
 
-class SelectiveHistoryClient(CountingHistoryClient):
-    def __init__(self, bars, *, failing_codes, price_anchors: tuple[HistoryPriceAnchor, ...] = ()) -> None:
-        super().__init__(bars, price_anchors=price_anchors)
-        self._failing_codes = set(failing_codes)
-
-    def fetch_history(self, code, *, days):
-        self.calls.append(code)
-        if code in self._failing_codes:
-            raise RuntimeError("offline")
-        return self._bars
-
-
 class MutableMonotonic:
     value = 0.0
 
     def __call__(self):
         return self.value
-
-
-class StaticResearchClient:
-    def __init__(self, evidence) -> None:
-        self._evidence = evidence
-        self.calls = 0
-
-    def fetch_news(self, _code, *, observed_at):
-        self.calls += 1
-        return self._evidence
-
-
-class BlockingResearchClient(StaticResearchClient):
-    def __init__(self, evidence) -> None:
-        super().__init__(evidence)
-        self.release = threading.Event()
-
-    def fetch_news(self, code, *, observed_at):
-        self.release.wait(1.0)
-        return super().fetch_news(code, observed_at=observed_at)
-
-
-class FailingResearchClient:
-    @staticmethod
-    def fetch_news(_code, *, observed_at):
-        raise RuntimeError("offline")
-
-
-class StaticStructuredResearchClient:
-    def __init__(self, news, observation) -> None:
-        self._news = (news,)
-        self._observation = observation
-        self.news_calls = 0
-        self.snapshot_calls = 0
-
-    def fetch_news(self, _code, *, observed_at):
-        self.news_calls += 1
-        return self._news
-
-    def fetch_snapshot(self, _code, *, observed_at):
-        self.snapshot_calls += 1
-        return self._observation
-
-
-class BlockingStructuredResearchClient:
-    def __init__(self) -> None:
-        self.release = threading.Event()
-
-    def fetch_snapshot(self, _code, *, observed_at):
-        self.release.wait(2.0)
-        return ResearchObservation(announcements_available=True)
-
-
-class PartiallyBlockingStructuredResearchClient:
-    def __init__(self) -> None:
-        self.release = threading.Event()
-
-    def fetch_snapshot(self, code, *, observed_at):
-        if code == "600002":
-            self.release.wait(2.0)
-        return ResearchObservation(
-            announcements_available=True,
-            corporate_risk_window_complete=True,
-            corporate_risk_evidence_version=f"evidence:{code}",
-            pledge_ratio_pct=0.0,
-            unlock_ratio_pct=0.0,
-        )
 
 
 class StaticIntradayClient:

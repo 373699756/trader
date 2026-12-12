@@ -743,10 +743,6 @@ def _valid_overlay_quotes(freeze: ScoredFreeze, overlay: FreezeOverlay | None) -
     return {quote.code: quote for quote in overlay.quotes}
 
 
-def _top_score_order(item: FreezeItemView) -> tuple[float, float, str]:
-    return (-(item.final_score or 0.0), -(item.local_score or 0.0), item.code)
-
-
 def _empty_view(
     strategy: Strategy,
     trade_date: date,

@@ -267,23 +267,9 @@ def IsValueMissing(value: float | None) -> bool:
     return not _finite_value(value)
 
 
-def _positive_finite(value: float | None) -> bool:
-    return value is not None and math.isfinite(value) and value > 0.0
-
-
 def BuildDefaultCompetitionGroup(item: FeatureSnapshot) -> tuple[str, str, str]:
     group = item.quote.industry.strip() or "unknown"
     return group, "coarse_industry_fallback", "industry:fallback"
-
-
-def _median(values: Sequence[float]) -> float:
-    return (
-        values[len(values) // 2] if len(values) % 2 else (values[len(values) // 2 - 1] + values[len(values) // 2]) / 2.0
-    )
-
-
-def _mean(values: Sequence[float]) -> float:
-    return sum(values) / len(values)
 
 
 __all__ = [

@@ -11,7 +11,7 @@ from trader.recommendation.domain.evidence.pipeline import (
     PipelineStageStatus,
     RecommendationPipelineStatus,
 )
-from trader.recommendation.domain.market.models import Board, MarketQuote
+from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.publication.freeze_identity import (
     FreezeItem,
     FreezeModelDiagnostics,
@@ -385,29 +385,4 @@ def BuildWebFreeze() -> ScoredFreeze:
             "action_publish",
             tuple(PipelineStageStatus(key, "completed", 1, 1) for key in pipeline_keys),
         ),
-    )
-
-
-def _market_quote() -> MarketQuote:
-    return MarketQuote(
-        code="600000",
-        name="浦发银行",
-        price=10.25,
-        previous_close=10.0,
-        open_price=10.1,
-        high=10.3,
-        low=10.0,
-        pct_change=2.5,
-        change_5m=0.2,
-        speed=0.1,
-        volume_ratio=1.2,
-        turnover_rate=0.8,
-        amount=1_000_000_000.0,
-        amplitude=3.0,
-        market_cap=300_000_000_000.0,
-        industry="银行",
-        source="test",
-        source_time=NOW,
-        received_time=NOW,
-        data_version="quote:1",
     )

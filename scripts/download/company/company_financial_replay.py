@@ -6,7 +6,7 @@ import hashlib
 import json
 import time
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
@@ -62,17 +62,6 @@ class _ExpectedCell:
     source_key: str
     record_hash: str
     pdf_hash: str
-
-
-class _CountingText(CompanyDocumentFiles):
-    reads = 0
-
-    def read(self, digest: bytes, *, check: Callable[[], None] | None = None) -> str:
-        self.reads += 1
-        text = super().read(digest, check=check)
-        if not isinstance(text, str):
-            raise ValueError("company_financial_replay_text_type_invalid")
-        return text
 
 
 def _json(path: Path) -> object:

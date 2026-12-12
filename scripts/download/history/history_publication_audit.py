@@ -1205,4 +1205,3 @@ def _main() -> int:
 
 def Main() -> int:
     raise SystemExit(_main())
-    return 0

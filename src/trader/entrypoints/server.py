@@ -166,37 +166,6 @@ def _run_system(
         controller.restore()
 
 
-def _serve_until_signal(
-    server: BaseWSGIServer,
-    system: _StoppableSystem,
-    *,
-    timeout_seconds: float,
-) -> int:
-    shutdown_requested = threading.Event()
-
-    def request_shutdown(_deadline: ShutdownDeadline) -> None:
-        shutdown_requested.set()
-        if not controller.watchdog_started:
-            os._exit(2)
-        _start_shutdown_diagnostics(_deadline)
-
-    controller = ShutdownSignalController(
-        timeout_seconds=timeout_seconds,
-        on_first_signal=request_shutdown,
-        protect_process_exit=True,
-    )
-    try:
-        controller.install()
-        return _serve_with_controller(
-            server,
-            system,
-            controller=controller,
-            shutdown_requested=shutdown_requested,
-        )
-    finally:
-        controller.restore()
-
-
 def _serve_with_controller(
     server: BaseWSGIServer,
     system: _StoppableSystem,
