@@ -12,7 +12,7 @@ from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from scripts.core.reporting import emit_report
+from scripts.core.reporting import EmitReport
 
 PROJECT_ROOT = TOOL_ROOT
 
@@ -105,5 +105,5 @@ def Main() -> int:
             "status": "failed",
             "error": type(exc).__name__,
         }
-    emit_report(report)
+    EmitReport(report)
     return 0 if report.get("status") in {"passed", "degraded"} else 1

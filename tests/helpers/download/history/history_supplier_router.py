@@ -2,7 +2,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from tests.helpers.shared.reference_fixtures import PreparedFixture
-from tests.helpers.download.history.infra.history_sync import NOW, FakeSupplier, _download
+from tests.helpers.download.history.infra.history_sync import NOW, FakeSupplier, BuildCodeDownload
 from trader.download.domain.baostock_daily import (
     BaoStockCodeBatch,
     BaoStockCodeDownload,
@@ -22,7 +22,7 @@ class Baseline(FakeSupplier):
 
     def fetch_raw_code(self, security, dates):
         self.calls.append(("raw", dates))
-        value = _download(security.code, dates)
+        value = BuildCodeDownload(security.code, dates)
         cells = tuple(replace(cell, qfq=None, status="qfq_missing") for cell in value.batch.cells)
         return BaoStockCodeDownload(
             BaoStockCodeBatch(security.code, cells),
@@ -45,7 +45,7 @@ class Prices:
     def fetch_window(self, security, dates, **kwargs):
         self.calls.append(dates)
         cells = []
-        for value in _download(security.code, dates, qfq_shift=self.shift).batch.cells:
+        for value in BuildCodeDownload(security.code, dates, qfq_shift=self.shift).batch.cells:
             cell = ProjectHistoryCell(value)
             raw = replace(cell.unadjusted, preclose=None, pct_change=None, turnover=None)
             if self.conflict:
@@ -67,7 +67,7 @@ class StSource:
         return tuple(HistoryStEvidence(item.code, as_of, "clear") for item in universe)
 
 
-def _current_universe(*codes: str) -> tuple[ListedSecurity, ...]:
+def BuildCurrentUniverse(*codes: str) -> tuple[ListedSecurity, ...]:
     return tuple(
         ListedSecurity(
             code,
@@ -81,24 +81,24 @@ def _current_universe(*codes: str) -> tuple[ListedSecurity, ...]:
     )
 
 
-def _router(
+def BuildHistoryRouter(
     baseline: Baseline,
     prices: Prices,
     universe: tuple[ListedSecurity, ...] | None = None,
 ) -> HistorySupplierRouter:
-    selected = universe or _current_universe("600001", "600002")
+    selected = universe or BuildCurrentUniverse("600001", "600002")
     prices.dates = baseline.dates
-    return HistorySupplierRouter(baseline, prices, _prepared(selected, baseline.dates))
+    return HistorySupplierRouter(baseline, prices, PrepareHistoryReference(selected, baseline.dates))
 
 
-def _at(day: date) -> datetime:
+def HistoryObservationTime(day: date) -> datetime:
     return NOW.replace(year=day.year, month=day.month, day=day.day)
 
 
-def _sync_after(cutoff: date) -> datetime:
-    return _at(cutoff + timedelta(days=1))
+def HistorySyncAfter(cutoff: date) -> datetime:
+    return HistoryObservationTime(cutoff + timedelta(days=1))
 
 
-def _prepared(universe, dates, checked=None):
-    checked = checked or _at(dates[-1])
+def PrepareHistoryReference(universe, dates, checked=None):
+    checked = checked or HistoryObservationTime(dates[-1])
     return PreparedFixture(checked, universe, open_dates=tuple(sorted(set((*dates, checked.date())))))

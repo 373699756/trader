@@ -11,7 +11,7 @@ from typing import cast
 from unittest.mock import patch
 
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-from scripts.core.reporting import emit_report
+from scripts.core.reporting import EmitReport
 from trader.download.domain.security_master import ListingBoard
 from trader.download.domain.history_price_qualification import QualifyHistoryPairs, QualifyReplacementWindow
 from trader.download.domain.history_revision import HistoryRevision
@@ -152,7 +152,7 @@ def Main() -> int:
     from trader.bootstrap import BuildSqlitePolicy
     from trader.infra.settings import LoadRuntimeSettings
     sqlite_policy = BuildSqlitePolicy(LoadRuntimeSettings(args.runtime_config))
-    emit_report({ **_profile_repair_year(
+    EmitReport({ **_profile_repair_year(
         args.history_root, args.work_root, args.repair_profile_year, args.repair_profile_code,
         sqlite_policy=sqlite_policy,
     )})

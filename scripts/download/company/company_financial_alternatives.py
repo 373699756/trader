@@ -11,17 +11,12 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Literal
 
-from scripts.core.projection_values import SafeNonnegativeInt, SafeText
+from scripts.download.company.source_queries import ALTERNATIVE_FINANCIAL_FIELDS, ValidateCompanyFinancialAlternativeCodes
 from trader.download.application.company_failures import CompanyFailureCode
 from trader.download.domain.company_evidence import CompanySourceFailure, EvidenceMarket
-from trader.download.domain.company_source_records import CompanyFinancialField
 from trader.download.infra.company_http import CheckCompanyResponse
 from trader.infra.http_contracts import HttpAttempt, HttpError, HttpTransport
 
-_FIELDS: tuple[CompanyFinancialField, ...] = (
-    "basic_eps", "book_value_per_share", "revenue_growth_pct", "net_profit_growth_pct",
-    "core_profit_growth_pct", "roe_pct", "parent_net_profit", "core_net_profit",
-)
 _THS_FIELDS = (
     "basic_eps", "calc_per_net_assets", "calculate_operating_income_total_yoy_growth_ratio",
     "calculate_parent_holder_net_profit_yoy_growth_ratio", "deduct_net_profit_yoy_growth_ratio",
@@ -37,13 +32,6 @@ class _CandidateReport:
     disclosed_on: date | None
     currency: Literal["CNY"] | None
     metrics: tuple[float | None, ...]
-
-
-def ValidateCompanyFinancialAlternativeCodes(codes: tuple[str, ...]) -> None:
-    if not 1 <= len(codes) <= 8 or len(set(codes)) != len(codes):
-        raise ValueError("company_financial_alternative_codes_invalid")
-    for code in codes:
-        EvidenceMarket(code)
 
 
 def _number(value: object) -> float | None:
@@ -195,7 +183,7 @@ def AuditCompanyFinancialAlternatives(
                 sample.update(status="decoded", response_sha256=hashlib.sha256(response.content).hexdigest(),
                               reports=[{"report_date": item.report_date.isoformat(),
                                         "disclosed_on": item.disclosed_on.isoformat() if item.disclosed_on else None,
-                                        "currency": item.currency, "metrics": dict(zip(_FIELDS, item.metrics, strict=True))}
+                                        "currency": item.currency, "metrics": dict(zip(ALTERNATIVE_FINANCIAL_FIELDS, item.metrics, strict=True))}
                                        for item in reports])
             except (HttpError, CompanySourceFailure, ValueError) as exc:
                 sample["failure"] = CompanyFailureCode(exc) if isinstance(exc, CompanySourceFailure) else (
@@ -211,7 +199,7 @@ def AuditCompanyFinancialAlternatives(
             continue
         comparable = mismatched = 0
         differences = []
-        for field, left, right in zip(_FIELDS, first.metrics, other.metrics, strict=True):
+        for field, left, right in zip(ALTERNATIVE_FINANCIAL_FIELDS, first.metrics, other.metrics, strict=True):
             if left is None or right is None:
                 continue
             comparable += 1
@@ -232,50 +220,3 @@ def AuditCompanyFinancialAlternatives(
         "physical_http_attempts": len(http_attempts), "response_bytes": sum(item.response_bytes for item in http_attempts),
         "elapsed_seconds": max(0.0, monotonic() - started), "samples": samples, "comparisons": comparisons,
     }
-
-
-def ProjectCompanyFinancialAlternatives(source: Mapping[str, object]) -> dict[str, object]:
-    projected: dict[str, object] = {
-        "probe": "financial_alternatives", "read_only": source.get("read_only") is True,
-        **{key: False for key in ("production_adopted", "issuer_revision_verified", "population_coverage_verified", "field_correctness_verified")},
-        **{key: SafeText(source.get(key)) for key in (
-            "status", "observed_at", "runtime_configuration_sha256", "security_identity", "report_basis", "sina_core_growth_precision",
-        )},
-        **{key: SafeNonnegativeInt(source.get(key)) for key in (
-            "request_limit", "report_limit_per_request", "physical_http_attempts", "response_bytes",
-        )},
-    }
-    elapsed = source.get("elapsed_seconds")
-    projected["elapsed_seconds"] = elapsed if isinstance(elapsed, (int, float)) and math.isfinite(elapsed) and elapsed >= 0 else None
-    samples = source.get("samples")
-    safe_samples = []
-    for sample in samples[:16] if isinstance(samples, list) else []:
-        if not isinstance(sample, Mapping) or sample.get("source") not in ("sina", "ths"):
-            continue
-        reports = sample.get("reports")
-        safe_reports = []
-        for report in reports[:2] if isinstance(reports, list) else []:
-            if not isinstance(report, Mapping):
-                continue
-            metrics = report.get("metrics")
-            safe_metrics: dict[str, float | None] = {}
-            if isinstance(metrics, Mapping):
-                for field in _FIELDS:
-                    value = metrics.get(field)
-                    safe_metrics[field] = float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
-            safe_reports.append({**{key: SafeText(report.get(key)) for key in ("report_date", "disclosed_on", "currency")}, "metrics": safe_metrics})
-        safe_samples.append({**{key: SafeText(sample.get(key)) for key in ("source", "code", "status", "failure", "response_sha256")}, "reports": safe_reports})
-    projected["samples"] = safe_samples
-    comparisons = source.get("comparisons")
-    safe_comparisons = []
-    for comparison in comparisons[:16] if isinstance(comparisons, list) else []:
-        if not isinstance(comparison, Mapping):
-            continue
-        differences = comparison.get("differences")
-        safe_comparisons.append({
-            **{key: SafeText(comparison.get(key)) for key in ("code", "report_date")},
-            **{key: SafeNonnegativeInt(comparison.get(key)) for key in ("comparable_fields", "mismatched_fields")},
-            "differences": [field for field in differences[:8] if field in _FIELDS] if isinstance(differences, list) else [],
-        })
-    projected["comparisons"] = safe_comparisons
-    return projected

@@ -9,11 +9,13 @@ import sys
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 from scripts.core.catalog import TOOLS, WORKERS, SelectTool, ToolDefinition
-from scripts.core.contracts import DiagnosticCommand, DiagnosticResult, ToolOutcome
 from scripts.core.paths import PROJECT_ROOT, ExternalPath
+
+if TYPE_CHECKING:
+    from scripts.core.contracts import DiagnosticCommand, ToolOutcome
 
 
 class _ParserModule(Protocol):
@@ -35,9 +37,8 @@ class _ForegroundModule(Protocol):
 
 def _common_parser(*, required: bool, add_help: bool = False) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, add_help=add_help, allow_abbrev=False)
-    parser.add_argument("--business", required=required)
-    parser.add_argument("--module", required=required)
-    parser.add_argument("--action", required=required)
+    for name in ("business", "module", "action"):
+        parser.add_argument(name, nargs=None if required else "?")
     parser.add_argument("--report", default="-", help="public report path outside the tool checkout, or -")
     parser.add_argument("--report-format", choices=("auto", "json", "text"), default="auto")
     parser.add_argument("--command-timeout-seconds", type=float, default=None)
@@ -50,11 +51,34 @@ def BuildParser() -> argparse.ArgumentParser:
     return parser
 
 
+def _check_report_location(
+    parser: argparse.ArgumentParser,
+    definition: ToolDefinition,
+    arguments: list[str],
+    report: Path,
+) -> None:
+    options = (*definition.artifact_output_arguments, *definition.artifact_directory_arguments)
+    for index, token in enumerate(arguments):
+        name, separator, value = token.partition("=")
+        if name not in options:
+            continue
+        if not separator:
+            if index + 1 == len(arguments):
+                parser.error(f"{name} requires a path")
+            value = arguments[index + 1]
+        artifact = Path(value).expanduser().resolve()
+        siblings = tuple((artifact.parent / item).resolve() for item in definition.reserved_siblings)
+        for protected in (artifact, *siblings):
+            if report.is_relative_to(protected) or protected.is_relative_to(report):
+                parser.error("the public report must be separate from the selected action's artifacts")
+
+
 def ParseArguments(argv: list[str]) -> tuple[ToolDefinition, argparse.Namespace]:
     selector = _common_parser(required=True)
-    selected, _remaining = selector.parse_known_args(argv)
+    if len(argv) < 3 or any(token.startswith("-") for token in argv[:3]):
+        selector.error("expected business module action before options; use --list")
     try:
-        definition = SelectTool(selected.business, selected.module, selected.action)
+        definition = SelectTool(argv[0], argv[1], argv[2])
     except ValueError as exc:
         selector.error(str(exc))
     if definition.handler_package is not None:
@@ -83,15 +107,7 @@ def ParseArguments(argv: list[str]) -> tuple[ToolDefinition, argparse.Namespace]
         parser.error("the selected action does not support --report-format text")
     if args.report != "-" and (definition.artifact_output_arguments or definition.artifact_directory_arguments):
         artifact_arguments = args.native_arguments if definition.handler_package is None else argv
-        for index, token in enumerate(artifact_arguments):
-            name, separator, value = token.partition("=")
-            if name in (*definition.artifact_output_arguments, *definition.artifact_directory_arguments):
-                output = value if separator else artifact_arguments[index + 1] if index + 1 < len(artifact_arguments) else None
-                if output is not None:
-                    artifact = Path(output).expanduser().resolve()
-                    report_path = Path(args.report)
-                    if artifact == report_path or report_path.is_relative_to(artifact) or artifact.is_relative_to(report_path):
-                        parser.error("the public report must be separate from the selected action's artifacts")
+        _check_report_location(parser, definition, artifact_arguments, Path(args.report))
     if definition.execution == "foreground":
         if args.command_timeout_seconds is not None:
             parser.error("foreground maintenance actions do not accept a child-process deadline")
@@ -122,40 +138,35 @@ def _discovery(arguments: list[str]) -> int | None:
     if not arguments:
         BuildParser().print_help()
         return 0
-    selected, remaining = _common_parser(required=False).parse_known_args(arguments)
-    if any(flag in arguments for flag in ("--help", "-h")):
-        if selected.business is not None and selected.module is not None and selected.action is not None:
-            return None
-        unknown = tuple(value for value in remaining if value not in {"--help", "-h", "--list"})
-        if unknown:
-            BuildParser().error("unrecognized arguments: " + " ".join(unknown))
+    # Do not interpret worker options following the native argument separator.
+    public = arguments[:arguments.index("--")] if "--" in arguments else arguments
+    complete = len(public) >= 3 and all(not token.startswith("-") for token in public[:3])
+    help_requested = any(token in ("--help", "-h") for token in public)
+    if "--list" not in public and (complete or not help_requested):
+        return None
+    prefix = [token for token in arguments if token not in {"--list", "--help", "-h"}]
+    for token in prefix:
+        if token.startswith("-"):
+            BuildParser().error("unrecognized discovery argument: " + token.partition("=")[0])
+    if len(prefix) > 3:
+        BuildParser().error("discovery accepts at most business, module and action names")
+    if help_requested and not prefix:
         BuildParser().print_help()
         return 0
-    discovery = BuildParser()
-    selected, remaining = discovery.parse_known_args(arguments)
-    if selected.list:
-        if remaining:
-            discovery.error("unrecognized arguments: " + " ".join(remaining))
-        if selected.report != "-" or selected.report_format != "auto" or selected.command_timeout_seconds is not None:
-            discovery.error("--list does not accept execution or report output controls")
-        definitions = tuple(
-            item for item in TOOLS
-            if (selected.business is None or item.business == selected.business)
-            and (selected.module is None or item.module == selected.module)
-            and (selected.action is None or item.action == selected.action)
-        )
-        if not definitions:
-            BuildParser().error("no actions match the requested selection")
-        print(json.dumps([{
-            **item.projection(),
-            "execution": item.execution,
-            "effects": item.effects,
-        } for item in definitions], ensure_ascii=False, indent=2))
-        return 0
-    return None
+    definitions = [
+        {**item.projection(), "execution": item.execution, "effects": item.effects}
+        for item in TOOLS
+        if (item.business, item.module, item.action)[:len(prefix)] == tuple(prefix)
+    ]
+    if not definitions:
+        BuildParser().error("no actions match the requested selection")
+    print(json.dumps(definitions, ensure_ascii=False, indent=2))
+    return 0
 
 
 def _foreground(definition: ToolDefinition, args: argparse.Namespace) -> tuple[int, Mapping[str, object]]:
+    from scripts.core.contracts import DiagnosticResult
+
     if definition.foreground_handler is None:
         raise ValueError("foreground handler missing from the immutable catalogue")
     handler = cast(_ForegroundModule, importlib.import_module(definition.foreground_handler))
@@ -191,6 +202,7 @@ def Main(argv: list[str] | None = None) -> int:
         definition, args = ParseArguments(arguments)
     except ValueError as exc:
         BuildParser().error(str(exc))
+    from scripts.core.contracts import DiagnosticCommand
     from scripts.core.execution import ExecuteCommand, RunDiagnostics
     from scripts.core.projections import ActionTextRenderer
     from scripts.core.reporting import WriteReport

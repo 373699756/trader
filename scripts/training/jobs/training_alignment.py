@@ -2,31 +2,23 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
 import argparse
 import hashlib
-import io
 import json
-import math
 import os
 import shutil
 import sys
 import time
-from collections import Counter
-from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext, redirect_stdout
-from dataclasses import asdict
+from contextlib import AbstractContextManager, nullcontext
 from datetime import datetime
-from datetime import time as daytime
 from pathlib import Path
-from threading import Lock
-from typing import TYPE_CHECKING, Literal, NoReturn, TypedDict
+from typing import TYPE_CHECKING, Literal, TypedDict
 from zoneinfo import ZoneInfo
 
-from scripts.core.reporting import ReadJsonReports
-from scripts.core.reporting import emit_report
-from scripts.training.resources.training_process_measurement import TrainingProcessMeasurement
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
+from scripts.core.reporting import EmitReport
+from scripts.training.jobs.history_inputs import InspectHistoryInputs, PublishedInputSignature, RequireHistoryCopyReference
+from scripts.training.jobs.workload_measurement import MeasureSamplePreparation, MeasureTrainingRun, PeakProcessRssBytes
 from scripts.training.output_paths import RequireIndependentOutput
 from scripts.training.resources.execution_selection import (
     CpuCandidate, ExecutionCandidate, ExecutionComponent, FanoutCandidate, ParseExecutionComponents,
@@ -42,7 +34,6 @@ if TYPE_CHECKING:
     from trader.infra.settings import RuntimeSettings
     from trader.infra.sqlite_policy import SqliteIoPolicy
     from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-    from trader.training.infra.sample_index import SQLiteTrainingSampleIndex
 
 
 class _MeasurementOptions(TypedDict, total=False):
@@ -56,180 +47,6 @@ class _MeasurementOptions(TypedDict, total=False):
     execution_components: tuple[ExecutionComponent, ...]
     fanout_candidate: FanoutCandidate
     measure_sample_components: bool
-
-
-def PrepareTrainingHistoryCopy(
-    source: Path,
-    destination: Path,
-    *,
-    timeout_seconds: float,
-    sqlite_policy: SqliteIoPolicy,
-) -> dict[str, object]:
-    """Back up a published input and its references into a new external directory."""
-    from trader.infra.atomic_files.json import AtomicWriteJson
-    from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession
-    from trader.infra.sqlite_publication import PublishSqliteFile, VerifySqliteFile
-    from trader.infra.settings.data_paths import DataPaths
-    from trader.bootstrap import ReadIndustrySnapshot
-    from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
-
-    project = TOOL_ROOT
-    if destination.is_symlink():
-        raise ValueError("training_history_copy_destination_invalid")
-    source, destination = source.resolve(strict=True), destination.resolve()
-    if (destination.exists() or destination.is_relative_to(project) or project.is_relative_to(destination)
-            or destination.is_relative_to(source) or source.is_relative_to(destination)
-            or not math.isfinite(timeout_seconds) or timeout_seconds <= 0):
-        raise ValueError("training_history_copy_destination_invalid")
-    started = time.monotonic()
-    _require_history_copy_reference(source, sqlite_policy)
-    source_reference = DataPaths(source.parent).reference
-    target_reference = DataPaths(destination).reference
-    observed_at = datetime.now(ZoneInfo("Asia/Shanghai"))
-    industry = ReadIndustrySnapshot(source_reference, observed_at, sqlite_policy)
-    snapshot = SQLiteHistoryTrainingInputSnapshot.open(source, industry_snapshot=industry, sqlite_policy=sqlite_policy).snapshot
-    files = ((source / "catalog.sqlite3", Path("history/catalog.sqlite3")), *(
-        (path, Path("history") / path.name) for path in sorted(source.glob("prices_*.sqlite3"))
-    ), *((source_reference / name, target_reference.relative_to(destination) / name)
-         for name in ("company_st.sqlite3", "industry.sqlite3")))
-    if len(files) < 4 or any(path.is_symlink() or not path.is_file() for path, _relative in files):
-        raise ValueError("training_history_copy_source_incomplete")
-    required = sum(path.stat().st_size for path, _relative in files)
-    existing = destination.parent
-    while not existing.exists():
-        existing = existing.parent
-    if shutil.disk_usage(existing).free < required * 2 + 1024**3:
-        raise ValueError("training_history_copy_space_insufficient")
-    deadline = started + timeout_seconds
-    source_files = _published_input_signature(source)
-
-    def check_deadline() -> None:
-        if time.monotonic() >= deadline:
-            raise TimeoutError("training_history_copy_timed_out")
-
-    for path, relative in files:
-        if relative.parent == Path("history"):
-            VerifySqliteFile(path, sqlite_policy=sqlite_policy, check=check_deadline)
-    destination.mkdir(parents=True, exist_ok=False)
-    receipts = 0
-    for number, (path, relative) in enumerate(files, 1):
-        check_deadline()
-        target = destination / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        pending = target.with_suffix(".pending")
-        with (
-            SqliteSession(path, SqliteConnectionOptions(read_only=True, timeout_seconds=5),
-                          sqlite_policy=sqlite_policy) as original,
-            SqliteSession(pending, SqliteConnectionOptions(timeout_seconds=5), sqlite_policy=sqlite_policy) as replica,
-        ):
-            original.backup_to(replica, deadline=deadline, monotonic=time.monotonic)
-        pending.replace(target)
-        if relative.parent == Path("history"):
-            PublishSqliteFile(target, sqlite_policy=sqlite_policy, check=check_deadline)
-            receipts += 1
-        print(f"训练历史副本 | 已备份 {number}/{len(files)} 个数据库", file=sys.stderr, flush=True)
-    _require_history_copy_reference(destination / "history", sqlite_policy)
-    _require_history_copy_reference(source, sqlite_policy)
-    copied_industry = ReadIndustrySnapshot(target_reference, observed_at, sqlite_policy)
-    after_industry = ReadIndustrySnapshot(source_reference, observed_at, sqlite_policy)
-    copied = SQLiteHistoryTrainingInputSnapshot.open(
-        destination / "history", industry_snapshot=industry, sqlite_policy=sqlite_policy,
-    ).snapshot
-    after = SQLiteHistoryTrainingInputSnapshot.open(source, industry_snapshot=industry, sqlite_policy=sqlite_policy).snapshot
-    if (copied != snapshot or after != snapshot or copied_industry != industry or after_industry != industry
-            or source_files != _published_input_signature(source)):
-        raise ValueError("training_history_copy_source_changed")
-    check_deadline()
-    report: dict[str, object] = {
-        "snapshot_hash": snapshot.snapshot_hash,
-        "training_input_hash": snapshot.training_input_hash,
-        "industry_snapshot_hash": snapshot.industry_snapshot.content_hash,
-        "industry_publication_hash": snapshot.industry_snapshot.publication_hash,
-        "source_identity_hash": snapshot.source_identity_hash,
-        "source_cutoff": snapshot.source_cutoff.isoformat(),
-        "source_codes": len(snapshot.training_codes),
-        "files": len(files),
-        "bytes": sum((destination / relative).stat().st_size for _path, relative in files),
-        "seconds": time.monotonic() - started,
-        "source_data_writes": 0,
-        "source_identity_unchanged": True,
-        "source_files_unchanged": True,
-        "publication_receipts": receipts,
-        "copy_method": "sqlite_online_backup; verified_source; copied_file_receipts; catalog_and_reference_identity_verified",
-    }
-    AtomicWriteJson(destination / "copy-summary.json", report)
-    return report
-
-
-def _require_history_copy_reference(history: Path, sqlite_policy: SqliteIoPolicy) -> None:
-    from trader.infra.settings.data_paths import DataPaths
-    from trader.infra.sqlite_connection import SqliteConnectionOptions, SqliteSession
-
-    catalog = history / "catalog.sqlite3"
-    reference = DataPaths(history.parent).reference_database
-    if catalog.is_symlink() or reference.is_symlink() or reference.parent.is_symlink():
-        raise ValueError("training_history_copy_reference_invalid")
-    with SqliteSession(catalog, SqliteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
-        row = connection.run("SELECT reference_file FROM schema_contract WHERE singleton=1").fetchone()
-    if row is None or not isinstance(row[0], str):
-        raise ValueError("training_history_copy_reference_invalid")
-    binding = Path(row[0])
-    if (binding.is_absolute() or binding != Path("..") / reference.relative_to(history.parent)
-            or (history / binding).resolve() != reference.resolve()
-            or not reference.resolve().is_relative_to(history.parent)):
-        raise ValueError("training_history_copy_reference_invalid")
-
-
-def _inputs(history: Path, runtime_config: Path, *, sqlite_policy: SqliteIoPolicy) -> dict[str, object]:
-    from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
-    from trader.download.infra.published_history_snapshot import SQLitePublishedHistorySnapshot
-    from trader.infra.settings import LoadRuntimeSettings
-    from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
-    from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
-
-    started = time.monotonic()
-    settings = LoadRuntimeSettings(runtime_config)
-    source = ReadPublishedHistoryUseCase(SQLitePublishedHistorySnapshot(history, sqlite_policy=sqlite_policy))
-    manifest = source.manifest()
-    if manifest is None:
-        raise ValueError("history_manifest_unavailable")
-    cache = PublishedHistoryCache(
-        source,
-        lookback_sessions=251,
-        monotonic=time.monotonic,
-        open_dates=lambda: manifest.calendar_dates,
-        learned_rank_inputs=True,
-        projection_owner=SharedHistoryProjection(
-            source, monotonic=time.monotonic, settings=settings.pipeline.history_preload,
-        ),
-    )
-    cache.initialize(cancelled=lambda: False)
-    as_of = datetime.combine(manifest.data_cutoff, daytime(20, 0), ZoneInfo("Asia/Shanghai"))
-    inputs = cache.completed_model_inputs(manifest.universe_codes, as_of)
-    features = {item.code: item.learned_rank_values for item in inputs if item.learned_rank_values}
-    reasons = Counter(item.quality.failure or "ready" for item in inputs)
-    status = cache.status()
-    return {
-        "status": "passed" if features else "degraded",
-        "summary": {
-            "profile": "v1",
-            "source_codes": len(manifest.universe_codes),
-            "input_ready_codes": len(features),
-            "processed_codes": status.maintenance_completed_units,
-            "history_scan_count": status.history_scan_count,
-            "history_window_count": status.history_window_count,
-            "history_quality": dict(reasons),
-            "estimated_history_codes": status.estimated_history_codes,
-            "suspended_history_codes": status.suspended_history_codes,
-            "failure": status.maintenance_reason,
-            "seconds": round(time.monotonic() - started, 3),
-            "source_identity": manifest.snapshot_hash,
-            "signal_date": manifest.data_cutoff.isoformat(),
-            "source_data_writes": 0,
-            "network_calls": 0,
-            "model_predictions": 0,
-        },
-    }
 
 
 def _probe(
@@ -275,10 +92,10 @@ def _probe(
     if not published_history_read_only and history == runtime.data_paths.history.resolve():
         raise ValueError("training_alignment_published_history_requires_explicit_read_only_mode")
     if published_history_read_only:
-        _require_history_copy_reference(history, sqlite_policy)
+        RequireHistoryCopyReference(history, sqlite_policy)
     if work.is_relative_to(runtime.data_paths.root.resolve()) or work.is_relative_to(runtime.project_root.resolve()):
         raise ValueError("training_alignment_requires_external_output")
-    source_files = _published_input_signature(history) if published_history_read_only else ()
+    source_files = PublishedInputSignature(history) if published_history_read_only else ()
     industry = ReadIndustrySnapshot(DataPaths(history.parent).reference, datetime.now(ZoneInfo("Asia/Shanghai")), sqlite_policy)
     source = SQLiteHistoryTrainingInputSnapshot.open(history, industry_snapshot=industry, sqlite_policy=sqlite_policy)
     identity = source.snapshot.snapshot_hash
@@ -337,9 +154,9 @@ def _probe(
         computation_scope as computation,
         ReadOnlyTrainingSource(history) if published_history_read_only else nullcontext(),
     ):
-        initial = _train_once(runtime, history, work, profiles, industry_snapshot=industry)
+        initial = MeasureTrainingRun(runtime, history, work, profiles, industry_snapshot=industry)
         _write_workload_checkpoint(work, "initial", initial)
-        repeat = _train_once(runtime, history, work, profiles, industry_snapshot=industry) if initial["complete"] else None
+        repeat = MeasureTrainingRun(runtime, history, work, profiles, industry_snapshot=industry) if initial["complete"] else None
         if repeat is not None:
             _write_workload_checkpoint(work, "all_artifacts_reuse", repeat)
         sample_reuse = (
@@ -369,7 +186,7 @@ def _probe(
             execution_report["runs"] = baseline_runs
     after = SQLiteHistoryTrainingInputSnapshot.open(history, industry_snapshot=industry, sqlite_policy=sqlite_policy).snapshot
     unchanged = after.snapshot_hash == identity and after.training_input_hash == training_identity
-    files_unchanged = not published_history_read_only or source_files == _published_input_signature(history)
+    files_unchanged = not published_history_read_only or source_files == PublishedInputSignature(history)
     released = scheduling_report.get("pending_requests", 0) == scheduling_report.get("reserved_threads", 0) == 0
     complete = bool(initial["complete"] and repeat is not None and repeat["complete"] and unchanged and files_unchanged and released)
     equal = repeat is not None and initial["numeric_fingerprints"] == repeat["numeric_fingerprints"]
@@ -403,7 +220,7 @@ def _probe(
             "published_source_guard": "sqlite_mode_ro; due_projection_persist_false; fitter_unmodified"
             if published_history_read_only else "not_required_for_isolated_copy",
             "reloaded_heads": initial["reloaded_heads"],
-            "process_peak_rss_bytes": _peak_rss_bytes(),
+            "process_peak_rss_bytes": PeakProcessRssBytes(),
             "seconds": initial["seconds"],
             "total_seconds": round(time.monotonic() - started, 6),
             "settings": "configured_unmodified",
@@ -437,31 +254,6 @@ def _write_workload_checkpoint(
         "production_authority": False,
         "result": result,
     })
-
-
-def _published_input_signature(history: Path) -> tuple[tuple[str, int, int, int, int, int], ...]:
-    from trader.infra.settings.data_paths import DataPaths
-
-    data_paths = DataPaths(history.parent)
-    files = (
-        history / "catalog.sqlite3", *sorted(history.glob("prices_*.sqlite3")),
-        data_paths.reference_database, data_paths.reference / "industry.sqlite3",
-    )
-    paths = tuple(
-        path for file in files
-        for path in (file, file.with_name(file.name + "-wal"), file.with_name(file.name + ".sha256"))
-        if path.exists() or path.is_symlink()
-    )
-    if any(path.is_symlink() or not path.is_file() for path in paths):
-        raise ValueError("training_alignment_published_input_invalid")
-    return tuple(
-        (
-            path.relative_to(history.parent).as_posix(), stamp.st_dev, stamp.st_ino,
-            stamp.st_size, stamp.st_mtime_ns, stamp.st_ctime_ns,
-        )
-        for path in paths for stamp in (path.stat(),)
-        if not path.name.endswith("-wal") or stamp.st_size > 0
-    )
 
 
 def _sample_reuse(
@@ -504,7 +296,7 @@ def _sample_reuse(
     try:
         if target.exists() or target.is_symlink():
             raise ValueError("training_sample_probe_output_exists")
-        preparation = _prepare_sample_reuse(
+        preparation = MeasureSamplePreparation(
             runtime,
             history,
             preparation_root,
@@ -548,7 +340,7 @@ def _sample_reuse(
         result["copy_verification_seconds"] = time.monotonic() - copy_started
         result["preparation_seconds"] = time.monotonic() - started
         result["linked_bytes" if transfer == "hardlink" else "copied_bytes"] = copied
-        refit = _train_once(runtime, history, target, selected, industry_snapshot=industry_snapshot, d25_only=True)
+        refit = MeasureTrainingRun(runtime, history, target, selected, industry_snapshot=industry_snapshot, d25_only=True)
         result["run"] = refit
         _write_workload_checkpoint(work, "sample_refit", refit)
         after = _sample_signatures(preparation_root, selected)
@@ -609,82 +401,6 @@ def _release_prepared_samples(work: Path, profiles: tuple[ScoringProfileId, ...]
     root.rmdir()
 
 
-def _prepare_sample_reuse(
-    runtime: RuntimeSettings,
-    history: Path,
-    work: Path,
-    profiles: tuple[ScoringProfileId, ...],
-    *,
-    industry_snapshot: CurrentIndustrySnapshot,
-    measure_sample_components: bool = False,
-) -> dict[str, object]:
-    """Exercise the normal failed-fit cache retention path in an isolated preparation run."""
-    from scripts.training.jobs.training_performance import SAMPLE_PREPARATION_CONTROLLED_CAUSE
-    from trader.bootstrap import ExecuteSelectedTraining
-    from trader.recommendation.domain.publication.models import Strategy
-    from trader.training.entrypoints.report_output import TrainingReportOutput
-    from trader.training.infra import engine
-
-    if work.exists() or work.is_symlink():
-        raise ValueError("training_sample_probe_preparation_exists")
-    work.mkdir(parents=True)
-    expected = {(work / "samples" / profile).resolve(): profile for profile in profiles}
-    calls = dict.fromkeys(profiles, 0)
-    unexpected_workspaces = 0
-    lock = Lock()
-    original_fit = engine.FitIndustryModels
-
-    def stop_before_fit(samples: SQLiteTrainingSampleIndex, *_args: object, **_kwargs: object) -> NoReturn:
-        nonlocal unexpected_workspaces
-        with lock:
-            profile = expected.get(samples.workspace.resolve())
-            if profile is None:
-                unexpected_workspaces += 1
-            else:
-                calls[profile] += 1
-        raise ValueError(SAMPLE_PREPARATION_CONTROLLED_CAUSE)
-
-    captured = io.StringIO()
-    started = time.monotonic()
-    timing_scope: AbstractContextManager[Callable[[], dict[str, object]] | None] = nullcontext(None)
-    if measure_sample_components:
-        from scripts.training.samples.sample_component_timing import MeasureSampleComponents
-
-        timing_scope = MeasureSampleComponents()
-    try:
-        engine.FitIndustryModels = stop_before_fit
-        with (
-            timing_scope as project_timing,
-            TrainingProcessMeasurement(disk_root=work) as measurement,
-            redirect_stdout(captured),
-        ):
-            code = ExecuteSelectedTraining(
-                runtime, profiles, history_root=history, training_root=work, industry_snapshot=industry_snapshot,
-                report_output=TrainingReportOutput(json_output=True), strategy=Strategy.D25,
-            )
-    finally:
-        engine.FitIndustryModels = original_fit
-    reports = ReadJsonReports(captured.getvalue())
-    report: dict[str, object] = {
-        "method": "controlled_failure_before_fit",
-        "fault_injected": True,
-        "scope": "isolated_sample_preparation_only; not_a_training_workload_result",
-        "fitter_restored": engine.FitIndustryModels is original_fit,
-        "fit_entry_counts": calls,
-        "unexpected_workspaces": unexpected_workspaces,
-        "model_files_created": sum(1 for profile in profiles for _ in (work / profile).glob("*/*.json")),
-        "exit_code": code,
-        "seconds": time.monotonic() - started,
-        "resources": measurement.result,
-        "profiles": [item for item in reports if "profile" in item],
-        "execution": next((item for item in reports if "profiles" in item and "training_status" in item), None),
-        "cache_conditions": "preparation_scans_history_and_warms_operating_system_cache",
-    }
-    if project_timing is not None:
-        report["sample_components"] = project_timing()
-    return report
-
-
 def _sample_signatures(
     work: Path, profiles: tuple[ScoringProfileId, ...]
 ) -> tuple[tuple[str, str, int, int, str], ...]:
@@ -708,237 +424,6 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _train_once(
-    runtime: RuntimeSettings, history: Path, work: Path, profiles: tuple[ScoringProfileId, ...],
-    *, industry_snapshot: CurrentIndustrySnapshot, d25_only: bool = False,
-) -> dict[str, object]:
-    from scripts.training.jobs.training_performance import TrainingArtifactEvidence, TrainingSuccessfulReceipt
-    from trader.bootstrap import ExecuteSelectedTraining
-    from trader.recommendation.domain.publication.models import Strategy
-    from trader.training.entrypoints.report_output import TrainingReportOutput
-
-    captured = io.StringIO()
-    started = time.monotonic()
-    with TrainingProcessMeasurement(disk_root=work) as measurement, redirect_stdout(captured):
-        code = ExecuteSelectedTraining(
-            runtime, profiles, history_root=history, training_root=work, industry_snapshot=industry_snapshot,
-            report_output=TrainingReportOutput(json_output=True), strategy=Strategy.D25 if d25_only else None,
-        )
-    seconds = time.monotonic() - started
-    reports = ReadJsonReports(captured.getvalue())
-    results = [item for item in reports if "profile" in item]
-    execution = next((item for item in reports if "profiles" in item and "training_status" in item), None)
-    result: dict[str, object] = {
-        "complete": False,
-        "exit_code": code,
-        "profiles": results,
-        "execution": execution,
-        "artifacts": [],
-        "reloaded_heads": 0,
-        "seconds": seconds,
-        "resources": measurement.result,
-        "numeric_fingerprints": (),
-    }
-    if code != 0 or not TrainingSuccessfulReceipt(results, execution, profiles):
-        return result
-    artifacts, event_values = _load_artifact_evidence(runtime, work, profiles, d25_only=d25_only)
-    result["artifacts"] = artifacts
-    result["reloaded_heads"] = len(artifacts)
-    if TrainingArtifactEvidence(result, profiles, d25_only=d25_only) is not None:
-        result["complete"] = True
-        result["numeric_fingerprints"] = _numeric_fingerprints(
-            work, profiles, event_values, d25_only=d25_only,
-        )
-    return result
-
-
-def _load_artifact_evidence(
-    runtime: RuntimeSettings, model_root: Path, profiles: tuple[ScoringProfileId, ...],
-    *, d25_only: bool,
-) -> tuple[list[dict[str, str]], dict[tuple[ScoringProfileId, str], object]]:
-    from trader.recommendation.domain.publication.models import Strategy
-    from trader.recommendation.infra.settings.loading import LoadPredictionTargets
-    from trader.training.infra.d25.artifact import LoadD25ScoringProfile, ReadD25ProbabilityArtifact
-    from trader.training.infra.d25.tree import D25TreeModel
-    from trader.training.infra.tomorrow.artifact import LoadTomorrowProbabilityModel
-
-    targets = LoadPredictionTargets(runtime.strategy_config_path)
-    identities: list[dict[str, str]] = []
-    values: dict[tuple[ScoringProfileId, str], object] = {}
-    for profile in profiles:
-        tomorrow = None if d25_only else LoadTomorrowProbabilityModel(
-            model_root, profile, targets.for_profile(profile, Strategy.TOMORROW), project_root=runtime.project_root,
-        )
-        if tomorrow is not None:
-            artifact = tomorrow.artifact
-            identities.append({
-                "profile": profile, "strategy": "tomorrow", "target": artifact.target.identity,
-                "input_hash": artifact.history_snapshot_hash, "model_hash": tomorrow.identity,
-            })
-            values[(profile, "tomorrow")] = (
-                *artifact.calibration_evidence.weights,
-                _lightgbm_fingerprint_model(artifact.lightgbm) if artifact.lightgbm is not None else
-                asdict(artifact.logistic) if artifact.logistic is not None else
-                asdict(artifact.tcn) if artifact.tcn is not None else None,
-            )
-        target = targets.for_profile(profile, Strategy.D25)
-        loaded = LoadD25ScoringProfile(model_root, profile, target)
-        model_hash = loaded.heads[Strategy.D25].predictor.model_hash
-        d25 = ReadD25ProbabilityArtifact(loaded)
-        publication, = loaded.publications
-        if publication.probability_hash is None:
-            raise ValueError("training_alignment_d25_probability_publication_missing")
-        binding = d25.binding
-        utility_model_hash, input_hash, metadata_hash, report_hash = _read_d25_utility_evidence(model_root, profile)
-        if (utility_model_hash, input_hash, metadata_hash) != (
-            binding.utility_hash, binding.input_hash, binding.utility_metadata_hash,
-        ):
-            raise ValueError("training_alignment_d25_utility_publication_changed")
-        identities.append({
-            "profile": profile, "strategy": "d25", "target": target.identity,
-            "input_hash": input_hash, "model_hash": model_hash,
-            "utility_model_hash": utility_model_hash, "utility_report_hash": report_hash,
-            "probability_model_hash": publication.probability_hash,
-        })
-        values[(profile, "d25")] = (
-            d25.calibration.weights,
-            tuple(
-                (key, _lightgbm_fingerprint_model(model.tree) if isinstance(model, D25TreeModel) else asdict(model))
-                for key, model in d25.industry_models
-            ),
-        )
-    return identities, values
-
-
-def _read_d25_utility_evidence(model_root: Path, profile: ScoringProfileId) -> tuple[str, str, str, str]:
-    from trader.recommendation.domain.publication.models import Strategy
-
-    if profile == "v1":
-        from trader.infra.serialization.canonical import ContentHash
-        from trader.training.infra.d25.v1.models import LearnedRankMetadataHash, ReadLearnedRankPair
-
-        pair = ReadLearnedRankPair(model_root, strategies=(Strategy.D25,))
-        head, = pair.heads
-        metadata_hash = LearnedRankMetadataHash(pair.contract_hash, head.split, head.final_fit)
-        report_hash = ContentHash((head.diagnostic.content_hash, head.split, head.validation, head.final_fit))
-        return head.content_hash, pair.training_input_hash, metadata_hash, report_hash
-
-    from trader.training.infra.d25.contracts import StandardD25Profile
-    from trader.training.infra.model_bundles.profile_publication import InspectPublishedProfileBundles
-
-    contract = StandardD25Profile(profile)
-    bundle, = InspectPublishedProfileBundles(model_root / contract.output_directory, contract)
-    return bundle.model_hash, bundle.training_input_hash, bundle.metadata_hash, bundle.report_hash
-
-
-def _fingerprint_model_object(value: object) -> dict[str, object]:
-    if not isinstance(value, dict):
-        raise ValueError("training_alignment_model_document_invalid")
-    result: dict[str, object] = {}
-    for key, item in value.items():
-        if not isinstance(key, str):
-            raise ValueError("training_alignment_model_document_invalid")
-        result[key] = item
-    return result
-
-
-def _lightgbm_fingerprint_model(value: object) -> dict[str, object]:
-    # Load only after checkout selection, just as the product predictor loads persisted models.
-    from lightgbm import Booster
-    from lightgbm.basic import LightGBMError
-
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError("training_alignment_lightgbm_model_invalid")
-    try:
-        booster = Booster(model_str=value)
-        # The SDK JSON contains every tree, objective, feature and categorical field, whereas
-        # model_to_string also records fitting parameters such as num_threads. A nonpositive
-        # iteration count explicitly includes all trees, independently of best_iteration.
-        decoded: object = json.loads(json.dumps(booster.dump_model(num_iteration=-1), allow_nan=False))
-    except (LightGBMError, TypeError, ValueError) as exc:
-        raise ValueError("training_alignment_lightgbm_model_invalid") from exc
-    return _fingerprint_model_object(decoded)
-
-
-def _fingerprint_model_values(profile: ScoringProfileId, model: dict[str, object]) -> object:
-    if profile == "v1":
-        components = _fingerprint_model_object(model["components"])
-        return {**components, "rank_model": _lightgbm_fingerprint_model(components.get("rank_model"))}
-    if profile == "v2":
-        industries = _fingerprint_model_object(model["industries"])
-        projected: dict[str, object] = {}
-        for industry, value in industries.items():
-            component = _fingerprint_model_object(value)
-            projected[industry] = {
-                **component,
-                "lightgbm_model": _lightgbm_fingerprint_model(component.get("lightgbm_model")),
-            }
-        return projected
-    return model["industries"]
-
-
-def _numeric_fingerprints(
-    model_root: Path, profiles: tuple[ScoringProfileId, ...],
-    event_values: dict[tuple[ScoringProfileId, str], object], *, d25_only: bool = False,
-) -> tuple[dict[str, object], ...]:
-    from trader.training.infra.d25.model_document import ReadD25ModelDocument
-
-    fingerprints: list[dict[str, object]] = []
-    metric_fields = (
-        "prediction_metrics",
-        "industry_prediction_metrics",
-        "calibration_metrics",
-        "rejected_industries",
-        "evaluation_coverage",
-        "target_metrics",
-        "training_rows",
-        "validation_rows",
-    )
-    for profile in profiles:
-        directory = model_root / profile / "d25"
-        path = directory / "metadata.json"
-        if path.stat().st_size > 32 * 1024**2:
-            raise ValueError("training_alignment_model_document_too_large")
-        metadata = _fingerprint_model_object(json.loads(path.read_text(encoding="utf-8")))
-        training = metadata.get("training_input") if profile == "v1" else metadata
-        if not isinstance(training, dict) or "final_fit" not in training:
-            raise ValueError("training_alignment_current_final_publication_required")
-        model = dict(ReadD25ModelDocument(directory / "model.json").utility)
-        report = metadata["validation_report"]
-        if not isinstance(report, dict):
-            raise ValueError("training_alignment_validation_report_invalid")
-        components = _fingerprint_model_values(profile, model)
-        # Project both current estimators; date plans and calibration policy belong
-        # to bundle identity rather than the numeric alignment fingerprint.
-        if profile == "v1":
-            diagnostic = _fingerprint_model_object(report.get("diagnostic_head"))
-            fields = _fingerprint_model_object(model["components"])
-            if not fields.keys() <= diagnostic.keys():
-                raise ValueError("training_alignment_diagnostic_model_document_invalid")
-            diagnostic_values = _fingerprint_model_values(profile, {
-                "components": {name: diagnostic[name] for name in fields},
-            })
-            components = {"final": components, "diagnostic": diagnostic_values}
-        else:
-            final_fit = _fingerprint_model_object(metadata.get("final_fit"))
-            diagnostic = _fingerprint_model_object(final_fit.get("diagnostic_model"))
-            if "industries" not in diagnostic:
-                raise ValueError("training_alignment_diagnostic_model_document_invalid")
-            components = {"final": components, "diagnostic": _fingerprint_model_values(profile, diagnostic)}
-        metrics = report["validation"] if profile == "v1" else {field: report[field] for field in metric_fields}
-        strategies: list[tuple[str, object]] = [("d25", (event_values[(profile, "d25")], components, metrics))]
-        if not d25_only:
-            strategies.insert(0, ("tomorrow", event_values[(profile, "tomorrow")]))
-        for strategy, values in strategies:
-            numeric = json.dumps(values, ensure_ascii=True, sort_keys=True, allow_nan=False).encode()
-            fingerprints.append({
-                "profile": profile,
-                "strategy": strategy,
-                "model_values_and_metrics_sha256": hashlib.sha256(numeric).hexdigest(),
-            })
-    return tuple(fingerprints)
-
-
 def _select_product(checkout: Path | None) -> Path:
     project = TOOL_ROOT
     expected = (checkout or project).resolve(strict=True)
@@ -951,16 +436,6 @@ def _select_product(checkout: Path | None) -> Path:
     if trader.__file__ is None or Path(trader.__file__).resolve().parents[2] != expected:
         raise ValueError("training_alignment_product_import_mismatch")
     return expected
-
-
-def _peak_rss_bytes() -> int | None:
-    try:
-        import resource
-
-        value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        return int(value if sys.platform == "darwin" else value * 1024)
-    except ImportError:
-        return None
 
 
 def Main() -> int:
@@ -1013,7 +488,7 @@ def Main() -> int:
         sqlite_policy = BuildSqlitePolicy(LoadRuntimeSettings(runtime_config))
         profiles = ParseProfileSelection(args.profiles) if args.profiles is not None else SCORING_PROFILE_IDS
         if args.inputs_only:
-            report = _inputs(args.history_root, runtime_config, sqlite_policy=sqlite_policy)
+            report = InspectHistoryInputs(args.history_root, runtime_config, sqlite_policy=sqlite_policy)
         elif args.work_root is not None:
             measurement_options: _MeasurementOptions = {}
             if args.published_history_read_only:
@@ -1050,5 +525,5 @@ def Main() -> int:
             "status": "failed",
             "summary": {"failure": type(exc).__name__},
         }
-    emit_report(report)
+    EmitReport(report)
     return int(report["status"] == "failed")

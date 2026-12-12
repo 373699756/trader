@@ -15,12 +15,12 @@ NOW = datetime(2026, 8, 11, 10, 30, tzinfo=SHANGHAI)
 TRADE_DATE = NOW.date()
 
 
-class _Clock:
+class FreezeQueryClock:
     def now(self) -> datetime:
         return NOW
 
 
-class _FreezeRecords:
+class FreezeQueryRecords:
     def __init__(self, record: CommittedFreezeRecord | None = None) -> None:
         self.record = record
 
@@ -45,7 +45,7 @@ class _FreezeRecords:
         return ()
 
 
-def _item(
+def BuildFreezeItem(
     code: str,
     action: RecommendationAction,
     *,
@@ -83,7 +83,7 @@ def _item(
     )
 
 
-def _freeze(*, trade_date: date = TRADE_DATE) -> ScoredFreeze:
+def BuildHistoryFreeze(*, trade_date: date = TRADE_DATE) -> ScoredFreeze:
     return ScoredFreeze(
         Strategy.TOMORROW,
         trade_date,

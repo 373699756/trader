@@ -49,7 +49,7 @@ from trader.infra.workers import BoundedExecutor
 from trader.download.infra.progress_projection import ProjectingDownloadProgress
 
 from scripts.core.paths import PROJECT_ROOT
-from scripts.core.reporting import emit_report
+from scripts.core.reporting import EmitReport
 
 
 @dataclass(frozen=True)
@@ -141,7 +141,7 @@ def _prices(side: PublishedHistorySide | None) -> tuple[float | None, ...] | Non
     return side.open_price, side.high_price, side.low_price, side.close_price
 
 
-def compare_windows(reference: PublishedHistoryWindow, incoming: PublishedHistoryWindow) -> dict[str, int]:
+def _compare_windows(reference: PublishedHistoryWindow, incoming: PublishedHistoryWindow) -> dict[str, int]:
     old = {cell.trade_date: cell for cell in reference.cells}
     comparable = differing = missing = 0
     for cell in incoming.cells:
@@ -182,7 +182,7 @@ def _shadow(
             reference = windows[0]
             dates = tuple(cell.trade_date for cell in reference.cells)
             incoming = supplier.fetch_window(identities[code], dates)
-            for key, count in compare_windows(reference, incoming).items():
+            for key, count in _compare_windows(reference, incoming).items():
                 totals[key] += count
         except (RuntimeError, OSError, ValueError, sqlite3.Error):
             totals["failed_codes"] += 1
@@ -271,7 +271,7 @@ def Main() -> int:
     finally:
         for session in sessions:
             session.close()
-    emit_report(report)
+    EmitReport(report)
     return 1 if report["status"] == "failed" else 0
 
 
@@ -298,7 +298,7 @@ def _whole_window_probe(args: argparse.Namespace) -> int:
                 "tencent_daily_row_invalid",
                 "Tencent exchange calendar is incomplete or invalid",
             }
-            emit_report(
+            EmitReport(
                 {
                     "status": "failed",
                     "summary": {
@@ -347,7 +347,7 @@ def _whole_window_probe(args: argparse.Namespace) -> int:
                 results.append({"failure": type(exc).__name__, "seconds": round(time.monotonic() - started, 3)})
     failed = any("failure" in item or "pending_reason" in item for item in results)
     passed = all(item.get("paired_rows") == 2000 for item in results)
-    emit_report(
+    EmitReport(
         {
             "status": "failed" if failed else "passed" if passed else "degraded",
             "summary": {

@@ -12,7 +12,7 @@ from functools import partial
 from pathlib import Path
 import pytest
 from tests.helpers.training.profiles.v1.learned_rank_training import _settings
-from tests.helpers.training.profiles.v5.v5_training import _history
+from tests.helpers.training.synthetic_history import BuildTrainingHistory
 from trader.infra.settings import LoadRuntimeSettings
 from trader.training.application.selected_training import TrainingLocations
 from trader.training.infra.memory_admission import TrainingMemoryBudget
@@ -68,7 +68,7 @@ def BuildFourProfileRequest(
         tcn_threads.append(torch.get_num_threads())
 
     monkeypatch.setattr(network, "ConfigureTcnRuntime", configure_tcn)
-    history = _history(directory / "history")
+    history = BuildTrainingHistory(directory / "history")
     original = history.iter_training_rows
     missing_day = history.snapshot.calendar.open_dates[-10]
 

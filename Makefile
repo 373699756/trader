@@ -43,10 +43,10 @@ format-check:
 
 lint: long-watchlist-check
 	$(PYTHON) -m ruff check --select E,F,I,B,UP --ignore E501 $(SOURCE_PATHS)
-	$(PYTHON) scripts/tools.py --business engineering --module quality --action debt
+	$(PYTHON) scripts/tools.py engineering quality debt
 
 long-watchlist-check:
-	$(PYTHON) scripts/tools.py --business recommendation --module assets --action consistency
+	$(PYTHON) scripts/tools.py recommendation assets consistency
 
 type-check:
 	$(PYTHON) -m mypy src/trader
@@ -72,7 +72,7 @@ test-recommendation-suppliers:
 	$(PYTHON) -m pytest -q -n $(PYTEST_WORKERS) --dist $(PYTEST_DISTRIBUTION) tests/recommendation tests/infra -m "slow_supplier"
 
 test-static-contracts:
-	$(PYTHON) -m pytest -q -n $(PYTEST_WORKERS) --dist $(PYTEST_DISTRIBUTION) tests/system/contract
+	$(PYTHON) -m pytest -q -n $(PYTEST_WORKERS) --dist $(PYTEST_DISTRIBUTION) tests/system -m "contract"
 
 test-full:
 	$(PYTHON) -m pytest -q -n $(PYTEST_WORKERS) --dist $(PYTEST_DISTRIBUTION) tests
@@ -90,7 +90,7 @@ test-integration:
 	$(PYTHON) -m pytest -q -n $(PYTEST_WORKERS) --dist $(PYTEST_DISTRIBUTION) tests -m "integration"
 
 test-release: package
-	$(PYTHON) scripts/tools.py --business engineering --module packaging --action install -- --dist-dir dist
+	$(PYTHON) scripts/tools.py engineering packaging install -- --dist-dir dist
 
 quality: format-check lint type-check test
 
@@ -98,13 +98,13 @@ package:
 	$(PYTHON) -m build
 
 performance-check:
-	$(PYTHON) scripts/tools.py --business recommendation --module pipeline --action latency --runtime-config config/runtime.json
+	$(PYTHON) scripts/tools.py recommendation pipeline latency --runtime-config config/runtime.json
 
 browser-performance-check:
-	$(PYTHON) scripts/tools.py --business recommendation --module web --action browser --browser-duration-seconds 35 --browser-minimum-updates 3 --report -
+	$(PYTHON) scripts/tools.py recommendation web browser --browser-duration-seconds 35 --browser-minimum-updates 3 --report -
 
 diagnose-list:
 	$(PYTHON) scripts/tools.py --list
 
 diagnose-local:
-	$(PYTHON) scripts/tools.py --business recommendation --module pipeline --action snapshot --report -
+	$(PYTHON) scripts/tools.py recommendation pipeline snapshot --report -

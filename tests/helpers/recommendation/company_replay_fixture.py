@@ -10,7 +10,7 @@ from tests.helpers.recommendation.publication.tomorrow_projection import (
     _verified_feature,
     _with_model_features,
 )
-from tests.helpers.recommendation.runtime.input_runtime import _policy
+from tests.helpers.recommendation.runtime.input_runtime import PolicyFixture
 from tests.helpers.recommendation.scoring_helpers import BuildUtilityScorer, profile_for
 from trader.recommendation.application.pipeline.dynamic_filter.filter_executor import (
     FilterFeatureCandidates,
@@ -64,7 +64,7 @@ def BuildCompanyReplayCase(
     evaluated_at: datetime = EVALUATED_AT,
 ) -> tuple[CompanyReplayInputs, RecommendationPolicy, ScoredProjectionInputs, ScoredLocalProjection]:
     strategy = Strategy.D25
-    policy = _policy()
+    policy = PolicyFixture()
     weights = {
         board: {name: float(name == "quality_value") for name in policy.board_local_strategy_weights[strategy][board]}
         for board in (Board.MAIN, Board.CHINEXT, Board.STAR)

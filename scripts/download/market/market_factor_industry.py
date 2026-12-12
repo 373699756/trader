@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from scripts.core.reporting import summarize_latency_ms
+from scripts.core.reporting import SummarizeLatencyMs
 from trader.recommendation.domain.market.models import ModelIndustryReference
 
 INDUSTRY_REFERENCE_FIELDS = (
@@ -63,7 +63,7 @@ def IndustrySourceResults(
                 "returned_rows": covered,
                 "physical_rows": len(capability.published_industries),
                 "coverage": round(coverage, 4),
-                "request_timings_ms": summarize_latency_ms([capability.elapsed_ms]),
+                "request_timings_ms": SummarizeLatencyMs([capability.elapsed_ms]),
                 "supported_reference_fields": list(INDUSTRY_REFERENCE_FIELDS),
                 "unsupported_instant_quote_fields": list(instant_quote_fields),
                 "invalid_rows": 0,

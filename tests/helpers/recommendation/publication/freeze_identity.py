@@ -12,7 +12,7 @@ SHANGHAI = ZoneInfo("Asia/Shanghai")
 NOW = datetime(2026, 8, 11, 14, 40, tzinfo=SHANGHAI)
 
 
-def pipeline() -> RecommendationPipelineStatus:
+def BuildFreezePipeline() -> RecommendationPipelineStatus:
     keys: tuple[PipelineStageKey, ...] = (
         "local_data",
         "static_filter",
@@ -32,7 +32,7 @@ def pipeline() -> RecommendationPipelineStatus:
     )
 
 
-def freeze(
+def BuildScoredFreeze(
     strategy: Strategy = Strategy.TOMORROW,
     *,
     sequence: int = 1,
@@ -82,7 +82,7 @@ def freeze(
     )
 
 
-def stage_snapshots(observed_at: datetime = NOW, *, count: int = 1) -> tuple[PipelineStageSnapshot, ...]:
+def BuildStageSnapshots(observed_at: datetime = NOW, *, count: int = 1) -> tuple[PipelineStageSnapshot, ...]:
     return tuple(
         PipelineStageSnapshot(
             stage,

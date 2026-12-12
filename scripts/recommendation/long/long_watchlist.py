@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 
 from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
 
-from scripts.core.reporting import emit_report
+from scripts.core.reporting import EmitReport
 
 PROJECT_ROOT = TOOL_ROOT
 
@@ -49,7 +49,7 @@ class Admission:
     evidence_as_of: str = ""
 
 
-def required_period(as_of: date) -> date:
+def _required_period(as_of: date) -> date:
     """Latest period whose statutory disclosure deadline has elapsed."""
     if as_of >= date(as_of.year, 11, 1):
         return date(as_of.year, 9, 30)
@@ -60,7 +60,7 @@ def required_period(as_of: date) -> date:
     return date(as_of.year - 1, 9, 30)
 
 
-def financial_admission(code: str, history: tuple[FinancialReport, ...], complete: bool, as_of: date) -> Admission:
+def AssessFinancialAdmission(code: str, history: tuple[FinancialReport, ...], complete: bool, as_of: date) -> Admission:
     annual = tuple(report for report in history if (report.report_date.month, report.report_date.day) == (12, 31))
     latest = max(history, key=lambda report: (report.report_date, report.published_at), default=None)
     latest_report_loss = latest is not None and any(
@@ -77,7 +77,7 @@ def financial_admission(code: str, history: tuple[FinancialReport, ...], complet
     else:
         if not complete:
             reasons.append("financial_report_unavailable")
-        if latest is None or latest.report_date < required_period(as_of):
+        if latest is None or latest.report_date < _required_period(as_of):
             reasons.append("latest_report_missing")
         if latest is None or any(
             value is None or not math.isfinite(value) for value in (latest.parent_net_profit, latest.core_net_profit)
@@ -94,7 +94,7 @@ def financial_admission(code: str, history: tuple[FinancialReport, ...], complet
     )
 
 
-def historical_exclusions(paths: tuple[Path, ...], observed_at: datetime, *, sqlite_policy: SqliteIoPolicy) -> dict[str, tuple[str, ...]]:
+def HistoricalExclusions(paths: tuple[Path, ...], observed_at: datetime, *, sqlite_policy: SqliteIoPolicy) -> dict[str, tuple[str, ...]]:
     """Read historical fact databases without migrating or writing active state."""
     evidence: dict[str, list[str]] = {}
     for path in paths:
@@ -113,7 +113,7 @@ def historical_exclusions(paths: tuple[Path, ...], observed_at: datetime, *, sql
     return {code: tuple(sorted(set(ids))) for code, ids in evidence.items()}
 
 
-def audit_code(
+def AuditCode(
     code: str,
     *,
     observed_at: datetime,
@@ -139,7 +139,7 @@ def audit_code(
     observation = reader.load((code,), observed_at, include_structured=True).get(code)
     if observation is None:
         return Admission(code, "pending", ("company_snapshot_missing",))
-    admission = financial_admission(
+    admission = AssessFinancialAdmission(
         code, observation.financial_history, observation.financial_history_complete, observed_at.date()
     )
     if admission.disposition != "financial_pass":
@@ -182,13 +182,13 @@ def Main() -> int:
     observed_at = datetime.now(ZoneInfo("Asia/Shanghai"))
     watchlist = LoadLongWatchlist(args.watchlist)
     strategy = LoadStrategySettings(args.strategy)
-    exclusions = historical_exclusions(tuple(args.eligibility_evidence), observed_at, sqlite_policy=sqlite_policy)
+    exclusions = HistoricalExclusions(tuple(args.eligibility_evidence), observed_at, sqlite_policy=sqlite_policy)
     reference = SQLiteReferenceIndex(settings.data_paths.reference_database, sqlite_policy=sqlite_policy).read()
     open_dates = reference.open_dates if reference else ()
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         results = tuple(
             pool.map(
-                lambda item: audit_code(
+                lambda item: AuditCode(
                     item.code,
                     observed_at=observed_at,
                     company_policy=strategy.company_scoring,
@@ -235,7 +235,7 @@ def Main() -> int:
             + "\n",
             encoding="utf-8",
         )
-    emit_report(
+    EmitReport(
         {
 
             "summary": summary,

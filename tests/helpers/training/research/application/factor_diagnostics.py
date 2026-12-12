@@ -1,6 +1,6 @@
 from __future__ import annotations
 from dataclasses import replace
-from tests.helpers.training.research.application.historical_ports import TRADE_DATE, _bundle, _summary
+from tests.helpers.training.research.application.historical_ports import TRADE_DATE, BuildHistoricalBundle, BuildHistoricalSummary
 from trader.training.application.baseline_replay_report import BaselineReplaySelection
 from trader.training.application.extraction import HistoricalExtractor
 from trader.training.application.factor_diagnostic_report import (
@@ -26,7 +26,7 @@ class _FactorPort:
 
     def read_day_summary(self, trade_date):  # noqa: ANN001, ANN201
         assert trade_date == TRADE_DATE
-        template = next(item for item in _summary().candidates if item.code == "600001")
+        template = next(item for item in BuildHistoricalSummary().candidates if item.code == "600001")
         candidates = tuple(
             replace(
                 template,
@@ -40,11 +40,11 @@ class _FactorPort:
             )
             for index, code in enumerate(_CODES, start=1)
         )
-        return replace(_summary(), candidates=candidates)
+        return replace(BuildHistoricalSummary(), candidates=candidates)
 
     def load_full_fields(self, trade_date, codes):  # noqa: ANN001, ANN201
         assert trade_date == TRADE_DATE
-        template = _bundle(("600001",))
+        template = BuildHistoricalBundle(("600001",))
         candidate = template.candidates[0]
         daily = template.daily_bars[0]
         minute = template.minute_bars[0]
@@ -105,7 +105,7 @@ class _FactorReplayEvaluator:
         )
 
 
-class _GenericReplayEvaluator:
+class GenericReplayEvaluator:
     def replay(self, day):  # noqa: ANN001, ANN201
         selected = tuple(
             item.code
@@ -121,7 +121,7 @@ class _GenericReplayEvaluator:
         )
 
 
-def _evidence():  # noqa: ANN202
+def BuildFactorEvidence():  # noqa: ANN202
     extraction = HistoricalExtractor(_FactorPort(), _FactorEvaluator()).extract()
     baseline = HistoricalBaselineReplayer(_FactorReplayEvaluator()).replay(extraction)
     day = extraction.days[0]

@@ -60,7 +60,7 @@ class CycleFixture:
     freezes: LocalFreezeBuilder
 
 
-def build_cycle_fixture(
+def BuildCycleFixture(
     market: MarketReader, *, config_version: str, freeze_build: CycleFixtureDependencies
 ) -> CycleFixture:
     inputs = MarketInputCoordinator(

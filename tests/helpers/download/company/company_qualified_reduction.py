@@ -1,7 +1,7 @@
 """Reduced source wording from CNInfo 1225583255, preserving actor boundaries."""
 
 from trader.download.domain.company_evidence import CompanyDocument
-from tests.helpers.download.company.company_evidence import _disclosure
+from tests.helpers.download.company.company_evidence import DisclosureFixture
 
 
 TITLE = "关于持股5%以上股东、部分董事、高级管理人员减持股份的预披露公告"
@@ -31,4 +31,4 @@ BODY = (
 
 
 def QualifiedReductionDocument(body=BODY):
-    return CompanyDocument(_disclosure("qualified-plan", TITLE), body, True)
+    return CompanyDocument(DisclosureFixture("qualified-plan", TITLE), body, True)

@@ -372,8 +372,11 @@ class WebSample:
             raise ValueError("sample number must be positive")
         object.__setattr__(self, "freezes", MappingProxyType(dict(self.freezes)))
 
+    def strategy_quality(self, strategy: str) -> InputQualitySnapshot | None:
+        return self.status.input_quality.get(strategy) if self.status is not None else None
 
-def parse_web_sample(
+
+def ParseWebSample(
     sample_number: int,
     collected_at: str,
     *,
@@ -860,5 +863,5 @@ __all__ = [
     "ScoringProfileSnapshot",
     "WebRuntimeIssue",
     "WebSample",
-    "parse_web_sample",
+    "ParseWebSample",
 ]

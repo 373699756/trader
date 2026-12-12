@@ -13,7 +13,7 @@ NOW = datetime(2026, 7, 16, 14, 30, tzinfo=timezone.utc)
 FUSION_POLICY = FusionPolicy(25.0)
 
 
-def _fuse_score(
+def FuseFixtureScore(
     local: LocalScoreResult,
     local_risk_facts: tuple[RiskFact, ...],
     review: DeepSeekReview | None,
@@ -39,12 +39,12 @@ def _fuse_score(
     )
 
 
-def _review(score: float, *, risk_facts=()) -> DeepSeekReview:
+def BuildFusionReview(score: float, *, risk_facts=()) -> DeepSeekReview:
     dimensions = {name: DimensionAssessment(name, score, 1.0, "positive") for name in DIMENSION_NAMES}
     return DeepSeekReview("600001", ReviewOutcome.APPLIED, dimensions, tuple(risk_facts), NOW)
 
 
-def _risk_fact(
+def BuildFusionRiskFact(
     fact_id: str,
     risk_code: str,
     penalty: float,
@@ -67,5 +67,5 @@ def _risk_fact(
     )
 
 
-def _evidence() -> Evidence:
+def BuildFusionEvidence() -> Evidence:
     return Evidence("e-1", "announcement", "risk", "exchange", NOW - timedelta(hours=1))

@@ -128,7 +128,7 @@ def ParseOptions(args: argparse.Namespace) -> TrainingOptions:
         training_probe_directory=ExternalPath(args.training_probe_directory, "--training-probe-directory"),
         wide_sample_source=args.wide_sample_source.expanduser().resolve() if args.wide_sample_source is not None else None,
         baseline_checkout=ExternalPath(args.baseline_checkout, "--baseline-checkout"),
-        v5_sample_root=args.v5_sample_root.expanduser().resolve() if args.v5_sample_root is not None else None,
+        v5_sample_root=args.v5_sample_root.expanduser().absolute() if args.v5_sample_root is not None else None,
         v5_candidate_config=args.v5_candidate_config.expanduser().resolve() if args.v5_candidate_config is not None else None,
         training_profiles=tuple(args.training_profiles),
         training_signal_date=args.training_signal_date,

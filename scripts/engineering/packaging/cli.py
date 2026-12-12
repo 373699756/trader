@@ -17,7 +17,7 @@ from pathlib import Path
 PROJECT_ROOT = TOOL_ROOT
 
 
-def build_parser() -> argparse.ArgumentParser:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist-dir", type=Path, default=PROJECT_ROOT / "dist")
     parser.add_argument(
@@ -30,7 +30,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def verify_wheel_install(*, dist_dir: Path, runtime_config: Path, use_environment_pip: bool = False) -> dict[str, object]:
+def _verify_wheel_install(*, dist_dir: Path, runtime_config: Path, use_environment_pip: bool = False) -> dict[str, object]:
     wheels = tuple(sorted(dist_dir.resolve().glob("*.whl"), key=lambda path: path.stat().st_mtime_ns))
     if not wheels:
         raise FileNotFoundError("no wheel exists in the requested dist directory")
@@ -206,8 +206,8 @@ print(json.dumps({"installed_outside_repository": outside, "resource_count": len
 
 
 def Main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    result = verify_wheel_install(dist_dir=args.dist_dir, runtime_config=args.runtime_config,
+    args = _build_parser().parse_args(argv)
+    result = _verify_wheel_install(dist_dir=args.dist_dir, runtime_config=args.runtime_config,
                                  use_environment_pip=args.use_environment_pip)
     print(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2))
     return 0

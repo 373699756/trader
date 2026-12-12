@@ -47,7 +47,7 @@ def _snapshot():
     )
 
 
-class _Reader:
+class CompanySnapshotReader:
     def __init__(self, snapshot):
         self.snapshot = snapshot
         self.visits = 0
@@ -63,5 +63,5 @@ class _Reader:
         consume(CompileCompanyFacts(self.snapshot, CompanyEventPolicy()))
 
 
-def _research(reader, now, monotonic=time.monotonic):
+def BuildCompanyResearch(reader, now, monotonic=time.monotonic):
     return PublishedCompanyResearch(reader, wall_clock=lambda: now, open_dates=lambda: _DATES, monotonic=monotonic)

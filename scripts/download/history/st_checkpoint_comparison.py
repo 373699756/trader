@@ -7,12 +7,12 @@ from typing import Literal
 from unittest.mock import patch
 
 from scripts.infra.database.database_measurement import DatabaseMeasurement
+from trader.bootstrap import OpenExternalHttp
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.history_st_source import HistoryStNameSource
 from trader.download.infra.reference_index import SQLiteReferenceIndex
-from trader.infra.http_contracts import HttpRequest, HttpResponse
-from trader.infra.http_transport import RequestsHttpTransport
+from trader.infra.http_contracts import HttpRequest, HttpResponse, HttpTransport
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_policy import SqliteIoPolicy
 from trader.infra.workers import InjectedExecutor
@@ -23,8 +23,8 @@ class _FixedNameHistory:
         self.calls = 0
         self.response = HttpResponse(200, "<td>证券简称更名历史：</td><td>普通证券</td>".encode("gb18030"))
 
-    def transport(self) -> RequestsHttpTransport:
-        return RequestsHttpTransport(execute_request=self.respond)
+    def transport(self) -> HttpTransport:
+        return OpenExternalHttp(execute_request=self.respond)
 
     def respond(self, _request: HttpRequest) -> HttpResponse:
         self.calls += 1

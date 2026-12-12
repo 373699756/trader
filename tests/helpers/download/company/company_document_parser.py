@@ -9,7 +9,7 @@ from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 
-def _pdf(pages=1, *, encrypted=False, blank=False, short=False, owner_only=False):
+def CreateCompanyPdf(pages=1, *, encrypted=False, blank=False, short=False, owner_only=False):
     writer = PdfWriter()
     for _ in range(pages):
         page = writer.add_blank_page(width=2000, height=500)
@@ -37,7 +37,7 @@ def _pdf(pages=1, *, encrypted=False, blank=False, short=False, owner_only=False
     return output.getvalue()
 
 
-def _parse(payload, *, max_pages=200, max_text=1_000_000):
+def ParseCompanyDocument(payload, *, max_pages=200, max_text=1_000_000):
     with TemporaryDirectory(prefix="test-company-text-") as directory:
         return _parse_in_directory(payload, directory, max_pages, max_text)
 

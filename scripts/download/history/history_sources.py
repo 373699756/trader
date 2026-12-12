@@ -13,8 +13,8 @@ from datetime import datetime
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from scripts.core.reporting import emit_report
-from scripts.core.reporting import summarize_latency_ms
+from scripts.core.reporting import EmitReport
+from scripts.core.reporting import SummarizeLatencyMs
 
 PROJECT_ROOT = TOOL_ROOT
 
@@ -176,7 +176,7 @@ def _error_code(exc: OSError | RuntimeError | TypeError | ValueError) -> str:
     return type(exc).__name__
 
 
-def collect_history_samples(
+def _collect_history_samples(
     codes: tuple[str, ...],
     options: HistorySamplingOptions,
 ) -> tuple[HistoryObservation, ...]:
@@ -189,10 +189,10 @@ def collect_history_samples(
 
 
 def _latency_summary(observations: tuple[HistoryObservation, ...]) -> dict[str, float | int | None]:
-    return summarize_latency_ms([item.latency_ms for item in observations])
+    return SummarizeLatencyMs([item.latency_ms for item in observations])
 
 
-def build_report(
+def BuildHistorySourceReport(
     codes: tuple[str, ...],
     observations: tuple[HistoryObservation, ...],
     args: argparse.Namespace,
@@ -245,7 +245,7 @@ def Main() -> int:
     args = parser.parse_args()
     try:
         codes = _validate(args)
-        observations = collect_history_samples(
+        observations = _collect_history_samples(
             codes,
             HistorySamplingOptions(
                 samples=args.samples,
@@ -256,11 +256,11 @@ def Main() -> int:
                 tencent_history_host=args.tencent_history_host,
             ),
         )
-        report = build_report(codes, observations, args)
+        report = BuildHistorySourceReport(codes, observations, args)
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
         report = {
             "status": "failed",
             "error": type(exc).__name__,
         }
-    emit_report(report)
+    EmitReport(report)
     return 0 if report.get("status") in {"passed", "degraded"} else 1

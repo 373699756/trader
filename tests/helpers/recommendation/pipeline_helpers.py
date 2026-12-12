@@ -45,7 +45,7 @@ def observed_static_stages(population: int, as_of: datetime) -> tuple[PipelineSt
     return tuple(snapshots)
 
 
-def observed_market_batch(features: Sequence[FeatureSnapshot], as_of: datetime) -> FullMarketFeatureBatch:
+def ObservedMarketBatch(features: Sequence[FeatureSnapshot], as_of: datetime) -> FullMarketFeatureBatch:
     records = tuple(features)
     snapshots = observed_static_stages(len(records), as_of)
     static = PipelineStageOutput(
@@ -76,22 +76,22 @@ def observed_market_batch(features: Sequence[FeatureSnapshot], as_of: datetime) 
     return FullMarketFeatureBatch(records, IssuerEligibilityBatch(len(records), len(records)), snapshots, dynamic)
 
 
-def observed_input_stages(
+def ObservedInputStages(
     features: Sequence[FeatureSnapshot],
     policy: RecommendationPolicy,
     as_of: datetime,
     strategy: Strategy = Strategy.TOMORROW,
 ) -> tuple[PipelineStageSnapshot, ...]:
-    return observed_quality_input(features, policy, as_of, strategy)[0]
+    return ObservedQualityInput(features, policy, as_of, strategy)[0]
 
 
-def observed_quality_input(
+def ObservedQualityInput(
     features: Sequence[FeatureSnapshot],
     policy: RecommendationPolicy,
     as_of: datetime,
     strategy: Strategy = Strategy.TOMORROW,
 ) -> tuple[tuple[PipelineStageSnapshot, ...], PipelineStageOutput[FeatureSnapshot]]:
-    batch = observed_market_batch(features, as_of)
+    batch = ObservedMarketBatch(features, as_of)
     ticks = iter(index / 100 for index in range(100))
     pipeline = ExecuteCandidatePipeline(
         batch.dynamic_stage,

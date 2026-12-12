@@ -1,12 +1,18 @@
 """Real LightGBM semantics remain exact while fitting-only thread metadata is ignored."""
 
 from __future__ import annotations
+
 import json
+from collections.abc import Iterator, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
+from pathlib import Path
+
 import numpy as np
 import pytest
 from threadpoolctl import ThreadpoolController
+
+from trader.training.infra.d25.model_document import D25ModelDocument, EncodeD25ModelDocument
 
 
 @dataclass(frozen=True)
@@ -18,7 +24,7 @@ class _FittedModels:
     fewer_trees: str
 
 
-def _fit_models(profile):
+def FitFingerprintModels(profile: str) -> _FittedModels:
     import lightgbm as lgb
 
     labels = np.tile(np.arange(4), 24)
@@ -66,21 +72,21 @@ def _fit_models(profile):
 
 
 @pytest.fixture(scope="module")
-def models_by_profile():
+def models_by_profile() -> Iterator[dict[str, _FittedModels]]:
     from importlib import import_module
 
     # Capture the native backend after it has loaded so the fixture limits still apply.
     import_module("lightgbm")
     with ThreadpoolController().limit(limits=1):
-        yield {profile: _fit_models(profile) for profile in ("v1", "v2")}
+        yield {profile: FitFingerprintModels(profile) for profile in ("v1", "v2")}
 
 
 @pytest.fixture(scope="module", params=("v1", "v2"))
-def fitted_models(request, models_by_profile):
+def fitted_models(request: pytest.FixtureRequest, models_by_profile: Mapping[str, _FittedModels]) -> _FittedModels:
     return models_by_profile[request.param]
 
 
-def _documents(profile, model_text):
+def BuildModelDocuments(profile: str, model_text: str | None) -> tuple[dict[str, object], dict[str, object]]:
     common = {
         "transformer_means": [0.0, 0.1, 0.2],
         "transformer_scales": [1.0, 2.0, 3.0],
@@ -99,18 +105,17 @@ def _documents(profile, model_text):
         "mean_daily_ndcg_at_6": 0.7,
     }
     if profile == "v1":
-        model = {"components": {
+        components = {
             **common,
             "ridge_intercept": 0.02,
             "ridge_coefficients": [0.1, -0.2, 0.3],
             "rank_model": model_text,
             "rank_iterations": 4,
-        }}
-        return model, {
-
+        }
+        return {"components": components}, {
             "training_input": {"final_fit": {"fit_dates": ["2026-11-04"]}},
             "validation_report": {"validation": metrics, "diagnostic_head": {
-                **deepcopy(model["components"]), "split": {"label_cutoff": "2026-01-06"},
+                **deepcopy(components), "split": {"label_cutoff": "2026-01-06"},
             }},
         }
     report = {
@@ -136,9 +141,8 @@ def _documents(profile, model_text):
             "dropout": 0.1,
             "weights": [{"name": "output.weight", "shape": [1, 1], "values": [0.2]}],
         }}
-    model = {"industries": {"main": component, "other": dict(component)}}
+    model: dict[str, object] = {"industries": {"main": component, "other": dict(component)}}
     return model, {
-
         "validation_report": report,
         "final_fit": {
             "diagnostic_model": deepcopy(model), "fit_dates": ["2026-11-04"],
@@ -147,13 +151,22 @@ def _documents(profile, model_text):
     }
 
 
-def _write_documents(root, profile, model, metadata, *, strategies=("tomorrow", "d25")):
-    for strategy in strategies:
-        directory = root / profile / strategy
-        directory.mkdir(parents=True, exist_ok=True)
-        (directory / "model.json").write_text(json.dumps(model, allow_nan=False), encoding="utf-8")
-        (directory / "metadata.json").write_text(json.dumps(metadata, allow_nan=False), encoding="utf-8")
+def WriteModelDocuments(
+    root: Path, profile: str, model: Mapping[str, object], metadata: Mapping[str, object],
+) -> None:
+    directory = root / profile / "d25"
+    directory.mkdir(parents=True, exist_ok=True)
+    document = EncodeD25ModelDocument(D25ModelDocument(model))
+    (directory / "model.json").write_text(json.dumps(document, allow_nan=False), encoding="utf-8")
+    (directory / "metadata.json").write_text(json.dumps(metadata, allow_nan=False), encoding="utf-8")
 
 
-def _component(profile, model):
-    return model["components"] if profile == "v1" else model["industries"]["main"]
+def ModelComponent(profile: str, model: Mapping[str, object]) -> dict[str, object]:
+    if profile == "v1":
+        component = model["components"]
+    else:
+        industries = model["industries"]
+        assert isinstance(industries, dict)
+        component = industries["main"]
+    assert isinstance(component, dict)
+    return component

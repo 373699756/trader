@@ -16,7 +16,7 @@ from trader.recommendation.infra.deepseek.budget_file import BudgetStateFile
 NOW = datetime(2026, 7, 16, 6, 30, tzinfo=timezone.utc)
 
 
-def _candidate_with_evidence() -> FeatureSnapshot:
+def BuildCandidateWithEvidence() -> FeatureSnapshot:
     return FeatureSnapshot(
         quote=MarketQuote(
             code="600001",
@@ -57,8 +57,8 @@ def _candidate_with_evidence() -> FeatureSnapshot:
     )
 
 
-def _candidate(code: str, evidence_id: str) -> FeatureSnapshot:
-    original = _candidate_with_evidence()
+def BuildReviewCandidate(code: str, evidence_id: str) -> FeatureSnapshot:
+    original = BuildCandidateWithEvidence()
     return replace(
         original,
         quote=replace(original.quote, code=code),
@@ -66,7 +66,7 @@ def _candidate(code: str, evidence_id: str) -> FeatureSnapshot:
     )
 
 
-def _valid_payload(code: str) -> dict[str, object]:
+def BuildValidReviewPayload(code: str) -> dict[str, object]:
     return {
 
         "results": [
@@ -109,8 +109,8 @@ def _valid_payload(code: str) -> dict[str, object]:
     }
 
 
-def _unknown_payload(code: str) -> dict[str, object]:
-    payload = _valid_payload(code)
+def BuildUnknownReviewPayload(code: str) -> dict[str, object]:
+    payload = BuildValidReviewPayload(code)
     result = payload["results"][0]
     result["abstain"] = True
     for field in ("catalyst", "price_reaction", "fundamental", "industry_policy"):
@@ -144,13 +144,13 @@ class MutableClock:
         self._value = value
 
 
-def _state_file(path):
+def ReviewStateFile(path):
     return BudgetStateFile(path, ProcessLock(path.parent / ".deepseek.lock", label="DeepSeek"))
 
 
-def _budget(database_path) -> DeepSeekBudgetLedger:
+def BuildReviewBudget(database_path) -> DeepSeekBudgetLedger:
     ledger = DeepSeekBudgetLedger(
-        _state_file(database_path),
+        ReviewStateFile(database_path),
         daily_hard_limit=2,
         strategy_limits={"tomorrow": 2, "d25": 0, "shared_preheat": 0, "emergency": 0},
         stage_targets={"tomorrow_morning": 0},
@@ -161,7 +161,7 @@ def _budget(database_path) -> DeepSeekBudgetLedger:
     return ledger
 
 
-def _settings() -> DeepSeekSettings:
+def BuildDeepSeekSettings() -> DeepSeekSettings:
     return DeepSeekSettings(
         enabled=True,
         base_url="https://api.deepseek.example/v1",
@@ -177,7 +177,7 @@ def _settings() -> DeepSeekSettings:
     )
 
 
-def _reviewer_policy() -> dict[str, object]:
+def BuildReviewerPolicy() -> dict[str, object]:
     return {
         "dimension_weights": {
             Strategy.TOMORROW: {

@@ -11,7 +11,7 @@ from datetime import datetime
 from functools import partial
 from zoneinfo import ZoneInfo
 
-from scripts.core.reporting import emit_report
+from scripts.core.reporting import EmitReport
 
 PROJECT_ROOT = TOOL_ROOT
 
@@ -38,7 +38,7 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def collect(client: ExchangeSecurityMasterClient, observed_at: datetime) -> dict[str, object]:
+def CollectSecurityMasterCoverage(client: ExchangeSecurityMasterClient, observed_at: datetime) -> dict[str, object]:
     observations = client.fetch(observed_at)
     exchange_rows = Counter(str(item.fields["exchange"]) for item in observations)
     board_rows = Counter(str(item.fields["board"]) for item in observations)
@@ -74,14 +74,14 @@ def Main() -> int:
         wall_clock=lambda: datetime.now(_SHANGHAI),
     )
     try:
-        report = collect(client, observed_at)
+        report = CollectSecurityMasterCoverage(client, observed_at)
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
         report = {
             "status": "failed",
             "collected_at": observed_at.isoformat(),
             "error": client.health().last_error or type(exc).__name__,
         }
-        emit_report(report)
+        EmitReport(report)
         return 1
-    emit_report(report)
+    EmitReport(report)
     return 0

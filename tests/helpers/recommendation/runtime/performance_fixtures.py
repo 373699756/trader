@@ -81,7 +81,7 @@ def _budgets() -> PerformanceBudgetSettings:
     )
 
 
-def _memory_with_growth(peak_bytes: int) -> Callable[[], PerformanceMemorySample]:
+def MemoryWithGrowth(peak_bytes: int) -> Callable[[], PerformanceMemorySample]:
     baseline = iter((PerformanceMemorySample(2 * 1024**3, peak_bytes),))
     later = PerformanceMemorySample(5 * 1024**3 // 2, peak_bytes)
     return lambda: next(baseline, later)

@@ -19,7 +19,7 @@ QFQ_TENCENT_OPTIONS = TencentQfqOptions(
 )
 
 
-def publish_windows(cache: SQLiteQfqWindowCache, windows: tuple[PublishedHistoryWindow, ...], source: str):
+def PublishWindows(cache: SQLiteQfqWindowCache, windows: tuple[PublishedHistoryWindow, ...], source: str) -> tuple[tuple[str, ...], int]:
     calendar = tuple(sorted({cell.trade_date for window in windows for cell in window.cells}))[-251:]
     clipped = tuple(
         replace(window, cells=tuple(cell for cell in window.cells if cell.trade_date >= calendar[0]))
@@ -31,25 +31,28 @@ def publish_windows(cache: SQLiteQfqWindowCache, windows: tuple[PublishedHistory
     )
 
 
-def qfq_window(code: str) -> PublishedHistoryWindow:
-    cells = []
-    for offset in range(252):
-        day = date(2025, 1, 1) + timedelta(days=offset)
-        raw = BaoStockDailySide(
-            code,
-            day,
-            "unadjusted",
-            10.0,
-            10.2,
-            9.8,
-            10.0,
-            100000.0,
-            10000000.0,
-            9.99,
-            0.1,
-            1.0,
-            "trading",
-        )
-        qfq = replace(raw, adjustment="qfq", preclose=None, pct_change=None, turnover=None)
-        cells.append(ProjectHistoryCell(BaoStockDailyCell(code, day, "complete", raw, qfq)))
-    return PublishedHistoryWindow(code, tuple(cells))
+DAYS = tuple(date(2025, 1, 1) + timedelta(days=offset) for offset in range(252))
+
+
+def DailyPriceCell(code: str, day: date, *, price: float = 10.0) -> BaoStockDailyCell:
+    raw = BaoStockDailySide(
+        code,
+        day,
+        "unadjusted",
+        price,
+        price + 0.2,
+        price - 0.2,
+        price,
+        100000.0,
+        10000000.0,
+        price - 0.01,
+        0.1,
+        1.0,
+        "trading",
+    )
+    qfq = replace(raw, adjustment="qfq", preclose=None, pct_change=None, turnover=None)
+    return BaoStockDailyCell(code, day, "complete", raw, qfq)
+
+
+def QfqWindowFixture(code: str = "600001", days: tuple[date, ...] = DAYS, *, price: float = 10.0) -> PublishedHistoryWindow:
+    return PublishedHistoryWindow(code, tuple(ProjectHistoryCell(DailyPriceCell(code, day, price=price)) for day in days))

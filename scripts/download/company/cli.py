@@ -11,10 +11,6 @@ from zoneinfo import ZoneInfo
 
 from scripts.core.paths import PROJECT_ROOT, ExternalPath
 from scripts.download.company.options import CompanyOptions
-from scripts.download.company.company_structured_field_audit import BuildCompanyStructuredPageQuery, CompanyFinancialRevisionRequest, ValidateCompanyStructuredFinancialKeys
-from scripts.download.company.company_structured_window_audit import BuildCompanyStructuredWindowQuery
-from scripts.download.company.company_financial_alternatives import ValidateCompanyFinancialAlternativeCodes
-from trader.download.domain.company_annual_income import CompanyAnnualIncomeRequest
 from scripts.download.market.market_factor_budget import MARKET_SOURCE_LOOP_LIMIT_SECONDS, MARKET_TASK_LIMIT_SECONDS
 
 
@@ -89,13 +85,10 @@ def BuildParser(
         st_workers=2,
     )
     parser.add_argument('--runtime-config', default=str(PROJECT_ROOT / 'config/runtime.json'), help='runtime JSON configuration')
-    if action_identity in ("company-resume",):
-        parser.add_argument('--company-evidence-database', type=Path, default=None, help='published company evidence database (read-only)')
-    if action_identity in ("company-resume",):
-        parser.add_argument('--company-collection-database', type=Path, default=None, help='raw company collection index (read-only source)')
-    if action_identity in ("company-resume",):
-        parser.add_argument('--company-replay-directory', type=Path, help='explicit repository-external directory for an isolated company backup and resumable evidence')
     if action_identity == "company-resume":
+        parser.add_argument('--company-evidence-database', type=Path, default=None, help='published company evidence database (read-only)')
+        parser.add_argument('--company-collection-database', type=Path, default=None, help='raw company collection index (read-only source)')
+        parser.add_argument('--company-replay-directory', type=Path, help='explicit repository-external directory for an isolated company backup and resumable evidence')
         modes = parser.add_mutually_exclusive_group()
         modes.add_argument('--company-query-audit', action='store_true', help='read-only bounded CNInfo query coverage audit')
         modes.add_argument('--company-database-audit', action='store_true', help='read-only local company text and retry counts; no network')
@@ -118,13 +111,10 @@ def BuildParser(
         modes.add_argument('--company-document-audit', action='store_true', help='read-only failed PDF request comparison')
         modes.add_argument('--company-directory-audit', action='store_true', help='repair failed directories only in an external backup')
         parser.add_argument('--company-audit-budget-seconds', type=float, help='actual worker budget within 30..10800 seconds; wall deadline must reserve another 30 seconds')
-    if action_identity in ("research-source-compare",):
+    else:
         parser.add_argument('--codes', nargs='+', default=(), help='one security for an explicit period, or one to 64 reference stocks with --st-name-history')
-    if action_identity in ("research-source-compare",):
         parser.add_argument('--source-timeout-seconds', type=float, default=4.5, help='vendor HTTP timeout; SDK socket timeout for BaoStock experiments')
-    if action_identity in ("research-source-compare",):
         parser.add_argument('--market-source-loop-seconds', type=float, default=MARKET_SOURCE_LOOP_LIMIT_SECONDS, help='cumulative test budget per market source, capped at 120 seconds')
-    if action_identity in ("research-source-compare",):
         parser.add_argument('--market-task-seconds', type=float, default=MARKET_TASK_LIMIT_SECONDS, help='hard market comparison task budget, capped at 600 seconds')
         modes = parser.add_mutually_exclusive_group()
         modes.add_argument('--field-sources-only', action='store_true', help='bounded read-only samples of structured company field alternatives')
@@ -237,12 +227,6 @@ def ParseOptions(args: argparse.Namespace) -> CompanyOptions:
         raise ValueError("--company-field-proof-recovery requires a manifest and a new replay directory")
     if options.company_field_proof_recovery_manifest is not None and not options.company_field_proof_recovery:
         raise ValueError("--company-field-proof-recovery-manifest requires --company-field-proof-recovery")
-    if not math.isfinite(options.source_timeout_seconds) or not 0 < options.source_timeout_seconds <= 30:
-        raise ValueError("source timeout must be finite, greater than zero and at most 30 seconds")
-    if not math.isfinite(options.market_source_loop_seconds) or not 0 < options.market_source_loop_seconds <= MARKET_SOURCE_LOOP_LIMIT_SECONDS:
-        raise ValueError("--market-source-loop-seconds must be within 0..120")
-    if not math.isfinite(options.market_task_seconds) or not 0 < options.market_task_seconds <= MARKET_TASK_LIMIT_SECONDS:
-        raise ValueError("--market-task-seconds must be within 0..600")
     if sum((
         options.company_query_audit, options.company_database_audit, options.company_consumer_audit, options.company_field_proof_audit,
         options.company_source_qualification_audit,
@@ -284,74 +268,12 @@ def ParseOptions(args: argparse.Namespace) -> CompanyOptions:
         or options.company_audit_budget_seconds > options.command_timeout_seconds - 30
     ):
         raise ValueError("company audit budget must be within 30..10800 seconds and reserve 30 seconds before the command deadline")
-    if not 1 <= options.field_source_rows <= 500 or options.field_source_rows != 5 and not options.field_sources_only:
-        raise ValueError("--field-source-rows requires --field-sources-only and a value within 1..500")
-    if options.field_source_schema and (not options.field_sources_only or options.field_source_rows != 1):
-        raise ValueError("--field-source-schema requires --field-sources-only and --field-source-rows 1")
-    if options.field_source_identities and (not options.field_sources_only or options.field_source_rows > 5):
-        raise ValueError("--field-source-identities requires --field-sources-only and at most five rows")
-    if options.financial_source_records and (
-        options.action_identity != "research-source-compare" or options.structured_page != "financial"
-        or options.codes or options.structured_report_date is not None
-    ):
-        raise ValueError("--financial-source-records requires --structured-page financial without key filters")
-    if options.structured_window is not None:
-        if options.structured_page is not None or options.codes or options.structured_report_date is not None:
-            raise ValueError("--structured-window cannot select stock keys or another source mode")
-        BuildCompanyStructuredWindowQuery(
-            options.structured_window, options.structured_start, options.structured_end,
-            observed_at=datetime.now(ZoneInfo("Asia/Shanghai")),
-        )
-    elif options.structured_page is not None:
-        structured_query = BuildCompanyStructuredPageQuery(
-            options.structured_page, options.structured_start, options.structured_end,
-            observed_at=datetime.now(ZoneInfo("Asia/Shanghai")),
-        )
-        ValidateCompanyStructuredFinancialKeys(structured_query, options.codes, options.structured_report_date)
-    elif options.structured_start is not None or options.structured_end is not None or options.structured_report_date is not None:
-        raise ValueError("--structured-start and --structured-end require --structured-page")
-    if options.financial_alternatives:
-        if options.action_identity != "research-source-compare":
-            raise ValueError("--financial-alternatives requires the sources action")
-        ValidateCompanyFinancialAlternativeCodes(options.codes)
-    if options.st_name_history:
-        if (
-            options.action_identity != 'research-source-compare'
-            or options.field_sources_only or options.annual_income_period is not None
-            or options.financial_revision_period is not None
-            or not 1 <= len(options.codes) <= 64 or len(set(options.codes)) != len(options.codes)
-            or any(len(code) != 6 or not code.isascii() or not code.isdigit() or not code.startswith(('0', '3', '6'))
-                   for code in options.codes)
-            or not 1 <= options.st_rounds <= 5 or not 1 <= options.st_workers <= 4
-            or options.source_timeout_seconds > 15
-        ):
-            raise ValueError('--st-name-history requires 1..64 unique Shanghai/Shenzhen codes, rounds 1..5, workers 1..4 and timeout <=15 seconds')
-    elif options.st_rounds != 3 or options.st_workers != 2:
-        raise ValueError('--st-rounds and --st-workers require --st-name-history')
-    if options.official_financial_baseline is not None:
+    if options.action_identity == "research-source-compare":
+        from scripts.download.company.source_queries import BuildCompanySourceQuery
+
+        BuildCompanySourceQuery(options, observed_at=datetime.now(ZoneInfo("Asia/Shanghai")))
+    if options.official_financial_directory is not None:
         from scripts.download.company.output_paths import RequireIsolatedReplay
 
-        if options.official_financial_directory is None:
-            raise ValueError("--official-financial-baseline requires --official-financial-directory")
         RequireIsolatedReplay(options.official_financial_directory, (PROJECT_ROOT, options.runtime_config.parent.parent))
-    elif options.official_financial_directory is not None:
-        raise ValueError("--official-financial-directory requires --official-financial-baseline")
-    if options.financial_revision_period is not None:
-        if options.field_sources_only or options.annual_income_period is not None or len(options.codes) != 1:
-            raise ValueError("--financial-revision-period requires one code and cannot be combined with other source modes")
-        CompanyFinancialRevisionRequest(options.codes[0], options.financial_revision_period)
-    elif options.official_financial_baseline is not None:
-        if options.codes or options.field_sources_only or options.annual_income_period is not None or options.st_name_history:
-            raise ValueError("--official-financial-baseline cannot be combined with other source modes")
-        if not options.official_financial_baseline.is_file():
-            raise ValueError("--official-financial-baseline requires an existing database audit")
-    elif options.annual_income_period is not None:
-        if options.field_sources_only or len(options.codes) != 1:
-            raise ValueError("--annual-income-period requires one code and cannot be combined with --field-sources-only")
-        try:
-            CompanyAnnualIncomeRequest(options.codes[0], (options.annual_income_period,))
-        except ValueError as exc:
-            raise ValueError("annual income requires an A-share code and a December 31 period") from exc
-    elif options.action_identity == "research-source-compare" and options.codes and not options.st_name_history and not options.financial_alternatives and options.structured_page is None:
-        raise ValueError("--codes selects securities only with --annual-income-period or --financial-revision-period; other modes audit market-wide sources")
     return options

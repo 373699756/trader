@@ -23,7 +23,7 @@ from typing import Any, Literal, Protocol
 
 from werkzeug.serving import WSGIRequestHandler, make_server
 
-from scripts.core.reporting import emit_report
+from scripts.core.reporting import EmitReport
 from scripts.recommendation.web.browser_session import ChromeSession
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord
 
@@ -964,7 +964,7 @@ def Main() -> int:
     try:
         if args.live_url:
             report = _live_browser(args.live_url)
-            emit_report(report)
+            EmitReport(report)
             return 0 if report["passed"] else 1
         simulated_start = _validate(args)
         settings = LoadRuntimeSettings(args.runtime_config)
@@ -980,5 +980,5 @@ def Main() -> int:
             "error": type(exc).__name__,
             "message": str(exc)[:300] or "no additional detail",
         }
-    emit_report(report)
+    EmitReport(report)
     return 0 if report.get("passed") is True else 1

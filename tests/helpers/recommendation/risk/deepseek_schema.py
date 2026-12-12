@@ -18,7 +18,7 @@ from trader.recommendation.infra.deepseek.reviewer import DeepSeekReviewer
 NOW = datetime(2026, 7, 16, 2, 0, tzinfo=timezone.utc)
 
 
-def _reviewer(
+def BuildSchemaReviewer(
     budget,
     *,
     post,
@@ -57,7 +57,7 @@ def _reviewer(
     )
 
 
-def _budget(path, *, hard_limit: int) -> DeepSeekBudgetLedger:
+def BuildSchemaReviewBudget(path, *, hard_limit: int) -> DeepSeekBudgetLedger:
     ledger = DeepSeekBudgetLedger(
         BudgetStateFile(path, ProcessLock(path.parent / ".deepseek.lock", label="DeepSeek")),
         daily_hard_limit=hard_limit,
@@ -75,7 +75,7 @@ def _budget(path, *, hard_limit: int) -> DeepSeekBudgetLedger:
     return ledger
 
 
-def _candidate() -> FeatureSnapshot:
+def BuildSchemaReviewCandidate() -> FeatureSnapshot:
     quote = MarketQuote(
         code="600001",
         name="测试股份",
@@ -109,7 +109,7 @@ def _candidate() -> FeatureSnapshot:
     )
 
 
-def _primary_payload() -> dict[str, object]:
+def BuildPrimaryReviewPayload() -> dict[str, object]:
     return {
 
         "results": [
@@ -150,7 +150,7 @@ def _primary_payload() -> dict[str, object]:
     }
 
 
-class _Response:
+class ReviewResponse:
     status_code = 200
     headers: dict[str, str] = {}
 

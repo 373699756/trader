@@ -53,6 +53,11 @@ def ActionTextRenderer(action_identity: str) -> Callable[[Mapping[str, object]],
 
 def BuildReport(check_id: str, results: Sequence[DiagnosticResult]) -> dict[str, object]:
     normalized = tuple(NormalizeActionResult(check_id, result) for result in results)
+    return ProjectNormalizedResults(check_id, normalized)
+
+
+def ProjectNormalizedResults(check_id: str, normalized: Sequence[DiagnosticResult]) -> dict[str, object]:
+    """Project the exact results used for dependency and cancellation decisions."""
     reporter = _reporter(check_id)
     checks = [_check_payload(result, reporter) for result in normalized]
     statuses = [check["status"] for check in checks]

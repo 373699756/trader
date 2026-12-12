@@ -28,7 +28,7 @@ TRADE_DATE = date(2026, 8, 10)
 OBSERVED_AT = datetime(2026, 8, 10, 15, 0, tzinfo=SHANGHAI)
 
 
-def _lineage(version: str, at: datetime = OBSERVED_AT) -> ResearchDataLineage:
+def BuildResearchLineage(version: str, at: datetime = OBSERVED_AT) -> ResearchDataLineage:
     return ResearchDataLineage(
         source="unified_data_plane",
         source_time=at,
@@ -44,7 +44,7 @@ def _candidate(code: str, board: str) -> HistoricalCandidateSummary:
         code=code,
         board=board,
         feature_as_of=OBSERVED_AT,
-        lineage=_lineage(f"candidate-{code}"),
+        lineage=BuildResearchLineage(f"candidate-{code}"),
         candidate_components=(ScoreComponent("candidate", 1.0, 80.0),),
         final_components=(ScoreComponent("final", 1.0, None),),
         production_candidate_score=80.0,
@@ -52,7 +52,7 @@ def _candidate(code: str, board: str) -> HistoricalCandidateSummary:
     )
 
 
-def _summary() -> HistoricalDaySummary:
+def BuildHistoricalSummary() -> HistoricalDaySummary:
     return HistoricalDaySummary(
         trade_date=TRADE_DATE,
         observed_at=OBSERVED_AT,
@@ -75,7 +75,7 @@ def _summary() -> HistoricalDaySummary:
     )
 
 
-def _bundle(codes: tuple[str, ...]) -> HistoricalFullFieldBundle:
+def BuildHistoricalBundle(codes: tuple[str, ...]) -> HistoricalFullFieldBundle:
     board_by_code = {"600001": "main", "300001": "chinext", "688001": "star"}
     candidates = tuple(
         HistoricalFullCandidate(
@@ -83,7 +83,7 @@ def _bundle(codes: tuple[str, ...]) -> HistoricalFullFieldBundle:
             board_by_code[code],
             OBSERVED_AT,
             {"feature": 80.0},
-            _lineage(f"full-{code}"),
+            BuildResearchLineage(f"full-{code}"),
         )
         for code in codes
     )
@@ -98,7 +98,7 @@ def _bundle(codes: tuple[str, ...]) -> HistoricalFullFieldBundle:
             volume=1000.0,
             amount=10_000.0,
             adjustment_window_id=f"window-{code}",
-            lineage=_lineage("daily-current", OBSERVED_AT - timedelta(days=1)),
+            lineage=BuildResearchLineage("daily-current", OBSERVED_AT - timedelta(days=1)),
         )
         for code in codes
     )
@@ -109,7 +109,7 @@ def _bundle(codes: tuple[str, ...]) -> HistoricalFullFieldBundle:
             close=10.5,
             volume=100.0,
             amount=1000.0,
-            lineage=_lineage("minute-fixture", OBSERVED_AT - timedelta(minutes=1)),
+            lineage=BuildResearchLineage("minute-fixture", OBSERVED_AT - timedelta(minutes=1)),
         )
         for code in codes
     )
@@ -119,7 +119,7 @@ def _bundle(codes: tuple[str, ...]) -> HistoricalFullFieldBundle:
             code=code,
             as_of=OBSERVED_AT - timedelta(days=1),
             factors=((TRADE_DATE - timedelta(days=1), 1.0),),
-            lineage=_lineage("factor-fixture", OBSERVED_AT - timedelta(days=1)),
+            lineage=BuildResearchLineage("factor-fixture", OBSERVED_AT - timedelta(days=1)),
         )
         for code in codes
     )
@@ -134,7 +134,7 @@ def _bundle(codes: tuple[str, ...]) -> HistoricalFullFieldBundle:
                 -0.5,
                 0.2,
             ),
-            lineage=_lineage("settlement-fixture", OBSERVED_AT + timedelta(days=1)),
+            lineage=BuildResearchLineage("settlement-fixture", OBSERVED_AT + timedelta(days=1)),
         )
         for code in codes
     )
@@ -151,7 +151,7 @@ def _bundle(codes: tuple[str, ...]) -> HistoricalFullFieldBundle:
     )
 
 
-class _PortDouble:
+class HistoricalPortDouble:
     def snapshot(self) -> MarketDataPlaneSnapshot:
         return MarketDataPlaneSnapshot(None, None, None, None)
 
@@ -160,14 +160,14 @@ class _PortDouble:
 
     def read_day_summary(self, trade_date: date) -> HistoricalDaySummary:
         assert trade_date == TRADE_DATE
-        return _summary()
+        return BuildHistoricalSummary()
 
     def load_full_fields(self, trade_date: date, codes: tuple[str, ...]) -> HistoricalFullFieldBundle:
         assert trade_date == TRADE_DATE
-        return _bundle(codes)
+        return BuildHistoricalBundle(codes)
 
 
-def _consume_port(port: HistoricalDataPlaneReadPort) -> tuple[str, ...]:
+def ConsumeHistoricalPort(port: HistoricalDataPlaneReadPort) -> tuple[str, ...]:
     summary = port.read_day_summary(TRADE_DATE)
     codes = tuple(item.code for item in summary.candidates)
     return port.load_full_fields(TRADE_DATE, codes).requested_codes

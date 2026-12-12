@@ -16,7 +16,7 @@ from trader.download.infra.reference_index import SQLiteReferenceIndex
 
 
 @dataclass
-class _PublishedSupplier:
+class PublishedHistorySupplier:
     supplier: object
     reference_path: Path
 
@@ -64,7 +64,7 @@ def RunHistoryFixture(configuration, supplier, **options):
     )
     return ExecuteHistorySync(
         configuration,
-        _PublishedSupplier(supplier, configuration.reference_root / "company_st.sqlite3"),
+        PublishedHistorySupplier(supplier, configuration.reference_root / "company_st.sqlite3"),
         **options,
         resources=resources,
         sqlite_policy=SqlitePolicyFixture(),

@@ -119,10 +119,10 @@ Tushare不承担生产qfq或财务补缺；无密钥时按其职责降级，不�
 
 ~~~bash
 # 不需要运行服务的本地检查
-.venv/bin/python3 scripts/tools.py --business recommendation --module pipeline --action snapshot --report -
+.venv/bin/python3 scripts/tools.py recommendation pipeline snapshot --report -
 
 # 运行中的服务和数据源检查
-.venv/bin/python3 scripts/tools.py --business recommendation --module web --action health \
+.venv/bin/python3 scripts/tools.py recommendation web health \
   --base-url http://127.0.0.1:5000 --report -
 ~~~
 

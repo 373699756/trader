@@ -5,7 +5,7 @@ from trader.recommendation.infra.market_data.published_history_cache import Publ
 from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
 
 
-def _cache(source, *, outcomes=None, monotonic=time.monotonic):
+def BuildPublishedInputCache(source, *, outcomes=None, monotonic=time.monotonic):
     return PublishedHistoryCache(
         ReadPublishedHistoryUseCase(source),
         lookback_sessions=61,

@@ -24,7 +24,7 @@ class _Response:
         pass
 
 
-class _Http:
+class TencentHttp:
     def __init__(self):
         self.raw = [ROW.copy()]
         self.adjusted = [ROW.copy()]
@@ -64,7 +64,7 @@ class _Http:
         )
 
 
-class _PagedHttp(_Http):
+class PagedTencentHttp(TencentHttp):
     def __init__(self, days, *, conflicting_anchor=False):
         super().__init__()
         self.raw = [[day.isoformat(), *ROW[1:]] for day in days]
@@ -83,7 +83,7 @@ class _PagedHttp(_Http):
         return _Response({"code": 0, "data": {"sh600001": {"qfqday": rows}}})
 
 
-class _SuspensionHttp(_Http):
+class SuspensionHttp(TencentHttp):
     def __init__(self):
         super().__init__()
         self.raw = self.adjusted = []

@@ -45,7 +45,7 @@ def _split() -> PointInTimeDateSplit:
     )
 
 
-def _outcomes(trade_date: date, index: int, net_offset: float = 0.0) -> tuple[PointInTimeCostOutcome, ...]:
+def BuildRecallOutcomes(trade_date: date, index: int, net_offset: float = 0.0) -> tuple[PointInTimeCostOutcome, ...]:
     anchor = datetime(trade_date.year, trade_date.month, trade_date.day, 15, 0, tzinfo=SHANGHAI)
     desired_net_20bp = 60.0 - index - net_offset
     gross = desired_net_20bp + 0.2
@@ -95,7 +95,7 @@ def _point_boundary(index: int) -> PointInTimeRejectionBoundary:
     )
 
 
-def _day(trade_date: date, population_size: int = 60, net_offset: float = 0.0) -> PointInTimeDayDataset:
+def BuildRecallDay(trade_date: date, population_size: int = 60, net_offset: float = 0.0) -> PointInTimeDayDataset:
     anchor = datetime(trade_date.year, trade_date.month, trade_date.day, 15, 0, tzinfo=SHANGHAI)
     rows = []
     for index in range(population_size):
@@ -135,7 +135,7 @@ def _day(trade_date: date, population_size: int = 60, net_offset: float = 0.0) -
                 candidate_eligible=boundary == "eligible",
                 candidate_score=None if index < 3 else 100.0 - index,
                 candidate_rank=0 if index < 3 else index - 2,
-                outcomes=_outcomes(trade_date, index, net_offset),
+                outcomes=BuildRecallOutcomes(trade_date, index, net_offset),
             )
         )
     counts = Counter(row.first_rejection_boundary for row in rows)
@@ -159,10 +159,10 @@ def _day(trade_date: date, population_size: int = 60, net_offset: float = 0.0) -
     return PointInTimeDayDataset(trade_date, anchor, tuple(rows), coverage, populations)
 
 
-def _dataset(population_sizes: tuple[int, ...] = (60, 60, 60, 60), net_offset: float = 0.0) -> PointInTimeDatasetReport:
+def BuildRecallDataset(population_sizes: tuple[int, ...] = (60, 60, 60, 60), net_offset: float = 0.0) -> PointInTimeDatasetReport:
     split = _split()
     dates = split.development_dates
-    days = tuple(_day(item, size, net_offset) for item, size in zip(dates, population_sizes, strict=True))
+    days = tuple(BuildRecallDay(item, size, net_offset) for item, size in zip(dates, population_sizes, strict=True))
     partitions = tuple(
         PointInTimePartitionManifest(name, (trade_date,), (day.content_hash,), len(day.rows))
         for name, trade_date, day in zip(
@@ -193,7 +193,7 @@ def _dataset(population_sizes: tuple[int, ...] = (60, 60, 60, 60), net_offset: f
     )
 
 
-def _trace(day: PointInTimeDayDataset) -> CandidateRecallDayTrace:
+def BuildRecallTrace(day: PointInTimeDayDataset) -> CandidateRecallDayTrace:
     downstream = []
     for index, row in enumerate(day.rows):
         if not row.candidate_eligible:
@@ -214,9 +214,9 @@ def _trace(day: PointInTimeDayDataset) -> CandidateRecallDayTrace:
     return CandidateRecallDayTrace(day.trade_date, day.content_hash, HASHES[11], tuple(downstream), latencies)
 
 
-class _TraceSource:
+class RecallTraceSource:
     def __init__(self, dataset: PointInTimeDatasetReport) -> None:
-        self.traces = {day.trade_date: _trace(day) for day in dataset.days}
+        self.traces = {day.trade_date: BuildRecallTrace(day) for day in dataset.days}
         self.loaded: list[date] = []
 
     def load_day_trace(self, trade_date: date, dataset_day_hash: str) -> CandidateRecallDayTrace | None:
@@ -226,17 +226,17 @@ class _TraceSource:
         return trace
 
 
-class _ForbiddenTraceSource:
+class ForbiddenTraceSource:
     def load_day_trace(self, trade_date: date, dataset_day_hash: str) -> CandidateRecallDayTrace | None:
         raise AssertionError(f"trace source must not be read: {trade_date}:{dataset_day_hash}")
 
 
-class _ForbiddenFactorSource:
+class ForbiddenFactorSource:
     def load_candidate_series(self, spec, dataset, recall):  # type: ignore[no-untyped-def]
         raise AssertionError("factor outcomes must not be read for invalid recall evidence")
 
 
-def _insufficient_dataset() -> PointInTimeDatasetReport:
+def BuildInsufficientDataset() -> PointInTimeDatasetReport:
     return PointInTimeDatasetReport(
         qualification_hash=HASHES[6],
         state="historical_data_insufficient",

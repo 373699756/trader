@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 
-def emit_report(report: Mapping[str, object]) -> None:
+def EmitReport(report: Mapping[str, object]) -> None:
     """Write one machine-readable report to stdout for the public orchestrator."""
     sys.stdout.write(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
 
@@ -59,7 +59,7 @@ def ReadJsonReports(output: str) -> tuple[dict[str, object], ...]:
     return tuple(reports)
 
 
-def summarize_latency_ms(values: Sequence[float]) -> dict[str, float | int | None]:
+def SummarizeLatencyMs(values: Sequence[float]) -> dict[str, float | int | None]:
     """Return the common nearest-rank latency summary used by source probes."""
     if not values:
         return {"sample_count": 0, "p50_ms": None, "p95_ms": None, "maximum_ms": None}

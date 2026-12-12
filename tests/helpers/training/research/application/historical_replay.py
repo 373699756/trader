@@ -3,7 +3,7 @@ from dataclasses import replace
 from trader.training.application.baseline_replay_report import BaselineReplaySelection
 
 
-class _ReplayEvaluator:
+class ReplayEvaluator:
     def replay(self, day):  # noqa: ANN001
         return tuple(
             BaselineReplaySelection(item.code, rank if rank <= 2 else None, rank if rank <= 2 else None)
@@ -11,7 +11,7 @@ class _ReplayEvaluator:
         )
 
 
-class _RecallEvaluator(_ReplayEvaluator):
+class RecallEvaluator(ReplayEvaluator):
     def replay(self, day):  # noqa: ANN001
         ordered = sorted(day.evaluated, key=lambda value: value.code)
         return (
@@ -21,12 +21,12 @@ class _RecallEvaluator(_ReplayEvaluator):
         )
 
 
-class _NoFreezeEvaluator(_ReplayEvaluator):
+class NoFreezeEvaluator(ReplayEvaluator):
     def replay(self, day):  # noqa: ANN001
         return tuple(BaselineReplaySelection(item.code, None, None) for item in day.evaluated)
 
 
-class _InvalidReplayEvaluator(_ReplayEvaluator):
+class InvalidReplayEvaluator(ReplayEvaluator):
     def replay(self, day):  # noqa: ANN001
         result = super().replay(day)
         return (replace(result[0], production_rank=2), replace(result[1], production_rank=2), result[2])

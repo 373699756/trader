@@ -48,7 +48,7 @@ from trader.training.infra.tcn.network import ConfigureTcnRuntime
 from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.training_settings import LoadProfileTrainingSettings
 
-from scripts.core.reporting import emit_report
+from scripts.core.reporting import EmitReport
 
 
 class _FrozenSubsetSupplier:
@@ -250,5 +250,5 @@ def Main() -> int:
             "status": "failed",
             "summary": {"failure": type(exc).__name__},
         }
-    emit_report(report)
+    EmitReport(report)
     return 1 if report["status"] == "failed" else 0

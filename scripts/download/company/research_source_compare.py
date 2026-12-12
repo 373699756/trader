@@ -23,11 +23,11 @@ from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
 from scripts.download.company.company_st_source_audit import AuditCompanyStSources, CompanyStSourceRequest
 from scripts.download.company.company_structured_field_audit import AuditCompanyAnnualIncome
 from scripts.download.company.company_structured_field_audit import AuditCompanyStructuredSources
-from scripts.download.company.company_structured_field_audit import AuditCompanyStructuredPage, BuildCompanyStructuredPageQuery
-from scripts.download.company.company_structured_field_audit import ValidateCompanyStructuredFinancialKeys
-from scripts.download.company.company_structured_field_audit import AuditCompanyFinancialRevision, CompanyFinancialRevisionRequest
-from scripts.download.company.company_structured_window_audit import AuditCompanyStructuredWindow, BuildCompanyStructuredWindowQuery
-from scripts.download.company.company_financial_alternatives import AuditCompanyFinancialAlternatives, ValidateCompanyFinancialAlternativeCodes
+from scripts.download.company.company_structured_field_audit import AuditCompanyFinancialRevision, AuditCompanyStructuredPage
+from scripts.download.company.company_structured_window_audit import AuditCompanyStructuredWindow
+from scripts.download.company.company_financial_alternatives import AuditCompanyFinancialAlternatives
+from scripts.download.company.options import CompanyOptions
+from scripts.download.company.source_queries import BuildCompanySourceQuery, CompanyFinancialRevisionRequest
 from scripts.download.company.company_official_financial_audit import AuditCompanyOfficialFinancialSources
 from scripts.download.company.output_paths import RequireIsolatedReplay
 from trader.download.infra.company_raw_files import CompanyRawFiles
@@ -245,69 +245,36 @@ def Main() -> int:
     parser.add_argument("--st-rounds", type=int, default=3)
     parser.add_argument("--st-workers", type=int, default=2)
     args = parser.parse_args()
-    if not (0 < args.timeout_seconds <= 30 and 0 < args.source_loop_seconds <= 120 and 0 < args.task_seconds <= 600):
-        parser.error("diagnostic budgets exceed the bounded source/task limits")
-    if not 1 <= args.field_source_rows <= 500 or args.field_source_rows != 5 and not args.field_sources_only:
-        parser.error("--field-source-rows requires --field-sources-only and a value within 1..500")
-    if args.field_source_schema and (not args.field_sources_only or args.field_source_rows != 1):
-        parser.error("--field-source-schema requires --field-sources-only and --field-source-rows 1")
-    if args.field_source_identities and (not args.field_sources_only or args.field_source_rows > 5):
-        parser.error("--field-source-identities requires --field-sources-only and at most five rows")
-    structured_query = None
-    if args.financial_source_records and (
-        args.structured_page != "financial" or args.codes or args.structured_report_date is not None
-    ):
-        parser.error("--financial-source-records requires --structured-page financial without key filters")
-    if args.structured_window is not None:
-        if args.codes or args.structured_report_date is not None:
-            parser.error("--structured-window cannot select stock keys")
-        try:
-            structured_query = BuildCompanyStructuredWindowQuery(
-                args.structured_window, args.structured_start, args.structured_end, observed_at=datetime.now(_SHANGHAI),
-            )
-        except ValueError:
-            parser.error("--structured-window requires bounded explicit dates")
-    elif args.structured_page is not None:
-        try:
-            structured_query = BuildCompanyStructuredPageQuery(
-                args.structured_page, args.structured_start, args.structured_end, observed_at=datetime.now(_SHANGHAI),
-            )
-            ValidateCompanyStructuredFinancialKeys(structured_query, tuple(args.codes), args.structured_report_date)
-        except ValueError:
-            parser.error("--structured-page requires a bounded explicit --structured-start and --structured-end")
-    elif args.structured_start is not None or args.structured_end is not None or args.structured_report_date is not None:
-        parser.error("--structured-start and --structured-end require --structured-page")
-    if args.annual_income_period is not None and (args.field_sources_only or len(args.codes) != 1):
-        parser.error("--annual-income-period requires one code and cannot be combined with --field-sources-only")
-    if args.financial_revision_period is not None and len(args.codes) != 1:
-        parser.error("--financial-revision-period requires one code")
-    if args.official_financial_baseline is not None and (args.codes or not args.official_financial_baseline.is_file()):
-        parser.error("--official-financial-baseline requires an existing database audit and no --codes")
-    if (args.official_financial_baseline is None) != (args.official_financial_directory is None):
-        parser.error("--official-financial-baseline and --official-financial-directory are required together")
-    if args.st_name_history:
-        if (
-            not 1 <= len(args.codes) <= 64 or len(set(args.codes)) != len(args.codes)
-            or any(len(code) != 6 or not code.isascii() or not code.isdigit() or not code.startswith(("0", "3", "6"))
-                   for code in args.codes)
-            or not 1 <= args.st_rounds <= 5 or not 1 <= args.st_workers <= 4 or args.timeout_seconds > 15
-        ):
-            parser.error("--st-name-history requires 1..64 unique Shanghai/Shenzhen codes, rounds 1..5, workers 1..4 and timeout <=15")
-    elif args.st_rounds != 3 or args.st_workers != 2:
-        parser.error("--st-rounds and --st-workers require --st-name-history")
-    revision_request = None
-    if args.financial_revision_period is not None:
-        try:
-            revision_request = CompanyFinancialRevisionRequest(args.codes[0], args.financial_revision_period)
-        except ValueError:
-            parser.error("financial revision requires an A-share code and a quarter-end period")
-    if args.financial_alternatives:
-        try:
-            ValidateCompanyFinancialAlternativeCodes(tuple(args.codes))
-        except ValueError:
-            parser.error("--financial-alternatives requires 1..8 distinct A-share codes")
-    if args.annual_income_period is None and args.financial_revision_period is None and not args.st_name_history and not args.financial_alternatives and structured_query is None and args.codes:
-        parser.error("--codes selects securities only with --annual-income-period or --financial-revision-period")
+    options = CompanyOptions(
+        action_identity="research-source-compare",
+        runtime_config=args.config,
+        codes=tuple(args.codes),
+        source_timeout_seconds=args.timeout_seconds,
+        market_source_loop_seconds=args.source_loop_seconds,
+        market_task_seconds=args.task_seconds,
+        field_sources_only=args.field_sources_only,
+        field_source_rows=args.field_source_rows,
+        field_source_schema=args.field_source_schema,
+        field_source_identities=args.field_source_identities,
+        structured_page=args.structured_page,
+        structured_window=args.structured_window,
+        structured_start=args.structured_start,
+        structured_end=args.structured_end,
+        structured_report_date=args.structured_report_date,
+        financial_source_records=args.financial_source_records,
+        financial_alternatives=args.financial_alternatives,
+        annual_income_period=args.annual_income_period,
+        financial_revision_period=args.financial_revision_period,
+        official_financial_baseline=args.official_financial_baseline,
+        official_financial_directory=args.official_financial_directory,
+        st_name_history=args.st_name_history,
+        st_rounds=args.st_rounds,
+        st_workers=args.st_workers,
+    )
+    try:
+        query = BuildCompanySourceQuery(options, observed_at=datetime.now(_SHANGHAI))
+    except ValueError as exc:
+        parser.error(str(exc))
     runtime = LoadRuntimeSettings(args.config)
     runtime_hash = hashlib.sha256(Path(args.config).expanduser().resolve().read_bytes()).hexdigest()
     if args.financial_alternatives:
@@ -317,17 +284,17 @@ def Main() -> int:
                 session, tuple(args.codes), observed_at=datetime.now(_SHANGHAI), timeout_seconds=args.timeout_seconds,
                 deadline=time.monotonic() + args.task_seconds, http_attempts=attempts,
             )
-    elif structured_query is not None:
+    elif isinstance(query, StructuredCompanyQuery):
         attempts = []
         with OpenExternalHttp(observe=attempts.append) as session:
             if args.structured_window is not None:
                 report = AuditCompanyStructuredWindow(
-                    session, structured_query, observed_at=datetime.now(_SHANGHAI), timeout_seconds=args.timeout_seconds,
+                    session, query, observed_at=datetime.now(_SHANGHAI), timeout_seconds=args.timeout_seconds,
                     deadline=time.monotonic() + args.task_seconds, http_attempts=attempts,
                 )
             else:
                 report = AuditCompanyStructuredPage(
-                    session, structured_query, observed_at=datetime.now(_SHANGHAI), timeout_seconds=args.timeout_seconds,
+                    session, query, observed_at=datetime.now(_SHANGHAI), timeout_seconds=args.timeout_seconds,
                     deadline=time.monotonic() + args.task_seconds, http_attempts=attempts,
                     financial_codes=tuple(args.codes), financial_report_date=args.structured_report_date,
                     financial_source_records=args.financial_source_records,
@@ -365,20 +332,16 @@ def Main() -> int:
             timeout_seconds=args.timeout_seconds, deadline=time.monotonic() + args.task_seconds,
         )
         report["reference_hash"] = reference_hash
-    elif revision_request is not None:
+    elif isinstance(query, CompanyFinancialRevisionRequest):
         with OpenExternalHttp() as session:
             report = AuditCompanyFinancialRevision(
-                session, revision_request, observed_at=datetime.now(_SHANGHAI), timeout_seconds=args.timeout_seconds,
+                session, query, observed_at=datetime.now(_SHANGHAI), timeout_seconds=args.timeout_seconds,
                 deadline=time.monotonic() + args.task_seconds,
             )
-    elif args.annual_income_period is not None:
-        try:
-            request = CompanyAnnualIncomeRequest(args.codes[0], (args.annual_income_period,))
-        except ValueError:
-            parser.error("annual income requires an A-share code and a December 31 period")
+    elif isinstance(query, CompanyAnnualIncomeRequest):
         with OpenExternalHttp() as session:
             report = AuditCompanyAnnualIncome(
-                session, request, observed_at=datetime.now(_SHANGHAI), timeout_seconds=args.timeout_seconds,
+                session, query, observed_at=datetime.now(_SHANGHAI), timeout_seconds=args.timeout_seconds,
                 deadline=time.monotonic() + args.task_seconds,
             )
     elif args.field_sources_only:
@@ -396,4 +359,6 @@ def Main() -> int:
         report = Collect(args, project_root=runtime.project_root)
     report["runtime_configuration_sha256"] = runtime_hash
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 1 if (revision_request is not None or args.st_name_history or args.financial_alternatives or structured_query is not None) and report.get("status") in {"failed", "cancelled", "timed_out"} else 0
+    failed = report.get("status") in {"failed", "cancelled", "timed_out"}
+    strict = isinstance(query, (CompanyFinancialRevisionRequest, StructuredCompanyQuery)) or args.st_name_history or args.financial_alternatives
+    return int(strict and failed)

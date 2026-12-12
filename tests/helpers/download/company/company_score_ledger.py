@@ -22,19 +22,19 @@ def CompanyScoringPolicy(**changes):
     return CompanyScoringPolicyFixture(**changes)
 
 
-def _adjustment(points):
+def BuildScoreAdjustment(points):
     return CompanyAdjustments(
         (ScoreAdjustmentItem("buyback", "positive_bonus", "实际回购", 3, points, 0, "eligible"),), (), 0, AT.date()
     )
 
 
-def _document(identity, title, body, at=AT):
+def BuildCompanyDocument(identity, title, body, at=AT):
     return CompanyDocument(
         Disclosure("cninfo", identity, ("600001",), title, at, "https://example.test/notice.pdf", identity), body, True
     )
 
 
-def _facts(documents=(), at=AT):
+def BuildCompanyFacts(documents=(), at=AT):
     events = ExtractCompanyEvents(documents, at, CompanyEventPolicy())
     return CompanyFacts(
         "600001",
@@ -59,7 +59,7 @@ def _facts(documents=(), at=AT):
     )
 
 
-def _assess(facts, strategy="tomorrow", *, at=AT, enabled=True, calendar=True):
+def AssessCompanyFacts(facts, strategy="tomorrow", *, at=AT, enabled=True, calendar=True):
     policy = CompanyScoringPolicy(enabled=enabled)
     days = tuple((AT + timedelta(days=i)).date() for i in range(-5, 40) if (AT + timedelta(days=i)).weekday() < 5)
     context = BuildCompanyScoringContext(facts, CompanyScoringCalendar(days if calendar else ()), policy)

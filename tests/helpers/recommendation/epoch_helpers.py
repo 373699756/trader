@@ -34,7 +34,7 @@ def field_values(
     }
 
 
-def daily_field_values(
+def DailyFieldValues(
     values: Mapping[str, float | None],
     *,
     source_time: datetime,
@@ -50,7 +50,7 @@ def daily_field_values(
     )
 
 
-def market_field_values(quote: MarketQuote) -> Mapping[str, FieldValue]:
+def MarketFieldValues(quote: MarketQuote) -> Mapping[str, FieldValue]:
     values: dict[str, str | int | float | bool | None] = {
         "amount": quote.amount,
         "board": quote.board.value,
@@ -74,7 +74,7 @@ def market_field_values(quote: MarketQuote) -> Mapping[str, FieldValue]:
     )
 
 
-def candidate_field_values(quote: LiveQuote) -> Mapping[str, FieldValue]:
+def CandidateFieldValues(quote: LiveQuote) -> Mapping[str, FieldValue]:
     return field_values(
         {
             "cross_source_deviation_pct": quote.cross_source_deviation_pct,
@@ -89,7 +89,7 @@ def candidate_field_values(quote: LiveQuote) -> Mapping[str, FieldValue]:
     )
 
 
-def research_field_values(
+def ResearchFieldValues(
     *,
     source_time: datetime,
     received_time: datetime,
@@ -110,7 +110,7 @@ def research_field_values(
     )
 
 
-def coverage(
+def BuildFieldCoverage(
     codes: Sequence[str],
     *,
     candidate_codes: Sequence[str] | None = None,
@@ -126,11 +126,11 @@ def coverage(
 
 
 def nested_market_field_values(quotes: Sequence[MarketQuote]) -> Mapping[str, Mapping[str, FieldValue]]:
-    return {quote.code: market_field_values(quote) for quote in quotes}
+    return {quote.code: MarketFieldValues(quote) for quote in quotes}
 
 
 def nested_candidate_field_values(quotes: Sequence[LiveQuote]) -> Mapping[str, Mapping[str, FieldValue]]:
-    return {quote.code: candidate_field_values(quote) for quote in quotes}
+    return {quote.code: CandidateFieldValues(quote) for quote in quotes}
 
 
 def _field_scalar(value: str | int | float | bool | date | Board | None) -> str | float | bool | None:

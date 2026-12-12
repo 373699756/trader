@@ -6,7 +6,7 @@ import argparse
 from datetime import date
 from pathlib import Path
 
-from scripts.core.reporting import emit_report
+from scripts.core.reporting import EmitReport
 from scripts.download.history.cninfo_industry_probe import CninfoIndustryProbeRequest, ProbeCninfoIndustryQueries
 from scripts.download.history.official_industry import AuditOfficialIndustrySources, OfficialIndustryAuditRequest
 
@@ -62,5 +62,5 @@ def Main() -> int:
                 )
     except (OSError, RuntimeError, ValueError) as exc:
         report = {"status": "failed", "summary": {"failure": type(exc).__name__, "production_eligible": False}}
-    emit_report(report)
+    EmitReport(report)
     return 1 if report["status"] == "failed" else 0

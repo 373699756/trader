@@ -1,6 +1,6 @@
 # 下载设计
 
-人工下载分为 `history` 和 `company`，分别准备训练与荐股所需的历史行情和公司资料。荐股与训练读取已准备的资料。下文的 `market` 指显式诊断使用的独立短窗，取样入口是 `.venv/bin/python3 scripts/tools.py --business download --module history --action download`，样本写入临时库。
+人工下载分为 `history` 和 `company`，分别准备训练与荐股所需的历史行情和公司资料。荐股与训练读取已准备的资料。下文的 `market` 指显式诊断使用的独立短窗，取样入口是 `.venv/bin/python3 scripts/tools.py download history download`，样本写入临时库。
 
 首次同步、增量、续传及年度公告补采都先准备证券代码、名称和ST状态。排除当前ST及已有曾ST证据的证券后，再为通过者安排日线、行业、财务和公告采集。unknown 保留未核实标记，继续经过其余资格检查。
 
@@ -159,7 +159,7 @@ ST资格开始时显示总体和来源。普通进度与等待心跳共用30秒�
 
 免费ST候选使用现有`download/company/sources --st-name-history`只读审计：显式选择1–64只当前参考成员，东财F10最多5轮、新浪原解析一次，最多4个worker，单次请求不超过15秒及1MiB，没有隐藏重试或生产写入。`--st-rounds`／`--st-workers`只适用于该模式；代码、当前名称和既有状态绑定同一已发布参考，既有状态只作回归对照，不当绝对真值。报告分别保留HTTP成功率、语义可判率、完整历史摘要的跨轮漂移、身份差异、当前名及曾用名中的ST证据；空值不在诊断中冒充已验证clear，原新浪解析对明确空单元格的结果另外原样记录。外层命令耗时包含启动／本地准备，审计`elapsed_seconds`仅计接口观察阶段；外层超时缺报告时不补猜已请求次数。该观察不授权切源，也不代表全市场或长期稳定性验收。
 
-示例：`.venv/bin/python3 scripts/tools.py --business download --module company --action sources --st-name-history --codes 300101 600848 --st-rounds 3 --st-workers 2 --source-timeout-seconds 8 --market-task-seconds 420 --command-timeout-seconds 450 --report /tmp/trader-st-name-history.json`。报告仅白名单投影证券身份、必要名称节选、安全原因及计量，不输出公司资料正文或联系人。
+示例：`.venv/bin/python3 scripts/tools.py download company sources --st-name-history --codes 300101 600848 --st-rounds 3 --st-workers 2 --source-timeout-seconds 8 --market-task-seconds 420 --command-timeout-seconds 450 --report /tmp/trader-st-name-history.json`。报告仅白名单投影证券身份、必要名称节选、安全原因及计量，不输出公司资料正文或联系人。
 
 当前资格传递按以下实际消费者核对，不增加另一套ST状态源：
 
@@ -221,7 +221,7 @@ D25训练通过`CurrentIndustryCache.read_fresh_snapshot(observed_at)`只读固�
 
 #### 官方最新行业分类的隔离候选
 
-`scripts/tools.py --business download --module history --action industry --official-announcements <中上协公告数据URL> --industry-work-root <仓库外绝对目录>`显式核对官方全量来源。公告输入只接受中上协当前`dataFile/zsxfb/hyfl/hyfljg/`数据文件，剥离固定`export const allData = `前缀后按当前字段白名单解析JSON，不执行JavaScript；只选择该期按股票代码排序的官方附件。最多64个唯一公告，单公告2MiB、PDF32MiB，单请求1–45秒，完整动作保留公共命令期限与取消边界。
+`scripts/tools.py download history industry --official-announcements <中上协公告数据URL> --industry-work-root <仓库外绝对目录>`显式核对官方全量来源。公告输入只接受中上协当前`dataFile/zsxfb/hyfl/hyfljg/`数据文件，剥离固定`export const allData = `前缀后按当前字段白名单解析JSON，不执行JavaScript；只选择该期按股票代码排序的官方附件。最多64个唯一公告，单公告2MiB、PDF32MiB，单请求1–45秒，完整动作保留公共命令期限与取消边界。
 
 按公告保留统计期末、原披露日、原件摘要、实际收到时间及官方分类口径；来源仅提供日期时不虚构日内时刻，候选最早可用日保守取披露次日。附件迁站或文件修改日期不替代原披露日。最新表按真实八列解析股票、门类、制造业次类及大类，保留原生代码／名称和物理页码，不转换成旧模型行业名，不把最新行业归属倒填历史。
 

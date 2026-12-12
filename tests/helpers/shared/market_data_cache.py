@@ -11,15 +11,15 @@ SHANGHAI = ZoneInfo("Asia/Shanghai")
 NOW = datetime(2026, 7, 16, 10, 0, tzinfo=SHANGHAI)
 
 
-class _CanonicalState(Enum):
+class CanonicalState(Enum):
     READY = "ready"
 
 
 @dataclass(frozen=True)
-class _CanonicalRecord:
+class CanonicalRecord:
     measured_at: datetime
     value: Decimal
-    state: _CanonicalState
+    state: CanonicalState
     tags: frozenset[str]
 
 
@@ -39,7 +39,7 @@ class MutableClocks:
         self.wall_value += timedelta(seconds=seconds)
 
 
-def _policy(*, capacity: int = 2, group_bytes: int = 100_000) -> CachePolicy:
+def BuildCachePolicy(*, capacity: int = 2, group_bytes: int = 100_000) -> CachePolicy:
     return CachePolicy(
         datasets={
             "full_market_quotes": CacheDatasetPolicy(
@@ -74,7 +74,7 @@ def _policy(*, capacity: int = 2, group_bytes: int = 100_000) -> CachePolicy:
     )
 
 
-def _identity(subject: str, *, dataset: str = "daily_history", phase: str = "morning_main"):
+def BuildMarketCacheIdentity(subject: str, *, dataset: str = "daily_history", phase: str = "morning_main"):
     return BuildCacheIdentity(
         CacheIdentitySpec(
             dataset=dataset,
@@ -89,7 +89,7 @@ def _identity(subject: str, *, dataset: str = "daily_history", phase: str = "mor
     )
 
 
-def _capture_runtime_error(errors: list[str], function) -> None:
+def CaptureRuntimeError(errors: list[str], function) -> None:
     try:
         function()
     except RuntimeError as exc:

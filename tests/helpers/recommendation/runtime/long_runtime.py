@@ -14,7 +14,7 @@ SHANGHAI = ZoneInfo("Asia/Shanghai")
 NOW = datetime(2026, 8, 11, 10, 0, tzinfo=SHANGHAI)
 
 
-class _Quotes:
+class LongQuotes:
     def __init__(self, responses) -> None:
         self.responses = list(responses)
         self.calls: list[tuple[tuple[str, ...], datetime, bool]] = []
@@ -30,8 +30,8 @@ class _Quotes:
         return response
 
 
-def _runtime(
-    quotes: _Quotes,
+def BuildLongRuntime(
+    quotes: LongQuotes,
     *,
     completed_at: datetime = NOW,
     enabled: bool = True,

@@ -14,7 +14,7 @@ from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from scripts.recommendation.web.complete_round_stream import EventStreamDecoder, EventStreamFrame
-from scripts.recommendation.web.web_health_contract import WebPipelineStageSnapshot, parse_web_sample
+from scripts.recommendation.web.web_health_contract import WebPipelineStageSnapshot, ParseWebSample
 from trader.infra.http_contracts import HttpCancelled, HttpError, HttpRequest, HttpTimeout, HttpTransport
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.recommendation.domain.evidence.pipeline import PIPELINE_STAGES
@@ -208,7 +208,7 @@ def _head_evidence(
     identity: _HeadIdentity, payload: Mapping[str, object], event_received_at: datetime, api_received_at: datetime,
     sessions: QuoteSessionTimes,
 ) -> _HeadEvidence:
-    sample = parse_web_sample(1, api_received_at.isoformat(), status_payload=None, freeze_payloads={identity.strategy: payload})
+    sample = ParseWebSample(1, api_received_at.isoformat(), status_payload=None, freeze_payloads={identity.strategy: payload})
     projection = sample.freezes[identity.strategy]
     pipeline = projection.pipeline
     if (

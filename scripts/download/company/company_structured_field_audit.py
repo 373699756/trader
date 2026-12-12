@@ -10,9 +10,13 @@ from collections.abc import Callable, Mapping, Sequence
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Literal
 from zoneinfo import ZoneInfo
 
+from scripts.download.company.source_queries import (
+    BuildCompanyStructuredPageQuery,
+    CompanyFinancialRevisionRequest,
+    ValidateCompanyStructuredFinancialKeys,
+)
 from trader.download.infra.company_http import CheckCompanyResponse
 from trader.download.application.company_failures import CompanyFailureCode
 from trader.download.domain.company_annual_income import CompanyAnnualIncomeRequest
@@ -40,42 +44,6 @@ _FINANCIAL_FIELDS = (
     ("parent_profit", "PARENTNETPROFIT"),
     ("core_profit", "KCFJCXSYJLR"),
 )
-
-
-def BuildCompanyStructuredPageQuery(
-    component: Literal["financial", "pledge", "unlock"],
-    start: date | None,
-    end: date | None,
-    *,
-    observed_at: datetime,
-) -> StructuredCompanyQuery:
-    """Bound an explicit sample, without discovering dates or following pages."""
-    if observed_at.utcoffset() is None or type(start) is not date or type(end) is not date:
-        raise ValueError("company_structured_page_window_required")
-    today = observed_at.astimezone(_SHANGHAI).date()
-    if component == "unlock":
-        valid = today <= start <= end <= today + timedelta(days=180)
-    else:
-        valid = today - timedelta(days=365) <= start <= end <= today
-        valid = valid and (end - start).days <= (6 if component == "financial" else 0)
-    if not valid:
-        raise ValueError("company_structured_page_window_invalid")
-    return StructuredCompanyQuery(component, start, end)
-
-
-def ValidateCompanyStructuredFinancialKeys(
-    query: StructuredCompanyQuery,
-    codes: tuple[str, ...],
-    report_date: date | None,
-) -> None:
-    """Keep experimental key filters explicit and outside normal source queries."""
-    if not codes and report_date is None:
-        return
-    if (query.component != "financial" or not 2 <= len(codes) <= 8 or len(set(codes)) != len(codes)
-        or type(report_date) is not date or report_date > query.end):
-        raise ValueError("company_structured_key_options_invalid")
-    for code in codes:
-        CompanyFinancialRevisionRequest(code, report_date)
 
 
 class _FinancialKeyProbeError(ValueError):
@@ -304,21 +272,6 @@ def _financial_key_pages(
         raise _FinancialKeyProbeError("company_structured_key_source_changed")
     probe.update(support_status="sample_verified", filter_verified=True)
     return baseline
-
-
-@dataclass(frozen=True, slots=True)
-class CompanyFinancialRevisionRequest:
-    code: str
-    report_date: date
-
-    def __post_init__(self) -> None:
-        if (
-            not isinstance(self.code, str) or re.fullmatch(r"[0-9]{6}", self.code) is None
-            or not self.code.startswith(("0", "3", "6", "4", "8", "92"))
-            or type(self.report_date) is not date
-            or (self.report_date.month, self.report_date.day) not in ((3, 31), (6, 30), (9, 30), (12, 31))
-        ):
-            raise ValueError("company_financial_revision_request_invalid")
 
 
 @dataclass(frozen=True, slots=True)
@@ -869,7 +822,4 @@ __all__ = [
     "AuditCompanyFinancialRevision",
     "AuditCompanyStructuredPage",
     "AuditCompanyStructuredSources",
-    "BuildCompanyStructuredPageQuery",
-    "CompanyFinancialRevisionRequest",
-    "ValidateCompanyStructuredFinancialKeys",
 ]

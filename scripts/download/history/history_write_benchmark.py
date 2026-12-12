@@ -64,7 +64,7 @@ from trader.infra.disk_types import DiskKind
 from scripts.infra.database.database_measurement import DatabaseMeasurement
 from scripts.download.history.history_publication_measurement import HistoryPublicationMeasurement
 from scripts.download.history.history_publication_measurement import ProfilePublishedHistory
-from scripts.core.reporting import emit_report
+from scripts.core.reporting import EmitReport
 
 
 def SyntheticIndustrySnapshot(codes: tuple[str, ...], observed_at: datetime) -> CurrentIndustrySnapshot:
@@ -418,7 +418,7 @@ def Main() -> int:
                 "history_publication_profile_requires_published_snapshot",
                 "history_publication_profile_source_changed",
             }
-            emit_report({
+            EmitReport({
                  "status": "failed",
                 "summary": {
                     "failure_type": type(exc).__name__,
@@ -428,7 +428,7 @@ def Main() -> int:
                 },
             })
             return 1
-        emit_report(report)
+        EmitReport(report)
         return 0 if report["status"] == "passed" else 1
     if args.baseline_checkout is not None:
         from scripts.infra.database.database_layout_comparison import CompareLayouts
@@ -436,7 +436,7 @@ def Main() -> int:
         report = CompareLayouts(
             args.baseline_checkout, rounds=args.comparison_rounds, size=args.size, sessions=args.sessions
         )
-        emit_report(report)
+        EmitReport(report)
         return 0 if report["status"] == "passed" else 1
     if not 1 <= args.size <= 64 or not 5 <= args.sessions <= 2000:
         parser.error("size must be 1..64 and sessions 5..2000")
@@ -453,5 +453,5 @@ def Main() -> int:
         args.size, args.sessions, tuning, disk_kind=args.disk_kind,
         sqlite_policy=sqlite_policy, publication_profile=args.publication_profile,
     )
-    emit_report(report)
+    EmitReport(report)
     return int(report["status"] != "passed")

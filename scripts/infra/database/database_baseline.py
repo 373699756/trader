@@ -62,7 +62,7 @@ from scripts.infra.database.company_measurement_inputs import BuildCompanyMeasur
 from scripts.core.paths import PROJECT_ROOT
 from scripts.download.history.history_write_benchmark import HistoryFixtureSupplier
 from scripts.download.history.history_write_benchmark import MeasureHistoryWrites
-from scripts.core.reporting import emit_report
+from scripts.core.reporting import EmitReport
 
 _Result = TypeVar("_Result")
 _NOW = datetime(2026, 10, 16, 20, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
@@ -613,7 +613,7 @@ def Main() -> int:
     if args.worker:
         if Path(trader.__file__).resolve().parents[2] != args.expected_product_root.resolve():
             raise RuntimeError("database_comparison_wrong_product_import")
-        emit_report(_worker(args.size, args.sessions, args.disk_kind, sqlite_policy=sqlite_policy, include_training=args.include_training))
+        EmitReport(_worker(args.size, args.sessions, args.disk_kind, sqlite_policy=sqlite_policy, include_training=args.include_training))
         return 0
     if args.baseline_checkout is not None:
         result = _compare(
@@ -637,7 +637,7 @@ def Main() -> int:
         status = "passed"
     if hashlib.sha256(args.runtime_config.read_bytes()).hexdigest() != runtime_hash:
         raise RuntimeError("database_baseline_runtime_configuration_changed")
-    emit_report(
+    EmitReport(
         {
             "status": status,
             "summary": {

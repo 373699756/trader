@@ -33,10 +33,10 @@ class SparseRangeSdk:
                     "0",
                 )
             )
-        return _Result(tuple(fields.split(",")), rows)
+        return BaoStockResult(tuple(fields.split(",")), rows)
 
 
-class _Result:
+class BaoStockResult:
     def __init__(self, fields, rows):
         self.error_code = "0"
         self.error_msg = "success"
@@ -58,14 +58,14 @@ class _Result:
         raise AssertionError("get_data must never be used")
 
 
-class _Sdk:
+class BaoStockSdk:
     __version__ = "0.9.3"
 
     def query_trade_dates(self, **_kwargs):
-        return _Result(("calendar_date", "is_trading_day"), (("2026-08-29", "1"), ("2026-08-30", "1")))
+        return BaoStockResult(("calendar_date", "is_trading_day"), (("2026-08-29", "1"), ("2026-08-30", "1")))
 
     def query_stock_basic(self):
-        return _Result(
+        return BaoStockResult(
             ("code", "code_name", "ipoDate", "outDate", "type", "status"),
             (("sh.600001", "A", "2020-01-01", "", "1", "1"),),
         )
@@ -109,17 +109,17 @@ class _Sdk:
                 "1",
             ),
         )
-        return _Result(tuple(fields.split(",")), tuple(row for row in rows if row[0] >= start_date))
+        return BaoStockResult(tuple(fields.split(",")), tuple(row for row in rows if row[0] >= start_date))
 
     def query_stock_industry(self, *, code="", date=""):
         assert code == ""
-        return _Result(
+        return BaoStockResult(
             ("updateDate", "code", "code_name", "industry", "industryClassification"),
             ((date, "sh.600001", "A", "银行", "申万一级行业"),),
         )
 
 
-class _LoginSdk:
+class BaoStockLoginSdk:
     def __init__(self, error_code: str = "0") -> None:
         self.error_code = error_code
 

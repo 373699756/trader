@@ -10,9 +10,7 @@ from zoneinfo import ZoneInfo
 from scripts.core.catalog import WorkerArguments
 from scripts.core.contracts import DiagnosticCommand
 from scripts.download.company.options import CompanyOptions
-from scripts.download.company.company_structured_field_audit import BuildCompanyStructuredPageQuery, ValidateCompanyStructuredFinancialKeys
-from scripts.download.company.company_structured_window_audit import BuildCompanyStructuredWindowQuery
-from scripts.download.company.company_financial_alternatives import ValidateCompanyFinancialAlternativeCodes
+from scripts.download.company.source_queries import BuildCompanySourceQuery
 from scripts.download.company.output_paths import RequireIsolatedReplay
 from scripts.core.paths import PROJECT_ROOT
 
@@ -81,29 +79,7 @@ def BuildCommands(
             common_timeout,
         ),)
     elif options.action_identity == "research-source-compare":
-        if options.financial_alternatives:
-            ValidateCompanyFinancialAlternativeCodes(options.codes)
-        if options.structured_window is not None:
-            if options.structured_page is not None or options.codes or options.financial_source_records or options.structured_report_date is not None:
-                raise ValueError("--structured-window cannot select stock keys or another source mode")
-            BuildCompanyStructuredWindowQuery(
-                options.structured_window, options.structured_start, options.structured_end,
-                observed_at=datetime.now(ZoneInfo("Asia/Shanghai")),
-            )
-        if options.financial_source_records and (
-            options.structured_page != "financial" or options.codes or options.structured_report_date is not None
-        ):
-            raise ValueError("--financial-source-records requires --structured-page financial without key filters")
-        if options.structured_page is not None and (options.structured_start is None or options.structured_end is None):
-            raise ValueError("--structured-page requires explicit --structured-start and --structured-end")
-        if options.structured_page is not None:
-            query = BuildCompanyStructuredPageQuery(
-                options.structured_page, options.structured_start, options.structured_end,
-                observed_at=datetime.now(ZoneInfo("Asia/Shanghai")),
-            )
-            ValidateCompanyStructuredFinancialKeys(query, options.codes, options.structured_report_date)
-        elif options.structured_report_date is not None:
-            raise ValueError("--structured-report-date requires --structured-page financial")
+        BuildCompanySourceQuery(options, observed_at=datetime.now(ZoneInfo("Asia/Shanghai")))
         commands = (DiagnosticCommand(
             ("company_annual_income_source" if options.annual_income_period is not None else
              "company_structured_field_sampling" if options.field_sources_only else "research_source_compare"),

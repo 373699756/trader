@@ -1,29 +1,45 @@
 from __future__ import annotations
 import threading
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime
-from tests.helpers.recommendation.publication.freeze_identity import NOW, freeze
-from trader.infra.shutdown import ShutdownStep
+from tests.helpers.recommendation.publication.freeze_identity import NOW, BuildScoredFreeze
+from trader.infra.shutdown import ShutdownDeadline, ShutdownStep
 from trader.infra.workers import BoundedExecutor
 from trader.recommendation.application.pipeline.freeze_publish.freeze_observers import AsyncFreezeObserver
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
-from trader.recommendation.application.ports.runtime import CycleRequest, HeadInputFailure, RefreshOutcome, ResearchIntent, ResearchRuntimeStatus, SharedDeepSeekRuntimeContract
+from trader.recommendation.application.ports.read_only_queries import InputQualityStatus, ResearchAuditIdentity
+from trader.recommendation.application.ports.runtime import (
+    CycleRequest,
+    HeadInputFailure,
+    PipelineTaskRequest,
+    RefreshOutcome,
+    ResearchIntent,
+    ResearchRuntimeStatus,
+    SharedDeepSeekRuntimeContract,
+)
 from trader.recommendation.application.runtime.cadence import CadencePlanner, CadencePolicy, PipelineTask
 from trader.recommendation.application.runtime.runtime_dependencies import RuntimeDependencies
 from trader.recommendation.application.runtime.scheduler_runtime import SchedulerRuntime
 from trader.recommendation.domain.publication.freeze_identity import (
     CommittedFreezeRecord,
+    FreezeIdentity,
     FreezeOverlay,
     LongProjection,
     LongProjectionItem,
     ScoredFreeze,
 )
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.publication.preview import PreviewContext
 
 
 class TradingCalendar:
-    def is_trading_day(self, _day: date) -> bool:
+    def is_trading_day(self, day: date) -> bool:
         return True
+
+    def session_distance(self, start: str, end: str) -> int | None:
+        first, last = date.fromisoformat(start), date.fromisoformat(end)
+        return (last - first).days if first <= last else None
 
 
 class FixedClock:
@@ -41,8 +57,12 @@ class DataRefresh:
     def __init__(self) -> None:
         self.calls: list[Strategy] = []
         self.requests: list[CycleRequest] = []
-        self.task_requests: list[object] = []
+        self.task_requests: list[PipelineTaskRequest] = []
         self.released_requests: list[CycleRequest] = []
+        self.preview_requests: list[PreviewContext] = []
+
+    def prepare_preview(self, context: PreviewContext) -> None:
+        self.preview_requests.append(context)
 
     def refresh(self, request: CycleRequest) -> None:
         self.calls.append(request.strategy)
@@ -59,7 +79,7 @@ class DataRefresh:
     def release_scoring_input(self, request: CycleRequest) -> None:
         self.released_requests.append(request)
 
-    def refresh_task(self, request) -> RefreshOutcome:
+    def refresh_task(self, request: PipelineTaskRequest) -> RefreshOutcome:
         self.task_requests.append(request)
         return RefreshOutcome(
             request.task,
@@ -81,7 +101,7 @@ class BlockingScoringInputs(DataRefresh):
         self.candidate_started = threading.Event()
         self.release_candidate = threading.Event()
 
-    def refresh_task(self, request) -> RefreshOutcome:
+    def refresh_task(self, request: PipelineTaskRequest) -> RefreshOutcome:
         outcome = super().refresh_task(request)
         if request.task is PipelineTask.FULL_MARKET:
             self.full_market_started.set()
@@ -92,7 +112,7 @@ class BlockingScoringInputs(DataRefresh):
         return outcome
 
 
-def _cadence(at: datetime) -> CadencePlanner:
+def CadenceFixture(at: datetime) -> CadencePlanner:
     return CadencePlanner(
         CadencePolicy.from_seconds(
             {
@@ -110,14 +130,14 @@ def _cadence(at: datetime) -> CadencePlanner:
 
 
 class Freezes:
-    def input_quality_status(self):
+    def input_quality_status(self) -> tuple[InputQualityStatus, ...]:
         return ()
 
     def has_local_draft(self, strategy: Strategy, trade_date: date) -> bool:
         del strategy, trade_date
         return False
 
-    def build_local(self, request: CycleRequest):
+    def build_local(self, request: CycleRequest) -> FreezeIdentity:
         if request.strategy is Strategy.LONG:
             return LongProjection(
                 request.trade_date,
@@ -126,7 +146,7 @@ class Freezes:
                 (("quotes", request.input_version),),
                 (LongProjectionItem("600001", "core", request.input_version),),
             )
-        current = freeze(request.strategy, sequence=request.sequence)
+        current = BuildScoredFreeze(request.strategy, sequence=request.sequence)
         items = tuple(
             replace(
                 item,
@@ -168,28 +188,28 @@ class Freezes:
             freeze.strategy, freeze.trade_date, freeze.version, request.observed_at, quotes, sequence=1
         )
 
-    def research_audit_factory(self, version: str):
+    def research_audit_factory(self, version: str) -> Callable[[], ResearchAuditIdentity | None]:
         del version
         return lambda: None
 
-    def tomorrow_profile_research_input(self, version: str):
+    def tomorrow_profile_research_input(self, version: str) -> None:
         del version
         return None
 
-    def research_intent(self, current: ScoredFreeze) -> ResearchIntent:
-        codes = tuple(item.code for item in current.items)
-        return ResearchIntent(current.strategy, current.trade_date, codes, codes)
+    def research_intent(self, freeze: ScoredFreeze) -> ResearchIntent:
+        codes = tuple(item.code for item in freeze.items)
+        return ResearchIntent(freeze.strategy, freeze.trade_date, codes, codes)
 
 
 class NoopResearchRuntime:
     def start(self) -> bool:
         return True
 
-    def stop(self, *, wait: bool, deadline=None) -> ShutdownStep:
+    def stop(self, *, wait: bool, deadline: ShutdownDeadline | None = None) -> ShutdownStep:
         del wait, deadline
         return ShutdownStep("research", completed=True, timed_out=False)
 
-    def observe(self, intent, request) -> bool:
+    def observe(self, intent: ResearchIntent, request: CycleRequest) -> bool:
         del intent, request
         return False
 
@@ -197,12 +217,8 @@ class NoopResearchRuntime:
         del timeout_seconds
         return True
 
-    def status(self):
+    def status(self) -> ResearchRuntimeStatus:
         return ResearchRuntimeStatus(state="idle")
-
-
-def noop_research_factory():
-    return NoopResearchRuntime()
 
 
 class SharedReviews:
@@ -226,14 +242,14 @@ class SharedReviews:
         )
 
 
-def _round_cleanup_runtime() -> SchedulerRuntime:
+def RoundCleanupRuntime() -> SchedulerRuntime:
     return SchedulerRuntime(
         RuntimeDependencies(
             control_pool=BoundedExecutor(worker_count=1, queue_capacity=4, thread_name_prefix="test-round-cleanup"),
-            clock=FixedClock(NOW), calendar=TradingCalendar(), cadence=_cadence(NOW),
+            clock=FixedClock(NOW), calendar=TradingCalendar(), cadence=CadenceFixture(NOW),
             data=DataRefresh(), freezes=Freezes(), reviews=SharedReviews(), index=UnifiedFreezeIndex(),
             observer=AsyncFreezeObserver((), capacity=4, thread_name="test-round-cleanup-observer"),
-            sealing=Sealing(), settlement=Settlement(), research_factory=noop_research_factory,
+            sealing=Sealing(), settlement=Settlement(), research_factory=NoopResearchRuntime,
             publish_freeze=lambda _event: None,
         ),
         config_version="runtime-current",
@@ -247,7 +263,7 @@ class Sealing:
         self.calls: list[tuple[Strategy, str | None]] = []
         self.close_fallback_calls: list[tuple[Strategy, str, str]] = []
 
-    def freeze(self, strategy: Strategy, at: datetime, current) -> bool:
+    def freeze(self, strategy: Strategy, at: datetime, current: FreezeIdentity | None) -> bool:
         self.calls.append((strategy, current.version if current is not None else None))
         if self._index is None:
             return True
@@ -260,7 +276,7 @@ class Sealing:
         self,
         strategy: Strategy,
         at: datetime,
-        current,
+        current: ScoredFreeze,
         *,
         recovery_path: str,
         official_close_version: str,
@@ -283,7 +299,7 @@ class Settlement:
         self.calls.append(at)
 
 
-def _wait_for(predicate, timeout: float = 1.0) -> bool:
+def WaitForCondition(predicate: Callable[[], bool], timeout: float = 1.0) -> bool:
     deadline = threading.Event()
     for _attempt in range(int(timeout / 0.01)):
         if predicate():

@@ -9,7 +9,7 @@ from collections.abc import Sequence
 
 from scripts.core.contracts import CommandPreparationError, DiagnosticCommand, DiagnosticResult, Runner
 from scripts.core.process import DiagnosticOutputLimitError, RunBoundedCommand
-from scripts.core.projections import BuildReport, NormalizeActionResult, ResultStatus
+from scripts.core.projections import NormalizeActionResult, ProjectNormalizedResults, ResultStatus
 from scripts.core.projection_values import ProjectMapping
 
 
@@ -84,4 +84,4 @@ def RunDiagnostics(
         result = NormalizeActionResult(action_id, runner(command))
         results.append(result)
         cancelled = ResultStatus(result) == "cancelled"
-    return BuildReport(action_id, results)
+    return ProjectNormalizedResults(action_id, tuple(results))

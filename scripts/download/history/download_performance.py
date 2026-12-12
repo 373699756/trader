@@ -29,7 +29,7 @@ from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.infra.settings.models import CompanyPreloadSettings
 from trader.recommendation.infra.market_data.published_company_research import PublishedCompanyResearch
 
-from scripts.core.reporting import emit_report
+from scripts.core.reporting import EmitReport
 from scripts.infra.database.company_measurement_inputs import BuildCompanyMeasurementInputs
 
 _PROJECT_ROOT = TOOL_ROOT
@@ -210,17 +210,17 @@ def Main() -> int:
         from scripts.download.history.st_checkpoint_comparison import CompareStCheckpoints
 
         comparison = CompareStCheckpoints(sqlite_policy)
-        emit_report(comparison)
+        EmitReport(comparison)
         return 0 if comparison["status"] == "passed" else 1
     if args.baseline_checkout is not None:
-        emit_report(_compare(args.baseline_checkout, args.runtime_config))
+        EmitReport(_compare(args.baseline_checkout, args.runtime_config))
         return 0
     rounds = []
     for _ in range(args.rounds):
         with TemporaryDirectory(prefix="trader-download-perf-") as directory:
             rounds.append(_measure(Path(directory), sqlite_policy=sqlite_policy, preload_settings=settings.pipeline.company_preload))
     summary = {key: round(median(float(result[key]) for result in rounds), 6) for key in rounds[0]}
-    emit_report(
+    EmitReport(
         {
             "status": "passed",
             "summary": {"fixture": True, "rounds": args.rounds, "medians": summary,

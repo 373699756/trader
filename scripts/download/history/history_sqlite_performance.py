@@ -61,7 +61,7 @@ from trader.recommendation.infra.performance.history_context_reuse import Reusab
 from trader.recommendation.infra.performance.candidate_selection import PRELOAD_CONTEXT_CANDIDATES
 from trader.recommendation.domain.market.models import MarketQuote
 
-from scripts.core.reporting import emit_report
+from scripts.core.reporting import EmitReport
 from scripts.infra.database.database_measurement import DatabaseMeasurement
 from scripts.core.paths import PROJECT_ROOT
 
@@ -107,7 +107,7 @@ class _HistorySQLitePerformanceReport:
     peak_rss_bytes: int
 
 
-def build_parser() -> argparse.ArgumentParser:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--history-root", type=Path, required=True)
     parser.add_argument("--inventory-only", action="store_true")
@@ -125,7 +125,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def Main() -> int:
-    args = build_parser().parse_args()
+    args = _build_parser().parse_args()
     from trader.bootstrap import BuildSqlitePolicy
     from trader.infra.settings import LoadRuntimeSettings
     sqlite_policy = BuildSqlitePolicy(LoadRuntimeSettings(args.runtime_config))
@@ -137,13 +137,13 @@ def Main() -> int:
         try:
             return _measure_resume_reads(args.history_root.resolve(), args.resume_samples, sqlite_policy=sqlite_policy)
         except (OSError, RuntimeError, sqlite3.Error, TypeError, ValueError):
-            emit_report({ "status": "failed"})
+            EmitReport({ "status": "failed"})
             return 1
     if args.inventory_only:
-        emit_report(
+        EmitReport(
             {
                 "status": "passed",
-                "summary": inspect_history_space(args.history_root.resolve()),
+                "summary": InspectHistorySpace(args.history_root.resolve()),
             }
         )
         return 0
@@ -152,14 +152,14 @@ def Main() -> int:
             raise ValueError("history SQLite sample counts are invalid")
         if not 1 <= args.revision_write_sample_count <= 5_000:
             raise ValueError("revision write sample count must be within 1..5000")
-        report = inspect_history_sqlite_performance(
+        report = InspectHistorySqlitePerformance(
             args.history_root.resolve(),
             args.page_sample_count,
             args.query_rounds,
             args.revision_write_sample_count, sqlite_policy=sqlite_policy,
         )
     except (HistoryControlError, OSError, RuntimeError, sqlite3.Error, TypeError, ValueError):
-        emit_report({ "status": "failed"})
+        EmitReport({ "status": "failed"})
         return 1
     summary = report.physical
     compact = summary.page_sizes == (8192,)
@@ -197,7 +197,7 @@ def Main() -> int:
             },
         },
     }
-    emit_report(payload)
+    EmitReport(payload)
     return 0
 
 
@@ -348,7 +348,7 @@ def _measure_preload(
         and company_error is None
         and company_loaded_identity is not None
     )
-    emit_report(
+    EmitReport(
         {
             "status": "passed" if passed else "degraded",
             "summary": {
@@ -543,7 +543,7 @@ def _measure_resume_reads(root: Path, count: int, *, sqlite_policy: SqliteIoPoli
         if time.monotonic() - started < 60:
             raise
         status = "failed"
-    emit_report(
+    EmitReport(
         {
             "status": status,
             "summary": {
@@ -556,7 +556,7 @@ def _measure_resume_reads(root: Path, count: int, *, sqlite_policy: SqliteIoPoli
     return int(status == "failed")
 
 
-def inspect_history_space(root: Path) -> dict[str, object]:
+def InspectHistorySpace(root: Path) -> dict[str, object]:
     """Count inode ownership without reading database payloads or deleting anything."""
     groups: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     allocated: dict[tuple[int, int], int] = {}
@@ -598,7 +598,7 @@ def inspect_history_space(root: Path) -> dict[str, object]:
     }
 
 
-def inspect_history_sqlite(root: Path, page_sample_count: int = 1, *, sqlite_policy: SqliteIoPolicy) -> _PhysicalSummary:
+def _inspect_history_sqlite(root: Path, page_sample_count: int = 1, *, sqlite_policy: SqliteIoPolicy) -> _PhysicalSummary:
     state = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=sqlite_policy).load_state()
     current_snapshot = state.published_snapshot
     if current_snapshot is None:
@@ -646,7 +646,7 @@ def inspect_history_sqlite(root: Path, page_sample_count: int = 1, *, sqlite_pol
     )
 
 
-def inspect_history_sqlite_performance(
+def InspectHistorySqlitePerformance(
     root: Path,
     page_sample_count: int = 1,
     query_rounds: int = 3,
@@ -661,7 +661,7 @@ def inspect_history_sqlite_performance(
     )
     if calendar_identity is None:
         raise RuntimeError("history SQLite calendar is unavailable")
-    physical = inspect_history_sqlite(root, page_sample_count, sqlite_policy=sqlite_policy)
+    physical = _inspect_history_sqlite(root, page_sample_count, sqlite_policy=sqlite_policy)
     queries, sample = _measure_queries(
         root,
         current_snapshot,

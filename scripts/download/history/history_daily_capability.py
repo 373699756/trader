@@ -15,7 +15,7 @@ from multiprocessing.connection import Connection
 from pathlib import Path
 from typing import Literal
 
-from scripts.core.reporting import emit_report
+from scripts.core.reporting import EmitReport
 
 PROJECT_ROOT = TOOL_ROOT
 
@@ -71,7 +71,7 @@ def _validate(args: argparse.Namespace) -> None:
         raise ValueError("--code must be a six-digit A-share code")
 
 
-def minimum_baostock_duration(
+def MinimumBaoStockDuration(
     security_count: int,
     *,
     query_interval_seconds: float = BAOSTOCK_MIN_QUERY_INTERVAL_SECONDS,
@@ -90,7 +90,7 @@ def minimum_baostock_duration(
     )
 
 
-def probe_baostock(
+def _probe_baostock(
     code: str,
     *,
     days: int,
@@ -216,14 +216,14 @@ def _safe_error(exc: Exception) -> str:
     return type(exc).__name__
 
 
-def build_report(
+def BuildDailyCapabilityReport(
     args: argparse.Namespace,
     *,
     tushare_points: int,
     tushare_enabled: bool,
     baostock: BaoStockProbe,
 ) -> dict[str, object]:
-    estimate = minimum_baostock_duration(args.universe_size)
+    estimate = MinimumBaoStockDuration(args.universe_size)
     tushare_raw = tushare_enabled and tushare_points >= 120
     tushare_adjustment = tushare_enabled and tushare_points >= 2000
     blockers = []
@@ -305,16 +305,16 @@ def Main() -> int:
     try:
         _validate(args)
         settings = LoadRuntimeSettings(Path(args.runtime_config).expanduser().resolve())
-        report = build_report(
+        report = BuildDailyCapabilityReport(
             args,
             tushare_points=settings.market_data.tushare.points,
             tushare_enabled=settings.market_data.tushare.enabled,
-            baostock=probe_baostock(args.code, days=args.days, timeout_seconds=args.timeout_seconds),
+            baostock=_probe_baostock(args.code, days=args.days, timeout_seconds=args.timeout_seconds),
         )
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
         report = {
             "status": "failed",
             "error": type(exc).__name__,
         }
-    emit_report(report)
+    EmitReport(report)
     return 0 if report.get("status") in {"passed", "degraded"} else 1

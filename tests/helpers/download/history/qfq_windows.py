@@ -2,21 +2,20 @@ from __future__ import annotations
 from tests.helpers.shared.configuration import SqlitePolicyFixture
 import hashlib
 import re
-from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta
+from dataclasses import dataclass, field
+from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from tests.helpers.download.qfq import QFQ_CONFIGURATION
+from tests.helpers.download.qfq import DAYS, DailyPriceCell, QFQ_CONFIGURATION
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.application.progress_events import DownloadProgressEvent
 from trader.download.infra.progress_projection import ProjectDownloadProgress
 from trader.download.application.update_qfq import UpdateQfqWindows
 from trader.download.domain.baostock_daily import (
     BaoStockCalendar,
-    BaoStockDailyCell,
-    BaoStockDailySide,
     BaoStockSourceVersions,
 )
+from trader.download.domain.prepared_reference import PreparedReference
 from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_sync import HistorySupplierContext
 from trader.download.domain.price_review import PriceReviewRequestBudget
@@ -29,7 +28,7 @@ from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
 from trader.download.infra.terminal_progress import RenderProgress
 
 
-def _plain_feedback(event: DownloadProgressEvent) -> str:
+def PlainFeedback(event: DownloadProgressEvent) -> str:
     # Existing behavior assertions ignore padding; separate terminal tests check exact cell positions.
     message = ProjectDownloadProgress(event)
     identity = "" if message.task is None else f"{message.task.owner}·{message.task.label} | {message.state} | "
@@ -39,33 +38,7 @@ def _plain_feedback(event: DownloadProgressEvent) -> str:
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 
-DAYS = tuple(date(2025, 1, 1) + timedelta(days=offset) for offset in range(252))
-
-def _cell(code: str, day: date, *, price: float = 10.0) -> BaoStockDailyCell:
-    raw = BaoStockDailySide(
-        code,
-        day,
-        "unadjusted",
-        price,
-        price + 0.2,
-        price - 0.2,
-        price,
-        100000.0,
-        10000000.0,
-        price - 0.01,
-        0.1,
-        1.0,
-        "trading",
-    )
-    qfq = replace(raw, adjustment="qfq", preclose=None, pct_change=None, turnover=None)
-    return BaoStockDailyCell(code, day, "complete", raw, qfq)
-
-
-def _window(code: str = "600001", days: tuple[date, ...] = DAYS, *, price: float = 10.0) -> PublishedHistoryWindow:
-    return PublishedHistoryWindow(code, tuple(ProjectHistoryCell(_cell(code, day, price=price)) for day in days))
-
-
-def _fingerprints(root: Path) -> dict[str, tuple[str, int]]:
+def DatabaseFingerprints(root: Path) -> dict[str, tuple[str, int]]:
     return {
         path.name: (hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns)
         for path in root.iterdir()
@@ -73,7 +46,7 @@ def _fingerprints(root: Path) -> dict[str, tuple[str, int]]:
     }
 
 
-def _reference(codes=("600001",)):
+def QfqReference(codes: tuple[str, ...] = ("600001",)) -> PreparedReference:
     return PreparedFixture(
         datetime.combine(DAYS[-1], datetime.min.time(), tzinfo=SHANGHAI),
         tuple(ListedSecurity(code, "fixture", "main", DAYS[0], None, "fixture") for code in codes),
@@ -104,11 +77,11 @@ class Supplier:
         self.calls.append((security.code, dates))
         if self.fail:
             raise QfqWindowIncompleteError(dates, dates)
-        cells = tuple(_cell(security.code, day, price=11.0 if self.conflict else 10.0) for day in dates)
+        cells = tuple(DailyPriceCell(security.code, day, price=11.0 if self.conflict else 10.0) for day in dates)
         return PublishedHistoryWindow(security.code, tuple(ProjectHistoryCell(cell) for cell in cells))
 
 
-def _updater(tmp_path: Path, supplier: Supplier) -> UpdateQfqWindows:
+def QfqUpdater(tmp_path: Path, supplier: Supplier) -> UpdateQfqWindows:
     return UpdateQfqWindows(
         SQLiteQfqWindowCache((tmp_path) / "daily_window.sqlite3", "v2", sqlite_policy=SqlitePolicyFixture()),
         SQLiteQfqWindowCache((tmp_path) / "daily_window.sqlite3", "v3", sqlite_policy=SqlitePolicyFixture()),
@@ -119,7 +92,7 @@ def _updater(tmp_path: Path, supplier: Supplier) -> UpdateQfqWindows:
     )
 
 
-class _IncompleteSupplier(Supplier):
+class IncompleteSupplier(Supplier):
     def fetch_window(
         self, security: ListedSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudget | None = None
     ) -> PublishedHistoryWindow:

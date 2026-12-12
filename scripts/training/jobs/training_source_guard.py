@@ -16,12 +16,32 @@ if TYPE_CHECKING:
     from trader.training.infra.history.history_training_due import HistoryTrainingDueEvaluation, HistoryTrainingDueQuery
 
 
+def RequireDiagnosticSampleRoot(history: Path, root: Path) -> Path:
+    """Reserve production profile directories and reject links into other data trees."""
+    from trader.infra.settings.data_paths import DataPaths
+    from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
+
+    samples = DataPaths(history.parent.resolve()).samples
+    target = root.resolve()
+    if (
+        history.is_symlink() or root.is_symlink() or samples.resolve() != samples or target == samples
+        or not target.is_relative_to(samples) or target.relative_to(samples).parts[0] in SCORING_PROFILE_IDS
+    ):
+        raise ValueError("v5_quality_requires_a_child_of_configured_samples")
+    return target
+
+
 @contextmanager
-def ReadOnlyTrainingSource(history: Path) -> Iterator[None]:
-    """Reject writable source opens and calculate reminders without persisting them."""
+def ReadOnlyTrainingSource(history: Path, *, sample_root: Path | None = None) -> Iterator[None]:
+    """Protect the source and due state, allowing only creation of a new diagnostic cache."""
     from trader.training.infra.history import history_training_due
 
     source_root = history.resolve().parent
+    new_database: Path | None = None
+    if sample_root is not None:
+        target = RequireDiagnosticSampleRoot(history, sample_root)
+        if not target.exists():
+            new_database = target / "samples.sqlite3"
     original_connect = sqlite3.connect
     original_due = history_training_due.EvaluateHistoryTrainingDue
 
@@ -35,12 +55,14 @@ def ReadOnlyTrainingSource(history: Path) -> Iterator[None]:
         cached_statements: int = 128,
         uri: bool = False,
     ) -> sqlite3.Connection:
+        nonlocal new_database
         document = urlsplit(str(database)) if uri else None
         path = Path(unquote(document.path) if document is not None else database).resolve()
-        if path.is_relative_to(source_root) and (
-            document is None or parse_qs(document.query).get("mode") != ["ro"]
-        ):
-            raise ValueError("training_published_source_requires_read_only_connection")
+        read_only = document is not None and parse_qs(document.query).get("mode") == ["ro"]
+        if path.is_relative_to(source_root) and not read_only:
+            if document is not None or path != new_database or Path(database) != path or path.exists():
+                raise ValueError("training_published_source_requires_read_only_connection")
+            new_database = None
         return original_connect(
             database,
             timeout=timeout,
@@ -64,4 +86,4 @@ def ReadOnlyTrainingSource(history: Path) -> Iterator[None]:
         yield
 
 
-__all__ = ["ReadOnlyTrainingSource"]
+__all__ = ["ReadOnlyTrainingSource", "RequireDiagnosticSampleRoot"]

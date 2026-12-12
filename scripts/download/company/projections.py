@@ -1,10 +1,17 @@
+"""Verify publication evidence and project bounded company recovery reports."""
+
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
+from dataclasses import replace
 
 from scripts.core.contracts import DiagnosticResult
-from scripts.core.projection_values import ProjectMapping
-from scripts.download.company.company_source_qualification import ProjectCompanySourceQualification
+from scripts.core.projection_values import ProjectMapping, SafeNonnegativeInt
+from scripts.download.company.company_source_qualification import (
+    COMPANY_SOURCE_AUDIT_RETRY_REASONS,
+    ProjectCompanySourceQualification,
+)
 
 _CONSUMER_READ_FIELDS = (
     "checked", "http_checked", "stocks", "fields", "facts_equal", "fields_equal",
@@ -17,6 +24,137 @@ _COMPANY_HTTP_FIELDS = (
     "source_payload_sha256_before", "source_payload_sha256_after", "server_stopped", "resources_stopped",
     "budget_exhausted", "failure", "source_admission_verified", "production_enabled", "full_sync_verified", "performance_accepted",
 )
+
+def NormalizePublicationEvidence(
+    result: DiagnosticResult,
+    source: Mapping[str, object],
+    summary: Mapping[str, object],
+) -> DiagnosticResult:
+    if "source_qualification_audit" in summary:
+        audit = summary["source_qualification_audit"]
+        if isinstance(audit, Mapping) and source.get("status") == "failed" and audit.get("stable_source_read") is False:
+            reason = audit.get("failure_reason")
+            if isinstance(reason, str) and reason in COMPANY_SOURCE_AUDIT_RETRY_REASONS:
+                return replace(result, error_code=reason)
+        valid = isinstance(audit, Mapping) and (
+            source.get("status") == "degraded" and audit.get("scope") == "frozen_company_inputs"
+            and all(audit.get(name) is True for name in ("read_only", "stable_source_read"))
+            and all(audit.get(name) is False for name in ("source_admission_verified", "production_adopted"))
+            and all(type(audit.get(name)) is int and audit.get(name) == 0 for name in ("network_requests", "source_data_writes"))
+        )
+        return replace(result, error_code="invalid_company_source_qualification" if not valid else None)
+    if "field_proof_recovery" in summary:
+        recovery = summary["field_proof_recovery"]
+        valid = isinstance(recovery, Mapping) and (
+            source.get("status") in ("passed", "degraded", "failed")
+            and recovery.get("scope") == "exact_published_field_proof_materials"
+            and recovery.get("read_only_source") is True and recovery.get("isolated_copy") is True
+            and type(recovery.get("network_request_count_complete")) is bool
+            and type(recovery.get("source_data_writes")) is int and recovery.get("source_data_writes") == 0
+            and all(recovery.get(name) is False for name in (
+                "production_adopted", "field_correctness_verified", "full_market_verified", "service_http_checked",
+            ))
+            and all(type(recovery.get(name)) is int and 0 <= recovery[name] <= limit for name, limit in (
+                ("planned_objects", 52), ("attempted_objects", 52), ("network_requests", 52),
+                ("exact_text_objects", 52), ("recovered_objects", 52), ("target_fields", 68),
+                ("reproved_fields", 68), ("unreproved_fields", 68),
+            ))
+            and all(isinstance(recovery.get(name), str) and re.fullmatch(r"[0-9a-f]{64}", recovery[name]) is not None
+                    for name in ("source_publication_hash", "field_rule_hash"))
+        )
+        if valid and isinstance(recovery, Mapping):
+            counts = {name: SafeNonnegativeInt(recovery.get(name)) or 0 for name in (
+                "planned_objects", "target_fields", "attempted_objects", "network_requests",
+                "recovered_objects", "exact_text_objects", "reproved_fields", "unreproved_fields",
+            )}
+            valid = (0 < counts["planned_objects"] and 0 < counts["target_fields"]
+                     and counts["attempted_objects"] <= counts["planned_objects"]
+                     and counts["network_requests"] <= counts["attempted_objects"]
+                     and counts["recovered_objects"] <= counts["exact_text_objects"] <= counts["attempted_objects"]
+                     and counts["reproved_fields"] + counts["unreproved_fields"] == counts["target_fields"])
+            if source.get("status") == "passed":
+                valid = valid and (recovery.get("source_unchanged") is True and recovery.get("budget_exhausted") is False
+                                   and recovery.get("network_request_count_complete") is True
+                                   and recovery.get("complete") is True and source.get("findings") == []
+                                   and counts["recovered_objects"] == counts["planned_objects"]
+                                   and counts["unreproved_fields"] == 0)
+        return replace(result, payload=dict(source, status=source.get("status") if valid else "failed"))
+    if "field_proof_audit" in summary:
+        audit = summary["field_proof_audit"]
+        valid = isinstance(audit, Mapping) and (
+            source.get("status") in ("passed", "degraded", "failed")
+            and audit.get("read_only") is True and audit.get("scope") == "current_rules_published_verified_fields"
+            and all(audit.get(name) is False for name in (
+                "production_adopted", "field_correctness_verified", "full_market_verified", "http_checked",
+            ))
+            and all(type(audit.get(name)) is int and audit.get(name) == 0 for name in ("network_requests", "source_data_writes"))
+        )
+        if valid and source.get("status") == "passed" and isinstance(audit, Mapping):
+            count = audit.get("target_fields")
+            valid = (audit.get("complete") is True and audit.get("stable_read") is True
+                     and audit.get("budget_exhausted") is False and source.get("findings") == []
+                     and type(count) is int and count > 0
+                     and all(type(audit.get(key)) is int and audit.get(key) == count for key in ("checked_fields", "reproved_fields"))
+                     and audit.get("current_extraction_hash") == audit.get("extraction_hash")
+                     and type(audit.get("unreproved_fields")) is int and audit.get("unreproved_fields") == 0
+                     and all(isinstance(audit.get(key), str) and re.fullmatch(r"[0-9a-f]{64}", audit[key]) is not None
+                             for key in ("publication_hash", "extraction_hash", "current_extraction_hash", "field_rule_hash")))
+        return replace(result, payload=dict(source, status=source.get("status") if valid else "failed"))
+    if "consumer_audit" in summary:
+        audit = summary["consumer_audit"]
+        http_requested = isinstance(audit, Mapping) and audit.get("scope") == "formal_reader_and_document_http"
+        valid = isinstance(audit, Mapping) and (
+            source.get("status") in ("passed", "degraded", "failed")
+            and audit.get("read_only") is True and audit.get("scope") in ("formal_reader_consistency_only", "formal_reader_and_document_http")
+            and all(audit.get(name) is False for name in (
+                "collection_checked", "recovery_planned", "field_correctness_verified", "full_market_verified",
+            ))
+            and (http_requested or audit.get("http_checked") is False)
+        )
+        if valid and source.get("status") == "passed" and isinstance(audit, Mapping):
+            read = audit.get("consumer_read")
+            valid = (
+                audit.get("complete") is True and audit.get("stable_read") is True
+                and audit.get("budget_exhausted") is False and source.get("findings") == []
+                and all(isinstance(audit.get(key), str) and re.fullmatch(r"[0-9a-f]{64}", audit[key]) is not None
+                        for key in ("publication_hash", "extraction_hash"))
+                and isinstance(audit.get("published_at"), str)
+                and isinstance(read, Mapping) and read.get("http_checked") is False
+                and all(read.get(name) is True for name in (
+                    "checked", "facts_equal", "fields_equal", "publication_equal", "document_links_equal", "consistent",
+                ))
+                and type(read.get("stocks")) is int and 0 < read["stocks"] <= 12000
+                and type(read.get("fields")) is int and read["fields"] >= 0
+                and type(read.get("document_links")) is int and 0 <= read["document_links"] <= 120_000
+            )
+            if valid and http_requested and isinstance(read, Mapping):
+                http = audit.get("http_audit")
+                valid = (
+                    audit.get("http_checked") is True and isinstance(http, Mapping)
+                    and http.get("scope") == "published_company_document_http"
+                    and http.get("expected_publication_hash") == http.get("loaded_identity") == audit.get("publication_hash")
+                    and http.get("codes") == read.get("stocks") and type(http.get("codes")) is int
+                    and http.get("verified_links") == read.get("document_links") and type(http.get("verified_links")) is int
+                    and http["verified_links"] > 0 and type(http.get("http_requests")) is int and http["http_requests"] > 0
+                    and type(http.get("invalid_queries_rejected")) is int and http["invalid_queries_rejected"] == 5
+                    and all(http.get(key) is True for key in ("passed", "complete", "source_unchanged", "server_stopped", "resources_stopped"))
+                    and all(type(http.get(key)) is int and http[key] == 0 for key in (
+                        "handler_file_attempts", "handler_sql_attempts", "handler_network_attempts", "external_network_attempts", "business_write_attempts",
+                    ))
+                    and all(http.get(key) is False for key in (
+                        "budget_exhausted", "source_admission_verified", "production_enabled", "full_sync_verified", "performance_accepted",
+                    ))
+                    and http.get("failure") is None and isinstance(http.get("links_digest"), str)
+                    and re.fullmatch(r"[0-9a-f]{64}", http["links_digest"]) is not None
+                    and isinstance(http.get("source_payload_sha256_before"), list)
+                    and len(http["source_payload_sha256_before"]) == 3
+                    and all(item is None or isinstance(item, str) and re.fullmatch(r"[0-9a-f]{64}", item) is not None
+                            for item in http["source_payload_sha256_before"])
+                    and http.get("source_payload_sha256_before") == http.get("source_payload_sha256_after")
+                )
+        return replace(result, payload=dict(source, status=source.get("status") if valid else "failed"))
+    return result
+
 
 def ProjectCompanyRiskComparisonDetails(value: object) -> dict[str, object]:
     comparison = ProjectMapping(value)

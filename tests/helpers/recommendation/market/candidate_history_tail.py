@@ -24,7 +24,7 @@ CALENDAR = tuple(
 )
 
 
-def _cell(code: str, day: date) -> BaoStockDailyCell:
+def BuildHistoryCell(code: str, day: date) -> BaoStockDailyCell:
     price = 10.0 + (day - date(2025, 1, 1)).days / 1000
     raw = BaoStockDailySide(
         code,
@@ -81,10 +81,10 @@ class HistoryInput:
 
     @staticmethod
     def window(code: str, dates: tuple[date, ...]) -> PublishedHistoryWindow:
-        return PublishedHistoryWindow(code, tuple(ProjectHistoryCell(_cell(code, day)) for day in dates))
+        return PublishedHistoryWindow(code, tuple(ProjectHistoryCell(BuildHistoryCell(code, day)) for day in dates))
 
 
-def _cache(sessions=61, gap=0):
+def BuildCandidateHistoryCache(sessions=61, gap=0):
     published = HistoryInput(sessions, gap, ("600001",))
     history = PublishedHistoryCache(
         ReadPublishedHistoryUseCase(published), lookback_sessions=sessions,

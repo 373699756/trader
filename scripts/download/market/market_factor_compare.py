@@ -79,8 +79,8 @@ from scripts.download.market.market_factor_inputs import LoadFactorInputs
 from scripts.download.market.market_factor_inputs import ReadReferences
 from scripts.download.market.market_factor_routes import RoutePlan
 from scripts.download.market.market_factor_routes import RoutePlans
-from scripts.core.reporting import emit_report
-from scripts.core.reporting import summarize_latency_ms
+from scripts.core.reporting import EmitReport
+from scripts.core.reporting import SummarizeLatencyMs
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _SOURCES = ("tencent", "eastmoney", "sina", "cninfo")
@@ -429,11 +429,11 @@ def Summarize(samples: list[dict[str, object]]) -> list[dict[str, object]]:
             "deadline_exceeded_rounds": sum(row.get("deadline_exceeded") is True for row in rows),
             "raw_quote_complete_rounds": sum(row.get("raw_quote_complete") is True for row in rows),
             "factor_complete_rounds": sum(row.get("factor_complete") is True for row in rows),
-            "complete_input_timings_ms": summarize_latency_ms(
+            "complete_input_timings_ms": SummarizeLatencyMs(
                 [float(str(row["input_seal_ms"])) for row in rows if row.get("input_qualified") is True]
             ),
             "timings_ms": {
-                name: summarize_latency_ms([float(str(row[name])) for row in rows if name in row])
+                name: SummarizeLatencyMs([float(str(row[name])) for row in rows if name in row])
                 for name in (
                     "acquisition_ms",
                     "merge_ms",
@@ -507,14 +507,14 @@ def SummarizeSources(acquisitions: Sequence[Mapping[str, object]]) -> list[dict[
                 "successful_rounds": len(successful),
                 "failed_rounds": len(attempts) - len(successful),
                 "errors": dict(Counter(str(item["error"]) for item in attempts if item.get("error") is not None)),
-                "request_timings_ms": summarize_latency_ms(
+                "request_timings_ms": SummarizeLatencyMs(
                     [float(str(item["elapsed_ms"])) for item in attempts if "elapsed_ms" in item]
                 ),
-                "returned_rows": summarize_latency_ms([float(str(audit.get("returned", 0))) for audit in audits]),
-                "physical_rows": summarize_latency_ms(
+                "returned_rows": SummarizeLatencyMs([float(str(audit.get("returned", 0))) for audit in audits]),
+                "physical_rows": SummarizeLatencyMs(
                     [float(str(item.get("physical_rows", 0))) for item in successful]
                 ),
-                "source_time_span_seconds": summarize_latency_ms(
+                "source_time_span_seconds": SummarizeLatencyMs(
                     [
                         float(str(audit["source_time_span_seconds"]))
                         for audit in audits
@@ -578,7 +578,7 @@ def SummarizeRoutes(samples: Sequence[Mapping[str, object]], profile: str) -> li
                 ),
                 "complete_scoring_input_rounds": sum(row.get("input_qualified") is True for row in measured),
                 "continuous_trading_rounds": sum(row.get("market_session") == "continuous_trading" for row in measured),
-                "complete_scoring_input_timings_ms": summarize_latency_ms(
+                "complete_scoring_input_timings_ms": SummarizeLatencyMs(
                     [float(str(row["input_seal_ms"])) for row in measured if row.get("input_qualified") is True]
                 ),
                 "model_industry_rows_best": model_industry_rows_best,
@@ -587,7 +587,7 @@ def SummarizeRoutes(samples: Sequence[Mapping[str, object]], profile: str) -> li
                 ),
                 "fields": fields,
                 "timings_ms": {
-                    name: summarize_latency_ms([float(str(row[name])) for row in measured if name in row])
+                    name: SummarizeLatencyMs([float(str(row[name])) for row in measured if name in row])
                     for name in (
                         "acquisition_ms",
                         "merge_ms",
@@ -598,7 +598,7 @@ def SummarizeRoutes(samples: Sequence[Mapping[str, object]], profile: str) -> li
                         "total_ms",
                     )
                 },
-                "source_time_span_seconds": summarize_latency_ms(
+                "source_time_span_seconds": SummarizeLatencyMs(
                     [
                         float(str(audit["source_time_span_seconds"]))
                         for audit in audits
@@ -1241,5 +1241,5 @@ def Main() -> int:
     finally:
         os.dup2(result_descriptor, 1)
         os.close(result_descriptor)
-    emit_report(report)
+    EmitReport(report)
     return int(report["status"] == "failed")

@@ -15,10 +15,10 @@ _PROFILE_DIRECTORY_OWNERS = frozenset(
         "src/trader/training/infra/d25",
         "src/trader/training/domain",
         "src/trader/training/entrypoints",
-        "tests/training/unit/profiles",
+        "tests/training/profiles/unit",
         "tests/helpers/training/profiles",
-        "tests/recommendation/unit/scoring",
-        "tests/recommendation/unit/runtime",
+        "tests/recommendation/scoring/unit",
+        "tests/recommendation/runtime/unit",
     }
 )
 

@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import date, timedelta
+from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.download.company import company_evidence as fixtures
 from tests.helpers.download.company_resources import CompanyDocumentFilesFixture, SQLiteCompanyEvidenceReaderFixture, SQLiteCompanyFactsIndexFixture
 from trader.download.domain.company_event_extraction import ExtractCompanyEvents
@@ -22,13 +23,13 @@ _PLAN = "本公司控股股东拟减持股份，占公司总股本的比例为2%
 _PLAN_WITHOUT_RATIO = "本公司控股股东拟减持股份，减持期间为2026年10月19日至2026年11月19日。" + _DETAIL
 
 
-def _put(index, item, body):
+def CommitCompanyDocument(index, item, body):
     partition = DisclosurePartition("sse", item.published_at.date(), item.published_at.date())
     index.commit_page(partition, DisclosurePage((item,), 1, False), NOW)
-    assert index.commit_document(item, fixtures._extraction(body), NOW)
+    assert index.commit_document(item, fixtures.DocumentExtraction(body), NOW)
 
 
-def _facts(index):
+def ReadCompanyFacts(index):
     return SQLiteCompanyEvidenceReaderFixture(index.facts_path).read(("600001",))[0]
 
 
@@ -39,14 +40,14 @@ def _state(index):
         ))
 
 
-def _legacy_reduction(tmp_path, body=_PLAN):
+def SeedReductionReceipt(tmp_path, body=_PLAN):
     """Construct an old valid receipt and missing-field fact without using the new parser."""
-    index = fixtures._index(tmp_path)
-    item = fixtures._disclosure("original-plan", "控股股东减持计划公告")
+    index = fixtures.BuildCompanyEvidence(tmp_path)
+    item = fixtures.DisclosureFixture("original-plan", "控股股东减持计划公告")
     partition = DisclosurePartition("sse", item.published_at.date(), item.published_at.date())
     index.commit_page(partition, DisclosurePage((item,), 1, False), NOW)
     index.publish(item.codes, NOW)
-    facts = _facts(index)
+    facts = ReadCompanyFacts(index)
     event = CompanyRiskEvent(
         "legacy-reduction",
         CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION,
@@ -69,7 +70,7 @@ def _legacy_reduction(tmp_path, body=_PLAN):
         review_reasons=tuple(review for review in facts.review_reasons if review.evidence_id != item.identity),
     )
     formal_index = SQLiteCompanyFactsIndexFixture(index.facts_path)
-    extraction = fixtures._extraction(body)
+    extraction = fixtures.DocumentExtraction(body)
     with SqliteSession(index.facts_path) as formal:
         parent = ReadCompanyPublicationIdentity(formal)
     formal_index.publish(
@@ -88,22 +89,22 @@ def _legacy_reduction(tmp_path, body=_PLAN):
             "INSERT INTO document_publications SELECT id,?,?,?,? FROM disclosures WHERE source=? AND source_key=?",
             (item.codes[0], item.digest, formal_index.extraction_hash, NOW.isoformat(), item.source, item.identity),
         )
-    assert _facts(index).risk_events[0].reduction_plan.planned_ratio_pct is None
+    assert ReadCompanyFacts(index).risk_events[0].reduction_plan.planned_ratio_pct is None
     assert _state(index) == ()
     assert not tuple((tmp_path / "text").rglob("*.gz"))
     return index, item
 
 
-def _legacy_repurchase(tmp_path, body):
-    index = fixtures._index(tmp_path)
-    item = fixtures._disclosure("purpose-plan", "关于回购股份的公告")
+def SeedRepurchaseReceipt(tmp_path, body):
+    index = fixtures.BuildCompanyEvidence(tmp_path)
+    item = fixtures.DisclosureFixture("purpose-plan", "关于回购股份的公告")
     index.commit_page(
         DisclosurePartition("sse", NOW.date(), NOW.date()), DisclosurePage((item,), 1, False), NOW,
     )
     index.publish(item.codes, NOW)
-    facts = _facts(index)
-    extraction = fixtures._extraction(body)
-    parsed = ExtractCompanyEvents((CompanyDocument(item, extraction.text, True),), NOW, fixtures.CompanyEventPolicy())
+    facts = ReadCompanyFacts(index)
+    extraction = fixtures.DocumentExtraction(body)
+    parsed = ExtractCompanyEvents((CompanyDocument(item, extraction.text, True),), NOW, CompanyEventPolicyFixture())
     event = replace(
         parsed.positives[0], measurements=replace(parsed.positives[0].measurements, purpose=RepurchasePurpose.UNKNOWN),
         positive_level=0, level_milestones=(), not_eligible_reason="implementation_or_measurement_unverified",
@@ -141,7 +142,7 @@ def _legacy_repurchase(tmp_path, body):
 
 
 def _publish_latest_ratio(index, item, *, different_event=False):
-    prior = _facts(index)
+    prior = ReadCompanyFacts(index)
     event = prior.risk_events[0]
     latest = replace(
         event, event_id="independent-reduction" if different_event else event.event_id,
@@ -162,8 +163,8 @@ def _legacy_repurchase_template(tmp_path):
         "回购用途□减少注册资本□用于员工持股计划或股权激励√用于转换公司可转债"
         "□为维护公司价值及股东权益。" + _DETAIL
     )
-    index, item = _legacy_repurchase(tmp_path, body)
-    facts = _facts(index)
+    index, item = SeedRepurchaseReceipt(tmp_path, body)
+    facts = ReadCompanyFacts(index)
     current = facts.positive_events[0]
     old = replace(
         current, status=CompanyPositiveStatus.PLANNED,
@@ -177,8 +178,8 @@ def _legacy_repurchase_template(tmp_path):
 
 
 def _legacy_holder_table(tmp_path, title="关于回购股份事项前十大股东持股情况的公告"):
-    index = fixtures._index(tmp_path)
-    item = fixtures._disclosure("holder-table", title)
+    index = fixtures.BuildCompanyEvidence(tmp_path)
+    item = fixtures.DisclosureFixture("holder-table", title)
     body = (item.title + "。本公司董事会保证本次披露真实。公司董事会已审议通过回购股份议案，"
             "现公布决议前一交易日的前十大股东持股情况。" + _DETAIL)
     index.commit_page(DisclosurePartition("sse", item.published_at.date(), item.published_at.date()),
@@ -186,15 +187,15 @@ def _legacy_holder_table(tmp_path, title="关于回购股份事项前十大股�
     index.publish(item.codes, NOW)
     index.commit_page(DisclosurePartition("sse", item.published_at.date(), item.published_at.date()),
                       DisclosurePage((item,), 1, False), NOW)
-    assert index.commit_document(item, fixtures._extraction(body), NOW)
+    assert index.commit_document(item, fixtures.DocumentExtraction(body), NOW)
     legacy = ExtractCompanyEvents((CompanyDocument(replace(item, title="关于回购股份的公告"), "本公司拟回购股份。", True),),
-                                  NOW, fixtures.CompanyEventPolicy()).positives[0]
+                                  NOW, CompanyEventPolicyFixture()).positives[0]
     with SqliteSession(index.facts_path) as formal:
         parent = ReadCompanyPublicationIdentity(formal)
     with SqliteSession(index.path) as collected:
         digest = collected.run("SELECT body_hash FROM disclosures WHERE source_key=?", (item.identity,)).require_one()[0]
     SQLiteCompanyFactsIndexFixture(index.facts_path).publish(
-        (replace(_facts(index), positive_events=(legacy,), review_reasons=(
+        (replace(ReadCompanyFacts(index), positive_events=(legacy,), review_reasons=(
             CompanyReviewReason("positive", "implementation_or_measurement_unverified", item.identity, NOW, "旧空占位"),
         )),), {item.identity: item.source}, parent, NOW,
         receipts=(CompanyInputReceipt(item.source, item.identity, item.codes[0], item.digest,

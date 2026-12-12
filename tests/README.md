@@ -1,6 +1,6 @@
 # 测试组织与运行
 
-测试按 `tests/<业务或边界>/<测试类型>/<功能>/test_*.py` 组织。功能层只在文件较多时继续拆分，不机械复制源码目录。
+测试按 `tests/<业务或边界>/<功能>/<测试类型>/test_*.py` 组织。一个功能下的业务用例和诊断工具用例可以一起运行。需要细分时在测试类型下继续按职责分目录。
 
 | 目录 | 覆盖职责 | 业务标记 |
 | --- | --- | --- |
@@ -12,7 +12,7 @@
 | `system/` | 组合根、跨业务合同、集成及全仓约束 | `crosscut` |
 | `tooling/` | 工程工具与统一工具入口 | `crosscut` |
 
-第二层目录为 `unit`、`component`、`contract`、`integration`、`performance` 或 `js`，对应同名测试标记。根 `conftest.py` 从目录推导业务和类型；未知目录直接报错，不维护单文件归属名单。
+第三层目录为 `unit`、`component`、`contract`、`integration`、`performance` 或 `js`，对应同名测试标记。根 `conftest.py` 从目录推导业务和类型，拒绝未知业务、缺少功能层或类型不明的路径。看板的 Node 驱动同时属于 `js` 和 `contract`，缺少 Node 时跳过。
 
 ## 共享代码和夹具
 
@@ -44,6 +44,8 @@ make test-full
 
 ```bash
 .venv/bin/python3 -m pytest tests/download --durations=20
+.venv/bin/python3 -m pytest tests/download/company
+.venv/bin/python3 -m pytest tests/web/dashboard -m js
 .venv/bin/python3 -m pytest tests/recommendation -m "not slow" --collect-only
 ```
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 from dataclasses import replace
 from datetime import date, timedelta
-from tests.helpers.training.research.application.historical_ports import TRADE_DATE, _bundle, _summary
+from tests.helpers.training.research.application.historical_ports import TRADE_DATE, BuildHistoricalBundle, BuildHistoricalSummary
 from trader.recommendation.domain.market.data_plane import MarketDataPlaneSnapshot
 from trader.training.application.historical_extraction_models import (
     HistoricalDaySummary,
@@ -11,9 +11,9 @@ from trader.training.application.historical_extraction_models import (
 from trader.training.domain.evaluation.historical import ResearchDataLineage
 
 
-class _Port:
+class HistoricalExtractionPort:
     def __init__(self, summary: HistoricalDaySummary | None = None) -> None:
-        self._summary = summary or _summary()
+        self._summary = summary or BuildHistoricalSummary()
 
     def snapshot(self) -> MarketDataPlaneSnapshot:
         return MarketDataPlaneSnapshot(None, None, None, None)
@@ -25,10 +25,10 @@ class _Port:
         return self._summary
 
     def load_full_fields(self, trade_date: date, codes: tuple[str, ...]) -> HistoricalFullFieldBundle:
-        return _bundle(codes)
+        return BuildHistoricalBundle(codes)
 
 
-class _Evaluator:
+class HistoricalEvaluator:
     def __init__(self, score: float = 60.0) -> None:
         self._score = score
 
@@ -51,7 +51,7 @@ class _Evaluator:
         )
 
 
-class _CoverageOnlyPort(_Port):
+class CoverageOnlyPort(HistoricalExtractionPort):
     def __init__(self) -> None:
         super().__init__()
         self.requested: list[date] = []
@@ -64,7 +64,7 @@ class _CoverageOnlyPort(_Port):
         raise LookupError("fixture has no historical point-in-time epoch")
 
 
-class _WindowPort(_Port):
+class HistoricalWindowPort(HistoricalExtractionPort):
     def __init__(self, failed: set[date] | None = None) -> None:
         super().__init__()
         self.failed = failed or set()
@@ -77,10 +77,10 @@ class _WindowPort(_Port):
         self.requested.append(trade_date)
         if trade_date in self.failed:
             raise LookupError("missing point-in-time fixture")
-        return _shift_summary(_summary(), trade_date)
+        return _shift_summary(BuildHistoricalSummary(), trade_date)
 
     def load_full_fields(self, trade_date: date, codes: tuple[str, ...]) -> HistoricalFullFieldBundle:
-        return _shift_bundle(_bundle(codes), trade_date)
+        return _shift_bundle(BuildHistoricalBundle(codes), trade_date)
 
 
 def _shift_summary(summary: HistoricalDaySummary, trade_date: date) -> HistoricalDaySummary:

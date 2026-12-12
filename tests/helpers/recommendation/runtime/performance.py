@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 
-def _baseline_identity():
+def BuildBaselineIdentity():
     return {
         "config_version": "config",
         "scoring_profile": "v3",

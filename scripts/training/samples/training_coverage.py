@@ -18,7 +18,7 @@ from trader.infra.sqlite_connection import SqliteConnection, SqliteConnectionOpt
 from trader.training.domain.label_benchmark import TRAINING_LABEL_BENCHMARK_CONTRACT
 from trader.training.infra.history.history_training_input import SQLiteHistoryTrainingInputSnapshot
 
-from scripts.core.reporting import emit_report
+from scripts.core.reporting import EmitReport
 
 
 def _audit(path: Path, *, sqlite_policy: SqliteIoPolicy) -> dict[str, object]:
@@ -144,7 +144,7 @@ def Main() -> int:
     sqlite_policy = BuildSqlitePolicy(LoadRuntimeSettings(args.config))
     paths = LoadRuntimeSettings(args.config).data_paths
     if args.signal_date is not None:
-        emit_report(
+        EmitReport(
             {
                 "status": "degraded",
                 "summary": _trace_labels(
@@ -160,7 +160,7 @@ def Main() -> int:
         path = paths.samples / profile / "samples.sqlite3"
         if path.is_file():
             profiles.append({"profile": profile, **_audit(path, sqlite_policy=sqlite_policy)})
-    emit_report(
+    EmitReport(
         {
             "status": "degraded" if not profiles or any(item["missing"] for item in profiles) else "passed",
             "summary": {"profiles": profiles, "source_data_writes": 0},

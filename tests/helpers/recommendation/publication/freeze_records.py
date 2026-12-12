@@ -1,16 +1,16 @@
 from __future__ import annotations
-from tests.helpers.recommendation.publication.freeze_identity import NOW, freeze
+from tests.helpers.recommendation.publication.freeze_identity import NOW, BuildScoredFreeze
 from trader.infra.cache import BoundedLruCache
 from trader.infra.cache_contracts import CacheDatasetPolicy, CacheGroupPolicy, CachePolicy
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord
 from trader.recommendation.domain.publication.models import Strategy
 
 
-def record(strategy: Strategy = Strategy.TOMORROW, *, sequence: int = 1) -> CommittedFreezeRecord:
-    return CommittedFreezeRecord(freeze(strategy, sequence=sequence), NOW, "scheduled")
+def BuildCommittedRecord(strategy: Strategy = Strategy.TOMORROW, *, sequence: int = 1) -> CommittedFreezeRecord:
+    return CommittedFreezeRecord(BuildScoredFreeze(strategy, sequence=sequence), NOW, "scheduled")
 
 
-def _read_cache(*, capacity: int = 72, group_bytes: int = 1_000_000) -> BoundedLruCache[object]:
+def BuildFreezeReadCache(*, capacity: int = 72, group_bytes: int = 1_000_000) -> BoundedLruCache[object]:
     policy = CachePolicy(
         datasets={
             dataset: CacheDatasetPolicy(

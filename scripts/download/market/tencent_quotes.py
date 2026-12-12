@@ -13,8 +13,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from scripts.core.reporting import emit_report
-from scripts.core.reporting import summarize_latency_ms
+from scripts.core.reporting import EmitReport
+from scripts.core.reporting import SummarizeLatencyMs
 
 PROJECT_ROOT = TOOL_ROOT
 
@@ -38,7 +38,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _latency_summary(values: list[float]) -> dict[str, float | int | None]:
-    return summarize_latency_ms(values)
+    return SummarizeLatencyMs(values)
 
 
 def _validate(args: argparse.Namespace) -> tuple[str, ...]:
@@ -173,7 +173,7 @@ def Main() -> int:
             "status": "failed",
             "error": type(exc).__name__,
         }
-        emit_report(report)
+        EmitReport(report)
         return 1
-    emit_report(report)
+    EmitReport(report)
     return 0

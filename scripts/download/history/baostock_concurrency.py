@@ -26,7 +26,7 @@ from multiprocessing.connection import Connection
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from scripts.core.reporting import emit_report
+from scripts.core.reporting import EmitReport
 
 PROJECT_ROOT = TOOL_ROOT
 
@@ -647,7 +647,7 @@ def _summary(mode: Mode, size: int, results: Iterable[CodeResult], elapsed_ms: f
     }
 
 
-def run(
+def _run(
     codes: tuple[str, ...], sizes: tuple[int, ...], *, days: int, timeout_seconds: float, interval_seconds: float
 ) -> dict[str, object]:
     experiments: list[dict[str, object]] = []
@@ -670,7 +670,7 @@ def run(
     }
 
 
-def run_serial_intervals(
+def RunSerialIntervals(
     codes: tuple[str, ...],
     sizes: tuple[int, ...],
     *,
@@ -727,7 +727,7 @@ def Main() -> int:
         if args.discover:
             codes = _discover_codes(max(args.sizes))
         if args.serial_only:
-            report = run_serial_intervals(
+            report = RunSerialIntervals(
                 codes,
                 tuple(args.sizes),
                 days=args.days,
@@ -737,7 +737,7 @@ def Main() -> int:
                 production=args.production,
             )
         else:
-            report = run(
+            report = _run(
                 codes,
                 tuple(args.sizes),
                 days=args.days,
@@ -750,5 +750,5 @@ def Main() -> int:
             "production_eligible": False,
             "error": _error_code(exc),
         }
-    emit_report(report)
+    EmitReport(report)
     return 0 if report["status"] == "passed" else 1

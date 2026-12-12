@@ -2,7 +2,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
-from tests.helpers.recommendation.epoch_helpers import candidate_field_values, coverage, daily_field_values, market_field_values
+from tests.helpers.recommendation.epoch_helpers import CandidateFieldValues, BuildFieldCoverage, DailyFieldValues, MarketFieldValues
 from trader.recommendation.domain.market.data_plane import MarketDataPlaneSnapshot
 from trader.recommendation.domain.market.epochs import CandidateFeatureRow, CandidateQuoteEpoch, DailyFeaturePack, DailyFeatureRow, MarketEpoch
 from trader.recommendation.domain.market.models import Board, LiveQuote, MarketQuote
@@ -13,7 +13,7 @@ SHANGHAI = ZoneInfo("Asia/Shanghai")
 NOW = datetime(2026, 7, 28, 14, 40, tzinfo=SHANGHAI)
 
 
-class _Reader:
+class SelectionSnapshotReader:
     def __init__(self, snapshot: MarketDataPlaneSnapshot) -> None:
         self._snapshot = snapshot
 
@@ -50,7 +50,7 @@ def _quote() -> MarketQuote:
     )
 
 
-def _data_snapshot() -> MarketDataPlaneSnapshot:
+def BuildSelectionSnapshot() -> MarketDataPlaneSnapshot:
     values = {
         "amount_median_20d": 80_000_000.0,
         "trend_score": 70.0,
@@ -92,11 +92,11 @@ def _data_snapshot() -> MarketDataPlaneSnapshot:
                 data_as_of=date(2026, 7, 27),
                 security_master_version="master-initial",
                 history_version="history-current",
-                field_values=daily_field_values(values, source_time=NOW - timedelta(days=1), received_time=NOW),
+                field_values=DailyFieldValues(values, source_time=NOW - timedelta(days=1), received_time=NOW),
             ),
         ),
         source_versions={"history": "history-1"},
-        coverage=coverage(("600001",)),
+        coverage=BuildFieldCoverage(("600001",)),
     )
     market_quote = _quote()
     market = MarketEpoch(
@@ -108,7 +108,7 @@ def _data_snapshot() -> MarketDataPlaneSnapshot:
         daily_feature_pack_version=daily.version,
         quotes=(market_quote,),
         source_versions={"eastmoney": "market-1"},
-        field_values={market_quote.code: market_field_values(market_quote)},
+        field_values={market_quote.code: MarketFieldValues(market_quote)},
         market_regime="risk_on",
     )
     live_quote = LiveQuote(
@@ -136,12 +136,12 @@ def _data_snapshot() -> MarketDataPlaneSnapshot:
         config_version="runtime-current",
         market_epoch_version=market.version,
         quotes=(live_quote,),
-        field_values={live_quote.code: candidate_field_values(live_quote)},
+        field_values={live_quote.code: CandidateFieldValues(live_quote)},
         feature_rows=(
             CandidateFeatureRow(
                 code="600001",
                 values=candidate_values,
-                field_values=daily_field_values(candidate_values, source_time=NOW, received_time=NOW),
+                field_values=DailyFieldValues(candidate_values, source_time=NOW, received_time=NOW),
             ),
         ),
         source_versions={"tencent": "candidate-1"},
@@ -149,7 +149,7 @@ def _data_snapshot() -> MarketDataPlaneSnapshot:
     return MarketDataPlaneSnapshot(daily, market, candidate, None)
 
 
-def _policy(recommendation_policy):
+def BuildSelectionPolicy(recommendation_policy):
 
     local = {
         "tail_structure": 0.2,

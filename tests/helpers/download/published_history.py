@@ -30,7 +30,7 @@ from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_prices import HistoryPricePartition
 
 
-def publish_history_fixture(
+def PublishHistoryFixture(
     root: Path,
     context: HistorySupplierContext,
     cells: tuple[BaoStockDailyCell, ...],

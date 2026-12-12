@@ -6,9 +6,9 @@ from trader.download.domain.company_evidence import DisclosurePage, DisclosurePa
 NOW = fixtures.NOW
 
 
-def _seed(index, count=4):
+def SeedCompanyDisclosures(index, count=4):
     partition = DisclosurePartition("sse", NOW.date(), NOW.date())
     index.register_partition(partition, NOW)
-    items = tuple(fixtures._disclosure(str(i), "关于收到立案告知书的公告") for i in range(count))
+    items = tuple(fixtures.DisclosureFixture(str(i), "关于收到立案告知书的公告") for i in range(count))
     index.commit_page(partition, DisclosurePage(items, count, False), NOW)
     return items

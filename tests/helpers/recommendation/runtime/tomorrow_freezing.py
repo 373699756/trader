@@ -23,17 +23,17 @@ PROJECT_ROOT = Path(__file__).resolve().parents[4]
 
 
 @dataclass
-class _Clock:
+class TomorrowFreezeClock:
     value: datetime
 
     def now(self) -> datetime:
         return self.value
 
 
-def _coordinator(
+def BuildFreezeCoordinator(
     index: UnifiedFreezeIndex,
     records: SQLiteFreezeRecords,
-    clock: _Clock,
+    clock: TomorrowFreezeClock,
     strategy: Strategy = Strategy.TOMORROW,
 ) -> ScoredFreezeCoordinator:
     return ScoredFreezeCoordinator(
@@ -45,22 +45,22 @@ def _coordinator(
     )
 
 
-def _at(hour: int, minute: int, second: int = 0) -> datetime:
+def TomorrowFreezeTime(hour: int, minute: int, second: int = 0) -> datetime:
     return datetime(2026, 8, 11, hour, minute, second, tzinfo=SHANGHAI)
 
 
-def _publish(index: UnifiedFreezeIndex, value: ScoredFreeze) -> None:
+def PublishFreeze(index: UnifiedFreezeIndex, value: ScoredFreeze) -> None:
     assert index.publish(value, expected_version=None).accepted
 
 
-def _assert_formal_current_and_history(
+def AssertFormalCurrentAndHistory(
     index: UnifiedFreezeIndex,
     records: SQLiteFreezeRecords,
-    clock: _Clock,
+    clock: TomorrowFreezeClock,
     record: CommittedFreezeRecord,
 ) -> None:
     queries = UnifiedFreezeQueries(index, UnifiedFreezeDraftIndex(), records, clock)
-    for at in (_at(15, 0), _at(15, 0, 1), _at(15, 5)):
+    for at in (TomorrowFreezeTime(15, 0), TomorrowFreezeTime(15, 0, 1), TomorrowFreezeTime(15, 5)):
         if at < clock.value:
             continue
         clock.value = at

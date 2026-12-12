@@ -40,7 +40,7 @@ class _ProductionPredictor:
         return tuple(ModelPrediction(item.code, 0.01 + index / 1000.0) for index, item in enumerate(inputs))
 
 
-class _RecordingProductionPredictor(_ProductionPredictor):
+class RecordingProductionPredictor(_ProductionPredictor):
     def __init__(self) -> None:
         self.codes: tuple[str, ...] = ()
 
@@ -49,17 +49,17 @@ class _RecordingProductionPredictor(_ProductionPredictor):
         return super().predict(inputs)
 
 
-class _NonPositiveProductionPredictor(_ProductionPredictor):
+class NonPositiveProductionPredictor(_ProductionPredictor):
     def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
         return tuple(ModelPrediction(item.code, 0.001 + (index % 3) * 0.0001) for index, item in enumerate(inputs))
 
 
-class _IndustryProductionPredictor(_ProductionPredictor):
+class IndustryProductionPredictor(_ProductionPredictor):
     exposure_contract = TRAINED_HEAD_EXPOSURE_CONTRACT
     industry_ids = ("capco:J66货币金融服务",)
 
 
-def _router(predictor: object) -> ModelScoringRouter:
+def BuildModelRouter(predictor: object) -> ModelScoringRouter:
     service = BuildUtilityScorer(
         profile_for(predictor),
         Strategy.TOMORROW,

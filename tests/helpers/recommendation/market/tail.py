@@ -13,7 +13,7 @@ POLICY = TailSignalPolicy(
 )
 
 
-def _minute_bars(*, latest_price: float = 10.2, tail_volume: float = 150.0) -> tuple[MinuteBar, ...]:
+def BuildMinuteBars(*, latest_price: float = 10.2, tail_volume: float = 150.0) -> tuple[MinuteBar, ...]:
     start = datetime(2026, 7, 16, 9, 31, tzinfo=SHANGHAI)
     return tuple(
         MinuteBar(

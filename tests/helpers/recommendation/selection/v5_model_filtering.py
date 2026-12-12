@@ -1,10 +1,10 @@
 """V5 consumes sequences while retaining the production prediction/cost contract."""
 
-from tests.helpers.recommendation.scoring.tomorrow_production_model import _Predictor
+from tests.helpers.recommendation.scoring.tomorrow_production_model import TomorrowModelPredictor
 from trader.recommendation.application.ports.loaded_profile import ModelPrediction
 
 
-class _SequencePredictor(_Predictor):
+class SequencePredictor(TomorrowModelPredictor):
     profile_id = "v5"
     model_id = "v5_industry_tcn"
     predicted = 0.02

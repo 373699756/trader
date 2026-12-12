@@ -24,7 +24,7 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.policy_settings import BuildRecommendationPolicy
 
 
-def _features(factory) -> tuple[FeatureSnapshot, ...]:
+def BuildRecommendationFeatures(factory) -> tuple[FeatureSnapshot, ...]:
     return tuple(
         _verified_feature(factory(f"{prefix}{index:03d}", EVALUATED_AT - timedelta(seconds=10)))
         for prefix in ("600", "300", "688")
@@ -39,7 +39,7 @@ SOURCE_ROOT = PROJECT_ROOT / "src" / "trader"
 SHANGHAI = EVALUATED_AT.tzinfo
 
 
-class _RecordingCandidateFiltering(CandidateFilteringPort):
+class RecordingCandidateFiltering(CandidateFilteringPort):
     def __init__(self, delegate: CandidateFilteringService) -> None:
         self._delegate = delegate
         self.plan_calls = 0
@@ -58,7 +58,7 @@ class _RecordingCandidateFiltering(CandidateFilteringPort):
         return self._delegate.refresh(*args, **kwargs)
 
 
-class _RecordingLocalScoring(LocalScoringPort):
+class RecordingLocalScoring(LocalScoringPort):
     def __init__(self, delegate: LocalScoringService) -> None:
         self._delegate = delegate
         self.calls = 0
@@ -68,7 +68,7 @@ class _RecordingLocalScoring(LocalScoringPort):
         return self._delegate.score(*args, **kwargs)
 
 
-class _RecordingFeatureCalculation(FeatureCalculationPort):
+class RecordingFeatureCalculation(FeatureCalculationPort):
     def __init__(self) -> None:
         self.calls = 0
 
@@ -77,15 +77,7 @@ class _RecordingFeatureCalculation(FeatureCalculationPort):
         return AssembleScoredFeatures(snapshot)
 
 
-class _Reader:
-    def __init__(self, snapshot: MarketDataPlaneSnapshot) -> None:
-        self._snapshot = snapshot
-
-    def snapshot(self) -> MarketDataPlaneSnapshot:
-        return self._snapshot
-
-
-class _RecordingRiskControl:
+class RecordingRiskControl:
     def __init__(self) -> None:
         self.calls = 0
 
@@ -97,7 +89,7 @@ class _RecordingRiskControl:
         return DownsideAssessment("pass", (), 1.0, 0.0, -1.0, "fixture")
 
 
-class _RecordingRankingSelection(RankingSelectionPort):
+class RecordingRankingSelection(RankingSelectionPort):
     def __init__(self, delegate: RankingSelectionService) -> None:
         self._delegate = delegate
         self.calls = 0
@@ -107,7 +99,7 @@ class _RecordingRankingSelection(RankingSelectionPort):
         return self._delegate.select(*args, **kwargs)
 
 
-class _RecordingModelCapability:
+class RecordingModelCapability:
     def __init__(self) -> None:
         self.score_calls = 0
         self._status = object()
@@ -133,5 +125,5 @@ class _RecordingModelCapability:
         return self._status
 
 
-def _runtime_policy() -> RecommendationPolicy:
+def BuildRuntimePolicy() -> RecommendationPolicy:
     return BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))

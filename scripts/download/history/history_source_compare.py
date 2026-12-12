@@ -44,7 +44,7 @@ from trader.download.infra.tencent_qfq_supplier import (
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.disk_probe import DiskProbe
 
-from scripts.core.reporting import emit_report
+from scripts.core.reporting import EmitReport
 
 
 @dataclass
@@ -180,12 +180,12 @@ def Main() -> int:
     try:
         report = _compare(args.history_root, tuple(args.codes), args.sessions, args.timeout_seconds, sqlite_policy=sqlite_policy)
     except (OSError, RuntimeError, ValueError) as exc:
-        emit_report(
+        EmitReport(
             {
                 "status": "failed",
                 "summary": {"failure": type(exc).__name__},
             }
         )
         return 1
-    emit_report(report)
+    EmitReport(report)
     return 0

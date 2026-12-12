@@ -28,12 +28,12 @@ NOW = datetime(2026, 8, 11, 10, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
 PIPELINE_STAGE_KEYS = PIPELINE_STAGE_ORDER
 
 
-class _Clock:
+class WebContractClock:
     def now(self) -> datetime:
         return NOW
 
 
-class _FreezeRecords:
+class WebFreezeRecords:
     def load_history(self, strategy: Strategy, trade_date: date):
         return None
 
@@ -52,11 +52,11 @@ class _FreezeRecords:
         return tuple(value for value in values if value.year == year and value.month == month)
 
 
-def _app():
+def BuildWebApp():
     from trader.recommendation.domain.publication.long_groups import LongGroupDefinition
 
     index = UnifiedFreezeIndex()
-    freeze = _freeze()
+    freeze = BuildWebFreeze()
     assert index.publish(freeze, expected_version=None).accepted
     long_projection = LongProjection(
         NOW.date(),
@@ -83,7 +83,7 @@ def _app():
         groups=(LongGroupDefinition("半导体设备", "chokepoint", ("600001",)),),
     )
     assert index.publish(long_projection, expected_version=None).accepted
-    queries = UnifiedFreezeQueries(index, UnifiedFreezeDraftIndex(), _FreezeRecords(), _Clock())
+    queries = UnifiedFreezeQueries(index, UnifiedFreezeDraftIndex(), WebFreezeRecords(), WebContractClock())
     stream = UnifiedFreezeEventStream()
     services = UnifiedWebServices(
         queries,
@@ -331,7 +331,7 @@ def _app():
     return CreateApp(services=services), queries, stream
 
 
-def _freeze() -> ScoredFreeze:
+def BuildWebFreeze() -> ScoredFreeze:
     pipeline_keys = PIPELINE_STAGE_KEYS
     return ScoredFreeze(
         Strategy.TOMORROW,

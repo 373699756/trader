@@ -22,7 +22,7 @@ from trader.infra.sqlite_connection import (
     SqliteTransaction,
 )
 
-from scripts.core.reporting import emit_report
+from scripts.core.reporting import EmitReport
 from scripts.download.history.history_publication_audit import (
     AuditPriceFields,
     CapturePriceAuditSources,
@@ -278,7 +278,7 @@ def Main() -> int:
     finally:
         if previous_signal is not None:
             signal.signal(signal.SIGINT, previous_signal)
-    emit_report(report)
+    EmitReport(report)
     return 1 if report["status"] == "failed" else 0
 
 

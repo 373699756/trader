@@ -11,10 +11,10 @@ from tests.helpers.recommendation.runtime.scheduler import (
     Settlement,
     SharedReviews,
     TradingCalendar,
-    _cadence,
-    noop_research_factory,
+    CadenceFixture,
+    NoopResearchRuntime,
 )
-from tests.helpers.recommendation.publication.preview_identity import STARTED_AT, preview_freeze
+from tests.helpers.recommendation.publication.preview_identity import STARTED_AT, BuildPreviewFreeze
 from trader.infra.workers import BoundedExecutor
 from trader.recommendation.application.pipeline.freeze_publish.freeze_observers import AsyncFreezeObserver
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
@@ -46,12 +46,12 @@ class PreviewData(DataRefresh):
         return super().refresh_task(request)
 
 
-def dependencies(data: PreviewData) -> RuntimeDependencies:
+def BuildPreviewDependencies(data: PreviewData) -> RuntimeDependencies:
     return RuntimeDependencies(
         control_pool=BoundedExecutor(worker_count=1, queue_capacity=1, thread_name_prefix="test-preview"),
         clock=FixedClock(STARTED_AT),
         calendar=TradingCalendar(),
-        cadence=_cadence(STARTED_AT),
+        cadence=CadenceFixture(STARTED_AT),
         data=data,
         freezes=Freezes(),
         reviews=SharedReviews(),
@@ -59,14 +59,14 @@ def dependencies(data: PreviewData) -> RuntimeDependencies:
         observer=AsyncFreezeObserver((), capacity=1, thread_name="test-preview-observer"),
         sealing=Sealing(),
         settlement=Settlement(),
-        research_factory=noop_research_factory,
+        research_factory=NoopResearchRuntime,
         publish_freeze=lambda _event: pytest.fail("runner published a freeze directly"),
         monotonic=lambda: 0.0,
         rounds=RecommendationRounds(monotonic=lambda: 0.0),
     )
 
 
-def request_builder(strategy: Strategy, observed_at: datetime, phase: str) -> CycleRequest:
+def BuildPreviewRequest(strategy: Strategy, observed_at: datetime, phase: str) -> CycleRequest:
     return CycleRequest(
         strategy,
         observed_at.date(),
@@ -79,10 +79,10 @@ def request_builder(strategy: Strategy, observed_at: datetime, phase: str) -> Cy
     )
 
 
-def publish_pair(deps: RuntimeDependencies) -> Callable[[tuple[CycleRequest, CycleRequest], int], None]:
+def BuildPairPublisher(deps: RuntimeDependencies) -> Callable[[tuple[CycleRequest, CycleRequest], int], None]:
     def execute(requests: tuple[CycleRequest, CycleRequest], sequence: int) -> None:
         for request in requests:
-            current = preview_freeze(strategy=request.strategy)
+            current = BuildPreviewFreeze(strategy=request.strategy)
             assert current.preview_context == request.preview_context
             previous = deps.index.snapshot(request.strategy).current
             assert deps.index.publish(current, expected_version=previous.version if previous else None).accepted
@@ -90,7 +90,7 @@ def publish_pair(deps: RuntimeDependencies) -> Callable[[tuple[CycleRequest, Cyc
     return execute
 
 
-def _scheduled(deps: RuntimeDependencies, session: SessionLease | None = None) -> ScheduledPipelineTask:
+def BuildScheduledPreviewTask(deps: RuntimeDependencies, session: SessionLease | None = None) -> ScheduledPipelineTask:
     task = ScheduledPipelineTask(PipelineTask.SCORE, STARTED_AT, MarketPhase.BEFORE_CLOSE, session=session)
     admission = deps.rounds.enter(deps.round_profile, (task,))
     assert admission is not None

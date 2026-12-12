@@ -29,7 +29,7 @@ def _configure_resources() -> None:
 
 
 
-def build_parser() -> argparse.ArgumentParser:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--history-root", type=Path, required=True)
     parser.add_argument("--train-root", type=Path, required=True)
@@ -45,7 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def Main(argv: list[str] | None = None) -> int:
-    parser = build_parser()
+    parser = _build_parser()
     args = parser.parse_args(argv)
     from scripts.core.paths import ExternalPath
     from trader.infra.settings import LoadRuntimeSettings

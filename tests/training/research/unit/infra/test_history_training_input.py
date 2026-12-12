@@ -1,0 +1,1007 @@
+from __future__ import annotations
+
+from tests.helpers.shared.configuration import SqlitePolicyFixture
+from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
+from tests.helpers.training.history_training_due import HistoryTrainingExpectationFixture
+
+import hashlib
+import json
+import shutil
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+
+import trader.training.infra.history.history_training_due as due_module
+from scripts.download.history.history_sqlite_performance import InspectHistorySqlitePerformance
+from tests.helpers.download.history_fixtures import RunHistoryFixture
+from tests.helpers.download.qfq import PublishWindows
+from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
+from trader.download.domain.baostock_daily import (
+    BaoStockCalendar,
+    BaoStockCodeBatch,
+    BaoStockCodeDownload,
+    BaoStockDailyCell,
+    BaoStockDailyFact,
+    BaoStockDailySide,
+    BaoStockIndustryInterval,
+    BaoStockSourceVersions,
+)
+from trader.download.domain.security_master import ListedSecurity
+from trader.download.domain.history_control import HistoryPublishedControlState, HistorySnapshot, HistorySnapshotPartition
+from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
+from trader.download.domain.history_reference import HistoryStEvidence
+from trader.download.domain.history_sync import HistorySupplierContext
+from tests.helpers.download.configuration import HistorySyncConfigurationFixture as HistorySyncConfiguration
+from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
+from trader.download.infra.history_control_index import HistoryControlIndex
+from trader.download.infra.history_snapshot_inspection import HistorySnapshotInspectionError, LoadPublishedHistorySnapshot
+from trader.download.infra.history_snapshot_reader import HistoryPartitionRevisionComparison
+from trader.download.infra.published_history_snapshot import PublishedHistoryReadError, SQLitePublishedHistorySnapshot
+from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
+from trader.infra.sqlite_connection import SqliteSession, SqliteTransaction
+from trader.infra.sqlite_publication import PublishSqliteFile
+from trader.recommendation.application.ports.market_data import MarketDataUnavailableError
+from trader.recommendation.domain.publication.models import Strategy
+from trader.infra.settings.models import HistoryPreloadSettings
+from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
+from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
+from trader.training.infra.history.history_training_due import (
+    EvaluateAllHistoryTrainingDue,
+    EvaluateHistoryTrainingDue,
+    HistoryTrainingDueQuery,
+    PublishedTrainingState,
+    _revised_dates_since_bundle,
+)
+from trader.training.infra.history.history_training_input import HistoryTrainingInputError, SQLiteHistoryTrainingInputSnapshot
+from trader.training.infra.history.history_training_expectation import HistoryTrainingExpectation
+from trader.training.infra.history.training_maintenance_index import TrainingMaintenanceIndex
+from trader.training.infra.history.training_reminder_status import ReadTrainingReminderStatus
+from trader.training.infra.model_bundles.bundle_snapshot import PublishedHeadBundle
+from trader.training.infra.research.close_return.v2_contracts import V2_TRAINING_PROFILE
+from trader.training.infra.research.close_return.v3_contracts import V3_TRAINING_PROFILE
+from trader.training.domain.training_input_identity import BuildTrainingInputHash
+from trader.training.infra.tomorrow.training import OpenTomorrowHistoryInput
+
+NOW = datetime(2026, 9, 10, 20, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
+
+
+def _side(code: str, day: date, adjustment: str) -> BaoStockDailySide:
+    return BaoStockDailySide(
+        code,
+        day,
+        adjustment,  # type: ignore[arg-type]
+        10.0,
+        10.0,
+        10.0,
+        10.0,
+        100.0,
+        1000.0,
+        10.0 if adjustment == "unadjusted" else None,
+        0.0 if adjustment == "unadjusted" else None,
+        0.01 if adjustment == "unadjusted" else None,
+        "trading",
+    )
+
+
+class _Supplier:
+    def __init__(self, dates: tuple[date, ...]) -> None:
+        self._dates = dates
+
+    def load_context(self, _as_of: date, sessions: int) -> HistorySupplierContext:
+        return HistorySupplierContext(
+            BaoStockCalendar(self._dates[-sessions:]),
+            (ListedSecurity("600001", "样本", "main", date(2000, 1, 1), None, "test"),),
+            BaoStockSourceVersions("test", "3.12", ()),
+            (BaoStockIndustryInterval("600001", date(2000, 1, 1), None, "银行", "test"),),
+            (HistoryStEvidence("600001", _as_of, "clear"),),
+        )
+
+    def fetch_code(self, security, dates):
+        cells = tuple(
+            BaoStockDailyCell(
+                security.code,
+                day,
+                "complete",
+                _side(security.code, day, "unadjusted"),
+                _side(security.code, day, "qfq"),
+            )
+            for day in dates
+        )
+        return BaoStockCodeDownload(
+            BaoStockCodeBatch(security.code, cells),
+            tuple(BaoStockDailyFact(security.code, day, False) for day in dates),
+        )
+
+    def fetch_tencent_window(self, security, dates):
+        return PublishedHistoryWindow(
+            security.code,
+            tuple(ProjectHistoryCell(cell) for cell in self.fetch_code(security, dates).batch.cells),
+        )
+
+    def fetch_baostock_raw(self, security, dates):
+        value = self.fetch_code(security, dates)
+        cells = tuple(replace(cell, qfq=None, status="qfq_missing") for cell in value.batch.cells)
+        return BaoStockCodeDownload(BaoStockCodeBatch(security.code, cells), value.daily_facts)
+
+    def fetch_baostock_window(self, security, dates):
+        raise RuntimeError("fixture_baostock_unavailable")
+
+
+@pytest.fixture(scope="module")
+def prepared_history(tmp_path_factory: pytest.TempPathFactory):
+    """Copy a closed seed; every writer receives independent database files."""
+    seeds: dict[tuple[date, ...], tuple[Path, HistoryMaintenanceStatus]] = {}
+
+    def prepare(root: Path, dates: tuple[date, ...]) -> HistoryMaintenanceStatus:
+        if dates not in seeds:
+            seed = tmp_path_factory.mktemp("published-history") / "history"
+            configuration = HistorySyncConfiguration(
+                seed,
+                sessions=len(dates),
+                reread_sessions=2,
+                minimum_free_bytes=0,
+                reference_root=(seed).parent / "reference",
+            )
+            result = RunHistoryFixture(configuration, _Supplier(dates), clock=lambda: NOW)
+            assert result.state == "completed"
+            seeds[dates] = seed, result
+        seed, result = seeds[dates]
+        # No hard links: corruption and append tests must not mutate another case.
+        shutil.copytree(seed, root)
+        shutil.copytree(seed.parent / "reference", root.parent / "reference")
+        return replace(result, history_root=root)
+
+    return prepare
+
+
+@pytest.mark.parametrize("seal", ("valid", "missing", "mismatched", "wrong_sequence"))
+def test_training_inputs_require_the_same_sealed_history_catalog(tmp_path, prepared_history, seal):
+    root = tmp_path / "history"
+    days = (date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10))
+    prepared_history(root, days)
+    receipt = root / "catalog.sqlite3.sha256"
+    policy = SqlitePolicyFixture()
+    industry = CurrentIndustrySnapshotFixture(("600001",))
+    if seal == "valid":
+        expected = LoadPublishedHistorySnapshot(root, sqlite_policy=policy).snapshot
+        assert OpenTomorrowHistoryInput(root, sqlite_policy=policy).state.snapshot == expected
+        assert SQLiteHistoryTrainingInputSnapshot.open(root, industry_snapshot=industry, sqlite_policy=policy).published_snapshot == expected
+        return
+    if seal == "missing":
+        receipt.unlink()
+    elif seal == "mismatched":
+        values = json.loads(receipt.read_bytes())
+        values["database_sha256"] = "0" * 64
+        receipt.write_text(json.dumps(values), encoding="utf-8")
+    else:
+        catalog = root / "catalog.sqlite3"
+        with SqliteSession(catalog, sqlite_policy=policy) as connection, SqliteTransaction(connection, immediate=True):
+            connection.run("UPDATE published_snapshot SET sync_sequence=sync_sequence+1 WHERE singleton=1")
+        PublishSqliteFile(catalog, sqlite_policy=policy)
+
+    with pytest.raises(HistorySnapshotInspectionError, match="history_control_invalid"):
+        LoadPublishedHistorySnapshot(root, sqlite_policy=policy)
+    with pytest.raises(RuntimeError, match="history_manifest_unavailable") as tomorrow:
+        OpenTomorrowHistoryInput(root, sqlite_policy=policy)
+    with pytest.raises(HistoryTrainingInputError, match="history_manifest_unavailable") as d25:
+        SQLiteHistoryTrainingInputSnapshot.open(root, industry_snapshot=industry, sqlite_policy=policy)
+    assert str(tomorrow.value.__cause__) == str(d25.value.__cause__) == "history_control_invalid"
+
+
+def test_monthly_training_input_binds_published_snapshot_and_counts_typed_rows(
+    tmp_path: Path, monkeypatch, prepared_history
+) -> None:
+    history_root = tmp_path / "history"
+    dates = (date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10))
+    result = prepared_history(history_root, dates)
+
+    assert result.state == "completed"
+    expected_hash = HistoryControlIndex(history_root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().snapshot_hash
+
+    def fail_full_history_read(_self):
+        raise AssertionError("training input must not load historical checkpoints")
+
+    monkeypatch.setattr(HistoryControlIndex, "load_state", fail_full_history_read)
+    history = SQLiteHistoryTrainingInputSnapshot.open(tmp_path / "history", industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)), sqlite_policy=SqlitePolicyFixture())
+    assert history.snapshot.snapshot_hash == expected_hash
+    assert len(tuple(history.iter_training_rows(frozenset(dates)))) == len(dates)
+    assert history.snapshot.label_cutoff == dates[-2]
+
+
+def test_training_input_streams_rows_from_published_snapshot(tmp_path: Path, prepared_history) -> None:
+    history_root = tmp_path / "history"
+    dates = (date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10))
+    prepared_history(history_root, dates)
+    history = SQLiteHistoryTrainingInputSnapshot.open(tmp_path / "history", industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)), sqlite_policy=SqlitePolicyFixture())
+    assert history.training_row_upper_bound(frozenset(dates)) >= 3
+    assert len(tuple(history.iter_training_rows(frozenset(dates)))) == 3
+
+
+def test_training_uses_one_current_mapping_for_old_dates_without_dated_fallback(tmp_path, monkeypatch, prepared_history):
+    root = tmp_path / "history"
+    dates = (date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10))
+    prepared_history(root, dates)
+    current = CurrentIndustrySnapshotFixture(("600001",))
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("current-group training must not read dated industry bindings")
+
+    monkeypatch.setattr("trader.download.infra.history_reference_index.HistoryReferenceIndex.industry_on", forbidden)
+    first = SQLiteHistoryTrainingInputSnapshot.open(root, industry_snapshot=current, sqlite_policy=SqlitePolicyFixture())
+    assert dates[-1] < current.members[0].reference.effective_date
+    assert {row.industry for row in first.iter_training_rows(frozenset(dates))} == {"capco:J66货币金融服务"}
+    refreshed = replace(
+        current, observed_at=current.observed_at + timedelta(days=1),
+        refresh_after=current.refresh_after + timedelta(days=1), publication_hash="e" * 64,
+    )
+    same = SQLiteHistoryTrainingInputSnapshot.open(root, industry_snapshot=refreshed, sqlite_policy=SqlitePolicyFixture())
+    changed = SQLiteHistoryTrainingInputSnapshot.open(
+        root, industry_snapshot=CurrentIndustrySnapshotFixture(("600001",), sectors=(("I65", "软件和信息技术服务业"),)),
+        sqlite_policy=SqlitePolicyFixture(),
+    )
+    assert first.snapshot.snapshot_hash == same.snapshot.snapshot_hash == changed.snapshot.snapshot_hash
+    assert first.snapshot.training_input_hash == same.snapshot.training_input_hash
+    assert first.snapshot.training_input_hash != changed.snapshot.training_input_hash
+    assert {row.industry for row in changed.iter_training_rows(frozenset(dates))} == {"capco:I65软件和信息技术服务业"}
+    missing = SQLiteHistoryTrainingInputSnapshot.open(
+        root, industry_snapshot=CurrentIndustrySnapshotFixture(()), sqlite_policy=SqlitePolicyFixture(),
+    )
+    assert not missing.has_industry_window(frozenset(dates), 1)
+    assert all(row.industry is None for row in missing.iter_training_rows(frozenset(dates)))
+
+
+def test_training_calendar_hash_is_reconstructible_without_changing_published_identity(
+    tmp_path: Path, prepared_history
+) -> None:
+    history_root = tmp_path / "history"
+    dates = (date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10))
+    prepared_history(history_root, dates)
+    control = HistoryControlIndex(history_root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    published = control.load_published_state()
+    assert published is not None
+
+    history = SQLiteHistoryTrainingInputSnapshot.open(history_root, industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)), sqlite_policy=SqlitePolicyFixture())
+
+    assert history.snapshot.calendar_hash == BaoStockCalendar(dates).content_hash
+    assert history.snapshot.calendar_hash != published.snapshot.calendar_hash
+    assert history.snapshot.snapshot_hash == published.snapshot.content_hash
+    assert history.snapshot.source_identity_hash == published.snapshot.source_identity_hash
+    assert history.published_snapshot == published.snapshot
+    assert control.load_published_state() == published
+
+
+def test_training_reader_uses_narrow_projection_without_rechecking_published_payloads(
+    tmp_path: Path, monkeypatch, prepared_history
+) -> None:
+    history_root = tmp_path / "history"
+    dates = (date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10))
+    prepared_history(history_root, dates)
+    monkeypatch.setattr(
+        "trader.download.infra.history_prices.RevisionFromColumns",
+        lambda *_args, **_kwargs: pytest.fail("training must not run a separate row audit"),
+    )
+    history = SQLiteHistoryTrainingInputSnapshot.open(history_root, industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)), sqlite_policy=SqlitePolicyFixture())
+    rows = tuple(history.iter_training_rows(frozenset(dates)))
+    assert len(rows) == len(dates)
+    assert all(row.point is not None for row in rows)
+
+
+def test_training_input_streams_typed_rows_without_per_code_queries(tmp_path: Path, prepared_history) -> None:
+    history_root = tmp_path / "history"
+    dates = tuple(date(2026, 1, 1) + timedelta(days=offset) for offset in range(62))
+    prepared_history(history_root, dates)
+    history = SQLiteHistoryTrainingInputSnapshot.open(tmp_path / "history", industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)), sqlite_policy=SqlitePolicyFixture())
+    progress: list[int] = []
+
+    rows = tuple(history.iter_training_rows(frozenset(dates), progress.append))
+
+    assert tuple(row.trade_date for row in rows) == dates
+    assert all(row.point is not None and row.industry == "capco:J66货币金融服务" for row in rows)
+    assert progress[-1] == len(dates)
+    assert history.training_row_upper_bound(frozenset(dates)) >= progress[-1]
+
+
+def test_recommendation_reads_the_exact_snapshot_published_by_download(tmp_path: Path, prepared_history) -> None:
+    history_root = tmp_path / "history"
+    dates = tuple(date(2026, 1, 1) + timedelta(days=offset) for offset in range(251))
+    result = prepared_history(history_root, dates)
+    training = SQLiteHistoryTrainingInputSnapshot.open(history_root, industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)), sqlite_policy=SqlitePolicyFixture())
+    history = PublishedHistoryCache(
+        ReadPublishedHistoryUseCase(SQLitePublishedHistorySnapshot(history_root, sqlite_policy=SqlitePolicyFixture())),
+        lookback_sessions=251,
+        monotonic=time.monotonic,
+        projection_owner=SharedHistoryProjection(ReadPublishedHistoryUseCase(SQLitePublishedHistorySnapshot(history_root, sqlite_policy=SqlitePolicyFixture())), monotonic=time.monotonic, settings=HistoryPreloadSettings(warn_after_seconds=300.0)),
+    )
+
+    history.initialize(cancelled=lambda: False)
+    loaded = history.load(("600001",))
+    status = history.status()
+
+    assert status.snapshot_hash == result.snapshot_hash
+    assert training.has_industry_window(frozenset(dates), 251)
+    assert status.universe_rows == 1
+    assert status.covered_rows == 1
+    assert len(loaded["600001"]) == 20
+    assert history.summaries(loaded, NOW)["600001"].sample_count == 251
+    assert history.summaries(loaded, NOW)["600001"].profile.median_amount_20d == 1000.0
+
+
+def test_old_published_manifest_remains_readable_after_published_history_advances(tmp_path, prepared_history):
+    root = tmp_path / "history"
+    dates = tuple(date(2026, 7, 12) + timedelta(days=offset) for offset in range(61))
+    prepared_history(root, dates)
+    reader = SQLitePublishedHistorySnapshot(root, sqlite_policy=SqlitePolicyFixture())
+    original = reader.manifest()
+    original_rows = reader.read_windows(original, ("600001",), sessions=61)
+    configuration = HistorySyncConfiguration(
+        root, sessions=61, reread_sessions=2, minimum_free_bytes=0, reference_root=tmp_path / "reference"
+    )
+    advanced = (*dates[1:], dates[-1] + timedelta(days=1))
+    result = RunHistoryFixture(configuration, _Supplier(advanced), clock=lambda: NOW + timedelta(days=1))
+    assert result.state == "completed"
+    current = reader.manifest()
+    assert current.snapshot_hash != original.snapshot_hash
+    assert reader.read_windows(original, ("600001",), sessions=61) == original_rows
+    assert tuple(reader.iter_windows(original, sessions=61)) == original_rows
+    assert reader.manifest() == current
+
+
+@pytest.mark.parametrize("codes", (frozenset(), frozenset({"600999"}), frozenset({"600001", "600999"})))
+def test_filtered_snapshot_keeps_original_manifest_and_skips_empty_price_reads(tmp_path, prepared_history, monkeypatch, codes):
+    root = tmp_path / "history"
+    days = tuple(date(2026, 9, 8) + timedelta(days=i) for i in range(3))
+    prepared_history(root, days)
+    source = SQLitePublishedHistorySnapshot(root, sqlite_policy=SqlitePolicyFixture())
+    manifest = source.manifest()
+    original = source._reader.iter_published_range_by_code
+    selected = codes.intersection(manifest.universe_codes)
+    calls = []
+
+    def read_selected(*args, **kwargs):
+        assert kwargs["codes"] == selected
+        calls.append(kwargs["codes"])
+        yield from original(*args, **kwargs)
+
+    monkeypatch.setattr(source._reader, "iter_published_range_by_code", read_selected)
+    rows = tuple(source.iter_windows(manifest, sessions=3, codes=codes))
+    assert tuple(row.code for row in rows) == tuple(sorted(selected))
+    assert calls == ([selected] if selected else [])
+    assert source.manifest() == manifest
+
+
+def test_online_alignment_refuses_a_wholly_missing_source_day(tmp_path, prepared_history, monkeypatch):
+    root = tmp_path / "history"
+    days = tuple(date(2026, 9, 8) + timedelta(days=i) for i in range(3))
+    prepared_history(root, days)
+    source = SQLitePublishedHistorySnapshot(root, sqlite_policy=SqlitePolicyFixture())
+    read = source._reader.iter_published_range_by_code
+
+    def missing_day(*args, **kwargs):
+        yield from (row for row in read(*args, **kwargs) if row.trade_date != days[1])
+
+    monkeypatch.setattr(source._reader, "iter_published_range_by_code", missing_day)
+    with pytest.raises(PublishedHistoryReadError, match="source_day_missing"):
+        tuple(source.iter_windows(source.manifest(), sessions=3))
+
+
+def test_four_heads_persist_distinct_due_states_and_startup_only_reads_them(tmp_path, prepared_history, monkeypatch):
+    root = tmp_path / "history"
+    dates = tuple(date(2026, 7, 12) + timedelta(days=offset) for offset in range(61))
+    prepared_history(root, dates)
+    catalog = root / "catalog.sqlite3"
+    receipt = Path(f"{catalog}.sha256")
+    published_bytes = catalog.read_bytes(), receipt.read_bytes()
+    heads = EvaluateAllHistoryTrainingDue(root, tmp_path / "models", NOW, maintenance_path=tmp_path / "maintenance.sqlite3", load_expectation=HistoryTrainingExpectationFixture, sqlite_policy=SqlitePolicyFixture())
+    assert {(head.profile_id, head.strategy) for head in heads} == {
+        (profile, strategy) for profile in ("v2", "v3") for strategy in (Strategy.TOMORROW, Strategy.D25)
+    }
+    assert len({head.due.due_identity for head in heads}) == 4
+    assert all(head.due.training_due and head.failure == "missing" for head in heads)
+    assert (tmp_path / "maintenance.sqlite3").is_file()
+    assert (catalog.read_bytes(), receipt.read_bytes()) == published_bytes
+    for profile in ("v2", "v3"):
+        pair = [head for head in heads if head.profile_id == profile]
+        assert pair[0].due.current_label_cutoff > pair[1].due.current_label_cutoff
+    monkeypatch.setattr(
+        TrainingMaintenanceIndex, "save_due_state", lambda *args: pytest.fail("startup must never save due state")
+    )
+    monkeypatch.setattr(
+        due_module, "EvaluateHistoryTrainingDue", lambda *args: pytest.fail("startup must never calculate due state")
+    )
+    projection = PublishedTrainingState(root, tmp_path / "models", (), maintenance_path=tmp_path / "maintenance.sqlite3", owned_profile="v3", load_expectation=HistoryTrainingExpectationFixture, wall_clock=lambda: NOW, sqlite_policy=SqlitePolicyFixture())
+    projection.initialize()
+    assert tuple(head.due for head in projection.status()) == tuple(head.due for head in heads)
+    assert all(head.owned == (head.profile_id == "v3") for head in projection.status())
+    assert not any(head.restart_required for head in projection.status())
+    monkeypatch.setattr(
+        HistoryControlIndex, "load_published_state", lambda *args: pytest.fail("startup status must not reread history")
+    )
+    monkeypatch.setattr(
+        due_module, "_inspect_profile", lambda *args: pytest.fail("startup status must not reread models")
+    )
+    projection.initialize()
+    assert tuple(head.due for head in projection.status()) == tuple(head.due for head in heads)
+
+
+def test_startup_without_a_maintenance_database_preserves_history_and_creates_no_files(tmp_path, prepared_history):
+    root = tmp_path / "history"
+    dates = tuple(date(2026, 7, 12) + timedelta(days=offset) for offset in range(61))
+    prepared_history(root, dates)
+    catalog = root / "catalog.sqlite3"
+    receipt = Path(f"{catalog}.sha256")
+    published_bytes = catalog.read_bytes(), receipt.read_bytes()
+    maintenance_path = tmp_path / "training/maintenance.sqlite3"
+    projection = PublishedTrainingState(
+        root, tmp_path / "models", (),
+        maintenance_path=maintenance_path,
+        owned_profile="v3",
+        load_expectation=HistoryTrainingExpectationFixture,
+        wall_clock=lambda: NOW,
+        sqlite_policy=SqlitePolicyFixture(),
+    )
+
+    projection.initialize()
+    reminder = ReadTrainingReminderStatus(
+        root, NOW, maintenance_path=maintenance_path, sqlite_policy=SqlitePolicyFixture(),
+    )
+
+    assert len(projection.status()) == 4
+    assert all(head.due is not None and head.due.training_due for head in projection.status())
+    assert reminder.reason == "history_due_state_unavailable"
+    assert not maintenance_path.parent.exists()
+    assert (catalog.read_bytes(), receipt.read_bytes()) == published_bytes
+
+
+def test_corrupt_model_keeps_valid_history_trainable_and_exposes_retraining_due(
+    tmp_path, prepared_history, monkeypatch
+):
+    root = tmp_path / "history"
+    dates = tuple(date(2026, 7, 12) + timedelta(days=offset) for offset in range(61))
+    prepared_history(root, dates)
+    for profile in (V2_TRAINING_PROFILE, V3_TRAINING_PROFILE):
+        head = tmp_path / "models" / profile.output_directory / profile.heads[0].directory_name
+        head.mkdir(parents=True)
+        (head / "model.json").write_text("{broken")
+        (head / "metadata.json").write_text("{}")
+    with monkeypatch.context() as isolated:
+        isolated.setattr(
+            due_module, "EvaluateHistoryTrainingDue", lambda *_args: pytest.fail("download queried models")
+        )
+        result = RunHistoryFixture(
+            HistorySyncConfiguration(
+                root, tmp_path / "reference", sessions=61, reread_sessions=2, minimum_free_bytes=0
+            ),
+            _Supplier(dates),
+            clock=lambda: NOW,
+        )
+    assert result.state == "already_current"
+    assert result.published
+    heads = EvaluateAllHistoryTrainingDue(root, tmp_path / "models", NOW, maintenance_path=tmp_path / "maintenance.sqlite3", load_expectation=HistoryTrainingExpectationFixture, sqlite_policy=SqlitePolicyFixture())
+    assert len(heads) == 4
+    assert all(head.failure == "corrupt" and head.due.training_due for head in heads)
+    projection = PublishedTrainingState(root, tmp_path / "models", (), maintenance_path=tmp_path / "maintenance.sqlite3", owned_profile="v3", load_expectation=HistoryTrainingExpectationFixture, wall_clock=lambda: NOW, sqlite_policy=SqlitePolicyFixture())
+    projection.initialize()
+    assert tuple(head.due for head in projection.status()) == tuple(head.due for head in heads)
+
+
+def test_recommendation_without_an_published_snapshot_is_pending_and_never_fabricates_history(tmp_path: Path) -> None:
+    history = PublishedHistoryCache(
+        ReadPublishedHistoryUseCase(SQLitePublishedHistorySnapshot(tmp_path / "history", sqlite_policy=SqlitePolicyFixture())),
+        lookback_sessions=61,
+        monotonic=time.monotonic,
+        projection_owner=SharedHistoryProjection(ReadPublishedHistoryUseCase(SQLitePublishedHistorySnapshot(tmp_path / "history", sqlite_policy=SqlitePolicyFixture())), monotonic=time.monotonic, settings=HistoryPreloadSettings(warn_after_seconds=300.0)),
+    )
+    restrictions: dict[str, set[str]] = {}
+
+    assert history.load(("600001",), action_restrictions=restrictions) == {}
+    assert history.status().state == "unavailable"
+    assert restrictions == {"600001": {"history_data_pending"}}
+
+
+def test_history_consumers_do_not_wait_for_background_projection(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    prepared_history,
+) -> None:
+    history_root = tmp_path / "history"
+    dates = tuple(date(2026, 1, 1) + timedelta(days=offset) for offset in range(61))
+    prepared_history(history_root, dates)
+    published = SQLitePublishedHistorySnapshot(history_root, sqlite_policy=SqlitePolicyFixture())
+    manifest = published.manifest()
+    assert manifest is not None
+    short = SQLiteQfqWindowCache((tmp_path / "qfq") / "daily_window.sqlite3", "v3", sqlite_policy=SqlitePolicyFixture())
+    window = published.read_windows(manifest, ("600001",), sessions=61)[0]
+    PublishWindows(short, (window,), "tencent:fixture")
+    history = PublishedHistoryCache(
+        ReadPublishedHistoryUseCase(short),
+        lookback_sessions=61,
+        outcome_history=ReadPublishedHistoryUseCase(published),
+        monotonic=time.monotonic,
+        projection_owner=SharedHistoryProjection(ReadPublishedHistoryUseCase(short), monotonic=time.monotonic, settings=HistoryPreloadSettings(warn_after_seconds=300.0)),
+    )
+    old_manifest = short.manifest()
+    assert old_manifest is not None
+    # Publish a genuine new short-window identity while complete history stays stable.
+    PublishWindows(short, (window,), "tencent:fixture-updated")
+    new_manifest = short.manifest()
+    assert new_manifest is not None and new_manifest.snapshot_hash != old_manifest.snapshot_hash
+    original_windows = short.iter_windows
+    entered, release = threading.Event(), threading.Event()
+
+    def blocked_windows(manifest, *, sessions, codes=None, check=None):
+        entered.set()
+        assert release.wait(5)
+        yield from original_windows(manifest, sessions=sessions, codes=codes, check=check)
+
+    monkeypatch.setattr(short, "iter_windows", blocked_windows)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        refresh = pool.submit(history.initialize, cancelled=lambda: False)
+        try:
+            assert entered.wait(2)
+            load = pool.submit(history.load, ("600001",))
+            with pytest.raises(MarketDataUnavailableError, match="history_projection_loading"):
+                load.result(timeout=2)
+            assert history.status().snapshot_hash is None
+            outcomes = pool.submit(history.read_outcome_bars, ("600001",), NOW)
+            bars = outcomes.result(timeout=2)["600001"]
+            assert len(bars) == 61
+            assert bars[-1].trade_date == manifest.data_cutoff.isoformat()
+            assert published.manifest() == manifest
+            assert not refresh.done()
+            # Online bars must never mask a corrupt independent settlement source.
+            (history_root / "catalog.sqlite3").write_bytes(b"invalid")
+            invalid_outcomes = pool.submit(history.read_outcome_bars, ("600001",), NOW)
+            assert invalid_outcomes.result(timeout=2) == {}
+            assert history.status().error_count == 1
+            assert not history.cached(("600001",))
+            assert not refresh.done()
+        finally:
+            release.set()
+        assert refresh.result(timeout=2) is None
+    assert history.status().snapshot_hash == new_manifest.snapshot_hash
+    assert len(history.load(("600001",))["600001"]) == 20
+
+
+def test_published_projection_and_outcomes_reuse_file_checksums(tmp_path, monkeypatch, prepared_history):
+    from trader.infra import sqlite_publication
+    root = tmp_path / "history"
+    dates = tuple(date(2026, 1, 1) + timedelta(days=offset) for offset in range(61))
+    prepared_history(root, dates)
+    verified = []
+    digest = sqlite_publication._digest
+
+    def observed(path, size, check):
+        verified.append(path.name)
+        return digest(path, size, check)
+
+    monkeypatch.setattr(sqlite_publication, "_digest", observed)
+    published = SQLitePublishedHistorySnapshot(root, sqlite_policy=SqlitePolicyFixture())
+    manifest = published.manifest()
+    history = PublishedHistoryCache(
+        ReadPublishedHistoryUseCase(published),
+        lookback_sessions=61,
+        monotonic=time.monotonic,
+        outcome_history=ReadPublishedHistoryUseCase(published),
+        projection_owner=SharedHistoryProjection(
+            ReadPublishedHistoryUseCase(published),
+            monotonic=time.monotonic,
+            settings=HistoryPreloadSettings(warn_after_seconds=300.0),
+        ),
+    )
+    history.initialize(cancelled=lambda: False)
+    assert sorted(verified) == ["catalog.sqlite3", "prices_2026.sqlite3"]
+    assert len(published.read_windows(manifest, ("600001",), sessions=61)[0].cells) == 61
+    assert history.read_outcome_bars(("600001",), NOW)
+    assert sorted(verified) == ["catalog.sqlite3", "prices_2026.sqlite3"]
+
+
+def test_deadline_bound_history_load_never_starts_a_history_scan(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    published = SQLitePublishedHistorySnapshot(tmp_path / "history", sqlite_policy=SqlitePolicyFixture())
+    history = PublishedHistoryCache(
+        ReadPublishedHistoryUseCase(published), lookback_sessions=61, monotonic=time.monotonic,
+        projection_owner=SharedHistoryProjection(
+            ReadPublishedHistoryUseCase(published), monotonic=time.monotonic,
+            settings=HistoryPreloadSettings(warn_after_seconds=300.0),
+        ),
+    )
+
+    def unexpected_manifest():
+        pytest.fail("market reads must not start archive verification")
+
+    monkeypatch.setattr(published, "manifest", unexpected_manifest)
+    restrictions: dict[str, set[str]] = {}
+    assert history.load(("600001",), action_restrictions=restrictions) == {}
+    assert restrictions == {"600001": {"history_data_pending"}}
+
+
+def test_reference_change_invalidates_cached_published_snapshot(tmp_path, prepared_history):
+    root = tmp_path / "history"
+    dates = tuple(date(2026, 1, 1) + timedelta(days=offset) for offset in range(61))
+    prepared_history(root, dates)
+    published = SQLitePublishedHistorySnapshot(root, sqlite_policy=SqlitePolicyFixture())
+    manifest = published.manifest()
+    assert manifest is not None
+    assert published.read_windows(manifest, ("600001",), sessions=61)
+    reference_path = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).reference_path()
+    # Keep the writer open so the corruption is visible only in the reference WAL.
+    with SqliteSession(reference_path) as connection:
+        connection.run("PRAGMA journal_mode=WAL")
+        with SqliteTransaction(connection):
+            connection.run("UPDATE security SET name='损坏名称'")
+        with pytest.raises(RuntimeError, match="history_"):
+            published.read_windows(manifest, ("600001",), sessions=61)
+
+
+def test_recommendation_retains_the_last_valid_projection_when_the_history_becomes_unreadable(
+    tmp_path: Path, prepared_history
+) -> None:
+    history_root = tmp_path / "history"
+    dates = tuple(date(2026, 1, 1) + timedelta(days=offset) for offset in range(61))
+    prepared_history(history_root, dates)
+    history = PublishedHistoryCache(
+        ReadPublishedHistoryUseCase(SQLitePublishedHistorySnapshot(history_root, sqlite_policy=SqlitePolicyFixture())),
+        lookback_sessions=61,
+        monotonic=time.monotonic,
+        projection_owner=SharedHistoryProjection(ReadPublishedHistoryUseCase(SQLitePublishedHistorySnapshot(history_root, sqlite_policy=SqlitePolicyFixture())), monotonic=time.monotonic, settings=HistoryPreloadSettings(warn_after_seconds=300.0)),
+    )
+    history.initialize(cancelled=lambda: False)
+    before = history.entries()
+
+    (history_root / "catalog.sqlite3").write_bytes(b"invalid")
+
+    history.initialize(cancelled=lambda: False)
+    assert history.entries() == before
+    assert history.status().state == "published"
+    assert history.status().error_count == 0
+
+
+def test_history_sqlite_performance_diagnostic_is_bounded_and_never_writes_source_history(
+    tmp_path: Path, prepared_history
+) -> None:
+    history_root = tmp_path / "history"
+    dates = tuple(date(2026, 1, 1) + timedelta(days=offset) for offset in range(70))
+    prepared_history(history_root, dates)
+    before = {
+        path.relative_to(history_root): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in history_root.rglob("*.sqlite3")
+    }
+
+    report = InspectHistorySqlitePerformance(history_root, 1, 1, 10, sqlite_policy=SqlitePolicyFixture())
+
+    after = {
+        path.relative_to(history_root): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in history_root.rglob("*.sqlite3")
+    }
+    assert before == after
+    assert tuple(item.workload for item in report.queries) == (
+        "startup_month_by_code",
+        "latest_month",
+        "single_code_window",
+        "single_day_board",
+        "training_projection",
+        "published_price_gaps",
+    )
+    assert report.revision_write.requested_rows == 10
+    assert report.revision_write.transaction_count == 1
+    assert report.revision_write.seal_ms >= 0
+
+
+def test_training_due_uses_the_published_snapshot_label_cutoff_and_marks_initial(
+    tmp_path: Path, prepared_history
+) -> None:
+    history_root = tmp_path / "history"
+    dates = (date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10))
+    prepared_history(history_root, dates)
+
+    evaluation = EvaluateHistoryTrainingDue(
+        HistoryTrainingDueQuery(
+            history_root, tmp_path / "train", NOW, V3_TRAINING_PROFILE,
+            maintenance_path=tmp_path / "maintenance.sqlite3",
+            industry_snapshot=CurrentIndustrySnapshotFixture(("600001",), observed_at=NOW),
+            expected_training_contract_hash="9" * 64,
+        ), sqlite_policy=SqlitePolicyFixture()
+    )
+
+    assert evaluation is not None
+    assert evaluation.state.reason == "initial_training_required"
+    assert evaluation.state.current_label_cutoff == dates[-2]
+    assert evaluation.state.training_due is True
+
+
+def test_training_due_expands_revision_cache_invalidation_to_the_selected_profile_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prepared_history
+) -> None:
+    history_root = tmp_path / "history"
+    dates = (date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10))
+    prepared_history(history_root, dates)
+    observed_dependency_sessions: list[int] = []
+
+    def calculate_invalidation(
+        _calendar: tuple[date, ...],
+        _revisions: tuple[date, ...],
+        *,
+        dependency_sessions: int,
+    ) -> tuple[date, ...]:
+        observed_dependency_sessions.append(dependency_sessions)
+        return ()
+
+    monkeypatch.setattr(
+        due_module,
+        "CalculateTrainingCacheInvalidationDates",
+        calculate_invalidation,
+    )
+
+    evaluation = EvaluateHistoryTrainingDue(
+        HistoryTrainingDueQuery(
+            history_root, tmp_path / "train", NOW, V2_TRAINING_PROFILE,
+            maintenance_path=tmp_path / "maintenance.sqlite3",
+            industry_snapshot=CurrentIndustrySnapshotFixture(("600001",), observed_at=NOW),
+            expected_training_contract_hash="9" * 64,
+        ), sqlite_policy=SqlitePolicyFixture()
+    )
+
+    assert evaluation is not None
+    assert observed_dependency_sessions == [250]
+
+
+def test_normal_new_label_day_keeps_cadence_instead_of_forcing_snapshot_rebind(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    history_root = tmp_path / "history"
+    configuration = HistorySyncConfiguration(
+        history_root,
+        sessions=3,
+        reread_sessions=2,
+        minimum_free_bytes=0,
+        reference_root=(history_root).parent / "reference",
+    )
+    first_dates = (date(2026, 9, 7), date(2026, 9, 8), date(2026, 9, 9))
+    RunHistoryFixture(configuration, _Supplier(first_dates), clock=lambda: NOW)
+    baseline = HistoryControlIndex(history_root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot
+    assert baseline is not None
+    contract_hash = "9" * 64
+    industry = CurrentIndustrySnapshotFixture(("600001",), observed_at=NOW)
+    bundle = PublishedHeadBundle(
+        tmp_path / "train/tomorrow-v3/model.json",
+        Strategy.TOMORROW,
+        BuildTrainingInputHash(baseline.content_hash, industry.content_hash),
+        baseline.source_identity_hash,
+        baseline.label_cutoff,
+        contract_hash,
+        "a" * 64,
+        "b" * 64,
+        "c" * 64,
+        "d" * 64,
+        "e" * 64,
+        price_snapshot_hash=baseline.content_hash,
+    )
+    later_dates = (*first_dates, date(2026, 9, 10))
+    RunHistoryFixture(configuration, _Supplier(later_dates), clock=lambda: NOW)
+    monkeypatch.setattr(due_module, "_current_bundle", lambda _root, _profile, _strategy: (bundle, False))
+    monkeypatch.setattr(due_module, "_inspect_profile", lambda _root, profile: ((bundle,), None) if profile.profile_id == "v3" else ((), "missing"))
+    projection = PublishedTrainingState(
+        history_root, tmp_path / "train", (), owned_profile="v3",
+        maintenance_path=tmp_path / "maintenance.sqlite3",
+        load_expectation=HistoryTrainingExpectationFixture, wall_clock=lambda: NOW, sqlite_policy=SqlitePolicyFixture(),
+    )
+    with monkeypatch.context() as only_metadata:
+        only_metadata.setattr(due_module, "HistorySnapshotReader", lambda *_args, **_kwargs: pytest.fail("refresh must not scan prices"))
+        projection.initialize()
+    pending = next(item for item in projection.status() if item.profile_id == "v3" and item.strategy is Strategy.TOMORROW)
+    assert pending.due is None and pending.failure == "training_due_unavailable"
+
+    evaluation = EvaluateHistoryTrainingDue(
+        HistoryTrainingDueQuery(
+            history_root,
+            tmp_path / "train",
+            NOW,
+            V3_TRAINING_PROFILE,
+            maintenance_path=tmp_path / "maintenance.sqlite3",
+            expected_training_contract_hash=contract_hash,
+            industry_snapshot=industry,
+        ), sqlite_policy=SqlitePolicyFixture()
+    )
+
+    assert evaluation is not None
+    assert evaluation.state.reason == "not_due"
+    assert evaluation.state.matured_label_days_since_training == 1
+    assert evaluation.revised_dates == ()
+    with monkeypatch.context() as only_metadata:
+        only_metadata.setattr(due_module, "HistorySnapshotReader", lambda *_args, **_kwargs: pytest.fail("refresh must not scan prices"))
+        projection.refresh()
+    refreshed = next(item for item in projection.status() if item.profile_id == "v3" and item.strategy is Strategy.TOMORROW)
+    assert refreshed.due == evaluation.state
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    (("industry", "input_revision_due"), ("refresh", "not_due"), ("outside_universe", "not_due"),
+     ("contract", "training_contract_due")),
+)
+def test_training_due_binds_current_industry_semantics_and_expected_contract(
+    tmp_path, monkeypatch, prepared_history, change, reason,
+):
+    root = tmp_path / "history"
+    dates = (date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10))
+    prepared_history(root, dates)
+    baseline = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture()).load_state().published_snapshot
+    industry = CurrentIndustrySnapshotFixture(("600001",), observed_at=NOW)
+    contract_hash = "9" * 64
+    bundle = PublishedHeadBundle(
+        tmp_path / "train/model.json", Strategy.TOMORROW,
+        BuildTrainingInputHash(baseline.content_hash, industry.content_hash),
+        baseline.source_identity_hash, baseline.label_cutoff, contract_hash,
+        "a" * 64, "b" * 64, "c" * 64, "d" * 64, "e" * 64,
+        price_snapshot_hash=baseline.content_hash,
+    )
+    monkeypatch.setattr(due_module, "_current_bundle", lambda *_args: (bundle, False))
+    before = HistoryTrainingDueQuery(
+        root, tmp_path / "train", NOW, V3_TRAINING_PROFILE,
+        maintenance_path=tmp_path / "maintenance.sqlite3",
+        industry_snapshot=industry, expected_training_contract_hash=contract_hash,
+    )
+    previous = EvaluateHistoryTrainingDue(before, sqlite_policy=SqlitePolicyFixture())
+    assert previous.state.reason == "not_due"
+    if change == "industry":
+        industry = CurrentIndustrySnapshotFixture(
+            ("600001",), sectors=(("I65", "软件和信息技术服务业"),), observed_at=NOW,
+        )
+    elif change == "refresh":
+        industry = replace(industry, observed_at=NOW + timedelta(hours=1), publication_hash="a" * 64)
+    elif change == "outside_universe":
+        industry = CurrentIndustrySnapshotFixture(("600001", "600002"), observed_at=NOW)
+    else:
+        contract_hash = "8" * 64
+    monkeypatch.setattr(due_module, "_inspect_profile", lambda _root, profile: ((bundle,), None) if profile.profile_id == "v3" else ((), "missing"))
+    expectation = HistoryTrainingExpectation(
+        industry, ((Strategy.TOMORROW, contract_hash), (Strategy.D25, contract_hash)),
+    )
+    projection = PublishedTrainingState(
+        root, tmp_path / "train", (), owned_profile="v3",
+        maintenance_path=tmp_path / "maintenance.sqlite3",
+        load_expectation=lambda _profile, _as_of: expectation,
+        wall_clock=lambda: NOW + timedelta(hours=2), sqlite_policy=SqlitePolicyFixture(),
+    )
+    with monkeypatch.context() as only_metadata:
+        only_metadata.setattr(due_module, "HistorySnapshotReader", lambda *_args, **_kwargs: pytest.fail("startup must not scan prices"))
+        projection.initialize()
+    projected = next(item for item in projection.status() if item.profile_id == "v3" and item.strategy is Strategy.TOMORROW)
+    assert projected.due.reason == reason
+    current = EvaluateHistoryTrainingDue(
+        replace(before, observed_at=NOW + timedelta(hours=2), industry_snapshot=industry,
+                expected_training_contract_hash=contract_hash),
+        sqlite_policy=SqlitePolicyFixture(),
+    )
+    assert current.state.reason == reason
+    assert current.state.training_due is (change in {"industry", "contract"})
+    assert current.state.input_revision is (change == "industry")
+    assert (current.state.due_identity == previous.state.due_identity) is (change in {"refresh", "outside_universe"})
+    assert not current.revised_dates and not current.invalidated_cache_dates
+
+
+def test_missing_expected_inputs_are_unknown_without_forcing_a_training_due(tmp_path):
+    def unavailable(_profile, _observed_at):
+        raise FileNotFoundError("missing configuration or current industry")
+
+    statuses = EvaluateAllHistoryTrainingDue(
+        tmp_path / "history", tmp_path / "models", NOW,
+        maintenance_path=tmp_path / "maintenance.sqlite3",
+        load_expectation=unavailable, sqlite_policy=SqlitePolicyFixture(),
+    )
+    assert all(item.due is None and item.failure == "training_inputs_unavailable" for item in statuses)
+
+
+def test_due_identity_includes_the_old_training_population_industry_projection(tmp_path, prepared_history, monkeypatch):
+    root = tmp_path / "history"
+    dates = (date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10))
+    prepared_history(root, dates)
+    control = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=SqlitePolicyFixture())
+    state = control.load_state()
+    published = control.load_published_state()
+    old_universe = replace(
+        published.universe,
+        securities=(*published.universe.securities, replace(published.universe.securities[0], code="600002")),
+    )
+    baseline = replace(published.snapshot, sequence=published.snapshot.sequence + 1, universe_hash=old_universe.content_hash)
+    current = replace(published.snapshot, sequence=baseline.sequence + 1)
+    state = replace(
+        state, universes=(*state.universes, old_universe), snapshots=(*state.snapshots, baseline, current),
+        snapshot_hash=current.content_hash,
+    )
+    published = HistoryPublishedControlState(current, published.source, published.calendar, published.universe)
+    monkeypatch.setattr(HistoryControlIndex, "load_state", lambda _self: state)
+    monkeypatch.setattr(HistoryControlIndex, "load_published_state", lambda _self: published)
+    monkeypatch.setattr(due_module, "_revised_dates_since_bundle", lambda *_args, **_kwargs: ())
+    industry = CurrentIndustrySnapshotFixture(("600001", "600002"), observed_at=NOW)
+    bundle = PublishedHeadBundle(
+        tmp_path / "train/model.json", Strategy.TOMORROW,
+        BuildTrainingInputHash(baseline.content_hash, industry.content_hash),
+        baseline.source_identity_hash, baseline.label_cutoff, "9" * 64,
+        "a" * 64, "b" * 64, "c" * 64, "d" * 64, "e" * 64,
+        price_snapshot_hash=baseline.content_hash,
+    )
+    monkeypatch.setattr(due_module, "_current_bundle", lambda *_args: (bundle, False))
+    query = HistoryTrainingDueQuery(
+        root, tmp_path / "train", NOW, V3_TRAINING_PROFILE,
+        maintenance_path=tmp_path / "maintenance.sqlite3",
+        industry_snapshot=industry, expected_training_contract_hash="9" * 64,
+    )
+    previous = EvaluateHistoryTrainingDue(query, sqlite_policy=SqlitePolicyFixture())
+    assert previous.state.reason == "not_due"
+    changed = CurrentIndustrySnapshotFixture(
+        ("600001", "600002"), sectors=(("J66", "货币金融服务"), ("I65", "软件和信息技术服务业")), observed_at=NOW,
+    )
+    assert changed.project(("600001",)).content_hash == industry.project(("600001",)).content_hash
+    expectation = HistoryTrainingExpectation(changed, ((Strategy.TOMORROW, "9" * 64), (Strategy.D25, "9" * 64)))
+    monkeypatch.setattr(due_module, "_inspect_profile", lambda _root, profile: ((bundle,), None) if profile.profile_id == "v3" else ((), "missing"))
+    projection = PublishedTrainingState(
+        root, tmp_path / "train", (), owned_profile="v3", load_expectation=lambda _profile, _at: expectation,
+        maintenance_path=tmp_path / "maintenance.sqlite3",
+        wall_clock=lambda: NOW, sqlite_policy=SqlitePolicyFixture(),
+    )
+    with monkeypatch.context() as only_metadata:
+        only_metadata.setattr(due_module, "HistorySnapshotReader", lambda *_args, **_kwargs: pytest.fail("startup must not scan prices"))
+        projection.initialize()
+    projected = next(item for item in projection.status() if item.profile_id == "v3" and item.strategy is Strategy.TOMORROW)
+    assert projected.due.reason == "input_revision_due"
+    current_due = EvaluateHistoryTrainingDue(replace(query, industry_snapshot=changed), sqlite_policy=SqlitePolicyFixture())
+    assert current_due.state.reason == "input_revision_due"
+    assert current_due.state.due_identity != previous.state.due_identity
+    assert current_due.state.due_identity == projected.due.due_identity
+
+
+def test_revision_detection_compares_semantic_rows_only_in_changed_months(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dates = tuple(date(2026, 9, day) for day in range(1, 6))
+    baseline = HistorySnapshot(
+        1,
+        dates[-1],
+        dates[-2],
+        "a" * 64,
+        "b" * 64,
+        "c" * 64,
+        (HistorySnapshotPartition("prices_2026.sqlite3", "d" * 64, 1, calendar_month=9),),
+    )
+    current_snapshot = HistorySnapshot(
+        2,
+        dates[-1],
+        dates[-2],
+        "a" * 64,
+        "b" * 64,
+        "c" * 64,
+        (HistorySnapshotPartition("prices_2026.sqlite3", "e" * 64, 1, calendar_month=9),),
+    )
+
+    class _HistoryInput:
+        def __init__(self, _root: Path, *, sqlite_policy) -> None:
+            pass
+
+        def revised_dates(
+            self,
+            _start: date,
+            _end: date,
+            comparison: HistoryPartitionRevisionComparison,
+        ) -> tuple[date, ...]:
+            assert comparison.physical_reference == current_snapshot.partitions[0]
+            assert comparison.before_sequence == baseline.sequence
+            assert comparison.after_sequence == current_snapshot.sequence
+            return (dates[2],)
+
+    monkeypatch.setattr("trader.training.infra.history.history_training_due.HistorySnapshotReader", _HistoryInput)
+
+    assert _revised_dates_since_bundle(tmp_path, baseline, current_snapshot, dates, dates[-2], sqlite_policy=SqlitePolicyFixture()) == (dates[2],)
+
+
+pytestmark = [pytest.mark.slow_history, pytest.mark.slow_migration]

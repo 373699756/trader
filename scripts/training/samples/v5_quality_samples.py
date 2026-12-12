@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from scripts.training.jobs.training_source_guard import ReadOnlyTrainingSource
+from scripts.training.jobs.training_source_guard import ReadOnlyTrainingSource, RequireDiagnosticSampleRoot
 from trader.bootstrap import ReadIndustrySnapshot
 from trader.download.infra.history_control_index import HistoryMaintenanceLock
 from trader.infra.atomic_files.json import AtomicWriteJson
@@ -89,19 +89,16 @@ def PrepareV5QualitySamples(
     """Build or audit an explicitly owned cache; keep history and existing caches intact."""
     if not math.isfinite(deadline) or deadline <= time.monotonic():
         raise TimeoutError("v5_quality_sample_budget_exhausted")
-    parent = runtime.data_paths.samples.resolve()
-    if root.is_symlink() or not root.resolve().is_relative_to(parent) or root.resolve() == parent:
-        raise ValueError("v5_quality_requires_a_child_of_configured_samples")
-    root = root.resolve()
-    existed = root.exists()
+    history_root = runtime.data_paths.history
+    root = RequireDiagnosticSampleRoot(history_root, root)
     settings = LoadProfileTrainingSettings(project, "v5")
     progress = _Progress(report_root, deadline)
-    history_root = runtime.data_paths.history
     with (
         HistoryMaintenanceLock(history_root.with_name(".history.lock")),
         HistoryMaintenanceLock(runtime.data_paths.models / ".v5.training.lock"),
-        ReadOnlyTrainingSource(history_root),
+        ReadOnlyTrainingSource(history_root, sample_root=root),
     ):
+        existed = root.exists()
         industry = ReadIndustrySnapshot(runtime.data_paths.reference, datetime.now(ZoneInfo("Asia/Shanghai")), sqlite_policy)
         history = SQLiteHistoryTrainingInputSnapshot.open(
             history_root, industry_snapshot=industry, sqlite_policy=sqlite_policy,
@@ -141,6 +138,8 @@ def PrepareV5QualitySamples(
                 existing = existing.parent
             if shutil.disk_usage(existing).free < estimate:
                 raise ValueError("v5_quality_sample_space_insufficient")
+            # Claim the directory before cache.open can clear any stale sample files.
+            root.mkdir(parents=True, exist_ok=False)
         with cache.open(inspected=True) as samples:
             if not reused:
                 dates = AlignmentReadDates(snapshot.calendar.open_dates, window.readable_dates)

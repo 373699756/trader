@@ -10,11 +10,11 @@ from trader.recommendation.infra.market_data.company_eligibility import CompanyE
 AT = datetime(2026, 9, 1, 10, tzinfo=ZoneInfo("Asia/Shanghai"))
 
 
-def _fact():
+def BuildEligibilityFact():
     return IssuerEligibilityFact(
         "600001", IssuerEligibilityReason.HISTORICAL_DELISTING_WARNING, AT, "quote:delisting", "market_quote", "a" * 64
     )
 
 
-def _reader(path):
+def BuildEligibilityReader(path):
     return CompanyEligibility(PublishCompanyExclusions(SQLiteCompanyFactsIndex(path)))

@@ -21,7 +21,7 @@ CODES = ("300001", "600001", "600002", "688001")
 
 
 @dataclass
-class _RecordingTrainer:
+class RecordingTrainer:
     model_family: str
     requests: list[ShadowFitRequest] = field(default_factory=list)
 
@@ -46,7 +46,7 @@ class _RecordingTrainer:
         )
 
 
-def _labeled_day(index: int, horizon: str) -> ShadowLabeledDay:
+def BuildShadowLabeledDay(index: int, horizon: str) -> ShadowLabeledDay:
     trade_date = START + timedelta(days=index)
     observed_at = datetime.combine(trade_date, time(15, 0), tzinfo=SHANGHAI)
     rows = tuple(_feature_row(code, position, index, observed_at) for position, code in enumerate(CODES))

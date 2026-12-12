@@ -5,10 +5,12 @@ from __future__ import annotations
 import ast
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
-from tests.helpers.shared.python_source import source_text
+from tests.helpers.shared.python_source import ParseSourceTree
 
+_CHECKOUT = Path(__file__).resolve().parents[3] / "src/trader"
 _BUSINESSES = frozenset({"download", "training", "recommendation"})
 _SHARED_APPLICATION_MODULES = frozenset(
     {
@@ -63,6 +65,16 @@ class SourceImport:
         return (self.module, f"{self.module}.{self.member}") if self.member is not None else (self.module,)
 
 
+def _import_module(node: ast.ImportFrom, package: str) -> str:
+    module = node.module or ""
+    if not node.level:
+        return module
+    parts = package.split(".")
+    if node.level > len(parts):
+        raise ValueError(f"relative import escapes package at line {node.lineno}")
+    return ".".join((*parts[:len(parts) - node.level + 1], *((module,) if module else ())))
+
+
 class _ImportVisitor(ast.NodeVisitor):
     def __init__(self, tree: ast.Module, package: str) -> None:
         self.imports: list[SourceImport] = []
@@ -86,12 +98,7 @@ class _ImportVisitor(ast.NodeVisitor):
             self.imports.append(SourceImport(alias.name, None, node.lineno, self._deferred, self._type_checking))
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
-        module = node.module or ""
-        if node.level:
-            package = self._package.split(".")
-            if node.level > len(package):
-                raise ValueError(f"relative import escapes package at line {node.lineno}")
-            module = ".".join((*package[: len(package) - node.level + 1], *((module,) if module else ())))
+        module = _import_module(node, self._package)
         for alias in node.names:
             self.imports.append(SourceImport(module, alias.name, node.lineno, self._deferred, self._type_checking))
 
@@ -126,8 +133,8 @@ class _ImportVisitor(ast.NodeVisitor):
         self._type_checking = previous
 
 
-def ParseSourceImports(source: str, module: str, *, is_package: bool = False) -> tuple[SourceImport, ...]:
-    tree = ast.parse(source)
+def ParseSourceImports(source: str | ast.Module, module: str, *, is_package: bool = False) -> tuple[SourceImport, ...]:
+    tree = ast.parse(source) if isinstance(source, str) else source
     visitor = _ImportVisitor(tree, module if is_package else module.rpartition(".")[0])
     visitor.visit(tree)
     return tuple(visitor.imports)
@@ -140,8 +147,18 @@ def SourceModuleName(path: Path, root: Path) -> str:
     return ".".join((root.name, *parts))
 
 
+@cache
+def _checkout_imports(path: Path) -> tuple[SourceImport, ...]:
+    return ParseSourceImports(ParseSourceTree(path), SourceModuleName(path, _CHECKOUT), is_package=path.name == "__init__.py")
+
+
 def SourceImports(path: Path, root: Path) -> tuple[SourceImport, ...]:
-    return ParseSourceImports(source_text(path), SourceModuleName(path, root), is_package=path.name == "__init__.py")
+    """Only checkout sources stay immutable when temporary directories are reused."""
+    if root == _CHECKOUT:
+        return _checkout_imports(path)
+    return ParseSourceImports(
+        path.read_text(encoding="utf-8"), SourceModuleName(path, root), is_package=path.name == "__init__.py"
+    )
 
 
 def SourceImportTargets(path: Path, root: Path) -> frozenset[str]:
@@ -168,10 +185,10 @@ class _ResourceCallVisitor(ast.NodeVisitor):
             self._bindings[alias.asname or alias.name.split(".")[0]] = alias.name if alias.asname else alias.name.split(".")[0]
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
-        imported = ParseSourceImports(ast.unparse(node), self._module, is_package=self._module == self._package)
-        for alias, dependency in zip(node.names, imported, strict=True):
+        module = _import_module(node, self._package)
+        for alias in node.names:
             if alias.name != "*":
-                self._bindings[alias.asname or alias.name] = dependency.targets[-1]
+                self._bindings[alias.asname or alias.name] = f"{module}.{alias.name}"
 
     def visit_Assign(self, node: ast.Assign) -> None:
         self.visit(node.value)
@@ -215,10 +232,10 @@ class _ResourceCallVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
 
-def ResourceCreationViolations(source: str, module: str, *, is_package: bool = False) -> tuple[str, ...]:
+def ResourceCreationViolations(source: str | ast.Module, module: str, *, is_package: bool = False) -> tuple[str, ...]:
     """Resolve imported constructor bindings, including aliases and module attributes."""
     visitor = _ResourceCallVisitor(module, is_package=is_package)
-    visitor.visit(ast.parse(source))
+    visitor.visit(ast.parse(source) if isinstance(source, str) else source)
     return tuple(visitor.violations)
 
 
@@ -312,8 +329,7 @@ def SourceBoundaryViolations(root: Path) -> tuple[str, ...]:
     )
 
 
-def CoreIoViolations(source: str, layer: str) -> tuple[str, ...]:
-    tree = ast.parse(source)
+def CoreIoViolations(tree: ast.Module, layer: str) -> tuple[str, ...]:
     aliases: dict[str, str] = {}
     violations: list[str] = []
     io_modules = {"flask", "requests", "sqlite3", "subprocess", "socket", "urllib", "http", "aiohttp", "httpx"}

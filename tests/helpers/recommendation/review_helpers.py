@@ -10,7 +10,7 @@ from trader.recommendation.domain.evidence.review import DeepSeekReview, Dimensi
 NOW = datetime(2026, 7, 28, 14, 40, tzinfo=ZoneInfo("Asia/Shanghai"))
 
 
-def review(code: str, score: float) -> DeepSeekReview:
+def BuildDeepSeekReview(code: str, score: float) -> DeepSeekReview:
     dimensions = {
         name: DimensionAssessment(
             name=name,

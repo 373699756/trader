@@ -4,11 +4,6 @@ from datetime import datetime, timezone
 
 import pytest
 
-from trader.recommendation.domain.market.models import (
-    FeatureSnapshot,
-    MarketQuote,
-)
-
 
 @pytest.fixture
 def observed_at() -> datetime:
@@ -17,6 +12,8 @@ def observed_at() -> datetime:
 
 @pytest.fixture
 def feature_factory(observed_at):
+    from trader.recommendation.domain.market.models import FeatureSnapshot, MarketQuote
+
     def build(
         *,
         code: str = "600001",

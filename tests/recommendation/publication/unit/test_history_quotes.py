@@ -1,0 +1,300 @@
+from dataclasses import replace
+from datetime import timedelta, timezone
+from threading import Event
+
+import pytest
+
+from trader.recommendation.application.history_quotes import HistoryQuoteMonth, HistoryQuotes
+from trader.recommendation.domain.market.models import MarketQuote
+from trader.recommendation.domain.market.quote_freshness import DEFAULT_QUOTE_SESSION_TIMES
+from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord
+from tests.helpers.recommendation.publication.freeze_queries import NOW, FreezeQueryRecords, BuildHistoryFreeze
+
+
+def _quote(now=NOW):
+    return MarketQuote("600000", "浦发银行", 11, 10, 10, 11, 10, 10, None, None, None,
+                       1, 100000000, None, 1000000000, "银行", "fixture", now, now, "test")
+
+
+def _owner(source, clock=None, monotonic=None):
+    record = CommittedFreezeRecord(BuildHistoryFreeze(), NOW.replace(hour=15), "scheduled")
+    return HistoryQuotes((FreezeQueryRecords(record), FreezeQueryRecords(record)), source,
+                         clock or (lambda: NOW), lambda: (NOW.date() - timedelta(days=1), NOW.date()),
+                         DEFAULT_QUOTE_SESSION_TIMES, **({"monotonic": monotonic} if monotonic else {}))
+
+
+def test_months_deduplicate_profiles_and_enforce_cadence_and_expiration():
+    tick = [0.0]
+    calls = []
+
+    def source(codes, now, deadline, cancelled):
+        calls.append(tuple(codes))
+        return (_quote(),)
+
+    owner = _owner(source, monotonic=lambda: tick[0])
+    month = HistoryQuoteMonth(NOW.year, NOW.month)
+    owner.watch("a", (month,))
+    owner.watch("b", (month,))
+    owner.refresh()
+    assert calls == [("600000",)]
+    owner.refresh()
+    assert len(calls) == 1
+    tick[0] = 60
+    owner.refresh()
+    assert len(calls) == 2
+    tick[0] = 121
+    owner.refresh()
+    assert not owner.cached_quotes(("600000",))
+
+
+def test_replaced_month_and_released_demand_cannot_publish_old_response():
+    owner = None
+
+    def source(codes, now, deadline, cancelled):
+        assert owner is not None
+        owner.release("a")
+        return (_quote(),)
+
+    owner = _owner(source)
+    owner.watch("a", (HistoryQuoteMonth(NOW.year, NOW.month),))
+    owner.refresh()
+    assert owner.cached_quotes(("600000",)) == {}
+
+
+def test_close_reuses_valid_quote_without_redundant_requests():
+    now = [NOW.replace(hour=15, minute=1)]
+    tick = [0.0]
+    calls = []
+
+    def source(codes, requested_at, deadline, cancelled):
+        calls.append(tuple(codes))
+        return (_quote(NOW.replace(hour=15, minute=0)),)
+
+    owner = _owner(source, clock=lambda: now[0], monotonic=lambda: tick[0])
+    owner.watch("a", (HistoryQuoteMonth(NOW.year, NOW.month),))
+    owner.refresh()
+    tick[0] = 61
+    owner.refresh()
+    assert len(calls) == 1
+    assert owner.quote_status(owner.cached_quotes(("600000",))["600000"], now[0]) == "live"
+
+
+@pytest.mark.parametrize(("hour", "minute"), [(11, 30), (15, 0)])
+def test_fixed_session_retries_until_the_actual_snapshot_arrives(hour, minute):
+    anchor = NOW.replace(hour=hour, minute=minute)
+    tick = [0.0]
+    before = _quote(anchor - timedelta(seconds=30))
+    responses = iter((before, before, _quote(anchor)))
+
+    def source(codes, now, deadline, cancelled):
+        return (next(responses),)
+
+    owner = _owner(source, clock=lambda: before.source_time + timedelta(seconds=tick[0]), monotonic=lambda: tick[0])
+    month = HistoryQuoteMonth(NOW.year, NOW.month)
+    owner.watch("a", (month,))
+    owner.refresh()
+    assert owner.quote_status(before, before.source_time) == "live"
+    assert owner.quote_status(before, anchor) == "retained"
+    tick[0] = 60
+    owner.refresh()
+    stale = owner.cached_quotes(("600000",))["600000"]
+    assert stale == before and owner.quote_status(stale, anchor + timedelta(seconds=30)) == "retained"
+    owner.watch("a", (month,))
+    tick[0] = 120
+    owner.refresh()
+    snapshot = owner.cached_quotes(("600000",))["600000"]
+    assert snapshot.source_time == anchor
+    assert owner.quote_status(snapshot, anchor + timedelta(minutes=45)) == "live"
+    assert owner.quote_status(before, anchor + timedelta(minutes=45)) == "retained"
+
+
+def test_history_preopen_retains_yesterday_without_contacting_supplier():
+    before = NOW.replace(hour=9, minute=29)
+    previous_close = _quote(NOW.replace(hour=15, minute=0) - timedelta(days=1))
+    owner = _owner(lambda *_: pytest.fail("supplier called before open"), clock=lambda: before)
+    owner.watch("a", (HistoryQuoteMonth(NOW.year, NOW.month),))
+    owner.refresh()
+    assert owner.quote_status(previous_close, before.astimezone(timezone.utc)) == "retained"
+
+
+def test_configured_early_stop_is_not_a_formal_close():
+    sessions = replace(DEFAULT_QUOTE_SESSION_TIMES, afternoon_close=14 * 60 + 50)
+    owner = HistoryQuotes((), lambda *_: (), lambda: NOW, lambda: (NOW.date(),), sessions)
+    early = _quote(NOW.replace(hour=14, minute=50))
+    closing = NOW.replace(hour=15, minute=0)
+    assert owner.quote_status(early, closing - timedelta(seconds=1)) == "live"
+    assert owner.quote_status(early, closing) == "retained"
+    assert owner.quote_status(_quote(closing), closing) == "live"
+    assert owner.quote_status(_quote(closing + timedelta(seconds=1)), closing) == "retained"
+
+
+def test_failed_refresh_retains_quote_and_older_response_does_not_replace_it():
+    tick = [0.0]
+    response = [_quote()]
+
+    def source(codes, now, deadline, cancelled):
+        if not response:
+            raise RuntimeError("fixture supplier failure")
+        return tuple(response)
+
+    owner = _owner(source, monotonic=lambda: tick[0])
+    owner.watch("a", (HistoryQuoteMonth(NOW.year, NOW.month),))
+    owner.refresh()
+    response[0] = _quote(NOW - timedelta(seconds=10))
+    tick[0] = 60
+    owner.refresh()
+    assert owner.cached_quotes(("600000",))["600000"].source_time == NOW
+    response.clear()
+    tick[0] = 90
+    owner.watch("a", (HistoryQuoteMonth(NOW.year, NOW.month),))
+    tick[0] = 121
+    with pytest.raises(RuntimeError, match="fixture supplier failure"):
+        owner.refresh()
+    assert owner.cached_quotes(("600000",))["600000"].price == 11
+
+
+def test_nontrading_day_accepts_previous_session_close_and_worker_stops():
+    closing = NOW.replace(hour=15, minute=0)
+    owner = _owner(lambda codes, now, deadline, cancelled: (_quote(closing),),
+                   clock=lambda: NOW + timedelta(days=1))
+    owner.watch("a", (HistoryQuoteMonth(NOW.year, NOW.month),))
+    owner.refresh()
+    quote = owner.cached_quotes(("600000",))["600000"]
+    assert quote.source_time == closing
+    assert owner.quote_status(quote, NOW + timedelta(days=1)) == "live"
+    owner.start()
+    assert owner.stop().completed
+
+
+def test_http_watch_returns_before_background_source_and_get_never_fetches():
+    from trader.http_api.route_services import ProfiledWebServices, UnifiedWebServices
+    from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
+    from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
+    from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
+    from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
+    from trader.web import CreateApp
+
+    called = Event()
+
+    def source(codes, now, deadline, cancelled):
+        called.set()
+        return (_quote(NOW + timedelta(seconds=30)),)
+
+    owner = _owner(source, clock=lambda: NOW + timedelta(minutes=1))
+
+    class Clock:
+        def now(self):
+            return NOW + timedelta(minutes=1)
+
+    record = CommittedFreezeRecord(BuildHistoryFreeze(), NOW.replace(hour=15), "scheduled")
+    query = UnifiedFreezeQueries(UnifiedFreezeIndex(), UnifiedFreezeDraftIndex(), FreezeQueryRecords(record), Clock())
+    query.bind_history_quotes(owner)
+    lane = UnifiedWebServices(query, UnifiedFreezeEventStream(), lambda: {})
+    client = CreateApp(services=ProfiledWebServices({"v2": lane}, "v2", history_quotes=owner)).test_client()
+    response = client.put("/api/freezes/history/watches/tab1", json={"months": [{"year": NOW.year, "month": NOW.month}]})
+    assert response.status_code == 202
+    assert not called.is_set()
+    url = f"/api/freezes/tomorrow/history?profile=v2&date={NOW.date()}"
+    assert client.get(url).json["items"][0]["quote"]["status"] == "missing"
+    assert not called.is_set()
+    owner.refresh()
+    payload = client.get(url).json
+    assert payload["items"][0]["quote"]["price"] == 11
+    assert payload["items"][0]["anchor_to_now_pct"] is not None
+    assert client.delete("/api/freezes/history/watches/tab1").status_code == 200
+    assert client.put("/api/freezes/history/watches/tab1", json={"months": [{"year": True, "month": 1}]}).status_code == 400
+
+
+@pytest.mark.parametrize("month_count", (1, 2))
+def test_bounded_month_scan_resumes_all_profiles_without_repeating_the_first_records(month_count):
+    tick = [0.0]
+    reads, calls = [], []
+    record = CommittedFreezeRecord(BuildHistoryFreeze(), NOW.replace(hour=15), "scheduled")
+
+    class Reader(FreezeQueryRecords):
+        def __init__(self, profile):
+            super().__init__(record)
+            self.profile = profile
+
+        def list_dates(self, strategy, *, limit=31, year=None, month=None):
+            return tuple(NOW.date().replace(year=year, month=month, day=index + 1) for index in range(8))
+
+        def load_history(self, strategy, trade_date):
+            reads.append((self.profile, strategy, trade_date))
+            tick[0] += 3
+            return super().load_history(strategy, NOW.date())
+
+    def source(codes, now, deadline, cancelled):
+        calls.append(tuple(codes))
+        assert len(reads) == 64 * month_count
+        return (_quote(),)
+
+    owner = HistoryQuotes(tuple(Reader(profile) for profile in range(4)), source,
+                          lambda: NOW, lambda: (NOW.date(),), DEFAULT_QUOTE_SESSION_TIMES,
+                          monotonic=lambda: tick[0])
+    months = tuple(HistoryQuoteMonth(NOW.year, NOW.month - index) for index in range(month_count))
+    for _ in range(40):
+        owner.watch("a", months)
+        owner.refresh()
+        if calls:
+            break
+    assert len(reads) == len(set(reads)) == 64 * month_count
+    assert calls == [("600000",)]
+    assert owner.cached_quotes(("600000",))["600000"].price == 11
+
+
+@pytest.mark.parametrize("cancel", (False, True))
+def test_directory_scan_checks_deadline_and_stop_between_profiles_and_resumes(cancel):
+    tick = [0.0]
+    directories = []
+
+    class Reader:
+        def __init__(self, profile):
+            self.profile = profile
+
+        def list_dates(self, strategy, *, limit=31, year=None, month=None):
+            directories.append((self.profile, strategy, month))
+            tick[0] += 4
+            if cancel:
+                owner.stop(wait=False)
+            return ()
+
+    owner = HistoryQuotes(tuple(Reader(profile) for profile in range(4)), lambda *_: pytest.fail("empty month"),
+                          lambda: NOW, lambda: (NOW.date(),), DEFAULT_QUOTE_SESSION_TIMES, monotonic=lambda: tick[0])
+    owner.watch("tab", (HistoryQuoteMonth(NOW.year, 1), HistoryQuoteMonth(NOW.year, 2)))
+    owner.refresh()
+    assert len(directories) == (1 if cancel else 3)
+    for _ in range(6):
+        owner.refresh()
+    assert len(directories) == len(set(directories)) == (1 if cancel else 16)
+    if not cancel:
+        assert owner.diagnostic()[0] == ""
+
+
+def test_partial_month_scan_discards_released_demand_and_cancelled_scan_never_fetches():
+    tick = [0.0]
+    reads = []
+
+    class Reader(FreezeQueryRecords):
+        def list_dates(self, strategy, *, limit=31, year=None, month=None):
+            return (NOW.date(),) * 8
+
+        def load_history(self, strategy, trade_date):
+            reads.append(trade_date)
+            tick[0] += 3
+            return None
+
+    owner = HistoryQuotes((Reader(),), lambda *args: pytest.fail("no partial demand fetch"),
+                          lambda: NOW, lambda: (NOW.date(),), DEFAULT_QUOTE_SESSION_TIMES,
+                          monotonic=lambda: tick[0])
+    owner.watch("a", (HistoryQuoteMonth(NOW.year, NOW.month),))
+    owner.refresh()
+    assert len(reads) == 4
+    owner.release("a")
+    owner.refresh()
+    assert not owner._month_scans and not owner._month_codes
+    assert owner.diagnostic()[0] == ""
+    owner.watch("a", (HistoryQuoteMonth(NOW.year, NOW.month),))
+    owner.stop(wait=False)
+    owner.refresh()
+    assert len(reads) == 4

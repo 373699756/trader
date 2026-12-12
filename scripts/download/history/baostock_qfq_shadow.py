@@ -17,7 +17,7 @@ from trader.download.infra.history_snapshot_inspection import (
 )
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
 
-from scripts.core.reporting import emit_report
+from scripts.core.reporting import EmitReport
 
 _V3_SESSIONS = 61
 _V2_SESSIONS = 251
@@ -34,14 +34,14 @@ class _CodeFacts:
     invalid_rows: int = 0
 
 
-def build_parser() -> argparse.ArgumentParser:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--history-root", type=Path, required=True)
     parser.add_argument("--runtime-config", type=Path, default=TOOL_ROOT / "config/runtime.json")
     return parser
 
 
-def build_shadow_report(root: Path, *, sqlite_policy: SqliteIoPolicy) -> dict[str, object]:
+def BuildShadowReport(root: Path, *, sqlite_policy: SqliteIoPolicy) -> dict[str, object]:
     history = LoadPublishedHistorySnapshot(root, sqlite_policy=sqlite_policy)
     cutoff = history.snapshot.data_cutoff
     sessions = tuple(day for day in history.calendar.open_dates if day <= cutoff)
@@ -139,19 +139,19 @@ def build_shadow_report(root: Path, *, sqlite_policy: SqliteIoPolicy) -> dict[st
 
 
 def Main() -> int:
-    args = build_parser().parse_args()
+    args = _build_parser().parse_args()
     from trader.bootstrap import BuildSqlitePolicy
     from trader.infra.settings import LoadRuntimeSettings
     sqlite_policy = BuildSqlitePolicy(LoadRuntimeSettings(args.runtime_config))
     try:
-        report = build_shadow_report(args.history_root.resolve(), sqlite_policy=sqlite_policy)
+        report = BuildShadowReport(args.history_root.resolve(), sqlite_policy=sqlite_policy)
     except (HistorySnapshotInspectionError, OSError, RuntimeError, TypeError, ValueError):
-        emit_report(
+        EmitReport(
             {
                 "status": "failed",
                 "production_eligible": False,
             }
         )
         return 1
-    emit_report(report)
+    EmitReport(report)
     return 0

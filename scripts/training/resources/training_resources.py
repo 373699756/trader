@@ -20,7 +20,7 @@ from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.disk_probe import DiskProbe
 from trader.training.infra.cpu_admission import AvailableTrainingCpus, TrainingCpuBudget
 
-from scripts.core.reporting import emit_report
+from scripts.core.reporting import EmitReport
 
 
 def _native_limits() -> tuple[tuple[str, str, int], ...]:
@@ -142,5 +142,5 @@ def Main() -> int:
             "status": "failed",
             "summary": {"failure": type(exc).__name__},
         }
-    emit_report(report)
+    EmitReport(report)
     return int(report["status"] == "failed")

@@ -277,7 +277,7 @@ class _FixtureHistory:
         return {code: tuple(fetch(code, days=61)) for code in codes}
 
 
-def _service(
+def BuildMarketService(
     gateway: Any,
     history_client: Any,
     feature_builder: Any,
@@ -827,10 +827,10 @@ class BlockingIntradayClient:
             if cancelled is not None and cancelled():
                 break
         self.finished.set()
-        return _tail_minute_bars()
+        return BuildTailMinuteBars()
 
 
-def _quote(code: str = "600001", industry: str = "工业") -> MarketQuote:
+def BuildMarketQuote(code: str = "600001", industry: str = "工业") -> MarketQuote:
     return MarketQuote(
         code=code,
         name="测试股份",
@@ -855,7 +855,7 @@ def _quote(code: str = "600001", industry: str = "工业") -> MarketQuote:
     )
 
 
-def _history_price_basis(
+def BuildHistoryPriceBasis(
     raw_close: float,
     qfq_close: float,
     *,
@@ -871,7 +871,7 @@ def _history_price_basis(
     )
 
 
-def _history_bars() -> tuple[DailyBar, ...]:
+def BuildHistoryBars() -> tuple[DailyBar, ...]:
     return tuple(
         DailyBar(
             trade_date=(date(2026, 7, 15) - timedelta(days=59 - index)).isoformat(),
@@ -889,7 +889,7 @@ def _history_bars() -> tuple[DailyBar, ...]:
     )
 
 
-def _tail_minute_bars() -> tuple[MinuteBar, ...]:
+def BuildTailMinuteBars() -> tuple[MinuteBar, ...]:
     start = AFTERNOON - timedelta(minutes=60)
     return tuple(
         MinuteBar(

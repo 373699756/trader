@@ -698,17 +698,17 @@ flowchart TD
 
 ### 9.2 一个入口，按三层参数选择功能
 
-公开入口使用 `scripts/tools.py`，实现以下三层选择；`--list`列出唯一catalog中的有效组合：
+公开入口使用 `scripts/tools.py 业务 模块 动作 [选项]`。三个位置参数依次指定要执行的动作。单用 `--list` 列出所有组合，业务或模块后加 `--list` 可以缩小范围。动作后加 `--help` 查看参数。内部 worker 参数仍用 `--` 分隔。
 
 ```text
---business recommendation --module pipeline --action latency
---business recommendation --module assets   --action consistency
---business recommendation --module web      --action company-ledger
---business recommendation --module web      --action shutdown
---business download       --module company  --action coverage
---business training       --module resources --action memory
---business infra          --module disk     --action profile
---business engineering    --module packaging --action install
+recommendation pipeline latency
+recommendation assets consistency
+recommendation web company-ledger
+recommendation web shutdown
+download company coverage
+training resources memory
+infra disk profile
+engineering packaging install
 ```
 
 `business`选择业务，`module`选择业务内部功能，`action`选择具体动作。可执行的组合以[工具目录](../scripts/core/catalog.py)为准，可用 `scripts/tools.py --list` 列出。公司逐股字段检查使用 `download/company/field-coverage`。公司coverage另以互斥具名参数公开pacing及材料键审计，沿用所属业务的事实输入、外部目录及回收预算围栏；公司I/O候选由B独立交付，不纳入本批候选或功能验收。根帮助只展示中立公共选项；选中动作的帮助只导入其参数模块，展示该动作输入、上限和副作用。原profile分派、`--check`及live/full/sources/runtime别名删除，无参数拒绝执行；内部worker仅由同一入口在隔离子进程调用，不保留旧独立入口或转发模块。普通产品CLI合同仍由产品实现拥有。
@@ -753,7 +753,6 @@ scripts/
   engineering/
     quality/                  架构、命名与显式格式/改名
     packaging/                隔离安装验证
-    migration/                隔离旧数据迁移与codec
     skills/                   显式skill评测
 ```
 

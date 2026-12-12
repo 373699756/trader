@@ -33,7 +33,7 @@ WRAPPED_ROE_ALTERNATE = (
 
 
 def ReportDocument(text=BODY, *, title="2026年第三季度报告"):
-    return CompanyDocument(fixtures._disclosure("quarter-report", title, when=AT), text, True)
+    return CompanyDocument(fixtures.DisclosureFixture("quarter-report", title, when=AT), text, True)
 
 
 def WrappedRoeDocument(frame=WRAPPED_ROE):

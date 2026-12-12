@@ -7,7 +7,7 @@ from trader.recommendation.infra.market_data.published_history_cache import Publ
 from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
 
 
-def _cache(source, sessions, owner=None, rank=False, sequence=False, calendar=None):
+def BuildHistoryProjectionCache(source, sessions, owner=None, rank=False, sequence=False, calendar=None):
     return PublishedHistoryCache(
         ReadPublishedHistoryUseCase(source),
         lookback_sessions=sessions,

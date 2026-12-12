@@ -42,7 +42,7 @@ from trader.download.infra.price_columns import PRICE_COLUMNS, DecodePriceValues
 from trader.download.domain.history_control import HistoryCalendarIdentity, HistorySnapshot, HistorySnapshotPartition, HistoryUniverseIdentity
 from scripts.core.paths import PROJECT_ROOT, ExternalPath
 
-from scripts.core.reporting import emit_report
+from scripts.core.reporting import EmitReport
 
 _MAX_AUDIT_STOCKS = 12000
 _MAX_AUDIT_DATES = 20000
@@ -1199,7 +1199,7 @@ def _main() -> int:
     finally:
         if previous_signal is not None:
             signal.signal(signal.SIGINT, previous_signal)
-    emit_report(report)
+    EmitReport(report)
     return 1 if report["status"] == "failed" else 0
 
 

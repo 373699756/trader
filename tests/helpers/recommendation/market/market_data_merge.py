@@ -8,7 +8,7 @@ SHANGHAI = ZoneInfo("Asia/Shanghai")
 NOW = datetime(2026, 7, 16, 10, 0, tzinfo=SHANGHAI)
 
 
-def _observation(
+def BuildMarketObservation(
     source: str,
     *,
     price: float = 10.0,

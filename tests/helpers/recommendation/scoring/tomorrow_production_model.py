@@ -14,7 +14,7 @@ NOW = datetime(2026, 8, 31, 14, 50, tzinfo=ZoneInfo("Asia/Shanghai"))
 _COST_POLICY = ExecutionCostPolicy(0.002, 1.0)
 
 
-def _service(predictor: object) -> ProductionModelScoringService:
+def BuildTomorrowModelService(predictor: object) -> ProductionModelScoringService:
     return BuildUtilityScorer(
         profile_for(predictor),
         Strategy.TOMORROW,
@@ -22,7 +22,7 @@ def _service(predictor: object) -> ProductionModelScoringService:
     )  # type: ignore[arg-type]
 
 
-def _strategy_service(predictor: object, strategy: Strategy) -> ProductionModelScoringService:
+def BuildStrategyModelService(predictor: object, strategy: Strategy) -> ProductionModelScoringService:
     return BuildUtilityScorer(
         profile_for(predictor, strategy),
         strategy,
@@ -30,7 +30,7 @@ def _strategy_service(predictor: object, strategy: Strategy) -> ProductionModelS
     )  # type: ignore[arg-type]
 
 
-class _Predictor:
+class TomorrowModelPredictor:
     profile_id = "v2"
     model_id = "daily_reconstructible_ensemble"
     model_hash = "a" * 64
@@ -55,7 +55,7 @@ class _Predictor:
         )
 
 
-def _model_feature(feature: FeatureSnapshot, *, offset: float, amihud: float) -> FeatureSnapshot:
+def BuildModelFeature(feature: FeatureSnapshot, *, offset: float, amihud: float) -> FeatureSnapshot:
     values = dict(feature.values)
     values.update(
         {

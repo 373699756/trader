@@ -7,12 +7,12 @@ from trader.download.application.stock_download_progress import StockDownloadPro
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
 
 
-def _compact_log(value: str) -> str:
+def CompactProgressLog(value: str) -> str:
     value = re.sub(r" +", " ", value)
     return re.sub(r" */ *", "/", re.sub(r"([（(]) +", r"\1", value))
 
 
-class _Clock:
+class ProgressClock:
     def __init__(self, *values: float) -> None:
         self._values = iter(values)
 
@@ -20,11 +20,11 @@ class _Clock:
         return next(self._values)
 
 
-def _failed_status(reason: str) -> HistoryMaintenanceStatus:
+def FailedHistoryStatus(reason: str) -> HistoryMaintenanceStatus:
     return HistoryMaintenanceStatus("failed", reason, Path("data/history"), "baostock", None, None, None, None)
 
 
-def _stock_progress(**changes) -> StockDownloadProgress:
+def BuildStockProgress(**changes) -> StockDownloadProgress:
     return replace(
         StockDownloadProgress(
             "sync history",
@@ -44,7 +44,7 @@ def _stock_progress(**changes) -> StockDownloadProgress:
     )
 
 
-class _Terminal(StringIO):
+class ProgressTerminal(StringIO):
     def __init__(self, tty: bool):
         super().__init__()
         self.tty = tty
