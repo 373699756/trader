@@ -14,7 +14,8 @@ from tests.helpers.download.configuration import CompanySyncConfigurationFixture
 from trader.download.application.company_financial_producer import BuildCompanyFinancialRoundQuery
 from trader.download.domain.company_document_demand import IsCompanyResearchNotice
 from trader.download.domain.company_evidence import (
-    BuildCompanyDocumentPolicies, CompanySourceFailure, Disclosure, DisclosurePage, DisclosurePartition, StructuredCompanyQuery,
+    BuildCompanyDocumentPolicies, CompanyRatio, CompanySourceFailure, Disclosure, DisclosurePage, DisclosurePartition,
+    StructuredCompanyPage, StructuredCompanyQuery,
 )
 from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily
 from trader.download.infra.company_sync_producers import CompanyAnnouncementProducer
@@ -232,4 +233,98 @@ def test_local_pass_rechecks_only_changed_issuers_after_confirmed_snapshot(tmp_p
         assert [fact.pending_document_count for fact in reader.read(scope.codes)] == [0, 2, 0]
         with SQLiteSession(runtime.material.path) as raw:
             assert raw.run("SELECT COUNT(*) FROM company_dirty_codes").require_one()[0] == 0
+    assert not requests
+
+
+def test_partial_directory_keeps_pending_fields_and_complete_window_rechecks_whole_market(tmp_path, monkeypatch):
+    runtime, reader, _, requests = BuildCompanyRuntime(tmp_path)
+    scope = replace(SYNC_SCOPE, codes=("000001", "600001", "600002"))
+    runtime.initialize(scope.codes, scope.cutoff)
+    runtime.material.set_population(scope.codes)
+    producer = _FieldProducer(runtime, lambda: 0, scope.codes, BuildCompanyFinancialRoundQuery(scope.cutoff))
+
+    def prepare():
+        producer.state(scope)
+        return producer.advance(scope, cancel_requested=lambda: False, deadline=10)
+
+    contract = ("证券代码：600001 公告编号：2026-105\n本公司已签订正式合同，合同已生效。"
+                "合同金额人民币1亿元（不含税）。本合同的金额与公司2025年度经审计的营业收入进行比较。")
+    CommitAnnouncement(runtime, contract + DISCLOSURE_DETAIL, key="contract", title="关于签订重大合同的公告")
+    assert prepare().accepted_inputs == 3
+    baseline = prepare()
+    assert baseline.pending_count > 0
+    published = reader.publication_identity()
+    today = scope.cutoff.date()
+    current = DisclosurePartition("sse", today, today)
+    runtime.material.register_partition(current, scope.cutoff)
+    runtime.material.commit_page(current, DisclosurePage((), 0, False), scope.cutoff)
+    with monkeypatch.context() as guard:
+        guard.setattr(runtime.normalized, "publish_prepared", lambda *args, **kwargs: pytest.fail("empty publication"))
+        partial = prepare()
+    assert partial.accepted_inputs == 0 and partial.processed_scope_complete
+    assert (partial.gaps, partial.pending_count) == (baseline.gaps, baseline.pending_count)
+    assert reader.publication_identity() == published
+    history = DisclosurePartition("sse", today - timedelta(days=365), today - timedelta(days=1))
+    runtime.material.register_partition(history, scope.cutoff)
+    runtime.material.commit_page(history, DisclosurePage((), 0, False), scope.cutoff)
+    complete = prepare()
+    assert complete.accepted_inputs == 2 and "600002" in complete.changed_codes
+    assert reader.read(("600002",))[0].announcement_coverage_end == today
+    assert not requests
+
+
+def test_new_unlock_observations_keep_previous_receipt_issuer_in_followup(tmp_path):
+    runtime, _, _, requests = BuildCompanyRuntime(tmp_path)
+    scope = replace(SYNC_SCOPE, codes=("600001", "600002", "600003"))
+    runtime.initialize(scope.codes, scope.cutoff)
+    runtime.material.set_population(scope.codes)
+    producer = _FieldProducer(runtime, lambda: 0, scope.codes, BuildCompanyFinancialRoundQuery(scope.cutoff))
+    day = scope.cutoff.date()
+    ratios = (CompanyRatio("600001", day, 1.0), CompanyRatio("600002", day, 2.0))
+    runtime.inputs.accept_ratios(scope.identity, StructuredCompanyQuery("unlock", day, day),
+        StructuredCompanyPage("unlock", 1, 1, 2, ratios=ratios), scope.cutoff)
+
+    def prepare():
+        producer.state(scope)
+        return producer.advance(scope, cancel_requested=lambda: False, deadline=10)
+
+    prepare()
+    prepare()
+    for index, code in enumerate(scope.codes[:2], 1):
+        text = f"证券代码：{code}\n关于限售股份上市流通的公告\n本次部分限售股份将于指定日期上市流通，具体事项详见下表。"
+        notice = CommitAnnouncement(runtime, text + DISCLOSURE_DETAIL, key=f"unlock-{index}", code=code,
+                                    title="关于限售股份上市流通的公告")
+        result = prepare()
+        assert result.accepted_inputs == index and result.changed_codes == ()
+    prepare()
+    runtime.material.register_disclosures((replace(notice, digest="b" * 64),))
+    assert prepare().accepted_inputs == 1
+    assert not requests
+
+
+def test_partial_directory_rechecks_financial_proof_and_both_sides_of_changed_links(tmp_path):
+    runtime, _, _, requests = BuildCompanyRuntime(tmp_path)
+    scope = replace(SYNC_SCOPE, codes=("000001", "600001", "600002", "600003"))
+    runtime.initialize(scope.codes, scope.cutoff)
+    runtime.material.set_population(scope.codes)
+    today = scope.cutoff.date()
+    notice = Disclosure("cninfo", "shared", ("000001",), "关于立案调查的公告", scope.cutoff,
+                        "https://example.test/shared.pdf", "1" * 64)
+    runtime.material.register_disclosures((notice,))
+    CommitAnnouncement(runtime, "关于2026年第三季度报告的更正公告" + DISCLOSURE_DETAIL * 2,
+                       key="revision", title="2026年第三季度报告的更正公告")
+    before = runtime.field_watermark(scope, scope.codes, lambda: None)
+    with SQLiteSession(runtime.material.path) as raw:
+        raw.run("DELETE FROM company_dirty_codes")
+    runtime.material.register_disclosures((replace(notice, codes=("600002",)),))
+    with SQLiteSession(runtime.material.path) as raw:
+        assert {row[0] for row in raw.run("SELECT code FROM company_dirty_codes")} == {"000001", "600002"}
+        raw.run("DELETE FROM company_dirty_codes")
+    current = DisclosurePartition("sse", today, today)
+    runtime.material.register_partition(current, scope.cutoff)
+    runtime.material.commit_page(current, DisclosurePage((), 0, False), scope.cutoff)
+    after = runtime.field_watermark(scope, scope.codes, lambda: None)
+    assert after.changed_issuers(before, scope.codes) == {"600001"}
+    with SQLiteSession(runtime.material.path) as raw:
+        assert {row[0] for row in raw.run("SELECT code FROM company_dirty_codes")} == {"000001", "600001", "600002"}
     assert not requests

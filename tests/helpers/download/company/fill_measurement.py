@@ -2,13 +2,17 @@
 
 Pass a frozen runtime copy (formal, company_sources, journal and raw/text),
 a later company_sources SQLite backup and a fresh repository-external path.
-Run each arm in a fresh process. Compare inputs, selection, cursor, watermarks,
-accepted counts, publication heads and pending counts before comparing times.
+Run each arm in a fresh process. Check inputs, dispatch and publication results
+before comparing times. For field scope changes, compare all business rows and
+pending counts separately from the scope-dependent publication identities.
 """
 
 from __future__ import annotations
 
 from contextlib import closing
+from dataclasses import replace
+from datetime import timedelta
+import hashlib
 from pathlib import Path
 import shutil
 import sqlite3
@@ -20,8 +24,11 @@ from scripts.download.company.output_paths import RequireIsolatedReplay
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
 from tests.helpers.download.configuration import CompanySyncConfigurationFixture
 from trader.download.application.company_financial_producer import ResolveCompanyFinancialScoringQuery
-from trader.download.domain.company_evidence import BuildCompanyDocumentPolicies, DisclosurePage, DisclosurePartition
+from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview
+from trader.download.domain.company_events import CompanyDataState
+from trader.download.domain.company_evidence import BuildCompanyDocumentPolicies, DisclosurePage, DisclosurePartition, EvidenceMarket
 from trader.download.domain.company_sync import CompanySyncFamily, CompanySyncPhaseState, CompanySyncStepResult
+from trader.download.domain.company_unlock_notice import IsCompanyUnlockListingNotice
 from trader.download.infra.company_disclosure_source import CNINFO_DIRECTORY_URL
 from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
 from trader.download.infra.company_financial_document_work import CompanyFinancialDocumentWork
@@ -55,13 +62,7 @@ def _pages(seed: Path, later: Path, partition: DisclosurePartition, count: int) 
                  for i in range(0, len(rows), partition.page_size))
 
 
-def MeasureCompanyFillSteps(
-    seed: Path, later: Path, output: Path, *, count: int = 4, interval: int = 1,
-) -> dict[str, object]:
-    """Replay only in a new directory. Each probe starts from the same three SQLite snapshots."""
-    if not 1 <= count <= 32 or not 1 <= interval <= count:
-        raise ValueError("fill_measurement_limits")
-    seed, later = seed.resolve(), later.resolve()
+def _copy_field_seed(seed: Path, later: Path, output: Path) -> None:
     RequireIsolatedReplay(output, (Path(__file__).resolve().parents[4], seed, later))
     if any(wal.stat().st_size for wal in seed.glob("*.sqlite3-wal")):
         raise ValueError("fill_measurement_requires_sealed_backup")
@@ -69,6 +70,98 @@ def MeasureCompanyFillSteps(
     for name in ("formal.sqlite3", "formal.sqlite3.sha256", "company_sources.sqlite3", "journal.sqlite3"):
         shutil.copyfile(seed / name, output / name)
     shutil.copytree(seed / "raw/text", output / "raw/text")
+
+
+def _published_rows(path: Path) -> str:
+    """Compare business rows separately from generation records bound to the prepared scope."""
+    digest = hashlib.sha256()
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+        for table, in db.execute("""SELECT name FROM sqlite_master WHERE type='table'
+                AND name NOT IN ('company_normalization_commit','company_publication') ORDER BY name"""):
+            if not table.isidentifier():
+                raise ValueError("fill_measurement_unexpected_table")
+            digest.update(table.encode())
+            for row in sorted(repr(row) for row in db.execute(f'SELECT * FROM "{table}"')):
+                digest.update(row.encode())
+    return digest.hexdigest()
+
+
+def MeasureCompanyFieldChanges(seed: Path, later: Path, output: Path) -> dict[str, object]:
+    """Close two simulated partitions and revise one retained unlock notice after a full pass."""
+    seed, later = seed.resolve(), later.resolve()
+    _copy_field_seed(seed, later, output)
+    runtime, reader, transport, requests = BuildCompanyRuntime(output)
+    resume = runtime.journal.unfinished_round()
+    if resume is None or runtime.normalized.has_pending_publication():
+        raise ValueError("fill_measurement_unconfirmed_seed")
+    scope = resume.scope
+    query = ResolveCompanyFinancialScoringQuery(scope.cutoff)
+    fields = _FieldProducer(runtime, time.monotonic, scope.codes, query)
+    day = scope.cutoff.date()
+    window = DisclosurePartition("sse", day - timedelta(days=365), day)
+    partition = next(p for p in runtime.material.pending_partitions(window) if p.page == 1)
+    empty = next(p for p in runtime.material.pending_partitions(DisclosurePartition("szse", window.start, day))
+                 if p.page == 1 and p.start == partition.start and p.end == partition.end)
+    with closing(sqlite3.connect(later.as_uri() + "?mode=ro", uri=True, timeout=2)) as source:
+        source.row_factory = sqlite3.Row
+        rows = tuple(DecodeCompanyDisclosure(row) for row in source.execute("""
+            SELECT d.*,c.code FROM disclosures d JOIN disclosure_codes c ON c.disclosure_id=d.id
+            WHERE d.source='cninfo' AND d.kind='announcement' AND d.published_at>=? AND d.published_at<?
+              AND c.code LIKE '6%' AND (SELECT COUNT(*) FROM disclosure_codes m WHERE m.disclosure_id=d.id)=1
+            ORDER BY d.id LIMIT 30""", (str(partition.start), str(partition.end + timedelta(days=1)))))
+    if len(rows) != 30 or any(EvidenceMarket(row.codes[0]) != partition.market for row in rows):
+        raise ValueError("fill_measurement_insufficient_rows")
+    ratios = {r.code for r in runtime.inputs.ratios(scope.identity, "unlock")
+              if day <= r.day <= day + timedelta(days=180) and r.ratio_pct > 0}
+    with closing(sqlite3.connect(runtime.material.path.as_uri() + "?mode=ro", uri=True, timeout=2)) as source:
+        source.row_factory = sqlite3.Row
+        original = next(DecodeCompanyDisclosure(row) for row in source.execute("""
+            SELECT d.*,c.code FROM disclosures d JOIN disclosure_codes c ON c.disclosure_id=d.id
+            JOIN document_extractions x ON x.disclosure_id=d.id AND x.record_hash=d.record_hash
+            WHERE d.source='cninfo' AND d.body_retained=1 AND d.published_at>=?
+              AND (SELECT COUNT(*) FROM disclosure_codes m WHERE m.disclosure_id=d.id)=1
+            ORDER BY d.id""", (str(partition.end + timedelta(days=1)),))
+            if row["code"] in ratios and row["code"] in scope.codes and IsCompanyUnlockListingNotice(row["title"])
+            and not CompanyDocumentNeedsReview(row["title"])
+            and reader.read((row["code"],))[0].unlock_state is not CompanyDataState.COMPLETE)
+    revised = replace(original, digest=CanonicalDigest(("revision", original)))
+    states = []
+    outcomes = []
+    accepted = []
+    wall = []
+    cpu = []
+    with transport:
+        for scenario in ("initial", "populated", "empty", "unlock"):
+            start, busy = time.perf_counter(), time.process_time()
+            if scenario == "populated":
+                runtime.material.commit_page(partition, DisclosurePage(rows, len(rows), False), scope.cutoff)
+            elif scenario == "empty":
+                runtime.material.commit_page(empty, DisclosurePage((), 0, False), scope.cutoff)
+            elif scenario == "unlock":
+                runtime.material.register_disclosures((revised,))
+            state = fields.state(scope)
+            result = fields.advance(scope, cancel_requested=lambda: False, deadline=float("inf"))
+            wall.append(time.perf_counter() - start)
+            cpu.append(time.process_time() - busy)
+            if not result.processed_scope_complete or result.failure or runtime.normalized.has_pending_publication():
+                raise ValueError("fill_measurement_publication_pending")
+            accepted.append(result.accepted_inputs)
+            runtime.facts.verify_publication()
+            states.append(CanonicalDigest((state, reader.publication_identity())))
+            outcomes.append(CanonicalDigest((result.changed_codes, result.pending_count, result.gaps,
+                                             _published_rows(runtime.facts.path))))
+    return {"population": len(scope.codes), "inputs": CanonicalDigest((partition, rows, empty, revised)),
+            "states": states, "outcomes": outcomes, "accepted": accepted, "wall": wall, "cpu": cpu, "requests": len(requests)}
+
+
+def MeasureCompanyFillSteps(
+    seed: Path, later: Path, output: Path, *, count: int = 4, interval: int = 1,
+) -> dict[str, object]:
+    """Replay only in a new directory. Each probe starts from the same three SQLite snapshots."""
+    if not 1 <= count <= 32 or not 1 <= interval <= count:
+        raise ValueError("fill_measurement_limits")
+    seed, later = seed.resolve(), later.resolve()
+    _copy_field_seed(seed, later, output)
     runtime, reader, transport, requests = BuildCompanyRuntime(output)
     resume = runtime.journal.unfinished_round()
     if resume is None or runtime.normalized.has_pending_publication():

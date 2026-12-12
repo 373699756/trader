@@ -19,7 +19,8 @@ from trader.download.application.company_sync import CompanySyncProducerPort, Re
 from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview
 from trader.download.domain.company_events import CompanyDataState, CompanyEventPolicy
 from trader.download.domain.company_evidence import (
-    CompanyDatabaseIncompatibleError, CompanyDatabaseRole, CompanyDocumentPolicies, CompanyRatio, CompanySyncConfiguration, EvidenceMarket, StructuredCompanyQuery,
+    CompanyDatabaseIncompatibleError, CompanyDatabaseRole, CompanyDocumentPolicies, CompanyRatio, CompanySyncConfiguration,
+    DisclosurePartition, EvidenceMarket, Market, StructuredCompanyQuery,
 )
 from trader.download.domain.company_facts import CompanyFacts
 from trader.download.domain.company_financial_admission import CompanyFinancialAdmission, CompanyFinancialRevisionProof
@@ -39,7 +40,7 @@ from trader.download.domain.company_sync import (
 )
 from trader.download.domain.company_unlock_notice import IsCompanyUnlockListingNotice
 from trader.download.infra.company_fact_rows import CompanyFactRowCache, ReadCompanyFactRows
-from trader.download.infra.company_announcement_preparation import ReadCompanyAnnouncementCoverage
+from trader.download.infra.company_announcement_preparation import IsCompanyAnnouncementDirectoryComplete, ReadCompanyAnnouncementCoverage
 from trader.download.infra.company_document_link_rows import ReadCompanyDocumentLinks
 from trader.download.infra.company_facts_index import CompanyInputReceipt, CompanyPublicationIdentity, ReadCompanyPublicationIdentity, SQLiteCompanyFactsIndex
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash, PublishedCompanyFieldResults
@@ -119,15 +120,34 @@ class CompanyFieldWatermark:
     publication: CompanyPublicationIdentity | None
     materials: frozenset[tuple[str, str, str, str, str | None, int, int]]
     coverage: frozenset[tuple[str, str, str, str]]
+    complete_markets: frozenset[Market]
+    financial_codes: frozenset[str]
+    unlocks: frozenset[CompanyRatio]
 
     def changed_issuers(self, previous: "CompanyFieldWatermark", eligible: tuple[str, ...]) -> frozenset[str]:
         if previous.shared_identity != self.shared_identity:
             return frozenset(eligible)
         codes = {row[0] for row in self.materials ^ previous.materials}
+        codes.update(item.code for item in self.unlocks ^ previous.unlocks)
         markets = {row[0] for row in self.coverage ^ previous.coverage}
+        # Only financial revision proofs depend on the individual range receipts.
+        # Ordinary announcements depend on completion of the annual window.
         if markets:
-            codes.update(code for code in eligible if EvidenceMarket(code) in markets)
+            codes.update(code for code in self.financial_codes | previous.financial_codes if EvidenceMarket(code) in markets)
+        changed_markets = self.complete_markets ^ previous.complete_markets
+        if changed_markets:
+            codes.update(code for code in eligible if EvidenceMarket(code) in changed_markets)
         return frozenset(codes)
+
+
+def _field_result(formal: SQLiteConnection, eligible_codes: tuple[str, ...], accepted: int,
+    changed: tuple[str, ...], remaining: int,
+) -> CompanySyncStepResult:
+    pending = formal.run("""SELECT COUNT(*) FROM company_field_result
+        WHERE applicable=1 AND state<>'verified' AND code IN (SELECT value FROM json_each(?))""",
+        (json.dumps(eligible_codes),)).require_one()[0]
+    return CompanySyncStepResult(not remaining, bool(remaining), accepted, changed_codes=changed, pending_count=pending + remaining,
+        gaps=("field_proof_incomplete",) if pending else ())
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -642,6 +662,8 @@ class CompanySyncRuntime:
                 f"WHERE market IN ({','.join('?' for _ in markets)}) ORDER BY market,start_date,end_date",
                 markets,
             )) if markets else ()
+            complete_markets = frozenset(market for market in markets if IsCompanyAnnouncementDirectoryComplete(
+                raw, DisclosurePartition(market, scope.cutoff.date() - timedelta(days=365), scope.cutoff.date()), scope.cutoff))
             confirmed = tuple(sorted(confirmation_codes | {code for code, _ in signed_material if code in eligible}))
             for offset in range(0, len(confirmed), 128):
                 check()
@@ -679,25 +701,25 @@ class CompanySyncRuntime:
                     if row[0] in eligible:
                         material.append((row[0], row[1], row[2], row[3], row[4].hex() if isinstance(row[4], bytes) else None, row[5], row[6]))
         structured = self.inputs.field_input_identity(scope.identity)
-        supplemental: tuple[object, ...] = ()
-        if retained_unlock_codes:
-            unlock_observations = self._unlock_observations(scope, frozenset(retained_unlock_codes))
-            if unlock_observations:
-                supplemental += (unlock_observations,)
+        unlock_observations = self._unlock_observations(scope, frozenset(retained_unlock_codes)) if retained_unlock_codes else ()
+        financial_inputs: tuple[object, ...] = ()
         if financial_proofs or confirmation_codes:
             query = financial_query or ResolveCompanyFinancialScoringQuery(scope.cutoff)
-            supplemental += (
+            financial_inputs = (
                 self.normalized.financial_observation_watermark(query, scope.codes, scope.cutoff),
                 tuple((proof.original, proof.report_date, proof.checked_from, proof.checked_through,
                     proof.source_record_hash, proof.authority_evidence_hash.hex()) for proof in financial_proofs),
             )
         materials = frozenset(material)
+        supplemental = ((unlock_observations,) if unlock_observations else ()) + financial_inputs
         identity = CanonicalDigest((
             structured, coverage, tuple(sorted(materials, key=lambda row: row[:3])),
             publication.content_hash.hex() if publication is not None else None, *supplemental,
         ))
         return CompanyFieldWatermark(
-            identity, CanonicalDigest((scope.cutoff, structured, supplemental)), publication, materials, frozenset(coverage),
+            identity, CanonicalDigest((scope.cutoff, structured, financial_inputs)), publication, materials, frozenset(coverage),
+            complete_markets, frozenset(confirmed) | {proof.original.codes[0] for proof in financial_proofs if proof.original.codes[0] in eligible},
+            frozenset(unlock_observations),
         )
 
     def _unlock_observations(self, scope: CompanySyncRoundScope, codes: frozenset[str]) -> tuple[CompanyRatio, ...]:
@@ -735,6 +757,7 @@ class CompanySyncRuntime:
         row_cache: CompanyFactRowCache | None = None,
         affected_codes: frozenset[str] | None = None,
         expected_publication: CompanyPublicationIdentity | None = None,
+        observe_evidence: Callable[[str], None] | None = None,
     ) -> CompanySyncStepResult:
         check()
         if not eligible_codes:
@@ -759,13 +782,14 @@ class CompanySyncRuntime:
             all_codes = eligible_codes
             if revalidate:
                 all_codes = tuple(sorted(eligible | {row[0] for row in formal.run("SELECT code FROM company_facts")}))
-            elif affected_codes and published is not None and published == expected_publication:
+            elif affected_codes is not None and published is not None and published == expected_publication:
                 # Source writes mark both sides of moved links and reopened markets.
                 # Include durable work even if the same material returned between reads.
                 dirty = {row[0] for row in raw.run("SELECT code FROM company_dirty_codes")}
                 selected = (affected_codes | dirty | {item.code for item in recovered}) & eligible
-                if selected:
-                    all_codes = tuple(sorted(selected))
+                if not selected:
+                    return _field_result(formal, eligible_codes, 0, (), 0)
+                all_codes = tuple(sorted(selected))
             selected_eligible = frozenset(all_codes) & eligible
             if self._financial_revision_proofs or CompanyFinancialConfirmationCodes(raw, scope.cutoff) & selected_eligible:
                 observations = self.normalized.latest_financial_observations(financial_query, scope.codes, scope.cutoff)
@@ -815,15 +839,18 @@ class CompanySyncRuntime:
                             receipts = CompanyFinancialAdmissionReceipts(proof, extraction_hash=self.facts.extraction_hash, published_at=scope.cutoff)
                         admitted = replace(admitted, review_reasons=tuple(r for r in admitted.review_reasons if not (
                             r.scope == "financial" and r.reason_code == "revision_pending" and r.evidence_id == proof.revision.original.identity)))
+                published_links = tuple(links_by_code.get(code, ()))
                 item = PrepareCompanyIssuerInputs(raw, formal, admitted, cutoff=scope.cutoff,
                     extraction_hash=self.facts.extraction_hash, event_policy=self._event_policy,
                     read_document=self._read_document, check=check, revalidate=revalidate or needs_recovery_reproof, correct_measurements=code in eligible,
-                    include_new_announcements=True, published_links=tuple(links_by_code.get(code, ())), recovered=recovered,
+                    include_new_announcements=True, published_links=published_links, recovered=recovered,
                     annual_incomes=annuals, unlock_observations=tuple(unlock_by_code.get(code, ())),
                     field_rules_hash=rules_hash, announcement_coverage=announcement_coverage.get(code),
                     published_fields=PublishedCompanyFieldResults(code, published_rules_hash, published.extraction_hash if published else None, tuple(current_fields)))
                 if receipts:
                     item = replace(item, receipts=(*item.receipts, *receipts))
+                if observe_evidence is not None and (item.receipts or any(link not in published_links for link in item.links)):
+                    observe_evidence(code)
                 prepared.append(item)
         changed = self.normalized.publish_prepared(all_codes, tuple(item.facts for item in prepared),
             tuple(field for item in prepared for field in item.fields), tuple(receipt for item in prepared for receipt in item.receipts),
@@ -841,12 +868,7 @@ class CompanySyncRuntime:
             # The sync writer owns source changes until this transaction commits.
             raw.run("DELETE FROM company_dirty_codes WHERE code IN (SELECT value FROM json_each(?))",
                     (json.dumps([item.facts.code for item in prepared if not item.pending_retained]),))
-            pending = formal.run("""SELECT COUNT(*) FROM company_field_result
-                WHERE applicable=1 AND state<>'verified' AND code IN (SELECT value FROM json_each(?))""",
-                (json.dumps(eligible_codes),)).require_one()[0]
-        remaining = sum(item.pending_retained for item in prepared)
-        return CompanySyncStepResult(not remaining, bool(remaining), len(prepared), changed_codes=changed, pending_count=pending + remaining,
-            gaps=("field_proof_incomplete",) if pending else ())
+            return _field_result(formal, eligible_codes, len(prepared), changed, sum(item.pending_retained for item in prepared))
 
 
 class _FieldProducer:
@@ -860,7 +882,7 @@ class _FieldProducer:
         self._prepared: CompanyFieldWatermark | None = None
         self._current: CompanyFieldWatermark | None = None
         self._confirmed: CompanyPublicationIdentity | None = None
-        self._changed: tuple[str, ...] = ()
+        self._recheck_codes: frozenset[str] = frozenset()
         self._plan = CompanySyncPhasePlan(CompanySyncFamily.FIELDS, CanonicalDigest(("current_field_proof", CompanyFieldProofRulesHash().hex())), refresh_on_input_change=True)
 
     @property
@@ -881,15 +903,20 @@ class _FieldProducer:
         self._prepared = self._current = None
         affected = None
         if previous is not None and current is not None and current.publication == self._confirmed:
-            affected = current.changed_issuers(previous, self._eligible_codes) | frozenset(self._changed)
+            if previous.publication == current.publication or self._recheck_codes:
+                affected = current.changed_issuers(previous, self._eligible_codes) | self._recheck_codes
+        evidence_codes: set[str] = set()
         result = self._runtime.prepare_local(
             scope, check=check, cancel_requested=cancel_requested, eligible_codes=self._eligible_codes,
             financial_query=self._financial_query, row_cache=self._row_cache, affected_codes=affected,
-            expected_publication=self._confirmed,
+            expected_publication=self._confirmed, observe_evidence=evidence_codes.add,
         )
         if current is not None and result.processed_scope_complete:
             self._confirmed = self._runtime._read_publication_identity(self._runtime.facts.path)
-            self._changed = result.changed_codes
+            self._recheck_codes = frozenset(result.changed_codes)
+            # A newly published receipt or link may enable a second proof without changing a fact.
+            if self._confirmed != current.publication:
+                self._recheck_codes |= evidence_codes
             self._prepared = current
         return result
 

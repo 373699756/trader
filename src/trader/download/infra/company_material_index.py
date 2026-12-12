@@ -26,6 +26,7 @@ from trader.download.domain.company_evidence import (
 from trader.download.domain.download_failure import DownloadFailureConfiguration, DownloadFailureRecord
 from trader.download.domain.company_sync import CompanySyncRoundScope
 from trader.download.infra.company_announcement_links import WriteCompanyAnnouncementNumbers
+from trader.download.infra.company_announcement_preparation import IsCompanyAnnouncementDirectoryComplete
 from trader.download.infra.company_contract_link_rules import WriteCompanyContractLinkRules
 from trader.download.infra.company_disclosure_queries import (
     DISCLOSURE_PAGE_DRIFT, ActivateDisclosureQueryPolicy, CommitDisclosureQueryPage, DeferDisclosurePartition, DisclosureQueryKey,
@@ -42,6 +43,7 @@ from trader.download.infra.company_facts_index import ReadCompanyPublicationIden
 from trader.download.infra.company_field_recovery import RecoverRequiredCompanyText
 from trader.download.infra.company_retained_field_material import ReadRetainedCompanyFieldMaterial
 from trader.download.infra.company_financial_input_use import ReadUnusedCompanyFinancialInputs
+from trader.download.infra.company_financial_publication import CompanyFinancialConfirmationCodes
 from trader.download.infra.company_link_codec import EncodeCompanyLink
 from trader.download.infra.company_pipeline_queries import (
     CheckDisclosureQueryContract, IndexCompanyDocument, MarkCompanyDirty, MarkCompanyMarketDirty, PrepareCompanyPipelineQueries,
@@ -439,6 +441,8 @@ class SQLiteCompanyMaterialIndex:
     def _finish_partition(
         self, connection: SQLiteConnection, partition: DisclosurePartition, observed_at: datetime
     ) -> None:
+        window = DisclosurePartition(partition.market, observed_at.date() - timedelta(days=365), observed_at.date())
+        was_complete = IsCompanyAnnouncementDirectoryComplete(connection, window, observed_at)
         connection.run("INSERT OR REPLACE INTO coverage VALUES(?,?,?,?)", (*_key(partition), observed_at.isoformat()))
         stale = connection.run(
             "SELECT d.id,c.code FROM disclosures d JOIN disclosure_codes c ON c.disclosure_id=d.id "
@@ -450,9 +454,14 @@ class SQLiteCompanyMaterialIndex:
         for row in stale:
             if EvidenceMarket(row["code"]) == partition.market:
                 connection.run("DELETE FROM disclosure_codes WHERE disclosure_id=? AND code=?", tuple(row))
-                MarkCompanyDirty(connection, (row["code"],))
-        # A completed range changes coverage even for issuers with no announcements.
-        MarkCompanyMarketDirty(connection, partition.market)
+                # A shared notice can become usable by a single remaining issuer.
+                remaining = connection.run("SELECT code FROM disclosure_codes WHERE disclosure_id=?", (row["id"],))
+                MarkCompanyDirty(connection, (row["code"], *(code for code, in remaining)))
+        if was_complete != IsCompanyAnnouncementDirectoryComplete(connection, window, observed_at):
+            MarkCompanyMarketDirty(connection, partition.market)
+        else:
+            MarkCompanyDirty(connection, tuple(code for code in CompanyFinancialConfirmationCodes(connection, observed_at)
+                                               if EvidenceMarket(code) == partition.market))
         # Rechecks start a fresh generation; completed page membership has no remaining consumer.
         connection.run("DELETE FROM partition_rows WHERE market=? AND start_date=? AND end_date=?", _key(partition))
         connection.run("DELETE FROM disclosure_query_rows WHERE market=? AND start_date=? AND end_date=?", _key(partition))
@@ -663,7 +672,14 @@ class SQLiteCompanyMaterialIndex:
             for item in rows
             if existing.get((item.source, item.identity)) != item.digest
         )
-        MarkCompanyDirty(connection, tuple({code for item in affected for code in previous_codes.get((item.source, item.identity), ())}))
+        # A new association on an unchanged record also invalidates single-issuer evidence.
+        prior_issuers: set[str] = set()
+        for item in rows:
+            key = (item.source, item.identity)
+            prior = previous_codes.get(key)
+            if prior and (existing[key] != item.digest or not prior.issuperset(item.codes)):
+                prior_issuers.update(prior)
+        MarkCompanyDirty(connection, tuple(prior_issuers))
         changes = connection.run_many(
             "INSERT INTO disclosures(source,source_key,kind,title,published_at,url,record_hash) VALUES(?,?,?,?,?,?,?) "
             "ON CONFLICT(source,source_key) DO UPDATE SET title=excluded.title,published_at=excluded.published_at,"
