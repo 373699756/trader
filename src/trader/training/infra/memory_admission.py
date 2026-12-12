@@ -46,7 +46,7 @@ def _available_memory() -> int | None:
     try:
         lines = Path("/proc/meminfo").read_text(encoding="ascii").splitlines()
         return next(int(line.split()[1]) * 1024 for line in lines if line.startswith("MemAvailable:"))
-    except (OSError, ValueError, StopIteration):
+    except (OSError, ValueError, IndexError, StopIteration):
         return None
 
 
@@ -55,7 +55,12 @@ def TrainingReadHeadroom(settings: TrainingMemorySettings) -> int:
     available = _available_memory()
     if available is None:
         return 0
-    remaining = min((available, *_cgroup_headroom()))
+    try:
+        limits = _cgroup_headroom()
+    except ValueError:
+        # Optional read-ahead can stop when a controller disappears. Fitting still requires a verified limit.
+        return 0
+    remaining = min((available, *limits))
     return min(settings.maximum_bytes, max(0, remaining - settings.reserve_bytes))
 
 

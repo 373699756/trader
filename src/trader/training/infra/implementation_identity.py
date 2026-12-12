@@ -117,6 +117,9 @@ def PrepareLaneTrainingImplementation(strategy: Strategy, profile: ScoringProfil
     for path in _lane_sources(root, strategy, profile):
         if not S_ISREG(path.stat().st_mode):
             raise OSError("training_implementation_source_not_regular")
+        # A regular file can lose read access after the process cached its digest.
+        with path.open("rb") as source:
+            source.read(1)
     LaneTrainingImplementationIdentity(strategy, profile)
 
 

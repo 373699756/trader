@@ -20,12 +20,14 @@ _GIB = 1024**3
 def _memory_files(monkeypatch, files):
     monkeypatch.setattr(sys, "platform", "linux")
 
-    def read(path, **_kwargs):
+    def read(path, **kwargs):
         if str(path) not in files:
             raise FileNotFoundError(str(path))
         value = files[str(path)]
         if isinstance(value, OSError):
             raise value
+        if isinstance(value, bytes):
+            return value.decode(**kwargs)
         return value
 
     monkeypatch.setattr(Path, "read_text", read)
@@ -59,13 +61,57 @@ def test_capacity_honors_mounted_controller_and_tightest_visible_parent(monkeypa
     assert TrainingReadHeadroom(RESOURCE_SETTINGS.memory) == _GIB // 2
 
 
-@pytest.mark.parametrize("available", (None, "MemAvailable: 2048 kB\n"))
+def test_controller_paths_use_filesystem_encoding_and_keep_unicode_spaces(monkeypatch):
+    group = "研究　任务"
+    mount = "/统计　资源"
+    _memory_files(monkeypatch, {
+        "/proc/meminfo": "MemAvailable: 8388608 kB\n",
+        "/proc/self/cgroup": f"0::/{group}\n".encode(),
+        "/proc/self/mountinfo": (
+            b"1 0 0:1 / /media/\xff rw - ext4 dev rw\n"
+            + f"2 0 0:2 / {mount} rw - cgroup2 cgroup rw\n".encode()
+        ),
+        f"{mount}/{group}/memory.max": str(4 * _GIB),
+        f"{mount}/{group}/memory.current": str(2 * _GIB),
+    })
+    assert FittingMemoryCapacity(RESOURCE_SETTINGS.memory) == _GIB // 2
+    assert TrainingReadHeadroom(RESOURCE_SETTINGS.memory) == _GIB // 2
+
+
+@pytest.mark.parametrize("available", (None, "MemAvailable:\n", "MemAvailable: 2048 kB\n"))
 def test_prefetch_never_uses_the_minimum_fitting_reservation(monkeypatch, available):
     files = {"/proc/self/cgroup": "", "/proc/self/mountinfo": ""}
     if available is not None:
         files["/proc/meminfo"] = available
     _memory_files(monkeypatch, files)
     assert TrainingReadHeadroom(RESOURCE_SETTINGS.memory) == 0
+
+
+def test_optional_read_stops_if_cgroup_usage_becomes_unavailable(tmp_path, monkeypatch):
+    path = tmp_path / "prices.sqlite3"
+    path.write_bytes(b"input")
+    files = {
+        "/proc/meminfo": "MemAvailable: 8388608 kB\n",
+        "/proc/self/cgroup": "0::/job\n",
+        "/proc/self/mountinfo": "1 0 0:1 / /fixture rw - cgroup2 cgroup rw\n",
+        "/fixture/job/memory.max": str(4 * _GIB),
+        "/fixture/job/memory.current": "0",
+    }
+    _memory_files(monkeypatch, files)
+    reads = []
+
+    def prefetch(_path, check):
+        reads.append("started")
+        del files["/fixture/job/memory.current"]
+        check()
+        pytest.fail("optional read continued without a verified memory limit")
+
+    monkeypatch.setattr(read_ahead, "PrefetchHistoryPricePages", prefetch)
+    read_ahead.PrefetchTrainingHistory(RESOURCE_SETTINGS.memory, lambda: False, path, clock=iter((0, 1)).__next__)
+    read_ahead.PrefetchTrainingHistory(RESOURCE_SETTINGS.memory, lambda: False, path)
+    assert reads == ["started"]
+    with pytest.raises(ValueError, match="training_memory_limit_unavailable"):
+        FittingMemoryCapacity(RESOURCE_SETTINGS.memory)
 
 
 def test_second_read_is_optional_but_cancellation_is_not(tmp_path, monkeypatch):

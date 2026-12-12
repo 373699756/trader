@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -14,10 +15,16 @@ class TrainingCgroupScope:
     directories: tuple[Path, ...]
 
 
+def _proc_lines(path: Path) -> list[str]:
+    # procfs embeds filesystem bytes. Only ASCII newlines and spaces delimit records and fields.
+    text = path.read_text(encoding=sys.getfilesystemencoding(), errors="surrogateescape")
+    return text.removesuffix("\n").split("\n") if text else []
+
+
 def ReadTrainingCgroupScopes(controller: Literal["cpu", "memory"]) -> tuple[TrainingCgroupScope, ...]:
     """Return visible controller ancestors; reject an unmappable membership."""
-    memberships = Path("/proc/self/cgroup").read_text(encoding="ascii").splitlines()
-    mounts = Path("/proc/self/mountinfo").read_text(encoding="ascii").splitlines()
+    memberships = _proc_lines(Path("/proc/self/cgroup"))
+    mounts = _proc_lines(Path("/proc/self/mountinfo"))
     scopes: list[TrainingCgroupScope] = []
     for line in memberships:
         identity, controllers, member = line.split(":", 2)
@@ -30,7 +37,7 @@ def ReadTrainingCgroupScopes(controller: Literal["cpu", "memory"]) -> tuple[Trai
         mapped = False
         for mount in mounts:
             before, after = mount.split(" - ", 1)
-            fields, filesystem = before.split(), after.split()
+            fields, filesystem = before.split(" "), after.split(" ")
             if filesystem[0] != ("cgroup2" if unified else "cgroup"):
                 continue
             if not unified and controller not in filesystem[2].split(","):

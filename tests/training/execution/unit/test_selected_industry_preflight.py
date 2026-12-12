@@ -254,21 +254,22 @@ def test_selected_profiles_freeze_one_clock_and_current_industry_load_for_the_ru
     assert tuple(member.code for member in adopted[0].members) == ("000001",)
 
 
-def test_d25_source_moved_during_tomorrow_is_pinned_until_the_next_run(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("error", "code"), ((FileNotFoundError, "missing"), (PermissionError, "unreadable")))
+def test_d25_source_lost_during_tomorrow_is_pinned_until_the_next_run(tmp_path, monkeypatch, error, code):
     request = _request(tmp_path, industry=True)
     source = _ROOT / "src/trader/training/infra/d25/v1/probability.py"
     moved = False
-    original_stat, original_read = Path.stat, Path.read_bytes
+    original_stat, original_open = Path.stat, Path.open
 
     def stat(path, **kwargs):
-        if path == source and moved:
+        if path == source and moved and error is FileNotFoundError:
             raise FileNotFoundError(2, "fixture source moved", str(path))
         return original_stat(path, **kwargs)
 
-    def read(path):
-        if path == source:
-            path.stat()
-        return original_read(path)
+    def open_source(path, *args, **kwargs):
+        if path == source and moved:
+            raise error("fixture source unavailable")
+        return original_open(path, *args, **kwargs)
 
     def fit_tomorrow(*_args, **_kwargs):
         nonlocal moved
@@ -282,15 +283,15 @@ def test_d25_source_moved_during_tomorrow_is_pinned_until_the_next_run(tmp_path,
         prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path),
     )
     monkeypatch.setattr(Path, "stat", stat)
-    monkeypatch.setattr(Path, "read_bytes", read)
+    monkeypatch.setattr(Path, "open", open_source)
     LaneTrainingImplementationIdentity.cache_clear()
     try:
         with adapter.open():
             assert moved and LaneTrainingImplementationIdentity(Strategy.D25, "v1")
-        reason = "d25_v1_implementation_source_missing"
+        reason = f"d25_v1_implementation_source_{code}"
         with pytest.raises(RuntimeError, match=reason) as failure, adapter.open():
-            pytest.fail("missing D25 source must stop before Tomorrow fitting")
-        assert isinstance(failure.value.__cause__, FileNotFoundError)
+            pytest.fail("unavailable D25 source must stop before Tomorrow fitting")
+        assert isinstance(failure.value.__cause__, error)
         for strategy in (Strategy.TOMORROW, Strategy.D25):
             attempt = ReadTrainingAttempt(request.paths.models, "v1", strategy)
             assert attempt.status == "failed" and attempt.reason == reason and attempt.source_cutoff is None
