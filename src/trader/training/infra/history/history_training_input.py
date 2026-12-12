@@ -24,7 +24,7 @@ from trader.download.domain.current_industry import CurrentIndustrySnapshot
 from trader.download.infra.history_snapshot_inspection import (
     HistorySnapshotInspectionError,
     LoadPublishedHistorySnapshot,
-    PublishedHistoryLoader,
+    PublishedHistoryLoaderPort,
 )
 from trader.download.infra.history_snapshot_reader import (
     HistorySnapshotReader,
@@ -146,7 +146,7 @@ class SQLiteHistoryTrainingInputSnapshot:
         *,
         industry_snapshot: CurrentIndustrySnapshot,
         sqlite_policy: SQLiteIoPolicy,
-        load_snapshot: PublishedHistoryLoader = LoadPublishedHistorySnapshot,
+        load_snapshot: PublishedHistoryLoaderPort = LoadPublishedHistorySnapshot,
     ) -> SQLiteHistoryTrainingInputSnapshot:
         try:
             state = load_snapshot(root, sqlite_policy=sqlite_policy)

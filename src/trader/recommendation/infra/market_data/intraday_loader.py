@@ -34,7 +34,7 @@ from trader.recommendation.infra.market_data.market_cache_identity import (
 )
 from trader.recommendation.infra.market_data.market_feature_cache_entries import IntradayCacheEntry
 from trader.recommendation.infra.market_data.market_task_runner import MarketTaskRunner
-from trader.recommendation.infra.market_data.provider_ports import IntradaySource
+from trader.recommendation.infra.market_data.provider_ports import IntradaySourcePort
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 
@@ -82,7 +82,7 @@ class IntradayLoaderOptions(TypedDict):
 class IntradayLoader:
     def __init__(
         self,
-        client: IntradaySource | None,
+        client: IntradaySourcePort | None,
         runner: MarketTaskRunner,
         **options: Unpack[IntradayLoaderOptions],
     ) -> None:

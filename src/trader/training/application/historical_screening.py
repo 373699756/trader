@@ -90,11 +90,11 @@ class HistoricalScreeningSnapshotManifest:
         object.__setattr__(self, "content_hash", CanonicalResearchHash(self))
 
 
-class HistoricalUniverseProvider(Protocol):
+class HistoricalUniverseProviderPort(Protocol):
     def fetch(self) -> Sequence[HistoricalSecurity]: ...
 
 
-class HistoricalPriceProvider(Protocol):
+class HistoricalPriceProviderPort(Protocol):
     def fetch_history(self, code: str, *, days: int) -> Sequence[HistoricalPriceBar]: ...
 
 
@@ -125,8 +125,8 @@ ProgressCallback = Callable[[int, int, str], None]
 class HistoricalDownloadService:
     def __init__(
         self,
-        universe: HistoricalUniverseProvider,
-        history: HistoricalPriceProvider,
+        universe: HistoricalUniverseProviderPort,
+        history: HistoricalPriceProviderPort,
         snapshots: HistoricalScreeningSnapshotPort,
         executor: WorkerExecutor,
         *,

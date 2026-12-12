@@ -13,20 +13,20 @@ from trader.download.domain.company_source_records import CompanyFinancialSource
 from trader.download.domain.company_financial_report import CompanyFinancialReportRequest
 
 
-class CompanyFinancialObservationSource(Protocol):
+class CompanyFinancialObservationSourcePort(Protocol):
     def financial_observations(self,query:StructuredCompanyQuery,*,observed_at:datetime)->CompanyFinancialSourcePage: ...
 
 
-class CompanyRatioSource(Protocol):
+class CompanyRatioSourcePort(Protocol):
     def pledge_day(self,observed_at:datetime)->date: ...
     def fetch(self,query:StructuredCompanyQuery,*,observed_at:datetime)->StructuredCompanyPage: ...
 
 
-class CompanyAnnualIncomeSource(Protocol):
+class CompanyAnnualIncomeSourcePort(Protocol):
     def annual_income(self,request:CompanyAnnualIncomeRequest,*,observed_at:datetime)->tuple[CompanyAnnualIncome,...]: ...
 
 
-class CompanyOfficialDocumentSource(Protocol):
+class CompanyOfficialDocumentSourcePort(Protocol):
     def financial_reports(self, request: CompanyFinancialReportRequest, *, observed_at: datetime) -> tuple[Disclosure, ...]: ...
     def fetch(self,partition:DisclosurePartition,*,order:Literal["","asc","desc"]="")->DisclosurePage: ...
     def split_queries(self,partition:DisclosurePartition)->tuple[DisclosureQuery,...]: ...

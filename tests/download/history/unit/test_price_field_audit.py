@@ -462,7 +462,7 @@ def test_sql_progress_cancels_only_this_audits_interruption(tmp_path):
         return calls > 1
 
     budget = audit.PriceAuditBudget(30, cancelled=cancelled)
-    with pytest.raises(audit.PriceAuditInterrupted, match="cancelled"), budget.connection(path, SQLitePolicyFixture()) as connection:
+    with pytest.raises(audit.PriceAuditInterruptedError, match="cancelled"), budget.connection(path, SQLitePolicyFixture()) as connection:
         connection.run("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<10000000) SELECT sum(x) FROM n").fetchone()
     with pytest.raises(sqlite3.OperationalError, match="no such column"), audit.PriceAuditBudget(30).connection(path, SQLitePolicyFixture()) as connection:
         connection.run("SELECT missing_column FROM fixture")
@@ -477,7 +477,7 @@ def test_expected_stock_bitmaps_obey_same_cancellation_budget(tmp_path):
         calls += 1
         return calls > 1
 
-    with pytest.raises(audit.PriceAuditInterrupted, match="cancelled"):
+    with pytest.raises(audit.PriceAuditInterruptedError, match="cancelled"):
         audit._UnitScan(unit, audit.PriceAuditBudget(30, cancelled=cancelled))
     assert calls == 2
 

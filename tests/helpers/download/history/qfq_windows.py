@@ -18,7 +18,7 @@ from trader.download.domain.baostock_daily import (
 from trader.download.domain.prepared_reference import PreparedReference
 from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_sync import HistorySupplierContext
-from trader.download.domain.price_review import PriceReviewRequestBudget
+from trader.download.domain.price_review import PriceReviewRequestBudgetPort
 from trader.download.domain.published_history import (
     ProjectHistoryCell,
     PublishedHistoryWindow,
@@ -72,7 +72,7 @@ class Supplier:
         )
 
     def fetch_window(
-        self, security: ListedSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudget | None = None
+        self, security: ListedSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudgetPort | None = None
     ) -> PublishedHistoryWindow:
         self.calls.append((security.code, dates))
         if self.fail:
@@ -94,7 +94,7 @@ def QfqUpdater(tmp_path: Path, supplier: Supplier) -> UpdateQfqWindows:
 
 class IncompleteSupplier(Supplier):
     def fetch_window(
-        self, security: ListedSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudget | None = None
+        self, security: ListedSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudgetPort | None = None
     ) -> PublishedHistoryWindow:
         window = super().fetch_window(security, dates, request_budget=request_budget)
         if security.code == "600001":

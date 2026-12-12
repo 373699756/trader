@@ -12,10 +12,10 @@ class HistorySourceSample:
     response_bytes: int = 0
 
 
-class HistorySourceCapability(Protocol):
+class HistorySourceCapabilityPort(Protocol):
     def daily_sample(self, code: str, cutoff: date, timeout: float) -> HistorySourceSample: ...
 
     def minute_sample(self, code: str, anchor: date, timeout: float) -> HistorySourceSample: ...
 
 
-__all__ = ["HistorySourceCapability", "HistorySourceSample"]
+__all__ = ["HistorySourceCapabilityPort", "HistorySourceSample"]

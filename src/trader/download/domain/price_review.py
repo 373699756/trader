@@ -43,7 +43,7 @@ class PriceReviewBudgetExhausted(RuntimeError):
         super().__init__("price_review_budget_exhausted")
 
 
-class PriceReviewRequestBudget(Protocol):
+class PriceReviewRequestBudgetPort(Protocol):
     """Reserve each physical request, including retry and alternate-host attempts."""
 
     def reserve_request(self, configured_timeout_seconds: float) -> float: ...
@@ -51,7 +51,7 @@ class PriceReviewRequestBudget(Protocol):
     def check_deadline(self) -> None: ...
 
 
-class PriceReviewBudget(PriceReviewRequestBudget, Protocol):
+class PriceReviewBudgetPort(PriceReviewRequestBudgetPort, Protocol):
     """One task's additional review limits and observable consumption."""
 
     def reserve_code(self, code: str) -> bool: ...
@@ -69,9 +69,9 @@ class PriceReviewBudget(PriceReviewRequestBudget, Protocol):
 
 
 __all__ = [
-    "PriceReviewBudget",
+    "PriceReviewBudgetPort",
     "PriceReviewBudgetExhausted",
     "PriceReviewConfiguration",
     "PriceReviewExhaustionReason",
-    "PriceReviewRequestBudget",
+    "PriceReviewRequestBudgetPort",
 ]

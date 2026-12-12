@@ -28,7 +28,7 @@ from trader.download.domain.history_supplier_failure import HistorySupplierPendi
 from trader.download.domain.history_price_qualification import QualifyReplacementWindow, RetainTencentRawFacts
 from trader.download.domain.price_repair import PriceIssue
 from trader.download.domain.published_history import PublishedHistoryCell, PublishedHistoryWindow
-from trader.download.domain.price_review import PriceReviewBudget, PriceReviewBudgetExhausted, PriceReviewExhaustionReason, PriceReviewRequestBudget
+from trader.download.domain.price_review import PriceReviewBudgetPort, PriceReviewBudgetExhausted, PriceReviewExhaustionReason, PriceReviewRequestBudgetPort
 from trader.download.domain.qfq_planning import QfqNonTradingFact, QfqPlanningSnapshot, QfqPlanningState
 from trader.download.domain.qfq_window import (
     CompletedDailyCutoff,
@@ -98,20 +98,20 @@ class QfqWindowPort(Protocol):
         calendar: tuple[date, ...],
         completed_day: date | None,
         nontrading_facts: tuple[QfqNonTradingFact, ...] | None = None,
-        review_budget: PriceReviewRequestBudget | None = None,
+        review_budget: PriceReviewRequestBudgetPort | None = None,
     ) -> tuple[tuple[str, ...], int]: ...
 
     def completed(self, day: date, code: str, source: str) -> bool: ...
 
-    def read_code(self, code: str, *, review_budget: PriceReviewRequestBudget | None = None) -> PublishedHistoryWindow: ...
+    def read_code(self, code: str, *, review_budget: PriceReviewRequestBudgetPort | None = None) -> PublishedHistoryWindow: ...
 
-    def read_codes(self, codes: tuple[str, ...], *, review_budget: PriceReviewRequestBudget | None = None) -> tuple[PublishedHistoryWindow, ...]: ...
+    def read_codes(self, codes: tuple[str, ...], *, review_budget: PriceReviewRequestBudgetPort | None = None) -> tuple[PublishedHistoryWindow, ...]: ...
 
     def inspect_windows(self, allowed_codes: frozenset[str]) -> QfqWindowSnapshot: ...
 
     def planning_snapshot(self, allowed_codes: frozenset[str], *, batched: bool = False) -> QfqPlanningSnapshot: ...
 
-    def review_states(self, allowed_codes: frozenset[str], *, review_budget: PriceReviewRequestBudget | None = None) -> tuple[QfqPlanningState, ...]: ...
+    def review_states(self, allowed_codes: frozenset[str], *, review_budget: PriceReviewRequestBudgetPort | None = None) -> tuple[QfqPlanningState, ...]: ...
 
     def select_published_codes(
         self, peer: QfqWindowPort, allowed_codes: frozenset[str]
@@ -121,7 +121,7 @@ class QfqWindowPort(Protocol):
 class QfqSupplierPort(Protocol):
     def load_qfq_context(self, as_of: date, sessions: int) -> HistorySupplierContext: ...
 
-    def fetch_window(self, security: ListedSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudget | None = None) -> PublishedHistoryWindow: ...
+    def fetch_window(self, security: ListedSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudgetPort | None = None) -> PublishedHistoryWindow: ...
 
 
 class QfqRepairSupplierPort(Protocol):
@@ -198,7 +198,7 @@ class UpdateQfqWindows:
     monotonic: Callable[[], float] = monotonic
     repair_supplier: QfqRepairSupplierPort | None = None
     failures: DownloadFailurePort | None = None
-    price_review_budget: PriceReviewBudget | None = None
+    price_review_budget: PriceReviewBudgetPort | None = None
     batch_planning_candidate: bool = False
     skip_cooling_tencent_probe: bool = False
     shutdown: ShutdownBudget = field(default_factory=lambda: ShutdownBudget(30.0))
@@ -405,7 +405,7 @@ class UpdateQfqWindows:
 
     def _review_candidates(
         self, context: HistorySupplierContext, progress: QfqDownloadProgress, observed_on: date,
-        budget: PriceReviewRequestBudget,
+        budget: PriceReviewRequestBudgetPort,
     ) -> tuple[tuple[_DownloadPlan, ...], frozenset[str]]:
         states = self.v2.review_states(frozenset(item.code for item in context.universe), review_budget=budget)
         metadata_by_code = {state.code: state for state in states}
@@ -598,7 +598,7 @@ class UpdateQfqWindows:
         basis = self.repair_supplier is not None and v2_state is not None and v2_state.source.startswith("baostock:")
         return _DownloadPlan(security, dates, same_source or baostock_source, observed_on, progress.source, facts, basis)
 
-    def _hydrate_wave(self, plans: tuple[_DownloadPlan, ...], *, review_budget: PriceReviewRequestBudget | None = None) -> tuple[_DownloadJob, ...]:
+    def _hydrate_wave(self, plans: tuple[_DownloadPlan, ...], *, review_budget: PriceReviewRequestBudgetPort | None = None) -> tuple[_DownloadJob, ...]:
         reusable_codes = tuple(plan.security.code for plan in plans if plan.reuse_previous or plan.baostock_basis)
         previous = (self.v2.read_codes(reusable_codes, review_budget=review_budget) if review_budget is not None else self.v2.read_codes(reusable_codes)) if reusable_codes else ()
         previous_index = 0
@@ -739,7 +739,7 @@ class UpdateQfqWindows:
 
     def _write_downloaded(
         self, batch: tuple[tuple[_DownloadJob, _DownloadedWindow], ...], source: str, calendar: tuple[date, ...], *,
-        review_budget: PriceReviewRequestBudget | None = None,
+        review_budget: PriceReviewRequestBudgetPort | None = None,
     ) -> _WriteReceipt:
         if self.cancel_requested():
             return _WriteReceipt((), (), 0, RuntimeError("cancelled"))
@@ -953,7 +953,7 @@ class UpdateQfqWindows:
         checked_dates = tuple(day for day in observed_dates if day not in retained_confirmed)
         return _DownloadedWindow(window, self._observed_nontrading(window, job.source, job.observed_on, previous=job.nontrading, observed_dates=checked_dates))
 
-    def _fetch(self, security: ListedSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudget | None = None) -> PublishedHistoryWindow:
+    def _fetch(self, security: ListedSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudgetPort | None = None) -> PublishedHistoryWindow:
         if self.cancel_requested():
             raise RuntimeError("qfq cancelled")
         window = self.supplier.fetch_window(security, dates, request_budget=request_budget) if request_budget is not None else self.supplier.fetch_window(security, dates)

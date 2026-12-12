@@ -427,11 +427,11 @@ class CompanySourceCancelled(OSError):
     """A source operation explicitly stopped before or during external I/O."""
 
 
-class CompanySyncSourceBudgetExceeded(RuntimeError):
+class CompanySourceBudgetError(RuntimeError):
     """The fixed round has no remaining physical HTTP allowance."""
 
 
-class CompanySyncUnresolvedDirectoryRequest(RuntimeError):
+class UnconfirmedDirectoryRequestError(RuntimeError):
     """An earlier frozen round already reserved this unconfirmed directory request."""
 
 

@@ -84,7 +84,7 @@ def BuildTomorrowSequenceFeatures(
     return (*base, *sequence.values)
 
 
-class TomorrowProbabilityPredictor(Protocol):
+class TomorrowProbabilityPredictorPort(Protocol):
     @property
     def identity(self) -> str: ...
 

@@ -25,8 +25,8 @@ from trader.download.domain.history_control import HistoryDiskRequirement, Histo
 from trader.download.domain.history_download import HistoryBatchInput, HistoryDownloadBatch, HistoryPublication
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus, HistoryPriceGapReason, HistoryPriceGapSummary
 from trader.download.domain.history_reference import HistoryReferenceSnapshot
-from trader.download.domain.history_sync import HistorySupplierContext, HistorySyncConfiguration, HistorySyncProgress, HistorySyncProgressPort, HistoryTwoStageSupplier
-from trader.download.domain.price_review import PriceReviewBudget, PriceReviewBudgetExhausted
+from trader.download.domain.history_sync import HistorySupplierContext, HistorySyncConfiguration, HistorySyncProgress, HistorySyncProgressPort, HistoryTwoStageSupplierPort
+from trader.download.domain.price_review import PriceReviewBudgetPort, PriceReviewBudgetExhausted
 from trader.download.domain.published_history import PublishedHistoryWindow
 from trader.download.infra.history_control_index import (
     HistoryControlError, HistoryControlIndex, HistoryMaintenanceAlreadyRunningError,
@@ -66,7 +66,7 @@ class HistorySyncResources:
     writer_pool: WorkerExecutor | None = None
     write_tuning: HistoryWriteTuning | None = None
     disk_kind: DiskKind = "unknown"
-    price_review_budget: PriceReviewBudget | None = None
+    price_review_budget: PriceReviewBudgetPort | None = None
     batched_price_reads: bool = False
     exact_month_ranges: bool = False
     fingerprint_before_statistics: bool = False
@@ -92,7 +92,7 @@ def _review_file_stamp(path: Path) -> tuple[int, int, int] | None:
 @dataclass(frozen=True)
 class HistorySyncIo:
     configuration: HistorySyncConfiguration
-    supplier: HistoryTwoStageSupplier
+    supplier: HistoryTwoStageSupplierPort
     cancel: Callable[[], bool]
     progress: HistorySyncProgressPort | None
     executor: WorkerExecutor
@@ -252,7 +252,7 @@ class HistorySyncIo:
     def new_repair_identity(self) -> str:
         return uuid4().hex
 
-    def remaining_review_codes(self, budget: PriceReviewBudget) -> int:
+    def remaining_review_codes(self, budget: PriceReviewBudgetPort) -> int:
         return HistoryInferredReviewIndex(
             self.configuration.history_root / "catalog.sqlite3", sqlite_policy=self.sqlite_policy,
         ).known_inferred_codes(budget)
@@ -354,7 +354,7 @@ class HistorySyncIo:
         inputs: HistoryBatchInput,
         flow: HistoryDownloadFlow,
         files: tuple[_ReviewPriceFile, ...],
-        budget: PriceReviewBudget,
+        budget: PriceReviewBudgetPort,
     ) -> None:
         try:
             review = HistoryInferredReviewIndex(
@@ -409,7 +409,7 @@ class _CurrentHistoryReview:
                 raise HistoryReviewBusyError(self.owner.failure(exc), partition=True) from exc
             raise
 
-    def prepare(self, budget: PriceReviewBudget) -> HistoryReviewPreparation:
+    def prepare(self, budget: PriceReviewBudgetPort) -> HistoryReviewPreparation:
         owner, inputs = self.owner, self.inputs
         review = HistoryInferredReviewIndex(
             owner.configuration.history_root / "catalog.sqlite3", sqlite_policy=owner.sqlite_policy,
@@ -431,7 +431,7 @@ class _CurrentHistoryReview:
         )
         return HistoryReviewPreparation(revised_dates)
 
-    def commit(self, sequence: int, budget: PriceReviewBudget) -> None:
+    def commit(self, sequence: int, budget: PriceReviewBudgetPort) -> None:
         if self.results is None:
             raise RuntimeError("history_review_not_prepared")
         self.flow.commit_inferred_reviews(self.results, sequence, budget)
@@ -493,7 +493,7 @@ class _HistoryPriceBatch:
         self.activity.tick()
         self.prices.record_missing(security, dates)
 
-    def review_inferred(self, budget: PriceReviewBudget) -> None:
+    def review_inferred(self, budget: PriceReviewBudgetPort) -> None:
         self.owner._review_batch(self.inputs, self.flow, self.files, budget)
 
     def publishable_partitions(self, dates: tuple[date, ...]) -> tuple[HistorySnapshotPartition, ...]:

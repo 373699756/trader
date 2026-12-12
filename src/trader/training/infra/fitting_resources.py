@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 
-from trader.training.application.resources import TrainingCpuAdmission, TrainingMemoryAdmission
+from trader.training.application.resources import TrainingCpuAdmissionPort, TrainingMemoryAdmissionPort
 
 
 @dataclass(frozen=True)
@@ -19,8 +19,8 @@ class TrainingFittingReservation:
 
 @contextmanager
 def ReserveTrainingFittingResources(
-    cpu_admission: TrainingCpuAdmission | None,
-    memory_admission: TrainingMemoryAdmission | None,
+    cpu_admission: TrainingCpuAdmissionPort | None,
+    memory_admission: TrainingMemoryAdmissionPort | None,
     requested_threads: int,
     required_bytes: Callable[[], int],
     heartbeat: Callable[[], None],

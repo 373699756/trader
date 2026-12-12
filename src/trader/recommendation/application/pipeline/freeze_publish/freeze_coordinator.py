@@ -12,7 +12,7 @@ from trader.recommendation.application.pipeline.freeze_publish.publication_io im
     PublicationIoTarget,
     PublicationIoTracker,
 )
-from trader.recommendation.application.ports.clock import Clock
+from trader.recommendation.application.ports.clock import ClockPort
 from trader.recommendation.application.ports.freeze_index import FreezeIndexPort
 from trader.recommendation.application.ports.freeze_records import (
     FreezeRecordError,
@@ -61,7 +61,7 @@ class ScoredFreezeCoordinator:
         self,
         index: FreezeIndexPort,
         records: FreezeRecordPort,
-        clock: Clock,
+        clock: ClockPort,
         *,
         runtime_identity: FreezeRuntimeIdentity,
         strategy: Strategy = Strategy.TOMORROW,
@@ -255,7 +255,7 @@ class ScoredFreezeCoordinator:
         )
 
 
-def _now(clock: Clock) -> datetime:
+def _now(clock: ClockPort) -> datetime:
     value = clock.now()
     if (
         value.tzinfo is None

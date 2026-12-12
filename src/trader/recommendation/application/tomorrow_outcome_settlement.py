@@ -8,7 +8,7 @@ from decimal import Decimal
 
 from trader.recommendation.application.ports.outcomes import (
     TomorrowOutcomeEvidencePort,
-    TomorrowSettlementMarketData,
+    TomorrowSettlementMarketDataPort,
 )
 from trader.recommendation.domain.outcomes.models import TomorrowRecommendationOutcome
 from trader.recommendation.domain.outcomes.prediction_target import EvaluatePredictionTarget, ParsePredictionTargetIdentity
@@ -23,7 +23,7 @@ class TomorrowSettlementResult:
 
 @dataclass(frozen=True, slots=True)
 class TomorrowOutcomeSettlementService:
-    market_data: TomorrowSettlementMarketData
+    market_data: TomorrowSettlementMarketDataPort
     outcomes: TomorrowOutcomeEvidencePort
     target_limit: int = 500
 

@@ -22,14 +22,14 @@ from trader.download.domain.history_revision import HistoryTrainingRow
 from trader.download.domain.current_industry import CurrentIndustrySnapshot
 from trader.download.infra.history_control_index import HistoryMaintenanceLock
 from trader.download.infra.history_partition_repack import RequireHistoryRepackIdle
-from trader.download.infra.history_snapshot_inspection import LoadPublishedHistorySnapshot, PublishedHistoryLoader
+from trader.download.infra.history_snapshot_inspection import LoadPublishedHistorySnapshot, PublishedHistoryLoaderPort
 from trader.infra.settings import RuntimeSettings
 from trader.infra.settings.data_paths import DataPaths
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.application.learned_rank_training import V1TrainingResult
 from trader.training.application.error_diagnostics import CaptureTrainingError
-from trader.training.application.resources import TrainingExecutionObserver, TrainingFanoutSettings, TrainingMemoryAdmission, TrainingSampleSettings
+from trader.training.application.resources import TrainingExecutionObserverPort, TrainingFanoutSettings, TrainingMemoryAdmissionPort, TrainingSampleSettings
 from trader.training.application.selected_training import (
     SelectedD25IndustryUnavailable,
     SelectedProfileResult,
@@ -62,7 +62,7 @@ from trader.training.infra.training_settings import LoadD25TrainingSettings
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.execution_options import TrainingExecutionOptions
 from trader.training.infra.sample_progress import TrainingSampleProgressTracker
-from trader.training.infra.tomorrow.training import OpenTomorrowHistoryInput, TomorrowHistoryReads, TomorrowTrainer
+from trader.training.infra.tomorrow.training import OpenTomorrowHistoryInput, TomorrowHistoryReads, TomorrowTrainerPort
 
 
 def ResolveTrainingLocations(
@@ -102,7 +102,7 @@ class SelectedTrainingRequest:
     profiles: tuple[ScoringProfileId, ...]
     progresses: tuple[TrainingProgressPort, ...]
     cancelled: Callable[[], bool]
-    memory_admission: TrainingMemoryAdmission
+    memory_admission: TrainingMemoryAdmissionPort
     paths: TrainingLocations
     cpu_budget: TrainingCpuBudget = field(kw_only=True)
     fanout_settings: TrainingFanoutSettings = field(kw_only=True)
@@ -154,7 +154,7 @@ class SelectedTrainingAdapter:
     sqlite_policy: SQLiteIoPolicy = field(kw_only=True)
     load_industry_snapshot: Callable[[datetime], CurrentIndustrySnapshot] = field(kw_only=True)
     clock: Callable[[], datetime] = field(kw_only=True)
-    train_tomorrow: TomorrowTrainer | None = field(default=None, kw_only=True)
+    train_tomorrow: TomorrowTrainerPort | None = field(default=None, kw_only=True)
     prediction_targets: PredictionTargets = field(kw_only=True)
     _measurements: TrainingExecutionMeasurements = field(init=False)
     _attempts: _SelectedAttempts = field(init=False)
@@ -192,7 +192,7 @@ class SelectedTrainingAdapter:
         return self.request.fanout_settings
 
     @property
-    def observer(self) -> TrainingExecutionObserver:
+    def observer(self) -> TrainingExecutionObserverPort:
         return self._measurements
 
     @property
@@ -242,7 +242,7 @@ class SelectedTrainingAdapter:
             raise
 
     def _fit_tomorrow(
-        self, request: SelectedTrainingRequest, load_snapshot: PublishedHistoryLoader,
+        self, request: SelectedTrainingRequest, load_snapshot: PublishedHistoryLoaderPort,
     ) -> tuple[tuple[TomorrowProbabilityProfileResult, ...], TomorrowHistoryReads]:
         if request.strategy is Strategy.D25:
             return (), TomorrowHistoryReads()

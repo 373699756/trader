@@ -59,9 +59,9 @@ from trader.recommendation.infra.market_data.gateway_runtime import (
     BuildSourceDegradedReasons,
 )
 from trader.recommendation.infra.market_data.provider_ports import (
-    CandidateQuoteSource,
+    CandidateQuoteSourcePort,
     FullMarketFetcher,
-    FullMarketSource,
+    FullMarketSourcePort,
 )
 from trader.recommendation.infra.market_data.source_coordinator import (
     MarketSourceCoordinator,
@@ -131,9 +131,9 @@ class _TargetQuoteRequest:
 class MarketDataGateway:
     def __init__(
         self,
-        tencent_market: FullMarketSource,
-        sina: FullMarketSource,
-        tencent: CandidateQuoteSource,
+        tencent_market: FullMarketSourcePort,
+        sina: FullMarketSourcePort,
+        tencent: CandidateQuoteSourcePort,
         **options: Unpack[_GatewayOptions],
     ) -> None:
         self._versions = InputVersionClock()

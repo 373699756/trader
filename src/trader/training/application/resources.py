@@ -167,7 +167,7 @@ class TrainingExecutionTiming:
     source_read_thread_cpu_seconds: float | None = None
 
 
-class TrainingExecutionObserver(Protocol):
+class TrainingExecutionObserverPort(Protocol):
     def task(self, profile: ScoringProfileId) -> AbstractContextManager[None]: ...
 
     def read_source(self) -> AbstractContextManager[None]: ...
@@ -185,9 +185,9 @@ class TrainingExecutionObserver(Protocol):
     def queue_depth(self, profile: ScoringProfileId, batches: int) -> None: ...
 
 
-class TrainingMemoryAdmission(Protocol):
+class TrainingMemoryAdmissionPort(Protocol):
     def reserve(self, required_bytes: int, heartbeat: Callable[[], None]) -> AbstractContextManager[None]: ...
 
 
-class TrainingCpuAdmission(Protocol):
+class TrainingCpuAdmissionPort(Protocol):
     def reserve(self, requested_threads: int, heartbeat: Callable[[], None]) -> AbstractContextManager[int]: ...

@@ -18,7 +18,7 @@ from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_price_coverage import HistoryPriceCoverage
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.published_history import PublishedHistoryWindow
-from trader.download.domain.price_review import PriceReviewConfiguration, PriceReviewRequestBudget
+from trader.download.domain.price_review import PriceReviewConfiguration, PriceReviewRequestBudgetPort
 
 HistorySyncProgressStage = Literal[
     "initializing",
@@ -501,7 +501,7 @@ class HistorySyncProgressPort(Protocol):
     def publish(self, progress: HistorySyncProgress) -> None: ...
 
 
-class HistoryTwoStageSupplier(Protocol):
+class HistoryTwoStageSupplierPort(Protocol):
     def load_context(self, as_of: date, sessions: int) -> HistorySupplierContext: ...
 
     def fetch_tencent_window(
@@ -509,7 +509,7 @@ class HistoryTwoStageSupplier(Protocol):
         security: ListedSecurity,
         dates: tuple[date, ...],
         *,
-        request_budget: PriceReviewRequestBudget | None = None,
+        request_budget: PriceReviewRequestBudgetPort | None = None,
     ) -> PublishedHistoryWindow: ...
 
     def fetch_baostock_window(self, security: ListedSecurity, dates: tuple[date, ...]) -> PublishedHistoryWindow: ...
@@ -527,7 +527,7 @@ __all__ = [
     "HistoryStCheckFailure",
     "HistoryStCheckProgress",
     "HistoryTencentSummary",
-    "HistoryTwoStageSupplier",
+    "HistoryTwoStageSupplierPort",
     "HistoryPipelineProgress",
     "HistoryStockRequest",
 ]

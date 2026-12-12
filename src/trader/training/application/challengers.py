@@ -22,7 +22,7 @@ from trader.training.application.historical_extraction_models import (
     HistoricalExtractedDay,
     HistoricalExtraction,
 )
-from trader.training.application.research_ports import HistoricalChallengerReplayEvaluator
+from trader.training.application.research_ports import HistoricalChallengerReplayEvaluatorPort
 from trader.training.domain.evaluation.challengers import (
     AssessContinuousEntry,
     AssessHeatWeakStructure,
@@ -42,7 +42,7 @@ _MAXIMUM_PER_INDUSTRY = 2
 class ChallengerReplayer:
     """Build immutable overrides and delegate every score/selection replay to production functions."""
 
-    def __init__(self, evaluator: HistoricalChallengerReplayEvaluator) -> None:
+    def __init__(self, evaluator: HistoricalChallengerReplayEvaluatorPort) -> None:
         self._evaluator = evaluator
 
     def replay(

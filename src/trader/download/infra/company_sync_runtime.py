@@ -13,9 +13,9 @@ from pathlib import Path
 
 from trader.download.application.company_financial_producer import CompanyFinancialProducer, ResolveCompanyFinancialScoringQuery
 from trader.download.application.company_source_ports import (
-    CompanyAnnualIncomeSource, CompanyFinancialObservationSource, CompanyOfficialDocumentSource, CompanyRatioSource,
+    CompanyAnnualIncomeSourcePort, CompanyFinancialObservationSourcePort, CompanyOfficialDocumentSourcePort, CompanyRatioSourcePort,
 )
-from trader.download.application.company_sync import CompanySyncProducer, ResumeCompanySyncPendingStep, RunCompanySyncRound
+from trader.download.application.company_sync import CompanySyncProducerPort, ResumeCompanySyncPendingStep, RunCompanySyncRound
 from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview
 from trader.download.domain.company_events import CompanyDataState, CompanyEventPolicy
 from trader.download.domain.company_evidence import (
@@ -132,10 +132,10 @@ class CompanyFieldWatermark:
 
 @dataclass(frozen=True, kw_only=True)
 class CompanySyncSources:
-    financial: CompanyFinancialObservationSource
-    ratio: CompanyRatioSource
-    annual: CompanyAnnualIncomeSource
-    official: CompanyOfficialDocumentSource
+    financial: CompanyFinancialObservationSourcePort
+    ratio: CompanyRatioSourcePort
+    annual: CompanyAnnualIncomeSourcePort
+    official: CompanyOfficialDocumentSourcePort
     read_document: Callable[[bytes], str]
     retained_company_source: Path | None = None
 
@@ -365,7 +365,7 @@ class CompanySyncRuntime:
             defer_research=self._defer_research)
         annual = CompanyAnnualIncomeProducer(self.inputs, self._annual_source, annual_facts,
             current_codes=eligible_codes, observe_download=self._observe_download)
-        producers: tuple[CompanySyncProducer, ...] = (
+        producers: tuple[CompanySyncProducerPort, ...] = (
             CompanyFinancialProducer(self.normalized, self._financial_source, query, qualification_gaps=(
                 "latest_financial_population_unverified", "financial_first_disclosure_revision_unverified"),
                 current_codes=eligible_codes, observe_download=self._observe_download, publish_scoring=publish_financial_scoring),

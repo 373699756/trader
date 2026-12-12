@@ -40,7 +40,7 @@ class PublishedHistorySnapshot:
     universe: HistoryUniverseIdentity
 
 
-class PublishedHistoryLoader(Protocol):
+class PublishedHistoryLoaderPort(Protocol):
     def __call__(self, root: Path, *, sqlite_policy: SQLiteIoPolicy) -> PublishedHistorySnapshot: ...
 
 
@@ -127,7 +127,7 @@ def _status(
 
 
 __all__ = [
-    "PublishedHistoryLoader",
+    "PublishedHistoryLoaderPort",
     "PublishedHistorySnapshot",
     "HistorySnapshotInspectionError",
     "InspectHistorySnapshot",

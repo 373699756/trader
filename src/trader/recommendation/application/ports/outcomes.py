@@ -23,7 +23,7 @@ class OutcomeEvidenceConflictError(RuntimeError):
     """Persisted immutable outcome evidence conflicts with its declared content."""
 
 
-class OutcomeSettlementMarketData(Protocol):
+class OutcomeSettlementMarketDataPort(Protocol):
     def fetch_market_features(
         self,
         observed_at: datetime,
@@ -50,7 +50,7 @@ class OutcomeWriterPort(Protocol):
     def save_recommendation_outcomes(self, outcomes: Sequence[RecommendationOutcome]) -> None: ...
 
 
-class TomorrowSettlementMarketData(Protocol):
+class TomorrowSettlementMarketDataPort(Protocol):
     def read_tomorrow_close_evidence(
         self, targets: Sequence[OutcomeTarget], observed_at: datetime
     ) -> Sequence[TomorrowCloseEvidence]: ...
@@ -62,7 +62,7 @@ class TomorrowOutcomeEvidencePort(Protocol):
     def save_tomorrow_outcomes(self, outcomes: Sequence[TomorrowRecommendationOutcome]) -> None: ...
 
 
-class D25SettlementMarketData(Protocol):
+class D25SettlementMarketDataPort(Protocol):
     def read_d25_close_evidence(
         self, targets: Sequence[OutcomeTarget], observed_at: datetime,
     ) -> Sequence[D25CloseEvidence]: ...
@@ -74,4 +74,4 @@ class D25OutcomeEvidencePort(Protocol):
     def save_d25_outcomes(self, outcomes: Sequence[D25RecommendationOutcome]) -> None: ...
 
 
-__all__ = ["OutcomeEvidenceConflictError", "OutcomeSettlementMarketData", "OutcomeTargetReaderPort", "OutcomeWriterPort"]
+__all__ = ["OutcomeEvidenceConflictError", "OutcomeSettlementMarketDataPort", "OutcomeTargetReaderPort", "OutcomeWriterPort"]

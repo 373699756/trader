@@ -32,6 +32,11 @@ FIXED_CONTENT_FIELDS = MappingProxyType({
 })
 VAGUE_NAMES = frozenset({"data", "obj", "manager"})
 BUILTIN_NAMES = frozenset(dir(builtins))
+_TECHNICAL_NAMES = MappingProxyType({
+    name.lower(): name for name in ("SQLite", "LightGBM", "Http", "Json", "Api", "Tcn", "Qfq")
+})
+# Match complete components of PascalCase names, including consecutive acronyms.
+_TECHNICAL_COMPONENT = re.compile(r"(?=[A-Z])(?i:" + "|".join(_TECHNICAL_NAMES) + r")(?=[A-Z0-9]|$)")
 # These protocols describe imported modules and mirror their public functions.
 MODULE_PROTOCOLS = frozenset({
     ("scripts/core/cli.py", "_ParserModule"),
@@ -124,6 +129,12 @@ def NameIssues(name: str, kind: str) -> tuple[tuple[str, str, str], ...]:
         valid = re.fullmatch(r"_?[a-z][a-z0-9_]*|__init__", name) is not None
     if not valid:
         issues.append(("NAME008", "error", f"invalid naming shape for {kind}"))
+    elif kind in {"class", "type", "alias", "function"} and re.fullmatch(r"_?[A-Z][A-Za-z0-9]*", name):
+        for match in _TECHNICAL_COMPONENT.finditer(name):
+            spelling = match.group()
+            expected = _TECHNICAL_NAMES[spelling.lower()]
+            if spelling != expected:
+                issues.append(("NAME012", "error", f"use {expected} instead of {spelling}"))
     if kind in {"parameter", "variable"} and name.startswith("_"):
         issues.append(("NAME009", "review", "underscore only for discarded values or required unused parameters"))
     return tuple(issues)
@@ -280,6 +291,12 @@ def Audit(source: SourceFile) -> tuple[NamingFinding, ...]:
         for rule, severity, message in NameIssues(symbol.name, kind):
             if rule == "NAME002" and IsFixedContentField(source, symbol):
                 continue
+            if (
+                rule == "NAME012" and source.path == "src/trader/infra/sqlite_publication.py"
+                and symbol.kind == "class" and not symbol.scope and symbol.name == "SqlitePublicationError"
+            ):
+                severity = "review"
+                message = "company sync publishes this exception name in last_error"
             if rule in {"NAME003", "NAME008"} and (contract := _contract_member(source.path, symbol)):
                 severity = "review"
                 message = f"verify fixed spelling against {contract}"

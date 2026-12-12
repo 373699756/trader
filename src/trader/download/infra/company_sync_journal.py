@@ -28,8 +28,8 @@ from trader.download.infra.company_sync_io import CompanySyncIoBudget
 from trader.download.domain.company_sync import CompanySyncRequestHash, CompanySyncRoundIdentity
 from trader.download.domain.company_sync import (
     CompanySyncFamily, CompanySyncFamilyResult, CompanySyncPhasePlan, CompanySyncPhaseState,
-    CompanySyncResume, CompanySyncRoundScope, CompanySyncSourceBudgetExceeded, CompanySyncStepResult,
-    CompanySyncUnresolvedDirectoryRequest,
+    CompanySyncResume, CompanySyncRoundScope, CompanySourceBudgetError, CompanySyncStepResult,
+    UnconfirmedDirectoryRequestError,
 )
 from trader.infra.atomic_files import AtomicWriteJson
 from trader.infra.http_contracts import HttpAttempt, HttpRequest, HttpResponse
@@ -464,7 +464,7 @@ class SQLiteCompanySyncRoundJournal:
             maximum = connection.run("SELECT max_source_calls FROM company_sync_round WHERE round_id=? AND active=1", (round_id,)).require_one()[0]
             used, unknown = self._request_counts(connection, round_id)
             if maximum != _UNLIMITED_REQUESTS and used >= maximum:
-                raise CompanySyncSourceBudgetExceeded("company_sync_source_budget_exhausted")
+                raise CompanySourceBudgetError("company_sync_source_budget_exhausted")
             request_hash = CompanySyncRequestHash(request.method, request.url, request.body)
             host = urlsplit(request.url).hostname or ""
             if family is CompanySyncFamily.ANNOUNCEMENTS and request.method == "POST" and host == _DIRECTORY_HOST:
@@ -475,7 +475,7 @@ class SQLiteCompanySyncRoundJournal:
                       AND s.failure='source_attempt_unconfirmed' AND (r.request_hash=? OR s.state_hash=?) LIMIT 1
                     """, (family.value, host, request_hash, row[2])).fetchone()
                 if unsettled is not None:
-                    raise CompanySyncUnresolvedDirectoryRequest("previous_directory_attempt_unconfirmed")
+                    raise UnconfirmedDirectoryRequestError("previous_directory_attempt_unconfirmed")
             connection.run("""INSERT INTO company_sync_request(round_id,family,step,request_hash,host,method)
                 VALUES(?,?,?,?,?,?)""", (round_id, family.value, step,
                 request_hash, host, request.method))

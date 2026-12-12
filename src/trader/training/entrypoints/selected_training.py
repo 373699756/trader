@@ -20,7 +20,7 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import (
     SCORING_PROFILE_IDS, TOMORROW_PROBABILITY_SCORE_SCALE, RankingSource, ScoringProfileId, TomorrowScoreScale,
 )
-from trader.training.application.resources import TrainingFanoutSettings, TrainingMemoryAdmission, TrainingSampleSettings
+from trader.training.application.resources import TrainingFanoutSettings, TrainingMemoryAdmissionPort, TrainingSampleSettings
 from trader.training.application.selected_training import SelectedD25IndustryUnavailable, SelectedProfileResult, SelectedTrainingOutcome, SelectedTrainingPort, SelectedTrainingRun, TrainSelectedProfiles, TrainingLocations
 from trader.training.entrypoints.profile_training import (
     ProjectLearnedRankTrainingResult,
@@ -60,7 +60,7 @@ def RunSelectedTraining(
     profiles: tuple[ScoringProfileId, ...],
     *,
     executor: ManagedWorkerExecutor,
-    memory_admission: TrainingMemoryAdmission,
+    memory_admission: TrainingMemoryAdmissionPort,
     cpu_budget: TrainingCpuBudget,
     fanout_settings: TrainingFanoutSettings,
     sample_settings: TrainingSampleSettings,

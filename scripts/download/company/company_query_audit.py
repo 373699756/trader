@@ -18,8 +18,8 @@ from pathlib import Path
 from typing import Literal, cast
 from urllib.parse import parse_qs
 
-from scripts.download.company.company_publication_audit import AuditCompanyPublication, CompanyConsumerAuditBudgetExceeded
-from scripts.download.company.company_failure_audit import AuditCompanyFailureObjects, CompanyFailureAuditTimeout
+from scripts.download.company.company_publication_audit import AuditCompanyPublication, ConsumerAuditBudgetError
+from scripts.download.company.company_failure_audit import AuditCompanyFailureObjects, CompanyFailureAuditTimeoutError
 from scripts.download.company.company_risk_comparison import CompareCompanyRisks, ProjectCompanyRiskComparison
 from trader.bootstrap import OpenExternalHttp
 from trader.download.domain.company_evidence import (
@@ -44,7 +44,7 @@ from trader.infra.http_contracts import HttpRequest, HttpResponse
 from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteConnectionOptions, SQLiteSchema, SQLiteSession, SQLiteTransaction
 
 
-class _CompanyDatabaseAuditBudgetExceeded(TimeoutError):
+class _DatabaseAuditBudgetError(TimeoutError):
     """The local audit deadline expired between SQL statements."""
 
 
@@ -235,7 +235,7 @@ def AuditCompanyDatabase(
             risk_baseline=risk_baseline,
             event_policy=event_policy,
         )
-    except (sqlite3.OperationalError, _CompanyDatabaseAuditBudgetExceeded, CompanyFailureAuditTimeout, CompanyConsumerAuditBudgetExceeded) as exc:
+    except (sqlite3.OperationalError, _DatabaseAuditBudgetError, CompanyFailureAuditTimeoutError, ConsumerAuditBudgetError) as exc:
         # Python 3.10 has no sqlite_errorcode. The exact SQLite interruption
         # message alone is insufficient: our own deadline callback must cancel.
         if not deadline_cancelled or isinstance(exc, sqlite3.OperationalError) and str(exc) != "interrupted":
@@ -272,7 +272,7 @@ def _audit_company_database(
         databases += ((facts_path, "facts", COMPANY_FACTS_SCHEMA),)
     for database_path, database_role, schema in databases:
         if cancel_requested():
-            raise _CompanyDatabaseAuditBudgetExceeded("company_database_audit_budget_exhausted")
+            raise _DatabaseAuditBudgetError("company_database_audit_budget_exhausted")
         with SQLiteSession(database_path, SQLiteConnectionOptions(read_only=True, timeout_seconds=5),
             cancel_requested=cancel_requested, sqlite_policy=sqlite_policy) as connection:
             try:
@@ -282,7 +282,7 @@ def _audit_company_database(
                     raise
                 incompatible.append(database_role)
         if cancel_requested():
-            raise _CompanyDatabaseAuditBudgetExceeded("company_database_audit_budget_exhausted")
+            raise _DatabaseAuditBudgetError("company_database_audit_budget_exhausted")
     if incompatible:
         return {
             "status": "failed",
@@ -355,7 +355,7 @@ def _audit_company_database(
             "AND t.source_key=d.source_key AND t.record_hash=d.record_hash GROUP BY d.id ORDER BY d.id"
         ):
             if cancel_requested():
-                raise _CompanyDatabaseAuditBudgetExceeded("company_database_audit_budget_exhausted")
+                raise _DatabaseAuditBudgetError("company_database_audit_budget_exhausted")
             item = DecodeCompanyDisclosure(row)
             directory = raw.directory(item)
             codes = tuple(code[0] for code in connection.run(

@@ -87,18 +87,18 @@ def BuildBenchmarkRun(
     mode: str, profiles: Sequence[str], seconds: float, reused: bool, *, d25_only: bool = False,
 ) -> dict[str, object]:
     outcomes = _profile_results(mode, profiles, reused)
-    artifacts = []
+    model_evidence = []
     tomorrow = []
     for outcome in outcomes:
         profile = str(outcome["profile"])
         event = BenchmarkRecords(outcome["heads"])[0]
-        artifacts.append({
+        model_evidence.append({
             "profile": profile, "strategy": "d25", "target": _D25_TARGET["identity"],
             "input_hash": outcome["training_input_hash"], "model_hash": event["model_hash"],
             "probability_model_hash": event["probability_model_hash"], "report_hash": event["report_hash"],
         })
         if not d25_only:
-            artifacts.append({
+            model_evidence.append({
                 "profile": profile, "strategy": "tomorrow", "target": _TOMORROW_TARGET,
                 "input_hash": BenchmarkDigest("history"), "model_hash": BenchmarkDigest(mode + profile + ":tomorrow"),
             })
@@ -120,10 +120,10 @@ def BuildBenchmarkRun(
     return {
         "complete": True,
         "exit_code": 0,
-        "reloaded_heads": len(artifacts),
+        "reloaded_heads": len(model_evidence),
         "seconds": seconds,
         "profiles": outcomes,
-        "artifacts": artifacts,
+        "artifacts": model_evidence,
         "numeric_fingerprints": _fingerprints(profiles, d25_only=d25_only),
         "execution": {
             "status": "completed",

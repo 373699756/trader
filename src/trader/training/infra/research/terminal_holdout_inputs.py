@@ -14,7 +14,7 @@ from pathlib import Path
 from trader.infra.serialization.sealing import PublishImmutable
 from trader.infra.regular_file import OpenRegularFile, ReadRegularFile, RegularFileStream
 from trader.infra.settings.parser import Boolean, Integer, Number, RequireExactKeys, RequireMapping, Text
-from trader.training.application.terminal_holdout_execution import ResearchCancelledError, TerminalHoldoutAlreadyOpenedError, TerminalPreparedInputs
+from trader.training.application.terminal_holdout_execution import ResearchCancelledError, TerminalHoldoutAlreadyOpenedError, TerminalPreparedInputsPort
 from trader.training.domain.evaluation.terminal_inputs import (
     EstimateTerminalWorkingSet, TerminalHoldoutEvidence, TerminalHoldoutPartition, TerminalInputFootprint,
 )
@@ -49,7 +49,7 @@ class TerminalHoldoutInputFiles:
     @contextmanager
     def prepare(
         self, evidence: TerminalHoldoutEvidence, strategies: tuple[TerminalStrategy, ...]
-    ) -> Iterator[TerminalPreparedInputs]:
+    ) -> Iterator[TerminalPreparedInputsPort]:
         if not strategies or len(set(strategies)) != len(strategies) or any(value not in {"tomorrow", "d25"} for value in strategies):
             raise ValueError("terminal opening requires an explicit strategy set")
         if self.inspect() != evidence:

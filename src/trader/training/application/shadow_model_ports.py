@@ -61,7 +61,7 @@ class ShadowFitResult:
             raise ValueError("shadow fit predictions must be finite")
 
 
-class ShadowModelTrainer(Protocol):
+class ShadowModelTrainerPort(Protocol):
     @property
     def model_family(self) -> ShadowModelFamily: ...
 
@@ -72,6 +72,6 @@ __all__ = [
     "ShadowFitRequest",
     "ShadowFitResult",
     "ShadowModelFamily",
-    "ShadowModelTrainer",
+    "ShadowModelTrainerPort",
     "ShadowObjective",
 ]

@@ -6,12 +6,12 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewRequestBudget
+from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewRequestBudgetPort
 from trader.infra.sqlite_connection import SQLiteConnection
 
 
 @contextmanager
-def GuardQfqReviewSQLite(connection: SQLiteConnection, budget: PriceReviewRequestBudget | None) -> Iterator[None]:
+def GuardQfqReviewSQLite(connection: SQLiteConnection, budget: PriceReviewRequestBudgetPort | None) -> Iterator[None]:
     if budget is None:
         yield
         return

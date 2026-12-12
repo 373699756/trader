@@ -24,7 +24,7 @@ from trader.download.domain.history_supplier_failure import HistorySupplierPendi
 from trader.download.domain.history_sync import HistorySupplierContext, HistorySyncProgress, HistorySyncProgressPort
 from trader.download.domain.published_history import PublishedHistoryCell, PublishedHistorySide, PublishedHistoryWindow
 from trader.download.domain.qfq_window import MAX_QFQ_WINDOW_SESSIONS
-from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewRequestBudget
+from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewRequestBudgetPort
 from trader.download.infra.tencent_daily import FetchTencentDailyRows, TencentDailyQuery, TencentDailyRow
 from trader.infra.http_contracts import HttpCancelled, HttpError, HttpTransport
 from trader.download.application.download_failure import DownloadFailurePort
@@ -79,7 +79,7 @@ class _SideFetch:
     query: _WindowQuery
     mode: Literal["bfq", "qfq"]
     host: Literal["proxy", "direct"]
-    request_budget: PriceReviewRequestBudget | None = None
+    request_budget: PriceReviewRequestBudgetPort | None = None
 
 
 @dataclass(frozen=True)
@@ -200,7 +200,7 @@ class TencentQfqSupplier:
         *,
         request_count: int | None = None,
         allow_interior_padding: bool = False,
-        request_budget: PriceReviewRequestBudget | None = None,
+        request_budget: PriceReviewRequestBudgetPort | None = None,
     ) -> PublishedHistoryWindow:
         count = len(dates) if request_count is None else request_count
         if (
@@ -231,7 +231,7 @@ class TencentQfqSupplier:
         dates: tuple[date, ...],
         count: int,
         allow_interior_padding: bool,
-        request_budget: PriceReviewRequestBudget | None,
+        request_budget: PriceReviewRequestBudgetPort | None,
     ) -> PublishedHistoryWindow:
         market = "sh" if security.exchange == "SSE" else "sz"
         symbol = f"{market}{security.code}"
@@ -291,7 +291,7 @@ class TencentQfqSupplier:
         session: HttpTransport,
         query: _WindowQuery,
         mode: Literal["bfq", "qfq"],
-        request_budget: PriceReviewRequestBudget | None,
+        request_budget: PriceReviewRequestBudgetPort | None,
     ) -> _SideDownload:
         primary = self._options.history_host
         alternate: Literal["proxy", "direct"] = "direct" if primary == "proxy" else "proxy"
@@ -325,7 +325,7 @@ class TencentQfqSupplier:
         query: _WindowQuery,
         mode: Literal["bfq", "qfq"],
         host: Literal["proxy", "direct"],
-        request_budget: PriceReviewRequestBudget | None,
+        request_budget: PriceReviewRequestBudgetPort | None,
         prefix: _SideAttempt | None = None,
     ) -> _SideAttempt:
         try:
@@ -361,7 +361,7 @@ class TencentQfqSupplier:
         query: _WindowQuery,
         mode: Literal["bfq", "qfq"],
         host: Literal["proxy", "direct"],
-        request_budget: PriceReviewRequestBudget | None,
+        request_budget: PriceReviewRequestBudgetPort | None,
         prefix: _SideAttempt | None,
     ) -> tuple[dict[date, PublishedHistorySide], frozenset[date]]:
         dates = query.dates
@@ -449,7 +449,7 @@ class TencentQfqSupplier:
         mode: Literal["bfq", "qfq"],
         host: Literal["proxy", "direct"],
         end: date,
-        request_budget: PriceReviewRequestBudget | None,
+        request_budget: PriceReviewRequestBudgetPort | None,
     ) -> tuple[dict[date, PublishedHistorySide], int, frozenset[date], bool]:
         symbol, dates = query.symbol, query.dates
         suspended: set[date] = set()
@@ -496,7 +496,7 @@ class TencentQfqSupplier:
         session: HttpTransport | None = None,
         host: Literal["proxy", "direct"] | None = None,
         observe_suspension: Callable[[date], None] | None = None,
-        request_budget: PriceReviewRequestBudget | None = None,
+        request_budget: PriceReviewRequestBudgetPort | None = None,
     ) -> tuple[TencentDailyRow, ...]:
         for attempt in range(self._options.retries + 1):
             self._check_cancel()
@@ -535,7 +535,7 @@ class TencentQfqSupplier:
         query: TencentDailyQuery,
         host: Literal["proxy", "direct"],
         observe_suspension: Callable[[date], None] | None,
-        request_budget: PriceReviewRequestBudget | None,
+        request_budget: PriceReviewRequestBudgetPort | None,
         *,
         attempt: int,
     ) -> tuple[TencentDailyRow, ...]:

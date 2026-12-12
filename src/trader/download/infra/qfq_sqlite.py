@@ -27,7 +27,7 @@ from trader.download.infra.published_history_codec import EncodePublishedHistory
 from trader.download.domain.qfq_window import QfqWindowConfiguration, QfqWindowSnapshot, QfqWindowState
 from trader.download.domain.qfq_planning import QfqNonTradingFact, QfqPlanningSnapshot, QfqPlanningState
 from trader.download.infra.qfq_nontrading import ReadNonTradingFacts, ReplaceNonTradingFacts
-from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewRequestBudget
+from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewRequestBudgetPort
 from trader.download.infra.qfq_review_guard import GuardQfqReviewSQLite
 from trader.download.infra.history_sqlite_read_connection import WatchHistoryRead
 from trader.download.infra.price_columns import (
@@ -118,7 +118,7 @@ class SQLiteQfqWindowCache:
         self._publication_depth = 0
         self._file_dirty = False
 
-    def _connection(self, *, write: bool = False, review_budget: PriceReviewRequestBudget | None = None) -> SQLiteConnection:
+    def _connection(self, *, write: bool = False, review_budget: PriceReviewRequestBudgetPort | None = None) -> SQLiteConnection:
         policy = self._sqlite_policy
         if review_budget is not None:
             review_budget.check_deadline()
@@ -146,7 +146,7 @@ class SQLiteQfqWindowCache:
         return connection
 
     @contextmanager
-    def _read_connection(self, *, review_budget: PriceReviewRequestBudget | None = None) -> Iterator[SQLiteConnection | None]:
+    def _read_connection(self, *, review_budget: PriceReviewRequestBudgetPort | None = None) -> Iterator[SQLiteConnection | None]:
         if not self.path.exists():
             yield None
             return
@@ -161,7 +161,7 @@ class SQLiteQfqWindowCache:
             yield connection
 
     @contextmanager
-    def _write_connection(self, *, review_budget: PriceReviewRequestBudget | None = None) -> Iterator[SQLiteConnection]:
+    def _write_connection(self, *, review_budget: PriceReviewRequestBudgetPort | None = None) -> Iterator[SQLiteConnection]:
         if review_budget is not None:
             review_budget.check_deadline()
         if self._publication_depth == 0 and self.path.is_file():
@@ -345,10 +345,10 @@ class SQLiteQfqWindowCache:
             result.append((code, rows))
         return tuple(result)
 
-    def read_code(self, code: str, *, review_budget: PriceReviewRequestBudget | None = None) -> PublishedHistoryWindow:
+    def read_code(self, code: str, *, review_budget: PriceReviewRequestBudgetPort | None = None) -> PublishedHistoryWindow:
         return self.read_codes((code,), review_budget=review_budget)[0]
 
-    def read_codes(self, codes: Sequence[str], *, review_budget: PriceReviewRequestBudget | None = None) -> tuple[PublishedHistoryWindow, ...]:
+    def read_codes(self, codes: Sequence[str], *, review_budget: PriceReviewRequestBudgetPort | None = None) -> tuple[PublishedHistoryWindow, ...]:
         requested = tuple(sorted(set(codes)))
         for code in requested:
             _validate_code(code)
@@ -452,7 +452,7 @@ class SQLiteQfqWindowCache:
                     windows = self._inspect_windows_batched(connection, allowed_codes)
                 return QfqPlanningSnapshot(windows, self._planning_metadata(connection, tuple(state.code for state in windows.states)))
 
-    def review_states(self, allowed_codes: frozenset[str], *, review_budget: PriceReviewRequestBudget | None = None) -> tuple[QfqPlanningState, ...]:
+    def review_states(self, allowed_codes: frozenset[str], *, review_budget: PriceReviewRequestBudgetPort | None = None) -> tuple[QfqPlanningState, ...]:
         """Review receipts without rereading every local price date a second time."""
         try:
             with self._read_connection(review_budget=review_budget) as connection:
@@ -463,7 +463,7 @@ class SQLiteQfqWindowCache:
         except sqlite3.Error as exc:
             raise RuntimeError("qfq_price_review_read_failed") from exc
 
-    def _planning_metadata(self, connection: SQLiteConnection, codes: tuple[str, ...], *, review_budget: PriceReviewRequestBudget | None = None) -> tuple[QfqPlanningState, ...]:
+    def _planning_metadata(self, connection: SQLiteConnection, codes: tuple[str, ...], *, review_budget: PriceReviewRequestBudgetPort | None = None) -> tuple[QfqPlanningState, ...]:
         metadata: list[QfqPlanningState] = []
         facts: dict[str, list[QfqNonTradingFact]] = {}
         for fact in ReadNonTradingFacts(connection, codes, review_budget=review_budget):
@@ -617,7 +617,7 @@ class SQLiteQfqWindowCache:
         calendar: tuple[date, ...],
         completed_day: date | None,
         nontrading_facts: tuple[QfqNonTradingFact, ...] | None = None,
-        review_budget: PriceReviewRequestBudget | None = None,
+        review_budget: PriceReviewRequestBudgetPort | None = None,
     ) -> tuple[tuple[str, ...], int]:
         if (
             not isinstance(peer, SQLiteQfqWindowCache)

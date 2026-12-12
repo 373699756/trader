@@ -12,7 +12,7 @@ from trader.download.application.company_sync import ResumeCompanySyncPendingSte
 from trader.download.application.sync_data import SyncResult, SyncTaskResult
 from trader.download.domain.company_sync import (
     CompanySyncBudget, CompanySyncFamily, CompanySyncPhasePlan, CompanySyncPhaseState, CompanySyncRoundScope, CompanySyncStepResult, CompanySyncInterrupted,
-    CompanySyncSourceBudgetExceeded, CompanySyncUnresolvedDirectoryRequest,
+    CompanySourceBudgetError, UnconfirmedDirectoryRequestError,
 )
 from trader.download.entrypoints.company_result_feedback import FormatCompanySyncSummary
 from trader.download.infra.company_disclosure_source import CNINFO_DIRECTORY_URL
@@ -374,11 +374,11 @@ def test_later_round_preserves_old_unknown_and_blocks_exact_request_or_cursor(tm
 
     new = journal.begin(following, plans, max_source_calls=budget.max_source_calls)
     journal.start(new, CompanySyncFamily.ANNOUNCEMENTS, directory)
-    with pytest.raises(CompanySyncUnresolvedDirectoryRequest):
+    with pytest.raises(UnconfirmedDirectoryRequestError):
         journal.authorize_request(replace(request, body=b"page=1&new_request_parameter=1"))
     journal.finish(new, CompanySyncFamily.ANNOUNCEMENTS, CompanySyncStepResult(False, False))
     journal.start(new, CompanySyncFamily.ANNOUNCEMENTS, replace(directory, identity=CanonicalDigest("new_directory")))
-    with pytest.raises(CompanySyncUnresolvedDirectoryRequest):
+    with pytest.raises(UnconfirmedDirectoryRequestError):
         journal.authorize_request(request)
     assert journal.source_calls(new) == 0
     journal.authorize_request(replace(request, body=b"page=2&new_scope=1"))
@@ -759,7 +759,7 @@ def test_request_progress_tracks_durable_retries_and_resumes_without_reset(tmp_p
     journal.authorize_request(request)
     journal.observe_attempt(HttpAttempt("example.test", "GET", 0.1, 0, 503, "http_503"))
     journal.authorize_request(request)
-    with pytest.raises(CompanySyncSourceBudgetExceeded):
+    with pytest.raises(CompanySourceBudgetError):
         journal.authorize_request(request)
     journal.begin(scope, plans, max_source_calls=2)
 

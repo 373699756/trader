@@ -125,14 +125,6 @@ def BuildFieldCoverage(
     )
 
 
-def MarketFieldsByCode(quotes: Sequence[MarketQuote]) -> Mapping[str, Mapping[str, FieldValue]]:
-    return {quote.code: MarketFieldValues(quote) for quote in quotes}
-
-
-def CandidateFieldsByCode(quotes: Sequence[LiveQuote]) -> Mapping[str, Mapping[str, FieldValue]]:
-    return {quote.code: CandidateFieldValues(quote) for quote in quotes}
-
-
 def _field_scalar(value: str | int | float | bool | date | Board | None) -> str | float | bool | None:
     if isinstance(value, Board):
         return value.value

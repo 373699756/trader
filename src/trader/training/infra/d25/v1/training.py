@@ -23,7 +23,7 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application import learned_rank_training
 from trader.training.application.resources import (
-    TrainingCpuAdmission, TrainingExecutionObserver, TrainingMemoryAdmission, TrainingSampleSettings,
+    TrainingCpuAdmissionPort, TrainingExecutionObserverPort, TrainingMemoryAdmissionPort, TrainingSampleSettings,
 )
 from trader.training.application.tomorrow_training import TOMORROW_TRAINING_COMPUTE_THREADS
 from trader.training.application.training_progress import TrainingProgressPort
@@ -145,12 +145,12 @@ class LearnedRankTrainingAdapter:
     progress: TrainingProgressPort | None
     cancel_requested: Callable[[], bool] | None
     aligned_rows: Iterator[HistoryTrainingRow] | None
-    memory_admission: TrainingMemoryAdmission | None
+    memory_admission: TrainingMemoryAdmissionPort | None
     sqlite_policy: SQLiteIoPolicy
-    cpu_admission: TrainingCpuAdmission | None
+    cpu_admission: TrainingCpuAdmissionPort | None
     compute_threads: int
     execution_options: TrainingExecutionOptions
-    execution_observer: TrainingExecutionObserver | None
+    execution_observer: TrainingExecutionObserverPort | None
     strategies: tuple[Strategy, ...]
     d25_target: PredictionTarget
     clock: Callable[[], datetime] = UtcNow
@@ -324,12 +324,12 @@ def RunV1Training(
     progress: TrainingProgressPort | None = None,
     cancel_requested: Callable[[], bool] | None = None,
     aligned_rows: Iterator[HistoryTrainingRow] | None = None,
-    memory_admission: TrainingMemoryAdmission | None = None,
+    memory_admission: TrainingMemoryAdmissionPort | None = None,
     sqlite_policy: SQLiteIoPolicy,
-    cpu_admission: TrainingCpuAdmission | None = None,
+    cpu_admission: TrainingCpuAdmissionPort | None = None,
     compute_threads: int = TOMORROW_TRAINING_COMPUTE_THREADS,
     execution_options: TrainingExecutionOptions = BASELINE_EXECUTION_OPTIONS,
-    execution_observer: TrainingExecutionObserver | None = None,
+    execution_observer: TrainingExecutionObserverPort | None = None,
     strategies: tuple[Strategy, ...] = (Strategy.D25,),
     d25_target: PredictionTarget,
     clock: Callable[[], datetime] = UtcNow,

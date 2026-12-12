@@ -22,7 +22,7 @@ from trader.download.domain.history_price_coverage import HistoryPriceCoverage
 from trader.download.domain.history_price_qualification import QualifyHistoryPairs, QualifyPriceOverlap
 from trader.download.domain.history_revision import HistoryRevision
 from trader.download.domain.published_history import PublishedHistoryWindow
-from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewRequestBudget
+from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewRequestBudgetPort
 from trader.download.domain.history_sync import HistorySyncProgressStage
 from trader.download.domain.history_download import HistoryDownloadTask
 from trader.download.infra.history_prices import HistoryPricePartition, HistoryPricePartitionError, HistoryPriceWriteSession
@@ -166,7 +166,7 @@ class HistoryDirectPrices:
         )
 
     @contextmanager
-    def _review_activity(self, request_budget: PriceReviewRequestBudget) -> Iterator[HistorySQLiteActivity]:
+    def _review_activity(self, request_budget: PriceReviewRequestBudgetPort) -> Iterator[HistorySQLiteActivity]:
         expired: PriceReviewBudgetExhausted | None = None
 
         def cancelled() -> bool:
@@ -192,7 +192,7 @@ class HistoryDirectPrices:
         self,
         code: str,
         dates: tuple[date, ...],
-        request_budget: PriceReviewRequestBudget,
+        request_budget: PriceReviewRequestBudgetPort,
     ) -> tuple[BaoStockDailyCell, ...]:
         """Bound exact-key discovery by the same deadline as its extra requests."""
         review_policy = replace(
@@ -213,7 +213,7 @@ class HistoryDirectPrices:
         return tuple(sorted(cells, key=lambda cell: cell.trade_date))
 
     def commit_for_review(
-        self, results: tuple[HistoryPriceResult, ...], request_budget: PriceReviewRequestBudget,
+        self, results: tuple[HistoryPriceResult, ...], request_budget: PriceReviewRequestBudgetPort,
     ) -> None:
         """Bound extra writes while letting an entered atomic commit finish safely."""
         policy = replace(

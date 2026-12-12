@@ -29,11 +29,11 @@ class FreezeObserverStatus:
     last_error_code: str
 
 
-class FreezeObserver(Protocol[_ObservationT]):
+class FreezeObserverPort(Protocol[_ObservationT]):
     def offer(self, observation: _ObservationT) -> bool: ...
 
 
-class FreezeObserverRuntime(FreezeObserver[_ObservationT], Protocol):
+class FreezeObserverRuntimePort(FreezeObserverPort[_ObservationT], Protocol):
     def start(self) -> bool: ...
 
     def close(self) -> None: ...
@@ -186,7 +186,7 @@ class AsyncFreezeObserver(Generic[_ObservationT]):
 __all__ = [
     "AsyncFreezeObserver",
     "FreezeEventConsumer",
-    "FreezeObserver",
-    "FreezeObserverRuntime",
+    "FreezeObserverPort",
+    "FreezeObserverRuntimePort",
     "FreezeObserverStatus",
 ]

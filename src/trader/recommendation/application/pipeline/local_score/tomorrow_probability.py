@@ -17,7 +17,7 @@ from trader.recommendation.domain.candidate.filters import BoardForSnapshot
 from trader.recommendation.domain.market.models import FeatureSnapshot
 from trader.recommendation.domain.market.tomorrow_probability import (
     BuildTomorrowFeatures,
-    TomorrowProbabilityPredictor,
+    TomorrowProbabilityPredictorPort,
 )
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.outcomes.tomorrow_target import TOMORROW_CLOSE_GAIN_TARGET
@@ -40,7 +40,7 @@ class TomorrowScoringPlan:
 @dataclass(frozen=True, slots=True)
 class TomorrowProbabilityCapability:
     plan: TomorrowScoringPlan
-    predictor: TomorrowProbabilityPredictor | None
+    predictor: TomorrowProbabilityPredictorPort | None
     target: PredictionTarget | None = None
     monotonic: Callable[[], float] = field(default=time.monotonic, kw_only=True)
 
@@ -110,7 +110,7 @@ class TomorrowProbabilityCapability:
 
     def _predict_probabilities(
         self,
-        predictor: TomorrowProbabilityPredictor,
+        predictor: TomorrowProbabilityPredictorPort,
         rows: tuple[tuple[float, ...], ...],
         deadline: float | None,
     ) -> tuple[float | None, ...]:

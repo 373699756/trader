@@ -8,7 +8,7 @@ from datetime import date
 from pathlib import Path
 from typing import cast
 
-from trader.download.application.history_source_capability import HistorySourceCapability, HistorySourceSample
+from trader.download.application.history_source_capability import HistorySourceCapabilityPort, HistorySourceSample
 from trader.infra.serialization.canonical import CanonicalJsonText
 from trader.infra.serialization.fields import IsBoolean, IsInteger, IsTextSequence
 from trader.infra.serialization.sealing import PublishImmutable
@@ -31,7 +31,7 @@ class H1CapabilityEvidenceConflictError(RuntimeError):
 class FreeSourceH1CapabilityProbe:
     """Probe only bounded metadata; supplier payload values are never retained."""
 
-    def __init__(self, source: HistorySourceCapability, *, timeout_seconds: float = 5.0) -> None:
+    def __init__(self, source: HistorySourceCapabilityPort, *, timeout_seconds: float = 5.0) -> None:
         if timeout_seconds <= 0:
             raise ValueError("H1 capability timeout must be positive")
         self._source = source

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from trader.download.domain.baostock_daily import BaoStockDailyCell
 from trader.download.domain.history_sync import HistorySupplierContext
-from trader.download.domain.price_review import PriceReviewBudget, PriceReviewBudgetExhausted, PriceReviewConfiguration
+from trader.download.domain.price_review import PriceReviewBudgetPort, PriceReviewBudgetExhausted, PriceReviewConfiguration
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.infra.sqlite_policy import SQLiteIoPolicy
@@ -66,7 +66,7 @@ def RecordHistoryInferredSuspensions(
 
 
 @contextmanager
-def _watch_budget(connection: SQLiteConnection, budget: PriceReviewBudget) -> Iterator[None]:
+def _watch_budget(connection: SQLiteConnection, budget: PriceReviewBudgetPort) -> Iterator[None]:
     expired: PriceReviewBudgetExhausted | None = None
 
     def check() -> int:
@@ -99,7 +99,7 @@ class HistoryInferredReviewIndex:
             sqlite_policy, connection_timeout_seconds=min(sqlite_policy.connection_timeout_seconds, 0.001),
         )
 
-    def known_inferred_codes(self, budget: PriceReviewBudget) -> int:
+    def known_inferred_codes(self, budget: PriceReviewBudgetPort) -> int:
         """Return a budgeted inventory count, or the safe lower bound on exhaustion."""
         try:
             with (
@@ -121,7 +121,7 @@ class HistoryInferredReviewIndex:
         context: HistorySupplierContext,
         sequence: int,
         configuration: PriceReviewConfiguration,
-        budget: PriceReviewBudget,
+        budget: PriceReviewBudgetPort,
         cancel: Callable[[], bool],
     ) -> tuple[HistoryInferredReviewTask, ...]:
         """Select overdue recorded facts within the shared review budget."""
@@ -158,7 +158,7 @@ class HistoryInferredReviewIndex:
         cells: tuple[BaoStockDailyCell, ...],
         sequence: int,
         cutoff: date,
-        budget: PriceReviewBudget,
+        budget: PriceReviewBudgetPort,
     ) -> None:
         """A durable review result advances age without touching download task state."""
         with (

@@ -22,7 +22,7 @@ from numpy.typing import NDArray
 
 from trader.download.domain.history_revision import HistoryTrainingRow
 from trader.download.infra.history_snapshot_inspection import (
-    HistorySnapshotInspectionError, LoadPublishedHistorySnapshot, PublishedHistoryLoader, PublishedHistorySnapshot,
+    HistorySnapshotInspectionError, LoadPublishedHistorySnapshot, PublishedHistoryLoaderPort, PublishedHistorySnapshot,
 )
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader, HistorySnapshotReadError
 from trader.infra.sqlite_policy import SQLiteIoPolicy
@@ -43,7 +43,7 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import (
     TOMORROW_PROBABILITY_SCORE_SCALE, ScoringProfileId, TomorrowScoreScale,
 )
-from trader.training.application.resources import TrainingMemoryAdmission
+from trader.training.application.resources import TrainingMemoryAdmissionPort
 from trader.training.application.training_progress import (
     TrainingProgress,
     TrainingProgressState,
@@ -187,7 +187,7 @@ class TomorrowHistoryInput:
 
 
 def OpenTomorrowHistoryInput(
-    root: Path, *, sqlite_policy: SQLiteIoPolicy, load_snapshot: PublishedHistoryLoader = LoadPublishedHistorySnapshot,
+    root: Path, *, sqlite_policy: SQLiteIoPolicy, load_snapshot: PublishedHistoryLoaderPort = LoadPublishedHistorySnapshot,
 ) -> TomorrowHistoryInput:
     try:
         state = load_snapshot(root, sqlite_policy=sqlite_policy)
@@ -196,7 +196,7 @@ def OpenTomorrowHistoryInput(
     return TomorrowHistoryInput(state, HistorySnapshotReader(root, sqlite_policy=sqlite_policy))
 
 
-class TomorrowTrainer(Protocol):
+class TomorrowTrainerPort(Protocol):
     def __call__(
         self,
         history: TomorrowHistoryInput,
@@ -207,7 +207,7 @@ class TomorrowTrainer(Protocol):
         project_root: Path,
         cancelled: Callable[[], bool],
         cpu_budget: TrainingCpuBudget,
-        memory: TrainingMemoryAdmission,
+        memory: TrainingMemoryAdmissionPort,
         clock: Callable[[], datetime],
         progress: _ProfileProgress | None = None,
     ) -> tuple[TomorrowProbabilityProfileResult, ...]: ...
@@ -222,7 +222,7 @@ def TrainTomorrowProbability(
     project_root: Path,
     cancelled: Callable[[], bool],
     cpu_budget: TrainingCpuBudget,
-    memory: TrainingMemoryAdmission,
+    memory: TrainingMemoryAdmissionPort,
     clock: Callable[[], datetime],
     progress: _ProfileProgress | None = None,
 ) -> tuple[TomorrowProbabilityProfileResult, ...]:
@@ -302,7 +302,7 @@ def _sample_bytes(cap: int, warmup: int, universe_count: int) -> int:
 
 def _train_sample_group(
     history: TomorrowHistoryInput, model_root: Path, requests: tuple[_PendingFit, ...],
-    cpu_budget: TrainingCpuBudget, memory: TrainingMemoryAdmission, check: Callable[[], None],
+    cpu_budget: TrainingCpuBudget, memory: TrainingMemoryAdmissionPort, check: Callable[[], None],
     reporters: tuple[_Progress, ...],
 ) -> tuple[TomorrowProbabilityProfileResult, ...]:
     def publish_samples(event: TrainingProgress) -> None:
@@ -369,7 +369,7 @@ def _training_failure(snapshot_hash: str, exc: Exception) -> TomorrowProbability
         reason = "tomorrow_probability_memory_budget_insufficient"
     else:
         reason = detail if isinstance(exc, ValueError) and detail.startswith("tomorrow_") else type(exc).__name__
-    return replace(_failed(snapshot_hash, reason), window_shortfall=exc.shortfall if isinstance(exc, _WindowIncomplete) else None)
+    return replace(_failed(snapshot_hash, reason), window_shortfall=exc.shortfall if isinstance(exc, _IncompleteWindowError) else None)
 
 
 def _failed(snapshot_hash: str, reason: str) -> TomorrowProbabilityTrainingResult:
@@ -644,7 +644,7 @@ class _FitPartitions:
     calibration: tuple[int, int]
 
 
-class _WindowIncomplete(ValueError):
+class _IncompleteWindowError(ValueError):
     def __init__(self, reason: str, shortfall: TomorrowWindowShortfall) -> None:
         super().__init__(reason)
         self.shortfall = shortfall
@@ -655,7 +655,7 @@ def _require_window(samples: _Samples, start: int, end: int, partition: Tomorrow
         bool(np.any(np.isfinite(samples.labels[samples.rows(day, day + 1)]))) for day in range(max(0, start), end)
     )
     if observed != end - start:
-        raise _WindowIncomplete(failure, TomorrowWindowShortfall(partition, end - start, observed))
+        raise _IncompleteWindowError(failure, TomorrowWindowShortfall(partition, end - start, observed))
     return start, end
 
 
@@ -759,5 +759,5 @@ def _train(
 
 
 __all__ = [
-    "OpenTomorrowHistoryInput", "TomorrowTrainer", "TomorrowHistoryInput", "TomorrowHistoryReads", "TrainTomorrowProbability",
+    "OpenTomorrowHistoryInput", "TomorrowTrainerPort", "TomorrowHistoryInput", "TomorrowHistoryReads", "TrainTomorrowProbability",
 ]

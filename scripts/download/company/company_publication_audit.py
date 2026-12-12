@@ -34,7 +34,7 @@ from trader.download.infra.company_facts_protocol import (
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 
 
-class CompanyConsumerAuditBudgetExceeded(TimeoutError):
+class ConsumerAuditBudgetError(TimeoutError):
     """The production reader observed this diagnostic's deadline cancellation."""
 
 
@@ -69,7 +69,7 @@ def AuditCompanyConsumer(
 
     def check() -> None:
         if cancel():
-            raise CompanyConsumerAuditBudgetExceeded("company_consumer_audit_budget_exhausted")
+            raise ConsumerAuditBudgetError("company_consumer_audit_budget_exhausted")
 
     publication_hash: str | None = None
     extraction_hash: str | None = None
@@ -84,7 +84,7 @@ def AuditCompanyConsumer(
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             cancel()
-            raise CompanyConsumerAuditBudgetExceeded("company_consumer_audit_budget_exhausted")
+            raise ConsumerAuditBudgetError("company_consumer_audit_budget_exhausted")
         policy = replace(sqlite_policy, connection_timeout_seconds=min(sqlite_policy.connection_timeout_seconds, remaining))
         with SQLiteSession(
             facts_path, SQLiteConnectionOptions(read_only=True), cancel_requested=cancel, sqlite_policy=policy,
@@ -110,7 +110,7 @@ def AuditCompanyConsumer(
             findings.append("company_audit_concurrent_change")
         if consumer.get("consistent") is not True:
             findings.append("company_consumer_read_not_verified")
-    except (sqlite3.OperationalError, CompanyConsumerAuditBudgetExceeded) as exc:
+    except (sqlite3.OperationalError, ConsumerAuditBudgetError) as exc:
         if not expired or isinstance(exc, sqlite3.OperationalError) and str(exc) != "interrupted":
             raise
         findings = ["company_consumer_audit_budget_exhausted"]
@@ -185,7 +185,7 @@ def _consumer_read(
             "company_consumer_audit_cancelled",
             "company_document_link_read_cancelled",
         } and cancel_requested():
-            raise CompanyConsumerAuditBudgetExceeded("company_consumer_audit_budget_exhausted") from exc
+            raise ConsumerAuditBudgetError("company_consumer_audit_budget_exhausted") from exc
         raise
     except (OSError, RuntimeError, ValueError):
         return {"checked": False, "http_checked": False, "failure": "company_consumer_unreadable"}

@@ -25,7 +25,7 @@ from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOpt
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
-class CompanyFieldProofAuditBudgetExceeded(InterruptedError):
+class FieldProofAuditBudgetError(InterruptedError):
     """The explicit reproof diagnostic exhausted its own deadline."""
 
 
@@ -91,7 +91,7 @@ def AuditCompanyFieldProofs(
 
     def check() -> None:
         if cancel():
-            raise CompanyFieldProofAuditBudgetExceeded("company_field_proof_audit_budget_exhausted")
+            raise FieldProofAuditBudgetError("company_field_proof_audit_budget_exhausted")
 
     configuration = LoadCompanySyncConfiguration(PROJECT_ROOT)
     documents = CompanyDocumentFiles(
@@ -188,9 +188,9 @@ def AuditCompanyFieldProofs(
             findings.append("company_published_fields_not_reproved")
         if checked_fields != summary["target_fields"]:
             findings.append("company_field_proof_targets_incomplete")
-    except (sqlite3.OperationalError, InterruptedError, CompanyFieldProofAuditBudgetExceeded) as exc:
+    except (sqlite3.OperationalError, InterruptedError, FieldProofAuditBudgetError) as exc:
         if (not expired or isinstance(exc, sqlite3.OperationalError) and str(exc) != "interrupted"
-            or isinstance(exc, InterruptedError) and not isinstance(exc, CompanyFieldProofAuditBudgetExceeded)
+            or isinstance(exc, InterruptedError) and not isinstance(exc, FieldProofAuditBudgetError)
             and str(exc) != "company_field_read_cancelled"):
             raise
         findings.append("company_field_proof_audit_budget_exhausted")
@@ -205,4 +205,4 @@ def AuditCompanyFieldProofs(
             "summary": {"field_proof_audit": summary}, "findings": findings}
 
 
-__all__ = ["AuditCompanyFieldProofs", "CompanyFieldProofAuditBudgetExceeded"]
+__all__ = ["AuditCompanyFieldProofs", "FieldProofAuditBudgetError"]

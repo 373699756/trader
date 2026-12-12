@@ -155,6 +155,39 @@ def test_name_categories_and_external_literals() -> None:
     assert any(f.rule == "NAME010" for f in findings)
 
 
+@pytest.mark.parametrize(("name", "expected"), [
+    ("FitD25Lightgbm", "LightGBM"),
+    ("ProjectLightGbmModel", "LightGBM"),
+    ("_SqliteReader", "SQLite"),
+    ("HTTPClient", "Http"),
+    ("ReadJSON", "Json"),
+    ("MarketAPIPort", "Api"),
+    ("TrainTCN", "Tcn"),
+    ("ParseQFQPrices", "Qfq"),
+])
+def test_technical_names_are_checked_in_audit_and_rename_admission(name: str, expected: str) -> None:
+    issues = NameIssues(name, "class")
+    assert any(rule == "NAME012" and severity == "error" and expected in message for rule, severity, message in issues)
+    source = SourceFile("src/trader/example.py", f"class {name}: pass\n".encode())
+    assert any(item.rule == "NAME012" and item.severity == "error" for item in Audit(source))
+
+
+def test_technical_names_respect_case_boundaries_and_published_exception_identity() -> None:
+    source = SourceFile("src/trader/example.py", b"""class SQLiteHttpApi: pass
+class _LightGBMJsonReader: pass
+def FitD25LightGBM(): pass
+def ReadTcnQfqInputs(): pass
+def Capitalize(): pass
+def _read_sqlite(): pass
+LIGHTGBM_MODEL = "Lightgbm"
+""")
+    assert not Audit(source)
+    definition = b"class SqlitePublicationError(RuntimeError): pass\n"
+    fixed = Audit(SourceFile("src/trader/infra/sqlite_publication.py", definition))
+    assert [(item.rule, item.severity) for item in fixed] == [("NAME012", "review")]
+    assert any(item.severity == "error" for item in Audit(SourceFile("src/trader/other.py", definition)))
+
+
 def test_naming_audit_distinguishes_scopes_and_keeps_common_abbreviations() -> None:
     source = SourceFile("tests/example.py", b"""from concurrent.futures import TimeoutError as FutureTimeoutError
 Row = tuple[str, int]

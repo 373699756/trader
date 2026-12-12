@@ -16,7 +16,7 @@ from trader.training.application.historical_extraction_models import (
     HistoricalExtraction,
 )
 from trader.training.application.research_ports import (
-    HistoricalCandidateEvaluator,
+    HistoricalCandidateEvaluatorPort,
     HistoricalDataPlaneReadPort,
 )
 from trader.training.domain.evaluation.historical import (
@@ -48,7 +48,7 @@ class HistoricalExtractor:
     def __init__(
         self,
         data_plane: HistoricalDataPlaneReadPort,
-        evaluator: HistoricalCandidateEvaluator,
+        evaluator: HistoricalCandidateEvaluatorPort,
         *,
         policy: HistoricalExtractionPolicy | None = None,
         spec: ScoringResearchSpec = HISTORICAL_RESEARCH_SPEC,

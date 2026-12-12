@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from trader.download.application.company_failures import CompanyFailureCode, IsRetryableCompanySourceFailure
-from trader.download.application.company_source_ports import CompanyAnnualIncomeSource
+from trader.download.application.company_source_ports import CompanyAnnualIncomeSourcePort
 from trader.download.domain.company_annual_income import CompanyAnnualIncomeRequest, PlanCompanyAnnualIncome
 from trader.download.domain.company_evidence import CompanyInputValidationFailure, CompanySourceFailure
 from trader.download.domain.company_facts import CompanyFacts
@@ -31,7 +31,7 @@ class CompanyAnnualIncomeProducer:
     def __init__(
         self,
         inputs: SQLiteCompanySyncInputs,
-        source: CompanyAnnualIncomeSource,
+        source: CompanyAnnualIncomeSourcePort,
         read_facts: Callable[[], tuple[CompanyFacts, ...]],
         *,
         current_codes: tuple[str, ...],

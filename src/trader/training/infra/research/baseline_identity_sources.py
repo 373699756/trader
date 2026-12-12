@@ -10,7 +10,7 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
-from trader.training.application.baseline_identity_audit import BaselineIdentityEvidence
+from trader.training.application.baseline_identity_audit import BaselineIdentityEvidencePort
 from trader.training.domain.evaluation.baseline_identity import BaselineIdentityClaim, SourceHash
 from trader.training.domain.evaluation.tomorrow_historical import TOMORROW_HISTORICAL_SPEC
 from trader.training.infra.model_bundles.profile_publication import ProfilePublicationBusyError
@@ -22,7 +22,7 @@ from trader.training.infra.tomorrow.artifact import LoadTomorrowProbabilityModel
 
 
 @dataclass(frozen=True)
-class PackagedBaselineIdentityEvidence(BaselineIdentityEvidence):
+class PackagedBaselineIdentityEvidence(BaselineIdentityEvidencePort):
     claims: tuple[BaselineIdentityClaim, ...]
     live_identity_available: bool = False
 

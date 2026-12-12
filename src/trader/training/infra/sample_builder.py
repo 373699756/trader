@@ -42,7 +42,7 @@ from trader.training.infra.d25.labels import D25HitLabel, VerifiedD25Close
 from trader.training.infra.price_volume import ProjectSequencePoint
 
 
-class TrainingHistorySource(Protocol):
+class TrainingHistorySourcePort(Protocol):
     snapshot: HistoryTrainingInputSnapshot
 
     def training_row_upper_bound(self, allowed_dates: frozenset[date]) -> int: ...
@@ -60,7 +60,7 @@ class TrainingHistorySource(Protocol):
 
 @dataclass(frozen=True)
 class TrainingSampleBuildRequest:
-    history: TrainingHistorySource
+    history: TrainingHistorySourcePort
     codes: tuple[str, ...]
     window: TomorrowTrainingWindow | ProductionTrainingWindow
     index: SQLiteTrainingSampleIndex
@@ -449,7 +449,7 @@ def _publish(progress: TrainingProgressPort | None, update: TrainingProgress) ->
 
 
 __all__ = [
-    "TrainingHistorySource",
+    "TrainingHistorySourcePort",
     "TrainingSampleBuildRequest",
     "AlignedSampleDates",
     "BuildTrainingSamples",

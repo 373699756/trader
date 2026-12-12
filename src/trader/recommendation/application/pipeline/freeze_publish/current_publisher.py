@@ -18,7 +18,7 @@ from trader.recommendation.application.pipeline.freeze_publish.snapshot_publishe
     UnifiedProfilePair,
     UnifiedProfiledPublishResult,
 )
-from trader.recommendation.application.ports.clock import Clock
+from trader.recommendation.application.ports.clock import ClockPort
 from trader.recommendation.application.ports.runtime import FreezeBuilderPort
 from trader.recommendation.application.runtime.schedule import ShanghaiNow
 from trader.recommendation.application.runtime.trading_session import SessionGuard, SessionLease, StaleSessionError
@@ -36,7 +36,7 @@ class PreparedCurrentPair:
     expected_versions: tuple[str | None, ...]
     publication_io: PublicationIoTracker | None
     sessions: tuple[SessionLease | None, ...]
-    clock: Clock
+    clock: ClockPort
     publish_before: datetime | None
     head_gaps: tuple[ScoredHeadGap, ...] = ()
 

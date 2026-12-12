@@ -60,7 +60,7 @@ from trader.recommendation.application.ports.runtime import (
     TradingCalendarUnavailableError,
 )
 from trader.recommendation.application.ports.scoring import D25NativeInput, TomorrowNativeInput
-from trader.recommendation.application.ports.scoring_inputs import AcceptedScoringInputs, ScoringInputIdentity
+from trader.recommendation.application.ports.scoring_inputs import AcceptedScoringInputsPort, ScoringInputIdentity
 from trader.recommendation.application.runtime.schedule import ShanghaiNow
 from trader.recommendation.application.runtime.trading_session import SessionGuard, SessionLease, StaleSessionError
 from trader.recommendation.domain.publication.freeze_identity import (
@@ -112,7 +112,7 @@ class LocalFreezeBuilder(FreezeBuilderPort):
 
     def __init__(
         self,
-        inputs: AcceptedScoringInputs,
+        inputs: AcceptedScoringInputsPort,
         *,
         config_version: str,
         dependencies: FreezeBuildDependencies,

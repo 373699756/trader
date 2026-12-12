@@ -108,21 +108,21 @@ class TomorrowResearchEvidenceGraph:
     content_hash: str = dataclasses.field(init=False)
 
     def __post_init__(self) -> None:
-        artifacts = tuple(sorted(self.artifacts, key=lambda item: item.artifact_id))
-        evidence_ids = tuple(item.artifact_id for item in artifacts)
-        hashes = tuple(item.content_hash for item in artifacts)
+        evidence_refs = tuple(sorted(self.artifacts, key=lambda item: item.artifact_id))
+        evidence_ids = tuple(item.artifact_id for item in evidence_refs)
+        hashes = tuple(item.content_hash for item in evidence_refs)
         if len(evidence_ids) != len(set(evidence_ids)) or len(hashes) != len(set(hashes)):
             raise ValueError("Tomorrow research artifact identity conflicts with an existing artifact")
         known_hashes = set(hashes)
-        if any(parent not in known_hashes for item in artifacts for parent in item.parent_hashes):
+        if any(parent not in known_hashes for item in evidence_refs for parent in item.parent_hashes):
             raise ValueError("Tomorrow research artifact parent is missing from the graph")
-        if any(item.content_hash in item.parent_hashes for item in artifacts):
+        if any(item.content_hash in item.parent_hashes for item in evidence_refs):
             raise ValueError("Tomorrow research artifact cannot reference itself as a parent")
-        if _contains_cycle(artifacts):
+        if _contains_cycle(evidence_refs):
             raise ValueError("Tomorrow research artifact graph contains a parent cycle")
         if self.production_authority or self.automatic_model_update:
             raise ValueError("Tomorrow research artifact graph cannot authorize production or automatic updates")
-        object.__setattr__(self, "artifacts", artifacts)
+        object.__setattr__(self, "artifacts", evidence_refs)
         object.__setattr__(self, "content_hash", CanonicalResearchHash(self))
 
     def extend(self, artifacts: tuple[TomorrowResearchEvidenceRef, ...]) -> TomorrowResearchEvidenceGraph:
@@ -207,17 +207,17 @@ class TomorrowResearchStageHandoff:
             raise ValueError("Tomorrow research stage is invalid")
         if self.parent_graph_hash is not None:
             _validate_hash(self.parent_graph_hash, "parent graph")
-        artifacts = tuple(sorted(self.artifacts, key=lambda item: item.artifact_id))
-        evidence = tuple(sorted(self.evidence_partitions, key=lambda item: item.relative_path))
-        _validate_required_evidence(self.stage, self.outcome, artifacts)
-        _validate_stage_evidence(self.stage, evidence)
+        evidence_refs = tuple(sorted(self.artifacts, key=lambda item: item.artifact_id))
+        partitions = tuple(sorted(self.evidence_partitions, key=lambda item: item.relative_path))
+        _validate_required_evidence(self.stage, self.outcome, evidence_refs)
+        _validate_stage_evidence(self.stage, partitions)
         _validate_stage_resource(self.stage, self.outcome, self.resource_probe)
-        _validate_handoff_outcome(self.stage, self.outcome, artifacts)
+        _validate_handoff_outcome(self.stage, self.outcome, evidence_refs)
         reasons = tuple(sorted(set(self.failure_reasons)))
         _validate_stage_reasons(self.outcome, reasons)
         _validate_stage_identity(self)
-        object.__setattr__(self, "artifacts", artifacts)
-        object.__setattr__(self, "evidence_partitions", evidence)
+        object.__setattr__(self, "artifacts", evidence_refs)
+        object.__setattr__(self, "evidence_partitions", partitions)
         object.__setattr__(self, "failure_reasons", reasons)
         object.__setattr__(self, "content_hash", CanonicalResearchHash(self))
 
@@ -306,7 +306,7 @@ def _stage_has_negative_terminal(graph: TomorrowResearchEvidenceGraph, stage: To
 def _validate_handoff_outcome(
     stage: TomorrowResearchStage,
     outcome: TomorrowResearchHandoffOutcome,
-    artifacts: tuple[TomorrowResearchEvidenceRef, ...],
+    evidence_refs: tuple[TomorrowResearchEvidenceRef, ...],
 ) -> None:
     allowed: dict[TomorrowResearchStage, frozenset[TomorrowResearchHandoffOutcome]] = {
         "resource_probe": frozenset({"stage_ready", "historical_data_insufficient"}),
@@ -321,13 +321,13 @@ def _validate_handoff_outcome(
     }
     if outcome not in allowed[stage]:
         raise ValueError("Tomorrow research stage outcome is invalid for its stage")
-    terminal_values = {item.terminal_status for item in artifacts if item.terminal_status is not None}
+    terminal_values = {item.terminal_status for item in evidence_refs if item.terminal_status is not None}
     if outcome == "stage_ready" and terminal_values:
         raise ValueError("Tomorrow research ready stage cannot contain a terminal artifact")
     if outcome != "stage_ready" and outcome not in terminal_values:
         raise ValueError("Tomorrow research terminal outcome must be bound to an artifact")
     if outcome == "historical_validated":
-        report = next(item for item in artifacts if item.artifact_id == "tomorrow_point_in_time_holdout_report")
+        report = next(item for item in evidence_refs if item.artifact_id == "tomorrow_point_in_time_holdout_report")
         if "historical_point_in_time_parity" not in report.evidence_markers:
             raise ValueError("Tomorrow point-in-time validation requires parity evidence")
 
@@ -335,12 +335,12 @@ def _validate_handoff_outcome(
 def _validate_required_evidence(
     stage: TomorrowResearchStage,
     outcome: TomorrowResearchHandoffOutcome,
-    artifacts: tuple[TomorrowResearchEvidenceRef, ...],
+    evidence_refs: tuple[TomorrowResearchEvidenceRef, ...],
 ) -> None:
-    evidence_ids = frozenset(item.artifact_id for item in artifacts)
-    if len(evidence_ids) != len(artifacts) or not evidence_ids.issubset(_REQUIRED_EVIDENCE_IDS[stage]):
+    evidence_ids = frozenset(item.artifact_id for item in evidence_refs)
+    if len(evidence_ids) != len(evidence_refs) or not evidence_ids.issubset(_REQUIRED_EVIDENCE_IDS[stage]):
         raise ValueError("Tomorrow research stage required artifacts are incomplete or unexpected")
-    if any(item.artifact_kind != _EVIDENCE_KINDS[item.artifact_id] for item in artifacts):
+    if any(item.artifact_kind != _EVIDENCE_KINDS[item.artifact_id] for item in evidence_refs):
         raise ValueError("Tomorrow research stage artifact kind is invalid")
     successful = outcome in {"stage_ready", "historical_daily_close_proxy_validated", "historical_validated"}
     if successful and evidence_ids != _REQUIRED_EVIDENCE_IDS[stage]:
@@ -397,8 +397,8 @@ def _validate_hash(value: str, name: str) -> None:
         raise ValueError(f"Tomorrow research {name} hash is invalid")
 
 
-def _contains_cycle(artifacts: tuple[TomorrowResearchEvidenceRef, ...]) -> bool:
-    parents_by_hash = {item.content_hash: item.parent_hashes for item in artifacts}
+def _contains_cycle(evidence_refs: tuple[TomorrowResearchEvidenceRef, ...]) -> bool:
+    parents_by_hash = {item.content_hash: item.parent_hashes for item in evidence_refs}
     visiting: set[str] = set()
     visited: set[str] = set()
 

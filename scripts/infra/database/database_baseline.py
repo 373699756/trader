@@ -34,7 +34,7 @@ from trader.download.domain.company_sync import (
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
 from trader.download.domain.history_sync import HistorySupplierContext
 from trader.download.domain.prepared_reference import PreparedReference
-from trader.download.domain.price_review import PriceReviewRequestBudget
+from trader.download.domain.price_review import PriceReviewRequestBudgetPort
 from trader.download.domain.published_history import PublishedHistoryWindow
 from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity, SQLiteCompanyFactsIndex
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
@@ -98,7 +98,7 @@ class _Supplier(HistoryFixtureSupplier):
         security: ListedSecurity,
         dates: tuple[date, ...],
         *,
-        request_budget: PriceReviewRequestBudget | None = None,
+        request_budget: PriceReviewRequestBudgetPort | None = None,
     ) -> PublishedHistoryWindow:
         return self.fetch_tencent_window(security, dates, request_budget=request_budget)
 

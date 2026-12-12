@@ -100,7 +100,7 @@ class _FeatureGroupOptions(FeatureBuildOptions):
     data_version: str
 
 
-class StandardizedFeatureBuilder(Protocol):
+class StandardizedFeatureBuilderPort(Protocol):
     def with_intraday(
         self,
         features: tuple[FeatureSnapshot, ...],
@@ -697,5 +697,5 @@ def _volume_to_5d_average(volume: float | None, average_volume: float | None) ->
 
 __all__ = [
     "FeatureBuilder",
-    "StandardizedFeatureBuilder",
+    "StandardizedFeatureBuilderPort",
 ]

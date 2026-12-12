@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
-from trader.recommendation.application.ports.outcomes import D25OutcomeEvidencePort, D25SettlementMarketData
+from trader.recommendation.application.ports.outcomes import D25OutcomeEvidencePort, D25SettlementMarketDataPort
 from trader.recommendation.domain.outcomes.models import D25RecommendationOutcome
 from trader.recommendation.domain.outcomes.prediction_target import EvaluatePredictionTarget, ParsePredictionTargetIdentity
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
@@ -21,7 +21,7 @@ class D25SettlementResult:
 
 @dataclass(frozen=True, slots=True)
 class D25OutcomeSettlementService:
-    market_data: D25SettlementMarketData
+    market_data: D25SettlementMarketDataPort
     outcomes: D25OutcomeEvidencePort
     target_limit: int = 500
 

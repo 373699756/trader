@@ -28,7 +28,7 @@ from trader.download.application.update_qfq import UpdateQfqWindows
 from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_supplier_failure import HistorySupplierPendingError
 from trader.download.domain.history_sync import HistorySupplierContext
-from trader.download.domain.price_review import PriceReviewRequestBudget
+from trader.download.domain.price_review import PriceReviewRequestBudgetPort
 from trader.download.domain.published_history import PublishedHistorySide, PublishedHistoryWindow
 from trader.download.domain.qfq_window import CompletedDailyCutoff
 from trader.download.infra.exchange_security_master import FetchSseListings, FetchSzseListings
@@ -61,7 +61,7 @@ class _SampleSupplier:
         return self.context
 
     def fetch_window(
-        self, security: ListedSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudget | None = None
+        self, security: ListedSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudgetPort | None = None
     ) -> PublishedHistoryWindow:
         return self.supplier.fetch_window(security, dates, request_budget=request_budget)
 

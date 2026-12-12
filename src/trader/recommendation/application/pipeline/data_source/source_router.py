@@ -147,7 +147,7 @@ class _PendingQualityContext:
     issuer_eligibility: IssuerEligibilityBatch | None = None
 
 
-class MarketReader(Protocol):
+class MarketReaderPort(Protocol):
     def prepare_scoring_features(
         self,
         features: tuple[FeatureSnapshot, ...],
@@ -210,7 +210,7 @@ class MarketInputCoordinator(DataRefreshPort):
 
     def __init__(
         self,
-        market: MarketReader,
+        market: MarketReaderPort,
         *,
         dependencies: InputRefreshDependencies,
     ) -> None:

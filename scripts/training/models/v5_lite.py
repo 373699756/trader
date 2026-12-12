@@ -314,7 +314,7 @@ def _quality(
     return {"passed": True, "coverage": coverage, "comparisons": summaries}
 
 
-class _FitCancelled(InterruptedError):
+class _FitCancelledError(InterruptedError):
     """Explicit diagnostic cancellation at a completed training batch."""
 
 
@@ -462,14 +462,14 @@ def _largest(
             def progress(detail: TrainingFitDetail) -> None:
                 timer.progress(detail)
                 if cancel_after_batches is not None and detail.completed_batches >= cancel_after_batches:
-                    raise _FitCancelled("explicit_batch_cancellation")
+                    raise _FitCancelledError("explicit_batch_cancellation")
 
             AtomicWriteJson(work / "current.json", {"head": "d25", "industry": industry}, indent=2)
             try:
                 metrics = _fit_validate_event(
                     samples, counts, options, timer, progress, reload_path=work / "d25-model.json",
                 )
-            except _FitCancelled:
+            except _FitCancelledError:
                 timer.switch("cancelled")
                 outcome: dict[str, object] = {"fit_completed": False, "cancellation_observed": True}
             else:

@@ -118,7 +118,7 @@ class TomorrowHistoricalExecution:
             raise ValueError("Tomorrow historical execution model binding is invalid")
 
 
-class TomorrowHistoricalEvidence(Protocol):
+class TomorrowHistoricalEvidencePort(Protocol):
     def inspect(self, research_identity: str) -> HistoricalScreeningSnapshotStatus: ...
 
     def manifest(self, spec: HistoricalScreeningSpec) -> HistoricalScreeningSnapshotManifest: ...
@@ -126,7 +126,7 @@ class TomorrowHistoricalEvidence(Protocol):
     def tomorrow_historical_rows(self, spec: HistoricalScreeningSpec) -> Sequence[TomorrowHistoricalRow]: ...
 
 
-class TomorrowHistoricalModelTrainer(Protocol):
+class TomorrowHistoricalModelTrainerPort(Protocol):
     def fit(
         self,
         training: tuple[TomorrowHistoricalRow, ...],
@@ -154,7 +154,7 @@ class _ReportSource:
 
 
 class TomorrowHistoricalScreeningService:
-    def __init__(self, evidence: TomorrowHistoricalEvidence, trainer: TomorrowHistoricalModelTrainer) -> None:
+    def __init__(self, evidence: TomorrowHistoricalEvidencePort, trainer: TomorrowHistoricalModelTrainerPort) -> None:
         self._evidence = evidence
         self._trainer = trainer
 
@@ -493,7 +493,7 @@ __all__ = [
     "TOMORROW_HISTORICAL_ALPHA_FEATURE_IDS",
     "TomorrowHistoricalExecution",
     "TomorrowHistoricalModelFit",
-    "TomorrowHistoricalModelTrainer",
+    "TomorrowHistoricalModelTrainerPort",
     "TomorrowHistoricalRow",
     "TomorrowHistoricalScreeningService",
 ]

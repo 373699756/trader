@@ -24,7 +24,7 @@ from trader.recommendation.application.tomorrow.v1.plan import V1_TOMORROW_PLAN
 from trader.recommendation.application.tomorrow.v2.plan import V2_TOMORROW_PLAN
 from trader.recommendation.application.tomorrow.v3.plan import V3_TOMORROW_PLAN
 from trader.recommendation.application.tomorrow.v5.plan import V5_TOMORROW_PLAN
-from trader.recommendation.domain.market.tomorrow_probability import TomorrowProbabilityPredictor
+from trader.recommendation.domain.market.tomorrow_probability import TomorrowProbabilityPredictorPort
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import D25_MODEL_IDS, ScoringProfileId
@@ -51,7 +51,7 @@ def BuildProfileScoring(
     maintenance: Callable[[], tuple[HeadTrainingStatus, ...]] | None,
     tomorrow_target: PredictionTarget,
     d25_target: PredictionTarget,
-    tomorrow_predictor: TomorrowProbabilityPredictor | None = None,
+    tomorrow_predictor: TomorrowProbabilityPredictorPort | None = None,
 ) -> PublishedModelScoringService:
     """Construct two independent in-memory capabilities for the configured profile."""
     if d25_target.strategy is not Strategy.D25:

@@ -20,7 +20,7 @@ from trader.download.domain.company_event_extraction import ExtractCompanyLinkCa
 from trader.download.domain.company_events import CompanyEventPolicy
 from trader.download.domain.company_evidence import (
     CompanyDocument, CompanyDocumentExtraction, CompanyInputValidationFailure, CompanyOcrDiagnostic,
-    Disclosure, DisclosureCoverageMismatch, DisclosurePage, DisclosurePartition, DisclosurePartitionRetry,
+    Disclosure, DisclosureCoverageMismatchError, DisclosurePage, DisclosurePartition, DisclosurePartitionRetry,
     DisclosureQuery, DisclosureSecurity, DocumentRetry, EvidenceMarket, Market,
 )
 from trader.download.domain.download_failure import DownloadFailureConfiguration, DownloadFailureRecord
@@ -535,7 +535,7 @@ class SQLiteCompanyMaterialIndex:
                 self._finish_partition(connection, partition, observed_at)
                 connection.run("DELETE FROM partition_retries WHERE market=? AND start_date=? AND end_date=?", _key(partition))
             return True
-        except DisclosureCoverageMismatch as exc:
+        except DisclosureCoverageMismatchError as exc:
             if partition.page == 1 and page.total <= 100 * partition.page_size:
                 # The checked children describe an earlier supplier population.
                 # Read this one bounded parent from the response already in hand.

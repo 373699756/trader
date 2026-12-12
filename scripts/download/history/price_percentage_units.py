@@ -15,7 +15,7 @@ from typing import Literal
 from scripts.download.history.history_publication_audit import (
     CapturePriceAuditSources,
     PriceAuditBudget,
-    PriceAuditInterrupted,
+    PriceAuditInterruptedError,
     PriceAuditSource,
     PriceAuditSourcesUnchanged,
 )
@@ -241,7 +241,7 @@ def AuditPricePercentageUnits(
         try:
             _history(history_root, readers, samples, unvisited)
             _market(market_path, readers, samples, unvisited)
-        except PriceAuditInterrupted as exc:
+        except PriceAuditInterruptedError as exc:
             interrupted = str(exc)
             unvisited.append("remaining_evidence_not_visited:" + interrupted)
         except (OSError, ValueError, sqlite3.Error) as exc:

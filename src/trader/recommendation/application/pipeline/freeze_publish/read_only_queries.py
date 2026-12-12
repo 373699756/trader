@@ -20,7 +20,7 @@ from trader.recommendation.application.pipeline.freeze_publish.snapshot_publishe
     UnifiedFreezeIndex,
     UnifiedFreezeSnapshot,
 )
-from trader.recommendation.application.ports.clock import Clock
+from trader.recommendation.application.ports.clock import ClockPort
 from trader.recommendation.application.ports.freeze_records import FreezeRecordError
 from trader.recommendation.application.runtime.schedule import SHANGHAI
 from trader.recommendation.domain.evidence.document_reference import CompanyDocumentReference
@@ -53,7 +53,7 @@ FreezeViewStatus = Literal["ready", "not_ready", "not_applicable"]
 ScoreStatus = Literal["scored", "not_applicable"]
 
 
-class FreezeHistoryReader(Protocol):
+class FreezeHistoryReaderPort(Protocol):
     def load_history(self, strategy: Strategy, trade_date: date) -> HistoricalFreezeRecord | None: ...
 
     def list_dates(
@@ -66,7 +66,7 @@ class FreezeHistoryReader(Protocol):
     ) -> tuple[date, ...]: ...
 
 
-class HistoryQuoteReader(Protocol):
+class HistoryQuoteReaderPort(Protocol):
     def cached_quotes(self, codes: Sequence[str]) -> Mapping[str, MarketQuote]: ...
 
     def diagnostic(self) -> tuple[str, int, int]: ...
@@ -74,7 +74,7 @@ class HistoryQuoteReader(Protocol):
     def quote_status(self, quote: MarketQuote, now: datetime) -> str: ...
 
 
-class _IndustryClassificationReader(Protocol):
+class _IndustryClassificationReaderPort(Protocol):
     def model_industries(self, codes: Sequence[str]) -> Mapping[str, ModelIndustryReference]: ...
 
 
@@ -97,22 +97,22 @@ class TargetOutcomeView:
     actual_return_pct: float | None
 
 
-class OutcomeSummaryReader(Protocol):
+class OutcomeSummaryReaderPort(Protocol):
     def summaries(self, strategy: Strategy, *, limit: int = 31) -> tuple[OutcomeTierSummary, ...]: ...
 
     def target_outcomes(self, record_version: str, strategy: Strategy, target: str) -> tuple[TargetOutcomeView, ...]: ...
 
 
-class CompanyDocumentLinkReader(Protocol):
+class CompanyDocumentLinkReaderPort(Protocol):
     def document_links(self, code: str, evidence_ids: tuple[str, ...]) -> tuple[CompanyDocumentReference, ...]: ...
 
 
 @dataclass(frozen=True)
 class FreezeQuerySources:
-    history_quotes: HistoryQuoteReader | None = None
-    outcome_summaries: OutcomeSummaryReader | None = None
-    industry_classifications: _IndustryClassificationReader | None = None
-    company_documents: CompanyDocumentLinkReader | None = None
+    history_quotes: HistoryQuoteReaderPort | None = None
+    outcome_summaries: OutcomeSummaryReaderPort | None = None
+    industry_classifications: _IndustryClassificationReaderPort | None = None
+    company_documents: CompanyDocumentLinkReaderPort | None = None
 
 
 @dataclass(frozen=True)
@@ -236,8 +236,8 @@ class UnifiedFreezeQueries:
         self,
         index: UnifiedFreezeIndex,
         drafts: UnifiedFreezeDraftIndex,
-        history: FreezeHistoryReader,
-        clock: Clock,
+        history: FreezeHistoryReaderPort,
+        clock: ClockPort,
         sources: FreezeQuerySources | None = None,
     ) -> None:
         self._index = index
@@ -249,7 +249,7 @@ class UnifiedFreezeQueries:
         self._industry_classifications = sources.industry_classifications if sources is not None else None
         self._company_documents = sources.company_documents if sources is not None else None
 
-    def bind_history_quotes(self, quotes: HistoryQuoteReader) -> None:
+    def bind_history_quotes(self, quotes: HistoryQuoteReaderPort) -> None:
         """Composition-only binding before serving requests."""
         self._history_quotes = quotes
 
@@ -791,10 +791,10 @@ def _classified_etag(base: str, classified_industries: Mapping[str, str]) -> str
 
 
 __all__ = [
-    "HistoryQuoteReader",
+    "HistoryQuoteReaderPort",
     "FreezeQuerySources",
     "FreezeDraftView",
-    "FreezeHistoryReader",
+    "FreezeHistoryReaderPort",
     "FreezeItemView",
     "FreezeView",
     "UnifiedFreezeQueries",

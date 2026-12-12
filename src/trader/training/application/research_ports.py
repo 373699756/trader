@@ -51,7 +51,7 @@ class OfflineResearchReaderPort(Protocol):
     ) -> ResearchRefreshResult: ...
 
 
-class HistoricalCandidateEvaluator(Protocol):
+class HistoricalCandidateEvaluatorPort(Protocol):
     """Adapter to the same pure production evaluator used by the later replay."""
 
     def evaluate(
@@ -61,13 +61,13 @@ class HistoricalCandidateEvaluator(Protocol):
     ) -> tuple[HistoricalEvaluatedCandidate, ...]: ...
 
 
-class HistoricalBaselineReplayEvaluator(Protocol):
+class HistoricalBaselineReplayEvaluatorPort(Protocol):
     """Adapter that invokes the same pure production selection used by the active baseline."""
 
     def replay(self, day: HistoricalExtractedDay) -> tuple[BaselineReplaySelection, ...]: ...
 
 
-class HistoricalChallengerReplayEvaluator(Protocol):
+class HistoricalChallengerReplayEvaluatorPort(Protocol):
     """Adapter to the production pure functions with one immutable research override."""
 
     def replay(
@@ -79,9 +79,9 @@ class HistoricalChallengerReplayEvaluator(Protocol):
 
 
 __all__ = [
-    "HistoricalBaselineReplayEvaluator",
-    "HistoricalCandidateEvaluator",
-    "HistoricalChallengerReplayEvaluator",
+    "HistoricalBaselineReplayEvaluatorPort",
+    "HistoricalCandidateEvaluatorPort",
+    "HistoricalChallengerReplayEvaluatorPort",
     "HistoricalDataPlaneReadPort",
     "OfflineResearchReaderPort",
 ]

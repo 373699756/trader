@@ -72,10 +72,10 @@ def test_largest_d25_event_fit_or_cancel_closes_mappings_and_preserves_source(tm
 
     @contextmanager
     def tracked(*args, **kwargs):
-        with original(*args, **kwargs) as data:
-            matrix, _ = data
+        with original(*args, **kwargs) as matrix_and_dates:
+            matrix, _ = matrix_and_dates
             buffers.extend((matrix.features.base, matrix.labels.base))
-            yield data
+            yield matrix_and_dates
 
     monkeypatch.setattr(SQLiteTrainingSampleIndex, "d25_probability_training_data", tracked)
     threads = torch.get_num_threads()

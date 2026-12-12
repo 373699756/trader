@@ -11,7 +11,7 @@ from decimal import Decimal, InvalidOperation
 from time import monotonic as monotonic_seconds
 from typing import Literal
 
-from trader.download.domain.price_review import PriceReviewRequestBudget
+from trader.download.domain.price_review import PriceReviewRequestBudgetPort
 from trader.infra.http_contracts import HttpCancelled, HttpTransport
 
 _ENDPOINTS = {
@@ -71,7 +71,7 @@ def FetchTencentDailyRows(
     timeout_seconds: float,
     cancel_requested: Callable[[], bool] | None = None,
     observe_suspension: Callable[[date], None] | None = None,
-    request_budget: PriceReviewRequestBudget | None = None,
+    request_budget: PriceReviewRequestBudgetPort | None = None,
     observe_request: Callable[[float, bool], None] | None = None,
     monotonic: Callable[[], float] = monotonic_seconds,
 ) -> tuple[TencentDailyRow, ...]:

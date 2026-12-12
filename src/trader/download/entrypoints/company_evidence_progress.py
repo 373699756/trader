@@ -52,7 +52,7 @@ from trader.download.domain.company_sync import (
     CompanyDocumentDownloadTarget, CompanyDownloadIssue, CompanyDownloadOperation, CompanyPledgeSnapshotProgress,
     CompanySourceCancelled, CompanySourceDownloadProgress, CompanyStructuredDownloadProgress, CompanySyncFamily,
     CompanySyncFamilyResult, CompanySyncInterrupted, CompanySyncRoundResult, CompanySyncRoundScope,
-    CompanySyncSourceBudgetExceeded, CompanySyncUnresolvedDirectoryRequest, CompanyUnusedReportProgress,
+    CompanySourceBudgetError, UnconfirmedDirectoryRequestError, CompanyUnusedReportProgress,
 )
 from trader.download.domain.download_failure import DownloadFailureObservation, DownloadValidationFailure
 from trader.download.entrypoints.company_result_feedback import (
@@ -494,7 +494,7 @@ class CompanyRoundProgress:
             yield
         except (
             CompanySyncInterrupted, CompanySourceCancelled, CompanyInputValidationFailure, CompanySourceFailure,
-            DownloadValidationFailure, CompanySyncSourceBudgetExceeded, CompanySyncUnresolvedDirectoryRequest,
+            DownloadValidationFailure, CompanySourceBudgetError, UnconfirmedDirectoryRequestError,
         ):
             raise
         except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:

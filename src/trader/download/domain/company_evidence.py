@@ -159,7 +159,7 @@ class CompanySourceFailure(RuntimeError):
         super().__init__(category)
 
 
-class DisclosureCoverageMismatch(ValueError):
+class DisclosureCoverageMismatchError(ValueError):
     def __init__(self, missing_rows: int, *, refresh_required: bool = False) -> None:
         self.missing_rows = missing_rows
         self.refresh_required = refresh_required
@@ -915,7 +915,7 @@ __all__ = [
     "CompanyDocumentRouteForFailure",
     "COMPANY_DOCUMENT_OCR_REQUIRED",
     "CompanyDocumentTask",
-    "DisclosureCoverageMismatch",
+    "DisclosureCoverageMismatchError",
     "DisclosureSecurity",
     "DisclosureQuery",
     "CompanySyncConfiguration",

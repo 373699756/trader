@@ -13,7 +13,7 @@ from trader.training.infra.sample_index import TrainingSampleMatrix
 ALGORITHM = "lightgbm_binary"
 
 
-def FitD25Lightgbm(
+def FitD25LightGBM(
     training: TrainingSampleMatrix, parameters: LightGBMFittingParameters, threads: int, check: Callable[[], None],
 ) -> tuple[D25TreeModel, Callable[[np.ndarray], np.ndarray]]:
     def cancellation_callback(_environment: lgb.callback.CallbackEnv) -> None:

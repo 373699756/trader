@@ -71,7 +71,7 @@ def test_stage_handoff_binds_exact_required_artifacts_and_resource_limits() -> N
         artifacts=(probe_ref,),
         resource_probe=_probe(),
     )
-    artifacts = (
+    evidence_refs = (
         _ref("h1_coverage_audit", artifact_kind="h1_research_completion"),
         _ref("daily_close_model_selection"),
         _ref("filter_confirmation"),
@@ -79,18 +79,18 @@ def test_stage_handoff_binds_exact_required_artifacts_and_resource_limits() -> N
     handoff = TomorrowResearchStageHandoff(
         stage="development_training",
         parent_graph_hash=None,
-        artifacts=artifacts,
+        artifacts=evidence_refs,
     )
 
     assert handoff.production_authority is False
     assert handoff.automatic_model_update is False
     with pytest.raises(ValueError, match="required artifacts"):
-        replace(handoff, artifacts=artifacts[:-1])
+        replace(handoff, artifacts=evidence_refs[:-1])
     with pytest.raises(ValueError, match="resource"):
         replace(probe_handoff, resource_probe=_probe(peak_rss_mb=4097))
     with pytest.raises(ValueError, match="kind"):
-        replace(handoff, artifacts=(replace(artifacts[0], artifact_kind="filter_confirmation"), *artifacts[1:]))
-    assert not hasattr(artifacts[0], "owner")
+        replace(handoff, artifacts=(replace(evidence_refs[0], artifact_kind="filter_confirmation"), *evidence_refs[1:]))
+    assert not hasattr(evidence_refs[0], "owner")
 
 
 def test_production_readiness_requires_both_holdouts_parity_and_new_authorization() -> None:

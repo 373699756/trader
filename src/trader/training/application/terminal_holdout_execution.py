@@ -8,7 +8,7 @@ from datetime import datetime
 from dataclasses import replace
 from typing import Protocol
 
-from trader.training.application.resources import TrainingMemoryAdmission
+from trader.training.application.resources import TrainingMemoryAdmissionPort
 
 from trader.training.application.cross_strategy_conclusion import (
     CrossStrategyConclusion,
@@ -29,7 +29,7 @@ class ResearchCancelledError(InterruptedError):
     """The research command was cancelled without reopening its partition."""
 
 
-class TerminalPreparedInputs(Protocol):
+class TerminalPreparedInputsPort(Protocol):
     @property
     def memory_bytes(self) -> int: ...
 
@@ -43,7 +43,7 @@ class TerminalHoldoutDataPort(Protocol):
 
     def prepare(
         self, evidence: TerminalHoldoutEvidence, strategies: tuple[TerminalStrategy, ...]
-    ) -> AbstractContextManager[TerminalPreparedInputs]:
+    ) -> AbstractContextManager[TerminalPreparedInputsPort]:
         """Pin ordinary descriptors and sizes without reading outcome bytes."""
         ...
 
@@ -63,7 +63,7 @@ class ExecuteTerminalHoldout:
         holdout_source: TerminalHoldoutDataPort,
         publisher: TerminalConclusionPublicationPort,
         plan: ResearchExecutionPlan,
-        memory_admission: TrainingMemoryAdmission,
+        memory_admission: TrainingMemoryAdmissionPort,
         *,
         now: Callable[[], datetime],
         monotonic: Callable[[], float],

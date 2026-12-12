@@ -23,11 +23,11 @@ from trader.recommendation.domain.market.tail import MinuteBar
 from trader.recommendation.domain.publication.preview import PreviewContext
 
 
-class FullMarketSource(Protocol):
+class FullMarketSourcePort(Protocol):
     def fetch_market(self) -> Sequence[MarketQuote]: ...
 
 
-class CandidateQuoteSource(Protocol):
+class CandidateQuoteSourcePort(Protocol):
     def fetch_quotes(
         self,
         codes: Sequence[str],
@@ -37,7 +37,7 @@ class CandidateQuoteSource(Protocol):
     ) -> Sequence[MarketQuote]: ...
 
 
-class IntradaySource(Protocol):
+class IntradaySourcePort(Protocol):
     def fetch_intraday_minutes(
         self,
         code: str,
@@ -52,21 +52,21 @@ class IntradaySource(Protocol):
 FullMarketFetcher = Callable[[datetime | None, threading.Event], Sequence[MarketQuote]]
 
 
-class IndustryReferenceSource(Protocol):
+class IndustryReferenceSourcePort(Protocol):
     def fetch(self, observed_at: datetime) -> Sequence[SourceObservation]: ...
 
 
-class SecurityMasterSource(Protocol):
+class SecurityMasterSourcePort(Protocol):
     def fetch(self, observed_at: datetime) -> Sequence[SourceObservation]: ...
 
     def health(self) -> SecurityMasterSourceHealth: ...
 
 
-class ModelIndustrySource(IndustryReferenceSource, Protocol):
+class ModelIndustrySourcePort(IndustryReferenceSourcePort, Protocol):
     def health(self) -> ModelIndustrySourceHealth: ...
 
 
-class ReferenceSource(Protocol):
+class ReferenceSourcePort(Protocol):
     def supports(self, dataset: str) -> bool: ...
 
     def fetch_security_master(self, observed_at: datetime) -> Sequence[SourceObservation]: ...
@@ -82,12 +82,12 @@ class ReferenceSource(Protocol):
 
 
 __all__ = [
-    "CandidateQuoteSource",
+    "CandidateQuoteSourcePort",
     "FullMarketFetcher",
-    "FullMarketSource",
-    "IndustryReferenceSource",
-    "IntradaySource",
-    "ModelIndustrySource",
-    "ReferenceSource",
-    "SecurityMasterSource",
+    "FullMarketSourcePort",
+    "IndustryReferenceSourcePort",
+    "IntradaySourcePort",
+    "ModelIndustrySourcePort",
+    "ReferenceSourcePort",
+    "SecurityMasterSourcePort",
 ]

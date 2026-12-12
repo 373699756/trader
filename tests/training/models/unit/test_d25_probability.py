@@ -303,10 +303,10 @@ def test_v3_ranker_groups_complete_days_across_industries_and_sql_batches(tmp_pa
             for i in reversed(range(count + 1))
         )
         samples.prepare_for_model_fitting(split)
-        with samples.d25_market_data(contract, "training", split.fitting_dates, lambda: None) as (data, groups):
+        with samples.d25_market_data(contract, "training", split.fitting_dates, lambda: None) as (matrix, groups):
             assert groups == (257, 5)
-            assert data.features[:, 0].tolist() == [*range(257), *range(5)]
-            assert data.labels.tolist() == [int(value) % 2 for value in data.features[:, 0]]
+            assert matrix.features[:, 0].tolist() == [*range(257), *range(5)]
+            assert matrix.labels.tolist() == [int(value) % 2 for value in matrix.features[:, 0]]
         with pytest.raises(ValueError, match="training_holdout_is_sealed"), samples.d25_market_data(
             contract, "holdout", split.fitting_dates, lambda: None,
         ):

@@ -54,7 +54,7 @@ _NUMBER_NAMES = tuple(f"{side}_{name}" for side in ("raw", "qfq") for name in (
 _NUMBER_POSITIONS = (*range(2, 11), *range(13, 22))
 
 
-class PriceAuditInterrupted(RuntimeError):
+class PriceAuditInterruptedError(RuntimeError):
     """Only this audit's deadline or cancellation interrupted a bounded operation."""
 
 
@@ -78,12 +78,12 @@ class PriceAuditBudget:
         elif self.clock() >= self.deadline:
             self.interrupted = "budget_exhausted"
         if self.interrupted is not None:
-            raise PriceAuditInterrupted(self.interrupted)
+            raise PriceAuditInterruptedError(self.interrupted)
 
     def progress(self) -> int:
         try:
             self.check()
-        except PriceAuditInterrupted:
+        except PriceAuditInterruptedError:
             return 1
         return 0
 
@@ -107,7 +107,7 @@ class PriceAuditBudget:
                     self.check()
         except sqlite3.OperationalError as exc:
             if self.interrupted is not None and "interrupt" in str(exc).lower():
-                raise PriceAuditInterrupted(self.interrupted) from exc
+                raise PriceAuditInterruptedError(self.interrupted) from exc
             raise
 
 
@@ -877,7 +877,7 @@ def AuditPriceFields(
     """Scan complete published units; interrupted units never become reusable checkpoints."""
     try:
         budget.check()
-    except PriceAuditInterrupted as exc:
+    except PriceAuditInterruptedError as exc:
         return {
             "complete": False, "status": "failed", "failure": "price_audit_" + str(exc),
             "phase": budget.phase, "units": [], "actual_selected_rows": 0,
@@ -920,7 +920,7 @@ def AuditPriceFields(
             scan = _UnitScan(unit, budget)
             try:
                 _scan_unit(scan, budget, sqlite_policy)
-            except (PriceAuditInterrupted, ValueError, sqlite3.Error):
+            except (PriceAuditInterruptedError, ValueError, sqlite3.Error):
                 partial = scan.result(complete=False)
                 raise
             completed += (scan.result(complete=True),)
@@ -935,7 +935,7 @@ def AuditPriceFields(
                     raise ValueError("price_audit_source_changed")
             elif not source.is_file() or (source.stat().st_size, source.stat().st_mtime_ns) != (proof.size, proof.modified_ns):
                 raise ValueError("price_audit_source_changed")
-    except PriceAuditInterrupted as exc:
+    except PriceAuditInterruptedError as exc:
         failure = "price_audit_" + str(exc)
     except (OSError, ValueError, sqlite3.Error, SqlitePublicationError) as exc:
         if isinstance(exc, SqlitePublicationError):
@@ -1175,7 +1175,7 @@ def _main() -> int:
             )
         else:
             report = AuditHistoryPublication(args.history_root, sqlite_policy=policy)
-    except PriceAuditInterrupted as exc:
+    except PriceAuditInterruptedError as exc:
         report = { "status": "failed", "summary": {
             "percentage_unit_audit" if args.percentage_unit_audit else "field_audit": {
                 "complete": False, "failure": "price_audit_" + str(exc), "phase": budget.phase,

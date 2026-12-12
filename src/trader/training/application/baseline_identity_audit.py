@@ -7,7 +7,7 @@ from typing import Protocol
 from trader.training.domain.evaluation.baseline_identity import BaselineIdentityAudit, BaselineIdentityClaim
 
 
-class BaselineIdentityEvidence(Protocol):
+class BaselineIdentityEvidencePort(Protocol):
     def baseline_identity_claims(self) -> tuple[BaselineIdentityClaim, ...]: ...
 
     @property
@@ -17,7 +17,7 @@ class BaselineIdentityEvidence(Protocol):
 class BaselineIdentityAuditService:
     """Build an audit without networking, scoring, training, or persistence."""
 
-    def __init__(self, evidence: BaselineIdentityEvidence) -> None:
+    def __init__(self, evidence: BaselineIdentityEvidencePort) -> None:
         self._evidence = evidence
 
     def execute(self) -> BaselineIdentityAudit:
@@ -27,4 +27,4 @@ class BaselineIdentityAuditService:
         )
 
 
-__all__ = ["BaselineIdentityAuditService", "BaselineIdentityEvidence"]
+__all__ = ["BaselineIdentityAuditService", "BaselineIdentityEvidencePort"]

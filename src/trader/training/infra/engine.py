@@ -42,7 +42,7 @@ from trader.recommendation.domain.market.history_alignment import HISTORY_ALIGNM
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.residualization import TRAINED_HEAD_EXPOSURE_CONTRACT
-from trader.training.application.resources import TrainingCpuAdmission, TrainingExecutionObserver, TrainingMemoryAdmission
+from trader.training.application.resources import TrainingCpuAdmissionPort, TrainingExecutionObserverPort, TrainingMemoryAdmissionPort
 from trader.training.application.tomorrow_training import TOMORROW_TRAINING_COMPUTE_THREADS, ProductionTrainingWindow
 from trader.training.application.training_progress import TrainingProgress, TrainingProgressPort
 from trader.training.domain.tomorrow_training_input import FrozenDailyInputDescriptor
@@ -69,7 +69,7 @@ from trader.training.infra.fitting_settings import LightGBMFittingParameters
 from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.sample_builder import (
     BuildTrainingSamples,
-    TrainingHistorySource,
+    TrainingHistorySourcePort,
     TrainingSampleBuildRequest,
 )
 from trader.training.infra.sample_cache import PruneEmptySampleDirectories, SampleCacheBytes, TrainingSampleCache
@@ -79,7 +79,7 @@ from trader.training.infra.sample_sequences import SEQUENCE_FORMAT, SampleSequen
 from trader.training.infra.training_settings import ProfileTrainingSettings
 from trader.training.infra.training_contract import BuildTrainingContractHash
 
-class _TrainingInputSnapshot(TrainingHistorySource, Protocol):
+class _TrainingInputSnapshotPort(TrainingHistorySourcePort, Protocol):
     snapshot: HistoryTrainingInputSnapshot
 
     def industry_sample_upper_bounds(
@@ -107,12 +107,12 @@ class ProfileTrainingRequest:
     industry_snapshot: CurrentIndustrySnapshot = field(kw_only=True)
     progress: TrainingProgressPort | None = None
     expected_history_snapshot_hash: str | None = None
-    memory_admission: TrainingMemoryAdmission | None = None
-    cpu_admission: TrainingCpuAdmission | None = None
+    memory_admission: TrainingMemoryAdmissionPort | None = None
+    cpu_admission: TrainingCpuAdmissionPort | None = None
     compute_threads: int = field(default=TOMORROW_TRAINING_COMPUTE_THREADS, kw_only=True)
     execution_options: TrainingExecutionOptions = field(default_factory=TrainingExecutionOptions, kw_only=True)
     memory_capacity_bytes: int | None = field(default=None, kw_only=True)
-    execution_observer: TrainingExecutionObserver | None = field(default=None, kw_only=True)
+    execution_observer: TrainingExecutionObserverPort | None = field(default=None, kw_only=True)
     d25_target: PredictionTarget = field(kw_only=True)
     clock: Callable[[], datetime] = field(default=UtcNow, kw_only=True)
     cancel_requested: Callable[[], bool] | None = field(default=None, kw_only=True)
@@ -199,7 +199,7 @@ def _run_training(request: ProfileTrainingRequest, *, sqlite_policy: SQLiteIoPol
 
 
 def FitSelectedProfile(
-    history: _TrainingInputSnapshot,
+    history: _TrainingInputSnapshotPort,
     request: ProfileTrainingRequest,
     cache: TrainingSampleCache,
     aligned_rows: Iterator[HistoryTrainingRow], *, sqlite_policy: SQLiteIoPolicy,
@@ -209,7 +209,7 @@ def FitSelectedProfile(
 
 
 def InspectSelectedProfile(
-    history: _TrainingInputSnapshot,
+    history: _TrainingInputSnapshotPort,
     request: ProfileTrainingRequest, *, sqlite_policy: SQLiteIoPolicy,
 ) -> tuple[ProfileTrainingRequest, TrainingSampleCache, frozenset[date], TrainingRunResult | None]:
     request = replace(
@@ -236,7 +236,7 @@ def InspectSelectedProfile(
 
 
 def _run_profile_training(
-    history: _TrainingInputSnapshot,
+    history: _TrainingInputSnapshotPort,
     request: ProfileTrainingRequest,
     *,
     prepared_cache: TrainingSampleCache | None = None,
@@ -261,7 +261,7 @@ def _training_errors() -> Iterator[None]:
 
 @dataclass
 class _ProfileTrainingAdapter:
-    history: _TrainingInputSnapshot
+    history: _TrainingInputSnapshotPort
     request: ProfileTrainingRequest
     sqlite_policy: SQLiteIoPolicy
     cache: TrainingSampleCache | None
@@ -496,7 +496,7 @@ def _prepare_samples(
     cache: TrainingSampleCache,
     *,
     aligned_rows: Iterator[HistoryTrainingRow] | None = None,
-    observer: TrainingExecutionObserver | None = None,
+    observer: TrainingExecutionObserverPort | None = None,
 ) -> None:
     if not cache.reused:
         with observer.sample_build(request.profile.profile_id) if observer is not None else nullcontext():
@@ -515,9 +515,9 @@ def _production_window(snapshot: HistoryTrainingInputSnapshot, split: Production
 
 
 def _reopen_expected_snapshot(
-    history: _TrainingInputSnapshot,
+    history: _TrainingInputSnapshotPort,
     expected_snapshot_hash: str | None, *, sqlite_policy: SQLiteIoPolicy,
-) -> tuple[_TrainingInputSnapshot, bool]:
+) -> tuple[_TrainingInputSnapshotPort, bool]:
     if expected_snapshot_hash is None:
         return history, True
     reopened = SQLiteHistoryTrainingInputSnapshot.open(
@@ -545,7 +545,7 @@ def _prepare_locked_split(
 
 
 def _read_profile_source(
-    history: _TrainingInputSnapshot, request: ProfileTrainingRequest, *, target_matches: bool = True,
+    history: _TrainingInputSnapshotPort, request: ProfileTrainingRequest, *, target_matches: bool = True,
 ) -> ProfileTrainingSource:
     snapshot = history.snapshot
     return ProfileTrainingSource(
@@ -575,7 +575,7 @@ def _probability_binding(
     )
 
 
-def _reuse_profile(history: _TrainingInputSnapshot, request: ProfileTrainingRequest) -> TrainingRunResult | None:
+def _reuse_profile(history: _TrainingInputSnapshotPort, request: ProfileTrainingRequest) -> TrainingRunResult | None:
     root = request.train_root.parent
     profile = request.profile.profile_id
     RecoverD25ProbabilityModel(root, profile)

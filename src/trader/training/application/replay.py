@@ -17,7 +17,7 @@ from trader.training.application.historical_extraction_models import (
     HistoricalExtractedDay,
     HistoricalExtraction,
 )
-from trader.training.application.research_ports import HistoricalBaselineReplayEvaluator
+from trader.training.application.research_ports import HistoricalBaselineReplayEvaluatorPort
 from trader.training.domain.evaluation.baseline import (
     MeanRankIc,
     PopulationSpearman,
@@ -34,7 +34,7 @@ _MAXIMUM_PER_INDUSTRY = 2
 class HistoricalBaselineReplayer:
     """Replay the production baseline through an injected production pure-function adapter."""
 
-    def __init__(self, evaluator: HistoricalBaselineReplayEvaluator) -> None:
+    def __init__(self, evaluator: HistoricalBaselineReplayEvaluatorPort) -> None:
         self._evaluator = evaluator
 
     def replay(self, extraction: HistoricalExtraction) -> HistoricalBaselineReport:

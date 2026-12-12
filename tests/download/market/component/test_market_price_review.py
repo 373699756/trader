@@ -17,7 +17,7 @@ from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockSour
 from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_sync import HistorySupplierContext
 from trader.download.domain.price_repair import PriceIssue
-from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewConfiguration, PriceReviewRequestBudget
+from trader.download.domain.price_review import PriceReviewBudgetExhausted, PriceReviewConfiguration, PriceReviewRequestBudgetPort
 from trader.download.domain.published_history import PublishedHistoryWindow
 from trader.download.domain.qfq_planning import QfqNonTradingFact
 from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
@@ -53,7 +53,7 @@ class _Supplier:
         )
 
     def fetch_window(
-        self, security: ListedSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudget | None = None
+        self, security: ListedSecurity, dates: tuple[date, ...], *, request_budget: PriceReviewRequestBudgetPort | None = None
     ) -> PublishedHistoryWindow:
         self.calls.append((security.code, dates, request_budget is not None))
         if request_budget is not None:

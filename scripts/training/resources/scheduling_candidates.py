@@ -12,7 +12,7 @@ from trader.infra.disk_types import DiskKind
 from trader.infra.serialization.canonical import ContentHash
 from trader.infra.settings.parser import Integer, Number, ReadJsonObject, RequireExactKeys, Text
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
-from trader.training.application.resources import TrainingCpuAdmission
+from trader.training.application.resources import TrainingCpuAdmissionPort
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.execution_timing import TrainingExecutionMeasurements
 
@@ -175,8 +175,8 @@ def UseSchedulingCandidate(candidate: SchedulingCandidate, evidence: SchedulingE
     schedules: dict[TrainingExecutionMeasurements, _CpuSchedule] = {}
 
     def _admission(
-        self: TrainingExecutionMeasurements, profile: ScoringProfileId, admission: TrainingCpuAdmission
-    ) -> TrainingCpuAdmission:
+        self: TrainingExecutionMeasurements, profile: ScoringProfileId, admission: TrainingCpuAdmissionPort
+    ) -> TrainingCpuAdmissionPort:
         budget = admission
         if not isinstance(budget, TrainingCpuBudget):
             raise ValueError("training_scheduling_requires_job_cpu_budget")

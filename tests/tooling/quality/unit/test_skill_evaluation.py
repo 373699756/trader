@@ -70,7 +70,7 @@ def test_trace_requires_completed_commands_and_structured_claim(tmp_path: Path) 
 
 
 @pytest.mark.parametrize(
-    "data,problem",
+    "trace_text,problem",
     [
         ('{"type":', "invalid_jsonl"),
         (_event("future.event"), "unknown_event"),
@@ -79,8 +79,8 @@ def test_trace_requires_completed_commands_and_structured_claim(tmp_path: Path) 
         (_event("turn.failed"), "agent_error"),
     ],
 )
-def test_trace_gaps_cannot_be_scored_as_a_pass(tmp_path: Path, data: str, problem: str) -> None:
-    trace = _trace(tmp_path / "trace.jsonl", data)
+def test_trace_gaps_cannot_be_scored_as_a_pass(tmp_path: Path, trace_text: str, problem: str) -> None:
+    trace = _trace(tmp_path / "trace.jsonl", trace_text)
     assert problem in trace.problems
     assert "missing_final_claim" in trace.problems
 

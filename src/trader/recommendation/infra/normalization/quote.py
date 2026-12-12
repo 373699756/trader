@@ -11,7 +11,7 @@ from typing import Protocol
 from trader.recommendation.domain.market.models import Board, MarketQuote
 
 
-class QuoteNormalizer(Protocol):
+class QuoteNormalizerPort(Protocol):
     """Normalize a raw row-like payload into one immutable MarketQuote."""
 
     def __call__(self, raw: Mapping[str, object], received_at: datetime, /) -> MarketQuote | None: ...
@@ -38,7 +38,7 @@ def NormalizeQuotes(
     rows: Iterable[Mapping[str, object]],
     received_at: datetime,
     *,
-    normalizer: QuoteNormalizer,
+    normalizer: QuoteNormalizerPort,
 ) -> tuple[MarketQuote, ...]:
     """Normalize each payload row with a normalizer and drop invalid rows."""
 
@@ -184,7 +184,7 @@ def InferOnePriceLimit(
 
 __all__ = [
     "MarketQuoteInput",
-    "QuoteNormalizer",
+    "QuoteNormalizerPort",
     "BuildMarketQuote",
     "InferOnePriceLimit",
     "NormalizeQuotes",

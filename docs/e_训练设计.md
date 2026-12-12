@@ -504,7 +504,7 @@ Linux cgroup路径由training内部`ReadTrainingCgroupScopes`唯一解析，CPU�
 
 线程CPU由可注入`thread_time`读取，`thread_cpu_scope`及样本/队列scope白名单说明调用线程、嵌套和观测点边界；observer提供具名类型端口，不参与调度或资源准入。需要从另一个进程监控正常train时，沿`scripts/training/resources/training_process_measurement.py::ReadTrainingProcessSnapshot`读取目标`/proc`累计计数，并以`ProjectTrainingProcessSnapshot`显式投影；前后校验PID出生ticks，后续调用须携带原出生身份，退出/复用返回null、线程消失单列，其它读取/格式错误保留。进程和线程读数位于明确的非原子读取时间窗，分别按相同PID/出生身份、native_id/出生身份计算差值，不拿观察者`process_time`或`RUSAGE_SELF`替代目标CPU/缺页。原`TrainingProcessMeasurement`继续只服务当前诊断调用的自身资源计量；新能力不改变原生线程或模型计算。
 
-计量继续包住原 `TrainingCpuAdmission/TrainingMemoryAdmission`，原请求、授权、心跳、异常及释放语义不变；V1和其它三档都接入。全部工件复用时没有源批读或拟合预约，必须同时看到扫描0和预约授权0，不能只看耗时很短。
+计量继续包住原 `TrainingCpuAdmissionPort/TrainingMemoryAdmissionPort`，原请求、授权、心跳、异常及释放语义不变；V1和其它三档都接入。全部工件复用时没有源批读或拟合预约，必须同时看到扫描0和预约授权0，不能只看耗时很短。
 
 生产使用 `LaneTrainingImplementationIdentity` 对每个策略、档位的训练实现和声明的共享输入分别求摘要。改动某档专属文件会影响该档，改动共享依赖会影响引用它的各档。显式离线研究使用 `TrainingImplementationIdentity`，覆盖 `training`、`download/domain`、`recommendation/domain` 和声明的共享文件。复用验收须匹配对应入口实际使用的身份。
 

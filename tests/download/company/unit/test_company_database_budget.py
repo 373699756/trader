@@ -34,7 +34,7 @@ def _budget_failure(monkeypatch, *, inventory=False):
         clock.now = deadline
         assert cancel_requested()
         if inventory:
-            raise company_query_audit._CompanyDatabaseAuditBudgetExceeded("company_database_audit_budget_exhausted")
+            raise company_query_audit._DatabaseAuditBudgetError("company_database_audit_budget_exhausted")
         # Constructed errors have no Python 3.11 sqlite_errorcode attribute.
         raise sqlite3.OperationalError("interrupted")
 

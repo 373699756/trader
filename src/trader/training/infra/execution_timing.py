@@ -9,9 +9,9 @@ from typing import Literal, TypeVar
 
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.training.application.resources import (
-    TrainingCpuAdmission,
+    TrainingCpuAdmissionPort,
     TrainingExecutionTiming,
-    TrainingMemoryAdmission,
+    TrainingMemoryAdmissionPort,
     TrainingProfileTiming,
     TrainingResourceTiming,
     TrainingSampleBuildTiming,
@@ -229,12 +229,12 @@ class TrainingExecutionMeasurements:
             state = self._profile(profile)
             state.queue_peak_batches = max(state.queue_peak_batches, batches)
 
-    def cpu_admission(self, profile: ScoringProfileId, admission: TrainingCpuAdmission) -> TrainingCpuAdmission:
+    def cpu_admission(self, profile: ScoringProfileId, admission: TrainingCpuAdmissionPort) -> TrainingCpuAdmissionPort:
         return _MeasuredCpuAdmission(self, profile, admission)
 
     def memory_admission(
-        self, profile: ScoringProfileId, admission: TrainingMemoryAdmission
-    ) -> TrainingMemoryAdmission:
+        self, profile: ScoringProfileId, admission: TrainingMemoryAdmissionPort
+    ) -> TrainingMemoryAdmissionPort:
         return _MeasuredMemoryAdmission(self, profile, admission)
 
     @contextmanager
@@ -288,7 +288,7 @@ class TrainingExecutionMeasurements:
 class _MeasuredCpuAdmission:
     measurements: TrainingExecutionMeasurements
     profile: ScoringProfileId
-    admission: TrainingCpuAdmission
+    admission: TrainingCpuAdmissionPort
 
     def reserve(self, requested_threads: int, heartbeat: Callable[[], None]) -> AbstractContextManager[int]:
         return self.measurements.reservation(self.profile, "cpu", self.admission.reserve(requested_threads, heartbeat))
@@ -298,7 +298,7 @@ class _MeasuredCpuAdmission:
 class _MeasuredMemoryAdmission:
     measurements: TrainingExecutionMeasurements
     profile: ScoringProfileId
-    admission: TrainingMemoryAdmission
+    admission: TrainingMemoryAdmissionPort
 
     def reserve(self, required_bytes: int, heartbeat: Callable[[], None]) -> AbstractContextManager[None]:
         return self.measurements.reservation(self.profile, "memory", self.admission.reserve(required_bytes, heartbeat))

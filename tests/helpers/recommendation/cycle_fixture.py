@@ -15,7 +15,7 @@ from trader.recommendation.application.pipeline.candidate_pool.candidate_pool_se
 from trader.recommendation.application.pipeline.data_source.source_router import (
     InputRefreshDependencies,
     MarketInputCoordinator,
-    MarketReader,
+    MarketReaderPort,
 )
 from trader.recommendation.application.pipeline.final_selection.freeze_projection import (
     ScoredLocalProjection,
@@ -61,7 +61,7 @@ class CycleFixture:
 
 
 def BuildCycleFixture(
-    market: MarketReader, *, config_version: str, freeze_build: CycleFixtureDependencies
+    market: MarketReaderPort, *, config_version: str, freeze_build: CycleFixtureDependencies
 ) -> CycleFixture:
     inputs = MarketInputCoordinator(
         market,

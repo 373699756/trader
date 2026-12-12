@@ -324,12 +324,12 @@ class HistoricalReturnPredictor(Protocol):
     def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[HistoricalReturnPrediction, ...]: ...
 
 
-class TomorrowHistoricalRiskEvidence(Protocol):
+class TomorrowHistoricalRiskEvidencePort(Protocol):
     def tomorrow_historical_risk_rows(self, spec: HistoricalScreeningSpec) -> Sequence[TomorrowHistoricalRiskRow]: ...
 
 
 class TomorrowHistoricalRiskValidationService:
-    def __init__(self, evidence: TomorrowHistoricalRiskEvidence, predictor: HistoricalReturnPredictor) -> None:
+    def __init__(self, evidence: TomorrowHistoricalRiskEvidencePort, predictor: HistoricalReturnPredictor) -> None:
         self._evidence = evidence
         self._predictor = predictor
 
@@ -606,7 +606,7 @@ def _expected_calibration_error(probabilities: tuple[float, ...], targets: tuple
 
 __all__ = [
     "TOMORROW_HISTORICAL_RISK_VALIDATION_SPEC",
-    "TomorrowHistoricalRiskEvidence",
+    "TomorrowHistoricalRiskEvidencePort",
     "HistoricalReturnPrediction",
     "HistoricalReturnPredictor",
     "TomorrowHistoricalRiskModelSnapshot",

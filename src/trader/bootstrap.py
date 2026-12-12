@@ -32,7 +32,7 @@ from trader.download.domain.company_sync import CompanySyncRoundResult, CompanyS
 from trader.download.domain import company_evidence, company_events
 from trader.download.domain.current_industry import CurrentIndustrySnapshot
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
-from trader.download.domain.history_sync import HistorySyncConfiguration, HistorySyncProgressPort, HistoryTwoStageSupplier
+from trader.download.domain.history_sync import HistorySyncConfiguration, HistorySyncProgressPort, HistoryTwoStageSupplierPort
 from trader.download.domain.prepared_reference import PreparedReference
 from trader.download.entrypoints import company_evidence_progress
 from trader.download.entrypoints.history_sync_progress import StderrHistorySyncProgress
@@ -53,7 +53,7 @@ from trader.download.infra.history_supplier_router import HistorySupplierRouter
 from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_download_index import HistoryDownloadIndex
 from trader.download.infra.history_sync_io import HistorySyncIo, HistorySyncResources
-from trader.download.domain.price_review import PriceReviewBudget
+from trader.download.domain.price_review import PriceReviewBudgetPort
 from trader.download.infra.tencent_request_budget import TencentRequestBudget
 from trader.download.infra.published_history_snapshot import SQLitePublishedHistorySnapshot
 from trader.download.infra.reference_index import SQLiteReferenceIndex
@@ -431,7 +431,7 @@ def ExecuteTrainingReminderStatus(settings: RuntimeSettings) -> TrainingReminder
 
 def ExecuteHistorySync(
     configuration: HistorySyncConfiguration,
-    supplier: HistoryTwoStageSupplier,
+    supplier: HistoryTwoStageSupplierPort,
     *,
     sqlite_policy: SQLiteIoPolicy,
     resources: HistorySyncResources | None = None,
@@ -469,7 +469,7 @@ def ExecuteHistoryDownload(
     cancel_requested: Callable[[], bool] = lambda: False,
     disk_medium: DiskMedium | None = None,
     sqlite_policy: SQLiteIoPolicy,
-    price_review_budget: PriceReviewBudget | None = None,
+    price_review_budget: PriceReviewBudgetPort | None = None,
     verification_cache: SQLiteVerificationCache | None = None,
 ) -> HistoryMaintenanceStatus:
     disk_kind = DiskProbe(disk_medium).inspect(configuration.history_root).kind

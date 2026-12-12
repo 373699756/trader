@@ -139,8 +139,8 @@ class CompanyFinancialDocumentWork:
             if candidates and unused_targets is not None:
                 self._unused.update(unused_targets(candidates))
             self._changed.clear()
-        active = tuple(code for code in self._targets if code not in self._unused)
-        if not active:
+        required_codes = tuple(code for code in self._targets if code not in self._unused)
+        if not required_codes:
             self._settled = True
             return None
         originals: set[str] = set()
@@ -153,7 +153,7 @@ class CompanyFinancialDocumentWork:
             WHERE d.source='cninfo' AND d.kind='announcement' AND d.published_at BETWEEN ? AND ?
               AND (SELECT COUNT(*) FROM disclosure_codes m WHERE m.disclosure_id=d.id)=1
             ORDER BY d.published_at DESC, d.source_key""",
-            (json.dumps(active), (cutoff.date() - timedelta(days=365)).isoformat(), cutoff.isoformat()))
+            (json.dumps(required_codes), (cutoff.date() - timedelta(days=365)).isoformat(), cutoff.isoformat()))
         for row in rows:
             target = self._targets[row["code"]]
             code, period = target.business_key
@@ -189,7 +189,7 @@ class CompanyFinancialDocumentWork:
                 if not isinstance(body, bytes) or len(body) != 32 or has_receipt is None or not has_receipt(item, body):
                     self._blocked = True
                 self.unavailable = True
-        for code in active:
+        for code in required_codes:
             target = self._targets[code]
             period = target.financial.report_date
             if not target.missing_fields and code not in self._correction_codes:

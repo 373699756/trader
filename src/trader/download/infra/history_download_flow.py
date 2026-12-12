@@ -35,10 +35,10 @@ from trader.download.domain.history_sync import (
     HistorySyncProgress,
     HistorySyncProgressPort,
     HistoryTencentSummary,
-    HistoryTwoStageSupplier,
+    HistoryTwoStageSupplierPort,
 )
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
-from trader.download.domain.price_review import PriceReviewBudget, PriceReviewBudgetExhausted
+from trader.download.domain.price_review import PriceReviewBudgetPort, PriceReviewBudgetExhausted
 from trader.download.infra.history_direct_prices import HistoryDirectPrices, HistoryPriceContext, HistoryPriceResult
 from trader.download.domain.history_download import HistoryDownloadCompletion, HistoryDownloadTask
 from trader.download.infra.history_download_index import HistoryDownloadIndex
@@ -67,7 +67,7 @@ def DownloadFailure(exc: BaseException) -> str:
 class HistoryDownloadResources:
     configuration: HistorySyncConfiguration
     context: HistorySupplierContext
-    supplier: HistoryTwoStageSupplier
+    supplier: HistoryTwoStageSupplierPort
     prices: HistoryDirectPrices
     index: HistoryDownloadIndex
     executor: WorkerExecutor
@@ -351,7 +351,7 @@ class HistoryDownloadFlow:
     def prepare_inferred_reviews(
         self,
         tasks: tuple[HistoryInferredReviewTask, ...],
-        budget: PriceReviewBudget,
+        budget: PriceReviewBudgetPort,
         sequence: int,
     ) -> tuple[HistoryInferredReviewResult, ...]:
         """Prepare auxiliary facts without changing ordinary task/gap checkpoints."""
@@ -428,7 +428,7 @@ class HistoryDownloadFlow:
         self,
         results: tuple[HistoryInferredReviewResult, ...],
         sequence: int,
-        budget: PriceReviewBudget,
+        budget: PriceReviewBudgetPort,
     ) -> None:
         """Commit new facts only behind the unpublished sequence fence."""
         resources = self._resources

@@ -10,7 +10,7 @@ from typing import Literal
 
 from trader.recommendation.application.ports.outcomes import (
     OutcomeEvidenceConflictError,
-    OutcomeSettlementMarketData,
+    OutcomeSettlementMarketDataPort,
     OutcomeTargetReaderPort,
     OutcomeWriterPort,
 )
@@ -37,7 +37,7 @@ class SettlementResult:
 class OutcomeSettlementService:
     def __init__(
         self,
-        market_data: OutcomeSettlementMarketData,
+        market_data: OutcomeSettlementMarketDataPort,
         targets: OutcomeTargetReaderPort,
         writer: OutcomeWriterPort,
         *,
@@ -150,7 +150,7 @@ class OutcomeSettlementAdapter:
 
     def __init__(
         self,
-        market_data: OutcomeSettlementMarketData,
+        market_data: OutcomeSettlementMarketDataPort,
         service: OutcomeSettlementService,
     ) -> None:
         self._market_data = market_data

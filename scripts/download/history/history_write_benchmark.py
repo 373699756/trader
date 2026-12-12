@@ -41,7 +41,7 @@ from trader.download.domain.history_sync import (
     HistorySyncProgress,
 )
 from trader.download.domain.prepared_reference import PreparedReference
-from trader.download.domain.price_review import PriceReviewRequestBudget
+from trader.download.domain.price_review import PriceReviewRequestBudgetPort
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
 from trader.download.infra.download_settings import LoadHistorySyncConfiguration
 from trader.bootstrap import ExecuteHistorySync
@@ -125,7 +125,7 @@ class HistoryFixtureSupplier:
         security: ListedSecurity,
         dates: tuple[date, ...],
         *,
-        request_budget: PriceReviewRequestBudget | None = None,
+        request_budget: PriceReviewRequestBudgetPort | None = None,
     ) -> PublishedHistoryWindow:
         # Synthetic reads honor review deadlines without consuming physical HTTP requests.
         if request_budget is not None:

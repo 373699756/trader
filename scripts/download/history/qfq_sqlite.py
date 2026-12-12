@@ -28,7 +28,7 @@ from scripts.download.history.history_publication_audit import (
     CapturePriceAuditSources,
     LoadPriceAuditReference,
     PriceAuditBudget,
-    PriceAuditInterrupted,
+    PriceAuditInterruptedError,
     PriceAuditPlan,
     PriceAuditUnit,
 )
@@ -261,7 +261,7 @@ def Main() -> int:
             )
         else:
             report = AuditQfqDatabase(path, sqlite_policy=sqlite_policy)
-    except PriceAuditInterrupted as exc:
+    except PriceAuditInterruptedError as exc:
         report = { "status": "failed", "summary": {
             "field_audit": {"complete": False, "failure": "price_audit_" + str(exc), "phase": budget.phase},
         }}

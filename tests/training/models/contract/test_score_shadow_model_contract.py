@@ -12,8 +12,8 @@ def test_batch_three_contract_freezes_walk_forward_models_and_calibration() -> N
     strategy = " ".join((ROOT / "docs/c_评分设计.md").read_text(encoding="utf-8").split())
     models = (ROOT / "src/trader/training/application/shadow_model_report.py").read_text(encoding="utf-8")
     scoring = (ROOT / "src/trader/training/application/shadow_model_evaluation.py").read_text(encoding="utf-8")
-    artifacts = (ROOT / "src/trader/training/infra/research/shadow_model_reports.py").read_text(encoding="utf-8")
-    combined = models + scoring + artifacts
+    report_source = (ROOT / "src/trader/training/infra/research/shadow_model_reports.py").read_text(encoding="utf-8")
+    combined = models + scoring + report_source
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
 
     assert "production_authority=false" in strategy

@@ -12,7 +12,7 @@ from datetime import time as wall_time
 from typing import Protocol
 
 from trader.infra.shutdown import ShutdownDeadline, ShutdownStep
-from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import FreezeHistoryReader
+from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import FreezeHistoryReaderPort
 from trader.recommendation.domain.market.models import MarketQuote
 from trader.recommendation.domain.market.quote_freshness import (
     QuoteFreshnessAgeSeconds,
@@ -48,7 +48,7 @@ class HistoryQuoteSettings:
             raise ValueError("invalid history quote settings")
 
 
-class HistoryQuoteSource(Protocol):
+class HistoryQuoteSourcePort(Protocol):
     def __call__(self, codes: Sequence[str], now: datetime, deadline: datetime,
                  cancelled: threading.Event) -> Sequence[MarketQuote]: ...
 
@@ -74,7 +74,7 @@ class _MonthScan:
 
 
 class HistoryQuotes:
-    def __init__(self, records: tuple[FreezeHistoryReader, ...], source: HistoryQuoteSource,
+    def __init__(self, records: tuple[FreezeHistoryReaderPort, ...], source: HistoryQuoteSourcePort,
                  now: Callable[[], datetime], open_dates: Callable[[], tuple[date, ...]],
                  sessions: QuoteSessionTimes, settings: HistoryQuoteSettings | None = None,
                  monotonic: Callable[[], float] = time.monotonic) -> None:

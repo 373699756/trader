@@ -24,7 +24,7 @@ from trader.training.infra.d25.artifact import (
 from trader.training.infra.d25.calibration import (
     AssessD25Probabilities, CalibrateD25Probability, HasD25ProbabilityLabels, ReportD25Calibration,
 )
-from trader.training.infra.d25.v2.probability import FitD25Lightgbm
+from trader.training.infra.d25.v2.probability import FitD25LightGBM
 from trader.training.infra.d25.v3.fitting import FitV3D25Probability
 from trader.training.infra.d25.v5.probability import FitD25Tcn
 from trader.training.infra.model_bundles.contracts import TrainedHeadContract
@@ -156,7 +156,7 @@ def _fit_industry(
     report: Callable[[int, int, int], None],
 ) -> tuple[D25Model, Callable[[np.ndarray], np.ndarray]]:
     if isinstance(parameters, LightGBMFittingParameters):
-        return FitD25Lightgbm(training, parameters, threads, check)
+        return FitD25LightGBM(training, parameters, threads, check)
     if isinstance(parameters, TcnFittingParameters):
         return FitD25Tcn(training, parameters, threads, check, report=report)
     raise ValueError("d25_industry_probability_parameters_invalid")

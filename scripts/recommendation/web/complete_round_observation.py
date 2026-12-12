@@ -35,7 +35,7 @@ class ObservationFetchError(RuntimeError):
         super().__init__("observation_http_fetch_failed")
 
 
-class _Stopped(RuntimeError):
+class _ObservationStoppedError(RuntimeError):
     pass
 
 
@@ -271,7 +271,7 @@ class _Observation:
 
     def stop(self, reason: str) -> NoReturn:
         self.stop_reason = reason
-        raise _Stopped(reason)
+        raise _ObservationStoppedError(reason)
 
     def break_streak(self) -> None:
         self.current_qualified_streak = 0
@@ -628,7 +628,7 @@ def ObserveCompleteRounds(
             receive_headers=observer.receive_headers, receive_chunk=observer.receive,
         ))
         observer.stop_reason = "event_stream_closed_before_target"
-    except _Stopped:
+    except _ObservationStoppedError:
         pass
     except HttpTimeout:
         observer.stop_reason = "observation_deadline" if monotonic() >= observer.deadline else "event_stream_timeout"

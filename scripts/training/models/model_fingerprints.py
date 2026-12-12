@@ -39,7 +39,7 @@ def LoadModelEvidence(
             })
             values[(profile, "tomorrow")] = (
                 *artifact.calibration_evidence.weights,
-                ProjectLightgbmModel(artifact.lightgbm) if artifact.lightgbm is not None else
+                ProjectLightGBMModel(artifact.lightgbm) if artifact.lightgbm is not None else
                 asdict(artifact.logistic) if artifact.logistic is not None else
                 asdict(artifact.tcn) if artifact.tcn is not None else None,
             )
@@ -58,7 +58,7 @@ def LoadModelEvidence(
         values[(profile, "d25")] = (
             CanonicalValue(d25.calibration), CanonicalValue(d25.assessment),
             tuple(
-                (key, ProjectLightgbmModel(model.tree) if isinstance(model, D25TreeModel) else asdict(model))
+                (key, ProjectLightGBMModel(model.tree) if isinstance(model, D25TreeModel) else asdict(model))
                 for key, model in d25.industry_models
             ),
         )
@@ -76,7 +76,7 @@ def _fingerprint_model_object(value: object) -> dict[str, object]:
     return result
 
 
-def ProjectLightgbmModel(value: object) -> dict[str, object]:
+def ProjectLightGBMModel(value: object) -> dict[str, object]:
     # Load only after checkout selection, just as the product predictor loads persisted models.
     from lightgbm import Booster
     from lightgbm.basic import LightGBMError

@@ -39,15 +39,15 @@ from trader.recommendation.infra.market_data.gateway_runtime import (
 )
 from trader.recommendation.infra.market_data.provider_ports import (
     FullMarketFetcher,
-    FullMarketSource,
+    FullMarketSourcePort,
 )
 from trader.recommendation.infra.normalization.merge import ObservationFromQuote
 
 
 @dataclass(frozen=True)
 class MarketSourceDependencies:
-    tencent_market: FullMarketSource
-    sina: FullMarketSource
+    tencent_market: FullMarketSourcePort
+    sina: FullMarketSourcePort
     minimum_market_rows: int
     worker_pool: BoundedExecutor | None
     source_lanes: SourceLaneScheduler | None
@@ -104,7 +104,7 @@ class _MarketRouteContext:
     cancellation: Mapping[str, threading.Event]
 
 
-class MarketSourceTelemetry(Protocol):
+class MarketSourceTelemetryPort(Protocol):
     def record_planned(self, source: str) -> None: ...
 
     def fetch_physical(
@@ -127,7 +127,7 @@ class MarketSourceTelemetry(Protocol):
 
 
 class MarketSourceCoordinator:
-    def __init__(self, dependencies: MarketSourceDependencies, telemetry: MarketSourceTelemetry) -> None:
+    def __init__(self, dependencies: MarketSourceDependencies, telemetry: MarketSourceTelemetryPort) -> None:
         self._tencent_market = dependencies.tencent_market
         self._sina = dependencies.sina
         self._minimum_market_rows = dependencies.minimum_market_rows
@@ -517,4 +517,4 @@ def _mark_observations_degraded(
     )
 
 
-__all__ = ["MarketSourceCoordinator", "MarketSourceDependencies", "MarketSourceTelemetry"]
+__all__ = ["MarketSourceCoordinator", "MarketSourceDependencies", "MarketSourceTelemetryPort"]

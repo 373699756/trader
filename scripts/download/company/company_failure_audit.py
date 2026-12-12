@@ -20,7 +20,7 @@ class CompanyFailureIdentity:
     record_hash: str
 
 
-class CompanyFailureAuditTimeout(TimeoutError):
+class CompanyFailureAuditTimeoutError(TimeoutError):
     """The caller's shared audit deadline expired."""
 
 
@@ -50,7 +50,7 @@ def AuditCompanyFailureObjects(
     unidentified = 0
     for event in events:
         if cancel_requested():
-            raise CompanyFailureAuditTimeout("company_database_audit_budget_exhausted")
+            raise CompanyFailureAuditTimeoutError("company_database_audit_budget_exhausted")
         diagnostic = event.get("diagnostic")
         identity = ParseCompanyFailureIdentity(diagnostic) if isinstance(diagnostic, str) else None
         if event.get("supplier") != "cninfo" or identity is None:
@@ -71,7 +71,7 @@ def AuditCompanyFailureObjects(
             population_hash = hashlib.sha256("\n".join(population).encode()).hexdigest()
             for identity, count in sorted(grouped.items(), key=lambda pair: (pair[0].source_key, pair[0].record_hash)):
                 if cancel_requested():
-                    raise CompanyFailureAuditTimeout("company_database_audit_budget_exhausted")
+                    raise CompanyFailureAuditTimeoutError("company_database_audit_budget_exhausted")
                 row = raw.run(
                     "SELECT id,record_hash,body_hash,body_checked FROM disclosures WHERE source='cninfo' AND source_key=?",
                     (identity.source_key,),

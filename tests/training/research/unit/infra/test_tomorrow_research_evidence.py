@@ -93,9 +93,9 @@ def test_project_rejects_legacy_owner_even_when_payload_hash_is_valid(tmp_path) 
     path = tmp_path / ".handoffs" / "resource_probe.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload.pop("content_hash")
-    artifacts = payload["artifacts"]
-    assert isinstance(artifacts, list)
-    artifact = artifacts[0]
+    evidence_rows = payload["artifacts"]
+    assert isinstance(evidence_rows, list)
+    artifact = evidence_rows[0]
     assert isinstance(artifact, dict)
     artifact["owner"] = "h1_coverage"
     payload["content_hash"] = CanonicalResearchHash(payload)

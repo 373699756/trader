@@ -6,13 +6,13 @@ from collections.abc import Sequence
 from typing import cast
 
 from trader.download.domain.qfq_planning import QfqNonTradingFact, QfqNonTradingKind
-from trader.download.domain.price_review import PriceReviewRequestBudget
+from trader.download.domain.price_review import PriceReviewRequestBudgetPort
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate
 from trader.infra.sqlite_connection import SQLiteConnection
 
 
 def ReadNonTradingFacts(
-    connection: SQLiteConnection, codes: Sequence[str], *, review_budget: PriceReviewRequestBudget | None = None
+    connection: SQLiteConnection, codes: Sequence[str], *, review_budget: PriceReviewRequestBudgetPort | None = None
 ) -> tuple[QfqNonTradingFact, ...]:
     if not codes:
         return ()

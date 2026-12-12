@@ -11,13 +11,13 @@ from trader.recommendation.application.pipeline.freeze_publish.freeze_events imp
     FreezeObservation,
 )
 from trader.recommendation.application.pipeline.freeze_publish.freeze_observers import (
-    FreezeObserverRuntime,
+    FreezeObserverRuntimePort,
 )
 from trader.recommendation.application.pipeline.freeze_publish.publication_io import (
     PublicationIoTracker,
 )
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
-from trader.recommendation.application.ports.clock import Clock, TradingCalendarPort
+from trader.recommendation.application.ports.clock import ClockPort, TradingCalendarPort
 from trader.recommendation.application.ports.long import LongRefreshPort
 from trader.recommendation.application.ports.runtime import (
     DataRefreshPort,
@@ -39,14 +39,14 @@ from trader.recommendation.domain.publication.models import Strategy
 @dataclass(frozen=True)
 class RuntimeDependencies:
     control_pool: BoundedExecutor
-    clock: Clock
+    clock: ClockPort
     calendar: TradingCalendarPort
     cadence: CadencePlanner
     market_refresh: DataRefreshPort
     freezes: FreezeBuilderPort
     reviews: DeepSeekUpgradePort
     index: UnifiedFreezeIndex
-    observer: FreezeObserverRuntime[FreezeObservation]
+    observer: FreezeObserverRuntimePort[FreezeObservation]
     sealing: FreezePort
     settlement: SettlementPort
     research_factory: ResearchRuntimeFactoryPort

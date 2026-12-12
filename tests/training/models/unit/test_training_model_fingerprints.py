@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from scripts.training.models.model_fingerprints import (
-    BuildModelFingerprints, LoadModelEvidence, ProjectLightgbmModel,
+    BuildModelFingerprints, LoadModelEvidence, ProjectLightGBMModel,
 )
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.scripts.training_model_fingerprints import (
@@ -94,7 +94,7 @@ def test_semantic_projection_preserves_every_sdk_dump_field_and_all_iterations(f
     import lightgbm as lgb
 
     booster = lgb.Booster(model_str=fitted_models.two_threads)
-    projected = ProjectLightgbmModel(fitted_models.two_threads)
+    projected = ProjectLightGBMModel(fitted_models.two_threads)
     assert projected == booster.dump_model(num_iteration=-1)
     assert len(projected["tree_info"]) == 4
     assert projected["feature_names"][:3] == ["price", "volume", "industry"]
@@ -105,4 +105,4 @@ def test_semantic_projection_preserves_every_sdk_dump_field_and_all_iterations(f
 @pytest.mark.parametrize("invalid", (None, 17, "", "not a LightGBM model"))
 def test_invalid_lightgbm_is_an_explicit_error_without_raw_text_fallback(invalid):
     with pytest.raises(ValueError, match="training_alignment_lightgbm_model_invalid"):
-        ProjectLightgbmModel(invalid)
+        ProjectLightGBMModel(invalid)

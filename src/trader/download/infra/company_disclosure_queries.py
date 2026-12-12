@@ -8,7 +8,7 @@ from datetime import datetime
 
 from trader.download.domain.company_evidence import (
     CompanyInputValidationFailure,
-    DisclosureCoverageMismatch,
+    DisclosureCoverageMismatchError,
     DisclosurePage,
     DisclosurePartition,
     DisclosureQuery,
@@ -154,7 +154,7 @@ def ReconcileDisclosureQueries(
     # Issuer aliases can make separate stock filters return the same records.
     # Only the exact union, not the sum of overlapping query counts, proves coverage.
     if not counts[0] or counts[0] != counts[1] or counts[2] < page.total or unique != page.total:
-        raise DisclosureCoverageMismatch(max(0, page.total - unique), refresh_required=unique > page.total)
+        raise DisclosureCoverageMismatchError(max(0, page.total - unique), refresh_required=unique > page.total)
     # Verify that the fresh parent sample is represented, not just that counts happen to agree.
     for item in page.rows:
         if (
@@ -164,7 +164,7 @@ def ReconcileDisclosureQueries(
             ).fetchone()
             is None
         ):
-            raise DisclosureCoverageMismatch(0, refresh_required=True)
+            raise DisclosureCoverageMismatchError(0, refresh_required=True)
     connection.run("DELETE FROM partition_rows WHERE market=? AND start_date=? AND end_date=?", key)
     connection.run(
         "INSERT INTO partition_rows SELECT DISTINCT market,start_date,end_date,source_key,code FROM disclosure_query_rows "

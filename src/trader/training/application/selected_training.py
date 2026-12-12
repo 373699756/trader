@@ -21,7 +21,7 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.application.learned_rank_training import V1TrainingResult
 from trader.training.application.profile_training import TrainingRunResult
-from trader.training.application.resources import TrainingExecutionObserver, TrainingExecutionTiming, TrainingFanoutSettings
+from trader.training.application.resources import TrainingExecutionObserverPort, TrainingExecutionTiming, TrainingFanoutSettings
 from trader.training.application.training_progress import TrainingProgressPort
 from trader.training.application.training_diagnostics import BuildTrainingOperationIssue, TrainingOperationIssue
 from trader.training.application.error_diagnostics import CaptureTrainingError, TrainingErrorDiagnostic
@@ -95,7 +95,7 @@ class SelectedTrainingDrainError(RuntimeError):
         self.deadline = deadline
 
 
-class _PreparationFailure(ValueError):
+class _PreparationError(ValueError):
     def __init__(self, reason: str, diagnostic: TrainingErrorDiagnostic) -> None:
         super().__init__(reason)
         self.diagnostic = diagnostic
@@ -134,7 +134,7 @@ class SelectedTrainingPort(Protocol[ResultT]):
     def settings(self) -> TrainingFanoutSettings: ...
 
     @property
-    def observer(self) -> TrainingExecutionObserver: ...
+    def observer(self) -> TrainingExecutionObserverPort: ...
 
     @property
     def on_outcome(self) -> Callable[[SelectedTrainingOutcome[ResultT]], None] | None: ...
@@ -165,7 +165,7 @@ def TrainSelectedProfiles(operations: SelectedTrainingPort[ResultT], executor: E
                     _rows: Iterator[HistoryTrainingRow], reason: str = reason,
                     diagnostic: TrainingErrorDiagnostic = diagnostic,
                 ) -> ResultT:
-                    raise _PreparationFailure(reason, diagnostic)
+                    raise _PreparationError(reason, diagnostic)
 
                 task = SelectedTrainingTask(profile, frozenset(), failed)
             tasks.append(task)
@@ -188,7 +188,7 @@ class _TrainingQueue(Queue[tuple[HistoryTrainingRow, ...] | None]):
         self,
         batches: int,
         profile: ScoringProfileId,
-        observer: TrainingExecutionObserver | None,
+        observer: TrainingExecutionObserverPort | None,
     ) -> None:
         super().__init__(maxsize=batches)
         self._profile = profile
@@ -209,7 +209,7 @@ def RunSelectedTrainingTasks(
     *,
     settings: TrainingFanoutSettings,
     on_outcome: Callable[[SelectedTrainingOutcome[ResultT]], None] | None = None,
-    observer: TrainingExecutionObserver | None = None,
+    observer: TrainingExecutionObserverPort | None = None,
     abort: Callable[[], ShutdownDeadline] | None = None,
 ) -> SelectedTrainingRun[ResultT]:
     if not tasks or len({task.profile for task in tasks}) != len(tasks):
@@ -233,7 +233,7 @@ class _TrainingFanout(Generic[ResultT]):
         cancelled: Callable[[], bool],
         settings: TrainingFanoutSettings,
         on_outcome: Callable[[SelectedTrainingOutcome[ResultT]], None] | None,
-        observer: TrainingExecutionObserver | None,
+        observer: TrainingExecutionObserverPort | None,
         abort: Callable[[], ShutdownDeadline] | None,
     ) -> None:
         self.tasks = tasks
@@ -280,8 +280,8 @@ class _TrainingFanout(Generic[ResultT]):
         except InterruptedError:
             outcome = SelectedTrainingOutcome(task.profile, None, "cancelled", True)
         except (OSError, RuntimeError, ValueError, ImportError) as exc:
-            diagnostic = exc.diagnostic if isinstance(exc, _PreparationFailure) else CaptureTrainingError(exc)
-            reason = str(exc) if isinstance(exc, _PreparationFailure) else diagnostic.causes[0].code
+            diagnostic = exc.diagnostic if isinstance(exc, _PreparationError) else CaptureTrainingError(exc)
+            reason = str(exc) if isinstance(exc, _PreparationError) else diagnostic.causes[0].code
             if reason == "training_operation_failed":
                 reason = diagnostic.causes[0].error_type
             outcome = SelectedTrainingOutcome(task.profile, None, reason, diagnostic=diagnostic)

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from typing import Literal, Protocol
 
-from trader.download.application.company_source_ports import CompanyFinancialObservationSource
+from trader.download.application.company_source_ports import CompanyFinancialObservationSourcePort
 from trader.download.domain.company_evidence import CompanyLatestFinancialQuery, StructuredCompanyQuery
 from trader.download.domain.company_source_records import CompanyFinancialSourcePage
 from trader.download.domain.company_sync import (
@@ -38,7 +38,7 @@ def ResolveCompanyFinancialScoringQuery(
     raise ValueError("company_financial_source_plan_unknown")
 
 
-class CompanyFinancialInputIndex(Protocol):
+class CompanyFinancialInputIndexPort(Protocol):
     def cursor(self, query: StructuredCompanyQuery, codes: tuple[str, ...], cutoff: datetime) -> StructuredCompanyQuery | None: ...
     def accept(self, query: StructuredCompanyQuery, page: CompanyFinancialSourcePage, codes: tuple[str, ...], cutoff: datetime, *, eligible_codes: tuple[str, ...] | None = None) -> None: ...
     def normalize(self, query: StructuredCompanyQuery, codes: tuple[str, ...], cutoff: datetime) -> tuple[str, ...]: ...
@@ -47,7 +47,7 @@ class CompanyFinancialInputIndex(Protocol):
 
 class CompanyFinancialProducer:
     def __init__(
-        self, index: CompanyFinancialInputIndex, source: CompanyFinancialObservationSource, query: StructuredCompanyQuery, *,
+        self, index: CompanyFinancialInputIndexPort, source: CompanyFinancialObservationSourcePort, query: StructuredCompanyQuery, *,
         qualification_gaps: tuple[str, ...],
         publication_scope: Literal["observations", "isolated_candidate"] = "observations",
         current_codes: tuple[str, ...] | None = None,
@@ -117,4 +117,4 @@ class CompanyFinancialProducer:
         return CompanySyncStepResult(True, False, changed_codes=changed, pending_count=0)
 
 
-__all__ = ["BuildCompanyFinancialRoundQuery", "ResolveCompanyFinancialScoringQuery", "CompanyFinancialInputIndex", "CompanyFinancialProducer"]
+__all__ = ["BuildCompanyFinancialRoundQuery", "ResolveCompanyFinancialScoringQuery", "CompanyFinancialInputIndexPort", "CompanyFinancialProducer"]

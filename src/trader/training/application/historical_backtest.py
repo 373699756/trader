@@ -62,7 +62,7 @@ class HistoricalBarBacktestReport:
         object.__setattr__(self, "report_hash", CanonicalResearchHash(self))
 
 
-class HistoricalScreeningEvidence(Protocol):
+class HistoricalScreeningEvidencePort(Protocol):
     def inspect(self, research_identity: str) -> HistoricalScreeningSnapshotStatus: ...
 
     def manifest(self, spec: HistoricalScreeningSpec) -> HistoricalScreeningSnapshotManifest: ...
@@ -71,7 +71,7 @@ class HistoricalScreeningEvidence(Protocol):
 
 
 class HistoricalBarBacktestService:
-    def __init__(self, evidence: HistoricalScreeningEvidence, *, minimum_split_days: int = 100) -> None:
+    def __init__(self, evidence: HistoricalScreeningEvidencePort, *, minimum_split_days: int = 100) -> None:
         if minimum_split_days < 1:
             raise ValueError("historical backtest minimum split days must be positive")
         self._evidence = evidence

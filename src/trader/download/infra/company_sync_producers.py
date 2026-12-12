@@ -10,7 +10,7 @@ from datetime import date, timedelta
 from trader.download.application.company_sync import CompanyDirectoryResponseReceipt, CompanyDocumentRequestIntent
 from trader.download.application.company_failures import CompanyFailureCode
 from trader.download.application.company_source_ports import (
-    CompanyOfficialDocumentSource, CompanyRatioSource,
+    CompanyOfficialDocumentSourcePort, CompanyRatioSourcePort,
 )
 from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview, CompanyDocumentRiskRelevant
 from trader.download.domain.company_document_demand import IsCompanyResearchNotice
@@ -57,7 +57,7 @@ class CompanyRatioProducer:
     def __init__(
         self,
         inputs: SQLiteCompanySyncInputs,
-        source: CompanyRatioSource,
+        source: CompanyRatioSourcePort,
         query: StructuredCompanyQuery,
         *,
         current_codes: tuple[str, ...] | None = None,
@@ -134,7 +134,7 @@ class _NewDocument:
 
 class CompanyAnnouncementProducer:
     def __init__(self, inputs: SQLiteCompanySyncInputs, material: SQLiteCompanyMaterialIndex,
-        source: CompanyOfficialDocumentSource, scope: CompanySyncRoundScope, *, sqlite_policy: SQLiteIoPolicy, extraction_hash: bytes,
+        source: CompanyOfficialDocumentSourcePort, scope: CompanySyncRoundScope, *, sqlite_policy: SQLiteIoPolicy, extraction_hash: bytes,
         io_budget: CompanySyncIoBudget | None = None, current_codes: tuple[str, ...] | None = None,
         configuration: CompanySyncConfiguration | None = None, policies: CompanyDocumentPolicies | None = None,
         wall_clock: Callable[[], datetime] | None = None,

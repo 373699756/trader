@@ -32,7 +32,7 @@ from trader.recommendation.application.ports.loaded_profile import (
 )
 from trader.recommendation.application.ports.scoring import D25NativeInput, ScoredNativeInput, TomorrowNativeInput
 from trader.recommendation.domain.market.models import FeatureSnapshot
-from trader.recommendation.domain.market.tomorrow_probability import TomorrowProbabilityPredictor
+from trader.recommendation.domain.market.tomorrow_probability import TomorrowProbabilityPredictorPort
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
@@ -43,7 +43,7 @@ from trader.recommendation.infra.scoring.profile_factory import BuildProfileScor
 class _MeasuredTomorrowPredictor:
     """Record native batch calls only for an offline workload."""
 
-    def __init__(self, predictor: TomorrowProbabilityPredictor) -> None:
+    def __init__(self, predictor: TomorrowProbabilityPredictorPort) -> None:
         self._predictor = predictor
         self._lock = Lock()
         self._batches = 0
@@ -84,7 +84,7 @@ class PerformanceProfileWorkload:
     policy: RecommendationPolicy
     features: tuple[FeatureSnapshot, ...]
     config_version: str
-    tomorrow_predictor: TomorrowProbabilityPredictor | None = None
+    tomorrow_predictor: TomorrowProbabilityPredictorPort | None = None
     tomorrow_target: PredictionTarget | None = None
     d25_target: PredictionTarget | None = None
     _tomorrow_meter: _MeasuredTomorrowPredictor | None = field(init=False, default=None, repr=False, compare=False)

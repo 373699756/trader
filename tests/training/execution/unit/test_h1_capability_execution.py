@@ -45,14 +45,14 @@ def test_request_params_preserve_supported_supplier_shapes() -> None:
 
 def test_script_seals_sanitized_insufficient_terminal_chain_outside_project(tmp_path, capsys, monkeypatch) -> None:
     evidence = tmp_path / "archive"
-    artifacts = tmp_path / "artifacts"
+    artifact_dir = tmp_path / "artifacts"
 
     result = _run_capability(
         [
             "--h1-runtime-dir",
             str(evidence),
             "--artifact-dir",
-            str(artifacts),
+            str(artifact_dir),
             "--historical-anchor-date",
             "2022-01-04",
             "--output",
@@ -69,9 +69,9 @@ def test_script_seals_sanitized_insufficient_terminal_chain_outside_project(tmp_
     assert payload["oof_generated"] is False
     assert payload["model_generated"] is False
     assert "masked" not in json.dumps(payload)
-    assert (artifacts / "h1_capability_audit.json").is_file()
-    assert (artifacts / "historical_label_preregistration.json").is_file()
-    assert (artifacts / "h1_research_terminal.json").is_file()
+    assert (artifact_dir / "h1_capability_audit.json").is_file()
+    assert (artifact_dir / "historical_label_preregistration.json").is_file()
+    assert (artifact_dir / "h1_research_terminal.json").is_file()
 
 
 def test_script_reports_partial_probe_failure_without_discarding_success(tmp_path, capsys, monkeypatch) -> None:

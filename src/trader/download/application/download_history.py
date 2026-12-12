@@ -29,9 +29,9 @@ from trader.download.domain.history_price_qualification import (
 from trader.download.domain.history_reference import HistoryReferenceSnapshot
 from trader.download.domain.history_sync import (
     HistoryIndustryReadiness, HistorySupplierContext, HistoryRepairSummary, HistorySyncConfiguration,
-    HistorySyncProgress, HistorySyncProgressPort, HistoryTwoStageSupplier,
+    HistorySyncProgress, HistorySyncProgressPort, HistoryTwoStageSupplierPort,
 )
-from trader.download.domain.price_review import PriceReviewBudget, PriceReviewBudgetExhausted
+from trader.download.domain.price_review import PriceReviewBudgetPort, PriceReviewBudgetExhausted
 from trader.download.domain.qfq_window import MergeDailyTail
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
 from trader.download.domain.security_eligibility import IsStSecurityName
@@ -54,12 +54,12 @@ class _RetainedPublication:
 @dataclass(frozen=True)
 class DownloadHistoryUseCase:
     configuration: HistorySyncConfiguration
-    supplier: HistoryTwoStageSupplier
+    supplier: HistoryTwoStageSupplierPort
     observed_at: datetime
     cancel: Callable[[], bool]
     progress: HistorySyncProgressPort | None
     dependencies: HistorySyncDependencies
-    price_review_budget: PriceReviewBudget | None = None
+    price_review_budget: PriceReviewBudgetPort | None = None
     monotonic: Callable[[], float] = field(default=time.monotonic, kw_only=True)
 
     def execute(self) -> HistoryMaintenanceStatus:

@@ -9,7 +9,7 @@ from statistics import fmean, pstdev
 from trader.training.application.shadow_model_ports import (
     ShadowFitRequest,
     ShadowModelFamily,
-    ShadowModelTrainer,
+    ShadowModelTrainerPort,
 )
 from trader.training.application.shadow_model_report import (
     SHADOW_CALIBRATION_DATES,
@@ -81,7 +81,7 @@ class _FoldDays:
 class TomorrowShadowModelEvaluator:
     """Fit fixed linear/LightGBM challengers on chronological research evidence."""
 
-    def __init__(self, trainers: tuple[ShadowModelTrainer, ...]) -> None:
+    def __init__(self, trainers: tuple[ShadowModelTrainerPort, ...]) -> None:
         ordered = tuple(sorted(trainers, key=lambda item: item.model_family))
         if tuple(item.model_family for item in ordered) != ("lightgbm", "linear"):
             raise ValueError("shadow models require exactly one linear and one LightGBM trainer")

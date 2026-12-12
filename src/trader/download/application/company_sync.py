@@ -17,9 +17,9 @@ from trader.download.domain.company_sync import (
     CompanySyncPhaseState,
     CompanySyncRoundResult,
     CompanySyncRoundScope,
-    CompanySyncSourceBudgetExceeded,
+    CompanySourceBudgetError,
     CompanySyncStepResult,
-    CompanySyncUnresolvedDirectoryRequest,
+    UnconfirmedDirectoryRequestError,
 )
 from trader.download.domain.company_evidence import CompanyInputValidationFailure, CompanySourceFailure
 from trader.download.domain.download_failure import DownloadValidationFailure
@@ -88,14 +88,14 @@ CompanyDocumentRecovery = Callable[[CompanySyncRoundScope, CompanyDocumentReques
 CompanyDocumentVerification = Callable[[CompanySyncRoundScope, CompanyDocumentRequestIntent], bool]
 
 
-class CompanySyncProducer(Protocol):
+class CompanySyncProducerPort(Protocol):
     @property
     def plan(self)->CompanySyncPhasePlan: ...
     def state(self,scope:CompanySyncRoundScope)->CompanySyncPhaseState: ...
     def advance(self,scope:CompanySyncRoundScope,*,cancel_requested:Callable[[],bool],deadline:float)->CompanySyncStepResult: ...
 
 
-class CompanySyncRoundJournal(Protocol):
+class CompanySyncRoundJournalPort(Protocol):
     def begin(self,scope:CompanySyncRoundScope,plans:tuple[CompanySyncPhasePlan,...],*,max_source_calls:int | None)->str: ...
     def source_calls(self,round_id:str)->int: ...
     def family(self,round_id:str,family:CompanySyncFamily)->CompanySyncFamilyResult|None: ...
@@ -115,7 +115,7 @@ class CompanySyncRoundJournal(Protocol):
 
 @dataclass
 class _FamilyProgress:
-    producer: CompanySyncProducer
+    producer: CompanySyncProducerPort
     steps: int = 0
     result: CompanySyncFamilyResult | None = None
     deferred: bool = False
@@ -123,8 +123,8 @@ class _FamilyProgress:
 
 
 def RunCompanySyncRound(
-    journal:CompanySyncRoundJournal,
-    producers:tuple[CompanySyncProducer,...],
+    journal:CompanySyncRoundJournalPort,
+    producers:tuple[CompanySyncProducerPort,...],
     scope:CompanySyncRoundScope,
     budget:CompanySyncBudget,
     *,
@@ -344,8 +344,8 @@ def _with_plan_gaps(result:CompanySyncStepResult,plan:CompanySyncPhasePlan)->Com
 
 
 def _restore_announcement(
-    journal: CompanySyncRoundJournal,
-    producers: tuple[CompanySyncProducer, ...],
+    journal: CompanySyncRoundJournalPort,
+    producers: tuple[CompanySyncProducerPort, ...],
     scope: CompanySyncRoundScope,
     round_id: str,
     recover: CompanyDirectoryRecovery | None,
@@ -388,7 +388,7 @@ def _restore_announcement(
 
 
 def _unconfirmed_source_result(
-    journal: CompanySyncRoundJournal, round_id: str, family: CompanySyncFamily,
+    journal: CompanySyncRoundJournalPort, round_id: str, family: CompanySyncFamily,
     outstanding: CompanySyncPhaseState, current: CompanySyncPhaseState,
 ) -> CompanySyncStepResult | None:
     if not outstanding.source_required:
@@ -422,14 +422,14 @@ def _interrupted_family(
         _with_plan_gaps(result,plan),unknown)
 
 
-def _invoke_step(producer:CompanySyncProducer,scope:CompanySyncRoundScope,budget:CompanySyncBudget,
+def _invoke_step(producer:CompanySyncProducerPort,scope:CompanySyncRoundScope,budget:CompanySyncBudget,
     monotonic:Callable[[],float],cancel_requested:Callable[[],bool], *,
     transient_retry_seconds: float | None = None)->CompanySyncStepResult:
     try:
         return producer.advance(scope,cancel_requested=cancel_requested,deadline=budget.deadline)
-    except CompanySyncSourceBudgetExceeded:
+    except CompanySourceBudgetError:
         return CompanySyncStepResult(False,False,gaps=("source_budget_exhausted",))
-    except CompanySyncUnresolvedDirectoryRequest:
+    except UnconfirmedDirectoryRequestError:
         code = "previous_directory_attempt_unconfirmed"
         return CompanySyncStepResult(False, False, gaps=(code,), failure=code)
     except InterruptedError:
@@ -448,7 +448,7 @@ def _invoke_step(producer:CompanySyncProducer,scope:CompanySyncRoundScope,budget
         return CompanySyncStepResult(False,False,failure=CompanyFailureCode(exc),gaps=("supplier_input_rejected",))
 
 
-def ResumeCompanySyncPendingStep(journal:CompanySyncRoundJournal,producers:tuple[CompanySyncProducer,...],
+def ResumeCompanySyncPendingStep(journal:CompanySyncRoundJournalPort,producers:tuple[CompanySyncProducerPort,...],
     scope:CompanySyncRoundScope,round_id:str,budget:CompanySyncBudget,*,monotonic:Callable[[],float],cancel_requested:Callable[[],bool],
     observe:Callable[[CompanySyncFamilyResult],None]|None=None,
     activity: Callable[[CompanySyncFamily], AbstractContextManager[None]] | None = None,

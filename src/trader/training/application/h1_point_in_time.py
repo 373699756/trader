@@ -19,11 +19,11 @@ from trader.training.domain.evaluation.h1_point_in_time import (
 )
 
 
-class H1PointInTimeProvider(Protocol):
+class H1PointInTimeProviderPort(Protocol):
     def fetch(self, code: str, spec: H1PointInTimeSpec) -> Sequence[H1PointInTimeRecord]: ...
 
 
-class PointInTimeUniverseProvider(Protocol):
+class PointInTimeUniverseProviderPort(Protocol):
     def fetch(self) -> Sequence[HistoricalSecurity]: ...
 
 
@@ -70,8 +70,8 @@ def RunCapabilityProbe(
 class H1PointInTimeDownloadService:
     def __init__(
         self,
-        universe: PointInTimeUniverseProvider,
-        history: H1PointInTimeProvider,
+        universe: PointInTimeUniverseProviderPort,
+        history: H1PointInTimeProviderPort,
         snapshots: H1PointInTimeSnapshotPort,
         executor: WorkerExecutor,
         *,
@@ -203,7 +203,7 @@ __all__ = [
     "H1CapabilityProbePort",
     "H1PointInTimeDownloadResult",
     "H1PointInTimeDownloadService",
-    "H1PointInTimeProvider",
-    "PointInTimeUniverseProvider",
+    "H1PointInTimeProviderPort",
+    "PointInTimeUniverseProviderPort",
     "RunCapabilityProbe",
 ]

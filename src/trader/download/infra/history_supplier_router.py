@@ -13,7 +13,7 @@ from trader.download.domain.history_price_qualification import (
 from trader.download.domain.history_sync import HistorySupplierContext
 from trader.download.domain.prepared_reference import PreparedReference
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
-from trader.download.domain.price_review import PriceReviewRequestBudget
+from trader.download.domain.price_review import PriceReviewRequestBudgetPort
 from trader.download.infra.baostock_sync_supplier import BaoStockHistorySupplier
 from collections.abc import Callable
 
@@ -68,7 +68,7 @@ class HistorySupplierRouter:
         security: ListedSecurity,
         dates: tuple[date, ...],
         *,
-        request_budget: PriceReviewRequestBudget | None = None,
+        request_budget: PriceReviewRequestBudgetPort | None = None,
     ) -> PublishedHistoryWindow:
         return FetchTencentHistoryWindow(self._prices, security, dates, self._calendar, request_budget=request_budget)
 
@@ -83,7 +83,7 @@ def FetchTencentHistoryWindow(
     dates: tuple[date, ...],
     calendar: tuple[date, ...],
     *,
-    request_budget: PriceReviewRequestBudget | None = None,
+    request_budget: PriceReviewRequestBudgetPort | None = None,
 ) -> PublishedHistoryWindow:
     if not dates or dates != tuple(sorted(set(dates))):
         raise ValueError("Tencent history dates must be non-empty, ordered, and unique")

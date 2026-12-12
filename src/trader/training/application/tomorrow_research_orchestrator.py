@@ -59,7 +59,7 @@ class TomorrowResearchPrerequisiteStatus:
         object.__setattr__(self, "content_hash", self.prerequisite_hash)
 
 
-class TomorrowResearchPrerequisiteInspector(Protocol):
+class TomorrowResearchPrerequisiteInspectorPort(Protocol):
     def inspect(self) -> TomorrowResearchPrerequisiteStatus: ...
 
 
@@ -97,7 +97,7 @@ class TomorrowResearchOrchestrator:
     def __init__(
         self,
         evidence: TomorrowResearchOrchestrationPort,
-        prerequisite: TomorrowResearchPrerequisiteInspector,
+        prerequisite: TomorrowResearchPrerequisiteInspectorPort,
         progress: TomorrowResearchProgressPort | None = None,
     ) -> None:
         self._evidence = evidence
@@ -163,6 +163,6 @@ __all__ = [
     "TomorrowResearchOrchestrationPort",
     "TomorrowResearchOrchestrator",
     "TomorrowResearchPrerequisiteStatus",
-    "TomorrowResearchPrerequisiteInspector",
+    "TomorrowResearchPrerequisiteInspectorPort",
     "TomorrowResearchProgressPort",
 ]
