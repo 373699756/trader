@@ -2,6 +2,8 @@
 
 from dataclasses import replace
 from datetime import timedelta
+import multiprocessing
+import os
 
 import pytest
 
@@ -12,7 +14,7 @@ from trader.download.application.company_financial_producer import BuildCompanyF
 from trader.download.domain.company_evidence import CompanyDatabaseIncompatibleError, CompanyDatabaseRole, CompanyInputValidationFailure, CompanyRatio, Disclosure, DisclosurePage, DisclosurePartition, DisclosureQuery, StructuredCompanyPage, StructuredCompanyQuery
 from trader.download.domain.company_financial_admission import CompanyFinancialRevisionProof
 from trader.download.domain.company_source_records import CompanyFinancialSourcePage
-from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily, CompanySyncPhasePlan, CompanySyncPhaseState, CompanySyncRoundRebuildBlocked, CompanySyncStepResult
+from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily, CompanySyncInterrupted, CompanySyncPhasePlan, CompanySyncPhaseState, CompanySyncRoundRebuildBlocked, CompanySyncStepResult
 from trader.download.infra.company_disclosure_source import CNINFO_DIRECTORY_URL
 from trader.download.infra.company_fact_rows import CompanyFactRowCache, ReadCompanyFactRows
 from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
@@ -352,13 +354,78 @@ def _assert_only_directory_coverage_advanced(initial, current):
         announcement_coverage_start=SYNC_SCOPE.cutoff.date() - timedelta(days=365), announcement_coverage_end=SYNC_SCOPE.cutoff.date())
 
 
-def test_real_empty_target_initializes_unavailable_and_runs_finite_families_with_explicit_source_gaps(tmp_path):
+def _exit_after_collected_page(root, partition):
+    runtime, _, _, _ = BuildCompanyRuntime(root)
+    runtime.initialize(SYNC_SCOPE.codes, SYNC_SCOPE.cutoff)
+    with runtime.material.keep_wal_open():
+        runtime.material.register_partition(partition, SYNC_SCOPE.cutoff)
+        row = Disclosure("cninfo", "first", SYNC_SCOPE.codes, "关于立案调查的公告",
+                         SYNC_SCOPE.cutoff, "https://example.test/first.pdf", "1" * 64)
+        runtime.material.commit_page(partition, DisclosurePage((row,), 2, True), SYNC_SCOPE.cutoff)
+        os._exit(23)
+
+
+def test_source_wal_recovers_accepted_page_after_process_exit(tmp_path):
+    today = SYNC_SCOPE.cutoff.date()
+    partition = DisclosurePartition("sse", today, today)
+    process = multiprocessing.get_context("spawn").Process(target=_exit_after_collected_page, args=(tmp_path, partition))
+    process.start()
+    try:
+        process.join(20)
+        assert process.exitcode == 23
+    finally:
+        if process.is_alive():
+            process.kill()
+            process.join(5)
+        process.close()
+    runtime, _, transport, physical = BuildCompanyRuntime(tmp_path)
+    assert (tmp_path / "company_sources.sqlite3-wal").stat().st_size > 0
+    with transport:
+        runtime.initialize(SYNC_SCOPE.codes, SYNC_SCOPE.cutoff)
+        next_page, = runtime.material.pending_partitions(partition)
+        assert next_page == replace(partition, page=2, received_rows=1, expected_rows=2)
+        with SQLiteSession(runtime.material.path) as raw:
+            assert raw.run("SELECT code FROM partition_rows WHERE source_key='first'").require_one()[0] == SYNC_SCOPE.codes[0]
+        runtime.facts.verify_publication()
+    assert not physical
+
+
+@pytest.mark.parametrize("deadline", (10, float("inf")))
+def test_round_keeps_only_unlimited_source_wal_open_and_releases_on_cancel(tmp_path, monkeypatch, deadline):
+    runtime, _, transport, physical = BuildCompanyRuntime(tmp_path)
+    runtime.initialize(SYNC_SCOPE.codes, SYNC_SCOPE.cutoff)
+    today = SYNC_SCOPE.cutoff.date()
+    partition = DisclosurePartition("sse", today, today)
+    cancelled = False
+
+    def stop_during_round(*args, **kwargs):
+        nonlocal cancelled
+        runtime.material.register_partition(partition, SYNC_SCOPE.cutoff)
+        wal = tmp_path / "company_sources.sqlite3-wal"
+        assert (wal.exists() and wal.stat().st_size > 0) == (deadline == float("inf"))
+        assert runtime.material.pending_partitions(partition) == (partition,)
+        with SQLiteSession(runtime.material.path) as other:
+            assert other.run("PRAGMA wal_checkpoint(TRUNCATE)").require_one()[0] == 0
+        cancelled = True
+        raise CompanySyncInterrupted("test_cancel")
+
+    monkeypatch.setattr(company_sync_runtime, "RunCompanySyncRound", stop_during_round)
+    with transport:
+        result = runtime.run(SYNC_SCOPE.codes, SYNC_SCOPE.cutoff, CompanySyncBudget(None, None, None, deadline),
+            cancel_requested=lambda: cancelled, monotonic=lambda: 0)
+    assert result.cancelled and not physical
+    with SQLiteSession(runtime.material.path) as other:
+        assert other.run("PRAGMA journal_mode=DELETE").require_one()[0] == "delete"
+
+
+@pytest.mark.parametrize("deadline", (10, float("inf")))
+def test_real_empty_target_initializes_unavailable_and_runs_finite_families_with_explicit_source_gaps(tmp_path, deadline):
     runtime, reader, transport, physical = BuildCompanyRuntime(tmp_path)
     runtime.initialize(SYNC_SCOPE.codes, SYNC_SCOPE.cutoff)
     initial, = reader.read(SYNC_SCOPE.codes)
     assert initial.financial is None and initial.financial_state.value == "unavailable"
     with transport:
-        result = runtime.run(SYNC_SCOPE.codes, SYNC_SCOPE.cutoff, CompanySyncBudget(100, 20, 20, 10),
+        result = runtime.run(SYNC_SCOPE.codes, SYNC_SCOPE.cutoff, CompanySyncBudget(100, 20, 20, deadline),
             cancel_requested=lambda: False, monotonic=lambda: 0)
     assert result.processing_complete and not result.business_complete and not result.cancelled
     assert tuple(item.family for item in result.families) == SYNC_SCOPE.families

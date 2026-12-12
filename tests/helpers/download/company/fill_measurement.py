@@ -217,30 +217,34 @@ def MeasureCompanyFillSteps(
     accepted = []
     heads = []
     pending = None
-    for index, page in enumerate(pages, 1):
-        runtime.material.commit_page(partition, page, scope.cutoff)
-        partition, = runtime.material.pending_partitions(partition)
-        if index % interval and index != count:
-            continue
-        wall, cpu = time.perf_counter(), time.process_time()
-        current = fields.state(scope)
-        field_wall += time.perf_counter() - wall
-        field_cpu += time.process_time() - cpu
-        identities.append(current.identity)
-        if current.identity != previous.identity:
+    started = time.perf_counter()
+    with runtime.material.keep_wal_open():
+        for index, page in enumerate(pages, 1):
+            runtime.material.commit_page(partition, page, scope.cutoff)
+            partition, = runtime.material.pending_partitions(partition)
+            if index % interval and index != count:
+                continue
             wall, cpu = time.perf_counter(), time.process_time()
-            result = fields.advance(scope, cancel_requested=lambda: False, deadline=float("inf"))
-            publish_wall += time.perf_counter() - wall
-            publish_cpu += time.process_time() - cpu
-            if result.accepted_inputs is None:
-                raise ValueError("fill_measurement_unconfirmed_work")
-            accepted.append(result.accepted_inputs)
-            heads.append(reader.publication_identity())
-            pending = result.pending_count
-            if not result.processed_scope_complete or result.failure or runtime.normalized.has_pending_publication():
-                raise ValueError("fill_measurement_publication_pending")
-        previous = current
+            current = fields.state(scope)
+            field_wall += time.perf_counter() - wall
+            field_cpu += time.process_time() - cpu
+            identities.append(current.identity)
+            if current.identity != previous.identity:
+                wall, cpu = time.perf_counter(), time.process_time()
+                result = fields.advance(scope, cancel_requested=lambda: False, deadline=float("inf"))
+                publish_wall += time.perf_counter() - wall
+                publish_cpu += time.process_time() - cpu
+                if result.accepted_inputs is None:
+                    raise ValueError("fill_measurement_unconfirmed_work")
+                accepted.append(result.accepted_inputs)
+                heads.append(reader.publication_identity())
+                pending = result.pending_count
+                if not result.processed_scope_complete or result.failure or runtime.normalized.has_pending_publication():
+                    raise ValueError("fill_measurement_publication_pending")
+            previous = current
+    elapsed = time.perf_counter() - started
     return {
+        "page_processing": elapsed,
         "population": len(scope.codes), "pages": len(pages), "inputs": CanonicalDigest(pages),
         "selection": CanonicalDigest(selected), "cursor": CanonicalDigest(partition),
         "watermarks": identities, "head": CanonicalDigest(reader.publication_identity()),

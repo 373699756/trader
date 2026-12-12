@@ -501,15 +501,16 @@ class CompanySyncRuntime:
                 # operating contract. It does not enumerate past announcements.
                 return True
 
-            result = RunCompanySyncRound(self.journal, producers, scope, budget, monotonic=monotonic,
-                cancel_requested=cancel_requested, observe=self._observe, activity=self._activity,
-                recover_directory=announcements.recover_directory, recover_document=announcements.recover_document, source_ready=self._source_ready,
-                verify_document=partial(announcements.verify_document, attempt_context=self.journal.verify_document_request),
-                sleeper=self._sleeper, transient_retry_seconds=(
-                    self._document_configuration.document_transient_retry_seconds if self._document_configuration else None),
-                after_resume=publish_financial_scoring if self._wall_clock is not None else None,
-                family_needed=latest_family_needed if latest_only else None,
-                financial_material_pending=lambda: announcements.financial_material_pending(scope))
+            with self.material.keep_wal_open() if budget.deadline == float("inf") else nullcontext():
+                result = RunCompanySyncRound(self.journal, producers, scope, budget, monotonic=monotonic,
+                    cancel_requested=cancel_requested, observe=self._observe, activity=self._activity,
+                    recover_directory=announcements.recover_directory, recover_document=announcements.recover_document, source_ready=self._source_ready,
+                    verify_document=partial(announcements.verify_document, attempt_context=self.journal.verify_document_request),
+                    sleeper=self._sleeper, transient_retry_seconds=(
+                        self._document_configuration.document_transient_retry_seconds if self._document_configuration else None),
+                    after_resume=publish_financial_scoring if self._wall_clock is not None else None,
+                    family_needed=latest_family_needed if latest_only else None,
+                    financial_material_pending=lambda: announcements.financial_material_pending(scope))
         except CompanySyncInterrupted:
             return self._stopped(round_id, scope, budget, cancel_requested, monotonic)
         if population_gaps:

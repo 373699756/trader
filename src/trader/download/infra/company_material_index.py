@@ -129,6 +129,16 @@ class SQLiteCompanyMaterialIndex:
                 ActivateDisclosureQueryPolicy(connection)
                 PrepareCompanyPipelineQueries(connection)
 
+    @contextmanager
+    def keep_wal_open(self) -> Iterator[None]:
+        """Avoid a last-connection checkpoint per operation without holding a read snapshot."""
+        self._check_cancelled()
+        # Do not wrap the completed round in a second budget check on context exit.
+        with SQLiteSession(self.path, sqlite_policy=self._sqlite_policy) as connection:
+            if connection.run("PRAGMA journal_mode").require_one()[0] != "wal":
+                raise RuntimeError("company_material_journal_unavailable")
+            yield
+
     def validate_material(self) -> None:
         """Explicitly validate retained originals, preserving unavailable original dependencies."""
         RepairCompanyDocumentFiles(self._connect, self._documents, self._check_cancelled)
