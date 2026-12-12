@@ -1,6 +1,6 @@
 """Synthetic formal seats for the eight independent group C baselines."""
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -10,6 +10,10 @@ from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.outcomes.tomorrow_target import EvaluateTomorrowCloseGain
 from trader.training.domain.evaluation.frozen_baseline import BASELINE_SEATS, BaselineDay, BaselineSeat, MeasureBaseline
 from trader.training.domain.evaluation.probability_errors import MeasureProbabilityErrors, ProbabilityErrors
+
+
+def _calendar(count: int) -> tuple[date, ...]:
+    return tuple(date(2026, 1, day) for day in range(5, 5 + count))
 
 
 def _day(
@@ -27,7 +31,7 @@ def test_known_empty_slots_and_missing_freezes_have_distinct_hit_bounds() -> Non
     empty = _day(5)
     complete = _day(6, BaselineSeat(1.0, TargetOutcome.HIT, 5.0), BaselineSeat(0.0, TargetOutcome.MISS, -1.0))
     partial = _day(7, BaselineSeat(0.8, TargetOutcome.HIT, 6.0), BaselineSeat(1.0, TargetOutcome.PENDING, None))
-    metrics = MeasureBaseline((empty, complete, partial), requested_days=4)
+    metrics = MeasureBaseline((empty, complete, partial), _calendar(4))
 
     assert (metrics.requested_days, metrics.frozen_days, metrics.settled_days) == (4, 3, 2)
     assert (metrics.selected, metrics.pending, metrics.hits) == (4, 1, 2)
@@ -43,7 +47,7 @@ def test_missing_close_is_pending_but_confirmed_suspension_is_a_miss_without_a_r
     missing = EvaluateTomorrowCloseGain(Decimal("10"), None)
     suspended = EvaluateTomorrowCloseGain(Decimal("10"), None, confirmed_suspended=True)
     days = (_day(5, BaselineSeat(0.0, missing, None)), _day(6, BaselineSeat(1.0, suspended, None)))
-    metrics = MeasureBaseline(days, requested_days=2)
+    metrics = MeasureBaseline(days, _calendar(2))
 
     assert not days[0].complete and days[1].complete
     assert (metrics.hits, metrics.pending, metrics.settled_day_seats) == (0, 1, 1)
@@ -59,7 +63,7 @@ def test_coverage_uses_all_recorded_inputs_and_risk_uses_only_observed_returns()
         _day(7, BaselineSeat(0.4, TargetOutcome.MISS, 0.0)),
         _day(8, inputs=0, outputs=0),
     )
-    metrics = MeasureBaseline(days, requested_days=5)
+    metrics = MeasureBaseline(days, _calendar(5))
     assert (metrics.coverage_days, metrics.model_inputs, metrics.model_outputs) == (3, 102, 82)
     assert (metrics.return_count, metrics.negative_returns, metrics.losses_at_least_five_pct) == (3, 2, 1)
     assert metrics.mean_return_pct == pytest.approx(-3.33)
@@ -67,7 +71,7 @@ def test_coverage_uses_all_recorded_inputs_and_risk_uses_only_observed_returns()
 
 
 def test_empty_and_unsettled_seats_cannot_produce_calibration_or_coverage() -> None:
-    metrics = MeasureBaseline((_day(5), _day(6, BaselineSeat(0.9, TargetOutcome.PENDING, None))), 2)
+    metrics = MeasureBaseline((_day(5), _day(6, BaselineSeat(0.9, TargetOutcome.PENDING, None))), _calendar(2))
     assert metrics.seat_calibration == ProbabilityErrors(None, None)
     assert metrics.coverage_days == metrics.model_inputs == metrics.model_outputs == 0
     assert metrics.settled_days == 1 and metrics.settled_day_seats == 0
@@ -92,10 +96,39 @@ def test_calibration_rejects_nonbinary_targets_and_unbounded_probabilities() -> 
             MeasureProbabilityErrors((pair,))
 
 
-@pytest.mark.parametrize("requested_days", [True, 1.5])
-def test_requested_day_count_requires_an_integer(requested_days: int) -> None:
+def test_invalid_calendar_cannot_change_the_number_of_days() -> None:
+    days = _calendar(2)
+    for calendar in (days[::-1], days * 2, days[1:]):
+        with pytest.raises(ValueError, match="baseline_evaluation_dates_invalid"):
+            MeasureBaseline((_day(5),), calendar)
+
+
+def test_precision_counts_top_ranks_and_breaks_miss_runs_at_unknown_dates() -> None:
+    hit = BaselineSeat(0.5, TargetOutcome.HIT, 5.0)
+    miss = BaselineSeat(0.5, TargetOutcome.MISS, 0.0)
+    pending = BaselineSeat(0.2, TargetOutcome.PENDING, None)
+    days = (
+        _day(5, hit, miss, hit, hit), _day(6), _day(7, miss), _day(8, pending),
+        _day(9), _day(11), _day(12, miss, miss, miss, hit), _day(13, hit, pending),
+    )
+    metrics = MeasureBaseline(days, _calendar(9))
+    assert metrics.settled_days == 6 and metrics.settled_day_hits == 4
+    assert (metrics.one_or_more_days, metrics.two_or_more_days) == (2, 1)
+    assert (metrics.top_three_hits, metrics.first_hits) == (2, 1)
+    assert metrics.longest_miss_streak == 2
+    assert metrics.daily[5].unknown == 6 and metrics.daily[5].selected is None
+    assert metrics.daily[-1].known_hits == metrics.daily[-1].unknown == 1
+    comparable = MeasureBaseline(tuple(day for day in days if day.complete), _calendar(9), common_only=True)
+    assert comparable.longest_miss_streak == 2 and comparable.requested_days == 6
+    assert MeasureBaseline((), _calendar(9)).longest_miss_streak is None
     with pytest.raises(ValueError, match="baseline_evaluation_dates_invalid"):
-        MeasureBaseline((_day(5),), requested_days=requested_days)
+        MeasureBaseline(days, _calendar(9), common_only=True)
+
+
+def test_period_returns_require_four_consistent_observations() -> None:
+    for periods in ((1.0, 1.0, 1.0, 2.0), (-101.0, 105.0, 0.0, 0.0), (1.0, 1.0, 1.0, float("inf"))):
+        with pytest.raises(ValueError, match="period_returns_invalid"):
+            BaselineSeat(0.1, TargetOutcome.HIT, 1.0, d25_returns_pct=periods)
 
 
 def test_invalid_coverage_counts_or_seats_cannot_change_the_denominator() -> None:
@@ -108,6 +141,6 @@ def test_invalid_coverage_counts_or_seats_cannot_change_the_denominator() -> Non
     with pytest.raises(ValueError, match="baseline_seat_return_invalid"):
         BaselineSeat(0.4, TargetOutcome.PENDING, 0.0)
     with pytest.raises(ValueError, match="baseline_evaluation_dates_invalid"):
-        MeasureBaseline((_day(5), _day(5)), requested_days=2)
+        MeasureBaseline((_day(5), _day(5)), _calendar(2))
     with pytest.raises(ValueError, match="baseline_evaluation_dates_invalid"):
-        MeasureBaseline((_day(5),), requested_days=0)
+        MeasureBaseline((_day(5),), _calendar(0))

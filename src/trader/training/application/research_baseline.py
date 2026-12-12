@@ -17,6 +17,7 @@ from trader.training.domain.evaluation.frozen_baseline import (
     BaselineDay, BaselineMetrics, BaselineObservation, MeasureBaseline,
 )
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
+from trader.training.domain.evaluation.seat_performance import MeasureSeatPerformance, SeatPerformance
 
 _KEYS = tuple((profile, strategy) for strategy in (Strategy.TOMORROW, Strategy.D25) for profile in SCORING_PROFILE_IDS)
 _MAX_DATES = 366
@@ -39,6 +40,8 @@ class ProfileBaseline:
     excluded_dates: tuple[tuple[str, int], ...]
     observed: BaselineMetrics
     common: BaselineMetrics
+    observed_performance: SeatPerformance
+    common_performance: SeatPerformance
     evidence_hash: str
 
 
@@ -87,7 +90,8 @@ def _summarize(
     common = tuple(day for day in days if day.trade_date in common_dates)
     return ProfileBaseline(
         observations.profile, observations.target, observations.model, len({day.model_identity for day in days}),
-        observations.excluded, MeasureBaseline(days, len(dates)), MeasureBaseline(common, len(common_dates)),
+        observations.excluded, MeasureBaseline(days, dates), MeasureBaseline(common, dates, common_only=True),
+        MeasureSeatPerformance(days, dates), MeasureSeatPerformance(common, dates),
         CanonicalResearchHash((dates, observations)),
     )
 

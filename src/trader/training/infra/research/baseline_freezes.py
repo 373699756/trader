@@ -90,6 +90,9 @@ class BaselineFreezeReader:
                 probability,
                 outcome.label if outcome is not None else TargetOutcome.PENDING,
                 outcome.actual_return_pct if outcome is not None else None,
+                item.board,
+                item.code,
+                outcome.d25_returns_pct if outcome is not None else None,
             ))
         inputs, outputs = _model_counts(freeze)
         day = BaselineDay(
@@ -126,7 +129,7 @@ def _fixed_seats(seats: tuple[FreezeItem, ...], profile: ScoringProfileId) -> bo
     boards = Counter(item.board for item in seats)
     return (
         len(seats) <= BASELINE_SEATS and Board.UNSUPPORTED not in boards and all(count <= 4 for count in boards.values())
-        and all(item.selection_rank == item.rank for item in seats)
+        and all(item.selection_rank == item.rank == rank for rank, item in enumerate(seats, start=1))
         and (profile != "v1" or all(item.final_score == item.local_score for item in seats))
         and seats == tuple(sorted(seats, key=lambda item: (-item.final_score, item.code)))
     )

@@ -95,6 +95,7 @@ class TargetOutcomeView:
     code: str
     label: TargetOutcome
     actual_return_pct: float | None
+    d25_returns_pct: tuple[float, float, float, float] | None = None
 
 
 class OutcomeSummaryReaderPort(Protocol):

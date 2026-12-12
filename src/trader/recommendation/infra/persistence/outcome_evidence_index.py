@@ -16,7 +16,8 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Literal
 
-from trader.infra.sqlite_codec import DecodeDate, EncodeDate, EncodeTime
+from trader.infra.serialization.fields import IsNonEmptyText, IsTextSequence
+from trader.infra.sqlite_codec import DecodeDate, DecodeTime, EncodeDate, EncodeTime
 from trader.infra.sqlite_connection import (
     EnsureSQLiteSchema,
     SQLiteConnectionOptions,
@@ -31,6 +32,7 @@ from trader.recommendation.application.ports.outcomes import OutcomeEvidenceConf
 from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
 from trader.recommendation.domain.outcomes.models import (
     BenchmarkReturn,
+    D25CloseEvidence,
     D25RecommendationOutcome,
     OutcomeHorizons,
     OutcomeTarget,
@@ -167,7 +169,7 @@ class SQLiteOutcomeEvidenceIndex:
                 database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy
             ) as connection:
                 rows = connection.run(
-                    "SELECT code, record_hash, record_bytes FROM recommendation_outcomes "
+                    "SELECT code, freeze_date, status, settled_at, record_hash, record_bytes FROM recommendation_outcomes "
                     "WHERE snapshot_id=? AND strategy=? AND horizon=? ORDER BY code",
                     (record_version, strategy.value, _summary_horizons(strategy, target)[0]),
                 ).fetchall()
@@ -175,10 +177,14 @@ class SQLiteOutcomeEvidenceIndex:
             raise OutcomeEvidenceConflictError("prediction outcome read failed") from exc
         results = []
         for row in rows:
-            document = _outcome_document(bytes(row["record_bytes"]), bytes(row["record_hash"]), target)
+            if not isinstance(row["record_bytes"], bytes) or not isinstance(row["record_hash"], bytes):
+                raise OutcomeEvidenceConflictError("prediction outcome bytes are invalid")
+            document = _outcome_document(row["record_bytes"], row["record_hash"], target)
             label = _outcome_label(document)
-            actual = _actual_return(document, strategy)
-            results.append(TargetOutcomeView(str(row["code"]), label, actual))
+            if strategy is Strategy.D25:
+                results.append(_d25_view(row, record_version, target, document, label))
+            else:
+                results.append(TargetOutcomeView(str(row["code"]), label, _tomorrow_return(document)))
         return tuple(results)
 
     def pending_outcome_targets(self, *, limit: int) -> Sequence[OutcomeTarget]:
@@ -532,12 +538,50 @@ def _outcome_label(document: dict[str, object]) -> TargetOutcome:
     return label
 
 
-def _actual_return(document: dict[str, object], strategy: Strategy) -> float | None:
-    if strategy is Strategy.D25:
-        realized = document.get("actual_return_pct")
-        if not isinstance(realized, (int, float)) or isinstance(realized, bool) or not math.isfinite(realized):
-            raise OutcomeEvidenceConflictError("settled D25 return is invalid")
-        return float(realized)
+def _d25_view(
+    row: sqlite3.Row, record_version: str, target: str, document: dict[str, object], label: TargetOutcome,
+) -> TargetOutcomeView:
+    """Recheck the persisted row against the settlement contract before exposing its four gains."""
+    code = row["code"]
+    dates, closes = document.get("sample_dates"), document.get("future_closes")
+    raw, signal = document.get("signal_raw_close"), document.get("signal_close")
+    publication = document.get("publication_hash")
+    if (
+        row["status"] != "complete" or not IsNonEmptyText(code) or len(code) != 6 or not code.isdigit()
+        or not IsTextSequence(dates) or len(dates) != 4 or not IsTextSequence(closes) or len(closes) != 4
+        or not IsNonEmptyText(raw) or not IsNonEmptyText(signal) or not IsNonEmptyText(publication)
+    ):
+        raise OutcomeEvidenceConflictError("settled D25 evidence is incomplete")
+    try:
+        day = DecodeDate(row["freeze_date"])
+        settled_at = DecodeTime(row["settled_at"])
+        d2, d3, d4, d5 = map(date.fromisoformat, dates)
+        if (
+            not record_version.startswith(f"record:d25:{day.isoformat()}:")
+            or (d2 - day).days < 2 or d5 > settled_at.date()
+        ):
+            raise ValueError("settled D25 dates do not match the freeze")
+        # Reject impossible stored price exponents before converting exact decimals to fractions.
+        prices = tuple(map(Decimal, (raw, signal, *closes)))
+        if any(not 0.0 < float(price) < math.inf for price in prices):
+            raise ValueError("settled D25 prices are out of range")
+        raw_close, signal_close, p2, p3, p4, p5 = prices
+        evidence = D25CloseEvidence(
+            code, day, (d2, d3, d4, d5), publication, raw_close, signal_close, (p2, p3, p4, p5),
+        )
+        identity = OutcomeTarget(
+            record_version, Strategy.D25, day.isoformat(), code, float(evidence.signal_raw_close), None,
+            prediction_target=target,
+        )
+        outcome = D25RecommendationOutcome(identity, evidence, label, settled_at)
+        # The canonical writer also binds the snapshot, code, target, horizon and exact unrounded mean.
+        _raise_on_conflict(row, _d25_outcome_bytes(outcome), "D25 settlement")
+        return TargetOutcomeView(code, label, outcome.actual_return_pct, outcome.period_returns_pct)
+    except (InvalidOperation, ValueError, OverflowError) as exc:
+        raise OutcomeEvidenceConflictError("settled D25 evidence is invalid") from exc
+
+
+def _tomorrow_return(document: dict[str, object]) -> float | None:
     if document.get("confirmed_suspended") is not False:
         return None
     signal = document.get("signal_close")

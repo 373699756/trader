@@ -205,6 +205,18 @@ class D25RecommendationOutcome:
             raise ValueError("settled D25 evidence must have comparable prices")
         return float(actual * 100)
 
+    @property
+    def period_returns_pct(self) -> tuple[float, float, float, float]:
+        """Return each D+2 through D+5 cumulative gain against the same signal close."""
+        values = []
+        for close in self.evidence.closes:
+            gain = ComparableCloseReturn(self.evidence.signal_close, (close,), sessions=1)
+            if gain is None:
+                raise ValueError("settled D25 evidence must have comparable prices")
+            values.append(float(gain * 100))
+        d2, d3, d4, d5 = values
+        return d2, d3, d4, d5
+
 
 @dataclass(frozen=True)
 class EntryDayPriceWindow:

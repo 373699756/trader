@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 
 import pytest
 
@@ -14,6 +15,7 @@ from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSessio
 from trader.recommendation.application.ports.freeze_records import FreezeRecordUnavailableError
 from trader.recommendation.application.ports.outcomes import OutcomeEvidenceConflictError
 from trader.recommendation.domain.market.models import Board
+from trader.recommendation.domain.outcomes.models import D25CloseEvidence, D25RecommendationOutcome, OutcomeTarget
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.freeze_identity import FreezeModelDiagnostics
@@ -24,7 +26,7 @@ from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeR
 from trader.training.domain.evaluation.frozen_baseline import BaselineSeat
 from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.probability_calibration import ProbabilityCalibration
-from trader.training.infra.research.baseline_freezes import BaselineFreezeReader
+from trader.training.infra.research.baseline_freezes import BaselineFreezeReader, _fixed_seats
 
 DAY = date(2026, 8, 17)
 TOMORROW = PredictionTarget(Strategy.TOMORROW, 500)
@@ -67,6 +69,43 @@ def test_eight_lanes_read_saved_probabilities_and_mature_outcomes_in_rank_order(
         )
         assert tuple(item.outcome for item in day.seats) == (TargetOutcome.HIT, TargetOutcome.MISS)
         assert tuple(item.actual_return_pct for item in day.seats) == (target.threshold_bps / 100, -5.0)
+        assert tuple((item.board, item.code) for item in day.seats) == ((Board.MAIN, "600001"), (Board.MAIN, "600002"))
+        expected = ((1.0,) * 4, (-5.0,) * 4) if target.strategy is Strategy.D25 else (None, None)
+        assert tuple(item.d25_returns_pct for item in day.seats) == expected
+
+
+def test_d25_keeps_each_period_in_order_and_binds_it_to_the_frozen_seat(tmp_path):
+    record = WriteBaselineFreeze(
+        tmp_path, "v3", Strategy.D25, DAY, probabilities=(0.5,) * 5, outcomes=(TargetOutcome.PENDING,) * 5,
+    )
+    paths = DataPaths(tmp_path)
+    policy = SQLitePolicyFixture()
+    records = SQLiteFreezeRecords(paths.recommendation("v3") / "freeze.sqlite3", sqlite_policy=policy)
+    index = outcome_evidence_index.SQLiteOutcomeEvidenceIndex(paths.research("v3"), records, sqlite_policy=policy)
+    target = OutcomeTarget(
+        record.version, Strategy.D25, DAY.isoformat(), "688005", 100.0, None, prediction_target=D25.identity,
+    )
+    prices = D25CloseEvidence(
+        "688005", DAY,
+        (DAY + timedelta(days=2), DAY + timedelta(days=3), DAY + timedelta(days=4), DAY + timedelta(days=7)),
+        "fixture", Decimal(100), Decimal(100), (Decimal(92), Decimal(100), Decimal(104), Decimal(108)),
+    )
+    index.save_d25_outcomes((
+        D25RecommendationOutcome(target, prices, TargetOutcome.HIT, record.committed_at + timedelta(days=7)),
+    ))
+    day = BaselineFreezeReader(tmp_path, sqlite_policy=policy).read("v3", Strategy.D25, D25, DAY).day
+    assert day is not None and not day.complete
+    assert all(seat.d25_returns_pct is None for seat in day.seats[:4])
+    assert day.seats[4] == BaselineSeat(
+        0.5, TargetOutcome.HIT, 1.0, Board.STAR, "688005", (-8.0, 0.0, 4.0, 8.0),
+    )
+
+
+def test_matching_selection_ranks_cannot_conceal_a_gap_in_historical_seats():
+    record = BuildBaselineRecord("v2", D25, DAY, "a" * 64, (0.8, 0.6, 0.2))
+    first, second, third = record.freeze.items
+    assert not _fixed_seats((first, third), "v2")
+    assert not _fixed_seats((second, third), "v2")
 
 
 def test_read_missing_empty_and_partially_settled_days_are_distinct(tmp_path):
@@ -86,7 +125,8 @@ def test_read_missing_empty_and_partially_settled_days_are_distinct(tmp_path):
     partial = reader.read("v3", Strategy.D25, D25, next_day).day
     assert partial is not None and not partial.complete
     assert partial.seats == (
-        BaselineSeat(0.75, TargetOutcome.PENDING, None), BaselineSeat(0.25, TargetOutcome.MISS, -5.0),
+        BaselineSeat(0.75, TargetOutcome.PENDING, None, Board.MAIN, "600001", None),
+        BaselineSeat(0.25, TargetOutcome.MISS, -5.0, Board.MAIN, "600002", (-5.0,) * 4),
     )
     assert reader.read("v3", Strategy.D25, PredictionTarget(Strategy.D25, 200), next_day).reason == "freeze_target_mismatch"
 
@@ -102,7 +142,7 @@ def test_unsettled_seats_keep_frozen_quality_without_creating_evidence(tmp_path)
     )
     day = BaselineFreezeReader(tmp_path, sqlite_policy=SQLitePolicyFixture()).read("v1", Strategy.TOMORROW, TOMORROW, DAY).day
     assert day is not None and day.quality == quality and day.quality.hits is None
-    assert day.seats == (BaselineSeat(0.0, TargetOutcome.PENDING, None),)
+    assert day.seats == (BaselineSeat(0.0, TargetOutcome.PENDING, None, Board.MAIN, "600001", None),)
     assert not (tmp_path / "research").exists()
 
 
