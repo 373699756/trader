@@ -12,6 +12,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Literal
 
 from trader.infra.process_lock import ProcessLock, ProcessLockError
 from trader.infra.regular_file import ReadRegularFile
@@ -83,6 +84,26 @@ def RecoverStrategyPublication(
         _fsync_directory(profile_root.parent)
 
 
+def _backup_scope(profile_root: Path, strategy: Strategy) -> Literal["profile", "strategy"] | None:
+    if next(profile_root.parent.glob(f".{profile_root.name}.previous.*"), None) is not None:
+        return "profile"
+    if next(profile_root.parent.glob(f".{profile_root.name}.{strategy.value}.replaced.*"), None) is not None:
+        return "strategy"
+    return None
+
+
+def RequireStrategyPublicationReady(profile_root: Path, strategy: Strategy, *, timeout_seconds: float = 2.0) -> None:
+    """Check replacement conflicts after reuse is ruled out. Publication rechecks under the same lock."""
+    if strategy not in _SCORED_STRATEGIES:
+        raise ValueError("model publication requires a scored strategy")
+    if not profile_root.parent.exists():
+        return
+    with ProfilePublicationLock(profile_root, timeout_seconds):
+        scope = _backup_scope(profile_root, strategy)
+        if scope is not None:
+            raise ValueError(f"{strategy.value}_probability_unresolved_{scope}_backup")
+
+
 def PublishStrategyModelFiles(profile_root: Path, strategy: Strategy, model_text: str, metadata_text: str) -> None:
     """Switch only the selected strategy after verifying both files in the destination filesystem."""
     if strategy not in _SCORED_STRATEGIES:
@@ -106,9 +127,10 @@ def PublishStrategyModelFiles(profile_root: Path, strategy: Strategy, model_text
             if ReadRegularFile(publication / name, maximum_bytes=len(encoded)) != encoded:
                 raise ValueError("model publication staged file content changed")
         with ProfilePublicationLock(profile_root):
-            if next(profile_root.parent.glob(f".{profile_root.name}.previous.*"), None) is not None:
+            scope = _backup_scope(profile_root, strategy)
+            if scope == "profile":
                 raise ValueError("model publication has an unresolved previous directory")
-            if next(profile_root.parent.glob(f"{prefix}.replaced.*"), None) is not None:
+            if scope == "strategy":
                 raise ValueError("model publication has an unresolved previous strategy directory")
             if profile_root.is_symlink() or (profile_root.exists() and not profile_root.is_dir()):
                 raise ValueError("model publication strategy parent is invalid")
@@ -181,4 +203,5 @@ __all__ = [
     "ProfilePublicationLock",
     "PublishStrategyModelFiles",
     "RecoverStrategyPublication",
+    "RequireStrategyPublicationReady",
 ]

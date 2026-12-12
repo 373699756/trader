@@ -221,6 +221,10 @@ class DeepSeekUpgradePort(Protocol):
 
 
 class FreezePort(Protocol):
+    def retry_pending_restores(self, trade_date: date) -> tuple[Strategy, ...]:
+        """Read failed startup records once and return the strategies still awaiting retry."""
+        ...
+
     def freeze(
         self,
         strategy: Strategy,

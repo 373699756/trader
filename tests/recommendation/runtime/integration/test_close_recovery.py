@@ -51,6 +51,144 @@ from trader.recommendation.infra.persistence.outcome_evidence_index import SQLit
 WAIT_IDLE_SECONDS = 10.0
 
 
+@pytest.mark.parametrize("authorized, model_ready", ((True, True), (False, True), (True, False)))
+def test_close_retries_only_failed_startup_reads_before_market_or_settlement(tmp_path, authorized, model_ready):
+    at = datetime(2026, 8, 11, 15, 5, tzinfo=SHANGHAI)
+    clock, index = FixedClock(at), UnifiedFreezeIndex()
+    tomorrow, d25 = Strategy.TOMORROW, Strategy.D25
+    reads, writes = [], []
+
+    class Records(SQLiteFreezeRecords):
+        def load(self, strategy, trade_date):
+            reads.append((strategy, trade_date))
+            if strategy is tomorrow and reads.count((strategy, trade_date)) <= 2:
+                raise OSError("controlled_read_failure")
+            return super().load(strategy, trade_date)
+
+        def commit(self, record):
+            writes.append(record)
+            super().commit(record)
+
+    class NoCloseQuotes(DataRefresh):
+        def refresh_task(self, request):
+            self.task_requests.append(request)
+            raise DataRefreshUnavailableError("close_quotes_unavailable")
+
+    records = Records(tmp_path / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
+    records.initialize()
+    originals = tuple(
+        CommittedFreezeRecord(FormalScoredFreeze(BuildScoredFreeze(strategy)), at, "scheduled")
+        for strategy in (tomorrow, d25)
+    )
+    for original in originals:
+        records.commit(original)
+    freezers = tuple(
+        ScoredFreezeCoordinator(
+            index, records, clock, runtime_identity=FreezeRuntimeIdentity("new-config", "new-strategy"),
+            strategy=strategy, production_authority=authorized,
+        )
+        for strategy in (tomorrow, d25)
+    )
+    assert [freezer.restore(at.date()).status for freezer in freezers] == ["persistence_failed", "already_frozen"]
+    queries = UnifiedFreezeQueries(index, UnifiedFreezeDraftIndex(), records, clock)
+    market, settlement = NoCloseQuotes(), Settlement()
+    runtime = _close_runtime(
+        clock, CadenceFixture(at), index, FreezeAdapter(*freezers), settlement, market,
+        formal_strategies=frozenset({tomorrow, d25}) if authorized else frozenset(),
+        tomorrow_ready=model_ready,
+    )
+    runtime.start()
+    try:
+        for offset in (0, 0.999, 1, 31):
+            clock.current = at + timedelta(seconds=offset)
+            runtime.submit_due(clock.current)
+            assert runtime.wait_idle(WAIT_IDLE_SECONDS)
+            if offset < 1:
+                assert queries.current(tomorrow).status == "not_ready"
+                assert settlement.calls == []
+                assert reads == [(tomorrow, at.date()), (d25, at.date()), (tomorrow, at.date())]
+        for original in originals:
+            assert index.snapshot(original.strategy).formal == original
+            view = queries.current(original.strategy)
+            assert view.status == "ready" and view.frozen and view.freeze_version == original.freeze.version
+        assert reads == [(strategy, at.date()) for strategy in (tomorrow, d25, tomorrow, tomorrow)]
+        assert tuple(writes) == originals
+        assert not any(request.task is PipelineTask.CLOSE_QUOTES for request in market.task_requests)
+        assert not any(request.phase == "close_fallback" for request in market.requests)
+        assert len(settlement.calls) == 1
+    finally:
+        assert runtime.stop(ShutdownDeadline.start(2)).completed
+
+
+def test_persistent_startup_read_error_allows_peer_recovery_and_bounds_settlement_wait(tmp_path):
+    at = datetime(2026, 8, 11, 15, 5, tzinfo=SHANGHAI)
+    clock, index, settlement = FixedClock(at), UnifiedFreezeIndex(), Settlement()
+    tomorrow, d25 = Strategy.TOMORROW, Strategy.D25
+    attempts = []
+
+    class Records(SQLiteFreezeRecords):
+        def load(self, strategy, trade_date):
+            if strategy is tomorrow:
+                attempts.append(clock.current)
+                raise OSError("persistent_read_failure")
+            return super().load(strategy, trade_date)
+
+    records = Records(tmp_path / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
+    records.initialize()
+    freezers = tuple(
+        ScoredFreezeCoordinator(
+            index, records, clock, runtime_identity=FreezeRuntimeIdentity("config-current", "strategy-current"),
+            strategy=strategy, production_authority=strategy is d25,
+        )
+        for strategy in (tomorrow, d25)
+    )
+    assert [freezer.restore(at.date()).status for freezer in freezers] == ["persistence_failed", "formal_freeze_unavailable"]
+    runtime = _close_runtime(
+        clock, CadenceFixture(at), index, FreezeAdapter(*freezers), settlement, DataRefresh(),
+        formal_strategies=frozenset({d25}),
+    )
+    runtime.start()
+    try:
+        for offset in (0, 1, 3, 8, 18, 48):
+            clock.current = at + timedelta(seconds=offset)
+            runtime.submit_due(clock.current)
+            assert runtime.wait_idle(WAIT_IDLE_SECONDS)
+            assert index.snapshot(d25).formal.commit_kind == "close_fallback"
+            assert index.snapshot(tomorrow).formal is None
+        assert attempts == [at + timedelta(seconds=offset) for offset in (0, 0, 1, 3, 8, 18)]
+        assert settlement.calls == [at + timedelta(seconds=18)]
+    finally:
+        assert runtime.stop(ShutdownDeadline.start(2)).completed
+
+
+@pytest.mark.parametrize("transition", ("already_restored", "next_day", "midnight_during_read"))
+def test_startup_retry_preserves_formal_record_and_trade_date(transition):
+    at = datetime(2026, 8, 11, 23, 59, tzinfo=SHANGHAI)
+    clock, index = FixedClock(at), UnifiedFreezeIndex()
+    record = CommittedFreezeRecord(FormalScoredFreeze(BuildScoredFreeze()), at, "scheduled")
+    attempts = []
+
+    class Records:
+        def load(self, strategy, trade_date):
+            attempts.append(trade_date)
+            if len(attempts) == 1:
+                raise OSError("controlled_read_failure")
+            clock.current += timedelta(minutes=1)
+            return record
+
+    freezer = ScoredFreezeCoordinator(
+        index, Records(), clock, runtime_identity=FreezeRuntimeIdentity("config-current", "strategy-current"),
+    )
+    assert freezer.restore(at.date()).status == "persistence_failed"
+    if transition == "already_restored":
+        assert index.restore_formal(record)
+    elif transition == "next_day":
+        clock.current += timedelta(minutes=1)
+    assert not freezer.retry_pending_restore(clock.current.date())
+    assert attempts == [at.date()] * (2 if transition == "midnight_during_read" else 1)
+    assert index.snapshot(Strategy.TOMORROW).formal == (record if transition == "already_restored" else None)
+
+
 @pytest.mark.parametrize("failure", ("prepare", "local", "commit", "commit_after", "settlement"))
 def test_close_recovery_retries_downstream_without_recollecting(tmp_path: Path, failure: str) -> None:
     at = datetime(2026, 8, 11, 15, 5, tzinfo=SHANGHAI)
@@ -58,6 +196,8 @@ def test_close_recovery_retries_downstream_without_recollecting(tmp_path: Path, 
     index = UnifiedFreezeIndex()
     attempts = []
     builds = []
+    events = []
+    observations = []
 
     class RetryMarketRefresh(DataRefresh):
         def refresh(self, request):
@@ -119,11 +259,11 @@ def test_close_recovery_retries_downstream_without_recollecting(tmp_path: Path, 
             freezes=Builder(),
             reviews=reviews,
             index=index,
-            observer=AsyncFreezeObserver((), capacity=4, thread_name="test-close-recovery"),
+            observer=AsyncFreezeObserver((observations.append,), capacity=4, thread_name="test-close-recovery"),
             sealing=FreezeAdapter(*freezers),
             settlement=settlement,
             research_factory=NoopResearchRuntime,
-            publish_freeze=lambda _event: None,
+            publish_freeze=events.append,
         ),
         config_version="runtime-current",
         shutdown_timeout_seconds=2.0,
@@ -132,10 +272,12 @@ def test_close_recovery_retries_downstream_without_recollecting(tmp_path: Path, 
     queries = UnifiedFreezeQueries(index, UnifiedFreezeDraftIndex(), records, clock)
     runtime.start()
     try:
+        runtime._record_failure("refresh", "round_collection_timeout")
         runtime.submit_due(at)
         assert runtime.wait_idle(WAIT_IDLE_SECONDS)
         d25 = index.snapshot(Strategy.D25).formal
         assert d25 is not None
+        assert not events
         assert runtime.status().cadence.schedule_points[key].status is SchedulePointStatus.RETRY_WAIT
         if failure != "settlement":
             assert queries.current(Strategy.TOMORROW).status == "not_ready"
@@ -180,6 +322,10 @@ def test_close_recovery_retries_downstream_without_recollecting(tmp_path: Path, 
         assert runtime.status().settlement_failure_count == (1 if failure == "settlement" else 0)
         assert sum(request.task is PipelineTask.CLOSE_QUOTES for request in market_refresh.task_requests) == 1
         assert builds.count(Strategy.D25) == 1
+        assert not events
+        assert {item.event.strategy for item in observations} == {Strategy.TOMORROW, Strategy.D25}
+        issues = {issue.code: issue for issue in runtime.status().recent_errors}
+        assert issues["refresh:round_collection_timeout"].recovery_status == "active"
         assert reviews.calls == []
         assert index.snapshot(Strategy.LONG).formal is None
     finally:
@@ -322,7 +468,8 @@ def test_close_receipt_lifetime_and_fast_handoff(tmp_path: Path, monkeypatch, tr
 
 
 def _close_runtime(
-    clock, cadence, index, sealing, settlement, market_refresh, *, formal_strategies=frozenset({Strategy.TOMORROW, Strategy.D25}),
+    clock, cadence, index, sealing, settlement, market_refresh, *, tomorrow_ready=True,
+    formal_strategies=frozenset({Strategy.TOMORROW, Strategy.D25}),
 ):
     return SchedulerRuntime(
         RuntimeDependencies(
@@ -343,6 +490,7 @@ def _close_runtime(
             sealing=sealing,
             settlement=settlement,
             formal_freeze_strategies=formal_strategies,
+            tomorrow_model_ready=tomorrow_ready,
             research_factory=NoopResearchRuntime,
             publish_freeze=lambda _event: None,
         ),

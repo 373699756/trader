@@ -9,6 +9,7 @@ import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -22,7 +23,8 @@ from trader.training.domain.tomorrow_training_input import REQUIRED_DAILY_FIELDS
 from trader.training.application.tomorrow_training import TomorrowTrainingWindow
 from trader.training.domain.production_diagnostic_dates import BuildProductionDiagnosticDatePlan
 from trader.training.domain.training_dates import BuildTrainingDateSplit
-from trader.training.infra.engine import ProfileTrainingRequest, RunProfileTraining
+from trader.training.domain.d25_assessment import D25ProbabilityAssessment
+from trader.training.infra.engine import InspectSelectedProfile, ProfileTrainingRequest, RunProfileTraining
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.training.infra.history.history_training_input import HistoryTrainingInputSnapshot
 from trader.training.infra.model_bundles.contracts import TrainedProfileContract
@@ -103,6 +105,43 @@ def _patch_history(monkeypatch: pytest.MonkeyPatch, history: SimpleNamespace) ->
         "trader.training.infra.engine.SQLiteHistoryTrainingInputSnapshot.open",
         lambda _path, *, industry_snapshot, sqlite_policy: history,
     )
+
+
+@pytest.mark.parametrize("direct", (False, True))
+def test_d25_backup_blocks_replacement_before_sample_cache_or_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, direct: bool,
+) -> None:
+    history = _cadence_history(tmp_path / "history")
+    _patch_history(monkeypatch, history)
+    root = tmp_path / "models"
+    destination = root / "v3/d25"
+    backup = root / (".v3.d25.replaced." + "a" * 32)
+    for directory in (destination, backup):
+        directory.mkdir(parents=True)
+        (directory / "model.json").write_bytes(directory.name.encode())
+    request = ProfileTrainingRequest(
+        history.history_root, root, V3_D25_PROFILE, V3_D25_PROFILE.heads, LoadD25TrainingSettings(PROJECT_ROOT, "v3"),
+        sample_root=tmp_path / "samples", sample_settings=TrainingSampleSettingsFixture(),
+        industry_snapshot=history.snapshot.industry_snapshot, d25_target=PredictionTarget(Strategy.D25, 100),
+    )
+    reason = "d25_probability_unresolved_strategy_backup"
+    if direct:
+        monkeypatch.setattr("trader.training.infra.engine.BuildTrainingSamples", lambda *a, **kw: pytest.fail("scanned"))
+        result, = RunProfileTraining(request, sqlite_policy=SQLitePolicyFixture()).heads
+        assert result.status == "blocked" and result.failure_reasons == (reason,)
+    else:
+        days = (history.snapshot.label_cutoff,)
+        assessment = D25ProbabilityAssessment(days, days, 2, 2, 2, 1, 2, 1, 0.25, 0.25)
+        read = Mock(return_value=Mock(assessment=assessment, model_count=1, probability_hash="c" * 64))
+        monkeypatch.setattr("trader.training.infra.engine.ReadD25ProbabilityReceipt", read)
+        _, _, dates, reused = InspectSelectedProfile(history, request, sqlite_policy=SQLitePolicyFixture())
+        assert reused is not None and reused.reused and not dates
+        read.return_value = None
+        with pytest.raises(ValueError, match=reason):
+            InspectSelectedProfile(history, request, sqlite_policy=SQLitePolicyFixture())
+    assert not request.sample_root.exists()
+    for directory in (destination, backup):
+        assert (directory / "model.json").read_bytes() == directory.name.encode()
 
 
 def test_manual_training_does_not_compare_revisions_or_cadence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

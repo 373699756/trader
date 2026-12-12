@@ -65,6 +65,7 @@ from trader.training.infra.d25.calibration import D25ProbabilityCalibrationError
 from trader.training.infra.d25.training import D25EventFitRequest, FitD25Probability
 from trader.training.infra.fitting_resources import ReserveTrainingFittingResources, TrainingFittingReservation
 from trader.training.infra.model_bundles.contracts import TrainedHeadContract, TrainedProfileContract
+from trader.training.infra.model_bundles.profile_publication import RequireStrategyPublicationReady
 from trader.training.infra.fitting_settings import LightGBMFittingParameters
 from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.sample_builder import (
@@ -231,6 +232,7 @@ def InspectSelectedProfile(
         blocked = InspectProfileDateAdmission(plan, bounds, basis="metadata_upper_bound")
         if blocked is not None:
             return request, cache, frozenset(), blocked
+        RequireStrategyPublicationReady(request.train_root, Strategy.D25)
     dates = frozenset() if reused is not None or cache.inspect() else _production_window(history.snapshot, split).readable_dates
     return request, cache, dates, reused
 
@@ -302,10 +304,12 @@ class _ProfileTrainingAdapter:
     ) -> PreparedTrainingSamples:
         with _training_errors():
             request, snapshot = self.request, self.history.snapshot
-            request.train_root.mkdir(parents=True, exist_ok=True)
             inspected = self.cache is not None
             if self.cache is None:
+                # Direct runs always replace the model and do not go through InspectSelectedProfile.
+                RequireStrategyPublicationReady(request.train_root, Strategy.D25)
                 self.cache = _sample_cache_for(snapshot, plan.split, request, sqlite_policy=self.sqlite_policy)
+            request.train_root.mkdir(parents=True, exist_ok=True)
             cache = self.cache
             _publish(request.progress, TrainingProgress("sample_cache", "started", 0, 1))
             with cache.open(inspected=inspected) as samples:

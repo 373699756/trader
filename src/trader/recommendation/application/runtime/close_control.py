@@ -90,7 +90,11 @@ class CloseControlCoordinator:
 
     def process_close_recovery(self, scheduled: ScheduledPipelineTask) -> None:
         at = scheduled.scheduled_at
-        missing = self.missing_formal_strategies(at.date())
+        # A committed record needs neither a production model nor a fresh quote.
+        # Keep the close point open for pending reads without blocking the other head.
+        pending = self._dependencies.sealing.retry_pending_restores(at.date())
+        with SessionGuard(scheduled.session):
+            missing = tuple(strategy for strategy in self.missing_formal_strategies(at.date()) if strategy not in pending)
         with self._lock:
             close_input = self._close_input
         if missing and (close_input is None or close_input.completed_at.date() != at.date()):
@@ -113,11 +117,11 @@ class CloseControlCoordinator:
                 self._close_input = outcome
         # Reconcile authoritative formal/control state on later ticks; handoff is not completion.
         with self._lock:
-            completed = f"settlement:{at.date().isoformat()}" in self._control_completed
+            completed = not pending and f"settlement:{at.date().isoformat()}" in self._control_completed
             self._hooks.pipeline_result(
                 scheduled, SchedulePointResult.COMPLETED if completed else SchedulePointResult.RETRY
             )
-        if completed:
+        if completed or (pending and not missing):
             return
         if not missing:
             self.submit_settlement(at)

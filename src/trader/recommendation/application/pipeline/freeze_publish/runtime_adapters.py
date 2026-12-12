@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from trader.recommendation.application.pipeline.freeze_publish.freeze_coordinator import ScoredFreezeCoordinator
@@ -132,6 +132,9 @@ class FreezeAdapter(FreezePort):
             Strategy.TOMORROW: tomorrow,
             Strategy.D25: d25,
         }
+
+    def retry_pending_restores(self, trade_date: date) -> tuple[Strategy, ...]:
+        return tuple(strategy for strategy, freezer in self._freezers.items() if freezer.retry_pending_restore(trade_date))
 
     def freeze(self, strategy: Strategy, at: datetime, current: FreezeIdentity | None) -> bool:
         del at, current

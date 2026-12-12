@@ -8,15 +8,55 @@ from pathlib import Path
 
 import pytest
 
+from trader.recommendation.domain.publication.models import Strategy
 from trader.training.infra.model_bundles.profile_publication import (
     ProfilePublicationBusyError,
     ProfilePublicationLock,
+    PublishStrategyModelFiles,
+    RecoverStrategyPublication,
+    RequireStrategyPublicationReady,
 )
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 from trader.training.infra.d25.probability_model import LoadD25ScoringProfile, RecoverD25ProbabilityModel
 from tests.helpers.training.profiles.v3.profile import D25_TARGET, _publish_profile
 from tests.helpers.training.tomorrow_probability import TomorrowV3ModelFixture
 from trader.training.infra.tomorrow.probability_model import LoadTomorrowProbabilityModel, PublishTomorrowProbabilityModel, RecoverTomorrowProbabilityModel
+
+
+@pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
+def test_replacement_check_respects_lock_and_preserves_late_backup(tmp_path: Path, strategy: Strategy) -> None:
+    root = tmp_path / "v3"
+    destination = root / strategy.value
+    backup = tmp_path / (f".v3.{strategy.value}.replaced." + "a" * 32)
+    PublishStrategyModelFiles(root, strategy, "first", "metadata")
+    with ProfilePublicationLock(root), pytest.raises(ProfilePublicationBusyError):
+        RequireStrategyPublicationReady(root, strategy, timeout_seconds=0)
+    RequireStrategyPublicationReady(root, strategy)
+    shutil.copytree(destination, backup)
+    with pytest.raises(ValueError, match="unresolved previous strategy"):
+        PublishStrategyModelFiles(root, strategy, "second", "changed")
+    assert not tuple(tmp_path.glob(f".v3.{strategy.value}.publication.*"))
+    for directory in (destination, backup):
+        assert (directory / "model.json").read_bytes() == b"first"
+        assert (directory / "metadata.json").read_bytes() == b"metadata"
+
+
+def test_replacement_check_only_follows_unambiguous_recovery(tmp_path: Path) -> None:
+    root = tmp_path / "v3"
+    destination = root / "d25"
+    backup = tmp_path / (".v3.d25.replaced." + "a" * 32)
+    other = tmp_path / (".v3.d25.replaced." + "b" * 32)
+    PublishStrategyModelFiles(root, Strategy.D25, "first", "metadata")
+    destination.rename(backup)
+    shutil.copytree(backup, other)
+    validated: list[Path] = []
+    with pytest.raises(ValueError, match="ambiguous"):
+        RecoverStrategyPublication(root, Strategy.D25, validated.append)
+    assert not validated and not destination.exists() and backup.is_dir() and other.is_dir()
+    other.rename(tmp_path / "operator")
+    RecoverStrategyPublication(root, Strategy.D25, validated.append)
+    RequireStrategyPublicationReady(root, Strategy.D25)
+    assert validated == [backup] and (destination / "model.json").read_bytes() == b"first"
 
 
 @pytest.mark.parametrize("damage", ("ambiguous", "symlink", "extra_file", "model", "metadata", "suffix"))

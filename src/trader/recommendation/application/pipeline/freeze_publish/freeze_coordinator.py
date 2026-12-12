@@ -29,6 +29,7 @@ from trader.recommendation.domain.publication.models import Strategy
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 CloseRecoveryPath = Literal["current", "close_rebuild"]
+_STARTUP_RESTORE_RETRIES = 5
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,7 @@ class ScoredFreezeCoordinator:
         self._strategy = strategy
         self._publication_io = publication_io
         self._production_authority = production_authority
+        self._pending_restore: tuple[date, int] | None = None
 
     def freeze_scheduled(self) -> FreezeOperationResult:
         now = _now(self._clock)
@@ -160,10 +162,31 @@ class ScoredFreezeCoordinator:
         return self._commit(record)
 
     def restore(self, trade_date: date) -> FreezeOperationResult:
+        result = self._restore(trade_date, retry=False)
+        self._pending_restore = (
+            (trade_date, _STARTUP_RESTORE_RETRIES) if result.status == "persistence_failed" else None
+        )
+        return result
+
+    def retry_pending_restore(self, trade_date: date) -> bool:
+        """Retry one startup lookup on the close lane. Return whether another read is due."""
+        pending = self._pending_restore
+        if pending is None:
+            return False
+        self._pending_restore = None
+        day, remaining = pending
+        if day != trade_date or self._index.is_closed(self._strategy, day) or _now(self._clock).date() != day:
+            return False
+        result = self._restore(day, retry=True)
+        if result.status == "persistence_failed" and remaining > 1:
+            self._pending_restore = (day, remaining - 1)
+        return self._pending_restore is not None
+
+    def _restore(self, trade_date: date, *, retry: bool) -> FreezeOperationResult:
         current = self._current(trade_date)
         if current is not None and IsPreviewFreeze(current):
             return FreezeOperationResult("preview_only")
-        return self._existing(trade_date) or FreezeOperationResult("formal_freeze_unavailable")
+        return self._existing(trade_date, retry=retry) or FreezeOperationResult("formal_freeze_unavailable")
 
     def _close_rejection(
         self,
@@ -200,7 +223,7 @@ class ScoredFreezeCoordinator:
         current = self._index.snapshot(self._strategy).current
         return current if isinstance(current, ScoredFreeze) and current.trade_date == trade_date else None
 
-    def _existing(self, trade_date: date) -> FreezeOperationResult | None:
+    def _existing(self, trade_date: date, *, retry: bool = False) -> FreezeOperationResult | None:
         try:
             with ObservePublicationIo(self._publication_io, "formal_lookup", self._target(trade_date)) as observation:
                 record = self._records.load(self._strategy, trade_date)
@@ -211,7 +234,7 @@ class ScoredFreezeCoordinator:
                     observation.output_version = record.version
         except (FreezeRecordError, OSError):
             return FreezeOperationResult("persistence_failed")
-        if record is None:
+        if record is None or (retry and _now(self._clock).date() != trade_date):
             return None
         with ObservePublicationIo(
             self._publication_io, "formal_restore", PublicationIoTarget.freeze(record.freeze)

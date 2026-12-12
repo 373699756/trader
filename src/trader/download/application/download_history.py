@@ -308,24 +308,22 @@ class DownloadHistoryUseCase:
         if (source.source, source.dataset) != (current_source.source, current_source.dataset):
             raise RuntimeError("history_resume_source_changed")
         reference = self.dependencies.maintenance.read_reference(source.supplier_contract)
-        if (
-            advancing
-            or source.supplier_contract.rsplit("_", 1)[-1] != current_source.supplier_contract.rsplit("_", 1)[-1]
-            or universe.securities != current_universe.securities
-        ):
+        # ST observations and dated industry facts can change even when the
+        # cutoff, eligible securities and supplier versions stay the same.
+        current = HistoryDownloadBatch(
+            pending.sequence,
+            current_source.content_hash,
+            current_calendar.content_hash,
+            current_universe.content_hash,
+            current_calendar.open_dates[-1],
+        )
+        if current != pending:
             # Bind the current reference while retaining all durable task evidence.
             # Persist immutable parents before atomically switching the unpublished batch.
             reference = HistoryReferenceSnapshot(
                 tuple(item.code for item in context.universe), context.industry_intervals, context.st_evidence
             )
             self.dependencies.control.save_inputs((current_source, current_calendar, current_universe), reference, publication_id)
-            current = HistoryDownloadBatch(
-                pending.sequence,
-                current_source.content_hash,
-                current_calendar.content_hash,
-                current_universe.content_hash,
-                current_calendar.open_dates[-1],
-            )
             if advancing:
                 self.dependencies.tasks.rebind_context(
                     pending, current, tasks=self._advance_tasks(context, pending, frozenset(previous_by_code)),

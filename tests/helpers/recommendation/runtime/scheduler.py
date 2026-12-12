@@ -263,6 +263,9 @@ class Sealing:
         self.calls: list[tuple[Strategy, str | None]] = []
         self.close_fallback_calls: list[tuple[Strategy, str, str]] = []
 
+    def retry_pending_restores(self, trade_date: date) -> tuple[Strategy, ...]:
+        return ()
+
     def freeze(self, strategy: Strategy, at: datetime, current: FreezeIdentity | None) -> bool:
         self.calls.append((strategy, current.version if current is not None else None))
         if self._index is None:

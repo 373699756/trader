@@ -43,6 +43,7 @@ from trader.training.domain.d25_assessment import D25ProbabilityReceipt
 from trader.training.infra.fitting_resources import ReserveTrainingFittingResources
 from trader.training.infra.history.history_training_input import HistoryTrainingInputSnapshot
 from trader.training.infra.implementation_identity import LaneTrainingImplementationIdentity
+from trader.training.infra.model_bundles.profile_publication import RequireStrategyPublicationReady
 from trader.training.infra.d25.v1.samples import (
     BuildLearnedRankSamples, CheckV1Cancellation, LearnedRankInputPort,
     LearnedRankSampleIndex, LearnedRankSampleStream,
@@ -96,6 +97,8 @@ def _operation_boundary() -> Iterator[None]:
             "d25_probability_training_rows_insufficient",
             "d25_probability_v1_dates_incomplete",
             "d25_probability_calibration_labels_insufficient",
+            "d25_probability_unresolved_profile_backup",
+            "d25_probability_unresolved_strategy_backup",
             "probability_partition_requires_both_labels",
         }
         reason = str(exc)
@@ -127,11 +130,14 @@ class _LearnedRankInspection:
     def read_probability(self, split: LearnedRankDateSplit) -> D25ProbabilityReceipt | None:
         RecoverD25ProbabilityModel(self.model_root, "v1")
         try:
-            return ReadD25ProbabilityReceipt(self.model_root, "v1", self.binding(split))
+            receipt = ReadD25ProbabilityReceipt(self.model_root, "v1", self.binding(split))
         except InterruptedError:
             raise
         except (OSError, ValueError):
-            return None
+            receipt = None
+        if receipt is None:
+            RequireStrategyPublicationReady(self.model_root / "v1", Strategy.D25)
+        return receipt
 
 
 @dataclass(frozen=True)

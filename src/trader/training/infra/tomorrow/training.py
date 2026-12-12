@@ -63,6 +63,7 @@ from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.history.aligned_training_rows import AlignTrainingFacts, AlignmentReadDates
 from trader.training.infra.probability_calibration import FitProbabilityCalibration
 from trader.training.infra.memory_admission import TrainingMemoryRequestExceedsBudget
+from trader.training.infra.model_bundles.profile_publication import ProfilePublicationBusyError, RequireStrategyPublicationReady
 from trader.training.infra.fitting_settings import LightGBMFittingParameters
 from trader.training.infra.ranking import DailyBinaryRankRows
 from trader.training.infra.tcn.settings import TcnFittingParameters
@@ -271,9 +272,10 @@ def TrainTomorrowProbability(
             reporter.fail()
         else:
             try:
+                RequireStrategyPublicationReady(model_root / profile, Strategy.TOMORROW)
                 settings = LoadTomorrowFitSettings(project_root, profile)
                 request = _PendingFit(target, settings, TomorrowWindows(settings), history.source_cutoff, clock)
-            except (OSError, ValueError) as exc:
+            except (OSError, ValueError, ProfilePublicationBusyError) as exc:
                 result = _training_failure(history.snapshot_hash, exc)
                 results[profile] = TomorrowProbabilityProfileResult(target, profile, result)
                 reporter.fail()

@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 import shutil
+from unittest.mock import Mock
 
 import pytest
 
@@ -23,6 +24,38 @@ from trader.training.infra.d25.probability_model import LoadD25ScoringProfile, P
 from trader.training.infra.d25.v1 import training as v1_training
 from trader.training.infra.d25.v1.samples import BuildLearnedRankSamples, LearnedRankMatrixRequest, LearnedRankSampleIndex
 from trader.training.infra.d25.v1.training import InspectV1Training, RunV1Training
+
+
+def test_v1_retains_reusable_head_but_rejects_backup_before_collecting_samples(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "models"
+    destination = root / "v1/d25"
+    backup = root / (".v1.d25.replaced." + "a" * 32)
+    for directory in (destination, backup):
+        directory.mkdir(parents=True)
+        (directory / "model.json").write_bytes(directory.name.encode())
+    receipt = Mock()
+    read = Mock(return_value=receipt)
+    monkeypatch.setattr(v1_training, "ReadD25ProbabilityReceipt", read)
+    history = _History()
+    reusable = InspectV1Training(history, root, _settings(), d25_target=D25_TARGET)
+    assert reusable is not None and reusable.reused and reusable.probability is receipt
+    read.return_value = None
+    reason = "d25_probability_unresolved_strategy_backup"
+    with pytest.raises(ValueError, match=reason):
+        InspectV1Training(history, root, _settings(), d25_target=D25_TARGET)
+
+    monkeypatch.setattr(v1_training, "TemporaryTrainingSamples", lambda *args: pytest.fail("opened samples"))
+    read.side_effect = OSError("unreadable existing model")
+    result = RunV1Training(
+        lambda: history, root, history_root=tmp_path / "history", sample_root=tmp_path / "samples",
+        settings=_settings(), sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture(),
+        d25_target=D25_TARGET,
+    )
+    assert result.status == "failed" and result.failure_reasons == (reason,)
+    for directory in (destination, backup):
+        assert (directory / "model.json").read_bytes() == directory.name.encode()
 
 
 def test_matching_v1_model_reuses_without_scanning_fitting_or_republishing(tmp_path, monkeypatch, reusable_model):

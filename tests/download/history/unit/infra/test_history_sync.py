@@ -1070,6 +1070,60 @@ def test_changed_reference_keeps_old_snapshot_readable_without_price_requests(tm
     assert reader.read_day(days[-1], current) != previous
 
 
+@pytest.mark.parametrize("change", ("clear_to_unknown", "unknown_to_clear", "checked_on", "industry", "calendar"))
+def test_same_cutoff_resume_checks_full_reference_before_first_publication(tmp_path, monkeypatch, change):
+    days = tuple(date(2026, 9, day) for day in (9, 10, 11))
+    saturday = NOW.replace(day=12)
+    resumed_at = saturday if change in {"industry", "calendar"} else saturday + timedelta(days=1)
+
+    class WeekendSupplier(FakeSupplier):
+        def load_context(self, as_of, sessions):
+            context = super().load_context(as_of, sessions)
+            checked_on = as_of + timedelta(days=1)
+            unknown = (change == "clear_to_unknown" and checked_on > saturday.date()) or (
+                change == "unknown_to_clear" and checked_on == saturday.date()
+            )
+            evidence = tuple(replace(item, checked_on=checked_on, status="unknown" if unknown and item.code == "600001" else "clear")
+                             for item in context.st_evidence)
+            return replace(context, st_evidence=evidence)
+
+    def interrupt(*args):
+        raise OSError("interrupted_publication")
+
+    config = BuildHistoryConfiguration(tmp_path)
+    supplier = WeekendSupplier(days, industry="original")
+    with monkeypatch.context() as patch:
+        patch.setattr(history_sync_module, "PublishHistorySnapshot", interrupt)
+        assert RunHistoryFixture(config, supplier, clock=lambda: saturday).reason == "interrupted_publication"
+    index = HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
+    pending, tasks = index.pending(0), index.tasks()
+    assert pending is not None and len(tasks) == 2 and all(task.tencent_done for task in tasks)
+    supplier.calls.clear()
+    if change == "industry":
+        supplier.industry = "revised"
+    if change == "calendar":
+        supplier.dates = (date(2026, 9, 8), *days[1:])
+    result = RunHistoryFixture(config, supplier, clock=lambda: resumed_at)
+    assert not supplier.calls and index.tasks() == tasks
+    if change == "calendar":
+        assert result.reason == "history_resume_calendar_changed" and index.pending(0) == pending
+        assert HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).load_state().published_snapshot is None
+        return
+    assert result.state == "completed", result.reason
+    snapshot = ReadHistorySnapshot(tmp_path)
+    assert snapshot.sequence == pending.sequence and snapshot.data_cutoff == pending.cutoff == days[-1]
+    assert snapshot.source_identity_hash != pending.source_hash
+    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
+    bound = reader.reference_index(snapshot).reference
+    expected = supplier.load_context(resumed_at.date() - timedelta(days=1), 3)
+    assert bound.st_evidence == expected.st_evidence and bound.industry_intervals == expected.industry_intervals
+    assert [(row.code, row.is_st) for row in reader.read_day(days[-1], snapshot)] == [
+        ("600001", None if change == "clear_to_unknown" else False), ("600002", False),
+    ]
+    assert RunHistoryFixture(config, supplier, clock=lambda: resumed_at).state == "already_current"
+    assert ReadHistorySnapshot(tmp_path) == snapshot and not supplier.calls
+
+
 @pytest.mark.parametrize(
     ("versions", "renamed"),
     (

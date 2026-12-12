@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Literal
 
 from trader.infra.sqlite_observation import IndependentSQLiteWork
 
@@ -42,6 +43,8 @@ from trader.recommendation.domain.publication.freeze_identity import (
 from trader.recommendation.domain.publication.models import ScoredHeadGap, Strategy
 
 
+PublicationMode = Literal["live", "batch", "close_fallback"]
+
 _LOCAL_HEAD_REASONS = frozenset({
     "model_input_pending", "model_scoring_unavailable", "model_input_unavailable",
     "current_native_input_is_unavailable", "candidate_observations_are_unavailable",
@@ -68,8 +71,7 @@ class CycleExecutionHooks:
     local_lane: Callable[[Strategy], LatestWinsWorker[CycleRequest]]
     hybrid_lane: Callable[[Strategy], LatestWinsWorker[HybridUpgradeRequest]]
     failure: Callable[[str, str, Strategy | None], None]
-    published: Callable[[bool, FreezeCommitted | None, FreezeIdentity], None]
-    batch_published: Callable[[FreezeCommitted, FreezeIdentity], None]
+    published: Callable[[bool, FreezeCommitted | None, FreezeIdentity, PublicationMode], None]
     rejected: Callable[[str, Strategy], None]
 
 
@@ -175,7 +177,7 @@ class RecommendationCycleExecutor:
                 request, local = head.request, head.freeze
                 if request.session is not None:
                     request.session.remember(local.version)
-                self._hooks.batch_published(event, local)
+                self._hooks.published(False, event, local, "batch")
                 with IndependentSQLiteWork():
                     self._continue_after_local_publish(request, local, self._hooks.local_lane(request.strategy))
         except StaleSessionError:
@@ -253,7 +255,9 @@ class RecommendationCycleExecutor:
     ) -> bool:
         started_at = time.perf_counter()
         with SessionGuard(request.session):
-            published = self._publish(local, hybrid=False)
+            published = self._publish(
+                local, hybrid=False, mode="close_fallback" if request.phase == "close_fallback" else "live",
+            )
             if published and request.session is not None:
                 request.session.remember(local.version)
         if not published:
@@ -332,7 +336,7 @@ class RecommendationCycleExecutor:
             ValidateCycleIdentity(request, local)
         return local
 
-    def _publish(self, identity: FreezeIdentity, *, hybrid: bool) -> bool:
+    def _publish(self, identity: FreezeIdentity, *, hybrid: bool, mode: PublicationMode = "live") -> bool:
         expected = self._dependencies.index.snapshot(identity.strategy).current
         try:
             published = PublishCurrentSnapshot(
@@ -348,7 +352,7 @@ class RecommendationCycleExecutor:
         if not published.accepted:
             self._hooks.rejected(published.reason, identity.strategy)
             return False
-        self._hooks.published(hybrid, published.event, identity)
+        self._hooks.published(hybrid, published.event, identity, mode)
         return True
 
     def _upgrade_hybrid(self, local: ScoredFreeze, request: CycleRequest) -> None:

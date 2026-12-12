@@ -37,6 +37,7 @@ from trader.recommendation.application.runtime.close_control import CloseControl
 from trader.recommendation.application.runtime.cycle_execution import (
     CycleExecutionHooks,
     HybridUpgradeRequest,
+    PublicationMode,
     RecommendationCycleExecutor,
 )
 from trader.recommendation.application.runtime.latest_wins import (
@@ -212,10 +213,7 @@ class SchedulerRuntime:
                 lambda strategy: self._lanes[strategy],
                 lambda strategy: self._hybrid_lanes[strategy],
                 self._record_failure,
-                lambda hybrid, event, identity: self._record_publish(hybrid=hybrid, event=event, identity=identity),
-                lambda event, identity: self._record_publish(
-                    hybrid=False, event=event, identity=identity, publish_event=False
-                ),
+                self._record_publish,
                 self._record_publish_rejection,
             ),
         )
@@ -895,11 +893,10 @@ class SchedulerRuntime:
 
     def _record_publish(
         self,
-        *,
         hybrid: bool,
         event: FreezeCommitted | None,
         identity: FreezeIdentity,
-        publish_event: bool = True,
+        mode: PublicationMode = "live",
     ) -> None:
         strategy = identity.strategy
         with self._lock:
@@ -911,13 +908,15 @@ class SchedulerRuntime:
                 strategy=strategy,
                 stages=frozenset({"refresh", "freeze", "review", "publish"}),
             )
-            if not hybrid and not publish_event:
+            if mode == "batch":
                 # This callback follows acceptance of the complete profile
                 # batch; a standalone publication cannot recover its timeout.
                 self._resolve_issues_locked(
                     stages=frozenset({"refresh"}), code="refresh:round_collection_timeout",
                 )
-        if event is not None and publish_event:
+        # The local close rebuild is an audit input. Only the persisted formal
+        # identity can become visible through the current view after 15:00.
+        if event is not None and mode == "live":
             try:
                 assert isinstance(identity, ScoredFreeze)
                 with ObservePublicationIo(

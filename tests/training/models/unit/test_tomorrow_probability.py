@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 from itertools import cycle
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -19,6 +20,7 @@ from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFIL
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
 from trader.recommendation.infra.market_data.aligned_history_bars import BuildAlignedHistoryBars
 from trader.recommendation.infra.market_data.published_history_cache import _model_sequences
+from trader.training.domain.tomorrow_probability import TomorrowProbabilityTrainingResult
 from trader.training.entrypoints.selected_training import _project_tomorrow
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.memory_admission import TrainingMemoryBudget
@@ -370,6 +372,49 @@ def test_pre_window_alignment_checks_cancellation_without_a_progress_listener() 
     with pytest.raises(InterruptedError, match="cancel alignment"):
         _collect_samples(rows, dates[3:], 1, cancel, _TARGET, warmup=61, alignment_calendar=dates)
     assert next(rows).trade_date < dates[3]
+
+
+@pytest.mark.parametrize(("residue", "expected"), (
+    ("v3.tomorrow.replaced", "tomorrow_probability_unresolved_strategy_backup"),
+    ("v3.previous", "tomorrow_probability_unresolved_profile_backup"),
+    ("v3.d25.replaced", "tomorrow_probability_memory_budget_insufficient"),
+    ("v2.tomorrow.replaced", "tomorrow_probability_memory_budget_insufficient"),
+))
+def test_tomorrow_reuse_precedes_backup_check_but_admission_follows_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, residue: str, expected: str,
+) -> None:
+    destination = tmp_path / "v3/tomorrow"
+    backup = tmp_path / (f".{residue}." + "1" * 32)
+    for directory in (destination, backup):
+        directory.mkdir(parents=True)
+        (directory / "model.json").write_bytes(directory.name.encode())
+    dates = tuple(date(2023, 1, 2) + timedelta(days=index) for index in range(826))
+    history = Mock(open_dates=dates, source_cutoff=dates[-1], universe_count=6, snapshot_hash="a" * 64)
+    current = Mock(identity="c" * 64)
+    current.model.history_snapshot_hash = history.snapshot_hash
+    monkeypatch.setattr("trader.training.infra.tomorrow.training.LoadTomorrowProbabilityModel", lambda *a, **kw: current)
+
+    def run() -> TomorrowProbabilityTrainingResult:
+        head, = TrainTomorrowProbability(
+            history,
+            tmp_path,
+            profiles=("v3",),
+            prediction_targets=LoadPredictionTargets(_ROOT / "config/strategy.json"),
+            project_root=_ROOT,
+            cancelled=lambda: False,
+            cpu_budget=TrainingCpuBudget(2, TrainingResourceSettingsFixture().cpu),
+            memory=TrainingMemoryBudget(1),
+            clock=lambda: _TRAINED_AT,
+        )
+        return head.result
+
+    result = run()
+    assert result.reused and result.model_identity == current.identity
+    history.snapshot_hash = "b" * 64
+    assert run().failure == expected
+    history.iter_training_rows.assert_not_called()
+    for directory in (destination, backup):
+        assert (directory / "model.json").read_bytes() == directory.name.encode()
 
 
 def test_training_respects_memory_admission_and_cancellation(tmp_path: Path) -> None:
