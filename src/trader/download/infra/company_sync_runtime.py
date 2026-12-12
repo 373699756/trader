@@ -677,28 +677,40 @@ class CompanySyncRuntime:
                 for row in rows:
                     if row[8] not in unused_reports and IsCompanyFinancialDirectoryEvidence(row[7]):
                         material.append((row[0], row[1], row[2], row[3], row[4].hex() if row[4] else None, row[5], row[6]))
-            for offset in range(0, len(eligible_codes), 128):
+            if eligible_codes:
                 check()
-                codes = eligible_codes[offset:offset + 128]
-                for row in raw.run("""SELECT c.code,d.source,d.source_key,d.record_hash,d.body_hash,d.body_checked,d.body_retained,d.title,
+                # Start with documents that actually require a body. Unary + keeps
+                # SQLite from probing every (disclosure_id, code) combination.
+                required_rows = raw.run("""SELECT c.code,d.source,d.source_key,d.record_hash,d.body_hash,d.body_checked,d.body_retained,d.title,
                     CASE WHEN d.source='cninfo' AND d.body_checked=1 AND d.body_retained=1 THEN
                       EXISTS(SELECT 1 FROM document_extractions x WHERE x.disclosure_id=d.id AND x.record_hash=d.record_hash)
                       AND NOT EXISTS(SELECT 1 FROM disclosure_codes m WHERE m.disclosure_id=d.id AND m.code<>c.code)
                     ELSE 0 END,d.id
-                    FROM disclosure_codes c CROSS JOIN disclosures d ON d.id=c.disclosure_id
-                    JOIN company_document_requirements required ON required.disclosure_id=d.id
+                    FROM company_document_requirements required
+                    CROSS JOIN disclosures d ON d.id=required.disclosure_id
+                    CROSS JOIN disclosure_codes c ON c.disclosure_id=d.id
                     WHERE d.kind='announcement' AND d.published_at>=? AND d.published_at<=?
-                    AND c.code IN (""" + ",".join("?" for _ in codes) + ") ORDER BY c.code,d.source,d.source_key",
-                    ((scope.cutoff.date() - timedelta(days=365)).isoformat(), scope.cutoff.isoformat(), *codes)):
+                    AND +c.code IN (SELECT value FROM json_each(?))""",
+                    ((scope.cutoff.date() - timedelta(days=365)).isoformat(), scope.cutoff.isoformat(), json.dumps(eligible_codes)))
+                for index, row in enumerate(required_rows, 1):
+                    if index % 512 == 0:
+                        check()
                     if row[9] in unused_reports:
                         continue
                     material.append((row[0], row[1], row[2], row[3], row[4].hex() if isinstance(row[4], bytes) else None, row[5], row[6]))
                     if row[8] and row[0] in unlock_open and IsCompanyUnlockListingNotice(row[7]) and not CompanyDocumentNeedsReview(row[7]):
                         retained_unlock_codes.add(row[0])
-            for offset in range(0, len(identities), 512):
+            if identities:
                 check()
-                batch = identities[offset:offset + 512]
-                for row in raw.run("SELECT c.code,d.source,d.source_key,d.record_hash,d.body_hash,d.body_checked,d.body_retained FROM disclosures d JOIN disclosure_codes c ON c.disclosure_id=d.id WHERE d.source_key IN (" + ",".join("?" for _ in batch) + ") ORDER BY c.code,d.source,d.source_key", batch):
+                # Evidence keys can belong to multiple sources. Supplying all sources
+                # lets SQLite seek on the existing (source, source_key) index.
+                evidence_rows = raw.run("""SELECT c.code,d.source,d.source_key,d.record_hash,d.body_hash,d.body_checked,d.body_retained
+                    FROM disclosures d CROSS JOIN disclosure_codes c ON c.disclosure_id=d.id
+                    WHERE d.source IN (SELECT DISTINCT source FROM disclosures)
+                    AND d.source_key IN (SELECT value FROM json_each(?))""", (json.dumps(identities),))
+                for index, row in enumerate(evidence_rows, 1):
+                    if index % 512 == 0:
+                        check()
                     if row[0] in eligible:
                         material.append((row[0], row[1], row[2], row[3], row[4].hex() if isinstance(row[4], bytes) else None, row[5], row[6]))
         structured = self.inputs.field_input_identity(scope.identity)

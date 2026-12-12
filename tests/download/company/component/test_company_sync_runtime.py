@@ -7,6 +7,7 @@ import os
 
 import pytest
 
+from tests.helpers.download.company.announcement_material import CommitAnnouncement, DISCLOSURE_DETAIL
 from tests.helpers.download.company.sync_runtime import BuildCompanyRuntime
 from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.shared.configuration import SQLitePolicyFixture
@@ -76,6 +77,56 @@ def test_local_field_watermark_reacts_to_proof_inputs_and_coverage_only(tmp_path
         runtime.inputs.acknowledge_recovered(SYNC_SCOPE.identity, (proof,))
         assert runtime.field_watermark(SYNC_SCOPE, SYNC_SCOPE.codes, lambda: None) == recovered
     assert physical == []
+
+
+def test_field_watermark_limits_required_notices_but_checks_all_issuer_links(tmp_path):
+    runtime, _, _, physical = BuildCompanyRuntime(tmp_path)
+    cutoff = SYNC_SCOPE.cutoff
+    runtime.initialize(SYNC_SCOPE.codes, cutoff)
+    text = "证券代码：600001 本次解除限售股份的上市流通日为2026年11月27日，上市流通数量为2,034,800股。" + DISCLOSURE_DETAIL
+    notice = CommitAnnouncement(runtime, text, key="unlock", days=365,
+        title="首次公开发行前股票期权行权限售股上市流通公告")
+    day = cutoff.date() + timedelta(days=10)
+    ratio = CompanyRatio(SYNC_SCOPE.codes[0], day, 0.2)
+    runtime.inputs.accept_ratios(SYNC_SCOPE.identity, StructuredCompanyQuery("unlock", cutoff.date(), day),
+        StructuredCompanyPage("unlock", 1, 1, 1, ratios=(ratio,)), cutoff)
+    latest = replace(notice, identity="latest", published_at=cutoff)
+    runtime.material.register_disclosures((
+        latest, replace(latest, identity="future", published_at=cutoff + timedelta(seconds=1)),
+        replace(notice, identity="expired", published_at=cutoff - timedelta(days=366)),
+        replace(latest, identity="unrelated", title="董事会会议通知"),
+        replace(latest, identity="outside", codes=("600002",)),
+    ))
+    before = runtime.field_watermark(SYNC_SCOPE, SYNC_SCOPE.codes, lambda: None)
+    assert {row[:3] for row in before.materials} == {("600001", "cninfo", key) for key in ("unlock", "latest")}
+    assert before.unlocks == {ratio}
+    runtime.material.register_disclosures((replace(notice, codes=("600001", "600002")),))
+    after = runtime.field_watermark(SYNC_SCOPE, SYNC_SCOPE.codes, lambda: None)
+    assert after.materials == before.materials and not after.unlocks
+    assert after.changed_issuers(before, SYNC_SCOPE.codes) == {"600001"}
+    assert physical == []
+
+
+def test_field_watermark_keeps_same_evidence_key_across_sources_outside_window(tmp_path, monkeypatch):
+    runtime, _, _, physical = BuildCompanyRuntime(tmp_path)
+    scope = replace(SYNC_SCOPE, codes=("600001", "600002"))
+    runtime.initialize(scope.codes, scope.cutoff)
+    keys = tuple(f"reference-{index:04d}" for index in range(513))
+    dependencies = company_sync_runtime._FieldDependencies((), frozenset(), frozenset(keys))
+    monkeypatch.setattr(company_sync_runtime, "_field_dependencies", lambda formal, codes: dependencies)
+    first = Disclosure("sse", keys[-1], ("600001", "600003"), "历史材料",
+        scope.cutoff - timedelta(days=370), "", "a" * 64)
+    second = replace(first, source="cninfo", codes=("600002",), digest="b" * 64)
+    runtime.material.register_disclosures((first, second, replace(first, identity="unreferenced")))
+    before = runtime.field_watermark(scope, scope.codes, lambda: None)
+    assert {row[:4] for row in before.materials} == {
+        ("600001", first.source, first.identity, first.digest),
+        ("600002", second.source, second.identity, second.digest),
+    }
+    runtime.material.register_disclosures((replace(second, digest="c" * 64),))
+    after = runtime.field_watermark(scope, scope.codes, lambda: None)
+    assert after.changed_issuers(before, scope.codes) == {"600002"}
+    assert after.identity != before.identity and physical == []
 
 
 @pytest.mark.parametrize("change", ["unchanged", "publication", "global_rules"])
