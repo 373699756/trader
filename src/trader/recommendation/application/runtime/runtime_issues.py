@@ -80,6 +80,7 @@ class RuntimeIssueIndex:
         stages: frozenset[str] | None = None,
         task: PipelineTask | None = None,
         code: str | None = None,
+        same_day: bool = False,
     ) -> None:
         for key, issue in tuple(self._recent_errors.items()):
             if issue.recovery_status != "active":
@@ -91,6 +92,8 @@ class RuntimeIssueIndex:
             if stages is not None and issue.stage not in stages:
                 continue
             if task is not None and issue.task is not task:
+                continue
+            if same_day and issue.last_occurred_at.date() != resolved_at.date():
                 continue
             self._recent_errors[key] = replace(issue, recovery_status="recovered", resolved_at=resolved_at)
         if strategy is None:

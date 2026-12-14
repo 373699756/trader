@@ -91,6 +91,7 @@ _SCORING_INPUT_TASKS = frozenset(
     }
 )
 _CALENDAR_RETRY_DELAYS_SECONDS = (30.0, 60.0, 120.0, 300.0)
+_MARKET_CALCULATION_CANCELLED = "market_feature_calculation_cancelled"
 
 
 class SchedulerRuntime:
@@ -197,7 +198,7 @@ class SchedulerRuntime:
         self._close_control = CloseControlCoordinator(
             dependencies,
             CloseControlHooks(
-                self._record_failure,
+                self._record_control_failure,
                 self._record_control_success,
                 self._record_pipeline_result,
                 self.submit_cycle,
@@ -703,7 +704,16 @@ class SchedulerRuntime:
             return None
         except DataRefreshUnavailableError as exc:
             with SessionGuard(scheduled.session):
-                self._record_failure("refresh", FailureCode(exc, "refresh_unavailable"), task=scheduled.task)
+                reason = FailureCode(exc, "refresh_unavailable")
+                superseded = (
+                    scheduled.task is PipelineTask.FULL_MARKET
+                    and reason == _MARKET_CALCULATION_CANCELLED
+                    and self._close_control.refreshed_since(request.observed_at)
+                )
+                with self._lock:
+                    self._record_failure("refresh", reason, task=scheduled.task)
+                    if superseded:
+                        self._resolve_market_cancellation_locked()
                 self._record_pipeline_result(scheduled, SchedulePointResult.RETRY)
             return None
         with SessionGuard(scheduled.session):
@@ -975,8 +985,32 @@ class SchedulerRuntime:
             strategies = (*strategies, Strategy.LONG)
         return strategies
 
+    def _record_control_failure(self, stage: str, code: str, strategy: Strategy | None) -> None:
+        task = PipelineTask.CLOSE_QUOTES if stage == "refresh" else None
+        self._record_failure(stage, code, strategy, task=task)
+
+    def _resolve_market_cancellation_locked(self) -> None:
+        self._issues.resolve(
+            ShanghaiNow(self._dependencies.clock.now()),
+            task=PipelineTask.FULL_MARKET,
+            stages=frozenset({"refresh"}),
+            code=f"refresh:{_MARKET_CALCULATION_CANCELLED}",
+            same_day=True,
+        )
+
     def _record_control_success(self, stage: str, strategy: Strategy | None) -> None:
         with self._lock:
+            if stage == "refresh":
+                # CLOSE_QUOTES rebuilt market features, but did not publish a
+                # complete intraday round or re-run any other data lane.
+                self._issues.resolve(
+                    ShanghaiNow(self._dependencies.clock.now()),
+                    task=PipelineTask.CLOSE_QUOTES,
+                    stages=frozenset({"refresh"}),
+                    same_day=True,
+                )
+                self._resolve_market_cancellation_locked()
+                return
             if stage == "seal":
                 self._freeze_completed_count += 1
             elif stage == "settlement" and strategy is None:

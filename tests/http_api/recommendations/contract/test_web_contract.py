@@ -895,6 +895,7 @@ def test_unified_sse_replays_cursor_and_status_exposes_stream_health() -> None:
             "severity": "degraded",
             "strategy": "tomorrow",
             "stage": "refresh",
+            "task": "full_market",
             "occurred_at": NOW.isoformat(),
             "last_occurred_at": NOW.isoformat(),
             "count": 2,

@@ -25,9 +25,22 @@
     snapshot: "快照质量",
     runtime: "运行状态",
   };
+  const TASK_LABELS = new Map([
+    ["full_market", "全市场行情"],
+    ["candidate_quotes", "候选报价"],
+    ["topk_quotes", "入选股报价"],
+    ["intraday_tail", "分时行情"],
+    ["long_quotes", "长期股报价"],
+    ["industry_heat", "行业热度"],
+    ["close_quotes", "收盘报价"],
+    ["score", "评分"],
+    ["freeze", "冻结"],
+  ]);
   const ERROR_LABELS = {
     "refresh:source_unavailable": "行情刷新暂时不可用",
     "refresh:refresh_unavailable": "行情刷新暂时不可用",
+    "refresh:market_feature_calculation_cancelled": "本轮行情特征计算已取消",
+    "refresh:round_collection_timeout": "本轮采集超时，等待下一次整批发布",
     "refresh:static_reference_degraded": "官方证券参考已过期或不可用，请更新参考资料后重启服务",
     "freeze:freeze_unavailable": "策略结果暂时无法构建",
     "review:review_unavailable": "模型复核暂时不可用",
@@ -60,7 +73,7 @@
       ? payload.degraded_reasons.map((code) => normalizeRuntimeIssue(splitStrategyPrefix(cleanString(code), null)))
         .filter(Boolean)
       : [];
-    const issues = deduplicateIssues([...runtimeIssues, ...snapshotIssues, ...degradedIssues]).sort(compareIssues);
+    const issues = mergeIssues(runtimeIssues, [...snapshotIssues, ...degradedIssues]).sort(compareIssues);
     const unresolvedIssues = issues.filter((issue) => issue.recoveryStatus === "active");
     const declaredCount = finiteNonNegativeInteger(payload.health && payload.health.issue_count);
     const issueCount = Math.max(unresolvedIssues.length, declaredCount == null ? 0 : declaredCount);
@@ -91,6 +104,7 @@
       severity: raw.severity === "error" ? "error" : "degraded",
       strategy: cleanString(raw.strategy),
       stage: cleanString(raw.stage) || stageFromCode(code),
+      task: cleanString(raw.task),
       occurredAt: cleanString(raw.occurred_at),
       lastOccurredAt: cleanString(raw.last_occurred_at) || cleanString(raw.occurred_at),
       resolvedAt: cleanString(raw.resolved_at),
@@ -117,14 +131,18 @@
     };
   }
 
-  function deduplicateIssues(values) {
-    const result = new Map();
-    values.forEach((issue) => {
-      const key = `${issue.fromSnapshot ? "snapshot" : "runtime"}:${issue.strategy || "system"}:${issue.code}`;
-      const previous = result.get(key);
-      if (!previous || compareIssues(issue, previous) < 0) result.set(key, issue);
-    });
-    return [...result.values()];
+  function mergeIssues(runtimeIssues, reasons) {
+    // The scheduler already groups repeats per task. Different tasks can share a code.
+    const key = (issue) => `${issue.fromSnapshot ? "snapshot" : "runtime"}:${issue.strategy || "system"}:${issue.code}`;
+    const seen = new Set(runtimeIssues.filter((issue) => issue.recoveryStatus === "active").map(key));
+    const result = [...runtimeIssues];
+    for (const issue of reasons) {
+      const identity = key(issue);
+      if (seen.has(identity)) continue;
+      seen.add(identity);
+      result.push(issue);
+    }
+    return result;
   }
 
   function compareIssues(left, right) {
@@ -140,6 +158,7 @@
       ? window.TraderSelection?.strategyLabel(issue.strategy) || issue.strategy
       : issue.strategy ? "其他策略" : "系统";
     const stage = STAGE_LABELS[issue.stage] || "运行链路";
+    const task = TASK_LABELS.get(issue.task);
     const time = issue.lastOccurredAt ? formatTime(issue.lastOccurredAt) : "时间待确认";
     const recovery = issue.recoveryStatus === "recovered" ? "已恢复" : "处理中";
     const check = issue.fromSnapshot && SNAPSHOT_CHECKS.get(issue.code);
@@ -148,7 +167,7 @@
       message: issueLabel(issue.code, issue.stage),
       meta: issue.fromSnapshot
         ? `${strategy} · ${check || "该快照记录的质量提示"}`
-        : `${strategy} · ${stage} · ${time} · ${recovery}`,
+        : [strategy, stage, task, time, recovery].filter(Boolean).join(" · "),
     };
   }
 

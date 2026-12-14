@@ -38,6 +38,7 @@
   let viewReads;
   let calendarRead;
   let statusRead;
+  let statusReadFailure = null;
 
   function readOptions(controller) {
     const timeout = AbortSignal.timeout(READ_TIMEOUT_MS);
@@ -272,6 +273,11 @@
     if (!available.includes(profile) || profile === state.profile) return;
     state.profile = profile;
     state.statusPayload = null;
+    statusReadFailure = null;
+    state.runtimePhase = "";
+    dom.runtimeStatus.textContent = "正在读取状态";
+    dom.runtimeDot.dataset.state = "idle";
+    dom.marketPhase.textContent = "等待运行时";
     document.querySelectorAll(".profile-tab").forEach((button) => {
       const isSelected = button.dataset.profile === profile;
       button.classList.toggle("is-active", isSelected);
@@ -297,6 +303,7 @@
     closeDrawer();
     errorDrawer.close(false);
     stateRenderer.renderLoadingState();
+    renderHealth();
   }
 
   async function selectStrategy(strategy) {
@@ -600,6 +607,7 @@
         state.etags.delete(key);
         state.selectedDateAvailability = "missing";
         stateRenderer.renderMissingHistoricalDate(strategy, selectedDate);
+        renderHealth();
         return;
       }
       const latest = displayableCachedPayload(key, strategy, selectedDate, view) || cached;
@@ -929,7 +937,7 @@
     renderSixSeatSummary(payload, recommendations);
     renderOutcomeSummary(payload);
     refreshSelectedDetail(payload);
-    renderHealth(state.statusPayload || {});
+    renderHealth();
     const definition = window.TraderRender.tableDefinition(payload);
     dom.recommendationTable.classList.toggle("is-history", historical);
     dom.recommendationTable.classList.remove("is-anchor-table");
@@ -1086,12 +1094,12 @@
       if (!response.ok) throw new Error("运行状态接口暂不可用");
       const compatibility = releaseContract.statusPayloadCompatibility(payload);
       if (!compatibility.compatible) throw releaseContract.mismatchError(compatibility.reason);
+      statusReadFailure = null;
       if (compatibility.reason === "runtime_status_unavailable") {
         state.statusPayload = payload;
         renderModelPanel();
         dom.runtimeStatus.textContent = "状态暂不可读";
-        dom.runtimeDot.dataset.state = "warn";
-        renderHealth(payload);
+        renderHealth();
         return null;
       }
       const recoveredFromReleaseMismatch = state.releaseMismatch;
@@ -1104,8 +1112,7 @@
       dom.runtimeStatus.textContent = payload.run_mode === "preview" ? "测试预览"
         : running ? "运行中" : payload.status === "not_ready" ? "未就绪" : "已停止";
       dom.marketPhase.textContent = formatters.phaseLabel(payload.phase || "closed");
-      const health = renderHealth(payload);
-      dom.runtimeDot.dataset.state = health.level === "normal" ? running ? "ok" : "warn" : health.level === "error" ? "error" : "warn";
+      renderHealth();
       statusView.renderBudgetSummary(dom, payload.deepseek_budget, state.payload, payload.deepseek);
       // Only the selected date's own read can clear its refresh failure.
       if (!state.date && state.payload && (previousPhase !== state.runtimePhase || state.payload.status === "not_ready")) {
@@ -1134,8 +1141,7 @@
       state.statusPayload = null;
       renderModelPanel();
       dom.runtimeStatus.textContent = "状态不可用";
-      dom.runtimeDot.dataset.state = "error";
-      renderHealth({
+      statusReadFailure = {
         health: { level: "error", issue_count: 1 },
         recent_errors: [{
           code: "runtime_status_unavailable",
@@ -1145,7 +1151,8 @@
           count: 1,
           recovery_status: "active",
         }],
-      });
+      };
+      renderHealth();
       return null;
     }
   }
@@ -1171,7 +1178,9 @@
     stateRenderer.setNotice("请刷新页面。若提示仍出现，请检查后台服务", "error");
   }
 
-  function renderHealth(statusPayload) {
+  function renderHealth() {
+    // Snapshot updates cannot confirm that the status endpoint has recovered.
+    const statusPayload = state.statusPayload || statusReadFailure || {};
     const snapshotReasons = state.payload && Array.isArray(state.payload.degraded_reasons)
       ? state.payload.degraded_reasons
       : [];
@@ -1184,7 +1193,10 @@
     );
     const company = state.date || state.payload?.historical ? null : statusPayload.market_data?.sources?.company_evidence;
     errorDrawer.setIssues(health.visibleIssues, health.snapshotContext, company);
-    return health;
+    if (state.statusPayload || statusReadFailure) {
+      dom.runtimeDot.dataset.state = health.level === "error" ? "error"
+        : health.level === "normal" && statusPayload.runtime_started ? "ok" : "warn";
+    }
   }
 
   function reconcileRecommendationIdentity(statusPayload) {

@@ -497,6 +497,7 @@ def _runtime_issue_payload(issue: RuntimeIssue) -> dict[str, object]:
         "severity": issue.severity,
         "strategy": issue.strategy.value if issue.strategy is not None else None,
         "stage": issue.stage,
+        "task": issue.task.value if issue.task is not None else None,
         "occurred_at": issue.occurred_at.isoformat(),
         "last_occurred_at": issue.last_occurred_at.isoformat(),
         "count": issue.count,

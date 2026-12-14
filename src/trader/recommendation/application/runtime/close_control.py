@@ -72,6 +72,16 @@ class CloseControlCoordinator:
         with self._lock:
             self._close_input = None
 
+    def refreshed_since(self, started_at: datetime) -> bool:
+        """An in-flight market task may report cancellation after the close refresh."""
+        with self._lock:
+            outcome = self._close_input
+        return (
+            outcome is not None
+            and outcome.completed_at.date() == started_at.date()
+            and outcome.completed_at >= started_at
+        )
+
     def missing_formal_strategies(self, trade_date: date) -> tuple[Strategy, ...]:
         missing = []
         for strategy in self._dependencies.scored_strategies:
@@ -104,17 +114,23 @@ class CloseControlCoordinator:
                         PipelineTask.CLOSE_QUOTES, ShanghaiNow(self._dependencies.clock.now()), (), scheduled.session
                     )
                 )
+                if outcome.task is not PipelineTask.CLOSE_QUOTES:
+                    raise DataRefreshUnavailableError("close_input_task_mismatch")
                 if outcome.completed_at.date() != at.date():
                     raise DataRefreshUnavailableError("close_input_trade_date_mismatch")
             except DataRefreshPendingError:
-                self._hooks.pipeline_result(scheduled, SchedulePointResult.RETRY)
+                with SessionGuard(scheduled.session):
+                    self._hooks.pipeline_result(scheduled, SchedulePointResult.RETRY)
                 return
             except DataRefreshUnavailableError as exc:
-                self._hooks.failure("refresh", FailureCode(exc, "refresh_unavailable"), None)
-                self._hooks.pipeline_result(scheduled, SchedulePointResult.RETRY)
+                with SessionGuard(scheduled.session):
+                    self._hooks.failure("refresh", FailureCode(exc, "refresh_unavailable"), None)
+                    self._hooks.pipeline_result(scheduled, SchedulePointResult.RETRY)
                 return
-            with SessionGuard(scheduled.session), self._lock:
-                self._close_input = outcome
+            with SessionGuard(scheduled.session):
+                with self._lock:
+                    self._close_input = outcome
+                self._hooks.success("refresh", None)
         # Reconcile authoritative formal/control state on later ticks; handoff is not completion.
         with self._lock:
             completed = not pending and f"settlement:{at.date().isoformat()}" in self._control_completed

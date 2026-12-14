@@ -238,6 +238,7 @@ def test_refresh_failure_retains_last_valid_freeze_without_cascading_build_failu
             "severity": "degraded",
             "strategy": "tomorrow",
             "stage": "refresh",
+            "task": None,
             "occurred_at": NOW.isoformat(),
             "last_occurred_at": NOW.isoformat(),
             "count": 1,
@@ -326,6 +327,10 @@ def test_successful_data_task_recovers_only_its_own_refresh_issue() -> None:
         assert failed.refresh_failure_count == 3
         assert len(failed.recent_errors) == 2
         assert next(issue for issue in failed.recent_errors if issue.task is PipelineTask.FULL_MARKET).count == 2
+        payload = RuntimeStatus(runtime, StatusReviewer(), lambda: {})
+        assert {issue["task"]: issue["count"] for issue in payload["recent_errors"]} == {
+            "full_market": 2, "candidate_quotes": 1,
+        }
 
         market_refresh.failing_tasks = {PipelineTask.CANDIDATE_QUOTES}
         clock.current = NOW + timedelta(minutes=1)

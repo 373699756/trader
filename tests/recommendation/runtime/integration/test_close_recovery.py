@@ -38,9 +38,14 @@ from trader.recommendation.application.ports.runtime import (
     FreezeUnavailableError,
     SettlementUnavailableError,
 )
-from trader.recommendation.application.runtime.cadence import PipelineTask, SchedulePointKey, SchedulePointStatus
+from trader.recommendation.application.runtime.cadence import (
+    PipelineTask,
+    ScheduledPipelineTask,
+    SchedulePointKey,
+    SchedulePointStatus,
+)
 from trader.recommendation.application.runtime.runtime_dependencies import RuntimeDependencies
-from trader.recommendation.application.runtime.schedule import SHANGHAI, SchedulePoint
+from trader.recommendation.application.runtime.schedule import SHANGHAI, MarketPhase, SchedulePoint
 from trader.recommendation.application.runtime.scheduler_runtime import SchedulerRuntime
 from trader.recommendation.domain.outcomes.models import BenchmarkReturn
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, FormalScoredFreeze
@@ -99,6 +104,7 @@ def test_close_retries_only_failed_startup_reads_before_market_or_settlement(tmp
     )
     runtime.start()
     try:
+        runtime._record_failure("refresh", "market_feature_calculation_cancelled", task=PipelineTask.FULL_MARKET)
         for offset in (0, 0.999, 1, 31):
             clock.current = at + timedelta(seconds=offset)
             runtime.submit_due(clock.current)
@@ -114,6 +120,7 @@ def test_close_retries_only_failed_startup_reads_before_market_or_settlement(tmp
         assert reads == [(strategy, at.date()) for strategy in (tomorrow, d25, tomorrow, tomorrow)]
         assert tuple(writes) == originals
         assert not any(request.task is PipelineTask.CLOSE_QUOTES for request in market.task_requests)
+        assert runtime.status().last_error_code == "refresh:market_feature_calculation_cancelled"
         assert not any(request.phase == "close_fallback" for request in market.requests)
         assert len(settlement.calls) == 1
     finally:
@@ -497,6 +504,87 @@ def _close_runtime(
         config_version="runtime-current",
         shutdown_timeout_seconds=2.0,
     )
+
+
+@pytest.mark.parametrize("cancel_after_close_refresh", (False, True))
+def test_close_refresh_recovers_only_the_cancelled_market_calculation(cancel_after_close_refresh: bool) -> None:
+    close = datetime(2026, 8, 11, 15, 0, tzinfo=SHANGHAI)
+    clock, index = FixedClock(close - timedelta(seconds=1)), UnifiedFreezeIndex()
+
+    def refresh_close() -> None:
+        clock.current = close + timedelta(seconds=1)
+        runtime.submit_due(clock.current)
+        assert runtime.wait_idle(WAIT_IDLE_SECONDS)
+
+    class CancelledMarket(DataRefresh):
+        def refresh_task(self, request):
+            if request.task is PipelineTask.FULL_MARKET:
+                if cancel_after_close_refresh:
+                    refresh_close()
+                raise DataRefreshUnavailableError("market_feature_calculation_cancelled")
+            return super().refresh_task(request)
+
+    market = CancelledMarket()
+    runtime = _close_runtime(clock, CadenceFixture(close), index, Sealing(index), Settlement(), market)
+    runtime.start()
+    try:
+        runtime._record_failure("refresh", "round_collection_timeout")
+        runtime._record_failure("refresh", "other_failure", task=PipelineTask.FULL_MARKET)
+        runtime._record_failure("refresh", "market_feature_calculation_cancelled", task=PipelineTask.CANDIDATE_QUOTES)
+        task = ScheduledPipelineTask(
+            PipelineTask.FULL_MARKET, clock.current, MarketPhase.BEFORE_CLOSE, session=runtime._session.capture()
+        )
+        runtime._execute_pipeline_task(task)
+        if not cancel_after_close_refresh:
+            assert all(issue.recovery_status == "active" for issue in runtime.status().recent_errors)
+            refresh_close()
+        status = runtime.status()
+        assert status.refresh_failure_count == 4
+        assert sum(item.task is PipelineTask.CLOSE_QUOTES for item in market.task_requests) == 1
+        assert {(item.code, item.task) for item in status.recent_errors if item.recovery_status == "active"} == {
+            ("refresh:round_collection_timeout", None),
+            ("refresh:other_failure", PipelineTask.FULL_MARKET),
+            ("refresh:market_feature_calculation_cancelled", PipelineTask.CANDIDATE_QUOTES),
+        }
+        (recovered,) = (item for item in status.recent_errors if item.recovery_status == "recovered")
+        assert recovered.task is PipelineTask.FULL_MARKET
+        assert recovered.count == 1
+        assert recovered.resolved_at == clock.current
+    finally:
+        assert runtime.stop(ShutdownDeadline.start(2)).completed
+
+
+def test_close_refresh_does_not_resolve_previous_day_or_accept_another_task() -> None:
+    close = datetime(2026, 8, 11, 15, 0, tzinfo=SHANGHAI)
+    clock, index = FixedClock(close - timedelta(days=1)), UnifiedFreezeIndex()
+
+    class WrongTaskOnce(DataRefresh):
+        def refresh_task(self, request):
+            outcome = super().refresh_task(request)
+            if request.task is PipelineTask.CLOSE_QUOTES and len(self.task_requests) == 1:
+                return replace(outcome, task=PipelineTask.FULL_MARKET)
+            return outcome
+
+    runtime = _close_runtime(clock, CadenceFixture(close), index, Sealing(index), Settlement(), WrongTaskOnce())
+    runtime.start()
+    try:
+        runtime._record_failure("refresh", "market_feature_calculation_cancelled", task=PipelineTask.FULL_MARKET)
+        clock.current = close
+        runtime.submit_due(close)
+        assert runtime.wait_idle(WAIT_IDLE_SECONDS)
+        assert runtime.status().last_error_code == "refresh:close_input_task_mismatch"
+        assert index.snapshot(Strategy.TOMORROW).formal is None
+        clock.current += timedelta(seconds=1)
+        runtime.submit_due(clock.current)
+        assert runtime.wait_idle(WAIT_IDLE_SECONDS)
+        status = runtime.status()
+        assert status.last_error_code == "refresh:market_feature_calculation_cancelled"
+        assert {issue.task: issue.recovery_status for issue in status.recent_errors} == {
+            PipelineTask.FULL_MARKET: "active",
+            PipelineTask.CLOSE_QUOTES: "recovered",
+        }
+    finally:
+        assert runtime.stop(ShutdownDeadline.start(2)).completed
 
 
 @pytest.mark.parametrize("scenario", ("missing", "eligible", "shadow", "restore_conflict"))

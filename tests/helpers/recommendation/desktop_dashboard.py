@@ -60,6 +60,7 @@ from trader.recommendation.domain.publication.freeze_identity import (  # noqa: 
     ScoredFreeze,
     SelectionDiagnostics,
 )
+from trader.recommendation.domain.publication.long_groups import LongGroupDefinition  # noqa: E402
 from trader.recommendation.domain.publication.models import RecommendationAction, Strategy  # noqa: E402
 from trader.recommendation.domain.publication.preview import PreviewContext  # noqa: E402
 from trader.recommendation.infra.status_projection import InputQualityPayload  # noqa: E402
@@ -376,7 +377,10 @@ def _run(
         close_chain = _close_chain(base, output_dir)
         _execute(base, 'document.querySelector(".strategy-tab[data-strategy=long]").click(); return true;')
         _wait(
-            lambda: bool(_execute(base, 'return Boolean(document.querySelector("#table-body tr[data-code]"));')),
+            lambda: _execute(base, """
+                const rows = document.querySelectorAll('#table-body tr[data-code]');
+                return rows.length === 1 && rows[0].dataset.code === '688127' && rows[0].textContent.includes('66.02');
+            """),
             "long rows",
         )
         long_state = _execute(
@@ -652,10 +656,18 @@ def _six_seat_snapshot(base: str | ChromeSession) -> dict[str, object]:
 
 
 def _observation_copyability(base: str | ChromeSession) -> dict[str, object]:
+    _wait(
+        lambda: _execute(base, "return document.querySelector('#runtime-status').textContent;") == "运行中",
+        "selected profile status",
+    )
     result = _execute(
         base,
         """
         document.querySelector('#error-details-button').click();
+        const summaryText = document.querySelector('#observation-error-content').textContent;
+        if (!['当前运行异常 · 2', '全市场行情', '候选报价', '累计 2 次'].every(text => summaryText.includes(text))
+            || summaryText.includes('review:review_unavailable'))
+          return {passed: false, reason: 'incorrect_runtime_issues'};
         const list = document.querySelector('#observation-stage-list');
         const stage = list.querySelector('[data-stage-keys="dynamic_market"]');
         if (!stage?.querySelector('.observation-stage-detail')?.textContent.trim())
@@ -861,6 +873,7 @@ def _browser_services() -> tuple[ProfiledWebServices, Callable[[], None]]:
                 quote_status="live",
             ),
         ),
+        groups=(LongGroupDefinition("先进光刻/精密光学", "chokepoint", ("688127",)),),
     )
     if not index.publish(long_projection, expected_version=None).accepted:
         raise RuntimeError("browser long fixture publication failed")
@@ -895,17 +908,25 @@ def _browser_services() -> tuple[ProfiledWebServices, Callable[[], None]]:
                 ],
             },
             "health": {"level": "degraded", "issue_count": 2},
+            "degraded_reasons": ["refresh:source_unavailable", "refresh:source_unavailable"],
             "recent_errors": [
                 {
                     "code": "refresh:source_unavailable",
                     "severity": "degraded",
-                    "strategy": "tomorrow",
+                    "task": "full_market",
                     "stage": "refresh",
                     "occurred_at": _NOW.replace(hour=12, minute=20).isoformat(),
                     "last_occurred_at": _NOW.replace(hour=12, minute=24).isoformat(),
                     "count": 2,
                     "recovery_status": "active",
                     "resolved_at": None,
+                },
+                {
+                    "code": "refresh:source_unavailable",
+                    "task": "candidate_quotes",
+                    "stage": "refresh",
+                    "count": 1,
+                    "recovery_status": "active",
                 },
                 {
                     "code": "review:review_unavailable",

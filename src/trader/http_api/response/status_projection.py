@@ -7,9 +7,11 @@ from collections.abc import Mapping
 
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedEventStreamStatus
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import FreezeView
+from trader.recommendation.application.runtime.cadence import PipelineTask
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 
+_PIPELINE_TASKS = frozenset(task.value for task in PipelineTask)
 _MARKET_SOURCE_FAILURE_CODES = frozenset({
     "timeout", "deadline", "late", "circuit_open", "negative_cache", "cancelled", "superseded",
     "no_data", "resource_rejected", "rate_limited", "schema_invalid", "source_failed",
@@ -599,12 +601,14 @@ def _recent_errors(runtime: Mapping[str, object]) -> list[dict[str, object]]:
         severity = item.get("severity") if item.get("severity") in {"degraded", "error"} else "degraded"
         recovery = item.get("recovery_status") if item.get("recovery_status") in {"active", "recovered"} else "active"
         count = item.get("count")
+        task = _optional_string(item.get("task"))
         result.append(
             {
                 "code": code,
                 "severity": severity,
                 "strategy": _optional_string(item.get("strategy")),
                 "stage": stage,
+                "task": task if task in _PIPELINE_TASKS else None,
                 "occurred_at": _optional_string(item.get("occurred_at")),
                 "last_occurred_at": _optional_string(item.get("last_occurred_at")),
                 "count": count if isinstance(count, int) and not isinstance(count, bool) and count > 0 else 1,

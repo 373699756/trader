@@ -318,6 +318,7 @@ def BuildWebApp():
                     "severity": "degraded",
                     "strategy": "tomorrow",
                     "stage": "refresh",
+                    "task": "full_market",
                     "occurred_at": NOW.isoformat(),
                     "last_occurred_at": NOW.isoformat(),
                     "count": 2,

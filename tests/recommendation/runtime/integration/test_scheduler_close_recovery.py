@@ -267,10 +267,12 @@ def test_after_close_source_failure_retries_before_publishing_formal_records(
 
     runtime.start()
     try:
+        runtime._record_failure("refresh", "market_feature_calculation_cancelled", task=PipelineTask.FULL_MARKET)
         runtime.submit_due(after_close)
         assert runtime.wait_idle(2.0)
         failed = runtime.status()
-        assert failed.refresh_failure_count == (0 if loading_history else 1)
+        assert failed.refresh_failure_count == (1 if loading_history else 2)
+        assert all(issue.recovery_status == "active" for issue in failed.recent_errors)
         assert failed.cadence.schedule_points[close_key].status is SchedulePointStatus.RETRY_WAIT
         assert all(index.snapshot(strategy).formal is None for strategy in (Strategy.TOMORROW, Strategy.D25))
         assert index.snapshot(Strategy.LONG).current is not None
@@ -284,6 +286,10 @@ def test_after_close_source_failure_retries_before_publishing_formal_records(
         clock.current = after_close + timedelta(seconds=1)
         runtime.submit_due(clock.current)
         assert runtime.wait_idle(2.0)
+        recovered = runtime.status()
+        assert recovered.last_error_code == ""
+        assert len(recovered.recent_errors) == failed.refresh_failure_count
+        assert all(issue.resolved_at == clock.current for issue in recovered.recent_errors)
         formal = {strategy: index.snapshot(strategy).formal for strategy in (Strategy.TOMORROW, Strategy.D25)}
         assert all(record is not None and record.commit_kind == "close_fallback" for record in formal.values())
         assert runtime.status().cadence.schedule_points[close_key].status is SchedulePointStatus.RETRY_WAIT

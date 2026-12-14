@@ -39,7 +39,9 @@ const sandbox = {
     querySelectorAll(selector) {
       if (selector === ".strategy-tab") return [];
       assert.strictEqual(selector, ".profile-tab");
-      return ["v1", "v5"].map((profile) => ({ dataset: { profile } }));
+      return ["v1", "v5"].map((profile) => ({
+        dataset: { profile }, classList: { toggle() {} }, setAttribute() {},
+      }));
     },
     querySelector(selector) {
       const content = {
@@ -198,6 +200,14 @@ vm.runInNewContext(source.replace(suffix, `
     applyRecommendationBatch, requestRecommendations, loadRecommendations,
     showProfile, loadStatus, reconcileRecommendationIdentity, updateHistoryWatch,
     selectCurrentDate, toggleDateCalendar, updateDatePickerButton,
+    renderHealth, selectProfile,
+    configureHealthTest(setIssues) {
+      Object.assign(dom, { runtimeStatus: {}, runtimeDot: { dataset: {} }, marketPhase: {}, streamStatus: {},
+        budgetStatus: {}, budgetMeta: {},
+        quoteAge: {}, quoteTime: {} });
+      errorDrawer = { setIssues, close() {} };
+      return dom;
+    },
     publicationMeta: () => dom.publicationMeta.textContent,
     renderSettlementTest(payload) {
       const elements = { sixSeatStatus: {}, sixSeatMeta: {}, outcomeSummary: {} };
@@ -219,9 +229,10 @@ vm.runInNewContext(source.replace(suffix, `
       requestRecommendationResync = resync;
       dom.refreshButton = { classList: { add() {}, remove() {} } };
       Object.assign(dom, { dateCalendar: { hidden: true }, datePickerButton: {}, dateControl: {},
-        strategyDescription: {}, errorDetailsButton: {}, publicationMeta: {}, publicationStatus: {} });
+        strategyDescription: {}, errorDetailsButton: { dataset: {} }, healthBadge: {},
+        publicationMeta: {}, publicationStatus: {} });
       closeDrawer = () => {};
-      errorDrawer = { close() {} };
+      errorDrawer = { close() {}, setIssues() {} };
       stateRenderer = { renderLoadingState() {}, renderTableState() {}, setLongControls() {}, setNotice() {},
         renderMissingHistoricalDate() { state.payload = null; } };
     },
@@ -1452,6 +1463,20 @@ assert.strictEqual(healthElements.errorDetailsButton.hidden, false);
 assert.strictEqual(healthElements.errorDetailsButton.disabled, false);
 assert.strictEqual(healthElements.healthBadge.textContent, "异常 1");
 assert.strictEqual(activeHealth.visibleIssues.length, 1);
+const cancelledCode = "refresh:market_feature_calculation_cancelled";
+const taskHealth = state.renderHealth(healthElements, {
+  recent_errors: [
+    { code: cancelledCode, task: "close_quotes", recovery_status: "recovered", count: 9 },
+    { code: cancelledCode, task: "full_market", recovery_status: "active", count: 2 },
+    { code: cancelledCode, task: "candidate_quotes", recovery_status: "active", count: 4 },
+  ],
+  degraded_reasons: [cancelledCode, cancelledCode],
+}, [], "tomorrow");
+assert.strictEqual(taskHealth.primary.message, "本轮行情特征计算已取消");
+assert.deepStrictEqual(Array.from(taskHealth.visibleIssues, (issue) => issue.count), [2, 4]);
+const taskRows = state.runtimeErrorRows(taskHealth.visibleIssues);
+assert(taskRows.includes("全市场行情") && taskRows.includes("候选报价") && !taskRows.includes("收盘报价"));
+assert.strictEqual(healthElements.healthBadge.textContent, "异常 2");
 const longHealth = state.renderHealth(healthElements, {
   health: { level: "degraded", issue_count: 1 },
   recent_errors: [{
@@ -3002,9 +3027,15 @@ async function verifyHistoricalSettlementRefresh() {
   sandbox.fetch = async () => ({ status: 304 });
   await dashboard.loadRecommendations("history_overlay");
   assert.strictEqual(dashboard.publicationMeta(), "不会改变正式记录");
+  let visibleIssues;
+  dashboard.configureHealthTest((issues) => { visibleIssues = issues; });
+  ui.payload.degraded_reasons = ["research_data_degraded"];
+  dashboard.renderHealth();
+  assert.strictEqual(visibleIssues.length, 1);
   sandbox.fetch = async () => unavailable("formal_freeze_unavailable");
   await dashboard.loadRecommendations("history_overlay");
   assert.strictEqual(ui.selectedDateAvailability, "missing");
+  assert.strictEqual(visibleIssues.length, 0);
   assert(!ui.payload && !ui.payloads.has(key) && !ui.etags.has(key));
   ui.selectedDateAvailability = "available";
 
@@ -3052,6 +3083,48 @@ async function verifyHistoryWatchRelease() {
   await tick("");
   await tick("");
   assert.deepStrictEqual(calls, ["PUT", "DELETE", "DELETE"], "retry a failed release, then stop");
+}
+
+async function verifyStatusRecovery() {
+  const dashboard = sandbox.window.TraderDashboardTest;
+  let codes;
+  const elements = dashboard.configureHealthTest((issues) => { codes = Array.from(issues, (issue) => issue.code); });
+  sandbox.fetch = async () => ({ ok: false, json: async () => ({}) });
+  await dashboard.loadStatus();
+  assert.strictEqual(dashboard.state.statusPayload, null);
+  assert.deepStrictEqual(codes, ["runtime_status_unavailable"]);
+  dashboard.state.payload = { degraded_reasons: ["research_data_degraded"] };
+  dashboard.renderHealth();
+  assert.deepStrictEqual(codes, ["runtime_status_unavailable", "research_data_degraded"]);
+  assert.strictEqual(elements.runtimeDot.dataset.state, "error");
+  await dashboard.loadRecommendations("date");
+  assert.deepStrictEqual(codes, ["runtime_status_unavailable"]);
+  dashboard.state.payload = null;
+  const healthy = { status: "running", runtime_started: true, runtime_version: "live", strategies: {} };
+  sandbox.fetch = async () => ({ ok: true, json: async () => healthy });
+  assert.strictEqual(await dashboard.loadStatus(), healthy);
+  assert.deepStrictEqual(codes, []);
+  assert.strictEqual(elements.runtimeDot.dataset.state, "ok");
+  dashboard.state.payload = { degraded_reasons: ["research_data_degraded"] };
+  dashboard.renderHealth();
+  assert.strictEqual(elements.runtimeDot.dataset.state, "warn");
+
+  sandbox.fetch = async () => ({ ok: false, json: async () => ({}) });
+  await dashboard.loadStatus();
+  assert.deepStrictEqual(codes, ["runtime_status_unavailable", "research_data_degraded"]);
+  let finishStatus;
+  sandbox.EventSource = class { addEventListener() {} close() {} };
+  sandbox.fetch = async (url) => url.startsWith("/api/status")
+    ? new Promise((resolve) => { finishStatus = resolve; })
+    : { ok: false, json: async () => ({}) };
+  dashboard.selectProfile("v1");
+  const pending = dashboard.loadStatus();
+  assert.deepStrictEqual(codes, []);
+  assert.strictEqual(elements.runtimeDot.dataset.state, "idle");
+  assert.strictEqual(elements.runtimeStatus.textContent, "正在读取状态");
+  finishStatus({ ok: true, json: async () => healthy });
+  assert.strictEqual(await pending, healthy);
+  assert.strictEqual(elements.runtimeDot.dataset.state, "ok");
 }
 
 function verifyTodayNavigation() {
@@ -3135,11 +3208,12 @@ function verifyClosedStreamCannotDeliverOrDisconnectItsReplacement() {
   assert.deepStrictEqual(resyncs, ["stream_reconnected"], "refetch the official batch after reconnecting");
 }
 
-verifyAtomicBatchCache().then(verifyLongCurrentQuote).then(verifyHistoricalSettlementRefresh).then(verifyHistoryWatchRelease).then(() => {
-  verifyClosedStreamCannotDeliverOrDisconnectItsReplacement();
-  verifyTodayNavigation();
-  console.log("dashboard state contract passed");
-}).catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+verifyAtomicBatchCache().then(verifyLongCurrentQuote).then(verifyHistoricalSettlementRefresh)
+  .then(verifyHistoryWatchRelease).then(verifyStatusRecovery).then(() => {
+    verifyClosedStreamCannotDeliverOrDisconnectItsReplacement();
+    verifyTodayNavigation();
+    console.log("dashboard state contract passed");
+  }).catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
