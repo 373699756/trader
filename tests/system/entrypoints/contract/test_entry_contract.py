@@ -217,7 +217,6 @@ def test_run_script_help_lists_retained_download_and_training_commands(tmp_path:
         "./run.sh sync history",
         "./run.sh sync company",
         "./run.sh sync company fill",
-        "公司同步可追加 --retained-company-source 文件路径，核验并复用留存公告原文。",
         "./run.sh train", "./run.sh train v1,v5",
         "./run.sh train tomorrow", "./run.sh train d25",
         "./run.sh train v3 tomorrow", "./run.sh train v5 d25",
@@ -275,7 +274,8 @@ def test_run_script_unknown_command_fails_before_environment_setup_with_concise_
         ("sync", "all"),
         ("sync", "history", "--json"),
         ("sync", "market", "fill", "extra"),
-        ("sync", "company", "fill", "--retained-company-source"),
+        ("sync", "company", "--retained-company-source", "archive.sqlite3"),
+        ("sync", "company", "fill", "--retained-company-source", "archive.sqlite3"),
         ("sync", "history", "--fill"),
         ("sync", "market", "--fill"),
         ("sync", "company", "--fill"),
@@ -526,10 +526,8 @@ def test_train_cli_rejects_invalid_strategy_selection(arguments: tuple[str, str]
 @pytest.mark.parametrize("arguments", (
     (), ("history",),
     ("company",), ("company", "fill"),
-    ("company", "--retained-company-source", "archive/company sources.sqlite3"),
-    ("company", "fill", "--retained-company-source", "archive/company sources.sqlite3"),
 ))
-def test_run_script_forwards_retained_sync_commands(tmp_path: Path, arguments: tuple[str, ...]) -> None:
+def test_run_script_forwards_sync_commands(tmp_path: Path, arguments: tuple[str, ...]) -> None:
     venv_bin = tmp_path / "venv" / "bin"
     venv_bin.mkdir(parents=True)
     _write_fake_entrypoint(venv_bin / "python3", f'exec "{sys.executable}" "$@"')

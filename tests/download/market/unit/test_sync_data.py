@@ -140,19 +140,17 @@ def test_earlier_qualification_gaps_do_not_hide_unfinished_announcement_work(pen
     assert company.needs_retry and not company.partial_evidence
 
 
-@pytest.mark.parametrize(("arguments", "expected_backfill", "retained_source"), [
-    (("company",), False, None), (("company", "fill"), True, None),
-    (("company", "--retained-company-source", "archive.sqlite3"), False, Path("archive.sqlite3")),
-    (("company", "fill", "--retained-company-source", "archive.sqlite3"), True, Path("archive.sqlite3")),
+@pytest.mark.parametrize(("arguments", "expected_backfill"), [
+    (("company",), False), (("company", "fill"), True),
 ])
-def test_company_command_selects_annual_backfill_only_on_request(tmp_path, monkeypatch, arguments, expected_backfill, retained_source):
+def test_company_command_selects_annual_backfill_only_on_request(tmp_path, monkeypatch, arguments, expected_backfill):
     from tests.helpers.shared.configuration import RuntimeSettingsFixture
     from trader.entrypoints import cli
 
     selected = []
 
     def execute(_path, target, **options):
-        selected.append((target, options["backfill_announcements"], options["retained_company_source"]))
+        selected.append((target, options["backfill_announcements"]))
         return SyncResult((SyncTaskResult("company", "completed"),))
 
     monkeypatch.setattr(cli, "LoadRuntimeSettings", lambda _path: RuntimeSettingsFixture())
@@ -160,7 +158,16 @@ def test_company_command_selects_annual_backfill_only_on_request(tmp_path, monke
     monkeypatch.setattr("trader.bootstrap.PrepareRuntimeDisk", lambda settings, **_kwargs: settings)
     monkeypatch.setattr("trader.bootstrap.ExecuteSync", execute)
     assert cli.Main(["--config", str(tmp_path / "runtime.json"), "sync", *arguments]) == 0
-    assert selected == [("company", expected_backfill, retained_source)]
+    assert selected == [("company", expected_backfill)]
+
+
+@pytest.mark.parametrize("action", ([], ["fill"]))
+def test_company_cli_rejects_external_source_before_sync(action):
+    from trader.entrypoints.cli import BuildParser
+
+    with pytest.raises(SystemExit) as rejected:
+        BuildParser().parse_args(["sync", "company", *action, "--retained-company-source", "archive.sqlite3"])
+    assert rejected.value.code == 2
 
 
 def _history(state="completed", unresolved_price_cells=0):

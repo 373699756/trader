@@ -157,7 +157,6 @@ class CompanySyncSources:
     annual: CompanyAnnualIncomeSourcePort
     official: CompanyOfficialDocumentSourcePort
     read_document: Callable[[bytes], str]
-    retained_company_source: Path | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -216,7 +215,6 @@ class CompanySyncRuntime:
         self._sleeper = sleeper
         self._financial_revision_proofs = policies.financial_revision_proofs
         self._defer_research = policies.defer_research
-        self._retained_company_source = sources.retained_company_source
         self._execution_scope: CompanySyncRoundScope | None = None
         self._execution_round_id = ""
 
@@ -453,9 +451,6 @@ class CompanySyncRuntime:
         if self._observe_scope is not None:
             self._observe_scope(scope, query)
         self.material.set_population(eligible_codes)
-        if self._retained_company_source is not None:
-            recovered_documents = self.material.recover_published_field_material(self._retained_company_source, scope, check=check)
-            logging.getLogger(__name__).info("从指定留存来源核对并恢复 %d 篇公告原文。", recovered_documents)
         if latest_only:
             announcements.prepare_latest_coverage(scope)
         elif not self.inputs.task_done(scope.identity, "announcements", "initialize"):

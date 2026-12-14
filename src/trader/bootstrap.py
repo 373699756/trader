@@ -209,12 +209,10 @@ def BuildSQLitePolicy(settings: RuntimeSettings) -> SQLiteIoPolicy:
 
 def ExecuteSync(
     config_path: Path, target: SyncTarget, *, cancel_requested: Callable[[], bool] = lambda: False,
-    report: SyncProgress | None = None, backfill_announcements: bool = False, retained_company_source: Path | None = None,
+    report: SyncProgress | None = None, backfill_announcements: bool = False,
 ) -> SyncResult:
     if backfill_announcements and target != "company":
         raise ValueError("annual_announcement_backfill_requires_company")
-    if retained_company_source is not None and target != "company":
-        raise ValueError("retained_company_source_requires_company")
     settings = LoadRuntimeSettings(config_path)
     sqlite_policy = BuildSQLitePolicy(settings)
     file_verification = SQLiteVerificationCache(settings.runtime_dir / "sqlite-verification")
@@ -246,7 +244,6 @@ def ExecuteSync(
         company=AdaptSyncDatabaseFailures(lambda reference: report.run("company", lambda: ExecuteCompanySync(
             settings, CompanySyncRoundScope(tuple(item.code for item in reference.eligible_universe), clock.now()),
             cancel_requested=cancel_requested, report=report, latest_only=not backfill_announcements,
-            retained_company_source=retained_company_source,
         ))),
         cancelled=cancel_requested,
         failures=report.report_failure,
@@ -1349,7 +1346,7 @@ def _build_publication(
 
 def ExecuteCompanySync(
     settings: RuntimeSettings, scope: CompanySyncRoundScope, *,
-    cancel_requested: Callable[[], bool], report: SyncProgress, latest_only: bool = True, retained_company_source: Path | None = None,
+    cancel_requested: Callable[[], bool], report: SyncProgress, latest_only: bool = True,
 ) -> CompanySyncRoundResult:
     from trader.download.domain.company_sync import COMPANY_SYNC_FAMILIES, CompanySyncBudget, CompanySyncInterrupted
     from trader.download.infra.company_disclosure_source import CninfoMarketDisclosureSource
@@ -1469,7 +1466,7 @@ def ExecuteCompanySync(
             CompanySyncDatabases(normalized, facts, material, journal, inputs),
             sources=CompanySyncSources(
                 financial=structured, ratio=structured, annual=structured, official=official,
-                read_document=partial(documents.read, check=io_budget.check), retained_company_source=retained_company_source,
+                read_document=partial(documents.read, check=io_budget.check),
             ),
             policies=CompanySyncPolicies(
                 event_policy=event_policy, sqlite_policy=sqlite_policy, document_configuration=configuration,
