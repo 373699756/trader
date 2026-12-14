@@ -13,7 +13,9 @@ from typing import Protocol
 
 from trader.infra.shutdown import ShutdownDeadline, ShutdownStep
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import FreezeHistoryReaderPort
+from trader.recommendation.domain.market.frozen_performance import FrozenClosePerformance, FrozenPerformance
 from trader.recommendation.domain.market.models import MarketQuote
+from trader.recommendation.domain.market.price_basis import HistoryPriceAnchor
 from trader.recommendation.domain.market.quote_freshness import (
     QuoteFreshnessAgeSeconds,
     QuoteSessionTimes,
@@ -70,14 +72,30 @@ class _MonthScan:
     directory_position: int = 0
     pending: list[tuple[int, Strategy, date]] = field(default_factory=list)
     position: int = 0
-    codes: set[str] = field(default_factory=set)
+    seats: set[tuple[date, str]] = field(default_factory=set)
+
+
+@dataclass(frozen=True)
+class _Prices:
+    through: date
+    points: tuple[HistoryPriceAnchor, ...]
+    retry_at: float | None = None
+
+
+def _closed_days(calendar: tuple[date, ...], now: datetime) -> tuple[date, ...]:
+    local = now.astimezone(SHANGHAI)
+    today = local.date()
+    closed = local.time() >= wall_time(15)
+    return tuple(day for day in calendar if day < today or (closed and day == today))
 
 
 class HistoryQuotes:
     def __init__(self, records: tuple[FreezeHistoryReaderPort, ...], source: HistoryQuoteSourcePort,
                  now: Callable[[], datetime], open_dates: Callable[[], tuple[date, ...]],
                  sessions: QuoteSessionTimes, settings: HistoryQuoteSettings | None = None,
-                 monotonic: Callable[[], float] = time.monotonic) -> None:
+                 monotonic: Callable[[], float] = time.monotonic, *,
+                 read_prices: Callable[[str, date, date, Callable[[], None]], tuple[HistoryPriceAnchor, ...]] | None = None,
+                 ) -> None:
         self._records, self._source, self._now = records, source, now
         self._directories = tuple(
             (index, strategy) for index in range(len(records)) for strategy in (Strategy.TOMORROW, Strategy.D25)
@@ -89,7 +107,9 @@ class HistoryQuotes:
         self._watches: dict[str, _Watch] = {}
         self._quotes: dict[str, MarketQuote] = {}
         self._due: dict[str, float] = {}
-        self._month_codes: dict[HistoryQuoteMonth, tuple[float, frozenset[str]]] = {}
+        self._read_prices = read_prices
+        self._prices: dict[tuple[date, str], _Prices] = {}
+        self._month_seats: dict[HistoryQuoteMonth, tuple[float, frozenset[tuple[date, str]]]] = {}
         self._month_scans: dict[HistoryQuoteMonth, _MonthScan] = {}
         self._wake, self._stop = threading.Event(), threading.Event()
         self._thread: threading.Thread | None = None
@@ -117,6 +137,19 @@ class HistoryQuotes:
     def cached_quotes(self, codes: Sequence[str]) -> Mapping[str, MarketQuote]:
         with self._lock:
             return {code: self._quotes[code] for code in codes if code in self._quotes}
+
+    def price_path(self, day: date, code: str, anchor: float | None, now: datetime) -> FrozenPerformance:
+        """Use only the trading calendar and cached observations on the request thread."""
+        with self._lock:
+            prices = self._prices.get((day, code))
+        dates = tuple(d for d in _closed_days(self._open_dates(), now) if day <= d)
+        if not dates or dates[0] != day:
+            return FrozenPerformance((), None, None, "missing")
+        if prices is None or prices.through != dates[-1]:
+            return FrozenPerformance((), None, None, "loading")
+        if prices.retry_at is not None:
+            return FrozenPerformance((), None, None, "unavailable")
+        return FrozenClosePerformance(dates, prices.points, anchor)
 
     def diagnostic(self) -> tuple[str, int, int]:
         with self._lock:
@@ -156,21 +189,22 @@ class HistoryQuotes:
             self._expire()
             months = {month for watch in self._watches.values() for month in watch.months}
         self._month_scans = {month: scan for month, scan in self._month_scans.items() if month in months}
-        codes: set[str] = set()
+        seats: set[tuple[date, str]] = set()
         for month in sorted(months):
-            cached = self._month_codes.get(month)
+            cached = self._month_seats.get(month)
             if cached is not None and (cached[0] > self._monotonic()
                                        or self._month_scans and month not in self._month_scans):
-                codes.update(cached[1])
+                seats.update(cached[1])
                 continue
             monthly = self._scan_month(month, scan_deadline)
             if monthly is None:
                 with self._lock:
                     self._error = "history_month_scan_pending"
                 return
-            self._month_codes[month] = (self._monotonic() + self.settings.interval_seconds, monthly)
-            codes.update(monthly)
-        self._month_codes = {month: value for month, value in self._month_codes.items() if month in months}
+            self._month_seats[month] = (self._monotonic() + self.settings.interval_seconds, monthly)
+            seats.update(monthly)
+        self._month_seats = {month: value for month, value in self._month_seats.items() if month in months}
+        codes = {code for _, code in seats}
         with self._lock:
             if self._error == "history_month_scan_pending":
                 self._error = ""
@@ -179,9 +213,50 @@ class HistoryQuotes:
                 return
             self._quotes = {code: quote for code, quote in self._quotes.items() if code in codes}
             self._due = {code: due for code, due in self._due.items() if code in codes}
+            self._prices = {seat: prices for seat, prices in self._prices.items() if seat in seats}
         if not codes:
             return
         now = self._now().astimezone(SHANGHAI)
+        try:
+            self._refresh_quotes(codes, months, now)
+        finally:
+            if self._read_prices is not None and not self._stop.is_set():
+                self._refresh_prices(seats, now)
+
+    def _refresh_prices(self, seats: set[tuple[date, str]], now: datetime) -> None:
+        read = self._read_prices
+        dates = _closed_days(self._open_dates(), now)
+        if read is None or not dates:
+            return
+        through = dates[-1]
+        deadline = self._monotonic() + self.settings.timeout_seconds
+
+        def check() -> None:
+            if self._stop.is_set() or self._monotonic() >= deadline:
+                raise InterruptedError("history_price_read_cancelled")
+
+        for day, code in sorted(seats, reverse=True):
+            cached = self._prices.get((day, code))
+            if day > through or (cached is not None and cached.through == through
+                                 and (cached.retry_at is None or cached.retry_at > self._monotonic())):
+                continue
+            if self._stop.is_set() or self._monotonic() >= deadline:
+                return
+            try:
+                prices = _Prices(through, read(code, day, through, check))
+            except (OSError, RuntimeError, ValueError):
+                prices = _Prices(through, (), self._monotonic() + self.settings.interval_seconds)
+            with self._lock:
+                self._expire()
+                month = HistoryQuoteMonth(day.year, day.month)
+                if self._stop.is_set() or not any(month in watch.months for watch in self._watches.values()):
+                    return
+                if self._monotonic() >= deadline:
+                    self._prices[day, code] = _Prices(through, (), self._monotonic() + self.settings.interval_seconds)
+                    return
+                self._prices[day, code] = prices
+
+    def _refresh_quotes(self, codes: set[str], months: set[HistoryQuoteMonth], now: datetime) -> None:
         window = self._quote_window(now)
         if window is None or self._stop.is_set():
             return
@@ -210,7 +285,7 @@ class HistoryQuotes:
                         and (previous is None or quote.source_time >= previous.source_time)):
                     self._quotes[quote.code] = quote
 
-    def _scan_month(self, month: HistoryQuoteMonth, deadline: float) -> frozenset[str] | None:
+    def _scan_month(self, month: HistoryQuoteMonth, deadline: float) -> frozenset[tuple[date, str]] | None:
         scan = self._month_scans.get(month)
         if scan is None:
             scan = _MonthScan()
@@ -228,10 +303,10 @@ class HistoryQuotes:
             index, strategy, day = scan.pending[scan.position]
             record = self._records[index].load_history(strategy, day)
             if record is not None:
-                scan.codes.update(item.code for item in VisibleScoredSeats(record.freeze))
+                scan.seats.update((day, item.code) for item in VisibleScoredSeats(record.freeze))
             scan.position += 1
         self._month_scans.pop(month, None)
-        return frozenset(scan.codes)
+        return frozenset(scan.seats)
 
     def _quote_window(self, now: datetime) -> _QuoteWindow | None:
         market_day = max((day for day in self._open_dates() if day <= now.date()), default=None)

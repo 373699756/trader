@@ -9,6 +9,7 @@ import logging
 import sqlite3
 import threading
 from calendar import monthrange
+from collections import OrderedDict
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
@@ -76,6 +77,10 @@ class _FreezeDates:
     dates: tuple[date, ...]
 
 
+class _HistoryOnly(InvalidFreezeRecordError):
+    """Original bytes and row identity verified, but not a current settlement input."""
+
+
 class SQLiteFreezeRecords:
     """One immutable canonical payload per strategy/day; reads never initialize state."""
 
@@ -94,6 +99,7 @@ class SQLiteFreezeRecords:
         self._database = path
         self._fault_injector = fault_injector or (lambda _stage: None)
         self._lock = threading.RLock()
+        self._history_only: OrderedDict[tuple[object, ...], None] = OrderedDict()
         self._cache = cache
         self._schema = _GROUPED_SCHEMA if grouped else _SCHEMA
         self._wall_clock = wall_clock
@@ -216,6 +222,8 @@ class SQLiteFreezeRecords:
         for row in rows:
             try:
                 records.append(self._load_record(row))
+            except _HistoryOnly:
+                continue
             except InvalidFreezeRecordError as exc:
                 _report_settlement_skip(Strategy.TOMORROW, trade_date, exc.record_digest, str(exc))
         return tuple(records)
@@ -414,13 +422,31 @@ class SQLiteFreezeRecords:
         _verify_row_identity(row, record)
         return record
 
-    @staticmethod
-    def _load_record(row: sqlite3.Row) -> CommittedFreezeRecord:
+    def _load_record(self, row: sqlite3.Row) -> CommittedFreezeRecord:
         try:
             if row["status"] != "committed":
                 raise FreezeRecordUnavailableError("freeze record quarantined")
-            record = _decode_payload(row)
+            raw = row["record_bytes"]
+            if not isinstance(raw, bytes) or _bounded_digest(raw) != row["record_hash"]:
+                raise FreezeRecordUnavailableError("freeze payload hash mismatch")
+            identity = tuple(row[key] for key in row.keys() if key != "record_bytes")
+            with self._lock:
+                if identity in self._history_only:
+                    raise _HistoryOnly("historical freeze is read-only", row["record_hash"].hex())
+            try:
+                record = CommittedRecordFromBytes(raw)
+            except FreezePayloadFieldsError as exc:
+                self._load_history_record(row)
+                with self._lock:
+                    self._history_only[identity] = None
+                    if len(self._history_only) > 512:
+                        self._history_only.popitem(last=False)
+                raise _HistoryOnly("historical freeze is read-only", row["record_hash"].hex()) from exc
+            except (ValueError, TypeError, UnicodeError) as exc:
+                raise FreezeRecordUnavailableError("freeze payload invalid") from exc
             _verify_row_identity(row, record)
+        except _HistoryOnly:
+            raise
         except FreezeRecordUnavailableError as exc:
             digest = row["record_hash"]
             raise InvalidFreezeRecordError(str(exc), digest.hex() if isinstance(digest, bytes) else "invalid") from exc
@@ -454,16 +480,24 @@ def _bounded_digest(payload: bytes) -> bytes:
     return hashlib.sha256(payload).digest()
 
 
-def _decode_payload(row: sqlite3.Row) -> CommittedFreezeRecord:
-    raw = row["record_bytes"]
-    if not isinstance(raw, bytes) or _bounded_digest(raw) != row["record_hash"]:
-        raise FreezeRecordUnavailableError("freeze payload hash mismatch")
-    try:
-        return CommittedRecordFromBytes(raw)
-    except FreezePayloadFieldsError as exc:
-        raise FreezeRecordUnavailableError("freeze fields differ from the current settlement format") from exc
-    except (ValueError, TypeError, UnicodeError) as exc:
-        raise FreezeRecordUnavailableError("freeze payload invalid") from exc
+def ReportSettlementHistory(readers: Sequence[FreezeRecordPort], cancelled: Callable[[], bool]) -> None:
+    """Count distinct read-only records once across the startup settlement window."""
+    skipped: set[str] = set()
+    for reader in readers:
+        for strategy in (Strategy.TOMORROW, Strategy.D25):
+            if cancelled():
+                return
+            for day in reader.list_dates(strategy, limit=31):
+                if cancelled():
+                    return
+                try:
+                    reader.load(strategy, day)
+                except _HistoryOnly as exc:
+                    skipped.add(exc.record_digest)
+                except InvalidFreezeRecordError as exc:
+                    _report_settlement_skip(strategy, day, exc.record_digest, str(exc))
+    if skipped:
+        logging.getLogger(__name__).warning("近期冻结中有 %d 条历史记录仅供查看，已跳过当前结算", len(skipped))
 
 
 def LoadSettlementRecord(
@@ -471,6 +505,8 @@ def LoadSettlementRecord(
 ) -> CommittedFreezeRecord | None:
     try:
         return freezes.load(strategy, trade_date)
+    except _HistoryOnly:
+        return None
     except InvalidFreezeRecordError as exc:
         _report_settlement_skip(strategy, trade_date, exc.record_digest, str(exc))
         return None
@@ -480,9 +516,12 @@ def LoadSettlementRecord(
 def _report_settlement_skip(strategy: Strategy, trade_date: date, digest: str, reason: str) -> None:
     # Periodic scans revisit immutable rows. Keep one warning per distinct failure within this window.
     logging.getLogger(__name__).warning(
-        "Skipping invalid settlement record: strategy=%s date=%s record_sha256=%s reason=%s",
-        strategy.value, trade_date, digest, reason,
+        "冻结记录校验失败，已跳过结算：策略=%s 日期=%s 原因=%s", strategy.value, trade_date, reason,
     )
 
 
-__all__ = ["LoadSettlementRecord", "SQLiteFreezeRecords"]
+__all__ = [
+    "LoadSettlementRecord",
+    "ReportSettlementHistory",
+    "SQLiteFreezeRecords",
+]

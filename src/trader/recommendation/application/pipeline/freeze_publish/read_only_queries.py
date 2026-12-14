@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time
 from typing import Literal, Protocol
@@ -26,6 +26,7 @@ from trader.recommendation.application.runtime.schedule import SHANGHAI
 from trader.recommendation.domain.evidence.document_reference import CompanyDocumentReference
 from trader.recommendation.domain.evidence.pipeline import RecommendationPipelineStatus
 from trader.recommendation.domain.market.models import MarketQuote, ModelIndustryReference
+from trader.recommendation.domain.market.frozen_performance import FrozenPerformance
 from trader.recommendation.domain.market.research import ResearchComponentCoverage
 from trader.recommendation.domain.outcomes.prediction_target import ParsePredictionTargetIdentity
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
@@ -174,6 +175,8 @@ class FreezeItemView:
     tomorrow_outcome: TargetOutcome | None = None
     d25_outcome: TargetOutcome | None = None
     actual_return_pct: float | None = None
+    d25_returns_pct: tuple[float, float, float, float] | None = None
+    performance: FrozenPerformance | None = None
 
 
 @dataclass(frozen=True)
@@ -246,13 +249,18 @@ class UnifiedFreezeQueries:
         self._history = history
         self._clock = clock
         self._history_quotes = sources.history_quotes if sources is not None else None
+        self._price_path: Callable[[date, str, float | None, datetime], FrozenPerformance] | None = None
         self._outcome_summaries = sources.outcome_summaries if sources is not None else None
         self._industry_classifications = sources.industry_classifications if sources is not None else None
         self._company_documents = sources.company_documents if sources is not None else None
 
-    def bind_history_quotes(self, quotes: HistoryQuoteReaderPort) -> None:
+    def bind_history_quotes(
+        self, quotes: HistoryQuoteReaderPort,
+        price_path: Callable[[date, str, float | None, datetime], FrozenPerformance] | None = None,
+    ) -> None:
         """Composition-only binding before serving requests."""
         self._history_quotes = quotes
+        self._price_path = price_path
 
     def company_documents(self, code: str, evidence_ids: tuple[str, ...]) -> tuple[CompanyDocumentReference, ...]:
         if len(code) != 6 or not code.isascii() or not code.isdigit() or not 1 <= len(evidence_ids) <= 32:
@@ -373,13 +381,25 @@ class UnifiedFreezeQueries:
                           if item.code in quotes else item for item in view.items)
             view = replace(view, degraded_reasons=reasons, items=items,
                            etag=f"{view.etag}:history:{error}:{','.join(item.quote_status for item in items)}")
-        if self._outcome_summaries is None:
+        if self._price_path is None and self._outcome_summaries is None:
             return view
+        if self._price_path is not None:
+            try:
+                view = replace(view, items=tuple(
+                    replace(item, performance=self._price_path(trade_date, item.code, item.anchor_price, now))
+                    for item in view.items
+                ))
+            except (OSError, RuntimeError, ValueError):
+                view = replace(view, degraded_reasons=(*view.degraded_reasons, "history_prices_unavailable"))
+        if self._outcome_summaries is not None:
+            try:
+                view = replace(view, outcome_summaries=self._outcome_summaries.summaries(strategy))
+            except (OSError, RuntimeError, ValueError):
+                view = replace(view, degraded_reasons=(*view.degraded_reasons, "outcome_summary_unavailable"))
         try:
-            view = replace(view, outcome_summaries=self._outcome_summaries.summaries(strategy))
             identity = dict(view.input_versions).get("prediction_target")
             target = ParsePredictionTargetIdentity(identity)
-            if identity is not None and target is not None:
+            if identity is not None and target is not None and self._outcome_summaries is not None:
                 outcomes = {
                     outcome.code: outcome
                     for outcome in self._outcome_summaries.target_outcomes(record.version, strategy, identity)
@@ -395,14 +415,17 @@ class UnifiedFreezeQueries:
                     if target.strategy is Strategy.TOMORROW:
                         item = replace(item, tomorrow_outcome=label, actual_return_pct=actual_return_pct)
                     else:
-                        item = replace(item, d25_outcome=label, actual_return_pct=actual_return_pct)
+                        item = replace(
+                            item, d25_outcome=label, actual_return_pct=actual_return_pct,
+                            d25_returns_pct=outcome.d25_returns_pct if outcome is not None else None,
+                        )
                     settled_items.append(item)
                 view = replace(
                     view,
                     items=tuple(settled_items),
                 )
         except (OSError, RuntimeError, ValueError):
-            view = replace(view, degraded_reasons=(*view.degraded_reasons, "outcome_summary_unavailable"))
+            view = replace(view, degraded_reasons=(*view.degraded_reasons, "settlement_unavailable"))
         summary_identity = tuple(
             (
                 item.tier,
@@ -419,7 +442,11 @@ class UnifiedFreezeQueries:
         digest = hashlib.sha256(
             json.dumps(
                 (summary_identity, view.degraded_reasons, tuple(
-                    (item.tomorrow_outcome, item.d25_outcome, item.actual_return_pct) for item in view.items
+                    (item.tomorrow_outcome, item.d25_outcome, item.actual_return_pct, item.d25_returns_pct,
+                     None if item.performance is None else (
+                         item.performance.status, item.performance.high_pct, item.performance.drawdown_pct,
+                         tuple((p.trade_date.isoformat(), p.price, p.gain_pct) for p in item.performance.closes),
+                     )) for item in view.items
                 )),
                 ensure_ascii=True,
                 separators=(",", ":"),

@@ -31,5 +31,5 @@ def test_dashboard_keeps_six_seats_without_retired_score_panels() -> None:
     assert 'id="six-seat-meta"' in template
     assert 'id="scoreRangePanel"' not in template
     assert 'id="scoreLeadersPanel"' not in template
-    assert 'id="outcome-summary"' in template
+    assert 'id="outcome-summary"' not in template
     assert "box-shadow: inset 3px 0 0 var(--blue)" not in dashboard_css

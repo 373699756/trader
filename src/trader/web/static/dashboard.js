@@ -171,7 +171,7 @@
       "dateCalendarPrevious", "dateCalendarNext", "dateCalendarGrid", "dateCalendarStatus", "dateCalendarClose",
       "strategyDescription", "inputQualityPanel", "inputQualityStatus", "inputQualityMeta", "inputQualityBlockers", "inputQualityDegradations", "inputQualityStages", "funnelStatus", "funnelStages", "funnelMeta",
       "inputQualityStrategy", "inputQualityScoreTime", "healthBadge", "errorDetailsButton",
-      "recommendationTable", "tableColumns", "tableHead", "tableBody", "outcomeSummary", "sixSeatStatus", "sixSeatMeta",
+      "recommendationTable", "tableColumns", "tableHead", "tableBody", "sixSeatStatus", "sixSeatMeta",
       "listModel", "listModelTitle", "listModelVerdict", "listModelTimes", "modelFacts", "modelTimeFacts",
       "longScopeTabs", "longIndustryTabs", "longStockHeader", "longStockContext",
       "detailDrawer", "drawerBackdrop", "drawerCode", "drawerTitle", "drawerContent", "drawerClose",
@@ -837,6 +837,8 @@
       tomorrow_outcome: item.tomorrow_outcome || null,
       d25_outcome: item.d25_outcome || null,
       actual_return_pct: item.actual_return_pct,
+      d25_returns_pct: item.d25_returns_pct,
+      performance: item.performance,
       action_reason: item.action_reason || item.observation_reason,
       selection_date: item.selection_anchor && item.selection_anchor.date,
       selection_price: item.selection_anchor && item.selection_anchor.price,
@@ -935,7 +937,6 @@
       state.statusPayload,
     );
     renderSixSeatSummary(payload, recommendations);
-    renderOutcomeSummary(payload);
     refreshSelectedDetail(payload);
     renderHealth();
     const definition = window.TraderRender.tableDefinition(payload);
@@ -997,36 +998,6 @@
       ? `Shadow 仅观察 · 关注 ${counts.watch} · 回避 ${counts.avoid}`
       : `推荐 ${counts.recommend} · 关注 ${counts.watch} · 回避 ${counts.avoid}`;
     dom.sixSeatMeta.textContent = summary;
-  }
-  function renderOutcomeSummary(payload) {
-    if (!dom.outcomeSummary) return;
-    const historical = payload && payload.historical === true && payload.strategy !== "long"
-      && !window.TraderRender.scorePresentation(payload).shadow;
-    dom.outcomeSummary.hidden = !historical;
-    if (!historical) return;
-    const summaries = Array.isArray(payload.outcome_summaries) ? payload.outcome_summaries : [];
-    const targetIdentity = payload.prediction_target?.identity;
-    const lines = summaries.filter((item) => !item.target || item.target.identity === targetIdentity).map((item) => {
-      const label = item.tier === "recommend" ? "推荐" : item.tier === "selected" ? "全部入席" : "关注";
-      const complete = Number(item.complete_count) || 0;
-      const total = Number(item.sample_count) || 0;
-      if (item.target) {
-        const hits = Number(item.hit_count) || 0;
-        const rate = complete ? `${(hits / complete * 100).toFixed(1)}%` : "—";
-        return `${label}：已结算 ${complete}/${total} · 命中 ${hits} · 命中率 ${rate}`;
-      }
-      const positive = Number(item.positive_count) || 0;
-      const average = item.average_net_excess_pct;
-      const mean = average == null || !Number.isFinite(Number(average))
-        ? "—" : `${Number(average).toFixed(2)}%`;
-      const winRate = complete ? `${(positive / complete * 100).toFixed(1)}%` : "—";
-      return `${label} T+${item.horizon}：已结算 ${complete}/${total} · 平均净超额 ${mean} · 胜率 ${winRate}`;
-    });
-    const unavailable = Array.isArray(payload.degraded_reasons)
-      && payload.degraded_reasons.includes("outcome_summary_unavailable");
-    dom.outcomeSummary.textContent = unavailable
-      ? "推荐与关注的后续统计暂不可用"
-      : `近 31 个冻结交易日 · 推荐与关注分别统计\n${lines.join("\n") || "暂无可统计样本"}`;
   }
   function selectRow(event) {
     const row = event.target.closest("tr[data-code]");
@@ -1158,7 +1129,6 @@
   }
 
   function renderReleaseMismatch(reason) {
-    if (dom.outcomeSummary) dom.outcomeSummary.hidden = true;
     dom.sixSeatStatus.textContent = "数据结构不一致";
     dom.sixSeatMeta.textContent = "请刷新页面";
     state.releaseMismatch = true;

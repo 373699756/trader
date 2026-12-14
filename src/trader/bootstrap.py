@@ -83,6 +83,7 @@ from trader.infra.workers import BoundedExecutor, InjectedExecutor, WorkerScope
 from trader.infra.shutdown import ShutdownBudget
 from trader.recommendation.application.long_runtime import LongRuntime, LongRuntimeDependencies
 from trader.recommendation.application.history_quotes import HistoryQuotes
+from trader.recommendation.infra.persistence.freeze_records import ReportSettlementHistory
 from trader.recommendation.application.d25_outcome_settlement import D25OutcomeSettlementService
 from trader.recommendation.infra.settings.history_quotes import LoadHistoryQuoteSettings
 from trader.recommendation.application.outcome_settlement import OutcomeSettlementAdapter, OutcomeSettlementService
@@ -861,18 +862,19 @@ def BuildProfiledSystem(
     history_settings = LoadHistoryQuoteSettings(settings.project_root / "config/history_quotes.json")
     history_client = TencentClient(session_factory=OpenExternalHttp, timeout_seconds=history_settings.timeout_seconds,
                                    worker_pool=None)
-    history_quotes = HistoryQuotes(
-        tuple(system.records for system in systems),
+    readers = tuple(system.records for system in systems)
+    primary.input_preloader.register_startup_observer(partial(ReportSettlementHistory, readers))
+    history_quotes = HistoryQuotes(readers,
         lambda codes, now, deadline, cancelled: history_client.fetch_quotes(
             codes, now, deadline=deadline, cancel_event=cancelled,
         ),
         ShanghaiClock(_utc_now).now,
         ChinaTradingCalendar(primary.market_data.references.reference, now=_utc_now).open_dates,
         policy_settings.BuildCadencePolicy(settings.pipeline).sessions,
-        history_settings,
+        history_settings, read_prices=primary.market_data.history.read_frozen_prices,
     )
     for system in systems:
-        system.freeze_queries.bind_history_quotes(history_quotes)
+        system.freeze_queries.bind_history_quotes(history_quotes, history_quotes.price_path)
     systems[0] = replace(primary, history_runtimes=(history_quotes,))
     app = CreateApp(
         services=ProfiledWebServices(

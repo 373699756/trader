@@ -328,6 +328,16 @@ def SerializeFreezeItem(item: FreezeItemView) -> dict[str, object]:
         **({"tomorrow_outcome": item.tomorrow_outcome.value} if item.tomorrow_outcome is not None else {}),
         **({"d25_outcome": item.d25_outcome.value} if item.d25_outcome is not None else {}),
         **({"actual_return_pct": item.actual_return_pct} if item.actual_return_pct is not None else {}),
+        **({"d25_returns_pct": list(item.d25_returns_pct)} if item.d25_returns_pct is not None else {}),
+        **({"performance": {
+            "status": item.performance.status,
+            "high_pct": item.performance.high_pct,
+            "drawdown_pct": item.performance.drawdown_pct,
+            "closes": [
+                {"date": point.trade_date.isoformat(), "price": point.price, "gain_pct": point.gain_pct}
+                for point in item.performance.closes
+            ],
+        }} if item.performance is not None else {}),
         "score_status": item.score_status,
         "scores": {
             "ledger": ScoreLedgerPayload(item.score_ledger) if item.score_ledger is not None else None,

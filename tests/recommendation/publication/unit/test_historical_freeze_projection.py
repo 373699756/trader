@@ -29,7 +29,7 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.publication.model_use import ModelUse, PredictionDates
 from trader.recommendation.domain.publication.historical_pipeline import HistoricalPipelineAudit, HistoricalStageStatus
 from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes, CommittedRecordFromBytes
-from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
+from trader.recommendation.infra.persistence.freeze_records import ReportSettlementHistory, SQLiteFreezeRecords
 from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.infra.persistence.freeze_trace_index import SQLiteFreezeTraceIndex, _observation_from_bytes
@@ -85,15 +85,21 @@ def test_settlement_scans_past_original_writer_bytes_on_every_pass(tmp_path, cap
     ), day, "scheduled")
     freezes.commit(current)
     index = SQLiteOutcomeEvidenceIndex(tmp_path / "outcomes", freezes, sqlite_policy=policy)
+    ReportSettlementHistory((freezes, freezes), lambda: False)
     for _ in range(2):
         assert [item.snapshot_id for item in index.pending_tomorrow_targets(limit=10)] == [current.version]
         assert not index.pending_outcome_targets(limit=10)
-    assert caplog.text.count(historical.trade_date.isoformat()) == 1
-    assert "freeze fields differ from the current settlement format" in caplog.text
+    assert caplog.text.count("1 条历史记录仅供查看") == 1
+    assert historical.trade_date.isoformat() not in caplog.text
+    assert saved["record_sha256"] not in caplog.text
     with pytest.raises(FreezeRecordUnavailableError):
         freezes.load(Strategy.TOMORROW, historical.trade_date)
     assert freezes.load_history(Strategy.TOMORROW, historical.trade_date).record_bytes == original
 
+    with SQLiteSession(path, sqlite_policy=policy) as connection:
+        connection.run("UPDATE freeze_record SET record_bytes=? WHERE freeze_id=?", (b"broken", historical.version))
+    assert [item.snapshot_id for item in index.pending_tomorrow_targets(limit=10)] == [current.version]
+    assert "冻结记录校验失败" in caplog.text and historical.trade_date.isoformat() in caplog.text
     with SQLiteSession(path, sqlite_policy=policy) as connection:
         connection.run("DROP TABLE freeze_record")
     with pytest.raises(FreezeRecordUnavailableError):

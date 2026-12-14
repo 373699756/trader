@@ -71,7 +71,7 @@ def test_dashboard_uses_only_packaged_assets_and_fixed_long_groups() -> None:
     assert 'id="six-seat-title">六席状态</span>' in page
     assert 'id="scoreRangePanel"' not in page
     assert 'id="scoreLeadersPanel"' not in page
-    assert 'id="outcome-summary"' in page
+    assert 'id="outcome-summary"' not in page
     assert model_budget_start < observation_start
     assert 'id="snapshotDate"' not in page
     assert 'id="snapshotStrategy"' not in page

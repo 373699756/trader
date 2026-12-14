@@ -337,7 +337,36 @@ table:not(.is-long-table):not(.is-history) td {
 }
 
 table.is-history {
-  min-width: 760px;
+  --rank-width: 50px;
+  --tier-width: 64px;
+  --stock-width: 152px;
+  min-width: 936px;
+}
+
+table.is-history th, table.is-history td {
+  padding-inline: 6px;
+}
+
+table.is-history td:nth-child(-n+3) {
+  background-color: var(--bg);
+}
+
+table.is-history tr:hover td:nth-child(-n+3) {
+  background-color: #171a1d;
+}
+
+table.is-history .seat-result {
+  text-align: center;
+  color: var(--muted);
+}
+
+table.is-history .seat-result[data-result="hit"] {
+  color: var(--red);
+  font-weight: 600;
+}
+
+table.is-history .seat-result[data-result="miss"] {
+  color: var(--text);
 }
 
 table.is-anchor-table {
@@ -572,16 +601,42 @@ tbody tr.is-unavailable td.negative {
   color: var(--red);
 }
 
-.outcome-summary {
-  margin: 8px 16px;
-  padding: 10px 14px;
-  border: 1px solid var(--line);
+.close-chart {
+  display: block;
+  width: 100%;
+  margin-top: 12px;
+  font-size: 10px;
+  background: var(--bg);
   border-radius: var(--radius);
+}
+
+.close-chart text:not([fill]) {
+  fill: var(--muted);
+}
+
+.close-days {
+  max-height: 230px;
+  overflow: auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.close-days > div {
+  display: grid;
+  grid-template-columns: 1fr 2fr 1.4fr 1.6fr;
+  padding-block: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.close-days > div:first-child {
+  position: sticky;
+  top: 0;
   color: var(--muted);
   background: var(--surface);
-  font-size: 12px;
-  line-height: 1.7;
-  white-space: pre-line;
+}
+
+.close-days span:nth-child(n+3) {
+  text-align: right;
 }
 
 .reason-cell {

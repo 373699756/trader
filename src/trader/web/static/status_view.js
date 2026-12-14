@@ -25,7 +25,6 @@
     };
     const renderLoadingState = () => {
       renderModelPanel?.();
-      if (dom.outcomeSummary) dom.outcomeSummary.hidden = true;
       dom.sixSeatStatus.textContent = "待评分";
       dom.sixSeatMeta.textContent = "推荐 — · 关注 — · 回避 —";
       dom.inputQualityStatus.textContent = "-";
@@ -59,7 +58,6 @@
       setNotice("正在读取推荐快照", "idle");
     };
     const renderMissingHistoricalDate = (strategy, selectedDate) => {
-      if (dom.outcomeSummary) dom.outcomeSummary.hidden = true;
       dom.sixSeatStatus.textContent = "无历史榜单";
       dom.sixSeatMeta.textContent = "推荐 0 · 关注 0 · 回避 0";
       state.payload = null;
@@ -90,10 +88,10 @@
       setLongLayout(false);
       if (dom.longSidebar) dom.longSidebar.hidden = true;
       if (dom.longStockHeader) dom.longStockHeader.hidden = true;
-      const definition = render.historyTable();
+      const definition = render.historyTable(strategy);
       dom.tableColumns.innerHTML = definition.columns;
       dom.tableHead.innerHTML = definition.head;
-      renderTableState(`${selection.strategyLabel(strategy)}策略在 ${selectedDate} 没有荐股数据`, 7);
+      renderTableState(`${selection.strategyLabel(strategy)}策略在 ${selectedDate} 没有荐股数据`, definition.count);
       setNotice("已保留所选历史日期", "idle");
     };
     return { renderLoadingState, renderMissingHistoricalDate, renderTableState, setLongControls, setLongLayout, setNotice };

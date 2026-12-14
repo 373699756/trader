@@ -637,6 +637,27 @@ class PublishedHistoryCache:
     def cancel_outcome_reads(self) -> None:
         self._outcome_cancelled.set()
 
+    def read_frozen_prices(
+        self,
+        code: str,
+        signal: date,
+        through: date,
+        check: Callable[[], None],
+    ) -> tuple[HistoryPriceAnchor, ...]:
+        """Read observed closes from one pinned publication for a watched seat."""
+        manifest, history = self._outcome_manifest, self._outcome_history
+        if manifest is None or history is None:
+            raise RuntimeError("history_snapshot_unavailable")
+        end = min(through, manifest.data_cutoff)
+        if signal > end or signal not in manifest.calendar_dates:
+            return ()
+        windows = history.read_range(manifest, (code,), signal, end, frozen_outcomes=True, check=check)
+        return tuple(
+            HistoryPriceAnchor(cell.trade_date, float(pair[0]), float(pair[1]))
+            for window in windows for cell in window.cells
+            if cell.status == "complete" and (pair := _observed_paired_close(cell)) is not None
+        )
+
     def read_tomorrow_close_evidence(
         self, targets: Sequence[OutcomeTarget], observed_at: datetime
     ) -> tuple[TomorrowCloseEvidence, ...]:

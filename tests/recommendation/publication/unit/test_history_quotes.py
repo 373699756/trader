@@ -6,6 +6,7 @@ import pytest
 
 from trader.recommendation.application.history_quotes import HistoryQuoteMonth, HistoryQuotes
 from trader.recommendation.domain.market.models import MarketQuote
+from trader.recommendation.domain.market.price_basis import HistoryPriceAnchor
 from trader.recommendation.domain.market.quote_freshness import DEFAULT_QUOTE_SESSION_TIMES
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord
 from tests.helpers.recommendation.publication.freeze_queries import NOW, FreezeQueryRecords, BuildHistoryFreeze
@@ -21,6 +22,66 @@ def _owner(source, clock=None, monotonic=None):
     return HistoryQuotes((FreezeQueryRecords(record), FreezeQueryRecords(record)), source,
                          clock or (lambda: NOW), lambda: (NOW.date() - timedelta(days=1), NOW.date()),
                          DEFAULT_QUOTE_SESSION_TIMES, **({"monotonic": monotonic} if monotonic else {}))
+
+
+def test_watched_closes_preserve_missing_trade_days_and_never_read_on_get():
+    day = NOW.date()
+    dates = tuple(day + timedelta(days=i) for i in range(5))
+    now = [NOW + timedelta(days=4)]
+    calls = []
+
+    def prices(code, signal, through, check):
+        check()
+        calls.append((code, signal, through))
+        return (HistoryPriceAnchor(day, 10, 5), HistoryPriceAnchor(dates[1], 6, 6),
+                HistoryPriceAnchor(dates[3], 5.4, 5.4))
+
+    records = FreezeQueryRecords(CommittedFreezeRecord(BuildHistoryFreeze(), NOW.replace(hour=15), "scheduled"))
+    owner = HistoryQuotes((records, records), lambda *_: (), lambda: now[0], lambda: dates,
+                          DEFAULT_QUOTE_SESSION_TIMES, read_prices=prices)
+    owner.watch("a", (HistoryQuoteMonth(day.year, day.month),))
+    assert owner.price_path(day, "600000", 10, now[0]).status == "loading"
+    owner.refresh()
+    owner.refresh()
+    path = owner.price_path(day, "600000", 10, now[0])
+    assert path.status == "incomplete" and len(path.closes) == 4
+    assert path.closes[2].gain_pct is None and path.closes[3].gain_pct == pytest.approx(8)
+    assert path.high_pct == pytest.approx(20) and path.drawdown_pct == pytest.approx(-10)
+    mismatch = owner.price_path(day, "600000", 11, now[0])
+    assert mismatch.status == "anchor_mismatch" and mismatch.closes[0].price == 10
+    assert all(point.gain_pct is None for point in mismatch.closes)
+    assert calls == [("600000", day, dates[3])]
+    now[0] = now[0].replace(hour=15)
+    owner.refresh()
+    assert calls[-1] == ("600000", day, dates[4])
+    owner.release("a")
+    owner.refresh()
+    assert owner.price_path(day, "600000", 10, now[0]).status == "loading"
+
+
+def test_price_timeout_drops_late_results_and_retries_at_refresh_interval():
+    tick = [0.0]
+    calls = []
+
+    def prices(code, signal, through, check):
+        calls.append(code)
+        if len(calls) == 1:
+            tick[0] += 11
+        return (HistoryPriceAnchor(signal, 10, 10),)
+
+    day = NOW.date()
+    now = NOW.replace(hour=15)
+    records = FreezeQueryRecords(CommittedFreezeRecord(BuildHistoryFreeze(), now, "scheduled"))
+    owner = HistoryQuotes((records,), lambda *_: (), lambda: now, lambda: (day,),
+                          DEFAULT_QUOTE_SESSION_TIMES, monotonic=lambda: tick[0], read_prices=prices)
+    owner.watch("a", (HistoryQuoteMonth(day.year, day.month),))
+    owner.refresh()
+    owner.refresh()
+    assert calls == ["600000"]
+    assert owner.price_path(day, "600000", 10, now).status == "unavailable"
+    tick[0] += 60
+    owner.refresh()
+    assert owner.price_path(day, "600000", 10, now).status == "complete"
 
 
 def test_months_deduplicate_profiles_and_enforce_cadence_and_expiration():
@@ -292,7 +353,7 @@ def test_partial_month_scan_discards_released_demand_and_cancelled_scan_never_fe
     assert len(reads) == 4
     owner.release("a")
     owner.refresh()
-    assert not owner._month_scans and not owner._month_codes
+    assert not owner._month_scans and not owner._month_seats
     assert owner.diagnostic()[0] == ""
     owner.watch("a", (HistoryQuoteMonth(NOW.year, NOW.month),))
     owner.stop(wait=False)

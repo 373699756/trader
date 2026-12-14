@@ -210,11 +210,10 @@ vm.runInNewContext(source.replace(suffix, `
     },
     publicationMeta: () => dom.publicationMeta.textContent,
     renderSettlementTest(payload) {
-      const elements = { sixSeatStatus: {}, sixSeatMeta: {}, outcomeSummary: {} };
+      const elements = { sixSeatStatus: {}, sixSeatMeta: {} };
       const previous = Object.fromEntries(Object.keys(elements).map((key) => [key, dom[key]]));
       Object.assign(dom, elements);
       renderSixSeatSummary(payload, payload.items);
-      renderOutcomeSummary(payload);
       Object.assign(dom, previous);
       return elements;
     },
@@ -554,14 +553,29 @@ const settledSnapshot = { ...nextCloseSnapshot, historical: true, items: [settle
     complete_count: 7, hit_count: 0, sample_count: 7 },
 ] };
 const settledRow = state.tableRows([settledItem], settledSnapshot);
-assert.match(settledRow, /命中 实测 \+5\.00%/);
+assert.match(settledRow, /正式结算">\+5\.00%[\s\S]*data-result="hit">命中/);
 assert.doesNotMatch(settledRow, /≥5%|涨幅目标/);
 const pendingRow = state.tableRows([{ ...settledItem, tomorrow_outcome: "pending" }], settledSnapshot);
 assert.match(pendingRow, /待结算/);
 assert.doesNotMatch(pendingRow, /实测/);
 const settledView = sandbox.window.TraderDashboardTest.renderSettlementTest(settledSnapshot);
-assert.match(settledView.outcomeSummary.textContent, /已结算 2\/3 · 命中 1 · 命中率 50\.0%/);
-assert.doesNotMatch(settledView.outcomeSummary.textContent, /涨幅目标|≥|已结算 7\/7/);
+assert.doesNotMatch(settledRow, /命中率|已结算|推荐 T\+/);
+const dailySnapshot = { ...settledSnapshot, strategy: "d25", prediction_target: d25Target };
+const dailyItem = { ...targetItem, d25_outcome: "pending", performance: {
+  status: "incomplete", high_pct: 6, drawdown_pct: -2,
+  closes: [0, 6, null, 4, 5, 5].map((gain_pct, i) => ({
+    date: "2026-11-1" + i, price: gain_pct == null ? null : 100 + gain_pct, gain_pct,
+  })),
+} };
+assert.match(state.tableRows([dailyItem], dailySnapshot), /日线观察[\s\S]*行情数据不足/);
+assert.match(state.tableRows([dailyItem], { ...dailySnapshot, prediction_target: null }), /历史未结算/);
+assert.match(state.tableRows([{ ...dailyItem, performance: { closes: dailyItem.performance.closes.slice(0, 4) } }],
+  dailySnapshot), /等待交易日/);
+const finalDaily = { ...dailyItem, d25_outcome: "miss", d25_returns_pct: [2, -1, 0, 1], actual_return_pct: 0.5 };
+assert.match(state.tableRows([finalDaily], dailySnapshot), /\+2\.00%[\s\S]*-1\.00%[\s\S]*\+0\.50%[\s\S]*未命中/);
+const dailyDetail = state.drawer(finalDaily, dailySnapshot);
+assert.match(dailyDetail, /冻结排名[\s\S]*T\+5 结算[\s\S]*最大收盘回撤[\s\S]*累计涨幅/);
+assert.match(dailyDetail, /<path d="M[^"]+M[^"]+"/);
 assert.doesNotMatch(settledView.sixSeatMeta.textContent, /涨幅目标|≥/);
 const liveView = sandbox.window.TraderDashboardTest.renderSettlementTest({ ...nextCloseSnapshot, items: [targetItem] });
 assert.match(liveView.sixSeatMeta.textContent, /关注 1/);
@@ -825,7 +839,8 @@ assert.ok(switchingElements.tableHead.innerHTML.includes("<th>排名</th><th>状
 assert.strictEqual(switchingElements.longStockHeader.hidden, true);
 switchRenderer.renderMissingHistoricalDate("d25", "2026-10-13");
 assert.strictEqual((switchingElements.observationStageList.innerHTML.match(/class="observation-stage"/g) || []).length, 11);
-assert.ok(switchingElements.tableHead.innerHTML.includes("<th>排名</th><th>状态</th><th>股票</th>"));
+assert.ok(switchingElements.tableHead.innerHTML.includes("<th>排名</th><th>动作</th><th>股票</th>"));
+assert.ok(switchingElements.tableHead.innerHTML.includes("<th>T+5</th>"));
 const stageKeys = ["local_data", "static_filter", "dynamic_market", "dynamic_filter", "market_features",
   "model_filter", "local_score", "local_risk", "fixed_selection", "risk_review", "action_publish"];
 const outputs = [5289, 4000, 4000, 390, 380, 370, 370, 370, 6, 6, 6];
@@ -1805,7 +1820,8 @@ assert.strictEqual(
   "<tr><th>类别</th><th>股票</th><th>最新价</th><th>今日涨跌</th><th>自加选后</th><th>成交 / 换手</th><th>总市值</th><th>行情来源 / 时间</th></tr>",
 );
 assert.strictEqual(state.tableColumnCount({ strategy: "long", historical: false }), 8);
-assert.match(sandbox.window.TraderRender.historyTable().head, /<th>自加选后<\/th>/);
+assert.match(sandbox.window.TraderRender.historyTable("tomorrow").head, /次日涨幅.*结算结果.*冻结至今/);
+assert.match(sandbox.window.TraderRender.historyTable("d25").head, /T\+2.*T\+3.*T\+4.*T\+5.*四日平均/);
 assert.doesNotMatch(sandbox.window.TraderRender.historyTable().head, /锚点至今/);
 const getItem = {
   rank: 2, code: "600001", name: "证据股票", board: "main", industry: "测试行业",
