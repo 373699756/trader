@@ -106,6 +106,7 @@ class TomorrowProbabilityCapability:
             score_model_id=predictor.identity if self.target is not None else TOMORROW_CLOSE_GAIN_TARGET,
             score_contract_hash=predictor.identity,
             prediction_target=self.target,
+            eligible_input_codes=frozenset(codes),
         )
 
     def _predict_probabilities(

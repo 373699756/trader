@@ -34,6 +34,7 @@ SessionFactory = Callable[[], HttpTransport]
 COUNT_URL = "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.getHQNodeStockCount"
 QUOTE_URL = "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.getHQNodeData"
 _REQUEST_ATTEMPTS = 2
+_MAX_PAGE_SIZE = 100
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _SOURCE_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _SOURCE_CLOCK = re.compile(r"[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})?")
@@ -75,7 +76,7 @@ class SinaClient:
     ) -> None:
         self._timeout_seconds = options["timeout_seconds"]
         self._workers = max(1, options.get("workers", 5))
-        self._page_size = max(20, min(100, options.get("page_size", 80)))
+        self._page_size = max(20, min(_MAX_PAGE_SIZE, options.get("page_size", 80)))
         self._session_factory = options["session_factory"]
         self._worker_pool = options["worker_pool"]
         self._cancel_requested = options.get("cancel_requested", lambda: False)
@@ -106,6 +107,8 @@ class SinaClient:
             pool = InjectedExecutor(self._worker_pool)
             futures: dict[Future[object], int] = {}
             next_page = 1
+            possible_rows = 0
+            undated_rows = 0
             try:
                 while next_page <= page_count or futures:
                     while next_page <= page_count and len(futures) < self._workers:
@@ -126,7 +129,16 @@ class SinaClient:
                         payload = future.result()
                         if not isinstance(payload, list):
                             raise RuntimeError(f"sina page {page} was not a list")
-                        pages[page] = [item for item in payload if isinstance(item, dict)]
+                        page_rows: list[Mapping[str, object]] = [item for item in payload if isinstance(item, dict)]
+                        pages[page] = page_rows
+                        # A clock alone can never become dated by waiting for the last page.
+                        # Count even outstanding requests at the full provider page limit.
+                        undated = sum(_missing_source_date(row) for row in page_rows)
+                        undated_rows += undated
+                        possible_rows += len(page_rows) - undated
+                        remaining_pages = page_count - len(pages)
+                        if undated_rows and possible_rows + remaining_pages * _MAX_PAGE_SIZE < total:
+                            raise RuntimeError("sina_source_time_unknown")
             finally:
                 wait(futures)
         rows: list[Mapping[str, object]] = []
@@ -326,6 +338,14 @@ def _quote_from_row(row: Mapping[str, object], received_at: datetime) -> MarketQ
             is_st="ST" in name.upper() or "退" in name,
             is_suspended=price is None or price <= 0,
         )
+    )
+
+
+def _missing_source_date(row: Mapping[str, object]) -> bool:
+    stamp = row.get("ticktime")
+    return (
+        not row.get("day") and not row.get("date")
+        and isinstance(stamp, str) and _SOURCE_CLOCK.fullmatch(stamp.strip()) is not None
     )
 
 

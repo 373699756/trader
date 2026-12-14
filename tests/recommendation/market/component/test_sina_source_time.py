@@ -118,6 +118,25 @@ def test_sina_incomplete_timestamp_population_is_rejected_instead_of_returning_p
         _fetch([valid, unknown])
 
 
+def test_sina_stops_paging_when_even_full_remaining_pages_cannot_restore_dated_coverage():
+    session = FakeSession([b"201", [_row(ticktime="10:00:00")] * 80])
+    client = SinaClient(worker_pool=None, workers=1, timeout_seconds=2, session_factory=lambda: session)
+    with pytest.raises(RuntimeError, match="sina_source_time_unknown"):
+        client.fetch_market(_RECEIVED)
+    assert len(session.calls) == 2
+
+
+def test_sina_keeps_paging_when_remaining_capacity_can_still_cover_the_population():
+    dated = [
+        _row(symbol=f"sh{600000 + index}", ticktime="2026-07-16T10:00:00")
+        for index in range(200)
+    ]
+    session = FakeSession([b"200", [_row(ticktime="10:00:00")] * 80, dated[:100], dated[100:]])
+    client = SinaClient(worker_pool=None, workers=1, timeout_seconds=2, session_factory=lambda: session)
+    assert len(client.fetch_market(_RECEIVED)) == 200
+    assert len(session.calls) == 4
+
+
 def test_sina_fractional_source_seconds_are_preserved():
     quote = _fetch([_row(ticktime="2026-07-16T10:00:00.125000+08:00")])[0]
     assert quote.source_time == datetime(2026, 7, 16, 10, tzinfo=_SHANGHAI) + timedelta(microseconds=125000)

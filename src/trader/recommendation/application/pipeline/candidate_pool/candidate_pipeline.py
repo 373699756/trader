@@ -34,9 +34,8 @@ from trader.recommendation.domain.market.history_alignment import HISTORY_INPUT_
 from trader.recommendation.domain.market.models import FeatureSnapshot
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.selection.scored_selection import (
-    BuildScoredCandidateReferences,
     FilteredCandidateInputs,
-    RankFilteredCandidates,
+    PlanQuoteRefresh,
     ScoredCandidatePlan,
     SelectedCandidateInput,
 )
@@ -96,7 +95,7 @@ def ExecuteCandidatePipeline(
         filtered[strategy] = MeasuredOutput(qualified.output, started, monotonic)
         qualifications[strategy] = qualified.qualifications
         started = monotonic()
-        plan = RankFilteredCandidates(BuildScoredCandidateReferences(qualified.qualifications))
+        plan = PlanQuoteRefresh(qualified.qualifications)
         plans[strategy] = plan
         candidates[strategy] = MeasuredOutput(
             SelectCandidateOutput(filtered[strategy], plan, context.evaluated_at),

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from trader.recommendation.domain.market.factors import BandScore, Clamp, PercentileReference
@@ -36,6 +36,13 @@ _LOCAL_COMPONENT_INPUTS: Mapping[Strategy, Mapping[str, tuple[str, ...]]] = {
     },
 }
 
+_RELIABILITY_FIELDS = tuple(dict.fromkeys(
+    name
+    for component_fields in _LOCAL_COMPONENT_INPUTS.values()
+    for names in component_fields.values()
+    for name in names
+))
+
 _NORMALIZED_FIELDS: Mapping[str, tuple[str, bool]] = {
     "amount_median_20d": ("amount_percentile_20d", False),
     "speed": ("speed_percentile", False),
@@ -52,7 +59,12 @@ def NormalizeScoringFeatures(
     features: Sequence[FeatureSnapshot],
     reference_values: Mapping[str, Sequence[float]],
     data_version: str,
+    *,
+    project: Callable[
+        [FeatureSnapshot, Mapping[str, float | None], Mapping[str, CrossSectionStats]], FeatureSnapshot
+    ] | None = None,
 ) -> tuple[tuple[FeatureSnapshot, ...], Mapping[str, CrossSectionStats]]:
+    """Let board projection build the final immutable snapshot in the normalization pass."""
     raw_by_name: dict[str, dict[str, float | None]] = {
         name: {item.quote.code: _raw_field(item, name) for item in features} for name in _NORMALIZED_FIELDS
     }
@@ -86,7 +98,9 @@ def NormalizeScoringFeatures(
                 "flow_confirmation_score": _flow_confirmation(item, amount_shock),
             }
         )
-        normalized.append(replace(item, values=values, normalization=stats))
+        normalized.append(
+            project(item, values, stats) if project is not None else replace(item, values=values, normalization=stats)
+        )
     return tuple(normalized), stats
 
 
@@ -195,15 +209,8 @@ def SupportedWeight(
 
 
 def CalculateBaseReliability(values: Mapping[str, float | None]) -> float:
-    fields = tuple(
-        name
-        for component_fields in _LOCAL_COMPONENT_INPUTS.values()
-        for names in component_fields.values()
-        for name in names
-    )
-    unique = tuple(dict.fromkeys(fields))
-    known = sum(_finite_value(values.get(name)) for name in unique)
-    return 1.0 if not unique else known / len(unique)
+    known = sum(_finite_value(values.get(name)) for name in _RELIABILITY_FIELDS)
+    return known / len(_RELIABILITY_FIELDS)
 
 
 @dataclass(frozen=True)

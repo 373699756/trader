@@ -44,6 +44,7 @@ from trader.recommendation.application.pipeline.risk_review.deepseek_evidence_ga
 from trader.recommendation.application.pipeline.stage_output import MeasuredOutput, PipelineStageOutput, StageOutput
 from trader.recommendation.application.ports.loaded_profile import (
     ModelDiagnostics,
+    ModelScoreBatch,
     TomorrowProbability,
     ModelScoringContext,
     ModelScoringPort,
@@ -264,7 +265,13 @@ def BuildScoredLocal(
             strategy=native_input.strategy,
             max_age_seconds=native_input.preselect_max_age_seconds,
         )
-    scoring_input = replace(native_input, candidate_features=quality_batch.output.records)
+    quality_codes = frozenset(item.quote.code for item in quality_batch.output.records)
+    if len(quality_codes) != len(quality_batch.output.records):
+        raise ValueError("scored native candidate feature codes must be unique")
+    # QualityScoringBatch has verified membership. Select the normalized native
+    # records in quality order without revalidating every market timestamp.
+    by_code = {item.quote.code: item for item in native_input.candidate_features}
+    scoring_features = tuple(by_code[item.quote.code] for item in quality_batch.output.records)
     started = runtime.monotonic()
     strategy = native_input.strategy
     freeze_policy = BuildScoredFreezePolicy(policy, strategy, phase=native_input.phase)
@@ -282,7 +289,7 @@ def BuildScoredLocal(
     )
     prediction_inputs = (
         _model_eligible_features(
-            scoring_input.candidate_features,
+            scoring_features,
             policy,
             evaluated_at=native_input.evaluated_at,
             max_age_seconds=native_input.score_max_age_seconds,
@@ -341,15 +348,10 @@ def BuildScoredLocal(
     if target is not None and (model_batch is None or model_batch.prediction_target != target):
         raise ValueError(f"{strategy.value}_prediction_target_unavailable")
     profile_history_qualified_codes = (
-        frozenset(
-            feature.quote.code
-            for feature in quality_batch.output.records
-            if model_scoring is not None and model_scoring.is_input_eligible(strategy, feature)
-        )
+        _qualified_input_codes(model_scoring, strategy, quality_batch.output.records, model_batch)
         if model_scoring is not None and uses_model
         else None
     )
-    quality_codes = frozenset(item.quote.code for item in quality_batch.output.records)
     missing_model_codes = frozenset(
         feature.quote.code
         for feature in quality_batch.output.records
@@ -597,6 +599,23 @@ def _local_score_stage(
         started,
         monotonic,
         operation_durations=operation_durations,
+    )
+
+
+def _qualified_input_codes(
+    scoring: ModelScoringPort,
+    strategy: Strategy,
+    candidates: tuple[FeatureSnapshot, ...],
+    batch: ModelScoreBatch | None,
+) -> frozenset[str]:
+    if batch is None or batch.eligible_input_codes is None:
+        return frozenset(item.quote.code for item in candidates if scoring.is_input_eligible(strategy, item))
+    # The hard filter can exclude otherwise valid inputs from prediction.
+    # Check those separately for history coverage, without rebuilding vectors.
+    submitted = batch.eligible_input_codes.union(batch.missing_codes)
+    return batch.eligible_input_codes.union(
+        item.quote.code for item in candidates
+        if item.quote.code not in submitted and scoring.is_input_eligible(strategy, item)
     )
 
 

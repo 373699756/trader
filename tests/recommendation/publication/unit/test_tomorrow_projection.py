@@ -116,6 +116,14 @@ def test_quality_batch_membership_is_linear_and_checks_complete_values(applicati
     changed = replace(features[0], values={**features[0].values, "ma5": 12345.0})
     with pytest.raises(ValueError, match="must belong"):
         QualityScoringBatch(quality, replace(native, candidate_features=(changed, *features[1:])))
+    duplicate = replace(quality, records=(features[1], *features[1:]))
+    with pytest.raises(ValueError, match="candidate feature codes must be unique"):
+        BuildScoredLocal(
+            native,
+            policy,
+            sequence=1,
+            runtime=ScoredProjectionInputs(quality_batch=QualityScoringBatch(duplicate, native)),
+        )
 
 
 def test_fourteenth_stage_cannot_select_beyond_the_global_score_six(application_feature_factory) -> None:

@@ -131,6 +131,9 @@ class ModelScoreBatch:
     production_authority: bool = True
     rank_population_version: str | None = None
     prediction_target: PredictionTarget | None = None
+    # A valid input may still yield an unusable probability. Only the scorer
+    # that prepared the actual candidate vectors can report this distinction.
+    eligible_input_codes: frozenset[str] | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         diagnostics = dict(self.diagnostics)
@@ -147,6 +150,11 @@ class ModelScoreBatch:
             or any(isinstance(item, TomorrowProbability) != forecasts_probability for item in diagnostics.values())
         ):
             raise ValueError("model score batch identity is invalid")
+        if self.eligible_input_codes is not None:
+            eligible = frozenset(self.eligible_input_codes)
+            if not diagnostics.keys() <= eligible <= diagnostics.keys() | set(self.missing_codes):
+                raise ValueError("model input eligibility does not match the scored batch")
+            object.__setattr__(self, "eligible_input_codes", eligible)
         object.__setattr__(self, "diagnostics", MappingProxyType(diagnostics))
 
 

@@ -408,7 +408,9 @@ class ProductionModelScoringService:
         )
         requested_codes.difference_update(missing_codes)
         if self._plan.sequence_eligible is not None:
-            input_missing = {code for code in requested_codes if not self.is_input_eligible(population[code])}
+            # The sequence gate ran before row preparation. Keep all residual
+            # peers but reject requests that never entered that population.
+            input_missing = requested_codes.difference(row.code for row in rows)
             missing_codes = tuple(sorted(set(missing_codes) | input_missing))
             requested_codes.difference_update(input_missing)
         codes = tuple(row.code for row in rows)
@@ -515,7 +517,8 @@ class ProductionModelScoringService:
         inputs = tuple(inputs_by_row)
         self._record_stage("model_input_vectors", vector_started)
         deadline.require_time("after_model_input_vectors")
-        predictions = previous.predictions if previous is not None and inputs == previous.inputs else None
+        matching = previous if previous is not None and inputs == previous.inputs else None
+        predictions = matching.predictions if matching is not None else None
         if not inputs:
             predictions = ()
         elif predictions is None:
@@ -567,18 +570,14 @@ class ProductionModelScoringService:
             deadline.require_time("completed_after_batch_prediction_deadline")
         if tuple(item.code for item in predictions) != tuple(item.code for item in inputs):
             raise ValueError(f"{self._strategy.value} production model returned a mismatched prediction batch")
-        if (
-            previous is not None
-            and inputs == previous.inputs
-            and missing_codes == previous.missing_codes
-        ):
+        if matching is not None and missing_codes == matching.missing_codes:
             self._cache_hit_count += 1
             self._publish_computation_status(
                 candidate_count=len(features),
                 computed_groups=computed_groups,
                 deadline=deadline,
             )
-            return previous.batch
+            return matching.batch
         deadline.require_time("before_score_projection")
         batch = _score_predictions(
             self.model_version,
@@ -694,6 +693,10 @@ def _score_predictions(
         score_scale=score_scale,
         production_authority=production_authority,
         prediction_target=prediction_target,
+        eligible_input_codes=(
+            frozenset(item.code for item in predictions)
+            if prediction_target is not None and prediction_target.strategy is Strategy.D25 else None
+        ),
         score_model_id=model_version.split(":", 1)[0],
         score_contract_hash=hashlib.sha256(repr((score_scale, model_version)).encode()).hexdigest(),
         rank_population_version="model-prediction-population:"

@@ -503,9 +503,21 @@ def BuildScoredCandidateReferences(
     source: FilteredCandidateInputs, *, for_ranking_only: bool = False,
 ) -> ScoredCandidateReferences:
     """Build full board references. Directed ranking alone only needs their distributions."""
+    return _board_references(
+        source,
+        _qualified_board_features(source.population),
+        include_population_features=not for_ranking_only or source.request.candidate_features is None,
+    )
+
+
+def _board_references(
+    source: FilteredCandidateInputs,
+    population_by_board: Mapping[Board, Sequence[FeatureSnapshot]],
+    *,
+    include_population_features: bool,
+) -> ScoredCandidateReferences:
     request = source.request
     cross_sections: list[BoardCrossSection] = []
-    population_by_board = _qualified_board_features(source.population)
     for board in _SUPPORTED_BOARDS:
         population = population_by_board[board]
         if not population:
@@ -522,7 +534,7 @@ def BuildScoredCandidateReferences(
                 fallback=fallback.cross_section if fallback is not None else None,
                 fallback_age_sessions=fallback.age_sessions if fallback is not None else None,
             ),
-            include_population_features=not for_ranking_only or request.candidate_features is None,
+            include_population_features=include_population_features,
         )
         cross_sections.append(cross_section)
     return ScoredCandidateReferences(source, tuple(cross_sections))
@@ -536,6 +548,30 @@ def _qualified_board_features(filtered: _FilteredFeatures) -> dict[Board, list[F
     return by_board
 
 
+def PlanQuoteRefresh(source: FilteredCandidateInputs) -> ScoredCandidatePlan:
+    """Select the full directed quote universe before scoring the refreshed inputs."""
+    request = source.request
+    if request.phase != "candidate_discovery" or request.candidate_features is not None:
+        raise ValueError("quote refresh requires a discovery population")
+    population = _qualified_board_features(source.population)
+    references = _board_references(source, population, include_population_features=False)
+    evaluations = dict(source.population.evaluations)
+    reserves: dict[Board, tuple[str, ...]] = {}
+    # Board weights and reliability affect scoring, never eligibility for a fresh quote.
+    # Keep the complete reference identity and audit every skipped input.
+    for section in references.cross_sections:
+        codes: list[str] = []
+        for feature in population[section.board]:
+            code = feature.quote.code
+            reason = _score_input_skip_reason(feature, request)
+            if reason is None:
+                codes.append(code)
+            else:
+                evaluations[code] = replace(evaluations[code], selection_skip_reason=reason)
+        reserves[section.board] = tuple(sorted(codes))
+    return _candidate_plan(references, evaluations, reserves)
+
+
 def RankFilteredCandidates(references: ScoredCandidateReferences) -> ScoredCandidatePlan:
     """Project board policy and rank using the bound complete-population references."""
     source = references.source
@@ -546,14 +582,12 @@ def RankFilteredCandidates(references: ScoredCandidateReferences) -> ScoredCandi
     candidate_evaluations = candidate_filtered.evaluations
     evaluations = dict(population_evaluations)
     evaluations.update(candidate_evaluations)
-    population_versions: dict[Board, str] = {}
     reserves: dict[Board, tuple[str, ...]] = {}
     candidates_by_board = (
         _qualified_board_features(candidate_filtered) if request.candidate_features is not None else None
     )
     for cross_section in references.cross_sections:
         board = cross_section.board
-        population_versions[board] = cross_section.population.population_version
         policy = request.policy.board_policies[board]
         enriched = (
             ApplyBoardPolicy(cross_section, request.policy.strategy, policy)
@@ -567,6 +601,20 @@ def RankFilteredCandidates(references: ScoredCandidateReferences) -> ScoredCandi
             evaluations,
         )
 
+    return _candidate_plan(references, evaluations, reserves)
+
+
+def _candidate_plan(
+    references: ScoredCandidateReferences,
+    evaluations: Mapping[str, ScoredStockEvaluation],
+    reserves: Mapping[Board, tuple[str, ...]],
+) -> ScoredCandidatePlan:
+    request = references.source.request
+    population_filtered = references.source.population
+    candidate_filtered = references.source.candidates
+    population_evaluations = population_filtered.evaluations
+    candidate_evaluations = candidate_filtered.evaluations
+    population_versions = {item.board: item.population.population_version for item in references.cross_sections}
     if request.candidate_features is None:
         assert request.population_evaluated_at is not None
         assert request.population_max_age_seconds is not None
@@ -882,6 +930,7 @@ __all__ = [
     "PreselectionReplayFeature",
     "ScoredCandidateReferences",
     "BuildScoredCandidateReferences",
+    "PlanQuoteRefresh",
     "RankFilteredCandidates",
     "ScoredSelectionPolicy",
     "ScoredSelectionRequest",

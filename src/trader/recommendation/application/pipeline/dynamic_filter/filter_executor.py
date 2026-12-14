@@ -23,6 +23,7 @@ from trader.recommendation.domain.selection.scored_selection import (
     BoardCrossSectionFallback,
     FilterCandidateInputs,
     FilteredCandidateInputs,
+    PlanQuoteRefresh,
     PlanScoredCandidates,
     ScoredCandidatePlan,
     ScoredSelectionPolicy,
@@ -180,7 +181,10 @@ def PlanScoredFeatureCandidates(
 ) -> ScoredCandidatePlan:
     """Build the strategy-owned eligible reserve before any board cap is applied."""
 
-    return PlanScoredCandidates(_selection_request(features, policy, options, identity))
+    request = _selection_request(features, policy, options, identity)
+    if request.phase == "candidate_discovery" and request.candidate_features is None:
+        return PlanQuoteRefresh(FilterCandidateInputs(request))
+    return PlanScoredCandidates(request)
 
 
 def FilterFeatureCandidates(

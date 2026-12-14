@@ -51,6 +51,13 @@ def test_production_score_deducts_missing_weight_even_after_neutral_fill(applica
     assert original.components["quality_penalty"] == 0.0
     assert scored.components["quality_penalty"] == pytest.approx(expected_penalty)
     assert scored.base_score == pytest.approx(50.0 - expected_penalty)
+    # Keep the policy identity fixed while changing the actual penalty weights.
+    weights = dict(policy.local_weights)
+    weights[component] *= 0.5
+    weights["entry_quality"] += weights[component]
+    reweighted = ScoreBoardStrategy(incomplete, replace(policy, local_weights=weights))
+    assert reweighted.components["quality_penalty"] == pytest.approx(expected_penalty * 0.5)
+    assert ScoreBoardStrategy(incomplete, policy) == scored
     final = FuseScore(
         FusionRequest(
             local=scored,
@@ -246,6 +253,8 @@ def test_fixed_board_population_keeps_scores_across_request_sizes_and_partitions
         requested = tuple(reversed(features[:size]))
         projected_rows = ProjectBoardPolicy(section, strategy, policy, requested)
         assert ProjectBoardPolicy(reference, strategy, policy, requested) == projected_rows
+        if size == len(features):
+            assert projected_rows == whole
         for projected in projected_rows:
             original = expected[projected.quote.code]
             assert projected.values == original.values

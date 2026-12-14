@@ -169,6 +169,23 @@ def test_d25_incomplete_model_output_closes_admission(application_feature_factor
     batch = _scoring(predictor).score(Strategy.D25, features)
     assert not batch.predictions and not batch.diagnostics
     assert batch.missing_codes == tuple(sorted(item.quote.code for item in features))
+    if profile != "v1":
+        assert batch.eligible_input_codes == frozenset(item.quote.code for item in features)
+
+
+def test_v5_d25_cached_eligibility_excludes_missing_sequences_and_uncovered_industries(application_feature_factory):
+    features = _features(application_feature_factory)
+    missing = replace(features[0], model_sequence=None)
+    uncovered = replace(features[-1], model_industry=replace(features[-1].model_industry, industry_id="capco:Z"))
+    candidates = (missing, *features[1:-1], uncovered)
+    scoring = _scoring(_D25Predictor("v5"))
+    batch = scoring.score(Strategy.D25, candidates)
+    assert batch.missing_codes == (missing.quote.code, uncovered.quote.code)
+    assert batch.eligible_input_codes == frozenset(item.quote.code for item in features[1:-1])
+    assert scoring.score(Strategy.D25, candidates) is batch
+    restored = scoring.score(Strategy.D25, features)
+    assert not restored.missing_codes
+    assert restored.eligible_input_codes == frozenset(item.quote.code for item in features)
 
 
 @pytest.mark.parametrize("profile", ("v1", "v2", "v3", "v5"))

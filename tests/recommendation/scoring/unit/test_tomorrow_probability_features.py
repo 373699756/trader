@@ -5,8 +5,14 @@ from math import prod
 import numpy as np
 import pytest
 
-from tests.helpers.recommendation.publication.tomorrow_projection import EVALUATED_AT
+from tests.helpers.recommendation.publication.tomorrow_projection import EVALUATED_AT, _native_input, _verified_feature
+from tests.helpers.recommendation.runtime.input_runtime import PolicyFixture
 from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
+from trader.recommendation.application.pipeline.final_selection.freeze_projection import (
+    BuildScoredLocal,
+    ScoredProjectionInputs,
+)
+from trader.recommendation.application.pipeline.local_score.model_router import ModelScoringRouter
 from trader.recommendation.application.pipeline.local_score.tomorrow_probability import (
     BuildQuoteFeatures,
     TomorrowProbabilityCapability,
@@ -64,6 +70,7 @@ def test_v1_tomorrow_omits_only_invalid_probabilities(application_feature_factor
     target = PredictionTarget(Strategy.TOMORROW, 500)
     batch = TomorrowProbabilityCapability(V1_TOMORROW_PLAN, predictor, target).score(features)
     assert batch.missing_codes == ("600001",)
+    assert batch.eligible_input_codes == frozenset({"600000", "600001", "600002"})
     assert tuple((item.code, item.probability) for item in batch.predictions) == (("600000", 0.0), ("600002", 1.0))
     assert tuple(batch.diagnostics) == ("600000", "600002")
 
@@ -159,6 +166,38 @@ def test_v5_tomorrow_standardizes_the_same_row_as_training(application_feature_f
         assert loaded.predict_probability((*base, *sequence.values)) != 0.5
         result = TomorrowProbabilityCapability(V5_TOMORROW_PLAN, loaded, target).score((feature,))
     assert result.predictions[0].probability == 0.5
+
+
+def test_v5_projection_reuses_input_eligibility_and_checks_unsubmitted_candidates(application_feature_factory):
+    base = _verified_feature(application_feature_factory("600001", EVALUATED_AT))
+    dates = tuple(EVALUATED_AT.date() - timedelta(days=61 - index) for index in range(61))
+    sequence = ModelPriceVolumeSequence("600001", dates, (0.1,) * 360, "published-history")
+    valid = replace(base, quote=replace(base.quote, volume=2_000_000.0), history_days=61, model_sequence=sequence)
+    missing = replace(valid, quote=replace(valid.quote, code="600002"), model_sequence=None)
+    suspended = replace(
+        valid,
+        quote=replace(valid.quote, code="600003", is_suspended=True),
+        model_sequence=replace(sequence, code="600003"),
+    )
+    built = []
+
+    def build(feature):
+        built.append(feature.quote.code)
+        return V5_TOMORROW_PLAN.build_features(feature)
+
+    capability = TomorrowProbabilityCapability(
+        replace(V5_TOMORROW_PLAN, build_features=build), _RecordingPredictor(), PredictionTarget(Strategy.TOMORROW, 500),
+    )
+    scoring = ModelScoringRouter("v5", {Strategy.TOMORROW: capability})
+    projection = BuildScoredLocal(
+        _native_input((valid, missing, suspended)),
+        PolicyFixture(),
+        sequence=1,
+        runtime=ScoredProjectionInputs(model_scoring=scoring),
+    )
+    assert sorted(built) == ["600001", "600002", "600003"]
+    assert projection.input_quality.history_covered_count == 2
+    assert tuple(code for code, _ in projection.model_diagnostics) == ("600001",)
 
 
 def test_v5_tomorrow_keeps_incomplete_or_wrong_session_sequences_unready(application_feature_factory):

@@ -6,6 +6,7 @@ import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from functools import lru_cache
 from types import MappingProxyType
 from typing import Literal
 
@@ -227,19 +228,23 @@ def _project_board_features(
     population: BoardPopulation,
     reference_values: Mapping[str, Sequence[float]],
     request: BoardCrossSectionRequest,
+    *,
+    policy: BoardStrategyPolicy | None = None,
 ) -> tuple[tuple[FeatureSnapshot, ...], Mapping[str, CrossSectionStats]]:
-    normalized, normalization = NormalizeScoringFeatures(ordered, reference_values, population.population_version)
-    enriched: list[FeatureSnapshot] = []
-    for item in normalized:
-        values = dict(item.values)
-        reliability = CalculateBaseReliability(values)
-        if population.status in {"stale", "insufficient"}:
-            reliability = min(reliability, 0.84)
-        group_id, group_source, group_version = (request.competition_groups or {}).get(
-            item.quote.code,
-            BuildDefaultCompetitionGroup(item),
-        )
-        missing_fields = tuple(sorted(name for name in values if IsValueMissing(values.get(name))))
+    def project(
+        item: FeatureSnapshot,
+        values: Mapping[str, float | None],
+        normalization: Mapping[str, CrossSectionStats],
+    ) -> FeatureSnapshot:
+        if policy is None:
+            supported = item.board_supported_weight
+            reliability = CalculateBaseReliability(values)
+        else:
+            supported = _supported_weight(item, values, policy, request.phase)
+            reliability = supported
+        group = request.competition_groups.get(item.quote.code) if request.competition_groups else None
+        group_id, group_source, group_version = group if group is not None else BuildDefaultCompetitionGroup(item)
+        missing_fields = tuple(sorted(name for name, value in values.items() if IsValueMissing(value)))
         missing_reasons = {
             name: (
                 "board cross-section sample is insufficient"
@@ -248,27 +253,48 @@ def _project_board_features(
             )
             for name in missing_fields
         }
-        enriched.append(
-            replace(
-                item,
-                values=values,
-                missing_fields=tuple(sorted(set(item.missing_fields).union(missing_fields))),
-                missing_reasons={**dict(item.missing_reasons), **missing_reasons},
-                board_data_reliability=reliability,
-                board_population=population,
-                merge_epoch=request.merge_epoch,
-                competition_group_id=group_id,
-                competition_group_source=group_source,
-                competition_group_version=group_version,
-                liquidity_bucket=ClassifyLiquidityBucket(
-                    item.optional_value("amount_median_20d"),
-                    population.liquidity_p50,
-                    population.liquidity_p80,
-                ),
-                parameter_status=population.status,
-            )
+        return replace(
+            item,
+            values=values,
+            normalization=normalization,
+            missing_fields=tuple(sorted(set(item.missing_fields).union(missing_fields))),
+            missing_reasons={**item.missing_reasons, **missing_reasons},
+            board_data_reliability=_cap_reliability(reliability, population.status),
+            board_supported_weight=supported,
+            board_policy_id=policy.policy_id if policy is not None else item.board_policy_id,
+            board_policy_version=policy.version if policy is not None else item.board_policy_version,
+            board_population=population,
+            merge_epoch=request.merge_epoch,
+            competition_group_id=group_id,
+            competition_group_source=group_source,
+            competition_group_version=group_version,
+            liquidity_bucket=ClassifyLiquidityBucket(
+                item.optional_value("amount_median_20d"),
+                population.liquidity_p50,
+                population.liquidity_p80,
+            ),
+            parameter_status=population.status,
         )
-    return tuple(enriched), normalization
+
+    return NormalizeScoringFeatures(ordered, reference_values, population.population_version, project=project)
+
+
+def _cap_reliability(reliability: float, status: str) -> float:
+    return min(reliability, 0.84) if status in {"stale", "insufficient"} else reliability
+
+
+def _supported_weight(
+    item: FeatureSnapshot,
+    values: Mapping[str, float | None],
+    policy: BoardStrategyPolicy,
+    phase: str,
+) -> float:
+    return SupportedWeight(
+        policy.strategy,
+        _strategy_scoring_values(item, policy.strategy, values),
+        policy.local_weights,
+        phase=phase,
+    )
 
 
 def ApplyBoardPolicy(
@@ -280,19 +306,11 @@ def ApplyBoardPolicy(
         raise ValueError("board policy does not match cross-section")
     result: list[FeatureSnapshot] = []
     for item in cross_section.features:
-        supported = SupportedWeight(
-            strategy,
-            _strategy_scoring_values(item, strategy),
-            policy.local_weights,
-            phase=cross_section.phase,
-        )
-        reliability = supported
-        if item.parameter_status in {"stale", "insufficient"}:
-            reliability = min(reliability, 0.84)
+        supported = _supported_weight(item, item.values, policy, cross_section.phase)
         result.append(
             replace(
                 item,
-                board_data_reliability=reliability,
+                board_data_reliability=_cap_reliability(supported, item.parameter_status),
                 board_supported_weight=supported,
                 board_policy_id=policy.policy_id,
                 board_policy_version=policy.version,
@@ -321,8 +339,14 @@ def ProjectBoardPolicy(
         data_version=cross_section.data_version,
 
     )
-    enriched, _ = _project_board_features(ordered, cross_section.population, cross_section.reference_values, request)
-    return ApplyBoardPolicy(replace(cross_section, features=enriched), strategy, policy)
+    enriched, _ = _project_board_features(
+        ordered,
+        cross_section.population,
+        cross_section.reference_values,
+        request,
+        policy=policy,
+    )
+    return enriched
 
 
 def EnrichBoardFeatures(
@@ -338,10 +362,19 @@ def EnrichBoardFeatures(
     return ApplyBoardPolicy(cross_section, strategy, policy)
 
 
+@lru_cache(maxsize=32)
+def _missing_value_policy(penalties: tuple[tuple[str, float], ...]) -> MissingValuePolicy:
+    """Reuse only identical ordered field penalties, never a stock's missing-value assessment."""
+    return MissingValuePolicy(tuple(
+        MissingFieldRule(field, MissingSeverity.GENERAL, Decimal(str(penalty)), False)
+        for field, penalty in penalties
+    ))
+
+
 def ScoreBoardStrategy(snapshot: FeatureSnapshot, policy: BoardStrategyPolicy) -> LocalScoreResult:
     if snapshot.quote.board is not policy.board:
         raise ValueError("board score policy does not match snapshot board")
-    values = _strategy_scoring_values(snapshot, policy.strategy)
+    values = _strategy_scoring_values(snapshot, policy.strategy, snapshot.values)
     if values is not snapshot.values:
         filled = {
             name for name in ("quality_score", "value_score", "growth_score") if values[name] is not None
@@ -423,15 +456,15 @@ def ScoreBoardStrategy(snapshot: FeatureSnapshot, policy: BoardStrategyPolicy) -
     else:
         raise ValueError("long has no board score")
     result = Compose(components, policy.local_weights)
-    rules = tuple(
-        MissingFieldRule(field, MissingSeverity.GENERAL, Decimal(str(weight * inner_weight * 50.0)), False)
+    penalties = tuple(
+        (field, weight * inner_weight * 50.0)
         for component, weight in policy.local_weights.items()
         if component != "market_state"
         for field, inner_weight in (
             ((component, 1.0),) if component == "entry_quality" else policy.local_component_weights[component].items()
         )
     )
-    quality = AssessMissingValues(snapshot, MissingValuePolicy(rules))
+    quality = AssessMissingValues(snapshot, _missing_value_policy(penalties))
     penalty = float(quality.quality_penalty)
     financial_weights = policy.local_component_weights.get("quality_value", {})
     financial_contribution = sum(
@@ -457,12 +490,14 @@ def ScoreBoardStrategy(snapshot: FeatureSnapshot, policy: BoardStrategyPolicy) -
     )
 
 
-def _strategy_scoring_values(snapshot: FeatureSnapshot, strategy: Strategy) -> Mapping[str, float | None]:
+def _strategy_scoring_values(
+    snapshot: FeatureSnapshot, strategy: Strategy, values: Mapping[str, float | None]
+) -> Mapping[str, float | None]:
     scores = VisibleD25FinancialScores(snapshot) if strategy is Strategy.D25 else None
     if scores is None:
-        return snapshot.values
+        return values
     return {
-        **snapshot.values,
+        **values,
         "quality_score": scores.quality,
         "value_score": scores.value,
         "growth_score": scores.growth,

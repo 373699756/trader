@@ -5,6 +5,9 @@ from trader.recommendation.application.pipeline.candidate_pool.candidate_builder
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.selection.scored_selection import (
+    BuildScoredCandidateReferences,
+    PlanQuoteRefresh,
+    RankFilteredCandidates,
     ScoredCandidatePlan,
     ScoredCandidateStageCounts,
 )
@@ -110,6 +113,37 @@ def test_discovery_processing_time_cannot_repair_an_invalid_arrival(
         assert {item.code for item in plan.evaluations[0].filter_reasons} == {reason}
 
 
+@pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
+def test_quote_refresh_keeps_board_order_and_reasons_before_directed_scoring(application_feature_factory, strategy):
+    features = tuple(
+        application_feature_factory(code, NOW)
+        for code in ("600004", "600002", "600001", "600003", "600005")
+    )
+    features = (*features[:-1], replace(features[-1], history_days=1))
+    qualified = FilterFeatureCandidates(
+        features,
+        BuildRecommendationPolicy(StrategySettingsFixture()),
+        ScoredSelectionOptions(
+            NOW,
+            30.0,
+            phase="candidate_discovery",
+            strategy=strategy,
+            population_quote_freshness_basis=QuoteFreshnessBasis.RECEIPT,
+            model_input_eligible_codes=frozenset({"600001", "600003", "600004", "600005"}),
+        ),
+        ScoredSelectionIdentity(NOW.date(), "market", "market"),
+    )
+    ranked = RankFilteredCandidates(BuildScoredCandidateReferences(qualified))
+    refresh = PlanQuoteRefresh(qualified)
+    assert refresh.qualified_codes() == ranked.qualified_codes() == ("600001", "600003", "600004")
+    assert refresh.population_versions == ranked.population_versions
+    assert refresh.stage_counts == ranked.stage_counts
+    assert [(row.code, row.selection_skip_reason) for row in refresh.evaluations] == [
+        (row.code, row.selection_skip_reason) for row in ranked.evaluations
+    ]
+    assert all(row.features is qualified.population.evaluations[row.code].features for row in refresh.evaluations)
+
+
 def test_final_filter_keeps_completion_freshness_and_cannot_select_receipt_basis(application_feature_factory) -> None:
     feature = application_feature_factory("600001", NOW)
     completed_at = NOW + timedelta(seconds=45)
@@ -120,6 +154,8 @@ def test_final_filter_keeps_completion_freshness_and_cannot_select_receipt_basis
     filtered = FilterFeatureCandidates((feature,), policy, options, identity)
 
     assert filtered.population.input_ready_count == 0
+    with pytest.raises(ValueError, match="discovery population"):
+        PlanQuoteRefresh(filtered)
     assert {reason.code for reason in filtered.population.evaluations[feature.quote.code].filter_reasons} == {
         "stale_quote"
     }
