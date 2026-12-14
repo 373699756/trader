@@ -9,6 +9,45 @@ from trader.training.infra.tcn.settings import TcnArchitecture
 pytestmark = pytest.mark.skipif(find_spec("torch") is None, reason="V5 requires the optional CPU tensor dependency")
 
 
+def test_tomorrow_fit_probe_isolates_overlapping_windows_and_restores_torch(monkeypatch, capsys):
+    import json
+    import os
+    import sys
+
+    import torch
+
+    from scripts.training.models import v5_training
+    from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
+
+    checkout = v5_training.TOOL_ROOT
+    settings = LoadTomorrowFitSettings(checkout, "v5")
+    available = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    if available < settings.parameters.compute_threads:
+        pytest.skip("insufficient CPUs for configured Tomorrow V5 training")
+    monkeypatch.setattr(sys, "argv", ["v5", "--tomorrow-fit-checkout", str(checkout)])
+    threads, rng = torch.get_num_threads(), torch.get_rng_state()
+    assert v5_training.Main() == 0
+    assert torch.get_num_threads() == threads and torch.equal(torch.get_rng_state(), rng)
+    summary = json.loads(capsys.readouterr().out)["summary"]
+    assert summary["history_reads"] == 0 and not summary["production_authority"]
+    assert summary["epochs"] == 10 and summary["observed_rows_per_fit"] == 11 * settings.fit_dates
+    assert summary["fitting_hash"] == settings.fitting_identity
+    for field in ("model_sha256", "scores_sha256"):
+        assert len(summary["model_fit"][field]) == len(summary["final_model_refit"][field]) == 64
+        assert summary["model_fit"][field] != summary["final_model_refit"][field]
+
+
+def test_tomorrow_fit_probe_rejects_wrong_checkout_without_loading_its_configuration(monkeypatch, capsys):
+    import json
+    import sys
+
+    from scripts.training.models import v5_training
+
+    monkeypatch.setattr(sys, "argv", ["v5", "--tomorrow-fit-checkout", str(v5_training.TOOL_ROOT.parent)])
+    assert v5_training.Main() == 1
+    assert json.loads(capsys.readouterr().out) == {"status": "failed", "summary": {"failure": "ValueError"}}
+
+
 @pytest.mark.parametrize("batch,auxiliary", ((1, 5), (17, 5), (1, 6), (17, 6), (256, 6)))
 @pytest.mark.parametrize("training", (False, True), ids=("inference", "dropout"))
 def test_float64_network_matches_reference_outputs_input_and_parameter_gradients(batch, auxiliary, training):

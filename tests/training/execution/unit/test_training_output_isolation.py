@@ -184,6 +184,33 @@ def test_sample_worker_separates_tomorrow_prefix_from_the_signal_window(tmp_path
     assert measured["prefix_seconds"] + measured["window_seconds"] == pytest.approx(measured["seconds"])
 
 
+@pytest.mark.parametrize(("size", "industries", "expected"), ((3, 3, 11), (5, 2, 8)))
+def test_industry_append_probe_checks_non_null_labels_and_refuses_reused_output(
+    tmp_path, monkeypatch, capsys, size, industries, expected,
+):
+    root = tmp_path / "statistics"
+    args = [
+        "samples", "--checkout", str(sample_comparison_worker.TOOL_ROOT),
+        "--size", str(size), "--sessions", "2", "--medium", "ssd",
+    ]
+    monkeypatch.setattr(sys, "argv", [*args, "--root", str(root), "--statistics-industries", str(industries)])
+    assert sample_comparison_worker.Main() == 0
+    report = json.loads(capsys.readouterr().out)
+    # Missing labels suppress a statistic only when the entire group is unlabelled.
+    assert report["statistic_rows"] == expected
+    assert len(report["database_sha256"]) == 64 and not report["production_authority"]
+    with pytest.raises(FileExistsError):
+        sample_comparison_worker.Main()
+    invalid = tmp_path / "invalid"
+    monkeypatch.setattr(sys, "argv", [*args, "--root", str(invalid), "--statistics-industries", str(size + 1)])
+    with pytest.raises(ValueError, match="fixture_out_of_bounds"):
+        sample_comparison_worker.Main()
+    assert not invalid.exists()
+    monkeypatch.setattr(sys, "argv", [*args, "--root", "~/statistics", "--statistics-industries", "1"])
+    with pytest.raises(ValueError, match="absolute_output"):
+        sample_comparison_worker.Main()
+
+
 @pytest.mark.parametrize("existing_profiler", ("thread_hook", "cprofile"))
 def test_function_profile_rejects_existing_profiler_without_changing_it(tmp_path, existing_profiler):
     from cProfile import Profile

@@ -407,6 +407,81 @@ def _project_function_profile(profiler: Profile, checkout: Path) -> dict[str, ob
     }
 
 
+def _measure_industry_statistics(
+    checkout: Path, root: Path, size: int, sessions: int, industries: int, *,
+    medium: DiskKind, sqlite_policy: SQLiteIoPolicy,
+) -> dict[str, object]:
+    """Time daily D25 V2 appends separately from fixture creation, sealing and verification."""
+    from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
+    from trader.training.domain.training_dates import BuildTrainingDateSplit
+    from trader.training.infra import sample_index
+    from trader.training.infra.d25.contracts import StandardD25Profile
+    from trader.training.infra.implementation_identity import TrainingImplementationIdentity
+    from trader.training.infra.sample_schema import D25_HIT_COLUMN
+
+    RequireIndependentOutput(root, TOOL_ROOT)
+    RequireIndependentOutput(root, checkout)
+    if not root.is_absolute():
+        raise ValueError("sample_statistics_requires_absolute_output")
+    if Path(sample_index.__file__).resolve() != (checkout / "src/trader/training/infra/sample_index.py").resolve():
+        raise ValueError("training_sample_worker_wrong_checkout")
+    if not (1 <= industries <= min(size, 128) and size <= 6000 and 1 <= sessions <= 64):
+        raise ValueError("sample_statistics_fixture_out_of_bounds")
+    arguments = SampleArgumentsForCheckout(checkout, medium=medium)
+    calendar = tuple(date(2020, 1, 1) + timedelta(days=i) for i in range(2000))
+    split = BuildTrainingDateSplit(calendar, parent_manifest_hash="a" * 64)
+    names = StandardD25Profile("v2").heads[0].feature_manifest.names
+    stocks = tuple(
+        (str(600000 + stock), f"fixture-{stock % industries:03}", tuple((stock + i) / 1000 for i in range(len(names))))
+        for stock in range(size)
+    )
+    root.mkdir(parents=True, exist_ok=False)
+    path = root / "v2.sqlite3"
+    seconds = cpu_seconds = 0.0
+    with sample_index.SQLiteTrainingSampleIndex(path, names, sqlite_policy=sqlite_policy, **arguments) as index:
+        for offset, day in enumerate(split.model_fit_dates[:sessions]):
+            batch = tuple(
+                sample_index.TrainingSample(
+                    code, day, "main", industry, 1e7, features,
+                    None if (stock + offset) % 37 == 0 else (stock + offset) % 2,
+                )
+                for stock, (code, industry, features) in enumerate(stocks)
+            )
+            wall, cpu = time.perf_counter(), time.process_time()
+            index.add_final(batch)
+            seconds += time.perf_counter() - wall
+            cpu_seconds += time.process_time() - cpu
+        index.prepare_for_model_fitting(split)
+
+    with SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
+        groups = connection.run(
+            f"SELECT trade_date, industry, COUNT(*), COUNT({D25_HIT_COLUMN}) FROM samples GROUP BY trade_date, industry"
+        )
+        expected = [
+            (day, industry, target, count)
+            for day, industry, rows, labelled in groups
+            for target, count in (("rows", rows), (D25_HIT_COLUMN, labelled)) if count
+        ]
+        actual = connection.run(
+            "SELECT trade_date, industry, target, sample_count FROM sample_statistics ORDER BY trade_date, industry, target"
+        )
+        if sorted(expected) != [tuple(row) for row in actual] or sum(
+            count for _, _, target, count in expected if target == "rows"
+        ) != size * sessions:
+            raise RuntimeError("sample_industry_statistics_mismatch")
+    digest = hashlib.sha256()
+    with path.open("rb") as database:
+        while chunk := database.read(1024 * 1024):
+            digest.update(chunk)
+    return {
+        "scope": "synthetic_d25_v2_daily_append", "production_authority": False, "sample_policy_medium": medium,
+        "stocks": size, "days": sessions, "industries": industries, "statistic_rows": len(expected),
+        "seconds": seconds, "cpu_seconds": cpu_seconds, "implementation_hash": TrainingImplementationIdentity(),
+        "database_sha256": digest.hexdigest(),
+        "peak_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024,
+    }
+
+
 def MeasureSamples(
     checkout: Path,
     root: Path,
@@ -552,6 +627,7 @@ def Main() -> int:
     parser.add_argument("--sessions", type=int, required=True)
     parser.add_argument("--medium", choices=("hdd", "ssd"), required=True)
     parser.add_argument("--construct-features", action="store_true")
+    parser.add_argument("--statistics-industries", type=int)
     parser.add_argument("--include-tomorrow-v5", action="store_true")
     parser.add_argument("--profile-functions", action="store_true")
     parser.add_argument(
@@ -561,6 +637,8 @@ def Main() -> int:
     args = parser.parse_args()
     RequireIndependentOutput(args.root, TOOL_ROOT)
     RequireIndependentOutput(args.root, args.checkout)
+    if args.statistics_industries is not None and args.construct_features:
+        raise ValueError("sample_statistics_excludes_feature_construction")
     if not args.construct_features and args.computation_candidate != "baseline":
         raise ValueError("computation_candidate_requires_feature_construction")
     if args.profile_functions and not args.construct_features:
@@ -571,7 +649,12 @@ def Main() -> int:
     from trader.infra.settings import LoadRuntimeSettings
 
     sqlite_policy = BuildSQLitePolicy(LoadRuntimeSettings(args.runtime_config or args.checkout / "config/runtime.json"))
-    if args.construct_features:
+    if args.statistics_industries is not None:
+        report = _measure_industry_statistics(
+            args.checkout, args.root, args.size, args.sessions, args.statistics_industries,
+            medium=args.medium, sqlite_policy=sqlite_policy,
+        )
+    elif args.construct_features:
         report = _measure_feature_construction(
             args.checkout,
             args.root,

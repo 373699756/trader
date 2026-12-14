@@ -233,17 +233,27 @@ def Main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--history-root", type=Path)
     parser.add_argument("--work-root", type=Path)
-    parser.add_argument("--kernel-probe", action="store_true")
+    synthetic = parser.add_mutually_exclusive_group()
+    synthetic.add_argument("--kernel-probe", action="store_true")
+    synthetic.add_argument("--tomorrow-fit-checkout", type=Path)
     parser.add_argument("--runtime-config", type=Path, default=TOOL_ROOT / "config/runtime.json")
     args = parser.parse_args()
-    from trader.bootstrap import BuildSQLitePolicy
-    from trader.infra.settings import LoadRuntimeSettings
-    from trader.training.infra.resource_settings import LoadTrainingResourceSettings
-    runtime = LoadRuntimeSettings(args.runtime_config)
-    sqlite_policy = BuildSQLitePolicy(runtime)
-    sample_settings = LoadTrainingResourceSettings(runtime.project_root, runtime.disk_medium or "unknown").samples
+    if args.tomorrow_fit_checkout is None:
+        from trader.bootstrap import BuildSQLitePolicy
+        from trader.infra.settings import LoadRuntimeSettings
+        from trader.training.infra.resource_settings import LoadTrainingResourceSettings
+
+        runtime = LoadRuntimeSettings(args.runtime_config)
+        sqlite_policy = BuildSQLitePolicy(runtime)
+        sample_settings = LoadTrainingResourceSettings(runtime.project_root, runtime.disk_medium or "unknown").samples
+    elif args.history_root is not None or args.work_root is not None:
+        parser.error("synthetic Tomorrow fitting accepts no history or work directories")
     try:
-        if args.kernel_probe:
+        if args.tomorrow_fit_checkout is not None:
+            from scripts.training.models.v5_kernels import ProbeTomorrowFitting
+
+            report = ProbeTomorrowFitting(args.tomorrow_fit_checkout)
+        elif args.kernel_probe:
             from scripts.training.models.v5_kernels import ProbeV5Kernels
 
             report = ProbeV5Kernels()
@@ -254,7 +264,7 @@ def Main() -> int:
                 args.history_root, args.work_root, project=runtime.project_root, strategy_path=runtime.strategy_config_path,
                 sample_settings=sample_settings, sqlite_policy=sqlite_policy,
             )
-    except (OSError, RuntimeError, ValueError, AssertionError) as exc:
+    except (ImportError, OSError, RuntimeError, ValueError, AssertionError) as exc:
         report = {
             "status": "failed",
             "summary": {"failure": type(exc).__name__},

@@ -632,6 +632,11 @@ P52/P55的候选由既有`sample_comparison_worker --construct-features`或完�
 
 在 `--construct-features` 下加 `--include-tomorrow-v5`，同一批合成行情在 D25 四档构样后再交给 Tomorrow V5。单列 `tomorrow_v5`，以最后一个前置交易日的进度通知分隔前置对齐和样本窗口计时。前段含数组分配，后段含窗口预热与生成。按选定源码的训练配置取窗口，核对前置日期、累计行数和生成样本数。摘要覆盖特征、标签、代码、板块及三组逐日偏移。计时不含行情读盘、摘要计算或拟合，不与 `--profile-functions` 同用。两个版本须使用相同参数和输入。
 
+分项对照沿用内部 worker，每次将 `PYTHONPATH` 指向所选冻结目录的 `src`，基线和候选分别启动。以下两项仅用于筛选，不读取正式行情或发布工件。
+
+- `scripts.training.samples.sample_comparison_worker` 单独使用 `--statistics-industries 83 --size 4399 --sessions 24`，保留上述源码、输出、介质及配置参数，去掉特征构造参数。按股票序号循环分配行业，只计 D25 V2 每日 `add_final` 样本和统计写入。封存后用明细表独立核对每日各行业总行数及非空标签数，0 也计入非空，整组缺标签时只记总数。另核整个样本库的 SHA-256。最多 6,000 股、128 个行业、64 天，行业数不能超过股票数。
+- `scripts.training.models.v5_training --tomorrow-fit-checkout <冻结目录>` 使用同一份只读合成矩阵，按所选 V5 配置划分诊断拟合与重拟合窗口。每天 12 行含 1 个缺失标签，保留 10 轮、批次顺序和末批。两次拟合分别计时，不含后续预测、校准或发布。先确认代码身份有别、拟合配置与输入摘要一致，再逐窗口对比标准化参数和权重的联合摘要及全矩阵原始预测摘要。单次成功只表示该次探针完成。
+
 仅在上述特征构造模式显式加`--profile-functions`，用进程CPU时钟的cProfile在四档实际样本builder调用期间启用，报告最多30项调用次数和自身/累计CPU；夹具准备、配置和摘要扫描在启用区间之外，不执行模型拟合。不保证线程隔离：解释器事件覆盖随Python运行时而异，较新运行时可记录同进程其它Python线程，进程CPU计时也包含其它线程及原生计算。已有`sys.getprofile`状态或解释器保留的profiler槽已占用时明确拒绝，避免覆盖调用者；成功、失败及取消均退出本轮profiler作用域。源码路径只给相对checkout/工具路径，运行库绝对路径省略；累计时间相互重叠且含插桩开销，始终标fixture/instrumented、性能与生产授权false。默认不开profiler；当前1000日V2拟合加预热和隔离要求下，四档完整夹具应保留2000日，不能为凑1800日降低训练合同。
 
 完整三负载沿用同一个注册worker：`python3 -m scripts.tools --internal-worker scripts.training.jobs.training_alignment -- --history-root <本机合法历史> --work-root <全新仓库外目录> --profiles v1,v2,v3,v5 --product-checkout <冻结版本> --runtime-config <冻结且绑定本机资料的配置> --published-history-read-only --sample-cache-transfer hardlink --computation-candidate combined`。同一候选覆盖首次全训练、全工件复用及样本复用重拟合，保留每次资源计量、数值/指标指纹、源只读守卫和身份核对；V1样本复用仍明确不适用。baseline不安装候选钩子，单候选及combined分别与同输入baseline比较；这里只提供诊断选择，不授权生产启用、活动模型切换或调整10轮方案。
