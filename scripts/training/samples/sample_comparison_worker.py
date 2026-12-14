@@ -23,6 +23,8 @@ from typing import TYPE_CHECKING, TypedDict, cast
 if TYPE_CHECKING:
     from cProfile import Profile
 
+    from trader.download.domain.history_revision import HistoryTrainingRow
+    from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
     from trader.infra.sqlite_policy import SQLiteIoPolicy
     from scripts.training.samples.computation_candidates import ComputationCandidate
     from trader.infra.disk_types import DiskKind
@@ -50,6 +52,7 @@ def _measure_feature_construction(
     sqlite_policy: SQLiteIoPolicy,
     computation_candidate: ComputationCandidate = "baseline",
     profile_functions: bool = False,
+    include_tomorrow_v5: bool = False,
 ) -> dict[str, object]:
     from scripts.training.samples.computation_candidates import ProjectComputationCandidate
     from scripts.training.samples.computation_candidates import UseComputationCandidate
@@ -63,6 +66,7 @@ def _measure_feature_construction(
             medium=medium,
             sqlite_policy=sqlite_policy,
             profile_functions=profile_functions,
+            include_tomorrow_v5=include_tomorrow_v5,
         )
         report["computation_candidate"] = ProjectComputationCandidate(counts)
     return report
@@ -87,6 +91,7 @@ def _construct_samples(
     medium: DiskKind,
     sqlite_policy: SQLiteIoPolicy,
     profile_functions: bool = False,
+    include_tomorrow_v5: bool = False,
 ) -> dict[str, object]:
     """Measure actual sample builders on one deterministic full-date fixture; no fitting."""
     RequireIndependentOutput(root, TOOL_ROOT)
@@ -146,6 +151,9 @@ def _construct_samples(
                 10.2 + stock + number * 0.01,
                 9.8 + stock + number * 0.01,
                 1_000_000.0 + stock + number,
+                raw_open=9.9 + stock + number * 0.01 if include_tomorrow_v5 else None,
+                raw_high=10.2 + stock + number * 0.01 if include_tomorrow_v5 else None,
+                raw_low=9.8 + stock + number * 0.01 if include_tomorrow_v5 else None,
                 raw_close_price=10.0 + stock + number * 0.01,
             ),
             "complete",
@@ -277,7 +285,66 @@ def _construct_samples(
     }
     if profiler is not None:
         report["function_profile"] = _project_function_profile(profiler, checkout)
+    if include_tomorrow_v5:
+        report["tomorrow_v5"] = _measure_tomorrow_v5(
+            checkout, rows, dates, size, targets.for_profile("v5", Strategy.TOMORROW),
+        )
+        report["peak_rss_bytes"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
     return report
+
+
+def _measure_tomorrow_v5(
+    checkout: Path,
+    rows: tuple[HistoryTrainingRow, ...],
+    dates: tuple[date, ...],
+    stocks: int,
+    target: PredictionTarget,
+) -> dict[str, object]:
+    """Measure the full prefix and sample window separately, without fitting or disk reads."""
+    from trader.recommendation.domain.market.v5.features import SEQUENCE_STEPS
+    from trader.training.application.training_progress import TrainingProgress
+    from trader.training.infra.tomorrow.dates import TomorrowWindows
+    from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
+    from trader.training.infra.tomorrow.training import _collect_samples
+
+    window = TomorrowWindows(LoadTomorrowFitSettings(checkout, "v5"))
+    warmup = SEQUENCE_STEPS + 1
+    signals = window.fitting + window.reserve
+    calendar = dates[-(signals + warmup + 1):]
+    prefix = len(dates) - len(calendar)
+    if prefix <= 0:
+        raise ValueError("tomorrow_v5_fixture_requires_alignment_prefix")
+    boundary: float | None = None
+
+    def observe(event: TrainingProgress) -> None:
+        nonlocal boundary
+        alignment = event.sample_progress.alignment if event.sample_progress is not None else None
+        if alignment is not None and alignment.completed_days == prefix:
+            if alignment.processed_rows != prefix * stocks or alignment.last_date != dates[prefix - 1]:
+                raise ValueError("tomorrow_v5_fixture_prefix_mismatch")
+            boundary = time.perf_counter()
+
+    started = time.perf_counter()
+    cpu = time.process_time()
+    samples = _collect_samples(
+        rows, calendar, signals * stocks, lambda: None, target, warmup=warmup,
+        source_identity="a" * 64, alignment_calendar=dates, progress=observe,
+    )
+    finished = time.perf_counter()
+    cpu_seconds = time.process_time() - cpu
+    if boundary is None or len(samples.labels) != signals * stocks:
+        raise ValueError("tomorrow_v5_fixture_incomplete")
+    digest = hashlib.sha256()
+    for column in (samples.features, samples.labels, samples.codes, samples.boards):
+        digest.update(repr((column.shape, column.dtype.str)).encode())
+        digest.update(column.tobytes())
+    digest.update(repr((samples.offsets, samples.pending_offsets, samples.missing_offsets)).encode())
+    return {
+        "prefix_days": prefix, "prefix_rows": prefix * stocks, "window_days": len(calendar),
+        "samples": len(samples.labels), "numeric_hash": digest.hexdigest(),
+        "prefix_seconds": boundary - started, "window_seconds": finished - boundary,
+        "seconds": finished - started, "cpu_seconds": cpu_seconds,
+    }
 
 
 def _project_function_profile(profiler: Profile, checkout: Path) -> dict[str, object]:
@@ -485,6 +552,7 @@ def Main() -> int:
     parser.add_argument("--sessions", type=int, required=True)
     parser.add_argument("--medium", choices=("hdd", "ssd"), required=True)
     parser.add_argument("--construct-features", action="store_true")
+    parser.add_argument("--include-tomorrow-v5", action="store_true")
     parser.add_argument("--profile-functions", action="store_true")
     parser.add_argument(
         "--computation-candidate", choices=("baseline", "indexed_anchors", "schema_cache", "combined"), default="baseline"
@@ -497,6 +565,8 @@ def Main() -> int:
         raise ValueError("computation_candidate_requires_feature_construction")
     if args.profile_functions and not args.construct_features:
         raise ValueError("function_profile_requires_feature_construction")
+    if args.include_tomorrow_v5 and (not args.construct_features or args.profile_functions):
+        raise ValueError("tomorrow_v5_requires_unprofiled_feature_construction")
     from trader.bootstrap import BuildSQLitePolicy
     from trader.infra.settings import LoadRuntimeSettings
 
@@ -511,6 +581,7 @@ def Main() -> int:
             sqlite_policy=sqlite_policy,
             computation_candidate=cast("ComputationCandidate", args.computation_candidate),
             profile_functions=args.profile_functions,
+            include_tomorrow_v5=args.include_tomorrow_v5,
         )
     else:
         report = MeasureSamples(

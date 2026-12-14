@@ -157,6 +157,33 @@ def test_function_profile_requires_feature_construction_before_configuration_rea
     assert not (tmp_path / "output").exists()
 
 
+@pytest.mark.parametrize("flags", ((), ("--construct-features", "--profile-functions")))
+def test_tomorrow_timing_requires_an_unprofiled_sample_build(tmp_path, monkeypatch, flags):
+    monkeypatch.setattr(sys, "argv", [
+        "samples", "--checkout", str(tmp_path / "checkout"), "--root", str(tmp_path / "output"),
+        "--size", "1", "--sessions", "2000", "--medium", "ssd", "--include-tomorrow-v5", *flags,
+    ])
+    with pytest.raises(ValueError, match="tomorrow_v5_requires_unprofiled_feature_construction"):
+        sample_comparison_worker.Main()
+    assert not (tmp_path / "output").exists()
+
+
+def test_sample_worker_separates_tomorrow_prefix_from_the_signal_window(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", [
+        "samples", "--checkout", str(sample_comparison_worker.TOOL_ROOT), "--root", str(tmp_path / "output"),
+        "--size", "1", "--sessions", "2000", "--medium", "ssd", "--construct-features", "--include-tomorrow-v5",
+    ])
+    assert sample_comparison_worker.Main() == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["models_trained"] == 0 and report["fixture"]
+    assert set(report["cases"]) == {"v1", "v2", "v3", "v5"}
+    measured = report["tomorrow_v5"]
+    assert measured["prefix_days"] == measured["prefix_rows"] == 1827
+    assert measured["window_days"] == 173 and measured["samples"] == 111
+    assert len(measured["numeric_hash"]) == 64
+    assert measured["prefix_seconds"] + measured["window_seconds"] == pytest.approx(measured["seconds"])
+
+
 @pytest.mark.parametrize("existing_profiler", ("thread_hook", "cprofile"))
 def test_function_profile_rejects_existing_profiler_without_changing_it(tmp_path, existing_profiler):
     from cProfile import Profile
@@ -285,6 +312,7 @@ def test_real_sample_profiler_preserves_all_four_numeric_results_and_is_opt_in(t
     )
     assert baseline["sample_policy_medium"] == measured["sample_policy_medium"] == "ssd"
     assert "function_profile" not in baseline
+    assert "tomorrow_v5" not in baseline and "tomorrow_v5" not in measured
     assert set(baseline["cases"]) == set(measured["cases"]) == {"v1", "v2", "v3", "v5"}
     assert all(baseline["cases"][key]["numeric_hash"] == measured["cases"][key]["numeric_hash"] for key in baseline["cases"])
     profile = measured["function_profile"]
