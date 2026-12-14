@@ -17,6 +17,7 @@ from scripts.training.resources import execution_selection as selection
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
+from trader import bootstrap
 from trader.infra.settings import LoadRuntimeSettings
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.resources import TrainingFanoutSettings, TrainingProfileThreads
@@ -96,12 +97,12 @@ def test_selected_enables_only_the_requested_winners(tmp_path, monkeypatch, comp
         return outcome
 
     policy = SQLitePolicyFixture()
-    loader = candidates.training_configuration.LoadTrainingResourceSettings
+    loader = bootstrap.LoadTrainingResourceSettings
     monkeypatch.setattr(candidates.training_entrypoint, "TrainSelectedProfiles", train)
     with ThreadPoolExecutor(max_workers=1) as pool, candidates.UseTrainingExecutionCandidate(
         "selected", "baseline", components=components,
     ) as experiment:
-        assert candidates.training_configuration.LoadTrainingResourceSettings is loader
+        assert bootstrap.LoadTrainingResourceSettings is loader
         assert candidates.training_entrypoint.TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path), sqlite_policy=policy, load_industry_snapshot=lambda _: _INDUSTRY, clock=lambda: _INDUSTRY.observed_at), pool) is outcome
         assert received[-1].execution_options == expected
         assert received[-1].fanout_settings == request.fanout_settings
@@ -130,15 +131,36 @@ def test_selected_enables_only_the_requested_winners(tmp_path, monkeypatch, comp
 ))
 def test_invalid_subset_and_fanout_are_rejected_before_hooks(execution, components, fanout):
     train = candidates.training_entrypoint.TrainSelectedProfiles
-    loader = candidates.training_configuration.LoadTrainingResourceSettings
+    loader = bootstrap.LoadTrainingResourceSettings
     before = tuple(os.environ.get(name) for name in _ENVIRONMENT)
     with pytest.raises(ValueError), candidates.UseTrainingExecutionCandidate(
         execution, "baseline", components=components, fanout=fanout,
     ):
         pytest.fail("invalid experiment entered")
     assert candidates.training_entrypoint.TrainSelectedProfiles is train
-    assert candidates.training_configuration.LoadTrainingResourceSettings is loader
+    assert bootstrap.LoadTrainingResourceSettings is loader
     assert tuple(os.environ.get(name) for name in _ENVIRONMENT) == before
+
+
+def test_execution_candidate_reaches_composed_training_request(monkeypatch):
+    runtime = replace(LoadRuntimeSettings(ROOT / "config/runtime.json"), disk_medium="ssd")
+    baseline = bootstrap.LoadTrainingResourceSettings(ROOT, "ssd")
+    configured_threads = []
+    monkeypatch.setattr("trader.training.entrypoints.commands.ConfigureTrainingResources", configured_threads.append)
+    monkeypatch.setattr("trader.training.infra.cpu_admission.AvailableTrainingCpus", lambda: 8)
+
+    def stop_before_training(_operations, _executor):
+        raise InterruptedError
+
+    monkeypatch.setattr(candidates.training_entrypoint, "TrainSelectedProfiles", stop_before_training)
+    with candidates.UseTrainingExecutionCandidate("baseline", "three_single", fanout="batch_double") as experiment:
+        assert bootstrap.ExecuteSelectedTraining(runtime, ("v2",), strategy=Strategy.D25) == 130
+    run, = experiment.runs()
+    assert configured_threads == [run.native_threads] == [1]
+    assert run.profile_threads == TrainingProfileThreads(1, 1, 1)
+    assert run.batch_rows == 2 * baseline.fanout.batch_rows
+    assert run.queue_batches == baseline.fanout.queue_batches
+    assert bootstrap.LoadTrainingResourceSettings(ROOT, "ssd") == baseline
 
 
 @pytest.mark.parametrize("medium", ("hdd", "ssd"))
@@ -147,7 +169,7 @@ def test_invalid_subset_and_fanout_are_rejected_before_hooks(execution, componen
 def test_fanout_changes_one_configured_dimension_and_observes_actual_requests(
     tmp_path, monkeypatch, medium, cpu, fanout,
 ):
-    loader = candidates.training_configuration.LoadTrainingResourceSettings
+    loader = bootstrap.LoadTrainingResourceSettings
     baseline = loader(ROOT, medium)
     source = (ROOT / "config/training.json").read_bytes()
     received = []
@@ -162,7 +184,7 @@ def test_fanout_changes_one_configured_dimension_and_observes_actual_requests(
     with ThreadPoolExecutor(max_workers=1) as pool, candidates.UseTrainingExecutionCandidate(
         "baseline", cpu, fanout=fanout,
     ) as experiment:
-        resources = candidates.training_configuration.LoadTrainingResourceSettings(ROOT, medium)
+        resources = bootstrap.LoadTrainingResourceSettings(ROOT, medium)
         expected = (
             TrainingFanoutSettings(baseline.fanout.batch_rows * 2, baseline.fanout.queue_batches)
             if fanout == "batch_double" else
@@ -186,7 +208,7 @@ def test_fanout_changes_one_configured_dimension_and_observes_actual_requests(
         assert report["runs"][0]["batch_rows"] == expected.batch_rows
         assert report["runs"][0]["queue_batches"] == expected.queue_batches
         assert report["runs"][0]["native_threads"] == resources.cpu.native_threads
-    assert candidates.training_configuration.LoadTrainingResourceSettings is loader
+    assert bootstrap.LoadTrainingResourceSettings is loader
     assert candidates.training_entrypoint.TrainSelectedProfiles is train
     assert (ROOT / "config/training.json").read_bytes() == source
 
@@ -206,17 +228,17 @@ def test_fanout_caps_and_loader_failure_restore_the_scope(monkeypatch, fanout, b
         return original
 
     train = candidates.training_entrypoint.TrainSelectedProfiles
-    monkeypatch.setattr(candidates.training_configuration, "LoadTrainingResourceSettings", load)
+    monkeypatch.setattr(bootstrap, "LoadTrainingResourceSettings", load)
     monkeypatch.setenv(_ENVIRONMENT[0], "7")
     before = tuple(os.environ.get(name) for name in _ENVIRONMENT)
     with nullcontext() if allowed else pytest.raises(ValueError, match="training_fanout_candidate_exceeds_limit"):
         with candidates.UseTrainingExecutionCandidate("baseline", "baseline", fanout=fanout):
             os.environ[_ENVIRONMENT[0]] = "1"
-            resources = candidates.training_configuration.LoadTrainingResourceSettings(ROOT, "hdd")
+            resources = bootstrap.LoadTrainingResourceSettings(ROOT, "hdd")
             assert resources.fanout.batch_rows <= 2048 and resources.fanout.queue_batches <= 8
             assert resources.cpu == original.cpu
     assert original.fanout == TrainingFanoutSettings(batch_rows, queue_batches)
-    assert candidates.training_configuration.LoadTrainingResourceSettings is load
+    assert bootstrap.LoadTrainingResourceSettings is load
     assert candidates.training_entrypoint.TrainSelectedProfiles is train
     assert tuple(os.environ.get(name) for name in _ENVIRONMENT) == before
 
@@ -224,7 +246,7 @@ def test_fanout_caps_and_loader_failure_restore_the_scope(monkeypatch, fanout, b
 @pytest.mark.parametrize("cancelled", (False, True))
 def test_selected_and_fanout_restore_nested_patches_and_existing_or_missing_environment(monkeypatch, cancelled):
     train = candidates.training_entrypoint.TrainSelectedProfiles
-    loader = candidates.training_configuration.LoadTrainingResourceSettings
+    loader = bootstrap.LoadTrainingResourceSettings
     monkeypatch.setenv(_ENVIRONMENT[0], "7")
     monkeypatch.delenv(_ENVIRONMENT[1], raising=False)
     monkeypatch.setenv(_ENVIRONMENT[2], "")
@@ -236,26 +258,26 @@ def test_selected_and_fanout_restore_nested_patches_and_existing_or_missing_envi
         with pytest.raises(InterruptedError, match="fixture cancellation") if cancelled else nullcontext():
             with candidates.UseTrainingExecutionCandidate("baseline", "baseline", fanout="batch_double"):
                 assert candidates.training_entrypoint.TrainSelectedProfiles is not outer
-                assert candidates.training_configuration.LoadTrainingResourceSettings is not loader
+                assert bootstrap.LoadTrainingResourceSettings is not loader
                 for name in _ENVIRONMENT:
                     os.environ[name] = "inner"
                 if cancelled:
                     raise InterruptedError("fixture cancellation")
         assert candidates.training_entrypoint.TrainSelectedProfiles is outer
-        assert candidates.training_configuration.LoadTrainingResourceSettings is loader
+        assert bootstrap.LoadTrainingResourceSettings is loader
         assert os.environ[_ENVIRONMENT[0]] == "outer"
     assert candidates.training_entrypoint.TrainSelectedProfiles is train
-    assert candidates.training_configuration.LoadTrainingResourceSettings is loader
+    assert bootstrap.LoadTrainingResourceSettings is loader
     assert tuple(os.environ.get(name) for name in _ENVIRONMENT) == before
 
 
 def test_default_scope_does_not_install_hooks_or_inject_a_selection():
     train = candidates.training_entrypoint.TrainSelectedProfiles
-    loader = candidates.training_configuration.LoadTrainingResourceSettings
+    loader = bootstrap.LoadTrainingResourceSettings
     before = tuple(os.environ.get(name) for name in _ENVIRONMENT)
     with candidates.UseTrainingExecutionCandidate("baseline", "baseline") as experiment:
         assert candidates.training_entrypoint.TrainSelectedProfiles is train
-        assert candidates.training_configuration.LoadTrainingResourceSettings is loader
+        assert bootstrap.LoadTrainingResourceSettings is loader
         assert experiment.options == TrainingExecutionOptions() and experiment.runs() == ()
         report = candidates.ProjectTrainingExecutionExperiment(experiment)
         assert report["components"] == () and report["fanout"] == "baseline"

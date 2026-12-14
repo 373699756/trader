@@ -14,8 +14,8 @@ from threading import Lock, current_thread, main_thread
 from unittest.mock import patch
 
 from scripts.training.resources import execution_selection as selection
+from trader import bootstrap
 from trader.infra.disk_types import DiskKind
-from trader.training.infra import resource_settings as training_configuration
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.application.resources import TrainingProfileThreads, TrainingResourceSettings
 from trader.training.application.selected_training import SelectedProfileResult, SelectedTrainingPort, SelectedTrainingRun
@@ -110,7 +110,7 @@ def UseTrainingExecutionCandidate(
         yield experiment
         return
     original_train = training_entrypoint.TrainSelectedProfiles
-    original_load = training_configuration.LoadTrainingResourceSettings
+    original_load = bootstrap.LoadTrainingResourceSettings
 
     def load(project_root: Path, medium: DiskKind) -> TrainingResourceSettings:
         resources = original_load(project_root, medium)
@@ -143,7 +143,7 @@ def UseTrainingExecutionCandidate(
         with ExitStack() as scope:
             scope.enter_context(patch.object(training_entrypoint, "TrainSelectedProfiles", train))
             if cpu != "baseline" or fanout != "baseline":
-                scope.enter_context(patch.object(training_configuration, "LoadTrainingResourceSettings", load))
+                scope.enter_context(patch.object(bootstrap, "LoadTrainingResourceSettings", load))
             yield experiment
     finally:
         for name, value in environment:

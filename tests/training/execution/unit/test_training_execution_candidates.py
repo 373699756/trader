@@ -15,6 +15,7 @@ from scripts.training.resources import execution_candidates as candidates
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from tests.helpers.training.training_resources import TrainingResourceSettingsFixture
+from trader import bootstrap
 from trader.infra.settings import LoadRuntimeSettings
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.resources import TrainingProfileThreads
@@ -50,7 +51,7 @@ def _request(tmp_path, resources):
 @pytest.mark.parametrize("cancelled", (False, True))
 def test_cpu_selection_and_cancelled_scope_restore_functions_and_environment(tmp_path, monkeypatch, cpu, cancelled):
     resources = TrainingResourceSettingsFixture()
-    loader = candidates.training_configuration.LoadTrainingResourceSettings
+    loader = bootstrap.LoadTrainingResourceSettings
     policy = SQLitePolicyFixture()
     outcome = SelectedTrainingRun((), 0, 0)
     requests = []
@@ -73,13 +74,13 @@ def test_cpu_selection_and_cancelled_scope_restore_functions_and_environment(tmp
     with ThreadPoolExecutor(max_workers=1) as pool:
         with pytest.raises(InterruptedError, match="fixture cancellation") if cancelled else nullcontext():
             with candidates.UseTrainingExecutionCandidate("resources", cpu) as experiment:
-                current = candidates.training_configuration.LoadTrainingResourceSettings(ROOT, "hdd")
+                current = bootstrap.LoadTrainingResourceSettings(ROOT, "hdd")
                 assert current.cpu.native_threads == (resources.cpu.native_threads if cpu == "baseline" else 1)
                 assert current.cpu.profile_threads == expected_threads
                 assert current.cpu.maximum_threads == resources.cpu.maximum_threads
                 assert current.cpu.coordinator_cpus == resources.cpu.coordinator_cpus
                 assert (current.memory, current.fanout, current.samples) == (resources.memory, resources.fanout, resources.samples)
-                assert (candidates.training_configuration.LoadTrainingResourceSettings is loader) is (cpu == "baseline")
+                assert (bootstrap.LoadTrainingResourceSettings is loader) is (cpu == "baseline")
                 request = _request(tmp_path, current)
                 assert candidates.training_entrypoint.TrainSelectedProfiles(SelectedTrainingAdapter(request, prediction_targets=LoadPredictionTargets(request.runtime.strategy_config_path), sqlite_policy=policy, load_industry_snapshot=lambda _: _INDUSTRY, clock=lambda: _INDUSTRY.observed_at), pool) is outcome
                 assert requests[-1] is not request
@@ -103,7 +104,7 @@ def test_cpu_selection_and_cancelled_scope_restore_functions_and_environment(tmp
                 if cancelled:
                     raise InterruptedError("fixture cancellation")
     assert candidates.training_entrypoint.TrainSelectedProfiles is train
-    assert candidates.training_configuration.LoadTrainingResourceSettings is loader
+    assert bootstrap.LoadTrainingResourceSettings is loader
     assert tuple(os.environ.get(name) for name in _ENVIRONMENT) == environment
 
 
@@ -142,11 +143,11 @@ def test_only_explicit_execution_candidate_options_are_injected(tmp_path, monkey
 ))
 def test_unknown_candidate_is_rejected_without_patching(execution, cpu, failure):
     train = candidates.training_entrypoint.TrainSelectedProfiles
-    loader = candidates.training_configuration.LoadTrainingResourceSettings
+    loader = bootstrap.LoadTrainingResourceSettings
     with pytest.raises(ValueError, match=failure), candidates.UseTrainingExecutionCandidate(execution, cpu):
         pytest.fail("invalid candidate entered")
     assert candidates.training_entrypoint.TrainSelectedProfiles is train
-    assert candidates.training_configuration.LoadTrainingResourceSettings is loader
+    assert bootstrap.LoadTrainingResourceSettings is loader
 
 
 def test_candidate_cannot_patch_process_globals_from_worker_thread():
