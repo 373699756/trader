@@ -20,7 +20,9 @@ from tests.helpers.recommendation.market_data import (
     BuildMarketQuote,
 )
 from trader.infra.cache import BoundedLruCache
+from trader.recommendation.application.runtime.round_inputs import RoundInputs
 from trader.recommendation.domain.market.history_metrics import BuildHistoryContext
+from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.infra.settings import LoadRuntimeSettings
 from trader.recommendation.infra.normalization.features import FeatureBuilder
 from trader.recommendation.infra.normalization import factor_history
@@ -31,6 +33,76 @@ def _builder(cache=None):
     return FeatureBuilder(
         NEWS_POLICY, TAIL_POLICY, MARKET_REGIME_POLICY, LONG_POLICY, FEATURE_WEIGHT_POLICY, cache=cache
     )
+
+
+def test_round_matches_exact_raw_inputs_only_and_rebuilds_observation(factor_cache, monkeypatch):
+    quote = BuildMarketQuote()
+    bars = BuildHistoryBars()
+    summary = BuildHistoryContext(bars)
+    basis = BuildHistoryPriceBasis(10.59, 10.59)
+    first = _builder(factor_cache)
+    second = _builder(factor_cache)
+    calls = []
+    original = second._raw_features
+
+    def counted(*args):
+        calls.append(args[0].code)
+        return original(*args)
+
+    monkeypatch.setattr(second, "_raw_features", counted)
+    for changed_quote, changed_history, changed_basis, hit in (
+        (quote, summary, basis, True),
+        (replace(quote, data_version="corrected"), summary, basis, False),
+        (replace(quote, price=13.0), summary, basis, False),
+        (quote, replace(summary, profile=replace(summary.profile, median_amount_20d=10.0)), basis, False),
+        (quote, summary, replace(basis, source_identity="revised"), False),
+        (quote, summary, BuildHistoryPriceBasis(10.58, 10.59), False),
+    ):
+        calls.clear()
+        handoff = RoundInputs(("v3", "v5"), lambda: 1.0).factors
+        history = {quote.code: bars[-20:]}
+        first.build(
+            (quote,), history, NOW, history_summaries={quote.code: summary},
+            history_price_bases={quote.code: basis}, round_factors=handoff,
+        )
+        options = {
+            "history_summaries": {quote.code: changed_history},
+            "history_price_bases": {quote.code: changed_basis},
+        }
+        later = NOW + timedelta(seconds=1)
+        expected = _builder().build((changed_quote,), history, later, **options)
+        got = second.build((changed_quote,), history, later, round_factors=handoff, **options)
+        assert got == expected
+        assert len(calls) == int(not hit)
+
+
+def test_round_raw_factors_keep_windows_replays_and_next_round_independent(factor_cache, monkeypatch):
+    quote = BuildMarketQuote()
+    profiles = ("v1", "v2", "v3", "v5")
+    handoff = RoundInputs(profiles, lambda: 1.0).factors
+    calls = []
+    original = FeatureBuilder._raw_features
+
+    def counted(builder, *args):
+        calls.append(builder)
+        return original(builder, *args)
+
+    monkeypatch.setattr(FeatureBuilder, "_raw_features", counted)
+    extended = FeatureBuilder(
+        NEWS_POLICY, TAIL_POLICY, MARKET_REGIME_POLICY, LONG_POLICY, FEATURE_WEIGHT_POLICY,
+        model_momentum_horizons=(20, 40, 60, 120, 250), cache=factor_cache,
+    )
+    short = _builder(factor_cache)
+    preview = PreviewContext("separate", NOW.date(), NOW)
+    long_rows = extended.build((quote,), {}, NOW, round_factors=handoff)
+    short_rows = short.build((quote,), {}, NOW, round_factors=handoff)
+    assert "qfq_momentum_250d_skip5" in long_rows[0].values
+    assert "qfq_momentum_250d_skip5" not in short_rows[0].values
+    short.build((quote,), {}, NOW, round_factors=handoff, preview_context=preview)
+    assert extended.build((quote,), {}, NOW, round_factors=handoff) == long_rows
+    assert short.build((quote,), {}, NOW, round_factors=RoundInputs(profiles, lambda: 1.0).factors) == short_rows
+    assert short.build((quote,), {}, NOW, round_factors=handoff) == short_rows
+    assert calls == [extended, short, short, short]
 
 
 @pytest.fixture

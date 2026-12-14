@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from trader.recommendation.infra.settings.models import StrategySettings
 
 from trader.infra.cache_contracts import BoundedCache, CacheIdentity, RequestKey
+from trader.recommendation.application.runtime.round_inputs import RoundFactorInputs, RoundFactors
 from trader.recommendation.domain.market.history_metrics import (
     DailyBar,
     HistoryContext,
@@ -86,6 +87,8 @@ _LATEST_FACTOR_INPUTS = RequestKey({"inputs": "latest"})
 
 
 class FeatureBuildOptions(TypedDict, total=False):
+    collected_at: datetime | None
+    round_factors: RoundFactors | None
     cross_section_reference: Mapping[str, Mapping[str, float | None]] | None
     cross_section_normalization_reference: Mapping[str, Mapping[str, CrossSectionStats]] | None
     research_observations: Mapping[str, ResearchObservation] | None
@@ -232,6 +235,8 @@ class FeatureBuilder:
                 histories,
                 observed_at,
                 data_version=data_version,
+                collected_at=options.get("collected_at"),
+                round_factors=options.get("round_factors"),
                 cross_section_reference=options.get("cross_section_reference"),
                 cross_section_normalization_reference=options.get("cross_section_normalization_reference"),
                 research_observations=options.get("research_observations"),
@@ -264,6 +269,13 @@ class FeatureBuilder:
         raw: dict[str, dict[str, float | None]] = {}
         basis_failures: set[str] = set()
         parsed_dates: dict[str, date] = {}
+        collected_at = options.get("collected_at") if options.get("preview_context") is None else None
+        if collected_at is not None and (
+            collected_at.utcoffset() is None or observed_at.utcoffset() is None
+            or collected_at.astimezone(_SHANGHAI).date() != observed_at.astimezone(_SHANGHAI).date()
+        ):
+            collected_at = None
+        round_factors = options.get("round_factors") if options.get("preview_context") is None else None
         for quote in quotes:
             if check_budget is not None:
                 check_budget()
@@ -271,8 +283,16 @@ class FeatureBuilder:
             original_context = (history_summaries or {}).get(quote.code)
             basis = history_price_bases.get(quote.code)
             historical_closes = _basis_closes(basis, original_bars, original_context, parsed_dates)
+            # A quote may be produced while its request is in flight. Only its
+            # own verified receipt can advance the cut for the price anchor.
+            basis_at = observed_at
+            if (
+                collected_at is not None and quote.received_time.utcoffset() is not None
+                and observed_at < quote.received_time <= collected_at
+            ):
+                basis_at = quote.received_time
             scale = ResolveHistoryPriceScale(
-                quote, basis, observed_at=observed_at,
+                quote, basis, observed_at=basis_at,
                 historical_closes=historical_closes,
                 preview_context=options.get("preview_context"),
             )
@@ -280,12 +300,25 @@ class FeatureBuilder:
             context: HistoryContext | None
             if scale is None:
                 basis_failures.add(quote.code)
+            inputs = None
+            if round_factors is not None:
+                inputs = RoundFactorInputs(
+                    quote, original_bars, original_context, basis, scale,
+                    self._model_momentum_horizons, self._base_policy_identity,
+                )
+                shared = round_factors.take(inputs)
+                if shared is not None:
+                    raw[quote.code] = shared
+                    continue
+            if scale is None:
                 bars, context = (), None
             else:
                 bars, context = RebaseHistoryPrices(
                     original_bars, original_context, scale,
                 )
             raw[quote.code] = self._raw_features(quote, bars, context)
+            if round_factors is not None and inputs is not None:
+                round_factors.offer(inputs, raw[quote.code])
         if check_budget is not None:
             check_budget()
         cross_sections = BuildCrossSectionFeatures(

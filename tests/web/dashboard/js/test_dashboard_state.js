@@ -1371,6 +1371,19 @@ for (const label of ["当前运行异常 · 1", "所看快照的质量提示 · 
 assert(!drawerSummary.includes("refresh:source_unavailable"));
 assert(!drawerSummary.includes("时间待确认"));
 const summarizeCompany = sandbox.window.TraderStatusHealth.observationSummary;
+const qualityCodes = [
+  "board_data_reliability_below_threshold", "corporate_risk_window_unavailable", "intraday_data_degraded",
+  "research_data_degraded", "structured_risk_unavailable", "strategy_history_coverage_partial",
+];
+const qualityIssues = state.healthView({}, [...qualityCodes, "intraday_data_degraded"], "tomorrow");
+const qualitySummary = summarizeCompany(qualityIssues.issues, []);
+assert.strictEqual(qualityIssues.issueCount, qualityCodes.length);
+for (const text of [...qualityCodes, "所看快照的质量提示 · 6", "板块有效样本", "近一年公司风险记录",
+  "分时行情未满足实时使用条件", "最近一次采集错误", "读取成功", "质押、解禁", "复权基准"]) {
+  assert(qualitySummary.includes(text), text);
+}
+assert(!qualitySummary.includes("当前运行异常"));
+assert(!qualitySummary.includes("快照数据质量降级"));
 assert(summarizeCompany([], [], { success_count: 4401, error_count: 4401 }).includes("已读取证券数 4401，其中带来源问题的证券数 4401"));
 assert(summarizeCompany([], [], { success_count: 0 }).includes("已读取证券数 0，其中带来源问题的证券数 未知"));
 assert(!summarizeCompany([], [], null).includes("已读取证券数"));

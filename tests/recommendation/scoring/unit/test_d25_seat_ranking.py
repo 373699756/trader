@@ -13,6 +13,11 @@ from tests.helpers.recommendation.publication.tomorrow_projection import (
 )
 from tests.helpers.recommendation.runtime.input_runtime import PolicyFixture
 from tests.helpers.recommendation.scoring_helpers import BuildTestProfile
+from trader.recommendation.application.pipeline.dynamic_filter.filter_executor import (
+    FilterFeatureCandidates,
+    ScoredSelectionIdentity,
+    ScoredSelectionOptions,
+)
 from trader.recommendation.application.pipeline.final_selection.freeze_projection import (
     BuildScoredLocal,
     ScoredProjectionInputs,
@@ -27,6 +32,7 @@ from trader.recommendation.domain.publication.freeze_identity import VisibleScor
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import D25_MODEL_IDS
 from trader.recommendation.domain.scoring.residualization import TRAINED_HEAD_EXPOSURE_CONTRACT
+from trader.recommendation.domain.selection.scored_selection import DirectedCandidateQualifications
 from trader.recommendation.infra.scoring.profile_factory import BuildProfileScoring
 
 
@@ -128,6 +134,30 @@ def test_d25_fixed_six_use_the_profile_signal_across_industries(application_feat
     else:
         assert seats[0].final_score == 100.0
         assert versions["rank_population"]
+
+
+def test_directed_qualifications_preserve_quality_order_and_reject_changed_inputs(application_feature_factory):
+    policy = PolicyFixture()
+    features = _features(application_feature_factory)
+    suspended = replace(features[0], quote=replace(features[0].quote, is_suspended=True))
+    candidates = (suspended, *features[1:])
+    source = DirectedCandidateQualifications(candidates, Strategy.D25, EVALUATED_AT, 30.0, policy.hard_filter)
+    assert source.prediction_inputs((features[4], suspended, features[2])) == (features[4], features[2])
+
+    identity = ScoredSelectionIdentity(EVALUATED_AT.date(), "market", "merge")
+    options = ScoredSelectionOptions(
+        EVALUATED_AT, 30.0, candidate_features=candidates, strategy=Strategy.D25, candidate_qualifications=source,
+    )
+    filtered = FilterFeatureCandidates(features, policy, options, identity)
+    assert filtered == FilterFeatureCandidates(features, policy, replace(options, candidate_qualifications=None), identity)
+    for changed in (
+        replace(options, evaluated_at=EVALUATED_AT + timedelta(seconds=1)),
+        replace(options, candidate_features=features),
+        replace(options, max_age_seconds=60.0),
+        replace(options, strategy=Strategy.TOMORROW),
+    ):
+        with pytest.raises(ValueError, match="directed qualifications"):
+            FilterFeatureCandidates(features, policy, changed, identity)
 
 
 def test_d25_v1_excludes_only_missing_logistic_and_retains_zero(application_feature_factory):

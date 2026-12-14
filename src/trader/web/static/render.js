@@ -131,6 +131,7 @@
     strategy_history_coverage_partial: "候选历史数据覆盖不完整",
     structured_risk_unavailable: "结构化风险数据尚未就绪",
     cross_source_deviation: "跨源价格校验存在偏差",
+    intraday_data_degraded: "分时行情未满足实时使用条件",
     history_data_degraded: "历史行情数据可靠度不足",
     model_unavailable: "模型服务暂不可用",
     model_scoring_deadline: "该组合的模型评分超时",

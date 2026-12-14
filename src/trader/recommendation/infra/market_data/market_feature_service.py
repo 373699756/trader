@@ -222,6 +222,7 @@ class MarketFeatureService:
                     research_observations=research,
                     action_restrictions=cached_action_restrictions,
                     check_budget=check_budget if round_inputs is not None else None,
+                    round_factors=round_inputs.inputs.factors if round_inputs is not None else None,
                 )
                 if research
                 else tuple(feature for feature in cached if feature.quote.code in current_codes)
@@ -261,6 +262,7 @@ class MarketFeatureService:
             if round_inputs is not None else fetch_market(())
         )
         collection_ms = self._elapsed_ms(acquisition_started)
+        collected_at = self.runner.wall_clock()
         raw_quotes = quotes
         self._record_quote_eligibility(tuple(quote for quote in quotes if quote.code in eligible_codes), observed_at)
         current_codes = frozenset(self._eligible_codes(tuple(quote.code for quote in quotes), observed_at))
@@ -290,9 +292,11 @@ class MarketFeatureService:
                 quotes,
                 histories,
                 observed_at,
+                collected_at=collected_at,
                 research_observations=research,
                 action_restrictions=action_restrictions,
                 check_budget=check_budget if round_inputs is not None else None,
+                round_factors=round_inputs.inputs.factors if round_inputs is not None else None,
             ),
             observed_at,
         )
@@ -372,6 +376,7 @@ class MarketFeatureService:
                 quotes,
                 histories,
                 observed_at,
+                collected_at=self.runner.wall_clock(),
                 research_observations=research,
                 intraday_minutes=intraday,
                 action_restrictions=action_restrictions,
@@ -417,6 +422,7 @@ class MarketFeatureService:
         requested_codes = frozenset(normalized)
         fetched = tuple(quote for quote in shared if quote.code in requested_codes)
         self.runner.ensure_before_deadline(deadline)
+        collected_at = self.runner.wall_clock()
         self._record_quote_eligibility(fetched, observed_at)
         self.quotes.update_candidate_quotes(fetched, candidate_cycle=observed_at)
         normalized = self._eligible_codes(normalized, observed_at)
@@ -432,6 +438,7 @@ class MarketFeatureService:
                 action_restrictions=action_restrictions,
             ),
             observed_at,
+            collected_at=collected_at,
             research_observations=self.research.cached(
                 normalized,
                 include_structured=True,
@@ -466,6 +473,7 @@ class MarketFeatureService:
         )
         requested_codes = frozenset(normalized)
         fetched = tuple(quote for quote in fetched if quote.code in requested_codes)
+        collected_at = self.runner.wall_clock()
         self._record_quote_eligibility(fetched, observed_at)
         self.quotes.update_candidate_quotes(fetched)
         normalized = self._eligible_codes(normalized, observed_at)
@@ -482,6 +490,7 @@ class MarketFeatureService:
                 action_restrictions=action_restrictions,
             ),
             observed_at,
+            collected_at=collected_at,
             research_observations=self.research.cached(
                 normalized,
                 include_structured=False,

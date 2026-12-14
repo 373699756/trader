@@ -373,6 +373,44 @@ def ScorePlannedLocalEvidence(request: ScoredSelectionRequest, plan: ScoredCandi
 
 
 @dataclass(frozen=True)
+class DirectedCandidateQualifications:
+    """One directed quote cut for both prediction and the complete ranking audit."""
+
+    features: tuple[FeatureSnapshot, ...]
+    strategy: Strategy
+    evaluated_at: datetime
+    max_age_seconds: float
+    hard_filter: HardFilterPolicy
+    _filtered: _FilteredFeatures = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "features", tuple(self.features))
+        filtered = _filter_features(
+            self.features, self.hard_filter, evaluated_at=self.evaluated_at, max_age_seconds=self.max_age_seconds,
+        )
+        object.__setattr__(self, "_filtered", filtered)
+
+    def prediction_inputs(self, quality: tuple[FeatureSnapshot, ...]) -> tuple[FeatureSnapshot, ...]:
+        """Keep the quality stage's order and the filter's normalized board."""
+        evaluations = self._filtered.evaluations
+        return tuple(
+            item.features for feature in quality
+            if not (item := evaluations[feature.quote.code]).filter_reasons
+        )
+
+    def for_request(self, request: ScoredSelectionRequest) -> _FilteredFeatures:
+        if (
+            request.candidate_features is not self.features
+            or request.evaluated_at != self.evaluated_at
+            or request.policy.strategy is not self.strategy
+            or request.policy.hard_filter != self.hard_filter
+            or request.policy.max_age_seconds != self.max_age_seconds
+        ):
+            raise ValueError("directed qualifications do not match the scoring input")
+        return self._filtered
+
+
+@dataclass(frozen=True)
 class FilteredCandidateInputs:
     """Immutable result of the qualification pass, consumed by candidate ranking."""
 
@@ -450,6 +488,7 @@ def FilterCandidateInputs(
     request: ScoredSelectionRequest,
     *,
     population_qualifications: FilteredCandidateInputs | None = None,
+    candidate_qualifications: DirectedCandidateQualifications | None = None,
 ) -> FilteredCandidateInputs:
     """Filter candidates separately from the complete population used for ranking references."""
     population_features = request.features
@@ -477,21 +516,25 @@ def FilterCandidateInputs(
         population_evaluated_at = source.evaluated_at
     population_filtered = _filter_features(
         population_features,
-        request,
-        evaluated_at=population_evaluated_at,
-        max_age_seconds=request.population_max_age_seconds,
+        request.policy.hard_filter,
+        evaluated_at=population_evaluated_at or request.evaluated_at,
+        max_age_seconds=(
+            request.population_max_age_seconds
+            if request.population_max_age_seconds is not None else request.policy.max_age_seconds
+        ),
         quote_freshness_basis=population_basis,
     )
-    candidate_filtered = (
-        population_filtered
-        if request.candidate_features is None
-        else _filter_features(
+    if candidate_qualifications is not None:
+        candidate_filtered = candidate_qualifications.for_request(request)
+    elif request.candidate_features is None:
+        candidate_filtered = population_filtered
+    else:
+        candidate_filtered = _filter_features(
             request.candidate_features,
-            request,
+            request.policy.hard_filter,
             evaluated_at=request.evaluated_at,
             max_age_seconds=request.policy.max_age_seconds,
         )
-    )
     return FilteredCandidateInputs(request, population_filtered, candidate_filtered)
 
 
@@ -668,23 +711,21 @@ def _candidate_plan(
 
 def _filter_features(
     features: Sequence[FeatureSnapshot],
-    request: ScoredSelectionRequest,
+    hard_filter: HardFilterPolicy,
     *,
-    evaluated_at: datetime | None = None,
-    max_age_seconds: float | None = None,
+    evaluated_at: datetime,
+    max_age_seconds: float,
     quote_freshness_basis: QuoteFreshnessBasis = QuoteFreshnessBasis.EVALUATION,
 ) -> _FilteredFeatures:
-    filter_time = evaluated_at or request.evaluated_at
-    quote_max_age = request.policy.max_age_seconds if max_age_seconds is None else max_age_seconds
     rules = (
         *LevelOneFilterRules(
-            max_age_seconds=quote_max_age,
-            policy=request.policy.hard_filter,
+            max_age_seconds=max_age_seconds,
+            policy=hard_filter,
             quote_freshness_basis=quote_freshness_basis,
         ),
         *LevelTwoFilterRules(
-            max_age_seconds=quote_max_age,
-            policy=request.policy.hard_filter,
+            max_age_seconds=max_age_seconds,
+            policy=hard_filter,
         ),
     )
     permanent_filter_codes = frozenset(rule.name for rule in rules if rule.tier is FilterTier.ISSUER_PERMANENT)
@@ -692,7 +733,7 @@ def _filter_features(
     issuer_eligible_count = 0
     input_ready_count = 0
     for feature in sorted(features, key=lambda item: item.quote.code):
-        filtered = ApplyFilters(feature, rules, now=filter_time)
+        filtered = ApplyFilters(feature, rules, now=evaluated_at)
         issuer_eligible = not any(reason.code in permanent_filter_codes for reason in filtered.reasons)
         if issuer_eligible:
             issuer_eligible_count += 1
@@ -924,6 +965,7 @@ __all__ = [
     "ScoredCandidatePlan",
     "ScoredCandidateStageCounts",
     "FilteredCandidateInputs",
+    "DirectedCandidateQualifications",
     "FilterCandidateInputs",
     "ValidatePopulationQualifications",
     "QualifiedPopulationFeatures",

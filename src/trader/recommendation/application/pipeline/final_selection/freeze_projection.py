@@ -94,6 +94,7 @@ from trader.recommendation.domain.scoring.profile_identity import (
 )
 from trader.recommendation.domain.selection.scored_selection import (
     ApplySelectionRisks,
+    DirectedCandidateQualifications,
     FilteredCandidateInputs,
     PreselectionReplayFeature,
     QualifiedPopulationFeatures,
@@ -268,10 +269,6 @@ def BuildScoredLocal(
     quality_codes = frozenset(item.quote.code for item in quality_batch.output.records)
     if len(quality_codes) != len(quality_batch.output.records):
         raise ValueError("scored native candidate feature codes must be unique")
-    # QualityScoringBatch has verified membership. Select the normalized native
-    # records in quality order without revalidating every market timestamp.
-    by_code = {item.quote.code: item for item in native_input.candidate_features}
-    scoring_features = tuple(by_code[item.quote.code] for item in quality_batch.output.records)
     started = runtime.monotonic()
     strategy = native_input.strategy
     freeze_policy = BuildScoredFreezePolicy(policy, strategy, phase=native_input.phase)
@@ -287,14 +284,19 @@ def BuildScoredLocal(
         and (native_input.phase != "close_fallback" or model_rank or requires_close_event)
         and model_scoring.uses_model(strategy)
     )
-    prediction_inputs = (
-        _model_eligible_features(
-            scoring_features,
-            policy,
+    candidate_qualifications = (
+        DirectedCandidateQualifications(
+            native_input.candidate_features,
+            strategy,
             evaluated_at=native_input.evaluated_at,
             max_age_seconds=native_input.score_max_age_seconds,
+            hard_filter=policy.hard_filter,
         )
-        if uses_model else ()
+        if uses_model else None
+    )
+    prediction_inputs = (
+        candidate_qualifications.prediction_inputs(quality_batch.output.records)
+        if candidate_qualifications is not None else ()
     )
     model_batch = (
         model_scoring.score(
@@ -400,6 +402,7 @@ def BuildScoredLocal(
             # The quality batch also retains directed inputs for rejected/pending
             # audit records; they cannot become a scoring output (checked below).
             candidate_features=quality_batch.native_input.candidate_features,
+            candidate_qualifications=candidate_qualifications,
             strategy=strategy,
             minimum_history_sessions=minimum_history_sessions,
             model_input_eligible_codes=profile_history_qualified_codes,

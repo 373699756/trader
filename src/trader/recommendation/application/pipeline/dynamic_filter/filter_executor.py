@@ -21,6 +21,7 @@ from trader.recommendation.domain.publication.models import ScoredSelectionResul
 from trader.recommendation.domain.selection.ranking import MinimumSelectionScore
 from trader.recommendation.domain.selection.scored_selection import (
     BoardCrossSectionFallback,
+    DirectedCandidateQualifications,
     FilterCandidateInputs,
     FilteredCandidateInputs,
     PlanQuoteRefresh,
@@ -49,6 +50,7 @@ class ScoredSelectionOptions:
     model_input_eligible_codes: frozenset[str] | None = None
     require_profile_history_window: bool = True
     population_quote_freshness_basis: QuoteFreshnessBasis = QuoteFreshnessBasis.EVALUATION
+    candidate_qualifications: DirectedCandidateQualifications | None = None
 
 
 @dataclass(frozen=True)
@@ -199,6 +201,7 @@ def FilterFeatureCandidates(
     return FilterCandidateInputs(
         _selection_request(features, policy, options, identity, execution_gate_reasons=execution_gate_reasons),
         population_qualifications=population_qualifications,
+        candidate_qualifications=options.candidate_qualifications,
     )
 
 

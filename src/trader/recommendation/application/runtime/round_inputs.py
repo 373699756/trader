@@ -5,9 +5,12 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Generic, TypeVar
 
+from trader.recommendation.domain.market.history_metrics import DailyBar, HistoryContext
 from trader.recommendation.domain.market.models import MarketQuote
+from trader.recommendation.domain.market.price_basis import HistoryPriceBasis
 from trader.recommendation.domain.market.refresh import IntradayRefreshResult
 
 T = TypeVar("T")
@@ -62,12 +65,47 @@ class RoundCollection(Generic[T]):
             raise RoundInputCancelled("round_input_cancelled")
 
 
+@dataclass(frozen=True, slots=True)
+class RoundFactorInputs:
+    quote: MarketQuote
+    bars: tuple[DailyBar, ...]
+    history: HistoryContext | None
+    basis: HistoryPriceBasis | None
+    scale: float | None
+    horizons: tuple[int, ...]
+    policy: str
+
+
+class RoundFactors:
+    """Hand off raw arithmetic once to a matching peer within this collection."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._pending: dict[
+            tuple[str, tuple[int, ...]], tuple[RoundFactorInputs, MappingProxyType[str, float | None]]
+        ] = {}
+
+    def take(self, inputs: RoundFactorInputs) -> dict[str, float | None] | None:
+        with self._lock:
+            previous = self._pending.pop((inputs.quote.code, inputs.horizons), None)
+        if previous is None or previous[0] != inputs:
+            return None
+        return previous[1].copy()
+
+    def offer(self, inputs: RoundFactorInputs, values: dict[str, float | None]) -> None:
+        # The builder will add profile-specific signals to its own dictionary.
+        frozen = MappingProxyType(values.copy())
+        with self._lock:
+            self._pending[inputs.quote.code, inputs.horizons] = inputs, frozen
+
+
 class RoundInputs:
     def __init__(self, profiles: tuple[str, ...], remaining: Callable[[], float]) -> None:
         self._remaining = remaining
         self.market = RoundCollection[tuple[MarketQuote, ...]](profiles, remaining)
         self.candidates = RoundCollection[tuple[MarketQuote, ...]](profiles, remaining)
         self.minutes = RoundCollection[IntradayRefreshResult](profiles, remaining)
+        self.factors = RoundFactors() if len(profiles) > 1 else None
 
     def cancelled(self) -> bool:
         return self._remaining() <= 0
@@ -79,4 +117,6 @@ class ProfileRoundInputs:
     inputs: RoundInputs
 
 
-__all__ = ["ProfileRoundInputs", "RoundCollection", "RoundInputCancelled", "RoundInputs"]
+__all__ = [
+    "ProfileRoundInputs", "RoundCollection", "RoundFactorInputs", "RoundFactors", "RoundInputCancelled", "RoundInputs",
+]

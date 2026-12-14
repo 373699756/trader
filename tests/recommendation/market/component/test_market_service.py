@@ -171,6 +171,43 @@ def test_market_stage_health_uses_completion_time_without_accepting_future_quote
 
 
 @pytest.mark.parametrize(
+    ("source_seconds", "received_seconds", "previous_close", "verified"),
+    (
+        (3, 5, 10.59, True), (5, 5, 10.59, True), (6, 5, 10.59, False),
+        (7, 8, 10.59, False), (3, 5, 10.00, False),
+    ),
+)
+def test_market_and_candidate_basis_use_actual_receipt_during_fetch(
+    source_seconds, received_seconds, previous_close, verified,
+):
+    quote = replace(
+        BuildMarketQuote(),
+        previous_close=previous_close,
+        source_time=NOW + timedelta(seconds=source_seconds),
+        received_time=NOW + timedelta(seconds=received_seconds),
+    )
+    completed_at = NOW + timedelta(seconds=6)
+    service = BuildMarketService(
+        StaticGateway((quote,)),
+        CountingHistoryClient(BuildHistoryBars(), price_anchors=BuildHistoryPriceBasis(10.59, 10.59).anchors),
+        FeatureBuilder(NEWS_POLICY, TAIL_POLICY, MARKET_REGIME_POLICY, LONG_POLICY, FEATURE_WEIGHT_POLICY),
+        wall_clock=lambda: completed_at,
+    )
+    market, = service.fetch_market_feature_batch(NOW, force=True).features
+    candidate, = service.refresh_candidate_quotes((quote.code,), NOW, force=True)
+    for feature in (market, candidate):
+        assert feature.quote.source_time == quote.source_time
+        assert feature.quote.received_time == quote.received_time
+        assert feature.observed_at == NOW
+        if verified:
+            assert feature.optional_value("amount_median_20d") == 100_000_049.5
+            assert feature.optional_value("ma20") is not None
+        else:
+            assert feature.model_history_quality.failure == "history_price_basis_unavailable"
+            assert feature.optional_value("amount_median_20d") is None
+
+
+@pytest.mark.parametrize(
     ("source", "contract"), (("tushare", "tushare-component"), ("unconfigured-source", None)),
 )
 def test_market_cache_identity_uses_only_configured_source_contract(source, contract) -> None:

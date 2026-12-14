@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from typing_extensions import Unpack
 
 from trader.recommendation.domain.market.history_metrics import DailyBar
+from trader.recommendation.application.runtime.round_inputs import RoundFactors
 from trader.recommendation.application.runtime.schedule import ShanghaiNow
 from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
 from trader.recommendation.domain.market.industry import QuoteWithIndustry
@@ -60,6 +61,7 @@ class _CandidateFeatureRequiredOptions(TypedDict):
 
 
 class _CandidateFeatureOptionalOptions(TypedDict, total=False):
+    collected_at: datetime | None
     action_restrictions: Mapping[str, set[str]] | None
 
 
@@ -142,6 +144,7 @@ class QuoteCache:
             local_quotes,
             histories,
             observed_at,
+            collected_at=options.get("collected_at"),
             cross_section_reference=cross_section_reference,
             cross_section_normalization_reference=cross_section_normalization_reference,
             research_observations=research_observations,
@@ -181,6 +184,8 @@ class QuoteCache:
         research_observations: Mapping[str, ResearchObservation] | None = None,
         action_restrictions: Mapping[str, set[str]],
         check_budget: Callable[[], None] | None = None,
+        collected_at: datetime | None = None,
+        round_factors: RoundFactors | None = None,
     ) -> tuple[FeatureSnapshot, ...]:
         if check_budget is not None:
             check_budget()
@@ -196,11 +201,13 @@ class QuoteCache:
             local_quotes,
             histories,
             observed_at,
+            collected_at=collected_at,
             research_observations=research_observations,
             history_summaries=summaries,
             history_price_bases=history_price_bases,
             preview_context=self._preview_context,
             check_budget=check_budget,
+            round_factors=round_factors,
         )
         self.gateway.record_local_latency("market_factor_build", (self._monotonic() - started) * 1000)
         started = self._monotonic()

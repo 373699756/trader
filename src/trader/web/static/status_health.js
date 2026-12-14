@@ -7,6 +7,14 @@
     ["official_close", "采用正式收盘价"],
     ["local_only", "仅本地评分"],
   ]);
+  const SNAPSHOT_CHECKS = new Map([
+    ["board_data_reliability_below_threshold", "查看板块有效样本和数据可靠度，低于门槛的候选仅供观察。"],
+    ["corporate_risk_window_unavailable", "检查近一年公司风险记录是否连续覆盖，缺失期间的风险仍为未知。"],
+    ["intraday_data_degraded", "核对分时行情的覆盖数量、来源时间和最近一次采集错误。"],
+    ["research_data_degraded", "检查公司资料的财务、公告和风险覆盖。读取成功的证券也可能缺少必要资料。"],
+    ["structured_risk_unavailable", "检查质押、解禁等结构化资料的覆盖日期和来源状态。"],
+    ["strategy_history_coverage_partial", "对比动态过滤通过数和策略历史合格数，核对历史窗口、交易日和复权基准。"],
+  ]);
   const STAGE_LABELS = {
     refresh: "数据刷新",
     freeze: "策略构建",
@@ -134,10 +142,13 @@
     const stage = STAGE_LABELS[issue.stage] || "运行链路";
     const time = issue.lastOccurredAt ? formatTime(issue.lastOccurredAt) : "时间待确认";
     const recovery = issue.recoveryStatus === "recovered" ? "已恢复" : "处理中";
+    const check = issue.fromSnapshot && SNAPSHOT_CHECKS.get(issue.code);
     return {
       ...issue,
       message: issueLabel(issue.code, issue.stage),
-      meta: issue.fromSnapshot ? `${strategy} · 该快照记录的质量提示` : `${strategy} · ${stage} · ${time} · ${recovery}`,
+      meta: issue.fromSnapshot
+        ? `${strategy} · ${check || "该快照记录的质量提示"}`
+        : `${strategy} · ${stage} · ${time} · ${recovery}`,
     };
   }
 
