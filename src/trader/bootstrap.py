@@ -53,7 +53,7 @@ from trader.download.infra.history_download_index import HistoryDownloadIndex
 from trader.download.infra.history_sync_io import HistorySyncIo, HistorySyncResources
 from trader.download.domain.price_review import PriceReviewBudgetPort
 from trader.download.infra.tencent_request_budget import TencentRequestBudget
-from trader.download.infra.published_history_snapshot import SQLitePublishedHistorySnapshot
+from trader.download.infra.published_history_snapshot import HddHistoryReadAhead, SQLitePublishedHistorySnapshot
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.download.infra.sync_database_failure import AdaptSyncDatabaseFailures
 from trader.download.infra.tencent_qfq_supplier import (
@@ -1109,7 +1109,11 @@ def _build_market_data(
     source_lanes = workers.source_lanes
     market_cache = workers.market_cache
     feature_builder = FeatureBuilder.from_settings(strategy, training_settings.momentum_horizons, market_cache)
-    published_history = ReadPublishedHistoryUseCase(SQLitePublishedHistorySnapshot(paths.history, sqlite_policy=sqlite_policy, verification_cache=verification_cache))
+    preload_hdd = shared_market is None and DiskProbe(settings.disk_medium).inspect(paths.history).kind == "hdd"
+    published_history = ReadPublishedHistoryUseCase(SQLitePublishedHistorySnapshot(
+        paths.history, sqlite_policy=sqlite_policy, verification_cache=verification_cache,
+        read_ahead=HddHistoryReadAhead(time.monotonic) if preload_hdd else None,
+    ))
     projection_owner = (
         shared_market.history.projection_owner
         if shared_market

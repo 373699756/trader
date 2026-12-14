@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.infra.sqlite_publication import SqlitePublicationError
 from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
 
+import logging
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date
 from itertools import groupby
 from pathlib import Path
+from stat import S_ISREG
 
 from trader.download.domain.baostock_daily import BAOSTOCK_MAX_SESSIONS
 from trader.download.domain.published_history import PublishedHistoryManifest, PublishedHistoryWindow, ValidatePublishedHistoryCodes
@@ -21,6 +24,58 @@ from trader.download.infra.history_snapshot_inspection import (
     PublishedHistorySnapshot,
 )
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader, HistorySnapshotReadError
+from trader.download.infra.history_sqlite_read_connection import PrefetchHistoryPricePages
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class _ReadAheadLimit(Exception):
+    """Only the optional sequential pass has exhausted its budget."""
+
+
+@dataclass(frozen=True)
+class HddHistoryReadAhead:
+    """Warm annual files before the shared code-ordered scan. Never establish snapshot trust."""
+
+    monotonic: Callable[[], float]
+
+    def prefetch(
+        self,
+        history: PublishedHistorySnapshot,
+        dates: tuple[date, ...],
+        cache: SQLiteVerificationCache,
+        check: Callable[[], None] | None,
+    ) -> None:
+        deadline = self.monotonic() + 90
+        remaining = 2 * 1024**3
+
+        def check_budget() -> None:
+            if check is not None:
+                check()
+            if self.monotonic() >= deadline:
+                raise _ReadAheadLimit
+
+        files = sorted({
+            part.relative_path for part in history.snapshot.partitions
+            if dates[0].year <= part.calendar_year <= dates[-1].year
+        })
+        try:
+            for name in files:
+                check_budget()
+                path = history.root / name
+                info = path.lstat()
+                # Without a cached proof, normal verification already streams the file for SHA-256.
+                if not S_ISREG(info.st_mode) or info.st_size > remaining or cache.load(path) is None:
+                    continue
+                remaining -= info.st_size
+                PrefetchHistoryPricePages(path, check_budget)
+        except _ReadAheadLimit:
+            _LOGGER.info("历史顺序预读达到时限，继续按已发布快照查询")
+        except InterruptedError:
+            raise
+        except (OSError, SqlitePublicationError) as exc:
+            # Let the normal reader verify the publication and report any failure through its public boundary.
+            _LOGGER.warning("历史顺序预读中断，继续核验快照: category=%s", type(exc).__name__)
 
 
 class PublishedHistoryReadError(RuntimeError):
@@ -36,9 +91,17 @@ class _CatalogSnapshot:
 
 
 class SQLitePublishedHistorySnapshot:
-    def __init__(self, root: Path, *, sqlite_policy: SQLiteIoPolicy, verification_cache: SQLiteVerificationCache | None = None) -> None:
+    def __init__(
+        self,
+        root: Path,
+        *,
+        sqlite_policy: SQLiteIoPolicy,
+        verification_cache: SQLiteVerificationCache | None = None,
+        read_ahead: HddHistoryReadAhead | None = None,
+    ) -> None:
         self._sqlite_policy = sqlite_policy
         self._verification_cache = verification_cache
+        self._read_ahead = read_ahead
         self._root = root
         self._reader = HistorySnapshotReader(self._root, sqlite_policy=self._sqlite_policy, verification_cache=verification_cache)
         self._cached: _CatalogSnapshot | None = None
@@ -118,6 +181,11 @@ class SQLitePublishedHistorySnapshot:
         if not allowed_codes:
             self._matching_snapshot(manifest)
             return
+        if (
+            self._read_ahead is not None and self._verification_cache is not None
+            and len(allowed_codes) * 2 >= len(manifest.universe_codes)
+        ):
+            self._read_ahead.prefetch(history, dates, self._verification_cache, check)
         seen_dates: set[date] = set()
         cells = self._reader.iter_published_range_by_code(
             dates[0], dates[-1], history.snapshot, codes=allowed_codes if codes is not None else None, check=check
@@ -206,4 +274,8 @@ def _session_dates(manifest: PublishedHistoryManifest, sessions: int) -> tuple[d
     return manifest.calendar_dates[-sessions:]
 
 
-__all__ = ["PublishedHistoryReadError", "SQLitePublishedHistorySnapshot"]
+__all__ = [
+    "HddHistoryReadAhead",
+    "PublishedHistoryReadError",
+    "SQLitePublishedHistorySnapshot",
+]

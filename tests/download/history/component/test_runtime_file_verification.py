@@ -11,9 +11,9 @@ from tests.helpers.download.history_fixtures import RunHistoryFixture
 from tests.helpers.download.qfq import QFQ_CONFIGURATION, QfqWindowFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.history_control import HistorySyncCheckpoint
-from trader.download.infra import history_control_index
+from trader.download.infra import history_control_index, published_history_snapshot
 from trader.download.infra.history_control_index import HistoryControlIndex
-from trader.download.infra.published_history_snapshot import SQLitePublishedHistorySnapshot
+from trader.download.infra.published_history_snapshot import HddHistoryReadAhead, SQLitePublishedHistorySnapshot
 from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
 from trader.infra.sqlite_publication import VerifySQLiteFile
 from trader.infra.sqlite_verification_cache import SQLiteVerificationCache
@@ -50,6 +50,62 @@ def test_history_download_publication_seeds_startup_cache_for_each_year(tmp_path
     assert manifest is not None
     windows = tuple(restarted.iter_windows(manifest, sessions=3))
     assert len(windows) == 2 and all(len(window.cells) == 3 for window in windows)
+
+    reads = []
+    prefetch = published_history_snapshot.PrefetchHistoryPricePages
+
+    def record(path, check):
+        reads.append(path.name)
+        prefetch(path, check)
+
+    monkeypatch.setattr(published_history_snapshot, "PrefetchHistoryPricePages", record)
+    hdd = SQLitePublishedHistorySnapshot(
+        root, sqlite_policy=SQLitePolicyFixture(), verification_cache=SQLiteVerificationCache(directory),
+        read_ahead=HddHistoryReadAhead(lambda: 0.0),
+    )
+    assert hdd.read_windows(manifest, (windows[0].code,), sessions=3) == windows[:1]
+    assert not reads
+    assert tuple(hdd.iter_windows(manifest, sessions=3, codes=frozenset(manifest.universe_codes))) == windows
+    assert reads == ["prices_2025.sqlite3", "prices_2026.sqlite3"]
+
+
+def test_read_ahead_budget_keeps_verified_rows_and_cancellation_stops_the_scan(tmp_path, monkeypatch):
+    root = tmp_path / "history"
+    cache = SQLiteVerificationCache(tmp_path / "verification")
+    configuration = HistorySyncConfigurationFixture(
+        root, sessions=3, reread_sessions=2, minimum_free_bytes=0, reference_root=tmp_path / "reference",
+    )
+    result = RunHistoryFixture(
+        configuration, FakeSupplier((date(2026, 1, 30), date(2026, 2, 2), date(2026, 2, 3))),
+        clock=lambda: NOW, verification_cache=cache,
+    )
+    assert result.state == "completed"
+    now = 0.0
+    reads = []
+
+    def exhaust_budget(path, check):
+        nonlocal now
+        reads.append(path.name)
+        now += 91
+        check()
+        pytest.fail("expired read-ahead must stop before another chunk")
+
+    monkeypatch.setattr(published_history_snapshot, "PrefetchHistoryPricePages", exhaust_budget)
+    reader = SQLitePublishedHistorySnapshot(
+        root, sqlite_policy=SQLitePolicyFixture(), verification_cache=cache, read_ahead=HddHistoryReadAhead(lambda: now),
+    )
+    manifest = reader.manifest()
+    assert manifest is not None
+    expected = reader.read_windows(manifest, manifest.universe_codes, sessions=3)
+    assert tuple(reader.iter_windows(manifest, sessions=3)) == expected
+    assert reads == ["prices_2026.sqlite3"]
+
+    def cancel_during_read():
+        if len(reads) > 1:
+            raise RuntimeError("history_preload_cancelled")
+
+    with pytest.raises(RuntimeError, match="history_preload_cancelled"):
+        tuple(reader.iter_windows(manifest, sessions=3, check=cancel_during_read))
 
 
 def test_history_catalog_is_resealed_when_writer_changes_its_generation(tmp_path):
