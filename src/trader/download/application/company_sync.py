@@ -78,6 +78,7 @@ class CompanyDocumentRequestIntent:
     status: int | None
     transfer: CompanyDocumentTransfer | None
     retry: CompanyDocumentVerificationRetry | None = None
+    unobserved_origin: int | None = None
 
     @property
     def original_step(self) -> int:
@@ -142,7 +143,7 @@ def RunCompanySyncRound(
     family_needed: Callable[[CompanySyncFamily], bool] | None = None,
     financial_material_pending: Callable[[], bool] | None = None,
 )->CompanySyncRoundResult:
-    """Run bounded steps, retain accepted work and never reissue an unconfirmed request.
+    """Run bounded steps and charge independent document checks to their own slots.
 
     Rotate through families that supply recommendation evidence first. Optional
     inputs run when that group has no step left in this invocation. Recover the
@@ -419,7 +420,7 @@ def _interrupted_family(
         changed_codes=() if previous is None else previous.result.changed_codes,
         failure=None if previous is None else previous.result.failure)
     return CompanySyncFamilyResult(plan.family,0 if previous is None else previous.steps,None,calls,
-        _with_plan_gaps(result,plan),unknown)
+        _with_plan_gaps(result,plan),unknown,previous.replaced_attempts if previous else 0)
 
 
 def _invoke_step(producer:CompanySyncProducerPort,scope:CompanySyncRoundScope,budget:CompanySyncBudget,

@@ -12,10 +12,11 @@ import sys
 import tempfile
 from pathlib import Path
 from collections.abc import Callable, Mapping
+from contextlib import ExitStack
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from functools import partial
-from typing import Literal, cast
+from typing import BinaryIO, Literal, cast
 from urllib.parse import parse_qsl, urlencode
 from zoneinfo import ZoneInfo
 
@@ -47,6 +48,7 @@ from trader.download.infra.company_document_parser import CompanyTextCapability
 from trader.download.infra.company_document_process import CaptureDocumentTool
 from trader.download.infra.company_raw_files import CompanyLocalDocument, CompanyRawFiles
 from trader.infra.atomic_files import AtomicReadJson, AtomicWriteJson
+from trader.infra.atomic_files.json import SyncDirectory
 from trader.infra.regular_file import OpenRegularFile
 from trader.download.infra.company_http import CompanySourceOperation, CheckCompanyResponse, CompanyRequestPacer
 from trader.infra.http_contracts import (
@@ -350,8 +352,8 @@ class CninfoMarketDisclosureSource:
         return True
 
     @CompanySourceOperation
-    def verify_document_partial(self, item: Disclosure, *, expected_payload_hash: bytes | None) -> bool:
-        """Independently compare one full GET to the retained bytes without overwriting them."""
+    def verify_document_partial(self, item: Disclosure, *, expected_payload_hash: bytes | None, replace_missing: bool) -> bool:
+        """Check retained bytes or replace a missing body bound to the original supplier validator."""
         if self._raw_files is None or self._retain_document_response is None:
             return False
         if item.source != "cninfo" or not item.url.startswith("https://static.cninfo.com.cn/finalpage/"):
@@ -361,15 +363,26 @@ class CninfoMarketDisclosureSource:
         limit = self._extended_document_limits.max_bytes
         check = self._document_read_check()
         try:
-            with OpenRegularFile(path, maximum_bytes=limit, check=check) as local:
-                header = local.read(1024)
-                if b"%PDF-" not in header:
+            size = None
+            digest = expected_payload_hash
+            if replace_missing:
+                if self._raw_files.local(item, check=check) is not None:
                     return False
-                size = os.fstat(local.fileno()).st_size
-                expected = hashlib.sha256(header)
-                while block := local.read(65536):
-                    expected.update(block)
-                os.fsync(local.fileno())
+                if path.exists():
+                    with OpenRegularFile(path, maximum_bytes=limit, check=check) as local:
+                        if local.read(1):
+                            return False
+            else:
+                with OpenRegularFile(path, maximum_bytes=limit, check=check) as local:
+                    header = local.read(1024)
+                    if b"%PDF-" not in header:
+                        return False
+                    size = os.fstat(local.fileno()).st_size
+                    expected = hashlib.sha256(header)
+                    while block := local.read(65536):
+                        expected.update(block)
+                    os.fsync(local.fileno())
+                    digest = expected.digest()
             validator = ""
             metadata_path = directory / "download.json"
             if metadata_path.exists():
@@ -380,36 +393,73 @@ class CninfoMarketDisclosureSource:
                 validator = saved_validator
         except (FileNotFoundError, ValueError):
             return False
-        digest = expected.digest()
+        if replace_missing and (not validator or validator.startswith("W/")):
+            return False
         if expected_payload_hash is not None and digest != expected_payload_hash:
             return False
+        with ExitStack() as stack:
+            if replace_missing:
+                stack.enter_context(self._raw_files.reserve(directory, limit + 65536))
+                staging = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=directory))) / "verified.part"
+                output = stack.enter_context(staging.open("xb"))
+            else:
+                output = None
+            return self._verify_document_stream(item, validator, size, digest, path, output, self._retain_document_response)
+
+    def _verify_document_stream(
+        self, item: Disclosure, validator: str, size: int | None, digest: bytes | None,
+        path: Path, output: BinaryIO | None, retain: Callable[[Disclosure, int, int, bytes], None],
+    ) -> bool:
         received = 0
         streamed = hashlib.sha256()
         completed = False
-        retain = self._retain_document_response
+        declared: int | None = None
+        limit = self._extended_document_limits.max_bytes
 
         def headers(status: int, values: tuple[tuple[str, str], ...]) -> None:
+            nonlocal declared
             response = HttpResponse(status, b"", values)
             CheckCompanyResponse(response)
             fields = response.headers
             length = fields.get("Content-Length")
             if (status != 200 or fields.get("Content-Encoding", "identity") != "identity"
-                or fields.get("Content-Range") is not None or length is not None and length != str(size)
+                or fields.get("Content-Range") is not None
+                or length is not None and (not re.fullmatch(r"[0-9]{1,18}", length) or int(length) > limit)
                 or validator and validator not in (fields.get("ETag"), fields.get("Last-Modified"))):
+                raise CompanyDocumentFailure("disclosure_document_verification_mismatch")
+            declared = int(length) if length is not None else None
+            if size is not None and declared is not None and size != declared:
                 raise CompanyDocumentFailure("disclosure_document_verification_mismatch")
 
         def chunk(block: bytes) -> None:
             nonlocal received
             received += len(block)
-            if received > size:
+            if received > (limit if size is None else size):
                 raise CompanyDocumentFailure("disclosure_document_verification_mismatch")
             streamed.update(block)
+            if output is not None:
+                output.write(block)
 
         def complete() -> None:
             nonlocal completed
-            if received != size or streamed.digest() != digest:
+            if (not received or size is not None and received != size or declared is not None and received != declared
+                or digest is not None and streamed.digest() != digest):
                 raise CompanyDocumentFailure("disclosure_document_verification_mismatch")
-            retain(item, 200, size, digest)
+            if output is not None:
+                output.flush()
+                os.fsync(output.fileno())
+                staging = Path(output.name)
+                output.close()
+                with OpenRegularFile(staging, maximum_bytes=limit, check=self._document_read_check()) as candidate:
+                    header = candidate.read(1024)
+                    candidate.seek(max(0, received - 1024))
+                    if b"%PDF-" not in header or b"%%EOF" not in candidate.read(1024):
+                        raise CompanyDocumentFailure("disclosure_document_verification_mismatch")
+                if path.exists() and path.lstat().st_size:
+                    raise CompanyDocumentFailure("disclosure_document_verification_mismatch")
+                os.replace(staging, path)
+                SyncDirectory(path.parent)
+            retain(item, 200, received, streamed.digest())
             completed = True
 
         self._pace()
@@ -417,7 +467,7 @@ class CninfoMarketDisclosureSource:
             headers=(("Accept-Encoding", "identity"),), deadline=self._monotonic() + self._document_download_timeout,
             max_response_bytes=limit, cancel_requested=self._cancel_requested, io_timeout_seconds=self._timeout,
             receive_headers=headers, receive_chunk=chunk, receive_complete=complete))
-        if not completed or not self.recover_document_transfer(item, size, digest):
+        if not completed or not self.recover_document_transfer(item, received, streamed.digest()):
             raise CompanyDocumentFailure("disclosure_document_verification_mismatch")
         return True
 

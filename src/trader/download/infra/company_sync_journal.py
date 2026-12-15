@@ -17,7 +17,7 @@ from trader.download.application.company_sync import CompanyDirectoryResponseRec
 from trader.download.domain.company_evidence import CompanyDatabaseIncompatibleError, CompanyDatabaseRole
 from trader.download.infra.company_journal_projection import (
     CanRetryJournalRejection, CompanyJournalProjection, DIRECTORY_RECOVERY_GAP_PREFIX, DOCUMENT_RECOVERY_GAP_PREFIX,
-    DOCUMENT_RETRY_AT_PREFIX, DOCUMENT_VERIFICATION_ORIGIN_PREFIX, JournalStrings,
+    DOCUMENT_REPLACED, DOCUMENT_RETRY_AT_PREFIX, DOCUMENT_VERIFICATION_ORIGIN_PREFIX, JournalStrings,
 )
 from trader.download.infra.company_document_transfer import (
     CompanyDocumentVerificationRetryFailure, ReadCompanyDocumentRequest, RetainCompanyDocumentTransfer,
@@ -248,7 +248,7 @@ class SQLiteCompanySyncRoundJournal:
         with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, self._write_transaction(connection):
             if not self._steps_finished(connection, round_id, source_removed=source_removed):
                 raise ValueError("company_sync_refresh_requires_terminal_scope")
-            if connection.run("SELECT 1 FROM company_sync_request WHERE round_id=? AND observed=0 LIMIT 1", (round_id,)).fetchone() is not None:
+            if _has_pending_request(connection, round_id):
                 raise ValueError("company_sync_refresh_has_unknown_request")
             connection.run("UPDATE company_sync_round SET active=0 WHERE round_id=? AND active=1", (round_id,))
 
@@ -274,7 +274,7 @@ class SQLiteCompanySyncRoundJournal:
         with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
             if not self._steps_finished(connection, round_id, source_removed=source_removed):
                 return False
-            return connection.run("SELECT 1 FROM company_sync_request WHERE round_id=? AND observed=0 LIMIT 1", (round_id,)).fetchone() is None
+            return not _has_pending_request(connection, round_id)
 
     def defer_unconfirmed_directory(self, round_id: str, next_cutoff: datetime) -> bool:
         """Leave an unrecoverable directory attempt charged to its terminal round."""
@@ -300,8 +300,8 @@ class SQLiteCompanySyncRoundJournal:
                 SELECT r.family,r.host,r.method,r.failure,s.complete,s.can_continue,s.source_required,s.failure,s.step=(
                     SELECT MAX(last.step) FROM company_sync_step last WHERE last.round_id=r.round_id AND last.family=r.family
                 ) FROM company_sync_request r JOIN company_sync_step s USING(round_id,family,step)
-                WHERE r.round_id=? AND r.observed=0 ORDER BY r.attempt LIMIT 2
-                """, (round_id,)))
+                WHERE r.round_id=? AND r.observed=0 AND r.failure!=? ORDER BY r.attempt LIMIT 2
+                """, (round_id, DOCUMENT_REPLACED)))
             if len(requests) != 1 or tuple(requests[0]) != (
                 CompanySyncFamily.ANNOUNCEMENTS.value, _DIRECTORY_HOST, "POST", "", 1, 0, 1, "source_attempt_unconfirmed", 1,
             ):
@@ -312,8 +312,8 @@ class SQLiteCompanySyncRoundJournal:
     def _request_counts(self, connection: SQLiteConnection, round_id: str) -> tuple[int, int]:
         if connection is self._writer and self._projection is not None:
             return self._projection.request_counts(round_id)
-        used, unknown = connection.run("""SELECT COUNT(*),COUNT(CASE WHEN observed=0 THEN 1 END)
-            FROM company_sync_request WHERE round_id=?""", (round_id,)).require_one()
+        used, unknown = connection.run("""SELECT COUNT(*),COUNT(CASE WHEN observed=0 AND failure!=? THEN 1 END)
+            FROM company_sync_request WHERE round_id=?""", (DOCUMENT_REPLACED, round_id)).require_one()
         return used, unknown
 
     def source_calls(self, round_id: str) -> int:
@@ -383,7 +383,9 @@ class SQLiteCompanySyncRoundJournal:
             raise ValueError("company_sync_step_acknowledgement_missing")
 
     def _can_verify_document(self, connection: SQLiteConnection, intent: CompanyDocumentRequestIntent) -> bool:
-        if intent.transfer is not None or intent.status not in (200, 206) and intent.retry is None:
+        if intent.transfer is not None or (
+            intent.status not in (200, 206) and intent.retry is None and intent.unobserved_origin != intent.attempt
+        ):
             return False
         check = self._io_budget.check if self._io_budget is not None else None
         if ReadCompanyDocumentRequest(connection, intent.round_id, self._document_response_path, check) != intent:
@@ -581,6 +583,8 @@ class SQLiteCompanySyncRoundJournal:
             return ReadCompanyDocumentRequest(connection, round_id, self._document_response_path, check)
 
     def confirm_document_recovery(self, intent: CompanyDocumentRequestIntent, result: CompanySyncStepResult) -> None:
+        if intent.unobserved_origin is not None and (intent.transfer is None or intent.unobserved_origin == intent.attempt):
+            raise ValueError("company_document_replacement_receipt_required")
         if result.source_calls or result.accepted_inputs not in (0, 1) or not result.can_continue or result.failure is not None:
             raise ValueError("company_document_recovery_result_invalid")
         check = self._io_budget.check if self._io_budget is not None else None
@@ -594,6 +598,15 @@ class SQLiteCompanySyncRoundJournal:
                           for gap in JournalStrings(step_gaps or "[]") if gap.startswith(DOCUMENT_VERIFICATION_ORIGIN_PREFIX))
             result = replace(result, gaps=(*result.gaps, *prior))
             previous = self._request_progress(connection, intent.round_id)
+            resolved = int(not observed)
+            if intent.unobserved_origin is not None:
+                # Keep the missing wire observation and both budget charges. Only the new GET has a status.
+                changed = connection.run("""UPDATE company_sync_request SET failure=?
+                    WHERE round_id=? AND attempt=? AND observed=0 AND status IS NULL AND failure=''""",
+                    (DOCUMENT_REPLACED, intent.round_id, intent.unobserved_origin)).rowcount
+                if changed != 1:
+                    raise ValueError("company_document_replacement_origin_changed")
+                resolved += 1
             if not observed:
                 connection.run("UPDATE company_sync_request SET observed=1,status=? WHERE attempt=?", (intent.status, intent.attempt))
             if complete:
@@ -605,8 +618,8 @@ class SQLiteCompanySyncRoundJournal:
                 result = replace(result, gaps=(*result.gaps, f"{DOCUMENT_RECOVERY_GAP_PREFIX}{intent.step}"))
             self._finish(connection, intent.round_id, family, result)
             tx.commit()
-            if previous is not None and not observed:
-                self._report_requests(replace(previous, unknown=previous.unknown - 1))
+            if previous is not None and resolved:
+                self._report_requests(replace(previous, unknown=previous.unknown - resolved))
         self._executing = None
 
     def observe_attempt(self, attempt: HttpAttempt) -> None:
@@ -654,6 +667,11 @@ def _phase_family(value: object) -> CompanySyncFamily:
         raise CompanyDatabaseIncompatibleError(CompanyDatabaseRole.REQUEST_JOURNAL) from exc
 
 
+def _has_pending_request(connection: SQLiteConnection, round_id: str) -> bool:
+    return connection.run("SELECT 1 FROM company_sync_request WHERE round_id=? AND observed=0 AND failure!=? LIMIT 1",
+                          (round_id, DOCUMENT_REPLACED)).fetchone() is not None
+
+
 def _only_backfill(connection: SQLiteConnection, round_id: str, next_cutoff: datetime, *, allow_local_step: bool,
                    latest_only: bool) -> bool:
     old = connection.run("SELECT cutoff FROM company_sync_round WHERE round_id=? AND active=1", (round_id,)).fetchone()
@@ -661,7 +679,7 @@ def _only_backfill(connection: SQLiteConnection, round_id: str, next_cutoff: dat
         return False
     if not latest_only and next_cutoff.astimezone(ZoneInfo("Asia/Shanghai")).date() == datetime.fromisoformat(old[0]).date():
         return False
-    if connection.run("SELECT 1 FROM company_sync_request WHERE round_id=? AND observed=0 LIMIT 1", (round_id,)).fetchone():
+    if _has_pending_request(connection, round_id):
         return False
     for family in ("financial", "pledge", "unlock", "announcements"):
         row = connection.run("""SELECT complete,processed,can_continue,failure FROM company_sync_step
@@ -729,10 +747,10 @@ def _directory_recovery_step(
           AND r.attempt=(SELECT MAX(last.attempt) FROM company_sync_request last
               WHERE last.round_id=r.round_id AND last.family=r.family AND last.step=r.step)
           AND NOT EXISTS(SELECT 1 FROM company_sync_request unknown WHERE unknown.round_id=r.round_id
-              AND unknown.family=r.family AND unknown.observed=0 AND unknown.attempt!=r.attempt)
+              AND unknown.family=r.family AND unknown.observed=0 AND unknown.failure!=? AND unknown.attempt!=r.attempt)
           AND NOT EXISTS(SELECT 1 FROM company_sync_step pending WHERE pending.round_id=r.round_id
               AND pending.complete=0 AND (pending.family!='announcements' OR pending.step!=s.step))""",
-        (receipt.round_id, receipt.step, receipt.attempt, receipt.request_hash, receipt.state_hash, _DIRECTORY_HOST)).fetchone()
+        (receipt.round_id, receipt.step, receipt.attempt, receipt.request_hash, receipt.state_hash, _DIRECTORY_HOST, DOCUMENT_REPLACED)).fetchone()
     return None if row is None else (bool(row[0]), bool(row[1]))
 
 

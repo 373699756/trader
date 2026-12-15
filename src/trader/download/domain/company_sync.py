@@ -259,20 +259,22 @@ class CompanySyncStepResult:
 
 @dataclass(frozen=True,slots=True)
 class CompanySyncFamilyResult:
-    """source_calls counts reserved request slots, including unknown attempts."""
+    """Reservations include observed, still unresolved and independently replaced attempts."""
     family:CompanySyncFamily
     steps:int
     accepted_inputs:int|None
     source_calls:int|None
     result:CompanySyncStepResult
     unknown_attempts:int|None=0
+    replaced_attempts: int = 0
 
     def __post_init__(self)->None:
         if (type(self.steps) is not int or self.steps < 0
             or self.accepted_inputs is not None and (type(self.accepted_inputs) is not int or self.accepted_inputs < 0)
             or self.source_calls is not None and (type(self.source_calls) is not int or self.source_calls < 0)
             or self.unknown_attempts is not None and (type(self.unknown_attempts) is not int or self.unknown_attempts < 0)
-            or self.source_calls is not None and self.unknown_attempts is not None and self.unknown_attempts > self.source_calls):
+            or type(self.replaced_attempts) is not int or self.replaced_attempts < 0
+            or self.source_calls is not None and (self.unknown_attempts or 0) + self.replaced_attempts > self.source_calls):
             raise ValueError("company_sync_family_counts_invalid")
 
     @property

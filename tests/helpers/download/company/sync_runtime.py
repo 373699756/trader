@@ -79,7 +79,7 @@ class _DisclosureSource:
     def recover_document_transfer(self, item: Disclosure, size: int | None, digest: bytes) -> NoReturn:
         raise AssertionError("no_pdf_fanout")
 
-    def verify_document_partial(self, item: Disclosure, *, expected_payload_hash: bytes | None) -> NoReturn:
+    def verify_document_partial(self, item: Disclosure, *, expected_payload_hash: bytes | None, replace_missing: bool) -> NoReturn:
         raise AssertionError("no_pdf_fanout")
 
     def download_document(self, item: Disclosure, *, attempt_limit: int = 3) -> NoReturn:

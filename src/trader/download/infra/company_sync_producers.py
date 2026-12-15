@@ -504,7 +504,7 @@ class CompanyAnnouncementProducer:
         return None
 
     def recover_document(self, scope: CompanySyncRoundScope, intent: CompanyDocumentRequestIntent) -> CompanySyncStepResult | None:
-        if intent.retry is not None:
+        if intent.retry is not None or intent.unobserved_origin == intent.attempt:
             return None
         work = self._document_request_work(scope, intent)
         if work is None:
@@ -559,9 +559,17 @@ class CompanyAnnouncementProducer:
         with attempt_context(intent, lambda: clock() + delay) as finish:
             if finish is None:
                 return False
+            item = work.disclosure
+            target = CompanyDocumentDownloadTarget(item.codes[0], item.source, item.identity)
+            operation = CompanyDownloadOperation(self._plan.family, "document_download", target)
             try:
-                verified = self._source.verify_document_partial(work.disclosure,
+                verified = self._source.verify_document_partial(item, replace_missing=intent.unobserved_origin is not None,
                     expected_payload_hash=work.payload_hash if isinstance(work, _RequiredDocument) else None)
+            except CompanyRawCapacityError as exc:
+                self._emit_download(CompanyDownloadIssue(
+                    operation, "company_raw_capacity_unavailable", material_accepted=False, action="stop", capacity=exc.snapshot,
+                ))
+                return False
             except CompanySourceCancelled as exc:
                 raise CompanySyncInterrupted("company_sync_document_verification_interrupted") from exc
             except (CompanyDocumentFailure, CompanySourceFailure) as exc:

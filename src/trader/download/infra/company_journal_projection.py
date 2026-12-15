@@ -18,6 +18,7 @@ DIRECTORY_RECOVERY_GAP_PREFIX = "directory_response_recovered:"
 DOCUMENT_RECOVERY_GAP_PREFIX = "document_original_recovered:"
 DOCUMENT_RETRY_AT_PREFIX = "document_verification_retry_at:"
 DOCUMENT_VERIFICATION_ORIGIN_PREFIX = "document_verification_origin:"
+DOCUMENT_REPLACED = "unobserved_document_replaced"
 _RECOVERY_PREFIXES = (DIRECTORY_RECOVERY_GAP_PREFIX, DOCUMENT_RECOVERY_GAP_PREFIX)
 
 
@@ -43,23 +44,30 @@ class _RequestCounts:
     by_step: Counter[tuple[str, int]] = field(default_factory=Counter)
     unobserved: dict[int, str] = field(default_factory=dict)
     unknown: Counter[str] = field(default_factory=Counter)
+    replaced: Counter[str] = field(default_factory=Counter)
 
     def read(self, connection: SQLiteConnection, round_id: str) -> None:
         pending = tuple(self.unobserved)
         for offset in range(0, len(pending), 128):
             batch = pending[offset:offset + 128]
             marks = ",".join("?" for _ in batch)
-            for (attempt,) in connection.run(f"SELECT attempt FROM company_sync_request WHERE observed=1 AND attempt IN ({marks})", batch):
-                self.unknown[self.unobserved.pop(attempt)] -= 1
-        for attempt, family, step, observed in connection.run(
-            "SELECT attempt,family,step,observed FROM company_sync_request WHERE attempt>? AND round_id=? ORDER BY attempt",
+            for attempt, observed in connection.run(f"""SELECT attempt,observed FROM company_sync_request
+                WHERE (observed=1 OR failure=?) AND attempt IN ({marks})""", (DOCUMENT_REPLACED, *batch)):
+                family = self.unobserved.pop(attempt)
+                self.unknown[family] -= 1
+                if not observed:
+                    self.replaced[family] += 1
+        for attempt, family, step, observed, failure in connection.run(
+            "SELECT attempt,family,step,observed,failure FROM company_sync_request WHERE attempt>? AND round_id=? ORDER BY attempt",
             (self.latest_attempt, round_id),
         ):
             self.latest_attempt = attempt
             self.used += 1
             self.by_family[family] += 1
             self.by_step[(family, step)] += 1
-            if not observed:
+            if not observed and failure == DOCUMENT_REPLACED:
+                self.replaced[family] += 1
+            elif not observed:
                 self.unobserved[attempt] = family
                 self.unknown[family] += 1
 
@@ -145,7 +153,8 @@ class _FamilySteps:
         result = CompanySyncStepResult(latest.processed_scope_complete, latest.can_continue or can_retry,
             latest.accepted_inputs, receipts.by_step[(family.value, self.step)], tuple(sorted(self.changed)), gaps,
             latest.pending_count, failure, latest.deferred)
-        return CompanySyncFamilyResult(family, self.step, self.accepted, receipts.by_family[family.value], result, unknown)
+        return CompanySyncFamilyResult(family, self.step, self.accepted, receipts.by_family[family.value], result, unknown,
+                                       receipts.replaced[family.value])
 
 
 class CompanyJournalProjection:

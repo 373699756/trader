@@ -54,6 +54,20 @@ def test_sync_command_validates_download_without_training_or_ranking_configurati
     assert calls == [target]
 
 
+def test_replaced_request_is_charged_separately_from_observed_and_unresolved_calls():
+    company = CompanySyncRoundFixture(_NOW, families=tuple(
+        replace(CompanySyncFamilyFixture(family, source_calls=2), replaced_attempts=1)
+        if family == CompanySyncFamily.ANNOUNCEMENTS else CompanySyncFamilyFixture(family)
+        for family in COMPANY_SYNC_FAMILIES
+    ))
+    result = SyncData(lambda: PreparedFixture(_NOW), lambda _: _history(), lambda _: company, lambda: False).execute("company")
+    assert result.exit_code == 0
+    assert "已占用 2 次，未确认 0 次，无回执但已独立补采 1 次" in FormatCompanySyncSummary(result, "完成")
+    summary = next(row for row in ProjectSyncResult(result)["tasks"][0]["families"] if row["family"] == "announcements")
+    assert summary["request_slots_consumed"] == 2 and summary["unknown_attempts"] == 0
+    assert summary["observed_attempts"] == summary["replaced_attempts"] == 1
+
+
 def test_latest_fields_completion_reports_source_nulls_separately_from_history():
     company = CompanySyncRoundFixture(_NOW, families=(
         *[CompanySyncFamilyFixture(family) for family in COMPANY_SYNC_FAMILIES if family != CompanySyncFamily.FIELDS],

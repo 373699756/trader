@@ -329,7 +329,9 @@ def _request_totals(company: CompanySyncRoundResult) -> str:
     unconfirmed = tuple(family.unknown_attempts for family in company.families)
     used_text = "占用数未核对" if None in used else f"已占用 {sum(value for value in used if value is not None):,} 次"
     unknown_text = "未确认数未核对" if None in unconfirmed else f"未确认 {sum(value for value in unconfirmed if value is not None):,} 次"
-    return f"请求账本：{used_text}，{unknown_text}。"
+    replaced = sum(family.replaced_attempts for family in company.families)
+    detail = f"，无回执但已独立补采 {replaced:,} 次" if replaced else ""
+    return f"请求账本：{used_text}，{unknown_text}{detail}。"
 
 
 def _component(kind: str | None, scope: DisclosurePartition | StructuredCompanyQuery | None = None) -> str:

@@ -7,7 +7,9 @@ from pathlib import Path
 
 from trader.download.application.company_sync import CompanyDocumentRequestIntent, CompanyDocumentTransfer, CompanyDocumentVerificationRetry
 from trader.download.application.company_failures import IsRetryableCompanySourceFailure
-from trader.download.infra.company_journal_projection import DOCUMENT_RETRY_AT_PREFIX, DOCUMENT_VERIFICATION_ORIGIN_PREFIX, JournalStrings
+from trader.download.infra.company_journal_projection import (
+    DOCUMENT_REPLACED, DOCUMENT_RETRY_AT_PREFIX, DOCUMENT_VERIFICATION_ORIGIN_PREFIX, JournalStrings,
+)
 from trader.infra.atomic_files import AtomicWriteJson
 from trader.infra.regular_file import OpenRegularFile
 from trader.infra.serialization.canonical_codec import CanonicalDigest
@@ -53,33 +55,45 @@ def ReadCompanyDocumentRequest(
         AND s.step=(SELECT MAX(step) FROM company_sync_step WHERE round_id=s.round_id AND family=s.family)
         AND r.attempt=(SELECT MAX(attempt) FROM company_sync_request WHERE round_id=s.round_id AND family=s.family AND step=s.step)
         AND r.method='GET' AND r.host='static.cninfo.com.cn'
-        AND NOT EXISTS(SELECT 1 FROM company_sync_request unknown WHERE unknown.round_id=r.round_id
-            AND unknown.observed=0 AND unknown.attempt!=r.attempt)
         AND NOT EXISTS(SELECT 1 FROM company_sync_step pending WHERE pending.round_id=s.round_id AND pending.complete=0
             AND (pending.family!=s.family OR pending.step!=s.step))""", (round_id,)).fetchone()
     if row is None:
         return None
     step, attempt, request_hash, state_hash, observed, status, wire_failure, step_failure, gaps = row
+    markers = JournalStrings(gaps or "[]")
+    origins = [int(gap[len(DOCUMENT_VERIFICATION_ORIGIN_PREFIX):]) for gap in markers if gap.startswith(DOCUMENT_VERIFICATION_ORIGIN_PREFIX)]
+    if len(origins) > 1:
+        return None
+    # Only the exact original GET may still be unresolved alongside its independent verification.
+    pending = {entry[0] for entry in connection.run("""SELECT attempt FROM company_sync_request
+        WHERE round_id=? AND observed=0 AND failure!=? AND attempt!=? LIMIT 2""", (round_id, DOCUMENT_REPLACED, attempt))}
+    unobserved_origin = None
+    if origins:
+        origin = connection.run("""SELECT r.attempt,r.observed FROM company_sync_step s JOIN company_sync_request r USING(round_id,family,step)
+            WHERE s.round_id=? AND s.family='announcements' AND s.step=? AND s.step<? AND s.state_hash=? AND r.request_hash=?
+            AND s.complete=1 AND s.failure='source_attempt_unconfirmed' AND r.failure=''
+            AND r.method='GET' AND r.host='static.cninfo.com.cn'
+            AND ((r.observed=1 AND r.status IN (200,206)) OR (r.observed=0 AND r.status IS NULL))
+            AND r.attempt=(SELECT MAX(attempt) FROM company_sync_request WHERE round_id=s.round_id AND family=s.family AND step=s.step)
+            """, (round_id, origins[0], step, state_hash, request_hash)).fetchone()
+        if origin is None:
+            return None
+        if not origin[1]:
+            unobserved_origin = origin[0]
+    if pending != (set() if unobserved_origin is None else {unobserved_origin}):
+        return None
     if observed and (wire_failure or status not in (200, 206)):
         reason = CompanyDocumentVerificationRetryFailure(wire_failure)
         if reason is None or step_failure != reason:
             return None
-        markers = JournalStrings(gaps or "[]")
         stamps = [gap[len(DOCUMENT_RETRY_AT_PREFIX):] for gap in markers if gap.startswith(DOCUMENT_RETRY_AT_PREFIX)]
-        origins = [gap[len(DOCUMENT_VERIFICATION_ORIGIN_PREFIX):] for gap in markers if gap.startswith(DOCUMENT_VERIFICATION_ORIGIN_PREFIX)]
         if len(stamps) != 1 or len(origins) != 1:
             return None
         retry_at = datetime.fromisoformat(stamps[0])
         if retry_at.utcoffset() is None:
             raise ValueError("company_document_verification_retry_clock_invalid")
-        # Retry only an independent verification of an earlier observed successful GET.
-        origin = connection.run("""SELECT s.step FROM company_sync_step s JOIN company_sync_request r USING(round_id,family,step)
-            WHERE s.round_id=? AND s.family='announcements' AND s.step=? AND s.step<? AND s.state_hash=? AND r.request_hash=?
-            AND s.complete=1 AND s.failure='source_attempt_unconfirmed' AND r.observed=1 AND r.failure=''
-            AND r.method='GET' AND r.host='static.cninfo.com.cn' AND r.status IN (200,206)
-            LIMIT 1""", (round_id, int(origins[0]), step, state_hash, request_hash)).fetchone()
-        return None if origin is None else CompanyDocumentRequestIntent(
-            round_id, step, attempt, request_hash, state_hash, status, None, CompanyDocumentVerificationRetry(origin[0], retry_at))
+        return CompanyDocumentRequestIntent(round_id, step, attempt, request_hash, state_hash, status, None,
+                                            CompanyDocumentVerificationRetry(origins[0], retry_at), unobserved_origin)
     if wire_failure or step_failure not in (None, "source_attempt_unconfirmed"):
         return None
     try:
@@ -101,7 +115,13 @@ def ReadCompanyDocumentRequest(
         if len(digest) != 32:
             raise ValueError("company_document_receipt_digest")
         transfer = CompanyDocumentTransfer(payload["code"], payload["source_key"], payload["record_hash"], payload["size"], digest)
-        return CompanyDocumentRequestIntent(round_id, step, attempt, request_hash, state_hash, payload["status"], transfer)
+        return CompanyDocumentRequestIntent(round_id, step, attempt, request_hash, state_hash, payload["status"], transfer,
+                                            unobserved_origin=unobserved_origin)
     except (FileNotFoundError, ValueError, KeyError):
+        if not observed and status is None and not origins:
+            return CompanyDocumentRequestIntent(round_id, step, attempt, request_hash, state_hash, None, None,
+                                                unobserved_origin=attempt)
+        if unobserved_origin is not None:
+            return None
         # An observed GET can be reconciled using an independently sealed exact original.
         return CompanyDocumentRequestIntent(round_id, step, attempt, request_hash, state_hash, status, None) if observed else None
