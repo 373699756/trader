@@ -629,7 +629,7 @@ def test_tencent_history_supports_a_separate_direct_probe_host() -> None:
         client.fetch_history("600001", days=20, history_host="unknown")
 
 
-def test_tencent_history_accepts_day_payload_proven_equivalent_to_requested_qfq() -> None:
+def test_tencent_neutral_day_requires_matching_raw_before_outcome_pairing() -> None:
     rows = [
         [
             (date(2026, 6, 1) + timedelta(days=index)).isoformat(),
@@ -647,12 +647,16 @@ def test_tencent_history_accepts_day_payload_proven_equivalent_to_requested_qfq(
         for index in range(21)
     ]
     body = "kline_dayqfq2026=" + json.dumps({"data": {"sh600001": {"day": rows}}})
-    client = TencentClient(worker_pool=None, timeout_seconds=2, session_factory=lambda: FakeSession([body]))
+    rows[-1][3] = "13.01"
+    conflict = json.dumps({"data": {"sh600001": {"day": rows}}})
+    session = FakeSession([body, body, body, conflict, body])
+    client = TencentClient(worker_pool=None, timeout_seconds=2, session_factory=lambda: session)
 
-    bars = client.fetch_history("600001", days=20)
-
+    assert client.fetch_history("600001", days=20) == ()
+    bars = client.fetch_outcome_history("600001", days=20)
     assert len(bars) == 20
-    assert all(bar.adjustment is PriceAdjustment.QFQ for bar in bars)
+    assert all(bar.qfq.adjustment is PriceAdjustment.QFQ and bar.qfq.close == bar.raw.close for bar in bars)
+    assert client.fetch_outcome_history("600001", days=20) == ()
 
 
 @pytest.mark.parametrize(

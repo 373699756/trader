@@ -42,6 +42,13 @@ class TencentDailyRow:
     turnover_valid: bool
     preclose: float | None = None
     pct_change: float | None = None
+    requires_raw_match: bool = False
+
+    def has_price_evidence(self, raw: tuple[float | None, ...] | None) -> bool:
+        """A neutral day substitutes for qfqday only with matching raw OHLC."""
+        return not self.requires_raw_match or (
+            raw is not None and None not in raw and raw == (self.open_price, self.close, self.high, self.low)
+        )
 
     def prices(self) -> tuple[float, float, float, float]:
         if self.open_price is None or self.close is None or self.high is None or self.low is None:
@@ -144,7 +151,8 @@ def DecodeTencentDailyRows(text: str, query: TencentDailyQuery) -> tuple[Tencent
 
 
 def _daily_rows(payload: object, query: TencentDailyQuery) -> tuple[TencentDailyRow, ...]:
-    rows = tuple(_row(row) for row in _rows(payload, query))
+    values, requires_raw_match = _rows(payload, query)
+    rows = tuple(_row(row, requires_raw_match) for row in values)
     if query.mode != "bfq" or not isinstance(payload, Mapping):
         return rows
     quotes_by_symbol = payload.get("data")
@@ -192,7 +200,7 @@ def _daily_rows(payload: object, query: TencentDailyQuery) -> tuple[TencentDaily
     return tuple(result)
 
 
-def _rows(payload: object, query: TencentDailyQuery) -> list[object]:
+def _rows(payload: object, query: TencentDailyQuery) -> tuple[list[object], bool]:
     if not isinstance(payload, Mapping) or payload.get("code", 0) != 0:
         raise ValueError("tencent_daily_response_rejected")
     quotes_by_symbol = payload.get("data")
@@ -200,7 +208,8 @@ def _rows(payload: object, query: TencentDailyQuery) -> list[object]:
     if not isinstance(stock, Mapping):
         raise ValueError("tencent_daily_stock_data_missing")
     rows = stock.get("qfqday" if query.mode == "qfq" else "day")
-    if query.mode == "qfq" and rows is None:
+    requires_raw_match = query.mode == "qfq" and rows is None
+    if requires_raw_match:
         neutral = stock.get("day")
         if isinstance(neutral, list) and neutral and all(_neutral_adjustment(row) for row in neutral):
             rows = neutral
@@ -208,7 +217,7 @@ def _rows(payload: object, query: TencentDailyQuery) -> list[object]:
             raise ValueError("tencent_daily_qualified_rows_missing")
     if not isinstance(rows, list) or len(rows) > query.count + 1:
         raise ValueError("tencent_daily_response_shape_invalid")
-    return rows
+    return rows, requires_raw_match
 
 
 def _neutral_adjustment(row: object) -> bool:
@@ -242,7 +251,7 @@ def _number(value: object, scale: float = 1.0) -> float | None:
     return number if math.isfinite(number) else None
 
 
-def _row(value: object) -> TencentDailyRow:
+def _row(value: object, requires_raw_match: bool) -> TencentDailyRow:
     if not isinstance(value, list) or not value or not isinstance(value[0], str):
         raise ValueError("tencent_daily_row_invalid")
     day = date.fromisoformat(value[0])
@@ -259,6 +268,7 @@ def _row(value: object) -> TencentDailyRow:
         _number(value[8], 10000.0),
         turnover,
         value[7] in (None, "") or turnover is not None,
+        requires_raw_match=requires_raw_match,
     )
 
 

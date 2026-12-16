@@ -518,8 +518,9 @@ def test_neutral_adjustment_rejects_invalid_or_nonzero_evidence(index, invalid):
     http = TencentHttp()
     http.adjusted = {"day": [ROW.copy()]}
     http.adjusted["day"][0][index] = invalid
-    window = http.supplier().fetch_window(SECURITY, (DAY,))
-    assert window.cells[0].qfq is None
+    with pytest.raises(HistorySupplierPendingError, match="tencent_qfq_page_invalid") as pending:
+        http.supplier().fetch_window(SECURITY, (DAY,))
+    assert pending.value.window.cells[0].status == "qfq_missing"
     assert len(http.calls) == 2
 
 
@@ -537,9 +538,23 @@ def test_neutral_adjustment_requires_evidence_on_every_row(invalid):
         changed = row.copy()
         changed[9] = "1"
         http.adjusted["day"].append(changed)
-    window = http.supplier().fetch_window(SECURITY, (DAY,))
-    assert window.cells[0].qfq is None
+    with pytest.raises(HistorySupplierPendingError, match="tencent_qfq_page_invalid") as pending:
+        http.supplier().fetch_window(SECURITY, (DAY,))
+    assert pending.value.window.cells[0].status == "qfq_missing"
     assert len(http.calls) == 2
+
+
+@pytest.mark.parametrize("index", (1, 2, 3, 4))
+def test_neutral_adjustment_requires_each_raw_price_but_native_qfq_can_differ(index):
+    http = TencentHttp()
+    adjusted = ROW.copy()
+    adjusted[index] = str(float(adjusted[index]) + 0.01)
+    http.adjusted = {"day": [adjusted]}
+    with pytest.raises(HistorySupplierPendingError, match="tencent_qfq_anchor_conflict") as pending:
+        http.supplier().fetch_window(SECURITY, (DAY,))
+    assert pending.value.window.cells[0].status == "qfq_missing"
+    http.adjusted = {"qfqday": [adjusted]}
+    assert http.supplier().fetch_window(SECURITY, (DAY,)).cells[0].status == "complete"
 
 
 def test_retries_transport_only_and_cancellation_stops_attempts():

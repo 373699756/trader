@@ -230,9 +230,10 @@ class TencentClient:
             history_host=history_host,
             adjustment=PriceAdjustment.RAW,
         )
+        raw_bars = _history_bars(raw_rows, days=days, adjustment=PriceAdjustment.RAW)
         return PairOutcomeHistory(
-            _history_bars(qfq_rows, days=days, adjustment=PriceAdjustment.QFQ),
-            _history_bars(raw_rows, days=days, adjustment=PriceAdjustment.RAW),
+            _history_bars(qfq_rows, days=days, adjustment=PriceAdjustment.QFQ, raw_bars=raw_bars),
+            raw_bars,
         )
 
     def _fetch_history_rows(
@@ -382,10 +383,22 @@ def _history_bars(
     *,
     days: int,
     adjustment: PriceAdjustment,
+    raw_bars: tuple[DailyBar, ...] = (),
 ) -> tuple[DailyBar, ...]:
+    raw_prices = {
+        bar.trade_date: (bar.open_price, bar.close, bar.high, bar.low) for bar in raw_bars
+    } if rows and rows[0].requires_raw_match else {}
+    if raw_prices and len(raw_prices) != len(raw_bars):
+        return ()
     parsed: list[tuple[date, float, float, float, float, float, float, float | None]] = []
     for raw in rows:
         trade_date = raw.day
+        if raw.requires_raw_match:
+            prices = raw_prices.get(trade_date.isoformat())
+            if prices is None:
+                continue
+            if not raw.has_price_evidence(prices):
+                return ()
         open_price, close, high, low = raw.open_price, raw.close, raw.high, raw.low
         volume, amount, turnover_rate = raw.volume, raw.amount, raw.turnover_rate
         if (

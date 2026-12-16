@@ -71,6 +71,7 @@ class _WindowQuery:
     dates: tuple[date, ...]
     request_count: int
     allow_interior_padding: bool
+    raw_sides: tuple[PublishedHistorySide, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -250,7 +251,10 @@ class TencentQfqSupplier:
             )
             trading_dates = tuple(day for day in dates if day not in suspended)
             qfq_download = self._download_side(
-                session, _WindowQuery(symbol, trading_dates, count, allow_interior_padding), "qfq", request_budget
+                session,
+                _WindowQuery(symbol, trading_dates, count, allow_interior_padding, raw_download.sides),
+                "qfq",
+                request_budget,
             ) if trading_dates else _SideDownload((), ())
         self._check_cancel()
         raw = {side.trade_date: side for side in raw_download.sides}
@@ -352,7 +356,7 @@ class TencentQfqSupplier:
                 reason = "tencent_qfq_page_request_failed" if mode == "qfq" else "tencent_history_pending"
                 return _SideAttempt(pending=True, retry_alternate=True, reason=reason)
             if str(exc) == "tencent_daily_qualified_rows_missing":
-                return _SideAttempt()
+                return _SideAttempt(pending=True, reason="tencent_qfq_page_invalid")
             raise
 
     def _fetch_side(
@@ -462,6 +466,10 @@ class TencentQfqSupplier:
         invalid_dates: set[date] = set()
         crossed_start = False
         expected = frozenset(dates)
+        raw_prices = {
+            side.trade_date: (side.open_price, side.close_price, side.high_price, side.low_price)
+            for side in query.raw_sides
+        } if rows and rows[0].requires_raw_match else {}
         previous: date | None = None
         for row in rows:
             day = row.day
@@ -482,6 +490,13 @@ class TencentQfqSupplier:
                 if day in expected:
                     invalid_dates.add(day)
                 continue
+            if day in expected and not row.has_price_evidence(raw_prices.get(day)):
+                # Keep the entire conflicted candidate out of the published window,
+                # including any newer pages already read under the same anchor.
+                reason: HistorySupplierPendingReason = (
+                    "tencent_qfq_anchor_conflict" if day in raw_prices else "tencent_qfq_page_invalid"
+                )
+                raise _QfqPagePendingError((), reason, frozenset())
             side = _parse_side(symbol[2:], row, mode)
             result[side.trade_date] = side
         for day in suspended.intersection(expected):

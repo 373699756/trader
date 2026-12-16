@@ -15,6 +15,7 @@ from tests.helpers.download.history_fixtures import RunHistoryFixture
 from tests.helpers.download.history.history_sync_progress import CompactProgressLog
 from tests.helpers.download.history.infra.history_sync import ProgressRecorder, BuildCodeDownload
 from tests.helpers.download.history.history_supplier_router import Baseline, Prices, BuildCurrentUniverse, BuildHistoryRouter, HistorySyncAfter
+from tests.helpers.download.history.tencent_history_supplier import ROW, TencentHttp
 from trader.download.domain.history_supplier_failure import HistorySupplierPendingError
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture as HistorySyncConfiguration
 from trader.download.domain.published_history import PublishedHistoryWindow
@@ -24,6 +25,52 @@ from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_direct_prices import HistoryDirectPrices
 from trader.download.infra.history_download_index import HistoryDownloadIndex
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
+
+
+@pytest.mark.parametrize("conflict", (False, True))
+def test_unqualified_tencent_day_remains_retryable_until_same_source_prices_agree(tmp_path, conflict):
+    days = (date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10))
+
+    class UnavailableBaseline(Baseline):
+        def fetch_code(self, security, dates):
+            self.calls.append((security.code, dates))
+            return super().fetch_code(security, dates)
+
+    baseline = UnavailableBaseline(days)
+    http = TencentHttp()
+    prices = [[day.isoformat(), *ROW[1:]] for day in days]
+    http.raw = prices if conflict else []
+    adjusted = [row.copy() for row in prices]
+    if conflict:
+        adjusted[1][1:5] = ["20", "21", "22", "19"]
+    else:
+        for row in adjusted:
+            row[9] = "1"
+    http.adjusted = {"day": adjusted}
+    config = HistorySyncConfiguration(
+        tmp_path, sessions=3, reread_sessions=2, minimum_free_bytes=0, reference_root=tmp_path.parent / "reference"
+    )
+
+    def sync():
+        router = BuildHistoryRouter(baseline, http.supplier(), BuildCurrentUniverse("600001"))
+        return RunHistoryFixture(config, router, clock=lambda: HistorySyncAfter(days[-1]))
+
+    control = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
+    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
+    for attempt in (1, 2):
+        result = sync()
+        assert result.unresolved_price_cells == 3 and result.reason == "history_price_gaps_remaining"
+        assert baseline.calls == [("600001", days)] * attempt
+        assert len(http.calls) == 2 * attempt
+    snapshot = control.load_state().published_snapshot
+    before = reader.read_published_code_window("600001", days, snapshot)
+    assert {cell.status for cell in before} == ({"qfq_missing"} if conflict else {"unknown_missing"})
+    assert all(cell.qfq is None for cell in before)
+    http.raw, http.adjusted = prices, {"day": prices}
+    assert sync().unresolved_price_cells == 0
+    current = reader.read_published_code_window("600001", days, control.load_state().published_snapshot)
+    assert all(cell.status == "complete" and cell.qfq.close_price == cell.unadjusted.close_price == 10.5 for cell in current)
+    assert reader.read_published_code_window("600001", days, snapshot) == before
 
 
 @pytest.mark.parametrize("recovers", (False, True))

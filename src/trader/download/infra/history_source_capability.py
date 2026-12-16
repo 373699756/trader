@@ -24,7 +24,7 @@ class FreeHistorySourceCapability:
         url, params = TencentDailyRequest(query, "proxy")
         response = self._http.get(url, params=params, timeout=timeout)
         response.raise_for_status()
-        dates = tuple(row.day for row in DecodeTencentDailyRows(response.text, query))
+        dates = tuple(row.day for row in DecodeTencentDailyRows(response.text, query) if row.has_price_evidence(None))
         return HistorySourceSample(dates=dates, response_bytes=len(response.content))
 
     def minute_sample(self, code: str, anchor: date, timeout: float) -> HistorySourceSample:
