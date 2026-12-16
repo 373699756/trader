@@ -21,9 +21,12 @@ class TomorrowPointInTimeHoldoutService:
         self,
         rows: Sequence[TomorrowPointInTimeRow],
         parent: TerminalHoldoutParentState = _DEFAULT_PARENT_STATE,
+        *,
+        action_threshold: float | None = None,
     ) -> None:
         self._rows = tuple(rows)
         self._parent = parent
+        self._threshold = action_threshold
 
     def execute(self) -> TerminalHoldoutReport:
         return EvaluateTerminalHoldout(
@@ -35,6 +38,8 @@ class TomorrowPointInTimeHoldoutService:
                 rows=self._rows,
                 parent_status=self._parent.candidate_status,
                 profile_id=self._parent.profile_id,
+                registration=self._parent.registration,
+                action_threshold=self._threshold,
                 parent_failure_reasons=self._parent.failure_reasons,
                 anchor="15:00_unadjusted_point_in_time",
                 bootstrap_block_days=5,

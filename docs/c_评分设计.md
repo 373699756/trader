@@ -599,6 +599,12 @@ D25机会标签、固定六槽贡献、入选均值和真实资金收益分别�
 - `domain/evaluation/selection_experiment.py`按档位及策略消费独立模型身份和候选登记，固定5/10日区块、10000次、六席及每板最多4。`production_chain` 和 `production_control` 分别核对各自的候选资格、达标概率和适用的模型百分位。Tomorrow 在选席前要求有效概率且没有本地硬回避，其中 V2/V3/V5 按未舍入的概率降序选席。D25 在选席前核对有效概率。两策略的 V1 使用两位本地分，不接收额外模型排名分。D25 V2/V3/V5 使用各自登记的模型百分位，V3 采用事件树排名时须提供匹配达标组件的 `event_rank_model_hash`。两策略用固定席位后的 `local_score` 动作门、风险及容量决定计入组合的结果，席位保留并单独报告。`selection_statistics.py`以固定`production_control`配对，在20/50bp上执行预登记22项／88项Holm 0.05，保留95%区间。D25 的原 88 项中有 40 项可检验，另外 48 项依赖已取消的收益模型，标为不适用并保留在预登记检验族中，不填造 p 值或据此宣称通过。
 - `domain/evaluation/terminal_holdout.py` 核 200 日和逐日双侧席位。完整总体按每板 4 席，旧独立复核按每板 3 席、每行业 2 席，并保留其全期单板占比不超过 60% 的限制。20／50 bp 六席净超额下界 `net_excess_lower_bounds` 和配对增量下界 `bootstrap_lower_bounds` 均须大于零，100 bp 只报压力。另核排序、严重亏损、回撤和容量，换手按原始指标严格比较`candidate_turnover <= baseline_turnover`。Rank IC、NDCG@6和分位差使用`ranking_score`。两策略的 V1 排序分须等于按 `ROUND_HALF_UP` 保留两位的 `local_score`。Tomorrow V2/V3/V5 排序分须等于未舍入的原始概率乘100。D25 V2/V5 使用两位达标概率百分位，V3 使用两位事件树原始分百分位。仅 D25 V3 提交事件树排名身份，并与登记的达标模型核对。实际成本后收益由成熟价格与基准评价。普通日线代理父资格只产出`historical_data_insufficient`，该头不读取收益或消耗留出。`selection_experiment.py`按策略核MAE/ATR20的−1.5/−2.5标签，终端按同一规则核对候选和对照的严重亏损标记与数值，矛盾时拒绝。
 
+终端 JSONL 每股每日只提交一组结算事实。`entry_price` 是同一入场锚点的正可比价，`exit_prices` 是 Tomorrow 的 T+1 或 D25 按 T+2 至 T+5 排列的正可比价，`benchmark_returns` 按相同期限提供同期基准收益率（小数）。逐期以退出价除入场价减一，再扣同期基准，取等权均值后分别扣 20、50、100 bp。候选与对照持有同股时共用这一结果。每日每侧均按固定六席计算，空席收益和交易成本均为零。D25 另报 20 bp 的四期结果。
+
+`decision` 提供 `candidate_eligible`、`benchmark_eligible`、`local_hard_veto`、`risk_eligible`、`action_eligible`、`capacity_sufficient` 和对照 `control`（资格、概率、适用排名及事件模型身份，与选择证据同结构）。登记的完整总体以每日可交易成员复核等权基准，按日重算 D25 达标概率百分位，并依登记分别重放候选和对照的固定席位与实际动作。动作线取计划配置，等于动作线可通过该门。风险、容量或动作未通过的席位不递补。`selected` 和 `baseline_selected` 必须与实际入选相符。
+
+报告按三档成本顺序分别列 `maximum_drawdowns` 和 `baseline_maximum_drawdowns`，20 或 50 bp 任一档回撤劣化即拒绝。换手增加的原因为 `turnover_increased`。读回核对股次、成本、分期、配对增量与通过条件，联合结论核两策略的证据摘要和状态。旧独立净额输入及旧结构报告不作为新证据，不改写旧报告或开启记录，不因此重开留出。
+
 #### 终端留出预检与防重开
 
 同一档位、同一策略的留出交易日只要有一天重叠，便拒绝再次开启。更换候选、父凭据目录、输入目录或报告目录均不会恢复资格。Tomorrow 和 D25 分别核准，只有通过核验的策略消耗资格。

@@ -7,9 +7,11 @@ from datetime import date, timedelta
 import pytest
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 
-from trader.training.domain.evaluation.selection_experiment import SELECTION_RESEARCH_IDENTITY
+from tests.helpers.training.research.registrations import CandidateRegistrationFixture
+from trader.training.domain.evaluation.selection_experiment import SELECTION_RESEARCH_IDENTITY, ProductionSelectionEvidence
 from trader.training.domain.evaluation.terminal_holdout import (
     EvaluateTerminalHoldout,
+    TerminalDecision,
     TerminalHoldoutEvaluation,
     TerminalHoldoutRow,
     TerminalStrategy,
@@ -22,12 +24,12 @@ def _rows(count: int = 200, *, positive: bool = True) -> tuple[TerminalHoldoutRo
     for index in range(count):
         day = date(2025, 1, 1) + timedelta(days=index)
         for stock in range(20):
-            actual = (0.008 + stock / 10000) if positive else -0.01
+            exit_price = 10_100 + stock if positive else 9920
             selected = stock in {(index + offset) % 20 for offset in range(6)}
             rows.append(
                 TerminalHoldoutRow(
                     trade_date=day,
-                    code=f"60{stock:04d}",
+                    code=("600", "300", "688")[stock % 3] + f"{stock:03d}",
                     board=("main", "chinext", "star")[stock % 3],
                     industry=f"industry-{stock % 10}",
                     market_state=("up", "down", "sideways")[index % 3],
@@ -35,8 +37,9 @@ def _rows(count: int = 200, *, positive: bool = True) -> tuple[TerminalHoldoutRo
                     liquidity_state=("high", "low")[index % 2],
                     ranking_score=(50.0 + stock) / 100.0 * 100.0, local_score=50.0 + stock,
                     target_probability=(50.0 + stock) / 100.0,
-                    actual_net_excess_returns=(actual, actual - 0.003, actual - 0.008),
-                    baseline_net_excess_returns=(0.0, -0.003, -0.008),
+                    entry_price=10_000.0,
+                    exit_prices=(float(exit_price),),
+                    benchmark_returns=(0.0,),
                     selected=selected,
                     baseline_selected=selected,
                     severe_loss=False,
@@ -59,19 +62,34 @@ def _rotating_evaluation(*, volatile: bool = False) -> TerminalHoldoutEvaluation
         day, stock = divmod(index, 20)
         rank = (stock - day) % 20
         level = (440 if day < 100 else -360) if volatile else 90
-        actual = (level - rank) / 10_000
-        net = (actual, actual - 0.003, actual - 0.008)
         probability = (100 - rank) / 100
         rows.append(replace(
             row,
             target_probability=probability,
             ranking_score=100 * probability,
-            actual_net_excess_returns=net,
-            baseline_net_excess_returns=net,
+            local_score=100.0 - rank,
+            exit_prices=(float(10_020 + level - rank),),
+            decision=TerminalDecision(
+                True, True, ProductionSelectionEvidence(True, (100 - (rank - 6) % 20) / 100, None),
+                False, True, True, True,
+            ),
             baseline_selected=6 <= rank < 12,
         ))
     return TerminalHoldoutEvaluation(
         "tomorrow", "score_tomorrow_historical_candidate", "a" * 64, "b" * 64, tuple(rows), profile_id="v2",
+    )
+
+
+def _production_evaluation() -> TerminalHoldoutEvaluation:
+    evaluation = _rotating_evaluation()
+    # Balance the 2,010 bp sum in the last, unselected stock on each day.
+    rows = tuple(
+        replace(row, exit_prices=(8081.0,)) if row.target_probability == 0.81 else row
+        for row in evaluation.rows
+    )
+    return replace(
+        evaluation, rows=rows, research_identity=SELECTION_RESEARCH_IDENTITY,
+        registration=CandidateRegistrationFixture(), action_threshold=78.0,
     )
 
 
@@ -86,19 +104,161 @@ def test_positive_paired_increment_cannot_offset_negative_market_lower_bounds() 
 
 def test_only_admission_costs_require_strictly_positive_lower_bounds() -> None:
     evaluation = _rotating_evaluation()
-    rows = tuple(
-        replace(row, actual_net_excess_returns=(*row.actual_net_excess_returns[:2], -0.1))
-        for row in evaluation.rows
-    )
+    rows = tuple(replace(row, exit_prices=(row.exit_prices[0] - 30,)) for row in evaluation.rows)
     report = EvaluateTerminalHoldout(replace(evaluation, rows=rows))
     assert report.status == "historical_validated"
     assert report.metrics.selected_rows == report.metrics.baseline_selected_rows == 1200
-    assert report.metrics.net_excess_lower_bounds[2] == pytest.approx(-0.1)
-    assert report.metrics.bootstrap_lower_bounds[2] < 0
+    assert report.metrics.net_excess_lower_bounds[2] == pytest.approx(-0.00225)
+    assert report.metrics.maximum_drawdowns[2] > 0.0
+    means = report.metrics.mean_net_excess_returns
+    for changes, reason in (
+        ({"selected_rows": 0}, "actual selection"),
+        ({"mean_net_excess_returns": (means[0], means[0], means[2])}, "cost scenarios"),
+        ({"baseline_mean_net_excess_returns": means}, "paired increment"),
+    ):
+        with pytest.raises(ValueError, match=reason):
+            replace(report, metrics=replace(report.metrics, **changes))
     for field in ("net_excess_lower_bounds", "bootstrap_lower_bounds"):
         for bounds in ((None, 0.01, None), (0.01, None, None), (0.0, 0.01, None), (0.01, 0.0, None)):
             with pytest.raises(ValueError, match="lower bound"):
                 replace(report, metrics=replace(report.metrics, **{field: bounds}))
+
+
+def test_terminal_same_seats_use_one_price_path_and_no_paired_increment() -> None:
+    evaluation = _rotating_evaluation()
+    rows = tuple(replace(row, baseline_selected=row.selected) for row in evaluation.rows)
+    report = EvaluateTerminalHoldout(replace(evaluation, rows=rows))
+    assert report.status == "historical_rejected"
+    with pytest.raises(ValueError, match="daily benchmark"):
+        EvaluateTerminalHoldout(replace(evaluation, rows=(replace(rows[0], benchmark_returns=(0.01,)), *rows[1:])))
+    assert report.metrics.paired_net_increments == (0.0, 0.0, 0.0)
+    assert report.metrics.bootstrap_lower_bounds == (0.0, 0.0, 0.0)
+
+
+def test_costs_apply_once_to_the_same_realized_excess_and_cannot_rescue_a_loss() -> None:
+    evaluation = _rotating_evaluation()
+    rows = tuple(
+        replace(row, exit_prices=(row.exit_prices[0] + 35,), benchmark_returns=(0.01,))
+        for row in evaluation.rows
+    )
+    report = EvaluateTerminalHoldout(replace(evaluation, rows=rows))
+    assert report.status == "historical_rejected"
+    assert report.metrics.net_excess_lower_bounds == pytest.approx((0.00225, -0.00075, -0.00575))
+    assert report.metrics.paired_net_increments == pytest.approx((0.0006,) * 3)
+
+
+def test_d25_uses_all_four_prices_and_matching_benchmarks_for_both_sides() -> None:
+    evaluation = _rotating_evaluation()
+    rows = tuple(
+        replace(
+            row, ranking_score=row.local_score,
+            exit_prices=tuple(row.exit_prices[0] + delta for delta in (-80, 20, 120, -290)),
+            benchmark_returns=(0.0, 0.01, 0.02, 0.03),
+        )
+        for row in evaluation.rows
+    )
+    report = EvaluateTerminalHoldout(replace(
+        evaluation, rows=rows, strategy="d25", profile_id="v1", research_identity="score_d25_historical_candidate",
+    ))
+    assert report.status == "historical_rejected"
+    assert report.metrics.horizon_mean_net_excess_returns == pytest.approx((0.00075,) * 3 + (-0.05025,))
+    assert report.metrics.mean_net_excess_returns == pytest.approx((-0.012, -0.015, -0.020))
+    assert report.metrics.paired_net_increments == pytest.approx((0.0006,) * 3)
+    with pytest.raises(ValueError, match="D25 horizons"):
+        replace(report, metrics=replace(report.metrics, horizon_mean_net_excess_returns=(0.01,) * 4))
+
+
+def test_drawdown_at_the_robust_cost_blocks_admission_even_if_the_primary_cost_is_safe() -> None:
+    evaluation = _rotating_evaluation()
+    rows = tuple(
+        replace(row, exit_prices=(10020.0 + (10 if row.selected else 40 if row.baseline_selected else 0),))
+        if index < 200 else row
+        for index, row in enumerate(evaluation.rows)
+    )
+    report = EvaluateTerminalHoldout(replace(evaluation, rows=rows))
+    assert report.metrics.maximum_drawdowns[:2] == pytest.approx((0.0, 0.02))
+    assert report.metrics.baseline_maximum_drawdowns[:2] == (0.0, 0.0)
+    assert report.failure_reasons == ("maximum_drawdown_worse_50bp",)
+    with pytest.raises(ValueError, match="maximum_drawdown_worse_50bp"):
+        replace(report, status="historical_validated", failure_reasons=())
+
+
+def test_production_decision_replays_both_sides_before_accepting_declared_membership() -> None:
+    evaluation = _production_evaluation()
+    first = evaluation.rows[0]
+    baseline = evaluation.rows[6]
+    assert first.decision is not None
+    with pytest.raises(ValueError, match="risk or capacity"):
+        EvaluateTerminalHoldout(replace(evaluation, rows=(replace(first, baseline_capacity=0.0), *evaluation.rows[1:])))
+    with pytest.raises(ValueError, match="equal-weight population"):
+        EvaluateTerminalHoldout(replace(evaluation, rows=_rotating_evaluation().rows))
+    with pytest.raises(ValueError, match="production research identity"):
+        EvaluateTerminalHoldout(replace(evaluation, research_identity="score_tomorrow_historical_candidate"))
+    for row in (
+        replace(first, local_score=77.99), replace(first, capacity=0.0, baseline_capacity=0.0),
+        *(replace(first, decision=replace(first.decision, **{flag: False})) for flag in (
+            "candidate_eligible", "action_eligible", "risk_eligible", "capacity_sufficient",
+        )),
+        replace(first, decision=replace(first.decision, local_hard_veto=True)),
+        replace(first, selected=False),
+    ):
+        with pytest.raises(ValueError, match="candidate selection"):
+            EvaluateTerminalHoldout(replace(evaluation, rows=(row, *evaluation.rows[1:])))
+    with pytest.raises(ValueError, match="baseline selection"):
+        EvaluateTerminalHoldout(replace(evaluation, rows=(*evaluation.rows[:6], replace(baseline, local_score=0.0), *evaluation.rows[7:])))
+    with pytest.raises(ValueError, match="configured action threshold"):
+        EvaluateTerminalHoldout(replace(evaluation, action_threshold=None))
+    # One low local score per day leaves a vacant seat. Rank seven never enters.
+    rows = tuple(
+        replace(row, local_score=77.99, selected=False) if row.target_probability == 1.0
+        else replace(row, local_score=78.0)
+        for row in evaluation.rows
+    )
+    report = EvaluateTerminalHoldout(replace(evaluation, rows=rows))
+    assert report.metrics.selected_rows == 1_000
+    assert report.metrics.baseline_selected_rows == 1_200
+    assert report.metrics.mean_net_excess_returns[0] == pytest.approx(sum(range(85, 90)) / 60_000)
+    with pytest.raises(ValueError, match="candidate selection"):
+        EvaluateTerminalHoldout(replace(evaluation, rows=rows, action_threshold=78.01))
+
+
+@pytest.mark.parametrize("side", ["candidate", "control"])
+def test_d25_registered_population_cannot_collapse_distinct_probabilities_into_an_artificial_tie(side: str) -> None:
+    rows = tuple(
+        replace(
+            row, local_score=90.0, selected=True, baseline_selected=True,
+            exit_prices=(10_100.0,) * 4, benchmark_returns=(0.01,) * 4, ranking_score=100.0 * index,
+            decision=TerminalDecision(
+                True, True, ProductionSelectionEvidence(True, row.target_probability, 100.0 * index),
+                False, True, True, True,
+            ),
+        )
+        for index, row in enumerate(_rows(1)[:2])
+    )
+    evaluation = TerminalHoldoutEvaluation(
+        "d25", SELECTION_RESEARCH_IDENTITY, "a" * 64, "b" * 64, rows, profile_id="v2",
+        registration=CandidateRegistrationFixture("v2", strategy="d25"), action_threshold=76.0,
+    )
+    assert EvaluateTerminalHoldout(evaluation).status == "historical_data_insufficient"
+    first, second = rows
+    assert first.decision is not None
+    if side == "control":
+        control = replace(first.decision.control, ranking_score=100.0)
+        first = replace(first, decision=replace(first.decision, control=control))
+    else:
+        first = replace(first, ranking_score=100.0)
+    with pytest.raises(ValueError, match="full daily probability population"):
+        EvaluateTerminalHoldout(replace(evaluation, rows=(first, second)))
+
+
+def test_turnover_failure_names_even_a_single_additional_trade() -> None:
+    evaluation = _rotating_evaluation()
+    rows = list(evaluation.rows)
+    rows[1] = replace(rows[1], selected=False)
+    rows[15] = replace(rows[15], selected=True)
+    report = EvaluateTerminalHoldout(replace(evaluation, rows=tuple(rows)))
+    assert report.metrics.turnover - report.metrics.baseline_turnover == pytest.approx(1 / 1200)
+    assert "turnover_increased" in report.failure_reasons
 
 
 def test_terminal_severe_loss_is_checked_even_when_mean_mae_improves() -> None:
@@ -123,7 +283,7 @@ def test_terminal_severe_loss_is_checked_even_when_mean_mae_improves() -> None:
 @pytest.mark.parametrize(("strategy", "threshold"), [("tomorrow", -1.5), ("d25", -2.5)])
 def test_terminal_mae_boundary_is_inclusive_on_both_sides(strategy: TerminalStrategy, threshold: float) -> None:
     first = _rows(1)[0]
-    returns = (0.01,) * 4 if strategy == "d25" else ()
+    count = 4 if strategy == "d25" else 1
     for mae in (math.nextafter(threshold, -math.inf), threshold, math.nextafter(threshold, 0.0)):
         severe = mae <= threshold
         row = replace(
@@ -132,11 +292,11 @@ def test_terminal_mae_boundary_is_inclusive_on_both_sides(strategy: TerminalStra
             baseline_mae_atr20=mae,
             severe_loss=severe,
             baseline_severe_loss=severe,
-            horizon_net_excess_returns=returns,
-            baseline_horizon_net_excess_returns=returns,
+            exit_prices=(10120.0,) * count,
+            benchmark_returns=(0.0,) * count,
         )
         evaluation = TerminalHoldoutEvaluation(
-            strategy, SELECTION_RESEARCH_IDENTITY, "a" * 64, "b" * 64, (row,), profile_id="v2",
+            strategy, f"score_{strategy}_historical_candidate", "a" * 64, "b" * 64, (row,), profile_id="v2",
         )
         assert EvaluateTerminalHoldout(evaluation).status == "historical_data_insufficient"
         with pytest.raises(ValueError, match="candidate severe-loss"):
@@ -159,7 +319,7 @@ def test_rotating_six_same_board_seats_cannot_pass_by_pooled_board_share() -> No
 
 @pytest.mark.parametrize(("identity", "limit"), [("score_tomorrow_historical_candidate", 3), (SELECTION_RESEARCH_IDENTITY, 4)])
 def test_both_portfolios_respect_their_daily_board_and_industry_limits(identity: str, limit: int) -> None:
-    evaluation = replace(_rotating_evaluation(), research_identity=identity)
+    evaluation = _production_evaluation() if identity == SELECTION_RESEARCH_IDENTITY else _rotating_evaluation()
     rows = list(evaluation.rows)
     # On the last day, rotate the first six selected and the next six control rows independently.
     for side, offset in (("candidate", 0), ("baseline", 6)):
@@ -183,17 +343,21 @@ def test_both_portfolios_respect_their_daily_board_and_industry_limits(identity:
 
 
 def test_only_independent_review_keeps_the_additional_pooled_board_gate() -> None:
-    evaluation = _rotating_evaluation()
+    evaluation = _production_evaluation()
     rows = tuple(
         replace(
             row,
             selected=row.target_probability >= 0.98,
             baseline_selected=0.92 <= row.target_probability <= 0.94,
             board="main" if row.selected or row.baseline_selected else row.board,
+            decision=replace(
+                row.decision, candidate_eligible=row.target_probability >= 0.98,
+                control=replace(row.decision.control, eligible=0.92 <= row.target_probability <= 0.94),
+            ),
         )
         for row in evaluation.rows
     )
-    independent = EvaluateTerminalHoldout(replace(evaluation, rows=rows))
+    independent = EvaluateTerminalHoldout(replace(_rotating_evaluation(), rows=rows))
     current = EvaluateTerminalHoldout(replace(evaluation, rows=rows, research_identity=SELECTION_RESEARCH_IDENTITY))
     assert current.metrics.maximum_board_fraction == independent.metrics.maximum_board_fraction == 1.0
     assert independent.failure_reasons == ("board_concentration",)
@@ -222,13 +386,15 @@ def test_terminal_holdout_validates_positive_candidate_against_local_baseline() 
             research_identity="score_tomorrow_historical_candidate",
             parent_hash="a" * 64,
             candidate_hash="b" * 64,
-            rows=_rows(),
+            rows=_rotating_evaluation().rows,
         )
     )
 
     assert report.status == "historical_validated"
     assert report.metrics.evaluated_trade_dates == 200
     assert report.metrics.mean_net_excess_returns[0] > 0
+    with pytest.raises(ValueError, match="turnover_increased"):
+        replace(report, metrics=replace(report.metrics, turnover=report.metrics.baseline_turnover + 0.001))
     assert report.production_authority is False
     assert len(report.content_hash) == 64
 
@@ -248,6 +414,8 @@ def test_model_ranking_metrics_use_target_probability_when_local_order_is_revers
 @pytest.mark.parametrize("strategy", ["tomorrow", "d25"])
 def test_v1_requires_the_local_score_even_when_probability_disagrees(strategy: TerminalStrategy) -> None:
     row = replace(_rows(1)[0], target_probability=0.99)
+    if strategy == "d25":
+        row = replace(row, exit_prices=row.exit_prices * 4, benchmark_returns=(0.0,) * 4)
     ValidateTerminalRow(strategy, "v1", row)
     with pytest.raises(ValueError, match="local-score profile ranking mismatch"):
         ValidateTerminalRow(strategy, "v1", replace(row, ranking_score=99.0))
@@ -255,7 +423,10 @@ def test_v1_requires_the_local_score_even_when_probability_disagrees(strategy: T
 
 @pytest.mark.parametrize("profile", ["v2", "v3", "v5"])
 def test_d25_model_percentile_can_differ_from_local_score(profile: ScoringProfileId) -> None:
-    row = replace(_rows(1)[0], ranking_score=99.0, event_rank_model_hash="a" * 64 if profile == "v3" else None)
+    row = replace(
+        _rows(1)[0], ranking_score=99.0, event_rank_model_hash="a" * 64 if profile == "v3" else None,
+        exit_prices=(10100.0,) * 4, benchmark_returns=(0.0,) * 4,
+    )
     ValidateTerminalRow("d25", profile, row)
     with pytest.raises(ValueError, match="rounded to two decimals"):
         ValidateTerminalRow("d25", profile, replace(row, ranking_score=98.999))
@@ -265,7 +436,7 @@ def test_d25_model_percentile_can_differ_from_local_score(profile: ScoringProfil
 def test_terminal_d25_probability_order_is_checked_within_each_day(profile: ScoringProfileId) -> None:
     first, second = _rows(1)[:2]
     rows = tuple(
-        replace(row, horizon_net_excess_returns=(0.01,) * 4, baseline_horizon_net_excess_returns=(0.0,) * 4)
+        replace(row, exit_prices=row.exit_prices * 4, benchmark_returns=(0.0,) * 4)
         for row in (first, second, replace(first, trade_date=first.trade_date + timedelta(days=1), ranking_score=90.0))
     )
     evaluation = TerminalHoldoutEvaluation("d25", "d25_research", "b" * 64, "c" * 64, rows, profile_id=profile)
@@ -277,7 +448,10 @@ def test_terminal_d25_probability_order_is_checked_within_each_day(profile: Scor
 
 
 def test_terminal_v3_refuses_a_return_rank_even_with_a_valid_percentile() -> None:
-    row = replace(_rows(1)[0], ranking_score=98.0, event_rank_model_hash="a" * 64)
+    row = replace(
+        _rows(1)[0], ranking_score=98.0, event_rank_model_hash="a" * 64,
+        exit_prices=(10100.0,) * 4, benchmark_returns=(0.0,) * 4,
+    )
     with pytest.raises(ValueError, match="registered event LambdaRank"):
         EvaluateTerminalHoldout(TerminalHoldoutEvaluation(
             "d25", "d25_research", "b" * 64, "c" * 64, (row,), profile_id="v3", event_rank_model_hash="d" * 64,
@@ -374,7 +548,7 @@ def test_terminal_holdout_reports_unified_top6_risk_execution_and_capacity_metri
 
     assert report.metrics.ndcg_at_6 == pytest.approx(1.0)
     assert report.metrics.win_rate == pytest.approx(1.0)
-    assert report.metrics.maximum_drawdown == pytest.approx(0.0)
+    assert report.metrics.maximum_drawdowns == pytest.approx((0.0, 0.0, 0.0))
     assert report.metrics.mean_mae_atr20 == pytest.approx(-0.3)
     assert report.metrics.exit_untradable_rate == pytest.approx(0.0)
     assert report.metrics.capacity == pytest.approx(6_000_000.0)

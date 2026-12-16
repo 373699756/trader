@@ -24,7 +24,8 @@ from trader.training.application.terminal_holdout_execution import (
     ResearchCancelledError,
     TerminalHoldoutAlreadyOpenedError,
 )
-from trader.training.domain.evaluation.terminal_holdout import TerminalHoldoutParentState, TerminalHoldoutRow
+from trader.training.domain.evaluation.selection_experiment import ProductionSelectionEvidence
+from trader.training.domain.evaluation.terminal_holdout import TerminalDecision, TerminalHoldoutParentState, TerminalHoldoutRow
 from trader.training.domain.evaluation.point_in_time_dataset import PointInTimeDateSplit
 from trader.training.infra.research.command_evidence import TerminalConclusionPublisher
 from trader.training.infra.research.command_evidence import TerminalHoldoutParentsReader
@@ -116,10 +117,17 @@ def _inputs(root, parents, *, config_dir=_CONFIG, vary_state=False, metadata_onl
             board, code = (("main", "600001"), ("chinext", "300001"), ("star", "688001"))[index % 3] if vary_state else ("main", "600001")
             row = TerminalHoldoutRow(
                 day, code, board, "fixture-industry", market, volatility, liquidity,
-                (0.018, 0.015, 0.01), (0.008, 0.005, 0.0),
+                100.0, (102.0,) * (4 if strategy == "d25" else 1), (0.02,) * (4 if strategy == "d25" else 1),
                 False, False, False, False, -0.1, -0.1, False, False, 10_000, 10_000, True,
-                (0.02, 0.02, 0.02, 0.02) if strategy == "d25" else (),
-                (0.01, 0.01, 0.01, 0.01) if strategy == "d25" else (),
+                decision=TerminalDecision(
+                    True, True,
+                    ProductionSelectionEvidence(
+                        True, 0.5, 50.0 if strategy == "d25" and parent.profile_id != "v1" else None,
+                        parent.registration.control_components[0].model_hash
+                        if strategy == "d25" and parent.profile_id == "v3" else None,
+                    ),
+                    False, True, True, True,
+                ),
                 ranking_score=50.0, local_score=50.0, target_probability=0.9 if parent.profile_id == "v1" else 0.5,
                 event_rank_model_hash=(
                     parent.registration.candidate_components[0].model_hash
@@ -392,7 +400,7 @@ def test_terminal_inputs_are_typed_and_a_restart_cannot_reopen_them(tmp_path, mo
     tomorrow, d25 = _open(holdout_source, evidence, ("tomorrow", "d25"))
     assert synced == list((tmp_path / _FIRST_OPENING).parents)[:5]
     assert len(tomorrow) == len(d25) == 200
-    assert tomorrow[0].actual_net_excess_returns == (0.018, 0.015, 0.01)
+    assert tomorrow[0].net_excess_returns == (-0.002, -0.005, -0.01)
     assert len(d25[0].horizon_net_excess_returns) == 4
     marker = (tmp_path / _FIRST_OPENING).read_bytes()
     with pytest.raises(TerminalHoldoutAlreadyOpenedError):
@@ -492,12 +500,15 @@ def test_preflight_rejects_damaged_or_incomplete_opening_history(tmp_path, name,
 
 
 @pytest.mark.parametrize(
-    "corruption", ["digest", "daily_state", "d25_return_filter", "candidate_loss", "baseline_loss", "missing_mae"],
+    "corruption", [
+        "digest", "daily_state", "d25_return_filter", "candidate_loss", "baseline_loss", "missing_mae",
+        "cost", "duplicate_control", "false_horizon_average", "missing_exit", "missing_action",
+    ],
 )
 def test_invalid_content_burns_the_partition_and_a_second_attempt_reads_no_rows(tmp_path, monkeypatch, corruption):
     parents = _Parents()
     holdout_source, plan = _inputs(tmp_path / "inputs", parents)
-    path = tmp_path / "inputs" / ("d25.jsonl" if corruption in {"d25_return_filter", "baseline_loss"} else "tomorrow.jsonl")
+    path = tmp_path / "inputs" / ("d25.jsonl" if corruption in {"d25_return_filter", "baseline_loss", "missing_exit", "false_horizon_average"} else "tomorrow.jsonl")
     lines = path.read_text().splitlines(keepends=True)
     row = json.loads(lines[0])
     if corruption == "d25_return_filter":
@@ -512,6 +523,22 @@ def test_invalid_content_burns_the_partition_and_a_second_attempt_reads_no_rows(
     elif corruption == "baseline_loss":
         row["baseline_severe_loss"] = True
         reason = "baseline severe-loss"
+    elif corruption == "cost":
+        row["actual_net_excess_returns"] = [0.0025, 0.0025, -0.0055]
+        reason = "terminal_row contains unknown keys"
+    elif corruption == "duplicate_control":
+        row["baseline_net_excess_returns"] = [0.0, -0.003, -0.008]
+        reason = "terminal_row contains unknown keys"
+    elif corruption == "false_horizon_average":
+        row["exit_prices"] = [100.3, 100.3, 100.3, 95.2]
+        row["actual_net_excess_returns"] = [0.009, 0.006, 0.001]
+        reason = "terminal_row contains unknown keys"
+    elif corruption == "missing_exit":
+        row["exit_prices"].pop()
+        reason = "paired prices"
+    elif corruption == "missing_action":
+        del row["decision"]["action_eligible"]
+        reason = "terminal_decision.*action_eligible"
     elif corruption == "missing_mae":
         del row["mae_atr20"]
         reason = "terminal_row.*mae_atr20"

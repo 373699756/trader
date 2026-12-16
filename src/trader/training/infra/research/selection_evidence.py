@@ -256,12 +256,12 @@ def _row(raw: Mapping[str, object], strategy: SelectionStrategy) -> PairedSelect
         target_evidence=tuple(targets),
         point_in_time_parity=Boolean(raw, "point_in_time_parity"),
         local_hard_veto=Boolean(raw, "local_hard_veto"),
-        profile_production=_production(RequireMapping(raw, "profile_production")),
-        control_production=_production(RequireMapping(raw, "control_production")),
+        profile_production=DecodeProductionEvidence(RequireMapping(raw, "profile_production")),
+        control_production=DecodeProductionEvidence(RequireMapping(raw, "control_production")),
     )
 
 
-def _production(raw: Mapping[str, object]) -> ProductionSelectionEvidence:
+def DecodeProductionEvidence(raw: Mapping[str, object]) -> ProductionSelectionEvidence:
     RequireExactKeys(raw, {
         "eligible", "target_probability", "ranking_score", "event_rank_model_hash",
     }, "production_selection")
@@ -301,4 +301,4 @@ def _dates(raw: Mapping[str, object], name: str) -> tuple[date, ...]:
     return tuple(date.fromisoformat(value) for value in _texts(raw, name))
 
 
-__all__ = ["SelectionEvidenceReader"]
+__all__ = ["DecodeProductionEvidence", "SelectionEvidenceReader"]

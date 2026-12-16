@@ -33,8 +33,9 @@ def _report() -> TerminalHoldoutReport:
             liquidity_state=("high", "low")[day % 2],
             ranking_score=(50.0 + stock) / 100.0 * 100.0, local_score=50.0 + stock,
             target_probability=(50.0 + stock) / 100.0,
-            actual_net_excess_returns=(0.01, 0.007, 0.002),
-            baseline_net_excess_returns=(0.0, -0.003, -0.008),
+            entry_price=100.0,
+            exit_prices=(101.2,),
+            benchmark_returns=(0.0,),
             selected=stock in {(day + offset) % 20 for offset in range(6)},
             baseline_selected=stock in {(day + offset) % 20 for offset in range(6)},
             severe_loss=False,
@@ -141,7 +142,12 @@ def test_cross_strategy_conclusion_round_trips_and_detects_conflicts(tmp_path: P
     assert evidence.write(conclusion).content_hash == conclusion.content_hash
     assert evidence.write(replace(conclusion)).content_hash == conclusion.content_hash
 
-    conflicting = replace(conclusion, status="historical_rejected")
+    for status in ("historical_validated", "historical_rejected"):
+        with pytest.raises(ValueError, match="status"):
+            replace(conclusion, status=status)
+    with pytest.raises(ValueError, match="mix terminal evidence"):
+        CrossStrategyConclusionService().execute(tomorrow, replace(d25, evidence_hash="a" * 64))
+    conflicting = CrossStrategyConclusionService().execute(tomorrow, replace(d25, parent_hash="d" * 64))
     with pytest.raises(TerminalHoldoutReportConflictError, match="identity conflict"):
         evidence.write(conflicting)
 

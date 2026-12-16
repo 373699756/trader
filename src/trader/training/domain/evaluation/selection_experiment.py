@@ -8,7 +8,7 @@ from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
-from typing import Literal
+from typing import Literal, Protocol, TypeVar
 
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.recommendation.domain.evidence.pipeline import PIPELINE_STAGE_ORDER
@@ -582,10 +582,10 @@ def _validate_rows(
         if targets != expected:
             raise ValueError("paired selection target evidence does not match the strategy")
         candidate, control = row.profile_production, row.control_production
-        _validate_production_evidence(
+        ValidateProductionEvidence(
             candidate, registration.strategy, candidate_scale, registration.candidate_components[0].model_hash,
         )
-        _validate_production_evidence(
+        ValidateProductionEvidence(
             control, registration.strategy, control_scale, registration.control_components[0].model_hash,
         )
         if (
@@ -607,7 +607,7 @@ def _validate_rows(
         )
 
 
-def _validate_production_evidence(
+def ValidateProductionEvidence(
     evidence: ProductionSelectionEvidence, strategy: SelectionStrategy, score_scale: str, event_model_hash: str,
 ) -> None:
     if score_scale == LEARNED_RANK_SCORE_SCALE:
@@ -696,36 +696,63 @@ def _select(
     # Both modes fix a board-constrained six before optional veto/action. Only
     # the model gate moves across selection; a rejected fixed seat is never refilled.
     model_eligible = tuple(row for row in ordered if _passes_model_gate(row, variant))
-    fixed = _constrained_top_k(
-        model_eligible if variant.selection_mode == "model_gate_then_fixed_top6" else ordered, specification
+    fixed = FixedBoardSeats(
+        model_eligible if variant.selection_mode == "model_gate_then_fixed_top6" else ordered,
+        specification.top_k,
+        specification.maximum_board_count,
     )
     selected = tuple(row for row in fixed if _passes_gates(row, variant))
     return fixed, selected
 
 
-def _constrained_top_k(
-    rows: tuple[PairedSelectionRow, ...], specification: PairedSelectionSpecification
-) -> tuple[PairedSelectionRow, ...]:
-    selected: list[PairedSelectionRow] = []
+class _BoardRow(Protocol):
+    @property
+    def board(self) -> str: ...
+
+
+_Seat = TypeVar("_Seat", bound=_BoardRow)
+
+
+def FixedBoardSeats(rows: tuple[_Seat, ...], top_k: int, maximum_board_count: int) -> tuple[_Seat, ...]:
+    """Fix ordered seats before any action, risk or capacity rejection."""
+    selected: list[_Seat] = []
     board_counts: dict[str, int] = defaultdict(int)
     for row in rows:
-        if board_counts[row.board] >= specification.maximum_board_count:
+        if board_counts[row.board] >= maximum_board_count:
             continue
         selected.append(row)
         board_counts[row.board] += 1
-        if len(selected) == specification.top_k:
+        if len(selected) == top_k:
             break
     return tuple(selected)
 
 
+def PassesProductionAction(
+    local_score: float,
+    threshold: float,
+    *,
+    local_hard_veto: bool,
+    risk_eligible: bool,
+    action_eligible: bool,
+    capacity_sufficient: bool,
+) -> bool:
+    return (
+        not local_hard_veto and RoundScore(local_score) >= threshold
+        and risk_eligible and action_eligible and capacity_sufficient
+    )
+
+
 def _passes_gates(row: PairedSelectionRow, variant: SelectionExperimentVariant) -> bool:
-    if variant.arm in _PRODUCTION_ARMS and (
-        row.local_hard_veto or RoundScore(row.rule_score) < variant.local_action_threshold
-    ):
-        return False
-    if not (row.risk_eligible and row.action_eligible and row.capacity_sufficient):
-        return False
-    return _passes_model_gate(row, variant)
+    if variant.arm in _PRODUCTION_ARMS:
+        return _passes_model_gate(row, variant) and PassesProductionAction(
+            row.rule_score,
+            variant.local_action_threshold,
+            local_hard_veto=row.local_hard_veto,
+            risk_eligible=row.risk_eligible,
+            action_eligible=row.action_eligible,
+            capacity_sufficient=row.capacity_sufficient,
+        )
+    return row.risk_eligible and row.action_eligible and row.capacity_sufficient and _passes_model_gate(row, variant)
 
 
 def _passes_model_gate(row: PairedSelectionRow, variant: SelectionExperimentVariant) -> bool:
@@ -741,19 +768,28 @@ def _production_evidence(row: PairedSelectionRow, variant: SelectionExperimentVa
     return row.control_production if variant.arm == "production_control" else row.profile_production
 
 
+def ProductionRankingValue(
+    evidence: ProductionSelectionEvidence,
+    score_scale: str,
+    local_score: float,
+) -> float | None:
+    if not evidence.eligible or evidence.target_probability is None:
+        return None
+    if score_scale == TOMORROW_PROBABILITY_SCORE_SCALE:
+        return evidence.target_probability
+    if score_scale in MODEL_RANK_SCORE_SCALES:
+        return evidence.ranking_score
+    return RoundScore(local_score)
+
+
 def _ranking_value(row: PairedSelectionRow, variant: SelectionExperimentVariant) -> float | None:
     if variant.arm in _PRODUCTION_ARMS:
-        if not _passes_model_gate(row, variant):
+        if variant.target == "tomorrow" and row.local_hard_veto:
             return None
-        evidence = _production_evidence(row, variant)
         scale = (
             TomorrowScoreScale(variant.profile_id) if variant.target == "tomorrow" else D25ScoreScale(variant.profile_id)
         )
-        if scale == TOMORROW_PROBABILITY_SCORE_SCALE:
-            return evidence.target_probability
-        if scale in MODEL_RANK_SCORE_SCALES:
-            return evidence.ranking_score
-        return RoundScore(row.rule_score)
+        return ProductionRankingValue(_production_evidence(row, variant), scale, row.rule_score)
     if variant.arm in {"rule_only", "rule_model_gate"}:
         return RoundScore(row.rule_score)
     return _tomorrow_ablation_utility(row, variant)
@@ -956,10 +992,14 @@ __all__ = [
     "SELECTION_COST_BPS",
     "SELECTION_MODES",
     "EvaluatePairedSelectionExperiment",
+    "FixedBoardSeats",
+    "PassesProductionAction",
+    "ValidateProductionEvidence",
     "InsufficientPairedSelectionExperimentReport",
     "PairedSelectionExperimentReport",
     "PairedSelectionRow",
     "PairedSelectionSpecification",
+    "ProductionRankingValue",
     "ProductionSelectionEvidence",
     "PooledModelFamily",
     "SelectionArm",

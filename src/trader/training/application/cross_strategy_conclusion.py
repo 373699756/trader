@@ -15,6 +15,14 @@ from trader.training.domain.evaluation.terminal_holdout import (
 CrossStrategyStatus = Literal["historical_data_insufficient", "historical_rejected", "historical_validated"]
 
 
+def _combined_status(tomorrow: TerminalHoldoutReport, d25: TerminalHoldoutReport) -> CrossStrategyStatus:
+    if tomorrow.status == d25.status == "historical_validated":
+        return "historical_validated"
+    if "historical_data_insufficient" in (tomorrow.status, d25.status):
+        return "historical_data_insufficient"
+    return "historical_rejected"
+
+
 @dataclass(frozen=True)
 class CrossStrategyConclusion:
     tomorrow: TerminalHoldoutReport
@@ -33,7 +41,9 @@ class CrossStrategyConclusion:
         expected = tuple((report.strategy, report.content_hash) for report in reports)
         if self.report_hashes != expected:
             raise ValueError("cross-strategy conclusion must bind each report hash")
-        if self.status not in {"historical_data_insufficient", "historical_rejected", "historical_validated"}:
+        if self.tomorrow.evidence_hash != self.d25.evidence_hash:
+            raise ValueError("cross-strategy conclusion cannot mix terminal evidence")
+        if self.status != _combined_status(*reports):
             raise ValueError("cross-strategy conclusion status is invalid")
         if self.production_authority:
             raise ValueError("cross-strategy conclusion cannot authorize production")
@@ -61,17 +71,10 @@ class CrossStrategyConclusionService:
         reports = (tomorrow, d25)
         if any(report.production_authority for report in reports):
             raise ValueError("cross-strategy conclusion accepts research-only reports")
-        statuses = tuple(report.status for report in reports)
-        if all(status == "historical_validated" for status in statuses):
-            status: CrossStrategyStatus = "historical_validated"
-        elif "historical_data_insufficient" in statuses:
-            status = "historical_data_insufficient"
-        else:
-            status = "historical_rejected"
         return CrossStrategyConclusion(
             tomorrow=tomorrow,
             d25=d25,
-            status=status,
+            status=_combined_status(*reports),
             report_hashes=tuple((report.strategy, report.content_hash) for report in reports),
         )
 

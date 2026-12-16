@@ -19,8 +19,9 @@ def _rows(*, d25: bool = False) -> tuple[TerminalHoldoutRow, ...]:
             volatility_state="low",
             liquidity_state="high",
             ranking_score=80.0, local_score=80.0, target_probability=0.8,
-            actual_net_excess_returns=(0.01, 0.007, 0.002),
-            baseline_net_excess_returns=(0.0, -0.003, -0.008),
+            entry_price=100.0,
+            exit_prices=(101.2,) * (4 if d25 else 1),
+            benchmark_returns=(0.0,) * (4 if d25 else 1),
             selected=True,
             baseline_selected=True,
             severe_loss=False,
@@ -32,8 +33,6 @@ def _rows(*, d25: bool = False) -> tuple[TerminalHoldoutRow, ...]:
             capacity=1_000_000.0,
             baseline_capacity=1_000_000.0,
             point_in_time_parity=True,
-            horizon_net_excess_returns=(0.01, 0.01, 0.01, 0.01) if d25 else (),
-            baseline_horizon_net_excess_returns=(0.0, 0.0, 0.0, 0.0) if d25 else (),
         )
         for index in range(200)
     )

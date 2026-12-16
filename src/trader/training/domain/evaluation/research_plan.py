@@ -8,7 +8,7 @@ from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTargets
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.selection.execution_cost import ExecutionCostScenario
-from trader.training.domain.evaluation.selection_experiment import SELECTION_ABLATION_ARMS, PairedSelectionSpecification
+from trader.training.domain.evaluation.selection_experiment import SELECTION_ABLATION_ARMS, SELECTION_COST_BPS, PairedSelectionSpecification
 from trader.training.domain.evaluation.terminal_holdout import TerminalHoldoutParentState, TerminalStrategy
 from trader.training.domain.evaluation.research_registration import ResearchNotReadyError
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
@@ -65,7 +65,7 @@ class ResearchExecutionPlan:
     prediction_targets: PredictionTargets
 
     def __post_init__(self) -> None:
-        expected = tuple(ExecutionCostScenario(f"cost_{bps}bp", bps / 10_000) for bps in (20, 50, 100))
+        expected = tuple(ExecutionCostScenario(f"cost_{bps}bp", bps / 10_000) for bps in SELECTION_COST_BPS)
         if self.cost_scenarios != expected:
             raise ValueError("research costs must preserve the preregistered scenarios")
 

@@ -146,7 +146,7 @@ def _state_rows() -> tuple[TerminalHoldoutRow, ...]:
         for code, board in (("600001", "main"), ("300001", "chinext"), ("688001", "star")):
             result.append(TerminalHoldoutRow(
                 day.trade_date, code, board, "fixture_industry", market, volatility, liquidity,
-                (0.018, 0.015, 0.01), (0.008, 0.005, 0.0),
+                100.0, (102.0,), (0.0,),
                 False, False, False, False, -0.1, -0.1, False, False, 10_000, 10_000, True,
                 ranking_score=50.0, local_score=50.0, target_probability=0.5,
             ))

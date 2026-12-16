@@ -22,9 +22,12 @@ class D25TerminalHoldoutService:
         self,
         rows: Sequence[D25TerminalRow],
         parent: TerminalHoldoutParentState = _DEFAULT_PARENT_STATE,
+        *,
+        action_threshold: float | None = None,
     ) -> None:
         self._rows = tuple(rows)
         self._parent = parent
+        self._threshold = action_threshold
 
     def execute(self) -> TerminalHoldoutReport:
         registration = self._parent.registration
@@ -43,6 +46,8 @@ class D25TerminalHoldoutService:
                 event_rank_model_hash=event_rank_model_hash,
                 parent_status=self._parent.candidate_status,
                 profile_id=self._parent.profile_id,
+                registration=self._parent.registration,
+                action_threshold=self._threshold,
                 parent_failure_reasons=self._parent.failure_reasons,
                 anchor="15:00_unadjusted_point_in_time",
                 bootstrap_block_days=10,

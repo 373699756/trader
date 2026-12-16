@@ -12,6 +12,7 @@ from itertools import groupby, pairwise
 from typing import Literal
 
 from trader.infra.serialization.canonical_codec import CanonicalDigest
+from trader.recommendation.domain.market.factors import AverageRankPercentiles, RoundScore
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.scoring.profile_identity import (
     D25ScoreScale,
@@ -42,8 +43,10 @@ def IsSevereLoss(strategy: ResearchStrategy, mae_atr20: float) -> bool:
     return mae_atr20 <= (-1.5 if strategy == "tomorrow" else -2.5)
 
 
-def ValidateDailyProbabilityRanks(observations: Iterable[tuple[date, float | None, float | None]]) -> None:
-    """Check one date-ordered arm against its recorded percentiles, even for partial coverage."""
+def ValidateDailyProbabilityRanks(
+    observations: Iterable[tuple[date, float | None, float | None]], *, full_population: bool = False,
+) -> None:
+    """Replay full-population ranks or check the ordering of a partial sample."""
     for _, daily in groupby(observations, key=lambda observation: observation[0]):
         pairs: list[tuple[float, float]] = []
         for _, probability, score in daily:
@@ -52,6 +55,11 @@ def ValidateDailyProbabilityRanks(observations: Iterable[tuple[date, float | Non
             if probability is None or score is None:
                 raise ValueError("D25 probability and percentile must be paired")
             pairs.append((probability, score))
+        if full_population:
+            ranks = AverageRankPercentiles(tuple(probability for probability, _ in pairs), scale=100)
+            if any(score != RoundScore(rank) for (_, score), rank in zip(pairs, ranks, strict=True)):
+                raise ValueError("D25 percentile conflicts with full daily probability population")
+            continue
         pairs.sort()
         for (lower, lower_score), (higher, higher_score) in pairwise(pairs):
             if lower_score > higher_score or (lower == higher and lower_score != higher_score):

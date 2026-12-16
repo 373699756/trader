@@ -22,9 +22,10 @@ from trader.training.domain.evaluation.terminal_inputs import (
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.domain.evaluation.research_registration import ResearchNotReadyError
 from trader.training.domain.evaluation.terminal_holdout import (
-    TerminalHoldoutParentState, TerminalHoldoutRow, TerminalStrategy, ValidateTerminalRow,
+    TerminalDecision, TerminalHoldoutParentState, TerminalHoldoutRow, TerminalStrategy, ValidateTerminalRow,
 )
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.training.infra.research.selection_evidence import DecodeProductionEvidence
 from trader.training.infra.research.registration_codec import DecodeResearchPredictionTarget, DecodeStateRegistration
 from typing import cast
 
@@ -258,14 +259,15 @@ def _numbers(raw: Mapping[str, object], name: str) -> tuple[float, ...]:
 def _row(raw: Mapping[str, object]) -> TerminalHoldoutRow:
     RequireExactKeys(raw, {
         "trade_date", "code", "board", "industry", "market_state", "volatility_state", "liquidity_state",
-        "ranking_score", "local_score", "actual_net_excess_returns", "baseline_net_excess_returns", "selected",
+        "ranking_score", "local_score", "entry_price", "exit_prices", "benchmark_returns", "selected",
         "baseline_selected", "severe_loss", "baseline_severe_loss", "mae_atr20", "baseline_mae_atr20",
         "exit_untradable", "baseline_exit_untradable", "capacity", "baseline_capacity", "point_in_time_parity",
-        "horizon_net_excess_returns", "baseline_horizon_net_excess_returns", "target_probability", "event_rank_model_hash",
+        "decision", "target_probability", "event_rank_model_hash",
     }, "terminal_row")
-    actual, baseline = _numbers(raw, "actual_net_excess_returns"), _numbers(raw, "baseline_net_excess_returns")
-    if len(actual) != 3 or len(baseline) != 3:
-        raise ValueError("terminal outcomes require the three configured cost scenarios")
+    decision = RequireMapping(raw, "decision")
+    RequireExactKeys(decision, {
+        "candidate_eligible", "benchmark_eligible", "control", "local_hard_veto", "risk_eligible", "action_eligible", "capacity_sufficient",
+    }, "terminal_decision")
     return TerminalHoldoutRow(
         trade_date=date.fromisoformat(Text(raw, "trade_date")), code=Text(raw, "code"), board=Text(raw, "board"),
         industry=Text(raw, "industry"), market_state=Text(raw, "market_state"),
@@ -273,14 +275,22 @@ def _row(raw: Mapping[str, object]) -> TerminalHoldoutRow:
         ranking_score=Number(raw, "ranking_score"), local_score=Number(raw, "local_score"),
         target_probability=Number(raw, "target_probability"),
         event_rank_model_hash=Text(raw, "event_rank_model_hash") if raw["event_rank_model_hash"] is not None else None,
-        actual_net_excess_returns=actual,
-        baseline_net_excess_returns=baseline,
+        entry_price=Number(raw, "entry_price"),
+        exit_prices=_numbers(raw, "exit_prices"),
+        benchmark_returns=_numbers(raw, "benchmark_returns"),
+        decision=TerminalDecision(
+            candidate_eligible=Boolean(decision, "candidate_eligible"),
+            benchmark_eligible=Boolean(decision, "benchmark_eligible"),
+            control=DecodeProductionEvidence(RequireMapping(decision, "control")),
+            local_hard_veto=Boolean(decision, "local_hard_veto"),
+            risk_eligible=Boolean(decision, "risk_eligible"),
+            action_eligible=Boolean(decision, "action_eligible"),
+            capacity_sufficient=Boolean(decision, "capacity_sufficient"),
+        ),
         selected=Boolean(raw, "selected"), baseline_selected=Boolean(raw, "baseline_selected"),
         severe_loss=Boolean(raw, "severe_loss"), baseline_severe_loss=Boolean(raw, "baseline_severe_loss"),
         mae_atr20=Number(raw, "mae_atr20"), baseline_mae_atr20=Number(raw, "baseline_mae_atr20"),
         exit_untradable=Boolean(raw, "exit_untradable"), baseline_exit_untradable=Boolean(raw, "baseline_exit_untradable"),
         capacity=Number(raw, "capacity"), baseline_capacity=Number(raw, "baseline_capacity"),
         point_in_time_parity=Boolean(raw, "point_in_time_parity"),
-        horizon_net_excess_returns=_numbers(raw, "horizon_net_excess_returns"),
-        baseline_horizon_net_excess_returns=_numbers(raw, "baseline_horizon_net_excess_returns"),
     )

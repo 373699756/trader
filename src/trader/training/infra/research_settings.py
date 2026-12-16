@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from trader.infra.settings.parser import Integer, Number, ProfileMapping, ReadJsonObject, RequireExactKeys, RequireMapping
-from trader.training.domain.evaluation.selection_experiment import SELECTION_ABLATION_ARMS
+from trader.training.domain.evaluation.selection_experiment import SELECTION_ABLATION_ARMS, SELECTION_COST_BPS
 from trader.training.domain.evaluation.research_plan import ResearchExecutionPlan, ResearchSettings
 from trader.recommendation.domain.selection.execution_cost import ExecutionCostScenario
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
@@ -83,10 +83,9 @@ def LoadEvaluationCostScenarios(config_dir: Path) -> tuple[ExecutionCostScenario
         "cost",
     )
     raw = document.get("evaluation_round_trip_bps")
-    bps_values = (20, 50, 100)
-    if raw != list(bps_values):
+    if raw != list(SELECTION_COST_BPS):
         raise ValueError("cost.evaluation_round_trip_bps must preserve the pre-registered 20/50/100bp scenarios")
-    return tuple(ExecutionCostScenario(f"cost_{bps}bp", bps / 10_000) for bps in bps_values)
+    return tuple(ExecutionCostScenario(f"cost_{bps}bp", bps / 10_000) for bps in SELECTION_COST_BPS)
 
 
 def LoadResearchPlan(config_dir: Path, strategy_config_path: Path) -> ResearchExecutionPlan:

@@ -174,9 +174,13 @@ class ExecuteTerminalHoldout:
         tomorrow_parent: TerminalHoldoutParentState, d25_parent: TerminalHoldoutParentState,
         *, evidence_hash: str | None = None,
     ) -> CrossStrategyConclusion:
-        tomorrow = TomorrowPointInTimeHoldoutService(tomorrow_rows, tomorrow_parent).execute()
+        tomorrow = TomorrowPointInTimeHoldoutService(
+            tomorrow_rows, tomorrow_parent, action_threshold=self._plan.settings.tomorrow_action_threshold,
+        ).execute()
         self._check_cancel()
-        d25 = D25TerminalHoldoutService(d25_rows, d25_parent).execute()
+        d25 = D25TerminalHoldoutService(
+            d25_rows, d25_parent, action_threshold=self._plan.settings.d25_action_threshold,
+        ).execute()
         self._check_cancel()
         tomorrow = replace(tomorrow, evidence_hash=evidence_hash)
         d25 = replace(d25, evidence_hash=evidence_hash)
