@@ -22,6 +22,7 @@ from trader.recommendation.application.pipeline.freeze_publish.snapshot_publishe
 )
 from trader.recommendation.application.ports.clock import ClockPort
 from trader.recommendation.application.ports.freeze_records import FreezeRecordError
+from trader.recommendation.application.runtime.cadence import PipelineTask
 from trader.recommendation.application.runtime.schedule import SHANGHAI
 from trader.recommendation.domain.evidence.document_reference import CompanyDocumentReference
 from trader.recommendation.domain.evidence.pipeline import RecommendationPipelineStatus
@@ -52,6 +53,12 @@ from trader.recommendation.domain.publication.score_ledger import ScoreLedger
 
 FreezeViewStatus = Literal["ready", "not_ready", "not_applicable"]
 ScoreStatus = Literal["scored", "not_applicable"]
+_TASK_NAMES = frozenset(task.value for task in PipelineTask)
+
+
+def PublicTaskName(name: str | None) -> str | None:
+    """Expose only task identifiers known to the scheduler."""
+    return name if name in _TASK_NAMES else None
 
 
 class FreezeHistoryReaderPort(Protocol):
@@ -821,5 +828,6 @@ __all__ = [
     "FreezeHistoryReaderPort",
     "FreezeItemView",
     "FreezeView",
+    "PublicTaskName",
     "UnifiedFreezeQueries",
 ]

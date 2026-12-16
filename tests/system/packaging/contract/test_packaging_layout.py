@@ -6,7 +6,11 @@ from pathlib import Path
 from shutil import copy2
 
 import pytest
-import tomllib
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
 
 
 @pytest.mark.slow
