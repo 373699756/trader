@@ -16,7 +16,7 @@ from trader.recommendation.domain.market.v5.features import CalculatePriceVolume
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.tomorrow_training import TomorrowTrainingWindow
 from trader.training.domain.training_dates import BuildTrainingDateSplit
-from trader.training.infra import price_volume
+from trader.training.infra import price_volume, sample_builder
 from trader.training.infra.history.history_training_input import HistoryTrainingInputSnapshot
 from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
@@ -39,16 +39,17 @@ class _History:
         raise AssertionError("an injected history stream must not trigger another scan")
 
 
+@pytest.mark.parametrize("reuse", (False, True))
 @pytest.mark.parametrize("fault", (
     "complete", "missing_open", "missing_volume", "invalid_ohlc", "zero_volume", "zero_amount",
     "missing_point", "gap", "suspended", "estimated",
 ))
-def test_cached_points_match_formula_and_are_validated_once_per_source_row(tmp_path, monkeypatch, fault):
+def test_cached_points_match_formula_and_are_validated_once_per_source_row(tmp_path, monkeypatch, fault, reuse):
     calendar = tuple(date(2018, 1, 1) + timedelta(days=offset) for offset in range(2000))
     split = BuildTrainingDateSplit(
         calendar,
         parent_manifest_hash="a" * 64,
-        fit_dates=61,
+        fit_dates=76,
         history_sessions=61,
         recent_fit=True,
         history_excludes_signal=True,
@@ -142,18 +143,25 @@ def test_cached_points_match_formula_and_are_validated_once_per_source_row(tmp_p
         except (ValueError, TypeError):
             continue
     calls = []
+    steps = []
+    step = sample_builder.CalculatePriceVolumeStep
+
+    def counted_step(previous, current):
+        steps.append(current.trade_date)
+        return step(previous, current)
 
     def counted_point(*args):
         calls.append(args[0])
         return PriceVolumePoint(*args)
 
     monkeypatch.setattr(price_volume, "PriceVolumePoint", counted_point)
+    monkeypatch.setattr(sample_builder, "CalculatePriceVolumeStep", counted_step)
     with SQLiteTrainingSampleIndex(
         tmp_path / "samples.sqlite3",
         V5_D25_PROFILE.heads[0].feature_manifest.names,
         sequence_layout=SampleSequenceLayout(5, 60, 6),
         sqlite_policy=SQLitePolicyFixture(),
-        sample_settings=TrainingSampleSettingsFixture(),
+        sample_settings=replace(TrainingSampleSettingsFixture(), reuse_window_state=reuse),
     ) as samples:
         BuildTrainingSamples(
             TrainingSampleBuildRequest(
@@ -184,7 +192,8 @@ def test_cached_points_match_formula_and_are_validated_once_per_source_row(tmp_p
                 np.testing.assert_array_equal(batch.labels, np.zeros(len(batch.labels)))
             assert actual.keys() == expected_head.keys()
             for day, values in actual.items():
-                np.testing.assert_array_equal(values, expected_head[day])
+                assert values.tobytes() == np.asarray(expected_head[day]).tobytes()
+    assert bool(steps) == reuse
     expected_calls = [
         row.trade_date for row in rows
         if row.point is not None and all(value is not None for value in (

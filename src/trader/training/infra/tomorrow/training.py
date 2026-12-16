@@ -34,7 +34,9 @@ from trader.recommendation.domain.market.tomorrow_probability import (
     TOMORROW_FEATURE_NAMES,
 )
 from trader.recommendation.domain.market.v5.features import (
+    CalculatePriceVolumeStep,
     PriceVolumePoint,
+    SEQUENCE_CHANNELS,
     SEQUENCE_STEPS,
 )
 from trader.recommendation.domain.outcomes.prediction_target import EvaluatePredictionTarget, PredictionTarget, PredictionTargets
@@ -223,6 +225,7 @@ def TrainTomorrowProbability(
     history: TomorrowHistoryInput,
     model_root: Path,
     *,
+    reuse_sequence_steps: bool = False,
     profiles: tuple[ScoringProfileId, ...],
     prediction_targets: PredictionTargets,
     project_root: Path,
@@ -299,7 +302,9 @@ def TrainTomorrowProbability(
 
     for requests in pending.values():
         group_reporters = tuple(reporters[item.profile] for item in requests)
-        for head in _train_sample_group(history, model_root, tuple(requests), cpu_budget, memory, check, group_reporters):
+        for head in _train_sample_group(
+            history, model_root, tuple(requests), cpu_budget, memory, check, group_reporters, reuse_sequence_steps,
+        ):
             results[head.profile] = head
     return tuple(results[profile] for profile in profiles)
 
@@ -314,7 +319,7 @@ def _sample_bytes(cap: int, warmup: int, universe_count: int) -> int:
 def _train_sample_group(
     history: TomorrowHistoryInput, model_root: Path, requests: tuple[_PendingFit, ...],
     cpu_budget: TrainingCpuBudget, memory: TrainingMemoryAdmissionPort, check: Callable[[], None],
-    reporters: tuple[_Progress, ...],
+    reporters: tuple[_Progress, ...], reuse_sequence_steps: bool,
 ) -> tuple[TomorrowProbabilityProfileResult, ...]:
     def publish_samples(event: TrainingProgress) -> None:
         for reporter in reporters:
@@ -343,6 +348,7 @@ def _train_sample_group(
                 samples = _collect_samples(
                     rows, calendar, cap, check, target, warmup=warmup, source_identity=history.snapshot_hash,
                     alignment_calendar=read_dates, listing_intervals=history.listing_intervals if sequence else (),
+                    reuse_sequence_steps=reuse_sequence_steps,
                     progress=publish_samples if any(reporter.notify is not None for reporter in reporters) else None,
                 )
             return tuple(_fit_pending(
@@ -362,7 +368,7 @@ def _train_sample_group(
         if smaller:
             blocked.extend(_train_sample_group(
                 history, model_root, tuple(item for item, _ in smaller), cpu_budget, memory, check,
-                tuple(reporter for _, reporter in smaller),
+                tuple(reporter for _, reporter in smaller), reuse_sequence_steps,
             ))
         return tuple(blocked)
     except (OSError, ValueError, HistorySnapshotReadError, lgb.basic.LightGBMError, np.linalg.LinAlgError) as exc:
@@ -445,6 +451,7 @@ def _collect_samples(
     target: PredictionTarget,
     *,
     warmup: int = 0,
+    reuse_sequence_steps: bool = False,
     source_identity: str = "",
     alignment_calendar: tuple[date, ...] | None = None,
     listing_intervals: tuple[tuple[str, date, date | None], ...] = (),
@@ -491,6 +498,10 @@ def _collect_samples(
     previous: tuple[HistoryTrainingRow, ...] = ()
     previous_aligned: tuple[HistoryTrainingRow, ...] = ()
     rolling: dict[str, deque[PriceVolumePoint]] = {}
+    reuse = reuse_sequence_steps and warmup == SEQUENCE_STEPS + 1
+    last_window: dict[str, tuple[int, int, PriceVolumePoint]] = {}
+    base_width = len(TOMORROW_FEATURE_NAMES)
+    step_width = len(SEQUENCE_CHANNELS)
     offsets = [0]
     pending_offsets = [0]
     missing_offsets = [0]
@@ -516,8 +527,18 @@ def _collect_samples(
                 if vector is None:
                     missing_features += 1
                     continue
-                if warmup:
-                    sequence = CompletedTomorrowSequence(rolling.get(row.code), sequence_dates, row.code, source_identity)
+                points = rolling.get(row.code) if warmup else None
+                prior = last_window.get(row.code) if reuse else None
+                # One aligned point may be appended per stock and session. The prior
+                # endpoint must still be the same object immediately before the new one.
+                if prior is not None and not (
+                    prior[0] == day_index - 1 and points is not None and len(points) == warmup
+                    and points[-2] is prior[2] and points[-1].trade_date == sequence_dates[-1]
+                    and points[-2].trade_date < points[-1].trade_date < row.trade_date
+                ):
+                    prior = None
+                if warmup and prior is None:
+                    sequence = CompletedTomorrowSequence(points, sequence_dates, row.code, source_identity)
                     vector = (
                         BuildTomorrowSequenceFeatures(vector, sequence, signal_date=row.trade_date)
                         if sequence is not None else None
@@ -528,7 +549,17 @@ def _collect_samples(
                 outcome = _label(row, current.get(row.code), target)
                 if written >= cap:
                     raise ValueError("tomorrow_history_population_exceeds_manifest")
-                features[written] = vector
+                if prior is not None and points is not None:
+                    step = CalculatePriceVolumeStep(points[-2], points[-1])
+                    if not all(map(math.isfinite, step)):
+                        raise ValueError("V5 sequence identity or dimensions are invalid")
+                    features[written, :base_width] = vector
+                    features[written, base_width:-step_width] = features[prior[1], base_width + step_width:]
+                    features[written, -step_width:] = step
+                else:
+                    features[written] = vector
+                if reuse and points is not None:
+                    last_window[row.code] = (day_index, written, points[-1])
                 labels[written] = np.nan if outcome is TargetOutcome.PENDING else float(outcome is TargetOutcome.HIT)
                 pending += int(outcome is TargetOutcome.PENDING)
                 codes[written] = int(row.code)

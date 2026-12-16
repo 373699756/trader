@@ -61,6 +61,24 @@ class AlignedMarketSession:
         return self.kind in {"trading", "suspended"}
 
 
+def ValidTradingValues(
+    close: float | None,
+    amount: float | None,
+    open_price: float | None,
+    high: float | None,
+    low: float | None,
+    volume: float | None,
+) -> bool:
+    """Validate a trading observation without projecting a second copy of its prices."""
+    return (
+        _positive(close) and _nonnegative(amount)
+        and (open_price is None or _positive(open_price))
+        and (high is None or _positive(high))
+        and (low is None or _positive(low))
+        and (volume is None or _nonnegative(volume))
+    )
+
+
 def AlignMarketSession(
     trade_date: date,
     observation: MarketDailyObservation | None,
@@ -80,14 +98,10 @@ def AlignMarketSession(
         return None
     if kind == "trading":
         assert observation is not None
-        if not _positive(observation.close) or not _nonnegative(observation.amount):
-            return None
-        if any(
-            value is not None and not _positive(value)
-            for value in (observation.open_price, observation.high, observation.low)
+        if not ValidTradingValues(
+            observation.close, observation.amount, observation.open_price,
+            observation.high, observation.low, observation.volume,
         ):
-            return None
-        if observation.volume is not None and not _nonnegative(observation.volume):
             return None
         assert observation.close is not None and observation.amount is not None
         return AlignedMarketSession(
@@ -127,6 +141,7 @@ __all__ = [
     "MarketDailyObservation",
     "AlignedMarketSession",
     "AlignMarketSession",
+    "ValidTradingValues",
     "ModelHistoryQuality",
     "HISTORY_INPUT_FAILURES",
 ]

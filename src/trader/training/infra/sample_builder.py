@@ -16,7 +16,12 @@ from trader.recommendation.domain.market.feature_contracts import (
     CalculateProfileQfqAlpha,
     QfqPriceAnchors,
 )
-from trader.recommendation.domain.market.v5.features import CalculatePriceVolumeSequence, PriceVolumePoint
+from trader.recommendation.domain.market.v5.features import (
+    SEQUENCE_CHANNELS,
+    CalculatePriceVolumeSequence,
+    CalculatePriceVolumeStep,
+    PriceVolumePoint,
+)
 from trader.recommendation.domain.scoring.residualization import (
     TRAINED_HEAD_EXPOSURE_CONTRACT,
     CreateExposureContext,
@@ -107,6 +112,7 @@ class _SampleBuildState:
     d25_target: PredictionTarget
     converted_samples: int = 0
     pending_days: list[_PendingDay] = field(default_factory=list)
+    label_days: tuple[tuple[int, dict[str, _PendingSample]], ...] = ()
     rolling_codes: dict[str, _RollingCodeState] = field(default_factory=dict)
     current_day: date | None = None
     current_position: int = -1
@@ -142,14 +148,17 @@ class _SampleBuildState:
         if row.point is not None:
             self.suspended_sessions += row.cell_status == "supplier_marked_suspended"
             self.estimated_sessions += row.cell_status in {"unknown_missing", "tencent_inferred_suspended"}
-        if row.point is not None and row.cell_status in {None, "complete", "supplier_marked_suspended"}:
-            self._record_future_close(row, position)
         if row.point is None:
             rolling.points.clear()
             if rolling.sequence_points is not None:
                 rolling.sequence_points.clear()
             self.missing_prices += 1
         else:
+            if self.label_days:
+                close = VerifiedD25Close(row)
+                for offset, samples in self.label_days:
+                    if (sample := samples.get(code)) is not None:
+                        sample.future_d25_closes[offset] = close
             rolling.points.append(row.point)
             if rolling.sequence_points is not None:
                 rolling.sequence_points.append(ProjectSequencePoint(row.point))
@@ -158,7 +167,7 @@ class _SampleBuildState:
                 return
             if row.industry is None:
                 self.missing_industry += 1
-            elif len(rolling.points) == _training_window_sessions(self.profile):
+            elif len(rolling.points) == rolling.points.maxlen:
                 candidate = _pending_sample(
                     row,
                     rolling.points,
@@ -166,6 +175,9 @@ class _SampleBuildState:
                     self.readable_dates,
                     self.profile,
                     rolling.sequence_points,
+                    previous=self.pending_days[-2].samples.get(code)
+                    if rolling.sequence_points is not None and self.index.sample_settings.reuse_window_state
+                    and len(self.pending_days) >= 2 else None,
                 )
                 if candidate is not None:
                     self.pending_days[-1].samples[code] = candidate
@@ -181,6 +193,10 @@ class _SampleBuildState:
         if trade_date != self.current_day:
             self.current_day = trade_date
             self.current_position = position
+            self.label_days = tuple(
+                (position - day.calendar_position - 2, day.samples) for day in self.pending_days
+                if 2 <= position - day.calendar_position <= 5
+            )
             self.pending_days.append(_PendingDay(trade_date, position, {}))
 
     def _rolling_for(self, code: str, position: int) -> _RollingCodeState:
@@ -197,13 +213,6 @@ class _SampleBuildState:
             if rolling.sequence_points is not None:
                 rolling.sequence_points.clear()
         return rolling
-
-    def _record_future_close(self, row: HistoryTrainingRow, position: int) -> None:
-        for pending_day in self.pending_days[:-1]:
-            horizon = position - pending_day.calendar_position
-            candidate = pending_day.samples.get(row.code)
-            if candidate is not None and 2 <= horizon <= 5:
-                candidate.future_d25_closes[horizon - 2] = VerifiedD25Close(row)
 
     def flush_matured(self, last_position: int, *, all_days: bool = False) -> None:
         while self.pending_days and (all_days or last_position - self.pending_days[0].calendar_position >= 5):
@@ -239,6 +248,11 @@ def BuildTrainingSamples(
         min(request.window.readable_dates.difference(request.window.split.warmup_dates)), request.progress,
     )
     tracker.publish(0, state.diagnostics(), state="started")
+
+    def observe_prefix(day: date, rows: int) -> None:
+        if tracker.observe(day, rows=rows):
+            tracker.publish(0, state.diagnostics())
+
     rows = (
         aligned_rows
         if aligned_rows is not None
@@ -246,6 +260,8 @@ def BuildTrainingSamples(
             request.history.iter_training_rows(read_dates, state.report_source_scanned),
             tuple(sorted(read_dates)),
             request.history.snapshot.listing_intervals,
+            start=min(request.window.readable_dates) if request.index.sample_settings.reuse_window_state else None,
+            on_prefix_day=observe_prefix,
         )
     )
     for row in rows:
@@ -295,6 +311,8 @@ def _pending_sample(
     readable_dates: frozenset[date],
     profile: TrainedProfileContract,
     sequence_points: deque[PriceVolumePoint | None] | None,
+    *,
+    previous: _PendingSample | None = None,
 ) -> _PendingSample | None:
     if points[0].trade_date not in readable_dates or row.trade_date not in readable_dates:
         return None
@@ -307,7 +325,8 @@ def _pending_sample(
     amounts = tuple(points[index].qfq_amount for index in range(len(points) - 21, len(points) - 1))
     if any(amount is None or not math.isfinite(amount) or amount < 0.0 for amount in amounts):
         return None
-    if math.fsum(cast(float, amount) for amount in amounts) <= 0.0 or (current.qfq_amount or 0.0) <= 0.0:
+    amount_total = math.fsum(cast(tuple[float, ...], amounts))
+    if amount_total <= 0.0 or (current.qfq_amount or 0.0) <= 0.0:
         return None
     anchor_horizons = (1, 3, 5, *profile.momentum_horizons)
     raw_features = profile.raw_feature_manifest.bind(
@@ -325,19 +344,32 @@ def _pending_sample(
     if profile.algorithm == "tcn":
         if sequence_points is None:
             raise ValueError("training_sequence_state_missing")
-        completed = tuple(sequence_points)[:-1]
-        if any(point is None for point in completed):
-            return None
         ordered_dates = _ordered_dates(readable_dates)
         end = bisect_left(ordered_dates, row.trade_date)
-        expected = ordered_dates[max(0, end - profile.history_sessions) : end]
         try:
-            sequence = CalculatePriceVolumeSequence(
-                row.code,
-                cast(tuple[PriceVolumePoint, ...], completed),
-                expected_dates=expected,
-                source_identity=profile.profile_id,
-            ).values
+            if (
+                previous is not None and previous.code == row.code
+                and previous.calendar_position + 1 == calendar_position
+                and end > 0 and ordered_dates[end - 1] == previous.trade_date
+            ):
+                # The previous sample verified the overlap. Gaps reset both per-code windows.
+                prior, latest = sequence_points[-3], sequence_points[-2]
+                if prior is None or latest is None or latest.trade_date != previous.trade_date:
+                    return None
+                step = CalculatePriceVolumeStep(prior, latest)
+                if not all(map(math.isfinite, step)):
+                    return None
+                sequence = previous.features[len(raw_features.values) + len(SEQUENCE_CHANNELS):] + step
+            else:
+                completed = tuple(sequence_points)[:-1]
+                if any(point is None for point in completed):
+                    return None
+                sequence = CalculatePriceVolumeSequence(
+                    row.code,
+                    cast(tuple[PriceVolumePoint, ...], completed),
+                    expected_dates=ordered_dates[max(0, end - profile.history_sessions) : end],
+                    source_identity=profile.profile_id,
+                ).values
         except ValueError:
             return None
     return _PendingSample(
@@ -346,7 +378,7 @@ def _pending_sample(
         calendar_position,
         row.board,
         cast(str, row.industry),
-        math.fsum(cast(float, amount) for amount in amounts) / 20.0,
+        amount_total / 20.0,
         (*raw_features.require_complete(), *sequence),
         VerifiedD25Close(row),
     )
@@ -376,17 +408,18 @@ def _finalize_sample_day(
         tuple(item.industry for item in population),
         tuple(item.average_amount_20d for item in population),
     )
+    market_offsets = tuple(3 + profile.momentum_horizons.index(h) for h in profile.market_state_momentum_horizons)
     market_state = tuple(
-        math.fsum(item.features[3 + profile.momentum_horizons.index(horizon)] for item in population) / len(population)
-        for horizon in profile.market_state_momentum_horizons
+        math.fsum(item.features[offset] for item in population) / len(population) for offset in market_offsets
     )
+    raw_width = len(profile.raw_feature_manifest.feature_ids)
     finalized: list[TrainingSample] = []
     for index, item in enumerate(population):
         features = (
-            *item.features[:3],
+            *item.features[1:3],
             *(residual[index] for residual in residuals),
             *market_state,
-            *item.features[len(profile.raw_feature_manifest.names) :],
+            *item.features[raw_width:],
         )
         finalized.append(
             TrainingSample(
@@ -395,7 +428,7 @@ def _finalize_sample_day(
                 item.board,
                 item.industry,
                 item.average_amount_20d,
-                features[1:],
+                features,
                 D25HitLabel(d25_target, item.signal_d25_close, item.future_d25_closes),
             )
         )

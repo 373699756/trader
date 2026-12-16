@@ -24,6 +24,7 @@ from trader.training.domain.tomorrow_probability import TomorrowProbabilityTrain
 from trader.training.entrypoints.selected_training import _project_tomorrow
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.memory_admission import TrainingMemoryBudget
+from trader.training.infra.tomorrow import training
 from trader.training.infra.tomorrow.probability_model import (
     LoadTomorrowProbabilityModel,
     PublishTomorrowProbabilityModel,
@@ -152,7 +153,7 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
         clock=lambda: _TRAINED_AT,
         progress=lambda profile, event: progress[profile].append(event),
     )
-    fitted = TrainTomorrowProbability(history, tmp_path, **arguments)
+    fitted = TrainTomorrowProbability(history, tmp_path, reuse_sequence_steps=True, **arguments)
     assert len(reads) == 2
     assert tuple(head.profile for head in fitted) == SCORING_PROFILE_IDS
     assert tuple(head.result.algorithm for head in fitted) == ("l2_logistic", "lightgbm_binary", "lambdarank", "tcn_bce"), fitted
@@ -345,6 +346,53 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
     metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
     with pytest.raises(ValueError, match="tomorrow_probability_artifact_contract_mismatch"):
         LoadTomorrowProbabilityModel(tmp_path, "v2", _HIGHER_TARGET, project_root=_ROOT)
+
+
+@pytest.mark.parametrize("gap", ("supplier_marked_suspended", "tencent_inferred_suspended", "unknown_missing", "invalid", "absent"))
+def test_adjacent_v5_windows_match_complete_rebuild_across_gaps(monkeypatch, gap):
+    dates = tuple(
+        day for i in range(240)
+        if (day := date(2023, 1, 2) + timedelta(days=i)).weekday() < 5
+    )
+    rows = []
+    for index, day in enumerate(dates):
+        for stock, code in enumerate(("600001", "300004", "600007")):
+            row = _row(day, code, 100 + index / 23 + stock, opening=99 + index / 29)
+            if stock == 1 and index in (68, 69, 82):
+                if gap == "absent":
+                    continue
+                if gap == "invalid":
+                    row = replace(row, point=replace(row.point, qfq_open=None))
+                else:
+                    row = replace(row, point=None, cell_status=gap)
+            rows.append(row)
+
+    def collect(reuse):
+        return _collect_samples(
+            rows, dates[3:], len(rows), lambda: None, _TARGET, warmup=61, source_identity="a" * 64,
+            alignment_calendar=dates, reuse_sequence_steps=reuse,
+        )
+
+    baseline = collect(False)
+    step = Mock(wraps=training.CalculatePriceVolumeStep)
+    monkeypatch.setattr(training, "CalculatePriceVolumeStep", step)
+    trial = collect(True)
+    assert step.call_count >= 2 * (len(trial.offsets) - 2)
+    assert trial.offsets == baseline.offsets
+    assert trial.pending_offsets == baseline.pending_offsets
+    assert trial.missing_offsets == baseline.missing_offsets
+    for actual, expected in zip(
+        (trial.features, trial.labels, trial.codes, trial.boards),
+        (baseline.features, baseline.labels, baseline.codes, baseline.boards), strict=True,
+    ):
+        assert (actual.shape, actual.dtype, actual.tobytes()) == (expected.shape, expected.dtype, expected.tobytes())
+
+
+def test_adjacent_v5_windows_cannot_skip_a_missing_market_day():
+    dates = tuple(date(2023, 1, 2) + timedelta(days=i) for i in range(70))
+    rows = (_row(day, "600001", 100) for day in dates if day != dates[65])
+    with pytest.raises(ValueError, match="history_alignment_source_day_missing"):
+        _collect_samples(rows, dates, 8, lambda: None, _TARGET, warmup=61, source_identity="a" * 64, reuse_sequence_steps=True)
 
 
 def test_sequence_ends_on_the_previous_trading_day() -> None:

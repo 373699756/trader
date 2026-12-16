@@ -10,7 +10,7 @@ import pytest
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.profiles.v1.learned_rank_training import _History, _settings
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
-from trader.download.domain.history_revision import HistoryTrainingRow
+from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
 from trader.download.domain.baostock_daily import BaoStockCalendar
 from trader.training.application.tomorrow_training import ProductionTrainingWindow
 from trader.training.application.training_progress import (
@@ -151,18 +151,55 @@ def test_exhausted_input_with_missing_days_preserves_the_gap(capsys):
 def test_shared_scan_reports_preceding_days_to_every_profile_and_does_not_fake_eof():
     days = tuple(date(2026, 1, 1) + timedelta(days=i) for i in range(3))
     captures = (_Capture(), _Capture())
-    request = Mock(progresses=captures)
-    session = _SelectedTrainingSession(request, Mock(), Mock(), Mock(), Mock(), (), Mock())
+    history = Mock()
+    history.snapshot.calendar = BaoStockCalendar(days)
+    history.snapshot.listing_intervals = ()
+    request = Mock(progresses=captures, sample_settings=TrainingSampleSettingsFixture())
+    session = _SelectedTrainingSession(request, history, Mock(), Mock(), Mock(), (), Mock())
 
-    def interrupted():
-        for day in days[:2]:
+    def interrupted(_dates):
+        for day in days:
             yield HistoryTrainingRow("600000", day, "main", None, None)
         raise InterruptedError("fixture_input_stopped")
 
-    with pytest.raises(InterruptedError):
-        list(session._observe_input(interrupted(), frozenset(days)))
+    history.iter_training_rows = interrupted
+    with pytest.raises(InterruptedError), session.read_rows(frozenset(days)) as rows:
+        list(rows)
     assert captures[0].events == captures[1].events
     assert captures[0].events[-1].input_progress == TrainingSampleProgress(1, 3, 2, phase="generation")
+
+
+@pytest.mark.parametrize("reuse", (False, True))
+def test_shared_scan_seeds_leading_suspensions_and_counts_the_prefix(reuse):
+    days = tuple(date(2026, 1, 1) + timedelta(days=i) for i in range(5))
+    history, capture = Mock(), _Capture()
+    history.snapshot.calendar = BaoStockCalendar(days)
+    history.snapshot.listing_intervals = ()
+
+    def source(dates):
+        assert dates == frozenset(days)
+        for day in days:
+            if day < days[3]:
+                yield HistoryTrainingRow("600000", day, "main", None, HistoryTrainingPoint(day, 10 + day.day, 100))
+            else:
+                yield HistoryTrainingRow("600000", day, "main", None, None, "supplier_marked_suspended")
+
+    history.iter_training_rows = source
+    request = Mock(progresses=(capture,), sample_settings=replace(TrainingSampleSettingsFixture(), reuse_window_state=reuse))
+    request.cancelled.return_value = False
+    session = _SelectedTrainingSession(request, history, Mock(), Mock(), Mock(), (), Mock())
+    with session.read_rows(frozenset(days[3:])) as rows:
+        result = tuple(rows)
+    assert tuple(row.trade_date for row in result) == (days[3:] if reuse else days)
+    assert [row.point.qfq_close_price for row in result[-2:]] == [13, 13]
+    assert session.physical_rows == len(days)
+    assert capture.events[-1].input_progress == TrainingSampleProgress(5, 5, 5, phase="generation")
+    if reuse:
+        capture.events.clear()
+        request.cancelled.return_value = True
+        with pytest.raises(InterruptedError), session.read_rows(frozenset(days[3:])) as rows:
+            next(rows)
+        assert capture.events[-1].input_progress.completed_days == 0
 
 
 @pytest.mark.parametrize("profile", ("V1", "V2", "V3", "V5"))

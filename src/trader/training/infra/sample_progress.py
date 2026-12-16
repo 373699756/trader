@@ -31,15 +31,18 @@ class TrainingSampleProgressTracker:
         self._rows = 0
         self._warmup_rows = 0
 
-    def observe(self, day: date) -> bool:
+    def observe(self, day: date, *, rows: int = 1) -> bool:
+        if rows < 1:
+            raise ValueError("training_sample_progress_rows_invalid")
         if day not in self._dates or self._current is not None and day < self._current:
             raise ValueError("training_sample_progress_date_invalid")
         changed = self._current is not None and day != self._current
         if changed:
             self._completed_days += 1
         self._current = day
-        self._rows += 1
-        self._warmup_rows += day < self._first_sample_date
+        self._rows += rows
+        if day < self._first_sample_date:
+            self._warmup_rows += rows
         return changed or self._rows % self._interval_rows == 0
 
     def snapshot(self, *, finished: bool = False, pending_samples: int = 0) -> TrainingSampleProgress:

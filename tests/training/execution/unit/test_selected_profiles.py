@@ -145,8 +145,8 @@ def test_shared_reader_closes_nested_streams_even_when_callers_retain_them(tmp_p
         finally:
             source_closed.set()
 
-    def align(*args):
-        rows = original_align(*args)
+    def align(*args, **kwargs):
+        rows = original_align(*args, **kwargs)
         retained.append(rows)
         return rows
 

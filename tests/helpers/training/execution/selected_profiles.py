@@ -118,7 +118,7 @@ def BuildFourProfileRequest(
         TrainingLocations(history.history_root, directory / "models", directory / "samples", directory / "maintenance.sqlite3"),
         cpu_budget=TrainingCpuBudget(4 if candidate else 2, settings=cpu_settings),
         fanout_settings=TrainingResourceSettingsFixture().fanout,
-        sample_settings=TrainingSampleSettingsFixture(),
+        sample_settings=TrainingSampleSettingsFixture(reuse_window_state=candidate),
         memory_capacity_bytes=3 * 1024**3,
         execution_options=TrainingExecutionOptions(candidate, candidate),
         strategy=Strategy.D25,

@@ -332,6 +332,7 @@ def _project_run(
             "sequence_writer_codes": sample_settings.sequence_writer_codes,
             "v1_sqlite_cache_bytes": sample_settings.v1_sqlite_cache_bytes,
             "v1_batch_rows": sample_settings.v1_batch_rows,
+            "reuse_window_state": sample_settings.reuse_window_state,
         },
         "peak_reserved_cpu_threads": cpu_budget.peak_reserved_threads,
         "history_scan_passes": run.history_scan_passes,

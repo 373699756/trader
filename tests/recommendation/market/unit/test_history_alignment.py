@@ -86,6 +86,43 @@ def test_v5_prefix_preserves_valuation_missing_sources_and_listing_boundaries():
         tuple(AlignTrainingFacts((r for r in rows if r.trade_date != days[1]), days, intervals, start=days[3]))
 
 
+@pytest.mark.parametrize("last_close,last_volume", [(12.0, 5.0), (0.0, 5.0), (12.0, None)])
+def test_v5_prefix_suspension_uses_only_the_latest_valid_session(last_close, last_volume):
+    days = tuple(date(2026, 10, 19) + timedelta(days=n) for n in range(5))
+    rows = (
+        HistoryTrainingRow("600001", days[0], "main", None, HistoryTrainingPoint(days[0], 10, 50, 10, 11, 9, 5)),
+        HistoryTrainingRow(
+            "600001", days[1], "main", None,
+            HistoryTrainingPoint(days[1], last_close, 50, 10, 12, 9, last_volume), "complete",
+        ),
+        HistoryTrainingRow("600001", days[2], "main", None, None, "supplier_marked_suspended"),
+        HistoryTrainingRow("600001", days[3], "main", None, None, "unknown_missing"),
+        HistoryTrainingRow("600001", days[4], "main", None, None, "supplier_marked_suspended"),
+    )
+    expected = tuple(AlignTrainingFacts(rows, days, ()))
+    for offset in (1, 2, 3, 4):
+        assert tuple(AlignTrainingFacts(rows, days, (), start=days[offset])) == expected[offset:]
+    if last_close and last_volume is not None:
+        assert expected[2].aligned.point.qfq_close_price == last_close
+        assert expected[4].aligned.cell_status == "unknown_missing"
+    else:
+        assert all(fact.aligned.point is None for fact in expected[2:])
+
+
+def test_v5_prefix_retains_order_and_duplicate_checks():
+    first = date(2026, 10, 19)
+    second = first + timedelta(days=1)
+    start = second + timedelta(days=1)
+    rows = tuple(
+        HistoryTrainingRow("600001", day, "main", None, HistoryTrainingPoint(day, 10, 50, 10, 11, 9, 5))
+        for day in (first, second)
+    )
+    with pytest.raises(ValueError, match="history_alignment_order_invalid"):
+        tuple(AlignTrainingFacts(rows[::-1], (second, first), (), start=start))
+    with pytest.raises(ValueError, match="history_alignment_duplicate_row"):
+        tuple(AlignTrainingFacts((rows[0], *rows), (first, second), (), start=start))
+
+
 def test_v5_zero_flow_session_has_a_real_position_in_the_sequence():
     days = tuple(date(2026, 1, 1) + timedelta(days=n) for n in range(61))
     points = tuple(

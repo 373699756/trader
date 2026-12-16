@@ -380,16 +380,8 @@ class _SelectedTrainingSession:
     @contextmanager
     def read_rows(self, dates: frozenset[date]) -> Iterator[Iterator[HistoryTrainingRow]]:
         readable = AlignmentReadDates(self.history.snapshot.calendar.open_dates, dates)
-        with closing(self._source_rows(readable)) as source, closing(AlignTrainingRows(
-            source, tuple(sorted(readable)), self.history.snapshot.listing_intervals,
-        )) as rows:
-            with closing(self._observe_input(rows, readable)) as observed:
-                yield observed
-
-    def _observe_input(
-        self, rows: Iterator[HistoryTrainingRow], dates: frozenset[date],
-    ) -> Generator[HistoryTrainingRow, None, None]:
-        tracker = TrainingSampleProgressTracker(dates, min(dates), None)
+        start = min(dates) if self.request.sample_settings.reuse_window_state else None
+        tracker = TrainingSampleProgressTracker(readable, min(readable), None)
 
         def report(*, finished: bool = False) -> None:
             value = tracker.snapshot(finished=finished)
@@ -399,12 +391,25 @@ class _SelectedTrainingSession:
             for progress in self.request.progresses:
                 progress.publish(event)
 
-        report()
-        for row in rows:
-            if tracker.observe(row.trade_date):
+        def observe_prefix(day: date, rows: int) -> None:
+            if self.request.cancelled():
+                raise InterruptedError("selected_training_cancelled")
+            if tracker.observe(day, rows=rows):
                 report()
-            yield row
-        report(finished=True)
+
+        def observed(rows: Iterator[HistoryTrainingRow]) -> Generator[HistoryTrainingRow, None, None]:
+            report()
+            for row in rows:
+                if tracker.observe(row.trade_date):
+                    report()
+                yield row
+            report(finished=True)
+
+        with closing(self._source_rows(readable)) as source, closing(AlignTrainingRows(
+            source, tuple(sorted(readable)), self.history.snapshot.listing_intervals,
+            start=start, on_prefix_day=observe_prefix,
+        )) as rows, closing(observed(rows)) as stream:
+            yield stream
 
     def _source_rows(self, dates: frozenset[date]) -> Generator[HistoryTrainingRow, None, None]:
         with closing(self.history.iter_training_rows(dates)) as rows:

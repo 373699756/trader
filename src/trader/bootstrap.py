@@ -382,7 +382,9 @@ def ExecuteSelectedTraining(
                                  load_industry_snapshot=industry_reader, clock=ShanghaiClock(_utc_now).now,
                                  prediction_targets=prediction_targets,
                                  prefetch_history=partial(PrefetchTrainingHistory, resources.memory) if medium == "hdd" else None,
-                                 train_tomorrow=TrainTomorrowProbability),
+                                 train_tomorrow=partial(
+                                     TrainTomorrowProbability, reuse_sequence_steps=resources.samples.reuse_window_state,
+                                 )),
         load_expectation=HistoryTrainingExpectationReader(
             industry_reader, partial(LoadD25TrainingSettings, runtime.project_root), lambda: cpu_budget.profile_threads,
         ).read,

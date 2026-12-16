@@ -30,8 +30,10 @@ from trader.infra.sqlite_connection import (
 )
 from trader.recommendation.domain.market.v1.features import (
     LEARNED_RANK_FEATURE_IDS,
+    LEARNED_RANK_HISTORY_SESSIONS,
     CalculateLearnedRankFeatures,
     LearnedRankDailyPoint,
+    LearnedRankWindow,
 )
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
@@ -134,8 +136,13 @@ class LearnedRankPendingDay:
 
 @dataclass
 class _RollingCode:
-    points: deque[LearnedRankDailyPoint]
+    points: deque[LearnedRankDailyPoint] | LearnedRankWindow
     last_position: int = -1
+
+    def features(self) -> tuple[float, ...] | None:
+        if isinstance(self.points, LearnedRankWindow):
+            return self.points.features()
+        return CalculateLearnedRankFeatures(tuple(self.points))
 
 
 class LearnedRankSampleIndex:
@@ -143,7 +150,7 @@ class LearnedRankSampleIndex:
 
     def __init__(self, path: Path, *, sample_settings: TrainingSampleSettings, read_only: bool = False, sqlite_policy: SQLiteIoPolicy) -> None:
         self._sqlite_policy = sqlite_policy
-        self._sample_settings = sample_settings
+        self.sample_settings = sample_settings
         self._connection = OpenSQLiteConnection(
             path,
             SQLiteConnectionOptions(
@@ -191,6 +198,7 @@ class LearnedRankSampleIndex:
     ) -> tuple[int, int]:
         missing_d25 = 0
         rows: list[tuple[object, ...]] = []
+        trade_date = EncodeDate(pending.trade_date)
         with SQLiteTransaction(self._connection):
             for item in pending.candidates.values():
                 if len(item.features) != len(LEARNED_RANK_SAMPLE_COLUMNS) or not all(map(math.isfinite, item.features)):
@@ -201,7 +209,7 @@ class LearnedRankSampleIndex:
                 )
                 hit = D25HitLabel(d25_target, item.signal_d25_close, item.future_d25_closes)
                 missing_d25 += hit is None
-                rows.append((EncodeDate(pending.trade_date), item.code, item.industry, *item.features, flags, hit))
+                rows.append((trade_date, item.code, item.industry, *item.features, flags, hit))
             self._connection.run_many(
                 "INSERT INTO samples VALUES (" + ",".join("?" for _ in range(15)) + ")", rows
             )
@@ -266,7 +274,7 @@ class LearnedRankSampleIndex:
             "zero_signs,target_d25_hit FROM samples WHERE trade_date BETWEEN ? AND ? "
             "ORDER BY trade_date,code", (start, end),
         )) as cursor:
-            while batch := cursor.fetch_values(self._sample_settings.v1_batch_rows):
+            while batch := cursor.fetch_values(self.sample_settings.v1_batch_rows):
                 CheckV1Cancellation(cancel_requested)
                 columns = tuple(zip(*batch, strict=True))
                 values = np.asarray(columns[3:], dtype=np.float64).T
@@ -352,8 +360,12 @@ def BuildLearnedRankSamples(
     readable = AlignmentReadDates(calendar, readable)
     tracker = TrainingSampleProgressTracker(readable, min(selected), progress, interval_rows=512)
     rolling: dict[str, _RollingCode] = {}
+    reuse_window = index.sample_settings.reuse_window_state and history_sessions == LEARNED_RANK_HISTORY_SESSIONS
     pending: deque[LearnedRankPendingDay] = deque()
+    label_days: tuple[tuple[int, dict[str, LearnedRankCandidate]], ...] = ()
     current: date | None = None
+    position = -1
+    signal_day = False
     source_rows = converted = missing_prices = missing_industry = short_window = missing_d25 = 0
     suspended_sessions = estimated_sessions = 0
 
@@ -367,7 +379,7 @@ def BuildLearnedRankSamples(
         )
 
     report(started=True)
-    last_key: tuple[date, str] | None = None
+    last_code = ""
     rows = (
         aligned_rows
         if aligned_rows is not None
@@ -380,12 +392,13 @@ def BuildLearnedRankSamples(
         source_rows += 1
         if source_rows % 512 == 0:
             CheckV1Cancellation(cancel_requested)
-        key = (row.trade_date, row.code)
-        if last_key is not None and key <= last_key:
+        if current is not None and (
+            row.trade_date < current or (row.trade_date == current and row.code <= last_code)
+        ):
             raise ValueError("learned-rank history must be unique and ordered by date/code")
-        last_key = key
-        position = positions[row.trade_date]
+        last_code = row.code
         if row.trade_date != current:
+            position = positions[row.trade_date]
             while pending and position - pending[0].position > 5:
                 added, absent_d25 = index.add_day(
                     pending.popleft(), d25_target=d25_target,
@@ -393,10 +406,18 @@ def BuildLearnedRankSamples(
                 converted += added
                 missing_d25 += absent_d25
             current = row.trade_date
-            if row.trade_date in selected:
+            label_days = tuple(
+                (position - day.position - 2, day.candidates) for day in pending
+                if 2 <= position - day.position <= 5
+            )
+            signal_day = row.trade_date in selected
+            if signal_day:
                 pending.append(LearnedRankPendingDay(row.trade_date, position))
-        state = rolling.setdefault(row.code, _RollingCode(deque(maxlen=history_sessions)))
-        if state.last_position != position - 1:
+        state = rolling.get(row.code)
+        if state is None:
+            state = _RollingCode(LearnedRankWindow() if reuse_window else deque(maxlen=history_sessions))
+            rolling[row.code] = state
+        elif state.last_position != position - 1:
             state.points.clear()
         point = _complete_point(row)
         if point is not None:
@@ -409,26 +430,21 @@ def BuildLearnedRankSamples(
             if emit:
                 report()
             continue
-        for day in pending:
-            candidate = day.candidates.get(row.code)
-            horizon = position - day.position
-            if (
-                candidate is not None
-                and 2 <= horizon <= 5
-                and row.cell_status in {None, "complete", "supplier_marked_suspended"}
-            ):
-                candidate.future_d25_closes[horizon - 2] = VerifiedD25Close(row)
-        if row.trade_date in selected and row.cell_status in {None, "complete"} and point.amount > 0.0:
+        close = VerifiedD25Close(row) if signal_day or label_days else None
+        for offset, candidates in label_days:
+            if (candidate := candidates.get(row.code)) is not None:
+                candidate.future_d25_closes[offset] = close
+        if signal_day and row.cell_status in {None, "complete"} and point.amount > 0.0:
             if row.industry is None:
                 missing_industry += 1
             elif not IsLearnedRankIndustryIdentity(row.industry):
                 raise ValueError("learned_rank_industry_classification_invalid")
-            elif (features := CalculateLearnedRankFeatures(tuple(state.points))) is None:
+            elif (features := state.features()) is None:
                 short_window += 1
             else:
                 pending[-1].candidates[row.code] = LearnedRankCandidate(
                     row.code, row.industry, features,
-                    signal_d25_close=VerifiedD25Close(row),
+                    signal_d25_close=close,
                 )
         state.points.append(point)
         state.last_position = position

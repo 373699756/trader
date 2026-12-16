@@ -57,6 +57,17 @@ class ModelPriceVolumeSequence:
             raise ValueError("V5 sequence identity or dimensions are invalid")
 
 
+def CalculatePriceVolumeStep(previous: PriceVolumePoint, current: PriceVolumePoint) -> tuple[float, ...]:
+    return (
+        current.open_price / previous.close - 1,
+        current.high / previous.close - 1,
+        current.low / previous.close - 1,
+        current.close / previous.close - 1,
+        math.log1p(current.volume),
+        math.log1p(current.amount),
+    )
+
+
 def CalculatePriceVolumeSequence(
     code: str,
     points: tuple[PriceVolumePoint, ...],
@@ -68,16 +79,7 @@ def CalculatePriceVolumeSequence(
         raise ValueError("V5 requires 61 contiguous market dates")
     values: list[float] = []
     for previous, current in zip(points[:-1], points[1:], strict=True):
-        values.extend(
-            (
-                current.open_price / previous.close - 1,
-                current.high / previous.close - 1,
-                current.low / previous.close - 1,
-                current.close / previous.close - 1,
-                math.log1p(current.volume),
-                math.log1p(current.amount),
-            )
-        )
+        values.extend(CalculatePriceVolumeStep(previous, current))
     return ModelPriceVolumeSequence(code, expected_dates, tuple(values), source_identity)
 
 
@@ -88,4 +90,5 @@ __all__ = [
     "PriceVolumePoint",
     "ModelPriceVolumeSequence",
     "CalculatePriceVolumeSequence",
+    "CalculatePriceVolumeStep",
 ]

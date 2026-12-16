@@ -27,7 +27,8 @@
         "sequence_cache_bytes": 33554432,
         "sequence_writer_codes": 8192,
         "v1_sqlite_cache_bytes": 16777216,
-        "v1_batch_rows": 4096
+        "v1_batch_rows": 4096,
+        "reuse_window_state": false
       }
     },
     "ssd": {
@@ -57,7 +58,8 @@
         "sequence_cache_bytes": 33554432,
         "sequence_writer_codes": 8192,
         "v1_sqlite_cache_bytes": 16777216,
-        "v1_batch_rows": 4096
+        "v1_batch_rows": 4096,
+        "reuse_window_state": true
       }
     }
   },

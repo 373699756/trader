@@ -92,6 +92,7 @@ class TrainingSampleSettings:
     sequence_writer_codes: int
     v1_sqlite_cache_bytes: int
     v1_batch_rows: int
+    reuse_window_state: bool = field(kw_only=True)
 
     def __post_init__(self) -> None:
         nonnegative = (
@@ -103,6 +104,7 @@ class TrainingSampleSettings:
             or any(type(value) is not int or value < 1024 or value % 1024 for value in caches)
             or type(self.sequence_writer_codes) is not int or self.sequence_writer_codes < 1
             or type(self.v1_batch_rows) is not int or self.v1_batch_rows < 1
+            or type(self.reuse_window_state) is not bool
         ):
             raise ValueError("training_sample_settings_invalid")
 

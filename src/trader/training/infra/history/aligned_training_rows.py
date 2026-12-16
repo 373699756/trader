@@ -14,6 +14,7 @@ from trader.recommendation.domain.market.history_alignment import (
     AlignMarketSession,
     MarketDailyObservation,
     SessionKind,
+    ValidTradingValues,
 )
 
 
@@ -32,8 +33,14 @@ def AlignTrainingRows(
     rows: Iterable[HistoryTrainingRow],
     calendar: Sequence[date],
     listing_intervals: tuple[tuple[str, date, date | None], ...] = (),
+    *,
+    start: date | None = None,
+    on_prefix_day: Callable[[date, int], None] | None = None,
 ) -> Generator[HistoryTrainingRow, None, None]:
-    yield from _align(rows, calendar, listing_intervals, False, lambda _source, aligned: aligned)
+    yield from _align(
+        rows, calendar, listing_intervals, False, lambda _source, aligned: aligned,
+        start=start, on_prefix_day=on_prefix_day,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,7 +81,7 @@ def _align(
     """
     groups = iter(groupby(rows, key=lambda row: row.trade_date))
     current = next(groups, None)
-    previous: dict[str, AlignedMarketSession] = {}
+    previous: dict[str, AlignedMarketSession | HistoryTrainingRow] = {}
     facts: dict[str, HistoryTrainingRow] = {}
     lifetimes = {code: (start, end) for code, start, end in listing_intervals}
     for day in calendar:
@@ -101,11 +108,28 @@ def _align(
                 continue
             source = observed.get(code)
             row = source if source is not None else replace(facts[code], trade_date=day, point=None, cell_status="unknown_missing")
-            aligned = AlignMarketSession(day, _observation(row), previous.get(code))
-            if require_ohlcv and aligned is not None and None in (
-                aligned.open_price, aligned.high, aligned.low, aligned.volume,
-            ):
-                aligned = None
+            prior = previous.get(code)
+            if prior is not None and prior.trade_date >= day:
+                raise ValueError("history_alignment_order_invalid")
+            if row.cell_status in {None, "complete"}:
+                # A trading row supersedes the prior valuation, even when invalid.
+                # Materialize prefix state only if a later gap or suspension needs it.
+                facts[code] = row
+                previous[code] = row
+                if prefix:
+                    continue
+                point = row.point
+                if point is not None and ValidTradingValues(
+                    point.qfq_close_price, point.qfq_amount, point.qfq_open, point.qfq_high, point.qfq_low, point.raw_volume,
+                ) and (not require_ohlcv or None not in (point.qfq_open, point.qfq_high, point.qfq_low, point.raw_volume)):
+                    yield project(source, row)
+                else:
+                    previous.pop(code)
+                    yield project(source, replace(row, point=None))
+                continue
+            if isinstance(prior, HistoryTrainingRow):
+                prior = _align_session(prior, None, require_ohlcv)
+            aligned = _align_session(row, prior, require_ohlcv)
             if aligned is not None:
                 previous[code] = aligned
             else:
@@ -128,11 +152,20 @@ def _align(
         raise ValueError("history_alignment_row_outside_calendar")
 
 
+def _align_session(
+    row: HistoryTrainingRow, previous: AlignedMarketSession | None, require_ohlcv: bool,
+) -> AlignedMarketSession | None:
+    aligned = AlignMarketSession(row.trade_date, _observation(row), previous)
+    if require_ohlcv and aligned is not None and None in (
+        aligned.open_price, aligned.high, aligned.low, aligned.volume,
+    ):
+        return None
+    return aligned
+
+
 def _training_point(
     day: date, observed: HistoryTrainingPoint | None, aligned: AlignedMarketSession,
 ) -> HistoryTrainingPoint:
-    if aligned.kind == "trading" and observed is not None:
-        return observed
     if observed is not None and (
         aligned.kind == "suspended"
         and observed.qfq_close_price is not None

@@ -6,6 +6,7 @@ import hashlib
 import math
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from types import MappingProxyType
 from typing import Literal
 
@@ -117,10 +118,13 @@ class FeatureVectorManifest:
         return tuple(item.value for item in self.feature_ids)
 
     def bind(self, values: tuple[FeatureValue, ...]) -> FeatureVector:
-        by_id = {item.feature_id: item.value for item in values}
-        if len(by_id) != len(values) or set(by_id) != set(self.feature_ids):
-            raise ValueError("feature values do not match the vector manifest")
-        ordered = tuple(by_id[feature_id] for feature_id in self.feature_ids)
+        if tuple(item.feature_id for item in values) == self.feature_ids:
+            ordered = tuple(item.value for item in values)
+        else:
+            by_id = {item.feature_id: item.value for item in values}
+            if len(by_id) != len(values) or set(by_id) != set(self.feature_ids):
+                raise ValueError("feature values do not match the vector manifest")
+            ordered = tuple(by_id[feature_id] for feature_id in self.feature_ids)
         return FeatureVector(self.content_hash, ordered, tuple(value is None for value in ordered))
 
 
@@ -187,7 +191,10 @@ class QfqPriceAnchors:
         object.__setattr__(self, "lagged_closes", tuple(sorted(self.lagged_closes)))
 
     def lag(self, sessions: int) -> float | None:
-        return dict(self.lagged_closes).get(sessions)
+        for horizon, close in self.lagged_closes:
+            if horizon == sessions:
+                return close
+        return None
 
 
 class DailyReturnFeatureCalculator:
@@ -227,17 +234,20 @@ def CalculateTomorrowQfqAlpha(anchors: QfqPriceAnchors) -> tuple[FeatureValue, .
     return (*DailyReturnFeatureCalculator.calculate(anchors), *SkipRecentMomentumFeatureCalculator.calculate(anchors))
 
 
+@lru_cache(maxsize=16, typed=True)
+def _momentum_id(horizon: int) -> FeatureId:
+    return FeatureId(f"qfq_momentum_{horizon}d_skip5")
+
+
 def CalculateProfileQfqAlpha(
     anchors: QfqPriceAnchors,
     momentum_horizons: tuple[int, ...],
 ) -> tuple[FeatureValue, ...]:
+    recent = anchors.lag(5)
     return (
         *DailyReturnFeatureCalculator.calculate(anchors),
         *(
-            FeatureValue(
-                FeatureId(f"qfq_momentum_{horizon}d_skip5"),
-                DecimalReturn(anchors.lag(5), anchors.lag(horizon)),
-            )
+            FeatureValue(_momentum_id(horizon), DecimalReturn(recent, anchors.lag(horizon)))
             for horizon in momentum_horizons
         ),
     )

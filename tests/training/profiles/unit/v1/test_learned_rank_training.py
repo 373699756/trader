@@ -252,22 +252,30 @@ def test_recent_split_matures_labels_and_never_overlaps_partitions() -> None:
     with pytest.raises(ValueError, match="calendar_insufficient"):
         BuildLearnedRankDateSplit(history.dates[:270], _settings(), maturity_sessions=5)
 
-def test_training_samples_use_prior_completed_sessions_and_explicit_missing_labels(tmp_path: Path) -> None:
+@pytest.mark.parametrize("reuse", (False, True))
+def test_training_samples_use_prior_completed_sessions_and_explicit_missing_labels(tmp_path: Path, reuse: bool) -> None:
     from contextlib import ExitStack, closing
 
     history = _History()
     split = BuildLearnedRankDateSplit(history.dates, _settings(), maturity_sessions=5)
-    with closing(LearnedRankSampleIndex(tmp_path / "samples.sqlite3", sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())) as index:
+    with closing(LearnedRankSampleIndex(
+        tmp_path / "samples.sqlite3", sqlite_policy=SQLitePolicyFixture(),
+        sample_settings=replace(TrainingSampleSettingsFixture(), reuse_window_state=reuse),
+    )) as index:
         counts = BuildLearnedRankSamples(
             history, (split,), index, history_sessions=_settings().history_sessions, d25_target=D25_TARGET
         )
         with ExitStack() as resources:
             matrix = index.read_matrices((LearnedRankMatrixRequest(split.fitting),), tmp_path / "matrix", resources)[0]
-            position = history.dates.index(matrix.dates[0])
-            expected = CalculateLearnedRankFeatures(
-                tuple(history.point(day, 0) for day in range(position - _settings().history_sessions, position))
-            )
-            assert tuple(matrix.features[0]) == pytest.approx(expected)
+            sessions = _settings().history_sessions
+            for day, code, features in zip(matrix.dates, matrix.codes, matrix.features, strict=True):
+                position = history.dates.index(day)
+                stock = history.codes.index(code)
+                expected = CalculateLearnedRankFeatures(
+                    tuple(history.point(i, stock) for i in range(position - sessions, position))
+                )
+                assert expected is not None
+                assert tuple(x.hex() for x in features) == tuple(x.hex() for x in expected)
             assert counts.missing_d25 == 0 and set(matrix.targets) == {0.0, 1.0}
 
 

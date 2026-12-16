@@ -39,6 +39,7 @@ def test_each_machine_has_its_own_policy_and_preserves_default_behavior(tmp_path
     _write(tmp_path, document)
     settings = LoadTrainingResourceSettings(tmp_path, medium)
     assert settings.cpu.maximum_threads == (5 if medium == "ssd" else None)
+    assert settings.samples.reuse_window_state is (medium == "ssd")
     assert settings.fanout.batch_rows == (17 if medium == "ssd" else 256)
     assert TrainingResourceSettingsFixture().memory.maximum_bytes == 3 * 1024**3
 
@@ -53,7 +54,7 @@ def test_each_machine_has_its_own_policy_and_preserves_default_behavior(tmp_path
     ("samples", "sqlite_cache_bytes", 1025), ("samples", "v1_sqlite_cache_bytes", 0),
     ("samples", "sqlite_mmap_bytes", -1), ("samples", "matrix_memory_bytes", True),
     ("samples", "sequence_cache_bytes", 1.5), ("samples", "sequence_writer_codes", 0),
-    ("samples", "v1_batch_rows", True),
+    ("samples", "v1_batch_rows", True), ("samples", "reuse_window_state", 1),
 ))
 def test_invalid_values_in_either_machine_are_rejected(tmp_path, section, key, value):
     document = _configuration(tmp_path)
@@ -124,6 +125,7 @@ def test_nondefault_machine_settings_reach_training_composition_root(tmp_path, m
         assert (cpu.capacity, cpu.native_threads, fanout.batch_rows, fanout.queue_batches) == expected
         assert dependencies["memory_admission"].capacity_bytes == 900
         samples = dependencies["sample_settings"]
+        assert samples.reuse_window_state is (medium == "ssd")
         assert (samples.sqlite_cache_bytes, samples.v1_batch_rows, samples.matrix_memory_bytes) == (8192, expected[2], 0)
         assert dependencies["executor"].status().running is False
         return 0

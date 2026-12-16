@@ -288,6 +288,7 @@ def _construct_samples(
     if include_tomorrow_v5:
         report["tomorrow_v5"] = _measure_tomorrow_v5(
             checkout, rows, dates, size, targets.for_profile("v5", Strategy.TOMORROW),
+            reuse_sequence_steps=sample_arguments["sample_settings"].reuse_window_state,
         )
         report["peak_rss_bytes"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
     return report
@@ -299,6 +300,8 @@ def _measure_tomorrow_v5(
     dates: tuple[date, ...],
     stocks: int,
     target: PredictionTarget,
+    *,
+    reuse_sequence_steps: bool,
 ) -> dict[str, object]:
     """Measure the full prefix and sample window separately, without fitting or disk reads."""
     from trader.recommendation.domain.market.v5.features import SEQUENCE_STEPS
@@ -329,6 +332,7 @@ def _measure_tomorrow_v5(
     samples = _collect_samples(
         rows, calendar, signals * stocks, lambda: None, target, warmup=warmup,
         source_identity="a" * 64, alignment_calendar=dates, progress=observe,
+        reuse_sequence_steps=reuse_sequence_steps,
     )
     finished = time.perf_counter()
     cpu_seconds = time.process_time() - cpu
