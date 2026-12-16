@@ -28,6 +28,10 @@ _TEXT = (
     "本公司首次回购股份100万股，占公司总股本的比例为0.3%。\n"
     "回购股份用于注销。\n" + _DETAIL
 )
+_CONTRACT = (
+    "本公司已签订正式合同，合同已生效。\n合同金额人民币2亿元（不含税）。\n"
+    "2025年度营业收入人民币10亿元（不含税）。\n2025年年度报告于2026年4月1日披露。"
+)
 
 
 def _put(index, text=_TEXT, *, identity="field-delivery", digest="field-record", title="关于首次回购公司股份的公告"):
@@ -300,10 +304,7 @@ def test_completion_proof_requires_unique_formally_linked_resolved_plan(tmp_path
 
 def test_all_contract_source_fields_publish_and_second_publication_reuses_proofs(tmp_path):
     index = fixtures.BuildCompanyEvidence(tmp_path)
-    _put(index, (
-        "本公司已签订正式合同，合同已生效。\n合同金额人民币2亿元（不含税）。\n"
-        "2025年度营业收入人民币10亿元（不含税）。\n2025年年度报告于2026年4月1日披露。" + _DETAIL
-    ), identity="contract-proof", title="关于签订重大合同的公告")
+    _put(index, _CONTRACT + _DETAIL, identity="contract-proof", title="关于签订重大合同的公告")
     index.publish(("600001",), _AT)
     fields = _reader(index).read_fields(("600001",)).results
     assert len(fields) == 6 and all(item.state == "verified" for item in fields)
@@ -321,6 +322,76 @@ def test_all_contract_source_fields_publish_and_second_publication_reuses_proofs
     index.publish(("600001",), _AT)
     assert _identity(index) == identity
     assert _reader(index).read_fields(("600001",)).results == fields
+
+
+@pytest.mark.parametrize(("statement", "known_amount"), (
+    (_CONTRACT.replace("2亿元", "2亿元至3亿元"), False),
+    (_CONTRACT.replace("2亿元", "2亿元另加人民币100万元"), False),
+    (_CONTRACT + "本合同金额占公司2025年度营业收入的30%。", True),
+    (_CONTRACT + "本合同金额占公司2025年度营业收入的比例是30%。", True),
+    (_CONTRACT + "本合同金额占公司2025年度营业收入的百分之三十。", True),
+))
+def test_contract_ambiguity_cannot_publish_or_recover_an_unverified_ratio(tmp_path, statement, known_amount):
+    index = fixtures.BuildCompanyEvidence(tmp_path)
+    _put(index, statement + _DETAIL, title="关于签订重大合同的公告")
+    codes = ("600001",)
+    index.publish(codes, _AT)
+    reader = _reader(index)
+    fields = {field.field: field for field in reader.read_fields(codes).results}
+    assert fields["annual_revenue"].value == 1_000_000_000
+    assert fields["annual_revenue"].evidence[0].start_line == 3
+    assert all(fields[name].state == "verified" for name in ("annual_revenue", "revenue_report_date", "revenue_disclosed_at"))
+    if known_amount:
+        assert fields["contract_amount"].value == 200_000_000 and fields["contract_amount"].state == "verified"
+        assert fields["contract_amount"].evidence[0].start_line == 2
+    for name in ("amount_basis", "contract_revenue_pct", *(() if known_amount else ("contract_amount",))):
+        assert fields[name].value is None and fields[name].state == "verification_required" and not fields[name].evidence
+    facts, = reader.read(codes)
+    event, = facts.positive_events
+    assert event.status is CompanyPositiveStatus.IMPLEMENTING and event.measurements.amount_basis == "unknown"
+    assert event.positive_level == 0 and not event.level_milestones and facts.review_reasons
+    before = _identity(index)
+    index.prepare_and_publish(codes, _AT)
+    index.publish(codes, _AT)
+    assert _identity(index) == before
+    assert {field.field: field for field in _reader(index).read_fields(codes).results} == fields
+
+
+@pytest.mark.parametrize(("title", "actor", "action"), (
+    ("关于首次回购公司股份的公告", "本公司", "首次回购股份100万股"),
+    ("控股股东增持股份公告", "本公司控股股东", "累计已增持股份100万股"),
+))
+def test_other_share_class_ratio_does_not_measure_the_disclosed_action(tmp_path, title, actor, action):
+    index = fixtures.BuildCompanyEvidence(tmp_path)
+    statement = f"{actor}{action}，公司首发限售股占公司总股本的比例为0.3%。"
+    text = _TEXT.replace("本公司首次回购股份100万股，占公司总股本的比例为0.3%。", statement)
+    if "增持" in action:
+        text = text.replace("回购", "增持").replace("增持股份用于注销。", "")
+    _put(index, text, title=title)
+    codes = ("600001",)
+    index.publish(codes, _AT)
+    reader = _reader(index)
+    fields = {field.field: field for field in reader.read_fields(codes).results}
+    actual = fields["actual_pct"]
+    assert actual.value is None and actual.state == "verification_required" and actual.reason == "measurement_missing"
+    if "回购" in action:
+        purpose = fields["repurchase_purpose"]
+        assert purpose.state == "verified" and purpose.value == "cancellation" and purpose.evidence[0].start_line == 4
+    facts, = reader.read(codes)
+    event, = facts.positive_events
+    assert event.status is CompanyPositiveStatus.IMPLEMENTING and event.evidence_ids == ("field-delivery",)
+    assert event.positive_level == 0 and not event.level_milestones and facts.review_reasons
+    with SQLiteSession(index.facts_path, SQLiteConnectionOptions(read_only=True)) as formal:
+        body_hash, = formal.run(
+            "SELECT body_hash FROM company_input_receipt WHERE source_key=? AND outcome='valid'",
+            (event.evidence_ids[0],),
+        ).require_one()
+    assert action in CompanyDocumentFilesFixture(tmp_path / "text").read(body_hash)
+    before = _identity(index)
+    index.prepare_and_publish(codes, _AT)
+    index.publish(codes, _AT)
+    assert _identity(index) == before
+    assert {field.field: field for field in _reader(index).read_fields(codes).results} == fields
 
 
 def test_increase_latest_same_body_recheck_publishes_measurement_without_new_valid_receipt(tmp_path):

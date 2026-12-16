@@ -61,6 +61,36 @@ def test_missing_or_invalid_comparability_keeps_amount_without_certifying_ratio(
     assert "contract_revenue_pct" not in fields and "amount_basis" not in fields
 
 
+@pytest.mark.parametrize(("year", "disclosed", "consistent"), (
+    (2025, "33.33", True), (2025, "33.34", False), (2024, "33.33", False),
+))
+def test_signed_contract_compares_the_stated_year_and_precision_without_losing_source_amount(year, disclosed, consistent):
+    text = _BODY.replace("10亿元", "6亿元") + f"\n本次合同签约价占公司{year}年度经审计营业收入的{disclosed}％。"
+    fields = {item.field: item for item in ExtractCompanyFieldEvidence(_document(text), _AT, _POLICY)}
+    assert fields["contract_amount"].value == 200_000_000
+    assert fields["annual_revenue"].value == 600_000_000
+    if consistent:
+        assert fields["contract_revenue_pct"].value == pytest.approx(100 / 3)
+        assert fields["contract_revenue_pct"].evidence[-1].start_line == 5
+        assert fields["contract_revenue_pct"].evidence[-1].unit == "percent"
+    else:
+        assert "contract_revenue_pct" not in fields and "amount_basis" not in fields
+
+
+@pytest.mark.parametrize(("text", "amount", "ratio"), (
+    (_BODY.replace("2亿元（不含税）", "2亿元（不含税），另加人民币100万元"), None, None),
+    (_BODY + "本合同金额占公司2025年度营业收入的20%至30%。", 200_000_000, None),
+    (_BODY + "本合同金额占公司2025年度营业收入的比例是20%。", 200_000_000, 20),
+    (_BODY + "本合同金额占公司2025年度营业收入的百分之二十。", 200_000_000, 20),
+    (_BODY + "本合同金额占公司2025年度营业收入的百分之二十至三十。", 200_000_000, None),
+    (_BODY + "其他业务占公司2025年度营业收入的30%。", 200_000_000, 20),
+))
+def test_amount_and_ratio_boundaries_do_not_silently_choose_a_component_or_unrelated_ratio(text, amount, ratio):
+    parsed = ExtractCompanyContractFields("".join(text.split()), _AT)
+    assert parsed.measurements.contract_amount_cny == amount
+    assert parsed.measurements.amount_to_revenue_pct == ratio
+
+
 def test_real_explicit_amount_and_reference_year_do_not_certify_unstated_annual_income():
     # Public notice 1225573372 discloses a CNY contract amount and a 2025
     # operating-income comparison; the separate structured income is not a quote.

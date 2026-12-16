@@ -6,6 +6,7 @@ import re
 import hashlib
 from dataclasses import dataclass
 from datetime import date, datetime
+from decimal import Decimal
 
 from trader.download.domain.company_events import ContractMeasurements
 from trader.download.domain.company_field_results import CompanyFieldName, CompanyFieldUnit
@@ -24,6 +25,13 @@ _BINDING_NEGATION = (
     r"(?:尚未|并未|未曾|没有|不会|并非|不是|未|不|拟|计划|预计|将|如果|如(?!下)|若|一旦|是否|能否)[^。；;，,]{0,40}$"
 )
 _BINDING_BOUNDARY = r"[。；;！？!?]|公告如下[：:]|情况如下[：:]"
+_REVENUE_RATIO = re.compile(
+    r"(?:^|(?<=[，,。；;：:）)元])|(?:合同|协议)(?:总?金额|签约价|额|总?价款?)?)约?"
+    r"占(?:本公司|公司|上市公司)?(?:(?P<year>20[0-9]{2})年度?|(?:上一?|最近一(?:个)?)年度)?"
+    r"(?:经审计的?)?(?:营业收入|营收)的?(?:比例|比重)?(?:约为|为约|是约|约是|为|是|约)?[：:]?"
+    r"(?P<statement>[^，,。；;！？!?]*)"
+)
+_CHINESE_DIGITS = str.maketrans("零一二三四五六七八九", "0123456789")
 COMPANY_CONTRACT_BINDING_DIGEST = hashlib.sha256(
     (_BINDING_PATTERN + "\0" + _BINDING_NEGATION + "\0" + _BINDING_BOUNDARY).encode("utf-8"),
 ).digest()
@@ -51,10 +59,10 @@ def ExtractCompanyContractFields(body: str, published: datetime) -> CompanyContr
         for match in re.finditer(_BINDING_PATTERN, body)
     ) and not any(marker in body for marker in ("框架协议", "意向协议", "中标候选", "尚未生效"))
     binding = binding and re.search(r"(?:尚需|须经|需经)[^。；]{0,40}生效", body) is None
-    amount = _single_measurement(
+    amount = _single_amount(
         r"(?:合同额|(?:合同|协议)(?:总)?金额)(?:[（(](?:不含税|含税)[）)])?(?:为|约为)?[：:]?人民币([0-9]+(?:[,，][0-9]{3})*(?:\.[0-9]+)?)(亿|万)?元", body,
     )
-    revenue = _single_measurement(
+    revenue = _single_amount(
         r"(20[0-9]{2})年度(?:经审计的)?营业收入(?:为|合计)?[：:]?人民币([0-9]+(?:[,，][0-9]{3})*(?:\.[0-9]+)?)(亿|万)?元", body,
     )
     disclosure = _annual_report_disclosure(body, int(revenue[1]), published) if revenue else None
@@ -72,6 +80,11 @@ def ExtractCompanyContractFields(body: str, published: datetime) -> CompanyContr
     ratio = 100 * contract_amount / annual_revenue if (
         comparable and contract_amount is not None and annual_revenue is not None and annual_revenue > 0
     ) else None
+    declared = tuple(_REVENUE_RATIO.finditer(body))
+    if ratio is None or reference_date is None or any(
+        not _consistent_ratio(match, reference_date.year, ratio) for match in declared
+    ):
+        comparable, ratio = False, None
     measurements = ContractMeasurements(
         contract_amount, annual_revenue, reference_date, disclosed, ratio, binding,
         "comparable" if comparable else "unknown",
@@ -86,12 +99,13 @@ def ExtractCompanyContractFields(body: str, published: datetime) -> CompanyContr
         fields.append(CompanyContractField("revenue_report_date", reference_date, ((year_statement, "date"),)))
     if disclosure is not None:
         fields.append(CompanyContractField("revenue_disclosed_at", disclosure[0], ((disclosure[1], "time"),)))
-    if amount_net is not None and revenue_net is not None and disclosure is not None:
+    if comparable and amount_net is not None and revenue_net is not None and disclosure is not None:
         inputs: tuple[tuple[str, CompanyFieldUnit], ...] = (
             (amount_net, "cny"), (revenue_net, "cny"), (disclosure[1], "time"),
         )
         fields.append(CompanyContractField("amount_basis", "comparable", inputs))
         if ratio is not None:
+            inputs += tuple((match[0], "percent") for match in declared)
             fields.append(CompanyContractField("contract_revenue_pct", ratio, inputs))
     return CompanyContractFields(measurements, tuple(fields))
 
@@ -99,6 +113,52 @@ def ExtractCompanyContractFields(body: str, published: datetime) -> CompanyContr
 def _single_measurement(pattern: str, body: str) -> re.Match[str] | None:
     matches = tuple(re.finditer(pattern, body))
     return matches[0] if len(matches) == 1 else None
+
+
+def _single_amount(pattern: str, body: str) -> re.Match[str] | None:
+    match = _single_measurement(pattern, body)
+    if match is None:
+        return None
+    # A match ending at 元 can be just the lower bound or the first instalment.
+    suffix = re.sub(r"^整?(?:[（(](?:不含税|含税)[）)])?", "", body[match.end():], count=1)
+    if suffix and suffix[0] not in "。；;！？!?，," and not suffix.startswith(("占", "约占")):
+        return None
+    if re.match(r"[，,。；;](?:另(?:加|付|需|有|计|收)|还需|外加|加上|加计|以及|并加|至|到|人民币|[0-9]+(?:\.[0-9]+)?[亿万]?元)", suffix):
+        return None
+    return match
+
+
+def _consistent_ratio(match: re.Match[str], year: int, ratio: float) -> bool:
+    if match["year"] is not None and int(match["year"]) != year:
+        return False
+    # Recognizing the comparison is independent of parsing its value. An
+    # unsupported expression cannot be treated as an absent disclosure.
+    percentage = _declared_percentage(match["statement"])
+    if percentage is None:
+        return False
+    # A disclosed percentage can be rounded to the number of decimals printed.
+    digits = len(percentage.partition(".")[2])
+    half_unit = Decimal("0.5").scaleb(-digits)
+    difference = Decimal(str(ratio)) - Decimal(percentage)
+    return -half_unit <= difference < half_unit
+
+
+def _declared_percentage(statement: str) -> str | None:
+    value = statement.removesuffix("左右")
+    numeric = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)[%％]", value)
+    if numeric is not None:
+        return numeric[1]
+    chinese = re.fullmatch(
+        r"百分之([零一二三四五六七八九]|[一二三四五六七八九]?十[一二三四五六七八九]?|一百)(?:点([零一二三四五六七八九]+))?",
+        value,
+    )
+    if chinese is None:
+        return None
+    whole = "100" if chinese[1] == "一百" else chinese[1].translate(_CHINESE_DIGITS)
+    if "十" in whole:
+        tens, units = whole.split("十")
+        whole = (tens or "1") + (units or "0")
+    return whole + ("." + chinese[2].translate(_CHINESE_DIGITS) if chinese[2] is not None else "")
 
 
 def _net_statement(body: str, match: re.Match[str]) -> str | None:

@@ -97,13 +97,17 @@ _REPURCHASE_ACTUAL_REJECTION = (
     r"[^。；;，,]{0,80}$"
 )
 _REPURCHASE_ACTUAL_BOUNDARY = r"[。；;！？!?]|公告如下[：:]"
+_SHARE_RATIO_SUBJECT = (
+    r"(?:了)?(?:本公司|公司)?(?:[AH]股)?(?:股份|股票)?"
+    r"(?:(?:合计|共计|数量为|数量|共)?[：:]?(?!0+(?:\.0+)?[万亿]?股)[0-9]+(?:[,，][0-9]{3})*(?:\.[0-9]+)?[万亿]?股)?[，,]?"
+)
 _REPURCHASE_CANCELLATION_TITLE = (
     r"(?:[\u4e00-\u9fffA-Za-z]{2,60}股份有限公司)?(?:关于)?"
     r"(?:注销回购股份(?:、减少注册资本)?(?:暨(?:修订[《<]公司章程[》>]|通知债权人))?|"
     r"回购股份注销完成(?:暨股份变动)?|变更回购股份用途并注销)(?:的)?公告"
 )
 COMPANY_REPURCHASE_ACTUAL_DIGEST = hashlib.sha256(
-    "\0".join((_REPURCHASE_ACTUAL_PATTERN, _REPURCHASE_ACTUAL_REJECTION,
+    "\0".join((_REPURCHASE_ACTUAL_PATTERN, _REPURCHASE_ACTUAL_REJECTION, _SHARE_RATIO_SUBJECT,
                _REPURCHASE_ACTUAL_BOUNDARY, _REPURCHASE_CANCELLATION_TITLE)).encode("utf-8") + COMPANY_REPURCHASE_FIELDS_DIGEST,
 ).digest()
 _REPURCHASE_OPTION = re.compile(
@@ -1303,7 +1307,7 @@ def _actual_ratio_matches(body: str, verb: str) -> tuple[re.Match[str], ...]:
     action = (_REPURCHASE_ACTUAL_PATTERN
               if verb == "回购" else r"(?:累计(?:已)?|已)")
     pattern = (
-        rf"{action}(?:实际|通过[^。；;]{{0,30}})?{verb}[^。；;]{{0,140}}?"
+        rf"{action}(?:实际|通过[^。；;]{{0,30}})?{verb}{_SHARE_RATIO_SUBJECT}(?:已{verb}股份)?"
         r"占(?:本公司|公司)?(?:目前|当前|现有)?总股本(?:的?比例|的)?"
         r"(?:为|约为|为约)?[：:]?([0-9]+(?:\.[0-9]+)?)[%％]"
     )
