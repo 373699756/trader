@@ -9,6 +9,8 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from trader.infra.serialization.canonical_codec import CanonicalDigest
+from trader.recommendation.domain.outcomes.models import OutcomeHorizons
+from trader.recommendation.domain.publication.models import Strategy
 
 _IDENTITY = re.compile(r"^[a-z0-9_.:-]{1,128}$")
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -143,9 +145,10 @@ def CalculateTrainingCacheInvalidationDates(
     calendar_dates: tuple[date, ...],
     revised_dates: tuple[date, ...],
     *,
+    strategy: Strategy = Strategy.TOMORROW,
     dependency_sessions: int = 60,
 ) -> tuple[date, ...]:
-    """Expand revised inputs to their T+1 label and bounded feature dependants."""
+    """Invalidate only signals using the revised exit or the affected feature window."""
 
     calendar = tuple(calendar_dates)
     revisions = tuple(revised_dates)
@@ -158,10 +161,12 @@ def CalculateTrainingCacheInvalidationDates(
     ):
         raise ValueError("history training cache invalidation input is invalid")
     positions = {day: position for position, day in enumerate(calendar)}
+    horizons = OutcomeHorizons(strategy)
     invalidated: set[date] = set()
     for day in revisions:
         position = positions[day]
-        invalidated.update(calendar[max(0, position - 1) : position + dependency_sessions + 1])
+        invalidated.update(calendar[position - horizon] for horizon in horizons if position >= horizon)
+        invalidated.update(calendar[position : position + dependency_sessions + 1])
     return tuple(sorted(invalidated))
 
 

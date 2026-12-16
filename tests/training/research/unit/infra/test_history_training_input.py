@@ -40,6 +40,7 @@ from trader.download.domain.history_sync import HistorySupplierContext
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture as HistorySyncConfiguration
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
 from trader.download.infra.history_control_index import HistoryControlIndex
+from trader.download.infra.history_prices import HistoryPricePartition
 from trader.download.infra.history_snapshot_inspection import HistorySnapshotInspectionError, LoadPublishedHistorySnapshot
 from trader.download.infra.history_snapshot_reader import HistoryPartitionRevisionComparison
 from trader.download.infra.published_history_snapshot import PublishedHistoryReadError, SQLitePublishedHistorySnapshot
@@ -52,6 +53,9 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.infra.settings.models import HistoryPreloadSettings
 from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
 from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
+from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
+from trader.training.domain.training_due import TrainingDueState
+from trader.training.domain.training_input_identity import BuildTrainingInputHash
 from trader.training.infra.history.history_training_due import (
     EvaluateAllHistoryTrainingDue,
     EvaluateHistoryTrainingDue,
@@ -64,8 +68,10 @@ from trader.training.infra.history.history_training_expectation import HistoryTr
 from trader.training.infra.history.training_maintenance_index import TrainingMaintenanceIndex
 from trader.training.infra.history.training_reminder_status import ReadTrainingReminderStatus
 from tests.helpers.training.history_training_due import D25PublicationFixture
+from trader.training.infra.d25.labels import D25HitLabel
 from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
+from trader.training.infra.d25.v5.contracts import V5_D25_PROFILE
 from trader.training.infra.tomorrow.training import OpenTomorrowHistoryInput
 
 NOW = datetime(2026, 9, 10, 20, 30, tzinfo=ZoneInfo("Asia/Shanghai"))
@@ -715,40 +721,189 @@ def test_training_due_uses_the_published_snapshot_label_cutoff_and_marks_initial
     assert evaluation.state.training_due is True
 
 
+def _publish_exit_revision(root: Path, snapshot: HistorySnapshot, day: date, close: float) -> HistorySnapshot:
+    policy = SQLitePolicyFixture()
+    prices = HistoryPricePartition(root / "prices_2026.sqlite3", 2026, day.month, sqlite_policy=policy)
+    previous, = prices.read_day(day, snapshot_sequence=snapshot.sequence)
+    assert previous.cell.qfq is not None
+    adjusted = replace(previous.cell.qfq, high_price=close, close_price=close)
+    sequence = snapshot.sequence + 1
+    prices.save_revisions((replace(previous, first_seen_sequence=sequence, cell=replace(previous.cell, qfq=adjusted)),))
+    months = tuple(partition.calendar_month for partition in snapshot.partitions)
+    published = replace(snapshot, sequence=sequence, partitions=prices.seal_months(months, sequence))
+    control = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=policy)
+    control.publish_snapshot(published)
+    control.publish_file()
+    return published
+
+
+@pytest.mark.parametrize("horizon", (2, 3, 4, 5))
+def test_d25_due_compares_every_used_exit_and_invalidates_trading_day_dependants(tmp_path: Path, horizon: int) -> None:
+    dates = tuple(date(2026, 9, day) for day in (1, 2, 3, 4, 7, 8, 9, 10, 11, 14, 15))
+    if horizon == 2:
+        dates = tuple(date(2026, 8, day) for day in (21, 24, 25, 26, 27, 28, 31)) + dates[:4]
+    observed = NOW.replace(day=15)
+    root = tmp_path / "history"
+    configuration = HistorySyncConfiguration(
+        root, tmp_path / "reference", sessions=len(dates), reread_sessions=2, minimum_free_bytes=0,
+    )
+    assert RunHistoryFixture(configuration, _Supplier(dates), clock=lambda: observed).state == "completed"
+    policy = SQLitePolicyFixture()
+    control = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=policy)
+    original = control.load_state().published_snapshot
+    assert original is not None
+    position = len(dates) - 6 + horizon
+    day = dates[position]
+    baseline = _publish_exit_revision(root, original, day, 10.39)
+    updated = _publish_exit_revision(root, baseline, day, 10.40)
+    assert not _revised_dates_since_bundle(
+        root, baseline, updated, dates, dates[position - 1], sqlite_policy=policy,
+    )
+    industry = CurrentIndustrySnapshotFixture(("600001",), observed_at=observed)
+    bundle = D25PublicationFixture(baseline.content_hash, industry, baseline.data_cutoff, dates[-6])
+    prices = HistoryPricePartition(root / "prices_2026.sqlite3", 2026, day.month, sqlite_policy=policy)
+    for snapshot, expected in ((baseline, 0), (updated, 1)):
+        exits = prices.read_code("600001", dates[-4], dates[-1], snapshot_sequence=snapshot.sequence)
+        closes = tuple(row.cell.qfq.close_price for row in exits if row.cell.qfq is not None)
+        assert D25HitLabel(bundle.binding.target, 10.0, closes) == expected
+    for profile in (V2_D25_PROFILE, V3_D25_PROFILE, V5_D25_PROFILE):
+        query = HistoryTrainingDueQuery(
+            root,
+            tmp_path / "train",
+            observed,
+            profile,
+            maintenance_path=tmp_path / "maintenance.sqlite3",
+            industry_snapshot=industry,
+            expected_training_contract_hash=bundle.binding.training_contract_hash,
+            inspected=(replace(bundle, identity=replace(bundle.identity, profile_id=profile.profile_id)),),
+        )
+        due = EvaluateHistoryTrainingDue(query, sqlite_policy=policy)
+        assert due is not None
+        assert due.state.reason == "input_revision_due"
+        assert due.state.baseline_label_cutoff == due.state.current_label_cutoff == dates[-6]
+        assert due.revised_dates == (day,)
+        assert due.invalidated_cache_dates == (*dates[position - 5:position - 1], *dates[position:])
+        assert EvaluateHistoryTrainingDue(replace(query, persist=False), sqlite_policy=policy) == due
+        missing = D25PublicationFixture("e" * 64, industry, baseline.data_cutoff, dates[-6])
+        missing = replace(missing, identity=replace(missing.identity, profile_id=profile.profile_id))
+        incomplete = EvaluateHistoryTrainingDue(replace(query, inspected=(missing,)), sqlite_policy=policy)
+        assert incomplete is not None and incomplete.state.reason == "data_incomplete"
+        assert not incomplete.revised_dates and not incomplete.invalidated_cache_dates
+
+
+def test_startup_cannot_reuse_an_observation_without_exit_coverage(tmp_path, prepared_history, monkeypatch):
+    root = tmp_path / "history"
+    dates = tuple(date(2026, 9, day) for day in range(1, 11))
+    prepared_history(root, dates)
+    policy = SQLitePolicyFixture()
+    baseline = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=policy).load_state().published_snapshot
+    assert baseline is not None
+    updated = _publish_exit_revision(root, baseline, dates[-1], 10.40)
+    industry = CurrentIndustrySnapshotFixture(("600001",), observed_at=NOW)
+    bundle = D25PublicationFixture(baseline.content_hash, industry, baseline.data_cutoff, dates[-6])
+    maintenance_path = tmp_path / "maintenance.sqlite3"
+    maintenance = TrainingMaintenanceIndex(maintenance_path, sqlite_policy=policy)
+    # A persisted observation from the narrower, signal-only comparison.
+    prefix = CanonicalResearchHash((
+        "v3", "d25", BuildTrainingInputHash(updated.content_hash, industry.content_hash), industry.content_hash,
+        bundle.identity.metadata_hash, bundle.binding.training_contract_hash, False,
+    ))[:32]
+    receipt = CanonicalResearchHash((True, (), dates[-6]))[:16]
+    previous = TrainingDueState(f"due-{prefix}:{receipt}", "not_due", dates[-6], dates[-6], 0, False, NOW)
+    maintenance.save_due_state(previous)
+    monkeypatch.setattr(
+        due_module, "_inspect_profile", lambda _root, profile: ((bundle,), None) if profile == V3_D25_PROFILE else ((), "missing"),
+    )
+    projection = PublishedTrainingState(
+        root,
+        tmp_path / "train",
+        (),
+        owned_profile="v1",
+        maintenance_path=maintenance_path,
+        load_expectation=HistoryTrainingExpectationFixture,
+        wall_clock=lambda: NOW,
+        sqlite_policy=policy,
+    )
+    with monkeypatch.context() as only_metadata:
+        only_metadata.setattr(due_module, "HistorySnapshotReader", lambda *_a, **_kw: pytest.fail("startup price scan"))
+        projection.initialize()
+    pending = next(item for item in projection.status() if item.profile_id == "v3")
+    assert pending.due is None and pending.failure == "training_due_unavailable"
+    unsupported = next(item for item in projection.status() if item.profile_id == "v1")
+    assert unsupported.due is None and unsupported.failure == "training_cadence_unsupported"
+    status, = EvaluateAllHistoryTrainingDue(
+        root,
+        tmp_path / "train",
+        NOW,
+        maintenance_path=maintenance_path,
+        load_expectation=HistoryTrainingExpectationFixture,
+        selected_profile=V3_D25_PROFILE,
+        selected_target=bundle.binding.target,
+        sqlite_policy=policy,
+    )
+    assert status.due is not None and status.due.reason == "input_revision_due"
+    projection.refresh()
+    assert next(item for item in projection.status() if item.profile_id == "v3").due == status.due
+    assert maintenance.read_due_state(previous.due_identity) == previous
+
+
+def test_resealing_unchanged_prices_cannot_mark_d25_due(tmp_path, prepared_history):
+    root = tmp_path / "history"
+    dates = tuple(date(2026, 9, day) for day in range(1, 11))
+    prepared_history(root, dates)
+    policy = SQLitePolicyFixture()
+    control = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=policy)
+    baseline = control.load_state().published_snapshot
+    assert baseline is not None
+    prices = HistoryPricePartition(root / "prices_2026.sqlite3", 2026, 9, sqlite_policy=policy)
+    sequence = baseline.sequence + 1
+    updated = replace(baseline, sequence=sequence, partitions=(prices.seal(sequence),))
+    assert updated.partitions != baseline.partitions
+    control.publish_snapshot(updated)
+    control.publish_file()
+    industry = CurrentIndustrySnapshotFixture(("600001",), observed_at=NOW)
+    bundle = D25PublicationFixture(baseline.content_hash, industry, baseline.data_cutoff, dates[-6])
+    query = HistoryTrainingDueQuery(
+        root,
+        tmp_path / "train",
+        NOW,
+        V3_D25_PROFILE,
+        maintenance_path=tmp_path / "maintenance.sqlite3",
+        industry_snapshot=industry,
+        expected_training_contract_hash=bundle.binding.training_contract_hash,
+        inspected=(bundle,),
+    )
+    due = EvaluateHistoryTrainingDue(query, sqlite_policy=policy)
+    assert due is not None and due.state.reason == "not_due"
+    assert not due.revised_dates and not due.invalidated_cache_dates
+
+
 def test_training_due_expands_revision_cache_invalidation_to_the_selected_profile_window(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prepared_history
+    tmp_path: Path, prepared_history,
 ) -> None:
     history_root = tmp_path / "history"
-    dates = tuple(date(2026, 9, day) for day in range(1, 11))
+    dates = tuple(date(2026, 1, 1) + timedelta(days=index) for index in range(253))
     prepared_history(history_root, dates)
-    observed_dependency_sessions: list[int] = []
-
-    def calculate_invalidation(
-        _calendar: tuple[date, ...],
-        _revisions: tuple[date, ...],
-        *,
-        dependency_sessions: int,
-    ) -> tuple[date, ...]:
-        observed_dependency_sessions.append(dependency_sessions)
-        return ()
-
-    monkeypatch.setattr(
-        due_module,
-        "CalculateTrainingCacheInvalidationDates",
-        calculate_invalidation,
-    )
-
-    evaluation = EvaluateHistoryTrainingDue(
-        HistoryTrainingDueQuery(
-            history_root, tmp_path / "train", NOW, V2_D25_PROFILE,
+    policy = SQLitePolicyFixture()
+    baseline = HistoryControlIndex(history_root / "catalog.sqlite3", sqlite_policy=policy).load_state().published_snapshot
+    assert baseline is not None
+    _publish_exit_revision(history_root, baseline, dates[0], 10.40)
+    industry = CurrentIndustrySnapshotFixture(("600001",), observed_at=NOW)
+    bundle = D25PublicationFixture(baseline.content_hash, industry, baseline.data_cutoff, dates[-6])
+    for profile, sessions in ((V2_D25_PROFILE, 250), (V3_D25_PROFILE, 60), (V5_D25_PROFILE, 61)):
+        query = HistoryTrainingDueQuery(
+            history_root,
+            tmp_path / "train",
+            NOW,
+            profile,
             maintenance_path=tmp_path / "maintenance.sqlite3",
-            industry_snapshot=CurrentIndustrySnapshotFixture(("600001",), observed_at=NOW),
-            expected_training_contract_hash="9" * 64,
-        ), sqlite_policy=SQLitePolicyFixture()
-    )
-
-    assert evaluation is not None
-    assert observed_dependency_sessions == [250]
+            industry_snapshot=industry,
+            expected_training_contract_hash=bundle.binding.training_contract_hash,
+            inspected=(replace(bundle, identity=replace(bundle.identity, profile_id=profile.profile_id)),),
+        )
+        due = EvaluateHistoryTrainingDue(query, sqlite_policy=policy)
+        assert due is not None and due.revised_dates == (dates[0],)
+        assert due.invalidated_cache_dates == dates[:sessions + 1]
 
 
 def test_normal_new_label_day_keeps_cadence_instead_of_forcing_snapshot_rebind(

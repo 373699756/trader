@@ -106,7 +106,6 @@ def EvaluateHistoryTrainingDue(query: HistoryTrainingDueQuery, *, sqlite_policy:
     if calendar is None or universe is None:
         return None
     industry = query.industry_snapshot.project(tuple(item.code for item in universe.securities))
-    training_input_hash = BuildTrainingInputHash(current_snapshot.content_hash, industry.content_hash)
 
     bundle, bundle_invalid = (
         (next((item for item in query.inspected if item.identity.strategy is strategy), None), query.inspected_invalid)
@@ -115,7 +114,7 @@ def EvaluateHistoryTrainingDue(query: HistoryTrainingDueQuery, *, sqlite_policy:
     )
     current_label_cutoff = _mature_label_cutoff(calendar.open_dates, current_snapshot.data_cutoff, profile, strategy)
     if bundle_invalid:
-        due_identity = _due_identity(query, training_input_hash, None, invalid=True)
+        due_identity = _due_identity(query, current_snapshot, industry.content_hash, None, invalid=True)
         due = CalculateTrainingDue(
             TrainingDueRequest(
                 due_identity=due_identity,
@@ -146,7 +145,8 @@ def EvaluateHistoryTrainingDue(query: HistoryTrainingDueQuery, *, sqlite_policy:
                 baseline,
                 current_snapshot,
                 calendar.open_dates,
-                bundle.binding.label_cutoff, sqlite_policy=sqlite_policy,
+                bundle.binding.source_cutoff,
+                sqlite_policy=sqlite_policy,
             )
         except (HistorySnapshotReadError, OSError, ValueError):
             data_complete = False
@@ -167,12 +167,16 @@ def EvaluateHistoryTrainingDue(query: HistoryTrainingDueQuery, *, sqlite_policy:
     invalidated_dates = CalculateTrainingCacheInvalidationDates(
         calendar.open_dates,
         revised_dates,
+        strategy=strategy,
         dependency_sessions=(
             profile.history_sessions if profile.algorithm == "tcn" else profile.history_sessions - 1
         ),
     )
     due_identity = _due_identity(
-        query, training_input_hash, bundle.identity.metadata_hash if bundle else None,
+        query,
+        current_snapshot,
+        industry.content_hash,
+        bundle,
         baseline_industry_hash=baseline_industry_hash,
     )
     due_identity += ":" + CanonicalResearchHash((data_complete, revised_dates, current_label_cutoff))[:16]
@@ -212,20 +216,32 @@ def _persist_due_observation(control: TrainingMaintenanceIndex, due: TrainingDue
 
 
 def _due_identity(
-    query: HistoryTrainingDueQuery, training_input_hash: str, metadata_hash: str | None,
-    *, invalid: bool = False, baseline_industry_hash: str | None = None,
+    query: HistoryTrainingDueQuery,
+    snapshot: HistorySnapshot,
+    industry_hash: str,
+    bundle: D25Publication | None,
+    *,
+    invalid: bool = False,
+    baseline_industry_hash: str | None = None,
 ) -> str:
+    # A comparison through the last signal cannot establish the status of the later exits.
+    comparison = (
+        (bundle.binding.source_cutoff,)
+        if bundle is not None and bundle.binding.price_snapshot_hash != snapshot.content_hash
+        else ()
+    )
     return (
         "due-"
         + CanonicalResearchHash(
             (
                 query.profile.profile_id,
                 query.strategy.value,
-                training_input_hash,
+                BuildTrainingInputHash(snapshot.content_hash, industry_hash),
                 baseline_industry_hash,
-                metadata_hash,
+                bundle.identity.metadata_hash if bundle is not None else None,
                 query.expected_training_contract_hash,
                 invalid,
+                *comparison,
             )
         )[:32]
     )
@@ -236,10 +252,13 @@ def _revised_dates_since_bundle(
     baseline: HistorySnapshot,
     current_snapshot: HistorySnapshot,
     calendar_dates: tuple[date, ...],
-    baseline_label_cutoff: date, *, sqlite_policy: SQLiteIoPolicy,
+    baseline_source_cutoff: date,
+    *,
+    sqlite_policy: SQLiteIoPolicy,
 ) -> tuple[date, ...]:
     start = calendar_dates[0]
-    end = min(baseline_label_cutoff, baseline.data_cutoff, current_snapshot.data_cutoff)
+    # The last mature signal consumes exit prices through the bundle's source cutoff.
+    end = min(baseline_source_cutoff, baseline.data_cutoff, current_snapshot.data_cutoff)
     if start > end:
         return ()
     baseline_months = {(item.calendar_year, item.calendar_month): item for item in baseline.partitions}
@@ -342,8 +361,9 @@ def _metadata_due(
     current_cutoff = _mature_label_cutoff(history.calendar.open_dates, history.snapshot.data_cutoff, query.profile, query.strategy)
     identity = _due_identity(
         query,
-        BuildTrainingInputHash(history.snapshot.content_hash, industry.content_hash),
-        bundle.identity.metadata_hash if bundle else None,
+        history.snapshot,
+        industry.content_hash,
+        bundle,
         invalid=invalid,
         baseline_industry_hash=baseline_industry_hash,
     )
@@ -568,8 +588,9 @@ class PublishedTrainingState:
                         return
                     identity = _due_identity(
                         query,
-                        BuildTrainingInputHash(history.snapshot.content_hash, industry.content_hash),
-                        bundle.identity.metadata_hash if bundle else None,
+                        history.snapshot,
+                        industry.content_hash,
+                        bundle,
                         invalid=failure not in (None, "missing"),
                         baseline_industry_hash=baseline_industry_hash,
                     )
