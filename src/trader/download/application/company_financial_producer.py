@@ -40,7 +40,14 @@ def ResolveCompanyFinancialScoringQuery(
 
 class CompanyFinancialInputIndexPort(Protocol):
     def cursor(self, query: StructuredCompanyQuery, codes: tuple[str, ...], cutoff: datetime) -> StructuredCompanyQuery | None: ...
-    def accept(self, query: StructuredCompanyQuery, page: CompanyFinancialSourcePage, codes: tuple[str, ...], cutoff: datetime, *, eligible_codes: tuple[str, ...] | None = None) -> None: ...
+    def replan_financial_group(
+        self,
+        cursor: CompanyLatestFinancialQuery,
+        codes: tuple[str, ...],
+        cutoff: datetime,
+        eligible_codes: tuple[str, ...],
+    ) -> bool: ...
+    def accept(self, query: StructuredCompanyQuery, page: CompanyFinancialSourcePage, codes: tuple[str, ...], cutoff: datetime, *, eligible_codes: tuple[str, ...] | None = None) -> int: ...
     def normalize(self, query: StructuredCompanyQuery, codes: tuple[str, ...], cutoff: datetime) -> tuple[str, ...]: ...
     def publish_normalized(self, query: StructuredCompanyQuery, codes: tuple[str, ...], cutoff: datetime) -> tuple[str, ...]: ...
 
@@ -68,26 +75,48 @@ class CompanyFinancialProducer:
     def plan(self) -> CompanySyncPhasePlan:
         return self._plan
 
+    def _pending_group_change(
+        self, cursor: StructuredCompanyQuery | None,
+    ) -> tuple[CompanyLatestFinancialQuery, tuple[str, ...]] | None:
+        if (
+            isinstance(cursor, CompanyLatestFinancialQuery)
+            and self._current_codes is not None
+            and any(code not in self._current_codes for code in cursor.securities)
+        ):
+            return cursor, self._current_codes
+        return None
+
     def state(self, scope: CompanySyncRoundScope) -> CompanySyncPhaseState:
         today = scope.cutoff.astimezone(ZoneInfo("Asia/Shanghai")).date()
         if self._query.start < today - timedelta(days=365) or self._query.end > today:
             raise ValueError("company_round_window_invalid")
         cursor = self._index.cursor(self._query, scope.codes, scope.cutoff)
-        # Only the exact persisted page cursor reconciles a prior request.
-        return CompanySyncPhaseState(CompanyFinancialCursorIdentity(self._query, cursor), cursor is not None and self._current_codes != ())
+        # Preserve the cursor identity until the journal reconciles any old
+        # request. Replanning is a separate local step and cannot reserve HTTP.
+        needs_source = cursor is not None and self._current_codes != () and self._pending_group_change(cursor) is None
+        return CompanySyncPhaseState(CompanyFinancialCursorIdentity(self._query, cursor), needs_source)
 
     def advance(self, scope: CompanySyncRoundScope, *, cancel_requested: Callable[[], bool], deadline: float) -> CompanySyncStepResult:
         if self._current_codes == ():
             return CompanySyncStepResult(True, False, gaps=("population_members_became_ineligible",), pending_count=None)
         cursor = self._index.cursor(self._query, scope.codes, scope.cutoff)
         if cursor is not None:
+            if (change := self._pending_group_change(cursor)) is not None:
+                exact, eligible = change
+                if exact.page > 1:
+                    reason = "company_financial_exact_partial_ineligible"
+                elif self._index.replan_financial_group(exact, scope.codes, scope.cutoff, eligible):
+                    return CompanySyncStepResult(False, True, gaps=("population_members_became_ineligible",))
+                else:
+                    reason = "company_financial_exact_no_eligible_witness"
+                return CompanySyncStepResult(False, False, gaps=(reason,), failure=reason)
             if self._observe_download is not None:
                 self._observe_download(CompanyDownloadOperation(CompanySyncFamily.FINANCIAL, "structured_page", cursor))
             page = self._source.financial_observations(cursor, observed_at=scope.cutoff)
             # Accept even when a deadline arrives after the response. If the
             # material owner refuses cancellation, the intent stays unknown.
             try:
-                self._index.accept(cursor, page, scope.codes, scope.cutoff, eligible_codes=self._current_codes)
+                accepted = self._index.accept(cursor, page, scope.codes, scope.cutoff, eligible_codes=self._current_codes)
             except InterruptedError as exc:
                 if str(exc) != "company_round_cancelled" or not cancel_requested():
                     raise
@@ -100,7 +129,7 @@ class CompanyFinancialProducer:
                     accepted_rows=cursor.received_rows + page.raw_count,
                     expected_rows=page.total,
                 ))
-            return CompanySyncStepResult(False, True, accepted_inputs=len(page.observations), source_calls=1)
+            return CompanySyncStepResult(False, True, accepted_inputs=accepted, source_calls=1)
         if self._publication_scope == "observations":
             if self._publish_scoring is not None:
                 self._publish_scoring(scope)

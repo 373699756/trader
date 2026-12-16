@@ -7,9 +7,7 @@ from collections.abc import Callable
 from trader.download.application.progress_message import ProgressField, ProgressLevel, ProgressMessage, ProgressTask
 
 from trader.download.domain.security_master import ListedSecurity, ListingBoard
-from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.download_failure import DownloadValidationFailure
-from trader.download.domain.security_eligibility import IsStSecurityName
 from trader.download.infra.history_sync_failure import HistoryFailureDetail
 from trader.infra.market_data.observations import ExchangeSecurityMasterListing, ListingFetcher
 
@@ -95,23 +93,4 @@ def _report_failure(
     ))
 
 
-def SelectStEligibleUniverse(
-    universe: tuple[ListedSecurity, ...], evidence: tuple[HistoryStEvidence, ...]
-) -> tuple[ListedSecurity, ...]:
-    """Apply the current and historical ST rule to every download population."""
-
-    official_codes = {security.code for security in universe}
-    current = {item.code: item for item in evidence if item.code in official_codes}
-    if not official_codes or set(current) != official_codes:
-        raise RuntimeError("historical ST evidence is unavailable or conflicts with the official universe")
-    eligible = frozenset(
-        security.code
-        for security in universe
-        if current[security.code].status == "clear" and not IsStSecurityName(security.name)
-    )
-    if not eligible:
-        raise RuntimeError("historical ST eligible universe is empty")
-    return tuple(security for security in universe if security.code in eligible)
-
-
-__all__ = ["LoadCurrentAShareUniverse", "SelectStEligibleUniverse"]
+__all__ = ["LoadCurrentAShareUniverse"]

@@ -6,10 +6,8 @@ from datetime import date
 import pytest
 
 from trader.download.domain.history_reference import HistoryStEvidence
-from trader.download.infra.exchange_security_universe import (
-    LoadCurrentAShareUniverse,
-    SelectStEligibleUniverse,
-)
+from trader.download.domain.prepared_reference import SelectEligibleSecurities
+from trader.download.infra.exchange_security_universe import LoadCurrentAShareUniverse
 from trader.infra.market_data.observations import ExchangeSecurityMasterListing
 
 
@@ -143,23 +141,25 @@ def test_exchange_request_failure_does_not_return_partial_universe() -> None:
 
 def test_shared_st_eligibility_selects_the_exact_download_population() -> None:
     universe = LoadCurrentAShareUniverse(lambda _timeout: _listings("SSE"), lambda _timeout: _listings("SZSE"), 15.0, source_label="fixture-exchanges")
-    eligible_codes = tuple(item.code for item in universe if not item.code.endswith("9"))
+    universe = (universe[0], replace(universe[1], name="*ST样本"), *universe[2:])
     evidence = tuple(
         HistoryStEvidence(
             item.code,
             date(2026, 10, 10),
-            "clear" if item.code in eligible_codes else "ever_st",
+            "unknown" if index < 2 else "ever_st" if item.code.endswith("9") else "clear",
         )
-        for item in universe
+        for index, item in enumerate(universe)
     )
 
-    selected = SelectStEligibleUniverse(universe, evidence)
+    selected = SelectEligibleSecurities(universe, evidence)
 
-    assert tuple(item.code for item in selected) == eligible_codes
+    assert selected == (universe[0], *(item for item in universe[2:] if not item.code.endswith("9")))
+    assert evidence[0].status == "unknown"
 
 
-@pytest.mark.parametrize("evidence", ((), (HistoryStEvidence("999999", date(2026, 10, 10), "clear"),)))
-def test_downloads_fail_closed_without_complete_shared_st_evidence(evidence) -> None:
+@pytest.mark.parametrize("codes", [(), ("999999",), ("000001",), ("000001", "000001")])
+def test_downloads_fail_closed_without_complete_shared_st_evidence(codes: tuple[str, ...]) -> None:
     universe = LoadCurrentAShareUniverse(lambda _timeout: _listings("SSE"), lambda _timeout: _listings("SZSE"), 15.0, source_label="fixture-exchanges")
-    with pytest.raises(RuntimeError, match="historical ST evidence"):
-        SelectStEligibleUniverse(universe, evidence)
+    evidence = tuple(HistoryStEvidence(code, date(2026, 10, 10), "clear") for code in codes)
+    with pytest.raises(ValueError, match="prepared_reference_incomplete"):
+        SelectEligibleSecurities(universe[:2], evidence)

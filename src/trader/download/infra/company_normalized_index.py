@@ -21,6 +21,7 @@ from trader.download.domain.company_document_links import CompanyPublishedEviden
 from trader.download.infra.company_document_link_rows import PreserveCheckedCompanyLinks, ReadCompanyDocumentLinks
 from trader.download.infra.company_financial_series import (
     CompanyFinancialPageScope, CompanyLatestFinancialScope, ReadCompanyLatestFinancialSeries, RecordCompanyFinancialSeriesPage,
+    ReplanCompanyFinancialGroup,
 )
 from trader.download.domain.company_field_results import CompanyFieldConclusion
 from trader.download.domain.company_normalization import CompanyNormalizationCommit, NormalizeCompanyFinancialFacts
@@ -310,9 +311,27 @@ class SQLiteCompanyNormalizedIndex:
         ) as connection, SQLiteTransaction(connection):
             return _financial_watermark(connection, query, scope, codes, cutoff)
 
-    def accept(self, query: StructuredCompanyQuery, page: CompanyFinancialSourcePage, codes: tuple[str, ...], cutoff: datetime, *, eligible_codes: tuple[str, ...] | None = None) -> None:
+    def replan_financial_group(
+        self,
+        cursor: CompanyLatestFinancialQuery,
+        codes: tuple[str, ...],
+        cutoff: datetime,
+        eligible_codes: tuple[str, ...],
+    ) -> bool:
+        """Recheck the pending cursor under the same lock that changes its issuer selection."""
+        root = self._scope(cursor, codes, cutoff)
+        self._check_cancelled()
+        with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
+            if ReadCompanyLatestFinancialSeries(connection, cursor, codes, cutoff).cursor != cursor:
+                raise CompanyInputValidationFailure("company_financial_group_cursor_changed")
+            return ReplanCompanyFinancialGroup(connection, root, cursor, frozenset(codes).intersection(eligible_codes))
+
+    def accept(self, query: StructuredCompanyQuery, page: CompanyFinancialSourcePage, codes: tuple[str, ...], cutoff: datetime, *, eligible_codes: tuple[str, ...] | None = None) -> int:
         root = self._scope(query, codes, cutoff)
         scope = CompanyFinancialPageScope(root, query) if isinstance(query, CompanyLatestFinancialQuery) else root
+        eligible = frozenset(codes) if eligible_codes is None else frozenset(codes).intersection(eligible_codes)
+        if isinstance(query, CompanyLatestFinancialQuery) and not eligible.issuperset(query.securities):
+            raise CompanyInputValidationFailure("company_financial_exact_ineligible")
         if query.page != page.page:
             raise CompanyInputValidationFailure("company_round_page_number_mismatch")
         if query.expected_rows is not None and page.total != query.expected_rows:
@@ -328,7 +347,7 @@ class SQLiteCompanyNormalizedIndex:
             previous = connection.run("SELECT MAX(page),pages,total FROM company_round_page WHERE scope=?", (scope,)).require_one()
             if (page.page != (previous[0] or 0) + 1 or previous[0] is not None and (page.pages, page.total) != (previous[1], previous[2])):
                 raise CompanyInputValidationFailure("company_round_pagination_changed")
-            selected = tuple(item for item in page.observations if item.financial.code in codes and (eligible_codes is None or item.financial.code in eligible_codes))
+            selected = tuple(item for item in page.observations if item.financial.code in eligible)
             for item in page.observations:
                 if connection.run("SELECT 1 FROM company_round_member WHERE scope=? AND code=? AND report_date=?",
                                   (scope, item.financial.code, item.financial.report_date.isoformat())).fetchone() is not None:
@@ -347,7 +366,8 @@ class SQLiteCompanyNormalizedIndex:
                                  for item in page.observations))
             connection.run("INSERT INTO company_round_page VALUES(?,?,?,?,?,?)", (scope, page.page, page.pages, page.total, page.raw_count, page.response_hash))
             if isinstance(query, CompanyLatestFinancialQuery):
-                RecordCompanyFinancialSeriesPage(connection, root, scope, query, page, codes)
+                RecordCompanyFinancialSeriesPage(connection, root, scope, query, page, eligible)
+        return len(selected)
 
     def normalize(self, query: StructuredCompanyQuery, codes: tuple[str, ...], cutoff: datetime) -> tuple[str, ...]:
         scope = self._scope(query, codes, cutoff)

@@ -120,9 +120,44 @@ def ReadCompanyLatestFinancialSeries(
         accepted, expected, raw, expected_raw, targets, cursor, watermark)
 
 
+def _covered_issuers(
+    connection: SQLiteConnection, root: str, boundary: date, eligible: frozenset[str],
+) -> set[str]:
+    rows = connection.run(
+        "SELECT DISTINCT code FROM company_round_member WHERE scope=? AND report_date>? "
+        "AND record_hash IS NOT NULL",
+        (root, boundary.isoformat()),
+    )
+    return {row[0] for row in rows if row[0] in eligible}
+
+
+def ReplanCompanyFinancialGroup(
+    connection: SQLiteConnection, root: str, cursor: CompanyLatestFinancialQuery, eligible: frozenset[str],
+) -> bool:
+    """Change only an unstarted group's selection, preserving every accepted page and digest."""
+    market = _read_group(connection, root)
+    selection = _selection(connection, root, market)
+    if selection is None or market.last_key is None or not cursor.securities or cursor.page != 1:
+        raise CompanyInputValidationFailure("company_financial_exact_scope_missing")
+    witness, targets = selection
+    remaining = tuple(code for code in targets if code in eligible)
+    if not remaining:
+        witness = ""
+    elif witness not in eligible:
+        covered = _covered_issuers(connection, root, market.last_key[0], eligible)
+        if not covered:
+            return False
+        witness = min(covered)
+    connection.run(
+        "UPDATE company_source_task SET task=? WHERE scope=? AND family='financial_prefix'",
+        (json.dumps((witness, remaining)), root),
+    )
+    return True
+
+
 def RecordCompanyFinancialSeriesPage(
     connection: SQLiteConnection, root: str, group: str, query: CompanyLatestFinancialQuery,
-    page: CompanyFinancialSourcePage, codes: tuple[str, ...],
+    page: CompanyFinancialSourcePage, eligible: frozenset[str],
 ) -> None:
     """Called inside the same transaction as this page's observations and raw response receipt."""
     key = page.last_order_key
@@ -149,18 +184,12 @@ def RecordCompanyFinancialSeriesPage(
         assert key is not None
         # Every record in a strictly newer report period has been read, including corrections.
         # The period on the current tail can still continue onto the next page.
-        closed = {row[0] for row in connection.run(
-            "SELECT DISTINCT code FROM company_round_member WHERE scope=? AND report_date>?", (root, key[0].isoformat()))}
-        covered = closed.intersection(codes)
-        missing = tuple(code for code in codes if code not in covered)
+        covered = _covered_issuers(connection, root, key[0], eligible)
+        missing = tuple(sorted(eligible.difference(covered)))
         if not covered or len(missing) > 7 or missing and page.page + 1 == page.pages:
             return
         if missing:
-            witness_row = connection.run("SELECT code FROM company_round_member WHERE scope=? AND report_date>? "
-                "AND record_hash IS NOT NULL ORDER BY code LIMIT 1", (root, key[0].isoformat())).fetchone()
-            if witness_row is None:
-                return
-            witness = witness_row[0]
+            witness = min(covered)
     connection.run("INSERT INTO company_source_task VALUES(?,?,?,?,?)",
                    (root, "financial_prefix", json.dumps((witness, missing)), page.page, page.response_hash))
 
@@ -179,8 +208,11 @@ def _record_exact_members(connection: SQLiteConnection, root: str, group: str, p
             raise CompanyInputValidationFailure("company_financial_exact_scope_changed")
         existing = connection.run("SELECT record_hash FROM company_round_member WHERE scope=? AND code=? AND report_date=?",
                                   (root, code, day.isoformat())).fetchone()
-        if ((day > boundary[0] and existing is None)
-            or existing is not None and existing[0] is not None and existing[0] != observation.record_hash):
+        # Exact pages are issuer-ordered. Membership of the already-read prefix
+        # must instead use both parts of the market order, including the tail.
+        market_key = (day, observation.source_security_identity)
+        if ((existing is None and not CompanyFinancialOrderIncreases(boundary, market_key, exact=False))
+            or existing is not None and existing[0] != observation.record_hash):
             raise CompanyInputValidationFailure("company_financial_exact_version_changed")
         if code in targets:
             connection.run("INSERT OR IGNORE INTO company_round_member SELECT ?,code,report_date,record_hash "
@@ -202,5 +234,11 @@ def _record_exact_members(connection: SQLiteConnection, root: str, group: str, p
             raise CompanyInputValidationFailure("company_financial_exact_witness_missing")
 
 
-__all__ = ["CompanyFinancialSeriesState", "CompanyLatestFinancialScope", "CompanyFinancialPageScope",
-           "ReadCompanyLatestFinancialSeries", "RecordCompanyFinancialSeriesPage"]
+__all__ = [
+    "CompanyFinancialSeriesState",
+    "CompanyLatestFinancialScope",
+    "CompanyFinancialPageScope",
+    "ReadCompanyLatestFinancialSeries",
+    "RecordCompanyFinancialSeriesPage",
+    "ReplanCompanyFinancialGroup",
+]
