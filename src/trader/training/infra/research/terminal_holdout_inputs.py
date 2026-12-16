@@ -22,7 +22,7 @@ from trader.training.domain.evaluation.terminal_inputs import (
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.domain.evaluation.research_registration import ResearchNotReadyError
 from trader.training.domain.evaluation.terminal_holdout import (
-    TerminalHoldoutParentState, TerminalHoldoutRow, TerminalStrategy, ValidateTerminalRanking,
+    TerminalHoldoutParentState, TerminalHoldoutRow, TerminalStrategy, ValidateTerminalRow,
 )
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.infra.research.registration_codec import DecodeResearchPredictionTarget, DecodeStateRegistration
@@ -194,7 +194,7 @@ class TerminalHoldoutInputFiles:
                 raise ValueError("terminal_outcome_line_or_row_limit")
             digest.update(encoded)
             row = _row(_object(json.loads(encoded)))
-            ValidateTerminalRanking(partition.strategy, partition.profile_id, row)
+            ValidateTerminalRow(partition.strategy, partition.profile_id, row)
             if states.get(row.trade_date) != (row.market_state, row.volatility_state, row.liquidity_state):
                 raise ValueError("terminal_daily_state_differs_from_registration")
             rows.append(row)

@@ -491,11 +491,13 @@ def test_preflight_rejects_damaged_or_incomplete_opening_history(tmp_path, name,
     assert receipt.read_bytes() == b"{}"
 
 
-@pytest.mark.parametrize("corruption", ["digest", "daily_state", "d25_return_filter"])
+@pytest.mark.parametrize(
+    "corruption", ["digest", "daily_state", "d25_return_filter", "candidate_loss", "baseline_loss", "missing_mae"],
+)
 def test_invalid_content_burns_the_partition_and_a_second_attempt_reads_no_rows(tmp_path, monkeypatch, corruption):
     parents = _Parents()
     holdout_source, plan = _inputs(tmp_path / "inputs", parents)
-    path = tmp_path / "inputs" / ("d25.jsonl" if corruption == "d25_return_filter" else "tomorrow.jsonl")
+    path = tmp_path / "inputs" / ("d25.jsonl" if corruption in {"d25_return_filter", "baseline_loss"} else "tomorrow.jsonl")
     lines = path.read_text().splitlines(keepends=True)
     row = json.loads(lines[0])
     if corruption == "d25_return_filter":
@@ -504,6 +506,15 @@ def test_invalid_content_burns_the_partition_and_a_second_attempt_reads_no_rows(
     elif corruption == "digest":
         row["capacity"] = 10_001
         reason = "outcomes differ from their sealed metadata"
+    elif corruption == "candidate_loss":
+        row["mae_atr20"] = -1.5
+        reason = "candidate severe-loss"
+    elif corruption == "baseline_loss":
+        row["baseline_severe_loss"] = True
+        reason = "baseline severe-loss"
+    elif corruption == "missing_mae":
+        del row["mae_atr20"]
+        reason = "terminal_row.*mae_atr20"
     else:
         row["market_state"] = "down"
         reason = "terminal_daily_state_differs_from_registration"
@@ -662,8 +673,11 @@ def test_ready_bootstrap_consumes_real_fixture_rows_and_only_publication_can_rep
     assert conclusion.tomorrow.terminal_holdout_opened and conclusion.d25.terminal_holdout_opened
     assert conclusion.tomorrow.profile_id == conclusion.d25.profile_id == profile_id
     for report in (conclusion.tomorrow, conclusion.d25):
+        assert report.research_identity == "eleven_layer_full_population"
         assert report.status == "historical_rejected"
         assert "net_excess_not_positive" in report.failure_reasons
+        assert "net_excess_lower_bound_not_positive" in report.failure_reasons
+        assert "bootstrap_lower_bound_not_positive" in report.failure_reasons
         assert "state_sample_below_40" not in report.failure_reasons
         assert all(count >= 40 for _label, count in report.metrics.state_sample_counts)
     original = (output / "cross_strategy/report.json").read_bytes()

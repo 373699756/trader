@@ -36,7 +36,7 @@ class D25TerminalHoldoutService:
         return EvaluateTerminalHoldout(
             TerminalHoldoutEvaluation(
                 strategy="d25",
-                research_identity="score_d25_historical_candidate",
+                research_identity=self._parent.research_identity("d25"),
                 parent_hash=self._parent.parent_hash,
                 candidate_hash=self._parent.candidate_hash,
                 rows=self._rows,

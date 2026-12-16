@@ -32,6 +32,16 @@ class ResearchNotReadyError(ValueError):
     """Required preregistration or qualified evidence is absent before a read."""
 
 
+def IsSevereLoss(strategy: ResearchStrategy, mae_atr20: float) -> bool:
+    """Use signed adverse excursion in entry ATR units, including the boundary."""
+    if (
+        strategy not in {"tomorrow", "d25"} or isinstance(mae_atr20, bool)
+        or not math.isfinite(mae_atr20) or mae_atr20 > 0
+    ):
+        raise ValueError("invalid strategy or MAE/ATR20 for severe-loss label")
+    return mae_atr20 <= (-1.5 if strategy == "tomorrow" else -2.5)
+
+
 def ValidateDailyProbabilityRanks(observations: Iterable[tuple[date, float | None, float | None]]) -> None:
     """Check one date-ordered arm against its recorded percentiles, even for partial coverage."""
     for _, daily in groupby(observations, key=lambda observation: observation[0]):
@@ -269,6 +279,7 @@ class ResearchStateRegistration:
 
 
 __all__ = [
+    "IsSevereLoss",
     "CandidateResearchRegistration", "ResearchComponentRole", "ResearchModelComponent", "ResearchModelFamily",
     "ResearchNotReadyError", "ResearchParameter",
     "ResearchStateDay", "ResearchStateRegistration", "ResearchStateRule", "ResearchStrategy",

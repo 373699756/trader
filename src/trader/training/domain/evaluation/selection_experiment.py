@@ -25,6 +25,7 @@ from trader.recommendation.domain.scoring.profile_identity import (
 )
 from trader.training.domain.evaluation.research_registration import (
     CandidateResearchRegistration,
+    IsSevereLoss,
     ResearchNotReadyError,
     ValidateDailyProbabilityRanks,
 )
@@ -54,6 +55,7 @@ _PRODUCTION_ARMS: tuple[SelectionArm, ...] = ("production_control", "production_
 SELECTION_ARMS: tuple[SelectionArm, ...] = (*_PRODUCTION_ARMS, *SELECTION_ABLATION_ARMS)
 SELECTION_MODES: tuple[SelectionMode, ...] = ("fixed_score_top6", "model_gate_then_fixed_top6")
 SELECTION_RESEARCH_IDENTITY = "eleven_layer_full_population"
+SELECTION_PORTFOLIO_POLICY = ConstrainedOraclePolicy(6, 4, None)
 D25_SELECTION_TARGETS: tuple[SelectionTarget, ...] = (
     "mean_t2_t5",
     "fixed_t5",
@@ -212,8 +214,8 @@ class PairedSelectionSpecification:
     tomorrow_ablation: TomorrowAblationModels | None = None
     selection_modes: tuple[SelectionMode, ...] = SELECTION_MODES
     cost_bps: tuple[int, int, int] = SELECTION_COST_BPS
-    top_k: int = 6
-    maximum_board_count: int = 4
+    top_k: int = SELECTION_PORTFOLIO_POLICY.top_k
+    maximum_board_count: int = SELECTION_PORTFOLIO_POLICY.max_per_board
     terminal_holdout_opened: bool = False
     production_authority: bool = False
     research_identity: str = field(init=False, default=SELECTION_RESEARCH_IDENTITY)
@@ -268,9 +270,9 @@ class PairedSelectionSpecification:
             raise ValueError("D25 predefined exit identity is required")
         if self.selection_modes != SELECTION_MODES:
             raise ValueError("paired selection grid must use the preregistered modes")
-        if self.cost_bps != SELECTION_COST_BPS or self.top_k != 6:
+        if self.cost_bps != SELECTION_COST_BPS or self.top_k != SELECTION_PORTFOLIO_POLICY.top_k:
             raise ValueError("paired selection costs and TopK are fixed")
-        if self.maximum_board_count != 4:
+        if self.maximum_board_count != SELECTION_PORTFOLIO_POLICY.max_per_board:
             raise ValueError("paired selection concentration constraints are fixed")
         if self.terminal_holdout_opened or self.production_authority:
             raise ValueError("paired selection research cannot open terminal data or authorize production")
@@ -573,7 +575,7 @@ def _validate_rows(
     candidate_scale = registration.candidate_score_scale
     control_scale = registration.control_score_scale
     for row in rows:
-        if row.severe_loss != (row.mae_atr20 <= (-1.5 if specification.strategy == "tomorrow" else -2.5)):
+        if row.severe_loss is not IsSevereLoss(specification.strategy, row.mae_atr20):
             raise ValueError("selection severe-loss label must match strategy MAE/ATR20 units")
         targets = tuple(item.target for item in row.target_evidence)
         expected = ("t1",) if specification.strategy == "tomorrow" else (*_D25_HORIZONS, "predefined_exit")
@@ -864,7 +866,7 @@ def _accumulate_day(
             for row in population
             if _passes_gates(row, variant)
         ),
-        ConstrainedOraclePolicy(6, 4, None),
+        SELECTION_PORTFOLIO_POLICY,
     )
     if accumulator.daily_returns[-1][0] * 6 > oracle_result.net_return_sum + 1e-12:
         raise ValueError("selection oracle cannot be below the legal selected portfolio")
@@ -951,6 +953,7 @@ __all__ = [
     "D25_SELECTION_TARGETS",
     "SELECTION_ARMS",
     "SELECTION_RESEARCH_IDENTITY",
+    "SELECTION_PORTFOLIO_POLICY",
     "SELECTION_COST_BPS",
     "SELECTION_MODES",
     "EvaluatePairedSelectionExperiment",

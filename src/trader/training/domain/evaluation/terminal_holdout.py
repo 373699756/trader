@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Literal
@@ -12,6 +12,7 @@ from typing import Literal
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.recommendation.domain.market.factors import RoundScore
 from trader.training.domain.evaluation.baseline import PopulationSpearman
+from trader.training.domain.evaluation.constrained_oracle import ConstrainedOraclePolicy
 from trader.training.domain.evaluation.point_in_time_dataset import PointInTimeDateSplit
 from trader.recommendation.domain.scoring.profile_identity import (
     D25ScoreScale,
@@ -25,15 +26,18 @@ from trader.recommendation.domain.scoring.profile_identity import (
 )
 from trader.training.domain.evaluation.research_registration import (
     CandidateResearchRegistration,
+    IsSevereLoss,
     ValidateDailyProbabilityRanks,
 )
 from trader.training.domain.evaluation.paired_statistics import (
     PairedMovingBlockStatistics,
     PreregisteredBootstrapPlan,
 )
+from trader.training.domain.evaluation.selection_experiment import SELECTION_PORTFOLIO_POLICY, SELECTION_RESEARCH_IDENTITY
 
 TerminalStrategy = Literal["tomorrow", "d25"]
 TerminalStatus = Literal["historical_data_insufficient", "historical_rejected", "historical_validated"]
+_CostLowerBounds = tuple[float | None, float | None, float | None]
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _BOARDS = {"main", "chinext", "star"}
 _REQUIRED_STATE_LABELS = (
@@ -49,6 +53,7 @@ _REQUIRED_STATE_LABELS = (
     "liquidity:high",
 )
 _MIN_DATES = 200
+_INDEPENDENT_REVIEW_POLICY = ConstrainedOraclePolicy(6, 3, 2)
 
 
 @dataclass(frozen=True)
@@ -121,7 +126,11 @@ class TerminalHoldoutRow:
             raise ValueError("terminal holdout horizon returns must contain T+2 through T+5")
 
 
-def ValidateTerminalRanking(strategy: TerminalStrategy, profile_id: ScoringProfileId, row: TerminalHoldoutRow) -> None:
+def ValidateTerminalRow(strategy: TerminalStrategy, profile_id: ScoringProfileId, row: TerminalHoldoutRow) -> None:
+    if row.severe_loss is not IsSevereLoss(strategy, row.mae_atr20):
+        raise ValueError("terminal candidate severe-loss label conflicts with strategy MAE/ATR20")
+    if row.baseline_severe_loss is not IsSevereLoss(strategy, row.baseline_mae_atr20):
+        raise ValueError("terminal baseline severe-loss label conflicts with strategy MAE/ATR20")
     scale = TomorrowScoreScale(profile_id) if strategy == "tomorrow" else D25ScoreScale(profile_id)
     if scale == LEARNED_RANK_SCORE_SCALE:
         if row.event_rank_model_hash is None or _SHA256.fullmatch(row.event_rank_model_hash) is None:
@@ -147,7 +156,8 @@ class TerminalHoldoutMetrics:
     mean_net_excess_returns: tuple[float, float, float]
     baseline_mean_net_excess_returns: tuple[float, float, float]
     paired_net_increments: tuple[float, float, float]
-    bootstrap_lower_bounds: tuple[float | None, float | None, float | None]
+    net_excess_lower_bounds: _CostLowerBounds
+    bootstrap_lower_bounds: _CostLowerBounds
     severe_loss_rate: float | None
     baseline_severe_loss_rate: float | None
     turnover: float
@@ -180,6 +190,7 @@ class TerminalHoldoutMetrics:
             self.mean_net_excess_returns,
             self.baseline_mean_net_excess_returns,
             self.paired_net_increments,
+            self.net_excess_lower_bounds,
             self.bootstrap_lower_bounds,
         ):
             if len(values) != 3:
@@ -197,7 +208,9 @@ class TerminalHoldoutMetrics:
             self.capacity,
             self.baseline_capacity,
         )
-        all_values += tuple(value for value in self.bootstrap_lower_bounds if value is not None)
+        all_values += tuple(
+            value for value in (*self.net_excess_lower_bounds, *self.bootstrap_lower_bounds) if value is not None
+        )
         all_values += tuple(
             value
             for value in (
@@ -272,6 +285,8 @@ class TerminalHoldoutReport:
         reasons = tuple(sorted(set(self.failure_reasons)))
         if self.status == "historical_validated" and reasons:
             raise ValueError("validated terminal holdout cannot contain failure reasons")
+        if self.status == "historical_validated" and _lower_bound_failures(self.metrics):
+            raise ValueError("validated terminal holdout requires positive net and paired lower bounds")
         if self.status != "historical_validated" and not reasons:
             raise ValueError("non-validated terminal holdout requires a failure reason")
         if self.terminal_holdout_opened != bool(self.terminal_trade_dates):
@@ -312,6 +327,13 @@ class TerminalHoldoutParentState:
     def ready(self) -> bool:
         return self.candidate_status == "historical_candidate_ready"
 
+    def research_identity(self, strategy: TerminalStrategy) -> str:
+        if self.registration is None:
+            return f"score_{strategy}_historical_candidate"
+        if self.registration.strategy != strategy or self.registration.profile_id != self.profile_id:
+            raise ValueError("terminal_profile_registration_mismatch")
+        return SELECTION_RESEARCH_IDENTITY
+
 
 def EvaluateTerminalHoldout(evaluation: TerminalHoldoutEvaluation) -> TerminalHoldoutReport:
     """Run exactly one deterministic terminal evaluation over an already sealed candidate."""
@@ -341,7 +363,7 @@ def EvaluateTerminalHoldout(evaluation: TerminalHoldoutEvaluation) -> TerminalHo
     if any(not item.point_in_time_parity for item in ordered):
         raise ValueError("terminal holdout point-in-time parity is incomplete")
     for row in ordered:
-        ValidateTerminalRanking(evaluation.strategy, evaluation.profile_id, row)
+        ValidateTerminalRow(evaluation.strategy, evaluation.profile_id, row)
         if row.event_rank_model_hash != evaluation.event_rank_model_hash:
             raise ValueError("terminal D25 V3 ranking differs from registered event LambdaRank")
     if evaluation.strategy == "d25" and D25ScoreScale(evaluation.profile_id) == MODEL_PREDICTION_RANK_SCORE_SCALE:
@@ -358,12 +380,19 @@ def EvaluateTerminalHoldout(evaluation: TerminalHoldoutEvaluation) -> TerminalHo
             "historical_data_insufficient",
             ("terminal_trade_dates_below_200",),
         )
+    if evaluation.research_identity == SELECTION_RESEARCH_IDENTITY:
+        policy = SELECTION_PORTFOLIO_POLICY
+    elif evaluation.research_identity == f"score_{evaluation.strategy}_historical_candidate":
+        policy = _INDEPENDENT_REVIEW_POLICY
+    else:
+        raise ValueError("unrecognized terminal holdout research identity")
     metrics = _metrics(
         ordered,
         strategy=evaluation.strategy,
+        policy=policy,
         bootstrap_block_days=evaluation.bootstrap_block_days or (10 if evaluation.strategy == "d25" else 5),
     )
-    failures = _gate_failures(metrics, evaluation.strategy)
+    failures = _gate_failures(metrics, evaluation.strategy, policy)
     state_counts = dict(metrics.state_sample_counts)
     insufficient_state = any(state_counts.get(label, 0) < 40 for label in _REQUIRED_STATE_LABELS)
     if insufficient_state and "state_sample_below_40" not in failures:
@@ -430,12 +459,28 @@ class _TerminalMetricAccumulator:
     baseline_horizon: list[tuple[float, ...]] = field(default_factory=list)
 
 
+def _validate_daily_seats(
+    seats: tuple[TerminalHoldoutRow, ...], policy: ConstrainedOraclePolicy, side: str,
+) -> None:
+    if len(seats) > policy.top_k:
+        raise ValueError(f"terminal {side} selection must use at most six fixed slots")
+    if max(Counter(row.board for row in seats).values(), default=0) > policy.max_per_board:
+        raise ValueError(f"terminal {side} board limit exceeded on {seats[0].trade_date}")
+    if policy.max_per_industry is not None:
+        industries = Counter(row.industry.strip() for row in seats)
+        if max(industries.values(), default=0) > policy.max_per_industry:
+            raise ValueError(f"terminal {side} industry limit exceeded on {seats[0].trade_date}")
+
+
 def _accumulate_terminal_day(
     accumulator: _TerminalMetricAccumulator,
     day_rows: tuple[TerminalHoldoutRow, ...],
+    policy: ConstrainedOraclePolicy,
 ) -> None:
     selected = tuple(row for row in day_rows if row.selected)
     baseline = tuple(row for row in day_rows if row.baseline_selected)
+    _validate_daily_seats(selected, policy, "candidate")
+    _validate_daily_seats(baseline, policy, "baseline")
     accumulator.candidate_sets.append(frozenset(row.code for row in selected))
     accumulator.baseline_sets.append(frozenset(row.code for row in baseline))
     accumulator.candidate_daily.append(_six_slot_returns(tuple(row.actual_net_excess_returns for row in selected)))
@@ -529,7 +574,7 @@ def _portfolio_concentration(
         for row in grouped[day]:
             if row.selected:
                 board_counts[row.board] += 1
-                day_industries[row.industry] += 1
+                day_industries[row.industry.strip()] += 1
         maximum_industry_count = max(maximum_industry_count, max(day_industries.values(), default=0))
     max_board = max(board_counts.values(), default=0) / selected_rows if selected_rows else 0.0
     return max_board, maximum_industry_count
@@ -540,19 +585,15 @@ def _horizon_means(values: list[tuple[float, ...]]) -> tuple[float, ...]:
 
 
 def _metrics(
-    rows: tuple[TerminalHoldoutRow, ...], *, strategy: TerminalStrategy, bootstrap_block_days: int
+    rows: tuple[TerminalHoldoutRow, ...], *, strategy: TerminalStrategy, policy: ConstrainedOraclePolicy,
+    bootstrap_block_days: int,
 ) -> TerminalHoldoutMetrics:
     grouped: dict[date, list[TerminalHoldoutRow]] = defaultdict(list)
     for row in rows:
         grouped[row.trade_date].append(row)
-    if any(
-        sum(row.selected for row in day_rows) > 6 or sum(row.baseline_selected for row in day_rows) > 6
-        for day_rows in grouped.values()
-    ):
-        raise ValueError("terminal holdout selection must use at most six fixed slots")
     accumulator = _TerminalMetricAccumulator()
     for day in sorted(grouped):
-        _accumulate_terminal_day(accumulator, tuple(sorted(grouped[day], key=lambda item: item.code)))
+        _accumulate_terminal_day(accumulator, tuple(grouped[day]), policy)
     paired: tuple[float, float, float] = tuple(
         _mean(
             tuple(
@@ -562,7 +603,7 @@ def _metrics(
         )
         for index in range(3)
     )  # type: ignore[assignment]
-    lowers = _cost_lowers(
+    net_lowers, paired_lowers = _cost_lowers(
         accumulator.candidate_daily,
         accumulator.baseline_daily,
         strategy=strategy,
@@ -585,7 +626,8 @@ def _metrics(
         mean_net_excess_returns=_cost_means(tuple(accumulator.candidate_daily)),
         baseline_mean_net_excess_returns=_cost_means(tuple(accumulator.baseline_daily)),
         paired_net_increments=paired,
-        bootstrap_lower_bounds=lowers,
+        net_excess_lower_bounds=net_lowers,
+        bootstrap_lower_bounds=paired_lowers,
         severe_loss_rate=_mean(tuple(accumulator.severe_values)) if accumulator.severe_values else None,
         baseline_severe_loss_rate=(
             _mean(tuple(accumulator.baseline_severe_values)) if accumulator.baseline_severe_values else None
@@ -665,7 +707,7 @@ def _cost_lowers(
     *,
     strategy: TerminalStrategy,
     bootstrap_block_days: int,
-) -> tuple[float | None, float | None, float | None]:
+) -> tuple[_CostLowerBounds, _CostLowerBounds]:
     values = tuple(
         tuple(candidate_daily[day][index] - baseline_daily[day][index] for day in range(len(candidate_daily)))
         for index in range(3)
@@ -673,6 +715,7 @@ def _cost_lowers(
     result = tuple(
         PairedMovingBlockStatistics(
             values[index],
+            paired_metric=tuple(day[index] for day in candidate_daily),
             plan=PreregisteredBootstrapPlan(
                 "historical_terminal_holdout",
                 20260901,
@@ -680,17 +723,23 @@ def _cost_lowers(
                 bootstrap_block_days,
                 10_000,
             ),
-        ).confidence_lower
+        )
         for index in range(3)
     )
-    return (result[0], result[1], result[2])
+    first, second, stress = result
+    return (
+        (first.paired_metric_confidence_lower, second.paired_metric_confidence_lower, stress.paired_metric_confidence_lower),
+        (first.confidence_lower, second.confidence_lower, stress.confidence_lower),
+    )
 
 
-def _gate_failures(metrics: TerminalHoldoutMetrics, strategy: TerminalStrategy) -> tuple[str, ...]:
+def _gate_failures(
+    metrics: TerminalHoldoutMetrics, strategy: TerminalStrategy, policy: ConstrainedOraclePolicy,
+) -> tuple[str, ...]:
     failures = [
         *_return_gate_failures(metrics),
         *_risk_gate_failures(metrics),
-        *_concentration_gate_failures(metrics),
+        *_concentration_gate_failures(metrics, policy),
     ]
     if (
         strategy == "d25"
@@ -699,6 +748,15 @@ def _gate_failures(metrics: TerminalHoldoutMetrics, strategy: TerminalStrategy) 
     ):
         failures.append("d25_horizon_not_positive")
     return tuple(sorted(set(failures)))
+
+
+def _lower_bound_failures(metrics: TerminalHoldoutMetrics) -> tuple[str, ...]:
+    failures: list[str] = []
+    if any(value is None or value <= 0.0 for value in metrics.net_excess_lower_bounds[:2]):
+        failures.append("net_excess_lower_bound_not_positive")
+    if any(value is None or value <= 0.0 for value in metrics.bootstrap_lower_bounds[:2]):
+        failures.append("bootstrap_lower_bound_not_positive")
+    return tuple(failures)
 
 
 def _return_gate_failures(metrics: TerminalHoldoutMetrics) -> tuple[str, ...]:
@@ -711,8 +769,7 @@ def _return_gate_failures(metrics: TerminalHoldoutMetrics) -> tuple[str, ...]:
         value <= 0.0 for value in metrics.paired_net_increments[:2]
     ):
         failures.append("net_excess_not_positive")
-    if any(value is None or value <= 0.0 for value in metrics.bootstrap_lower_bounds[:2]):
-        failures.append("bootstrap_lower_bound_not_positive")
+    failures.extend(_lower_bound_failures(metrics))
     if metrics.rank_ic is None or metrics.rank_ic <= 0.0:
         failures.append("rank_ic_not_positive")
     if metrics.top_bottom_quintile_spread is None or metrics.top_bottom_quintile_spread <= 0.0:
@@ -747,14 +804,14 @@ def _risk_gate_failures(metrics: TerminalHoldoutMetrics) -> tuple[str, ...]:
     return tuple(failures)
 
 
-def _concentration_gate_failures(metrics: TerminalHoldoutMetrics) -> tuple[str, ...]:
+def _concentration_gate_failures(
+    metrics: TerminalHoldoutMetrics, policy: ConstrainedOraclePolicy,
+) -> tuple[str, ...]:
     failures: list[str] = []
     if metrics.maximum_stock_positive_fraction > 0.10 or metrics.top_five_positive_fraction > 0.30:
         failures.append("stock_concentration")
-    if metrics.maximum_board_fraction > 0.60:
+    if policy == _INDEPENDENT_REVIEW_POLICY and metrics.maximum_board_fraction > 0.60:
         failures.append("board_concentration")
-    if metrics.maximum_industry_count > 2:
-        failures.append("industry_concentration")
     return tuple(failures)
 
 
@@ -767,6 +824,7 @@ def _empty_metrics() -> TerminalHoldoutMetrics:
         mean_net_excess_returns=(0.0, 0.0, 0.0),
         baseline_mean_net_excess_returns=(0.0, 0.0, 0.0),
         paired_net_increments=(0.0, 0.0, 0.0),
+        net_excess_lower_bounds=(None, None, None),
         bootstrap_lower_bounds=(None, None, None),
         severe_loss_rate=None,
         baseline_severe_loss_rate=None,
@@ -824,5 +882,5 @@ __all__ = [
     "TerminalStatus",
     "TerminalStrategy",
     "EvaluateTerminalHoldout",
-    "ValidateTerminalRanking",
+    "ValidateTerminalRow",
 ]

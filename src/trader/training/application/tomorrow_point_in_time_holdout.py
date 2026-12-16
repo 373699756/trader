@@ -29,7 +29,7 @@ class TomorrowPointInTimeHoldoutService:
         return EvaluateTerminalHoldout(
             TerminalHoldoutEvaluation(
                 strategy="tomorrow",
-                research_identity="score_tomorrow_historical_candidate",
+                research_identity=self._parent.research_identity("tomorrow"),
                 parent_hash=self._parent.parent_hash,
                 candidate_hash=self._parent.candidate_hash,
                 rows=self._rows,
