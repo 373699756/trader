@@ -113,8 +113,8 @@ def test_explicit_recovery_after_strategy_publisher_hard_exit(tmp_path):
     ], cwd=project, env={**os.environ, "PYTHONPATH": str(project / "src")}, timeout=45, check=False)
     assert completed.returncode == 79
     assert LoadTomorrowProbabilityModel(tmp_path, "v3", model.target, project_root=project) is None
-    RecoverTomorrowProbabilityModel(tmp_path, "v3")
-    RecoverTomorrowProbabilityModel(tmp_path, "v3")
+    RecoverTomorrowProbabilityModel(tmp_path, "v3", project_root=project)
+    RecoverTomorrowProbabilityModel(tmp_path, "v3", project_root=project)
     loaded = LoadTomorrowProbabilityModel(tmp_path, "v3", model.target, project_root=project)
     assert loaded is not None and loaded.identity == old_identity
     assert (sibling / "model.json").read_bytes() == b"sibling"
@@ -135,7 +135,7 @@ def test_strategy_recovery_rejects_ambiguous_or_invalid_backup_without_replaceme
         backup.rename(tmp_path / "elsewhere")
         backup.symlink_to(tmp_path / "elsewhere", target_is_directory=True)
     with pytest.raises(ValueError):
-        RecoverTomorrowProbabilityModel(tmp_path, "v3")
+        RecoverTomorrowProbabilityModel(tmp_path, "v3", project_root=Path(__file__).resolve().parents[4])
     with pytest.raises(ValueError, match="unresolved previous strategy"):
         PublishTomorrowProbabilityModel(tmp_path, model)
     assert not head.exists() and backup.exists()

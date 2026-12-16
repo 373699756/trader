@@ -11,6 +11,7 @@ from scripts.training.models.model_fingerprints import (
     BuildModelFingerprints, LoadModelEvidence, ProjectLightGBMModel,
 )
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
+from tests.helpers.training.history_training_due import BindDiagnosticRun
 from tests.helpers.training.scripts.training_model_fingerprints import (
     fitted_models as fitted_models, models_by_profile as models_by_profile,
 )
@@ -27,16 +28,19 @@ from trader.training.infra.d25.tree import D25TreeModel
 
 
 def _tree_model(profile, tree):
-    days = tuple(date(2026, 1, 1) + timedelta(days=offset) for offset in range(100))
+    days = tuple(date(2026, 1, 1) + timedelta(days=offset) for offset in range(-250, 100))
     snapshot = CurrentIndustrySnapshotFixture(("600001", "600002"), sectors=(("J66", "银行"), ("I65", "软件")))
     binding = D25ProbabilityBinding(
         PredictionTarget(Strategy.D25, 100), BuildTrainingInputHash("a" * 64, snapshot.content_hash),
         "b" * 64, days[-1], days[-6], "a" * 64, snapshot.content_hash, "c" * 64, snapshot,
+        training_calendar=days, date_settings=20,
     )
     industries = ("",) if profile == "v3" else tuple(sorted(member.reference.industry_id for member in snapshot.members))
     validation = days[-25:-5]
+    fitting = days[-100:-80] + (days[-75:-55] if profile == "v3" else ())
     return D25ProbabilityModel(
-        profile, binding, StandardD25Profile(profile).heads[0].feature_manifest.names, days[:40], days[50:70],
+        profile, BindDiagnosticRun(profile, binding), StandardD25Profile(profile).heads[0].feature_manifest.names,
+        fitting, days[-50:-30],
         ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 40, 20, 0.5, False),
         tuple((industry, D25TreeModel(tree)) for industry in industries),
         D25ProbabilityAssessment(validation, validation, 40, 40, 40, 20, 96, 48, 0.2, 0.25),

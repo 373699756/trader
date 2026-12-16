@@ -35,7 +35,7 @@ from trader.training.infra.model_bundles.profile_publication import ProfilePubli
 from trader.training.infra.tcn.settings import TCN_NETWORK_CONTRACT
 from trader.training.infra.tcn.tensors import DecodeTcnNetwork
 from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings, TomorrowAlgorithm, TomorrowFitSettings
-from trader.training.infra.tomorrow.dates import PRODUCTION_CALIBRATION_DAYS, TomorrowEarlyStoppingDays, TomorrowWindows
+from trader.training.infra.tomorrow.dates import TomorrowDateWindows, TomorrowEarlyStoppingDays, TomorrowWindows
 from trader.training.infra.tomorrow.tree import TomorrowTreeScores
 from trader.training.infra.tomorrow.v1.model import LogisticTomorrowModel, TomorrowLogisticScores
 from trader.training.infra.tomorrow.v2.model import LoadTomorrowClassifier
@@ -50,7 +50,7 @@ _MAX_METADATA_BYTES = 1024 * 1024
 _METADATA_FIELDS = (
     "profile", "algorithm", "target", "features", "history_snapshot_hash", "training_contract_hash",
     "fitting_dates", "early_stopping_dates", "calibration_dates", "diagnostic", "fit_settings_hash",
-    "source_cutoff", "trained_at", "calibration_evidence",
+    "source_cutoff", "trained_at", "calibration_evidence", "training_calendar",
 )
 _MODEL_FIELDS = ("logistic", "lightgbm", "tcn", "calibration")
 
@@ -67,10 +67,11 @@ class TomorrowTrainingContract:
     profile: ScoringProfileId
     fit_settings_hash: str
     training_contract_hash: str
+    windows: TomorrowDateWindows
 
     @classmethod
     def from_settings(cls, settings: TomorrowFitSettings) -> TomorrowTrainingContract:
-        return cls(settings.profile, settings.fitting_identity, settings.identity)
+        return cls(settings.profile, settings.fitting_identity, settings.identity, TomorrowWindows(settings))
 
     def check(self, metadata: dict[str, object]) -> None:
         if self.fit_settings_hash != metadata["fit_settings_hash"] or self.training_contract_hash != metadata["training_contract_hash"]:
@@ -96,30 +97,34 @@ class TomorrowProbabilityModel:
     fit_settings_hash: str = field(kw_only=True)
     early_stopping_dates: tuple[date, ...] = field(kw_only=True)
     diagnostic: TomorrowDiagnosticAssessment = field(kw_only=True)
+    windows: TomorrowDateWindows = field(kw_only=True)
+    training_calendar: tuple[date, ...] = field(kw_only=True)
     source_cutoff: date = field(kw_only=True)
     trained_at: datetime = field(kw_only=True)
 
     def __post_init__(self) -> None:
-        ordered = self.fitting_dates + self.early_stopping_dates + self.calibration_dates
         if (
             self.target.strategy is not Strategy.TOMORROW
             or not _valid_hash(self.history_snapshot_hash) or not _valid_hash(self.training_contract_hash)
             or not _valid_hash(self.fit_settings_hash)
-            or not self.fitting_dates or not self.calibration_dates
-            or ordered != tuple(sorted(set(ordered)))
-            or len(self.fitting_dates) != len(self.diagnostic.fitting_dates)
-            or len(self.calibration_dates) != PRODUCTION_CALIBRATION_DAYS
-            or self.diagnostic.assessment_dates[-1] != self.calibration_dates[-1]
             or len(self.early_stopping_dates) != TomorrowEarlyStoppingDays(self.profile)
             or len(self.early_stopping_dates) != len(self.diagnostic.early_stopping_dates)
             or not _seat_counts_match_profile(self.profile, self.diagnostic)
-            or self.source_cutoff <= self.calibration_dates[-1] or self.trained_at.utcoffset() is None
             or (self.logistic is not None) != (self.profile == "v1")
             or (self.lightgbm is not None) != (self.profile in {"v2", "v3"})
             or (self.tcn is not None) != (self.profile == "v5")
             or self.lightgbm == ""
         ):
             raise ValueError("tomorrow_probability_artifact_invalid")
+        self.windows.check_dates(
+            self.training_calendar,
+            self.source_cutoff,
+            self.fitting_dates,
+            self.early_stopping_dates,
+            self.calibration_dates,
+            self.diagnostic,
+        )
+        _quality(self.trained_at, self.source_cutoff, self.calibration_dates, self.calibration_evidence, self.diagnostic)
 
     @property
     def algorithm(self) -> str:
@@ -198,6 +203,7 @@ def _document(model: TomorrowProbabilityModel) -> dict[str, object]:
         "history_snapshot_hash": model.history_snapshot_hash,
         "trained_at": model.trained_at.isoformat(),
         "source_cutoff": model.source_cutoff.isoformat(),
+        "training_calendar": tuple(day.isoformat() for day in model.training_calendar),
         "calibration_evidence": EncodeProbabilityCalibration(model.calibration_evidence),
         "training_contract_hash": model.training_contract_hash,
         "fit_settings_hash": model.fit_settings_hash,
@@ -262,9 +268,20 @@ def LoadTomorrowProbabilityModel(
         return None
     model_text, metadata_text = pair
     assert model_text is not None
+    return _decode_model(model_text, metadata_text, profile, project_root, target)
+
+
+def _decode_model(
+    model_text: bytes,
+    metadata_text: bytes,
+    profile: ScoringProfileId,
+    project_root: Path,
+    target: PredictionTarget | None,
+) -> LoadedTomorrowProbabilityModel | None:
+    """Validate one captured generation without reacquiring the publication lock."""
     metadata, identity, published_target, diagnostic = _parse_metadata(metadata_text, profile)
     source = _verified_document(model_text, metadata, identity)
-    if target != published_target:
+    if target is not None and target != published_target:
         return None
     settings = LoadTomorrowFitSettings(project_root, profile)
     contract = TomorrowTrainingContract.from_settings(settings)
@@ -282,7 +299,7 @@ def LoadTomorrowProbabilityModel(
     ):
         raise ValueError("tomorrow_probability_artifact_invalid")
     model = TomorrowProbabilityModel(
-        profile, target, snapshot, training_identity, _dates(source["fitting_dates"]), _dates(source["calibration_dates"]),
+        profile, published_target, snapshot, training_identity, _dates(source["fitting_dates"]), _dates(source["calibration_dates"]),
         evidence,
         logistic=None if linear is None else LogisticTomorrowModel(
             _number(linear["intercept"]), _numbers(linear["weights"]), _numbers(linear["means"]), _numbers(linear["scales"]),
@@ -291,15 +308,9 @@ def LoadTomorrowProbabilityModel(
         tcn=None if source["tcn"] is None else _decode_tcn(source["tcn"]),
         fit_settings_hash=contract.fit_settings_hash,
         early_stopping_dates=_dates(source["early_stopping_dates"]), diagnostic=diagnostic,
+        windows=contract.windows, training_calendar=_dates(source["training_calendar"]),
         trained_at=_trained_at(source["trained_at"]), source_cutoff=_source_cutoff(source["source_cutoff"]),
     )
-    windows = TomorrowWindows(settings)
-    if (
-        len(model.fitting_dates) != windows.fitting
-        or len(model.diagnostic.calibration_dates) != windows.calibration
-        or len(model.diagnostic.assessment_dates) != windows.assessment
-    ):
-        raise ValueError("tomorrow_probability_artifact_date_windows_invalid")
     return LoadedTomorrowProbabilityModel(
         identity, model, None if tree is None else _load_tree(tree, profile),
         None if model.tcn is None else LoadTomorrowNetwork(model.tcn),
@@ -316,11 +327,16 @@ def _verified_document(model_text: bytes, metadata: dict[str, object], identity:
     return source
 
 
-def RecoverTomorrowProbabilityModel(model_root: Path, profile: ScoringProfileId) -> None:
+def RecoverTomorrowProbabilityModel(model_root: Path, profile: ScoringProfileId, *, project_root: Path) -> None:
+    """Restore only a fully decodable prior model, retaining its original prediction target."""
     def validate(directory: Path) -> None:
-        encoded = ReadRegularFile(directory / "metadata.json", maximum_bytes=_MAX_METADATA_BYTES)
-        metadata, identity, _, _ = _parse_metadata(encoded, profile)
-        _verified_document(ReadRegularFile(directory / "model.json", maximum_bytes=_MAX_MODEL_BYTES), metadata, identity)
+        _decode_model(
+            ReadRegularFile(directory / "model.json", maximum_bytes=_MAX_MODEL_BYTES),
+            ReadRegularFile(directory / "metadata.json", maximum_bytes=_MAX_METADATA_BYTES),
+            profile,
+            project_root,
+            None,
+        )
 
     RecoverStrategyPublication(model_root / profile, Strategy.TOMORROW, validate)
 
@@ -338,13 +354,19 @@ def ReadTomorrowPublicationIdentity(
     contract.check(metadata)
     snapshot = metadata["history_snapshot_hash"]
     dates = _dates(metadata["calibration_dates"])
-    if (
-        not isinstance(snapshot, str) or not _valid_hash(snapshot)
-        or len(dates) != PRODUCTION_CALIBRATION_DAYS or dates != tuple(sorted(set(dates)))
-    ):
+    if not isinstance(snapshot, str) or not _valid_hash(snapshot):
         raise ValueError("tomorrow_probability_artifact_invalid")
+    source_cutoff = _source_cutoff(metadata["source_cutoff"])
+    contract.windows.check_dates(
+        _dates(metadata["training_calendar"]),
+        source_cutoff,
+        _dates(metadata["fitting_dates"]),
+        _dates(metadata["early_stopping_dates"]),
+        dates,
+        diagnostic,
+    )
     quality = _quality(
-        _trained_at(metadata["trained_at"]), _source_cutoff(metadata["source_cutoff"]), dates,
+        _trained_at(metadata["trained_at"]), source_cutoff, dates,
         DecodeProbabilityCalibration(metadata["calibration_evidence"]), diagnostic,
     )
     return _publication_identity(profile, identity, snapshot, quality)

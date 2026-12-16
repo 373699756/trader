@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from tests.helpers.shared.configuration import RuntimeSettingsFixture, SQLitePolicyFixture
-from tests.helpers.training.history_training_due import HistoryTrainingExpectationFixture
+from tests.helpers.training.history_training_due import BindDiagnosticRun, HistoryTrainingExpectationFixture
 from tests.helpers.training.profiles.v3.profile import D25_TARGET, TreeModelFixture, _publish_profile
 from trader.infra.regular_file import ReadRegularFile
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
@@ -144,7 +144,7 @@ def test_production_observation_tracks_probability_changes_and_absence_without_r
     assert updated.loaded == initial.loaded and updated.disk != initial.disk and updated.restart_required
     assert updated.disk == LoadD25ScoringProfile(tmp_path, "v3", target).publications[0]
     other_target = PredictionTarget(Strategy.D25, 200)
-    publish(replace(initial_model, binding=replace(initial_model.binding, target=other_target)))
+    publish(replace(initial_model, binding=BindDiagnosticRun("v3", replace(initial_model.binding, target=other_target))))
     state.observe_publication(lambda: False)
     mismatch = next(item for item in state.status() if item.owned and item.strategy is Strategy.D25)
     assert mismatch.disk is None and mismatch.loaded == initial.loaded and mismatch.restart_required

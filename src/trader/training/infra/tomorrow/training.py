@@ -245,7 +245,7 @@ def TrainTomorrowProbability(
         reporter.stage("training_preparation", "started")
         target = prediction_targets.for_profile(profile, Strategy.TOMORROW)
         try:
-            RecoverTomorrowProbabilityModel(model_root, profile)
+            RecoverTomorrowProbabilityModel(model_root, profile, project_root=project_root)
         except (OSError, RuntimeError, ValueError) as exc:
             results[profile] = TomorrowProbabilityProfileResult(target, profile, _training_failure(history.snapshot_hash, exc))
             reporter.fail()
@@ -254,7 +254,11 @@ def TrainTomorrowProbability(
             current = LoadTomorrowProbabilityModel(model_root, profile, target, project_root=project_root)
         except (OSError, RuntimeError, ValueError):
             current = None
-        if current is not None and current.model.history_snapshot_hash == history.snapshot_hash:
+        if (
+            current is not None and current.model.history_snapshot_hash == history.snapshot_hash
+            and current.model.source_cutoff == history.source_cutoff
+            and current.model.training_calendar == history.open_dates[-len(current.model.training_calendar):]
+        ):
             result = TomorrowProbabilityTrainingResult(
                 history.snapshot_hash, current.identity, current.model.algorithm, diagnostic=current.model.diagnostic,
                 fitting_dates=current.model.fitting_dates, early_stopping_dates=current.model.early_stopping_dates,
@@ -374,8 +378,10 @@ def _training_failure(snapshot_hash: str, exc: Exception) -> TomorrowProbability
     detail = str(exc)
     if detail.startswith("training_memory_request_exceeds_budget:"):
         reason = "tomorrow_probability_memory_budget_insufficient"
+    elif isinstance(exc, ValueError) and (detail.startswith("tomorrow_") or detail == "invalid_probability_model_quality"):
+        reason = detail
     else:
-        reason = detail if isinstance(exc, ValueError) and detail.startswith("tomorrow_") else type(exc).__name__
+        reason = type(exc).__name__
     return replace(_failed(snapshot_hash, reason), window_shortfall=exc.shortfall if isinstance(exc, _IncompleteWindowError) else None)
 
 
@@ -692,15 +698,11 @@ def _require_window(samples: _Samples, start: int, end: int, partition: Tomorrow
 
 
 def _partitions(samples: _Samples, dates: TomorrowDateWindows, calibration_end: int, calibration_days: int) -> _FitPartitions:
-    calibration_begin = calibration_end - calibration_days
-    early_end = calibration_begin - dates.embargo
-    early_begin = early_end - dates.early
-    fitting_end = early_begin - (dates.embargo if dates.early else 0)
-    fitting_begin = fitting_end - dates.fitting
+    fitting, early, calibration = dates.partitions(calibration_end, calibration_days)
     return _FitPartitions(
-        _require_window(samples, fitting_begin, fitting_end, "fitting", "tomorrow_insufficient_training_dates"),
-        _require_window(samples, early_begin, early_end, "early_stopping", "tomorrow_early_stopping_dates_incomplete"),
-        _require_window(samples, calibration_begin, calibration_end, "calibration", "tomorrow_calibration_dates_incomplete"),
+        _require_window(samples, *fitting, "fitting", "tomorrow_insufficient_training_dates"),
+        _require_window(samples, *early, "early_stopping", "tomorrow_early_stopping_dates_incomplete"),
+        _require_window(samples, *calibration, "calibration", "tomorrow_calibration_dates_incomplete"),
     )
 
 
@@ -781,6 +783,7 @@ def _train(
         calibration, fitted.logistic, fitted.tree, fitted.tcn,
         fit_settings_hash=request.settings.fitting_identity,
         early_stopping_dates=early_dates, diagnostic=diagnostic,
+        windows=dates, training_calendar=(*signal_dates[-(dates.fitting + dates.reserve):], request.source_cutoff),
         source_cutoff=request.source_cutoff, trained_at=request.clock(),
     )
     check()

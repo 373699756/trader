@@ -12,6 +12,7 @@ from types import MappingProxyType
 import numpy as np
 
 from trader.download.domain.current_industry import CurrentIndustrySnapshot
+from trader.infra.serialization.canonical import ContentHash
 from trader.infra.serialization.fields import IsSha256Text
 from trader.recommendation.application.ports.loaded_profile import (
     HeadRuntime, LoadedScoringProfile, ModelInput, ModelPrediction, ProfileEvidence,
@@ -25,7 +26,9 @@ from trader.training.domain.d25_assessment import D25ProbabilityAssessment, D25P
 from trader.training.domain.model_publication import D25_PROBABILITY_TARGET_MISMATCH, ModelPublicationIdentity
 from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.probability_calibration import ProbabilityCalibration
+from trader.training.domain.profile_training import BuildProfileDiagnosticPlan, ProfileTrainingRunId
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
+from trader.training.domain.v1.learned_rank import LEARNED_RANK_CONTRACT, BuildLearnedRankDateSplit, V1TrainingSettings
 from trader.training.infra.d25.model_fields import ParseD25ModelNumber, ParseD25ModelFields
 from trader.training.infra.d25.calibration import CalibratedD25Probabilities
 from trader.training.infra.d25.contracts import StandardD25Profile
@@ -40,6 +43,7 @@ from trader.training.infra.d25.v3.probability import DecodeD25Ranker, LoadD25Ran
 from trader.training.infra.d25.v5.probability import ALGORITHM as V5_ALGORITHM
 from trader.training.infra.d25.v5.probability import D25TcnModel, DecodeD25Tcn, EncodeD25Tcn, LoadD25TcnScorer
 from trader.training.infra.implementation_identity import LaneTrainingImplementationIdentity
+from trader.training.infra.learned_rank_settings import ParseV1TrainingSettings
 from trader.training.infra.model_bundles.profile_publication import (
     ProfilePublicationLock, PublishStrategyModelFiles, RecoverStrategyPublication,
 )
@@ -52,6 +56,7 @@ _KEYS = {
     "profile", "algorithm", "target", "features", "input_hash", "training_contract_hash", "training_run_hash",
     "source_cutoff", "label_cutoff", "price_snapshot_hash", "industry_content_hash", "industry_snapshot",
     "implementation_hash", "fitting_dates", "calibration_dates", "calibration", "assessment", "trained_at",
+    "training_calendar", "date_settings",
 }
 
 D25Model = D25TreeModel | D25LogisticModel | D25TcnModel
@@ -77,6 +82,8 @@ class D25ProbabilityBinding:
     training_run_hash: str
     # A refreshed publication with identical groupings keeps its semantic input identity.
     industry_snapshot: CurrentIndustrySnapshot = field(compare=False)
+    training_calendar: tuple[date, ...] = field(kw_only=True)
+    date_settings: V1TrainingSettings | int = field(kw_only=True)
 
     def __post_init__(self) -> None:
         if (
@@ -85,8 +92,52 @@ class D25ProbabilityBinding:
             or self.industry_snapshot.content_hash != self.industry_content_hash
             or BuildTrainingInputHash(self.price_snapshot_hash, self.industry_content_hash) != self.input_hash
             or (self.source_cutoff - self.label_cutoff).days < 5
+            or not self.training_calendar or self.training_calendar[-1] != self.source_cutoff
         ):
             raise ValueError("d25_probability_identity_invalid")
+
+    def check_dates(
+        self,
+        profile: ScoringProfileId,
+        fitting: tuple[date, ...],
+        calibration: tuple[date, ...],
+        validation: tuple[date, ...],
+    ) -> None:
+        """Replay the fitted lane's split on the pinned trading calendar, including the T+5 tail."""
+        settings = self.date_settings
+        if profile == "v1":
+            if not isinstance(settings, V1TrainingSettings) or (
+                ContentHash((LEARNED_RANK_CONTRACT, settings)) != self.training_contract_hash
+            ):
+                raise ValueError("d25_probability_artifact_contract_mismatch")
+            split = BuildLearnedRankDateSplit(self.training_calendar, settings, maturity_sessions=5)
+            expected = split.fitting, split.calibration, split.validation
+        else:
+            if type(settings) is not int:
+                raise ValueError("d25_probability_artifact_contract_mismatch")
+            lane = StandardD25Profile(profile)
+            diagnostic = BuildProfileDiagnosticPlan(
+                self.training_calendar,
+                source_cutoff=self.source_cutoff,
+                fit_sessions=settings,
+                history_sessions=lane.history_sessions,
+                algorithm=lane.algorithm,
+            )
+            if self.training_run_hash != ProfileTrainingRunId(
+                profile,
+                self.input_hash,
+                self.target,
+                diagnostic,
+                self.training_contract_hash,
+            ):
+                raise ValueError("d25_probability_training_run_mismatch")
+            expected = (
+                diagnostic.fitting_dates + diagnostic.early_stopping_dates,
+                diagnostic.calibration_dates,
+                diagnostic.validation_dates,
+            )
+        if (fitting, calibration, validation) != expected or validation[-1] != self.label_cutoff:
+            raise ValueError("d25_probability_evidence_dates_invalid")
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,6 +227,11 @@ def PublishD25Probability(model_root: Path, model: D25ProbabilityModel) -> str:
         "industry_content_hash": binding.industry_content_hash,
         "industry_snapshot": ProjectTrainingIndustrySnapshot(binding.industry_snapshot),
         "implementation_hash": LaneTrainingImplementationIdentity(Strategy.D25, model.profile),
+        "training_calendar": binding.training_calendar,
+        "date_settings": (
+            asdict(binding.date_settings) if isinstance(binding.date_settings, V1TrainingSettings)
+            else {"fit_dates": binding.date_settings}
+        ),
         "fitting_dates": tuple(day.isoformat() for day in model.fitting_dates),
         "calibration_dates": tuple(day.isoformat() for day in model.calibration_dates),
         "calibration": EncodeProbabilityCalibration(model.calibration),
@@ -299,6 +355,15 @@ def _text(document: Mapping[str, object], name: str) -> str:
     return value
 
 
+def _date_settings(profile: ScoringProfileId, value: object) -> V1TrainingSettings | int:
+    if profile == "v1" and isinstance(value, dict):
+        return ParseV1TrainingSettings(value)
+    fit_dates = ParseD25ModelFields(value, {"fit_dates"})["fit_dates"]
+    if type(fit_dates) is not int or fit_dates < 1:
+        raise ValueError("d25_probability_evidence_dates_invalid")
+    return fit_dates
+
+
 def _decode(
     documents: D25ModelDocuments, profile: ScoringProfileId, target: PredictionTarget | None,
 ) -> tuple[D25ProbabilityBinding, ModelPublicationIdentity, D25ProbabilityModel | None]:
@@ -320,6 +385,8 @@ def _decode(
         date.fromisoformat(_text(doc, "source_cutoff")), date.fromisoformat(_text(doc, "label_cutoff")),
         _text(doc, "price_snapshot_hash"), _text(doc, "industry_content_hash"), _text(doc, "training_run_hash"),
         ParseTrainingIndustrySnapshot(doc["industry_snapshot"]),
+        training_calendar=_dates(doc["training_calendar"]),
+        date_settings=_date_settings(profile, doc["date_settings"]),
     )
     if target is not None and target != binding.target:
         raise D25ProbabilityModelInvalidError(D25_PROBABILITY_TARGET_MISMATCH)
@@ -327,12 +394,8 @@ def _decode(
     coefficients = DecodeProbabilityCalibration(doc["calibration"])
     trained_at = datetime.fromisoformat(_text(doc, "trained_at"))
     assessment = _assessment(doc["assessment"])
-    if (
-        trained_at.utcoffset() != timedelta(hours=8)
-        or (calibration[0] - fitting[-1]).days <= 5
-        or (assessment.validation_dates[0] - calibration[-1]).days <= 5
-        or assessment.validation_dates[-1] != binding.label_cutoff
-    ):
+    binding.check_dates(profile, fitting, calibration, assessment.validation_dates)
+    if trained_at.utcoffset() != timedelta(hours=8):
         raise ValueError("d25_probability_evidence_dates_invalid")
     quality = ModelQuality(
         trained_at, binding.source_cutoff, binding.label_cutoff,

@@ -392,6 +392,8 @@ def test_tomorrow_reuse_precedes_backup_check_but_admission_follows_it(
     history = Mock(open_dates=dates, source_cutoff=dates[-1], universe_count=6, snapshot_hash="a" * 64)
     current = Mock(identity="c" * 64)
     current.model.history_snapshot_hash = history.snapshot_hash
+    current.model.source_cutoff = history.source_cutoff
+    current.model.training_calendar = dates
     monkeypatch.setattr("trader.training.infra.tomorrow.training.LoadTomorrowProbabilityModel", lambda *a, **kw: current)
 
     def run() -> TomorrowProbabilityTrainingResult:

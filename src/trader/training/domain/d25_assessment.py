@@ -39,6 +39,12 @@ class D25ProbabilityAssessment:
                 score is not None and (isinstance(score, bool) or not math.isfinite(score) or not 0 <= score <= 1)
             ):
                 raise ValueError("d25_probability_assessment_metric_invalid")
+        if self.baseline_brier is not None:
+            prevalence = self.training_positive_rows / self.training_rows
+            positives = self.positive_rows / self.scored_rows
+            expected = positives * (1 - prevalence) ** 2 + (1 - positives) * prevalence ** 2
+            if not math.isclose(self.baseline_brier, expected, rel_tol=0.0, abs_tol=1e-12):
+                raise ValueError("baseline_training_constant_brier_invalid")
 
     @property
     def unavailable_reason(self) -> str | None:

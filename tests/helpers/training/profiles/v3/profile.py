@@ -9,6 +9,7 @@ import lightgbm as lgb
 import numpy as np
 
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
+from tests.helpers.training.history_training_due import BindDiagnosticRun
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.d25_assessment import D25ProbabilityAssessment
@@ -35,14 +36,16 @@ def TreeModelFixture(profile: TrainedProfileContract) -> D25ProbabilityModel:
         num_boost_round=2,
     )
     snapshot = CurrentIndustrySnapshotFixture(("600001",))
-    days = tuple(date(2026, 5, 1) + timedelta(days=offset) for offset in range(100))
+    days = tuple(date(2026, 5, 1) + timedelta(days=offset) for offset in range(-250, 100))
     validation = days[-25:-5]
     binding = D25ProbabilityBinding(
         D25_TARGET, BuildTrainingInputHash("a" * 64, snapshot.content_hash), "9" * 64,
         days[-1], validation[-1], "a" * 64, snapshot.content_hash, "c" * 64, snapshot,
+        training_calendar=days, date_settings=20,
     )
+    fitting = days[-100:-80] + (days[-75:-55] if rank else ())
     return D25ProbabilityModel(
-        profile.profile_id, binding, features, days[:40], days[50:70],
+        profile.profile_id, BindDiagnosticRun(profile.profile_id, binding), features, fitting, days[-50:-30],
         ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 40, 20, 0.5, False),
         (("" if rank else snapshot.members[0].reference.industry_id, D25TreeModel(tree.model_to_string())),),
         D25ProbabilityAssessment(validation, validation, 40, 40, 40, 20, 12, 6, 0.2, 0.25),

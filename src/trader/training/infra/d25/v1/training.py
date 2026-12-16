@@ -96,6 +96,11 @@ def _operation_boundary() -> Iterator[None]:
             "learned_rank_training_rows_insufficient",
             "d25_probability_training_rows_insufficient",
             "d25_probability_v1_dates_incomplete",
+            "d25_probability_dates_invalid",
+            "d25_probability_evidence_dates_invalid",
+            "d25_probability_assessment_metric_invalid",
+            "invalid_probability_model_quality",
+            "baseline_training_constant_brier_invalid",
             "d25_probability_calibration_labels_insufficient",
             "d25_probability_unresolved_profile_backup",
             "d25_probability_unresolved_strategy_backup",
@@ -125,6 +130,7 @@ class _LearnedRankInspection:
             source_cutoff=source.source_cutoff, label_cutoff=split.label_cutoff,
             price_snapshot_hash=source.snapshot_hash, industry_content_hash=source.industry_snapshot.content_hash,
             training_run_hash=source.identity_hash, industry_snapshot=source.industry_snapshot,
+            training_calendar=source.calendar, date_settings=self.settings,
         )
 
     def read_probability(self, split: LearnedRankDateSplit) -> D25ProbabilityReceipt | None:

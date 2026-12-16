@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import math
 from datetime import date, datetime
 from pathlib import Path
 from typing import cast
@@ -193,11 +192,6 @@ def _assessment(row: _Row) -> D25ProbabilityAssessment:
         or _optional_number(row["labeled_row_coverage"]) != coverage or _number(row["training_prevalence"]) != prevalence
     ):
         raise ValueError("baseline_training_d25_coverage_invalid")
-    if evidence.baseline_brier is not None:
-        positives = evidence.positive_rows / evidence.scored_rows
-        expected = positives * (1 - prevalence) ** 2 + (1 - positives) * prevalence ** 2
-        if not math.isclose(evidence.baseline_brier, expected, abs_tol=1e-12):
-            raise ValueError("baseline_training_constant_brier_invalid")
     return evidence
 
 

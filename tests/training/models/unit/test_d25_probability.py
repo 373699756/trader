@@ -11,16 +11,18 @@ import pytest
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.training.configuration import TcnFittingParametersFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
+from tests.helpers.training.history_training_due import BindDiagnosticRun
 from tests.helpers.training.profiles.v1.learned_rank_training import _History
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
+from trader.infra.serialization.canonical import ContentHash
 from trader.recommendation.application.ports.loaded_profile import ModelInput
 from trader.recommendation.domain.market.v5.features import ModelPriceVolumeSequence
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import D25_MODEL_IDS, ScoringProfileId
 from trader.training.domain.production_diagnostic_dates import BuildProductionDiagnosticDatePlan
-from trader.training.domain.v1.learned_rank import BuildLearnedRankDateSplit, V1TrainingSettings
+from trader.training.domain.v1.learned_rank import LEARNED_RANK_CONTRACT, BuildLearnedRankDateSplit, V1TrainingSettings
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
 from trader.training.infra.d25.calibration import (
     AssessD25Probabilities, CalibrateD25Probability, CalibratedD25Probabilities, D25ProbabilityCalibrationError,
@@ -52,11 +54,12 @@ from trader.training.infra.sample_index import SQLiteTrainingSampleIndex, Traini
 
 _TARGET = PredictionTarget(Strategy.D25, 100)
 _OTHER = PredictionTarget(Strategy.D25, 150)
-_CALENDAR = tuple(date(2024, 1, 1) + timedelta(days=index) for index in range(320))
+_CALENDAR = tuple(date(2024, 1, 1) + timedelta(days=index) for index in range(-20, 320))
 _INDUSTRY = CurrentIndustrySnapshotFixture(tuple(f"{600000 + index:06d}" for index in range(16)))
 _BINDING = D25ProbabilityBinding(
     _TARGET, BuildTrainingInputHash("a" * 64, _INDUSTRY.content_hash), "b" * 64,
     _CALENDAR[-1], _CALENDAR[-6], "a" * 64, _INDUSTRY.content_hash, "c" * 64, _INDUSTRY,
+    training_calendar=_CALENDAR, date_settings=10,
 )
 _SETTINGS = V1TrainingSettings(30, 5, 5, 5, 5, 100, 0.001)
 
@@ -200,7 +203,9 @@ def test_v1_logistic_uses_mature_close_labels_and_reloads(
 ) -> None:
     settings = _SETTINGS
     model_root = tmp_path / "models"
-    binding = _BINDING
+    binding = replace(
+        _BINDING, date_settings=settings, training_contract_hash=ContentHash((LEARNED_RANK_CONTRACT, settings)),
+    )
     split = BuildLearnedRankDateSplit(_CALENDAR, settings, maturity_sessions=5)
     with closing(LearnedRankSampleIndex(
         tmp_path / "samples.sqlite3", sample_settings=TrainingSampleSettingsFixture(), sqlite_policy=SQLitePolicyFixture(),
@@ -331,7 +336,7 @@ def test_d25_models_fit_publish_recover_and_score_only_the_target_event(
         "v3": LightGBMFittingParameters(None, 0.1, 3, 7, 2, 8, 3, 63, 16, 7),
         "v5": TcnFittingParametersFixture(minimum_industry_training_rows=10, epochs=10),
     }[profile_id]
-    request = D25EventFitRequest(profile_id, contract, split, parameters, 1, _BINDING)
+    request = D25EventFitRequest(profile_id, contract, split, parameters, 1, BindDiagnosticRun(profile_id, _BINDING))
     if profile_id == "v5":
         pytest.importorskip("torch")
     from trader.training.infra.tcn.network import PreserveTcnRuntime

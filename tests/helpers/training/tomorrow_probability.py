@@ -39,6 +39,7 @@ def TomorrowV3ModelFixture(project_root: Path) -> TomorrowProbabilityModel:
         "v3", PredictionTarget(Strategy.TOMORROW, 500), "a" * 64, settings.identity,
         days[production_fit_end - windows.fitting:production_fit_end], days[-PRODUCTION_CALIBRATION_DAYS:],
         calibration, None, tree.model_to_string(),
+        windows=windows, training_calendar=(*days, days[-1] + timedelta(days=1)),
         source_cutoff=days[-1] + timedelta(days=1), trained_at=datetime(2026, 1, 1, tzinfo=timezone(timedelta(hours=8))),
         fit_settings_hash=settings.fitting_identity,
         early_stopping_dates=days[production_early_end - windows.early:production_early_end],

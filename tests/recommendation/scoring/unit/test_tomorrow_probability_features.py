@@ -41,6 +41,7 @@ from trader.training.domain.probability_calibration import ProbabilityCalibratio
 from trader.training.domain.tomorrow_probability import TomorrowDiagnosticAssessment
 from trader.training.infra.tcn.settings import TcnArchitecture
 from trader.training.infra.tcn.tensors import TcnTensor, TensorShapes
+from trader.training.infra.tomorrow.dates import TomorrowDateWindows
 from trader.training.infra.tomorrow.probability_model import LoadedTomorrowProbabilityModel, TomorrowProbabilityModel
 from trader.training.infra.tomorrow.training import _collect_samples
 from trader.training.infra.tomorrow.v5.model import LoadTomorrowNetwork, TomorrowTcnModel
@@ -153,7 +154,8 @@ def test_v5_tomorrow_standardizes_the_same_row_as_training(application_feature_f
     tcn = TomorrowTcnModel(means, (0.5,) * len(means), 0., tensors, architecture)
     calibration = ProbabilityCalibration("fitted", 1., 0., 1., 2, 1, 0.5, False)
     model = TomorrowProbabilityModel(
-        "v5", target, "a" * 64, "b" * 64, days[20:30], days[40:60], calibration, None, None, tcn,
+        "v5", target, "a" * 64, "b" * 64, days[25:35], days[40:60], calibration, None, None, tcn,
+        windows=TomorrowDateWindows(10), training_calendar=days[:61],
         fit_settings_hash="c" * 64, early_stopping_dates=(), source_cutoff=days[60], trained_at=EVALUATED_AT,
         diagnostic=TomorrowDiagnosticAssessment(
             "d" * 64, days[:10], (), days[15:35], days[40:60], 2, 1, 0.25, 1, 2, 0, calibration, 0.25,

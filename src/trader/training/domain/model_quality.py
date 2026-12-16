@@ -3,8 +3,11 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 from math import isfinite
+from zoneinfo import ZoneInfo
 
 from trader.training.domain.probability_calibration import ProbabilityCalibration
+
+_SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,8 +28,15 @@ class ModelQuality:
     unsettled: int | None = None
 
     def __post_init__(self) -> None:
+        if self.trained_at.utcoffset() is None:
+            raise ValueError("invalid_probability_model_quality")
+        try:
+            training_date = self.trained_at.astimezone(_SHANGHAI).date()
+        except OverflowError as exc:
+            raise ValueError("invalid_probability_model_quality") from exc
         if (
-            self.trained_at.utcoffset() is None or self.label_cutoff > self.source_cutoff
+            training_date < self.source_cutoff
+            or self.label_cutoff > self.source_cutoff
             or not self.validation_start <= self.validation_end <= self.source_cutoff
             or type(self.scored_rows) is not int or self.scored_rows < 0
             or type(self.coverage_complete) is not bool

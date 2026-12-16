@@ -109,14 +109,26 @@ def BuildProfileTrainingPlan(source: ProfileTrainingSource) -> ProfileTrainingPl
         )
         for head in source.heads
     )
-    run_id = CanonicalDigest((
+    head, = heads
+    run_id = ProfileTrainingRunId(
         source.profile_id,
         source.training_input_hash,
-        source.target.identity,
-        split.content_hash,
-        tuple((head.strategy.value, head.training_contract_hash) for head in heads),
-    ))
+        source.target,
+        split,
+        head.training_contract_hash,
+    )
     return ProfileTrainingPlan(source, split, heads, run_id)
+
+
+def ProfileTrainingRunId(
+    profile: ScoringProfileId,
+    input_hash: str,
+    target: PredictionTarget,
+    split: ProductionDiagnosticDatePlan,
+    contract_hash: str,
+) -> str:
+    """Bind the single D25 event model to its planned dates for training and readback."""
+    return CanonicalDigest((profile, input_hash, target.identity, split.content_hash, ((target.strategy.value, contract_hash),)))
 
 
 def ProfileTrainingDateRequirements(plan: ProfileTrainingPlan) -> tuple[TrainingDateRequirement, ...]:
@@ -138,5 +150,6 @@ __all__ = [
     "ProfileTrainingHead",
     "ProfileTrainingPlan",
     "ProfileTrainingSource",
+    "ProfileTrainingRunId",
     "ProfileTrainingDateRequirements",
 ]

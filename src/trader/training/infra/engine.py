@@ -576,6 +576,7 @@ def _probability_binding(
         source_cutoff=snapshot.source_cutoff, label_cutoff=head.label_cutoff,
         price_snapshot_hash=snapshot.snapshot_hash, industry_content_hash=snapshot.industry_snapshot.content_hash,
         training_run_hash=plan.run_id, industry_snapshot=snapshot.industry_snapshot,
+        training_calendar=plan.source.calendar, date_settings=plan.source.fit_sessions,
     )
 
 
@@ -669,6 +670,8 @@ def _reason(exc: BaseException) -> str:
         "production_diagnostic_calendar_insufficient",
         "production_diagnostic_calendar_or_settings_invalid",
         "production_diagnostic_date_plan_invalid",
+        "invalid_probability_model_quality",
+        "baseline_training_constant_brier_invalid",
     }:
         return value
     return (
