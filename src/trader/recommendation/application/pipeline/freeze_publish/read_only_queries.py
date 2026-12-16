@@ -21,7 +21,7 @@ from trader.recommendation.application.pipeline.freeze_publish.snapshot_publishe
     UnifiedFreezeSnapshot,
 )
 from trader.recommendation.application.ports.clock import ClockPort
-from trader.recommendation.application.ports.freeze_records import FreezeRecordError
+from trader.recommendation.application.ports.freeze_records import FreezeRecordError, FreezeRecordUnavailableError
 from trader.recommendation.application.runtime.cadence import PipelineTask
 from trader.recommendation.application.runtime.schedule import SHANGHAI
 from trader.recommendation.domain.evidence.document_reference import CompanyDocumentReference
@@ -59,6 +59,10 @@ _TASK_NAMES = frozenset(task.value for task in PipelineTask)
 def PublicTaskName(name: str | None) -> str | None:
     """Expose only task identifiers known to the scheduler."""
     return name if name in _TASK_NAMES else None
+
+
+class HistoryPendingError(FreezeRecordUnavailableError):
+    """A trusted history snapshot has not been delivered yet."""
 
 
 class FreezeHistoryReaderPort(Protocol):
@@ -109,7 +113,7 @@ class TargetOutcomeView:
 class OutcomeSummaryReaderPort(Protocol):
     def summaries(self, strategy: Strategy, *, limit: int = 31) -> tuple[OutcomeTierSummary, ...]: ...
 
-    def target_outcomes(self, record_version: str, strategy: Strategy, target: str) -> tuple[TargetOutcomeView, ...]: ...
+    def target_outcomes(self, record: HistoricalFreezeRecord) -> tuple[TargetOutcomeView, ...]: ...
 
 
 class CompanyDocumentLinkReaderPort(Protocol):
@@ -342,6 +346,8 @@ class UnifiedFreezeQueries:
             return _empty_view(strategy, trade_date, "history", "not_applicable", "history_not_applicable")
         try:
             record = self._history.load_history(strategy, trade_date)
+        except HistoryPendingError:
+            return _empty_view(strategy, trade_date, "history", "scored", "history_pending")
         except (FreezeRecordError, OSError):
             return _empty_view(strategy, trade_date, "history", "scored", "history_unavailable")
         if record is None:
@@ -401,16 +407,15 @@ class UnifiedFreezeQueries:
         if self._outcome_summaries is not None:
             try:
                 view = replace(view, outcome_summaries=self._outcome_summaries.summaries(strategy))
+            except HistoryPendingError:
+                view = replace(view, degraded_reasons=(*view.degraded_reasons, "outcome_summary_pending"))
             except (OSError, RuntimeError, ValueError):
                 view = replace(view, degraded_reasons=(*view.degraded_reasons, "outcome_summary_unavailable"))
         try:
             identity = dict(view.input_versions).get("prediction_target")
             target = ParsePredictionTargetIdentity(identity)
             if identity is not None and target is not None and self._outcome_summaries is not None:
-                outcomes = {
-                    outcome.code: outcome
-                    for outcome in self._outcome_summaries.target_outcomes(record.version, strategy, identity)
-                }
+                outcomes = {outcome.code: outcome for outcome in self._outcome_summaries.target_outcomes(record)}
                 settled_items: list[FreezeItemView] = []
                 for item in view.items:
                     if not item.selected:
@@ -431,6 +436,8 @@ class UnifiedFreezeQueries:
                     view,
                     items=tuple(settled_items),
                 )
+        except HistoryPendingError:
+            view = replace(view, degraded_reasons=(*view.degraded_reasons, "settlement_pending"))
         except (OSError, RuntimeError, ValueError):
             view = replace(view, degraded_reasons=(*view.degraded_reasons, "settlement_unavailable"))
         summary_identity = tuple(
@@ -475,6 +482,8 @@ class UnifiedFreezeQueries:
             raise ValueError("freeze date month requires both year and month")
         try:
             return self._history.list_dates(strategy, limit=limit, year=year, month=month)
+        except HistoryPendingError:
+            raise
         except (FreezeRecordError, OSError):
             return None
 
@@ -828,6 +837,10 @@ __all__ = [
     "FreezeHistoryReaderPort",
     "FreezeItemView",
     "FreezeView",
+    "HistoryPendingError",
+    "OutcomeSummaryReaderPort",
+    "OutcomeTierSummary",
     "PublicTaskName",
+    "TargetOutcomeView",
     "UnifiedFreezeQueries",
 ]

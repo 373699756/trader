@@ -367,7 +367,8 @@ class MarketInputCoordinator(DataRefreshPort):
             changed = data_version != self._market_version
             changed_codes = _changed_version_codes(self._market_quote_versions, quote_versions)
             requested_changed = requested != self._latest_requested_codes
-            if changed or requested_changed:
+            # Re-read delayed candidate closes even if the market-wide quote identity is unchanged.
+            if changed or requested_changed or request.task is PipelineTask.CLOSE_QUOTES:
                 self._invalidate_scoring_locked()
             self._latest_market_features = features
             self._issuer_eligibility = issuer_eligibility

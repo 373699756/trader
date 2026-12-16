@@ -750,8 +750,7 @@ def _ranking_value(row: PairedSelectionRow, variant: SelectionExperimentVariant)
             TomorrowScoreScale(variant.profile_id) if variant.target == "tomorrow" else D25ScoreScale(variant.profile_id)
         )
         if scale == TOMORROW_PROBABILITY_SCORE_SCALE:
-            probability = evidence.target_probability
-            return probability * 100.0 if probability is not None else None
+            return evidence.target_probability
         if scale in MODEL_RANK_SCORE_SCALES:
             return evidence.ranking_score
         return RoundScore(row.rule_score)

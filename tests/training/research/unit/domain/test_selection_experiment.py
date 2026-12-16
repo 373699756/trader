@@ -117,6 +117,28 @@ def _rows(strategy: SelectionStrategy = "tomorrow", profile_id: ScoringProfileId
     return tuple(rows)
 
 
+@pytest.mark.parametrize("profile_id", ("v2", "v3", "v5"))
+def test_production_replay_distinguishes_near_probabilities_at_board_limit(profile_id: ScoringProfileId) -> None:
+    lower, higher = 0.32010267291462835, 0.3201026729146284
+    assert lower < higher and lower * 100 == higher * 100
+    probabilities = (0.9, 0.8, 0.7, lower, higher)
+    rows = tuple(
+        replace(
+            row, board="main",
+            profile_production=ProductionSelectionEvidence(True, value, None),
+            control_production=ProductionSelectionEvidence(True, lower if value == higher else value, None),
+        )
+        for row, value in zip(_rows("tomorrow", profile_id)[1:6], probabilities, strict=True)
+    )
+    report = EvaluatePairedSelectionExperiment(_specification("tomorrow", profile_id=profile_id), rows)
+    fixed = {result.variant.arm: result.days[0].fixed_codes for result in report.results}
+    assert fixed["production_chain"] == ("600001", "600002", "600003", "600005")
+    assert fixed["production_control"] == ("600001", "600002", "600003", "600004")
+    rank_ics = {result.variant.arm: result.metrics.rank_ic for result in report.results}
+    assert rank_ics["production_chain"] == pytest.approx(0.9)
+    assert rank_ics["production_control"] == pytest.approx(0.95 ** 0.5)
+
+
 @pytest.mark.parametrize("profile_id", ["v1", "v2", "v3", "v5"])
 @pytest.mark.parametrize("strategy", ["tomorrow", "d25"])
 def test_production_control_and_chain_use_the_profile_ranking_and_local_gates_without_refilling(profile_id: ScoringProfileId, strategy: SelectionStrategy) -> None:

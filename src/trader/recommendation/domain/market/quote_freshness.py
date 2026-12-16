@@ -61,9 +61,11 @@ def QuoteFreshnessAgeSeconds(
     observed = observed_at.astimezone(_SHANGHAI)
     if source > observed or source.date() != observed.date():
         return float("inf")
-    closing_minute = 900 if observed.hour >= 15 else sessions.afternoon_close
     source_minute = source.hour * 60 + source.minute
-    if source_minute >= closing_minute:
+    if observed.hour >= 15:
+        # At the formal close a short wall-clock age is no longer proof of a closing quote.
+        return 0.0 if source.hour >= 15 else float("inf")
+    if source_minute >= sessions.afternoon_close:
         return 0.0
     elapsed = (observed - source).total_seconds()
     if observed.hour * 60 + observed.minute < sessions.morning_close or source_minute >= sessions.afternoon_open:

@@ -1,35 +1,55 @@
+import json
+import sqlite3
+from collections.abc import Callable, Sequence
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
+from pathlib import Path
 
 import pytest
 
 from tests.helpers.recommendation.publication.freeze_identity import NOW, BuildScoredFreeze
 from tests.helpers.recommendation.publication.tomorrow_projection import EVALUATED_AT, PROJECT_ROOT, _native_input, _verified_feature
+from tests.helpers.recommendation.runtime.scheduler import FixedClock
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.http_api.response.freeze_projection import SerializeFreezeView
 from trader.infra.sqlite_codec import EncodeDate, EncodeHash, EncodeTime
 from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_observation import SQLiteActivity, SQLiteObservation
 from trader.recommendation.application.pipeline.final_selection.freeze_projection import (
     BuildScoredLocal,
     ScoredProjectionInputs,
     _official_close_evidence,
 )
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
-from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import FreezeQuerySources, UnifiedFreezeQueries
+from trader.recommendation.application.pipeline.freeze_publish.history_views import HistoryReadViews
+from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import (
+    FreezeQuerySources,
+    FreezeView,
+    HistoryPendingError,
+    UnifiedFreezeQueries,
+)
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
 from trader.recommendation.application.pipeline.local_score.model_router import ModelScoringRouter
-from trader.recommendation.application.pipeline.local_score.tomorrow_probability import TomorrowProbabilityCapability
+from trader.recommendation.application.pipeline.local_score.tomorrow_probability import (
+    TomorrowProbabilityCapability,
+    TomorrowScoringPlan,
+)
 from trader.recommendation.application.ports.freeze_records import FreezeRecordConflictError, FreezeRecordUnavailableError
+from trader.recommendation.application.ports.outcomes import OutcomeEvidenceConflictError
+from trader.recommendation.application.ports.runtime import SettlementUnavailableError
 from trader.recommendation.application.ports.scoring import TomorrowNativeInput
 from trader.recommendation.application.tomorrow_outcome_settlement import TomorrowOutcomeSettlementService
 from trader.recommendation.application.tomorrow.v1.plan import V1_TOMORROW_PLAN
 from trader.recommendation.application.tomorrow.v2.plan import V2_TOMORROW_PLAN
+from trader.recommendation.application.tomorrow.v3.plan import V3_TOMORROW_PLAN
+from trader.recommendation.application.tomorrow.v5.plan import V5_TOMORROW_PLAN
 from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
-from trader.recommendation.domain.market.models import Board, Evidence
+from trader.recommendation.domain.market.models import Board, Evidence, FeatureSnapshot
 from trader.recommendation.domain.market.tomorrow_probability import BuildTomorrowFeatures
-from trader.recommendation.domain.outcomes.models import TomorrowCloseEvidence
+from trader.recommendation.domain.market.v5.features import ModelPriceVolumeSequence
+from trader.recommendation.domain.outcomes.models import OutcomeTarget, TomorrowCloseEvidence
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.outcomes.tomorrow_target import TOMORROW_CLOSE_GAIN_TARGET
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord
@@ -188,12 +208,235 @@ def test_independent_tomorrow_freezes_preserve_read_only_grouped_history_and_its
     assert (recommend.sample_count, recommend.complete_count, recommend.hit_count) == (2, 2, 2)
     assert (selected.sample_count, selected.complete_count, selected.hit_count) == (2, 2, 2)
     for record in (*records, legacy_record):
-        hit, = second.target_outcomes(record.version, Strategy.TOMORROW, target.identity)
+        hit, = second.target_outcomes(record)
         assert (hit.code, hit.label, hit.actual_return_pct) == ("600001", "hit", 5.0)
     after = queries.history(Strategy.TOMORROW, close.date())
     assert SerializeFreezeView(after)["items"][0]["tomorrow_outcome"] == "hit"
     assert SerializeFreezeView(after)["items"][0]["actual_return_pct"] == 5.0
     assert before.etag != after.etag
+
+
+def test_background_history_reloads_formal_outcome_and_summary_after_restart(tmp_path: Path) -> None:
+    policy = SQLitePolicyFixture()
+    path = tmp_path / "freeze.sqlite3"
+    records = SQLiteFreezeRecords(path, sqlite_policy=policy)
+    records.initialize()
+    target = PredictionTarget(Strategy.TOMORROW, 500)
+    close = NOW.replace(hour=15, minute=0)
+    freeze = _current(close_evidence=True, quote_time=close, target=target, profile="v2")
+    record = CommittedFreezeRecord(replace(freeze, is_formal=True), freeze.observed_at, "close_fallback")
+    records.commit(record)
+    observed = close + timedelta(days=1)
+    clock = FixedClock(observed)
+    request_sql = SQLiteObservation()
+
+    class Market:
+        def read_tomorrow_close_evidence(
+            self, targets: Sequence[OutcomeTarget], observed_at: datetime,
+        ) -> tuple[TomorrowCloseEvidence, ...]:
+            assert [item.snapshot_id for item in targets] == [record.version]
+            return (TomorrowCloseEvidence(
+                "600001", record.trade_date, observed_at.date(), "published",
+                Decimal(100), Decimal(100), Decimal(105), False, Decimal(100), Decimal(105),
+            ),)
+
+    def history(views: HistoryReadViews) -> FreezeView:
+        queries = UnifiedFreezeQueries(
+            UnifiedFreezeIndex(), UnifiedFreezeDraftIndex(), views, clock, FreezeQuerySources(outcome_summaries=views),
+        )
+        pending_reasons = {"history_pending", "outcome_summary_pending", "settlement_pending"}
+        with request_sql.bind():
+            for _ in range(40):
+                try:
+                    dates = queries.dates(Strategy.TOMORROW, year=close.year, month=close.month)
+                except HistoryPendingError:
+                    continue
+                result = queries.history(Strategy.TOMORROW, record.trade_date)
+                if pending_reasons.intersection(result.degraded_reasons):
+                    continue
+                assert dates == (record.trade_date,)
+                assert result.frozen and result.freeze_version == record.freeze.version
+                assert result.status == "ready" and result.etag
+                return result
+        pytest.fail("background history did not finish within the retry budget")
+
+    outcomes = SQLiteOutcomeEvidenceIndex(tmp_path, records, sqlite_policy=policy)
+    views = HistoryReadViews(records, outcomes, monotonic=clock.monotonic)
+    assert views.start()
+    try:
+        pending = history(views)
+        assert pending.items[0].tomorrow_outcome == "pending"
+        assert [summary.complete_count for summary in pending.outcome_summaries] == [0, 0]
+        assert TomorrowOutcomeSettlementService(Market(), outcomes).settle(observed).settled == 1
+        clock.current += timedelta(seconds=2)
+        settled = history(views)
+        assert (settled.items[0].tomorrow_outcome, settled.items[0].actual_return_pct) == ("hit", 5.0)
+        assert [
+            (summary.tier, summary.sample_count, summary.complete_count, summary.hit_count)
+            for summary in settled.outcome_summaries
+        ] == [("recommend", 1, 1, 1), ("selected", 1, 1, 1)]
+        assert settled.etag != pending.etag
+    finally:
+        assert views.stop().completed
+
+    reopened = SQLiteFreezeRecords(path, sqlite_policy=policy)
+    reloaded = SQLiteOutcomeEvidenceIndex(tmp_path, reopened, sqlite_policy=policy)
+    restarted = HistoryReadViews(reopened, reloaded, monotonic=clock.monotonic)
+    assert restarted.start()
+    try:
+        assert history(restarted) == settled
+    finally:
+        assert restarted.stop().completed
+    assert request_sql.snapshot() == SQLiteActivity()
+
+
+@pytest.mark.parametrize("mutation", ("other_day", "other_stock", "label", "next_close", "raw", "horizon", "strategy"))
+def test_conflicting_tomorrow_evidence_is_never_published_counted_or_resettled(tmp_path: Path, mutation: str) -> None:
+    policy = SQLitePolicyFixture()
+    freezes = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=policy)
+    freezes.initialize()
+    target = PredictionTarget(Strategy.TOMORROW, 500)
+    close = NOW.replace(hour=15, minute=0)
+    records: list[CommittedFreezeRecord] = []
+    for day in (close, close + timedelta(days=1)):
+        freeze = _current(close_evidence=True, quote_time=day, target=target, profile="v2")
+        record = CommittedFreezeRecord(replace(freeze, is_formal=True), freeze.observed_at, "close_fallback")
+        freezes.commit(record)
+        records.append(record)
+
+    class Market:
+        def read_tomorrow_close_evidence(
+            self, targets: Sequence[OutcomeTarget], observed_at: datetime,
+        ) -> tuple[TomorrowCloseEvidence, ...]:
+            return tuple(
+                TomorrowCloseEvidence(
+                    "600001", record.trade_date, record.trade_date + timedelta(days=1), "published",
+                    Decimal(100), Decimal(100), Decimal(price), False, Decimal(100), Decimal(price),
+                )
+                for record, price in zip(records, (105, 95), strict=True)
+            )
+
+    index = SQLiteOutcomeEvidenceIndex(tmp_path, freezes, sqlite_policy=policy)
+    service = TomorrowOutcomeSettlementService(Market(), index)
+    observed = close + timedelta(days=2)
+    assert service.settle(observed).settled == 2
+    first, second = records
+    selected = index.summaries(Strategy.TOMORROW)[1]
+    assert (selected.hit_count, selected.complete_count) == (1, 2)
+    database = tmp_path / "outcomes.sqlite3"
+    with SQLiteSession(database, sqlite_policy=policy) as connection, SQLiteTransaction(connection):
+        if mutation in ("horizon", "strategy"):
+            query = (
+                "UPDATE recommendation_outcomes SET horizon=5 WHERE snapshot_id=?"
+                if mutation == "horizon" else "UPDATE recommendation_outcomes SET strategy='d25' WHERE snapshot_id=?"
+            )
+            connection.run(query, (second.version,))
+        else:
+            payload = connection.run(
+                "SELECT record_bytes FROM recommendation_outcomes WHERE snapshot_id=?",
+                (first.version if mutation == "other_day" else second.version,),
+            ).require_one()[0]
+            if mutation != "other_day":
+                document = json.loads(payload)
+                field, value = {
+                    "other_stock": ("stock_code", "600002"), "label": ("label", "hit"),
+                    "next_close": ("next_close", "105"), "raw": ("signal_raw_close", "101"),
+                }[mutation]
+                document[field] = value
+                payload = json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
+            connection.run(
+                "UPDATE recommendation_outcomes SET record_bytes=?, record_hash=? WHERE snapshot_id=?",
+                (payload, sha256(payload).digest(), second.version),
+            )
+    before = database.read_bytes()
+    assert index.target_outcomes(first)[0].actual_return_pct == 5.0
+    history = freezes.load_history(Strategy.TOMORROW, second.trade_date)
+    assert history is not None
+    with pytest.raises(OutcomeEvidenceConflictError):
+        index.target_outcomes(history)
+    with pytest.raises(OutcomeEvidenceConflictError):
+        index.summaries(Strategy.TOMORROW)
+    with pytest.raises(OutcomeEvidenceConflictError):
+        service.settle(observed)
+    assert database.read_bytes() == before
+
+
+def test_failed_outcome_database_read_keeps_the_same_scan_position(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    policy = SQLitePolicyFixture()
+    freezes = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=policy)
+    freezes.initialize()
+    close = NOW.replace(hour=15, minute=0)
+    target = PredictionTarget(Strategy.TOMORROW, 500)
+    for offset in range(2):
+        freeze = _current(close_evidence=True, quote_time=close + timedelta(days=offset), target=target, profile="v2")
+        freezes.commit(CommittedFreezeRecord(replace(freeze, is_formal=True), freeze.observed_at, "close_fallback"))
+    index = SQLiteOutcomeEvidenceIndex(tmp_path, freezes, sqlite_policy=policy)
+    index.initialize()
+    attempts = []
+
+    def unavailable(*args: object, **kwargs: object) -> None:
+        attempts.append(1)
+        raise sqlite3.OperationalError("database is locked")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("trader.recommendation.infra.persistence.outcome_evidence_index.SQLiteSession", unavailable)
+        with pytest.raises(SettlementUnavailableError):
+            index.pending_tomorrow_targets(limit=2)
+    assert len(attempts) == 1
+    first, = index.pending_tomorrow_targets(limit=1)
+    assert first.recommend_date == close.date().isoformat()
+
+
+def test_bad_tomorrow_date_cannot_block_later_pages_or_be_cleared_by_a_clean_page(tmp_path: Path) -> None:
+    policy = SQLitePolicyFixture()
+    freezes = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=policy)
+    freezes.initialize()
+    target = PredictionTarget(Strategy.TOMORROW, 500)
+    close = NOW.replace(hour=15, minute=0)
+    observed = close + timedelta(days=4)
+    calls: list[tuple[str, ...]] = []
+
+    def commit(offset: int) -> CommittedFreezeRecord:
+        freeze = _current(close_evidence=True, quote_time=close + timedelta(days=offset), target=target, profile="v2")
+        record = CommittedFreezeRecord(replace(freeze, is_formal=True), freeze.observed_at, "close_fallback")
+        freezes.commit(record)
+        return record
+
+    class Market:
+        def read_tomorrow_close_evidence(
+            self, targets: Sequence[OutcomeTarget], observed_at: datetime,
+        ) -> tuple[TomorrowCloseEvidence, ...]:
+            calls.append(tuple(item.snapshot_id for item in targets))
+            return tuple(
+                TomorrowCloseEvidence(
+                    "600001", day, day + timedelta(days=1), "published",
+                    Decimal(100), Decimal(100), Decimal(106), False, Decimal(100), Decimal(106),
+                )
+                for day in (close.date() + timedelta(days=offset) for offset in range(4))
+            )
+
+    first, second = commit(0), commit(1)
+    index = SQLiteOutcomeEvidenceIndex(tmp_path, freezes, sqlite_policy=policy)
+    assert TomorrowOutcomeSettlementService(Market(), index).settle(observed).settled == 2
+    database = tmp_path / "outcomes.sqlite3"
+    with SQLiteSession(database, sqlite_policy=policy) as connection, SQLiteTransaction(connection):
+        connection.run(
+            "UPDATE recommendation_outcomes SET (record_hash,record_bytes)="
+            "(SELECT record_hash,record_bytes FROM recommendation_outcomes WHERE snapshot_id=?) WHERE snapshot_id=?",
+            (first.version, second.version),
+        )
+    third, fourth = commit(2), commit(3)
+    service = TomorrowOutcomeSettlementService(Market(), index, target_limit=1)
+    for valid in (third, fourth):
+        with pytest.raises(OutcomeEvidenceConflictError):
+            service.settle(observed)
+        outcome, = index.target_outcomes(valid)
+        assert (outcome.label, outcome.actual_return_pct) == ("hit", 6.0)
+    with pytest.raises(OutcomeEvidenceConflictError):
+        service.settle(observed)
+    assert calls == [(first.version, second.version), (third.version,), (fourth.version,)]
+    with pytest.raises(OutcomeEvidenceConflictError):
+        index.target_outcomes(second)
 
 
 def test_probability_feature_contract_distinguishes_actual_volume_and_invalid_bars():
@@ -234,6 +477,64 @@ def test_scoring_uses_shared_probability_to_rank_without_a_net_return_gate(appli
     assert [item.final_score for item in ranked] == pytest.approx([30.0, 20.0, 10.0])
     assert all(item.model_diagnostics is None for item in ranked)
     assert dict(projection.local.input_versions)["prediction_target"] == TOMORROW_CLOSE_GAIN_TARGET
+
+
+@pytest.mark.parametrize("plan", (V2_TOMORROW_PLAN, V3_TOMORROW_PLAN, V5_TOMORROW_PLAN))
+@pytest.mark.parametrize("case", ("board_limit", "both_seated", "actual_tie"))
+def test_tomorrow_uses_exact_probabilities_through_frozen_history(
+    tmp_path: Path, application_feature_factory: Callable[[str, datetime], FeatureSnapshot],
+    plan: TomorrowScoringPlan, case: str,
+) -> None:
+    lower, higher = 0.32010267291462835, 0.3201026729146284
+    assert lower < higher and lower * 100 == higher * 100
+    values, expected = {
+        "board_limit": ((0.9, 0.8, 0.7, lower, higher), (1, 2, 3, 5)),
+        "both_seated": ((0.9, 0.8, lower, higher, 0.1), (1, 2, 4, 3)),
+        "actual_tie": ((0.9, 0.8, 0.7, higher, higher), (1, 2, 3, 4)),
+    }[case]
+
+    class Predictor:
+        identity = "b" * 64
+
+        def predict_probability(self, features: tuple[float, ...]) -> float:
+            raise AssertionError("selection must use the same prediction batch")
+
+        def predict_probabilities(self, rows: tuple[tuple[float, ...], ...]) -> tuple[float, ...]:
+            assert len(rows) == len(values)
+            return values
+
+    close = EVALUATED_AT.replace(hour=15, minute=0)
+    dates = tuple(close.date() - timedelta(days=61 - index) for index in range(61))
+    features = []
+    for index in range(1, 6):
+        code = f"60000{index}"
+        feature = _verified_feature(application_feature_factory(code, close))
+        features.append(replace(
+            feature, quote=replace(feature.quote, volume=100000.0), history_days=61,
+            model_sequence=ModelPriceVolumeSequence(code, dates, (0.01,) * 360, "fixture"),
+        ))
+    native = TomorrowNativeInput(
+        trade_date=close.date(), phase="close_fallback", evaluated_at=close,
+        data_version="close-input", config_version="test-config", preselect_max_age_seconds=30, score_max_age_seconds=30,
+        market_features=tuple(features), candidate_features=tuple(features), requested_codes=tuple(f.quote.code for f in features),
+    )
+    policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
+    capability = TomorrowProbabilityCapability(plan, Predictor(), PredictionTarget(Strategy.TOMORROW, 500))
+    scorer = ModelScoringRouter(plan.profile_id, {Strategy.TOMORROW: capability})
+    projection = BuildScoredLocal(native, policy, sequence=1, runtime=ScoredProjectionInputs(model_scoring=scorer))
+    codes = [f"60000{index}" for index in expected]
+    assert [item.code for item in projection.stages.fixed_selection.records] == codes
+    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
+    records.initialize()
+    record = CommittedFreezeRecord(replace(projection.local, is_formal=True), close, "close_fallback")
+    records.commit(record)
+    history = records.load_history(Strategy.TOMORROW, close.date())
+    assert history is not None
+    for freeze in (projection.local, history.freeze):
+        ranked = sorted(freeze.items, key=lambda item: item.rank)
+        assert [item.code for item in ranked] == codes
+        assert [item.target_probability for item in ranked] == [values[index - 1] for index in expected]
+        assert [item.final_score for item in ranked] == [values[index - 1] * 100 for index in expected]
 
 
 def test_v1_local_order_keeps_probability_separate_through_formal_freeze(application_feature_factory):

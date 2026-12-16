@@ -16,6 +16,7 @@ from trader.recommendation.application.pipeline.freeze_publish.event_stream impo
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import (
 
     FreezeView,
+    HistoryPendingError,
     UnifiedFreezeQueries,
 )
 from trader.recommendation.domain.publication.models import Strategy
@@ -192,11 +193,14 @@ def _dates(services: WebServices | None, strategy_name: str) -> RouteResponse:
     if selected is None:
         return _not_ready()
     profile_id, lane = selected
-    dates = lane.queries.dates(
-        strategy,
-        year=selected_month[0] if selected_month is not None else None,
-        month=selected_month[1] if selected_month is not None else None,
-    )
+    try:
+        dates = lane.queries.dates(
+            strategy,
+            year=selected_month[0] if selected_month is not None else None,
+            month=selected_month[1] if selected_month is not None else None,
+        )
+    except HistoryPendingError:
+        return _error("history_dates_pending", "Historical freeze dates are not ready.", 503)
     if dates is None:
         return _error("history_dates_unavailable", "Historical freeze dates are unavailable.", 503)
     response = jsonify(
@@ -382,9 +386,7 @@ def _strict_month(raw_year: str, raw_month: str) -> tuple[int, int] | None:
 
 
 def _cursor(raw: str | None) -> int | None:
-    if raw is None:
-        return None
-    if not raw.isdigit():
+    if raw is None or len(raw) > 19 or not raw.isascii() or not raw.isdigit():
         return None
     value = int(raw)
     return value if value <= 9_223_372_036_854_775_807 else None

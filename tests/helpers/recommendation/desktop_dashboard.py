@@ -25,6 +25,7 @@ from scripts.recommendation.web.browser_session import ChromeSession  # noqa: E4
 from trader.bootstrap import OpenExternalHttp  # noqa: E402
 from trader.http_api.route_services import ProfiledWebServices, UnifiedWebServices  # noqa: E402
 from trader.infra.http_contracts import HttpRequest, HttpStatusError  # noqa: E402
+from trader.recommendation.application.history_quotes import HistoryQuotes  # noqa: E402
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import (  # noqa: E402
     UnifiedFreezeDraftIndex,
 )
@@ -52,6 +53,7 @@ from trader.recommendation.domain.evidence.pipeline import (  # noqa: E402
     StageState,
 )
 from trader.recommendation.domain.market.models import Board, ModelIndustryReference  # noqa: E402
+from trader.recommendation.domain.market.quote_freshness import DEFAULT_QUOTE_SESSION_TIMES  # noqa: E402
 from trader.recommendation.domain.publication.freeze_identity import (  # noqa: E402
     FreezeItem,
     FreezeQuote,
@@ -61,8 +63,11 @@ from trader.recommendation.domain.publication.freeze_identity import (  # noqa: 
     SelectionDiagnostics,
 )
 from trader.recommendation.domain.publication.long_groups import LongGroupDefinition  # noqa: E402
+from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord  # noqa: E402
 from trader.recommendation.domain.publication.models import RecommendationAction, Strategy  # noqa: E402
 from trader.recommendation.domain.publication.preview import PreviewContext  # noqa: E402
+from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes  # noqa: E402
+from trader.recommendation.infra.persistence.historical_freeze_codec import HistoricalRecordFromBytes  # noqa: E402
 from trader.recommendation.infra.status_projection import InputQualityPayload  # noqa: E402
 from trader.web import CreateApp  # noqa: E402
 
@@ -88,9 +93,31 @@ class _BrowserIndustryClassifications:
 
 
 class _BrowserHistory:
-    def load(self, strategy: Strategy, trade_date: date) -> CommittedFreezeRecord | None:
-        del strategy, trade_date
-        return None
+    state: Literal["ready", "unavailable", "missing"] = "missing"
+
+    def load_history(self, strategy: Strategy, trade_date: date) -> HistoricalFreezeRecord | None:
+        if self.state == "unavailable":
+            raise OSError("fixture history temporarily unavailable")
+        if self.state == "missing" or strategy is not Strategy.TOMORROW or trade_date.day != 1:
+            return None
+        observed = datetime.combine(trade_date, _NOW.replace(hour=15, minute=0).timetz())
+        item = _observation_item("600009", rank=1, final_score=74.0)
+        assert item.quote is not None
+        freeze = ScoredFreeze(
+            strategy,
+            trade_date,
+            1,
+            observed,
+            "local",
+            None,
+            (("market", "market:browser-history"),),
+            "config:browser",
+            "strategy:browser",
+            (replace(item, quote=replace(item.quote, source_time=observed)),),
+            (),
+            is_formal=True,
+        )
+        return HistoricalRecordFromBytes(CommittedRecordBytes(CommittedFreezeRecord(freeze, observed, "scheduled")))
 
     def list_dates(
         self,
@@ -100,7 +127,8 @@ class _BrowserHistory:
         year: int | None = None,
         month: int | None = None,
     ) -> tuple[date, ...]:
-        del strategy, limit, year, month
+        if self.state == "ready" and strategy is Strategy.TOMORROW and year and month and limit:
+            return (date(year, month, 1),)
         return ()
 
 
@@ -262,7 +290,8 @@ def _run(
         if preview_only
         else None
     )
-    services, publish_empty_draft = _browser_services() if preview is None else (preview.services, preview.publish)
+    history = _BrowserHistory()
+    services, publish_empty_draft = _browser_services(history) if preview is None else (preview.services, preview.publish)
     server = make_server("127.0.0.1", app_port, CreateApp(services=services), threaded=True)
     driver_port = _free_port()
     server_thread = threading.Thread(target=server.serve_forever, name="browser-fixture", daemon=True)
@@ -375,6 +404,7 @@ def _run(
         observation_copy = _observation_copyability(base)
         viewports = [_viewport(base, output_dir, width, height) for width, height in VIEWPORTS]
         close_chain = _close_chain(base, output_dir)
+        history_refresh = _history_refresh(base, history, output_dir)
         _execute(base, 'document.querySelector(".strategy-tab[data-strategy=long]").click(); return true;')
         _wait(
             lambda: _execute(base, """
@@ -418,6 +448,7 @@ def _run(
             and avoided.get("six_seat_meta") == "推荐 0 · 关注 0 · 回避 2"
             and observation_copy.get("passed") is True
             and close_chain.get("passed") is True
+            and history_refresh.get("passed") is True
             and profile_switches
             == [
                 {"selected": profile, "selected_count": 1, "before_date": True, "rows": 2}
@@ -439,6 +470,7 @@ def _run(
             "avoided": avoided,
             "observation_copy": observation_copy,
             "close_chain": close_chain,
+            "history_refresh": history_refresh,
             "profile_switches": profile_switches,
             "long": long_state,
             "viewports": viewports,
@@ -824,7 +856,74 @@ def _close_chain(base: str | ChromeSession, output_dir: Path) -> dict[str, objec
     return result
 
 
-def _browser_services() -> tuple[ProfiledWebServices, Callable[[], None]]:
+def _history_refresh(base: str | ChromeSession, history: _BrowserHistory, output_dir: Path) -> dict[str, object]:
+    """Check two automatic history refreshes without moving focus out of the open detail panel."""
+    _set_viewport(base, 1366, 682)
+    history.state = "ready"
+    _execute(base, """
+        document.querySelector('#date-picker-button').click();
+        document.querySelector('#date-calendar-previous').click();
+        return true;
+    """)
+    _wait(lambda: bool(_execute(base, "return !!document.querySelector('#date-calendar-grid .has-freeze:enabled');")),
+          "previous month history date")
+    selected = _execute(base, """
+        const button = document.querySelector('#date-calendar-grid .has-freeze:enabled');
+        button.click();
+        return button.dataset.tradeDate;
+    """)
+    _wait(lambda: bool(_execute(base, """
+        return document.querySelector('#table-body tr[data-code="600009"]') !== null
+          && document.querySelector('#recommendation-table').classList.contains('is-history');
+    """)), "formal Tomorrow V2 history row")
+    _execute(base, """document.querySelector('#table-body tr[data-code="600009"]').click(); return true;""")
+    history.state = "unavailable"
+    _wait(lambda: bool(_execute(base, "return document.querySelector('#publication-meta').textContent.includes('刷新失败');")),
+          "retained history after temporary failure")
+    retained = _execute(base, """
+        return document.querySelector('.profile-tab[aria-selected=true]').dataset.profile === 'v2'
+          && document.querySelector('.strategy-tab[aria-selected=true]').dataset.strategy === 'tomorrow'
+          && !!document.querySelector('#table-body tr[data-code="600009"]')
+          && document.querySelector('#detail-drawer').getAttribute('aria-hidden') === 'false'
+          && document.querySelector('#drawer-code').textContent.includes('600009')
+          && !!document.querySelector('#drawer-content').children.length
+          && !document.querySelector('#drawer-backdrop').hidden && document.activeElement.id === 'drawer-close';
+    """)
+    (output_dir / "history-retained.png").write_bytes(base64.b64decode(str(_screenshot(base))))
+    history.state = "missing"
+    _wait(lambda: bool(_execute(base, "return document.querySelector('#table-body').textContent.includes('没有荐股数据');")),
+          "confirmed missing history")
+    _wait(lambda: bool(_execute(base, "return !document.querySelector('#detail-drawer').getAnimations().length;")),
+          "detail drawer transition")
+    missing = _execute(base, """
+        const drawer = document.querySelector('#detail-drawer');
+        const bounds = drawer.getBoundingClientRect();
+        return {
+          date: document.querySelector('#date-picker-label').textContent,
+          viewport: [window.innerWidth, window.innerHeight],
+          offscreen: bounds.left >= window.innerWidth || bounds.top >= window.innerHeight,
+          rows: document.querySelectorAll('#table-body tr[data-code]').length,
+          closed: !drawer.classList.contains('is-open') && drawer.getAttribute('aria-hidden') === 'true' && drawer.inert,
+          cleared: !document.querySelector('#drawer-content').children.length
+            && !document.querySelector('#drawer-code').textContent.includes('600009')
+            && !document.querySelector('#drawer-title').textContent.includes('上海机场'),
+          backdrop_hidden: document.querySelector('#drawer-backdrop').hidden,
+          focus: document.activeElement.id,
+          browser_errors: window.TraderDashboardDiagnostics.snapshot().browserErrors,
+        };
+    """)
+    if not isinstance(missing, dict):
+        raise RuntimeError("browser history result must be an object")
+    (output_dir / "history-missing.png").write_bytes(base64.b64decode(str(_screenshot(base))))
+    passed = (
+        retained is True and missing["date"] == selected and missing["rows"] == 0 and missing["closed"]
+        and missing["offscreen"] and missing["cleared"] and missing["backdrop_hidden"] and missing["focus"] == "date-picker-button"
+        and not missing["browser_errors"]
+    )
+    return {"passed": passed, "retained": retained, "missing": missing}
+
+
+def _browser_services(history: _BrowserHistory) -> tuple[ProfiledWebServices, Callable[[], None]]:
     index = UnifiedFreezeIndex()
     drafts = UnifiedFreezeDraftIndex()
     for strategy, codes in (
@@ -993,7 +1092,7 @@ def _browser_services() -> tuple[ProfiledWebServices, Callable[[], None]]:
                     UnifiedFreezeQueries(
                         index,
                         drafts,
-                        _BrowserHistory(),
+                        history,
                         _BrowserClock(),
                         FreezeQuerySources(industry_classifications=_BrowserIndustryClassifications()),
                     ),
@@ -1004,6 +1103,13 @@ def _browser_services() -> tuple[ProfiledWebServices, Callable[[], None]]:
                 for profile in ("v1", "v2", "v3", "v5")
             },
             "v2",
+            history_quotes=HistoryQuotes(
+                (history,),
+                lambda codes, now, deadline, cancelled: (),
+                _BrowserClock().now,
+                lambda: (),
+                DEFAULT_QUOTE_SESSION_TIMES,
+            ),
         ),
         publish_empty_draft,
     )

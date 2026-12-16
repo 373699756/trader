@@ -6,8 +6,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
-from trader.recommendation.application.ports.outcomes import D25OutcomeEvidencePort, D25SettlementMarketDataPort
-from trader.recommendation.domain.outcomes.models import D25RecommendationOutcome
+from trader.recommendation.application.ports.outcomes import (
+    D25OutcomeEvidencePort,
+    D25SettlementMarketDataPort,
+    OutcomeScanConflictError,
+)
+from trader.recommendation.domain.outcomes.models import D25RecommendationOutcome, OutcomeTarget
 from trader.recommendation.domain.outcomes.prediction_target import EvaluatePredictionTarget, ParsePredictionTargetIdentity
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.models import Strategy
@@ -26,7 +30,14 @@ class D25OutcomeSettlementService:
     target_limit: int = 500
 
     def settle(self, observed_at: datetime) -> D25SettlementResult:
-        targets = tuple(self.outcomes.pending_d25_targets(limit=self.target_limit))
+        try:
+            targets = tuple(self.outcomes.pending_d25_targets(limit=self.target_limit))
+        except OutcomeScanConflictError as exc:
+            self._settle_targets(observed_at, exc.valid_targets)
+            raise
+        return self._settle_targets(observed_at, targets)
+
+    def _settle_targets(self, observed_at: datetime, targets: tuple[OutcomeTarget, ...]) -> D25SettlementResult:
         if not targets:
             return D25SettlementResult(0, 0)
         evidence = {

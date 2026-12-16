@@ -209,6 +209,12 @@ class FreezeItem:
             return self.model_diagnostics.target_probability
         return self.tomorrow_probability if self.tomorrow_probability is not None else self.d25_probability
 
+    def seat_order(self, *, by_probability: bool) -> tuple[float, str]:
+        """Preserve the frozen scale of historical seats that recorded only a percentage score."""
+        if by_probability and self.tomorrow_probability is not None:
+            return -self.tomorrow_probability, self.code
+        return -self.final_score, self.code
+
     def __post_init__(self) -> None:
         _require_code(self.code)
         if self.tomorrow_probability is not None and (
@@ -333,7 +339,13 @@ class ScoredFreeze:
             ):
                 raise ValueError("Tomorrow local ranking requires V1 local scores and valid seat probabilities")
         elif any(item.tomorrow_probability is not None for item in items):
-            raise ValueError("independent Tomorrow probabilities require local ranking")
+            if score_scale != TOMORROW_PROBABILITY_SCORE_SCALE or any(
+                item.tomorrow_probability is None or item.final_score != item.tomorrow_probability * 100.0
+                for item in selected
+            ):
+                raise ValueError("Tomorrow ranking requires matching seat probabilities and scores")
+            if selected != sorted(selected, key=lambda item: item.seat_order(by_probability=True)):
+                raise ValueError("Tomorrow seats must preserve probability order")
         score_model_id = model_versions.get("score_model_id")
         profile = next((key for key, value in D25_MODEL_IDS.items() if value == score_model_id), None)
         if profile is not None:

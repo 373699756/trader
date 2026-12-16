@@ -96,7 +96,7 @@ def _outcome(
     return RecommendationOutcome(
         snapshot_id=snapshot_id,
         strategy=strategy,
-        recommend_date="2026-07-20",
+        recommend_date=NOW.date().isoformat(),
         stock_code=stock_code,
         horizon=horizon,
         status="complete",
@@ -405,6 +405,21 @@ def test_daily_benchmark_read_rejects_corruption_without_rewriting(tmp_path, mut
     assert database.read_bytes() == before
 
 
+def test_legacy_net_excess_overflow_reports_evidence_conflict(tmp_path: Path) -> None:
+    formal = CommittedFreezeRecord(BuildScoredFreeze(Strategy.TOMORROW), NOW, "scheduled")
+    index = _index(tmp_path, formal)
+    index.save_recommendation_outcomes((_outcome(snapshot_id=formal.version),))
+    with SQLiteSession(tmp_path / "outcomes.sqlite3") as connection, SQLiteTransaction(connection):
+        document = json.loads(connection.run("SELECT record_bytes FROM recommendation_outcomes").require_one()[0])
+        document["net_excess_return_pct"] = 10**400
+        payload = json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
+        connection.run("UPDATE recommendation_outcomes SET record_bytes=?, record_hash=?", (payload, sha256(payload).digest()))
+    with pytest.raises(OutcomeEvidenceConflictError, match="out of range"):
+        index.summaries(Strategy.TOMORROW)
+    with pytest.raises(OutcomeEvidenceConflictError):
+        index.pending_outcome_targets(limit=10)
+
+
 def test_legacy_d25_outcomes_resume_with_only_t4_pending(tmp_path: Path) -> None:
     original = BuildScoredFreeze(Strategy.D25)
     item = original.items[0]
@@ -426,10 +441,15 @@ def test_legacy_d25_outcomes_resume_with_only_t4_pending(tmp_path: Path) -> None
         )
     )
 
+    index = _index(tmp_path, formal)
     targets = index.pending_outcome_targets(limit=10)
 
     assert len(targets) == 1
     assert targets[0].pending_horizons == (4,)
+    summaries = index.summaries(Strategy.D25)
+    assert [(item.horizon, item.complete_count) for item in summaries if item.tier == "recommend"] == [
+        (2, 1), (3, 1), (4, 0), (5, 1),
+    ]
 
     index.save_recommendation_outcomes(
         (
@@ -443,3 +463,12 @@ def test_legacy_d25_outcomes_resume_with_only_t4_pending(tmp_path: Path) -> None
     )
 
     assert index.pending_outcome_targets(limit=10) == ()
+    with SQLiteSession(tmp_path / "outcomes.sqlite3") as connection, SQLiteTransaction(connection):
+        connection.run(
+            "UPDATE recommendation_outcomes SET (record_hash, record_bytes)="
+            "(SELECT record_hash, record_bytes FROM recommendation_outcomes WHERE horizon=2) WHERE horizon=4"
+        )
+    with pytest.raises(OutcomeEvidenceConflictError):
+        index.pending_outcome_targets(limit=10)
+    with pytest.raises(OutcomeEvidenceConflictError):
+        index.summaries(Strategy.D25)

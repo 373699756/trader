@@ -1,17 +1,22 @@
 """Formal D25 settlement keeps the target and the outcome independently readable."""
 
+import json
+from collections.abc import Sequence
 from dataclasses import replace
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
+from hashlib import sha256
 
 import pytest
 
 from trader.http_api.response.freeze_projection import SerializeFreezeView
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 from trader.recommendation.application.d25_outcome_settlement import D25OutcomeSettlementService
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import FreezeQuerySources, UnifiedFreezeQueries
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
-from trader.recommendation.domain.outcomes.models import D25CloseEvidence
+from trader.recommendation.application.ports.outcomes import OutcomeEvidenceConflictError
+from trader.recommendation.domain.outcomes.models import D25CloseEvidence, OutcomeTarget
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, FreezeModelDiagnostics
 from trader.recommendation.domain.publication.models import Strategy
@@ -30,6 +35,7 @@ def test_frozen_d25_target_settles_without_any_benchmark_rows(tmp_path, historic
     target = PredictionTarget(Strategy.D25, 100)
     candidate = BuildScoredFreeze(Strategy.D25)
     item = candidate.items[0]
+    assert item.quote is not None
     close_at = NOW.replace(hour=15, minute=0)
     model = D25_MODEL_IDS["v2"]
     versions = () if historical else (
@@ -60,19 +66,22 @@ def test_frozen_d25_target_settles_without_any_benchmark_rows(tmp_path, historic
             d25_probability=None if historical else 0.68,
         ),),
     )
-    records.commit(CommittedFreezeRecord(committed, close_at, "scheduled"))
+    record = CommittedFreezeRecord(committed, close_at, "scheduled")
+    records.commit(record)
     index = SQLiteOutcomeEvidenceIndex(tmp_path / "research", records, sqlite_policy=policy)
     last_day = close_at + timedelta(days=7)
 
     class Market:
-        def read_d25_close_evidence(self, targets, observed_at):
+        def read_d25_close_evidence(
+            self, targets: Sequence[OutcomeTarget], observed_at: datetime,
+        ) -> tuple[D25CloseEvidence, ...]:
             assert [item.prediction_target for item in targets] == [target.identity]
-            if observed_at < last_day:
+            day = date.fromisoformat(targets[0].recommend_date)
+            if observed_at < last_day + (day - close_at.date()):
                 return ()
             return (D25CloseEvidence(
-                "600001", close_at.date(),
-                (close_at.date() + timedelta(days=2), close_at.date() + timedelta(days=3),
-                 close_at.date() + timedelta(days=6), last_day.date()),
+                "600001", day,
+                (day + timedelta(days=2), day + timedelta(days=3), day + timedelta(days=6), day + timedelta(days=7)),
                 "published-close-prices", Decimal("100"), Decimal("100"),
                 (Decimal("100"), Decimal("101"), Decimal("101"), Decimal("102")),
             ),)
@@ -102,3 +111,33 @@ def test_frozen_d25_target_settles_without_any_benchmark_rows(tmp_path, historic
     assert result["items"][0]["scores"]["target_probability"] == 0.68
     assert result["outcome_summaries"][0]["hit_count"] == 1
     assert before.etag != after.etag
+
+    # Change the exact mean but retain the saved hit label and a matching digest.
+    database = tmp_path / "research" / "outcomes.sqlite3"
+    with SQLiteSession(database, sqlite_policy=policy) as connection, SQLiteTransaction(connection):
+        document = json.loads(connection.run("SELECT record_bytes FROM recommendation_outcomes").require_one()[0])
+        document["future_closes"][3] = "101.99"
+        payload = json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
+        connection.run("UPDATE recommendation_outcomes SET record_bytes=?, record_hash=?", (payload, sha256(payload).digest()))
+    with pytest.raises(OutcomeEvidenceConflictError):
+        index.target_outcomes(record)
+    with pytest.raises(OutcomeEvidenceConflictError):
+        index.summaries(Strategy.D25)
+    with pytest.raises(OutcomeEvidenceConflictError):
+        service.settle(last_day)
+
+    next_close = close_at + timedelta(days=1)
+    seat = committed.items[0]
+    assert seat.quote is not None
+    later = replace(
+        committed, trade_date=next_close.date(), observed_at=next_close,
+        items=(replace(seat, quote=replace(seat.quote, source_time=next_close)),),
+    )
+    later_record = CommittedFreezeRecord(later, next_close, "scheduled")
+    records.commit(later_record)
+    with pytest.raises(OutcomeEvidenceConflictError):
+        service.settle(last_day + timedelta(days=1))
+    outcome, = index.target_outcomes(later_record)
+    assert (outcome.label, outcome.actual_return_pct) == ("hit", 1.0)
+    with pytest.raises(OutcomeEvidenceConflictError):
+        index.target_outcomes(record)

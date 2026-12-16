@@ -172,7 +172,21 @@ def test_partial_or_corrupt_profile_keeps_web_readable_with_classified_model_fai
     system.records.shared_history.initialize()
     system.records.shared_history.commit(original)
     route = f"/api/freezes/tomorrow/history?date={original.trade_date.isoformat()}"
-    before = system.app.test_client().get(route).get_json()
+
+    def read_history(application):
+        worker, = application.history_runtimes
+        assert worker.start()
+        try:
+            reader = application.app.test_client()
+            for _ in range(40):
+                view = reader.get(route).get_json()
+                if not {"history_pending", "outcome_summary_pending", "settlement_pending"}.intersection(view["degraded_reasons"]):
+                    return view
+            pytest.fail("formal history did not become ready")
+        finally:
+            assert worker.stop(wait=True).completed
+
+    before = read_history(system)
 
     _publish_profile(tmp_path / "data/train", V3_D25_PROFILE)
     document = json.loads(metadata.read_text(encoding="utf-8"))
@@ -187,7 +201,7 @@ def test_partial_or_corrupt_profile_keeps_web_readable_with_classified_model_fai
     assert scoring["heads"]["tomorrow"]["historical_failure_reasons"] == ["tomorrow_probability_model_unavailable"]
     assert not scoring["heads"]["d25"]["is_enable"]
     assert scoring["heads"]["d25"]["historical_failure_reasons"] == ["d25_target_model_invalid"]
-    after = client.get(route).get_json()
+    after = read_history(degraded)
     assert after == before
     assert after["items"][0]["code"] == original.freeze.items[0].code
 

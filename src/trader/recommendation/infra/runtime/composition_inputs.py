@@ -17,6 +17,7 @@ from trader.recommendation.application.pipeline.freeze_publish.freeze_observers 
     AsyncFreezeObserver,
     FreezeEventConsumer,
 )
+from trader.recommendation.application.pipeline.freeze_publish.history_views import HistoryReadViews
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
 from trader.recommendation.application.pipeline.local_score.model_capability import PublishedModelScoringService
@@ -111,6 +112,7 @@ class RuntimePublicationContext:
     research_trace: SQLiteFreezeTraceIndex
     long_runtime: LongRuntime
     freeze_queries: UnifiedFreezeQueries
+    history_views: HistoryReadViews
     freeze_events: UnifiedFreezeEventStream
     tomorrow_freezer: ScoredFreezeCoordinator
     d25_freezer: ScoredFreezeCoordinator

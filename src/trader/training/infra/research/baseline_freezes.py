@@ -77,7 +77,7 @@ class BaselineFreezeReader:
             self._paths.research(profile), records, sqlite_policy=self._sqlite_policy,
             tomorrow_database=self._paths.root / "research/tomorrow/outcomes.sqlite3",
         )
-        outcomes = index.target_outcomes(record.version, strategy, target.identity)
+        outcomes = index.target_outcomes(record)
         by_code = {outcome.code: outcome for outcome in outcomes}
         if len(by_code) != len(outcomes) or by_code.keys() - {item.code for item in seats}:
             raise OutcomeEvidenceConflictError("baseline_outcome_seats_mismatch")
@@ -131,11 +131,16 @@ def _model_identity(
 
 def _fixed_seats(seats: tuple[FreezeItem, ...], profile: ScoringProfileId) -> bool:
     boards = Counter(item.board for item in seats)
+    probability_order = profile != "v1" and any(item.tomorrow_probability is not None for item in seats)
+    if probability_order and any(
+        item.tomorrow_probability is None or item.tomorrow_probability * 100.0 != item.final_score for item in seats
+    ):
+        return False
     return (
         len(seats) <= BASELINE_SEATS and Board.UNSUPPORTED not in boards and all(count <= 4 for count in boards.values())
         and all(item.selection_rank == item.rank == rank for rank, item in enumerate(seats, start=1))
         and (profile != "v1" or all(item.final_score == item.local_score for item in seats))
-        and seats == tuple(sorted(seats, key=lambda item: (-item.final_score, item.code)))
+        and seats == tuple(sorted(seats, key=lambda item: item.seat_order(by_probability=probability_order)))
     )
 
 
@@ -144,9 +149,9 @@ def _probability(item: FreezeItem, profile: ScoringProfileId, strategy: Strategy
         return None
     if strategy is Strategy.D25:
         return item.d25_probability
-    if profile == "v1":
+    if profile == "v1" or item.tomorrow_probability is not None:
         return item.tomorrow_probability
-    return item.final_score / 100.0 if item.target_probability is None else None
+    return item.final_score / 100.0 if item.d25_probability is None else None
 
 
 def _model_counts(snapshots: tuple[HistoricalStageSnapshot, ...]) -> tuple[int | None, int | None]:

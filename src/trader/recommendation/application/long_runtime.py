@@ -260,6 +260,11 @@ class LongRuntime:
                 retained[code] = candidate_quote
                 accepted_fresh[code] = candidate_quote
                 continue
+            if not math.isfinite(QuoteFreshnessAgeSeconds(
+                candidate_quote.source_time, observed_at, preview_context=preview_context, sessions=self._quote_sessions,
+            )):
+                # A later receipt of a pre-close response must not replace the last valid price.
+                continue
             candidate_order = _quote_order(candidate_quote)
             previous_order = _quote_order(previous)
             if candidate_order > previous_order or (candidate_order == previous_order and candidate_quote == previous):

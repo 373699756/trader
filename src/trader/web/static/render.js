@@ -114,7 +114,9 @@
     history_publication_observation_failed: "历史行情发布状态检查失败",
     history_prices_unavailable: "冻结后日线暂不可用",
     settlement_unavailable: "结算读取失败",
+    settlement_pending: "正在读取结算",
     outcome_summary_unavailable: "结算汇总暂不可用",
+    outcome_summary_pending: "正在读取结算汇总",
     reference_publication_observation_failed: "证券参考发布状态检查失败",
     reference_inputs_unavailable: "证券参考资料无法加载",
     market_health_unavailable: "行情健康状态暂时无法读取",
@@ -511,6 +513,7 @@
     if (label === "hit") return ["命中", "hit"];
     if (label === "miss") return ["未命中", "miss"];
     if (snapshot.degraded_reasons?.includes("settlement_unavailable")) return ["结算读取失败", "missing"];
+    if (snapshot.degraded_reasons?.includes("settlement_pending")) return ["正在读取结算", "pending"];
     if (!snapshot.prediction_target) return ["历史未结算", "legacy"];
     const path = item.performance;
     if (snapshot.degraded_reasons?.includes("history_prices_unavailable")) return ["日线暂不可用", "missing"];

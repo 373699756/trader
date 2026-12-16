@@ -23,6 +23,14 @@ class OutcomeEvidenceConflictError(RuntimeError):
     """Persisted immutable outcome evidence conflicts with its declared content."""
 
 
+class OutcomeScanConflictError(OutcomeEvidenceConflictError):
+    """The scan failed validation but other frozen dates can still settle."""
+
+    def __init__(self, valid_targets: tuple[OutcomeTarget, ...]) -> None:
+        super().__init__("conflicting outcome evidence on one or more frozen dates")
+        self.valid_targets = valid_targets
+
+
 class OutcomeSettlementMarketDataPort(Protocol):
     def fetch_market_features(
         self,
@@ -74,4 +82,7 @@ class D25OutcomeEvidencePort(Protocol):
     def save_d25_outcomes(self, outcomes: Sequence[D25RecommendationOutcome]) -> None: ...
 
 
-__all__ = ["OutcomeEvidenceConflictError", "OutcomeSettlementMarketDataPort", "OutcomeTargetReaderPort", "OutcomeWriterPort"]
+__all__ = [
+    "OutcomeEvidenceConflictError", "OutcomeScanConflictError",
+    "OutcomeSettlementMarketDataPort", "OutcomeTargetReaderPort", "OutcomeWriterPort",
+]

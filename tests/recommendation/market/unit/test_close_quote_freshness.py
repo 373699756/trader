@@ -42,6 +42,8 @@ def test_same_day_close_survives_merge_and_scoring_filters(application_feature_f
 @pytest.mark.parametrize(
     "source,observed",
     [
+        (_CLOSE - timedelta(seconds=1), _CLOSE),
+        (_CLOSE - timedelta(seconds=1), _CLOSE + timedelta(seconds=10)),
         (_CLOSE - timedelta(minutes=1), _CLOSE.replace(hour=22)),
         (_CLOSE, _CLOSE + timedelta(days=1)),
         (_CLOSE + timedelta(days=1), _CLOSE),
@@ -63,6 +65,50 @@ def test_old_intraday_previous_day_and_future_quotes_remain_ineligible(source, o
 def test_intraday_fresh_quote_keeps_normal_age():
     source = _CLOSE.replace(hour=10)
     assert QuoteFreshnessAgeSeconds(source, source + timedelta(seconds=12)) == 12
+
+
+def test_long_first_read_after_close_cannot_call_preclose_prices_live(application_feature_factory):
+    early = _CLOSE - timedelta(seconds=1)
+    after = _CLOSE + timedelta(seconds=10)
+    quotes = tuple(application_feature_factory(code, early) for code in ("600001", "600002", "600003"))
+    runtime, index = BuildLongRuntime(LongQuotes([quotes]), completed_at=after)
+    runtime.start()
+    try:
+        assert runtime.offer_refresh(LongRefreshRequest(after, "after_close"))
+        assert runtime.wait_idle(2)
+        current = index.snapshot(Strategy.LONG).current
+        assert [item.quote_status for item in current.items] == ["retained"] * 3
+        assert all(item.source_time == early for item in current.items)
+        assert runtime.status().degraded_reasons == ("long_quotes_stale", "long_quotes_partial")
+    finally:
+        runtime.stop(wait=True, deadline=ShutdownDeadline.start(2))
+
+
+@pytest.mark.parametrize("repeat_response", (True, False))
+def test_long_keeps_preclose_prices_only_as_retained_until_actual_close(application_feature_factory, repeat_response):
+    early = _CLOSE - timedelta(seconds=1)
+    after = _CLOSE + timedelta(seconds=10)
+    quotes = tuple(application_feature_factory(code, early) for code in ("600001", "600002", "600003"))
+    repeated = tuple(replace(feature, quote=replace(feature.quote, received_time=after, price=99.0)) for feature in quotes)
+    final = tuple(replace(feature, quote=replace(feature.quote, source_time=_CLOSE, received_time=after)) for feature in quotes)
+    runtime, index = BuildLongRuntime(LongQuotes([quotes, repeated if repeat_response else (), final]), completed_at=early)
+    runtime.start()
+    try:
+        for observed, status in ((early, "live"), (after, "retained"), (after + timedelta(seconds=1), "live")):
+            phase = "after_close" if observed >= _CLOSE else "afternoon"
+            assert runtime.offer_refresh(LongRefreshRequest(observed, phase))
+            assert runtime.wait_idle(2)
+            current = index.snapshot(Strategy.LONG).current
+            assert [item.quote_status for item in current.items] == [status] * 3
+            assert [item.price for item in current.items] == [feature.quote.price for feature in quotes]
+            assert all(item.source_time == (early if observed <= after else _CLOSE) for item in current.items)
+            assert runtime.status().degraded_reasons == (
+                ("long_quotes_stale", "long_quotes_partial") if status == "retained" else ()
+            )
+        assert DynamicSourceHealth(repeated, after).healthy_source_count == 0
+        assert DynamicSourceHealth(final, after).healthy_source_count == 1
+    finally:
+        runtime.stop(wait=True, deadline=ShutdownDeadline.start(2))
 
 
 def test_configured_early_stop_cannot_replace_formal_close_with_an_intraday_quote():

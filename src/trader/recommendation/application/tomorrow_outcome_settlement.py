@@ -7,10 +7,11 @@ from datetime import datetime
 from decimal import Decimal
 
 from trader.recommendation.application.ports.outcomes import (
+    OutcomeScanConflictError,
     TomorrowOutcomeEvidencePort,
     TomorrowSettlementMarketDataPort,
 )
-from trader.recommendation.domain.outcomes.models import TomorrowRecommendationOutcome
+from trader.recommendation.domain.outcomes.models import OutcomeTarget, TomorrowRecommendationOutcome
 from trader.recommendation.domain.outcomes.prediction_target import EvaluatePredictionTarget, ParsePredictionTargetIdentity
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 
@@ -28,7 +29,14 @@ class TomorrowOutcomeSettlementService:
     target_limit: int = 500
 
     def settle(self, observed_at: datetime) -> TomorrowSettlementResult:
-        targets = tuple(self.outcomes.pending_tomorrow_targets(limit=self.target_limit))
+        try:
+            targets = tuple(self.outcomes.pending_tomorrow_targets(limit=self.target_limit))
+        except OutcomeScanConflictError as exc:
+            self._settle_targets(observed_at, exc.valid_targets)
+            raise
+        return self._settle_targets(observed_at, targets)
+
+    def _settle_targets(self, observed_at: datetime, targets: tuple[OutcomeTarget, ...]) -> TomorrowSettlementResult:
         if not targets:
             return TomorrowSettlementResult(0, 0)
         evidence = {

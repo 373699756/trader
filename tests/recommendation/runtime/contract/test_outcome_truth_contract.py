@@ -48,9 +48,9 @@ def test_canonical_evaluator_is_pure_domain_code() -> None:
 def test_persistence_returns_only_missing_horizons_for_restart_recovery() -> None:
     persistence = PERSISTENCE.read_text(encoding="utf-8")
 
-    assert "pending_horizons = self._pending_horizons" in persistence
+    assert "settled = self._settled_horizons(record, None, self._database)" in persistence
     assert "pending_horizons," in persistence
-    assert "tuple(horizon for horizon in horizons if horizon not in settled)" in persistence
+    assert "pending_horizons = tuple(h for h in OutcomeHorizons(strategy) if (item.code, h) not in settled)" in persistence
 
 
 def test_outcome_contract_owns_explicit_price_basis_and_exit_tradability() -> None:

@@ -72,6 +72,18 @@ class CloseControlCoordinator:
         with self._lock:
             self._close_input = None
 
+    def reject_close_input(self, request: CycleRequest, reason: str) -> None:
+        """Leave retry timing to the close schedule. A downstream failure alone does not invalidate quotes."""
+        if request.phase != "close_fallback" or reason not in {
+            f"{request.strategy.value}_closing_evidence_pending",
+            "market_snapshot_unavailable",
+            "transient_invalid_empty",
+        }:
+            return
+        with SessionGuard(request.session), self._lock:
+            if self._close_input is not None and self._close_input.completed_at.date() == request.trade_date:
+                self._close_input = None
+
     def refreshed_since(self, started_at: datetime) -> bool:
         """An in-flight market task may report cancellation after the close refresh."""
         with self._lock:
@@ -108,6 +120,13 @@ class CloseControlCoordinator:
         with self._lock:
             close_input = self._close_input
         if missing and (close_input is None or close_input.completed_at.date() != at.date()):
+            # Finish consumers of the rejected cut before replacing it under the surviving strategy.
+            for strategy in missing:
+                lane = self._hooks.lane_status(strategy)
+                if lane.running or lane.pending:
+                    with SessionGuard(scheduled.session):
+                        self._hooks.pipeline_result(scheduled, SchedulePointResult.RETRY)
+                    return
             try:
                 outcome = self._dependencies.market_refresh.refresh_task(
                     PipelineTaskRequest(
@@ -161,7 +180,9 @@ class CloseControlCoordinator:
         close_key = current.prediction_close_key
         close_version = versions.get(close_key) if close_key is not None else f"official-close:{native_version}"
         if close_version is None:
-            self._hooks.failure("seal", f"{request.strategy.value}_closing_evidence_pending", request.strategy)
+            reason = f"{request.strategy.value}_closing_evidence_pending"
+            self.reject_close_input(request, reason)
+            self._hooks.failure("seal", reason, request.strategy)
             return
         try:
             with SessionGuard(request.session):

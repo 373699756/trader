@@ -356,7 +356,7 @@
     updateDatePickerButton();
     dom.datePickerButton.disabled = state.strategy === "long";
     if (resolved.availability === "missing") {
-      stateRenderer.renderMissingHistoricalDate(nextStrategy, resolved.date);
+      confirmMissingHistory(nextStrategy, resolved.date);
       return;
     }
     await loadRecommendations("strategy");
@@ -551,10 +551,23 @@
     loadRecommendations("date");
   }
 
+  function confirmMissingHistory(strategy, selectedDate) {
+    const key = recommendationKey(strategy, selectedDate, state.view);
+    state.requestSequence += 1;
+    state.inflight.delete(key);
+    state.payloads.delete(key);
+    state.etags.delete(key);
+    state.selectedDateAvailability = "missing";
+    dom.refreshButton.classList.remove("is-busy");
+    if (dom.detailDrawer.contains(document.activeElement)) dom.datePickerButton.focus({ preventScroll: true });
+    closeDrawer();
+    stateRenderer.renderMissingHistoricalDate(strategy, selectedDate);
+    renderHealth();
+  }
+
   async function loadRecommendations(reason) {
     if (reason === "date") resetVisibleSnapshot();
     else renderModelPanel();
-    const requestId = ++state.requestSequence;
     const strategy = state.strategy;
     const selectedDate = state.date;
     const view = state.view;
@@ -563,9 +576,9 @@
       && state.selectedDateAvailability === "missing"
       && reason !== "manual"
     ) {
-      stateRenderer.renderMissingHistoricalDate(strategy, selectedDate);
       return;
     }
+    const requestId = ++state.requestSequence;
     const key = recommendationKey(strategy, selectedDate, view);
     const cached = displayableCachedPayload(key, strategy, selectedDate, view);
     dom.refreshButton.classList.add("is-busy");
@@ -603,14 +616,16 @@
         return;
       }
       if (selectedDate && selection.isSnapshotNotFound(error)) {
-        state.payloads.delete(key);
-        state.etags.delete(key);
-        state.selectedDateAvailability = "missing";
-        stateRenderer.renderMissingHistoricalDate(strategy, selectedDate);
-        renderHealth();
+        confirmMissingHistory(strategy, selectedDate);
         return;
       }
       const latest = displayableCachedPayload(key, strategy, selectedDate, view) || cached;
+      if (selectedDate && error.code === "history_pending") {
+        if (latest) dom.publicationMeta.textContent = "正在读取历史榜单，保留所选日期的上次结果";
+        else stateRenderer.renderTableState("正在读取历史榜单");
+        stateRenderer.setNotice("正在读取历史榜单", "idle");
+        return;
+      }
       if (latest) {
         state.payload = latest;
         if (selectedDate) dom.publicationMeta.textContent = "刷新失败，保留所选日期的上次结果";
@@ -672,6 +687,7 @@
       if (selectedDate && payload.status === "not_ready") {
         const error = new Error("历史快照暂不可读");
         if (payload.degraded_reasons?.includes("formal_freeze_unavailable")) error.code = "snapshot_not_found";
+        else if (payload.degraded_reasons?.includes("history_pending")) error.code = "history_pending";
         throw error;
       }
       const latest = state.payloads.get(key);
@@ -1015,6 +1031,7 @@
     dom.drawerTitle.textContent = `${item.name || "股票"} 股票详情`;
     detailDrawer.render(item, payload, deliveryProfile(payload.strategy));
     dom.detailDrawer.classList.add("is-open");
+    dom.detailDrawer.inert = false;
     dom.detailDrawer.setAttribute("aria-hidden", "false");
     syncDrawerBackdrop();
     dom.drawerClose.focus();
@@ -1035,7 +1052,10 @@
   function closeDrawer() {
     state.selectedCode = "";
     detailDrawer.clear();
+    dom.drawerCode.textContent = "-";
+    dom.drawerTitle.textContent = "股票详情";
     dom.detailDrawer.classList.remove("is-open");
+    dom.detailDrawer.inert = true;
     dom.detailDrawer.setAttribute("aria-hidden", "true");
     syncDrawerBackdrop();
   }

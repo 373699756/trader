@@ -124,6 +124,20 @@ def test_close_boundary_collects_actual_close_instead_of_pinning_last_intraday_q
     assert market.calls == 2
 
 
+def test_long_never_adopts_a_new_preclose_response_after_close_and_reuses_actual_close():
+    at = [datetime(2026, 11, 10, 15, 0, 10, tzinfo=_SHANGHAI)]
+    early = at[0].replace(hour=14, minute=59, second=59)
+    gateway, _, _, directed = _gateway(at, early)
+    codes = ("600001",)
+    assert not gateway.fetch_long_quotes(codes, observed_at=at[0], force=True)
+    close = at[0].replace(second=0)
+    directed.quotes = (replace(directed.quotes[0], source_time=close),)
+    actual = tuple(gateway.fetch_long_quotes(codes, observed_at=at[0], force=True))
+    assert len(actual) == 1 and actual[0].source_time == close
+    assert tuple(gateway.fetch_long_quotes(codes, observed_at=at[0], force=True)) == actual
+    assert directed.calls == 2
+
+
 def test_custom_sessions_reach_collection_merge_filters_and_source_health(application_feature_factory):
     sessions = QuoteSessionTimes(600, 730, 810, 885)
     at = [datetime(2026, 11, 10, 9, 45, tzinfo=_SHANGHAI)]

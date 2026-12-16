@@ -313,8 +313,10 @@ class RecommendationCycleExecutor:
         try:
             self._dependencies.market_refresh.refresh(request)
         except DataRefreshUnavailableError as exc:
+            reason = FailureCode(exc, "refresh_unavailable")
+            self._close_control.reject_close_input(request, reason)
             with SessionGuard(request.session):
-                self._hooks.failure("refresh", FailureCode(exc, "refresh_unavailable"), request.strategy)
+                self._hooks.failure("refresh", reason, request.strategy)
             return False
         return True
 
@@ -327,8 +329,10 @@ class RecommendationCycleExecutor:
         try:
             return self._derive_local(request)
         except FreezeUnavailableError as exc:
+            reason = FailureCode(exc, "freeze_unavailable")
+            self._close_control.reject_close_input(request, reason)
             with SessionGuard(request.session):
-                self._hooks.failure("freeze", FailureCode(exc, "freeze_unavailable"), request.strategy)
+                self._hooks.failure("freeze", reason, request.strategy)
             return None
     def _derive_local(self, request: CycleRequest) -> FreezeIdentity | None:
         local = self._dependencies.freezes.build_local(request)

@@ -430,6 +430,8 @@ local_score = ROUND_HALF_UP(base_score - applied_risk_penalty, 2)
 
 **每个策略、每个档位独立选最多6只股票。** Tomorrow/D25×V1/V2/V3/V5 共八个评分组合，Long 单独展示完整名单。两策略的 V1 按 `local_score` 降序。Tomorrow V2/V3/V5 按本档未舍入的达标概率降序。D25 V2/V5 按达标概率的百分位降序，V3 按事件树原始分的百分位降序。同分按代码升序。各组合在通过准入的股票中选席，每板最多4席，无行业限额。
 
+Tomorrow V2/V3/V5 在选席、风险复核、冻结和生产对照回放中都先比较模型的原始概率。仅原概率相等才按代码升序。新冻结保存原概率，配对回放按原概率计算秩相关，百分制分数用于展示和研究报表。旧冻结缺少原概率时保留原排名和已存分值，不能从百分制数值推定原来的细微差异。
+
 D25 V2/V3/V5 各自汇总本轮有效预测，跨行业、跨板块计算本档百分位。并列取平均秩，最低秩从0起，排序分为 `100 × 平均秩 / (股票数 − 1)`，单只股票给50分。按 `ROUND_HALF_UP` 保留两位，再应用板限，达到板限后不重算百分位。冻结记录保存当时的评分尺度和模型身份，旧榜按原口径读取。
 
 进入本地评分时按板内证券代码排序，候选处理序号只用于追踪输入顺序。板内本地分排名和最终跨板选席分别按各自评分规则计算。
@@ -1163,6 +1165,8 @@ D25机会标签、固定六槽贡献、入选均值和真实资金收益分别�
 #### `data/research/<profile>/outcomes.sqlite3` 与 `data/research/tomorrow/outcomes.sqlite3`
 
 `SQLiteOutcomeEvidenceIndex` 按正式冻结身份追加成熟结算。D25 的达标结算写入各档 `outcomes.sqlite3`，带目标的 Tomorrow 结算写入 `research/tomorrow/outcomes.sqlite3`，通过原冻结身份区分档位。无涨幅目标身份的历史净超额结算在原档库按原期限保留。只读汇总按冻结身份和口径读取。结算主键含 snapshot_id/strategy/code/horizon，日期索引为 (freeze_date,strategy)。基准按 trade_date 唯一，哈希为32字节。[存储配置](../src/trader/recommendation/infra/runtime/publication_persistence.py) · [结算读写](../src/trader/recommendation/infra/persistence/outcome_evidence_index.py)
+
+单席读回、跨日统计和补结算均核对结算摘要、正文与行键，以及冻结身份、策略、日期、证券代码、期限和目标。带目标的结算还核对冻结原价，以次日或四个退出日的价格证据重算命中。遇到冲突时停止展示受影响的统计或结算，保留原记录并报告冲突。补结算跳过冲突日期，继续处理其它合格日期。分页扫描须完整一轮无冲突才解除此前的告警。
 
 表 `benchmark_returns` 只在各档结算库中保存，独立的 Tomorrow 目标结算库只有 `recommendation_outcomes` 及其索引。
 

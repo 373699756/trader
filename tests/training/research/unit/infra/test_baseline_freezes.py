@@ -87,6 +87,31 @@ def test_eight_lanes_read_saved_probabilities_and_mature_outcomes_in_rank_order(
         assert tuple(item.d25_returns_pct for item in day.seats) == expected
 
 
+@pytest.mark.parametrize("profile", ("v2", "v3", "v5"))
+def test_exact_tomorrow_seat_probabilities_survive_baseline_replay(tmp_path: Path, profile: ScoringProfileId) -> None:
+    higher, lower = 0.3201026729146284, 0.32010267291462835
+    assert higher > lower and higher * 100 == lower * 100
+    record = BuildBaselineRecord(profile, TOMORROW, DAY, "a" * 64, (higher, lower))
+    first, second = record.freeze.items
+    assert first.quote is not None and second.quote is not None
+    ranked = (
+        replace(first, code=second.code, quote=second.quote, tomorrow_probability=higher),
+        replace(second, code=first.code, quote=first.quote, tomorrow_probability=lower),
+    )
+    freeze = replace(record.freeze, items=ranked)
+    _commit(tmp_path, profile, replace(record, freeze=freeze))
+    reader = BaselineFreezeReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
+    day = reader.read(profile, Strategy.TOMORROW, TOMORROW, DAY).day
+    assert day is not None
+    assert [(seat.code, seat.probability) for seat in day.seats] == [(second.code, higher), (first.code, lower)]
+    assert not _fixed_seats((replace(ranked[0], tomorrow_probability=None), ranked[1]), profile)
+    assert not _fixed_seats((replace(ranked[0], final_score=90.0), ranked[1]), profile)
+    with pytest.raises(ValueError, match="probability order"):
+        replace(freeze, items=(replace(first, tomorrow_probability=lower), replace(second, tomorrow_probability=higher)))
+    with pytest.raises(ValueError, match="matching seat probabilities"):
+        replace(freeze, items=(replace(ranked[0], tomorrow_probability=None), ranked[1]))
+
+
 def test_d25_keeps_each_period_in_order_and_binds_it_to_the_frozen_seat(tmp_path: Path) -> None:
     record = WriteBaselineFreeze(
         tmp_path, "v3", Strategy.D25, DAY, probabilities=(0.5,) * 5, outcomes=(TargetOutcome.PENDING,) * 5,

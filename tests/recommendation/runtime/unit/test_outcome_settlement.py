@@ -8,7 +8,7 @@ import pytest
 
 from trader.recommendation.application.ports.runtime import SettlementUnavailableError
 from trader.recommendation.application.ports.market_data import MarketDataPendingError, MarketDataUnavailableError
-from trader.recommendation.application.ports.outcomes import OutcomeEvidenceConflictError
+from trader.recommendation.application.ports.outcomes import OutcomeEvidenceConflictError, OutcomeScanConflictError
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.application.outcome_settlement import OutcomeSettlementAdapter, OutcomeSettlementService
 from trader.recommendation.domain.outcomes.models import (
@@ -109,6 +109,19 @@ def test_after_close_settlement_records_benchmark_and_due_outcome(application_fe
     assert index.benchmark == (BenchmarkReturn("2026-07-21", 2.0), NOW)
     assert len(index.saved) == 1
     assert index.saved[0].net_excess_return_pct == pytest.approx(1.3)
+
+
+def test_partial_scan_settles_healthy_dates_but_cannot_complete_the_schedule_point() -> None:
+    class ConflictingIndex(_OutcomeIndex):
+        def pending_outcome_targets(self, *, limit: int) -> tuple[OutcomeTarget, ...]:
+            raise OutcomeScanConflictError(super().pending_outcome_targets(limit=limit))
+
+    evidence = ConflictingIndex()
+    evidence.record_benchmark_return(BenchmarkReturn("2026-07-21", 0.5), observed_at=NOW)
+    market = _MarketData()
+    with pytest.raises(SettlementUnavailableError, match="settlement_evidence_conflict"):
+        OutcomeSettlementAdapter(market, _service(market, evidence)).settle(NOW)
+    assert len(evidence.saved) == 1
 
 
 def test_settlement_skips_horizons_that_are_not_due(application_feature_factory) -> None:

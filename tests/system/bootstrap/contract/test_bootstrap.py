@@ -116,6 +116,50 @@ def test_pipeline_batch_continuity_requires_matching_counts() -> None:
         ValidateStageBatchContinuity((*stages[:3], replace(stages[3], input_count=2, pending_count=1), *stages[4:]))
 
 
+def test_history_get_reads_published_views_without_opening_sqlite_on_http_thread(tmp_path, monkeypatch) -> None:
+    from flask import has_request_context
+    from trader.infra import sqlite_connection
+
+    system = BuildSystem(BuildBootstrapConfig(tmp_path))
+    system.records.initialize()
+    client = system.app.test_client()
+    request_thread = threading.get_ident()
+    connections = []
+    statements = []
+    connect = sqlite_connection.OpenSQLiteConnection
+    run = sqlite_connection.SQLiteConnection.run
+
+    def observed_connect(*args, **kwargs):
+        connections.append((threading.get_ident(), has_request_context()))
+        return connect(*args, **kwargs)
+
+    def observed_run(*args, **kwargs):
+        statements.append((threading.get_ident(), has_request_context()))
+        return run(*args, **kwargs)
+
+    monkeypatch.setattr(sqlite_connection, "OpenSQLiteConnection", observed_connect)
+    monkeypatch.setattr(sqlite_connection.SQLiteConnection, "run", observed_run)
+    path = "/api/freezes/d25"
+    day = f"{path}/history?date=2026-08-08"
+    month = f"{path}/dates?year=2026&month=08"
+    pending = client.get(month)
+    assert pending.status_code == 503
+    assert pending.get_json()["error"]["code"] == "history_dates_pending"
+    assert client.get(day).get_json()["degraded_reasons"] == ["history_pending"]
+    assert not connections
+    worker, = system.history_runtimes
+    assert worker.start()
+    try:
+        for _ in range(2):
+            assert client.get(month).get_json()["dates"] == []
+            assert client.get(day).get_json()["degraded_reasons"] == ["formal_freeze_unavailable"]
+        assert connections and statements
+        assert all(thread != request_thread and not context for thread, context in connections + statements)
+    finally:
+        assert worker.stop(wait=True).completed
+    assert client.get(month).status_code == 503
+
+
 def test_build_system_is_lazy_and_current_only(tmp_path, monkeypatch) -> None:
     started: list[str] = []
     monkeypatch.setattr(threading.Thread, "start", lambda _thread: started.append("thread"))

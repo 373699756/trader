@@ -92,7 +92,7 @@ from trader.recommendation.application.pipeline.candidate_pool.candidate_pool_se
 from trader.recommendation.application.pipeline.data_source import source_router
 from trader.recommendation.application.pipeline.downside_action.downside_protection import RiskControlService
 from trader.recommendation.application.pipeline.final_selection.grouped_ranking import RankingSelectionService
-from trader.recommendation.application.pipeline.freeze_publish import freeze_coordinator, read_only_queries
+from trader.recommendation.application.pipeline.freeze_publish import freeze_coordinator, history_views, read_only_queries
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
 from trader.recommendation.application.pipeline.freeze_publish.freeze_events import FreezeObservation
@@ -805,6 +805,7 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
         review_cache=review_cache,
         run_scope=run_scope,
         owns_shared_resources=shared_inputs is None,
+        history_runtimes=(publication.history_views,),
     )
 
 
@@ -875,7 +876,7 @@ def BuildProfiledSystem(
     )
     for system in systems:
         system.freeze_queries.bind_history_quotes(history_quotes, history_quotes.price_path)
-    systems[0] = replace(primary, history_runtimes=(history_quotes,))
+    systems[0] = replace(primary, history_runtimes=(*primary.history_runtimes, history_quotes))
     app = CreateApp(
         services=ProfiledWebServices(
             profiles={profile: web_profiles[profile] for profile in profiles},
@@ -1296,12 +1297,9 @@ def _build_publication(
         subscriber_limit=settings.api.sse_max_clients,
     )
     clock = ShanghaiClock(context.now)
-    query_sources = read_only_queries.FreezeQuerySources(
-        None, dependencies.outcomes, market_data.references, market_data.research
-    )
-    freeze_queries = read_only_queries.UnifiedFreezeQueries(
-        freeze_index, freeze_drafts, records, clock, query_sources
-    )
+    views = history_views.HistoryReadViews(records, dependencies.outcomes)
+    query_sources = read_only_queries.FreezeQuerySources(None, views, market_data.references, market_data.research)
+    freeze_queries = read_only_queries.UnifiedFreezeQueries(freeze_index, freeze_drafts, views, clock, query_sources)
     research_trace = SQLiteFreezeTraceIndex(
         settings.data_paths.research(context.strategy.scoring_profile),
         limits=ResearchTraceLimits(events_per_trade_date=max(2048, settings.pipeline.event_queue_size * 4)), sqlite_policy=sqlite_policy,
@@ -1343,6 +1341,7 @@ def _build_publication(
             groups=policy_settings.BuildLongGroupDefinitions(context.watchlist),
         ),
         freeze_queries,
+        views,
         freeze_events,
         freezer(strategy=Strategy.TOMORROW, production_authority=Strategy.TOMORROW in authorized_strategies),
         freezer(strategy=Strategy.D25, production_authority=Strategy.D25 in authorized_strategies),

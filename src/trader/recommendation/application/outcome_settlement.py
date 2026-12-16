@@ -10,6 +10,7 @@ from typing import Literal
 
 from trader.recommendation.application.ports.outcomes import (
     OutcomeEvidenceConflictError,
+    OutcomeScanConflictError,
     OutcomeSettlementMarketDataPort,
     OutcomeTargetReaderPort,
     OutcomeWriterPort,
@@ -19,7 +20,7 @@ from trader.recommendation.application.ports.runtime import SettlementUnavailabl
 from trader.recommendation.application.runtime.schedule import ShanghaiNow
 from trader.recommendation.domain.market.models import FeatureSnapshot
 from trader.recommendation.domain.outcomes.evaluation import CanonicalOutcomeEvaluator, OutcomeEvaluationRequest
-from trader.recommendation.domain.outcomes.models import BenchmarkConstituentReturn, BenchmarkReturn, OutcomeHorizons
+from trader.recommendation.domain.outcomes.models import BenchmarkConstituentReturn, BenchmarkReturn, OutcomeHorizons, OutcomeTarget
 
 
 _BenchmarkStatus = Literal["existing", "recorded", "pending"]
@@ -65,7 +66,16 @@ class OutcomeSettlementService:
             else:
                 self._writer.record_benchmark_return(benchmark, observed_at=now)
                 benchmark_status = "recorded"
-        targets = tuple(self._targets.pending_outcome_targets(limit=self._target_limit))
+        try:
+            targets = tuple(self._targets.pending_outcome_targets(limit=self._target_limit))
+        except OutcomeScanConflictError as exc:
+            self._settle_targets(now, current_date, benchmark_status, exc.valid_targets)
+            raise
+        return self._settle_targets(now, current_date, benchmark_status, targets)
+
+    def _settle_targets(
+        self, now: datetime, current_date: str, benchmark_status: _BenchmarkStatus, targets: tuple[OutcomeTarget, ...],
+    ) -> SettlementResult:
         if not targets:
             return SettlementResult(0, 0, 0, 0, benchmark_status)
         codes = tuple(dict.fromkeys(target.stock_code for target in targets))

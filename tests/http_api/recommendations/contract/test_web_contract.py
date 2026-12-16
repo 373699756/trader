@@ -668,6 +668,41 @@ def test_not_ready_current_keeps_observation_draft_separate_and_private_from_sta
     assert draft.version not in status.get_data(as_text=True)
 
 
+@pytest.mark.parametrize("via_header", [False, True])
+@pytest.mark.parametrize("raw", ["", "-1", "²", "１２", "1.0", " 0", "9223372036854775808", "0" * 20, pytest.param("9" * 5000, id="oversize")])
+def test_invalid_event_cursor_is_rejected_before_subscription(via_header: bool, raw: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    app, _, stream = BuildWebApp()
+    monkeypatch.setattr(stream, "open_subscription", lambda _: pytest.fail("invalid cursor opened an event stream"))
+    with app.test_client().get(
+        "/api/events", query_string={"cursor": "0" if via_header else raw}, headers={"Last-Event-ID": raw} if via_header else {},
+    ) as response:
+        assert response.status_code == 400
+        assert response.get_json()["error"]["code"] == "invalid_cursor"
+    assert stream.status().subscriber_count == 0
+
+
+@pytest.mark.parametrize("via_header", [False, True])
+@pytest.mark.parametrize(("raw", "reason"), [("0", "cursor_expired"), ("9223372036854775807", "cursor_ahead")])
+def test_event_cursor_bounds_resync_and_release_subscription(via_header: bool, raw: str, reason: str) -> None:
+    _, queries, _ = BuildWebApp()
+    stream = UnifiedFreezeEventStream(history_size=1)
+    app = CreateApp(services=UnifiedWebServices(queries, stream, lambda: {}))
+    stream.publish_resync("cursor_gap")
+    stream.publish_resync("cursor_gap")
+    with app.test_client().get(
+        "/api/events",
+        query_string={"cursor": "invalid" if via_header else raw},
+        headers={"Last-Event-ID": raw} if via_header else {},
+        buffered=False,
+    ) as response:
+        assert response.status_code == 200 and stream.status().subscriber_count == 1
+        iterator = iter(response.response)
+        assert next(iterator).decode() == ": connected\n\n"
+        event = next(iterator).decode()
+        assert "event: resync_required" in event and reason in event
+    assert stream.status().subscriber_count == 0
+
+
 def test_sse_head_and_unstarted_response_release_subscriber_capacity() -> None:
     from trader.http_api.freeze_sse import FreezeEventResponse
 

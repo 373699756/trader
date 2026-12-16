@@ -436,14 +436,13 @@ def BuildScoredLocal(
         strategy,
     )
     if model_rank or predicts_close_gain or not production_authority:
-        ranked = {
-            item.code: replace(
+        ranked = {}
+        for item in selection.scored_candidates:
+            signal = model_batch.diagnostics[item.code] if model_rank and model_batch is not None else None
+            ranked[item.code] = replace(
                 item,
-                ranking_score=(
-                    model_batch.diagnostics[item.code].signal_score
-                    if model_rank and model_batch is not None
-                    else item.ranking_score
-                ),
+                ranking_score=signal.signal_score if signal is not None else item.ranking_score,
+                ranking_probability=signal.probability if isinstance(signal, TomorrowProbability) else None,
                 shadow_only=not production_authority,
                 execution_gate_reason=(
                     "local_risk_veto"
@@ -451,8 +450,6 @@ def BuildScoredLocal(
                     else item.execution_gate_reason
                 ),
             )
-            for item in selection.scored_candidates
-        }
         selection = replace(
             selection,
             evaluations=tuple(ranked.get(item.code, item) for item in selection.evaluations),
@@ -805,7 +802,6 @@ def _scored_freeze(
         items=tuple(
             _freeze_item(
                 item,
-                score_scale=context.score_scale,
                 review_eligible=item.code in epoch.review_candidate_codes,
                 model_diagnostics=(context.model_diagnostics or {}).get(item.code),
                 target=context.prediction_target,
@@ -825,7 +821,6 @@ def _scored_freeze(
 def _freeze_item(
     entry: ScoredFreezeEntry,
     *,
-    score_scale: str,
     review_eligible: bool,
     model_diagnostics: ModelDiagnostics | TomorrowProbability | None,
     target: PredictionTarget | None,
@@ -834,11 +829,7 @@ def _freeze_item(
     reason = entry.freeze_skip_reason or entry.action_reason or "not_selected"
     return FreezeItem(
         score_ledger=entry.score_ledger,
-        tomorrow_probability=(
-            model_diagnostics.probability
-            if isinstance(model_diagnostics, TomorrowProbability) and score_scale == WEIGHTED_EVIDENCE_SCORE_SCALE
-            else None
-        ),
+        tomorrow_probability=model_diagnostics.probability if isinstance(model_diagnostics, TomorrowProbability) else None,
         code=entry.code,
         action=entry.action,
         selected=entry.selected,
@@ -921,6 +912,16 @@ def _official_close_evidence(
 ) -> str | None:
     cutoff = datetime.combine(native_input.trade_date, wall_time(15), tzinfo=native_input.evaluated_at.tzinfo)
     if native_input.preview_context is not None or native_input.evaluated_at < cutoff:
+        return None
+    # A delayed candidate can disappear from the qualified rows at the 15:00 boundary.
+    # Require its close before treating that filtered population as a valid result.
+    if native_input.phase == "close_fallback" and (
+        len(native_input.candidate_features) != len(native_input.requested_codes)
+        or any(
+            not IsTomorrowClosingQuote(item.quote, native_input.trade_date, native_input.evaluated_at)
+            for item in native_input.candidate_features
+        )
+    ):
         return None
     if not any(
         IsTomorrowClosingQuote(item.quote, native_input.trade_date, native_input.evaluated_at)

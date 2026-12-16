@@ -140,12 +140,18 @@ class ScoredStockEvaluation:
     execution_gate_reason: str = ""
     ranking_score: float | None = None
     shadow_only: bool = False
+    ranking_probability: float | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if self.ranking_score is not None and (
             not math.isfinite(self.ranking_score) or not 0 <= self.ranking_score <= 100
         ):
             raise ValueError("ranking score must be finite and within [0, 100]")
+        if self.ranking_probability is not None and (
+            isinstance(self.ranking_probability, bool) or not 0.0 <= self.ranking_probability <= 1.0
+            or self.ranking_score != self.ranking_probability * 100.0
+        ):
+            raise ValueError("probability ranking must match its percentage score")
         if self.execution_gate_reason and _STRUCTURED_REASON.fullmatch(self.execution_gate_reason) is None:
             raise ValueError("scored execution gate reason must be structured")
         object.__setattr__(self, "candidate_components", MappingProxyType(dict(self.candidate_components)))

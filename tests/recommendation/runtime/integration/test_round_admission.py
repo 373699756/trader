@@ -81,7 +81,8 @@ def test_deferred_round_tasks_use_the_scheduler_session_without_crossing_rotatio
             else {PipelineTask.FULL_MARKET, PipelineTask.INTRADAY_TAIL}
         )
         assert all(task.session == lease for task in following.round_tasks)
-        assert following.round_deadline_monotonic - following.round_started_monotonic == 120.0
+        # Subtraction can lose precision across a power-of-two boundary on the monotonic clock.
+        assert following.round_deadline_monotonic == following.round_started_monotonic + 120.0
     finally:
         rounds.finish(profile, following.round_sequence)
         rounds.withdraw(profile)

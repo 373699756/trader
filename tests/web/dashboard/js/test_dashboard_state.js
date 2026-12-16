@@ -197,7 +197,7 @@ vm.runInNewContext(streamSource, sandbox, { filename: streamPath });
 vm.runInNewContext(source.replace(suffix, `
   window.TraderDashboardTest = Object.freeze({
     normalizeFreezePayload, configuredScoringProfile, state,
-    applyRecommendationBatch, requestRecommendations, loadRecommendations,
+    applyRecommendationBatch, requestRecommendations, loadRecommendations, confirmMissingHistory,
     showProfile, loadStatus, reconcileRecommendationIdentity, updateHistoryWatch,
     selectCurrentDate, toggleDateCalendar, updateDatePickerButton,
     renderHealth, selectProfile,
@@ -205,7 +205,7 @@ vm.runInNewContext(source.replace(suffix, `
       Object.assign(dom, { runtimeStatus: {}, runtimeDot: { dataset: {} }, marketPhase: {}, streamStatus: {},
         budgetStatus: {}, budgetMeta: {},
         quoteAge: {}, quoteTime: {} });
-      errorDrawer = { setIssues, close() {} };
+      errorDrawer = { setIssues, close() {}, isOpen: () => false };
       return dom;
     },
     publicationMeta: () => dom.publicationMeta.textContent,
@@ -229,9 +229,10 @@ vm.runInNewContext(source.replace(suffix, `
       dom.refreshButton = { classList: { add() {}, remove() {} } };
       Object.assign(dom, { dateCalendar: { hidden: true }, datePickerButton: {}, dateControl: {},
         strategyDescription: {}, errorDetailsButton: { dataset: {} }, healthBadge: {},
-        publicationMeta: {}, publicationStatus: {} });
-      closeDrawer = () => {};
-      errorDrawer = { close() {}, setIssues() {} };
+        publicationMeta: {}, publicationStatus: {}, drawerCode: {}, drawerTitle: {}, drawerBackdrop: {},
+        detailDrawer: { contains: () => false, classList: { contains: () => false, remove() {} }, setAttribute() {} } });
+      detailDrawer = { clear() {} };
+      errorDrawer = { close() {}, setIssues() {}, isOpen: () => false };
       stateRenderer = { renderLoadingState() {}, renderTableState() {}, setLongControls() {}, setNotice() {},
         renderMissingHistoricalDate() { state.payload = null; } };
     },
@@ -568,6 +569,7 @@ const dailyItem = { ...targetItem, d25_outcome: "pending", performance: {
   })),
 } };
 assert.match(state.tableRows([dailyItem], dailySnapshot), /日线观察[\s\S]*行情数据不足/);
+assert.match(state.tableRows([dailyItem], { ...dailySnapshot, degraded_reasons: ["settlement_pending"] }), /正在读取结算/);
 assert.match(state.tableRows([dailyItem], { ...dailySnapshot, prediction_target: null }), /历史未结算/);
 assert.match(state.tableRows([{ ...dailyItem, performance: { closes: dailyItem.performance.closes.slice(0, 4) } }],
   dailySnapshot), /等待交易日/);
@@ -1380,6 +1382,11 @@ const normalHealth = state.healthView({ health: { level: "normal", issue_count: 
 assert.strictEqual(normalHealth.badge, "正常 · 无最近错误");
 assert.strictEqual(normalHealth.primary, null);
 const closeContext = ["close_fallback", "official_close", "local_only"];
+for (const code of ["settlement:settlement_evidence_conflict", "settlement:d25_settlement:OutcomeScanConflictError",
+  "settlement:tomorrow_settlement:OutcomeScanConflictError"]) {
+  const conflict = state.healthView({ recent_errors: [{ code, stage: "settlement" }] }, []);
+  assert.match(conflict.primary.message, /结算证据冲突/);
+}
 const fallbackHealth = state.healthView({recent_errors: [
   {code: "settlement:d25_settlement:FreezeRecordUnavailableError", stage: "settlement",
     strategy: "d25", count: 57, last_occurred_at: "2026-11-27T19:30:00+08:00"},
@@ -3035,9 +3042,15 @@ async function verifyHistoricalSettlementRefresh() {
     json: async () => ({ ...raw, status: "not_ready", items: [], frozen: false, degraded_reasons: [reason] }),
   });
   const key = "v3:tomorrow:2026-07-26";
+  ui.selectedCode = pending.code;
+  sandbox.fetch = async () => unavailable("history_pending");
+  await dashboard.loadRecommendations("history_overlay");
+  assert.strictEqual(ui.payload, painted[1]);
+  assert.match(dashboard.publicationMeta(), /正在读取历史榜单/);
   sandbox.fetch = async () => unavailable("history_unavailable");
   await dashboard.loadRecommendations("history_overlay");
   assert.strictEqual(ui.payload, painted[1]);
+  assert.strictEqual(ui.selectedCode, pending.code);
   assert.strictEqual(ui.etags.get(key), '"settled"');
   assert.match(dashboard.publicationMeta(), /刷新失败/);
   sandbox.fetch = async () => ({ status: 304 });
@@ -3051,12 +3064,27 @@ async function verifyHistoricalSettlementRefresh() {
   sandbox.fetch = async () => unavailable("formal_freeze_unavailable");
   await dashboard.loadRecommendations("history_overlay");
   assert.strictEqual(ui.selectedDateAvailability, "missing");
+  assert.strictEqual(ui.selectedCode, "", "confirmed absence clears the selected detail");
   assert.strictEqual(visibleIssues.length, 0);
   assert(!ui.payload && !ui.payloads.has(key) && !ui.etags.has(key));
-  ui.selectedDateAvailability = "available";
+  let finishRead;
+  sandbox.fetch = () => new Promise((resolve) => { finishRead = resolve; });
+  const retry = dashboard.loadRecommendations("manual");
+  await dashboard.loadRecommendations("history_overlay");
+  const ready = { ok: true, status: 200, json: async () => raw, headers: { get: () => '"ready"' } };
+  finishRead(ready);
+  await retry;
+  assert.strictEqual(ui.selectedDateAvailability, "available", "polling cannot cancel a manual retry");
+  assert.strictEqual(ui.etags.get(key), '"ready"');
+  const inFlight = dashboard.loadRecommendations("history_overlay");
+  dashboard.confirmMissingHistory(ui.strategy, ui.date);
+  finishRead(ready);
+  await inFlight;
+  assert(!ui.payload && !ui.payloads.has(key) && !ui.etags.has(key), "a late response cannot override the directory");
 
   ui.projectionVersion = "old";
   ui.date = "2026-07-27";
+  ui.selectedDateAvailability = "available";
   let complete, oldSignal;
   sandbox.fetch = (_url, options) => new Promise((resolve) => {
     complete = resolve;
@@ -3073,7 +3101,8 @@ async function verifyHistoricalSettlementRefresh() {
   await late;
   assert(!ui.payloads.has("v3:tomorrow:2026-07-27"));
   assert.strictEqual(ui.payload, null, "a failed new selection cannot revive the old list");
-  assert.strictEqual(painted.length, 2);
+  assert.strictEqual(ui.selectedCode, "", "a late historical response cannot reopen a detail");
+  assert.strictEqual(painted.length, 3);
   ui.payload = painted.at(-1);
   ui.date = "";
   await dashboard.loadRecommendations("date");

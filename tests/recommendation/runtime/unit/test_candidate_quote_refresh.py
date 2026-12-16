@@ -74,7 +74,10 @@ def test_invalid_candidate_refresh_cannot_replace_the_previous_valid_projection(
     phase,
 ) -> None:
     observed_at = datetime(2026, 8, 12, hour, minute, second, tzinfo=SHANGHAI)
-    feature = application_feature_factory("600001", observed_at - timedelta(seconds=1))
+    source_time = observed_at - timedelta(seconds=1)
+    if phase == "close_fallback":
+        source_time = max(source_time, observed_at.replace(hour=15, minute=0, second=0))
+    feature = application_feature_factory("600001", source_time)
     market = MarketFixture((feature,))
     drafts = UnifiedFreezeDraftIndex()
     adapter = BuildCycleFixture(

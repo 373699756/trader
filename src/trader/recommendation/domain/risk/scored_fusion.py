@@ -104,6 +104,7 @@ class ScoredFreezeEntry:
     review_outcome: ReviewOutcome | None
     veto: bool
     score_ledger: ScoreLedger | None = field(default=None, kw_only=True)
+    ranking_probability: float | None = field(default=None, kw_only=True)
     selection_rank: int = 0
     local_selection_skip_reason: str = ""
     freeze_skip_reason: str = ""
@@ -561,6 +562,7 @@ def _action_entry(fused: FusedScoredEvaluation, policy: ScoredFreezePolicy) -> S
     action, action_reason = _action_for(evaluation, fused.score, fused.veto, policy)
     return ScoredFreezeEntry(
         score_ledger=evaluation.score_ledger,
+        ranking_probability=evaluation.ranking_probability,
         features=evaluation.features,
         disposition=evaluation.disposition,
         score=fused.score,
@@ -735,11 +737,15 @@ def _validate_selection_ranks(entries: tuple[ScoredFreezeEntry, ...]) -> None:
 
 
 def _local_order(item: ScoredStockEvaluation) -> tuple[float, str]:
+    if item.ranking_probability is not None:
+        return (-item.ranking_probability, item.code)
     score = item.ranking_score if item.ranking_score is not None else item.local_score or 0.0
     return (-score, item.code)
 
 
 def _freeze_order(item: ScoredFreezeEntry) -> tuple[float, str]:
+    if item.ranking_probability is not None:
+        return (-item.ranking_probability, item.code)
     return (-item.score.final_score, item.code)
 
 
@@ -768,6 +774,7 @@ def _freeze_entry_identity(item: ScoredFreezeEntry) -> dict[str, object]:
     }
     return {
         "feature_identity": feature_identity,
+        **({"ranking_probability": item.ranking_probability} if item.ranking_probability is not None else {}),
         "disposition": item.disposition,
         "score": item.score,
         "action": item.action,

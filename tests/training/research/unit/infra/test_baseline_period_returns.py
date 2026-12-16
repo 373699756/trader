@@ -36,7 +36,7 @@ def test_returns_use_the_comparable_signal_close_and_an_exact_threshold(tmp_path
         tmp_path, "v3", Strategy.D25, _DAY, target=_TARGET, probabilities=(0.82,), outcomes=(TargetOutcome.PENDING,),
     )
     index = _index(tmp_path)
-    assert index.target_outcomes(record.version, Strategy.D25, _TARGET.identity) == ()
+    assert index.target_outcomes(record) == ()
     target = OutcomeTarget(record.version, Strategy.D25, _DAY.isoformat(), "600001", 100.0, None,
                            prediction_target=_TARGET.identity)
     prices = D25CloseEvidence(
@@ -46,7 +46,7 @@ def test_returns_use_the_comparable_signal_close_and_an_exact_threshold(tmp_path
     index.save_d25_outcomes((
         D25RecommendationOutcome(target, prices, TargetOutcome.HIT, record.committed_at + timedelta(days=7)),
     ))
-    outcome, = index.target_outcomes(record.version, Strategy.D25, _TARGET.identity)
+    outcome, = index.target_outcomes(record)
     assert outcome.d25_returns_pct == (-5.0, 0.0, 1.0, 9.0)
     assert outcome.actual_return_pct == 1.25 and outcome.label is TargetOutcome.HIT
 
@@ -62,6 +62,7 @@ def test_returns_use_the_comparable_signal_close_and_an_exact_threshold(tmp_path
     ("label", "miss"),
     ("actual_return_pct", 1.249999),
     ("signal_close", "0"),
+    ("signal_raw_close", "101"),
     ("signal_close", "1E-10000"),
     ("sample_dates", ["2026-08-19", "2026-08-21", "2026-08-20", "2026-08-22"]),
     ("sample_dates", ["2026-08-17", "2026-08-19", "2026-08-20", "2026-08-21"]),
@@ -81,4 +82,4 @@ def test_valid_checksum_does_not_hide_conflicting_settlement(tmp_path: Path, fie
             (changed, hashlib.sha256(changed).digest()),
         )
     with pytest.raises(OutcomeEvidenceConflictError):
-        _index(tmp_path).target_outcomes(record.version, Strategy.D25, _TARGET.identity)
+        _index(tmp_path).target_outcomes(record)
