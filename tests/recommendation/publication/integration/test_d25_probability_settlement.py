@@ -15,31 +15,28 @@ from trader.recommendation.application.d25_outcome_settlement import D25OutcomeS
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import FreezeQuerySources, UnifiedFreezeQueries
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
+from trader.recommendation.application.ports.freeze_records import InvalidFreezeRecordError
 from trader.recommendation.application.ports.outcomes import OutcomeEvidenceConflictError
 from trader.recommendation.domain.outcomes.models import D25CloseEvidence, OutcomeTarget
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, FreezeModelDiagnostics
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import D25_MODEL_IDS, D25ScoreScale
+from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
 from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
+from trader.recommendation.infra.persistence.strategy_freeze_records import StrategyFreezeRecords
 from tests.helpers.recommendation.publication.freeze_identity import NOW, BuildScoredFreeze
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 
-@pytest.mark.parametrize("historical", (False, True))
-def test_frozen_d25_target_settles_without_any_benchmark_rows(tmp_path, historical):
-    policy = SQLitePolicyFixture()
-    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=policy)
-    records.initialize()
-    target = PredictionTarget(Strategy.D25, 100)
+def _d25_record(target, close_at, *, historical=False, profile="v2"):
     candidate = BuildScoredFreeze(Strategy.D25)
     item = candidate.items[0]
     assert item.quote is not None
-    close_at = NOW.replace(hour=15, minute=0)
-    model = D25_MODEL_IDS["v2"]
+    model = D25_MODEL_IDS[profile]
     versions = () if historical else (
-        ("score_scale", D25ScoreScale("v2")),
+        ("score_scale", D25ScoreScale(profile)),
         ("score_model", f"{model}:{'a' * 64}"),
         ("score_model_id", model),
         ("score_contract_hash", "b" * 64),
@@ -49,6 +46,7 @@ def test_frozen_d25_target_settles_without_any_benchmark_rows(tmp_path, historic
     )
     committed = replace(
         candidate,
+        trade_date=close_at.date(),
         observed_at=close_at,
         is_formal=True,
         input_versions=(
@@ -66,7 +64,62 @@ def test_frozen_d25_target_settles_without_any_benchmark_rows(tmp_path, historic
             d25_probability=None if historical else 0.68,
         ),),
     )
-    record = CommittedFreezeRecord(committed, close_at, "scheduled")
+    return CommittedFreezeRecord(committed, close_at, "scheduled")
+
+
+@pytest.mark.parametrize("profile", ("v1", "v2", "v3", "v5"))
+def test_d25_profile_checks_the_saved_model_before_committing_reading_and_settling(tmp_path, profile):
+    policy = SQLitePolicyFixture()
+    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=policy)
+    owner = StrategyFreezeRecords(
+        records,
+        SQLiteFreezeRecords(tmp_path / "shared.sqlite3", sqlite_policy=policy),
+        SQLiteFreezeRecords(tmp_path / "targets.sqlite3", sqlite_policy=policy, grouped=True),
+        profile, PredictionTarget(Strategy.TOMORROW, 500),
+    )
+    other = replace(owner, profile="v3" if profile != "v3" else "v2")
+    owner.initialize()
+    strategy = Strategy.D25
+    close = NOW.replace(hour=15, minute=0)
+    target = PredictionTarget(strategy, 100)
+    record = _d25_record(target, close, profile=profile)
+    with pytest.raises(InvalidFreezeRecordError, match="different scoring profile"):
+        other.commit(record)
+    assert not owner.list_dates(strategy)
+    owner.commit(record)
+    assert owner.load(strategy, close.date()) == record
+    assert owner.load_history(strategy, close.date()).record_bytes == CommittedRecordBytes(record)
+    for load in (other.load, other.load_history):
+        with pytest.raises(InvalidFreezeRecordError, match="different scoring profile"):
+            load(strategy, close.date())
+    assert other.list_dates(strategy, year=close.year, month=close.month) == ()
+    assert other.list_settlement_dates(strategy, after=None, limit=1) == ()
+    assert other.recent_history_hashes(strategy, limit=1) == ()
+    index = SQLiteOutcomeEvidenceIndex(tmp_path / "research", other, sqlite_policy=policy)
+    assert not index.pending_d25_targets(limit=1)
+
+    # A historical D25 row with no profile identity keeps its original interpretation.
+    legacy = _d25_record(target, close - timedelta(days=1), historical=True)
+    with pytest.raises(InvalidFreezeRecordError, match="missing or different scoring profile"):
+        owner.commit(legacy)
+    records.commit(legacy)
+    assert other.list_dates(strategy, limit=1) == (legacy.trade_date,)
+    assert other.recent_history_hashes(strategy, limit=1) == (
+        (legacy.trade_date, sha256(CommittedRecordBytes(legacy)).digest()),
+    )
+    assert other.load_history(strategy, legacy.trade_date).record_bytes == CommittedRecordBytes(legacy)
+    assert [item.snapshot_id for item in index.pending_d25_targets(limit=8)] == [legacy.version]
+
+
+@pytest.mark.parametrize("historical", (False, True))
+def test_frozen_d25_target_settles_without_any_benchmark_rows(tmp_path, historical):
+    policy = SQLitePolicyFixture()
+    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=policy)
+    records.initialize()
+    target = PredictionTarget(Strategy.D25, 100)
+    close_at = NOW.replace(hour=15, minute=0)
+    record = _d25_record(target, close_at, historical=historical)
+    committed = record.freeze
     records.commit(record)
     index = SQLiteOutcomeEvidenceIndex(tmp_path / "research", records, sqlite_policy=policy)
     last_day = close_at + timedelta(days=7)

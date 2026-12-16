@@ -23,6 +23,7 @@ from trader.recommendation.application.pipeline.final_selection.freeze_projectio
     _official_close_evidence,
 )
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
+from trader.recommendation.application.pipeline.freeze_publish.freeze_coordinator import FreezeRuntimeIdentity, ScoredFreezeCoordinator
 from trader.recommendation.application.pipeline.freeze_publish.history_views import HistoryReadViews
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import (
     FreezeQuerySources,
@@ -94,6 +95,96 @@ def test_formal_tomorrow_rejects_an_intraday_quote_even_with_a_claimed_close():
         replace(current, is_formal=True)
 
 
+def test_profile_write_rejects_intraday_and_restores_only_the_matching_formal_record(tmp_path):
+    policy = SQLitePolicyFixture()
+    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=policy)
+    shared = SQLiteFreezeRecords(tmp_path / "shared.sqlite3", sqlite_policy=policy)
+    grouped = SQLiteFreezeRecords(tmp_path / "targets.sqlite3", sqlite_policy=policy, grouped=True)
+    strategy = Strategy.TOMORROW
+    target = PredictionTarget(strategy, 500)
+    owner = StrategyFreezeRecords(records, shared, grouped, "v2", target)
+    other = StrategyFreezeRecords(records, shared, grouped, "v3", target)
+    owner.initialize()
+    day = NOW.date()
+    draft = _current(close_evidence=False, quote_time=NOW, target=target, profile="v2")
+    draft = replace(draft, observed_at=NOW, items=(replace(draft.items[0], tomorrow_probability=0.25),))
+    close = NOW.replace(hour=15, minute=0)
+    for timestamp in (NOW, close):
+        with pytest.raises(ValueError, match="formal closing"):
+            owner.commit(CommittedFreezeRecord(draft, timestamp, "close_fallback"))
+    assert owner.list_dates(strategy) == ()
+    assert owner.tomorrow_settlement_records(day) == ()
+    formal = replace(
+        _current(close_evidence=True, quote_time=close, target=target, profile="v2"),
+        observed_at=close, is_formal=True,
+    )
+    with pytest.raises(ValueError, match="closing evidence"):
+        replace(formal, items=(replace(formal.items[0], quote=None),))
+    assert CommittedFreezeRecord(replace(formal, items=()), close, "scheduled").freeze.items == ()
+    with pytest.raises(ValueError, match="15:00"):
+        CommittedFreezeRecord(formal, close + timedelta(seconds=1), "scheduled")
+    record = CommittedFreezeRecord(formal, close, "close_fallback")
+    owner.commit(record)
+    assert owner.load(strategy, day) == record
+    assert owner.list_dates(strategy) == (day,)
+    assert owner.tomorrow_settlement_records(day) == (record,)
+    for load in (other.load, other.load_history):
+        with pytest.raises(FreezeRecordUnavailableError, match="different scoring profile"):
+            load(strategy, day)
+    assert other.list_dates(strategy) == other.list_dates(strategy, year=day.year, month=day.month) == ()
+    assert other.list_settlement_dates(strategy, after=None, limit=64) == ()
+    assert other.recent_history_hashes(strategy, limit=31) == ()
+    assert other.tomorrow_settlement_records(day) == ()
+    for route, status in ((other, "persistence_failed"), (owner, "already_frozen")):
+        coordinator = ScoredFreezeCoordinator(
+            UnifiedFreezeIndex(), route, FixedClock(close + timedelta(minutes=10)),
+            runtime_identity=FreezeRuntimeIdentity(formal.config_version, formal.strategy_version), strategy=strategy,
+        )
+        assert coordinator.restore(day).status == status
+    assert replace(owner, target=PredictionTarget(strategy, 800)).load(strategy, day) == record
+
+
+def test_independent_record_in_shared_archive_neither_shadows_nor_blocks_a_profile(tmp_path, caplog):
+    policy = SQLitePolicyFixture()
+    records = SQLiteFreezeRecords(tmp_path / "v3.sqlite3", sqlite_policy=policy)
+    shared = SQLiteFreezeRecords(tmp_path / "shared.sqlite3", sqlite_policy=policy)
+    grouped = SQLiteFreezeRecords(tmp_path / "targets.sqlite3", sqlite_policy=policy, grouped=True)
+    strategy = Strategy.TOMORROW
+    target = PredictionTarget(strategy, 500)
+    owner = StrategyFreezeRecords(records, shared, grouped, "v3", target, owns_legacy_settlement=True)
+    owner.initialize()
+    shared.initialize()
+    close = NOW.replace(hour=15, minute=0)
+    day = close.date()
+
+    def formal(at, profile):
+        freeze = _current(close_evidence=True, quote_time=at, target=target, profile=profile)
+        return CommittedFreezeRecord(replace(freeze, is_formal=True, observed_at=at), at, "scheduled")
+
+    legacy = formal(close - timedelta(days=1), None)
+    shared.commit(legacy)
+    foreign = formal(close, "v2")
+    shared.commit(foreign)
+    assert owner.load(strategy, day) is None and owner.load_history(strategy, day) is None
+    assert "共享历史库含独立档位冻结" in caplog.text
+    assert owner.tomorrow_settlement_records(day) == ()
+    for route in (owner, replace(owner, profile="v1"), replace(owner, profile="v2")):
+        assert route.list_dates(strategy, limit=1) == (legacy.trade_date,)
+        assert route.list_dates(strategy, year=day.year, month=day.month) == (legacy.trade_date,)
+        assert route.list_settlement_dates(strategy, after=None, limit=64) == (legacy.trade_date,)
+        assert route.recent_history_hashes(strategy, limit=1) == (
+            (legacy.trade_date, sha256(CommittedRecordBytes(legacy)).digest()),
+        )
+        assert route.load_history(strategy, legacy.trade_date).record_bytes == CommittedRecordBytes(legacy)
+        assert route.tomorrow_settlement_records(legacy.trade_date) == (legacy,)
+    correct = formal(close, "v3")
+    owner.commit(correct)
+    assert owner.load(strategy, day) == correct
+    assert owner.load_history(strategy, day).version == correct.version
+    assert owner.tomorrow_settlement_records(day) == (correct,)
+    assert shared.load(strategy, day) == foreign
+
+
 def test_independent_tomorrow_freezes_preserve_read_only_grouped_history_and_its_hit_rate(tmp_path):
     policy = SQLitePolicyFixture()
     shared = SQLiteFreezeRecords(tmp_path / "shared" / "freeze.sqlite3", sqlite_policy=policy)
@@ -126,8 +217,9 @@ def test_independent_tomorrow_freezes_preserve_read_only_grouped_history_and_its
             ),
         )
         connection.run(
-            "INSERT INTO tomorrow_profile_day VALUES (?,?,?),(?,?,?)",
-            ("v2", EncodeDate(legacy_record.trade_date), legacy_record.version,
+            "INSERT INTO tomorrow_profile_day VALUES (?,?,?),(?,?,?),(?,?,?)",
+            ("v1", EncodeDate(legacy_record.trade_date), legacy_record.version,
+             "v2", EncodeDate(legacy_record.trade_date), legacy_record.version,
              "v3", EncodeDate(legacy_record.trade_date), legacy_record.version),
         )
         # A second target on the same day has unreadable bytes. The first target must still settle.
@@ -141,6 +233,11 @@ def test_independent_tomorrow_freezes_preserve_read_only_grouped_history_and_its
         grouped.initialize()
     assert owner_a.load(Strategy.TOMORROW, close.date()) == legacy_record
     assert owner_b.load_history(Strategy.TOMORROW, close.date()).version == legacy_record.version
+    v1 = replace(owner_a, profile="v1", owns_legacy_settlement=False)
+    assert v1.load_history(Strategy.TOMORROW, close.date()).record_bytes == legacy_bytes
+    assert v1.list_dates(Strategy.TOMORROW) == (close.date(),)
+    assert v1.recent_history_hashes(Strategy.TOMORROW, limit=1) == ((close.date(), sha256(legacy_bytes).digest()),)
+    assert v1.tomorrow_settlement_records(close.date()) == ()
 
     current = _current(close_evidence=True, quote_time=close, target=target, profile="v2")
     with pytest.raises(FreezeRecordConflictError):

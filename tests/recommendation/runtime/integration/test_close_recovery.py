@@ -4,14 +4,17 @@ from tests.helpers.shared.configuration import SQLitePolicyFixture
 
 import threading
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
+from tests.helpers.recommendation import market_data
+from tests.helpers.recommendation.company_replay_fixture import _D25Predictor
 from tests.helpers.recommendation.cycle_fixture import BuildCycleFixture
 from tests.helpers.recommendation.publication.freeze_identity import BuildScoredFreeze
-from tests.helpers.recommendation.publication.tomorrow_projection import _verified_feature
+from tests.helpers.recommendation.publication.tomorrow_projection import _verified_feature, _with_model_features
 from tests.helpers.recommendation.runtime.input_runtime import FreezeDependencies, MarketFixture
 from tests.helpers.recommendation.runtime.scheduler import (
     DataRefresh,
@@ -24,6 +27,9 @@ from tests.helpers.recommendation.runtime.scheduler import (
     CadenceFixture,
     NoopResearchRuntime,
 )
+from tests.helpers.recommendation.scoring_helpers import BuildTestProfile
+from tests.helpers.shared.reference_fixtures import PreparedFixture
+from trader.download.domain.security_master import ListedSecurity
 from trader.infra.shutdown import ShutdownDeadline
 from trader.infra.workers import BoundedExecutor
 from trader.recommendation.application.outcome_settlement import OutcomeSettlementAdapter, OutcomeSettlementService
@@ -57,8 +63,11 @@ from trader.recommendation.domain.outcomes.models import BenchmarkReturn
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, FormalScoredFreeze
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.infra.market_data.gateway import MarketDataGateway
+from trader.recommendation.infra.market_data.published_references import PublishedReferences
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
 from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
+from trader.recommendation.infra.scoring.profile_factory import BuildProfileScoring
 
 WAIT_IDLE_SECONDS = 10.0
 
@@ -514,6 +523,93 @@ def _close_runtime(
     )
 
 
+class _ClosePredictor:
+    identity = "a" * 64
+
+    def predict_probabilities(self, rows):
+        return (0.9,) * len(rows)
+
+
+@pytest.mark.parametrize("excluded,scenario", ((999, "late"), (1000, "late"), (1000, "ready"), (1000, "missing")))
+def test_close_retry_uses_security_coverage_across_market_row_threshold(
+    application_feature_factory, monkeypatch, excluded, scenario,
+):
+    close = datetime(2026, 11, 10, 15, tzinfo=SHANGHAI)
+    at = close + timedelta(seconds=10)
+    clock, index = FixedClock(at), UnifiedFreezeIndex()
+    code = "601234"
+    feature = _with_model_features(_verified_feature(application_feature_factory(code, at)), 0)
+    ready = replace(feature.quote, source_time=close, volume=100_000.0)
+    early = replace(ready, source_time=close - timedelta(seconds=1))
+    others = tuple(replace(ready, code=str(600000 + i), name="ST样本", is_st=True) for i in range(excluded))
+    first = (*others, ready if scenario == "ready" else early)
+    later = (*others, early if scenario == "missing" else ready)
+    source = market_data.SequenceMarketClient([first] + [later] * 6)
+    backup = market_data.CountingMarketClient(())
+    directed = Mock(spec=market_data.StaticTencentClient)
+    gateway = MarketDataGateway(
+        source, backup, directed, minimum_market_rows=1000,
+        circuit_breaker_failures=3, circuit_breaker_seconds=60, wall_clock=clock.now,
+    )
+    # Keep the real market merge, static filter, quote cache and candidate plan.
+    # Only the target belongs to the fixture's published eligible population.
+    monkeypatch.setattr(market_data, "NOW", close)
+    reference = PreparedFixture(close, (ListedSecurity(code, "普通股份", "main", date(1999, 1, 1), None, "fixture"),))
+    references = PublishedReferences(lambda: reference, lambda: reference.identity, lambda _: (), max_age_seconds=86400)
+    bar = market_data.BuildHistoryBars()[0]
+    history_dates = tuple(day for day in reference.open_dates if day < close.date())[-61:]
+    history = market_data.CountingHistoryClient(tuple(replace(bar, trade_date=day.isoformat()) for day in history_dates))
+    candidate_reads = []
+
+    class Features:
+        def build(self, quotes, histories, observed_at, **kwargs):
+            if "cross_section_reference" in kwargs:
+                candidate_reads.append(tuple(row.code for row in quotes))
+            return tuple(replace(
+                feature, observed_at=observed_at, history_days=251,
+                quote=replace(ready, code=row.code, source=row.source, source_time=row.source_time, received_time=row.received_time),
+            ) for row in quotes)
+
+    market = market_data.BuildMarketService(
+        gateway, history, Features(), published_references=references, wall_clock=clock.now,
+    )
+    model = BuildProfileScoring(
+        "v2", BuildTestProfile(_D25Predictor("v2"), Strategy.D25), history_sessions=251, model_failure="", maintenance=None,
+        tomorrow_target=PredictionTarget(Strategy.TOMORROW, 500), d25_target=PredictionTarget(Strategy.D25, 100),
+        tomorrow_predictor=_ClosePredictor(),
+    )
+    fixture = BuildCycleFixture(
+        market, config_version="test", freeze_build=replace(FreezeDependencies(now=clock.now), model_scoring=model),
+    )
+    sealing = Sealing(index)
+    runtime = _close_runtime(
+        clock, CadenceFixture(at), index, sealing, Settlement(), fixture.market_inputs, freezes=fixture.freezes,
+    )
+    runtime.start()
+    try:
+        for offset in range(61):
+            clock.current = at + timedelta(seconds=offset)
+            runtime.submit_due(clock.current)
+            assert runtime.wait_idle(WAIT_IDLE_SECONDS)
+            if offset == 0 and scenario != "ready":
+                assert not sealing.close_fallback_calls and source.calls == 1
+        directed.fetch_quotes.assert_not_called()
+        assert backup.calls == 0
+        if scenario == "missing":
+            assert 2 <= source.calls <= 6 and not sealing.close_fallback_calls and not candidate_reads
+            assert all(index.snapshot(strategy).formal is None for strategy in (Strategy.TOMORROW, Strategy.D25))
+            return
+        for strategy in (Strategy.TOMORROW, Strategy.D25):
+            formal = index.snapshot(strategy).formal
+            assert formal is not None
+            assert [(item.quote.code, item.quote.source_time) for item in formal.freeze.items] == [(code, close)]
+        assert len(sealing.close_fallback_calls) == 2 and set(candidate_reads) == {(code,)}
+        assert len(gateway.fetch_market(observed_at=clock.current, force=True)) == excluded + 1
+        assert source.calls == (1 if scenario == "ready" else 2)
+    finally:
+        runtime.stop(ShutdownDeadline.start(5))
+
+
 @pytest.mark.parametrize("scenario", ("late", "mixed", "still_missing", "late_candidate", "missing_candidate", "ready"))
 def test_close_rebuild_reacquires_unverified_input_with_backoff(application_feature_factory, scenario):
     at = datetime(2026, 8, 11, 15, 0, 10, tzinfo=SHANGHAI)
@@ -522,12 +618,6 @@ def test_close_rebuild_reacquires_unverified_input_with_backoff(application_feat
     feature = _verified_feature(application_feature_factory("600001", at))
     ready = replace(feature, quote=replace(feature.quote, volume=100000.0, source_time=close))
     early = replace(ready, quote=replace(ready.quote, source_time=close - timedelta(seconds=1)))
-
-    class Predictor:
-        identity = "a" * 64
-
-        def predict_probabilities(self, rows):
-            return (0.9,) * len(rows)
 
     class Market(MarketFixture):
         def read_candidate_features(self, *args, **kwargs):
@@ -538,7 +628,7 @@ def test_close_rebuild_reacquires_unverified_input_with_backoff(application_feat
 
     model = ModelScoringRouter("v2", {
         Strategy.TOMORROW: TomorrowProbabilityCapability(
-            V2_TOMORROW_PLAN, Predictor(), PredictionTarget(Strategy.TOMORROW, 500),
+            V2_TOMORROW_PLAN, _ClosePredictor(), PredictionTarget(Strategy.TOMORROW, 500),
         ),
     })
     market = Market((early if scenario in {"late", "still_missing"} else ready,))

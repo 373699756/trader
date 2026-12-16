@@ -717,7 +717,6 @@ def _long_current(snapshot: UnifiedFreezeSnapshot, now: datetime) -> FreezeView:
         executable_count=0,
         observation_count=len(items),
     )
-    degraded = ("long_quotes_partial",) if available != len(items) else ()
     return FreezeView(
         "ready",
         Strategy.LONG,
@@ -735,7 +734,7 @@ def _long_current(snapshot: UnifiedFreezeSnapshot, now: datetime) -> FreezeView:
         projection.input_versions,
         coverage,
         (),
-        degraded,
+        projection.degraded_reasons,
         items,
         projection.version,
         long_groups=projection.groups,

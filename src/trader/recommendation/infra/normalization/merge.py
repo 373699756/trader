@@ -86,6 +86,7 @@ def MergeMarketObservations(
 
     valid, consistency_reasons = _validate_observation_consistency(
         valid,
+        missing=missing,
         observed_at=observed_at,
         max_age_seconds=limits.max_age_seconds,
         preview_context=limits.preview_context,
@@ -441,6 +442,7 @@ def _validate_observation_consistency(
     *,
     observed_at: datetime,
     max_age_seconds: float | None,
+    missing: dict[str, str],
     preview_context: PreviewContext | None = None,
     quote_sessions: QuoteSessionTimes = DEFAULT_QUOTE_SESSION_TIMES,
 ) -> tuple[list[SourceObservation], set[str]]:
@@ -494,6 +496,8 @@ def _validate_observation_consistency(
                 and age > (max_age_seconds if max_age_seconds is not None else 0.0)
             ):
                 reasons.add(f"freshness_expired:{subject}:{SourceName(item.source)}")
+                if "price" in item.fields:
+                    missing[f"{subject}.price.{SourceName(item.source)}"] = "freshness_expired"
                 continue
             accepted.append(item)
     return accepted, reasons

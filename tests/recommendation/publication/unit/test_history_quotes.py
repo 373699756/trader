@@ -5,10 +5,12 @@ from threading import Event
 import pytest
 
 from trader.recommendation.application.history_quotes import HistoryQuoteMonth, HistoryQuotes
+from trader.recommendation.application.ports.freeze_records import FreezeRecordUnavailableError
 from trader.recommendation.domain.market.models import MarketQuote
 from trader.recommendation.domain.market.price_basis import HistoryPriceAnchor
 from trader.recommendation.domain.market.quote_freshness import DEFAULT_QUOTE_SESSION_TIMES
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord
+from trader.recommendation.domain.publication.models import Strategy
 from tests.helpers.recommendation.publication.freeze_queries import NOW, FreezeQueryRecords, BuildHistoryFreeze
 
 
@@ -106,6 +108,72 @@ def test_months_deduplicate_profiles_and_enforce_cadence_and_expiration():
     tick[0] = 121
     owner.refresh()
     assert not owner.cached_quotes(("600000",))
+
+
+def test_failed_month_retries_in_place_without_blocking_other_viewers_or_losing_completed_seats():
+    tick = [0.0]
+    july_day = NOW.date().replace(month=7, day=31)
+    july, august = HistoryQuoteMonth(2026, 7), HistoryQuoteMonth(2026, 8)
+    directories, reads, requests = [], [], []
+    prior = BuildHistoryFreeze(trade_date=july_day)
+    item = prior.items[0]
+    prior = replace(prior, items=(replace(item, code="600001", quote=replace(item.quote, code="600001")),))
+    july_records = FreezeQueryRecords(CommittedFreezeRecord(prior, NOW.replace(month=7, day=31, hour=15), "scheduled"))
+
+    class Reader(FreezeQueryRecords):
+        def list_dates(self, strategy, *, limit=31, year=None, month=None):
+            if month == 7:
+                directories.append(strategy)
+                if tick[0] == 180:
+                    raise FreezeRecordUnavailableError("directory unavailable")
+                return july_records.list_dates(strategy, year=year, month=month)
+            return super().list_dates(strategy, year=year, month=month)
+
+        def load_history(self, strategy, trade_date):
+            reads.append((trade_date, tick[0]))
+            if trade_date == july_day:
+                if tick[0] < 120:
+                    raise FreezeRecordUnavailableError("freeze payload hash mismatch")
+                return july_records.load_history(strategy, trade_date)
+            return super().load_history(strategy, trade_date)
+
+    def source(codes, now, deadline, cancelled):
+        requests.append(tuple(codes))
+        return tuple(replace(_quote(), code=code) for code in codes)
+
+    records = Reader(CommittedFreezeRecord(BuildHistoryFreeze(), NOW.replace(hour=15), "scheduled"))
+    owner = HistoryQuotes((records,), source, lambda: NOW, lambda: (NOW.date(),),
+                          DEFAULT_QUOTE_SESSION_TIMES, monotonic=lambda: tick[0])
+    owner.watch("july", (july,))
+    owner.watch("august", (august,))
+    for tick[0] in (0, 1, 2, 60, 61):
+        owner.refresh()
+        assert owner.diagnostic() == ("FreezeRecordUnavailableError", 2, 1)
+    assert reads == [(july_day, 0), (NOW.date(), 0), (july_day, 60), (NOW.date(), 60)]
+    assert requests == [("600000",)] * 2
+    owner.watch("july", (july,))
+    owner.watch("august", (august,))
+    tick[0] = 120
+    owner.refresh()
+    assert directories == [Strategy.TOMORROW, Strategy.D25]
+    assert requests[-1] == ("600000", "600001")
+    assert owner.diagnostic() == ("", 2, 2)
+    tick[0] = 180
+    owner.refresh()
+    assert owner.diagnostic() == ("FreezeRecordUnavailableError", 2, 2)
+    assert requests[-1] == ("600000", "600001")
+    assert owner.cached_quotes(("600001",))["600001"].price == 11
+    owner.release("july")
+    owner.refresh()
+    assert owner.diagnostic() == ("", 1, 1)
+    tick[0] = 181
+    owner.watch("july", (july,))
+    owner.refresh()
+    assert owner.diagnostic() == ("", 1, 1)
+    assert requests[-1] == ("600001",)
+    tick[0] = 302
+    owner.refresh()
+    assert owner.diagnostic() == ("", 0, 0)
 
 
 def test_replaced_month_and_released_demand_cannot_publish_old_response():
@@ -252,6 +320,10 @@ def test_http_watch_returns_before_background_source_and_get_never_fetches():
     query.bind_history_quotes(owner)
     lane = UnifiedWebServices(query, UnifiedFreezeEventStream(), lambda: {})
     client = CreateApp(services=ProfiledWebServices({"v2": lane}, "v2", history_quotes=owner)).test_client()
+    for year, month in ((2**31, 1), (2026, 2**31), (0, 1), (10000, 1), (2026, 0), (2026, 13)):
+        invalid = client.put("/api/freezes/history/watches/tab1", json={"months": [{"year": year, "month": month}]})
+        assert invalid.status_code == 400 and invalid.get_json()["error"]["code"] == "invalid_months"
+        assert owner.diagnostic() == ("", 0, 0)
     response = client.put("/api/freezes/history/watches/tab1", json={"months": [{"year": NOW.year, "month": NOW.month}]})
     assert response.status_code == 202
     assert not called.is_set()
@@ -264,6 +336,10 @@ def test_http_watch_returns_before_background_source_and_get_never_fetches():
     assert payload["items"][0]["anchor_to_now_pct"] is not None
     assert client.delete("/api/freezes/history/watches/tab1").status_code == 200
     assert client.put("/api/freezes/history/watches/tab1", json={"months": [{"year": True, "month": 1}]}).status_code == 400
+    for viewer in range(owner.settings.maximum_viewers):
+        owner.watch(str(viewer), (HistoryQuoteMonth(NOW.year, NOW.month),))
+    full = client.put("/api/freezes/history/watches/tab1", json={"months": [{"year": NOW.year, "month": NOW.month}]})
+    assert full.status_code == 429 and full.get_json()["error"]["code"] == "history_watch_limit"
 
 
 @pytest.mark.parametrize("month_count", (1, 2))

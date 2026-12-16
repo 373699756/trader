@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from threading import RLock
 
 import pytest
 
 from trader.http_api.route_services import ProfiledWebServices, UnifiedWebServices, WebApiConfig
+from trader.infra.shutdown import ShutdownDeadline
+from trader.recommendation.application.ports.long import LongRefreshRequest
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
 from trader.recommendation.application.pipeline.freeze_publish.freeze_events import BuildFreezeCommitted
@@ -34,6 +36,7 @@ from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.infra.history.history_training_projection import ProjectHeadTrainingStatus
 from trader.web import CreateApp
+from tests.helpers.recommendation.runtime.long_runtime import BuildLongRuntime, LongQuotes
 from tests.helpers.shared.web_contract import (
     NOW,
     PIPELINE_STAGE_KEYS,
@@ -283,6 +286,20 @@ def test_date_directory_distinguishes_failure_empty_month_and_recovery(monkeypat
     assert client.get(url).get_json()["dates"] == ["2026-08-08"]
     empty = client.get("/api/freezes/tomorrow/dates?year=2026&month=7")
     assert empty.status_code == 200 and empty.get_json()["dates"] == []
+
+
+def test_date_directory_rejects_empty_or_incomplete_month_before_query(monkeypatch) -> None:
+    app, queries, _ = BuildWebApp()
+    client = app.test_client()
+    url = "/api/freezes/tomorrow/dates"
+    with monkeypatch.context() as guard:
+        guard.setattr(queries, "dates", lambda *args, **kwargs: pytest.fail("invalid month reached the directory"))
+        for params in ("year=", "month=", "year=&month=", "year=2026&month=", "year=2026", "month=8",
+                       "year=2026&month=8&month="):
+            invalid = client.get(f"{url}?{params}")
+            assert invalid.status_code == 400 and invalid.get_json()["error"]["code"] == "invalid_month"
+    assert client.get(url).get_json()["dates"] == ["2026-08-08"]
+    assert client.get(f"{url}?year=2026&month=7").get_json()["dates"] == []
 
 
 def test_unified_freeze_routes_validate_strategy_date_and_etag() -> None:
@@ -615,6 +632,40 @@ def test_long_http_projection_is_current_only_and_has_no_scoring_or_freeze_field
     }
     assert history.get_json()["status"] == "not_applicable"
     assert history.get_json()["items"] == []
+
+
+def test_long_status_and_current_report_the_published_quote_failure_and_recovery(application_feature_factory):
+    close = NOW.replace(month=10, day=22, hour=15, minute=0)
+    early, after = close - timedelta(seconds=1), close + timedelta(seconds=10)
+    codes = ("600001", "600002", "600003")
+    before = tuple(application_feature_factory(code, early) for code in codes)
+    closing = tuple(application_feature_factory(code, close) for code in codes)
+    runtime, index = BuildLongRuntime(LongQuotes([before, closing, OSError("offline")]), completed_at=after)
+
+    class Clock:
+        def now(self):
+            return after
+
+    queries = UnifiedFreezeQueries(index, UnifiedFreezeDraftIndex(), WebFreezeRecords(), Clock())
+    client = CreateApp(services=UnifiedWebServices(queries, UnifiedFreezeEventStream(), lambda: {})).test_client()
+    runtime.start()
+    try:
+        for source_time, status, reasons in (
+            (early, "retained", ["long_quotes_stale", "long_quotes_partial"]),
+            (close, "live", []),
+            (close, "retained", ["long_quote_unavailable", "long_quotes_partial"]),
+        ):
+            assert runtime.offer_refresh(LongRefreshRequest(after, "after_close"))
+            assert runtime.wait_idle(2)
+            current = client.get("/api/freezes/long/current").get_json()
+            summary = client.get("/api/status").get_json()["strategies"]["long"]
+            assert current["degraded_reasons"] == summary["degraded_reasons"] == reasons
+            assert tuple(reasons) == runtime.status().degraded_reasons
+            assert current["coverage"]["available_quote_count"] == 3
+            assert [item["quote"]["status"] for item in current["items"]] == [status] * 3
+            assert [item["quote"]["source_time"] for item in current["items"]] == [source_time.isoformat()] * 3
+    finally:
+        runtime.stop(wait=True, deadline=ShutdownDeadline.start(2))
 
 
 def test_root_injects_configured_web_snapshot_retention_margin() -> None:

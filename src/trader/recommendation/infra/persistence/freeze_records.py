@@ -10,12 +10,13 @@ import sqlite3
 import threading
 from calendar import monthrange
 from collections import OrderedDict
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal, TypeAlias, TypeVar
 
 from trader.infra.cache import BoundedLruCache
 from trader.infra.cache_contracts import CacheIdentity
@@ -39,11 +40,13 @@ from trader.recommendation.application.ports.freeze_records import (
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, IsPreviewFreeze
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.recommendation.domain.scoring.profile_identity import D25_MODEL_IDS, SCORING_PROFILE_IDS, ScoringProfileId
 from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes, CommittedRecordFromBytes, FreezePayloadFieldsError
 from trader.recommendation.infra.persistence.historical_freeze_codec import HistoricalRecordFromBytes
 
 FaultInjector = Callable[[str], None]
+_Owner: TypeAlias = ScoringProfileId | Literal["shared"]
+_Record = TypeVar("_Record", CommittedFreezeRecord, HistoricalFreezeRecord)
 _MAX_RECOVERY_PAYLOAD_BYTES = 8 * 1024 * 1024
 _SCHEMA = SQLiteSchema(
     (
@@ -195,11 +198,11 @@ class SQLiteFreezeRecords:
 
     def load_tomorrow_profile(self, profile: ScoringProfileId, trade_date: date) -> CommittedFreezeRecord | None:
         row = self._tomorrow_profile_row(profile, trade_date)
-        return None if row is None else self._load_record(row)
+        return None if row is None else OwnedFreeze(self._load_record(row), "shared")
 
     def load_tomorrow_history(self, profile: ScoringProfileId, trade_date: date) -> HistoricalFreezeRecord | None:
         row = self._tomorrow_profile_row(profile, trade_date)
-        return None if row is None else self._load_history_record(row)
+        return None if row is None else OwnedFreeze(self._load_history_record(row), "shared")
 
     def _tomorrow_profile_row(self, profile: ScoringProfileId, trade_date: date) -> sqlite3.Row | None:
         if not self._database.exists():
@@ -221,7 +224,9 @@ class SQLiteFreezeRecords:
         records = []
         for row in rows:
             try:
-                records.append(self._load_record(row))
+                record = OwnedFreeze(self._load_record(row), "shared")
+                if record is not None:
+                    records.append(record)
             except _HistoryOnly:
                 continue
             except InvalidFreezeRecordError as exc:
@@ -236,17 +241,18 @@ class SQLiteFreezeRecords:
         if not self._database.exists():
             return ()
         with self._lock, self._history_connection() as connection:
+            clause, parameters = _owner_filter(Strategy.TOMORROW, "shared")
             query = (
                 "SELECT p.trade_date FROM tomorrow_profile_day p JOIN freeze_record f USING(freeze_id) "
-                "WHERE p.profile=? AND f.status='committed' "
+                "WHERE p.profile=? AND p.trade_date=f.trade_date AND f.status='committed' " + clause
             )
             if year is None or month is None:
-                rows = connection.run(query + "ORDER BY p.trade_date DESC LIMIT ?", (profile, limit)).fetchall()
+                rows = connection.run(query + "ORDER BY p.trade_date DESC LIMIT ?", (profile, *parameters, limit)).fetchall()
             else:
                 first = EncodeDate(date(year, month, 1))
                 last = EncodeDate(date(year, month, monthrange(year, month)[1]))
                 rows = connection.run(
-                    query + "AND p.trade_date BETWEEN ? AND ? ORDER BY p.trade_date DESC", (profile, first, last),
+                    query + "AND p.trade_date BETWEEN ? AND ? ORDER BY p.trade_date DESC", (profile, *parameters, first, last),
                 ).fetchall()
         return _freeze_dates(rows)
 
@@ -301,6 +307,7 @@ class SQLiteFreezeRecords:
         limit: int = 31,
         year: int | None = None,
         month: int | None = None,
+        owner_profile: _Owner | None = None,
     ) -> tuple[date, ...]:
         if (year is None) != (month is None):
             raise ValueError("freeze date month requires both year and month")
@@ -312,6 +319,8 @@ class SQLiteFreezeRecords:
         elif not 1 <= limit <= 366:
             raise ValueError("freeze date limit must be between 1 and 366")
         date_key = f"{year:04d}-{month:02d}" if year is not None and month is not None else "dates"
+        if owner_profile is not None:
+            date_key = f"{owner_profile}:{date_key}"
         identity = self._cache_identity("published_date_index", strategy, date_key)
         with self._lock:
             cached = self._cache.get(identity) if self._cache is not None else None
@@ -320,18 +329,19 @@ class SQLiteFreezeRecords:
             if not self._database.exists():
                 return ()
             with self._history_connection() as connection:
+                clause, parameters = _owner_filter(strategy, owner_profile)
                 if month_start is not None and month_end is not None:
                     rows = connection.run(
                         "SELECT trade_date FROM freeze_record "
                         "WHERE strategy=? AND status='committed' AND trade_date>=? AND trade_date<=? "
-                        "ORDER BY trade_date DESC",
-                        (strategy.value, EncodeDate(month_start), EncodeDate(month_end)),
+                        + clause + "ORDER BY trade_date DESC",
+                        (strategy.value, EncodeDate(month_start), EncodeDate(month_end), *parameters),
                     ).fetchall()
                 else:
                     rows = connection.run(
                         "SELECT trade_date FROM freeze_record WHERE strategy=? AND status='committed' "
-                        "ORDER BY trade_date DESC LIMIT ?",
-                        (strategy.value, 366 if self._cache is not None else limit),
+                        + clause + "ORDER BY trade_date DESC LIMIT ?",
+                        (strategy.value, *parameters, 366 if self._cache is not None else limit),
                     ).fetchall()
             dates = _freeze_dates(rows)
             if self._cache is not None:
@@ -339,39 +349,44 @@ class SQLiteFreezeRecords:
             return dates if month_start is not None else dates[:limit]
 
     def list_settlement_dates(
-        self, strategy: Strategy, *, after: date | None, limit: int
+        self, strategy: Strategy, *, after: date | None, limit: int, owner_profile: _Owner | None = None,
     ) -> tuple[date, ...]:
         if not 1 <= limit <= 366:
             raise ValueError("settlement date limit must be between 1 and 366")
         if not self._database.exists():
             return ()
         with self._lock, self._history_connection() as connection:
+            clause, parameters = _owner_filter(strategy, owner_profile)
             rows = connection.run(
                 "SELECT DISTINCT trade_date FROM freeze_record WHERE strategy=? AND status='committed' "
-                "AND trade_date>? ORDER BY trade_date LIMIT ?",
-                (strategy.value, EncodeDate(after) if after is not None else 0, limit),
+                "AND trade_date>? " + clause + "ORDER BY trade_date LIMIT ?",
+                (strategy.value, EncodeDate(after) if after is not None else 0, *parameters, limit),
             ).fetchall()
         return _freeze_dates(rows)
 
     def recent_history_hashes(
         self, strategy: Strategy, *, limit: int, grouped_profile: ScoringProfileId | None = None,
+        owner_profile: _Owner | None = None,
     ) -> tuple[tuple[date, bytes], ...]:
-        """Read the identities behind the recent outcome window without opening its payloads."""
+        """Select the recent outcome window by saved identity before applying its limit."""
         if not 1 <= limit <= 366:
             raise ValueError("freeze date limit must be between 1 and 366")
         if not self._database.exists():
             return ()
         with self._lock, self._history_connection() as connection:
+            clause, parameters = _owner_filter(strategy, owner_profile if grouped_profile is None else "shared")
             if grouped_profile is None:
                 rows = connection.run(
                     "SELECT trade_date,record_hash FROM freeze_record WHERE strategy=? AND status='committed' "
-                    "ORDER BY trade_date DESC LIMIT ?", (strategy.value, limit),
+                    + clause + "ORDER BY trade_date DESC LIMIT ?",
+                    (strategy.value, *parameters, limit),
                 ).fetchall()
             else:
                 rows = connection.run(
                     "SELECT p.trade_date,f.record_hash FROM tomorrow_profile_day p JOIN freeze_record f USING(freeze_id) "
-                    "WHERE p.profile=? AND p.trade_date=f.trade_date AND f.status='committed' ORDER BY p.trade_date DESC LIMIT ?",
-                    (grouped_profile, limit),
+                    "WHERE p.profile=? AND p.trade_date=f.trade_date AND f.status='committed' "
+                    + clause + "ORDER BY p.trade_date DESC LIMIT ?",
+                    (grouped_profile, *parameters, limit),
                 ).fetchall()
         hashes = tuple(row["record_hash"] for row in rows)
         if any(not isinstance(digest, bytes) or len(digest) != 32 for digest in hashes):
@@ -453,6 +468,41 @@ class SQLiteFreezeRecords:
         return record
 
 
+def _profile_versions(strategy: Strategy) -> tuple[str, Mapping[ScoringProfileId, str]]:
+    # D25 never stored a profile suffix. Only an exact model ID establishes ownership.
+    if strategy is Strategy.D25:
+        return "score_model_id", D25_MODEL_IDS
+    return "scoring_profile", {profile: profile for profile in SCORING_PROFILE_IDS}
+
+
+def RequireFreezeOwner(record: CommittedFreezeRecord, profile: ScoringProfileId) -> None:
+    key, identities = _profile_versions(record.strategy)
+    if (key, identities[profile]) not in record.freeze.input_versions:
+        raise InvalidFreezeRecordError("freeze record has missing or different scoring profile", record.payload_hash)
+
+
+def _foreign_versions(strategy: Strategy, owner: _Owner) -> tuple[str, tuple[str, ...]]:
+    key, identities = _profile_versions(strategy)
+    return key, tuple(value for profile, value in identities.items() if profile != owner)
+
+
+def _owner_filter(strategy: Strategy, owner: _Owner | None) -> tuple[str, tuple[str | int, ...]]:
+    if owner is None:
+        return "", ()
+    key, excluded = _foreign_versions(strategy, owner)
+    # Match only the recorded input version pairs. Malformed rows are still
+    # diagnosed by the bounded reader and cannot break unrelated calendar days.
+    placeholders = ",".join("?" for _ in excluded)
+    return (
+        "AND NOT EXISTS (SELECT 1 FROM json_each(CASE "
+        "WHEN length(record_bytes)>? THEN NULL "
+        "WHEN json_valid(CAST(record_bytes AS TEXT)) THEN CAST(record_bytes AS TEXT) END, "
+        "'$.freeze.input_versions') v WHERE CASE WHEN v.type='array' THEN "
+        f"json_extract(v.value,'$[0]')=? AND json_extract(v.value,'$[1]') IN ({placeholders}) END) ",
+        (_MAX_RECOVERY_PAYLOAD_BYTES, key, *excluded),
+    )
+
+
 def _freeze_dates(rows: Sequence[sqlite3.Row]) -> tuple[date, ...]:
     try:
         return tuple(DecodeDate(row["trade_date"]) for row in rows)
@@ -500,11 +550,30 @@ def ReportSettlementHistory(readers: Sequence[FreezeRecordPort], cancelled: Call
         logging.getLogger(__name__).warning("近期冻结中有 %d 条历史记录仅供查看，已跳过当前结算", len(skipped))
 
 
+def OwnedFreeze(record: _Record | None, owner: _Owner) -> _Record | None:
+    """Keep unscoped historical evidence without assigning it a current profile."""
+    if record is None:
+        return None
+    key, excluded = _foreign_versions(record.strategy, owner)
+    if any(name == key and value in excluded for name, value in record.freeze.input_versions):
+        if owner == "shared":
+            _report_foreign_archive(record.trade_date, record.payload_hash)
+            return None
+        raise InvalidFreezeRecordError("freeze record belongs to a different scoring profile", record.payload_hash)
+    return record
+
+
+@lru_cache(maxsize=512)
+def _report_foreign_archive(trade_date: date, digest: str) -> None:
+    logging.getLogger(__name__).warning("共享历史库含独立档位冻结，已跳过：日期=%s", trade_date)
+
+
 def LoadSettlementRecord(
-    freezes: FreezeRecordPort, strategy: Strategy, trade_date: date,
+    freezes: FreezeRecordPort, strategy: Strategy, trade_date: date, *, owner_profile: _Owner | None = None,
 ) -> CommittedFreezeRecord | None:
     try:
-        return freezes.load(strategy, trade_date)
+        record = freezes.load(strategy, trade_date)
+        return OwnedFreeze(record, owner_profile) if owner_profile is not None else record
     except _HistoryOnly:
         return None
     except InvalidFreezeRecordError as exc:
@@ -522,6 +591,8 @@ def _report_settlement_skip(strategy: Strategy, trade_date: date, digest: str, r
 
 __all__ = [
     "LoadSettlementRecord",
+    "OwnedFreeze",
+    "RequireFreezeOwner",
     "ReportSettlementHistory",
     "SQLiteFreezeRecords",
 ]

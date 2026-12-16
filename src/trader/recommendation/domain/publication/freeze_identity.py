@@ -400,6 +400,7 @@ class ScoredFreeze:
                 close_evidence is None
                 or not model_versions.get("native")
                 or close_evidence != f"official-close:{model_versions.get('native')}"
+                or any(item.quote is None for item in selected)
                 or any(
                     item.quote is not None
                     and (item.quote.source_time.date() != self.trade_date or item.quote.source_time.hour < 15)
@@ -491,6 +492,7 @@ class LongProjection:
     input_versions: tuple[tuple[str, str], ...]
     items: tuple[LongProjectionItem, ...]
     groups: tuple[LongGroupDefinition, ...] = field(default=(), kw_only=True)
+    degraded_reasons: tuple[str, ...] = field(default=(), kw_only=True)
     version: str = field(init=False)
     strategy: Strategy = field(init=False, default=Strategy.LONG)
 
@@ -502,6 +504,10 @@ class LongProjection:
             raise ValueError("long projection items must contain unique codes")
         if any(item.source_time is not None and item.source_time > self.observed_at for item in items):
             raise ValueError("long projection cannot contain future quotes")
+        reasons = _normalize_reasons(self.degraded_reasons)
+        if any(item.quote_status != "live" for item in items) and "long_quotes_partial" not in reasons:
+            reasons += ("long_quotes_partial",)
+        object.__setattr__(self, "degraded_reasons", reasons)
         object.__setattr__(self, "input_versions", versions)
         object.__setattr__(self, "items", items)
         object.__setattr__(
@@ -571,6 +577,12 @@ class CommittedFreezeRecord:
             raise ValueError("formal record cannot predate its freeze")
         if self.commit_kind not in {"scheduled", "close_fallback"}:
             raise ValueError("formal freeze commit kind is invalid")
+        if self.freeze.prediction_close_key is not None:
+            boundary = self.committed_at.replace(hour=15, minute=0, second=0, microsecond=0)
+            if not self.freeze.is_formal or self.freeze.observed_at < boundary:
+                raise ValueError("prediction-target record requires a formal closing snapshot")
+            if self.commit_kind == "scheduled" and self.committed_at != boundary:
+                raise ValueError("scheduled prediction-target record must be committed at 15:00")
         versions = dict(self.freeze.input_versions)
         object.__setattr__(
             self,

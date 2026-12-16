@@ -68,7 +68,12 @@ def MergeCode(
     targeted: bool,
 ) -> tuple[MarketQuote, dict[str, str], set[str]]:
     values, sources, selected_observations = _select_fields(observations, targeted=targeted)
-    price_observation = selected_observations.get("price") or max(observations, key=ObservationOrder)
+    price_observation = selected_observations.get("price")
+    if targeted and price_observation is None:
+        # A missing price must not bind a directed issuer warning to the board reference.
+        price_observation = selected_observations.get("is_st") or selected_observations.get("name")
+    if price_observation is None:
+        price_observation = max(observations, key=ObservationOrder)
     board_values, board_sources, restrictions, board_conflicts = _board_identity(code, observations)
     if price_observation.missing_reasons.get("cache_refresh") == "cache_degraded":
         restrictions.add("market_data_degraded")

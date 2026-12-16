@@ -246,7 +246,7 @@
     }, 30000);
     connectStream();
     window.setInterval(loadStatus, 15000);
-    window.setInterval(updateQuoteAge, 1000);
+    window.setInterval(() => statusView.updateQuoteAge(dom), 1000);
     window.setInterval(() => {
       if (state.date && document.visibilityState !== "hidden") loadRecommendations("history_overlay");
     }, HISTORY_REFRESH_MS);
@@ -561,7 +561,7 @@
     dom.refreshButton.classList.remove("is-busy");
     if (dom.detailDrawer.contains(document.activeElement)) dom.datePickerButton.focus({ preventScroll: true });
     closeDrawer();
-    stateRenderer.renderMissingHistoricalDate(strategy, selectedDate);
+    stateRenderer.renderHistoryState(strategy, selectedDate, state.selectedDateAvailability);
     renderHealth();
   }
 
@@ -620,11 +620,17 @@
         return;
       }
       const latest = displayableCachedPayload(key, strategy, selectedDate, view) || cached;
-      if (selectedDate && error.code === "history_pending") {
-        if (latest) dom.publicationMeta.textContent = "正在读取历史榜单，保留所选日期的上次结果";
-        else stateRenderer.renderTableState("正在读取历史榜单");
-        stateRenderer.setNotice("正在读取历史榜单", "idle");
-        return;
+      if (selectedDate) {
+        state.selectedDateAvailability = error.code === "history_pending" ? "pending" : "unavailable";
+        if (!latest) {
+          stateRenderer.renderHistoryState(strategy, selectedDate, state.selectedDateAvailability);
+          return;
+        }
+        if (error.code === "history_pending") {
+          dom.publicationMeta.textContent = "正在读取历史榜单，保留所选日期的上次结果";
+          stateRenderer.setNotice("正在读取历史榜单", "idle");
+          return;
+        }
       }
       if (latest) {
         state.payload = latest;
@@ -735,11 +741,12 @@
           const cacheKey = `${profile}:${strategy}:current`;
           const next = normalizeFreezePayload(value, strategy, "", "current");
           const current = state.payloads.get(cacheKey);
-          const decision = patches.currentHeadDecision(current, next, true);
+          const changedInFlight = current !== before.get(cacheKey);
+          const decision = patches.currentHeadDecision(current, next, true, changedInFlight);
           if (decision === "identity_mismatch") throw new Error("整批推荐发布身份冲突");
+          if (decision === "confirm_current_batch") confirmNotReady = true;
           if (decision !== "apply") continue;
-          if (current && current !== before.get(cacheKey)) {
-            if (next.status === "not_ready" && current.status === "ready") confirmNotReady = true;
+          if (current && changedInFlight) {
             if (next.status === "ready" && next.snapshot_id === current.snapshot_id && next.frozen === current.frozen
               && current.projection_version !== current.snapshot_id && current.projection_version !== next.projection_version) {
               // Retain an overlay delivered in flight while applying HTTP's per-head health.
@@ -926,6 +933,12 @@
     dom.listModel.querySelectorAll("details").forEach((detail) => { detail.hidden = true; });
   }
 
+  function visibleRows(payload) {
+    return longGroups.visibleRecommendations(
+      payload, selection.visibleRecommendations(payload), state.longScope, state.longGroup,
+    );
+  }
+
   function renderPayload(payload) {
     renderModelPanel();
     state.projectionVersion = patches.projectionVersion(payload);
@@ -934,20 +947,14 @@
     stateRenderer.setLongControls(payload.strategy === "long" && !historical);
     stateRenderer.setLongLayout(payload.strategy === "long" && payload.status === "ready" && !historical);
     longGroups.renderBar(dom, state, payload.status === "ready" ? payload : null);
-    const recommendations = longGroups.visibleRecommendations(
-      payload,
-      selection.visibleRecommendations(payload),
-      state.longScope,
-      state.longGroup,
-    );
+    const recommendations = visibleRows(payload);
     const observationState = selection.observationDisplayState(payload, state.runtimePhase, state.statusPayload);
-    const firstVisible = recommendations[0] || items[0];
     statusView.renderSummary(
       dom,
       payload,
       items,
       observationState,
-      firstVisible,
+      recommendations,
       selection,
       window.TraderRender,
       state.statusPayload,
@@ -967,7 +974,6 @@
       const unavailable = availability && availability.status === "unavailable";
       stateRenderer.renderTableState(unavailable ? "本轮评分暂不可用" : notReady.message, window.TraderRender.tableColumnCount(payload));
       stateRenderer.setNotice(unavailable ? dom.publicationMeta.textContent : notReady.notice);
-      updateQuoteAge();
       return;
     }
     if (recommendations.length === 0) {
@@ -990,7 +996,6 @@
       payload, statusView.recommendationReadinessStatus(payload, state.statusPayload),
     ).message);
     stampRowIdentities(payload);
-    updateQuoteAge();
   }
   function renderSixSeatSummary(payload, recommendations) {
     if (payload.strategy === "long") {
@@ -1112,10 +1117,9 @@
         statusView.renderSummary(
           dom, state.payload, selection.visibleRecommendations(state.payload),
           selection.observationDisplayState(state.payload, state.runtimePhase, state.statusPayload),
-          selection.visibleRecommendations(state.payload)[0], selection, window.TraderRender, state.statusPayload,
+          visibleRows(state.payload), selection, window.TraderRender, state.statusPayload,
         );
       }
-      updateQuoteAge();
       if (recoveredFromReleaseMismatch) {
         connectStream();
         if (!state.date) loadRecommendations("release_recovered");
@@ -1202,10 +1206,6 @@
     if (visible.status === "not_ready" && ["open", "warming"].includes(
       selection.observationDisplayState(visible, state.runtimePhase, statusPayload),
     )) return loadRecommendations("status_not_ready");
-  }
-
-  function updateQuoteAge() {
-    statusView.updateQuoteAge(dom, state.payload, window.TraderRender, state.statusPayload);
   }
 
   function connectStream() { streamController.connect(); }
@@ -1390,20 +1390,18 @@
   function refreshOverlaySummary(payload) {
     renderModelPanel();
     const items = Array.isArray(payload.items) ? payload.items : [];
-    const recommendations = selection.visibleRecommendations(payload);
+    const recommendations = visibleRows(payload);
     const observationState = selection.observationDisplayState(payload, state.runtimePhase, state.statusPayload);
-    const observations = selection.observationRecommendations(payload, state.runtimePhase, state.statusPayload);
     statusView.renderSummary(
       dom,
       payload,
       items,
       observationState,
-      recommendations[0] || observations[0] || items[0],
+      recommendations,
       selection,
       window.TraderRender,
       state.statusPayload,
     );
-    updateQuoteAge();
   }
 
   function requestRecommendationResync(reason) {

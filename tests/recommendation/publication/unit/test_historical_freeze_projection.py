@@ -76,11 +76,15 @@ def test_settlement_scans_past_original_writer_bytes_on_every_pass(tmp_path, cap
         connection.run(next(line for line in saved["freeze_sql_dump"].splitlines()
                             if line.startswith('INSERT INTO "freeze_record"')))
     template = BuildCommittedRecord()
-    day = template.committed_at + timedelta(days=1)
+    day = template.committed_at.replace(hour=15, minute=0) + timedelta(days=1)
     target = PredictionTarget(Strategy.TOMORROW, 500)
     item = template.freeze.items[0]
     current = CommittedFreezeRecord(replace(
-        template.freeze, trade_date=day.date(), observed_at=day, input_versions=(("prediction_target", target.identity),),
+        template.freeze, trade_date=day.date(), observed_at=day, is_formal=True,
+        input_versions=(
+            ("prediction_target", target.identity), ("native", "current"),
+            ("tomorrow_close_evidence", "official-close:current"),
+        ),
         items=(replace(item, quote=replace(item.quote, source_time=day)),),
     ), day, "scheduled")
     freezes.commit(current)

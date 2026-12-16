@@ -12,7 +12,6 @@ from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeR
 from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
 from trader.recommendation.infra.persistence.publication_sequence import PublicationSequence
 from trader.recommendation.infra.persistence.strategy_freeze_records import StrategyFreezeRecords
-from trader.recommendation.application.ports.freeze_records import FreezeRecordPort
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 
 
@@ -22,36 +21,32 @@ def BuildPublicationPersistence(
     *,
     budget_path: Path,
     sqlite_policy: SQLiteIoPolicy,
-    tomorrow_target: PredictionTarget | None = None,
+    tomorrow_target: PredictionTarget,
 ) -> composition_inputs.RuntimePersistenceContext:
     settings = context.settings
     profile_root = settings.data_paths.recommendation(context.strategy.scoring_profile)
-    records: FreezeRecordPort = SQLiteFreezeRecords(
+    profile_records = SQLiteFreezeRecords(
         profile_root / "freeze.sqlite3", cache=context.workers.market_cache, wall_clock=context.now, sqlite_policy=sqlite_policy,
     )
-    tomorrow_settlement_records = None
-    if tomorrow_target is not None:
-        tomorrow_records = SQLiteFreezeRecords(
-            settings.data_paths.root / "recommendation/tomorrow/freeze.sqlite3",
-            cache=context.workers.market_cache, wall_clock=context.now, sqlite_policy=sqlite_policy,
-        )
-        grouped_records = SQLiteFreezeRecords(
-            settings.data_paths.root / "recommendation/tomorrow/targets.sqlite3", sqlite_policy=sqlite_policy, grouped=True,
-        )
-        routed = StrategyFreezeRecords(
-            records,
-            tomorrow_records,
-            grouped_records,
-            context.strategy.scoring_profile,
-            tomorrow_target,
-            context.owns_shared_runtime,
-        )
-        records = routed
-        tomorrow_settlement_records = routed.tomorrow_settlement_records
+    tomorrow_records = SQLiteFreezeRecords(
+        settings.data_paths.root / "recommendation/tomorrow/freeze.sqlite3",
+        cache=context.workers.market_cache, wall_clock=context.now, sqlite_policy=sqlite_policy,
+    )
+    grouped_records = SQLiteFreezeRecords(
+        settings.data_paths.root / "recommendation/tomorrow/targets.sqlite3", sqlite_policy=sqlite_policy, grouped=True,
+    )
+    records = StrategyFreezeRecords(
+        profile_records,
+        tomorrow_records,
+        grouped_records,
+        context.strategy.scoring_profile,
+        tomorrow_target,
+        context.owns_shared_runtime,
+    )
     outcomes = SQLiteOutcomeEvidenceIndex(
         settings.data_paths.research(context.strategy.scoring_profile), records, sqlite_policy=sqlite_policy,
-        tomorrow_database=settings.data_paths.root / "research/tomorrow/outcomes.sqlite3" if tomorrow_target is not None else None,
-        tomorrow_settlement_records=tomorrow_settlement_records,
+        tomorrow_database=settings.data_paths.root / "research/tomorrow/outcomes.sqlite3",
+        tomorrow_settlement_records=records.tomorrow_settlement_records,
     )
     budget = shared_budget or DeepSeekBudgetLedger(
         BudgetStateFile(budget_path, ProcessLock(settings.data_paths.root / ".deepseek.lock", label="DeepSeek")),

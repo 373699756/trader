@@ -412,6 +412,7 @@ class MarketFeatureService:
                     force=force,
                     deadline=deadline,
                     cancelled=round_inputs.inputs.cancelled if round_inputs is not None else None,
+                    record_exclusions=self._record_quote_eligibility,
                 )
             )
 
@@ -469,6 +470,7 @@ class MarketFeatureService:
                 observed_at=observed_at,
                 force=force,
                 deadline=deadline,
+                record_exclusions=self._record_quote_eligibility,
             )
         )
         requested_codes = frozenset(normalized)

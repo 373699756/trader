@@ -104,6 +104,9 @@
   };
 
   const DEGRADED_REASON_LABELS = {
+    long_quote_unavailable: "长期行情采集失败",
+    long_quotes_stale: "长期报价已过期",
+    long_quotes_partial: "长期名单未全部取得新报价",
     "company_snapshot:sqlite_schema_unsupported": "公司资料结构不兼容，请先备份并在独立目录重下验证",
     "company_snapshot:sqlite_required_row_missing": "公司资料缺少必要记录，请重新下载验证",
     "company_snapshot:sqlite_integrity_failed": "公司资料完整性校验失败，请重新下载验证",
@@ -470,7 +473,7 @@
     return `<tr class="${rowClass}" tabindex="0" data-code="${escapeHtml(item.code)}">
       <td>${number(item.rank, 0)}</td>
       <td>${stock(item)}</td>
-      <td>${number(item.price, 2)}</td>
+      <td>${number(item.price, 2)}${item.quote_status === "retained" ? '<span class="stock-code">保留行情</span>' : ""}</td>
       <td class="${change.className}">${change.text}</td>
       <td class="${selectionChange.className}">${selectionChange.text}</td>
       <td>${compact(item.amount)}<span class="stock-code">换手 ${number(item.turnover_rate, 2)}%</span></td>
@@ -682,6 +685,7 @@
       ? [item.price, item.pct_change, item.selection_price, item.selection_to_now_pct]
       : [item.price, item.pct_change, item.turnover_rate, item.amount, item.market_cap];
     const marketNotes = [];
+    if (item.quote_status === "retained") marketNotes.push(note("保留行情，显示上次报价及原始时间", "warn"));
     if (requiredMarket.some((value) => !hasValue(value))) marketNotes.push(note("部分核心行情暂缺", "warn"));
     if (Array.isArray(snapshot.degraded_reasons) && snapshot.degraded_reasons.length > 0) {
       marketNotes.push(note(`数据降级：${reasonLabels(snapshot.degraded_reasons).join("、")}`, "warn"));

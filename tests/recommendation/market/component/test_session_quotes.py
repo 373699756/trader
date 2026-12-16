@@ -1,17 +1,32 @@
-from datetime import date, datetime
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from time import monotonic
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from tests.helpers.recommendation.market_data import CountingMarketClient, SequenceMarketClient, BuildMarketQuote, replace
+from tests.helpers.download.company_resources import SQLiteCompanyFactsIndexFixture
+from tests.helpers.recommendation.market_data import (
+    AFTERNOON, FEATURE_WEIGHT_POLICY, LONG_POLICY, MARKET_REGIME_POLICY, NEWS_POLICY, NOW, TAIL_POLICY,
+    BuildMarketQuote, BuildMarketService, CountingHistoryClient, CountingMarketClient, FeatureBuilder,
+    SequenceMarketClient, StaticIntradayClient, replace,
+)
+from tests.helpers.shared.reference_fixtures import PreparedFixture
+from trader.download.application.company_exclusions import PublishCompanyExclusions
+from trader.recommendation.application.ports.market_data import MarketDataDeadlineExceededError
 from trader.recommendation.application.runtime.cadence import CadencePlanner, CadencePolicy
+from trader.recommendation.application.runtime.round_inputs import ProfileRoundInputs, RoundInputs
+from trader.recommendation.domain.market.eligibility import EligibilityFactsFromQuote
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.domain.market.quote_freshness import DEFAULT_QUOTE_SESSION_TIMES, QuoteSessionTimes
 from trader.recommendation.domain.candidate.filters import LevelOneFilterRules
 from trader.recommendation.application.pipeline.dynamic_market.market_snapshot_service import DynamicSourceHealth
 from tests.helpers.recommendation.configuration import HardFilterPolicyFixture
+from trader.recommendation.infra.market_data.company_eligibility import CompanyEligibility
 from trader.recommendation.infra.market_data.gateway import MarketDataGateway
+from trader.recommendation.infra.market_data.published_references import PublishedReferences
+from trader.recommendation.infra.normalization.merge import ObservationFromQuote
 from trader.infra.settings import LoadRuntimeSettings
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -38,6 +53,125 @@ def _gateway(at, source, *, market=None, quote_sessions=DEFAULT_QUOTE_SESSION_TI
         quote_sessions=quote_sessions,
     )
     return gateway, market, backup, directed
+
+
+@pytest.fixture
+def directed_market(tmp_path):
+    previous = AFTERNOON - timedelta(seconds=1)
+    gateway, _, _, directed = _gateway([AFTERNOON], previous)
+    directed.quotes = (replace(
+        BuildMarketQuote(), source="tencent", data_version="issuer:new", source_time=AFTERNOON,
+        received_time=AFTERNOON, name="*ST测试", is_st=True, is_suspended=True, price=0.0,
+    ),)
+    gateway.update_reference_observations((replace(
+        ObservationFromQuote(directed.quotes[0], source="exchange", observed_at=AFTERNOON),
+        fields={"board": "main", "exchange": "SSE"}, data_version="board:other",
+    ),))
+    reference = PreparedFixture(NOW)
+    reference = replace(reference, st_evidence=(replace(reference.st_evidence[0], status="unknown"),))
+    references = PublishedReferences(lambda: reference, lambda: reference.identity, lambda _: (), max_age_seconds=86400)
+    eligibility = CompanyEligibility(
+        PublishCompanyExclusions(SQLiteCompanyFactsIndexFixture(tmp_path / "company_facts.sqlite3"))
+    )
+    minutes = StaticIntradayClient(())
+    history = CountingHistoryClient(())
+
+    def service():
+        return BuildMarketService(
+            gateway, history,
+            FeatureBuilder(NEWS_POLICY, TAIL_POLICY, MARKET_REGIME_POLICY, LONG_POLICY, FEATURE_WEIGHT_POLICY),
+            published_references=references, eligibility=eligibility,
+            intraday_client=minutes, wall_clock=lambda: AFTERNOON,
+        )
+
+    return service, gateway, directed, minutes, history
+
+
+@pytest.mark.parametrize(
+    "name,is_st,price,suspended,excluded",
+    [
+        ("*ST测试", True, 0.0, True, True),
+        ("*ST测试", False, None, True, True),
+        ("测试股份", True, None, False, True),
+        ("测试退", False, 0.0, True, True),
+        ("*ST测试", True, 12.0, False, True),
+        ("测试股份", False, 0.0, True, False),
+        ("测试股份", False, 12.0, False, False),
+    ],
+)
+def test_directed_issuer_warning_precedes_history_and_minutes(
+    directed_market, name, is_st, price, suspended, excluded,
+):
+    build, gateway, directed, minutes, history = directed_market
+    service = build()
+    old, = gateway.fetch_market(observed_at=AFTERNOON, force=True)
+    current = replace(directed.quotes[0], name=name, is_st=is_st, price=price, is_suspended=suspended)
+    directed.quotes = (current,)
+    codes = (current.code,)
+    features = service.fetch_candidate_features(codes, AFTERNOON, include_intraday_tail=True)
+    assert directed.calls == 1
+    assert service.references.historical_st_eligibility().unknown_codes == codes
+    assert service._static_pipeline.observe(AFTERNOON)[0].pending_count == 0
+    assert service.eligibility.facts() == EligibilityFactsFromQuote(current, observed_at=AFTERNOON)
+    assert service.eligibility.view(AFTERNOON).st_excluded_codes == (set(codes) if excluded else set())
+    assert tuple(feature.quote.code for feature in features) == (() if excluded else codes)
+    assert minutes.calls == ([] if excluded else list(codes))
+    if excluded:
+        assert not history.calls
+    if not price:
+        retained, = service.quotes.candidate_snapshot(codes)
+        assert "market_data_degraded" in retained.execution_restrictions
+        assert replace(retained, execution_restrictions=old.execution_restrictions) == old
+
+
+def test_suspended_st_shared_by_all_profiles_before_minute_union(directed_market):
+    build, gateway, directed, minutes, history = directed_market
+    gateway.fetch_market(observed_at=AFTERNOON, force=True)
+    profiles = ("v1", "v2", "v3", "v5")
+    services = {profile: build() for profile in profiles}
+    deadline = monotonic() + 10
+    inputs = RoundInputs(profiles, lambda: deadline - monotonic())
+
+    def refresh(profile):
+        round_inputs = ProfileRoundInputs(profile, inputs)
+        service = services[profile]
+        features = service.refresh_candidate_quotes(("600001",), AFTERNOON, round_inputs=round_inputs)
+        result = service.refresh_intraday_tail(("600001",), AFTERNOON, round_inputs=round_inputs)
+        return features, result.inputs
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert tuple(pool.map(refresh, profiles)) == (((), ()),) * 4
+    assert directed.calls == 1
+    assert not history.calls and not minutes.calls
+
+
+def test_topk_without_previous_price_still_excludes_st_before_minutes(directed_market):
+    build, _, directed, minutes, history = directed_market
+    service = build()
+    assert not service.refresh_topk_quotes(("600001",), AFTERNOON)
+    assert service.eligibility.view(AFTERNOON).st_excluded_codes == {"600001"}
+    assert not service.refresh_intraday_tail(("600001",), AFTERNOON).inputs
+    assert directed.calls == 1 and not minutes.calls and not history.calls
+
+
+def test_cancelled_directed_issuer_warning_is_not_recorded(directed_market):
+    _, gateway, directed, _, _ = directed_market
+    with pytest.raises(MarketDataDeadlineExceededError, match="round_input_cancelled"):
+        gateway.fetch_candidates(
+            ("600001",), observed_at=AFTERNOON, cancelled=lambda: directed.calls > 0,
+            record_exclusions=lambda *_: pytest.fail("cancelled evidence escaped the round"),
+        )
+    assert directed.calls == 1
+
+
+@pytest.mark.parametrize("offset", (-301, 1))
+def test_expired_or_future_issuer_warning_cannot_exclude_an_unknown_stock(directed_market, offset):
+    build, gateway, directed, _, _ = directed_market
+    service = build()
+    gateway.fetch_market(observed_at=AFTERNOON, force=True)
+    directed.quotes = (replace(directed.quotes[0], source_time=AFTERNOON + timedelta(seconds=offset)),)
+    assert service.refresh_candidate_quotes(("600001",), AFTERNOON)
+    assert directed.calls == 1 and not service.eligibility.facts()
 
 
 @pytest.mark.parametrize("hour,minute,second", [(0, 0, 0), (9, 15, 0), (9, 29, 59)])

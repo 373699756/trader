@@ -36,8 +36,8 @@
       dom.funnelStages.textContent = "输入、过滤、评分与发布按顺序执行";
       dom.funnelMeta.textContent = emptyFunnelSummary();
       renderObservationStages(dom, null, null, state.strategy === "long", []);
-      dom.quoteTime.textContent = "-";
-      dom.quoteAge.textContent = "-";
+      dom.quoteTime.dateTime = "";
+      updateQuoteAge(dom);
       dom.quoteSource.textContent = "行情待确认";
       dom.inputQualityStrategy.textContent = selection.strategyLabel(state.strategy);
       dom.inputQualityScoreTime.textContent = "等待本轮评分完成";
@@ -57,9 +57,11 @@
       renderTableState("正在读取推荐快照");
       setNotice("正在读取推荐快照", "idle");
     };
-    const renderMissingHistoricalDate = (strategy, selectedDate) => {
-      dom.sixSeatStatus.textContent = "无历史榜单";
-      dom.sixSeatMeta.textContent = "推荐 0 · 关注 0 · 回避 0";
+    const renderHistoryState = (strategy, selectedDate, availability) => {
+      const missing = availability === "missing", pending = availability === "pending";
+      const notice = missing ? "所选日期无正式快照" : pending ? "正在读取历史榜单" : "历史榜单暂不可读";
+      dom.sixSeatStatus.textContent = missing ? "无历史榜单" : pending ? "正在读取" : "暂不可用";
+      dom.sixSeatMeta.textContent = missing ? "推荐 0 · 关注 0 · 回避 0" : "推荐 — · 关注 — · 回避 —";
       state.payload = null;
       renderModelPanel?.();
       state.projectionVersion = "";
@@ -72,14 +74,14 @@
       dom.funnelStages.textContent = "历史快照不重算逐层推荐漏斗";
       dom.funnelMeta.textContent = funnelSummary(null, null, null, 0, "不保存");
       renderObservationStages(dom, null, null, false, []);
-      dom.quoteTime.textContent = "-";
-      dom.quoteAge.textContent = "-";
+      dom.quoteTime.dateTime = "";
+      updateQuoteAge(dom);
       dom.quoteSource.textContent = "来源不可用";
       dom.inputQualityStrategy.textContent = selection.strategyLabel(strategy);
       dom.inputQualityScoreTime.textContent = "所选历史日期不重算评分";
       dom.publicationStatus.textContent = "历史只读";
       dom.publicationMeta.title = "";
-      dom.publicationMeta.textContent = "所选日期无正式快照";
+      dom.publicationMeta.textContent = notice;
       dom.budgetStatus.textContent = "—";
       dom.budgetMeta.textContent = "历史日期无可用预算状态";
       dom.recommendationTable.classList.add("is-history");
@@ -91,13 +93,13 @@
       const definition = render.historyTable(strategy);
       dom.tableColumns.innerHTML = definition.columns;
       dom.tableHead.innerHTML = definition.head;
-      renderTableState(`${selection.strategyLabel(strategy)}策略在 ${selectedDate} 没有荐股数据`, definition.count);
-      setNotice("已保留所选历史日期", "idle");
+      renderTableState(missing ? `${selection.strategyLabel(strategy)}策略在 ${selectedDate} 没有荐股数据` : notice, definition.count);
+      setNotice(missing ? "已保留所选历史日期" : notice);
     };
-    return { renderLoadingState, renderMissingHistoricalDate, renderTableState, setLongControls, setLongLayout, setNotice };
+    return { renderLoadingState, renderHistoryState, renderTableState, setLongControls, setLongLayout, setNotice };
   }
 
-  function renderSummary(dom, payload, items, observationState, firstVisible, selection, render, statusPayload) {
+  function renderSummary(dom, payload, items, observationState, visibleRows, selection, render, statusPayload) {
     const coverage = payload && payload.coverage || {};
     const strategyQuality = payload && payload.status === "not_ready"
       ? strategyInputQuality(payload, statusPayload) : null;
@@ -191,20 +193,13 @@
       dom.funnelMeta.textContent = `旧快照 · ${legacy.counts} · 正式 ${executableCount} · 观察 ${observed}`;
       renderObservationStages(dom, null, null, false, [], publicationIo(statusPayload, payload));
     }
-    const marketFreshness = currentMarketFreshness(payload, statusPayload, strategySummary, firstVisible);
-    const runtimeSource = marketFreshness.source;
+    const freshness = currentMarketFreshness(payload, statusPayload, strategySummary, visibleRows || items);
     const modelBlocked = modelBlockedPreview(payload, statusPayload);
-    const availableSource = [runtimeSource, firstVisible && visibleText(firstVisible.source),
-      visibleText(strategySummary.latest_quote_source)].find((source) => source && source !== "unavailable");
-    dom.quoteSource.textContent = modelBlocked
-      ? availableSource ? render.sourceLabel(availableSource) : "行情尚未准备"
-      : runtimeSource
-      ? render.sourceLabel(runtimeSource)
-      : firstVisible && firstVisible.source
-        ? render.sourceLabel(firstVisible.source)
-        : visibleText(strategySummary.latest_quote_source)
-          ? render.sourceLabel(strategySummary.latest_quote_source)
-          : "来源不可用";
+    dom.quoteSource.textContent = modelBlocked && (!freshness.source || freshness.source === "unavailable")
+      ? "行情尚未准备" : freshness.source ? render.sourceLabel(freshness.source) : "来源不可用";
+    dom.quoteTime.dateTime = freshness.sourceTime || "";
+    if (dom.quoteFreshness) dom.quoteFreshness.dataset.quoteStatus = freshness.status || "";
+    updateQuoteAge(dom);
     renderBudgetSummary(dom, statusPayload && statusPayload.deepseek_budget, payload,
       statusPayload && statusPayload.deepseek);
     dom.inputQualityStrategy.textContent = selection.strategyLabel(payload.strategy);
@@ -649,8 +644,12 @@
       return;
     }
     if (payload.strategy === "long") {
-      dom.publicationStatus.textContent = "不适用";
-      dom.publicationMeta.textContent = "长期固定观察池，不评分、不冻结";
+      const retained = payload.items?.filter((item) => item.quote_status === "retained").length || 0;
+      const missing = payload.items?.filter((item) => item.quote_status === "missing").length || 0;
+      dom.publicationStatus.textContent = retained ? "含保留行情" : missing ? "行情未齐" : "不适用";
+      dom.publicationMeta.textContent = retained || missing
+        ? `保留 ${retained} 只 · 缺报价 ${missing} 只 · 不评分、不冻结`
+        : "长期固定观察池，不评分、不冻结";
       return;
     }
     const cutoff = "15:00";
@@ -664,40 +663,54 @@
     dom.publicationMeta.textContent = `${strategy} ${cutoff} 固化`;
   }
 
-  function updateQuoteAge(dom, payload, render, statusPayload) {
-    const freshness = currentMarketFreshness(payload, statusPayload, null, null);
-    const sourceTime = freshness.sourceTime;
+  function updateQuoteAge(dom) {
+    // The one-second tick ages the exact timestamp painted with the current source.
+    const sourceTime = dom.quoteTime.dateTime;
     const timestamp = new Date(sourceTime || "").getTime();
     if (!Number.isFinite(timestamp)) {
       dom.quoteAge.textContent = "-";
       dom.quoteTime.textContent = "-";
-      if (dom.quoteFreshness) dom.quoteFreshness.dataset.ageState = "unknown";
+      if (dom.quoteFreshness) {
+        dom.quoteFreshness.dataset.ageState = "unknown";
+        dom.quoteFreshness.dataset.quoteStatus = "";
+      }
       return;
     }
     const seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
     dom.quoteAge.textContent = formatDurationHms(seconds);
-    dom.quoteTime.textContent = render.formatTime(sourceTime);
-    if (dom.quoteFreshness) dom.quoteFreshness.dataset.ageState = quoteAgeState(seconds);
+    dom.quoteTime.textContent = window.TraderRender.formatTime(sourceTime);
+    if (dom.quoteFreshness) {
+      const freshness = dom.quoteFreshness.dataset;
+      freshness.ageState = freshness.quoteStatus === "retained" ? "stale" : quoteAgeState(seconds);
+    }
   }
 
-  function currentMarketFreshness(payload, statusPayload, strategySummary, firstVisible) {
+  function currentMarketFreshness(payload, statusPayload, strategySummary, rows) {
+    let latest = null;
+    let latestTime = -Infinity;
+    for (const row of rows) {
+      if (row.quote_status === "missing" || !visibleText(row.source)) continue;
+      const timestamp = Date.parse(row.source_time);
+      if (timestamp > latestTime) {
+        latest = row;
+        latestTime = timestamp;
+      }
+    }
+    if (latest) return { source: latest.source, sourceTime: latest.source_time, status: latest.quote_status };
+    if (rows.length || payload.strategy === "long" || payload.historical || payload.view === "history"
+      || payload.frozen || payload.head_availability) return {};
+    // A short strategy without visible seats may show its input feed while waiting or after an empty round.
     const market = statusPayload && statusPayload.market_data;
     const age = market && market.candidate_quote_age;
-    if (payload && payload.view !== "history" && age && age.latest_source_time) {
+    if (age && age.latest_source_time) {
       return {
-        source: visibleText(market.candidate_quote_latest_source) || visibleText(market.latest_source),
+        source: visibleText(market.candidate_quote_latest_source),
         sourceTime: age.latest_source_time,
       };
     }
-    const quality = strategySummary || strategyInputQuality(payload, statusPayload) && strategyInputQuality(payload, statusPayload).summary;
     return {
-      source: quality && visibleText(quality.latest_quote_source)
-        || firstVisible && visibleText(firstVisible.source)
-        || null,
-      sourceTime: quality && quality.latest_quote_source_time
-        || firstVisible && firstVisible.source_time
-        || payload && payload.published_at
-        || null,
+      source: visibleText(strategySummary.latest_quote_source),
+      sourceTime: strategySummary.latest_quote_source_time,
     };
   }
 

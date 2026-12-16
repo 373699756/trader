@@ -179,13 +179,14 @@ def _dates(services: WebServices | None, strategy_name: str) -> RouteResponse:
     strategy = _strategy(strategy_name)
     if strategy is None:
         return _error("invalid_strategy", "strategy must be tomorrow, d25 or long", 400)
-    raw_year = request.args.get("year", "")
-    raw_month = request.args.get("month", "")
-    if bool(raw_year) != bool(raw_month):
-        return _error("invalid_month", "year and month must be supplied together", 400)
-    selected_month = _strict_month(raw_year, raw_month) if raw_year else None
-    if raw_year and selected_month is None:
-        return _error("invalid_month", "year and month must use YYYY and 1–12", 400)
+    selected_month = None
+    if "year" in request.args or "month" in request.args:
+        years, months = request.args.getlist("year"), request.args.getlist("month")
+        if len(years) != 1 or len(months) != 1:
+            return _error("invalid_month", "year and month must be supplied together once", 400)
+        selected_month = _strict_month(years[0], months[0])
+        if selected_month is None:
+            return _error("invalid_month", "year and month must use YYYY and 1–12", 400)
     invalid_profile = _invalid_profile_response(services)
     if invalid_profile is not None:
         return invalid_profile

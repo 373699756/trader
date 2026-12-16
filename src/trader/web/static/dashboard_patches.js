@@ -8,7 +8,7 @@
     );
   }
 
-  function currentHeadDecision(current, next, fromHttp) {
+  function currentHeadDecision(current, next, fromHttp, changedInFlight = false) {
     if (typeof next.trade_date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(next.trade_date)) return "identity_mismatch";
     if (next.run_mode === "preview" && (!next.input_versions?.preview_run_id
       || typeof next.generated_at !== "string" || !Number.isFinite(Date.parse(next.generated_at)) || next.frozen)) {
@@ -21,7 +21,9 @@
     if (day(current) !== day(next)) return day(next) < day(current) ? "ignore_stale_publication" : "apply";
     if (current.frozen && (!next.frozen || next.snapshot_id !== current.snapshot_id)) return "ignore_late_draft";
     if (next.frozen && !current.frozen) return "apply";
-    if (next.status === "not_ready") return "apply";
+    if (next.status === "not_ready") {
+      return changedInFlight && current.status === "ready" ? "confirm_current_batch" : "apply";
+    }
     if (current.status === "not_ready") return fromHttp ? "apply" : "confirm_current_batch";
 
     if (current.run_mode === "preview" && next.run_mode === "preview") {
@@ -434,9 +436,11 @@
       };
     }
     if (payload.strategy === "long") {
+      const retained = payload.items?.some((item) => item.quote_status === "retained");
+      const label = retained ? "长期观察 · 含保留行情" : degraded ? "长期观察" : "长期实时数据";
       return {
-        level: degraded ? "warning" : "ok",
-        message: `长期实时数据 · 不评分、不冻结 · ${window.TraderRender.formatTime(payload.published_at)}${degraded ? ` · 降级：${degraded}` : ""}`,
+        level: retained || degraded ? "warning" : "ok",
+        message: `${label} · 不评分、不冻结 · 发布于 ${window.TraderRender.formatTime(payload.published_at)}${degraded ? ` · 降级：${degraded}` : ""}`,
       };
     }
     if (payload.view === "live") {

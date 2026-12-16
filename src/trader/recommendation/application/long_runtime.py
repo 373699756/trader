@@ -208,8 +208,6 @@ class LongRuntime:
                 for item in items
             ):
                 degraded_reasons.append("long_quotes_stale")
-            if live_count != len(self._codes):
-                degraded_reasons.append("long_quotes_partial")
             projection = LongProjection(
                 trade_date=completed_at.date(),
                 sequence=self._next_sequence(),
@@ -221,6 +219,7 @@ class LongRuntime:
                 ),
                 items=items,
                 groups=self._groups,
+                degraded_reasons=tuple(degraded_reasons),
             )
             expected = self._index.snapshot(Strategy.LONG).current
             published = self._index.publish(
@@ -231,7 +230,7 @@ class LongRuntime:
                 self._live_count = live_count
                 self._retained_count = retained_count
                 self._missing_count = missing_count
-                self._degraded_reasons = tuple(dict.fromkeys(degraded_reasons))
+                self._degraded_reasons = projection.degraded_reasons
                 if published.accepted:
                     self._retained_trade_date = completed_at.date()
                     self._retained_quotes = next_retained

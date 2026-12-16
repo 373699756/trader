@@ -32,6 +32,7 @@ from trader.recommendation.application.ports.market_data import (
 from trader.recommendation.application.runtime.latency import LatencyWaterfall
 from trader.recommendation.application.runtime.schedule import PhaseAt, ShanghaiNow
 from trader.recommendation.application.runtime.source_lanes import SourceLaneScheduler, SourceRequestSupersededError
+from trader.recommendation.domain.market.eligibility import QuoteStReasons
 from trader.recommendation.domain.market.models import (
     CanonicalMarketSnapshot,
     MarketQuote,
@@ -85,6 +86,7 @@ from trader.recommendation.infra.normalization.merge_quote import RejectionReaso
 
 _TARGET_QUOTE_MAX_COMMIT_RESERVE_SECONDS = 0.2
 _TARGET_QUOTE_MIN_TRANSPORT_TIMEOUT_SECONDS = 0.05
+_QuoteExclusionRecorder = Callable[[tuple[MarketQuote, ...], datetime], None]
 
 
 class _GatewayRequiredOptions(TypedDict):
@@ -126,6 +128,7 @@ class _TargetQuoteRequest:
     max_observation_age_seconds: float | None = None
     preview_context: PreviewContext | None = None
     cancelled: Callable[[], bool] | None = None
+    record_exclusions: _QuoteExclusionRecorder | None = None
 
 
 class MarketDataGateway:
@@ -380,37 +383,28 @@ class MarketDataGateway:
         force: bool = False,
         deadline: datetime | None = None,
         cancelled: Callable[[], bool] | None = None,
+        record_exclusions: _QuoteExclusionRecorder | None = None,
     ) -> Sequence[MarketQuote]:
         if not codes:
             return ()
-        requested_at = observed_at or self._wall_clock()
+        request = _TargetQuoteRequest(
+            codes,
+            observed_at or self._wall_clock(),
+            force,
+            deadline,
+            max_observation_age_seconds=300.0 if observed_at is not None else None,
+            cancelled=cancelled,
+            record_exclusions=record_exclusions,
+        )
         trace_id = self._versions.advance("candidate_quotes")
         self._latency.plan(trace_id, "candidate_quotes")
         self._latency.enter(trace_id)
         try:
             if self._source_lanes is not None:
-                result = self._fetch_candidates_once(
-                    _TargetQuoteRequest(
-                        codes,
-                        requested_at,
-                        force,
-                        deadline,
-                        max_observation_age_seconds=300.0 if observed_at is not None else None,
-                        cancelled=cancelled,
-                    )
-                )
+                result = self._fetch_candidates_once(request)
             else:
                 with self._candidate_fetch_lock:
-                    result = self._fetch_candidates_once(
-                        _TargetQuoteRequest(
-                            codes,
-                            requested_at,
-                            force,
-                            deadline,
-                            max_observation_age_seconds=300.0 if observed_at is not None else None,
-                            cancelled=cancelled,
-                        )
-                    )
+                    result = self._fetch_candidates_once(request)
         except MarketDataDeadlineExceededError:
             self._latency.finish(trace_id, outcome="timeout")
             raise
@@ -430,6 +424,7 @@ class MarketDataGateway:
         observed_at: datetime | None = None,
         force: bool = False,
         deadline: datetime | None = None,
+        record_exclusions: _QuoteExclusionRecorder | None = None,
     ) -> Sequence[MarketQuote]:
         if not codes:
             return ()
@@ -448,6 +443,7 @@ class MarketDataGateway:
                     lane="tencent_topk",
                     urgent=True,
                     max_observation_age_seconds=300.0 if observed_at is not None else None,
+                    record_exclusions=record_exclusions,
                 )
             )
         except BaseException:
@@ -552,6 +548,10 @@ class MarketDataGateway:
             (*observations, *references), observed_at=completed_at,
             merge_epoch=self._versions.advance("targeted"), limits=limits,
         )
+        # A validated issuer warning remains evidence even if this response cannot replace the price.
+        exclusions = tuple(
+            quote for quote in snapshot.quotes if quote.code in requested_codes and QuoteStReasons(quote)
+        ) if request.record_exclusions is not None else ()
         target_identities = {
             (item.subject_key, SourceName(item.source), item.source_time, item.received_at, item.data_version)
             for item in observations if _has_positive_target_price(item)
@@ -577,9 +577,12 @@ class MarketDataGateway:
             _require_current_round(request.cancelled)
             if deadline is not None and self._wall_clock() >= deadline:
                 return self._retain_targeted_quotes_locked(codes, "tencent:late", isolated=isolated)
-            return self._commit_candidate_snapshot_locked(
+            prices = self._commit_candidate_snapshot_locked(
                 observations, snapshot, completed_at, codes, refreshed_codes, isolated=isolated,
             )
+        if exclusions and request.record_exclusions is not None:
+            request.record_exclusions(exclusions, requested_at)
+        return prices
 
     def _fixed_session_quotes(
         self,
@@ -615,6 +618,7 @@ class MarketDataGateway:
                 for source in ("tencent_market", "sina")
             ):
                 return None
+            snapshot = self._latest_snapshot
             selected = tuple(self._latest_by_code) if codes is None else tuple(dict.fromkeys(codes))
             quotes = tuple(self._latest_by_code[code] for code in selected if code in self._latest_by_code)
         valid = tuple(
@@ -628,6 +632,15 @@ class MarketDataGateway:
         )
         _require_current_round(cancelled)
         if codes is None:
+            if force and close_snapshot and snapshot is not None:
+                # The close retry is already bounded by the scheduler. A full row
+                # count cannot prove coverage of a particular expired security.
+                expired = {
+                    key.partition(".")[0] for key, reason in snapshot.missing_reasons.items()
+                    if reason == "freshness_expired"
+                }
+                if expired and not expired.issubset(quote.code for quote in valid):
+                    return None
             return valid if len(valid) >= self._minimum_market_rows else None
         return valid if valid and len(valid) == len(selected) else None
 

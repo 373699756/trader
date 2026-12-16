@@ -32,7 +32,9 @@ class HistoryQuoteMonth:
     month: int
 
     def __post_init__(self) -> None:
-        date(self.year, self.month, 1)
+        if (type(self.year) is not int or type(self.month) is not int
+                or not date.min.year <= self.year <= date.max.year or not 1 <= self.month <= 12):
+            raise ValueError("invalid history calendar month")
 
 
 @dataclass(frozen=True)
@@ -73,6 +75,8 @@ class _MonthScan:
     pending: list[tuple[int, Strategy, date]] = field(default_factory=list)
     position: int = 0
     seats: set[tuple[date, str]] = field(default_factory=set)
+    error: str = ""
+    retry_at: float = 0
 
 
 @dataclass(frozen=True)
@@ -114,6 +118,7 @@ class HistoryQuotes:
         self._wake, self._stop = threading.Event(), threading.Event()
         self._thread: threading.Thread | None = None
         self._error = ""
+        self._scan_error = ""
 
     def watch(self, viewer: str, months: tuple[HistoryQuoteMonth, ...]) -> None:
         if not viewer or len(viewer) > 64 or not 1 <= len(months) <= 2:
@@ -153,7 +158,7 @@ class HistoryQuotes:
 
     def diagnostic(self) -> tuple[str, int, int]:
         with self._lock:
-            return self._error, len(self._watches), len(self._quotes)
+            return self._scan_error or self._error, len(self._watches), len(self._quotes)
 
     def start(self) -> bool:
         with self._lock:
@@ -189,33 +194,47 @@ class HistoryQuotes:
             self._expire()
             months = {month for watch in self._watches.values() for month in watch.months}
         self._month_scans = {month: scan for month, scan in self._month_scans.items() if month in months}
-        seats: set[tuple[date, str]] = set()
+        self._month_seats = {month: value for month, value in self._month_seats.items() if month in months}
+        resuming = any(not scan.error for scan in self._month_scans.values())
+        pending = False
         for month in sorted(months):
             cached = self._month_seats.get(month)
-            if cached is not None and (cached[0] > self._monotonic()
-                                       or self._month_scans and month not in self._month_scans):
-                seats.update(cached[1])
+            scan = self._month_scans.get(month)
+            now_tick = self._monotonic()
+            if scan is not None and scan.retry_at > now_tick:
                 continue
-            monthly = self._scan_month(month, scan_deadline)
+            if cached is not None and (cached[0] > now_tick or resuming and scan is None):
+                continue
+            try:
+                monthly = self._scan_month(month, scan_deadline)
+            except (OSError, RuntimeError, ValueError) as exc:
+                # Retry the failed directory or day in place. Only a complete scan replaces the last good month.
+                failed = self._month_scans[month]
+                failed.error = type(exc).__name__
+                failed.retry_at = self._monotonic() + self.settings.interval_seconds
+                continue
             if monthly is None:
-                with self._lock:
-                    self._error = "history_month_scan_pending"
-                return
+                pending = True
+                break
             self._month_seats[month] = (self._monotonic() + self.settings.interval_seconds, monthly)
-            seats.update(monthly)
-        self._month_seats = {month: value for month, value in self._month_seats.items() if month in months}
+        seats = {seat for _, monthly_seats in self._month_seats.values() for seat in monthly_seats}
         codes = {code for _, code in seats}
         with self._lock:
-            if self._error == "history_month_scan_pending":
-                self._error = ""
+            self._scan_error = next(
+                (scan.error for scan in self._month_scans.values() if scan.error),
+                "history_month_scan_pending" if pending else "",
+            )
+            if pending or self._stop.is_set():
+                return
             self._expire()
             if {month for watch in self._watches.values() for month in watch.months} != months:
                 return
             self._quotes = {code: quote for code, quote in self._quotes.items() if code in codes}
             self._due = {code: due for code, due in self._due.items() if code in codes}
             self._prices = {seat: prices for seat, prices in self._prices.items() if seat in seats}
-        if not codes:
-            return
+            if not codes:
+                self._error = ""
+                return
         now = self._now().astimezone(SHANGHAI)
         try:
             self._refresh_quotes(codes, months, now)

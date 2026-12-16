@@ -234,7 +234,7 @@ vm.runInNewContext(source.replace(suffix, `
       detailDrawer = { clear() {} };
       errorDrawer = { close() {}, setIssues() {}, isOpen: () => false };
       stateRenderer = { renderLoadingState() {}, renderTableState() {}, setLongControls() {}, setNotice() {},
-        renderMissingHistoricalDate() { state.payload = null; } };
+        renderHistoryState() { state.payload = null; } };
     },
   });
 })();`), sandbox, { filename: dashboardPath });
@@ -773,7 +773,7 @@ const modelBlockedRuntime = {
 };
 function renderModelBlockedSummary(runtime, payload = modelBlockedPayload, firstVisible = null) {
   const elements = summaryFixture();
-  state.renderSummary(elements, payload, [], "closed", firstVisible,
+  state.renderSummary(elements, payload, [], "closed", firstVisible ? [firstVisible] : [],
     sandbox.window.TraderSelection, sandbox.window.TraderRender, runtime);
   return elements;
 }
@@ -839,10 +839,16 @@ assert.strictEqual((switchingElements.observationStageList.innerHTML.match(/clas
 assert.strictEqual(switchingElements.budgetStatus.textContent, "—");
 assert.ok(switchingElements.tableHead.innerHTML.includes("<th>排名</th><th>状态</th><th>股票</th>"));
 assert.strictEqual(switchingElements.longStockHeader.hidden, true);
-switchRenderer.renderMissingHistoricalDate("d25", "2026-10-13");
+switchRenderer.renderHistoryState("d25", "2026-10-13", "missing");
 assert.strictEqual((switchingElements.observationStageList.innerHTML.match(/class="observation-stage"/g) || []).length, 11);
 assert.ok(switchingElements.tableHead.innerHTML.includes("<th>排名</th><th>动作</th><th>股票</th>"));
 assert.ok(switchingElements.tableHead.innerHTML.includes("<th>T+5</th>"));
+switchRenderer.renderHistoryState("d25", "2026-10-13", "pending");
+assert.strictEqual(switchingElements.publicationMeta.textContent, "正在读取历史榜单");
+assert.strictEqual(switchingElements.sixSeatStatus.textContent, "正在读取");
+switchRenderer.renderHistoryState("d25", "2026-10-13", "unavailable");
+assert.strictEqual(switchingElements.publicationMeta.textContent, "历史榜单暂不可读");
+assert.doesNotMatch(switchingElements.sixSeatMeta.textContent, /0/);
 const stageKeys = ["local_data", "static_filter", "dynamic_market", "dynamic_filter", "market_features",
   "model_filter", "local_score", "local_risk", "fixed_selection", "risk_review", "action_publish"];
 const outputs = [5289, 4000, 4000, 390, 380, 370, 370, 370, 6, 6, 6];
@@ -1018,7 +1024,7 @@ state.renderSummary(
     },
   ],
   "open",
-  { source: "tencent" },
+  null,
   sandbox.window.TraderSelection,
   sandbox.window.TraderRender,
   { deepseek_budget: { limit: 168, used: 2, remaining: 166 } },
@@ -1075,7 +1081,7 @@ state.renderSummary(
     scores: { final_score: 82 },
   }],
   "open",
-  { source: "tencent" },
+  null,
   sandbox.window.TraderSelection,
   sandbox.window.TraderRender,
   {
@@ -1117,7 +1123,7 @@ state.renderSummary(
   },
   [],
   "open",
-  { source: "fixture" },
+  null,
   sandbox.window.TraderSelection,
   sandbox.window.TraderRender,
   {
@@ -1215,13 +1221,8 @@ assert.strictEqual(summaryElements.inputQualityStages.textContent, "运行中输
 assert.strictEqual(summaryElements.quoteSource.textContent, "腾讯行情");
 assert.strictEqual(summaryElements.publicationStatus.textContent, "采集中");
 assert.strictEqual(summaryElements.publicationMeta.textContent, "等待本轮正式结果");
-const notReadyAgeElements = {
-  quoteAge: { textContent: "" },
-  quoteTime: { textContent: "" },
-  quoteSource: summaryElements.quoteSource,
-  quoteFreshness: { dataset: {} },
-};
-state.updateQuoteAge(
+const notReadyAgeElements = summaryFixture();
+state.renderSummary(
   notReadyAgeElements,
   {
     status: "not_ready",
@@ -1230,6 +1231,7 @@ state.updateQuoteAge(
     items: [],
     published_at: null,
   },
+  [], "warming", [], sandbox.window.TraderSelection,
   sandbox.window.TraderRender,
   {
     market_data: {
@@ -1278,12 +1280,7 @@ state.renderSummary(
     },
   },
 );
-state.updateQuoteAge(
-  emptyTomorrowElements,
-  { status: "ready", strategy: "tomorrow", trade_date: "2026-08-14", items: [] },
-  sandbox.window.TraderRender,
-  { market_data: { candidate_quote_latest_source: "tencent", candidate_quote_age: { latest_source_time: liveCandidateTime } } },
-);
+state.updateQuoteAge(emptyTomorrowElements);
 assert.strictEqual(emptyTomorrowElements.quoteSource.textContent, "腾讯行情");
 assert.strictEqual(emptyTomorrowElements.quoteAge.textContent, "1分 5秒");
 assert.strictEqual(emptyTomorrowElements.inputQualityScoreTime.textContent, "评分于 11:19:00 完成");
@@ -1334,7 +1331,7 @@ state.renderSummary(
     price: 10, pct_change: 0, source: "tencent", source_time: "2026-08-14T10:00:00+08:00",
   }],
   "closed",
-  { source: "tencent" },
+  null,
   sandbox.window.TraderSelection,
   sandbox.window.TraderRender,
   { deepseek_budget: { limit: 168, used: 2, remaining: 166 } },
@@ -2462,7 +2459,7 @@ assert.deepStrictEqual(
   }))),
   {
     level: "ok",
-    message: "长期实时数据 · 不评分、不冻结 · 15:01:00",
+    message: "长期实时数据 · 不评分、不冻结 · 发布于 15:01:00",
   },
 );
 assert.deepStrictEqual(
@@ -2914,12 +2911,44 @@ async function verifyAtomicBatchCache() {
   }
   ui.payloads.clear();
   ui.payload = null;
-  sandbox.fetch = async () => complete(empty);
-  await dashboard.loadRecommendations("manual");
+  sandbox.Date = class extends Date { static now() { return Date.parse("2026-07-23T14:32:01+08:00"); } };
+  const pending = [];
+  sandbox.fetch = () => new Promise((resolve) => pending.push(resolve));
   let confirmation;
   dashboard.configureBatchTest((value) => painted.push(value), () => {
     confirmation = dashboard.loadRecommendations("resync_test");
   });
+  const initial = dashboard.loadRecommendations("strategy");
+  dashboard.applyRecommendationBatch(batch(6));
+  const six = ui.payloads;
+  pending.shift()(complete(empty));
+  await initial;
+  assert.strictEqual(ui.payloads, six, "an empty HTTP response cannot clear an in-flight publication");
+  assert.strictEqual(pending.length, 1);
+  const unavailable = { ok: false, status: 503, json: async () => ({}) };
+  pending.shift()(unavailable);
+  await confirmation;
+  assert.deepStrictEqual(Array.from(ui.payloads.values(), (item) => item.publication_sequence), [6, 6, 6, 6]);
+  Object.assign(ui, { profile: "v5", strategy: "d25", payload: null });
+  sandbox.fetch = async () => unavailable;
+  await dashboard.loadRecommendations("strategy");
+  assert.strictEqual(ui.payload.snapshot_id, "v5-d25-6");
+  sandbox.fetch = () => new Promise((resolve) => { resolveResponse = resolve; });
+  const nextRead = dashboard.loadRecommendations("manual");
+  dashboard.applyRecommendationBatch(batch(7));
+  const newDay = structuredClone(empty);
+  for (const pair of Object.values(newDay.profiles)) {
+    for (const lane of Object.values(pair)) lane.trade_date = "2026-07-24";
+  }
+  resolveResponse(complete(newDay));
+  await nextRead;
+  assert.strictEqual(ui.payload.status, "not_ready");
+  assert.strictEqual(ui.payload.trade_date, "2026-07-24");
+  delete sandbox.Date;
+  ui.payloads.clear();
+  Object.assign(ui, { profile: "v1", strategy: "tomorrow", payload: null });
+  sandbox.fetch = async () => complete(empty);
+  await dashboard.loadRecommendations("manual");
   assert.strictEqual(dashboard.applyRecommendationBatch(batch(5)), false);
   await confirmation;
   assert.strictEqual(ui.payload.status, "not_ready", "unpublished close must survive a replayed intraday round");
@@ -3010,6 +3039,56 @@ async function verifyLongCurrentQuote() {
   assert.strictEqual(state.freezePayloadCompatibility({ ...raw, score_status: "scored" }).compatible, false);
   assert.strictEqual(state.freezePayloadCompatibility({ ...raw, strategy: "tomorrow" }).compatible, false);
   assert.strictEqual(state.freezePayloadCompatibility({ ...raw, strategy: "d25", frozen: false }).compatible, true);
+
+  const close = "2026-10-22T15:00:00+08:00", previous = "2026-10-22T14:59:59+08:00";
+  const retained = dashboard.normalizeFreezePayload({
+    ...raw, observed_at: "2026-10-22T15:00:10+08:00", trade_date: "2026-10-22",
+    degraded_reasons: ["long_quotes_stale", "long_quotes_partial"],
+    items: ["600001", "600002", "600003"].map((code) => ({
+      code, quote: { status: "retained", source: "sina", source_time: previous, price: 10 },
+    })),
+  }, "long", "", "current");
+  const summary = summaryFixture();
+  const market_data = { candidate_quote_latest_source: "tencent", candidate_quote_age: { latest_source_time: close } };
+  const summarize = (value, rows = value.items) => state.renderSummary(
+    summary, value, value.items, "closed", rows, sandbox.window.TraderSelection, sandbox.window.TraderRender,
+    { market_data },
+  );
+  let now = Date.parse(retained.published_at);
+  sandbox.Date = class extends Date { static now() { return now; } };
+  summarize(retained);
+  assert.match(summary.publicationStatus.textContent, /保留行情/);
+  assert.match(summary.publicationMeta.textContent, /保留 3 只/);
+  assert.match(state.tableRows(retained.items, retained), /保留行情/);
+  assert.match(state.drawer(retained.items[0], retained), /保留行情/);
+  assert.match(state.snapshotNotice(retained).message, /保留行情.*发布于 15:00:10.*已过期/);
+  assert.strictEqual(state.snapshotNotice(retained).level, "warning");
+  assert.strictEqual(summary.quoteAge.textContent, "11秒");
+  now += 1000;
+  state.updateQuoteAge(summary);
+  assert.strictEqual(summary.quoteAge.textContent, "12秒");
+  assert.strictEqual(summary.quoteSource.textContent, "新浪行情");
+  assert.strictEqual(summary.quoteTime.textContent, "14:59:59");
+  assert.strictEqual(summary.quoteFreshness.dataset.ageState, "stale");
+  const live = { ...retained.items[0], quote_status: "live", source_time: close };
+  const missing = { quote_status: "missing" };
+  summarize(retained, [missing, live]);
+  assert.strictEqual(summary.quoteTime.textContent, "15:00:00");
+  assert.strictEqual(summary.quoteFreshness.dataset.ageState, "fresh");
+  summarize(retained, [missing]);
+  state.updateQuoteAge(summary);
+  assert.strictEqual(summary.quoteSource.textContent, "来源不可用");
+  assert.strictEqual(summary.quoteTime.textContent, "-");
+  assert.strictEqual(summary.quoteAge.textContent, "-");
+  for (const view of [{ view: "history", historical: true }, { head_availability: { status: "retained" } }]) {
+    const snapshot = { ...retained, strategy: "tomorrow", ...view };
+    summarize(snapshot);
+    state.updateQuoteAge(summary);
+    assert.strictEqual(summary.quoteTime.textContent, "14:59:59");
+    summarize(snapshot, []);
+    assert.strictEqual(summary.quoteTime.textContent, "-");
+  }
+  delete sandbox.Date;
 }
 
 async function verifyHistoricalSettlementRefresh() {
@@ -3067,15 +3146,31 @@ async function verifyHistoricalSettlementRefresh() {
   assert.strictEqual(ui.selectedCode, "", "confirmed absence clears the selected detail");
   assert.strictEqual(visibleIssues.length, 0);
   assert(!ui.payload && !ui.payloads.has(key) && !ui.etags.has(key));
+  const ready = { ok: true, status: 200, json: async () => raw, headers: { get: () => '"ready"' } };
+  const retryHeaders = [];
+  sandbox.fetch = async (_url, options) => {
+    retryHeaders.push(options.headers["If-None-Match"]);
+    return retryHeaders.length === 1 ? unavailable("history_pending") : ready;
+  };
+  await dashboard.loadRecommendations("manual");
+  assert.strictEqual(ui.selectedDateAvailability, "pending");
+  await dashboard.loadRecommendations("history_overlay");
+  assert.strictEqual(ui.selectedDateAvailability, "available");
+  assert.deepStrictEqual(retryHeaders, [undefined, undefined]);
+  assert.strictEqual(ui.etags.get(key), '"ready"');
+  assert.strictEqual(ui.selectedCode, "");
+  sandbox.fetch = async () => unavailable("formal_freeze_unavailable");
+  await dashboard.loadRecommendations("history_overlay");
+  assert.strictEqual(ui.selectedDateAvailability, "missing");
   let finishRead;
   sandbox.fetch = () => new Promise((resolve) => { finishRead = resolve; });
   const retry = dashboard.loadRecommendations("manual");
   await dashboard.loadRecommendations("history_overlay");
-  const ready = { ok: true, status: 200, json: async () => raw, headers: { get: () => '"ready"' } };
   finishRead(ready);
   await retry;
   assert.strictEqual(ui.selectedDateAvailability, "available", "polling cannot cancel a manual retry");
   assert.strictEqual(ui.etags.get(key), '"ready"');
+  const confirmedPaints = painted.length;
   const inFlight = dashboard.loadRecommendations("history_overlay");
   dashboard.confirmMissingHistory(ui.strategy, ui.date);
   finishRead(ready);
@@ -3102,7 +3197,7 @@ async function verifyHistoricalSettlementRefresh() {
   assert(!ui.payloads.has("v3:tomorrow:2026-07-27"));
   assert.strictEqual(ui.payload, null, "a failed new selection cannot revive the old list");
   assert.strictEqual(ui.selectedCode, "", "a late historical response cannot reopen a detail");
-  assert.strictEqual(painted.length, 3);
+  assert.strictEqual(painted.length, confirmedPaints);
   ui.payload = painted.at(-1);
   ui.date = "";
   await dashboard.loadRecommendations("date");
