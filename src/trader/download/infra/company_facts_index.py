@@ -258,7 +258,9 @@ class SQLiteCompanyFactsIndex:
             if self._seal_file and parent is None and normalization is None:
                 ProjectCompanyEvidenceAdoptions(connection, facts, self.extraction_hash)
             if normalization is not None:
-                receipt_codes = {r.code for r in receipts if r.policy_id.startswith("financial_revision_support:")} - fact_codes
+                receipt_codes = {r.code for r in receipts if r.policy_id.startswith((
+                    "financial_issuer_original:", "pledge_snapshot:", "unlock_window:",
+                ))} - fact_codes
                 proof_facts = (*facts, *ReadCompanyFactRows(connection, sorted(receipt_codes))) if receipt_codes else facts
                 pending = tuple(item for item in CompanyEvidenceAdoptionInputs(connection, proof_facts, self.extraction_hash)
                                 if ReadCompanyEvidenceAdoptionTime(connection, item) is None)

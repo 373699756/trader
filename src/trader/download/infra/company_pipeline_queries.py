@@ -11,7 +11,8 @@ from trader.download.domain.company_evidence import (
     EvidenceMarket,
     Market,
 )
-from trader.download.domain.company_unlock_notice import IsCompanyUnlockListingNotice, IsCompanyUnlockListingRevision
+from trader.download.domain.company_unlock_notice import IsCompanyUnlockListingNotice, IsCompanyUnlockListingRevision, IsCompanyUnlockScheduleNotice
+from trader.download.domain.company_pledge import IsCompanyPledgeRevision, IsCompanyPledgeSummaryNotice
 from trader.download.infra.company_financial_publication import IsCompanyFinancialDirectoryEvidence
 import hashlib
 from pathlib import Path
@@ -20,11 +21,12 @@ from trader.infra.sqlite_connection import SQLiteConnection
 def _work_policy() -> str:
     domain = Path(__file__).resolve().parents[1] / "domain"
     return hashlib.sha256(Path(__file__).read_bytes() + (domain / "company_event_extraction.py").read_bytes()
-        + (domain / "company_unlock_notice.py").read_bytes()).hexdigest()
+        + (domain / "company_unlock_notice.py").read_bytes() + (domain / "company_pledge.py").read_bytes()).hexdigest()
 
 
 def _requires_document(title: str) -> bool:
-    return CompanyDocumentNeedsReview(title) or IsCompanyUnlockListingNotice(title) or IsCompanyUnlockListingRevision(title)
+    return (CompanyDocumentNeedsReview(title) or IsCompanyUnlockListingNotice(title) or IsCompanyUnlockListingRevision(title)
+            or IsCompanyPledgeSummaryNotice(title) or IsCompanyPledgeRevision(title) or IsCompanyUnlockScheduleNotice(title))
 
 
 def _retire_requirement(kind: str, title: str) -> bool:

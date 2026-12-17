@@ -6,18 +6,22 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
-from trader.download.domain.company_announcement_normalization import NormalizeCompanyAnnouncementFacts
+from trader.download.domain.company_announcement_normalization import IsCompanyInvestigationClosure, NormalizeCompanyAnnouncementFacts
 from trader.download.domain.company_descriptions import CompanyReviewDescription
 from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
 from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview, CompanyDocumentRiskRelevant
 from trader.download.domain.company_events import CompanyDataState, CompanyEventPolicy, CompanyEvidenceLink, CompanyReviewReason
 from trader.download.domain.company_evidence import CompanyDocument, CompanyRatio, DisclosurePartition, EvidenceMarket
 from trader.download.domain.company_facts import CompanyFacts
+from trader.download.domain.company_pledge import IsCompanyPledgeRevision, IsCompanyPledgeSummaryNotice
 from trader.download.domain.company_reduction_scope import IsCompanyJudicialReductionNotice
 from trader.download.domain.company_regulatory_warning import IsCompanyRegulatorWarningNotice
-from trader.download.domain.company_unlock_notice import ConfirmCompanyUnlockListing, IsCompanyUnlockListingNotice, IsCompanyUnlockListingRevision
+from trader.download.domain.company_unlock_notice import (
+    ConfirmCompanyUnlockListing, IsCompanyUnlockListingNotice, IsCompanyUnlockListingRevision, IsCompanyUnlockScheduleNotice,
+)
 from trader.download.infra.company_announcement_links import LinkCompanyAnnouncementNumbers
-from trader.download.infra.company_fact_inputs import CompanyCoverageComplete, DecodeCompanyDisclosure
+from trader.download.infra.company_announcement_window import ReadCompanyAnnouncementWindow
+from trader.download.infra.company_fact_inputs import CompanyCoverageComplete, DecodeCompanyDisclosure, ReadCompanyRevisionWindow
 from trader.download.infra.company_facts_index import CompanyInputReceipt
 from trader.download.infra.company_facts_protocol import EncodeCompanyTime
 from trader.download.infra.company_financial_input_use import ReadUnusedCompanyFinancialInputs
@@ -39,6 +43,7 @@ class CompanyAnnouncementPreparation:
 class CompanyAnnouncementCoverage:
     pending: int
     directory_complete: bool
+    nonempty_ranges: tuple[tuple[str, str], ...]
     has_retained_material: bool
     empty_input_identity: str
 
@@ -67,10 +72,15 @@ def ReadCompanyAnnouncementCoverage(
     start = cutoff.date() - timedelta(days=365)
     markets = {code: EvidenceMarket(code) for code in codes}
     covered = {}
+    signed = {}
     for market in sorted(set(markets.values())):
         check()
         window = DisclosurePartition(market, start, cutoff.date())
         covered[market] = IsCompanyAnnouncementDirectoryComplete(collected, window, cutoff)
+        ranges = ReadCompanyRevisionWindow(collected, market, start, cutoff) if covered[market] else ()
+        # A separately registered issuer original cannot turn an empty market
+        # query into proof that the directory included that issuer.
+        signed[market] = tuple((item.start.isoformat(), item.end.isoformat()) for item in ranges if item.received)
     pending: Counter[str] = Counter()
     retained: set[str] = set()
     unused = ReadUnusedCompanyFinancialInputs(collected, formal, codes, cutoff, extraction_hash, cancel_requested=None)
@@ -83,15 +93,26 @@ def ReadCompanyAnnouncementCoverage(
             CROSS JOIN disclosures d ON d.id=c.disclosure_id
             WHERE c.code IN ({slots}) AND d.body_checked=1 AND d.body_retained=1 AND d.published_at<=?""",
             (*batch, cutoff.isoformat())))
-        for code, title, identity in collected.run(f"""SELECT c.code,d.title,d.id FROM disclosure_codes c
+        for code, title, identity, source, key, record, body, checked in collected.run(f"""
+            SELECT c.code,d.title,d.id,d.source,d.source_key,d.record_hash,d.body_hash,d.body_checked FROM disclosure_codes c
             CROSS JOIN disclosures d ON d.id=c.disclosure_id
             JOIN company_document_requirements required ON required.disclosure_id=d.id
             WHERE c.code IN ({slots}) AND d.kind='announcement' AND d.published_at>=? AND d.published_at<=?
             AND (d.body_checked=0 OR d.body_retained=0)""", (*batch, start.isoformat(), cutoff.isoformat())):
-            if identity not in unused and (CompanyDocumentNeedsReview(title) or not (IsCompanyUnlockListingNotice(title) or IsCompanyUnlockListingRevision(title))):
-                pending[code] += 1
+            if identity in unused or not CompanyDocumentNeedsReview(title) and (
+                IsCompanyUnlockListingNotice(title) or IsCompanyUnlockListingRevision(title) or IsCompanyUnlockScheduleNotice(title)
+                or IsCompanyPledgeSummaryNotice(title) or IsCompanyPledgeRevision(title)
+            ):
+                continue
+            if checked and body is not None and formal.run(
+                """SELECT 1 FROM company_input_receipt WHERE source=? AND source_key=? AND code=? AND record_hash=?
+                AND extraction_hash=? AND body_hash=? AND outcome='valid' AND published_at<=?""",
+                (source, key, code, record, extraction_hash, body, EncodeCompanyTime(cutoff)),
+            ).fetchone() is not None:
+                continue
+            pending[code] += 1
     empty_input_identity = CanonicalDigest(((), cutoff))
-    return {code: CompanyAnnouncementCoverage(pending[code], covered[market], code in retained, empty_input_identity)
+    return {code: CompanyAnnouncementCoverage(pending[code], covered[market], signed[market], code in retained, empty_input_identity)
             for code, market in markets.items()}
 
 
@@ -106,11 +127,15 @@ def PrepareCompanyAnnouncements(
     check()
     if coverage is None:
         coverage = ReadCompanyAnnouncementCoverage(collected, formal, (previous.code,), cutoff, extraction_hash, check)[previous.code]
+    window, opening = ReadCompanyAnnouncementWindow(
+        collected, formal, previous, cutoff, extraction_hash, coverage.nonempty_ranges, check,
+    )
     if not coverage.has_retained_material:
         normalized = NormalizeCompanyAnnouncementFacts(previous, (), cutoff, event_policy, candidates=(),
             pending_count=coverage.pending, directory_complete=coverage.directory_complete,
-            input_identity=coverage.empty_input_identity)
-        return CompanyAnnouncementPreparation(normalized.facts, (), (), (), 0)
+            input_identity=coverage.empty_input_identity, window=window)
+        carry = (opening,) if opening is not None and normalized.facts.announcement_state is CompanyDataState.PARTIAL else ()
+        return CompanyAnnouncementPreparation(normalized.facts, (), carry, (), 0)
     start = cutoff.date() - timedelta(days=365)
     documents: list[CompanyDocument] = []
     unlock_documents: list[CompanyDocument] = []
@@ -120,6 +145,8 @@ def PrepareCompanyAnnouncements(
     pending_retained = 0
     unlock_pending = 0
     rule_id = rule_identity.hex()
+    risk_policy = "announcement_risk:" + rule_id
+    risk_rule_hash = hashlib.sha256(risk_policy.encode()).digest()
     unlock_end = cutoff.date() + timedelta(days=event_policy.unlock_days)
     unlock_observations = tuple(item for item in unlock_observations if item.code == previous.code
         and item.ratio_pct > 0 and cutoff.date() <= item.day <= unlock_end
@@ -138,6 +165,10 @@ def PrepareCompanyAnnouncements(
         check()
         title = row["title"]
         supplemental = not CompanyDocumentNeedsReview(title)
+        if supplemental and (
+            IsCompanyPledgeSummaryNotice(title) or IsCompanyPledgeRevision(title) or IsCompanyUnlockScheduleNotice(title)
+        ):
+            continue
         is_unlock = supplemental and IsCompanyUnlockListingNotice(title)
         if is_unlock and (unlock_policy is None or revision is not None and row["published_at"] <= revision):
             continue
@@ -155,18 +186,19 @@ def PrepareCompanyAnnouncements(
         reproof = None
         if receipt is not None and receipt[1] == body_hash:
             if receipt[0] == "valid":
-                if receipt[2] == proof_policy or not (IsCompanyJudicialReductionNotice(title) or IsCompanyRegulatorWarningNotice(title)):
+                if receipt[2] == proof_policy or not (
+                    IsCompanyJudicialReductionNotice(title) or IsCompanyRegulatorWarningNotice(title)
+                    or IsCompanyInvestigationClosure(title)
+                ):
                     continue
                 # Preserve the original valid receipt and its time. Re-evaluate this exact retained
                 # input once under the current local rules and commit the attempt with its outcome.
-                policy = "announcement_risk:" + rule_id
-                rule_hash = hashlib.sha256(policy.encode()).digest()
                 if formal.run("""SELECT 1 FROM company_input_receipt WHERE source=? AND source_key=? AND code=?
                     AND record_hash=? AND extraction_hash=? AND body_hash=? AND policy_id=? AND outcome='field_attempted'""",
-                    (item.source, item.identity, previous.code, item.digest, rule_hash, body_hash, policy)).fetchone() is not None:
+                    (item.source, item.identity, previous.code, item.digest, risk_rule_hash, body_hash, risk_policy)).fetchone() is not None:
                     continue
-                reproof = CompanyInputReceipt(item.source, item.identity, previous.code, item.digest, rule_hash,
-                    body_hash, cutoff, "field_attempted", policy)
+                reproof = CompanyInputReceipt(item.source, item.identity, previous.code, item.digest, risk_rule_hash,
+                    body_hash, cutoff, "field_attempted", risk_policy)
             elif receipt[0] == "directory_observed" and receipt[2] == proof_policy:
                 continue
         if formal.run("""SELECT 1 FROM company_input_receipt WHERE code=? AND source=? AND source_key=?
@@ -196,7 +228,7 @@ def PrepareCompanyAnnouncements(
             reproofs.append(reproof)
     candidates = []
     verified_candidate_ids = []
-    for row in collected.run("""SELECT link.payload,d.source,d.source_key,d.record_hash,d.body_hash,d.published_at FROM document_link_candidates link
+    for row in collected.run("""SELECT link.payload,d.source,d.source_key,d.record_hash,d.body_hash,d.published_at,d.title FROM document_link_candidates link
         JOIN disclosures d ON d.source=link.source AND d.source_key=link.source_key AND d.record_hash=link.record_hash
         JOIN disclosure_codes c ON c.disclosure_id=d.id
         WHERE c.code=? AND link.extraction_hash=? AND d.body_checked=1 AND d.body_retained=1 AND d.published_at<=?
@@ -206,15 +238,24 @@ def PrepareCompanyAnnouncements(
         if candidate.evidence_id != row[2] or candidate.published_at.isoformat() != row[5]:
             raise ValueError("company_announcement_link_identity_invalid")
         candidates.append(candidate)
-        if formal.run("""SELECT 1 FROM company_input_receipt WHERE code=? AND source=? AND source_key=?
+        receipt = formal.run("""SELECT policy_id FROM company_input_receipt WHERE code=? AND source=? AND source_key=?
             AND record_hash=? AND body_hash=? AND extraction_hash=? AND outcome='valid' AND published_at<=?""",
-            (previous.code, row[1], row[2], row[3], row[4], extraction_hash, EncodeCompanyTime(cutoff))).fetchone() is not None:
-            verified_candidate_ids.append(candidate.evidence_id)
+            (previous.code, row[1], row[2], row[3], row[4], extraction_hash, EncodeCompanyTime(cutoff))).fetchone()
+        if receipt is None:
+            continue
+        if receipt[0] != rule_id and IsCompanyInvestigationClosure(row[6]) and formal.run(
+            """SELECT 1 FROM company_input_receipt WHERE code=? AND source=? AND source_key=?
+            AND record_hash=? AND body_hash=? AND extraction_hash=? AND policy_id=?
+            AND outcome='field_attempted' AND published_at<=?""",
+            (previous.code, row[1], row[2], row[3], row[4], risk_rule_hash, risk_policy, EncodeCompanyTime(cutoff)),
+        ).fetchone() is None:
+            continue
+        verified_candidate_ids.append(candidate.evidence_id)
     linked_candidates = LinkCompanyAnnouncementNumbers(collected, previous.code, tuple(candidates))
     normalized = NormalizeCompanyAnnouncementFacts(previous, tuple(documents), cutoff, event_policy,
         candidates=linked_candidates, pending_count=coverage.pending + pending_retained, directory_complete=coverage.directory_complete,
         input_identity=CanonicalDigest((tuple((source, key, record, body.hex()) for source, key, record, body, policy in identities if policy == rule_id), cutoff)),
-        revision_reviews=tuple(reviews), verified_candidate_ids=tuple(verified_candidate_ids))
+        revision_reviews=tuple(reviews), verified_candidate_ids=tuple(verified_candidate_ids), window=window)
     facts, unlock_ids = _prepare_unlock_events(normalized.facts, unlock_documents, unlock_observations, cutoff)
     verified_ids = frozenset((*normalized.verified_evidence_ids, *unlock_ids))
     rechecked_ids = {receipt.source_key for receipt in reproofs}
@@ -222,6 +263,8 @@ def PrepareCompanyAnnouncements(
         "valid" if key in verified_ids else "directory_observed", policy)
         for source, key, record, body, policy in identities
         if key not in rechecked_ids) + tuple(reproofs)
+    if opening is not None and facts.announcement_state is CompanyDataState.PARTIAL:
+        receipts = (*receipts, opening)
     referenced = {key for event in facts.risk_events + facts.positive_events for key in event.evidence_ids}
     referenced.update(review.evidence_id for review in facts.review_reasons if review.evidence_id is not None)
     links = tuple(CompanyPublishedEvidenceLink(previous.code, document.disclosure.source, document.disclosure.digest,

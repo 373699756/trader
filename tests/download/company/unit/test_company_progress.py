@@ -153,6 +153,10 @@ def test_company_progress_projects_formal_and_event_gaps_during_same_round(pause
         rows = {row.label.removeprefix("正式库·"): " | ".join(field.text for field in row.fields) for row in message.rows}
         assert ("正式缺2/4（50.00%）" if index == 0 else "正式缺1/4（25.00%）") in rows["EPS"]
         assert "已发布来源观测2/4（50.00%）股" in rows["D25财务评分输入"]
+        assert "已核无事件不适用，未知4股，正式记录失败0股" in rows["正式财报八项"]
+        assert "已核无事件1股，未知3股" in rows["同日质押"]
+        assert "已核无事件1股，未知3股" in rows["解禁整窗"]
+        assert "已核无事件0股，未知4股" in rows["年度风险整窗"]
         assert "已核无质押1股" in rows["质押比例"] and "部分覆盖1/4（25.00%）" in rows["公告风险覆盖"]
         assert "完整覆盖1/4（25.00%）" in rows["未来解禁"] and "部分覆盖已核有解禁1股" in rows["未来解禁"]
         assert "无适用项" in rows["减持事件字段"]

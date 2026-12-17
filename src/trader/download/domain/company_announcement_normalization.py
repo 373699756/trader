@@ -1,5 +1,6 @@
-"""Compile verified new official documents without claiming a complete risk baseline."""
+"""Compile issuer documents and extend only a previously verified risk window."""
 
+import re
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
@@ -11,6 +12,16 @@ from trader.download.domain.company_events import CompanyDataState, CompanyEvent
 from trader.download.domain.company_evidence import CompanyDocument, CompanyEvidenceInput
 from trader.download.domain.company_facts import CompanyFacts, CompileCompanyFacts, FinalizeCompanyFacts, NormalizeCompanyReviewReasons
 
+_CLOSURE = r"(?:调查终结|终止调查|撤销立案|不予处罚决定)"
+_CONTRADICTED = re.compile(
+    rf"(?<!未)(?<!不)(?<!没有)(?:撤销|撤回|废止|取消)(?:原|此前|前述|上述|关于|《){{0,3}}{_CLOSURE}"
+    rf"|(?:{_CLOSURE}(?:的?(?:决定书?|通知书?|结论|表述|公告))?|(?:该|上述|前述|原)(?:决定书?|通知书?|结论))"
+    r"(?:现已|已经|现|已)?(?:被|予以)?(?:撤销|撤回|作废|废止|取消|失效|无效|未生效|有误|不实)"
+    rf"|(?:尚未|未曾|未|并非|没有|不予)(?:收到|作出|认定|确认|决定|有关|关于|《){{0,3}}{_CLOSURE}"
+    rf"|(?:未曾?|没有)(?:收到|接到|获悉|确认)[^。；;，,]{{0,48}}{_CLOSURE}"
+    r"|调查(?:尚未|并未|未|没有)终结|仍(?:在|处于)调查中|继续(?:对本公司)?调查"
+)
+
 
 @dataclass(frozen=True, slots=True)
 class CompanyAnnouncementNormalization:
@@ -18,11 +29,39 @@ class CompanyAnnouncementNormalization:
     verified_evidence_ids: tuple[str, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class CompanyAnnouncementWindow:
+    """Evidence checked against a continuous, formally published opening position."""
+
+    annual_documents: frozenset[str]
+    required_risks: frozenset[str]
+    verified: frozenset[str]
+    failure: str | None
+
+
+def IsCompanyInvestigationClosure(title: str) -> bool:
+    """Select investigation decisions whose original may disprove the reported closure."""
+    return re.search(_CLOSURE, "".join(title.split())) is not None
+
+
+def IsCompanyRiskRevision(title: str, text: str = "") -> bool:
+    """Distinguish revocation of an investigation from revocation of its closure."""
+    compact = "".join(title.split()).replace("撤回终止上市", "终止上市")
+    if not CompanyDocumentRiskRelevant(compact):
+        return False
+    if any(marker in compact for marker in ("更正", "修订", "修正", "撤回", "撤销公告", "作废", "取消披露", "勘误", "补正")):
+        return True
+    return IsCompanyInvestigationClosure(compact) and (
+        _CONTRADICTED.search(compact) is not None or _CONTRADICTED.search("".join(text.split())) is not None
+    )
+
+
 def NormalizeCompanyAnnouncementFacts(
     previous: CompanyFacts, documents: tuple[CompanyDocument, ...], cutoff: datetime, policy: CompanyEventPolicy,
     *, candidates: tuple[CompanyLinkCandidate, ...], pending_count: int, directory_complete: bool,
     input_identity: str, revision_reviews: tuple[CompanyReviewReason, ...] = (),
     verified_candidate_ids: tuple[str, ...] = (),
+    window: CompanyAnnouncementWindow | None = None,
 ) -> CompanyAnnouncementNormalization:
     """Use the event/link owners; preserve financial, ratio and independent risk facts."""
     if cutoff.utcoffset() is None or cutoff < previous.published_at or pending_count < 0:
@@ -35,7 +74,8 @@ def NormalizeCompanyAnnouncementFacts(
         previous.announcement_coverage_start is None or previous.announcement_coverage_start > window_start
         or previous.announcement_coverage_end is None or previous.announcement_coverage_end < cutoff.date()
     )
-    if (not documents and not revision_reviews and not unresolved and not window_newly_covered
+    if (window is None and previous.announcement_state is not CompanyDataState.COMPLETE
+        and not documents and not revision_reviews and not unresolved and not window_newly_covered
         and pending_count == previous.pending_document_count):
         return CompanyAnnouncementNormalization(previous, ())
     eligible: list[CompanyDocument] = []
@@ -45,6 +85,9 @@ def NormalizeCompanyAnnouncementFacts(
         item = document.disclosure
         if item.codes != (previous.code,) or item.published_at > cutoff or item.kind != "announcement":
             raise ValueError("company_announcement_document_scope_invalid")
+        if IsCompanyRiskRevision(item.title, document.text):
+            reviews.append(CompanyReviewReason("risk", "revision_pending", item.identity, cutoff, "风险公告修订关系待核实"))
+            continue
         if ExtractCompanyAnnouncementNumbers(document.text).issuer_codes != (previous.code,):
             reviews.append(CompanyReviewReason("risk" if CompanyDocumentRiskRelevant(item.title) else "positive",
                 "subject_unverified", item.identity, cutoff, "公告原文证券身份未核实"))
@@ -52,9 +95,20 @@ def NormalizeCompanyAnnouncementFacts(
         eligible.append(document)
         if ExtractCompanyEvents((document,), cutoff, policy).checked_documents == 1:
             verified_ids.append(item.identity)
+    failure = "initial_risk_state_unverified"
+    if window is not None:
+        verified = window.verified.union(verified_ids)
+        failure = window.failure or ""
+        if not directory_complete:
+            failure = "window_incomplete"
+        elif not failure and (
+            pending_count or not window.annual_documents.intersection(verified)
+            or not window.required_risks.issubset(verified)
+        ):
+            failure = "coverage_mismatch"
     snapshot = CompanyEvidenceInput(previous.code, cutoff, window_start, cutoff.date(),
-        input_identity, tuple(eligible), False, (), None, (), False, (), False,
-        ("announcements:initial_risk_state_unverified",))
+        input_identity, tuple(eligible), not failure, (), None, (), False, (), False,
+        (f"announcements:{failure}",) if failure else ())
     reviewed_previous = replace(previous, review_reasons=(*previous.review_reasons, *revision_reviews))
     compiled = CompileCompanyFacts(snapshot, policy, previous=reviewed_previous)
     # The general compiler removes expired risks from its active projection.
@@ -62,21 +116,30 @@ def NormalizeCompanyAnnouncementFacts(
     extracted = ExtractCompanyEvents(tuple(eligible), cutoff, policy, previous_risks=previous.risk_events)
     retained_risks = extracted.risks + tuple(event for event in previous.risk_events
         if event.event_id not in {current.event_id for current in extracted.risks})
+    disputed = {item.evidence_id for item in (*previous.review_reasons, *reviews)
+        if item.scope == "risk" and item.reason_code == "revision_pending"}
     linked = ResolveCompanyLinks(tuple(candidate for candidate in candidates
-        if candidate.evidence_id in (*verified_ids, *verified_candidate_ids)),
+        if candidate.evidence_id not in disputed and candidate.evidence_id in (*verified_ids, *verified_candidate_ids)),
         retained_risks, compiled.positive_events, compiled.review_reasons, policy)
     compiled = FinalizeCompanyFacts(compiled, snapshot, linked, previous)
     old_reviews = tuple(item for item in previous.review_reasons if item.scope not in {"risk", "positive"})
     combined = tuple(item for item in compiled.review_reasons if item.scope in {"risk", "positive"}) + tuple(reviews)
+    complete = compiled.announcement_state is CompanyDataState.COMPLETE and not any(item.scope == "risk" for item in combined)
     result = replace(previous, risk_events=linked.risks, positive_events=compiled.positive_events,
         review_reasons=NormalizeCompanyReviewReasons((*old_reviews, *combined), previous.review_reasons),
-        pending_document_count=pending_count, announcement_state=CompanyDataState.PARTIAL,
+        pending_document_count=pending_count, announcement_state=CompanyDataState.COMPLETE if complete else CompanyDataState.PARTIAL,
         announcement_coverage_start=snapshot.window_start if directory_complete else previous.announcement_coverage_start,
         announcement_coverage_end=snapshot.window_end if directory_complete else previous.announcement_coverage_end,
-        checked_at=cutoff if verified_ids else previous.checked_at, published_at=cutoff)
+        checked_at=cutoff if complete or verified_ids else previous.checked_at, published_at=cutoff)
     if replace(result, published_at=previous.published_at) == previous:
         result = previous
     return CompanyAnnouncementNormalization(result, tuple(verified_ids))
 
 
-__all__ = ["CompanyAnnouncementNormalization", "NormalizeCompanyAnnouncementFacts"]
+__all__ = [
+    "CompanyAnnouncementNormalization",
+    "CompanyAnnouncementWindow",
+    "IsCompanyInvestigationClosure",
+    "IsCompanyRiskRevision",
+    "NormalizeCompanyAnnouncementFacts",
+]

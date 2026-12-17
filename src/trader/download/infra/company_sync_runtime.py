@@ -38,7 +38,11 @@ from trader.download.domain.company_sync import (
     CompanySyncInterrupted, CompanySyncPhasePlan, CompanySyncPhaseState,
     CompanySyncRoundRebuildBlocked, CompanySyncRoundIdentity, CompanySyncRoundResult, CompanySyncRoundScope, CompanySyncStepResult, CompanySourceCancelled,
 )
-from trader.download.domain.company_unlock_notice import IsCompanyUnlockListingNotice
+from trader.download.domain.company_pledge import IsCompanyPledgeSummaryNotice
+from trader.download.domain.company_unlock_notice import IsCompanyUnlockListingNotice, IsCompanyUnlockScheduleNotice
+from trader.download.infra.company_ratio_publication import (
+    ApplyCompanyRatioProofs, CompanyRatioProof, CompanyRatioQueryDigest, PrepareCompanyRatioProofs,
+)
 from trader.download.infra.company_fact_rows import CompanyFactRowCache, ReadCompanyFactRows
 from trader.download.infra.company_announcement_preparation import IsCompanyAnnouncementDirectoryComplete, ReadCompanyAnnouncementCoverage
 from trader.download.infra.company_document_link_rows import ReadCompanyDocumentLinks
@@ -121,7 +125,7 @@ class CompanyFieldWatermark:
     materials: frozenset[tuple[str, str, str, str, str | None, int, int]]
     coverage: frozenset[tuple[str, str, str, str]]
     complete_markets: frozenset[Market]
-    financial_codes: frozenset[str]
+    revision_codes: frozenset[str]
     unlocks: frozenset[CompanyRatio]
 
     def changed_issuers(self, previous: "CompanyFieldWatermark", eligible: tuple[str, ...]) -> frozenset[str]:
@@ -130,10 +134,9 @@ class CompanyFieldWatermark:
         codes = {row[0] for row in self.materials ^ previous.materials}
         codes.update(item.code for item in self.unlocks ^ previous.unlocks)
         markets = {row[0] for row in self.coverage ^ previous.coverage}
-        # Only financial revision proofs depend on the individual range receipts.
-        # Ordinary announcements depend on completion of the annual window.
+        # Financial and ratio proofs depend on their own ranges within the annual window.
         if markets:
-            codes.update(code for code in self.financial_codes | previous.financial_codes if EvidenceMarket(code) in markets)
+            codes.update(code for code in self.revision_codes | previous.revision_codes if EvidenceMarket(code) in markets)
         changed_markets = self.complete_markets ^ previous.complete_markets
         if changed_markets:
             codes.update(code for code in eligible if EvidenceMarket(code) in changed_markets)
@@ -651,6 +654,7 @@ class CompanySyncRuntime:
             signed_material = CompanyAdmittedFinancialMaterials(formal)
         unlock_open = eligible.difference(dependencies.complete_unlocks)
         retained_unlock_codes: set[str] = set()
+        ratio_codes: set[str] = set()
         financial_proofs = self._financial_revision_proofs
         identities = tuple(sorted(dependencies.evidence
             | {proof.original.identity for proof in financial_proofs if proof.original.codes[0] in eligible}
@@ -706,6 +710,26 @@ class CompanySyncRuntime:
                     material.append((row[0], row[1], row[2], row[3], row[4].hex() if isinstance(row[4], bytes) else None, row[5], row[6]))
                     if row[8] and row[0] in unlock_open and IsCompanyUnlockListingNotice(row[7]) and not CompanyDocumentNeedsReview(row[7]):
                         retained_unlock_codes.add(row[0])
+                    if row[8] and (IsCompanyUnlockListingNotice(row[7]) or IsCompanyUnlockScheduleNotice(row[7])
+                            or IsCompanyPledgeSummaryNotice(row[7])):
+                        ratio_codes.add(row[0])
+            # Only complete query receipts can promote a single release or a confirmed empty schedule.
+            # Their issuer decisions also depend on intervening disclosures outside the body queue.
+            ratio_inputs: tuple[object, ...] = ()
+            if ratio_codes:
+                today = scope.cutoff.date()
+                unlock_batch = CompanyRatioQueryDigest(raw, scope, "unlock", eligible_codes,
+                    today, today + timedelta(days=self._event_policy.unlock_days))
+                day = self.inputs.pledge_day(scope.identity)
+                pledge_batch = CompanyRatioQueryDigest(raw, scope, "pledge", eligible_codes, day, day) if day else None
+                if unlock_batch or pledge_batch:
+                    ratio_inputs = (unlock_batch, pledge_batch)
+                    rows = raw.run("""SELECT c.code,d.source,d.source_key,d.record_hash FROM disclosure_codes c
+                        CROSS JOIN disclosures d ON d.id=c.disclosure_id
+                        WHERE c.code IN (SELECT value FROM json_each(?)) AND d.kind='announcement' AND d.published_at BETWEEN ? AND ?""",
+                        (json.dumps(sorted(ratio_codes)), (scope.cutoff.date() - timedelta(days=365)).isoformat(), scope.cutoff.isoformat()))
+                    for row in rows:
+                        material.append((row[0], row[1], row[2], row[3], None, 0, 0))
             if identities:
                 check()
                 # Evidence keys can belong to multiple sources. Supplying all sources
@@ -730,14 +754,14 @@ class CompanySyncRuntime:
                     proof.source_record_hash, proof.authority_evidence_hash.hex()) for proof in financial_proofs),
             )
         materials = frozenset(material)
-        supplemental = ((unlock_observations,) if unlock_observations else ()) + financial_inputs
+        supplemental = ((unlock_observations,) if unlock_observations else ()) + financial_inputs + ratio_inputs
         identity = CanonicalDigest((
-            structured, coverage, tuple(sorted(materials, key=lambda row: row[:3])),
+            structured, coverage, tuple(sorted(materials, key=lambda row: (*row[:4], row[4] or "", *row[5:]))),
             publication.content_hash.hex() if publication is not None else None, *supplemental,
         ))
         return CompanyFieldWatermark(
-            identity, CanonicalDigest((scope.cutoff, structured, financial_inputs)), publication, materials, frozenset(coverage),
-            complete_markets, frozenset(confirmed) | {proof.original.codes[0] for proof in financial_proofs if proof.original.codes[0] in eligible},
+            identity, CanonicalDigest((scope.cutoff, structured, financial_inputs, ratio_inputs)), publication, materials, frozenset(coverage),
+            complete_markets, frozenset(confirmed) | ratio_codes | {proof.original.codes[0] for proof in financial_proofs if proof.original.codes[0] in eligible},
             frozenset(unlock_observations),
         )
 
@@ -810,6 +834,15 @@ class CompanySyncRuntime:
                     return _field_result(formal, eligible_codes, 0, (), 0)
                 all_codes = tuple(sorted(selected))
             selected_eligible = frozenset(all_codes) & eligible
+            ratio_proofs: dict[str, list[CompanyRatioProof]] = defaultdict(list)
+            for ratio_proof in PrepareCompanyRatioProofs(raw, scope, eligible_codes, selected_eligible,
+                    unlock_days=self._event_policy.unlock_days, check=check, read_document=self._read_document):
+                ratio_proofs[ratio_proof.code].append(ratio_proof)
+            prior_ratios: dict[str, set[str]] = defaultdict(set)
+            for code, policy in formal.run("""SELECT code,policy_id FROM company_input_receipt
+                    WHERE outcome='field_attempted' AND (policy_id GLOB 'pledge_snapshot:*' OR policy_id GLOB 'unlock_window:*')"""):
+                if code in selected_eligible:
+                    prior_ratios[code].add("pledge" if policy.startswith("pledge_snapshot:") else "unlock")
             if self._financial_revision_proofs or CompanyFinancialConfirmationCodes(raw, scope.cutoff) & selected_eligible:
                 observations = self.normalized.latest_financial_observations(financial_query, scope.codes, scope.cutoff)
             facts, published_fields = ReadCompanyFactsWithFieldResults(formal, all_codes, row_cache=row_cache)
@@ -858,6 +891,11 @@ class CompanySyncRuntime:
                             receipts = CompanyFinancialAdmissionReceipts(proof, extraction_hash=self.facts.extraction_hash, published_at=scope.cutoff)
                         admitted = replace(admitted, review_reasons=tuple(r for r in admitted.review_reasons if not (
                             r.scope == "financial" and r.reason_code == "revision_pending" and r.evidence_id == proof.revision.original.identity)))
+                if code in ratio_proofs or code in prior_ratios:
+                    admitted, ratio_receipts = ApplyCompanyRatioProofs(formal, admitted,
+                        tuple(ratio_proofs.get(code, ())), scope.cutoff, self.facts.extraction_hash,
+                        frozenset(prior_ratios.get(code, ())))
+                    receipts += ratio_receipts
                 published_links = tuple(links_by_code.get(code, ()))
                 item = PrepareCompanyIssuerInputs(raw, formal, admitted, cutoff=scope.cutoff,
                     extraction_hash=self.facts.extraction_hash, event_policy=self._event_policy,

@@ -132,9 +132,13 @@ def test_latest_report_null_targets_use_local_documents_and_new_cutoff_uses_same
             result = producer.advance(current, cancel_requested=lambda: False, deadline=100)
             if result.processed_scope_complete:
                 break
-        assert len(directory) == 1 and bodies == [original.identity]
+        # Only the full market window closes the revision search for the
+        # issuer whose supplier row has no missing values.
+        assert len(directory) == 1
+        assert bodies == ([original.identity] if latest_only else [original.identity, complete.identity])
         with SQLiteSession(runtime.material.path) as raw:
-            acquired_at = raw.run("SELECT extracted_at FROM document_extractions").require_one()[0]
+            acquired_at = raw.run("""SELECT x.extracted_at FROM document_extractions x
+                JOIN disclosures d ON d.id=x.disclosure_id WHERE d.source_key=?""", (original.identity,)).require_one()[0]
             assert acquired_at == (scope.cutoff + timedelta(hours=1)).isoformat()
 
 

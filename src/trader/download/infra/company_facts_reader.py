@@ -24,10 +24,13 @@ from trader.download.infra.company_financial_observations import (
     ReadCompanyFinancialScoringSelection,
 )
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
-from trader.download.infra.company_evidence_adoption import ProjectCompanyEvidenceAdoptions
+from trader.download.infra.company_evidence_adoption import (
+    COMPANY_FINANCIAL_ADOPTION, COMPANY_RISK_ADOPTION, ProjectCompanyEvidenceAdoptions,
+)
 from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
 from trader.download.infra.company_facts_protocol import (
-    DATA_STATES, REPURCHASE_PURPOSES, CompanyExtractionHash, CompanyInteger, EncodeCompanyDate, EncodeCompanyTime,
+    DATA_STATES, REPURCHASE_PURPOSES, REVIEW_REASONS, REVIEW_SCOPES,
+    CompanyExtractionHash, CompanyInteger, EncodeCompanyDate, EncodeCompanyTime,
 )
 from trader.download.infra.company_facts_schema import COMPANY_FACTS_SCHEMA
 from trader.download.infra.company_field_result_rows import ReadCompanyFieldResults
@@ -248,7 +251,14 @@ class SQLiteCompanyEvidenceReader:
         target_day = EncodeCompanyDate(as_of.date())
         horizon = EncodeCompanyDate(as_of.date() + timedelta(days=self._unlock_days))
         cutoff = EncodeCompanyTime(as_of)
-        totals = [0] * (10 + len(_FINANCIAL_FIELDS))
+        # The terminal freezes the business window but observes formal commits at the actual read time.
+        visible_at = EncodeCompanyTime(scoring_as_of if scoring_as_of is not None else as_of)
+        annual_start = EncodeCompanyDate(as_of.date() - timedelta(days=365))
+        failures = tuple(REVIEW_REASONS[name] for name in (
+            "source_unavailable", "access_denied", "rate_limited", "timeout", "schema_invalid",
+            "coverage_mismatch", "filter_ignored", "source_changed", "extraction_unsupported",
+        ))
+        totals = [0] * (15 + len(_FINANCIAL_FIELDS))
         other_totals: dict[CompanyFieldName, list[int]] = {}
         reduction_totals: dict[CompanyFieldName, list[int]] = {}
         for offset in range(0, len(requested), 512):
@@ -256,21 +266,33 @@ class SQLiteCompanyEvidenceReader:
             batch = requested[offset : offset + 512]
             slots = ",".join("?" for _ in batch)
             row = connection.run(f"""
-                WITH scoped AS (
+                WITH failed AS (
+                    SELECT code, MAX(scope=?) AS financial, MAX(scope=?) AS pledge, MAX(scope=?) AS unlock,
+                      MAX(scope=?) AS risk FROM company_review WHERE detected_at<=?
+                      AND reason IN ({','.join('?' for _ in failures)}) AND code IN ({slots}) GROUP BY code
+                ), late AS (
+                    SELECT DISTINCT code FROM company_input_receipt WHERE published_at>?
+                      AND (policy_id GLOB ? OR policy_id GLOB ?) AND code IN ({slots})
+                ), scoped AS (
                     SELECT f.finance_state=? AS finance_complete,
-                      f.disclosed_at<=? AND f.report_date<=? AS scoring_report,
-                      l.disclosed_at<=? AND l.report_date<=? AS latest_report,
+                      late.code IS NULL AND f.disclosed_at<=? AND f.report_date<=? AS scoring_report,
+                      late.code IS NULL AND l.disclosed_at<=? AND l.report_date<=? AS latest_report,
                       f.eps, f.bps, f.revenue_growth_pct, f.profit_growth_pct, f.core_profit_growth_pct, f.roe_pct,
                       f.parent_profit AS scoring_parent_profit, f.core_profit AS scoring_core_profit,
                       l.parent_profit AS latest_parent_profit, l.core_profit AS latest_core_profit,
                       f.pledge_state=? AND f.pledge_date<=? AS pledge, f.pledge_pct,
                       f.unlock_state=? AND f.unlock_checked_at<=? AND f.unlock_end_date>=? AS unlock,
-                      f.unlock_state=? AND f.published_at<=? AS unlock_partial,
+                      f.unlock_state=? AND f.published_at<=? AND late.code IS NULL AS unlock_partial,
                       EXISTS(SELECT 1 FROM company_unlock u WHERE u.code=f.code
                         AND u.unlock_date BETWEEN ? AND ?) AS scheduled,
-                      f.announcement_state=? AS announcement_complete, f.announcement_state=? AS announcement_partial,
-                      EXISTS(SELECT 1 FROM company_risk_event r WHERE r.code=f.code AND r.first_disclosed_at<=?) AS risk
+                      f.announcement_state=? AND f.announcement_start_date<=? AND f.announcement_end_date>=?
+                        AND f.pending_docs=0 AS announcement_complete, f.announcement_state=? AND late.code IS NULL AS announcement_partial,
+                      late.code IS NULL AND EXISTS(SELECT 1 FROM company_risk_event r WHERE r.code=f.code AND r.first_disclosed_at<=?) AS risk,
+                      failed.financial AS financial_failed, failed.pledge AS pledge_failed,
+                      failed.unlock AS unlock_failed, failed.risk AS risk_failed,
+                      f.published_at<=? AND late.code IS NULL AS adopted
                     FROM company_facts f LEFT JOIN company_latest_financial l ON l.code=f.code
+                    LEFT JOIN failed ON failed.code=f.code LEFT JOIN late ON late.code=f.code
                     WHERE f.code IN ({slots})
                 ), visible AS (
                     SELECT scoped.*,
@@ -278,16 +300,21 @@ class SQLiteCompanyEvidenceReader:
                       CASE WHEN latest_report THEN latest_core_profit WHEN scoring_report THEN scoring_core_profit END AS core_profit
                     FROM scoped
                 )
-                SELECT COUNT(CASE WHEN finance_complete AND scoring_report THEN 1 END),
+                SELECT COUNT(CASE WHEN adopted AND finance_complete AND scoring_report THEN 1 END),
                   COUNT(CASE WHEN parent_profit IS NOT NULL AND core_profit IS NOT NULL THEN 1 END),
-                  COUNT(CASE WHEN pledge AND pledge_pct>0 THEN 1 END),
-                  COUNT(CASE WHEN pledge AND pledge_pct=0 THEN 1 END),
-                  COUNT(CASE WHEN unlock AND scheduled THEN 1 END),
-                  COUNT(CASE WHEN unlock AND NOT scheduled THEN 1 END),
-                  COUNT(CASE WHEN announcement_complete THEN 1 END),
+                  COUNT(CASE WHEN adopted AND pledge AND pledge_pct>0 THEN 1 END),
+                  COUNT(CASE WHEN adopted AND pledge AND pledge_pct=0 THEN 1 END),
+                  COUNT(CASE WHEN adopted AND unlock AND scheduled THEN 1 END),
+                  COUNT(CASE WHEN adopted AND unlock AND NOT scheduled THEN 1 END),
+                  COUNT(CASE WHEN adopted AND announcement_complete THEN 1 END),
                   COUNT(CASE WHEN announcement_partial THEN 1 END),
                   COUNT(CASE WHEN risk THEN 1 END),
                   COUNT(CASE WHEN unlock_partial AND scheduled THEN 1 END),
+                  COUNT(CASE WHEN adopted AND announcement_complete AND risk THEN 1 END),
+                  COUNT(CASE WHEN adopted AND financial_failed AND NOT COALESCE(finance_complete AND scoring_report,0) THEN 1 END),
+                  COUNT(CASE WHEN adopted AND pledge_failed AND NOT COALESCE(pledge AND pledge_pct IS NOT NULL,0) THEN 1 END),
+                  COUNT(CASE WHEN adopted AND unlock_failed AND NOT COALESCE(unlock,0) THEN 1 END),
+                  COUNT(CASE WHEN adopted AND risk_failed AND NOT COALESCE(announcement_complete,0) THEN 1 END),
                   COUNT(CASE WHEN scoring_report THEN eps END), COUNT(CASE WHEN scoring_report THEN bps END),
                   COUNT(CASE WHEN scoring_report THEN revenue_growth_pct END),
                   COUNT(CASE WHEN scoring_report THEN profit_growth_pct END),
@@ -295,8 +322,11 @@ class SQLiteCompanyEvidenceReader:
                   COUNT(CASE WHEN scoring_report THEN roe_pct END), COUNT(parent_profit), COUNT(core_profit)
                 FROM visible
                 """, (
+                    REVIEW_SCOPES["financial"], REVIEW_SCOPES["pledge"], REVIEW_SCOPES["unlock"], REVIEW_SCOPES["risk"],
+                    cutoff, *failures, *batch, visible_at, COMPANY_FINANCIAL_ADOPTION + "*", COMPANY_RISK_ADOPTION + "*", *batch,
                     complete, cutoff, target_day, cutoff, target_day, complete, target_day,
-                    complete, cutoff, horizon, partial, cutoff, target_day, horizon, complete, partial, cutoff, *batch,
+                    complete, cutoff, horizon, partial, cutoff, target_day, horizon, complete, annual_start, target_day,
+                    partial, cutoff, cutoff, *batch,
                 )).require_one()
             for index, value in enumerate(row):
                 totals[index] += CompanyInteger(value)
@@ -343,7 +373,8 @@ class SQLiteCompanyEvidenceReader:
 
         (financial_complete, latest_profit_values, pledge_with_value, pledge_without_event,
          unlock_with_event, unlock_without_event, announcement_complete, announcement_partial,
-         verified_risk_stocks, unlock_partial_with_event, *financial_counts) = totals
+         verified_risk_stocks, unlock_partial_with_event, complete_with_risk, financial_failed, pledge_failed,
+         unlock_failed, announcement_failed, *financial_counts) = totals
         financial_scoring_stocks = CountCompanyFinancialScoringObservations(
             connection, requested, scoring_as_of, self._extraction_hash,
         ) if scoring_as_of is not None else None
@@ -360,6 +391,11 @@ class SQLiteCompanyEvidenceReader:
             announcement_complete=announcement_complete,
             announcement_partial=announcement_partial,
             verified_risk_stocks=verified_risk_stocks,
+            announcement_complete_with_risk=complete_with_risk,
+            financial_failed=financial_failed,
+            pledge_failed=pledge_failed,
+            unlock_failed=unlock_failed,
+            announcement_failed=announcement_failed,
             financial_fields=tuple(zip(_FINANCIAL_FIELDS, financial_counts, strict=True)),
             other_field_counts=tuple(
                 (field, CompanyEventFieldCoverage(*counts)) for field, counts in sorted(other_totals.items())

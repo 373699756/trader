@@ -87,12 +87,34 @@ def test_formal_company_totals_separate_verified_no_event_from_missing_coverage(
     assert (coverage.pledge_with_value, coverage.pledge_without_event) == (1, 1)
     assert (coverage.unlock_with_event, coverage.unlock_without_event) == (1, 1)
     assert (coverage.announcement_complete, coverage.announcement_partial) == (2, 1)
+    assert (coverage.announcements.without_event, coverage.announcements.unknown) == (2, 2)
+    assert (coverage.financial.verified, coverage.financial.unknown) == (0, 4)
     before_latest = _reader(index).read_field_counts(codes=requested, as_of=_AT - timedelta(days=2))
     assert before_latest is not None and before_latest.coverage is not None
     assert before_latest.coverage.latest_profit_values == 1
     read_later = _reader(index).read_field_counts(codes=requested, as_of=_AT + timedelta(days=1))
     assert read_later is not None and read_later.coverage is not None
     assert (read_later.coverage.unlock_with_event, read_later.coverage.unlock_without_event) == (0, 0)
+    assert read_later.coverage.announcements.unknown == 4
+
+
+def test_formal_failures_are_disjoint_from_unverified_sources_and_counted_per_issuer(tmp_path):
+    index = fixtures.BuildCompanyEvidence(tmp_path)
+    writer = SQLiteCompanyFactsIndexFixture(index.facts_path)
+    policy = CompanyEventPolicyFixture()
+    source = CompanyEvidenceInput(
+        "600001", _AT, _AT.date() - timedelta(days=365), _AT.date(), "coverage",
+        (), False, (), None, (), False, (), False,
+        ("pledge:timeout", "pledge:access_denied", "financial:schema_invalid",
+         "unlock:window_incomplete", "announcements:initial_risk_state_unverified"),
+    )
+    writer.publish((CompileCompanyFacts(source, policy),), {}, _identity(index), _AT)
+    totals = _reader(index).read_field_counts(codes=("600001", "600001", "600002"), as_of=_AT)
+    assert totals is not None and totals.coverage is not None
+    for counts in (totals.coverage.pledge, totals.coverage.financial):
+        assert (counts.expected, counts.verified, counts.without_event, counts.failed, counts.unknown) == (2, 0, 0, 1, 1)
+    for counts in (totals.coverage.unlock, totals.coverage.announcements):
+        assert (counts.expected, counts.failed, counts.unknown) == (2, 0, 2)
 
 
 def _identity(index):

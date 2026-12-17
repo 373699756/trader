@@ -17,6 +17,7 @@ from trader.download.infra.company_facts_index import ReadCompanyPublicationIden
 from trader.download.infra.company_facts_protocol import DecodeCompanyLabel, EVIDENCE_SOURCES
 from trader.download.infra.company_financial_publication import IsCompanyFinancialDirectoryEvidence
 from trader.download.infra.company_pipeline_queries import ReleaseUnusedCompanyDisclosures
+from trader.download.domain.company_unlock_notice import IsCompanyCapitalChangeNotice
 from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.infra.sqlite_policy import SQLiteIoPolicy
@@ -90,20 +91,21 @@ def ReleaseCompanyMaterialFiles(
             for row in formal.run("SELECT source,source_key FROM company_evidence_ref")
         }
         if cutoff is not None:
-            referenced.update(_financial_directory_references(connection, cutoff))
+            referenced.update(_revision_directory_references(connection, cutoff))
         ReleaseUnusedCompanyDisclosures(connection, tuple(referenced))
 
 
-def _financial_directory_references(connection: SQLiteConnection, cutoff: datetime) -> Iterator[tuple[str, str]]:
+def _revision_directory_references(connection: SQLiteConnection, cutoff: datetime) -> Iterator[tuple[str, str]]:
     start = cutoff.date() - timedelta(days=365)
     rows = connection.run(
-        "SELECT d.source,d.source_key,d.title FROM disclosures d "
+        "SELECT d.source,d.source_key,d.title,(SELECT COUNT(*) FROM disclosure_codes c WHERE c.disclosure_id=d.id) FROM disclosures d "
         "WHERE d.kind='announcement' AND d.body_retained=0 AND d.source IN ('cninfo','sse','szse','bse') "
         "AND d.published_at BETWEEN ? AND ? "
-        "AND (SELECT COUNT(*) FROM disclosure_codes c WHERE c.disclosure_id=d.id)=1",
+        "AND EXISTS(SELECT 1 FROM disclosure_codes c WHERE c.disclosure_id=d.id)",
         (start.isoformat(), cutoff.isoformat()),
     )
-    return ((row[0], row[1]) for row in rows if IsCompanyFinancialDirectoryEvidence(row[2]))
+    return ((row[0], row[1]) for row in rows if IsCompanyCapitalChangeNotice(row[2])
+            or IsCompanyFinancialDirectoryEvidence(row[2], single_issuer=row[3] == 1))
 
 
 def _release_obsolete(

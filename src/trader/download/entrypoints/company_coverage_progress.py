@@ -68,6 +68,14 @@ def CompanyFormalCoverageRows(coverage: CompanyFormalCoverage) -> tuple[Progress
         "D25财务评分输入", (ProgressField(f"已发布来源观测{CompanyCoverageRate(scoring, stocks)}股"),),
     ),)
     return (
+        *(ProgressRow(label, (ProgressField(
+            f"应覆盖{counts.expected}股，已核有值{counts.verified}股，已核无事件"
+            + ("不适用" if label == "正式财报八项" else f"{counts.without_event}股")
+            + f"，未知{counts.unknown}股，正式记录失败{counts.failed}股"
+        ),)) for label, counts in (
+            ("正式财报八项", coverage.financial), ("同日质押", coverage.pledge),
+            ("解禁整窗", coverage.unlock), ("年度风险整窗", coverage.announcements),
+        )),
         *financial,
         *scoring_rows,
         ProgressRow("质押比例", (

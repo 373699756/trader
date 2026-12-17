@@ -98,7 +98,7 @@ def test_revised_ordinary_title_keeps_locator_for_existing_formal_evidence(tmp_p
     assert len(links) == 1 and links[0].record_hash == item.digest
 
 
-def test_cleanup_preserves_only_in_window_single_issuer_financial_directory_rows(tmp_path):
+def test_cleanup_preserves_single_issuer_reports_and_shared_financial_revision_notices(tmp_path):
     index = fixtures.BuildCompanyEvidence(tmp_path)
     original = fixtures.DisclosureFixture("original", "2026年第三季度报告全文")
     revision = fixtures.DisclosureFixture("revision", "关于修订2026年第三季度财务报告的公告")
@@ -114,6 +114,7 @@ def test_cleanup_preserves_only_in_window_single_issuer_financial_directory_rows
         fixtures.DisclosureFixture("unclassified"),
         fixtures.DisclosureFixture("transaction-revision", "关于重大资产重组报告书修订说明的公告"),
         replace(original, identity="multi", codes=("600001", "600002")),
+        replace(revision, identity="shared-revision", title="关于撤销2026年三季报的公告", codes=("600001", "600002")),
         replace(original, identity="other-source", source="issuer_disclosure"),
     ))
     index.publish(("600001",), NOW)
@@ -124,7 +125,7 @@ def test_cleanup_preserves_only_in_window_single_issuer_financial_directory_rows
         assert tuple(tuple(row) for row in connection.run(
             "SELECT source_key,body_checked,body_retained FROM disclosures ORDER BY source_key"
         )) == (("boundary", 0, 0), ("cash-correction", 0, 0), ("income-correction", 0, 0),
-               ("original", 0, 0), ("revision", 0, 0))
+               ("original", 0, 0), ("revision", 0, 0), ("shared-revision", 0, 0))
         assert connection.run("SELECT COUNT(*) FROM company_document_requirements").require_one()[0] == 0
     assert not tuple((tmp_path / "text").rglob("*.gz"))
 
@@ -133,7 +134,7 @@ def test_cleanup_preserves_only_in_window_single_issuer_financial_directory_rows
     with SQLiteSession(index.path) as connection:
         assert tuple(row[0] for row in connection.run(
             "SELECT source_key FROM disclosures ORDER BY source_key"
-        )) == ("cash-correction", "income-correction", "original", "revision")
+        )) == ("cash-correction", "income-correction", "original", "revision", "shared-revision")
 
 
 

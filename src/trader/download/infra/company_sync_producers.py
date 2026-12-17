@@ -27,7 +27,8 @@ from trader.download.domain.company_sync import (
     CompanySourceCancelled, CompanySyncFamily, CompanySyncInterrupted, CompanySyncPhasePlan, CompanySyncPhaseState,
     CompanySyncRoundScope, CompanySyncStepResult,
 )
-from trader.download.domain.company_unlock_notice import IsCompanyUnlockListingNotice, IsCompanyUnlockListingRevision
+from trader.download.domain.company_unlock_notice import IsCompanyUnlockListingNotice, IsCompanyUnlockListingRevision, IsCompanyUnlockScheduleNotice
+from trader.download.domain.company_pledge import IsCompanyPledgeRevision, IsCompanyPledgeSummaryNotice
 from trader.download.domain.download_failure import DownloadValidationFailure
 from trader.download.infra.company_disclosure_source import DecodeCninfoDirectoryResponse
 from trader.download.infra.company_disclosure_queries import DISCLOSURE_PAGE_DRIFT
@@ -795,7 +796,7 @@ class CompanyAnnouncementProducer:
             revision = """EXISTS(SELECT 1 FROM company_material_dependencies m WHERE m.disclosure_id=d.id
                 AND m.code=c.code AND m.record_hash<>d.record_hash)"""
             projection = revision if self._latest_only else "0"
-            selection = ("AND (d.published_at>=? OR revised OR retry.failure IS NOT NULL OR d.title LIKE '%限售%')"
+            selection = ("AND (d.published_at>=? OR revised OR retry.failure IS NOT NULL OR d.title LIKE '%限售%' OR d.title LIKE '%质押%')"
                          if self._latest_only else "")
             bounds = (min(starts.values()),) if self._latest_only else ()
             # Visit required bodies first, avoiding a date scan of every announcement.
@@ -816,10 +817,18 @@ class CompanyAnnouncementProducer:
                 title = row["title"]
                 is_risk = _risk_priority(title)
                 is_unlock = _supplemental_unlock(title)
+                is_pledge = IsCompanyPledgeSummaryNotice(title) and not CompanyDocumentNeedsReview(title)
                 older = self._latest_only and row["published_at"] < starts[EvidenceMarket(row["code"])] and not row["revised"]
-                if older and not is_unlock and not row["retry_failure"]:
+                if older and not (is_unlock or is_pledge or IsCompanyUnlockScheduleNotice(title)) and not row["retry_failure"]:
                     continue
                 if not is_risk and not is_unlock and (priority_only or other is not None):
+                    continue
+                if IsCompanyPledgeRevision(title) and not CompanyDocumentNeedsReview(title):
+                    continue
+                if is_pledge and connection.run("""SELECT 1 FROM company_ratio_observation r
+                    JOIN company_pledge_day p ON r.scope=p.scope AND p.day=r.day
+                    WHERE r.scope=? AND r.component='pledge' AND r.code=? AND p.day<=?""",
+                    (scope_id, row["code"], row["published_at"][:10])).fetchone() is None:
                     continue
                 if is_unlock:
                     days = connection.run("""SELECT day FROM company_ratio_observation

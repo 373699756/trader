@@ -176,6 +176,16 @@ def _field_material_requirements(
             if item.applicable and item.state not in {"verified", "not_disclosed", "not_applicable"}
         }
         financial_materials = ReadCompanyFinancialMaterials(formal, batch)
+        ratio_dates = {(fact.code, "pledge_snapshot"): str(fact.pledge.day) for fact in facts if fact.pledge is not None}
+        ratio_dates.update({(fact.code, "unlock_window"): str(fact.unlock_coverage_end)
+                            for fact in facts if fact.unlock_coverage_end is not None})
+        for code, key, policy in formal.run(
+            f"""SELECT code,source_key,policy_id FROM company_input_receipt WHERE code IN ({','.join('?' for _ in batch)})
+                AND source='cninfo' AND outcome='field_attempted'
+                AND (policy_id GLOB 'pledge_snapshot:*' OR policy_id GLOB 'unlock_window:*')""", tuple(batch)):
+            tag, day, _digest = policy.split(":")
+            destination = required if ratio_dates.get((code, tag)) == day else settled
+            destination.setdefault(code, set()).add((key, tag.partition("_")[0], _FIELD_SOURCE_PROOF_REQUIRED))
         for fact in facts:
             periods = {str(report.report_date) for report in (fact.financial, fact.latest_financial) if report is not None}
             for material in financial_materials:
@@ -205,6 +215,12 @@ def _field_material_requirements(
     )
 
 def _field_material_source(formal: SQLiteConnection, code: str, scope: str, evidence_id: str, source: str) -> bool:
+    if scope in {"pledge", "unlock"} and source == "cninfo":
+        return formal.run(
+            "SELECT 1 FROM company_input_receipt WHERE code=? AND source=? AND source_key=? "
+            "AND outcome='field_attempted' AND policy_id GLOB ? LIMIT 1",
+            (code, source, evidence_id, "pledge_snapshot:*" if scope == "pledge" else "unlock_window:*"),
+        ).fetchone() is not None
     if scope == "financial" and source in EVIDENCE_SOURCES:
         return formal.run(
             "SELECT 1 FROM company_input_receipt WHERE code=? AND source=? AND source_key=? "
@@ -270,8 +286,10 @@ def RestoreCompanyMaterialDependencies(collected: SQLiteConnection, formal: SQLi
                     f"SELECT DISTINCT r.source FROM company_{scope}_event e JOIN company_{scope}_evidence l "
                     f"ON l.{scope}_id=e.id JOIN company_evidence_ref r ON r.id=l.evidence_id "
                     "WHERE e.code=? AND r.source_key=?", (code, evidence_id),
-                ).fetchall() if scope != "financial" else ()
+                ).fetchall() if scope in {"risk", "positive"} else ()
                 sources = {DecodeCompanyLabel(EVIDENCE_SOURCES, reference[0]) for reference in references}
+                if scope in {"pledge", "unlock"} and _field_material_source(formal, code, scope, evidence_id, "cninfo"):
+                    sources.add("cninfo")
                 if scope == "financial":
                     sources.update(row[0] for row in formal.run(
                         "SELECT DISTINCT source FROM company_input_receipt WHERE code=? AND source_key=? "

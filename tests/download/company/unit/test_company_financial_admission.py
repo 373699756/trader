@@ -35,6 +35,7 @@ from trader.download.domain.company_source_records import (
 )
 from trader.download.infra.company_financial_publication import (
     CompanyFinancialAdmissionReceipts,
+    IsCompanyFinancialDirectoryEvidence,
     PrepareCompanyFinancialAdmissions,
     ReadCompanyFinancialIssuerEvidence,
     ReadCompanyFinancialRevisionNotices,
@@ -139,8 +140,14 @@ def test_closed_window_and_issuer_correction_confirms_exact_original_without_ext
                 (index, record, b"p"*32, stamp.isoformat()))
         def prepare():
             return PrepareCompanyFinancialAdmissions(collected, (supplier,), cutoff, read_document=bodies.__getitem__, check=lambda: None)
+        WriteCompanyFinancialObservations(collected, (supplier,))
         assert prepare() == ()
         collected.run("INSERT INTO coverage VALUES ('sse','2026-10-01',?,?)", (cutoff.date().isoformat(), cutoff.isoformat()))
+        assert prepare() == ()
+        collected.run("INSERT INTO partitions VALUES ('sse','2026-10-01',?,2,2,2,1,?,'')",
+            (cutoff.date().isoformat(), cutoff.isoformat()))
+        collected.run("INSERT INTO disclosure_query_contracts VALUES ('sse','2026-10-01',?,'',30,'all_announcements')",
+            (cutoff.date().isoformat(),))
         proof, = prepare()
         assert proof.report.parent_net_profit == -170 and proof.revision.confirmation.identity == "issuer-2"
         adopted_at = cutoff + timedelta(days=2)
@@ -158,7 +165,6 @@ def test_closed_window_and_issuer_correction_confirms_exact_original_without_ext
         parent = writer.publish((fact,), {}, None, cutoff).identity
         commit = CompanyNormalizationCommit("9"*64, b"g"*32)
         writer.publish((), {}, parent, cutoff, receipts=receipts, normalization=commit)
-        WriteCompanyFinancialObservations(collected, (supplier,))
         with SQLiteSession(writer.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=SQLitePolicyFixture()) as formal:
             witness, = ReadCompanyEvidenceAdoptionWitnesses(formal)
             assert witness.published_at == adopted_at
@@ -230,6 +236,14 @@ def test_latest_release_can_fill_partial_without_degrading_previous_complete_sco
 
 
 @pytest.mark.parametrize(("correction", "conflicts"), (
+    ("关于撤销2026年第三季度报告的公告", True), ("关于2026年第三季度报告的勘误公告", True),
+    ("关于撤回第三季度报告的公告", True), ("关于2026年三季报的更正公告", True),
+    ("关于补正2026年度第三季度报告的公告", True), ("关于三季度报告的修正公告", True),
+    ("关于撤销2025年三季报的公告", False), ("关于撤回半年度报告的公告", False),
+    ("关于可转债转股价格修正的公告", False), ("关于调整2026年三季度报告披露时间的公告", False),
+    ("关于更正2026年第三季度报告并调整披露时间的公告", True),
+    ("关于调整披露时间并撤销2026年三季度报告的公告", True),
+    ("向特定对象发行股票募集说明书（2026年三季报更新版）", False),
     ("撤回财务报表的公告", True), ("关于更正合并利润表的公告", True), ("关于更正现金流量表的公告", True),
     ("关于更正财 务信息的公告", True), ("关于更正2026年半年度财务报表的公告", False),
     ("关于更正2025年收购资产相关财务报表的公告", True), ("关于更正2025年合并利润表的公告", False),
@@ -237,6 +251,8 @@ def test_latest_release_can_fill_partial_without_degrading_previous_complete_sco
     ("关于调整2026年第三季度报告预约披露日期的公告", False),
 ))
 def test_extraction_qualified_issuer_body_requires_closed_directory_and_no_correction(tmp_path, correction, conflicts):
+    if conflicts:
+        assert IsCompanyFinancialDirectoryEvidence(correction)
     supplier = AdmissionObservation()
     original = replace(ReportDocument(ORIGINAL_REPORT).disclosure, digest="a" * 64)
     body_hash = hashlib.sha256(ORIGINAL_REPORT.encode()).digest()
@@ -292,11 +308,12 @@ def test_published_issuer_receipt_traces_filled_value_at_official_time(tmp_path)
     assert admitted.latest_financial.book_value_per_share == 10.0
     policy = SQLitePolicyFixture()
     events = CompanyEventPolicyFixture()
-    writer = SQLiteCompanyFactsIndex(tmp_path / "formal.sqlite3", event_policy=events, sqlite_policy=policy)
+    writer = SQLiteCompanyFactsIndex(tmp_path / "formal.sqlite3", event_policy=events, sqlite_policy=policy,
+                                     adoption_clock=lambda: ADMISSION_CUTOFF)
     writer.initialize()
     writer.publish((admitted,), {original.identity: original.source}, None, ADMISSION_CUTOFF, receipts=CompanyFinancialAdmissionReceipts(
         proof, extraction_hash=writer.extraction_hash, published_at=ADMISSION_CUTOFF,
-    ))
+    ), normalization=CompanyNormalizationCommit("9" * 64, b"g" * 32))
     raw_path = tmp_path / "collection.sqlite3"
     payload_hash = b"p" * 32
     with (

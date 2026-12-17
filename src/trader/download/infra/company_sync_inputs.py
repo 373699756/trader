@@ -29,6 +29,14 @@ class CompanyRecoveredInput:
     body_hash: bytes
 
 
+def CompanyRatioPageDigest(
+    start: date, end: date, eligible: tuple[str, ...] | None, page_hash: str, retained: tuple[CompanyRatio, ...],
+) -> str:
+    """Bind the population filter and the exact observations retained from this page."""
+    return CanonicalDigest((start, end, eligible, page_hash,
+        tuple((row.code, row.day, float(row.ratio_pct)) for row in retained)))
+
+
 def RecordRecoveredCompanyInput(
     connection: SQLiteConnection, scope: str, item: CompanyRecoveredInput, *, material_restored: bool = False,
 ) -> None:
@@ -135,6 +143,7 @@ class SQLiteCompanySyncInputs:
             if page.page != (1 if row is None else row[0] + 1) or row is not None and (page.pages, page.total) != (row[1], row[2]):
                 raise ValueError("company_ratio_source_pagination_changed")
             previous = None if row is None or row[3] is None else (row[3], row[4])
+            retained = []
             for item in page.ratios:
                 key = (item.day.isoformat(), item.code)
                 if previous is not None and key <= previous:
@@ -142,10 +151,17 @@ class SQLiteCompanySyncInputs:
                 previous = key
                 if eligible_codes is not None and item.code not in eligible_codes:
                     continue
+                retained.append(item)
                 connection.run("INSERT INTO company_ratio_observation VALUES(?,?,?,?,?)", (scope, query.component, item.code, item.day.isoformat(), item.ratio_pct))
             last_day, last_code = previous if previous is not None else (None, None)
+            page_hash = CanonicalDigest(page)
             connection.run("INSERT INTO company_source_page VALUES(?,?,?,?,?,?,?,?,?)", (
-                scope, query.component, page.page, page.pages, page.total, page.row_count, CanonicalDigest(page), last_day, last_code,
+                scope, query.component, page.page, page.pages, page.total, page.row_count, page_hash, last_day, last_code,
+            ))
+            # A page count alone cannot distinguish a short query from the full risk window.
+            connection.run("INSERT INTO company_source_task VALUES(?,?,?,?,?)", (
+                scope, "ratio_query:" + query.component, str(page.page), len(retained),
+                CompanyRatioPageDigest(query.start, query.end, eligible_codes, page_hash, tuple(retained)),
             ))
 
     def ratios(self, scope: str, component: str) -> tuple[CompanyRatio, ...]:
@@ -331,4 +347,4 @@ def _annual_request(task: str) -> CompanyAnnualIncomeRequest:
     return CompanyAnnualIncomeRequest(code, tuple(date.fromisoformat(day) for day in days.split(",")))
 
 
-__all__ = ["CompanyRecoveredInput", "RecordRecoveredCompanyInput", "SQLiteCompanySyncInputs"]
+__all__ = ["CompanyRatioPageDigest", "CompanyRecoveredInput", "RecordRecoveredCompanyInput", "SQLiteCompanySyncInputs"]

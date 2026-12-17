@@ -107,22 +107,21 @@ def CompanyEvidenceAdoptionInputs(connection: SQLiteConnection, facts: Sequence[
     inputs = [item for fact in facts for item in _risk_adoption_inputs(connection, fact, extraction_hash)]
     periods = {(fact.code, str(report.report_date)) for fact in facts
                for report in (fact.financial, fact.latest_financial) if report is not None}
-    if not periods:
+    snapshots = {(fact.code, "pledge_snapshot", str(fact.pledge.day)) for fact in facts if fact.pledge is not None}
+    snapshots.update((fact.code, "unlock_window", str(fact.unlock_coverage_end)) for fact in facts if fact.unlock_coverage_end is not None)
+    if not periods and not snapshots:
         return tuple(inputs)
     rows = connection.run("""SELECT code,source,source_key,record_hash,body_hash,policy_id FROM company_input_receipt
         WHERE source IN ('cninfo','sse','szse','bse') AND outcome='field_attempted'
-        AND (policy_id GLOB 'financial_issuer_original:*' OR policy_id GLOB 'financial_revision_support:*')""")
-    support = set()
-    originals = []
+        AND (policy_id GLOB 'financial_issuer_original:*' OR policy_id GLOB 'pledge_snapshot:*'
+             OR policy_id GLOB 'unlock_window:*')""")
     for code, source, key, record, body, policy in rows:
         parts = policy.split(":")
-        if len(parts) < 3 or (code, parts[1]) not in periods:
-            continue
-        if len(parts) == 3 and parts[0] == "financial_revision_support":
-            support.add((code, parts[1], parts[2]))
-        elif len(parts) == 6 and parts[0] == "financial_issuer_original":
-            originals.append(((code, parts[1], parts[4]), CompanyFinancialEvidenceAdoption(code, source, key, record, body, policy)))
-    inputs.extend(item for authority, item in originals if authority in support)
+        if len(parts) == 6 and parts[0] == "financial_issuer_original" and (code, parts[1]) in periods:
+            inputs.append(CompanyFinancialEvidenceAdoption(code, source, key, record, body, policy))
+        elif len(parts) == 3 and source == "cninfo" and (code, parts[0], parts[1]) in snapshots:
+            signature = bytes.fromhex(CanonicalDigest((COMPANY_RISK_ADOPTION, policy, code, key, record, body.hex())))
+            inputs.append(CompanyEvidenceAdoption(code, key, record, body, signature))
     return tuple(inputs)
 
 

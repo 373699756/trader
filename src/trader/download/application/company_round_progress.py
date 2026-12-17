@@ -46,6 +46,24 @@ def _sum_event_fields(
 
 
 @dataclass(frozen=True, slots=True)
+class CompanyCoverageBreakdown:
+    """Disjoint issuer counts for one family at the requested cutoff."""
+
+    expected: int
+    verified: int
+    without_event: int
+    failed: int
+
+    def __post_init__(self) -> None:
+        if min(self.verified, self.without_event, self.failed, self.unknown) < 0:
+            raise ValueError("company_coverage_breakdown_invalid")
+
+    @property
+    def unknown(self) -> int:
+        return self.expected - self.verified - self.without_event - self.failed
+
+
+@dataclass(frozen=True, slots=True)
 class CompanyFormalCoverage:
     """Verified company facts within one fixed synchronization population."""
 
@@ -64,6 +82,28 @@ class CompanyFormalCoverage:
     reduction_field_counts: tuple[tuple[CompanyFieldName, CompanyEventFieldCoverage], ...]
     financial_scoring_stocks: int | None = None
     unlock_partial_with_event: int = 0
+    announcement_complete_with_risk: int = 0
+    financial_failed: int = 0
+    pledge_failed: int = 0
+    unlock_failed: int = 0
+    announcement_failed: int = 0
+
+    @property
+    def financial(self) -> CompanyCoverageBreakdown:
+        return CompanyCoverageBreakdown(self.stocks, self.financial_complete, 0, self.financial_failed)
+
+    @property
+    def pledge(self) -> CompanyCoverageBreakdown:
+        return CompanyCoverageBreakdown(self.stocks, self.pledge_with_value, self.pledge_without_event, self.pledge_failed)
+
+    @property
+    def unlock(self) -> CompanyCoverageBreakdown:
+        return CompanyCoverageBreakdown(self.stocks, self.unlock_with_event, self.unlock_without_event, self.unlock_failed)
+
+    @property
+    def announcements(self) -> CompanyCoverageBreakdown:
+        return CompanyCoverageBreakdown(self.stocks, self.announcement_complete_with_risk,
+            self.announcement_complete - self.announcement_complete_with_risk, self.announcement_failed)
 
     @property
     def other_fields(self) -> CompanyEventFieldCoverage:
@@ -104,6 +144,7 @@ class CompanyFieldOutcomeCounts:
 
 
 __all__ = [
+    "CompanyCoverageBreakdown",
     "CompanyEventFieldCoverage",
     "CompanyFieldOutcomeCounts",
     "CompanyFormalCoverage",

@@ -5,16 +5,16 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
-from trader.download.domain.company_evidence import Disclosure
+from trader.download.domain.company_evidence import Disclosure, EvidenceMarket
 from trader.download.domain.company_financial_admission import CompanyFinancialRevisionProof
 from trader.download.domain.company_financial_report import CompanyFinancialReportRequest
 from trader.download.domain.company_source_records import CompanyFinancialSourceObservation
 from trader.download.domain.company_sync import CompanySyncRoundScope
-from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure
+from trader.download.infra.company_fact_inputs import DecodeCompanyDisclosure, ReadCompanyRevisionWindow
 from trader.download.infra.company_financial_publication import (
-    CompanyFinancialRevisionWindow, IsCompanyFinancialCorrectionForPeriod, IsCompanyFinancialOriginal,
+    IsCompanyFinancialCorrectionForPeriod, IsCompanyFinancialOriginal,
 )
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import SQLiteConnection
@@ -58,6 +58,7 @@ class CompanyFinancialDocumentWork:
         self._latest: dict[str, CompanyFinancialSourceObservation] = {}
         self._correction_codes: set[str] = set()
         self._correction_versions: dict[str, str] = {}
+        self._ordinary: dict[str, Disclosure] = {}
         self._refresh_corrections = True
         self.unavailable = False
         self._blocked = False
@@ -75,14 +76,18 @@ class CompanyFinancialDocumentWork:
     def observe_directory(self, rows: tuple[Disclosure, ...], *, window_changed: bool = False) -> None:
         if self._targets is None:
             return
-        if window_changed and self._correction_codes:
+        if window_changed:
             self._refresh_corrections = True
             self._settled = False
         for item in rows:
             previous = self._correction_versions.get(item.identity)
             current = self._latest.get(item.codes[0]) if len(item.codes) == 1 else None
-            if (previous != item.digest and (previous is not None
-                or current is not None and IsCompanyFinancialCorrectionForPeriod(item.title, current.financial.report_date))):
+            correction_changed = previous != item.digest and (previous is not None or current is not None
+                and IsCompanyFinancialCorrectionForPeriod(item.title, current.financial.report_date))
+            original_changed = (current is not None and IsCompanyFinancialOriginal(item.title, current.financial.report_date)
+                and (current.financial.code not in self._targets or current.financial.code in self._ordinary
+                     and self._ordinary[current.financial.code] != item))
+            if correction_changed or original_changed:
                 self._refresh_corrections = True
                 self._settled = False
             elif any(code in self._targets for code in item.codes):
@@ -113,18 +118,38 @@ class CompanyFinancialDocumentWork:
                              if item.missing_fields or (*item.business_key, item.record_hash) in self._proved}
             self._correction_codes.clear()
             self._correction_versions.clear()
-            rows = connection.run("""SELECT c.code,d.title,d.source_key,d.record_hash
+            self._ordinary.clear()
+            windows: dict[tuple[str, date], bool] = {}
+            rows = connection.run("""SELECT c.code,d.*
                 FROM disclosures d JOIN disclosure_codes c ON c.disclosure_id=d.id
                 WHERE d.source='cninfo' AND d.kind='announcement' AND d.title LIKE '%年%报%告%'
                 AND d.published_at BETWEEN ? AND ?
                 AND (SELECT COUNT(*) FROM disclosure_codes m WHERE m.disclosure_id=d.id)=1""",
                 ((self._scope.cutoff.date() - timedelta(days=365)).isoformat(), self._scope.cutoff.isoformat()))
             for row in rows:
-                target = self._latest.get(row[0])
-                if target and IsCompanyFinancialCorrectionForPeriod(row[1], target.financial.report_date):
-                    self._targets[row[0]] = target
-                    self._correction_codes.add(row[0])
-                    self._correction_versions[row[2]] = row[3]
+                code = row["code"]
+                target = self._latest.get(code)
+                if target is None:
+                    continue
+                period = target.financial.report_date
+                if IsCompanyFinancialCorrectionForPeriod(row["title"], period):
+                    self._targets[code] = target
+                    self._correction_codes.add(code)
+                    self._correction_versions[row["source_key"]] = row["record_hash"]
+                    self._ordinary.pop(code, None)
+                elif (code not in self._targets and not row["body_checked"]
+                    and target.source_updated_at is not None
+                    and target.source_updated_at.date() == target.source_notice_at.date()
+                    and row["published_at"][:10] == target.source_notice_at.date().isoformat()
+                    and IsCompanyFinancialOriginal(row["title"], period)):
+                    key = EvidenceMarket(code), period
+                    if key not in windows:
+                        windows[key] = bool(ReadCompanyRevisionWindow(
+                            connection, key[0], period + timedelta(days=1), self._scope.cutoff,
+                        ))
+                    if windows[key]:
+                        self._ordinary[code] = DecodeCompanyDisclosure(row)
+                        self._targets[code] = target
             self._refresh_corrections = False
             self._unused.clear()
             self._changed.update(self._targets)
@@ -140,10 +165,7 @@ class CompanyFinancialDocumentWork:
             if candidates and unused_targets is not None:
                 self._unused.update(unused_targets(candidates))
             self._changed.clear()
-        required_codes = tuple(code for code in self._targets if code not in self._unused)
-        if not required_codes:
-            self._settled = True
-            return None
+        required_codes = tuple(code for code in self._targets if code not in self._unused and code not in self._ordinary)
         originals: set[str] = set()
         corrections: set[tuple[str, str]] = set()
         cutoff = self._scope.cutoff
@@ -172,8 +194,9 @@ class CompanyFinancialDocumentWork:
                 originals.add(code)
                 # A correction creates an immediate need for the original. A complete
                 # revision window is still required to admit it as issuer evidence.
-                if (code in self._correction_codes and item != proved
-                    and not CompanyFinancialRevisionWindow(connection, code, period, cutoff)):
+                if code in self._correction_codes and item != proved and not ReadCompanyRevisionWindow(
+                    connection, EvidenceMarket(code), period + timedelta(days=1), cutoff,
+                ):
                     self.unavailable = True
             if correction:
                 corrections.add((code, item.published_at.date().isoformat()))
@@ -219,6 +242,23 @@ class CompanyFinancialDocumentWork:
                                   (work.query_scope(cutoff), work.identity)).fetchone() is None:
                     return work
                 self.unavailable = True
+        # A complete supplier row still needs an issuer original. Only use
+        # matching entries in the reconciled directory, never a guessed URL.
+        for code, item in tuple(self._ordinary.items()):
+            if code in self._unused:
+                continue
+            current = connection.run("""SELECT body_checked FROM disclosures
+                WHERE source=? AND source_key=? AND record_hash=?""", (item.source, item.identity, item.digest)).fetchone()
+            if current is None or current[0]:
+                del self._ordinary[code]
+                del self._targets[code]
+                continue
+            if can_process(item):
+                return item
+            if not skip_failed_bodies:
+                self._blocked = True
+            self.unavailable = True
+            pending_body = True
         self._settled = not pending_body
         return None
 

@@ -118,7 +118,8 @@ def test_old_report_inventory_reopens_for_same_period_correction_or_annual_contr
     assert not physical
 
 
-def test_previously_committed_report_cannot_retire_old_material_after_new_withdrawal(tmp_path):
+@pytest.mark.parametrize("shared_withdrawal", (False, True))
+def test_previously_committed_report_cannot_retire_old_material_after_new_withdrawal(tmp_path, shared_withdrawal):
     runtime, _, _, physical = BuildCompanyRuntime(tmp_path)
     scope = SYNC_SCOPE
     runtime.initialize(scope.codes, scope.cutoff)
@@ -134,10 +135,15 @@ def test_previously_committed_report_cannot_retire_old_material_after_new_withdr
                             "https://example.test/withdrawal.pdf", "b" * 64)
     earlier = scope.cutoff - timedelta(hours=1)
     runtime.material.register_disclosures((old, withdrawal,
-        replace(withdrawal, identity="other-issuer", codes=("600002",), published_at=earlier),
-        replace(withdrawal, identity="multiple-issuers", codes=(*scope.codes, "600002"), published_at=earlier)))
+        replace(withdrawal, identity="other-issuer", codes=("600002",), published_at=earlier)))
+    if shared_withdrawal:
+        runtime.material.register_disclosures((
+            replace(withdrawal, identity="multiple-issuers", codes=(*scope.codes, "600002"), published_at=earlier),
+        ))
     with SQLiteSession(runtime.material.path) as raw:
         raw.run("INSERT OR IGNORE INTO company_document_requirements SELECT id FROM disclosures WHERE source_key=?", (old.identity,))
-    assert runtime.material.pending_registered_documents(scope.codes, scope.cutoff) == 0
+    # A shared withdrawal disputes the latest report, even though it cannot
+    # establish the issuer's replacement values. An unrelated one does neither.
+    assert runtime.material.pending_registered_documents(scope.codes, scope.cutoff) == int(shared_withdrawal)
     assert runtime.material.pending_registered_documents(scope.codes, later) == 1
     assert not physical
