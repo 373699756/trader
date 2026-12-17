@@ -30,6 +30,7 @@ from trader.recommendation.application.pipeline.final_selection.scored_stage_cha
     ScoredReviewStages,
 )
 from trader.recommendation.application.pipeline.policy import RecommendationPolicy
+from trader.recommendation.application.pipeline.quality_check.snapshot_counts import SnapshotQualityCounts
 from trader.recommendation.application.pipeline.quality_check.input_quality_service import (
     AssessScoredInputQuality,
     PrepareNativeQualityBatch,
@@ -192,6 +193,7 @@ class _FreezeProjectionContext:
     strategy: Strategy
     freeze_policy: ScoredFreezePolicy
     downside_assessments: tuple[tuple[str, DownsideAssessment], ...]
+    quality_counts: tuple[tuple[str, int], ...]
     parent_version: str | None = None
     score_model_version: str | None = None
     model_diagnostics: Mapping[str, ModelDiagnostics | TomorrowProbability] | None = None
@@ -349,7 +351,7 @@ def BuildScoredLocal(
         raise ValueError("tomorrow_probability_inputs_pending")
     if target is not None and (model_batch is None or model_batch.prediction_target != target):
         raise ValueError(f"{strategy.value}_prediction_target_unavailable")
-    profile_history_qualified_codes = (
+    model_input_eligible_codes = (
         _qualified_input_codes(model_scoring, strategy, quality_batch.output.records, model_batch)
         if model_scoring is not None and uses_model
         else None
@@ -405,7 +407,7 @@ def BuildScoredLocal(
             candidate_qualifications=candidate_qualifications,
             strategy=strategy,
             minimum_history_sessions=minimum_history_sessions,
-            model_input_eligible_codes=profile_history_qualified_codes,
+            model_input_eligible_codes=model_input_eligible_codes,
             require_profile_history_window=not predicts_close_gain,
         ),
         ScoredSelectionIdentity(
@@ -474,7 +476,7 @@ def BuildScoredLocal(
         selection,
         ScoredInputQualityOptions(
             minimum_history_sessions=minimum_history_sessions,
-            profile_history_qualified_codes=profile_history_qualified_codes,
+            industry_model_missing_codes=model_batch.industry_model_missing_codes if model_batch else frozenset(),
             candidate_stage_counts=runtime.candidate_stage_counts,
             preselection_transient_invalid=runtime.preselection_transient_invalid,
         ),
@@ -532,6 +534,7 @@ def BuildScoredLocal(
                 strategy=strategy,
                 freeze_policy=freeze_policy,
                 downside_assessments=downside_assessments,
+                quality_counts=SnapshotQualityCounts(native_input, selection, quality, policy),
                 score_model_version=model_version,
                 model_diagnostics=model_batch.diagnostics if model_batch is not None else None,
                 score_scale=model_batch.score_scale if model_batch is not None else WEIGHTED_EVIDENCE_SCORE_SCALE,
@@ -734,6 +737,9 @@ def BuildScoredHybrid(
         _FreezeProjectionContext(
             input_version=projection.input_version,
             downside_assessments=projection.downside_assessments,
+            quality_counts=(
+                projection.local.selection_diagnostics.quality_counts if projection.local.selection_diagnostics else ()
+            ),
             parent_version=projection.local.version,
             strategy=strategy,
             freeze_policy=freeze_policy,
@@ -904,6 +910,7 @@ def _selection_diagnostics(
         review_candidate_count=len(epoch.review_candidate_codes),
         empty_reason=empty_reason,
         evaluated_count=epoch.evaluated_count - epoch.unscored_count,
+        quality_counts=context.quality_counts,
     )
 
 

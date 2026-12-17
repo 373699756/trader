@@ -339,6 +339,7 @@ def BuildMarketService(
     intraday = IntradayLoader(
         kwargs.pop("intraday_client", None),
         runner,
+        tail_policy=TAIL_POLICY,
         workers=kwargs.pop("intraday_workers", 5),
         minute_pool=kwargs.pop("minute_pool", InjectedExecutor(worker_pool)),
         ttl_seconds=kwargs.pop("intraday_ttl_seconds", 45),

@@ -145,14 +145,14 @@ def test_history_get_reads_published_views_without_opening_sqlite_on_http_thread
     pending = client.get(month)
     assert pending.status_code == 503
     assert pending.get_json()["error"]["code"] == "history_dates_pending"
-    assert client.get(day).get_json()["degraded_reasons"] == ["history_pending"]
+    assert client.get(day).get_json()["read_reasons"] == ["history_pending"]
     assert not connections
     worker, = system.history_runtimes
     assert worker.start()
     try:
         for _ in range(2):
             assert client.get(month).get_json()["dates"] == []
-            assert client.get(day).get_json()["degraded_reasons"] == ["formal_freeze_unavailable"]
+            assert client.get(day).get_json()["read_reasons"] == ["formal_freeze_unavailable"]
         assert connections and statements
         assert all(thread != request_thread and not context for thread, context in connections + statements)
     finally:
@@ -728,9 +728,13 @@ def test_runtime_status_serializes_typed_input_quality_for_web_cards() -> None:
             elapsed_ms=1250,
         ),
         stage_snapshots=stage_snapshots,
+        population_count=500,
         candidate_count=360,
         candidate_feature_count=352,
         security_master_covered_count=74,
+        strategy_history_total=400,
+        history_covered_count=370,
+        history_coverage_ratio=370 / 400,
         history_required_sessions=61,
         candidate_feature_coverage_ratio=352 / 360,
         security_master_coverage_ratio=74 / 360,
@@ -758,6 +762,8 @@ def test_runtime_status_serializes_typed_input_quality_for_web_cards() -> None:
     assert stages["local_data"]["duration_ms"] == 135
     assert stages["fixed_selection"]["not_selected_count"] == 0
     assert payload["tomorrow"]["history_required_sessions"] == 61
+    assert payload["tomorrow"]["strategy_history_total"] == 400
+    assert payload["tomorrow"]["history_covered_count"] == 370
     snapshots = payload["tomorrow"]["stage_snapshots"]
     assert [stage["stage"] for stage in snapshots] == [stage.value for stage in PipelineStage]
     assert snapshots[-1]["stage"] == "action_publish"

@@ -552,14 +552,21 @@ class MarketFeatureService:
         round_inputs: ProfileRoundInputs | None = None,
     ) -> IntradayRefreshResult:
         eligible = self._eligible_codes(codes, observed_at)
+
+        def refresh_union(union: tuple[str, ...]) -> IntradayRefreshResult:
+            reference = self.references.reference()
+            boards = (
+                {item.code: Board(item.board) for item in reference.official_universe}
+                if reference is not None else {}
+            )
+            return self.intraday.refresh(
+                union, observed_at, boards=boards, deadline=deadline,
+                cancelled=round_inputs.inputs.cancelled if round_inputs is not None else None,
+            )
+
         if round_inputs is None:
-            return self.intraday.refresh(eligible, observed_at, deadline=deadline)
-        shared = round_inputs.inputs.minutes.collect(
-            round_inputs.profile, tuple(eligible),
-            lambda union: self.intraday.refresh(
-                union, observed_at, deadline=deadline, cancelled=round_inputs.inputs.cancelled,
-            ),
-        )
+            return refresh_union(eligible)
+        shared = round_inputs.inputs.minutes.collect(round_inputs.profile, eligible, refresh_union)
         requested = frozenset(eligible)
         return replace(shared, inputs=tuple(item for item in shared.inputs if item.code in requested))
 

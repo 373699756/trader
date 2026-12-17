@@ -82,6 +82,7 @@ def BuildSupplyStatus(
         candidate_rejected_count=quality.candidate_rejected_count,
         candidate_scored_count=quality.candidate_scored_count,
         security_master_covered_count=quality.security_master_covered_count,
+        strategy_history_total=quality.strategy_history_total,
         history_covered_count=quality.history_covered_count,
         history_required_sessions=quality.history_required_sessions,
         candidate_feature_coverage_ratio=quality.candidate_feature_coverage_ratio,
@@ -154,9 +155,10 @@ def ProjectPipelineFacts(
             facets = (
                 PipelineFacet("candidate_features", quality.candidate_feature_count),
                 PipelineFacet("security_master", quality.security_master_covered_count),
-                PipelineFacet("history", quality.history_covered_count),
+                PipelineFacet("history", quality.history_covered_count, quality.strategy_history_total),
+                PipelineFacet("strategy_history_eligible", quality.history_covered_count, quality.strategy_history_total),
             )
-        if stage is PipelineStage.MARKET_FEATURES and stage_counts is not None:
+        elif stage is PipelineStage.MARKET_FEATURES and stage_counts is not None:
             facets += (PipelineFacet("strategy_history_eligible", stage_counts.strategy_history_eligible),)
         if stage is PipelineStage.MODEL_FILTER:
             facets = (PipelineFacet("model_input_eligible", fact.input_count - fact.pending_count - fact.failed_count),)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timezone
 
 from tests.helpers.recommendation.market_data import (
@@ -38,6 +39,8 @@ from tests.helpers.recommendation.market_data import (
     time,
     timedelta,
 )
+from trader.recommendation.application.runtime.round_inputs import ProfileRoundInputs, RoundInputs
+from trader.recommendation.domain.market.refresh import IntradayRefreshResult
 from trader.recommendation.infra.market_data.market_cache_identity import MinuteContentVersion
 
 
@@ -51,6 +54,124 @@ def test_expired_outer_deadline_does_not_start_intraday_supplier_requests() -> N
     result = service.refresh_intraday_tail(("600001",), AFTERNOON, deadline=AFTERNOON - timedelta(seconds=1))
     assert intraday.calls == []
     assert result.inputs[0].restrictions == ("intraday_no_data",)
+    batch = service.health()["intraday_tail_round"]
+    assert batch["last_error_code"] == "intraday_batch_deadline"
+    assert batch["boards"]["all"]["undispatched"] == 1
+    assert batch["boards"]["all"]["sent"] == 0
+    assert batch["boards"]["all"]["failed"] == 0
+
+
+def test_intraday_round_keeps_dispatch_and_signal_coverage_by_board_until_recovery() -> None:
+    clock = MutableMonotonic()
+    bars = BuildTailMinuteBars()
+    codes = ("300001", "600001", "688001")
+    client = SequenceIntradayClient((bars[-10:], (), bars, bars, bars, bars))
+    service = BuildMarketService(
+        StaticGateway(tuple(BuildMarketQuote(code) for code in codes)), StaticHistoryClient(),
+        FeatureBuilder(NEWS_POLICY, TAIL_POLICY, MARKET_REGIME_POLICY, LONG_POLICY, FEATURE_WEIGHT_POLICY),
+        intraday_client=client, intraday_workers=1, monotonic=clock, wall_clock=lambda: AFTERNOON,
+    )
+    assert service.health()["intraday_tail_round"] is None
+    result = service.refresh_intraday_tail(codes, AFTERNOON)
+    batch = service.health()["intraday_tail_round"]
+    assert batch["checked_at"] == batch["completed_at"] == batch["latest_source_time"] == AFTERNOON.isoformat()
+    assert batch["last_error_code"] == "intraday_empty"
+    assert batch["boards"]["all"] == {
+        "planned": 3, "sent": 3, "reused": 0, "undispatched": 0, "no_data": 1,
+        "incomplete": 1, "covered": 1, "stale": 0, "failed": 1,
+    }
+    assert batch["boards"]["main"]["no_data"] == batch["boards"]["main"]["failed"] == 1
+    assert batch["boards"]["chinext"]["incomplete"] == batch["boards"]["star"]["covered"] == 1
+    assert batch["boards"]["unknown"]["planned"] == 0
+    assert result.inputs[0].restrictions == ()
+    assert result.inputs[1].restrictions == ("intraday_no_data",)
+    service.intraday.record_feature_coverage(("300001",), ())
+    assert service.health()["intraday_tail_round"] == batch
+
+    clock.value = 46
+    service.refresh_intraday_tail(codes, AFTERNOON + timedelta(seconds=46))
+    recovered = service.health()["intraday_tail_round"]
+    assert recovered["last_error_code"] is None
+    assert recovered["boards"]["all"]["covered"] == 3
+    assert recovered["boards"]["all"]["failed"] == 0
+    assert batch["boards"]["all"]["failed"] == 1
+
+
+def test_intraday_round_separates_staleness_from_sequence_and_cache_hits() -> None:
+    runtime = LoadRuntimeSettings(Path(__file__).parents[4] / "config" / "runtime.json")
+    clock = MutableMonotonic()
+
+    def wall_clock():
+        return AFTERNOON + timedelta(seconds=clock.value)
+
+    cache = BoundedLruCache(
+        runtime.market_data.cache_policy, cadence_seconds=runtime.pipeline.cadence_seconds,
+        monotonic=clock, wall_clock=wall_clock,
+    )
+    service = BuildMarketService(
+        StaticGateway((BuildMarketQuote(),)), StaticHistoryClient(),
+        FeatureBuilder(NEWS_POLICY, TAIL_POLICY, MARKET_REGIME_POLICY, LONG_POLICY, FEATURE_WEIGHT_POLICY),
+        intraday_client=StaticIntradayClient(BuildTailMinuteBars()), cache=cache,
+        source_contracts=runtime.market_data.source_contracts, config_version=runtime.config_version,
+        monotonic=clock, wall_clock=wall_clock,
+    )
+    clock.value = 90
+    service.refresh_intraday_tail(("600001",), wall_clock())
+    fresh = service.health()["intraday_tail_round"]
+    assert fresh["last_error_code"] is None
+    assert fresh["boards"]["all"]["sent"] == fresh["boards"]["main"]["covered"] == 1
+    assert fresh["boards"]["main"]["stale"] == 0
+    clock.value = 91
+    service.refresh_intraday_tail(("600001",), wall_clock())
+    aged = service.health()["intraday_tail_round"]
+    assert aged["last_error_code"] == "intraday_stale"
+    assert aged["boards"]["all"]["covered"] == aged["boards"]["main"]["stale"] == 1
+    assert aged["boards"]["all"]["reused"] == 1
+    assert aged["boards"]["all"]["sent"] == aged["boards"]["all"]["undispatched"] == 0
+    assert aged["latest_source_time"] == AFTERNOON.isoformat()
+
+
+def test_intraday_round_reports_provider_failure_without_raw_error_text() -> None:
+    service = BuildMarketService(
+        StaticGateway((BuildMarketQuote(),)), StaticHistoryClient(),
+        FeatureBuilder(NEWS_POLICY, TAIL_POLICY, MARKET_REGIME_POLICY, LONG_POLICY, FEATURE_WEIGHT_POLICY),
+        intraday_client=FailingIntradayClient(), wall_clock=lambda: AFTERNOON,
+    )
+    service.refresh_intraday_tail(("600001",), AFTERNOON)
+    batch = service.health()["intraday_tail_round"]
+    assert batch["last_error_code"] == "intraday_source_failed"
+    assert batch["latest_source_time"] is None
+    assert batch["boards"]["main"]["failed"] == batch["boards"]["main"]["no_data"] == 1
+    assert "offline" not in str(batch)
+
+
+def test_intraday_round_counts_shared_union_once_and_rejects_older_diagnostics() -> None:
+    client = StaticIntradayClient(BuildTailMinuteBars()[-10:])
+    codes = ("300001", "600001", "688001")
+    service = BuildMarketService(
+        StaticGateway(tuple(BuildMarketQuote(code) for code in codes)), StaticHistoryClient(),
+        FeatureBuilder(NEWS_POLICY, TAIL_POLICY, MARKET_REGIME_POLICY, LONG_POLICY, FEATURE_WEIGHT_POLICY),
+        intraday_client=client, intraday_workers=1, wall_clock=lambda: AFTERNOON,
+    )
+    profiles = ("v1", "v2")
+    deadline = time.monotonic() + 5.0
+    inputs = RoundInputs(profiles, lambda: deadline - time.monotonic())
+
+    def refresh(index: int) -> IntradayRefreshResult:
+        return service.refresh_intraday_tail(
+            codes[index:index + 2], AFTERNOON, round_inputs=ProfileRoundInputs(profiles[index], inputs),
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = tuple(pool.map(refresh, (0, 1)))
+    assert client.calls == list(codes)
+    assert tuple(tuple(item.code for item in result.inputs) for result in results) == (codes[:2], codes[1:])
+    batch = service.health()["intraday_tail_round"]
+    assert batch["last_error_code"] == "intraday_series_incomplete"
+    assert batch["boards"]["all"]["planned"] == batch["boards"]["all"]["sent"] == 3
+    assert batch["boards"]["all"]["incomplete"] == 3
+    service.refresh_intraday_tail(("600001",), AFTERNOON - timedelta(seconds=1))
+    assert service.health()["intraday_tail_round"] == batch
 
 
 def test_eastmoney_normalizes_unadjusted_intraday_minutes() -> None:
@@ -526,6 +647,10 @@ def test_cancelled_before_start_intraday_request_is_retried_on_next_refresh() ->
         first_refresh.join(1.0)
         assert not first_refresh.is_alive()
         assert intraday.calls == ["600001"]
+        batch = service.health()["intraday_tail_round"]
+        assert batch["boards"]["all"]["planned"] == batch["boards"]["all"]["no_data"] == 2
+        assert batch["boards"]["all"]["sent"] == batch["boards"]["all"]["failed"] == 1
+        assert batch["boards"]["all"]["undispatched"] == 1
         intraday.release.set()
         assert intraday.finished.wait(1.0)
         service.refresh_intraday_tail(("600001", "600002"), AFTERNOON)

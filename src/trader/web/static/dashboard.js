@@ -607,7 +607,8 @@
         renderPayload(payload);
       } else if (selectedDate) {
         statusView.renderPublicationStatus(dom, payload, state.statusPayload);
-        stateRenderer.setNotice(dom.publicationMeta.textContent);
+        stateRenderer.setNotice(patches.snapshotNotice(payload).message);
+        renderHealth();
       }
     } catch (error) {
       if (requestId !== state.requestSequence || state.releaseMismatch) return;
@@ -624,8 +625,10 @@
         state.selectedDateAvailability = error.code === "history_pending" ? "pending" : "unavailable";
         if (!latest) {
           stateRenderer.renderHistoryState(strategy, selectedDate, state.selectedDateAvailability);
+          renderHealth();
           return;
         }
+        renderHealth();
         if (error.code === "history_pending") {
           dom.publicationMeta.textContent = "正在读取历史榜单，保留所选日期的上次结果";
           stateRenderer.setNotice("正在读取历史榜单", "idle");
@@ -692,8 +695,8 @@
       if (!cacheIdentityValid(payload, strategy, selectedDate, view)) throw new Error("推荐快照身份不匹配");
       if (selectedDate && payload.status === "not_ready") {
         const error = new Error("历史快照暂不可读");
-        if (payload.degraded_reasons?.includes("formal_freeze_unavailable")) error.code = "snapshot_not_found";
-        else if (payload.degraded_reasons?.includes("history_pending")) error.code = "history_pending";
+        if (payload.read_reasons?.includes("formal_freeze_unavailable")) error.code = "snapshot_not_found";
+        else if (payload.read_reasons?.includes("history_pending")) error.code = "history_pending";
         throw error;
       }
       const latest = state.payloads.get(key);
@@ -1185,8 +1188,14 @@
       state.strategy,
       (code) => window.TraderRender.rememberDiagnostic(diagnostics.runtimeDiagnostics, code),
     );
-    const company = state.date || state.payload?.historical ? null : statusPayload.market_data?.sources?.company_evidence;
-    errorDrawer.setIssues(health.visibleIssues, health.snapshotContext, company);
+    const historyRead = state.date && {
+      pending: "history_pending", unavailable: "history_unavailable", missing: "formal_freeze_unavailable",
+    }[state.selectedDateAvailability];
+    errorDrawer.setIssues(health.visibleIssues, health.snapshotContext, {
+      snapshot: state.payload,
+      readReasons: historyRead ? [historyRead] : state.payload?.read_reasons || [],
+      market: state.date || state.payload?.historical ? null : statusPayload.market_data,
+    });
     if (state.statusPayload || statusReadFailure) {
       dom.runtimeDot.dataset.state = health.level === "error" ? "error"
         : health.level === "normal" && statusPayload.runtime_started ? "ok" : "warn";

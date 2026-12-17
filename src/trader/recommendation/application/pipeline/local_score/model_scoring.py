@@ -394,16 +394,13 @@ class ProductionModelScoringService:
         )
         rows, missing_population_codes = prepared_rows.rows, prepared_rows.missing_codes
         self._record_stage("model_rows", rows_started)
+        industry_model_missing_codes = frozenset(
+            row.code for row in rows if self._industry_models and row.industry not in self._industry_ids
+        )
         missing_codes = tuple(
             sorted(
-                {code for code in missing_population_codes if code in requested_codes}
-                | {
-                    row.code
-                    for row in rows
-                    if row.code in requested_codes
-                    and self._industry_models
-                    and row.industry not in self._industry_ids
-                }
+                requested_codes.intersection(missing_population_codes)
+                | requested_codes.intersection(industry_model_missing_codes)
             )
         )
         requested_codes.difference_update(missing_codes)
@@ -570,7 +567,11 @@ class ProductionModelScoringService:
             deadline.require_time("completed_after_batch_prediction_deadline")
         if tuple(item.code for item in predictions) != tuple(item.code for item in inputs):
             raise ValueError(f"{self._strategy.value} production model returned a mismatched prediction batch")
-        if matching is not None and missing_codes == matching.missing_codes:
+        if (
+            matching is not None
+            and missing_codes == matching.missing_codes
+            and industry_model_missing_codes == matching.batch.industry_model_missing_codes
+        ):
             self._cache_hit_count += 1
             self._publish_computation_status(
                 candidate_count=len(features),
@@ -583,6 +584,7 @@ class ProductionModelScoringService:
             self.model_version,
             predictions,
             missing_codes,
+            industry_model_missing_codes=industry_model_missing_codes,
             score_scale=self._score_scale,
             production_authority=self._evidence.production_authority,
             prediction_target=self._prediction_target,
@@ -670,6 +672,7 @@ def _score_predictions(
     missing_codes: tuple[str, ...],
     *,
     score_scale: str,
+    industry_model_missing_codes: frozenset[str] = frozenset(),
     production_authority: bool = True,
     prediction_target: PredictionTarget | None = None,
 ) -> ModelScoreBatch:
@@ -690,6 +693,7 @@ def _score_predictions(
         diagnostics,
         valid,
         tuple(sorted(missing)),
+        industry_model_missing_codes=industry_model_missing_codes,
         score_scale=score_scale,
         production_authority=production_authority,
         prediction_target=prediction_target,

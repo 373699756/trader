@@ -103,7 +103,23 @@
     completed_after_deadline: "迟到：结果未参与评分",
   };
 
+  const GENERATION_LABELS = new Map([
+    ["close_fallback", "收盘补算冻结"],
+    ["official_close", "采用正式收盘价"],
+    ["local_only", "仅本地评分"],
+  ]);
+
   const DEGRADED_REASON_LABELS = {
+    current_freeze_unavailable: "当前榜单尚未就绪",
+    current_projection_unavailable: "长期名单尚未就绪",
+    formal_freeze_unavailable: "所选日期无正式快照",
+    history_pending: "正在读取历史榜单",
+    history_unavailable: "历史榜单暂不可读",
+    history_not_applicable: "当前策略没有冻结历史",
+    long_current_unavailable: "长期名单暂不可读",
+    long_api_pending: "正在读取长期名单",
+    long_api_unavailable: "长期名单读取失败",
+    market_data_degraded: "部分行情未满足实时使用条件",
     long_quote_unavailable: "长期行情采集失败",
     long_quotes_stale: "长期报价已过期",
     long_quotes_partial: "长期名单未全部取得新报价",
@@ -190,6 +206,7 @@
     board_limit: "超过板块候选名额", board_candidate_limit: "超过板块候选名额",
     deepseek_eligible: "席内可复核", deepseek_submitted: "提交复核", deepseek_completed: "复核完成", deepseek_cache_reused: "复用已有证据", deepseek_veto: "证据否决", deepseek_source_failed: "复核来源失败",
     strategy_history_insufficient: "策略所需历史交易日不足", production_model_features_missing: "模型输入字段缺失",
+    industry_model_unavailable: "行业模型不可用",
     history_snapshot_unavailable: "已发布历史尚不可用", history_window_insufficient: "对齐后的历史窗口不足",
     history_model_date_mismatch: "模型历史截止日期不匹配", history_invalid_prices: "历史价格或成交额不可用",
     history_price_basis_unavailable: "价格基准待核验，暂缓评分",
@@ -515,11 +532,11 @@
     const label = item.tomorrow_outcome || item.d25_outcome;
     if (label === "hit") return ["命中", "hit"];
     if (label === "miss") return ["未命中", "miss"];
-    if (snapshot.degraded_reasons?.includes("settlement_unavailable")) return ["结算读取失败", "missing"];
-    if (snapshot.degraded_reasons?.includes("settlement_pending")) return ["正在读取结算", "pending"];
+    if (snapshot.read_reasons?.includes("settlement_unavailable")) return ["结算读取失败", "missing"];
+    if (snapshot.read_reasons?.includes("settlement_pending")) return ["正在读取结算", "pending"];
     if (!snapshot.prediction_target) return ["历史未结算", "legacy"];
     const path = item.performance;
-    if (snapshot.degraded_reasons?.includes("history_prices_unavailable")) return ["日线暂不可用", "missing"];
+    if (snapshot.read_reasons?.includes("history_prices_unavailable")) return ["日线暂不可用", "missing"];
     if (!path || path.status === "loading") return ["待结算", "pending"];
     if (path.status === "anchor_mismatch") return ["冻结价待核", "missing"];
     if (path.status === "unavailable") return ["日线暂不可用", "missing"];
@@ -647,9 +664,14 @@
         ["入场形态", SETUP_LABELS[item.setup && item.setup.type] || "形态信息暂不可用"],
         ["下行保护", downside ? (downside.status === "pass" ? "通过" : "转观察") : null],
       ];
+    const { quality, context } = snapshotReasons(snapshot.degraded_reasons);
+    const scope = long ? `长期名单整体提示 · ${reasonLabels(quality).join("、")}` : "观察面板列出全榜质量提示";
     const conclusion = [
       detailGrid(conclusionValues),
       `<div class="detail-reason"><span>${long ? "观察依据" : "推荐原因"}</span><strong>${escapeHtml(actionReason(item.action_reason))}</strong></div>`,
+      context.length ? note(`快照生成方式 · ${reasonLabels(context).join("、")}`, "muted") : "",
+      quality.length ? note(`${scope}，无法据此判断本股是否受影响。`, "muted") : "",
+      snapshot.read_reasons?.length ? note(`当前读取状态 · ${reasonLabels(snapshot.read_reasons).join("、")}`, "muted") : "",
     ].join("");
 
     const marketValues = historical
@@ -687,9 +709,6 @@
     const marketNotes = [];
     if (item.quote_status === "retained") marketNotes.push(note("保留行情，显示上次报价及原始时间", "warn"));
     if (requiredMarket.some((value) => !hasValue(value))) marketNotes.push(note("部分核心行情暂缺", "warn"));
-    if (Array.isArray(snapshot.degraded_reasons) && snapshot.degraded_reasons.length > 0) {
-      marketNotes.push(note(`数据降级：${reasonLabels(snapshot.degraded_reasons).join("、")}`, "warn"));
-    }
     if (long) {
       return [
         section("观察结论", conclusion),
@@ -891,10 +910,24 @@
       || "历史状态未知";
   }
 
+  function snapshotReasons(values) {
+    const quality = new Set(), context = new Set();
+    for (const value of Array.isArray(values) ? values : []) {
+      if (typeof value !== "string" || !value.trim()) continue;
+      const reason = value.trim();
+      const code = reason.replace(/^(tomorrow|d25|long):/, "");
+      if (GENERATION_LABELS.has(code)) context.add(code);
+      else quality.add(reason);
+    }
+    return { quality: [...quality], context: [...context] };
+  }
+
   function reasonLabel(value) {
     const reason = String(value || "").trim();
     if (!reason) return "部分数据暂不可用";
-    if (DEGRADED_REASON_LABELS[reason]) return DEGRADED_REASON_LABELS[reason];
+    if (GENERATION_LABELS.has(reason)) return GENERATION_LABELS.get(reason);
+    if (reason.startsWith("history_quotes:")) return "历史榜单的最新报价暂不可用";
+    if (Object.hasOwn(DEGRADED_REASON_LABELS, reason)) return DEGRADED_REASON_LABELS[reason];
     const separator = reason.indexOf(":");
     if (separator > 0) {
       const prefix = reason.slice(0, separator);
@@ -989,6 +1022,7 @@
     pipelineFacetLabel,
     reasonLabel,
     reasonLabels,
+    snapshotReasons,
     row,
     rows,
     tableColumnCount,

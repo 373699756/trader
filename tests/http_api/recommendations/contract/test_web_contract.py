@@ -21,7 +21,7 @@ from trader.recommendation.application.pipeline.freeze_publish.read_only_queries
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex, UnifiedProfilePair
 from trader.recommendation.domain.evidence.document_reference import CompanyDocumentReference
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
-from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord
+from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, SelectionDiagnostics
 from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes
 from trader.recommendation.infra.persistence.historical_freeze_codec import HistoricalRecordFromBytes
 from trader.recommendation.domain.publication.models import RecommendationAction, ScoredHeadGap, Strategy
@@ -130,6 +130,49 @@ def test_market_source_status_rejects_arbitrary_supplier_error_text() -> None:
         "sina": {},
     }
     assert "private-source-text" not in response.get_data(as_text=True)
+
+
+@pytest.mark.parametrize("failure", ["intraday_batch_deadline", "private-source-text", None])
+def test_status_exposes_only_bounded_round_and_company_evidence(failure):
+    _, queries, stream = BuildWebApp()
+    board = {"planned": 2, "covered": 1, "no_data": 0, "incomplete": 1, "sent": 2}
+    coverage = {"financial": 0, "announcements": 3, "pledge": 2, "unlock": 1}
+    market = {
+        "research_component_coverage": {**coverage, "payload": "private-source-text"},
+        "corporate_risk_evidence_covered_count": 0,
+        "intraday_tail_requested_rows": 2,
+        "intraday_tail_covered_rows": 1,
+        "intraday_tail_last_error": "private-source-text",
+        "intraday_tail_round": {
+            "checked_at": NOW.isoformat(), "completed_at": NOW.isoformat(),
+            "last_error_code": failure, "latest_source_time": "private-source-text",
+            "boards": {
+                "all": {**board, "stale": True, "failed": -1, "rows": "private-source-text"},
+                "main": board, "private-source-text": board,
+            },
+        },
+        "sources": {"company_evidence": {
+            "success_count": 3, "error_count": 3, "planned_count": False, "last_error_code": "private-source-text",
+        }},
+    }
+    app = CreateApp(services=UnifiedWebServices(queries, stream, lambda: {"market_data": market}))
+    response = app.test_client().get("/api/status")
+    assert "private-source-text" not in response.get_data(as_text=True)
+    result = response.get_json()["market_data"]
+    assert result["research_component_coverage"] == coverage
+    assert result["corporate_risk_evidence_covered_count"] == 0
+    assert result["sources"]["company_evidence"] == {
+        "success_count": 3, "error_count": 3, "last_error_code": "company_snapshot_unavailable",
+    }
+    assert (result["intraday_tail_covered_rows"], result["intraday_tail_requested_rows"]) == (1, 2)
+    batch = result["intraday_tail_round"]
+    assert batch["checked_at"] == batch["completed_at"] == NOW.isoformat()
+    assert batch["latest_source_time"] is None
+    assert batch["boards"] == {"all": board, "main": board}
+    if failure == "private-source-text":
+        assert "last_error_code" not in batch
+    else:
+        assert batch["last_error_code"] == failure
 
 
 def test_current_and_sse_report_head_failures_without_replacing_the_previous_result():
@@ -429,14 +472,16 @@ def test_history_etag_tracks_outcome_summary_fields_and_availability(change):
     assert failed.status_code == 200
     assert failed.headers["ETag"] != changed_etag
     assert failed.get_json()["outcome_summaries"] == []
-    assert "outcome_summary_unavailable" in failed.get_json()["degraded_reasons"]
+    assert "outcome_summary_unavailable" in failed.get_json()["read_reasons"]
+    assert "outcome_summary_unavailable" not in failed.get_json()["degraded_reasons"]
     assert client.get(url, headers={"If-None-Match": failed.headers["ETag"]}).status_code == 304
 
     summaries.unavailable = False
     recovered = client.get(url, headers={"If-None-Match": failed.headers["ETag"]})
     assert recovered.status_code == 200
     assert recovered.headers["ETag"] == changed_etag
-    assert "outcome_summary_unavailable" not in recovered.get_json()["degraded_reasons"]
+    assert "outcome_summary_unavailable" not in recovered.get_json()["read_reasons"]
+    assert failed.get_json()["degraded_reasons"] == recovered.get_json()["degraded_reasons"]
     assert client.get(url, headers={"If-None-Match": changed_etag}).status_code == 304
     assert record.payload_hash == original_hash
 
@@ -711,6 +756,9 @@ def test_not_ready_current_keeps_observation_draft_separate_and_private_from_sta
 
     assert current.status_code == 200
     assert current.get_json()["status"] == "not_ready"
+    assert current.get_json()["degraded_reasons"] == []
+    assert current.get_json()["read_reasons"] == ["current_freeze_unavailable"]
+    assert status.get_json()["strategies"]["tomorrow"]["read_reasons"] == ["current_freeze_unavailable"]
     assert current.get_json()["items"] == []
     assert [item["code"] for item in current.get_json()["draft"]["items"]] == ["600000"]
     assert [item["code"] for item in current.get_json()["draft"]["top_scores"]] == ["600000"]
@@ -776,6 +824,30 @@ def test_sse_head_and_unstarted_response_release_subscriber_capacity() -> None:
         assert response.status_code == 200 and stream.status().subscriber_count == 1
         response.close()
         assert stream.status().subscriber_count == 0
+
+
+def test_quality_counts_on_get_and_sse_come_from_the_same_publication() -> None:
+    index, stream = UnifiedFreezeIndex(), UnifiedFreezeEventStream()
+    counts = {"candidate_feature_count": 10, "strategy_history_total": 50, "strategy_history_eligible": 3,
+              "history_window_insufficient": 47, "market_data_degraded": 0}
+    freeze = replace(
+        BuildWebFreeze(), degraded_reasons=("strategy_history_coverage_partial",),
+        selection_diagnostics=SelectionDiagnostics(84, 78, 72, 6, 6, 1, 0, 1, quality_counts=tuple(counts.items())),
+    )
+    assert index.publish(freeze, expected_version=None).accepted
+    stream.publish_committed(BuildFreezeCommitted(freeze))
+    queries = UnifiedFreezeQueries(index, UnifiedFreezeDraftIndex(), WebFreezeRecords(), WebContractClock())
+    client = CreateApp(services=UnifiedWebServices(queries, stream, lambda: {})).test_client()
+    current = client.get("/api/freezes/tomorrow/current").get_json()
+    with client.get("/api/events?cursor=0", buffered=False) as response:
+        events = iter(response.response)
+        next(events)
+        patch = json.loads(next(events).decode().split("data: ", 1)[1])
+    for payload in (current, patch):
+        assert payload["quality_counts"] == counts
+        assert payload["filter_reason_counts"] == {"hard_filter": 10}
+        assert payload["read_reasons"] == []
+        assert payload["degraded_reasons"] == ["strategy_history_coverage_partial"]
 
 
 def test_unified_sse_replays_cursor_and_status_exposes_stream_health() -> None:

@@ -6,7 +6,7 @@
   function createErrorDrawer(dom, beforeOpen, onVisibilityChange) {
     let issues = [];
     let context = [];
-    let companySource = null;
+    let evidence = {};
     let returnFocus = null;
     const notify = () => {
       if (typeof onVisibilityChange === "function") onVisibilityChange();
@@ -24,7 +24,7 @@
       if (dom.errorDetailsButton.disabled) return;
       if (typeof beforeOpen === "function") beforeOpen();
       returnFocus = document.activeElement;
-      dom.observationErrorContent.innerHTML = observationSummary(issues, context, companySource);
+      dom.observationErrorContent.innerHTML = observationSummary(issues, context, evidence);
       dom.observationDrawer.classList.add("is-open");
       dom.observationDrawer.setAttribute("aria-hidden", "false");
       dom.errorDetailsButton.setAttribute("aria-expanded", "true");
@@ -37,12 +37,12 @@
     return {
       close,
       isOpen: () => dom.observationDrawer.classList.contains("is-open"),
-      setIssues: (nextIssues, nextContext, nextCompanySource) => {
-        companySource = nextCompanySource;
+      setIssues: (nextIssues, nextContext, nextEvidence) => {
+        evidence = nextEvidence;
         issues = nextIssues;
         context = nextContext;
         if (!dom.observationDrawer.classList.contains("is-open")) return;
-        dom.observationErrorContent.innerHTML = observationSummary(issues, context, companySource);
+        dom.observationErrorContent.innerHTML = observationSummary(issues, context, evidence);
       },
     };
   }

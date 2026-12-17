@@ -289,6 +289,7 @@ def test_preview_minute_lane_preserves_real_failure_and_retained_close_qualifica
     loader = IntradayLoader(
         Minutes(),
         runner,
+        tail_policy=TAIL_POLICY,
         workers=1,
         minute_pool=pool,
         ttl_seconds=1,

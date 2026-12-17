@@ -77,6 +77,7 @@ class InputQualityStatus:
     candidate_rejected_count: int = 0
     candidate_scored_count: int = 0
     security_master_covered_count: int = 0
+    strategy_history_total: int = 0
     history_covered_count: int = 0
     history_required_sessions: int = 20
     candidate_feature_coverage_ratio: float = 0.0
@@ -104,6 +105,7 @@ class InputQualityStatus:
             self.candidate_rejected_count,
             self.candidate_scored_count,
             self.security_master_covered_count,
+            self.strategy_history_total,
             self.history_covered_count,
             self.data_pending_count,
             self.refresh_pending_count,

@@ -1228,8 +1228,7 @@ def _build_market_data(
             financial_scoring_reader=company_reader,
         )
         intraday_loader = IntradayLoader(
-            intraday_client,
-            runner,
+            intraday_client, runner, tail_policy=strategy.tomorrow_tail_signal,
             workers=settings.pipeline.executors.intraday_minutes.workers,
             minute_pool=workers.minute_pool,
             ttl_seconds=_fixed_cache_ttl(settings, "intraday_minutes"),

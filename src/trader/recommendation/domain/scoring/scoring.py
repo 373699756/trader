@@ -490,6 +490,14 @@ def ScoreBoardStrategy(snapshot: FeatureSnapshot, policy: BoardStrategyPolicy) -
     )
 
 
+def MissingReliabilityFields(
+    snapshot: FeatureSnapshot, strategy: Strategy, fields: tuple[str, ...]
+) -> tuple[str, ...]:
+    """Use the same visible financial observations and finite-value test as the board score."""
+    values = _strategy_scoring_values(snapshot, strategy, snapshot.values)
+    return tuple(name for name in fields if IsValueMissing(values.get(name)))
+
+
 def _strategy_scoring_values(
     snapshot: FeatureSnapshot, strategy: Strategy, values: Mapping[str, float | None]
 ) -> Mapping[str, float | None]:
@@ -514,6 +522,7 @@ __all__ = [
     "BuildBoardCrossSection",
     "EnrichBoardFeatures",
     "ProjectBoardPolicy",
+    "MissingReliabilityFields",
     "ScoreBoardStrategy",
     "SupportedWeight",
 ]

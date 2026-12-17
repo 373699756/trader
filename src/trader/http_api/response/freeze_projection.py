@@ -83,6 +83,8 @@ def SerializeFreezeView(view: FreezeView, *, configured_target: PredictionTarget
             "unavailable_count": view.coverage.unavailable_count,
         },
         "filter_reason_counts": dict(view.filter_reason_counts),
+        "quality_counts": dict(view.selection_diagnostics.quality_counts) if view.selection_diagnostics else {},
+        "read_reasons": list(view.read_reasons),
         "pipeline": _serialize_pipeline(view.pipeline),
         "selection_diagnostics": (
             {
@@ -168,6 +170,7 @@ def _serialize_long_view(view: FreezeView) -> dict[str, object]:
         },
         "degraded_reasons": list(view.degraded_reasons),
         "items": [_serialize_long_item(item) for item in view.items],
+        "read_reasons": list(view.read_reasons),
         "long_groups": [
             {"name": group.name, "category": group.category, "codes": list(group.codes), "count": len(group.codes),
              "source": group.source, "source_section": group.source_section,
@@ -567,6 +570,9 @@ def _serialize_freeze_replacement(
         "frozen": False,
         **({"frozen_at": None} if replacement.preview_context is not None else {}),
         "degraded_reasons": list(replacement.degraded_reasons),
+        "read_reasons": [],
+        "filter_reason_counts": dict(replacement.filter_reason_counts),
+        "quality_counts": dict(diagnostics.quality_counts) if diagnostics else {},
         "coverage": {
             "candidate_count": replacement.coverage.candidate_count,
             "evaluated_count": replacement.coverage.evaluated_count,

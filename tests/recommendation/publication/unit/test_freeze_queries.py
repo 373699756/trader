@@ -153,7 +153,8 @@ def test_queries_read_only_formal_history_and_long_has_no_history() -> None:
     assert history.items[0].quote_status == "missing"
     assert queries.dates(Strategy.TOMORROW) == (date(2026, 8, 8),)
     assert long_history.status == "not_applicable"
-    assert long_history.degraded_reasons == ("history_not_applicable",)
+    assert long_history.degraded_reasons == ()
+    assert long_history.read_reasons == ("history_not_applicable",)
     assert queries.dates(Strategy.LONG) == ()
 
 
@@ -168,7 +169,7 @@ def test_history_reads_dedicated_quotes_and_marks_retained_sources() -> None:
         quote: MarketQuote | None = None
 
         def diagnostic(self) -> tuple[str, int, int]:
-            return "", 1, int(self.quote is not None)
+            return "partial" if self.quote is None else "", 1, int(self.quote is not None)
 
         def quote_status(self, quote: MarketQuote, now: datetime) -> str:
             return "live" if quote.source_time.astimezone(SHANGHAI).date() == now.date() else "retained"
@@ -207,6 +208,9 @@ def test_history_reads_dedicated_quotes_and_marks_retained_sources() -> None:
     after = queries.history(Strategy.TOMORROW, record.trade_date)
 
     assert before.items[0].price is None
+    assert before.read_reasons == ("history_quotes:partial",)
+    assert after.read_reasons == ()
+    assert before.degraded_reasons == after.degraded_reasons == record.freeze.degraded_reasons
     assert after.items[0].price == 11.0
     assert after.items[0].pct_change == 1.85
     assert after.items[0].anchor_daily_return_pct == 2.5

@@ -180,7 +180,7 @@ def test_partial_or_corrupt_profile_keeps_web_readable_with_classified_model_fai
             reader = application.app.test_client()
             for _ in range(40):
                 view = reader.get(route).get_json()
-                if not {"history_pending", "outcome_summary_pending", "settlement_pending"}.intersection(view["degraded_reasons"]):
+                if not {"history_pending", "outcome_summary_pending", "settlement_pending"}.intersection(view["read_reasons"]):
                     return view
             pytest.fail("formal history did not become ready")
         finally:

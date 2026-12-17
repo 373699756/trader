@@ -54,6 +54,33 @@ from trader.recommendation.domain.publication.score_ledger import ScoreLedger
 FreezeViewStatus = Literal["ready", "not_ready", "not_applicable"]
 ScoreStatus = Literal["scored", "not_applicable"]
 _TASK_NAMES = frozenset(task.value for task in PipelineTask)
+_COMPANY_ERROR_CODES = frozenset({
+    "company_financial_scoring_read_failed",
+    "company_not_loaded",
+    "company_population_unavailable",
+    "company_preload_cancelled",
+    "company_preload_deadline",
+    "company_preload_capacity",
+    "company_publication_changed",
+    "company_document_link_identity_ambiguous",
+    "company_snapshot:missing",
+    "company_snapshot:OSError",
+    "company_snapshot:RuntimeError",
+    "company_snapshot:ValueError",
+    "company_snapshot:TypeError",
+    "company_snapshot:FileNotFoundError",
+    "company_snapshot:PermissionError",
+    "company_snapshot:TimeoutError",
+    "company_snapshot:sqlite_schema_unsupported",
+    "company_snapshot:sqlite_required_row_missing",
+    "company_snapshot:sqlite_integrity_failed",
+})
+
+
+def CompanySourceErrorCode(reason: object) -> str | None:
+    if reason is None or reason == "":
+        return None
+    return reason if isinstance(reason, str) and reason in _COMPANY_ERROR_CODES else "company_snapshot_unavailable"
 
 
 def PublicTaskName(name: str | None) -> str | None:
@@ -234,6 +261,7 @@ class FreezeView:
     publication_sequence: int | None = field(default=None, kw_only=True)
     model_use: ModelUse | None = field(default=None, kw_only=True)
     long_groups: tuple[LongGroupDefinition, ...] = field(default=(), kw_only=True)
+    read_reasons: tuple[str, ...] = field(default=(), kw_only=True)
 
     @property
     def projection_version(self) -> str | None:
@@ -388,11 +416,11 @@ class UnifiedFreezeQueries:
         view = _scored_view(freeze, now, _ScoredViewInput("history", quotes, None, record))
         if self._history_quotes is not None:
             error, _, _ = self._history_quotes.diagnostic()
-            reasons = (*view.degraded_reasons, *([f"history_quotes:{error}"] if error else []))
+            reasons = (f"history_quotes:{error}",) if error else ()
             owner = self._history_quotes
             items = tuple(replace(item, quote_status=owner.quote_status(cached[item.code], now))
                           if item.code in quotes else item for item in view.items)
-            view = replace(view, degraded_reasons=reasons, items=items,
+            view = replace(view, read_reasons=reasons, items=items,
                            etag=f"{view.etag}:history:{error}:{','.join(item.quote_status for item in items)}")
         if self._price_path is None and self._outcome_summaries is None:
             return view
@@ -403,14 +431,14 @@ class UnifiedFreezeQueries:
                     for item in view.items
                 ))
             except (OSError, RuntimeError, ValueError):
-                view = replace(view, degraded_reasons=(*view.degraded_reasons, "history_prices_unavailable"))
+                view = replace(view, read_reasons=(*view.read_reasons, "history_prices_unavailable"))
         if self._outcome_summaries is not None:
             try:
                 view = replace(view, outcome_summaries=self._outcome_summaries.summaries(strategy))
             except HistoryPendingError:
-                view = replace(view, degraded_reasons=(*view.degraded_reasons, "outcome_summary_pending"))
+                view = replace(view, read_reasons=(*view.read_reasons, "outcome_summary_pending"))
             except (OSError, RuntimeError, ValueError):
-                view = replace(view, degraded_reasons=(*view.degraded_reasons, "outcome_summary_unavailable"))
+                view = replace(view, read_reasons=(*view.read_reasons, "outcome_summary_unavailable"))
         try:
             identity = dict(view.input_versions).get("prediction_target")
             target = ParsePredictionTargetIdentity(identity)
@@ -437,9 +465,9 @@ class UnifiedFreezeQueries:
                     items=tuple(settled_items),
                 )
         except HistoryPendingError:
-            view = replace(view, degraded_reasons=(*view.degraded_reasons, "settlement_pending"))
+            view = replace(view, read_reasons=(*view.read_reasons, "settlement_pending"))
         except (OSError, RuntimeError, ValueError):
-            view = replace(view, degraded_reasons=(*view.degraded_reasons, "settlement_unavailable"))
+            view = replace(view, read_reasons=(*view.read_reasons, "settlement_unavailable"))
         summary_identity = tuple(
             (
                 item.tier,
@@ -455,7 +483,7 @@ class UnifiedFreezeQueries:
         )
         digest = hashlib.sha256(
             json.dumps(
-                (summary_identity, view.degraded_reasons, tuple(
+                (summary_identity, view.read_reasons, tuple(
                     (item.tomorrow_outcome, item.d25_outcome, item.actual_return_pct, item.d25_returns_pct,
                      None if item.performance is None else (
                          item.performance.status, item.performance.high_pct, item.performance.drawdown_pct,
@@ -809,9 +837,10 @@ def _empty_view(
         (),
         FreezeCoverage(0, 0, 0, 0, 0, 0),
         (),
-        (reason,),
+        (),
         (),
         None,
+        read_reasons=(reason,),
     )
 
 
@@ -830,6 +859,7 @@ def _classified_etag(base: str, classified_industries: Mapping[str, str]) -> str
 
 
 __all__ = [
+    "CompanySourceErrorCode",
     "HistoryQuoteReaderPort",
     "FreezeQuerySources",
     "FreezeDraftView",

@@ -371,6 +371,7 @@ def InputQualityPayload(statuses: tuple[InputQualityStatus, ...]) -> dict[str, o
             "candidate_rejected_count": status.candidate_rejected_count,
             "candidate_scored_count": status.candidate_scored_count,
             "security_master_covered_count": status.security_master_covered_count,
+            "strategy_history_total": status.strategy_history_total,
             "history_covered_count": status.history_covered_count,
             "history_required_sessions": status.history_required_sessions,
             "candidate_feature_coverage_ratio": status.candidate_feature_coverage_ratio,

@@ -122,6 +122,7 @@ class SelectionDiagnostics:
     review_candidate_count: int
     empty_reason: str | None = None
     evaluated_count: int | None = None
+    quality_counts: tuple[tuple[str, int], ...] = ()
 
     def __post_init__(self) -> None:
         _validate_optional_score(self.maximum_final_score, "maximum final score")
@@ -154,6 +155,12 @@ class SelectionDiagnostics:
                 raise ValueError("selection counts cannot exceed evaluated candidates")
         if self.empty_reason is not None and _REASON.fullmatch(self.empty_reason) is None:
             raise ValueError("selection empty reason must be structured")
+        counts = tuple(sorted(self.quality_counts))
+        if len(dict(counts)) != len(counts) or any(
+            not _REASON.fullmatch(key) or type(value) is not int or value < 0 for key, value in counts
+        ):
+            raise ValueError("selection quality counts must be unique structured nonnegative integers")
+        object.__setattr__(self, "quality_counts", counts)
 
 
 @dataclass(frozen=True)
@@ -1006,6 +1013,8 @@ def _selection_diagnostics_payload(value: SelectionDiagnostics | None) -> dict[s
     }
     if value.evaluated_count is not None:
         payload["evaluated_count"] = value.evaluated_count
+    if value.quality_counts:
+        payload["quality_counts"] = [[key, count] for key, count in value.quality_counts]
     return payload
 
 

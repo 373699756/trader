@@ -10,38 +10,17 @@ from typing import cast
 
 from trader.recommendation.application.ports.eligibility import IssuerEligibilityPort
 from trader.recommendation.application.ports.json_values import FreezeJsonObject, JsonInput, JsonObject
+from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import CompanySourceErrorCode
 from trader.recommendation.application.ports.market_data import MarketSnapshotMetadata
+from trader.recommendation.domain.market.models import Board
 from trader.recommendation.infra.market_data.candidate_quote_cache import QuoteCache
 from trader.recommendation.infra.market_data.gateway_health import MarketGatewayHealthStatus, MarketSourceHealthStatus
-from trader.recommendation.infra.market_data.intraday_loader import IntradayLoader
+from trader.recommendation.infra.market_data.intraday_loader import IntradayLoader, IntradayRound
 from trader.recommendation.infra.market_data.market_cache_identity import SummarizeQuoteAges, BuildReferenceEpoch
 from trader.recommendation.infra.market_data.published_company_research import PublishedCompanyResearch
 from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
 from trader.recommendation.infra.market_data.published_references import PublishedReferences
 from trader.recommendation.infra.market_data.vendor_routing import RouteOutcome
-
-
-_COMPANY_ERROR_CODES = frozenset({
-    "company_financial_scoring_read_failed",
-    "company_not_loaded",
-    "company_population_unavailable",
-    "company_preload_cancelled",
-    "company_preload_deadline",
-    "company_preload_capacity",
-    "company_publication_changed",
-    "company_document_link_identity_ambiguous",
-    "company_snapshot:missing",
-    "company_snapshot:OSError",
-    "company_snapshot:RuntimeError",
-    "company_snapshot:ValueError",
-    "company_snapshot:TypeError",
-    "company_snapshot:FileNotFoundError",
-    "company_snapshot:PermissionError",
-    "company_snapshot:TimeoutError",
-    "company_snapshot:sqlite_schema_unsupported",
-    "company_snapshot:sqlite_required_row_missing",
-    "company_snapshot:sqlite_integrity_failed",
-})
 
 
 @dataclass(frozen=True)
@@ -103,7 +82,7 @@ class MarketDataHealth:
             "last_latency_ms": round(latencies[-1], 2) if latencies else None,
             "p50_latency_ms": _latency_percentile(latencies, 0.50),
             "p95_latency_ms": _latency_percentile(latencies, 0.95),
-            "last_error_code": _company_error_code(research.last_error),
+            "last_error_code": CompanySourceErrorCode(research.last_error),
             "data_age_seconds": max(0.0, (measured_at - latest_research).total_seconds())
             if isinstance(latest_research, datetime)
             else None,
@@ -196,6 +175,7 @@ class MarketDataHealth:
                     "corporate_risk_evidence_fact_count": research.corporate_risk_fact_count,
                     "corporate_risk_evidence_versions": research.corporate_risk_evidence_versions,
                     "intraday_tail_cache_entries": intraday.entries,
+                    "intraday_tail_round": _intraday_round_payload(intraday.latest_round),
                     "intraday_tail_success_count": intraday.success_count,
                     "intraday_tail_error_count": intraday.error_count,
                     "intraday_tail_last_error": intraday.last_error,
@@ -299,6 +279,35 @@ class MarketDataHealth:
             failure_categories=snapshot.failure_categories,
             status=snapshot.status,
         )
+
+
+def _intraday_round_payload(batch: IntradayRound | None) -> dict[str, JsonInput] | None:
+    if batch is None:
+        return None
+    boards: dict[str, dict[str, int]] = {}
+    totals: dict[str, int] = {}
+    for counts in batch.boards:
+        name = "unknown" if counts.board is Board.UNSUPPORTED else counts.board.value
+        boards[name] = {
+            "planned": counts.planned,
+            "sent": counts.sent,
+            "reused": counts.reused,
+            "undispatched": counts.undispatched,
+            "no_data": counts.no_data,
+            "incomplete": counts.incomplete,
+            "covered": counts.covered,
+            "stale": counts.stale,
+            "failed": counts.failed,
+        }
+        for key, count in boards[name].items():
+            totals[key] = totals.get(key, 0) + count
+    return {
+        "checked_at": batch.checked_at.isoformat(),
+        "completed_at": batch.completed_at.isoformat(),
+        "latest_source_time": batch.latest_source_time.isoformat() if batch.latest_source_time else None,
+        "last_error_code": batch.last_error_code,
+        "boards": {"all": totals, **boards},
+    }
 
 
 def _gateway_health_payload(
@@ -452,12 +461,6 @@ def _route_payload(route: RouteOutcome | None) -> dict[str, JsonInput]:
             for vendor in route.results
         ],
     }
-
-
-def _company_error_code(reason: str) -> str | None:
-    if not reason:
-        return None
-    return reason if reason in _COMPANY_ERROR_CODES else "company_snapshot_unavailable"
 
 
 def _market_source_payload(status: MarketSourceHealthStatus, *, include_failure: bool) -> dict[str, JsonInput]:

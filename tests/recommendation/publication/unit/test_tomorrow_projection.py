@@ -42,7 +42,8 @@ from trader.recommendation.application.ports.scoring import D25NativeInput, Scor
 
 from trader.recommendation.domain.evidence.pipeline import PipelineStage, StageState, ValidateStageBatchContinuity
 
-from trader.recommendation.domain.market.models import Board, FeatureSnapshot
+from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
+from trader.recommendation.domain.market.models import Board, FeatureSnapshot, ModelIndustryReference
 
 from trader.recommendation.domain.publication.freeze_identity import (
     CommittedFreezeRecord,
@@ -160,6 +161,29 @@ def test_fourteenth_stage_cannot_select_beyond_the_global_score_six(application_
     assert all(item.selected for item in VisibleScoredSeats(projection.local))
 
 
+def test_only_same_batch_directed_features_supply_board_and_tail_counts(application_feature_factory):
+    policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
+    rows = tuple(
+        _verified_feature(application_feature_factory(code, EVALUATED_AT - timedelta(seconds=10)))
+        for code in ("600001", "600002")
+    )
+    feature = replace(
+        rows[0], values={**rows[0].values, "tail_volume_ratio": None},
+        quote=replace(rows[0].quote, execution_restrictions=("research_data_degraded",)),
+    )
+    source = replace(_native_input(rows), requested_codes=(feature.quote.code,), candidate_features=(feature,))
+    projection = BuildScoredLocal(source, policy, sequence=1)
+    diagnostics = projection.local.selection_diagnostics
+    assert diagnostics is not None
+    counts = dict(diagnostics.quality_counts)
+    assert counts["candidate_feature_count"] == counts["research_data_degraded"] == 1
+    assert counts["main_tail_assessed"] == counts["main_tail_missing"] == 1
+    assert counts["main_below_threshold"] == counts["main_sample_limited"] == 1
+    assert counts["main_missing_tail_volume_ratio"] == 1
+    assert counts["intraday_data_degraded"] == 0
+    assert "intraday_data_degraded" not in projection.local.degraded_reasons
+
+
 def test_native_local_and_valid_facts_publish_one_parented_hybrid(
     application_feature_factory,
 ) -> None:
@@ -228,6 +252,8 @@ def test_native_local_and_valid_facts_publish_one_parented_hybrid(
     hybrid = hybrid.freeze
     assert hybrid.parent_version == projection.local.version
     assert hybrid.input_versions == projection.local.input_versions
+    assert hybrid.selection_diagnostics is not None
+    assert hybrid.selection_diagnostics.quality_counts == projection.local.selection_diagnostics.quality_counts
     hybrid_audit = BuildCommittedResearchAudit(audit_source, hybrid)
     assert hybrid_audit.freeze_hash == hybrid.content_hash
     assert hybrid_audit.shadow_mode == "reused_facts"
@@ -365,7 +391,7 @@ def test_tomorrow_model_excludes_only_candidate_below_its_61_session_requirement
     assert skipped.selection_skip_reason == "strategy_history_insufficient"
 
 
-def test_tomorrow_model_history_coverage_requires_the_loaded_profile_fields(
+def test_tomorrow_missing_model_field_does_not_reduce_history_coverage(
     application_feature_factory,
 ) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
@@ -396,11 +422,74 @@ def test_tomorrow_model_history_coverage_requires_the_loaded_profile_fields(
     )
 
     assert projection.input_quality.history_required_sessions == 61
-    assert projection.input_quality.history_covered_count == 1
-    assert projection.input_quality.history_coverage_ratio == 0.5
+    assert projection.input_quality.history_covered_count == 2
+    assert projection.input_quality.history_coverage_ratio == 1.0
+    assert projection.input_quality.qualification_reason_counts == {"production_model_features_missing": 1}
+    assert "strategy_history_coverage_partial" not in projection.local.degraded_reasons
     assert projection.input_quality.candidate_scored_count == 1
     skipped = next(item for item in projection.selection.evaluations if item.code == "600002")
     assert skipped.selection_skip_reason == "production_model_features_missing"
+
+
+def test_directed_profile_distinguishes_industry_model_and_history_gaps(application_feature_factory) -> None:
+    policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
+    reference = ModelIndustryReference(
+        industry_id="capco:J66货币金融服务",
+        classification="中国上市公司协会上市公司行业分类标准",
+        effective_date=TRADE_DATE,
+        source="cninfo",
+        data_version="fixture-industry",
+    )
+    features = tuple(
+        _with_model_features(_verified_feature(application_feature_factory(f"60000{index}", EVALUATED_AT)), index)
+        for index in range(1, 9)
+    )
+    uncovered = replace(reference, industry_id="capco:C30非金属矿物制品业")
+    source = _native_input((
+        replace(features[0], model_industry=reference),
+        replace(features[1], model_industry=uncovered),
+        replace(features[2], model_industry=replace(reference, effective_date=TRADE_DATE + timedelta(days=1))),
+        replace(features[3], model_industry=reference, history_days=60),
+        replace(features[4], model_industry=uncovered, values={**features[4].values, "qfq_return_1d": None}),
+        replace(features[5], model_industry=uncovered, history_days=60),
+        replace(features[6], model_industry=reference, history_days=19),
+        replace(features[7], model_industry=uncovered),
+    ))
+    # The sixth quote is now suspended. The last two already failed discovery.
+    suspended = replace(source.candidate_features[5], quote=replace(features[5].quote, is_suspended=True))
+    native = replace(
+        source,
+        requested_codes=source.requested_codes[:6],
+        candidate_features=(*source.candidate_features[:5], suspended),
+    )
+    projection = BuildScoredLocal(
+        native,
+        policy,
+        sequence=1,
+        runtime=ScoredProjectionInputs(
+            model_scoring=BuildModelRouter(IndustryProductionPredictor()),
+            candidate_stage_counts=ScoredCandidateStageCounts(
+                8, 8, 8, 7, 6, 6, 6,
+                qualification_failures=(
+                    ("600007", "strategy_history_insufficient"),
+                    ("600008", "production_model_features_missing"),
+                ),
+            ),
+        ),
+    )
+    quality = projection.input_quality
+    assert quality.qualification_reason_counts == {
+        "industry_model_unavailable": 2,
+        "production_model_features_missing": 2,
+        "strategy_history_insufficient": 2,
+    }
+    assert (quality.history_covered_count, quality.strategy_history_total) == (5, 7)
+    assert quality.history_coverage_ratio == pytest.approx(5 / 7)
+    skipped = next(item for item in projection.selection.evaluations if item.code == "600002")
+    assert skipped.selection_skip_reason == "production_model_features_missing"
+    assert "strategy_history_coverage_partial" in projection.local.degraded_reasons
+    assert tuple(item.code for item in projection.selection.scored_candidates) == ("600001",)
+    assert dict(projection.local.selection_diagnostics.quality_counts)["industry_model_unavailable"] == 2
 
 
 @pytest.mark.parametrize("native_type", (TomorrowNativeInput, D25NativeInput))
@@ -449,6 +538,7 @@ def test_configured_action_floors_reach_freeze_projection(
     assert diagnostics is not None
     assert diagnostics.executable_threshold == threshold
     assert diagnostics.observation_floor == threshold - 6.0
+    assert not any("_tail_" in key for key, _ in diagnostics.quality_counts)
     item = projection.local.items[0]
     assert item.final_score == item.local_score == score
     assert item.action.value == expected, item.reason
@@ -476,6 +566,35 @@ def test_close_fallback_applies_configured_model_history_requirements(
     configured = native_type is TomorrowNativeInput
     assert projection.input_quality.history_required_sessions == (61 if configured else 20)
     assert projection.input_quality.candidate_scored_count == (0 if configured else 1)
+
+
+def test_d25_close_reports_the_47_history_window_skips_without_tail_or_seat_attribution(
+    application_feature_factory,
+) -> None:
+    policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
+    close = EVALUATED_AT.replace(hour=15, minute=0)
+    rows = tuple(
+        replace(
+            _verified_feature(application_feature_factory(f"600{index:03d}", close)),
+            history_days=60,
+            model_history_quality=ModelHistoryQuality("history_window_insufficient" if index else None),
+        )
+        for index in range(48)
+    )
+    source = D25NativeInput(
+        trade_date=TRADE_DATE, phase="close_fallback", evaluated_at=close,
+        config_version="config:fixture", data_version="market:fixture",
+        market_features=rows, candidate_features=rows, requested_codes=tuple(row.quote.code for row in rows),
+        preselect_max_age_seconds=30.0, score_max_age_seconds=30.0,
+    )
+    freeze = BuildScoredLocal(source, policy, sequence=1).local
+    assert [item.code for item in freeze.items] == ["600000"]
+    assert "strategy_history_coverage_partial" in freeze.degraded_reasons
+    assert freeze.selection_diagnostics is not None
+    counts = dict(freeze.selection_diagnostics.quality_counts)
+    assert (counts["strategy_history_eligible"], counts["strategy_history_total"]) == (1, 48)
+    assert counts["history_window_insufficient"] == 47
+    assert not any("_tail_" in key for key in counts)
 
 
 def test_d25_native_local_and_valid_facts_publish_one_parented_hybrid(

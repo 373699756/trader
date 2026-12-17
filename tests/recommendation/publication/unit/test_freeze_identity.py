@@ -276,7 +276,10 @@ def test_formal_record_round_trip_preserves_display_metadata_and_selection_diagn
     current = replace(
         BuildScoredFreeze(),
         items=(item,),
-        selection_diagnostics=SelectionDiagnostics(88.0, 78.0, 70.0, 6, 6, 1, 0, 1, evaluated_count=37),
+        selection_diagnostics=SelectionDiagnostics(
+            88.0, 78.0, 70.0, 6, 6, 1, 0, 1, evaluated_count=37,
+            quality_counts=(("candidate_feature_count", 37), ("main_tail_missing", 0)),
+        ),
     )
     record = CommittedFreezeRecord(current, NOW + timedelta(minutes=10), "scheduled")
 
@@ -288,6 +291,9 @@ def test_formal_record_round_trip_preserves_display_metadata_and_selection_diagn
     assert restored.freeze.items[0].model_diagnostics == item.model_diagnostics
     assert restored.freeze.selection_diagnostics == current.selection_diagnostics
     assert encoded["freeze"]["selection_diagnostics"]["evaluated_count"] == 37
+    assert encoded["freeze"]["selection_diagnostics"]["quality_counts"] == [
+        ["candidate_feature_count", 37], ["main_tail_missing", 0],
+    ]
 
 
 def test_formal_record_codec_keeps_pre_aggregate_selection_diagnostics_compatible() -> None:

@@ -640,7 +640,8 @@
     }
     if (payload.view === "history" || payload.historical === true) {
       dom.publicationStatus.textContent = "历史只读";
-      dom.publicationMeta.textContent = "不会改变正式记录";
+      const reading = window.TraderRender.reasonLabels(payload.read_reasons).join("、");
+      dom.publicationMeta.textContent = reading || "不会改变正式记录";
       return;
     }
     if (payload.strategy === "long") {

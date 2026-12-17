@@ -134,6 +134,8 @@ class ModelScoreBatch:
     # A valid input may still yield an unusable probability. Only the scorer
     # that prepared the actual candidate vectors can report this distinction.
     eligible_input_codes: frozenset[str] | None = field(default=None, kw_only=True)
+    # Include prepared reference rows filtered out before directed scoring.
+    industry_model_missing_codes: frozenset[str] = field(default=frozenset(), kw_only=True)
 
     def __post_init__(self) -> None:
         diagnostics = dict(self.diagnostics)
@@ -155,6 +157,10 @@ class ModelScoreBatch:
             if not diagnostics.keys() <= eligible <= diagnostics.keys() | set(self.missing_codes):
                 raise ValueError("model input eligibility does not match the scored batch")
             object.__setattr__(self, "eligible_input_codes", eligible)
+        unavailable = frozenset(self.industry_model_missing_codes)
+        if not unavailable.isdisjoint(diagnostics):
+            raise ValueError("an industry model cannot be both missing and used for prediction")
+        object.__setattr__(self, "industry_model_missing_codes", unavailable)
         object.__setattr__(self, "diagnostics", MappingProxyType(diagnostics))
 
 

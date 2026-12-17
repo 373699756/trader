@@ -295,6 +295,25 @@ def test_independent_tomorrow_freezes_preserve_read_only_grouped_history_and_its
     )
     before = queries.history(Strategy.TOMORROW, close.date())
     assert SerializeFreezeView(before)["items"][0]["tomorrow_outcome"] == "pending"
+
+    class LoadingOutcomes:
+        def summaries(self, strategy, *, limit=31):
+            raise HistoryPendingError("history_views_busy")
+
+        def target_outcomes(self, record):
+            raise HistoryPendingError("history_views_busy")
+
+    loading = UnifiedFreezeQueries(
+        UnifiedFreezeIndex(), UnifiedFreezeDraftIndex(), owner_b, Clock(),
+        FreezeQuerySources(outcome_summaries=LoadingOutcomes()),
+    ).history(Strategy.TOMORROW, close.date())
+    assert loading.freeze_version == before.freeze_version
+    assert loading.etag != before.etag
+    assert loading.read_reasons == ("outcome_summary_pending", "settlement_pending")
+    assert before.read_reasons == ()
+    assert loading.degraded_reasons == before.degraded_reasons
+    assert SerializeFreezeView(loading)["read_reasons"] == ["outcome_summary_pending", "settlement_pending"]
+
     assert service.settle(observed).settled == 0
     market.publication_available = True
     assert service.settle(observed).settled == 2
@@ -349,7 +368,7 @@ def test_background_history_reloads_formal_outcome_and_summary_after_restart(tmp
                 except HistoryPendingError:
                     continue
                 result = queries.history(Strategy.TOMORROW, record.trade_date)
-                if pending_reasons.intersection(result.degraded_reasons):
+                if pending_reasons.intersection(result.read_reasons):
                     continue
                 assert dates == (record.trade_date,)
                 assert result.frozen and result.freeze_version == record.freeze.version

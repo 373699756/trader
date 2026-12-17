@@ -115,6 +115,7 @@
       fusion_mode: patch.fusion_mode,
       stale: patch.stale,
       frozen: patch.frozen,
+      freeze_kind: patch.freeze_kind || null,
       frozen_at: patch.frozen_at || null,
       run_mode: patch.run_mode,
       market_trade_date: patch.market_trade_date,
@@ -126,6 +127,9 @@
       quote_as_of: patch.quote_as_of || null,
       prediction_dates: Array.isArray(patch.prediction_dates) ? patch.prediction_dates : [],
       degraded_reasons: patch.degraded_reasons || [],
+      read_reasons: patch.read_reasons || [],
+      filter_reason_counts: patch.filter_reason_counts || {},
+      quality_counts: patch.quality_counts || {},
       head_availability: null,
       coverage,
       selection_diagnostics: patch.selection_diagnostics || {},
@@ -384,11 +388,12 @@
       const notReady = notReadyMessage(payload || {}, inputQuality);
       return { message: notReady.notice, level: notReady.level };
     }
-    const reasons = Array.isArray(payload.degraded_reasons) ? payload.degraded_reasons : [];
-    if (payload.strategy === "long" && reasons.includes("long_api_pending")) {
+    const { quality: reasons, context } = window.TraderRender.snapshotReasons(payload.degraded_reasons);
+    const reading = window.TraderRender.reasonLabels(payload.read_reasons).join("、");
+    if (payload.strategy === "long" && payload.read_reasons?.includes("long_api_pending")) {
       return { level: "warning", message: "正在读取服务名单，暂显示随包长期名单" };
     }
-    if (payload.strategy === "long" && reasons.includes("long_api_unavailable")) {
+    if (payload.strategy === "long" && payload.read_reasons?.includes("long_api_unavailable")) {
       return { level: "warning", message: "服务名单暂不可用，当前显示随包长期名单" };
     }
     const presentation = window.TraderRender.scorePresentation(payload);
@@ -405,21 +410,25 @@
         message: `Shadow · ${presentation.modelOrder ? "模型排序" : "本地评分"}仅供观察，尚无生产授权，不计入正式推荐业绩${payload.stale ? " · 行情已过期" : ""}${degraded ? ` · 降级：${degraded}` : ""}`,
       };
     }
-    const unreviewed = presentation.modelOrder ? "模型排序，未使用风险复核"
-      : presentation.probabilityLabel ? "按本地评分排序，未使用风险复核" : "仅本地评分";
+    const fallback = payload.phase === "close_fallback" || payload.freeze_kind === "close_fallback" || context.includes("close_fallback");
+    const method = context.includes("local_only") || payload.phase === "close_fallback"
+      ? presentation.modelOrder ? "模型排序，未使用风险复核"
+        : presentation.probabilityLabel ? "按本地评分排序，未使用风险复核" : "仅本地评分"
+      : presentation.modelOrder ? "模型排序" : "本地评分排序";
+    const generation = fallback ? [method, context.includes("official_close") ? "采用正式收盘价" : ""].filter(Boolean).join(" · ")
+      : window.TraderRender.reasonLabels(context).join(" · ");
     if (payload.historical === true) {
-      const kind = payload.phase === "close_fallback"
-        ? `收盘补算结果（${unreviewed}）`
-        : "名单与评分为当日冻结结果";
+      const kind = fallback ? `收盘补算结果（${generation}）`
+        : `名单与评分为当日冻结结果${generation ? " · " + generation : ""}`;
       return {
-        level: degraded ? "warning" : "ok",
-        message: `历史快照 · ${kind} · 行情按最新可用报价展示${degraded ? ` · 当日固化时降级：${degraded}` : ""}`,
+        level: degraded || reading ? "warning" : "ok",
+        message: `历史快照 · ${kind} · 行情按最新可用报价展示${degraded ? ` · 当日固化时降级：${degraded}` : ""}${reading ? ` · 当前读取状态 · ${reading}` : ""}`,
       };
     }
-    if (payload.phase === "close_fallback") {
+    if (fallback) {
       return {
         level: degraded ? "warning" : "ok",
-        message: `已冻结 · 收盘补算 · ${unreviewed} · ${window.TraderRender.formatTime(payload.published_at)}${degraded ? ` · 固化时降级：${degraded}` : ""}`,
+        message: `已冻结 · 收盘补算 · ${generation} · ${window.TraderRender.formatTime(payload.published_at)}${degraded ? ` · 固化时降级：${degraded}` : ""}`,
       };
     }
     if (payload.stale) {
@@ -432,7 +441,7 @@
       const anchor = ["tomorrow", "d25"].includes(payload.strategy) ? "15:00 已冻结" : "已冻结";
       return {
         level: degraded ? "warning" : "ok",
-        message: `${anchor} · 名单与评分不变 · 行情按最新可用报价展示${degraded ? ` · 冻结时降级：${degraded}` : ""}`,
+        message: `${anchor} · 名单与评分不变 · 行情按最新可用报价展示${generation ? " · " + generation : ""}${degraded ? ` · 冻结时降级：${degraded}` : ""}`,
       };
     }
     if (payload.strategy === "long") {

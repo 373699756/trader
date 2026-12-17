@@ -27,6 +27,7 @@ from trader.recommendation.application.ports.runtime import (
 from trader.recommendation.application.runtime.cadence import PipelineTask
 from trader.recommendation.application.runtime.schedule import SHANGHAI
 from trader.recommendation.domain.evidence.pipeline import PIPELINE_STAGES
+from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.publication.models import Strategy
 
@@ -190,12 +191,13 @@ def test_primary_blocker_reports_dominant_missing_market_liquidity_history(
     assert status.primary_blocker == "missing_liquidity_history"
 
 
+@pytest.mark.parametrize("suspended", (False, True))
 def test_production_adapter_preserves_publishable_business_empty_projection(
-    application_feature_factory,
+    application_feature_factory, suspended,
 ) -> None:
     observed_at = datetime(2026, 8, 12, 14, 40, tzinfo=SHANGHAI)
     feature = application_feature_factory("600001", observed_at - timedelta(seconds=1))
-    blocked = replace(feature, quote=replace(feature.quote, board=Board.MAIN, is_st=True))
+    blocked = replace(feature, quote=replace(feature.quote, board=Board.MAIN, is_st=not suspended, is_suspended=suspended))
     adapter = BuildCycleFixture(
         MarketFixture((blocked,)),
         config_version="test-config",
@@ -209,6 +211,8 @@ def test_production_adapter_preserves_publishable_business_empty_projection(
 
     assert freeze is not None
     assert freeze.items == ()
+    assert "strategy_history_coverage_partial" not in freeze.degraded_reasons
+    assert dict(freeze.selection_diagnostics.quality_counts)["strategy_history_total"] == 0
 
 
 def test_full_market_acquisition_exposes_pending_funnel_without_treating_unknown_stages_as_business_zero(
@@ -251,18 +255,28 @@ def test_full_market_acquisition_exposes_pending_funnel_without_treating_unknown
     assert all(status.primary_blocker == "scoring_pending" for status in adapter.market_inputs.input_quality_status())
 
 
+@pytest.mark.parametrize(
+    ("sessions", "failure", "reason"),
+    (
+        (19, None, "strategy_history_insufficient"),
+        (60, "history_window_insufficient", "history_window_insufficient"),
+        (60, "history_price_basis_unavailable", "history_price_basis_unavailable"),
+    ),
+)
 def test_production_adapter_publishes_eligible_scores_with_partial_history_coverage(
-    application_feature_factory,
+    application_feature_factory, sessions, failure, reason,
 ) -> None:
     observed_at = datetime(2026, 8, 12, 14, 40, tzinfo=SHANGHAI)
     complete = replace(
         application_feature_factory("600001", observed_at - timedelta(seconds=1)),
         quote=replace(application_feature_factory("600001", observed_at).quote, board=Board.MAIN),
+        history_days=20,
     )
     incomplete = replace(
         application_feature_factory("600002", observed_at - timedelta(seconds=1)),
         quote=replace(application_feature_factory("600002", observed_at).quote, board=Board.MAIN),
-        history_days=19,
+        history_days=sessions,
+        model_history_quality=ModelHistoryQuality(failure),
     )
     drafts = UnifiedFreezeDraftIndex()
     adapter = BuildCycleFixture(
@@ -283,6 +297,12 @@ def test_production_adapter_publishes_eligible_scores_with_partial_history_cover
     status = next(item for item in adapter.market_inputs.input_quality_status() if item.strategy is Strategy.TOMORROW)
     assert status.history_covered_count == 1
     assert status.history_coverage_ratio == 0.5
+    assert status.strategy_history_total == 2
+    assert "strategy_history_coverage_partial" in freeze.degraded_reasons
+    counts = dict(freeze.selection_diagnostics.quality_counts)
+    assert counts[reason] == 1
+    assert counts["strategy_history_eligible"] == 1
+    assert counts["strategy_history_total"] == 2
     assert status.candidate_scored_count == 1
     assert status.publishable is True
     assert status.primary_blocker != "history_coverage_incomplete"
@@ -434,6 +454,7 @@ def test_production_adapter_rejects_partial_candidate_feature_response(
     assert status.candidate_count == 2
     assert status.candidate_feature_count == 1
     assert status.candidate_feature_coverage_ratio == 0.5
+    assert (status.history_covered_count, status.strategy_history_total) == (1, 1)
     assert status.pipeline.stage("market_features").input_count == 2
     assert PipelineFacetCount(status, "market_features", "candidate_features") == 1
     assert status.primary_blocker == "candidate_quotes_pending"

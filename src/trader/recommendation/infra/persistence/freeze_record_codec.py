@@ -121,7 +121,7 @@ _SELECTION_FIELDS = frozenset(
         "empty_reason",
     }
 )
-_SELECTION_OPTIONAL_FIELDS = frozenset({"evaluated_count"})
+_SELECTION_OPTIONAL_FIELDS = frozenset({"evaluated_count", "quality_counts"})
 _QUOTE_FIELDS = frozenset(
     {
         "code",
@@ -336,6 +336,7 @@ def DecodeSelectionDiagnostics(raw: object) -> SelectionDiagnostics | None:
         _integer(value, "review_candidate_count"),
         _optional_text(value.get("empty_reason")),
         _optional_integer(value.get("evaluated_count"), "evaluated_count"),
+        quality_counts=_count_pairs(value["quality_counts"], "quality_counts") if "quality_counts" in value else (),
     )
 
 
@@ -601,17 +602,17 @@ def _pairs(raw: object, label: str) -> tuple[tuple[str, str], ...]:
     return tuple(pairs)
 
 
-def _count_pairs(raw: object) -> tuple[tuple[str, int], ...]:
+def _count_pairs(raw: object, label: str = "filter_aggregates") -> tuple[tuple[str, int], ...]:
     pairs: list[tuple[str, int]] = []
-    for item in _list(raw, "filter_aggregates"):
-        values = _list(item, "filter aggregate")
+    for item in _list(raw, label):
+        values = _list(item, label)
         if (
             len(values) != 2
             or not isinstance(values[0], str)
             or not isinstance(values[1], int)
             or isinstance(values[1], bool)
         ):
-            raise ValueError("filter aggregate entries are invalid")
+            raise ValueError(f"{label} entries are invalid")
         pairs.append((values[0], values[1]))
     return tuple(pairs)
 

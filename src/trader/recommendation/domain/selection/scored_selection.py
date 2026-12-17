@@ -22,6 +22,7 @@ from trader.recommendation.domain.candidate.filters import (
 )
 from trader.recommendation.domain.evidence.review import RiskRule
 from trader.recommendation.domain.market.factors import RoundScore
+from trader.recommendation.domain.market.history_alignment import HISTORY_INPUT_FAILURES
 from trader.recommendation.domain.market.models import Board, FeatureSnapshot
 from trader.recommendation.domain.publication.models import (
     BoardStrategyPolicy,
@@ -52,6 +53,8 @@ from trader.recommendation.domain.scoring.scoring import (
 )
 
 _SUPPORTED_BOARDS = (Board.MAIN, Board.CHINEXT, Board.STAR)
+STRATEGY_HISTORY_FAILURES = HISTORY_INPUT_FAILURES | {"strategy_history_insufficient"}
+MODEL_INPUT_FAILURES = frozenset({"production_model_features_missing", "industry_model_unavailable"})
 _SHANGHAI_TIMEZONE = "Asia/Shanghai"
 _STRUCTURED_REASON = re.compile(r"^[a-z0-9_]{1,64}$")
 _PRESELECTION_VALUE_FIELDS = (*CORE_FIELDS, "amount_median_20d", "trend_score")
@@ -148,6 +151,7 @@ class ScoredCandidateStageCounts:
     model_input_eligible: int
     scoring_input_eligible: int
     scoring_input_count: int
+    qualification_failures: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         counts = (
@@ -163,6 +167,13 @@ class ScoredCandidateStageCounts:
             left < right for left, right in pairwise(counts)
         ):
             raise ValueError("candidate stage counts must be non-negative and monotonic")
+        failures = tuple(self.qualification_failures)
+        if len(dict(failures)) != len(failures) or any(
+            reason not in STRATEGY_HISTORY_FAILURES and reason != "production_model_features_missing"
+            for _, reason in failures
+        ):
+            raise ValueError("each qualification failure must identify a unique stock and a known gate")
+        object.__setattr__(self, "qualification_failures", failures)
 
 
 @dataclass(frozen=True)
@@ -666,17 +677,17 @@ def _candidate_plan(
     else:
         issuer_eligible = candidate_filtered.issuer_eligible_count
         input_ready = candidate_filtered.input_ready_count
-    dynamic_eligible = sum(_business_ready(item) for item in candidate_evaluations.values())
-    history_eligible = sum(
-        _business_ready(item) and item.features.history_days >= request.minimum_history_sessions
-        for item in candidate_evaluations.values()
-    )
-    model_input_eligible = sum(
-        _business_ready(item)
-        and item.features.history_days >= request.minimum_history_sessions
-        and _model_input_is_eligible(item.code, request)
-        for item in candidate_evaluations.values()
-    )
+    dynamic_eligible = 0
+    failures: list[tuple[str, str]] = []
+    for item in candidate_evaluations.values():
+        if not _business_ready(item):
+            continue
+        dynamic_eligible += 1
+        reason = _score_input_skip_reason(item.features, request)
+        if reason:
+            failures.append((item.code, reason))
+    history_eligible = dynamic_eligible - sum(reason in STRATEGY_HISTORY_FAILURES for _, reason in failures)
+    model_input_eligible = dynamic_eligible - len(failures)
     scoring_input_eligible = sum(len(codes) for codes in reserves.values())
     population_filter_reason_counts = dict(
         sorted(
@@ -699,7 +710,8 @@ def _candidate_plan(
             strategy_history_eligible=history_eligible,
             model_input_eligible=model_input_eligible,
             scoring_input_eligible=scoring_input_eligible,
-            scoring_input_count=sum(len(codes) for codes in reserves.values()),
+            scoring_input_count=scoring_input_eligible,
+            qualification_failures=tuple(failures),
         ),
         hard_filter_reason_counts=dict(sorted(hard_filter_reason_counts.items())),
         population_rejected_count=sum(
@@ -961,6 +973,8 @@ def _reliability_audit(feature: FeatureSnapshot, threshold: float) -> FilterAudi
 
 
 __all__ = [
+    "STRATEGY_HISTORY_FAILURES",
+    "MODEL_INPUT_FAILURES",
     "BoardCrossSectionFallback",
     "ScoredCandidatePlan",
     "ScoredCandidateStageCounts",

@@ -890,7 +890,66 @@ tbody tr.is-unavailable td.negative {
 }
 
 .error-drawer-content {
-  padding-top: 12px;
+  font-size: 12px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.error-drawer-content h3,
+.source-summary h4 {
+  margin: 12px 0 6px;
+  font-size: 13px;
+}
+
+.error-drawer-content > p,
+.source-summary p {
+  margin: 4px 0 8px;
+  color: var(--muted);
+}
+
+.error-detail-item .snapshot-count {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+
+.source-summary {
+  margin: 8px 0;
+  padding: 8px 10px;
+  background: var(--surface-raised);
+  border-radius: var(--radius);
+}
+
+.source-summary h4 {
+  margin-top: 0;
+}
+
+.source-summary table {
+  width: 100%;
+  min-width: 0;
+  table-layout: auto;
+  border-collapse: collapse;
+}
+
+.source-summary tr {
+  cursor: default;
+}
+
+#observation-error-content :is(th, td) {
+  position: static;
+  width: auto;
+  height: auto;
+  background: transparent;
+  box-shadow: none;
+  padding: 3px 4px;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+  white-space: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+#observation-error-content th:first-child {
+  text-align: left;
 }
 
 .error-detail-empty {

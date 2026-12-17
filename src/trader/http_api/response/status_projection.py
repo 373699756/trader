@@ -4,15 +4,23 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
+from datetime import datetime, timedelta
 
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedEventStreamStatus
-from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import FreezeView, PublicTaskName
+from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import (
+    CompanySourceErrorCode, FreezeView, PublicTaskName,
+)
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 
 _MARKET_SOURCE_FAILURE_CODES = frozenset({
     "timeout", "deadline", "late", "circuit_open", "negative_cache", "cancelled", "superseded",
     "no_data", "resource_rejected", "rate_limited", "schema_invalid", "source_failed",
+})
+_INTRADAY_FAILURE_CODES = frozenset({
+    "intraday_client_unavailable", "intraday_request_superseded", "intraday_batch_deadline",
+    "intraday_batch_deferred", "intraday_source_failed", "intraday_empty", "intraday_series_incomplete",
+    "intraday_stale", "intraday_out_of_order",
 })
 _DEEPSEEK_ZERO_CALL_REASONS = frozenset(
     {
@@ -100,6 +108,7 @@ def _strategy_status(view: FreezeView) -> dict[str, object]:
             "selected_count": view.coverage.selected_count,
         },
         "degraded_reasons": list(view.degraded_reasons),
+        "read_reasons": list(view.read_reasons),
     }
 
 
@@ -160,6 +169,44 @@ def _observation_failure(raw: Mapping[object, object], field: str, source: str) 
     return {}
 
 
+def _counts(raw: object, fields: tuple[str, ...]) -> dict[str, int]:
+    if not isinstance(raw, Mapping):
+        return {}
+    return {key: count for key in fields if type(count := raw.get(key)) is int and count >= 0}
+
+
+def _source_time(value: object) -> str | None:
+    if not isinstance(value, str) or len(value) > 40:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed.isoformat() if parsed.utcoffset() == timedelta(hours=8) else None
+
+
+def _intraday_round(raw: object) -> dict[str, object] | None:
+    if not isinstance(raw, Mapping):
+        return None
+    boards = raw.get("boards")
+    if not isinstance(boards, Mapping):
+        return None
+    fields = ("planned", "sent", "reused", "undispatched", "no_data", "incomplete", "covered", "stale", "failed")
+    result: dict[str, object] = {
+        "checked_at": _source_time(raw.get("checked_at")),
+        "completed_at": _source_time(raw.get("completed_at")),
+        "latest_source_time": _source_time(raw.get("latest_source_time")),
+        "boards": {
+            board: _counts(boards[board], fields)
+            for board in ("all", "main", "chinext", "star", "unknown") if board in boards
+        },
+    }
+    error = raw.get("last_error_code")
+    if "last_error_code" in raw and (error is None or isinstance(error, str) and error in _INTRADAY_FAILURE_CODES):
+        result["last_error_code"] = error
+    return result
+
+
 def _market_data(runtime: Mapping[str, object]) -> dict[str, object]:
     raw = runtime.get("market_data")
     if not isinstance(raw, Mapping):
@@ -189,9 +236,21 @@ def _market_data(runtime: Mapping[str, object]) -> dict[str, object]:
         "history_maintenance_completed_units",
         "history_maintenance_total_units",
         "history_maintenance_elapsed_seconds",
-        "measured_at",
     )
     result = {field: raw[field] for field in scalar_fields if field in raw and _json_scalar(raw[field])}
+    for key in ("measured_at", "intraday_tail_latest_source_time"):
+        if key in raw:
+            result[key] = _source_time(raw[key])
+    if "intraday_tail_round" in raw:
+        result["intraday_tail_round"] = _intraday_round(raw["intraday_tail_round"])
+    result.update(_counts(raw, (
+        "intraday_tail_requested_rows", "intraday_tail_covered_rows", "corporate_risk_evidence_covered_count",
+        "research_verified_count", "research_partial_count", "research_unavailable_count",
+    )))
+    if "research_component_coverage" in raw:
+        result["research_component_coverage"] = _counts(
+            raw["research_component_coverage"], ("financial", "announcements", "pledge", "unlock")
+        )
     result.update(_observation_failure(raw, "published_history_observation_failure", "history"))
     result.update(_issuer_eligibility(raw.get("issuer_eligibility")))
     result.update(_reference_publication(raw.get("reference_publication")))
@@ -268,10 +327,14 @@ def _market_data(runtime: Mapping[str, object]) -> dict[str, object]:
             ):
                 projected_source.pop("last_error_code", None)
             if name == "company_evidence":
+                if "last_error_code" in value:
+                    projected_source["last_error_code"] = CompanySourceErrorCode(value["last_error_code"])
+                for field in ("planned_count", "success_count", "error_count"):
+                    projected_source.pop(field, None)
+                projected_source.update(_counts(value, (
+                    "planned_count", "success_count", "error_count", "financial_scoring_observation_count",
+                )))
                 projected_source.update(_observation_failure(value, "publication_observation_failure", "company"))
-                count = value.get("financial_scoring_observation_count")
-                if type(count) is int and count >= 0:
-                    projected_source["financial_scoring_observation_count"] = count
             safe_sources[str(name)[:32]] = projected_source
         result["sources"] = safe_sources
     if changes := _market_changes(raw.get("market_changes")):

@@ -6,7 +6,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, wait
 from concurrent.futures import TimeoutError as FutureTimeoutError
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, TypedDict, cast
 from zoneinfo import ZoneInfo
@@ -22,9 +22,9 @@ from trader.infra.workers import (
     WorkerExecutor,
 )
 from trader.recommendation.application.runtime.source_lanes import SourceRequestSupersededError
-from trader.recommendation.domain.market.models import FeatureSnapshot
+from trader.recommendation.domain.market.models import Board, FeatureSnapshot
 from trader.recommendation.domain.market.refresh import IntradayInputIdentity, IntradayRefreshResult
-from trader.recommendation.domain.market.tail import TAIL_SIGNAL_VALUE_FIELDS, MinuteBar
+from trader.recommendation.domain.market.tail import TAIL_SIGNAL_VALUE_FIELDS, DeriveTailSignals, MinuteBar, TailSignalPolicy
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.infra.market_data.market_cache_identity import (
     MinuteContentVersion,
@@ -39,6 +39,33 @@ from trader.recommendation.infra.market_data.provider_ports import IntradaySourc
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 
+@dataclass(frozen=True, slots=True)
+class IntradayBoardCounts:
+    """Dispatch and retained signal coverage are separate partitions of the same codes."""
+
+    board: Board
+    planned: int
+    sent: int
+    reused: int
+    undispatched: int
+    no_data: int
+    incomplete: int
+    covered: int
+    stale: int
+    failed: int
+
+
+@dataclass(frozen=True, slots=True)
+class IntradayRound:
+    """Latest completed shared refresh, independent of later per-profile scoring reads."""
+
+    checked_at: datetime
+    completed_at: datetime
+    latest_source_time: datetime | None
+    last_error_code: str | None
+    boards: tuple[IntradayBoardCounts, ...]
+
+
 @dataclass(frozen=True)
 class IntradayLoaderStatus:
     entries: int
@@ -51,6 +78,16 @@ class IntradayLoaderStatus:
     latest_source_time: str
     sources: tuple[str, ...]
     data_versions: tuple[str, ...]
+    latest_round: IntradayRound | None
+
+
+@dataclass(slots=True)
+class _IntradayDispatch:
+    owns_batch: bool = False
+    sent: set[str] = field(default_factory=set)
+    reused: set[str] = field(default_factory=set)
+    failed: set[str] = field(default_factory=set)
+    last_error_code: str | None = None
 
 
 @dataclass(frozen=True)
@@ -61,6 +98,7 @@ class _IntradayLoadRequest:
     deadline: float
     preview_context: PreviewContext | None = None
     cancelled: Callable[[], bool] | None = None
+    dispatch: _IntradayDispatch = field(default_factory=_IntradayDispatch)
 
 
 @dataclass
@@ -71,6 +109,7 @@ class _IntradayLoadState:
 
 
 class IntradayLoaderOptions(TypedDict):
+    tail_policy: TailSignalPolicy
     workers: int
     minute_pool: WorkerExecutor
     ttl_seconds: float
@@ -88,6 +127,7 @@ class IntradayLoader:
     ) -> None:
         self._client = client
         self._runner = runner
+        self._tail_policy = options["tail_policy"]
         workers = options["workers"]
         if type(workers) is not int or workers < 1:
             raise ValueError("intraday workers must be a positive integer")
@@ -108,21 +148,24 @@ class IntradayLoader:
         self._latest_source_time = ""
         self._sources: tuple[str, ...] = ()
         self._data_versions: tuple[str, ...] = ()
+        self._latest_round: IntradayRound | None = None
         self._preview_context: PreviewContext | None = None
 
     def prepare_preview(self, context: PreviewContext | None) -> None:
         with self._lock:
             if self._preview_context != context:
                 self._entries.clear()
+                self._latest_round = None
                 self._preview_context = context
 
     def refresh(
-        self, codes: Sequence[str], observed_at: datetime, *, deadline: datetime | None = None,
+        self, codes: Sequence[str], observed_at: datetime, *, boards: Mapping[str, Board], deadline: datetime | None = None,
         cancelled: Callable[[], bool] | None = None,
     ) -> IntradayRefreshResult:
         observed_at = observed_at.astimezone(_SHANGHAI)
         requested = tuple(sorted(set(codes)))
-        self.load(requested, observed_at, deadline=deadline, cancelled=cancelled)
+        request = self._request(requested, observed_at, None, deadline, cancelled)
+        self._load(request)
         completed_at = max(observed_at, self._runner.wall_clock()).astimezone(_SHANGHAI)
         restrictions: dict[str, set[str]] = {}
         # Use the same retained view as the scoring reader, including expiry/fallback qualification.
@@ -138,6 +181,7 @@ class IntradayLoader:
             for code in requested
         )
         version = ContentHash([(item.code, item.content_version, item.restrictions) for item in inputs])
+        self._record_round(request, boards, retained, restrictions, completed_at)
         return IntradayRefreshResult(inputs, f"intraday:{version}", observed_at, completed_at)
 
     def load(
@@ -149,7 +193,17 @@ class IntradayLoader:
         deadline: datetime | None = None,
         cancelled: Callable[[], bool] | None = None,
     ) -> Mapping[str, tuple[MinuteBar, ...]]:
-        request = _IntradayLoadRequest(
+        return self._load(self._request(codes, observed_at, action_restrictions, deadline, cancelled))
+
+    def _request(
+        self,
+        codes: Sequence[str],
+        observed_at: datetime,
+        action_restrictions: dict[str, set[str]] | None,
+        deadline: datetime | None,
+        cancelled: Callable[[], bool] | None,
+    ) -> _IntradayLoadRequest:
+        return _IntradayLoadRequest(
             tuple(codes),
             observed_at,
             action_restrictions,
@@ -157,6 +211,8 @@ class IntradayLoader:
             self._preview_context,
             cancelled,
         )
+
+    def _load(self, request: _IntradayLoadRequest) -> Mapping[str, tuple[MinuteBar, ...]]:
         source_lanes = self._runner.source_lanes
         if source_lanes is not None and not source_lanes.owns_current_thread("eastmoney_intraday"):
             return self._load_via_source_lane(request)
@@ -221,6 +277,7 @@ class IntradayLoader:
             self._covered_rows = sum(bool(fallback.get(code)) for code in request.codes)
             self._error_count += 1
             self._last_error = reason
+            request.dispatch.last_error_code = reason
         cache = self._runner.cache
         if request.preview_context is not None:
             for code in fallback:
@@ -245,6 +302,7 @@ class IntradayLoader:
         state = _IntradayLoadState(request, result, {})
         with self._lock:
             self._requested_rows = len(request.codes)
+            request.dispatch.owns_batch = True
             for code in request.codes:
                 entry = self._entries.get(code)
                 if entry is not None:
@@ -254,11 +312,13 @@ class IntradayLoader:
                     if entry.degraded:
                         AddActionRestriction(request.action_restrictions, code, "intraday_data_degraded")
                     self._mark_intraday_actionability(request, code, entry.bars)
+            request.dispatch.reused.update(code for code, bars in result.items() if bars)
         missing = [code for code in request.codes if code not in result]
         if self._client is None:
             with self._lock:
                 self._covered_rows = sum(bool(result.get(code)) for code in request.codes)
                 self._last_error = "intraday_client_unavailable"
+                request.dispatch.last_error_code = "intraday_client_unavailable"
             return result
         if missing:
             self._fetch_missing_intraday(state, missing)
@@ -331,6 +391,7 @@ class IntradayLoader:
         if not timed_out and (futures or not exhausted):
             with self._lock:
                 self._last_error = "intraday_batch_deferred"
+                state.request.dispatch.last_error_code = "intraday_batch_deferred"
 
     def _consume_intraday_future(
         self,
@@ -339,7 +400,7 @@ class IntradayLoader:
         future: Future[tuple[MinuteBar, ...]],
     ) -> None:
         old_entry = state.previous.get(code)
-        bars, ttl, used_fallback = self._resolve_intraday_result(future, old_entry)
+        bars, ttl, used_fallback = self._resolve_intraday_result(future, old_entry, state.request.dispatch, code)
         bars = self._preview_minutes(bars, state.request.preview_context)
         state.result[code] = bars
         self._cache_intraday_result(state.request, code, bars, used_fallback)
@@ -356,6 +417,9 @@ class IntradayLoader:
         self, code: str, request: _IntradayLoadRequest, cancelled: Callable[[], bool]
     ) -> tuple[MinuteBar, ...]:
         assert self._client is not None
+        # A rejected submission or a cancelled queue entry never reaches the provider.
+        with self._lock:
+            request.dispatch.sent.add(code)
         if request.preview_context is not None:
             return self._client.fetch_intraday_minutes(
                 code,
@@ -384,6 +448,8 @@ class IntradayLoader:
         self,
         future: Future[tuple[MinuteBar, ...]],
         old_entry: IntradayCacheEntry | None,
+        dispatch: _IntradayDispatch,
+        code: str,
     ) -> tuple[tuple[MinuteBar, ...], float, bool]:
         ttl = self._ttl_seconds
         used_fallback = False
@@ -396,7 +462,16 @@ class IntradayLoader:
             with self._lock:
                 self._error_count += 1
                 self._last_error = str(exc)[:240]
+                if code in dispatch.sent:
+                    dispatch.failed.add(code)
+                    dispatch.last_error_code = "intraday_source_failed"
+                else:
+                    dispatch.last_error_code = "intraday_batch_deferred"
         else:
+            if not bars:
+                with self._lock:
+                    dispatch.failed.add(code)
+                    dispatch.last_error_code = "intraday_empty"
             bars, used_fallback = self._record_intraday_success(bars, old_entry)
         if bars and old_entry is not None and BuildMinuteVersion(bars) < BuildMinuteVersion(old_entry.bars):
             bars = old_entry.bars
@@ -405,6 +480,8 @@ class IntradayLoader:
             with self._lock:
                 self._out_of_order_count += 1
                 self._last_error = "out_of_order_intraday_result"
+                dispatch.failed.add(code)
+                dispatch.last_error_code = "intraday_out_of_order"
         return bars, ttl, used_fallback
 
     def _record_intraday_success(
@@ -465,6 +542,9 @@ class IntradayLoader:
             with self._lock:
                 self._error_count += 1
                 self._last_error = "intraday_batch_deadline"
+                if code in state.request.dispatch.sent:
+                    state.request.dispatch.failed.add(code)
+                state.request.dispatch.last_error_code = "intraday_batch_deadline"
                 if code not in state.previous:
                     self._entries[code] = IntradayCacheEntry(
                         (),
@@ -546,6 +626,73 @@ class IntradayLoader:
             {"code": code, "scale_minutes": 1, "adjust": "none"},
             observed_at,
         )
+
+    def _record_round(
+        self,
+        request: _IntradayLoadRequest,
+        boards: Mapping[str, Board],
+        retained: Mapping[str, tuple[MinuteBar, ...]],
+        restrictions: Mapping[str, set[str]],
+        completed_at: datetime,
+    ) -> None:
+        groups: dict[Board, set[str]] = {board: set() for board in Board}
+        no_data: set[str] = set()
+        incomplete: set[str] = set()
+        stale: set[str] = set()
+        latest: datetime | None = None
+        # Coalesced waiters receive the leader's result without dispatching their own batch.
+        with self._lock:
+            if not request.dispatch.owns_batch and request.dispatch.last_error_code is None:
+                return
+        for code in request.codes:
+            if request.cancelled is not None and request.cancelled():
+                return
+            groups[boards.get(code, Board.UNSUPPORTED)].add(code)
+            bars = retained.get(code)
+            if not bars:
+                no_data.add(code)
+                continue
+            signals = DeriveTailSignals(
+                bars, observed_at=completed_at, policy=self._tail_policy, preview_context=request.preview_context,
+            )
+            if signals.return_score is None or signals.volume_score is None:
+                incomplete.add(code)
+            if signals.latest_at is not None and (latest is None or signals.latest_at > latest):
+                latest = signals.latest_at.astimezone(_SHANGHAI)
+            if request.preview_context is None and "intraday_data_degraded" in restrictions.get(code, set()):
+                stale.add(code)
+
+        with self._lock:
+            if self._preview_context != request.preview_context or (
+                self._latest_round is not None and (self._latest_round.checked_at, self._latest_round.completed_at)
+                > (request.observed_at, completed_at)
+            ):
+                return
+            dispatch = request.dispatch
+            error = dispatch.last_error_code
+            if error is None:
+                if no_data:
+                    error = "intraday_empty"
+                elif incomplete:
+                    error = "intraday_series_incomplete"
+                elif stale:
+                    error = "intraday_stale"
+            counts = tuple(
+                IntradayBoardCounts(
+                    board=board,
+                    planned=len(codes),
+                    sent=len(codes & dispatch.sent),
+                    reused=len(codes & dispatch.reused),
+                    undispatched=len(codes - dispatch.sent - dispatch.reused),
+                    no_data=len(codes & no_data),
+                    incomplete=len(codes & incomplete),
+                    covered=len(codes - no_data - incomplete),
+                    stale=len(codes & stale),
+                    failed=len(codes & dispatch.failed),
+                )
+                for board, codes in groups.items()
+            )
+            self._latest_round = IntradayRound(request.observed_at, completed_at, latest, error, counts)
 
     def record_feature_coverage(
         self,
@@ -631,6 +778,7 @@ class IntradayLoader:
                 latest_source_time=self._latest_source_time,
                 sources=self._sources,
                 data_versions=self._data_versions,
+                latest_round=self._latest_round,
             )
 
     def entries(self) -> Mapping[str, IntradayCacheEntry]:
@@ -638,4 +786,4 @@ class IntradayLoader:
             return dict(self._entries)
 
 
-__all__ = ["IntradayLoader", "IntradayLoaderStatus"]
+__all__ = ["IntradayBoardCounts", "IntradayLoader", "IntradayLoaderStatus", "IntradayRound"]

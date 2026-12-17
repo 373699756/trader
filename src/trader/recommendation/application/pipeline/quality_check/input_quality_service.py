@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from types import MappingProxyType
@@ -26,7 +26,6 @@ from trader.recommendation.domain.candidate.filters import (
     LevelOneFilterRules,
 )
 from trader.recommendation.domain.evidence.pipeline import PipelineStage, Severity, StageReasonAggregate
-from trader.recommendation.domain.market.history_alignment import HISTORY_INPUT_FAILURES
 from trader.recommendation.domain.market.models import Board, FeatureSnapshot
 from trader.recommendation.domain.publication.models import (
     ScoredDisposition,
@@ -34,6 +33,7 @@ from trader.recommendation.domain.publication.models import (
     ScoredStockEvaluation,
 )
 from trader.recommendation.domain.selection.scored_selection import (
+    STRATEGY_HISTORY_FAILURES,
     ScoredCandidatePlan,
     ScoredCandidateStageCounts,
     SelectedCandidateInput,
@@ -111,15 +111,7 @@ _TRANSIENT_FILTER_REASONS = frozenset(
         "invalid_liquidity_history",
     }
 )
-_TRANSIENT_SELECTION_REASONS = (
-    frozenset(
-        {
-            "production_model_features_missing",
-            "strategy_history_insufficient",
-        }
-    )
-    | HISTORY_INPUT_FAILURES
-)
+_TRANSIENT_SELECTION_REASONS = STRATEGY_HISTORY_FAILURES | {"production_model_features_missing"}
 _SECURITY_IDENTITY_RESTRICTIONS = frozenset(
     {
         "board_identity_degraded",
@@ -139,11 +131,13 @@ class ScoredInputQuality:
     candidate_rejected_count: int
     candidate_scored_count: int
     security_master_covered_count: int
+    strategy_history_total: int
     history_covered_count: int
     history_required_sessions: int
     candidate_feature_coverage_ratio: float
     security_master_coverage_ratio: float
     history_coverage_ratio: float
+    qualification_reason_counts: Mapping[str, int]
     population_filter_reason_counts: Mapping[str, int] = field(default_factory=dict)
     candidate_filter_reason_counts: Mapping[str, int] = field(default_factory=dict)
     candidate_transient_reason_counts: Mapping[str, int] = field(default_factory=dict)
@@ -172,15 +166,10 @@ class ScoredInputQuality:
             raise ValueError("scored rejected population cannot exceed population")
         if max(self.candidate_rejected_count, self.candidate_scored_count) > self.candidate_count:
             raise ValueError("scored candidate quality counts cannot exceed candidates")
-        if (
-            max(
-                self.candidate_feature_count,
-                self.security_master_covered_count,
-                self.history_covered_count,
-            )
-            > self.candidate_count
-        ):
+        if max(self.candidate_feature_count, self.security_master_covered_count) > self.candidate_count:
             raise ValueError("scored candidate coverage counts cannot exceed candidates")
+        if not self.history_covered_count <= self.strategy_history_total <= self.population_count:
+            raise ValueError("strategy history coverage must belong to the assessed population")
         for ratio in (
             self.candidate_feature_coverage_ratio,
             self.security_master_coverage_ratio,
@@ -188,6 +177,9 @@ class ScoredInputQuality:
         ):
             if not math.isfinite(ratio) or not 0.0 <= ratio <= 1.0:
                 raise ValueError("scored candidate coverage ratios must be in [0, 1]")
+        object.__setattr__(
+            self, "qualification_reason_counts", _validated_reason_counts(self.qualification_reason_counts)
+        )
         object.__setattr__(
             self, "population_filter_reason_counts", _validated_reason_counts(self.population_filter_reason_counts)
         )
@@ -210,7 +202,7 @@ class ScoredInputQuality:
 @dataclass(frozen=True)
 class ScoredInputQualityOptions:
     minimum_history_sessions: int = 20
-    profile_history_qualified_codes: Collection[str] | None = None
+    industry_model_missing_codes: frozenset[str] = frozenset()
     candidate_stage_counts: ScoredCandidateStageCounts | None = None
     preselection_transient_invalid: bool = False
 
@@ -222,18 +214,12 @@ def AssessScoredInputQuality(
 ) -> ScoredInputQuality:
     options = options or ScoredInputQualityOptions()
     minimum_history_sessions = options.minimum_history_sessions
-    profile_history_qualified_codes = options.profile_history_qualified_codes
     candidate_stage_counts = options.candidate_stage_counts
     preselection_transient_invalid = options.preselection_transient_invalid
     if minimum_history_sessions < 1:
         raise ValueError("scored input minimum history sessions must be positive")
     requested_codes = set(native_input.requested_codes)
     candidate_codes = {feature.quote.code for feature in native_input.candidate_features}
-    history_qualified_codes = (
-        frozenset(profile_history_qualified_codes) if profile_history_qualified_codes is not None else None
-    )
-    if history_qualified_codes is not None and not history_qualified_codes <= candidate_codes:
-        raise ValueError("profile history-qualified codes must be explicit candidates")
     evaluations = {item.code: item for item in selection.evaluations}
     candidate_evaluations = tuple(evaluations[code] for code in sorted(candidate_codes) if code in evaluations)
     if len(candidate_evaluations) != len(candidate_codes):
@@ -262,27 +248,27 @@ def AssessScoredInputQuality(
         if item.selection_skip_reason in _TRANSIENT_SELECTION_REASONS
     )
     candidate_scored_count = sum(item.local_score is not None for item in candidate_evaluations)
-    candidate_by_code = {feature.quote.code: feature for feature in native_input.candidate_features}
     evaluated_features = {code: item.features for code, item in evaluations.items() if code in candidate_codes}
     security_master_covered_count = sum(
         _security_master_complete(evaluated_features.get(code)) for code in requested_codes
     )
-    history_covered_count = sum(
-        _history_complete(candidate_by_code.get(code), minimum_history_sessions=minimum_history_sessions)
-        and (history_qualified_codes is None or code in history_qualified_codes)
-        for code in requested_codes
-    )
+    # Discovery can use the base window at close. Keep only its final exclusions
+    # and count directed requests once, after the refreshed dynamic filters.
+    directed = selection.stage_counts
+    if directed is None:
+        raise ValueError("scored input quality requires qualification counts")
+    failures = {
+        code: reason
+        for code, reason in (candidate_stage_counts.qualification_failures if candidate_stage_counts else ())
+        if code not in requested_codes
+    }
+    history_total = directed.dynamic_filter_eligible + len(failures)
+    failures.update(directed.qualification_failures)
+    history_covered_count = history_total - sum(reason in STRATEGY_HISTORY_FAILURES for reason in failures.values())
     requested_count = len(requested_codes)
     candidate_feature_coverage_ratio = _coverage_ratio(len(candidate_codes), requested_count)
     security_master_coverage_ratio = _coverage_ratio(security_master_covered_count, requested_count)
-    history_coverage_ratio = (
-        _coverage_ratio(
-            candidate_stage_counts.strategy_history_eligible,
-            candidate_stage_counts.dynamic_filter_eligible,
-        )
-        if candidate_stage_counts is not None
-        else _coverage_ratio(history_covered_count, requested_count)
-    )
+    history_coverage_ratio = _coverage_ratio(history_covered_count, history_total)
     blocking_coverage_reasons = tuple(
         reason
         for failed, reason in (
@@ -297,7 +283,7 @@ def AssessScoredInputQuality(
         )
         if failed
     )
-    history_reasons = ("strategy_history_coverage_partial",) if history_coverage_ratio < 1.0 else ()
+    history_reasons = ("strategy_history_coverage_partial",) if history_covered_count < history_total else ()
     if not requested_codes:
         status: ScoredInputQualityStatus = (
             "transient_invalid_empty" if preselection_transient_invalid else "business_empty"
@@ -334,7 +320,14 @@ def AssessScoredInputQuality(
         candidate_rejected_count=sum(item.disposition is ScoredDisposition.REJECT for item in candidate_evaluations),
         candidate_scored_count=candidate_scored_count,
         security_master_covered_count=security_master_covered_count,
+        strategy_history_total=history_total,
         history_covered_count=history_covered_count,
+        qualification_reason_counts=Counter(
+            "industry_model_unavailable"
+            if reason == "production_model_features_missing" and code in options.industry_model_missing_codes
+            else reason
+            for code, reason in failures.items()
+        ),
         history_required_sessions=minimum_history_sessions,
         candidate_feature_coverage_ratio=candidate_feature_coverage_ratio,
         security_master_coverage_ratio=security_master_coverage_ratio,

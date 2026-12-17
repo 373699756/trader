@@ -55,6 +55,7 @@ class FreezeReplacementPatch:
     pipeline: RecommendationPipelineStatus | HistoricalPipelineAudit | None = None
     preview_context: PreviewContext | None = None
     publication_sequence: int = field(kw_only=True)
+    filter_reason_counts: tuple[tuple[str, int], ...] = field(kw_only=True)
     model_use: ModelUse | None = field(default=None, kw_only=True)
 
 
@@ -303,6 +304,7 @@ def _freeze_payload(event: FreezeCommitted, *, profile: str | None = None) -> Fr
             freeze.pipeline,
             freeze.preview_context,
             publication_sequence=freeze.sequence,
+            filter_reason_counts=freeze.filter_aggregates,
             model_use=freeze.model_use,
         )
     return FreezeEventPayload(

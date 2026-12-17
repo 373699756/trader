@@ -569,7 +569,7 @@ const dailyItem = { ...targetItem, d25_outcome: "pending", performance: {
   })),
 } };
 assert.match(state.tableRows([dailyItem], dailySnapshot), /日线观察[\s\S]*行情数据不足/);
-assert.match(state.tableRows([dailyItem], { ...dailySnapshot, degraded_reasons: ["settlement_pending"] }), /正在读取结算/);
+assert.match(state.tableRows([dailyItem], { ...dailySnapshot, read_reasons: ["settlement_pending"] }), /正在读取结算/);
 assert.match(state.tableRows([dailyItem], { ...dailySnapshot, prediction_target: null }), /历史未结算/);
 assert.match(state.tableRows([{ ...dailyItem, performance: { closes: dailyItem.performance.closes.slice(0, 4) } }],
   dailySnapshot), /等待交易日/);
@@ -1414,10 +1414,86 @@ for (const text of [...qualityCodes, "所看快照的质量提示 · 6", "板块
 }
 assert(!qualitySummary.includes("当前运行异常"));
 assert(!qualitySummary.includes("快照数据质量降级"));
-assert(summarizeCompany([], [], { success_count: 4401, error_count: 4401 }).includes("已读取证券数 4401，其中带来源问题的证券数 4401"));
-assert(summarizeCompany([], [], { success_count: 0 }).includes("已读取证券数 0，其中带来源问题的证券数 未知"));
-assert(!summarizeCompany([], [], null).includes("已读取证券数"));
+assert(qualitySummary.includes("其中 3 项检查公司资料"));
+assert(qualitySummary.includes("具体影响范围未知"));
+assert(!qualitySummary.includes("未知 / 未知"));
+const currentCompany = (company_evidence) => ({ market: { sources: { company_evidence } } });
+assert(summarizeCompany([], [], currentCompany({ success_count: 4401, error_count: 4401 })).includes("已读取证券数 4401，其中带来源问题的证券数 4401"));
+assert(summarizeCompany([], [], currentCompany({ success_count: 0 })).includes("已读取证券数 0，其中带来源问题的证券数 未知"));
+assert(!summarizeCompany([], [], {}).includes("已读取证券数"));
 assert.strictEqual(state.healthView({}, closeContext, "d25").issueCount, 0);
+{
+  const stock = { code: "600001", action: "observe" };
+  const contextOnly = {
+    strategy: "d25", historical: true, frozen: true, phase: "local", freeze_kind: "close_fallback",
+    degraded_reasons: closeContext, read_reasons: [],
+  };
+  assert.strictEqual(state.recommendationSummary(contextOnly, [stock]).dataQuality, "正常");
+  assert.match(state.snapshotNotice(contextOnly).message, /收盘补算.*采用正式收盘价/);
+  assert.doesNotMatch(state.snapshotNotice(contextOnly).message, /降级|暂不可用/);
+  assert.match(summarizeCompany([], closeContext, { snapshot: { ...contextOnly, strategy: "tomorrow" } }), /收盘补算不使用尾盘分时因子/);
+  assert.doesNotMatch(state.drawer(stock, contextOnly), /数据降级|部分数据暂不可用/);
+  const pending = { ...contextOnly, read_reasons: ["outcome_summary_pending", "settlement_pending"] };
+  assert.match(state.snapshotNotice(pending).message, /当前读取状态.*正在读取结算汇总、正在读取结算/);
+  assert.doesNotMatch(state.snapshotNotice(pending).message, /固化时降级/);
+  assert.match(state.drawer(stock, pending), /当前读取状态.*正在读取结算/);
+  assert.match(summarizeCompany([], [], { readReasons: ["current_freeze_unavailable"] }), /当前榜单尚未就绪/);
+  assert.doesNotMatch(summarizeCompany([], [], { readReasons: pending.read_reasons }), /质量提示|运行异常/);
+
+  const boardCode = "board_data_reliability_below_threshold";
+  const boardIssue = { ...contextOnly, degraded_reasons: [...closeContext, boardCode, boardCode],
+    quality_counts: { [boardCode]: 1, candidate_feature_count: 500, main_below_threshold: 1,
+      main_sample_limited: 0, main_missing_value_score: 1, history_window_insufficient: 47,
+      industry_model_unavailable: 2, production_model_features_missing: 133 },
+    filter_reason_counts: { [boardCode]: 1 },
+  };
+  const diagnostics = state.healthView({}, boardIssue.degraded_reasons, "d25");
+  const summary = summarizeCompany(diagnostics.issues, diagnostics.snapshotContext, { snapshot: boardIssue });
+  assert.strictEqual(state.recommendationSummary(boardIssue, [stock]).dataQuality, "降级 · 1项");
+  for (const text of ["质量提示 · 1", "定向候选中 1 / 500 只", "全量评估中 1 只", "估值 1", "行业模型不可用 2",
+    "对齐后的历史窗口不足 47", "模型输入字段缺失 133"]) assert(summary.includes(text), text);
+  assert.doesNotMatch(summary, /缺尾盘指标|当前来源状态/);
+  assert.doesNotMatch(summary, /具体影响范围未知/);
+  const history = state.healthView({}, ["strategy_history_coverage_partial"], "d25");
+  const checked = summarizeCompany(history.issues, [], { snapshot: {
+    quality_counts: { strategy_history_eligible: 953, strategy_history_total: 1000 },
+  } });
+  assert.match(checked, /策略历史合格 953 \/ 实际核验历史 1000 只/);
+  assert.doesNotMatch(checked, /动态过滤通过/);
+  for (let index = 0; index < 6; index++) {
+    const detail = state.drawer({ ...stock, code: String(600001 + index) }, boardIssue);
+    assert.doesNotMatch(detail, /板块数据可靠度不足/);
+    assert.match(detail, /无法据此判断本股是否受影响/);
+  }
+
+  const replacement = state.replacementPayload(boardIssue, {
+    coverage: {}, strategy: "tomorrow", read_reasons: [], degraded_reasons: ["intraday_data_degraded", "market_data_degraded"],
+    quality_counts: { candidate_feature_count: 8, intraday_data_degraded: 0, chinext_tail_missing: 4, chinext_tail_assessed: 6 },
+    filter_reason_counts: { market_data_degraded: 3 },
+  }, []);
+  assert.strictEqual(replacement.filter_reason_counts[boardCode], undefined);
+  assert.strictEqual(replacement.quality_counts[boardCode], undefined);
+  assert.doesNotMatch(state.snapshotNotice(replacement).message, /收盘补算/);
+  const live = state.healthView({}, replacement.degraded_reasons, "tomorrow");
+  const current = summarizeCompany(live.issues, live.snapshotContext, {
+    snapshot: replacement, market: {
+      measured_at: "2026-12-17T06:24:59Z", sources: {
+        company_evidence: { success_count: 99, error_count: 14, last_error_code: "company_preload_deadline" },
+        tencent_market: { data_age_seconds: 5.1, last_error_code: "rate_limited" }, sina: { data_age_seconds: 0 },
+      },
+      research_component_coverage: { financial: 2, announcements: 1, pledge: 0, unlock: 1 },
+      corporate_risk_evidence_covered_count: 0,
+      intraday_tail_round: { checked_at: "2026-12-17T14:23:00+08:00", completed_at: "2026-12-17T14:23:02+08:00",
+        latest_source_time: null, last_error_code: "intraday_batch_deadline",
+        boards: { all: { planned: 101, covered: 91, stale: 2, failed: 3 } } },
+    },
+  });
+  for (const text of ["质量提示 · 2", "定向候选中 0 / 8 只", "全量评估中 3 只", "部分行情未满足实时使用条件",
+    "缺尾盘指标 4 / 已核 6", "14:24:59", "14:23:02", "已读取证券数 99", "公告 1", "质押 0", "最新来源 未知",
+    "company_preload_deadline", "腾讯行情 · 来源数据年龄 5 秒", "rate_limited", "新浪行情 · 来源数据年龄 0 秒",
+    "intraday_batch_deadline", "序列完整</th><td>91", "超龄</th><td>2"]) assert(current.includes(text), text);
+  assert.doesNotMatch(current, /质量提示 · 3|估值 1/);
+}
 const referenceFailure = state.healthView({
   recent_errors: [{ code: "refresh:static_reference_degraded", stage: "refresh", count: 4 }],
   degraded_reasons: ["refresh:static_reference_degraded"],
@@ -1541,9 +1617,10 @@ assert.strictEqual(longStaticFallback.items.length, 1);
 assert.strictEqual(longStaticFallback.items[0].code, "600001");
 assert.strictEqual(longStaticFallback.items[0].price, null);
 assert.match(state.snapshotNotice(longStaticFallback).message, /随包长期名单/);
+assert.match(state.drawer(longStaticFallback.items[0], longStaticFallback), /当前读取状态 · 长期名单读取失败/);
 assert.match(state.snapshotNotice(state.longGroupStaticFallbackPayload("long_api_pending")).message, /正在读取服务名单/);
 assert.deepStrictEqual(
-  JSON.parse(JSON.stringify(longStaticFallback.degraded_reasons)),
+  JSON.parse(JSON.stringify(longStaticFallback.read_reasons)),
   ["long_api_unavailable"],
 );
 const liveShort = {
@@ -3118,7 +3195,7 @@ async function verifyHistoricalSettlementRefresh() {
 
   const unavailable = (reason) => ({
     ok: true, status: 200, headers: { get: () => null },
-    json: async () => ({ ...raw, status: "not_ready", items: [], frozen: false, degraded_reasons: [reason] }),
+    json: async () => ({ ...raw, status: "not_ready", items: [], frozen: false, read_reasons: [reason] }),
   });
   const key = "v3:tomorrow:2026-07-26";
   ui.selectedCode = pending.code;
