@@ -56,21 +56,21 @@ from trader.training.infra.tomorrow.v1.model import LogisticTomorrowModel
 _PROJECT = Path(__file__).resolve().parents[4]
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _CALIBRATION = ProbabilityCalibration("fitted", 1., 0., 1., 40, 20, 0.5, True)
-_DAYS = tuple(date(2023, 1, 1) + timedelta(days=i) for i in range(830))
+_DAYS = tuple(date(2023, 1, 1) + timedelta(days=i) for i in range(580))
 
 
 def _tomorrow() -> TomorrowProbabilityModel:
     settings = LoadTomorrowFitSettings(_PROJECT, "v1")
-    days = _DAYS[:800]
+    days = _DAYS[:550]
     return TomorrowProbabilityModel(
         "v1", PredictionTarget(Strategy.TOMORROW, 500), "a" * 64, settings.identity,
-        days[25:775], days[780:], _CALIBRATION, LogisticTomorrowModel(0., (0.,) * 6, (0.,) * 6, (1.,) * 6), None,
+        days[25:525], days[530:], _CALIBRATION, LogisticTomorrowModel(0., (0.,) * 6, (0.,) * 6, (1.,) * 6), None,
         fit_settings_hash=settings.fitting_identity, early_stopping_dates=(), windows=TomorrowWindows(settings),
         diagnostic=TomorrowDiagnosticAssessment(
-            "d" * 64, days[:750], (), days[755:775], days[780:], 40, 20, 0.25, None, None, None, _CALIBRATION, 0.25,
+            "d" * 64, days[:500], (), days[505:525], days[530:], 40, 20, 0.25, None, None, None, _CALIBRATION, 0.25,
         ),
-        training_calendar=_DAYS[:801], source_cutoff=_DAYS[800],
-        trained_at=datetime.combine(_DAYS[800], datetime.min.time(), _SHANGHAI),
+        training_calendar=_DAYS[:551], source_cutoff=_DAYS[550],
+        trained_at=datetime.combine(_DAYS[550], datetime.min.time(), _SHANGHAI),
     )
 
 
@@ -83,9 +83,9 @@ def _d25() -> D25ProbabilityModel:
         ContentHash((LEARNED_RANK_CONTRACT, settings)), _DAYS[-1], _DAYS[-6], "a" * 64,
         snapshot.content_hash, "c" * 64, snapshot, training_calendar=warmup + _DAYS, date_settings=settings,
     )
-    validation = _DAYS[805:825]
+    validation = _DAYS[555:575]
     return D25ProbabilityModel(
-        "v1", binding, LEARNED_RANK_FEATURE_IDS, _DAYS[:750], _DAYS[780:800], _CALIBRATION,
+        "v1", binding, LEARNED_RANK_FEATURE_IDS, _DAYS[:500], _DAYS[530:550], _CALIBRATION,
         (("", D25LogisticModel((0.,) * 10, (1.,) * 10, 0., (0.,) * 10)),),
         D25ProbabilityAssessment(validation, validation, 40, 40, 40, 20, 20000, 10000, 0.25, 0.25),
         datetime.combine(_DAYS[-1], datetime.min.time(), _SHANGHAI),
@@ -104,9 +104,9 @@ def test_invalid_tomorrow_backup_with_matching_digest_is_not_moved(tmp_path, dam
     elif damage == "empty_fit":
         metadata["fitting_dates"] = []
     elif damage == "embargo":
-        metadata["fitting_dates"] = metadata["training_calendar"][30:780]
+        metadata["fitting_dates"] = metadata["training_calendar"][30:530]
     elif damage == "diagnostic":
-        metadata["diagnostic"]["calibration_dates"] = metadata["training_calendar"][760:780]
+        metadata["diagnostic"]["calibration_dates"] = metadata["training_calendar"][510:530]
     elif damage == "time":
         metadata["trained_at"] = (model.trained_at - timedelta(seconds=1)).isoformat()
     elif damage == "overflow":
@@ -229,9 +229,9 @@ def test_d25_matching_digests_do_not_certify_inconsistent_training_evidence(tmp_
     elif damage == "time":
         metadata["trained_at"] = (model.trained_at - timedelta(seconds=1)).isoformat()
     elif damage == "gap":
-        metadata["fitting_dates"][-1] = _DAYS[750].isoformat()
+        metadata["fitting_dates"][-1] = _DAYS[500].isoformat()
     elif damage == "embargo":
-        metadata["calibration_dates"][-1] = _DAYS[800].isoformat()
+        metadata["calibration_dates"][-1] = _DAYS[550].isoformat()
     elif damage == "maturity":
         del metadata["training_calendar"][-2]
     else:

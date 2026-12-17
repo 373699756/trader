@@ -96,7 +96,7 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
             lambda *_args: (0.2, np.array([next(slopes)])),
         )
     first = date(2023, 1, 2)
-    dates = tuple(first + timedelta(days=index) for index in range(1051))
+    dates = tuple(first + timedelta(days=index) for index in range(801))
     codes = tuple(f"{prefix}{index:03d}" for prefix in ("300", "600") for index in range(1, 9))
     reads = []
 
@@ -158,7 +158,7 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
     assert tuple(head.profile for head in fitted) == SCORING_PROFILE_IDS
     assert tuple(head.result.algorithm for head in fitted) == ("l2_logistic", "lightgbm_binary", "lambdarank", "tcn_bce"), fitted
     assert penalties == [13., 13.]
-    assert rank_groups == [((len(codes),) * 750, (len(codes),) * 20, 9)] * 2
+    assert rank_groups == [((len(codes),) * 500, (len(codes),) * 20, 9)] * 2
     assert len({head.result.model_identity for head in fitted}) == 4
     for head in fitted:
         assert head.result.pending_labels == head.result.missing_features == int(head.profile == "v2")
@@ -254,7 +254,7 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
             ("artifact_publish", "started"), ("artifact_publish", "completed"),
         ]
         scan = next(event for event in events if event.stage == "history_conversion" and event.state == "completed")
-        days = 173 if head.profile == "v5" else len(reads[0])
+        days = 232 if head.profile == "v5" else len(reads[0])
         assert scan.sample_progress is not None
         assert scan.sample_progress.completed_days == scan.sample_progress.total_days == days
         assert scan.sample_progress.processed_rows == days * len(codes)
@@ -272,7 +272,7 @@ def test_four_independent_algorithms_fit_and_reload_with_only_two_reads(tmp_path
             for stage in ("model_fit", "final_model_refit"):
                 updates = [event.fit_detail for event in batches if event.stage == stage]
                 assert {detail.epoch for detail in updates} == set(range(1, 11))
-                assert all(detail.total_epochs == 10 and detail.training_rows == 61 * len(codes) for detail in updates)
+                assert all(detail.total_epochs == 10 and detail.training_rows == 120 * len(codes) for detail in updates)
                 assert updates[0].completed_batches == 0
                 assert updates[-1].completed_batches == updates[-1].total_batches > 0
         else:
@@ -436,7 +436,7 @@ def test_tomorrow_reuse_precedes_backup_check_but_admission_follows_it(
     for directory in (destination, backup):
         directory.mkdir(parents=True)
         (directory / "model.json").write_bytes(directory.name.encode())
-    dates = tuple(date(2023, 1, 2) + timedelta(days=index) for index in range(826))
+    dates = tuple(date(2023, 1, 2) + timedelta(days=index) for index in range(576))
     history = Mock(open_dates=dates, source_cutoff=dates[-1], universe_count=6, snapshot_hash="a" * 64)
     current = Mock(identity="c" * 64)
     current.model.history_snapshot_hash = history.snapshot_hash
@@ -469,7 +469,7 @@ def test_tomorrow_reuse_precedes_backup_check_but_admission_follows_it(
 
 def test_training_respects_memory_admission_and_cancellation(tmp_path: Path) -> None:
     first = date(2023, 1, 2)
-    dates = tuple(first + timedelta(days=index) for index in range(826))
+    dates = tuple(first + timedelta(days=index) for index in range(576))
     # Reserve/check must run before touching the reader or publishing the model.
     history = SimpleNamespace(open_dates=dates, source_cutoff=dates[-1], universe_count=6, snapshot_hash="a" * 64)
     budget = TrainingCpuBudget(2, TrainingResourceSettingsFixture().cpu)
@@ -523,7 +523,7 @@ def test_v5_gap_features_match_serving_without_changing_raw_target(missing):
 
 
 def test_short_input_blocks_before_scanning_and_hard_capacity_isolated(tmp_path):
-    dates = tuple(date(2023, 1, 1) + timedelta(days=n) for n in range(1051))
+    dates = tuple(date(2023, 1, 1) + timedelta(days=n) for n in range(801))
     scans = []
 
     def rows(selected):
@@ -534,17 +534,17 @@ def test_short_input_blocks_before_scanning_and_hard_capacity_isolated(tmp_path)
     resources = dict(
         prediction_targets=LoadPredictionTargets(_ROOT / "config/strategy.json"), project_root=_ROOT,
         cancelled=lambda: False, cpu_budget=TrainingCpuBudget(2, TrainingResourceSettingsFixture().cpu),
-        memory=TrainingMemoryBudget(2 * 825 * 360), clock=lambda: _TRAINED_AT,
+        memory=TrainingMemoryBudget(2 * 575 * 360), clock=lambda: _TRAINED_AT,
     )
     heads = TrainTomorrowProbability(history, tmp_path, profiles=("v1", "v2", "v3"), **resources)
     assert [head.result.failure for head in heads] == [
         "tomorrow_insufficient_training_dates", "tomorrow_probability_memory_budget_insufficient", "tomorrow_insufficient_training_dates",
     ]
-    assert scans == [dates[-826:]]
-    history.open_dates = dates[-800:]
+    assert scans == [dates[-576:]]
+    history.open_dates = dates[-550:]
     scans.clear()
     heads = TrainTomorrowProbability(history, tmp_path, profiles=("v1", "v3"), **resources)
-    for head, required in zip(heads, (801, 826), strict=True):
+    for head, required in zip(heads, (551, 576), strict=True):
         assert head.result.failure == "tomorrow_insufficient_training_dates" and not scans
-        assert (head.result.window_shortfall.required_days, head.result.window_shortfall.available_days) == (required, 800)
+        assert (head.result.window_shortfall.required_days, head.result.window_shortfall.available_days) == (required, 550)
         assert not (tmp_path / head.profile / "tomorrow" / "model.json").exists()

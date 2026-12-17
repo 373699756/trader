@@ -66,7 +66,7 @@
   "profiles": [
     {
       "profile": "v1",
-      "fit_dates": 750,
+      "fit_dates": 500,
       "calibration_gap_dates": 30,
       "calibration_dates": 20,
       "validation_dates": 20,
@@ -76,7 +76,7 @@
     },
     {
       "profile": "v2",
-      "fit_dates": 1000,
+      "fit_dates": 750,
       "minimum_industry_training_rows": 20000,
       "lightgbm": {
         "learning_rate": 0.05,
@@ -91,7 +91,7 @@
     },
     {
       "profile": "v3",
-      "fit_dates": 750,
+      "fit_dates": 500,
       "lambdarank": {
         "learning_rate": 0.05,
         "max_depth": 3,
@@ -106,7 +106,7 @@
     },
     {
       "profile": "v5",
-      "fit_dates": 61,
+      "fit_dates": 120,
       "minimum_industry_training_rows": 5000,
       "tcn": {
         "learning_rate": 0.001,

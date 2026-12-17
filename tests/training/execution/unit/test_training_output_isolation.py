@@ -178,8 +178,8 @@ def test_sample_worker_separates_tomorrow_prefix_from_the_signal_window(tmp_path
     assert report["models_trained"] == 0 and report["fixture"]
     assert set(report["cases"]) == {"v1", "v2", "v3", "v5"}
     measured = report["tomorrow_v5"]
-    assert measured["prefix_days"] == measured["prefix_rows"] == 1827
-    assert measured["window_days"] == 173 and measured["samples"] == 111
+    assert measured["prefix_days"] == measured["prefix_rows"] == 1768
+    assert measured["window_days"] == 232 and measured["samples"] == 170
     assert len(measured["numeric_hash"]) == 64
     assert measured["prefix_seconds"] + measured["window_seconds"] == pytest.approx(measured["seconds"])
 

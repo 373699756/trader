@@ -33,6 +33,7 @@ from trader.training.infra.sample_builder import (
     TrainingSampleBuildRequest,
 )
 from trader.training.infra.sample_index import SQLiteTrainingSampleIndex
+from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
 from trader.training.infra.training_settings import LoadD25TrainingSettings
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
@@ -66,9 +67,13 @@ def test_profile_windows_algorithms_costs_and_research_arms_have_typed_configura
     scenarios = LoadEvaluationCostScenarios(PROJECT_ROOT / "config")
     research = LoadResearchSettings(PROJECT_ROOT / "config")
 
-    assert (v2.fit_dates, v2.history_sessions, v2.momentum_horizons) == (1000, 251, (20, 40, 60, 120, 250))
-    assert (v3.fit_dates, v3.history_sessions, v3.momentum_horizons) == (750, 61, (20, 40, 60))
-    assert (v5.fit_dates, v5.history_sessions, v5.fitting.minimum_industry_training_rows) == (61, 61, 5000)
+    assert LoadTomorrowFitSettings(PROJECT_ROOT, "v1").fit_dates == 500
+    assert LoadTomorrowFitSettings(PROJECT_ROOT, "v2").fit_dates == v2.fit_dates == 750
+    assert LoadTomorrowFitSettings(PROJECT_ROOT, "v3").fit_dates == v3.fit_dates == 500
+    assert LoadTomorrowFitSettings(PROJECT_ROOT, "v5").fit_dates == v5.fit_dates == 120
+    assert (v2.history_sessions, v2.momentum_horizons) == (251, (20, 40, 60, 120, 250))
+    assert (v3.history_sessions, v3.momentum_horizons) == (61, (20, 40, 60))
+    assert (v5.history_sessions, v5.fitting.minimum_industry_training_rows) == (61, 5000)
     assert isinstance(v2.fitting, LightGBMFittingParameters)
     assert isinstance(v3.fitting, LightGBMFittingParameters)
     assert isinstance(v5.fitting, TcnFittingParameters)

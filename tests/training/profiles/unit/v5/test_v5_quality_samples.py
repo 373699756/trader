@@ -38,7 +38,7 @@ def _inputs(tmp_path, monkeypatch):
 def test_preparation_retains_audited_samples_and_reuses_without_scanning_or_model_publication(tmp_path, monkeypatch):
     runtime, history, samples, report = _inputs(tmp_path, monkeypatch)
     first = PrepareV5QualitySamples(runtime, ROOT, samples, report, time.monotonic() + 60, sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture())
-    assert first.rows > 0 and first.source_codes == 6 and first.fit_dates == 61 and not first.reused
+    assert first.rows > 0 and first.source_codes == 6 and first.fit_dates == 120 and not first.reused
     assert first.snapshot_hash == history.snapshot.snapshot_hash
     assert first.input_descriptor_hash == history.snapshot.input_descriptor_hash
     before = (samples / "samples.sqlite3").read_bytes(), (samples / "complete.json").read_bytes()
