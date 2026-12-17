@@ -73,6 +73,7 @@ _REASONS = {
 _ROUND_REASON_EXPLANATIONS = {
     "financial_first_disclosure_revision_unverified": "财报首次披露时间与后续修订链待核",
     "latest_financial_revision_conflict": "最新财报同一报告期有多个来源版本，冲突数据未用于 D25 评分",
+    "financial_rows_skipped": "异常财务行已跳过，明细见 company_sources.sqlite3 的 company_source_task 表（financial_row_failure）",
     "latest_financial_population_unverified": "各股最新财报的全量覆盖待核",
     "pledge_population_coverage_unverified": "质押快照是否覆盖全部合格股票待核",
     "pledge_total_share_denominator_unverified": "质押比例的总股本分母待核",
@@ -93,6 +94,7 @@ _ROUND_REASON_EXPLANATIONS = {
     "step_interrupted": "本次步骤中断，沿原回执续传",
     "company_round_page_number_mismatch": "财务返回的页码与请求不符",
     "company_round_total_changed": "财务分页总数变化",
+    "company_financial_source_time_invalid": "财报期间、披露或更新时间与本轮截止时间不符，整页未接纳",
     "company_round_observation_time_mismatch": "财务观察时点与固定轮次不符",
     "company_financial_group_count_mismatch": "财务查询组的原始行数、页数或回执不一致",
     "company_financial_group_order_changed": "财务相邻页的排序边界发生变化",
@@ -242,6 +244,8 @@ def FormatCompanySyncSummary(result: SyncResult, state: ProgressState) -> str:
                  f"D25正式可读 {latest.financial_published_stocks:,} 股，来源空值 {latest.financial_missing_values:,} 项。"]
         if latest.financial_conflict_stocks:
             lines.append(f"同报告期来源版本冲突 {latest.financial_conflict_stocks:,} 股，回执已核对，保留待核。")
+        if latest.financial_skipped_rows:
+            lines.append(f"跳过异常财务行 {latest.financial_skipped_rows:,} 条，已逐条记录股票、报告期、字段和原因。")
         for label, batch in (("质押", latest.pledge), ("解禁", latest.unlock)):
             if batch is not None:
                 lines.append(f"{label}来源已接纳 {batch.accepted_pages}/{batch.expected_pages} 页，"

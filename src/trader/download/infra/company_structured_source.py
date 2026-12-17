@@ -22,7 +22,7 @@ from trader.download.domain.company_evidence import (
 from trader.download.domain.company_annual_income import CompanyAnnualIncome, CompanyAnnualIncomeRequest
 from trader.download.domain.company_source_records import (
     CompanyFinancialMissingField, CompanyFinancialSourceObservation, CompanyFinancialSourcePage, CompanyFinancialSourceValues,
-    CompanyFinancialSourceRecordHash,
+    CompanyFinancialRowFailure, CompanyFinancialSourceRecordHash,
     CompanyFinancialOrderIncreases,
 )
 from trader.download.domain.download_failure import DownloadValidationFailure
@@ -334,21 +334,18 @@ def DecodeCompanyFinancialSourcePage(
     _validate_financial_source_query(query, observed_at)
     if not isinstance(response_hash, str) or re.fullmatch(r"[0-9a-f]{64}", response_hash) is None:
         raise ValueError("company_financial_source_response_hash_invalid")
-    page = DecodeCompanyFinancialPage(payload, query, observed_at=observed_at)
-    rows, _, _ = _page_rows(payload, query.page)
+    rows, pages, total = _page_rows(payload, query.page)
     observations: list[CompanyFinancialSourceObservation] = []
-    reports = iter(page.financials)
+    failures: list[CompanyFinancialRowFailure] = []
     ordered_keys: list[tuple[date, str]] = []
     exact = frozenset(_financial_identity(code) for code in query.securities) if isinstance(query, CompanyLatestFinancialQuery) else frozenset()
-    for row in rows:
+    for position, row in enumerate(rows, 1):
         if any(field not in row for field in COMPANY_FINANCIAL_SOURCE_COLUMNS):
             raise DownloadValidationFailure("financial_source_fields_missing", "columns", "fifteen_required_columns", "missing")
         identity, code = row["SECUCODE"], row["SECURITY_CODE"]
         if (not isinstance(identity, str) or not isinstance(code, str) or not code
             or identity.count(".") != 1 or identity.split(".")[0] != code or not identity.split(".")[1]):
             raise DownloadValidationFailure("financial_source_identity_invalid", "SECUCODE", "matching_source_security_identity", "invalid")
-        _day(row["NOTICE_DATE"])
-        notice = _income_time(row["NOTICE_DATE"])
         if isinstance(query, CompanyLatestFinancialQuery):
             if exact and identity not in exact:
                 raise DownloadValidationFailure("financial_security_filter_ignored", "SECUCODE", "requested_identities", "unexpected_identity")
@@ -356,43 +353,73 @@ def DecodeCompanyFinancialSourcePage(
             if ordered_keys and not CompanyFinancialOrderIncreases(ordered_keys[-1], key, exact=bool(exact)):
                 raise DownloadValidationFailure("financial_report_order_invalid", "financial_order", "strictly_ordered_unique", "unordered")
             ordered_keys.append(key)
+        try:
+            _day(row["NOTICE_DATE"])
+            notice = _income_time(row["NOTICE_DATE"])
+        except DownloadValidationFailure as exc:
+            if not isinstance(query, CompanyLatestFinancialQuery) or not _is_a_share(row):
+                raise
+            failures.append(CompanyFinancialRowFailure(_code(row), ordered_keys[-1][0], position, str(exc), "NOTICE_DATE"))
+            continue
         if not query.start <= notice.date() <= query.end or notice > observed_at:
             raise DownloadValidationFailure("financial_date_filter_ignored", "NOTICE_DATE", "requested_window_and_cutoff", "outside")
         if not _is_a_share(row):
             continue
-        financial = next(reports)
-        report_type = {3: "一季报", 6: "中报", 9: "三季报", 12: "年报"}.get(financial.report_date.month)
-        if row["REPORT_TYPE"] != report_type or (financial.report_date.month, financial.report_date.day) not in {
-            (3, 31), (6, 30), (9, 30), (12, 31),
-        }:
-            raise DownloadValidationFailure("financial_source_report_identity_invalid", "REPORT_TYPE", "matching_quarter_end", "mismatch")
-        if row["UPDATE_DATE"] is not None:
-            _day(row["UPDATE_DATE"])
-        updated = None if row["UPDATE_DATE"] is None else _income_time(row["UPDATE_DATE"])
-        currency = row["CURRENCY"]
-        if currency != "CNY":
-            raise DownloadValidationFailure("financial_source_currency_unsupported", "CURRENCY", "CNY", "unsupported")
+        # Only the ordered production query can retain a failed report key.
+        # Query, identity and page-order errors still invalidate the whole page.
         try:
-            observation = CompanyFinancialSourceObservation(
-                financial, identity, notice, updated, observed_at, currency,
-                CompanyFinancialSourceRecordHash(financial, identity, notice, updated, currency),
-                tuple(CompanyFinancialMissingField(field) for field, value in CompanyFinancialSourceValues(financial) if value is None),
-            )
-        except ValueError as exc:
-            if str(exc) not in {
-                "company_financial_source_observation_invalid", "company_financial_source_time_invalid",
-                "company_financial_source_hash_mismatch",
+            observations.append(_financial_observation(row, identity, notice, observed_at))
+        except DownloadValidationFailure as exc:
+            if not isinstance(query, CompanyLatestFinancialQuery) or str(exc) not in {
+                "company_financial_source_time_invalid", "financial_source_currency_unsupported",
+                "financial_source_report_identity_invalid", "company_number_invalid", "company_number_nonfinite",
+                "company_source_date_invalid",
             }:
                 raise
-            raise DownloadValidationFailure(str(exc), "financial_source_row", "valid_source_observation", "invalid") from exc
-        observations.append(observation)
+            field = "UPDATE_DATE" if exc.field == "date" else exc.field
+            failures.append(CompanyFinancialRowFailure(code, ordered_keys[-1][0], position, str(exc), field))
     try:
-        return CompanyFinancialSourcePage(query.page, page.pages, page.total, len(rows), tuple(observations), response_hash,
-            ordered_keys[0] if ordered_keys else None, ordered_keys[-1] if ordered_keys else None)
+        return CompanyFinancialSourcePage(
+            query.page, pages, total, len(rows), tuple(observations), response_hash,
+            ordered_keys[0] if ordered_keys else None, ordered_keys[-1] if ordered_keys else None, tuple(failures),
+        )
     except ValueError as exc:
         if str(exc) != "company_financial_source_page_invalid":
             raise
         raise DownloadValidationFailure(str(exc), "financial_source_page", "consistent_unique_source_rows", "invalid") from exc
+
+
+def _financial_observation(
+    row: Mapping[str, object], identity: str, notice: datetime, observed_at: datetime,
+) -> CompanyFinancialSourceObservation:
+    financial = _financial(row)
+    report_type = {3: "一季报", 6: "中报", 9: "三季报", 12: "年报"}.get(financial.report_date.month)
+    if row["REPORT_TYPE"] != report_type or (financial.report_date.month, financial.report_date.day) not in {
+        (3, 31), (6, 30), (9, 30), (12, 31),
+    }:
+        raise DownloadValidationFailure("financial_source_report_identity_invalid", "REPORT_TYPE", "matching_quarter_end", "mismatch")
+    if row["UPDATE_DATE"] is not None:
+        _day(row["UPDATE_DATE"])
+    updated = None if row["UPDATE_DATE"] is None else _income_time(row["UPDATE_DATE"])
+    currency = row["CURRENCY"]
+    if currency != "CNY":
+        raise DownloadValidationFailure("financial_source_currency_unsupported", "CURRENCY", "CNY", "unsupported")
+    try:
+        return CompanyFinancialSourceObservation(
+            financial, identity, notice, updated, observed_at, currency,
+            CompanyFinancialSourceRecordHash(financial, identity, notice, updated, currency),
+            tuple(CompanyFinancialMissingField(field) for field, value in CompanyFinancialSourceValues(financial) if value is None),
+        )
+    except ValueError as exc:
+        if str(exc) not in {
+            "company_financial_source_observation_invalid", "company_financial_source_time_invalid",
+            "company_financial_source_hash_mismatch",
+        }:
+            raise
+        field = "financial_source_row"
+        if str(exc) == "company_financial_source_time_invalid":
+            field = "UPDATE_DATE" if updated is not None and updated > observed_at else "REPORT_DATE"
+        raise DownloadValidationFailure(str(exc), field, "valid_source_observation", "invalid") from exc
 
 
 def _validate_financial_source_query(query: StructuredCompanyQuery, observed_at: datetime) -> None:

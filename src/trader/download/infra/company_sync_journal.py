@@ -677,14 +677,33 @@ def _only_backfill(connection: SQLiteConnection, round_id: str, next_cutoff: dat
     old = connection.run("SELECT cutoff FROM company_sync_round WHERE round_id=? AND active=1", (round_id,)).fetchone()
     if old is None or next_cutoff <= datetime.fromisoformat(old[0]):
         return False
-    if not latest_only and next_cutoff.astimezone(ZoneInfo("Asia/Shanghai")).date() == datetime.fromisoformat(old[0]).date():
+    next_day = next_cutoff.astimezone(ZoneInfo("Asia/Shanghai")).date() > datetime.fromisoformat(old[0]).date()
+    if not latest_only and not next_day:
         return False
     if _has_pending_request(connection, round_id):
         return False
     for family in ("financial", "pledge", "unlock", "announcements"):
-        row = connection.run("""SELECT complete,processed,can_continue,failure FROM company_sync_step
+        row = connection.run("""SELECT complete,processed,can_continue,failure,source_required,accepted,gaps,step
+            FROM company_sync_step
             WHERE round_id=? AND family=? ORDER BY step DESC LIMIT 1""", (round_id, family)).fetchone()
-        if row is None or tuple(row) != ((1, 0, 1, None) if family == "announcements" else (1, 1, 0, None)):
+        if row is None:
+            return False
+        complete, processed, can_continue, failure, source_required, accepted, gaps, step = row
+        expected = (1, 0, 1, None) if family == "announcements" else (1, 1, 0, None)
+        if (complete, processed, can_continue, failure) == expected:
+            continue
+        # A rejected page cannot close the old batch. Only an observed rejection
+        # may give way to an independent financial window on a later day.
+        if not (
+            family == "financial" and next_day and (complete, processed, can_continue) == (1, 0, 0)
+            and failure in {"company_financial_source_time_invalid", "company_round_total_changed"}
+            and source_required and accepted == 0 and "supplier_input_rejected" in JournalStrings(gaps)
+        ):
+            return False
+        receipt = connection.run("""SELECT 1 FROM company_sync_request
+            WHERE round_id=? AND family='financial' AND step=? AND observed=1 AND status=200 AND failure='' LIMIT 1""",
+            (round_id, step)).fetchone()
+        if receipt is None:
             return False
     annual = connection.run("""SELECT complete,failure FROM company_sync_step WHERE round_id=? AND family='annual_income'
         ORDER BY step DESC LIMIT 1""", (round_id,)).fetchone()

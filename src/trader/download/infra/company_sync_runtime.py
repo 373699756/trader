@@ -34,7 +34,8 @@ from trader.download.infra.company_financial_observations import (
     HasVisibleCompanyFinancialScoringReceipt, ReadCompanyFinancialScoringSelection,
 )
 from trader.download.domain.company_sync import (
-    CompanyLatestSnapshot, CompanySourceDownloadProgress, CompanySyncBudget, CompanySyncFamily, CompanySyncFamilyResult, CompanySyncPauseReason,
+    CompanyFinancialCursorIdentity, CompanyLatestSnapshot, CompanySourceDownloadProgress, CompanySyncBudget,
+    CompanySyncFamily, CompanySyncFamilyResult, CompanySyncPauseReason,
     CompanySyncInterrupted, CompanySyncPhasePlan, CompanySyncPhaseState,
     CompanySyncRoundRebuildBlocked, CompanySyncRoundIdentity, CompanySyncRoundResult, CompanySyncRoundScope, CompanySyncStepResult, CompanySourceCancelled,
 )
@@ -373,6 +374,16 @@ class CompanySyncRuntime:
             self._publish_financial_scoring(selected, query, eligible_codes)
 
         fields = _FieldProducer(self, monotonic, eligible_codes, query)
+
+        def financial_handoff_ready(round_id: str) -> bool:
+            cursor = self.normalized.cursor(query, scope.codes, scope.cutoff)
+            if cursor is None:
+                return True
+            # The journal checks the rejection and receipt. An open cursor must
+            # still point at that exact request, never a different partial page.
+            rejected = CompanySyncPhaseState(CompanyFinancialCursorIdentity(query, cursor), True)
+            return self.journal.completed_state(round_id, CompanySyncFamily.FINANCIAL) == rejected
+
         def closed_reports() -> tuple[CompanyFinancialSourceObservation, ...] | None:
             if self.normalized.cursor(query, scope.codes, scope.cutoff) is not None:
                 return None
@@ -408,7 +419,7 @@ class CompanySyncRuntime:
         if (new_refresh and unfinished_round is not None and requested_scope.cutoff > scope.cutoff
             and CompanySyncRoundIdentity(scope, plans) == unfinished_round.round_id
             and self.journal.can_handoff_backfill(unfinished_round.round_id, requested_scope.cutoff, latest_only=latest_only)
-            and self.normalized.cursor(query, scope.codes, scope.cutoff) is None
+            and financial_handoff_ready(unfinished_round.round_id)
             and self._ratio_inputs_closed(scope)
             and (latest_only or self.material.can_retain_backfill(
                 tuple(sorted({EvidenceMarket(code) for code in scope.codes})), scope.cutoff.date(), requested_scope.cutoff.date()))
@@ -449,7 +460,7 @@ class CompanySyncRuntime:
         round_id = (self.journal.begin(scope, plans, max_source_calls=budget.max_source_calls) if after_backfill is None else
             self.journal.begin(scope, plans, max_source_calls=budget.max_source_calls, after_backfill=after_backfill, latest_only=latest_only))
         if after_backfill is not None:
-            logging.getLogger(__name__).warning("公司资料交接：旧轮次 %s 公告回补未完成，已确认目录页与请求账本保留。新轮次 %s 截止 %s，优先获取最新资料，并复核上次盘中所查日期。", after_backfill[:12], round_id[:12], scope.cutoff.isoformat())
+            logging.getLogger(__name__).warning("公司资料交接：旧轮次 %s 保留已确认页、失败记录与请求账本。新轮次 %s 截止 %s，优先获取最新资料，并复核上次盘中所查日期。", after_backfill[:12], round_id[:12], scope.cutoff.isoformat())
         self._execution_round_id = round_id
         if self._observe_scope is not None:
             self._observe_scope(scope, query)
@@ -537,14 +548,17 @@ class CompanySyncRuntime:
         # Fill reconciles the original fixed scope. A latest refresh must reach
         # the new requested cutoff even if it resumed the same journal first.
         latest, verified_inputs = self._input_snapshot(result, requested_scope if latest_only else scope, query, evidence)
-        if latest.financial_conflict_stocks:
-            if latest_only:
-                result = replace(result, families=tuple(
-                    replace(item, result=replace(item.result, gaps=(*item.result.gaps, "latest_financial_revision_conflict")))
-                    if item.family is CompanySyncFamily.FINANCIAL else item for item in result.families
-                ))
-            else:
-                verified_inputs = False
+        financial_gaps = tuple(reason for present, reason in (
+            (latest.financial_skipped_rows, "financial_rows_skipped"),
+            (latest_only and latest.financial_conflict_stocks, "latest_financial_revision_conflict"),
+        ) if present)
+        if financial_gaps:
+            result = replace(result, families=tuple(
+                replace(item, result=replace(item.result, gaps=(*item.result.gaps, *financial_gaps)))
+                if item.family is CompanySyncFamily.FINANCIAL else item for item in result.families
+            ))
+        if latest.financial_conflict_stocks and not latest_only:
+            verified_inputs = False
         settled = (verified_inputs and self.journal.outstanding_family(round_id) is None
             and not self.normalized.has_pending_publication() and not self.inputs.pending_recovered(scope.identity)
             and self.inputs.pending_annual_request(scope.identity) is None and not annual.state(scope).source_required
@@ -605,7 +619,8 @@ class CompanySyncRuntime:
         return CompanyLatestSnapshot(requested.cutoff, batch.latest_observed_stocks, matched,
             sum(count for _, count in batch.missing_fields), self.inputs.ratio_download_progress(scope.identity, "pledge"),
             self.inputs.ratio_download_progress(scope.identity, "unlock"), latest_announcements,
-            confirmed and latest_announcements and not conflicts, financial_conflict_stocks=conflicts), confirmed
+            confirmed and latest_announcements and not conflicts and not batch.skipped_rows,
+            financial_conflict_stocks=conflicts, financial_skipped_rows=batch.skipped_rows), confirmed
 
     def _ratio_inputs_closed(self, scope: CompanySyncRoundScope) -> bool:
         identity = scope.identity

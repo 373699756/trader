@@ -24,6 +24,7 @@ from trader.download.domain.company_sync import CompanyFinancialRequestIdentity,
 from trader.download.domain.download_failure import DownloadValidationFailure
 from trader.download.infra.company_structured_source import DecodeCompanyFinancialSourcePage
 from trader.infra.http_contracts import HttpRequest
+from trader.infra.sqlite_connection import SQLiteSession
 
 
 _Q3 = date(2026, 9, 30)
@@ -366,5 +367,101 @@ def test_provider_requires_accepted_results_and_exact_code_and_report_order():
     assert valid.first_order_key[0] == _Q3 and valid.last_order_key[0] == _H1
     with pytest.raises(DownloadValidationFailure, match="financial_date_filter_ignored"):
         decode(FinancialSourcePayload(FinancialSourceRow(NOTICE_DATE="2026-11-17")))
-    with pytest.raises(DownloadValidationFailure, match="company_financial_source_time_invalid"):
-        decode(FinancialSourcePayload(FinancialSourceRow(UPDATE_DATE="2026-11-17")))
+    skipped = decode(FinancialSourcePayload(FinancialSourceRow(UPDATE_DATE="2026-11-17")))
+    assert not skipped.observations and skipped.raw_count == 1
+    assert skipped.failures[0].reason == "company_financial_source_time_invalid"
+
+
+def test_bad_reports_keep_order_and_receipts_without_blocking_next_row_page_or_finish(tmp_path):
+    runtime, reader, transport, _ = BuildCompanyRuntime(tmp_path)
+    cutoff = FINANCIAL_RECEIVED_AT
+    codes = ("600001", "600002", "600003", "600501")
+    runtime.initialize(codes, cutoff)
+    runtime._wall_clock = lambda: cutoff
+    pages = []
+
+    def fetch(query, *, observed_at):
+        transport.get("https://example.test/financial", timeout=1)
+        pages.append(query.page)
+        if query.page == 1:
+            rows = [_report_row(str(code)) for code in range(600001, 600501)]
+            rows[0]["UPDATE_DATE"] = "2026-11-17"
+            rows[1]["EPSJB"] = "invalid"
+        else:
+            rows = [_report_row("600501"), _report_row("600001", half_year=True)]
+        payload = FinancialSourcePayload(*rows)
+        payload["result"].update(count=502, pages=2)
+        return DecodeCompanyFinancialSourcePage(payload, query, observed_at=observed_at, response_hash="b" * 64)
+
+    runtime._financial_source.financial_observations = fetch
+    with transport:
+        result = runtime.run(
+            codes, cutoff, CompanySyncBudget(None, None, None, float("inf")),
+            cancel_requested=lambda: False, monotonic=lambda: 0, latest_only=True,
+        )
+    assert pages == [1, 2] and result.partial_evidence and result.inputs_settled and not result.needs_retry
+    assert not result.latest.ready and result.latest.financial_skipped_rows == 2
+    assert result.latest.financial_observed_stocks == result.latest.financial_published_stocks == 2
+    published = reader.read_financial_scoring_observations(codes, as_of=cutoff)
+    assert {item.observation.financial.code for item in published} == {"600003", "600501"}
+    with SQLiteSession(runtime.material.path) as db:
+        failures = db.run("""SELECT json_extract(task,'$.code'),json_extract(task,'$.report_date'),json_extract(task,'$.page'),
+            json_extract(task,'$.row'),json_extract(task,'$.field'),json_extract(task,'$.reason'),accepted
+            FROM company_source_task WHERE family='financial_row_failure' ORDER BY task""")
+        assert [tuple(row) for row in failures] == [
+            ("600001", "2026-09-30", 1, 1, "UPDATE_DATE", "company_financial_source_time_invalid", 0),
+            ("600002", "2026-09-30", 1, 2, "EPSJB", "company_number_invalid", 0),
+        ]
+
+
+@pytest.mark.parametrize("failure", ("company_financial_source_time_invalid", "company_round_total_changed"))
+def test_rejected_financial_page_stays_with_old_day_and_new_window_starts_at_page_one(tmp_path, failure):
+    runtime, reader, transport, _ = BuildCompanyRuntime(tmp_path)
+    first = FINANCIAL_RECEIVED_AT
+    tomorrow = first + timedelta(days=1)
+    codes = ("600001",)
+    runtime.initialize(codes, first)
+    requests = []
+    current = _report_row("600001")
+
+    def fetch(query, *, observed_at):
+        transport.get("https://example.test/financial", timeout=1)
+        requests.append((observed_at, query.page))
+        payload = FinancialSourcePayload(current)
+        if observed_at == first and query.page == 1:
+            payload = FinancialSourcePayload(*(_report_row(str(code)) for code in range(600001, 600501)))
+            payload["result"].update(count=501, pages=2)
+        elif observed_at == first:
+            if failure == "company_financial_source_time_invalid":
+                # Reproduce the whole-page rejection already persisted by the old run.
+                raise DownloadValidationFailure(failure, "financial_source_row", "valid_source_observation", "invalid")
+            payload = FinancialSourcePayload(_report_row("600501"))
+            payload["result"].update(count=502, pages=2)
+        return DecodeCompanyFinancialSourcePage(payload, query, observed_at=observed_at, response_hash="a" * 64)
+
+    def sync(cutoff):
+        runtime._wall_clock = lambda: cutoff
+        return runtime.run(
+            codes, cutoff, CompanySyncBudget(None, None, None, float("inf")),
+            cancel_requested=lambda: False, monotonic=lambda: 0, latest_only=True,
+        )
+
+    runtime._financial_source.financial_observations = fetch
+    journal = runtime.journal
+    query = ResolveCompanyFinancialScoringQuery(first)
+    with transport:
+        old = sync(first)
+        assert old.needs_retry and not old.inputs_settled
+        assert not reader.read_financial_scoring_observations(codes, as_of=first)
+        cursor = runtime.normalized.cursor(query, codes, first)
+        assert cursor.page == 2 and cursor.received_rows == 500
+        assert not journal.can_handoff_backfill(old.round_id, first + timedelta(hours=1), latest_only=True)
+        assert journal.can_handoff_backfill(old.round_id, tomorrow, latest_only=True)
+        calls = journal.source_calls(old.round_id)
+        new = sync(tomorrow)
+    assert new.round_id != old.round_id and new.latest.ready and new.latest.financial_published_stocks == 1
+    assert requests == [(first, 1), (first, 2), (tomorrow, 1)]
+    assert journal.source_calls(old.round_id) == calls
+    assert journal.family(old.round_id, CompanySyncFamily.FINANCIAL).result.failure == failure
+    assert runtime.normalized.cursor(query, codes, first) == cursor
+    assert not reader.read_financial_scoring_observations(codes, as_of=first)

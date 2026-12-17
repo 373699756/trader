@@ -124,8 +124,8 @@ def _covered_issuers(
     connection: SQLiteConnection, root: str, boundary: date, eligible: frozenset[str],
 ) -> set[str]:
     rows = connection.run(
-        "SELECT DISTINCT code FROM company_round_member WHERE scope=? AND report_date>? "
-        "AND record_hash IS NOT NULL",
+        "SELECT code FROM company_round_member WHERE scope=? AND report_date>? "
+        "GROUP BY code HAVING MAX(report_date)=MAX(CASE WHEN record_hash IS NOT NULL THEN report_date END)",
         (root, boundary.isoformat()),
     )
     return {row[0] for row in rows if row[0] in eligible}
@@ -175,6 +175,22 @@ def RecordCompanyFinancialSeriesPage(
     metadata = (page.page, key[0].isoformat() if key else None, key[1] if key else None)
     connection.run("INSERT INTO company_source_task VALUES(?,?,?,?,?)",
                    (group, "financial_order", json.dumps(metadata), page.page, page.response_hash))
+    for failure in page.failures:
+        code, period = failure.code, failure.report_date.isoformat()
+        if query.securities and code not in query.securities:
+            raise CompanyInputValidationFailure("company_financial_exact_scope_changed")
+        if connection.run("SELECT 1 FROM company_round_member WHERE scope=? AND code=? AND report_date=?",
+                          (group, code, period)).fetchone() is not None:
+            raise CompanyInputValidationFailure("company_round_duplicate_report")
+        task = json.dumps({
+            "code": code, "report_date": period, "page": page.page, "row": failure.position,
+            "field": failure.field, "reason": failure.reason, "window_end": query.end.isoformat(), "group": group,
+        })
+        connection.run("INSERT INTO company_source_task VALUES(?, 'financial_row_failure', ?, 0, ?)",
+                       (root, task, page.response_hash))
+        # Reserve the failed period without an observation or a valid receipt.
+        # Otherwise an older report could be selected as this issuer's latest.
+        connection.run("INSERT INTO company_round_member VALUES(?,?,?,NULL)", (group, code, period))
     if query.securities:
         _record_exact_members(connection, root, group, page)
         return
@@ -185,7 +201,11 @@ def RecordCompanyFinancialSeriesPage(
         # Every record in a strictly newer report period has been read, including corrections.
         # The period on the current tail can still continue onto the next page.
         covered = _covered_issuers(connection, root, key[0], eligible)
-        missing = tuple(sorted(eligible.difference(covered)))
+        skipped = {json.loads(row[0])["code"] for row in connection.run(
+            "SELECT task FROM company_source_task WHERE scope=? AND family='financial_row_failure'",
+            (root,),
+        )}
+        missing = tuple(sorted(eligible.difference(covered, skipped)))
         if not covered or len(missing) > 7 or missing and page.page + 1 == page.pages:
             return
         if missing:
@@ -202,6 +222,10 @@ def _record_exact_members(connection: SQLiteConnection, root: str, group: str, p
     witness, targets = selection
     boundary = market.last_key
     assert boundary is not None
+    for failure in page.failures:
+        if failure.code in targets:
+            connection.run("INSERT OR IGNORE INTO company_round_member VALUES(?,?,?,NULL)",
+                           (root, failure.code, failure.report_date.isoformat()))
     for observation in page.observations:
         code, day = observation.business_key
         if code not in (witness, *targets):

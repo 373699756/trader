@@ -32,6 +32,7 @@ _EVIDENCE_GAPS = {
         "latest_financial_population_unverified",
         "financial_first_disclosure_revision_unverified",
         "latest_financial_revision_conflict",
+        "financial_rows_skipped",
     ),
     CompanySyncFamily.PLEDGE: ("pledge_total_share_denominator_unverified", "pledge_population_coverage_unverified"),
     CompanySyncFamily.UNLOCK: ("unlock_total_share_denominator_unverified", "unlock_population_coverage_unverified"),
@@ -311,6 +312,7 @@ class CompanyLatestSnapshot:
     announcement_complete: bool
     ready: bool
     financial_conflict_stocks: int = 0
+    financial_skipped_rows: int = 0
 
 
 @dataclass(frozen=True,slots=True)
@@ -373,7 +375,8 @@ class CompanySyncRoundResult:
                 return "latest_requested_cutoff_pending"
             if latest.financial_observed_stocks != latest.financial_published_stocks + latest.financial_conflict_stocks:
                 return "latest_financial_publication_pending"
-            if latest.announcement_complete and not latest.ready and not (latest.financial_conflict_stocks and self.inputs_settled):
+            partial_financial = latest.financial_conflict_stocks or latest.financial_skipped_rows
+            if latest.announcement_complete and not latest.ready and not (partial_financial and self.inputs_settled):
                 return "latest_current_inputs_pending"
             if not latest.announcement_complete:
                 original_missing = any(

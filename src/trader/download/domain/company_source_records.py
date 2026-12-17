@@ -135,6 +135,24 @@ class CompanyFinancialScoringObservation:
 
 
 @dataclass(frozen=True, slots=True)
+class CompanyFinancialRowFailure:
+    """One identifiable report rejected independently of the page order."""
+
+    code: str
+    report_date: date
+    position: int
+    reason: str
+    field: str
+
+    def __post_init__(self) -> None:
+        EvidenceMarket(self.code)
+        if (not self.code.isascii() or type(self.position) is not int or not 1 <= self.position <= 500
+            or not re.fullmatch(r"[a-z][a-z0-9_]{1,79}", self.reason)
+            or not re.fullmatch(r"[A-Za-z0-9_.]{1,80}", self.field)):
+            raise ValueError("company_financial_row_failure_invalid")
+
+
+@dataclass(frozen=True, slots=True)
 class CompanyFinancialSourcePage:
     page: int
     pages: int
@@ -144,6 +162,7 @@ class CompanyFinancialSourcePage:
     response_hash: str
     first_order_key: tuple[date, str] | None = None
     last_order_key: tuple[date, str] | None = None
+    failures: tuple[CompanyFinancialRowFailure, ...] = ()
 
     def __post_init__(self) -> None:
         if (
@@ -153,10 +172,13 @@ class CompanyFinancialSourcePage:
             or self.total == 0 and self.pages != 1
             or self.total > 0 and self.pages > self.total
             or self.pages == 1 and self.raw_count != self.total
-            or len(self.observations) > self.raw_count
+            or len(self.observations) + len(self.failures) > self.raw_count
+            or any(item.position > self.raw_count for item in self.failures)
+            or len({item.position for item in self.failures}) != len(self.failures)
+            or len({(row.code, row.report_date) for row in self.failures}
+                   | {item.business_key for item in self.observations}) != len(self.observations) + len(self.failures)
             or self.total > 0 and self.raw_count == 0
             or re.fullmatch(r"[0-9a-f]{64}", self.response_hash) is None
-            or len({item.business_key for item in self.observations}) != len(self.observations)
             or (self.first_order_key is None) != (self.last_order_key is None)
             or self.raw_count == 0 and self.first_order_key is not None
         ):
@@ -198,6 +220,7 @@ class CompanyFinancialBatchCoverage:
     supplier_updates_earlier: int
     supplier_updates_missing: int
     market_prefix: CompanyFinancialMarketPrefix | None = None
+    skipped_rows: int = 0
 
     @property
     def pages_complete(self) -> bool:
@@ -257,6 +280,7 @@ __all__ = [
     "CompanyFinancialSourceRecordHash",
     "CompanyFinancialSourceObservation",
     "CompanyFinancialScoringObservation",
+    "CompanyFinancialRowFailure",
     "CompanyFinancialSourcePage",
     "CompanyFinancialOrderIncreases",
     "CompanyFinancialBatchCoverage",

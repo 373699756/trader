@@ -114,7 +114,7 @@ def test_shifted_window_keeps_partial_edges_and_rechecks_the_whole_prior_intrada
     assert old_day not in material.pending_partitions(next_history)
 
 
-@pytest.mark.parametrize("pending", ("none", "local", "unknown"))
+@pytest.mark.parametrize("pending", ("none", "local", "unknown", "missing_financial_receipt"))
 def test_backfill_handoff_installs_one_new_scope_without_acknowledging_old_requests(tmp_path, pending):
     runtime, _, _, _ = BuildCompanyRuntime(tmp_path)
     runtime.initialize(SYNC_SCOPE.codes, SYNC_SCOPE.cutoff)
@@ -129,15 +129,20 @@ def test_backfill_handoff_installs_one_new_scope_without_acknowledging_old_reque
     if pending == "unknown":
         journal.start(old, CompanySyncFamily.ANNOUNCEMENTS, CompanySyncPhaseState(CanonicalDigest("unknown"), True))
         journal.authorize_request(HttpRequest("POST", "https://www.cninfo.com.cn/new/hisAnnouncement/query", 1))
+    elif pending == "missing_financial_receipt":
+        journal.start(old, CompanySyncFamily.FINANCIAL, CompanySyncPhaseState(CanonicalDigest("rejected"), True))
+        journal.finish(old, CompanySyncFamily.FINANCIAL, CompanySyncStepResult(
+            False, False, failure="company_financial_source_time_invalid", gaps=("supplier_input_rejected",),
+        ))
     elif pending == "local":
         journal.start(old, CompanySyncFamily.FIELDS, CompanySyncPhaseState(CanonicalDigest("local"), False))
-    assert journal.can_handoff_backfill(old, new_scope.cutoff) == (pending != "unknown")
+    assert journal.can_handoff_backfill(old, new_scope.cutoff) == (pending in {"none", "local"})
     if pending != "none":
         with pytest.raises(ValueError, match="handoff_changed"):
             journal.begin(new_scope, plans, max_source_calls=None, after_backfill=old)
         assert journal.unfinished_round().round_id == old
         assert journal.source_calls(old) == int(pending == "unknown")
-        if pending == "unknown":
+        if pending != "local":
             return
         journal.finish(old, CompanySyncFamily.FIELDS, CompanySyncStepResult(True, False))
     new = journal.begin(new_scope, plans, max_source_calls=None, after_backfill=old)

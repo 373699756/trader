@@ -152,7 +152,7 @@ def ReadRoundCompanyFinancialBatch(
     observed, matched, complete, profit_pair, same_day, later, earlier, missing_update, *counts = connection.run(
         f"""WITH latest AS (
             SELECT code, MAX(report_date) AS report_date FROM company_round_member
-            WHERE scope=? AND record_hash IS NOT NULL GROUP BY code
+            WHERE scope=? GROUP BY code
         )
         SELECT COUNT(*), COUNT(o.code),
             COUNT(CASE WHEN {all_present} THEN 1 END),
@@ -163,7 +163,8 @@ def ReadRoundCompanyFinancialBatch(
             COUNT(CASE WHEN o.updated_at IS NULL THEN 1 END),
             {present}
         FROM latest l JOIN company_round_member m ON m.scope=? AND m.code=l.code AND m.report_date=l.report_date
-        LEFT JOIN company_financial_observation o ON o.code=m.code AND o.report_date=m.report_date AND o.record_hash=m.record_hash""",
+        LEFT JOIN company_financial_observation o ON o.code=m.code AND o.report_date=m.report_date AND o.record_hash=m.record_hash
+        WHERE m.record_hash IS NOT NULL""",
         (scope, scope),
     ).require_one()
     if observed != matched or observed > population or observed > raw_rows:
@@ -171,6 +172,9 @@ def ReadRoundCompanyFinancialBatch(
 
     return CompanyFinancialBatchCoverage(
         population=population,
+        skipped_rows=connection.run(
+            "SELECT COUNT(*) FROM company_source_task WHERE scope=? AND family='financial_row_failure'", (scope,),
+        ).require_one()[0],
         market_prefix=(CompanyFinancialMarketPrefix(series.market_read_pages, series.market_declared_pages,
             series.market_read_rows, series.market_declared_rows, len(series.exact_codes)) if series is not None else None),
         accepted_pages=accepted,

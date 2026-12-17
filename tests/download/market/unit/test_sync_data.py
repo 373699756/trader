@@ -83,6 +83,22 @@ def test_latest_fields_completion_reports_source_nulls_separately_from_history()
     assert projected["latest"]["ready"] and not projected["business_complete"]
 
 
+def test_skipped_financial_rows_report_partial_success_without_hiding_missing_receipts():
+    families = (
+        CompanySyncFamilyFixture(CompanySyncFamily.FINANCIAL, gaps=("financial_rows_skipped",)),
+        *(CompanySyncFamilyFixture(family) for family in COMPANY_SYNC_FAMILIES if family != CompanySyncFamily.FINANCIAL),
+    )
+    latest = CompanyLatestSnapshot(_NOW, 1, 1, 0, None, None, True, False, financial_skipped_rows=2)
+    company = replace(CompanySyncRoundFixture(_NOW, families=families), latest=latest, inputs_settled=True)
+    result = SyncData(lambda: PreparedFixture(_NOW), lambda _: _history(), lambda _: company, lambda: False).execute("company")
+    assert result.exit_code == 0 and company.partial_evidence and not company.business_complete
+    summary = FormatCompanySyncSummary(result, "完成")
+    assert "跳过异常财务行 2 条" in summary and "financial_row_failure" in summary
+    assert ProjectSyncResult(result)["tasks"][0]["latest"]["financial_skipped_rows"] == 2
+    assert replace(company, latest=replace(latest, financial_published_stocks=0)).needs_retry
+    assert replace(company, inputs_settled=False).needs_retry
+
+
 def test_receipted_conflict_finishes_as_partial_without_claiming_readable_data():
     families = (
         CompanySyncFamilyFixture(CompanySyncFamily.FINANCIAL, gaps=("latest_financial_revision_conflict",)),
