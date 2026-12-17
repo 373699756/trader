@@ -1,6 +1,7 @@
 """One relational codec for source financial identities in collection and publication."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date, datetime
 from sqlite3 import Row
 from zoneinfo import ZoneInfo
@@ -214,13 +215,19 @@ def ReadCommittedCompanyFinancialReports(
     return tuple(next(iter(reports[key])) for key in sorted(reports) if len(reports[key]) == 1)
 
 
-def ReadCompanyFinancialScoringObservations(
+@dataclass(frozen=True, slots=True)
+class CompanyFinancialScoringSelection:
+    readable: tuple[CompanyFinancialScoringObservation, ...]
+    conflicting_records: frozenset[tuple[str, str]]
+
+
+def ReadCompanyFinancialScoringSelection(
     connection: SQLiteConnection,
     codes: Sequence[str],
     cutoff: datetime,
     extraction_hash: bytes,
-) -> tuple[CompanyFinancialScoringObservation, ...]:
-    """Read the latest visible report per issuer without resolving supplier conflicts."""
+) -> CompanyFinancialScoringSelection:
+    """Separate readable reports from receipted conflicts in the latest visible period."""
     available = EncodeCompanyTime(cutoff)
     cutoff_day = cutoff.astimezone(ZoneInfo("Asia/Shanghai")).date()
     selections: dict[str, dict[str, CompanyFinancialScoringObservation]] = {}
@@ -241,7 +248,10 @@ def ReadCompanyFinancialScoringObservations(
             if reports and next(iter(reports.values())).observation.financial.report_date != report.report_date:
                 continue
             reports.setdefault(observation.record_hash, CompanyFinancialScoringObservation(observation, RequireCompanyTime(row[17])))
-    return tuple(next(iter(reports.values())) for reports in selections.values() if len(reports) == 1)
+    return CompanyFinancialScoringSelection(
+        tuple(next(iter(reports.values())) for reports in selections.values() if len(reports) == 1),
+        frozenset((code, digest) for code, reports in selections.items() if len(reports) > 1 for digest in reports),
+    )
 
 
 def HasVisibleCompanyFinancialScoringReceipt(
@@ -320,6 +330,6 @@ __all__ = [
     "COMPANY_FINANCIAL_SCORING_POLICY_PREFIX", "CompanyFinancialScoringSourceKey",
     "COMPANY_FINANCIAL_OBSERVATIONS_SCHEMA", "WriteCompanyFinancialObservations", "ReadCompanyFinancialObservation", "ReadCompanyFinancialObservations",
     "ReadRoundCompanyFinancialObservations", "ReadRoundLatestCompanyFinancialObservations", "ReadRoundCompanyFinancialBatch",
-    "ReadCommittedCompanyFinancialReports", "ReadCompanyFinancialScoringObservations", "ReadCompanyFinancialScoringScopeObservations",
+    "ReadCommittedCompanyFinancialReports", "ReadCompanyFinancialScoringSelection", "ReadCompanyFinancialScoringScopeObservations",
     "CountCompanyFinancialScoringObservations", "HasVisibleCompanyFinancialScoringReceipt",
 ]

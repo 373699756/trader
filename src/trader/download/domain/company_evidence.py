@@ -415,6 +415,7 @@ class CompanyDocument:
 class DocumentRetry:
     failure: str
     retry_after: datetime
+    ocr_policy: str
 
 
 @dataclass(frozen=True)
@@ -469,6 +470,11 @@ class CompanyDocumentPolicies:
 
     def for_route(self, route: DocumentRoute) -> str:
         return {"standard": self.standard, "ocr": self.ocr, "limits": self.limits}[route]
+
+    @property
+    def ocr_retry(self) -> str:
+        """Bind local failure attempts without changing the frozen source plan or valid outputs."""
+        return f"{self.ocr}:sparse=psm11_sauvola_rotate:layout=4/3"
 
 
 @dataclass(frozen=True)

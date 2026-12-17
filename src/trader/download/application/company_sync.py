@@ -259,7 +259,8 @@ def RunCompanySyncRound(
                         with activity(family) if activity is not None else nullcontext():
                             result=_invoke_step(producer,scope,budget,monotonic,cancel_requested,
                                 transient_retry_seconds=transient_retry_seconds)
-                            if IsRetryableCompanySourceFailure(result.failure) and journal.outstanding_has_unobserved_request(round_id,family):
+                            skipped_body = result.failure is not None and "latest_announcement_original_unverified" in result.gaps
+                            if (IsRetryableCompanySourceFailure(result.failure) or skipped_body) and journal.outstanding_has_unobserved_request(round_id,family):
                                 result = CompanySyncStepResult(False, False, gaps=("source_attempt_unconfirmed",), failure="source_attempt_unconfirmed")
                     except CompanySyncInterrupted:
                         item.result=_interrupted_family(item.result,producer.plan,state.source_required)

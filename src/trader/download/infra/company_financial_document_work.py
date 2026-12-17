@@ -96,6 +96,7 @@ class CompanyFinancialDocumentWork:
         *,
         has_receipt: Callable[[Disclosure, bytes], bool] | None = None,
         unused_targets: Callable[[tuple[CompanyFinancialSourceObservation, ...]], frozenset[str]] | None = None,
+        skip_failed_bodies: bool = False,
     ) -> Disclosure | CompanyFinancialDirectoryLookup | None:
         if self._settled:
             return None
@@ -179,7 +180,8 @@ class CompanyFinancialDocumentWork:
             if not row["body_checked"]:
                 if can_process(item):
                     return item
-                self._blocked = True
+                if not skip_failed_bodies:
+                    self._blocked = True
                 self.unavailable = True
                 pending_body = True
             elif not row["body_retained"]:

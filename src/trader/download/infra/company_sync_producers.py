@@ -15,7 +15,7 @@ from trader.download.application.company_source_ports import (
 from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview, CompanyDocumentRiskRelevant
 from trader.download.domain.company_document_demand import IsCompanyResearchNotice
 from trader.download.domain.company_evidence import (
-    COMPANY_DOCUMENT_OCR_REQUIRED, CompanyDocumentExtraction, DocumentRoute,
+    COMPANY_DOCUMENT_OCR_REQUIRED, CompanyDocumentExtraction, DocumentRetry, DocumentRoute,
     CompanyInputValidationFailure, CompanyDocumentFailure, CompanyDocumentPolicies, CompanySourceFailure, IsTransientCompanyDocumentFailure,
     CompanySyncConfiguration, CompanyDocumentRouteForFailure, Disclosure, DisclosurePartition, EvidenceMarket, StructuredCompanyQuery,
 )
@@ -159,6 +159,7 @@ class CompanyAnnouncementProducer:
         self._latest_windows: tuple[DisclosurePartition, ...] = ()
         self._latest_coverage_recorded = False
         self._unread_latest_document = False
+        self._skipped_document = False
         markets = tuple(sorted({EvidenceMarket(code) for code in scope.codes}))
         self._partitions = tuple(DisclosurePartition(market, start, end)
             for start, end in ((scope.cutoff.date(), scope.cutoff.date()),
@@ -200,7 +201,8 @@ class CompanyAnnouncementProducer:
                     self._material.recheck_prior_intraday((window.market,), window.end, since=window.start)
 
     def latest_inputs_complete(self, scope: CompanySyncRoundScope) -> bool:
-        return self.latest_inputs_settled(scope) and not self._unread_latest_document and not self._missing_financial()
+        return (self.latest_inputs_settled(scope) and not self._unread_latest_document
+                and not self._skipped_document and not self._missing_financial())
 
     def _missing_financial(self) -> bool:
         return self._financial_documents is not None and self._financial_documents.unavailable
@@ -226,20 +228,22 @@ class CompanyAnnouncementProducer:
         if self._unread_latest_document or (self._financial_documents is not None and self._financial_documents.blocked):
             return None
         gaps = []
+        if self._skipped_document:
+            gaps.append("latest_announcement_original_unverified")
         if self._missing_financial():
             gaps.append("financial_original_unverified")
-            if self._latest_only:
+            if self._latest_only and not self._skipped_document:
                 gaps.append("latest_announcement_original_unverified")
         if self._research_deferred:
             gaps.append("research_material_deferred")
         return tuple(gaps)
 
-    def latest_inputs_settled(self, scope: CompanySyncRoundScope) -> bool:
-        """A later cutoff may proceed when only a recorded unavailable original remains."""
+    def latest_inputs_settled(self, scope: CompanySyncRoundScope, *, handoff: bool = False) -> bool:
+        """Only a successor can take over ordinary body retries from a closed directory."""
         if not self._latest_only or not self._initialized(scope):
             return False
         self.freeze_latest_window(scope)
-        if self._work(scope) is not None or self._next_retry is not None:
+        if self._work(scope, handoff=handoff) is not None or self._next_retry is not None:
             return False
         with self._session(self._material.path) as connection, SQLiteTransaction(connection):
             for window in self._latest_windows:
@@ -264,6 +268,28 @@ class CompanyAnnouncementProducer:
         if (directory or IsTransientCompanyDocumentFailure(failure)) and failure != "access_denied":
             self._next_retry = min(self._next_retry or retry_at, retry_at)
         return True
+
+    def _body_pending(
+        self, scope: CompanySyncRoundScope, item: Disclosure, retry: DocumentRetry, *, required: bool = False,
+    ) -> bool:
+        """Keep an unavailable original visible without making other issuers wait for its cooldown."""
+        assert self._policies is not None and self._wall_clock is not None
+        if retry.failure == COMPANY_DOCUMENT_OCR_REQUIRED:
+            return False
+        if retry.failure.startswith("disclosure_document_ocr_") and retry.ocr_policy != self._policies.ocr_retry:
+            return False
+        skip = self._latest_only and not required and _can_skip_body(retry.failure)
+        pending = retry.failure == "disclosure_document_ocr_timeout_exhausted"
+        if not pending:
+            pending = retry.retry_after > self._wall_clock() if skip else self._cooling(retry.failure, retry.retry_after)
+        if not required and not pending and (skip or retry.failure == "access_denied" or not IsTransientCompanyDocumentFailure(retry.failure)):
+            pending = self._inputs.task_done(scope.identity, "new_announcement_document", CanonicalDigest((item, self._policies)))
+        if pending:
+            if skip:
+                self._skipped_document = True
+            else:
+                self._unread_latest_document = True
+        return pending
 
     def _partition(self, scope: CompanySyncRoundScope) -> DisclosurePartition | None:
         windows = self._latest_windows if self._latest_only else self._partitions
@@ -366,8 +392,7 @@ class CompanyAnnouncementProducer:
                     continue
                 item = DecodeCompanyDisclosure(row)
                 retry = self._material.document_retry(item, self._policies.standard)
-                if retry is not None and retry.failure != COMPANY_DOCUMENT_OCR_REQUIRED and self._cooling(retry.failure, retry.retry_after):
-                    self._unread_latest_document = True
+                if retry is not None and self._body_pending(scope, item, retry, required=True):
                     continue
                 required = _RequiredDocument(
                     item, dependency.body_hash, row["payload_hash"],
@@ -381,9 +406,12 @@ class CompanyAnnouncementProducer:
                         deferred = required
         return deferred
 
-    def _work(self, scope: CompanySyncRoundScope) -> _RequiredDocument | _NewDocument | DisclosurePartition | CompanyFinancialDirectoryLookup | None:
+    def _work(
+        self, scope: CompanySyncRoundScope, *, handoff: bool = False,
+    ) -> _RequiredDocument | _NewDocument | DisclosurePartition | CompanyFinancialDirectoryLookup | None:
         self._next_retry = None
         self._unread_latest_document = False
+        self._skipped_document = False
         self._research_deferred = False
         self.freeze_latest_window(scope)
         required = self._document(scope)
@@ -393,7 +421,8 @@ class CompanyAnnouncementProducer:
         turn = self._inputs.announcement_turn(scope.identity, CanonicalDigest(partition)) if partition is not None else "risk"
         if turn == "directory":
             return partition
-        fresh = self._new_document(scope, priority_only=partition is not None or required is not None, prefer_unlock=turn == "unlock")
+        fresh = self._new_document(scope, priority_only=partition is not None or required is not None,
+            prefer_unlock=turn == "unlock", handoff=handoff)
         if fresh is not None and turn == "risk" and _risk_priority(fresh.title):
             return _NewDocument(fresh, partition)
         financial = self._financial_material(scope)
@@ -414,14 +443,7 @@ class CompanyAnnouncementProducer:
         policies = self._policies
         def can_process(item: Disclosure) -> bool:
             retry = self._material.document_retry(item, policies.standard)
-            if retry is None or retry.failure == COMPANY_DOCUMENT_OCR_REQUIRED:
-                return True
-            if (self._cooling(retry.failure, retry.retry_after)
-                or (retry.failure == "access_denied" or not IsTransientCompanyDocumentFailure(retry.failure))
-                and self._inputs.task_done(scope.identity, "new_announcement_document", CanonicalDigest((item, policies)))):
-                self._unread_latest_document = True
-                return False
-            return True
+            return retry is None or not self._body_pending(scope, item, retry)
         with self._session(self._material.path) as connection, SQLiteTransaction(connection), ExitStack() as sessions:
             formal: SQLiteConnection | None = None
 
@@ -449,6 +471,7 @@ class CompanyAnnouncementProducer:
 
             return self._financial_documents.next_material(
                 connection, can_process, has_receipt=has_receipt, unused_targets=unused_targets,
+                skip_failed_bodies=self._latest_only,
             )
 
     def state(self, scope: CompanySyncRoundScope) -> CompanySyncPhaseState:
@@ -727,7 +750,7 @@ class CompanyAnnouncementProducer:
                 if self._financial_documents is not None and self._financial_documents.unavailable else ())
             if self._latest_only:
                 # The annual cursor can still have work once today's inputs are exhausted.
-                gap = "latest_announcement_original_unverified" if self._unread_latest_document or financial_gaps else "announcement_required_material_not_fully_verified"
+                gap = "latest_announcement_original_unverified" if self._unread_latest_document or self._skipped_document or financial_gaps else "announcement_required_material_not_fully_verified"
                 return CompanySyncStepResult(False, True, deferred=True, gaps=(gap, *financial_gaps))
             return CompanySyncStepResult(True, False, pending_count=None,
                 gaps=("announcement_required_material_not_fully_verified", *financial_gaps))
@@ -749,7 +772,9 @@ class CompanyAnnouncementProducer:
             CanonicalDigest((_required_identity(document), extraction.payload_hash.hex())))
         return None
 
-    def _new_document(self, scope: CompanySyncRoundScope, *, priority_only: bool, prefer_unlock: bool) -> Disclosure | None:
+    def _new_document(
+        self, scope: CompanySyncRoundScope, *, priority_only: bool, prefer_unlock: bool, handoff: bool = False,
+    ) -> Disclosure | None:
         if self._configuration is None or self._policies is None or self._wall_clock is None:
             return None
         if self._wall_clock().utcoffset() is None:
@@ -774,7 +799,7 @@ class CompanyAnnouncementProducer:
                          if self._latest_only else "")
             bounds = (min(starts.values()),) if self._latest_only else ()
             # Visit required bodies first, avoiding a date scan of every announcement.
-            rows = connection.run(f"""SELECT d.*,c.code,retry.failure AS retry_failure,retry.retry_at,{projection} AS revised
+            rows = connection.run(f"""SELECT d.*,c.code,retry.failure AS retry_failure,retry.retry_at,retry.ocr_policy_id,{projection} AS revised
                 FROM company_document_requirements required
                 CROSS JOIN disclosures d ON d.id=required.disclosure_id
                 CROSS JOIN disclosure_codes c ON c.disclosure_id=d.id
@@ -827,11 +852,12 @@ class CompanyAnnouncementProducer:
                 item = DecodeCompanyDisclosure(row)
                 failure = row["retry_failure"]
                 if failure and failure != COMPANY_DOCUMENT_OCR_REQUIRED:
-                    if self._cooling(failure, datetime.fromisoformat(row["retry_at"])) or (
-                        (failure == "access_denied" or not IsTransientCompanyDocumentFailure(failure))
-                        and self._inputs.task_done(scope.identity, "new_announcement_document", CanonicalDigest((item, self._policies)))
-                    ):
-                        self._unread_latest_document = True
+                    # These retries belong to the disclosure revision, not the old round.
+                    # Recheck new directory pages first, then apply the saved cooldown.
+                    if self._latest_only and (handoff or priority_only) and _can_skip_body(failure):
+                        continue
+                    retry = DocumentRetry(failure, datetime.fromisoformat(row["retry_at"]), row["ocr_policy_id"])
+                    if self._body_pending(scope, item, retry):
                         continue
                 if is_unlock or is_risk:
                     if is_unlock == prefer_unlock:
@@ -903,11 +929,13 @@ class CompanyAnnouncementProducer:
             if isinstance(work, _RequiredDocument):
                 return self._document_failure(item, operation, failure, called, "required_original_recovery_failed")
             code = CompanyFailureCode(failure)
-            if code == "access_denied" or not IsTransientCompanyDocumentFailure(code):
+            skip = self._latest_only and _can_skip_body(code)
+            if skip or code == "access_denied" or not IsTransientCompanyDocumentFailure(code):
                 key = CanonicalDigest((item, self._policies))
                 if not self._inputs.task_done(scope.identity, "new_announcement_document", key):
                     self._inputs.complete_task(scope.identity, "new_announcement_document", key, 0, CanonicalDigest(code))
-            return self._document_failure(item, operation, failure, called, "announcement_document_failed")
+            gap = "latest_announcement_original_unverified" if skip else "announcement_document_failed"
+            return self._document_failure(item, operation, failure, called, gap)
         except CompanyRawCapacityError as exc:
             self._emit_download(CompanyDownloadIssue(
                 operation, "company_raw_capacity_unavailable", material_accepted=False, action="stop", capacity=exc.snapshot,
@@ -926,6 +954,8 @@ class CompanyAnnouncementProducer:
     ) -> CompanySyncStepResult:
         assert self._configuration is not None and self._policies is not None and self._wall_clock is not None
         code = CompanyFailureCode(exc)
+        if code == "disclosure_document_ocr_timeout" and self._material.document_ocr_timeouts(item, self._policies.ocr_retry):
+            code = "disclosure_document_ocr_timeout_exhausted"
         transient = IsTransientCompanyDocumentFailure(code) and code != "access_denied"
         delay = self._configuration.document_transient_retry_seconds if transient else self._configuration.document_failure_retry_seconds
         attempted_at = self._wall_clock()
@@ -934,8 +964,13 @@ class CompanyAnnouncementProducer:
         retry_at = attempted_at + timedelta(seconds=delay)
         self._material.document_failure(item, self._policies.standard, code, attempted_at, retry_at,
             payload_hash=exc.payload_hash if isinstance(exc, CompanyDocumentFailure) else None,
-            diagnostic=exc.diagnostic if isinstance(exc, CompanyDocumentFailure) else None)
-        self._emit_download(CompanyDownloadIssue(operation, code, material_accepted=False, action="defer", retry_at=retry_at))
+            diagnostic=exc.diagnostic if isinstance(exc, CompanyDocumentFailure) else None, ocr_policy=self._policies.ocr_retry)
+        if gap == "latest_announcement_original_unverified":
+            self._emit_download(CompanyDownloadIssue(operation, code, material_accepted=False, action="skip"))
+        elif code == "disclosure_document_ocr_timeout_exhausted":
+            self._emit_download(CompanyDownloadIssue(operation, code, material_accepted=False, action="stop"))
+        else:
+            self._emit_download(CompanyDownloadIssue(operation, code, material_accepted=False, action="defer", retry_at=retry_at))
         return CompanySyncStepResult(False, True, source_calls=int(called), gaps=(gap,), failure=code)
 
     def _download_document(
@@ -953,6 +988,17 @@ class CompanyAnnouncementProducer:
 
 
 __all__ = ["CompanyRatioProducer", "CompanyAnnouncementProducer"]
+
+
+def _can_skip_body(code: str) -> bool:
+    """Only observed supplier failures or exhausted document extraction can be skipped."""
+    if code == COMPANY_DOCUMENT_OCR_REQUIRED:
+        return False
+    return (CompanyDocumentRouteForFailure(code) != "standard" or code.startswith("http_") or code in {
+        "timeout", "access_denied", "rate_limited", "disclosure_document_encoding_unsupported",
+        "disclosure_document_encrypted", "disclosure_document_parse_timeout",
+        "disclosure_document_response_invalid", "disclosure_document_unavailable",
+    })
 
 
 def _supplemental_unlock(title: str) -> bool:

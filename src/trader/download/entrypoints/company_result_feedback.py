@@ -72,6 +72,7 @@ _REASONS = {
 }
 _ROUND_REASON_EXPLANATIONS = {
     "financial_first_disclosure_revision_unverified": "财报首次披露时间与后续修订链待核",
+    "latest_financial_revision_conflict": "最新财报同一报告期有多个来源版本，冲突数据未用于 D25 评分",
     "latest_financial_population_unverified": "各股最新财报的全量覆盖待核",
     "pledge_population_coverage_unverified": "质押快照是否覆盖全部合格股票待核",
     "pledge_total_share_denominator_unverified": "质押比例的总股本分母待核",
@@ -239,6 +240,8 @@ def FormatCompanySyncSummary(result: SyncResult, state: ProgressState) -> str:
         lines = [heading, f"最新字段检查截止 {company.scope.cutoff.isoformat(timespec='seconds')}。",
                  f"取得最新来源报告 {latest.financial_observed_stocks:,}/{population:,} 股，"
                  f"D25正式可读 {latest.financial_published_stocks:,} 股，来源空值 {latest.financial_missing_values:,} 项。"]
+        if latest.financial_conflict_stocks:
+            lines.append(f"同报告期来源版本冲突 {latest.financial_conflict_stocks:,} 股，回执已核对，保留待核。")
         for label, batch in (("质押", latest.pledge), ("解禁", latest.unlock)):
             if batch is not None:
                 lines.append(f"{label}来源已接纳 {batch.accepted_pages}/{batch.expected_pages} 页，"

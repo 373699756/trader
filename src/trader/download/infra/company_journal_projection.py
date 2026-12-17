@@ -106,6 +106,9 @@ class _FamilySteps:
             if self.refresh:
                 continue
             if family is CompanySyncFamily.ANNOUNCEMENTS:
+                if failure and can_continue and "latest_announcement_original_unverified" in gaps:
+                    # The step keeps its exact failure. Final inventory reports any still missing originals.
+                    continue
                 for gap in gaps:
                     if gap.startswith(_RECOVERY_PREFIXES):
                         original = int(gap.split(":", 1)[1])

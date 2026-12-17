@@ -31,6 +31,7 @@ _EVIDENCE_GAPS = {
     CompanySyncFamily.FINANCIAL: (
         "latest_financial_population_unverified",
         "financial_first_disclosure_revision_unverified",
+        "latest_financial_revision_conflict",
     ),
     CompanySyncFamily.PLEDGE: ("pledge_total_share_denominator_unverified", "pledge_population_coverage_unverified"),
     CompanySyncFamily.UNLOCK: ("unlock_total_share_denominator_unverified", "unlock_population_coverage_unverified"),
@@ -152,7 +153,7 @@ class CompanyDownloadIssue:
     operation: CompanyDownloadOperation
     code: str
     material_accepted: bool
-    action: Literal["split", "retry", "defer", "stop"]
+    action: Literal["split", "retry", "defer", "skip", "stop"]
     retry_at: datetime | None = None
     capacity: CompanyRawCapacitySnapshot | None = None
 
@@ -309,6 +310,7 @@ class CompanyLatestSnapshot:
     unlock: CompanyStructuredDownloadProgress | None
     announcement_complete: bool
     ready: bool
+    financial_conflict_stocks: int = 0
 
 
 @dataclass(frozen=True,slots=True)
@@ -369,9 +371,9 @@ class CompanySyncRoundResult:
         if latest is not None:
             if self.scope.cutoff != latest.requested_cutoff:
                 return "latest_requested_cutoff_pending"
-            if latest.financial_observed_stocks != latest.financial_published_stocks:
+            if latest.financial_observed_stocks != latest.financial_published_stocks + latest.financial_conflict_stocks:
                 return "latest_financial_publication_pending"
-            if latest.announcement_complete and not latest.ready:
+            if latest.announcement_complete and not latest.ready and not (latest.financial_conflict_stocks and self.inputs_settled):
                 return "latest_current_inputs_pending"
             if not latest.announcement_complete:
                 original_missing = any(

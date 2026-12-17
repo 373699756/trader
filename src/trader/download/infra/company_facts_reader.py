@@ -21,7 +21,7 @@ from trader.download.domain.company_source_records import CompanyFinancialField,
 from trader.download.infra.company_document_link_rows import ReadCompanyDocumentLinks
 from trader.download.infra.company_financial_observations import (
     CountCompanyFinancialScoringObservations,
-    ReadCompanyFinancialScoringObservations,
+    ReadCompanyFinancialScoringSelection,
 )
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
 from trader.download.infra.company_evidence_adoption import ProjectCompanyEvidenceAdoptions
@@ -144,9 +144,9 @@ class SQLiteCompanyEvidenceReader:
                 observations: list[CompanyFinancialScoringObservation] = []
                 for offset in range(0, len(requested), 512):
                     check_cancelled()
-                    observations.extend(ReadCompanyFinancialScoringObservations(
+                    observations.extend(ReadCompanyFinancialScoringSelection(
                         connection, requested[offset : offset + 512], as_of, self._extraction_hash,
-                    ))
+                    ).readable)
                 check_cancelled()
                 return tuple(observations)
         except sqlite3.Error as exc:

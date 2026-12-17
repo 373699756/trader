@@ -860,11 +860,11 @@ class SQLiteCompanyMaterialIndex:
     def document_retry(self, item: Disclosure, policy: str) -> DocumentRetry | None:
         with self._connect() as connection:
             row = connection.run(
-                "SELECT r.failure,r.retry_at FROM document_retries r JOIN disclosures d ON d.id=r.disclosure_id "
+                "SELECT r.failure,r.retry_at,r.ocr_policy_id FROM document_retries r JOIN disclosures d ON d.id=r.disclosure_id "
                 "WHERE d.source=? AND d.source_key=? AND d.record_hash=? AND r.record_hash=d.record_hash AND r.retry_policy_id=?",
                 (item.source, item.identity, item.digest, policy),
             ).fetchone()
-        return DocumentRetry(row[0], datetime.fromisoformat(row[1])) if row else None
+        return DocumentRetry(row[0], datetime.fromisoformat(row[1]), row[2]) if row else None
 
     def document_ocr_timeouts(self, item: Disclosure, policy: str) -> int:
         with self._connect() as connection:

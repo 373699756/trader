@@ -200,7 +200,13 @@ class CompanyOcrEngine:
                         fallback_used = True
                         mode = 1 if self._retry_each_page and self.capability.orientation_available else 3
                         variants: tuple[tuple[int, int, int, int], ...] = ((0, self._dpi, mode, 1),)
-                        if self._retry_each_page:
+                        if self._retry_each_page and page_characters >= 80:
+                            # Dense background patterns can look like hundreds of words in
+                            # single-block mode. Locate separate text regions before enlarging.
+                            variants = tuple((angle, self._dpi, 11, 2) for angle in (0, 90, 270))
+                            layout_dpi = min(300, math.ceil(self._dpi * 4 / 3))
+                            variants += ((0, layout_dpi, mode, 1),)
+                        elif self._retry_each_page:
                             # Give small scanned text a resolution retry before
                             # auto layout can consume the page's remaining time.
                             variants = ((90, self._dpi, 6, 1), (270, self._dpi, 6, 1), (0, self._dpi, mode, 1))
@@ -211,7 +217,7 @@ class CompanyOcrEngine:
                             attempt_deadline = self._retry_deadline(page_deadline, remaining_weight, weight)
                             rotated = root / "oriented.pdf"
                             try:
-                                if self._retry_each_page:
+                                if self._retry_each_page and (position or angle or render_dpi != self._dpi):
                                     diagnostic = CompanyOcrDiagnostic("render", page, int(pages), page_characters, quality, attempt_mode)
                                     writer = PdfWriter()
                                     with pdf.open("rb") as stream:
@@ -283,9 +289,10 @@ class CompanyOcrEngine:
     def _recognize(
         self, image: Path, deadline: float, payload_hash: bytes, mode: int
     ) -> tuple[str, list[float]]:
+        options = ("-c", "thresholding_method=2", "-c", "tessedit_do_invert=0") if mode == 11 else ()
         output = self._run(
             (self.capability.tesseract or "tesseract", str(image), "stdout", "-l", self.capability.languages,
-             "--psm", str(mode), "tsv"),
+             "--psm", str(mode), *options, "tsv"),
             deadline,
             payload_hash,
             "disclosure_document_ocr_unreadable",

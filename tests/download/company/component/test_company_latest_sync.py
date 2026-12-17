@@ -14,7 +14,8 @@ from tests.helpers.download.configuration import CompanySyncConfigurationFixture
 from trader.download.application.company_financial_producer import BuildCompanyFinancialRoundQuery
 from trader.download.domain.company_document_demand import IsCompanyResearchNotice
 from trader.download.domain.company_evidence import (
-    BuildCompanyDocumentPolicies, CompanyRatio, CompanySourceFailure, Disclosure, DisclosurePage, DisclosurePartition,
+    BuildCompanyDocumentPolicies, CompanyDocumentExtraction, CompanyDocumentFailure, CompanyRatio, CompanySourceFailure,
+    Disclosure, DisclosurePage, DisclosurePartition,
     StructuredCompanyPage, StructuredCompanyQuery,
 )
 from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily
@@ -52,6 +53,28 @@ def test_older_supplier_batch_needs_its_own_receipt_and_visible_newer_report(tmp
     assert matched(next_day) == 0 and matched(published) == 1
     assert reader.read(codes)[0].latest_financial == current.financial
     assert not requests
+
+
+def test_latest_conflict_requires_a_visible_receipt_for_this_exact_revision(tmp_path):
+    runtime, reader, _, _ = BuildCompanyRuntime(tmp_path)
+    codes, first = SYNC_SCOPE.codes, SYNC_SCOPE.cutoff
+    runtime.initialize(codes, first)
+    index = runtime.normalized
+    for day in range(3):
+        cutoff = first + timedelta(days=day)
+        query = StructuredCompanyQuery("financial", cutoff.date() - timedelta(days=365), cutoff.date())
+        row = FinancialObservation(at=first - timedelta(days=10), cutoff=cutoff, update_delay=timedelta(days=day))
+        index.accept(query, FinancialPage(row), codes, cutoff)
+        result = CompanySyncRoundFixture(cutoff)
+        runtime._wall_clock = lambda: cutoff
+        before, _ = runtime._input_snapshot(result, result.scope, query, ())
+        assert before.financial_conflict_stocks == before.financial_published_stocks == 0
+        assert index.publish_financial_scoring(query, codes, cutoff, eligible_codes=codes, available_at=cutoff)
+        after, _ = runtime._input_snapshot(result, result.scope, query, ())
+        assert after.financial_observed_stocks == 1
+        assert after.financial_conflict_stocks == int(day > 0)
+        assert after.financial_published_stocks == int(day == 0)
+        assert len(reader.read_financial_scoring_observations(codes, as_of=cutoff)) == int(day == 0)
 
 
 def test_latest_refresh_uses_new_same_day_cutoff_and_keeps_backfill_cursor(tmp_path, monkeypatch):
@@ -103,6 +126,98 @@ def test_latest_refresh_uses_new_same_day_cutoff_and_keeps_backfill_cursor(tmp_p
                            monotonic=lambda: 0, cancel_requested=lambda: False)
         assert resumed == [2] and runtime.material.pending_partitions(window) == ()
         assert fill.inputs_settled and fill.partial_evidence and not fill.needs_retry
+
+
+@pytest.mark.parametrize("elapsed", (timedelta(minutes=1), timedelta(days=1)))
+@pytest.mark.parametrize("failure", ("ocr", "transport", "access_denied", "directory", "integrity"))
+def test_one_body_retry_can_follow_latest_cutoff_but_missing_directory_cannot(tmp_path, monkeypatch, elapsed, failure):
+    runtime, reader, transport, _ = BuildCompanyRuntime(tmp_path)
+    scope = SYNC_SCOPE
+    later = scope.cutoff + elapsed
+    runtime._document_configuration = replace(CompanySyncConfigurationFixture(), document_transient_retry_seconds=900)
+    runtime._document_policies = BuildCompanyDocumentPolicies(runtime._document_configuration, "ocr")
+    old = Disclosure("cninfo", "scan", scope.codes, "关于立案调查的公告", scope.cutoff,
+                     "https://example.test/scan.pdf", "a" * 64)
+    following = replace(old, identity="sibling", url="https://example.test/sibling.pdf", digest="c" * 64)
+    new = replace(old, identity="new", published_at=later, url="https://example.test/new.pdf", digest="b" * 64)
+    source = runtime._official_source
+    fetch = source.fetch
+    attempts = []
+    accepted = []
+    now = scope.cutoff
+
+    def directory(partition, *, order):
+        fetch(partition, order=order)
+        if failure == "directory":
+            raise CompanySourceFailure("http_transport_error")
+        rows = tuple(doc for doc in (old, following, new) if doc.published_at <= now
+                     and partition.start <= doc.published_at.date() <= partition.end)
+        return DisclosurePage(rows, len(rows), False)
+
+    def download(item, *, attempt_limit):
+        assert item == old and attempt_limit == 1
+        attempts.append(now)
+        source.transport.get(item.url, timeout=1)
+        raise CompanySourceFailure("access_denied" if failure == "access_denied" else "http_transport_error")
+
+    def extract(item, *, route):
+        if item.identity == old.identity:
+            if failure == "integrity":
+                attempts.append(now)
+                raise CompanyDocumentFailure("disclosure_document_verification_mismatch")
+            if route == "standard":
+                raise CompanyDocumentFailure("disclosure_document_ocr_required")
+            attempts.append(now)
+            raise CompanyDocumentFailure("disclosure_document_ocr_timeout", payload_hash=b"p" * 32)
+        if item == following:
+            assert attempts == [scope.cutoff]
+        accepted.append(item.identity)
+        return CompanyDocumentExtraction(DISCLOSURE_DETAIL * 3, "text", b"n" * 32, "text")
+
+    def sync():
+        return runtime.run(scope.codes, now, CompanySyncBudget(None, None, None, float("inf")),
+                           monotonic=lambda: 0, cancel_requested=lambda: False, latest_only=True)
+
+    def ready(item):
+        return failure not in {"transport", "access_denied"} or item != old
+
+    runtime._wall_clock = lambda: now
+    monkeypatch.setattr(source, "fetch", directory)
+    monkeypatch.setattr(source, "document_payload_hash", lambda item: b"p" * 32 if ready(item) else None)
+    monkeypatch.setattr(source, "document_ready", ready)
+    monkeypatch.setattr(source, "download_document", download)
+    monkeypatch.setattr(source, "extract_document", extract)
+    with transport:
+        runtime.initialize(scope.codes, now)
+        first = sync()
+        assert attempts == ([] if failure == "directory" else [now])
+        if failure in {"directory", "integrity"}:
+            assert first.needs_retry and not first.inputs_settled
+            if failure == "integrity":
+                return
+        else:
+            assert accepted == ["sibling"]
+            assert first.partial_evidence and first.inputs_settled and not first.needs_retry
+            assert not first.latest.announcement_complete and not first.latest.ready
+            with SQLiteSession(runtime.journal.path) as journal:
+                assert journal.run("SELECT count(*) FROM company_sync_step WHERE round_id=? AND family='announcements' "
+                                   "AND failure IS NOT NULL", (first.round_id,)).require_one()[0] == 1
+        calls = runtime.journal.source_calls(first.round_id)
+        now = later
+        second = sync()
+        if failure == "directory":
+            assert second.round_id == first.round_id and second.needs_retry and not accepted
+            return
+        assert second.scope.cutoff == later and second.round_id != first.round_id
+        assert runtime.journal.source_calls(first.round_id) == calls
+        assert second.latest.pledge.accepted_pages == second.latest.unlock.accepted_pages == 1
+        assert second.partial_evidence and second.inputs_settled and not second.needs_retry
+        assert not second.latest.announcement_complete and not second.latest.ready
+        assert accepted == ["sibling", "new"]
+        assert attempts == ([scope.cutoff] if elapsed < timedelta(minutes=15) else [scope.cutoff, later])
+        assert reader.read(scope.codes)[0].pending_document_count == 1
+        with SQLiteSession(runtime.material.path) as raw:
+            assert dict(raw.run("SELECT source_key,body_checked FROM disclosures")) == {"scan": 0, "sibling": 1, "new": 1}
 
 
 @pytest.mark.parametrize("title", (

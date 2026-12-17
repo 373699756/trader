@@ -829,6 +829,59 @@ def test_raw_quota_rejection_reports_the_reservation_before_network_dispatch(tmp
     assert str(tmp_path) not in line
 
 
+def test_ocr_timeout_budget_survives_restart_and_reopens_only_for_changed_ocr_policy(tmp_path):
+    runtime, _, _, _ = BuildCompanyRuntime(tmp_path)
+    scope = SYNC_SCOPE
+    runtime.initialize(scope.codes, scope.cutoff)
+    item = Disclosure("cninfo", "scan", scope.codes, "关于收到立案告知书的公告", scope.cutoff - timedelta(days=1),
+        "https://example.test/scan.pdf", "a" * 64)
+    runtime.material.register_disclosures((item,))
+    config = CompanySyncConfigurationFixture()
+    policies = BuildCompanyDocumentPolicies(config, "ocr-test")
+    attempts = []
+
+    class Source:
+        def document_payload_hash(self, disclosure):
+            return b"p" * 32
+
+        def document_ready(self, disclosure):
+            return True
+
+        def extract_document(self, disclosure, *, route):
+            if route == "standard":
+                raise CompanyDocumentFailure("disclosure_document_ocr_required")
+            attempts.append(route)
+            if len(attempts) <= 2:
+                raise CompanyDocumentFailure("disclosure_document_ocr_timeout", payload_hash=b"p" * 32)
+            return CompanyDocumentExtraction(_INVESTIGATION, "ocr", b"p" * 32, "verified", 95)
+
+    def producer(now, policy):
+        return CompanyAnnouncementProducer(runtime.inputs, runtime.material, Source(), scope,
+            sqlite_policy=SQLitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash, configuration=config,
+            policies=policy, wall_clock=lambda: now)
+
+    first = producer(scope.cutoff, policies)
+    first.advance(scope, cancel_requested=lambda: False, deadline=100)
+    today = scope.cutoff.date()
+    for window in (DisclosurePartition("sse", today, today),
+                   DisclosurePartition("sse", today - timedelta(days=365), today - timedelta(days=1))):
+        rows = (item,) if window.start <= item.published_at.date() <= window.end else ()
+        runtime.material.commit_page(window, DisclosurePage(rows, len(rows), False), scope.cutoff)
+    assert first.advance(scope, cancel_requested=lambda: False, deadline=100).failure == "disclosure_document_ocr_timeout"
+    assert not producer(scope.cutoff, policies).state(scope).local_input_verified
+    later = scope.cutoff + timedelta(seconds=config.document_transient_retry_seconds)
+    result = producer(later, policies).advance(scope, cancel_requested=lambda: False, deadline=100)
+    assert result.failure == "disclosure_document_ocr_timeout_exhausted"
+    assert runtime.material.document_ocr_timeouts(item, policies.ocr_retry) == 2
+    assert not producer(later + timedelta(days=5), policies).state(scope).local_input_verified
+    assert attempts == ["ocr", "ocr"]
+    changed = producer(later, BuildCompanyDocumentPolicies(config, "different-engine"))
+    assert changed.state(scope).local_input_verified
+    result = changed.advance(scope, cancel_requested=lambda: False, deadline=100)
+    assert result.accepted_inputs == 1 and result.source_calls == 0
+    assert runtime.material.document_retry(item, policies.standard) is None
+
+
 @pytest.mark.parametrize(("failure", "delay"), (
     ("temporary", 900.0), ("repeated", 5.0), ("unavailable", 900.0),
     ("directory_timeout", 900.0), ("directory_599", 5.0),

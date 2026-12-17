@@ -376,6 +376,7 @@ class CompanyRoundProgress:
             "split": "已拆分范围，后续按新范围继续",
             "retry": "保留回执，按原重试条件核对",
             "defer": "已登记暂缓，满足原条件后补取",
+            "skip": "本轮跳过该篇，保留待核记录，继续下一项",
             "stop": "保留断点，检查原因后续传",
         }[issue.action]
         explanation = ExplainCompanyRoundReason(issue.code)

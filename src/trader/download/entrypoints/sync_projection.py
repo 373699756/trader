@@ -97,6 +97,7 @@ def _task(task: SyncTaskResult) -> dict[str, object]:
                 "requested_cutoff": latest.requested_cutoff.isoformat(),
                 "financial_observed_stocks": latest.financial_observed_stocks,
                 "financial_published_stocks": latest.financial_published_stocks,
+                "financial_conflict_stocks": latest.financial_conflict_stocks,
                 "financial_missing_values": latest.financial_missing_values,
                 "announcement_complete": latest.announcement_complete,
                 "pledge_accepted_pages": latest.pledge.accepted_pages if latest.pledge is not None else None,

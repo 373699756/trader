@@ -192,7 +192,8 @@ def test_timeout_records_render_phase_and_page(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("recovered", [True, False])
-def test_resolution_timeout_leaves_budget_for_rotated_pages(monkeypatch, tmp_path, recovered):
+@pytest.mark.parametrize("noisy", [True, False])
+def test_retry_timeout_leaves_budget_for_rotated_pages(monkeypatch, tmp_path, recovered, noisy):
     clock = [0.0]
     attempts = []
     engine = CompanyOcrEngine(
@@ -213,7 +214,7 @@ def test_resolution_timeout_leaves_budget_for_rotated_pages(monkeypatch, tmp_pat
     def recognize(image, deadline, digest, mode):
         attempts.append((mode, deadline))
         if image.read_bytes() == b"original" and mode == 6:
-            return "weak " * 30, [10.0]
+            return "weak " * (30 if noisy else 3), [10.0]
         if len(attempts) == 2 or not recovered:
             clock[0] = deadline
             raise CompanyDocumentFailure("disclosure_document_ocr_timeout", payload_hash=digest)
@@ -222,16 +223,19 @@ def test_resolution_timeout_leaves_budget_for_rotated_pages(monkeypatch, tmp_pat
     monkeypatch.setattr(engine, "_run", run)
     monkeypatch.setattr(engine, "_recognize", recognize)
     payload = _pdf()
+    modes = [6, 11, 11, 11, 1] if noisy else [6, 6, 6, 6, 1]
+    deadlines = [120, 240 / 7, 480 / 7, 720 / 7, 120] if noisy else [120, 60, 80, 100, 120]
     if recovered:
         assert _extract(engine, payload, tmp_path)[1] == 90.0
-        assert attempts == [(6, 120), (6, 60), (6, 80)]
+        modes, deadlines = modes[:3], deadlines[:3]
         assert _extract(engine, payload, tmp_path)[1] == 90.0
         assert len(attempts) == 3, "completed page checkpoints must remain reusable"
     else:
         with pytest.raises(CompanyDocumentFailure, match="disclosure_document_ocr_timeout"):
             _extract(engine, payload, tmp_path)
-        assert attempts == [(6, 120), (6, 60), (6, 80), (6, 100), (1, 120)]
         assert not tuple(tmp_path.rglob("1.json")), "timed out pages must not be checkpointed as completed"
+    assert [mode for mode, _ in attempts] == modes
+    assert [end for _, end in attempts] == pytest.approx(deadlines)
     assert not tuple(tmp_path.rglob("page.png"))
     assert not tuple(tmp_path.rglob("oriented.pdf"))
 

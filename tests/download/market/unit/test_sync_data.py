@@ -83,6 +83,21 @@ def test_latest_fields_completion_reports_source_nulls_separately_from_history()
     assert projected["latest"]["ready"] and not projected["business_complete"]
 
 
+def test_receipted_conflict_finishes_as_partial_without_claiming_readable_data():
+    families = (
+        CompanySyncFamilyFixture(CompanySyncFamily.FINANCIAL, gaps=("latest_financial_revision_conflict",)),
+        *(CompanySyncFamilyFixture(family) for family in COMPANY_SYNC_FAMILIES if family != CompanySyncFamily.FINANCIAL),
+    )
+    latest = CompanyLatestSnapshot(_NOW, 1, 0, 0, None, None, True, False, financial_conflict_stocks=1)
+    company = replace(CompanySyncRoundFixture(_NOW, families=families), latest=latest, inputs_settled=True)
+    result = SyncData(lambda: PreparedFixture(_NOW), lambda _: _history(), lambda _: company, lambda: False).execute("company")
+    assert result.exit_code == 0 and company.partial_evidence and not company.business_complete
+    assert "来源版本冲突 1 股" in FormatCompanySyncSummary(result, "完成")
+    assert ProjectSyncResult(result)["tasks"][0]["latest"]["financial_conflict_stocks"] == 1
+    assert replace(company, inputs_settled=False).needs_retry
+    assert replace(company, latest=replace(latest, financial_observed_stocks=2)).needs_retry
+
+
 @pytest.mark.parametrize("latest", (None, CompanyLatestSnapshot(_NOW, 1, 1, 0, None, None, True, True)))
 def test_qualified_fields_alone_never_certify_inventory_or_publication(latest):
     company = replace(CompanySyncRoundFixture(_NOW), latest=latest, inputs_settled=False)
