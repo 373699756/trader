@@ -542,6 +542,7 @@ def ExecuteResearchEvidence(
         history = StudyHistory(
             command.evidence_dir, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested,
             company_policy=LoadCompanyScoringPolicy(strategy_config_path).events,
+            current_industry_at=ShanghaiClock(_utc_now).now() if command.kind == "models" else None,
         )
         runner = StudyFitRunner(history, budget, monotonic=time.monotonic, cpu_time=time.process_time, kronos=kronos)
         return ExecuteDailyStudy(

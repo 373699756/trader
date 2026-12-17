@@ -20,7 +20,7 @@ from trader.training.application import daily_study
 from trader.training.application.research_commands import DailyStudyCommand
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
 from trader.training.domain.evaluation.history_qualification import HistoryCoverage, HistoryDayQualification
-from trader.training.domain.evaluation.study_inputs import StudyDay, StudyHeatPasses, StudySecurity
+from trader.training.domain.evaluation.study_inputs import StudyDay, StudyHeatPasses, StudyIndustryReceipt, StudySecurity
 from trader.training.domain.evaluation.study_local import ConstrainedLocalWeights, LocalRanks, MeasureLocalSpread
 from trader.training.domain.evaluation.study_run import CalibrationReceipt, StudyRun
 from trader.training.domain.evaluation.study_schedule import RollingStudySplits, StudyCandidate, StudyEvaluationDates
@@ -47,6 +47,7 @@ def _row(day, i=0, board=Board.MAIN, change=8.0):
 
 class _Data:
     calendar = _CALENDAR
+    industry_receipt = None
     snapshot_hash = "d" * 64
     universe_size = 8
     pending_date: date | None = None
@@ -99,6 +100,62 @@ def test_default_cli_uses_only_development_dates_and_emits_no_individual_data(na
         assert not any(item["algorithm"] == "tree_equal" and item["strategy"] == "d25" for item in results)
     elif name == "research-factors":
         assert report["factors"] and not report["results"]
+
+
+def test_window_study_stops_all_registered_trials_before_fit_when_market_states_are_missing(source, capsys):
+    argv = [
+        *_ARGUMENTS, "research-models", "--fit", "--evaluation-days", "365", "--folds", "6",
+        "--confirm-days", "180", "--require-regimes", "--profiles", "v2,v5",
+        "--trials", "lightgbm_recent", "window_750", "window_120",
+    ]
+    source.industry_receipt = StudyIndustryReceipt("c" * 64, "a" * 64, None, 8, 0, None)
+    assert Main(argv) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert source.read == [_CALENDAR[-570:-390]]
+    assert result["development_regimes"] == {
+        "declining": 0, "neutral": 0, "rising": 180, "minimum_days_each": 40,
+        "sufficient": False, "signal_only_no_labels": True,
+    }
+    assert result["confirmation_registration_hash"] is None
+    assert result["qualification"]["totals"]["eligible_label_evidence"] is None
+    assert result["d25_industry_grouping"]["content_hash"] == "a" * 64
+    assert not result["d25_industry_grouping"]["point_in_time"]
+    assert len(result["results"]) == 10
+    assert all(item["unavailable"] == "regime_days_insufficient" and len(item["splits"]) == 6
+               for item in result["results"])
+    source.industry_receipt = replace(source.industry_receipt, content_hash="b" * 64)
+    assert Main(argv) == 1
+    other = json.loads(capsys.readouterr().out)
+    assert other["registration_hash"] != result["registration_hash"]
+    assert other["observed_input_hash"] != result["observed_input_hash"]
+
+
+def test_regime_gate_allows_exactly_forty_days_and_keeps_confirmation_sealed(source, capsys, monkeypatch):
+    def days(dates, *, lookback=120):
+        source.read.append((dates, lookback))
+        for index, day in enumerate(dates):
+            row = _row(day, change=(-1, 0, 1)[index % 3])
+            yield StudyDay(day, (row,), HistoryDayQualification(day, HistoryCoverage(1, 1, 1)))
+
+    source.days = days
+    fits = []
+
+    def run(self, candidate, splits, required, check):
+        fits.append((candidate.profile, candidate.window))
+        return StudyRun((), (), "study_control_unavailable")
+
+    monkeypatch.setattr(StudyFitRunner, "run", run)
+    argv = [
+        *_ARGUMENTS, "research-models", "--fit", "--evaluation-days", "245", "--folds", "6",
+        "--confirm-days", "120", "--require-regimes", "--profiles", "v1,v3", "--trials", "window_500",
+    ]
+    assert Main(argv) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["development_regimes"]["sufficient"]
+    assert source.read == [(_CALENDAR[-450:-330], 0), (_CALENDAR[-450:-330], 120)]
+    assert fits == [("v1", 750)] * 2 + [("v3", 750)] * 2
+    assert result["confirmation_registration_hash"] is None
+    assert Main([*_ARGUMENTS, "research-models", "--require-regimes"]) == 2
 
 
 def test_high_level_output_is_external_idempotent_and_cannot_overlap_inputs(source, tmp_path, capsys):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
@@ -103,6 +104,61 @@ def _reader(root: Path) -> StudyHistory:
     return StudyHistory(
         root, sqlite_policy=SQLitePolicyFixture(), cancel_requested=lambda: False, company_policy=CompanyEventPolicyFixture(),
     )
+
+
+def test_current_grouping_is_fixed_for_d25_only_and_does_not_create_historical_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    other = replace(_STOCK, code="600002")
+    _publish(tmp_path, tuple(_cell(day, code=code) for day in _DATES for code in (_STOCK.code, other.code)),
+             securities=(_STOCK, other))
+    now = _close(_DATES[-1]) + timedelta(days=1)
+    current = CurrentIndustrySnapshotFixture((_STOCK.code,), observed_at=now)
+    historical = CurrentIndustrySnapshotFixture(
+        (other.code,), observed_at=_close(_DATES[-1]), sectors=(("C13", "农副食品加工业"),),
+    )
+    reads: list[datetime] = []
+
+    def read(_cache: CurrentIndustryCache, at: datetime):
+        reads.append(at)
+        return current if at == now else historical
+
+    monkeypatch.setattr(CurrentIndustryCache, "read_fresh_snapshot", read)
+    reader = StudyHistory(
+        tmp_path, sqlite_policy=SQLitePolicyFixture(), cancel_requested=lambda: False, current_industry_at=now,
+    )
+    days = tuple(reader.days((_DATES[0], _DATES[-1])))
+    assert reads.count(now) == 1
+    assert reader.industry_receipt is not None and reader.industry_receipt.missing == 1
+    assert reader.industry_receipt.content_hash == current.project((_STOCK.code, other.code)).content_hash
+    for day in days:
+        assert tuple(row.industry for row in day.population(Strategy.D25)) == (
+            current.members[0].reference.industry_id, None,
+        )
+    assert days[0].qualification.coverage.industry_visible == 0
+    assert days[-1].qualification.coverage.industry_visible == 1
+    assert days[-1].population(Strategy.TOMORROW)[1].industry == historical.members[0].reference.industry_id
+    expired = StudyHistory(
+        tmp_path, sqlite_policy=SQLitePolicyFixture(), cancel_requested=lambda: False,
+        current_industry_at=now + timedelta(days=8),
+    )
+    assert expired.industry_receipt is not None and expired.industry_receipt.issue
+    assert all(row.industry is None for row in next(expired.days((_DATES[-1],))).population(Strategy.D25))
+
+
+def test_regime_scan_reads_only_signal_dates_and_agrees_with_full_evaluation(tmp_path: Path, monkeypatch) -> None:
+    _publish(tmp_path, tuple(_cell(day, close=99 if day == _DATES[0] else 101) for day in _DATES))
+    reader = _reader(tmp_path)
+    prices = Mock(wraps=reader._read_prices)
+    monkeypatch.setattr(reader, "_read_prices", prices)
+    dates = (_DATES[0], _DATES[3])
+    precheck = tuple(reader.days(dates, lookback=0))
+    assert [call.args[0] for call in prices.call_args_list] == list(dates)
+    assert tuple(day.regime for day in precheck) == (-1, 1)
+    assert all(day.rows[0].tomorrow_return_pct is None and day.rows[0].d25_return_pct is None for day in precheck)
+    full = tuple(reader.days(dates))
+    assert tuple(day.regime for day in full) == (-1, 1)
+    assert full[0].rows[0].tomorrow_return_pct is not None
 
 
 def test_features_stop_at_anchor_and_target_dates_are_market_sessions(tmp_path: Path) -> None:
@@ -209,6 +265,47 @@ def test_only_timely_industry_and_formally_published_company_inputs_are_visible(
         _company(facts, later, at, CompanyEventPolicyFixture())
     available = _company(facts, replace(later, available_at=at), at, CompanyEventPolicyFixture())
     assert available.financial and dict(available.values)["book_value_per_share"] == 9.0
+
+
+def test_repeat_study_dates_keep_late_facts_separate_from_earlier_financial_receipts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _publish(tmp_path, tuple(_cell(day) for day in _DATES))
+    at = _close(_DATES[2])
+    writer = SQLiteCompanyFactsIndexFixture(tmp_path / "company/company_published.sqlite3")
+    writer.initialize()
+    writer.publish((BuildCompanyFacts(at=at),), {}, None, at)
+    reader = _reader(tmp_path)
+    company = reader._companies
+    assert company is not None
+    visit = Mock(wraps=company.visit)
+    monkeypatch.setattr(company, "visit", visit)
+    financial = CompanyFinancialScoringObservation(AdmissionObservation(), _close(_DATES[1]))
+    original = company.read_financial_scoring_observations
+
+    def scoring(
+        codes: Sequence[str], *, as_of: datetime, cancel_requested: Callable[[], bool],
+    ) -> tuple[CompanyFinancialScoringObservation, ...]:
+        original(codes, as_of=as_of, cancel_requested=cancel_requested)
+        return (financial,) if codes and as_of == financial.available_at else ()
+
+    monkeypatch.setattr(company, "read_financial_scoring_observations", scoring)
+    first, = reader.days(_DATES[:1])
+    repeated, partial, visible = reader.days(_DATES[:3])
+    assert first == repeated and first.qualification.coverage.company_after_cutoff == 1
+    assert first.rows[0].company == ()
+    assert partial.qualification.coverage.company_after_cutoff == 1
+    assert dict(partial.rows[0].company)["book_value_per_share"] == 9.0
+    assert "pledge_ratio_pct" not in dict(partial.rows[0].company)
+    assert visible.qualification.coverage.company_after_cutoff == 0
+    assert dict(visible.rows[0].company)["pledge_ratio_pct"] == 0
+    assert visit.call_count == 3
+    monkeypatch.setattr(
+        "trader.download.infra.company_facts_reader.VerifySQLiteFile",
+        Mock(side_effect=SqlitePublicationError("sqlite_publication_checksum_mismatch")),
+    )
+    with pytest.raises(SqlitePublicationError, match="sqlite_publication_checksum_mismatch"):
+        tuple(reader.days(_DATES[:1]))
 
 
 def test_announcements_from_a_locked_stock_do_not_prove_zero_eligible_exclusions(tmp_path: Path) -> None:

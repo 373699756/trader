@@ -24,7 +24,7 @@ from trader.training.domain.evaluation.study_run import StudyRun
 from trader.training.domain.evaluation.study_schedule import INTERACTION_FACTORS, StudyCandidate, StudySplit
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.research import study_algorithms, study_fit
-from trader.training.infra.research.study_algorithms import FrozenKronosMini, StudyMatrix
+from trader.training.infra.research.study_algorithms import FrozenKronosMini, IndustryFitCollector, StudyMatrix
 from trader.training.infra.research.study_fit import StudyFitRunner
 from trader.training.infra.research.study_history import StudyHistory
 from trader.training.infra.research.study_kronos import LocalKronosMini
@@ -72,6 +72,7 @@ def _blind_scores(
     profile: ScoringProfileId, strategy: Strategy, algorithm: str, fitting: StudyMatrix, early: StudyMatrix,
     prediction: StudyMatrix, *, check: Callable[[], None], kronos: FrozenKronosMini | None,
     collect_coefficients: Callable[[StudyCoefficients], None],
+    collect_industry: IndustryFitCollector,
 ) -> NDArray[np.float64]:
     check()
     assert profile == "v2" and strategy is Strategy.TOMORROW and algorithm == "lightgbm"

@@ -16,7 +16,7 @@ from torch.nn import functional as functional
 from trader.training.domain.evaluation.study_schedule import KRONOS_FEATURE_LIMIT, TCN_BATCH_ROWS
 from trader.training.infra.research.study_algorithms import (
     SEQUENCE_WIDTH, Check, DailyGroups, Features, FrozenKronosMini, Scores, StudyAlgorithmUnavailableError, StudyMatrix,
-    TomorrowAuxiliaryTargets,
+    IndustryFitCollector, StudyIndustryGroups, TomorrowAuxiliaryTargets,
 )
 from trader.training.infra.research.study_trees import HeadPairs
 from trader.training.infra.sample_index import TrainingSampleMatrix
@@ -116,6 +116,7 @@ def NetworkScores(
     check: Check,
     kronos: FrozenKronosMini | None,
     industries: NDArray[np.int32] | None,
+    collect_industry: IndustryFitCollector | None,
 ) -> Scores:
     with PreserveTcnRuntime(), torch.random.fork_rng(devices=[]), torch.device("cpu"):
         ConfigureTcnRuntime(training=True, compute_threads=1)
@@ -128,16 +129,9 @@ def NetworkScores(
                 _SequenceRows(prediction, regimes, dates, None), check, kronos,
             )
         output = np.full(len(prediction), np.nan, dtype=np.float64)
-        for key in np.unique(industries):
-            check()
-            if key < 0:
-                continue
-            selected = np.flatnonzero(fitting.industries == key)
-            if len(selected) < _TCN.minimum_industry_training_rows:
-                continue
-            labels = fitting.labels[selected]
-            if not np.any(labels == 0) or not np.any(labels == 1):
-                continue
+        for key, selected in StudyIndustryGroups(
+            fitting, _TCN.minimum_industry_training_rows, check, collect_industry,
+        ):
             focus = np.flatnonzero(industries == key)
             torch.random.default_generator.manual_seed(_TCN.seed)
             part = _sequence_scores(

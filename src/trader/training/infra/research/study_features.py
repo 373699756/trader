@@ -15,7 +15,7 @@ from trader.recommendation.domain.market.v1.features import (
     CalculateLearnedRankFeatures,
     LearnedRankDailyPoint,
 )
-from trader.recommendation.domain.market.v5.features import CalculatePriceVolumeSequence
+from trader.recommendation.domain.market.v5.features import SEQUENCE_STEPS, CalculatePriceVolumeSequence
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.evaluation.study_factors import ComputeStudyFactors
 from trader.training.domain.evaluation.study_inputs import StudyDay, StudyHeatPasses, StudySecurity
@@ -31,6 +31,8 @@ class StudyFeatureRow:
     security: StudySecurity
     features: tuple[float, ...] | None
     local_score: float | None
+    valuation_restored: bool = False
+    short_listing: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,7 +47,7 @@ def _sequence(row: StudySecurity, calendar: tuple[date, ...]) -> tuple[float, ..
     if len(calendar) != 61 or current is None or calendar[-1] >= current.trade_date:
         return None
     observed = []
-    for point in row.history[-62:-1]:
+    for point in row.model_history()[-62:-1]:
         if point is None or (price := ProjectSequencePoint(point)) is None:
             return None
         observed.append(price)
@@ -75,7 +77,7 @@ def _d25_features(
             assert current is not None
             points = tuple(
                 LearnedRankDailyPoint(p.trade_date, p.qfq_close_price, p.qfq_amount)
-                for p in row.history[-LEARNED_RANK_HISTORY_SESSIONS - 1:-1]
+                for p in row.model_history()[-LEARNED_RANK_HISTORY_SESSIONS - 1:-1]
                 if p is not None and p.trade_date < current.trade_date and p.qfq_close_price and p.qfq_amount is not None
             )
             if (features := CalculateLearnedRankFeatures(points)) is not None:
@@ -90,13 +92,14 @@ def _d25_features(
             check()
         current = row.history[-1]
         assert current is not None and row.industry
-        if (len(row.history) < profile.history_sessions
-                or any(point is None for point in row.history[-profile.history_sessions:])):
+        history = row.model_history()
+        if (len(history) < profile.history_sessions
+                or any(point is None for point in history[-profile.history_sessions:])):
             continue
-        amounts = tuple(point.qfq_amount for point in row.history[-21:-1] if point and point.qfq_amount is not None)
+        amounts = tuple(point.qfq_amount for point in history[-21:-1] if point and point.qfq_amount is not None)
         if len(amounts) != 20 or fsum(amounts) <= 0:
             continue
-        anchors = tuple((h, point.qfq_close_price) for h in horizons if (point := row.history[-h - 1]) is not None)
+        anchors = tuple((h, point.qfq_close_price) for h in horizons if (point := history[-h - 1]) is not None)
         values = profile.raw_feature_manifest.bind(CalculateProfileQfqAlpha(
             QfqPriceAnchors(current.qfq_close_price, anchors), profile.momentum_horizons,
         ))
@@ -118,12 +121,22 @@ def _d25_features(
     }
 
 
+def _required_sessions(candidate: StudyCandidate) -> int:
+    if candidate.profile == "v5":
+        return SEQUENCE_STEPS + 2  # Sequence base close, completed steps and signal day.
+    if candidate.target.strategy is Strategy.TOMORROW:
+        return 1
+    if candidate.profile == "v1":
+        return LEARNED_RANK_HISTORY_SESSIONS + 1
+    return StandardD25Profile(candidate.profile).history_sessions
+
+
 def BuildStudyPopulation(
     day: StudyDay, candidate: StudyCandidate, preceding: tuple[date, ...], check: Callable[[], None],
     *, local_weights: LocalWeights | None = None,
 ) -> StudyPopulation:
     check()
-    population = tuple(row for row in day.rows if row.eligible)
+    population = day.population(candidate.target.strategy)
     passed = tuple(i for i, row in enumerate(population) if StudyHeatPasses(row, candidate.group))
     vetoes = tuple(population[i].code for i in passed if any(
         key in {"financial_fraud_history", "forced_delisting_risk"} and value > 0 for key, value in population[i].company
@@ -131,9 +144,7 @@ def BuildStudyPopulation(
     excluded = frozenset(vetoes)
     positions = tuple(i for i in passed if population[i].code not in excluded)
     rows = tuple(population[i] for i in positions)
-    changes = tuple(change for row in population if (change := row.change_pct) is not None)
-    mean = fmean(changes) if changes else 0.0
-    regime = 1 if mean >= 1 else -1 if mean <= -1 else 0
+    regime = day.regime
     if not rows:
         return StudyPopulation((), regime, vetoes)
     d25 = candidate.target.strategy is Strategy.D25
@@ -164,6 +175,7 @@ def BuildStudyPopulation(
         else:
             supplement = tuple(value for (value,) in ComputeStudyFactors(population, (extra,), positions=positions))
     local = dict(LocalStudyScores(rows, candidate, local_weights, supplement))
+    sessions = _required_sessions(candidate)
     result = []
     for index, (row, additions) in enumerate(zip(rows, extras, strict=True)):
         if index % 128 == 0:
@@ -179,5 +191,12 @@ def BuildStudyPopulation(
             features = (*values, *(item for item in additions if item is not None), *sequence)
             if len(features) != candidate.width:
                 raise ValueError("study_feature_width_invalid")
-        result.append(StudyFeatureRow(row, features, local.get(row.code)))
+        restored = features is not None and bool(row.valuations) and row.valuations[-1][0] >= len(row.history) - sessions
+        result.append(StudyFeatureRow(
+            row,
+            features,
+            local.get(row.code),
+            valuation_restored=restored,
+            short_listing=row.listed_sessions is not None and row.listed_sessions < sessions,
+        ))
     return StudyPopulation(tuple(result), regime, vetoes)

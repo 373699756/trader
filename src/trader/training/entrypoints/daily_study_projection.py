@@ -9,6 +9,7 @@ from trader.infra.serialization.canonical_codec import EncodeCanonicalValue
 from trader.training.application.daily_study import DailyStudyReport, StudyExecution
 from trader.training.domain.evaluation.frozen_baseline import BASELINE_SEATS
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
+from trader.training.domain.evaluation.study_inference import MINIMUM_REGIME_DAYS
 from trader.training.domain.evaluation.study_metrics import CandidateMetrics, SegmentMetrics
 from trader.training.domain.evaluation.study_schedule import INTERACTION_PAIRS
 from trader.training.domain.evaluation.study_selection import CompanyExclusions, HeatDay, SelectionDay, StudyCount, SumCounts
@@ -107,6 +108,12 @@ def _metrics(metrics: CandidateMetrics) -> dict[str, object]:
             "method": item.method, "raw_slope": item.raw_slope, "slope": item.slope, "constant": item.constant,
             "calibration_rows": item.rows, "training_rows": item.training_rows, "early_rows": item.early_rows,
             "training_prevalence": item.training_prevalence,
+            "training_dates": item.training_dates,
+            "fitted_industries": sum(fit.fitted for fit in item.industry_fits),
+            "industry_fits": [{
+                "industry": fit.industry, "rows": fit.rows, "positive_rows": fit.positive_rows,
+                "dates": fit.dates, "fitted": fit.fitted, "reason": fit.reason,
+            } for fit in item.industry_fits],
             "rolling_local_weights": list(item.rolling_local_weights) if item.rolling_local_weights else None,
             "timings": {
                 "history_seconds": item.timings.history_seconds, "features_seconds": item.timings.feature_seconds,
@@ -130,6 +137,11 @@ def _metrics(metrics: CandidateMetrics) -> dict[str, object]:
         "lower_rank": _counts(SumCounts(tuple(day.lower_rank for day in days))),
         "daily": [{
             "trade_date": day.trade_date.isoformat(), "regime": day.regime,
+            "coverage_groups": [{
+                "group": group.group, "population": _counts(group.population), "scored": group.scored,
+                "selected": _counts(group.selected), "priced": group.priced, "losses": group.losses,
+                "entrants": group.entrants, "replaced": group.replaced,
+            } for group in day.coverage_groups],
             **_seat_comparison((day,)),
             "pre_heat_company_exclusions": _company_exclusions((day.company_exclusions,)),
             "additional_company_vetoes": _counts(day.company_vetoes),
@@ -162,6 +174,10 @@ def _execution(item: StudyExecution) -> dict[str, object]:
             "complete_features": sum(row.complete for row in item.input_coverage),
             "missing_industry": sum(row.missing_industry for row in item.input_coverage),
             "missing_target": sum(row.missing_target for row in item.input_coverage),
+            "resumed": sum(row.resumed for row in item.input_coverage),
+            "resumed_after_inferred": sum(row.resumed_after_inferred for row in item.input_coverage),
+            "valuation_restored": sum(row.valuation_restored for row in item.input_coverage),
+            "short_listing": sum(row.short_listing for row in item.input_coverage),
             "local_scores": sum(row.local_scores for row in item.input_coverage if row.local_scores is not None)
             if c.profile == "v1" else None,
         } if item.input_coverage else None,
@@ -186,19 +202,32 @@ def _observed_input_hash(report: DailyStudyReport) -> str:
             raise TypeError("study_coverage_encoding_invalid")
         coverage["archive_only"] = coverage.pop("history_only")
         observations.append(observation)
-    return CanonicalResearchHash((report.source_hash, observations))
+    return CanonicalResearchHash((report.source_hash, observations, report.industry_receipt, report.development_regimes))
 
 
 def ProjectDailyStudy(report: DailyStudyReport) -> dict[str, object]:
     training = report.training
     kronos = report.kronos
+    industry = report.industry_receipt
+    regimes = report.development_regimes
     return {
         "status": "daily_study_completed" if report.complete else "historical_data_insufficient",
         "study": report.kind, "scope": "published_daily_close_proxy", "fit_requested": report.fit_requested,
         "registration_hash": report.registration_hash, "implementation_hash": report.implementation_hash,
         "confirmation_registration_hash": report.confirmation_hash,
+        "development_regimes": {
+            "declining": regimes.declining, "neutral": regimes.neutral, "rising": regimes.rising,
+            "minimum_days_each": MINIMUM_REGIME_DAYS, "sufficient": regimes.sufficient,
+            "signal_only_no_labels": not regimes.sufficient,
+        } if regimes else None,
         "observed_input_hash": _observed_input_hash(report),
         "history_snapshot_hash": report.source_hash, "plan_hash": report.plan_hash,
+        "d25_industry_grouping": {
+            "scope": "按当前行业分组回测", "point_in_time": False,
+            "publication_hash": industry.publication_hash, "content_hash": industry.content_hash,
+            "observed_at": industry.observed_at.isoformat() if industry.observed_at else None,
+            "members": industry.members, "missing": industry.missing, "issue": industry.issue,
+        } if industry else None,
         "dates": [day.isoformat() for day in report.dates], "costs_bps": [20, 50, 100],
         "memory_capacity_bytes": report.capacity_bytes, "scan_estimate_bytes": report.scan_bytes,
         "kronos_evidence": {
@@ -206,7 +235,9 @@ def ProjectDailyStudy(report: DailyStudyReport) -> dict[str, object]:
             "probe_sha256": kronos.probe_sha256, "cpu_seconds": kronos.cpu_seconds,
             "peak_rss_bytes": kronos.peak_rss_bytes, "disk_bytes": kronos.disk_bytes,
         } if kronos else None,
-        "gaps": list(report.gaps), "qualification": ProjectHistoryQualification(report.qualification),
+        "gaps": list(report.gaps), "qualification": ProjectHistoryQualification(
+            report.qualification, labels_observed=regimes is None or regimes.sufficient,
+        ),
         "training": ProjectBaselineTraining(training),
         "observed_models": [{
             "profile": model.profile, "strategy": model.strategy.value, "target": model.target.identity,

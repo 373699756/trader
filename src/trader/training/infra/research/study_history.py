@@ -6,7 +6,7 @@ from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -34,13 +34,18 @@ from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.domain.candidate.filters import BoardForCode
+from trader.recommendation.domain.market.history_alignment import (
+    AlignedMarketSession,
+    AlignMarketSession,
+    MarketDailyObservation,
+)
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.prediction_target import ComparableCloseReturn
 from trader.recommendation.domain.scoring.company import IsCompanyRiskEffective
 from trader.recommendation.infra.normalization.quote import InferOnePriceLimit
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
 from trader.training.domain.evaluation.history_qualification import HistoryCoverage, HistoryDayQualification
-from trader.training.domain.evaluation.study_inputs import StudyDay, StudySecurity
+from trader.training.domain.evaluation.study_inputs import StudyDay, StudyIndustryReceipt, StudySecurity
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _LOOKBACK = 120
@@ -49,11 +54,12 @@ _BATCH = 512
 
 @dataclass(frozen=True, slots=True)
 class _Bar:
-    status: BaoStockCellStatus
+    status: BaoStockCellStatus | None
     point: HistoryTrainingPoint | None
     turnover: float | None
     comparable_close: float | None
     reconstructed: bool = False
+    valuation: AlignedMarketSession | None = None
 
 
 def _bar(cell: PublishedHistoryCell) -> _Bar:
@@ -64,8 +70,9 @@ def _bar(cell: PublishedHistoryCell) -> _Bar:
         return _Bar(cell.status, None, None, None, reconstructed=True)
     close = qfq.close_price if raw.close_price and raw.close_price > 0 else None
     if cell.status == "supplier_marked_suspended":
-        # A verified suspended valuation can settle a D25 horizon, never a feature.
-        return _Bar(cell.status, None, None, close)
+        # Only same-day raw and adjusted evidence can settle a D25 horizon.
+        observation = MarketDailyObservation(cell.trade_date, qfq.close_price, None, kind="suspended")
+        return _Bar(cell.status, None, None, close, valuation=AlignMarketSession(cell.trade_date, observation, None))
     point = HistoryTrainingPoint(
         cell.trade_date, close, qfq.amount, qfq.open_price, qfq.high_price, qfq.low_price, raw.volume,
         raw.open_price, raw.high_price, raw.low_price, raw.close_price, raw.preclose, raw.amount,
@@ -107,6 +114,54 @@ def _labels(current: HistoryTrainingPoint, future: tuple[_Bar | None, ...]) -> _
 
 def _listed(item: HistorySecurityIdentity | ListedSecurity, day: date) -> bool:
     return item.listed_on <= day and (item.delisted_on is None or day < item.delisted_on)
+
+
+def _needs_prior(bar: _Bar | None) -> bool:
+    return bar is None or (
+        bar.status in {"supplier_marked_suspended", "tencent_inferred_suspended", "unknown_missing"}
+        and bar.valuation is None and not bar.reconstructed
+    )
+
+
+def _prior_valuation(bar: _Bar) -> AlignedMarketSession | None:
+    point = bar.point
+    if point is None:
+        return bar.valuation
+    observation = MarketDailyObservation(
+        point.trade_date, point.qfq_close_price, point.qfq_amount, point.qfq_open,
+        point.qfq_high, point.qfq_low, point.raw_volume,
+    )
+    return AlignMarketSession(point.trade_date, observation, None)
+
+
+def _carry(day: date, suspended: bool, previous: AlignedMarketSession) -> AlignedMarketSession | None:
+    observation = MarketDailyObservation(day, None, None, kind="suspended") if suspended else None
+    return AlignMarketSession(day, observation, previous)
+
+
+def _align_prices(
+    day: date,
+    prices: dict[str, _Bar],
+    previous: Mapping[str, _Bar],
+    securities: Mapping[str, HistorySecurityIdentity],
+) -> None:
+    # A whole missing market day breaks continuity. An individual gap can carry a prior valuation.
+    if not prices:
+        return
+    for code, prior in previous.items():
+        current = prices.get(code)
+        if not _needs_prior(current):
+            continue
+        security = securities.get(code)
+        if security is None or not _listed(security, day):
+            continue
+        valuation = _prior_valuation(prior)
+        if valuation is None or not _listed(security, valuation.trade_date):
+            continue
+        aligned = _carry(day, current is not None and current.status == "supplier_marked_suspended", valuation)
+        if aligned is not None:
+            source = current if current is not None else _Bar(None, None, None, None)
+            prices[code] = replace(source, valuation=aligned)
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,6 +210,9 @@ class _Company:
     announcements: bool = False
     after_cutoff: bool = False
     exclusions: tuple[CompanyRiskType, ...] = ()
+
+
+_LATE_COMPANY = _Company(after_cutoff=True)
 
 
 def _company(
@@ -209,11 +267,12 @@ def _company(
 
 
 class StudyHistory:
-    """Read the frozen cohort and price sequence. All other sources are cut at local 15:00."""
+    """Keep the D25 model grouping separate from each day's 15:00 evidence."""
 
     def __init__(
         self, root: Path, *, sqlite_policy: SQLiteIoPolicy, cancel_requested: Callable[[], bool],
         company_policy: CompanyEventPolicy | None = None,
+        current_industry_at: datetime | None = None,
     ) -> None:
         self._cancel_requested = cancel_requested
         self._check()
@@ -223,11 +282,23 @@ class StudyHistory:
         self.snapshot_hash = self._source.snapshot.content_hash
         self.universe_size = len(self._source.universe.securities)
         self._positions = {day: index for index, day in enumerate(self.calendar)}
-        self._observed: dict[date, HistoryDayQualification] = {}
+        self._observed: dict[tuple[date, bool], HistoryDayQualification] = {}
         self._reader = HistorySnapshotReader(paths.history, sqlite_policy=sqlite_policy)
         self._control = HistoryControlIndex(paths.history / "catalog.sqlite3", sqlite_policy=sqlite_policy)
         self._references = SQLiteReferenceIndex(self._control.reference_path(), sqlite_policy=sqlite_policy)
         self._industries = CurrentIndustryCache(paths.reference / "industry.sqlite3", sqlite_policy=sqlite_policy)
+        self.industry_receipt: StudyIndustryReceipt | None = None
+        self._d25_industries: MappingProxyType[str, str] | None = None
+        if current_industry_at is not None:
+            current, issue = _industry(self._industries, current_industry_at)
+            codes = tuple(sorted(item.code for item in self._source.universe.securities))
+            grouping = current.project(codes) if current is not None else None
+            members = grouping.members if grouping is not None else ()
+            self._d25_industries = MappingProxyType({item.code: item.reference.industry_id for item in members})
+            self.industry_receipt = StudyIndustryReceipt(
+                grouping.publication_hash if grouping else None, grouping.content_hash if grouping else None,
+                grouping.observed_at if grouping else None, len(members), len(codes) - len(members), issue,
+            )
         self._policy = company_policy
         self._companies = SQLiteCompanyEvidenceReader(
             paths.company, event_policy=company_policy, sqlite_policy=sqlite_policy,
@@ -236,6 +307,8 @@ class StudyHistory:
             cancel_requested=self._cancel_requested,
         ) if self._companies is not None else ""
         self._company_issue: str | None = None
+        self._facts_visible_from: dict[str, datetime] = {}
+        self._empty_financial_anchors: set[datetime] = set()
 
     def _check(self) -> None:
         if self._cancel_requested():
@@ -252,11 +325,11 @@ class StudyHistory:
                 raise ValueError("study_company_publication_changed")
             self._company_issue = "study_company_publication_changed"
 
-    def _read_prices(self, day: date) -> dict[str, _Bar]:
+    def _read_prices(self, day: date, *, codes: frozenset[str] | None = None) -> dict[str, _Bar]:
         prices: dict[str, _Bar] = {}
         # The verified reader fetches at most 512 codes per SQLite cursor batch for this session.
         with closing(self._reader.iter_published_range_by_code(
-            day, day, self._source.snapshot, check=self._check,
+            day, day, self._source.snapshot, codes=codes, check=self._check,
         )) as stream:
             for cell in stream:
                 if cell.trade_date != day or cell.code in prices:
@@ -264,11 +337,60 @@ class StudyHistory:
                 prices[cell.code] = _bar(cell)
         return prices
 
+    def _window_prior(
+        self, start: int, first: Mapping[str, _Bar], securities: Mapping[str, HistorySecurityIdentity],
+    ) -> dict[str, _Bar]:
+        """Resolve only leading gaps, then replay their exact market dates in chronological order."""
+        if not start or not first:
+            return {}
+        pending = {
+            code: bytearray() for code, item in securities.items()
+            if _listed(item, self.calendar[start]) and _needs_prior(first.get(code))
+        }
+        resolved: dict[str, _Bar] = {}
+        for index in range(start - 1, -1, -1):
+            day = self.calendar[index]
+            codes = frozenset(code for code in pending if _listed(securities[code], day))
+            if not codes:
+                break
+            prices = self._read_prices(day, codes=codes)
+            if not prices:
+                # An empty restricted query alone cannot distinguish missing instruments from a market gap.
+                with closing(self._reader.iter_published_range_by_code(
+                    day, day, self._source.snapshot, check=self._check,
+                )) as stream:
+                    if next(stream, None) is None:
+                        break
+            for code in codes:
+                bar = prices.get(code)
+                if _needs_prior(bar):
+                    pending[code].append(bar is not None and bar.status == "supplier_marked_suspended")
+                    continue
+                assert bar is not None
+                trail = pending.pop(code)
+                value = _prior_valuation(bar)
+                for offset, suspended in enumerate(reversed(trail), 1):
+                    if value is None:
+                        break
+                    value = _carry(self.calendar[index + offset], bool(suspended), value)
+                if value is not None:
+                    resolved[code] = _Bar(None, None, None, None, valuation=value)
+        return resolved
+
     def _company_inputs(
         self, securities: tuple[HistorySecurityIdentity, ...], anchor: datetime,
     ) -> dict[str, _Company]:
         if not self._company_hash or self._companies is None or self._policy is None:
             return {}
+        # The frozen universe fixes the listed cohort at each anchor. Never infer
+        # that financial receipts were absent at a different point in time.
+        skip_financial = anchor in self._empty_financial_anchors
+        if skip_financial:
+            # Even a fully cached day must recheck the publication and its checksum.
+            self._companies.read_financial_scoring_observations(
+                (), as_of=anchor, cancel_requested=self._cancel_requested,
+            )
+        any_financial = False
         result: dict[str, _Company] = {}
         for offset in range(0, len(securities), _BATCH):
             self._check()
@@ -277,35 +399,62 @@ class StudyHistory:
 
             def capture(facts: CompanyFacts) -> None:
                 seen[facts.code] = facts
+                self._facts_visible_from[facts.code] = max(facts.checked_at, facts.published_at)
 
-            self._companies.visit(codes, capture, cancel_requested=self._cancel_requested)
-            financial = {
+            financial = {} if skip_financial else {
                 item.observation.financial.code: item
                 for item in self._companies.read_financial_scoring_observations(
                     codes, as_of=anchor, cancel_requested=self._cancel_requested,
                 )
             }
+            any_financial |= bool(financial)
+            required = tuple(
+                code for code in codes
+                if code in financial or anchor >= self._facts_visible_from.get(code, anchor)
+            )
+            if required:
+                self._companies.visit(required, capture, cancel_requested=self._cancel_requested)
             for code in codes:
-                result[code] = _company(seen.get(code), financial.get(code), anchor, self._policy)
+                if code not in financial and anchor < self._facts_visible_from.get(code, anchor):
+                    result[code] = _LATE_COMPANY
+                else:
+                    result[code] = _company(seen.get(code), financial.get(code), anchor, self._policy)
+        if not any_financial and securities:
+            self._empty_financial_anchors.add(anchor)
         return result
 
     def days(self, dates: tuple[date, ...], *, lookback: int = _LOOKBACK) -> Iterator[StudyDay]:
-        if type(lookback) is not int or lookback not in (_LOOKBACK, 251):
+        if type(lookback) is not int or lookback not in (0, _LOOKBACK, 251):
             raise ValueError("study_history_lookback_invalid")
         if dates != tuple(sorted(set(dates))) or any(day not in self._positions for day in dates):
             raise ValueError("study_history_dates_invalid")
         window: dict[int, dict[str, _Bar]] = {}
+        securities = {item.code: item for item in self._source.universe.securities}
+        previous: dict[str, _Bar] = {}
+        cursor = 0
         try:
             for day in dates:
                 self._check_source()
                 index = self._positions[day]
-                start, stop = max(0, index - lookback), min(len(self.calendar), index + 6)
+                # A regime precheck needs only this day's raw observations. Do not open labels.
+                signal_only = lookback == 0
+                if signal_only:
+                    cursor = index
+                start = max(0, index - lookback)
+                stop = index + 1 if signal_only else min(len(self.calendar), index + 6)
                 for expired in tuple(window):
                     if expired < start:
                         del window[expired]
-                for position in range(start, stop):
-                    if position not in window:
-                        window[position] = self._read_prices(self.calendar[position])
+                for position in range(max(start, cursor), stop):
+                    price_day = self.calendar[position]
+                    prices = self._read_prices(price_day)
+                    if not signal_only:
+                        if position == start and cursor < start:
+                            previous = self._window_prior(start, prices, securities)
+                        _align_prices(price_day, prices, previous, securities)
+                        previous = prices
+                    window[position] = prices
+                cursor = stop
                 history = tuple(window[position] for position in range(start, index + 1))
                 future = tuple(window[position] for position in range(index + 1, stop))
                 self._check_source()
@@ -315,7 +464,7 @@ class StudyHistory:
                     # A concurrent publication invalidated the first, still unconsumed observation.
                     # Rebuild from verified prices only and keep company inputs disabled for this entire scan.
                     result = self._day(index, history, future)
-                if self._observed.setdefault(day, result.qualification) != result.qualification:
+                if self._observed.setdefault((day, signal_only), result.qualification) != result.qualification:
                     raise ValueError("study_daily_evidence_changed")
                 yield result
                 del result, history, future
@@ -388,7 +537,7 @@ class StudyHistory:
             company_hash=None if self._company_issue else self._company_hash or None,
             company_issue=self._company_issue,
         )
-        return StudyDay(day, tuple(rows), qualification)
+        return StudyDay(day, tuple(rows), qualification, self._d25_industries)
 
     def _security(
         self, item: HistorySecurityIdentity, index: int,
@@ -416,9 +565,14 @@ class StudyHistory:
         turnovers = tuple(bar.turnover if bar is not None else None for bar in bars)
         # The quote rule can reject a one-price bar. Board and age alone cannot prove the legal limit.
         current = bars[-1]
-        counts[current.status if current is not None else "no_row"] += 1
+        counts[current.status if current is not None and current.status is not None else "no_row"] += 1
         counts["reconstructed"] += current is not None and current.status == "complete" and current.reconstructed
         point = points[-1]
+        prior = bars[-2] if len(bars) > 1 else None
+        valuations = tuple(
+            (position, bar.valuation) for position, bar in enumerate(bars)
+            if bar is not None and bar.valuation is not None and position < len(bars) - 1
+        )
         counts["preclose_missing"] += point is not None and not point.raw_preclose
         one_price = False
         if point is not None:
@@ -448,4 +602,8 @@ class StudyHistory:
             tomorrow_return_pct=labels.tomorrow, d25_return_pct=labels.d25, confirmed_suspended=labels.suspended,
             turnover_pct=turnovers[-1], company=company.values,
             tomorrow_raw_return_pct=labels.raw, turnover_history_pct=turnovers,
+            valuations=valuations,
+            listed_sessions=index - first + 1 if item.listed_on >= self.calendar[0] else None,
+            resumed=point is not None and prior is not None and prior.status == "supplier_marked_suspended",
+            resumed_after_inferred=point is not None and prior is not None and prior.status == "tencent_inferred_suspended",
         )

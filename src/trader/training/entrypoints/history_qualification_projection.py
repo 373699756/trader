@@ -3,7 +3,7 @@
 from trader.training.domain.evaluation.history_qualification import HistoryCoverage, HistoryQualification
 
 
-def ProjectHistoryQualification(report: HistoryQualification) -> dict[str, object]:
+def ProjectHistoryQualification(report: HistoryQualification, *, labels_observed: bool = True) -> dict[str, object]:
     observed_days = sum(day.reference_hash is not None for day in report.days)
     return {
         "status": "historical_data_insufficient",
@@ -12,11 +12,13 @@ def ProjectHistoryQualification(report: HistoryQualification) -> dict[str, objec
         "requested_days": len(report.days),
         "same_day_reference_days": observed_days,
         "missing_reference_days": len(report.days) - observed_days,
-        "failure_reasons": list(report.failure_reasons),
+        "failure_reasons": [reason for reason in report.failure_reasons if labels_observed or reason not in {
+            "tomorrow_labels_incomplete", "d25_labels_incomplete",
+        }],
         "point_in_time_parity": False,
         "terminal_holdout_opened": False,
         "production_authority": False,
-        "totals": _coverage(report.totals, observed_days > 0),
+        "totals": _coverage(report.totals, observed_days > 0, labels_observed),
         "daily": [
             {
                 "trade_date": day.trade_date.isoformat(),
@@ -25,7 +27,7 @@ def ProjectHistoryQualification(report: HistoryQualification) -> dict[str, objec
                 "industry_issue": day.industry_issue,
                 "company_publication_hash": day.company_hash,
                 "company_issue": day.company_issue,
-                **_coverage(day.coverage, day.reference_hash is not None),
+                **_coverage(day.coverage, day.reference_hash is not None, labels_observed),
             }
             for day in report.days
         ],
@@ -36,7 +38,7 @@ def _rate(numerator: int, denominator: int) -> float | None:
     return numerator / denominator if denominator else None
 
 
-def _coverage(row: HistoryCoverage, reference_observed: bool) -> dict[str, object]:
+def _coverage(row: HistoryCoverage, reference_observed: bool, labels_observed: bool) -> dict[str, object]:
     return {
         "archive_listed": row.listed,
         "not_yet_listed": row.not_yet_listed,
@@ -83,5 +85,5 @@ def _coverage(row: HistoryCoverage, reference_observed: bool) -> dict[str, objec
             "d25_priced": row.d25_priced,
             "d25_immature": row.d25_immature,
             "d25_mature_missing": row.eligible - row.d25_priced - row.d25_immature,
-        },
+        } if labels_observed else None,
     }

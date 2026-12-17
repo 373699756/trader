@@ -87,6 +87,8 @@ def AddResearchEvidenceParsers(subparsers: argparse._SubParsersAction) -> None:
                 parser.add_argument("--algorithms", nargs="+")
                 parser.add_argument("--trials", nargs="+", help="up to three comparison keys listed in the study audit")
                 parser.add_argument("--confirm-days", type=int, default=0, help="reserve trailing development days for combinations")
+                parser.add_argument("--require-regimes", action="store_true",
+                                    help="check development market states before fitting a confirmation study")
                 parser.add_argument("--window", type=int, help="registered fitting sessions for the selected profile")
                 parser.add_argument("--training-diagnostics", type=Path)
                 parser.add_argument("--kronos-encoder", type=Path, help="trusted local CPU TorchScript with tokenizer")
@@ -173,7 +175,7 @@ def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_r
         study = DailyStudyCommand(
             "models", root.resolve(), dates, count, features,
             ParseProfileSelection(args.profiles), tuple(args.algorithms or ()), args.fit, args.window, args.folds, diagnostics,
-            args.confirm_days, tuple(args.trials or ()), kronos,
+            args.confirm_days, tuple(args.trials or ()), kronos, require_regimes=args.require_regimes,
         )
         if kronos is not None:
             for path in (kronos.encoder, kronos.probe):

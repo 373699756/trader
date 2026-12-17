@@ -91,6 +91,25 @@ def test_d25_uses_raw_rank_for_v3_and_other_profiles_use_their_own_ranking_value
     assert compared.turnover == pytest.approx(2 / 6)
 
 
+def test_resumption_and_new_coverage_are_measured_only_after_ranking() -> None:
+    forecast = _forecast()
+    outcomes = tuple(
+        replace(item, resumed=True, hit=None, return_pct=None) if index == 0
+        else replace(item, resumed_after_inferred=True) if index == 5 else item
+        for index, item in enumerate(forecast.outcomes)
+    )
+    day = replace(forecast, outcomes=outcomes, valuation_restored=(outcomes[5].code,))
+    control = replace(day, signals=tuple(item for item in day.signals if item.code != outcomes[5].code))
+    ranking = RankStudySignals(_V1, day.signals)
+    result = EvaluateStudyDay(_V1, day, ranking, None, _COSTS, control, _V1)
+    assert ranking == RankStudySignals(_V1, forecast.signals)
+    confirmed, inferred, restored, new = result.coverage_groups
+    assert confirmed.selected.pending == 1 and confirmed.priced == confirmed.losses == 0
+    for group in (inferred, restored, new):
+        assert group.losses == group.priced == group.entrants == group.scored == 1
+        assert group.selected == StudyCount(1, 0, 0) and group.replaced == 0
+
+
 def test_missing_probability_cannot_supply_a_seat_and_pending_label_cannot_be_scored() -> None:
     forecast = _forecast()
     day = replace(

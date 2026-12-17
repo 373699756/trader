@@ -17,6 +17,7 @@ from trader.training.domain.evaluation.paired_statistics import (
 from trader.training.domain.evaluation.study_selection import SelectionDay
 
 _COSTS = (20, 50, 100)
+MINIMUM_REGIME_DAYS = 40
 _FORMAL_GAPS = (
     "point_in_time_tradability_unverified", "industry_history_unverified", "intraday_entry_unverified",
     "constrained_oracle_unverified", "mae_atr_unverified", "untradable_exit_unverified", "delayed_exit_unverified",
@@ -214,7 +215,7 @@ def _measure(
         for year in sorted({day.trade_date.year for day in days})
     )
     regimes = tuple(_segment(key, tuple(pair for pair in pairs if pair[0].regime == key)) for key in (-1, 0, 1))
-    if any(segment.days < 40 for segment in regimes):
+    if any(segment.days < MINIMUM_REGIME_DAYS for segment in regimes):
         failures.append("regime_days_insufficient")
     risk, baseline = _risk(days), _risk(control)
     for key, value, old in (

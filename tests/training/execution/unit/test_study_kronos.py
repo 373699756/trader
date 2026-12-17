@@ -187,7 +187,7 @@ def test_cli_loads_frozen_cpu_encoder_only_in_admitted_v5_trials_and_registers_e
             return torch.round(history[:, -1, :2]) * self.gain
 
     torch.jit.trace(Encoder(), torch.ones(1, 60, 6)).save(str(tmp_path / "encoder.pt"))
-    history = Mock(calendar=_CALENDAR, universe_size=1, snapshot_hash="a" * 64)
+    history = Mock(calendar=_CALENDAR, universe_size=1, snapshot_hash="a" * 64, industry_receipt=None)
     history.days.side_effect = lambda dates, **kw: (
         StudyDay(day, (), HistoryDayQualification(day, HistoryCoverage(0, 0, 0))) for day in dates
     )

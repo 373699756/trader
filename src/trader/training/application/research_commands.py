@@ -141,8 +141,11 @@ class DailyStudyCommand:
     confirm_days: int = 0
     trials: tuple[str, ...] = ()
     kronos: KronosRequest | None = None
+    require_regimes: bool = False
 
     def __post_init__(self) -> None:
+        if self.require_regimes and (self.kind != "models" or not self.fit or not self.confirm_days):
+            raise ValueError("study_regime_gate_requires_confirmation")
         requested = (
             self.kind == "models" and self.fit is True and "v5" in self.profiles
             and "kronos_mini" in (self.trials or self.algorithms) and not (self.trials and self.algorithms)

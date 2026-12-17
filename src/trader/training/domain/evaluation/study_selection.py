@@ -108,6 +108,8 @@ class StudyRealization:
     code: str
     hit: bool | None
     return_pct: float | None
+    resumed: bool = False
+    resumed_after_inferred: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +124,7 @@ class StudyForecast:
     company_vetoes: tuple[str, ...]
     weak_structure: tuple[str, ...] = ()
     company_exclusions: CompanyExclusions | None = None
+    valuation_restored: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,6 +183,18 @@ def SelectStudySeats(ordered: tuple[tuple[str, Board], ...]) -> StudyRanking:
 
 
 @dataclass(frozen=True, slots=True)
+class StudyCoverageGroup:
+    group: str
+    population: StudyCount
+    scored: int
+    selected: StudyCount
+    priced: int
+    losses: int
+    entrants: int | None
+    replaced: int | None
+
+
+@dataclass(frozen=True, slots=True)
 class SelectionDay:
     trade_date: date
     regime: int
@@ -209,6 +224,7 @@ class SelectionDay:
     action_limited: StudyCount | None = None
     company_exclusions: CompanyExclusions | None = None
     common_rows: int | None = None
+    coverage_groups: tuple[StudyCoverageGroup, ...] = ()
 
 
 def EvaluateStudyDay(
@@ -256,6 +272,7 @@ def EvaluateStudyDay(
     ) if benchmark is not None and len(observed) == len(selected) else ()
     scores = {item.code: item.probability for item in day.signals if item.code in selected_scores}
     entrants = replaced = None
+    original: tuple[str, ...] = ()
     common_rows = common_hits = common_control_hits = None
     if control is not None:
         if (day.trade_date != control.trade_date or day.outcomes != control.outcomes
@@ -293,6 +310,26 @@ def EvaluateStudyDay(
         if len(oracle) >= 50:
             recall50 = sum(item.code in covered for item in oracle[:50]) / 50
     absent = tuple(code for code, _, _ in day.model_population if code not in scores and code not in missing)
+    groups = []
+    for name, members in (
+        ("first_trade_after_suspension", tuple(item.code for item in day.outcomes if item.resumed)),
+        ("first_trade_after_inferred_suspension", tuple(item.code for item in day.outcomes if item.resumed_after_inferred)),
+        ("valuation_restored", day.valuation_restored),
+        ("newly_scored", tuple(code for code in ranking.ordered if code not in common) if control is not None else ()),
+    ):
+        if not members:
+            continue
+        codes = frozenset(members)
+        if len(codes) != len(members) or not codes <= results.keys():
+            raise ValueError("study_coverage_group_invalid")
+        seats = tuple(code for code in selected if code in codes)
+        returns = tuple(value for code in seats if (value := results[code].return_pct) is not None)
+        groups.append(StudyCoverageGroup(
+            name, count(members), len(codes.intersection(scores)), count(seats), len(returns),
+            sum(value < 0 for value in returns),
+            len(set(seats).difference(original)) if control is not None else None,
+            len(codes.intersection(original).difference(selected)) if control is not None else None,
+        ))
     return SelectionDay(
         day.trade_date, day.regime, labels, None if labels.pending else count(selected[:1]).hits,
         None if labels.pending else count(selected[:3]).hits, sum(value <= -5 for value in observed), len(observed),
@@ -304,6 +341,7 @@ def EvaluateStudyDay(
         count(tuple(code for code in selected if code in day.weak_structure)) if candidate.group == "E" else None,
         company_exclusions=day.company_exclusions,
         common_rows=common_rows,
+        coverage_groups=tuple(groups),
     )
 
 

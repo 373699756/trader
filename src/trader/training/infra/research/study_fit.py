@@ -8,6 +8,7 @@ from datetime import date
 from typing import Protocol
 
 import numpy as np
+from numpy.typing import NDArray
 
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.publication.models import Strategy
@@ -16,7 +17,9 @@ from trader.training.application.terminal_holdout_execution import ResearchCance
 from trader.training.domain.evaluation.study_coefficients import StudyCoefficients
 from trader.training.domain.evaluation.study_local import ConstrainedLocalWeights, LocalStudyRanks, LocalWeights, MeasureLocalSpread
 from trader.training.domain.evaluation.study_inputs import StudyDay, StudyHeatPasses
-from trader.training.domain.evaluation.study_run import CalibrationReceipt, StudyInputCoverage, StudyRun, StudyTimings
+from trader.training.domain.evaluation.study_run import (
+    CalibrationReceipt, StudyIndustryFit, StudyInputCoverage, StudyRun, StudyTimings,
+)
 from trader.training.domain.evaluation.study_schedule import StudyCandidate, StudySplit
 from trader.training.domain.evaluation.study_selection import (
     CompanyExclusions,
@@ -27,7 +30,8 @@ from trader.training.domain.evaluation.study_selection import (
 )
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.research.study_algorithms import (
-    DAILY_LOGISTIC_ALGORITHMS, FitStudyScores, FrozenKronosMini, StudyAlgorithmUnavailableError, StudyAlgorithms, StudyMatrix,
+    DAILY_LOGISTIC_ALGORITHMS, FitStudyScores, FrozenKronosMini, IndustryFitCollector,
+    StudyAlgorithmUnavailableError, StudyAlgorithms, StudyMatrix, UsesStudyIndustryModels,
 )
 from trader.training.infra.research.study_calibration import CalibrateStudyScores
 from trader.training.infra.research.study_features import BuildStudyPopulation
@@ -41,6 +45,7 @@ class StudyFitterPort(Protocol):
         self, profile: ScoringProfileId, strategy: Strategy, algorithm: str, fitting: StudyMatrix, early: StudyMatrix,
         prediction: StudyMatrix, *, check: Callable[[], None], kronos: FrozenKronosMini | None,
         collect_coefficients: Callable[[StudyCoefficients], None],
+        collect_industry: IndustryFitCollector,
     ) -> np.ndarray: ...
 
 
@@ -54,6 +59,7 @@ class _PredictionDay:
     company_vetoes: tuple[str, ...]
     weak_structure: tuple[str, ...]
     company_exclusions: CompanyExclusions | None
+    valuation_restored: tuple[str, ...]
 
 
 def _matrix(size: int, candidate: StudyCandidate) -> StudyMatrix:
@@ -91,6 +97,7 @@ def _forecast(
     return StudyForecast(
         day.trade_date, day.regime, tuple(signals), day.outcomes, tuple(row.code for row in day.outcomes),
         day.population, tuple(missing), day.company_vetoes, day.weak_structure, day.company_exclusions,
+        day.valuation_restored,
     )
 
 
@@ -123,6 +130,10 @@ class StudyFitRunner:
             sum(not item.security.industry for item in rows),
             sum(item.local_score is not None for item in rows) if candidate.profile == "v1" else None,
             sum(item.security.hit(candidate.target) is None for item in rows),
+            resumed=sum(item.security.resumed for item in rows),
+            resumed_after_inferred=sum(item.security.resumed_after_inferred for item in rows),
+            valuation_restored=sum(item.valuation_restored for item in rows),
+            short_listing=sum(item.short_listing for item in rows),
         )
 
     def run(
@@ -238,6 +249,7 @@ class StudyFitRunner:
                 outcomes = tuple(StudyRealization(
                     row.code, row.hit(candidate.target),
                     row.realized(candidate.target.strategy) if row.hit(candidate.target) is not None else None,
+                    resumed=row.resumed, resumed_after_inferred=row.resumed_after_inferred,
                 ) for row in day.rows if row.eligible)
                 evaluation.append(_PredictionDay(
                     expected, population.regime, outcomes,
@@ -246,6 +258,7 @@ class StudyFitRunner:
                     tuple(item.security.code for item in population.rows if not StudyHeatPasses(item.security, "F"))
                     if candidate.group == "E" else (),
                     MeasureCompanyExclusions(day, candidate.target),
+                    tuple(item.security.code for item in population.rows if item.valuation_restored),
                 ))
             started = self._monotonic()
             feature_seconds += started - decoded
@@ -258,14 +271,37 @@ class StudyFitRunner:
         data.returns_pct[early_end:cursor] = np.nan
         prediction = _slice(data, early_end, cursor)
         coefficients: list[StudyCoefficients] = []
+        industry_names = tuple(industries)
+        industry_fits: list[StudyIndustryFit] = []
+        fitted_dates: set[int] = set()
+
+        def collect_industry(key: int, positions: NDArray[np.intp], reason: str | None) -> None:
+            observed = np.unique(fitting.dates[positions])
+            if reason is None:
+                fitted_dates.update(observed.tolist())
+            industry_fits.append(StudyIndustryFit(
+                industry_names[key], len(positions), int(fitting.labels[positions].sum()), len(observed), reason,
+            ))
+
         scoring = self._monotonic()
         scores = self._fit(
             candidate.profile, candidate.target.strategy, candidate.algorithm, fitting, early, prediction, check=check,
-            kronos=kronos, collect_coefficients=coefficients.append,
+            kronos=kronos, collect_coefficients=coefficients.append, collect_industry=collect_industry,
         )
         scored = self._monotonic()
         if scores.shape != (len(prediction.features),) or scores.dtype != np.float64 or np.isinf(scores).any():
             raise StudyAlgorithmUnavailableError("study_scores_invalid")
+        if UsesStudyIndustryModels(candidate.profile, candidate.target.strategy, candidate.algorithm):
+            training_rows = sum(item.rows for item in industry_fits if item.fitted)
+            training_positive = sum(item.positive_rows for item in industry_fits if item.fitted)
+            if not training_rows:
+                raise StudyAlgorithmUnavailableError("study_industry_models_unavailable")
+            if fitted_dates != {calendar_indices[day] for day in split.fitting}:
+                raise StudyAlgorithmUnavailableError("study_fitting_dates_incomplete")
+        else:
+            training_labels = fitting.labels[fitting.labels >= 0] if daily else fitting.labels
+            training_rows = len(training_labels)
+            training_positive = int(training_labels.sum())
         boundary = calibration_end - early_end
         raw_calibration = scores[:boundary]
         present = np.isfinite(raw_calibration) & (calibration_labels >= 0)
@@ -278,8 +314,8 @@ class StudyFitRunner:
         timings = StudyTimings(
             history_seconds, feature_seconds, scored - scoring, self._monotonic() - scored, self._cpu_time() - cpu_start,
         )
-        training_labels = fitting.labels[fitting.labels >= 0] if daily else fitting.labels
         return CalibrationReceipt(
             calibrated.method, calibrated.raw_slope, calibrated.slope, calibrated.constant, calibrated.rows,
-            len(training_labels), early_end - fit_end, float(np.mean(training_labels)), tuple(coefficients), weights, timings,
+            training_rows, early_end - fit_end, training_positive / training_rows, tuple(coefficients), weights, timings,
+            industry_fits=tuple(sorted(industry_fits, key=lambda item: item.industry)), training_dates=len(split.fitting),
         ), tuple(_forecast(day, raw, calibrated.probabilities, candidate) for day in evaluation)

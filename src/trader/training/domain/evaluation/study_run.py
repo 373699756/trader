@@ -14,6 +14,25 @@ class StudyInputCoverage:
     missing_industry: int
     local_scores: int | None
     missing_target: int
+    resumed: int = 0
+    resumed_after_inferred: int = 0
+    valuation_restored: int = 0
+    short_listing: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class StudyIndustryFit:
+    """Labeled fitting rows in one industry, including industries denied a model."""
+
+    industry: str
+    rows: int
+    positive_rows: int
+    dates: int
+    reason: str | None
+
+    @property
+    def fitted(self) -> bool:
+        return self.reason is None
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +57,8 @@ class CalibrationReceipt:
     coefficients: tuple[StudyCoefficients, ...] = ()
     rolling_local_weights: LocalWeights | None = None
     timings: StudyTimings | None = None
+    industry_fits: tuple[StudyIndustryFit, ...] = ()
+    training_dates: int = 0
 
 
 @dataclass(frozen=True, slots=True)

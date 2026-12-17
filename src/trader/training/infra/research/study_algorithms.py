@@ -24,6 +24,7 @@ from trader.training.infra.logistic_fitting import FitBinaryLogistic
 Features: TypeAlias = NDArray[np.float32]
 Scores: TypeAlias = NDArray[np.float64]
 Check: TypeAlias = Callable[[], None]
+IndustryFitCollector: TypeAlias = Callable[[int, NDArray[np.intp], str | None], None]
 _Collector: TypeAlias = Callable[[StudyCoefficients], None]
 DAILY_LOGISTIC_ALGORITHMS = ("logistic_daily_zscore", "logistic_daily_percentile")
 SEQUENCE_WIDTH = SEQUENCE_STEPS * len(SEQUENCE_CHANNELS)
@@ -109,6 +110,7 @@ def FitStudyScores(
     fitting: StudyMatrix, early: StudyMatrix, prediction: StudyMatrix,
     *, check: Check, kronos: FrozenKronosMini | None = None,
     collect_coefficients: _Collector | None = None,
+    collect_industry: IndustryFitCollector | None = None,
 ) -> Scores:
     """Return uncalibrated logits or rank scores in original row order. Missing coverage stays NaN."""
     check()
@@ -128,7 +130,10 @@ def FitStudyScores(
         kronos.verify(int(fitting.dates[0]))
     try:
         with threadpool_limits(limits=1, user_api="blas"):
-            scores = _scores(profile, strategy, algorithm, fitting, early, prediction, check, kronos, collect_coefficients)
+            scores = _scores(
+                profile, strategy, algorithm, fitting, early, prediction, check, kronos, collect_coefficients,
+                collect_industry,
+            )
     except (StudyAlgorithmUnavailableError, InterruptedError, TimeoutError):
         raise
     except (ImportError, OSError) as exc:
@@ -178,26 +183,57 @@ def _both_labels(labels: NDArray[np.int8]) -> bool:
     return bool(np.any(labels == 1) and np.any(labels == 0))
 
 
+def UsesStudyIndustryModels(profile: ScoringProfileId, strategy: Strategy, algorithm: str) -> bool:
+    return strategy is Strategy.D25 and (profile == "v5" or profile == "v2" and not algorithm.endswith("_market"))
+
+
+def StudyIndustryGroups(
+    fitting: StudyMatrix, minimum_rows: int, check: Check, collect: IndustryFitCollector | None,
+) -> Iterator[tuple[int, NDArray[np.intp]]]:
+    """Decide eligibility on fitting rows alone and account for a model only after it returns."""
+    for key in np.unique(fitting.industries):
+        check()
+        if key < 0:
+            continue
+        positions = np.flatnonzero(fitting.industries == key)
+        reason = None
+        if len(positions) < minimum_rows:
+            reason = "study_industry_training_rows_insufficient"
+        elif not _both_labels(fitting.labels[positions]):
+            reason = "study_industry_single_class"
+        else:
+            yield int(key), positions
+        if collect is not None:
+            collect(int(key), positions, reason)
+
+
+def _regime_groups(
+    fitting: StudyMatrix, prediction: StudyMatrix, check: Check,
+) -> Iterator[tuple[int, NDArray[np.intp]]]:
+    for key in np.unique(prediction.regimes):
+        check()
+        positions = np.flatnonzero(fitting.regimes == key)
+        if _both_labels(fitting.labels[positions]):
+            yield int(key), positions
+
+
 def _scores(
     profile: ScoringProfileId, strategy: Strategy, algorithm: str,
     fitting: StudyMatrix, early: StudyMatrix, prediction: StudyMatrix, check: Check, kronos: FrozenKronosMini | None,
     collect: _Collector | None,
+    collect_industry: IndustryFitCollector | None,
 ) -> Scores:
     if profile == "v1" and algorithm != "logistic_experts":
         return _logistic(algorithm, fitting, prediction.features, prediction.dates, check, collect)
-    industry_specific = strategy is Strategy.D25 and profile == "v2" and not algorithm.endswith("_market")
-    if industry_specific or algorithm == "logistic_experts":
-        fit_keys = fitting.industries if industry_specific else fitting.regimes
+    industry_specific = UsesStudyIndustryModels(profile, strategy, algorithm)
+    if (industry_specific and profile == "v2") or algorithm == "logistic_experts":
         predict_keys = prediction.industries if industry_specific else prediction.regimes
-        minimum = 20000 if industry_specific else 1
+        groups = (
+            StudyIndustryGroups(fitting, 20000, check, collect_industry)
+            if industry_specific else _regime_groups(fitting, prediction, check)
+        )
         output = np.full(len(predict_keys), np.nan, dtype=np.float64)
-        for key in np.unique(predict_keys):
-            check()
-            if industry_specific and key < 0:
-                continue
-            selected = fit_keys == key
-            if int(selected.sum()) < minimum or not _both_labels(fitting.labels[selected]):
-                continue
+        for key, selected in groups:
             focus = predict_keys == key
             subset = StudyMatrix(
                 fitting.features[selected], fitting.labels[selected], fitting.returns_pct[selected],
@@ -226,7 +262,7 @@ def _scores(
         from trader.training.infra.research.study_networks import NetworkScores
     except (ImportError, OSError) as exc:
         raise StudyAlgorithmUnavailableError("study_torch_unavailable") from exc
-    industries = prediction.industries if profile == "v5" and strategy is Strategy.D25 else None
+    industries = prediction.industries if industry_specific else None
     return NetworkScores(
         algorithm,
         fitting,
@@ -236,6 +272,7 @@ def _scores(
         check,
         kronos,
         industries,
+        collect_industry,
     )
 
 

@@ -20,8 +20,8 @@ from trader.training.domain.evaluation.history_qualification import (
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.domain.evaluation.research_plan import ResearchExecutionPlan
 from trader.training.domain.evaluation.study_factors import STUDY_FACTOR_NAMES
-from trader.training.domain.evaluation.study_inference import EvaluateStudyFamily, StudyInference
-from trader.training.domain.evaluation.study_inputs import HEAT_GROUPS, StudyDay
+from trader.training.domain.evaluation.study_inference import MINIMUM_REGIME_DAYS, EvaluateStudyFamily, StudyInference
+from trader.training.domain.evaluation.study_inputs import HEAT_GROUPS, StudyDay, StudyIndustryReceipt
 from trader.training.domain.evaluation.study_metrics import CandidateMetrics, MeasureCandidate
 from trader.training.domain.evaluation.study_run import StudyInputCoverage, StudyRun
 from trader.training.domain.evaluation.study_schedule import (
@@ -35,6 +35,7 @@ class StudyHistoryPort(Protocol):
     calendar: tuple[date, ...]
     universe_size: int
     snapshot_hash: str
+    industry_receipt: StudyIndustryReceipt | None
 
     def days(self, dates: tuple[date, ...], *, lookback: int = 120) -> Iterator[StudyDay]: ...
 
@@ -73,6 +74,17 @@ class StudyExecution:
 
 
 @dataclass(frozen=True, slots=True)
+class DevelopmentRegimes:
+    declining: int
+    neutral: int
+    rising: int
+
+    @property
+    def sufficient(self) -> bool:
+        return min(self.declining, self.neutral, self.rising) >= MINIMUM_REGIME_DAYS
+
+
+@dataclass(frozen=True, slots=True)
 class DailyStudyReport:
     kind: str
     registration_hash: str
@@ -90,6 +102,8 @@ class DailyStudyReport:
     fit_requested: bool
     confirmation_hash: str | None
     kronos: KronosEvidence | None = None
+    industry_receipt: StudyIndustryReceipt | None = None
+    development_regimes: DevelopmentRegimes | None = None
 
     @property
     def complete(self) -> bool:
@@ -201,7 +215,7 @@ def _execute_family(
     family: tuple[StudyCandidate, ...], dates: tuple[date, ...], identity: str, command: DailyStudyCommand,
     source: StudyHistoryPort, runner: StudyRunnerPort, plan: ResearchExecutionPlan, capacity: int,
     heat: dict[tuple[PredictionTarget, str], list[HeatDay]], check: Callable[[], None], monotonic: Callable[[], float],
-    *, blocked: bool = False,
+    *, blocked: str | None = None,
 ) -> tuple[StudyExecution, ...]:
     results = []
     control: StudyRun | None = None
@@ -218,12 +232,15 @@ def _execute_family(
         reason = None
         if not splits:
             reason = "study_history_too_short"
+        elif blocked:
+            reason = blocked
         elif required > capacity:
             reason = "study_memory_budget_insufficient"
         elif not command.fit:
             reason = "fit_not_requested"
-        elif blocked:
-            reason = "study_company_evidence_unverified"
+        elif (candidate.target.strategy is Strategy.D25 and source.industry_receipt is not None
+              and source.industry_receipt.issue):
+            reason = source.industry_receipt.issue
         elif candidate != family[0] and control is None:
             reason = "study_control_unavailable"
         elapsed = None
@@ -282,9 +299,11 @@ def ExecuteDailyStudy(
         )
     ):
         raise ValueError("kronos_registration_mismatch")
+    industry = source.industry_receipt
     identity = CanonicalResearchHash((
         command.kind, dates, development, confirmation, families, command.features, command.folds, command.fit,
-        plan.content_hash, source.snapshot_hash, implementation_hash, diagnostics, capacity, kronos,
+        plan.content_hash, source.snapshot_hash, implementation_hash, diagnostics, capacity, kronos, industry,
+        command.require_regimes,
     ))
     confirmation_hash = None
     controls = tuple(family[0] for family in families) if command.kind == "models" and not command.fit else ()
@@ -309,6 +328,9 @@ def ExecuteDailyStudy(
             yield day
 
     gaps: list[str] = []
+    regimes = None
+    if industry is not None and industry.issue:
+        gaps.append(industry.issue)
     factors = None
     results: list[StudyExecution] = []
     if scan > capacity:
@@ -316,22 +338,38 @@ def ExecuteDailyStudy(
     elif not dates or not command.dates and len(dates) != command.evaluation_days:
         gaps.append("study_history_too_short")
     else:
+        if command.require_regimes:
+            states = []
+            for expected, day in zip(development, source.days(development, lookback=0), strict=True):
+                check()
+                if day.trade_date != expected or len(day.rows) > source.universe_size:
+                    raise ValueError("study_source_identity_changed")
+                states.append(day.regime)
+                observations.append(day.qualification)
+            regimes = DevelopmentRegimes(states.count(-1), states.count(0), states.count(1))
+            if regimes.sufficient:
+                observations.clear()
+            else:
+                gaps.append("regime_days_insufficient")
         if command.kind == "factors":
             factors = ExecuteFactorStudy(observe(dates), plan.prediction_targets, names=command.features, check=check)
             if not factors.complete:
                 gaps.append("factor_evidence_incomplete")
-        else:
+        elif regimes is None or regimes.sufficient:
             for _ in observe(development):
                 check()
         if families and not command.fit:
             gaps.append("fit_not_requested")
         company_issues = {day.company_issue for day in observations if day.company_issue is not None}
         gaps.extend(sorted(company_issues))
+        blocked = "study_company_evidence_unverified" if company_issues else None
+        if regimes is not None and not regimes.sufficient:
+            blocked = "regime_days_insufficient"
         confirmations: list[tuple[StudyCandidate, ...]] = []
         for family in families:
             executions = _execute_family(
                 family, development, identity, command, source, runner, plan, capacity, heat, check, monotonic,
-                blocked=bool(company_issues),
+                blocked=blocked,
             )
             if family[0] in inputs:
                 results.append(replace(executions[0], input_coverage=tuple(inputs[family[0]])))
@@ -371,5 +409,6 @@ def ExecuteDailyStudy(
     check()
     return DailyStudyReport(
         command.kind, identity, implementation_hash, source.snapshot_hash, plan.content_hash, dates, capacity, scan,
-        qualification, factors, diagnostics, tuple(results), tuple(dict.fromkeys(gaps)), command.fit, confirmation_hash, kronos,
+        qualification, factors, diagnostics, tuple(results), tuple(dict.fromkeys(gaps)), command.fit, confirmation_hash,
+        kronos, industry, regimes,
     )
