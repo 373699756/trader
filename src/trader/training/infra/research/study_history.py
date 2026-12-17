@@ -28,6 +28,7 @@ from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
 from trader.download.infra.current_industry_publication import CurrentIndustryCache
 from trader.download.infra.history_control_index import HistoryControlIndex
+from trader.download.infra.history_price_repair import HistoryPriceRepair
 from trader.download.infra.history_snapshot_inspection import LoadPublishedHistorySnapshot
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
 from trader.download.infra.reference_index import SQLiteReferenceIndex
@@ -60,6 +61,7 @@ class _Bar:
     comparable_close: float | None
     reconstructed: bool = False
     valuation: AlignedMarketSession | None = None
+    used_previous_close: bool = False
 
 
 def _bar(cell: PublishedHistoryCell) -> _Bar:
@@ -104,7 +106,7 @@ def _labels(current: HistoryTrainingPoint, future: tuple[_Bar | None, ...]) -> _
     tomorrow = raw = d25 = None
     if following is not None and following.point is not None:
         tomorrow = _return_pct(current.qfq_close_price, (following.comparable_close,), 1)
-        if tomorrow is not None:
+        if tomorrow is not None and not following.used_previous_close:
             raw = _return_pct(following.point.raw_preclose, (following.point.raw_close_price,), 1)
     if len(future) == 5:
         closes = tuple(bar.comparable_close if bar is not None else None for bar in future[1:])
@@ -285,6 +287,9 @@ class StudyHistory:
         self._observed: dict[tuple[date, bool], HistoryDayQualification] = {}
         self._reader = HistorySnapshotReader(paths.history, sqlite_policy=sqlite_policy)
         self._control = HistoryControlIndex(paths.history / "catalog.sqlite3", sqlite_policy=sqlite_policy)
+        self._tencent = HistoryPriceRepair(paths.history, sqlite_policy=sqlite_policy).source_codes(
+            "tencent", through_sequence=self._source.snapshot.sequence,
+        )
         self._references = SQLiteReferenceIndex(self._control.reference_path(), sqlite_policy=sqlite_policy)
         self._industries = CurrentIndustryCache(paths.reference / "industry.sqlite3", sqlite_policy=sqlite_policy)
         self.industry_receipt: StudyIndustryReceipt | None = None
@@ -336,6 +341,33 @@ class StudyHistory:
                     raise ValueError("study_price_identity_invalid")
                 prices[cell.code] = _bar(cell)
         return prices
+
+    def _apply_tencent_preclose(
+        self, index: int, prices: dict[str, _Bar], previous: Mapping[str, _Bar] | None,
+        securities: Mapping[str, HistorySecurityIdentity],
+    ) -> None:
+        if not index or not self._tencent:
+            return
+        prior_day = self.calendar[index - 1]
+        missing = frozenset(
+            code for code, bar in prices.items()
+            if code in self._tencent and bar.point is not None and bar.point.raw_preclose is None
+            and code in securities and _listed(securities[code], prior_day)
+        )
+        if previous is None and missing:
+            previous = self._read_prices(prior_day, codes=missing)
+        if not previous:
+            return
+        for code in missing:
+            prior = previous.get(code)
+            trade = prior.point if prior else None
+            if (trade is None or trade.trade_date != prior_day or not trade.raw_close_price
+                    or not trade.raw_volume or not trade.raw_amount):
+                continue
+            bar = prices[code]
+            assert bar.point is not None
+            point = replace(bar.point, raw_preclose=trade.raw_close_price)
+            prices[code] = replace(bar, point=point, used_previous_close=True)
 
     def _window_prior(
         self, start: int, first: Mapping[str, _Bar], securities: Mapping[str, HistorySecurityIdentity],
@@ -436,10 +468,8 @@ class StudyHistory:
             for day in dates:
                 self._check_source()
                 index = self._positions[day]
-                # A regime precheck needs only this day's raw observations. Do not open labels.
+                # A precheck may use the preceding session's close, but never opens labels.
                 signal_only = lookback == 0
-                if signal_only:
-                    cursor = index
                 start = max(0, index - lookback)
                 stop = index + 1 if signal_only else min(len(self.calendar), index + 6)
                 for expired in tuple(window):
@@ -448,11 +478,13 @@ class StudyHistory:
                 for position in range(max(start, cursor), stop):
                     price_day = self.calendar[position]
                     prices = self._read_prices(price_day)
+                    restart = position == start and cursor < start
+                    self._apply_tencent_preclose(position, prices, None if restart else previous, securities)
                     if not signal_only:
-                        if position == start and cursor < start:
+                        if restart:
                             previous = self._window_prior(start, prices, securities)
                         _align_prices(price_day, prices, previous, securities)
-                        previous = prices
+                    previous = prices
                     window[position] = prices
                 cursor = stop
                 history = tuple(window[position] for position in range(start, index + 1))
@@ -520,6 +552,7 @@ class StudyHistory:
             raw_missing=counts["unadjusted_missing"], qfq_missing=counts["qfq_missing"],
             unknown_missing=counts["unknown_missing"], no_row=counts["no_row"],
             reconstructed=counts["reconstructed"], preclose_missing=counts["preclose_missing"],
+            tencent_previous_close=counts["tencent_previous_close"],
             one_price_limit=counts["one_price"], limit_available=sum(row.limit_pct is not None for row in rows),
             industry_visible=sum(row.industry is not None for row in rows),
             financial_visible=counts["financial"], announcements_visible=sum(row.announcements_visible for row in rows),
@@ -573,7 +606,9 @@ class StudyHistory:
             (position, bar.valuation) for position, bar in enumerate(bars)
             if bar is not None and bar.valuation is not None and position < len(bars) - 1
         )
-        counts["preclose_missing"] += point is not None and not point.raw_preclose
+        substituted = current is not None and current.used_previous_close
+        counts["tencent_previous_close"] += substituted
+        counts["preclose_missing"] += point is not None and (substituted or not point.raw_preclose)
         one_price = False
         if point is not None:
             one_price = InferOnePriceLimit(

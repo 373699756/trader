@@ -44,12 +44,14 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.daily_study import DailyStudyReport, StudyExecution
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
 from trader.training.domain.evaluation.history_qualification import AggregateHistoryQualification
+from trader.training.domain.evaluation.study_inputs import StudyHeatPasses
 from trader.training.domain.evaluation.study_metrics import MeasureCandidate
 from trader.training.domain.evaluation.study_schedule import StudyCandidate, StudySplit
 from trader.training.domain.evaluation.study_selection import ObserveHeat
 from trader.training.entrypoints.daily_study_projection import ProjectDailyStudy
 from trader.training.entrypoints.history_qualification_projection import ProjectHistoryQualification
 from trader.infra.sqlite_publication import SqlitePublicationError
+from trader.infra.sqlite_connection import SQLiteSession
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.research.study_fit import StudyFitRunner
 from trader.training.infra.research.study_history import StudyHistory, _company
@@ -104,6 +106,76 @@ def _reader(root: Path) -> StudyHistory:
     return StudyHistory(
         root, sqlite_policy=SQLitePolicyFixture(), cancel_requested=lambda: False, company_policy=CompanyEventPolicyFixture(),
     )
+
+
+def _without_preclose(cell: BaoStockDailyCell) -> BaoStockDailyCell:
+    assert cell.unadjusted is not None
+    return replace(cell, unadjusted=replace(cell.unadjusted, preclose=None, pct_change=None))
+
+
+def _record_sources(root: Path) -> None:
+    path = root / "history/catalog.sqlite3"
+    with SQLiteSession(path, sqlite_policy=SQLitePolicyFixture()) as connection:
+        connection.run_many(
+            "INSERT INTO price_source VALUES(?,?,?)",
+            (("600001", 1, "tencent"), ("600001", 2, "baostock"), ("600002", 1, "baostock"),
+             ("600003", 2, "tencent")),
+        )
+    HistoryControlIndex(path, sqlite_policy=SQLitePolicyFixture()).publish_file()
+
+
+def test_tencent_uses_published_source_and_previous_session_raw_trade_for_signals_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stocks = (_STOCK, replace(_STOCK, code="600002"), replace(_STOCK, code="600003"))
+    friday, monday, tuesday, wednesday, thursday = _DATES[4:]
+    cells = tuple(
+        cell for stock in stocks for cell in (
+            _cell(friday, 99, code=stock.code, raw_close=200),
+            _without_preclose(_cell(monday, 100, code=stock.code, raw_close=218)),
+            _without_preclose(_cell(tuesday, 105, code=stock.code, raw_close=110)),
+            _cell(wednesday, 102, code=stock.code),
+            _without_preclose(_cell(thursday, 102, code=stock.code, raw_close=112.2, locked=True)),
+        )
+    )
+    _publish(tmp_path, cells, securities=stocks)
+    _record_sources(tmp_path)
+    reader = _reader(tmp_path)
+    prices = Mock(wraps=reader._read_prices)
+    monkeypatch.setattr(reader, "_read_prices", prices)
+    dates = (monday, tuesday, thursday)
+    precheck = tuple(reader.days(dates, lookback=0))
+    assert [call.args[0] for call in prices.call_args_list] == [monday, friday, tuesday, thursday, wednesday]
+    assert prices.call_args_list[1].kwargs["codes"] == frozenset({_STOCK.code})
+    assert tuple(day.regime for day in precheck) == (1, -1, 0)
+    full = tuple(reader.days(dates))
+    assert tuple(day.regime for day in full) == tuple(day.regime for day in precheck)
+    row, baostock, unknown = full[0].rows
+    assert row.eligible and row.change_pct == 9 and not StudyHeatPasses(row, "B")
+    assert not baostock.eligible and not unknown.eligible
+    assert row.tomorrow_return_pct == 5 and row.tomorrow_raw_return_pct is None
+    assert row.hit(PredictionTarget(Strategy.TOMORROW, 500)) is True
+    assert full[-1].rows[0].history[-2].raw_preclose == 100
+    assert full[-1].qualification.coverage.one_price_limit == 1
+    totals = ProjectHistoryQualification(AggregateHistoryQualification(tuple(day.qualification for day in full)))["totals"]
+    assert totals["raw_preclose_missing"] == 9
+    assert totals["tencent_previous_close_used"] == 3 and totals["preclose_unavailable"] == 6
+    assert reader._read_prices(monday)[_STOCK.code].point.raw_preclose is None
+
+
+def test_tencent_never_substitutes_a_carried_valuation_or_prelisting_close(tmp_path: Path) -> None:
+    _publish(tmp_path, (
+        _cell(_DATES[0]), _without_preclose(_cell(_DATES[1])), _suspended(_DATES[2]),
+        _without_preclose(_cell(_DATES[3])), _without_preclose(_cell(_DATES[5])),
+        BaoStockDailyCell(_STOCK.code, _DATES[6], "tencent_inferred_suspended", None, None),
+        _without_preclose(_cell(_DATES[7])), _without_preclose(_cell(_DATES[8])),
+    ), securities=(replace(_STOCK, listed_on=_DATES[1]),))
+    _record_sources(tmp_path)
+    reader = _reader(tmp_path)
+    for lookback in (0, 120, 251):
+        days = tuple(reader.days(tuple(_DATES[i] for i in (1, 3, 5, 7, 8)), lookback=lookback))
+        assert [day.rows[0].change_pct for day in days] == [None, None, None, None, 0]
+        assert [day.qualification.coverage.tencent_previous_close for day in days] == [0, 0, 0, 0, 1]
 
 
 def test_current_grouping_is_fixed_for_d25_only_and_does_not_create_historical_evidence(

@@ -715,7 +715,9 @@ D25 四档在独立验证日期内计分。`assessment` 分别记录计划与实
 
 `research-models --fit` 每档每策略保留一个基准和至多三个挑战项。`--trials` 最多指定三个不同的试验键，与 `--algorithms`、`--window` 互斥。配合 `--features` 时须选中 `features` 试验。CatBoost 属于可选依赖 `study`。
 
-`--fit --confirm-days N` 可加 `--require-regimes`。同一作业内各档、两策略共用一次开发日当日行情预检，按 c 第 15.2 节计数。任一状态不足则报告 `regime_days_insufficient`，保留全部登记和分折，跳过完整构样、拟合、收益及确认。此时 `development_regimes.signal_only_no_labels` 为真，标签统计留空。满足条件后仍需执行逐折拟合及配对检验，预检不能授予收益资格。
+日线研究按价格发布序号固定每股最近一次明确的来源。腾讯交易行缺昨收时，在内存中使用同股上一市场交易日的未复权收盘。前日须在上市区间内、有完整非重建行情且成交量额为正。连续日期复用刚读过的上一日，窗口首日和不连续日期只对需要的股票读取紧邻前一日。来源未知及其他供应商不替代。报告逐日和汇总列出来源缺失 `raw_preclose_missing`、腾讯替代 `tencent_previous_close_used` 和仍不可用 `preclose_unavailable`。替代价不写回历史，不用于 Tomorrow 次日原始涨幅复核。
+
+`--fit --confirm-days N` 可加 `--require-regimes`。同一作业内各档、两策略共用一次开发期信号预检，按 c 第 15.2 节计数。任一状态不足则报告 `regime_days_insufficient`，保留全部登记和分折，跳过完整构样、拟合、收益及确认。此时 `development_regimes.signal_only_no_labels` 为真，标签统计留空。满足条件后仍需执行逐折拟合及配对检验，预检不能授予收益资格。
 
 | 档位 | 基准拟合日数 | 可登记窗口 | 未指定试验项时的对照 |
 | --- | ---: | --- | --- |

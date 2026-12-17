@@ -64,6 +64,8 @@ def _coverage(row: HistoryCoverage, reference_observed: bool, labels_observed: b
         "reconstructed_qfq_excluded": row.reconstructed,
         "observed_pair_coverage": _rate(row.complete - row.reconstructed, row.listed),
         "raw_preclose_missing": row.preclose_missing,
+        "tencent_previous_close_used": row.tencent_previous_close,
+        "preclose_unavailable": row.preclose_missing - row.tencent_previous_close,
         "one_price_limit": row.one_price_limit,
         "verified_price_limit": row.limit_available,
         "pre_heat_eligible": row.eligible,

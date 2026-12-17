@@ -36,9 +36,16 @@ class HistoryPriceRepair:
             ).fetchone()
         return cast(RepairSource, row[0]) if row else "tencent"
 
-    def source_codes(self, source: RepairSource) -> frozenset[str]:
+    def source_codes(self, source: RepairSource, *, through_sequence: int | None = None) -> frozenset[str]:
+        """A published reader must ignore source changes from a later download."""
         with SQLiteSession(self._path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
-            return frozenset(row[0] for row in connection.run("SELECT p.code FROM price_source p WHERE p.source=? AND p.sync_sequence=(SELECT MAX(s.sync_sequence) FROM price_source s WHERE s.code=p.code)", (source,)))
+            rows = connection.run(
+                "SELECT p.code FROM price_source p WHERE p.source=? AND p.sync_sequence=("
+                "SELECT MAX(s.sync_sequence) FROM price_source s WHERE s.code=p.code "
+                "AND (? IS NULL OR s.sync_sequence<=?))",
+                (source, through_sequence, through_sequence),
+            )
+            return frozenset(row[0] for row in rows)
 
     def recheck_due(self, codes: frozenset[str], calendar: tuple[date, ...]) -> frozenset[str]:
         with SQLiteSession(self._path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:

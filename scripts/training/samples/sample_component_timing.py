@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
+import hashlib
 import time
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from threading import Lock, current_thread, main_thread
-from typing import TYPE_CHECKING, Literal, ParamSpec, TypeVar
+from typing import TYPE_CHECKING, Literal, ParamSpec, TypedDict, TypeVar
 from unittest.mock import patch
 
 if TYPE_CHECKING:
     from datetime import date
+    from pathlib import Path
 
     from trader.download.domain.history_revision import HistoryTrainingRow
+    from trader.infra.sqlite_policy import SQLiteIoPolicy
+    from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
     from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
     from trader.training.infra.sample_builder import TrainingSampleBuildRequest
 
@@ -65,7 +69,7 @@ def _measure_call(
 
 
 @contextmanager
-def MeasureSampleComponents() -> Iterator[Callable[[], dict[str, object]]]:
+def MeasureSampleComponents(*, include_v1: bool = False) -> Iterator[Callable[[], dict[str, object]]]:
     """Measure per-profile component calls without changing sample production or fitting."""
     from trader.training.infra import engine, sample_builder, sample_index
 
@@ -77,23 +81,28 @@ def MeasureSampleComponents() -> Iterator[Callable[[], dict[str, object]]]:
     original = engine.BuildTrainingSamples
     index = sample_index.SQLiteTrainingSampleIndex
 
-    def build_samples(
-        request: TrainingSampleBuildRequest,
-        *,
-        aligned_rows: Iterator[HistoryTrainingRow] | None = None,
-        aligned_dates: frozenset[date] | None = None,
-    ) -> None:
-        build = _SampleBuild(request.profile.profile_id)
+    @contextmanager
+    def measure_build(profile: ScoringProfileId) -> Iterator[None]:
+        build = _SampleBuild(profile)
         token = current.set(build)
         wall_start, cpu_start = time.perf_counter(), time.thread_time()
         try:
-            original(request, aligned_rows=aligned_rows, aligned_dates=aligned_dates)
+            yield
             build.completed = True
         finally:
             build.total.record(wall_start, cpu_start)
             current.reset(token)
             with results_lock:
                 results.append(build)
+
+    def build_samples(
+        request: TrainingSampleBuildRequest,
+        *,
+        aligned_rows: Iterator[HistoryTrainingRow] | None = None,
+        aligned_dates: frozenset[date] | None = None,
+    ) -> None:
+        with measure_build(request.profile.profile_id):
+            original(request, aligned_rows=aligned_rows, aligned_dates=aligned_dates)
 
     def project() -> dict[str, object]:
         with results_lock:
@@ -104,13 +113,15 @@ def MeasureSampleComponents() -> Iterator[Callable[[], dict[str, object]]]:
                 "within_one_builder_components_are_subsets_of_total; profiles_overlap; "
                 "source_and_queue_timings_are_separate_observations"
             ),
-            "sqlite_append_scope": "sample_rows_and_day_diagnostics; includes_encoding_and_statistics",
+            "sqlite_append_scope": "sample_rows_and_day_diagnostics; includes_encoding_and_statistics"
+            + ("; v1_includes_labels_and_commit" if include_v1 else ""),
             "sample_seal_scope": "outside_builder; profile_stage_seconds.sample_cache_seal",
             "instrumented": True,
             "performance_acceptance": False,
         }
 
     with (
+        ExitStack() as extra,
         patch.object(engine, "BuildTrainingSamples", build_samples),
         patch.object(sample_builder, "_pending_sample", _measure_call(current, "window_features", sample_builder._pending_sample)),
         patch.object(
@@ -122,4 +133,101 @@ def MeasureSampleComponents() -> Iterator[Callable[[], dict[str, object]]]:
         patch.object(index, "record_day", _measure_call(current, "sqlite_append", index.record_day)),
         patch.object(index, "prepare_for_model_fitting", _measure_call(current, "index_and_commit", index.prepare_for_model_fitting)),
     ):
+        if include_v1:
+            from trader.training.infra.d25.v1 import samples as rank
+
+            extra.enter_context(patch.object(rank, "BuildLearnedRankSamples", measure_build("v1")(rank.BuildLearnedRankSamples)))
+            extra.enter_context(patch.object(
+                rank._RollingCode, "features", _measure_call(current, "window_features", rank._RollingCode.features)
+            ))
+            extra.enter_context(patch.object(
+                rank.LearnedRankSampleIndex, "add_day", _measure_call(current, "sqlite_append", rank.LearnedRankSampleIndex.add_day)
+            ))
         yield project
+
+
+def SampleTableDigest(path: Path, sqlite_policy: SQLiteIoPolicy) -> tuple[str, int]:
+    """Include all persisted columns, including label and sequence tables."""
+    from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
+
+    digest = hashlib.sha256()
+    count = 0
+    with SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
+        tables = tuple(row[0] for row in connection.run("SELECT name FROM sqlite_master WHERE type=\"table\" ORDER BY name"))
+        for table in tables:
+            digest.update(table.encode())
+            for row in connection.run("SELECT * FROM \"" + table.replace('"', '""') + "\""):
+                digest.update(repr(tuple(row)).encode())
+                count += 1
+    return digest.hexdigest(), count
+
+
+class TomorrowV5Measurement(TypedDict):
+    prefix_days: int
+    prefix_rows: int
+    window_days: int
+    samples: int
+    numeric_hash: str
+    prefix_seconds: float
+    window_seconds: float
+    seconds: float
+    cpu_seconds: float
+
+
+def MeasureTomorrowV5(
+    checkout: Path,
+    rows: Iterable[HistoryTrainingRow],
+    dates: tuple[date, ...],
+    stocks: int,
+    target: PredictionTarget,
+    *,
+    reuse_sequence_steps: bool,
+    source_identity: str = "a" * 64,
+    listing_intervals: tuple[tuple[str, date, date | None], ...] = (),
+) -> TomorrowV5Measurement:
+    """Measure the full prefix and sample window separately, without fitting."""
+    from trader.recommendation.domain.market.v5.features import SEQUENCE_STEPS
+    from trader.training.application.training_progress import TrainingProgress
+    from trader.training.infra.tomorrow.dates import TomorrowWindows
+    from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
+    from trader.training.infra.tomorrow.training import _collect_samples
+
+    window = TomorrowWindows(LoadTomorrowFitSettings(checkout, "v5"))
+    warmup = SEQUENCE_STEPS + 1
+    signals = window.fitting + window.reserve
+    calendar = dates[-(signals + warmup + 1):]
+    prefix = len(dates) - len(calendar)
+    if prefix <= 0:
+        raise ValueError("tomorrow_v5_fixture_requires_alignment_prefix")
+    boundary: float | None = None
+
+    def observe(event: TrainingProgress) -> None:
+        nonlocal boundary
+        alignment = event.sample_progress.alignment if event.sample_progress is not None else None
+        if alignment is not None and alignment.completed_days == prefix:
+            if alignment.processed_rows != prefix * stocks or alignment.last_date != dates[prefix - 1]:
+                raise ValueError("tomorrow_v5_fixture_prefix_mismatch")
+            boundary = time.perf_counter()
+
+    started = time.perf_counter()
+    cpu = time.process_time()
+    samples = _collect_samples(
+        rows, calendar, signals * stocks, lambda: None, target, warmup=warmup,
+        source_identity=source_identity, alignment_calendar=dates, listing_intervals=listing_intervals, progress=observe,
+        reuse_sequence_steps=reuse_sequence_steps,
+    )
+    finished = time.perf_counter()
+    cpu_seconds = time.process_time() - cpu
+    if boundary is None or len(samples.labels) != signals * stocks:
+        raise ValueError("tomorrow_v5_fixture_incomplete")
+    digest = hashlib.sha256()
+    for column in (samples.features, samples.labels, samples.codes, samples.boards):
+        digest.update(repr((column.shape, column.dtype.str)).encode())
+        digest.update(column.tobytes())
+    digest.update(repr((samples.offsets, samples.pending_offsets, samples.missing_offsets)).encode())
+    return {
+        "prefix_days": prefix, "prefix_rows": prefix * stocks, "window_days": len(calendar),
+        "samples": len(samples.labels), "numeric_hash": digest.hexdigest(),
+        "prefix_seconds": boundary - started, "window_seconds": finished - boundary,
+        "seconds": finished - started, "cpu_seconds": cpu_seconds,
+    }

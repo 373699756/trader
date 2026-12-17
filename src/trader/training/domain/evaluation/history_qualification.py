@@ -31,6 +31,7 @@ class HistoryCoverage:
     no_row: int = 0
     reconstructed: int = 0
     preclose_missing: int = 0
+    tencent_previous_close: int = 0
     one_price_limit: int = 0
     limit_available: int = 0
     industry_visible: int = 0
@@ -50,7 +51,7 @@ class HistoryCoverage:
             self.identity_conflicts, self.not_yet_listed, self.delisted, self.outside_listing,
             self.st_unknown, self.st_excluded, self.suspended, self.inferred_suspended, self.raw_missing,
             self.qfq_missing, self.unknown_missing, self.no_row, self.reconstructed, self.preclose_missing,
-            self.one_price_limit, self.limit_available, self.industry_visible, self.financial_visible,
+            self.tencent_previous_close, self.one_price_limit, self.limit_available, self.industry_visible, self.financial_visible,
             self.announcements_visible, self.company_after_cutoff, self.tomorrow_priced, self.tomorrow_raw_comparable,
             self.tomorrow_suspended, self.tomorrow_immature, self.d25_priced, self.d25_immature,
         )
@@ -64,6 +65,7 @@ class HistoryCoverage:
             or self.identity_conflicts > self.matched or self.st_unknown + self.st_excluded > self.listed
             or self.eligible + self.reconstructed > self.complete
             or max(self.preclose_missing, self.one_price_limit) > self.complete
+            or self.tencent_previous_close > self.preclose_missing
             or max(self.industry_visible, self.financial_visible, self.announcements_visible,
                    self.company_after_cutoff, self.limit_available) > self.listed
             or self.tomorrow_raw_comparable > self.tomorrow_priced
@@ -133,6 +135,7 @@ def AggregateHistoryQualification(days: tuple[HistoryDayQualification, ...]) -> 
         no_row=sum(row.no_row for row in rows),
         reconstructed=sum(row.reconstructed for row in rows),
         preclose_missing=sum(row.preclose_missing for row in rows),
+        tencent_previous_close=sum(row.tencent_previous_close for row in rows),
         one_price_limit=sum(row.one_price_limit for row in rows),
         limit_available=sum(row.limit_available for row in rows),
         industry_visible=sum(row.industry_visible for row in rows),

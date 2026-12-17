@@ -23,8 +23,6 @@ from typing import TYPE_CHECKING, TypedDict, cast
 if TYPE_CHECKING:
     from cProfile import Profile
 
-    from trader.download.domain.history_revision import HistoryTrainingRow
-    from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
     from trader.infra.sqlite_policy import SQLiteIoPolicy
     from scripts.training.samples.computation_candidates import ComputationCandidate
     from trader.infra.disk_types import DiskKind
@@ -104,7 +102,7 @@ def _construct_samples(
     import trader
     from trader.download.domain.baostock_daily import BaoStockCalendar
     from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
-    from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
+    from scripts.training.samples.sample_component_timing import MeasureTomorrowV5, SampleTableDigest
     from trader.training.application.tomorrow_training import TomorrowTrainingWindow
     from trader.training.domain.training_dates import BuildTrainingDateSplit
     from trader.training.domain.v1.learned_rank import BuildLearnedRankDateSplit
@@ -237,17 +235,9 @@ def _construct_samples(
                 ))
         seconds = time.perf_counter() - started
         cpu_seconds = time.process_time() - cpu_started
-        digest = hashlib.sha256()
-        count = 0
-        with SQLiteSession(path, SQLiteConnectionOptions(read_only=True), sqlite_policy=sqlite_policy) as connection:
-            tables = tuple(row[0] for row in connection.run("SELECT name FROM sqlite_master WHERE type=\"table\" ORDER BY name"))
-            for table in tables:
-                digest.update(table.encode())
-                for row in connection.run("SELECT * FROM \"" + table.replace('"', '""') + "\""):
-                    digest.update(repr(tuple(row)).encode())
-                    count += 1
+        numeric_hash, count = SampleTableDigest(path, sqlite_policy)
         cases[profile.profile_id] = {
-            "seconds": seconds, "cpu_seconds": cpu_seconds, "numeric_hash": digest.hexdigest(), "table_rows": count,
+            "seconds": seconds, "cpu_seconds": cpu_seconds, "numeric_hash": numeric_hash, "table_rows": count,
         }
     v1_settings = LoadV1TrainingSettings(checkout)
     splits = (
@@ -286,69 +276,12 @@ def _construct_samples(
     if profiler is not None:
         report["function_profile"] = _project_function_profile(profiler, checkout)
     if include_tomorrow_v5:
-        report["tomorrow_v5"] = _measure_tomorrow_v5(
+        report["tomorrow_v5"] = MeasureTomorrowV5(
             checkout, rows, dates, size, targets.for_profile("v5", Strategy.TOMORROW),
             reuse_sequence_steps=sample_arguments["sample_settings"].reuse_window_state,
         )
         report["peak_rss_bytes"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
     return report
-
-
-def _measure_tomorrow_v5(
-    checkout: Path,
-    rows: tuple[HistoryTrainingRow, ...],
-    dates: tuple[date, ...],
-    stocks: int,
-    target: PredictionTarget,
-    *,
-    reuse_sequence_steps: bool,
-) -> dict[str, object]:
-    """Measure the full prefix and sample window separately, without fitting or disk reads."""
-    from trader.recommendation.domain.market.v5.features import SEQUENCE_STEPS
-    from trader.training.application.training_progress import TrainingProgress
-    from trader.training.infra.tomorrow.dates import TomorrowWindows
-    from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
-    from trader.training.infra.tomorrow.training import _collect_samples
-
-    window = TomorrowWindows(LoadTomorrowFitSettings(checkout, "v5"))
-    warmup = SEQUENCE_STEPS + 1
-    signals = window.fitting + window.reserve
-    calendar = dates[-(signals + warmup + 1):]
-    prefix = len(dates) - len(calendar)
-    if prefix <= 0:
-        raise ValueError("tomorrow_v5_fixture_requires_alignment_prefix")
-    boundary: float | None = None
-
-    def observe(event: TrainingProgress) -> None:
-        nonlocal boundary
-        alignment = event.sample_progress.alignment if event.sample_progress is not None else None
-        if alignment is not None and alignment.completed_days == prefix:
-            if alignment.processed_rows != prefix * stocks or alignment.last_date != dates[prefix - 1]:
-                raise ValueError("tomorrow_v5_fixture_prefix_mismatch")
-            boundary = time.perf_counter()
-
-    started = time.perf_counter()
-    cpu = time.process_time()
-    samples = _collect_samples(
-        rows, calendar, signals * stocks, lambda: None, target, warmup=warmup,
-        source_identity="a" * 64, alignment_calendar=dates, progress=observe,
-        reuse_sequence_steps=reuse_sequence_steps,
-    )
-    finished = time.perf_counter()
-    cpu_seconds = time.process_time() - cpu
-    if boundary is None or len(samples.labels) != signals * stocks:
-        raise ValueError("tomorrow_v5_fixture_incomplete")
-    digest = hashlib.sha256()
-    for column in (samples.features, samples.labels, samples.codes, samples.boards):
-        digest.update(repr((column.shape, column.dtype.str)).encode())
-        digest.update(column.tobytes())
-    digest.update(repr((samples.offsets, samples.pending_offsets, samples.missing_offsets)).encode())
-    return {
-        "prefix_days": prefix, "prefix_rows": prefix * stocks, "window_days": len(calendar),
-        "samples": len(samples.labels), "numeric_hash": digest.hexdigest(),
-        "prefix_seconds": boundary - started, "window_seconds": finished - boundary,
-        "seconds": finished - started, "cpu_seconds": cpu_seconds,
-    }
 
 
 def _project_function_profile(profiler: Profile, checkout: Path) -> dict[str, object]:
@@ -631,6 +564,7 @@ def Main() -> int:
     parser.add_argument("--sessions", type=int, required=True)
     parser.add_argument("--medium", choices=("hdd", "ssd"), required=True)
     parser.add_argument("--construct-features", action="store_true")
+    parser.add_argument("--compare-shared-scan", action="store_true")
     parser.add_argument("--statistics-industries", type=int)
     parser.add_argument("--include-tomorrow-v5", action="store_true")
     parser.add_argument("--profile-functions", action="store_true")
@@ -641,6 +575,8 @@ def Main() -> int:
     args = parser.parse_args()
     RequireIndependentOutput(args.root, TOOL_ROOT)
     RequireIndependentOutput(args.root, args.checkout)
+    if args.compare_shared_scan and (args.construct_features or args.statistics_industries is not None):
+        raise ValueError("shared_scan_requires_separate_worker")
     if args.statistics_industries is not None and args.construct_features:
         raise ValueError("sample_statistics_excludes_feature_construction")
     if not args.construct_features and args.computation_candidate != "baseline":
@@ -652,7 +588,16 @@ def Main() -> int:
     from trader.bootstrap import BuildSQLitePolicy
     from trader.infra.settings import LoadRuntimeSettings
 
-    sqlite_policy = BuildSQLitePolicy(LoadRuntimeSettings(args.runtime_config or args.checkout / "config/runtime.json"))
+    runtime = LoadRuntimeSettings(args.runtime_config or args.checkout / "config/runtime.json")
+    if args.compare_shared_scan:
+        from scripts.training.samples.shared_scan import CompareSharedScan
+
+        report = CompareSharedScan(
+            args.checkout, args.root, args.size, args.sessions, medium=args.medium, runtime=runtime,
+        )
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return 0
+    sqlite_policy = BuildSQLitePolicy(runtime)
     if args.statistics_industries is not None:
         report = _measure_industry_statistics(
             args.checkout, args.root, args.size, args.sessions, args.statistics_industries,
