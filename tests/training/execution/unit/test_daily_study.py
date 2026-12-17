@@ -130,6 +130,38 @@ def test_window_study_stops_all_registered_trials_before_fit_when_market_states_
     assert other["observed_input_hash"] != result["observed_input_hash"]
 
 
+def test_natural_distribution_allows_fitting_and_preserves_the_evidence_gap(source, capsys, monkeypatch):
+    def days(dates, *, lookback=120):
+        source.read.append((dates, lookback))
+        for index, day in enumerate(dates):
+            row = _row(day, change=-1 if index < 36 else 0 if index < 126 else 1)
+            yield StudyDay(day, (row,), HistoryDayQualification(day, HistoryCoverage(1, 1, 1, tomorrow_priced=1)))
+
+    source.days = days
+    fits = []
+
+    def run(self, candidate, splits, required, check):
+        fits.append((candidate.profile, candidate.window, len(splits)))
+        return StudyRun((), (), "study_control_unavailable")
+
+    monkeypatch.setattr(StudyFitRunner, "run", run)
+    assert Main([
+        *_ARGUMENTS, "research-models", "--fit", "--evaluation-days", "365", "--folds", "6",
+        "--confirm-days", "180", "--profiles", "v2,v5", "--trials", "lightgbm_recent", "window_750", "window_120",
+    ]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert source.read == [(_CALENDAR[-570:-390], 120)]
+    assert fits == [("v2", 1000, 6)] * 2 + [("v5", 61, 6)] * 2
+    assert result["development_regimes"] == {
+        "declining": 36, "neutral": 90, "rising": 54, "minimum_days_each": 40,
+        "sufficient": False, "signal_only_no_labels": False,
+    }
+    assert "regime_days_insufficient" in result["gaps"]
+    assert result["qualification"]["totals"]["eligible_label_evidence"]["tomorrow_priced"] == 180
+    assert result["confirmation_registration_hash"] is None
+    assert not result["return_validation_passed"] and not result["terminal_holdout_opened"]
+
+
 def test_regime_gate_allows_exactly_forty_days_and_keeps_confirmation_sealed(source, capsys, monkeypatch):
     def days(dates, *, lookback=120):
         source.read.append((dates, lookback))

@@ -11,6 +11,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from trader.recommendation.domain.market.models import Board
+from trader.recommendation.domain.market.v5.features import SEQUENCE_CHANNELS, SEQUENCE_STEPS
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.research_commands import KronosEvidence
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
@@ -20,7 +21,7 @@ from trader.training.domain.evaluation.study_inputs import StudyDay, StudyHeatPa
 from trader.training.domain.evaluation.study_run import (
     CalibrationReceipt, StudyIndustryFit, StudyInputCoverage, StudyRun, StudyTimings,
 )
-from trader.training.domain.evaluation.study_schedule import StudyCandidate, StudySplit
+from trader.training.domain.evaluation.study_schedule import StudyCandidate, StudySequenceOffsets, StudySplit
 from trader.training.domain.evaluation.study_selection import (
     CompanyExclusions,
     MeasureCompanyExclusions,
@@ -30,11 +31,13 @@ from trader.training.domain.evaluation.study_selection import (
 )
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.research.study_algorithms import (
-    DAILY_LOGISTIC_ALGORITHMS, FitStudyScores, FrozenKronosMini, IndustryFitCollector,
-    StudyAlgorithmUnavailableError, StudyAlgorithms, StudyMatrix, UsesStudyIndustryModels,
+    DAILY_LOGISTIC_ALGORITHMS, SEQUENCE_WIDTH, FitStudyScores, FrozenKronosMini, IndustryFitCollector,
+    StudyAlgorithmUnavailableError, StudyAlgorithms, StudyMatrix, StudySequenceWindows, UsesStudyIndustryModels,
 )
 from trader.training.infra.research.study_calibration import CalibrateStudyScores
-from trader.training.infra.research.study_features import BuildStudyPopulation
+from trader.training.infra.research.study_features import (
+    BuildStudyPopulation, StudyFitLookback, StudyRankCache, StudySequenceCache,
+)
 from trader.training.infra.research.study_history import StudyHistory
 from trader.training.infra.research.study_kronos import LocalKronosMini
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
@@ -62,20 +65,99 @@ class _PredictionDay:
     valuation_restored: tuple[str, ...]
 
 
-def _matrix(size: int, candidate: StudyCandidate) -> StudyMatrix:
+class _SequenceWriter:
+    """Check exact overlaps before sharing completed steps, including skipped stocks and embargo gaps."""
+
+    def __init__(self, calendar: tuple[date, ...], dates: tuple[date, ...], universe: int) -> None:
+        offsets = StudySequenceOffsets(calendar, dates)
+        self._starts = dict(zip(dates, offsets, strict=True))
+        self._span = offsets[-1] + SEQUENCE_STEPS
+        self._tails: dict[str, tuple[int, int]] = {}
+        self.windows = StudySequenceWindows(
+            np.empty((universe * self._span, len(SEQUENCE_CHANNELS)), dtype=np.float32),
+            np.zeros(universe * len(dates), dtype=np.int64),
+        )
+
+    def append(self, day: date, code: str, position: int, values: tuple[float, ...]) -> None:
+        base, previous_end = self._tails.get(code, (len(self._tails) * self._span, 0))
+        start = base + self._starts[day]
+        stop = start + SEQUENCE_STEPS
+        if stop > len(self.windows.steps) or stop <= previous_end:
+            raise ValueError("study_source_identity_changed")
+        overlap = max(0, previous_end - start)
+        incoming = np.asarray(values, dtype=np.float32).reshape(SEQUENCE_STEPS, len(SEQUENCE_CHANNELS))
+        destination = self.windows.steps[start:stop]
+        if overlap and not np.array_equal(
+            destination[:overlap].view(np.uint32), incoming[:overlap].view(np.uint32),
+        ):
+            raise StudyAlgorithmUnavailableError("study_sequence_evidence_changed")
+        destination[overlap:] = incoming[overlap:]
+        self.windows.offsets[position] = start
+        self._tails[code] = base, stop
+
+
+def _matrix(size: int, candidate: StudyCandidate, sequences: StudySequenceWindows | None) -> StudyMatrix:
+    width = candidate.width - (SEQUENCE_WIDTH if sequences is not None else 0)
     return StudyMatrix(
-        np.empty((size, candidate.width), dtype=np.float32), np.full(size, -1, dtype=np.int8),
+        np.empty((size, width), dtype=np.float32), np.full(size, -1, dtype=np.int8),
         np.full(size, np.nan, dtype=np.float32), np.zeros(size, dtype=np.int32),
-        np.full(size, -1, dtype=np.int32), np.zeros(size, dtype=np.int8), candidate.factors,
+        np.full(size, -1, dtype=np.int32), np.zeros(size, dtype=np.int8), candidate.factors, sequences,
     )
 
 
 def _slice(data: StudyMatrix, start: int, stop: int) -> StudyMatrix:
     # Basic slicing preserves a view into one admission-controlled allocation.
+    windows = data.sequences
     return StudyMatrix(
         data.features[start:stop], data.labels[start:stop], data.returns_pct[start:stop],
         data.dates[start:stop], data.industries[start:stop], data.regimes[start:stop], data.factor_names,
+        StudySequenceWindows(windows.steps, windows.offsets[start:stop]) if windows is not None else None,
     )
+
+
+@dataclass(slots=True)
+class _RollingFit:
+    """Reuse only a suffix of labeled fitting rows for the next fold of the same arm."""
+
+    data: StudyMatrix
+    dates: tuple[date, ...] = ()
+    rows: int = 0
+    industry_names: tuple[str, ...] = ()
+
+    def advance(
+        self, fitting: tuple[date, ...], first_index: int, industries: dict[str, int], check: Callable[[], None],
+    ) -> tuple[int, int]:
+        data = self.data
+        shared = 0
+        if fitting[0] in self.dates:
+            suffix = self.dates[self.dates.index(fitting[0]):]
+            if suffix == fitting[:len(suffix)]:
+                shared = len(suffix)
+        start = int(np.searchsorted(data.dates[:self.rows], first_index)) if shared else self.rows
+        count = self.rows - start
+        if count:
+            # Move forward in bounded batches. Never retain early stop, calibration or prediction rows.
+            indices = np.full(len(self.industry_names) + 1, -1, dtype=np.int32)
+            for offset in range(0, count, 4096):
+                check()
+                stop = min(count, offset + 4096)
+                source = slice(start + offset, start + stop)
+                dest = slice(offset, stop)
+                keys = data.industries[source]
+                # A dropped date may have introduced an industry. Restore first-occurrence order.
+                if len(industries) < len(self.industry_names):
+                    unique, positions = np.unique(keys, return_index=True)
+                    for key in unique[np.argsort(positions)]:
+                        if key >= 0 and indices[key] < 0:
+                            industries[self.industry_names[key]] = len(industries)
+                            indices[key] = len(industries) - 1
+                data.industries[dest] = indices[keys]
+                for values in (data.features, data.labels, data.returns_pct, data.dates, data.regimes):
+                    values[dest] = values[source]
+        data.labels[count:] = -1
+        data.returns_pct[count:] = np.nan
+        data.industries[count:] = -1
+        return shared, count
 
 
 def _forecast(
@@ -157,9 +239,16 @@ class StudyFitRunner:
                     first_fit = min(split.fitting[0] for split in splits)
                     kronos = self._kronos.load(self._source.calendar, first_fit, check)
                     kronos.verify(self._source.calendar.index(first_fit))
+                rolling = None
+                if len(splits) > 1 and candidate.profile != "v5" and candidate.local_rule != "rolling":
+                    size = max(len(split.dates) for split in splits) * self._source.universe_size
+                    rolling = _RollingFit(_matrix(size, candidate, None))
                 for split in splits:
                     check()
-                    receipt, days = self._fold(candidate, split, check, kronos)
+                    if rolling is not None:
+                        receipt, days = self._fold(candidate, split, check, kronos, rolling)
+                    else:
+                        receipt, days = self._fold(candidate, split, check, kronos)
                     receipts.append(receipt)
                     forecasts.extend(days)
         except ResearchCancelledError:
@@ -172,35 +261,47 @@ class StudyFitRunner:
 
     def _fold(
         self, candidate: StudyCandidate, split: StudySplit, check: Callable[[], None], kronos: FrozenKronosMini | None,
+        rolling: _RollingFit | None = None,
     ) -> tuple[CalibrationReceipt, tuple[StudyForecast, ...]]:
         source = self._source
         cpu_start = self._cpu_time()
         history_seconds = feature_seconds = 0.0
         dates = split.dates
-        data = _matrix(len(dates) * source.universe_size, candidate)
+        writer = _SequenceWriter(source.calendar, dates, source.universe_size) if candidate.profile == "v5" else None
+        data = rolling.data if rolling else _matrix(len(dates) * source.universe_size, candidate, writer.windows if writer else None)
         daily = candidate.algorithm in DAILY_LOGISTIC_ALGORITHMS
         spreads: list[LocalWeights] = []
         weights = None
         calendar_indices = {day: index for index, day in enumerate(source.calendar)}
         industries: dict[str, int] = {}
         cursor = fit_end = early_end = calibration_end = 0
+        if rolling is not None:
+            shared, cursor = rolling.advance(split.fitting, calendar_indices[split.fitting[0]], industries, check)
+            dates = dates[shared:]
+            if shared == len(split.fitting):
+                fit_end = cursor
         evaluation = []
+        sequences = StudySequenceCache() if writer is not None else None
+        ranks = StudyRankCache() if candidate.profile == "v1" and candidate.target.strategy is Strategy.D25 else None
         started = self._monotonic()
-        for expected, day in zip(dates, source.days(dates, lookback=candidate.lookback), strict=True):
+        for expected, day in zip(dates, source.days(dates, lookback=StudyFitLookback(candidate)), strict=True):
             decoded = self._monotonic()
             history_seconds += decoded - started
             check()
             if expected != day.trade_date or len(day.rows) > source.universe_size:
                 raise ValueError("study_source_identity_changed")
             index = calendar_indices[expected]
+            blind = expected >= split.evaluation[0]
             population = BuildStudyPopulation(
                 day, candidate, source.calendar[max(0, index - 61):index], check, local_weights=weights,
+                include_local=blind, sequence_cache=sequences, rank_cache=ranks,
             )
             if candidate.local_rule == "rolling" and expected in split.fitting[-60:]:
                 eligible = tuple(item.security for item in population.rows if item.features is not None)
                 spread = MeasureLocalSpread(LocalStudyRanks(eligible), tuple(
                     (row.code, label) for row in eligible if (label := row.hit(candidate.target)) is not None
                 ))
+                del eligible
                 if spread is not None:
                     spreads.append(spread)
                 if expected == split.fitting[-1]:
@@ -208,7 +309,6 @@ class StudyFitRunner:
                     if weights is None:
                         raise StudyAlgorithmUnavailableError("study_local_weights_unavailable")
             start = cursor
-            blind = expected >= split.evaluation[0]
             calibrating = split.calibration[0] <= expected < split.evaluation[0]
             keep_unlabelled = calibrating or (daily and expected <= split.fitting[-1])
             positions: list[tuple[int, float | None] | None] = []
@@ -227,7 +327,11 @@ class StudyFitRunner:
                         data.returns_pct[cursor] = realized
                 elif not keep_unlabelled:
                     continue
-                data.features[cursor] = item.features
+                if writer is None:
+                    data.features[cursor] = item.features
+                else:
+                    data.features[cursor] = item.features[:-SEQUENCE_WIDTH]
+                    writer.append(expected, row.code, cursor, item.features[-SEQUENCE_WIDTH:])
                 data.dates[cursor] = index
                 data.regimes[cursor] = population.regime
                 if row.industry:
@@ -262,8 +366,14 @@ class StudyFitRunner:
                 ))
             started = self._monotonic()
             feature_seconds += started - decoded
+            del day, population
+        del writer, sequences, ranks
         if cursor == calibration_end:
             raise StudyAlgorithmUnavailableError("study_no_evaluation_coverage")
+        if rolling is not None:
+            rolling.dates = split.fitting
+            rolling.rows = fit_end
+            rolling.industry_names = tuple(industries)
         fitting, early = _slice(data, 0, fit_end), _slice(data, fit_end, early_end)
         calibration_labels = data.labels[early_end:calibration_end].copy()
         # Neither the calibration labels nor evaluation outcomes are passed to the scorer.

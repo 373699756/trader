@@ -32,6 +32,7 @@ from trader.download.domain.company_events import (
     CompanySubject,
 )
 from trader.download.domain.company_source_records import CompanyFinancialScoringObservation
+from trader.download.domain.current_industry import CurrentIndustrySnapshot
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.history_sync import HistorySupplierContext
 from trader.download.domain.security_master import ListedSecurity
@@ -155,12 +156,15 @@ def test_tencent_uses_published_source_and_previous_session_raw_trade_for_signal
     assert not baostock.eligible and not unknown.eligible
     assert row.tomorrow_return_pct == 5 and row.tomorrow_raw_return_pct is None
     assert row.hit(PredictionTarget(Strategy.TOMORROW, 500)) is True
-    assert full[-1].rows[0].history[-2].raw_preclose == 100
+    prior = full[-1].rows[0].history[-2]
+    assert prior is not None and prior.raw_preclose == 100
     assert full[-1].qualification.coverage.one_price_limit == 1
     totals = ProjectHistoryQualification(AggregateHistoryQualification(tuple(day.qualification for day in full)))["totals"]
+    assert isinstance(totals, dict)
     assert totals["raw_preclose_missing"] == 9
     assert totals["tencent_previous_close_used"] == 3 and totals["preclose_unavailable"] == 6
-    assert reader._read_prices(monday)[_STOCK.code].point.raw_preclose is None
+    original = reader._read_prices(monday)[_STOCK.code].point
+    assert original is not None and original.raw_preclose is None
 
 
 def test_tencent_never_substitutes_a_carried_valuation_or_prelisting_close(tmp_path: Path) -> None:
@@ -172,7 +176,7 @@ def test_tencent_never_substitutes_a_carried_valuation_or_prelisting_close(tmp_p
     ), securities=(replace(_STOCK, listed_on=_DATES[1]),))
     _record_sources(tmp_path)
     reader = _reader(tmp_path)
-    for lookback in (0, 120, 251):
+    for lookback in (0, 1, 21, 60, 61, 120, 250, 251):
         days = tuple(reader.days(tuple(_DATES[i] for i in (1, 3, 5, 7, 8)), lookback=lookback))
         assert [day.rows[0].change_pct for day in days] == [None, None, None, None, 0]
         assert [day.qualification.coverage.tencent_previous_close for day in days] == [0, 0, 0, 0, 1]
@@ -191,7 +195,7 @@ def test_current_grouping_is_fixed_for_d25_only_and_does_not_create_historical_e
     )
     reads: list[datetime] = []
 
-    def read(_cache: CurrentIndustryCache, at: datetime):
+    def read(_cache: CurrentIndustryCache, at: datetime) -> CurrentIndustrySnapshot:
         reads.append(at)
         return current if at == now else historical
 
@@ -218,7 +222,9 @@ def test_current_grouping_is_fixed_for_d25_only_and_does_not_create_historical_e
     assert all(row.industry is None for row in next(expired.days((_DATES[-1],))).population(Strategy.D25))
 
 
-def test_regime_scan_reads_only_signal_dates_and_agrees_with_full_evaluation(tmp_path: Path, monkeypatch) -> None:
+def test_regime_scan_reads_only_signal_dates_and_agrees_with_full_evaluation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _publish(tmp_path, tuple(_cell(day, close=99 if day == _DATES[0] else 101) for day in _DATES))
     reader = _reader(tmp_path)
     prices = Mock(wraps=reader._read_prices)
@@ -459,9 +465,9 @@ def test_long_history_is_bounded_and_dates_or_publication_changes_are_rejected(
     dates = tuple(day for i in range(380) if (day := date(2025, 1, 1) + timedelta(days=i)).weekday() < 5)
     _publish(tmp_path, tuple(_cell(day) for day in dates), dates=dates)
     reader = _reader(tmp_path)
-    for lookback in (120, 251):
-        day, = reader.days((dates[-1],), lookback=lookback)
-        assert len(day.rows[0].history) == lookback + 1
+    for lookback in (1, 21, 60, 61, 120, 250, 251):
+        signal, = reader.days((dates[-1],), lookback=lookback)
+        assert len(signal.rows[0].history) == lookback + 1
     with pytest.raises(ValueError, match="study_history_lookback_invalid"):
         tuple(reader.days(dates, lookback=252))
     with pytest.raises(ValueError, match="study_history_dates_invalid"):

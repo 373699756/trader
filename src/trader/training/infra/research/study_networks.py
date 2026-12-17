@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import chain
-from typing import cast
+from typing import Protocol, cast
 
 import numpy as np
 import torch
@@ -16,11 +16,10 @@ from torch.nn import functional as functional
 from trader.training.domain.evaluation.study_schedule import KRONOS_FEATURE_LIMIT, TCN_BATCH_ROWS
 from trader.training.infra.research.study_algorithms import (
     SEQUENCE_WIDTH, Check, DailyGroups, Features, FrozenKronosMini, Scores, StudyAlgorithmUnavailableError, StudyMatrix,
-    IndustryFitCollector, StudyIndustryGroups, TomorrowAuxiliaryTargets,
+    IndustryFitCollector, StudyIndustryGroups, StudySequenceWindows, TomorrowAuxiliaryTargets,
 )
 from trader.training.infra.research.study_trees import HeadPairs
-from trader.training.infra.sample_index import TrainingSampleMatrix
-from trader.training.infra.tcn.binary_fitting import FitBinaryTcn
+from trader.training.infra.tcn.binary_fitting import FitBinaryTcn, FittedBinaryTcn
 from trader.training.infra.tcn.network import ConfigureTcnRuntime, PreserveTcnRuntime, TcnNetwork
 from trader.training.infra.tcn.settings import TcnFittingParameters
 from trader.training.infra.tcn.transforms import FitTcnBatchTransforms
@@ -36,9 +35,19 @@ class _SequenceRows:
     regimes: NDArray[np.int8]
     dates: NDArray[np.int32]
     indices: NDArray[np.intp] | None
+    sequences: StudySequenceWindows | None = None
 
     def __len__(self) -> int:
         return len(self.features) if self.indices is None else len(self.indices)
+
+    @property
+    def shape(self) -> tuple[int, int]:
+        return len(self), self.features.shape[1] + (SEQUENCE_WIDTH if self.sequences is not None else 0)
+
+    def __getitem__(self, rows: slice | NDArray[np.intp]) -> Features:
+        if self.sequences is None:
+            return self.features[rows]
+        return self.sequences.batch(self.features, rows)
 
     def positions(self, start: int) -> slice | NDArray[np.intp]:
         batch = slice(start, min(start + _TCN.batch_size, len(self)))
@@ -52,7 +61,7 @@ class _SequenceRows:
         check: Check,
     ) -> Features:
         positions = self.positions(start)
-        features, regimes = self.features[positions], self.regimes[positions]
+        features, regimes = self[positions], self.regimes[positions]
         if algorithm != "kronos_mini":
             return _context(algorithm, features, regimes, kronos, check)
         # Only the external encoder is split by signal day. Keep the original optimizer batch and row order.
@@ -66,6 +75,18 @@ class _SequenceRows:
             parts.append(_context(algorithm, features[day], regimes[day], kronos, check))
             offset += count
         return np.vstack(parts)
+
+
+@dataclass(frozen=True, slots=True)
+class _BinaryRows:
+    features: Features | _SequenceRows
+    labels: NDArray[np.int8]
+
+
+class _BinaryFit(Protocol):
+    def __call__(
+        self, training: _BinaryRows, parameters: TcnFittingParameters, threads: int, check: Check,
+    ) -> FittedBinaryTcn: ...
 
 
 class RankGLU(nn.Module):
@@ -117,6 +138,7 @@ def NetworkScores(
     kronos: FrozenKronosMini | None,
     industries: NDArray[np.int32] | None,
     collect_industry: IndustryFitCollector | None,
+    sequences: StudySequenceWindows | None,
 ) -> Scores:
     with PreserveTcnRuntime(), torch.random.fork_rng(devices=[]), torch.device("cpu"):
         ConfigureTcnRuntime(training=True, compute_threads=1)
@@ -125,8 +147,8 @@ def NetworkScores(
             return _rank_glu(fitting, prediction, check)
         if industries is None:
             return _sequence_scores(
-                algorithm, fitting, _SequenceRows(fitting.features, fitting.regimes, fitting.dates, None),
-                _SequenceRows(prediction, regimes, dates, None), check, kronos,
+                algorithm, fitting, _SequenceRows(fitting.features, fitting.regimes, fitting.dates, None, fitting.sequences),
+                _SequenceRows(prediction, regimes, dates, None, sequences), check, kronos,
             )
         output = np.full(len(prediction), np.nan, dtype=np.float64)
         for key, selected in StudyIndustryGroups(
@@ -135,8 +157,9 @@ def NetworkScores(
             focus = np.flatnonzero(industries == key)
             torch.random.default_generator.manual_seed(_TCN.seed)
             part = _sequence_scores(
-                algorithm, fitting, _SequenceRows(fitting.features, fitting.regimes, fitting.dates, selected),
-                _SequenceRows(prediction, regimes, dates, focus), check, kronos,
+                algorithm, fitting,
+                _SequenceRows(fitting.features, fitting.regimes, fitting.dates, selected, fitting.sequences),
+                _SequenceRows(prediction, regimes, dates, focus, sequences), check, kronos,
             )
             if not np.isfinite(part).all():
                 raise StudyAlgorithmUnavailableError("study_scores_invalid")
@@ -219,12 +242,15 @@ def _sequence_scores(
 ) -> Scores:
     batch_size = _TCN.batch_size
     if algorithm == "tcn" and training.indices is None:
-        fitted = FitBinaryTcn(TrainingSampleMatrix(training.features, fitting.labels), _TCN, 1, check)
+        # The native trainer and transform pass only read labels, features.shape and bounded row slices.
+        # Narrow this call to those operations without changing the production training contract.
+        rows_in = _BinaryRows(training if training.sequences is not None else training.features, fitting.labels)
+        fitted = cast(_BinaryFit, FitBinaryTcn)(rows_in, _TCN, 1, check)
         output = np.empty(len(prediction), dtype=np.float64)
         for start in range(0, len(output), batch_size):
             check()
             rows = slice(start, start + batch_size)
-            output[rows] = fitted.logits(prediction.features[rows])
+            output[rows] = fitted.logits(prediction[rows])
         return output
 
     first = training.context(0, algorithm, kronos, check)

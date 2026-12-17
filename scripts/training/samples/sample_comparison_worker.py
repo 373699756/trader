@@ -565,6 +565,7 @@ def Main() -> int:
     parser.add_argument("--medium", choices=("hdd", "ssd"), required=True)
     parser.add_argument("--construct-features", action="store_true")
     parser.add_argument("--compare-shared-scan", action="store_true")
+    parser.add_argument("--check-shared-scan-boundaries", action="store_true")
     parser.add_argument("--statistics-industries", type=int)
     parser.add_argument("--include-tomorrow-v5", action="store_true")
     parser.add_argument("--profile-functions", action="store_true")
@@ -575,6 +576,8 @@ def Main() -> int:
     args = parser.parse_args()
     RequireIndependentOutput(args.root, TOOL_ROOT)
     RequireIndependentOutput(args.root, args.checkout)
+    if args.check_shared_scan_boundaries and not args.compare_shared_scan:
+        raise ValueError("shared_scan_boundaries_require_compare_shared_scan")
     if args.compare_shared_scan and (args.construct_features or args.statistics_industries is not None):
         raise ValueError("shared_scan_requires_separate_worker")
     if args.statistics_industries is not None and args.construct_features:
@@ -594,6 +597,7 @@ def Main() -> int:
 
         report = CompareSharedScan(
             args.checkout, args.root, args.size, args.sessions, medium=args.medium, runtime=runtime,
+            check_boundaries=args.check_shared_scan_boundaries,
         )
         print(json.dumps(report, indent=2, ensure_ascii=False))
         return 0

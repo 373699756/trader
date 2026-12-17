@@ -456,7 +456,7 @@ class StudyHistory:
         return result
 
     def days(self, dates: tuple[date, ...], *, lookback: int = _LOOKBACK) -> Iterator[StudyDay]:
-        if type(lookback) is not int or lookback not in (0, _LOOKBACK, 251):
+        if type(lookback) is not int or not 0 <= lookback <= 251:
             raise ValueError("study_history_lookback_invalid")
         if dates != tuple(sorted(set(dates))) or any(day not in self._positions for day in dates):
             raise ValueError("study_history_dates_invalid")

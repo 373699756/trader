@@ -18,7 +18,9 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.application.research_commands import KronosEvidence
 from trader.training.domain.evaluation.study_coefficients import StudyCoefficients
-from trader.training.domain.evaluation.study_schedule import INTERACTION_FACTORS, INTERACTION_PAIRS, LOGISTIC_BATCH_ROWS
+from trader.training.domain.evaluation.study_schedule import (
+    INTERACTION_FACTORS, INTERACTION_PAIRS, LOGISTIC_BATCH_ROWS, TCN_BATCH_ROWS,
+)
 from trader.training.infra.logistic_fitting import FitBinaryLogistic
 
 Features: TypeAlias = NDArray[np.float32]
@@ -35,8 +37,32 @@ class StudyAlgorithmUnavailableError(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
+class StudySequenceWindows:
+    """Each row points into a stock's contiguous float32 steps. Only an optimizer batch is gathered."""
+
+    steps: Features
+    offsets: NDArray[np.int64]
+
+    def __post_init__(self) -> None:
+        if (
+            self.steps.ndim != 2 or self.steps.shape[1] != len(SEQUENCE_CHANNELS)
+            or self.steps.dtype != np.float32 or not self.steps.flags.c_contiguous
+            or self.offsets.ndim != 1 or self.offsets.dtype != np.int64
+            or np.any(self.offsets < 0) or np.any(self.offsets > len(self.steps) - SEQUENCE_STEPS)
+        ):
+            raise StudyAlgorithmUnavailableError("study_sequence_layout_invalid")
+
+    def batch(self, prefix: Features, positions: slice | NDArray[np.intp]) -> Features:
+        selected = self.offsets[positions]
+        if len(selected) > TCN_BATCH_ROWS:
+            raise StudyAlgorithmUnavailableError("study_sequence_batch_too_large")
+        windows = np.lib.stride_tricks.sliding_window_view(self.steps.ravel(), SEQUENCE_WIDTH)
+        return np.column_stack((prefix[positions], windows[::len(SEQUENCE_CHANNELS)][selected]))
+
+
+@dataclass(frozen=True, slots=True)
 class StudyMatrix:
-    """V5 rows put their auxiliary fields before the time-major 60 by 6 history."""
+    """V5 rows put their auxiliary fields before the time-major history, optionally indexed separately."""
 
     features: Features
     labels: NDArray[np.int8]
@@ -45,6 +71,7 @@ class StudyMatrix:
     industries: NDArray[np.int32]
     regimes: NDArray[np.int8]
     factor_names: tuple[str, ...] = ()
+    sequences: StudySequenceWindows | None = None
 
     def __post_init__(self) -> None:
         if self.features.ndim != 2 or self.features.shape[1] == 0 or self.features.dtype != np.float32:
@@ -52,6 +79,8 @@ class StudyMatrix:
         if len(self.factor_names) > self.features.shape[1] or len(set(self.factor_names)) != len(self.factor_names):
             raise StudyAlgorithmUnavailableError("study_factor_names_invalid")
         shape = (len(self.features),)
+        if self.sequences is not None and self.sequences.offsets.shape != shape:
+            raise StudyAlgorithmUnavailableError("study_sequence_layout_invalid")
         # Inspect only metadata here. The prediction outcomes are never model inputs.
         for column, dtype in (
             (self.labels, np.int8), (self.returns_pct, np.float32), (self.dates, np.int32),
@@ -153,16 +182,20 @@ def _validate_splits(
     fitting: StudyMatrix, early: StudyMatrix, prediction: StudyMatrix, check: Check,
 ) -> None:
     shape = fitting.features.shape[1:]
-    if profile == "v5" and shape[0] < SEQUENCE_WIDTH:
+    indexed = fitting.sequences is not None
+    if (indexed and profile != "v5") or (profile == "v5" and not indexed and shape[0] < SEQUENCE_WIDTH):
         raise StudyAlgorithmUnavailableError("study_feature_shape_invalid")
     for part in (fitting, early, prediction):
-        if part.features.shape[1:] != shape or not len(part.features):
+        if part.features.shape[1:] != shape or not len(part.features) or (part.sequences is not None) != indexed:
             raise StudyAlgorithmUnavailableError("study_partition_invalid")
         if part.factor_names != fitting.factor_names:
             raise StudyAlgorithmUnavailableError("study_partition_factor_mismatch")
-        for start in range(0, len(part.features), 4096):
+        batch = TCN_BATCH_ROWS if indexed else 4096
+        for start in range(0, len(part.features), batch):
             check()
-            if not np.isfinite(part.features[start:start + 4096]).all():
+            rows = slice(start, start + batch)
+            values = part.features[rows] if part.sequences is None else part.sequences.batch(part.features, rows)
+            if not np.isfinite(values).all():
                 raise StudyAlgorithmUnavailableError("study_features_nonfinite")
     horizon = 5 if strategy is Strategy.D25 else 1
     if (
@@ -273,6 +306,7 @@ def _scores(
         kronos,
         industries,
         collect_industry,
+        prediction.sequences,
     )
 
 

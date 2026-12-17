@@ -218,7 +218,7 @@ def ProjectDailyStudy(report: DailyStudyReport) -> dict[str, object]:
         "development_regimes": {
             "declining": regimes.declining, "neutral": regimes.neutral, "rising": regimes.rising,
             "minimum_days_each": MINIMUM_REGIME_DAYS, "sufficient": regimes.sufficient,
-            "signal_only_no_labels": not regimes.sufficient,
+            "signal_only_no_labels": regimes.signal_only_no_labels,
         } if regimes else None,
         "observed_input_hash": _observed_input_hash(report),
         "history_snapshot_hash": report.source_hash, "plan_hash": report.plan_hash,
@@ -236,7 +236,7 @@ def ProjectDailyStudy(report: DailyStudyReport) -> dict[str, object]:
             "peak_rss_bytes": kronos.peak_rss_bytes, "disk_bytes": kronos.disk_bytes,
         } if kronos else None,
         "gaps": list(report.gaps), "qualification": ProjectHistoryQualification(
-            report.qualification, labels_observed=regimes is None or regimes.sufficient,
+            report.qualification, labels_observed=regimes is None or not regimes.signal_only_no_labels,
         ),
         "training": ProjectBaselineTraining(training),
         "observed_models": [{

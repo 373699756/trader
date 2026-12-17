@@ -5,10 +5,13 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date, timedelta
 from math import isfinite, log, log1p
+from struct import pack
+from unittest.mock import Mock
 
 import pytest
 
 from trader.download.domain.history_revision import HistoryTrainingPoint
+from trader.recommendation.domain.market.history_alignment import AlignedMarketSession
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
@@ -17,7 +20,8 @@ from trader.training.domain.evaluation.history_qualification import HistoryCover
 from trader.training.domain.evaluation.study_factors import ComputeStudyFactors
 from trader.training.domain.evaluation.study_inputs import StudyDay, StudySecurity
 from trader.training.domain.evaluation.study_schedule import StudyCandidate
-from trader.training.infra.research.study_features import BuildStudyPopulation, StudyPopulation
+from trader.training.infra.research import study_features
+from trader.training.infra.research.study_features import BuildStudyPopulation, StudyFitLookback, StudyPopulation
 
 _DATES = tuple(date(2024, 1, 1) + timedelta(days=i) for i in range(252))
 _PRECEDING = _DATES[-62:-1]
@@ -46,6 +50,45 @@ def _population(
     coverage = HistoryCoverage(len(rows), len(rows), sum(row.eligible for row in rows))
     day = StudyDay(_DATES[-1], rows, HistoryDayQualification(_DATES[-1], coverage))
     return BuildStudyPopulation(day, candidate, preceding, lambda: None)
+
+
+@pytest.mark.parametrize("case", ("consecutive", "skipped", "absent", "revised", "missing", "invalid", "estimated", "suspended"))
+def test_rank_cache_verifies_the_complete_overlap_before_reuse(case: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    stock = _security()
+    candidate = _candidate("v1", Strategy.D25)
+    cache = study_features.StudyRankCache()
+    last = stock.history[-1]
+    assert last is not None
+    steps = 2 if case == "skipped" else 1
+    tail = tuple(replace(last, trade_date=last.trade_date + timedelta(days=i + 1)) for i in range(steps))
+    history = list(stock.history[steps:] + tail)
+    prior = history[-3]
+    assert prior is not None
+    valuations: tuple[tuple[int, AlignedMarketSession], ...] = ()
+    if case == "revised":
+        history[-3] = replace(prior, qfq_close_price=319.0)
+    elif case in ("missing", "invalid", "estimated", "suspended"):
+        history[-3] = replace(prior, qfq_amount=None) if case == "invalid" else None
+        if case in ("estimated", "suspended"):
+            valuation = AlignedMarketSession(
+                prior.trade_date, 320, 0, 320, 320, 320, 0, "estimated" if case == "estimated" else "suspended",
+            )
+            valuations = ((len(history) - 3, valuation),)
+    row = replace(stock, history=tuple(history), valuations=valuations)
+    expected = study_features._d25_features((row,), candidate, lambda: None)
+    cache.advance()
+    study_features._d25_features((stock,), candidate, lambda: None, cache)
+    if case == "absent":
+        cache.advance()
+    cache.advance()
+    project = Mock(wraps=study_features.LearnedRankDailyPoint)
+    monkeypatch.setattr(study_features, "LearnedRankDailyPoint", project)
+    actual = study_features._d25_features((row,), candidate, lambda: None, cache)
+    if case in ("invalid", "missing"):
+        assert actual == expected == {}
+    else:
+        assert pack("10d", *actual[row.code]) == pack("10d", *expected[row.code])
+        assert project.call_count == (1 if case == "consecutive" else 251)
 
 
 @pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
@@ -172,6 +215,28 @@ def test_local_proxy_ranks_after_heat_and_charges_volatility_once(strategy: Stra
     assert scores("equal") == (56.67, 33.33)
 
 
+@pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
+@pytest.mark.parametrize("profile", SCORING_PROFILE_IDS)
+def test_fitting_uses_only_needed_history_and_evaluation_preserves_the_local_rank(
+    profile: ScoringProfileId, strategy: Strategy,
+) -> None:
+    candidate = _candidate(profile, strategy)
+    full = (_security("600001"), _security("600002", slope=2))
+    expected = _population(candidate, *full).rows
+    lookback = StudyFitLookback(candidate)
+    assert 1 <= lookback <= candidate.lookback
+    shortened = tuple(replace(item, history=item.history[-lookback - 1:]) for item in full)
+    actual = _population(candidate, *shortened).rows
+    assert [(item.features, item.local_score) for item in actual] == [(item.features, item.local_score) for item in expected]
+    qualification = HistoryDayQualification(_DATES[-1], HistoryCoverage(2, 2, 2))
+    fitting = BuildStudyPopulation(
+        StudyDay(_DATES[-1], shortened, qualification), candidate, _PRECEDING, lambda: None, include_local=False,
+    )
+    assert [item.features for item in fitting.rows] == [item.features for item in expected]
+    assert all(item.local_score is None for item in fitting.rows)
+    assert StudyFitLookback(replace(candidate, factors=("return_20d",))) == candidate.lookback
+
+
 def test_missing_inputs_stay_missing_for_the_affected_head_only() -> None:
     row = _security()
     signal = row.history[-1]
@@ -191,3 +256,59 @@ def test_missing_inputs_stay_missing_for_the_affected_head_only() -> None:
         for unavailable in (missing_qfq, missing_industry):
             assert _population(d25, unavailable).rows[0].features is None
             assert _population(_candidate(profile, Strategy.TOMORROW), unavailable).rows[0].features is not None
+
+
+def test_sequence_cache_reuses_only_identical_consecutive_observations(monkeypatch: pytest.MonkeyPatch) -> None:
+    stock = _security()
+    cache = study_features.StudySequenceCache()
+    project = Mock(wraps=study_features.ProjectSequencePoint)
+    monkeypatch.setattr(study_features, "ProjectSequencePoint", project)
+
+    def verify(index: int, expected_projections: int, source: StudySecurity = stock) -> None:
+        preceding = _DATES[index - 61:index]
+        row = replace(source, history=source.history[:index + 1])
+        baseline = study_features._sequence(row, preceding)
+        project.reset_mock()
+        cache.advance(preceding)
+        actual = study_features._sequence(row, preceding, cache)
+        assert actual is not None and baseline is not None
+        assert pack("360d", *actual) == pack("360d", *baseline)
+        assert project.call_count == expected_projections
+        assert project.call_args.args[0] is row.history[-2]
+
+    verify(180, 61)
+    verify(181, 1)
+    verify(182, 1)
+    point = stock.history[160]
+    assert point is not None
+    changed = replace(stock, history=(*stock.history[:160], replace(point, qfq_close_price=260.5), *stock.history[161:]))
+    verify(183, 61, changed)
+    verify(184, 61)
+    verify(190, 61)
+    cache.advance(_DATES[130:191])  # No retained row on this signal day.
+    verify(192, 61)
+
+
+@pytest.mark.parametrize("kind", ("missing", "invalid", "estimated", "suspended"))
+def test_sequence_cache_respects_previous_day_gaps_and_valuations(kind: str) -> None:
+    stock = _security()
+    cache = study_features.StudySequenceCache()
+    cache.advance(_DATES[-63:-2])
+    previous = replace(stock, history=stock.history[:-1])
+    assert study_features._sequence(previous, _DATES[-63:-2], cache) is not None
+    yesterday = stock.history[-2]
+    assert yesterday is not None
+    replacement = replace(yesterday, qfq_open=None) if kind == "invalid" else None
+    row = replace(stock, history=(*stock.history[:-2], replacement, stock.history[-1]))
+    if kind in ("estimated", "suspended"):
+        valuation = AlignedMarketSession(
+            yesterday.trade_date, 350, 0, 350, 350, 350, 0, "estimated" if kind == "estimated" else "suspended",
+        )
+        row = replace(row, valuations=((len(row.history) - 2, valuation),))
+    cache.advance(_PRECEDING)
+    actual = study_features._sequence(row, _PRECEDING, cache)
+    assert actual == study_features._sequence(row, _PRECEDING)
+    if kind in ("estimated", "suspended"):
+        assert actual is not None and actual[-6:] == (0.0,) * 6
+    else:
+        assert actual is None

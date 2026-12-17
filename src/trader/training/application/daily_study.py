@@ -78,6 +78,7 @@ class DevelopmentRegimes:
     declining: int
     neutral: int
     rising: int
+    signal_only_no_labels: bool = False
 
     @property
     def sufficient(self) -> bool:
@@ -223,7 +224,10 @@ def _execute_family(
     for candidate in family:
         check()
         splits = RollingStudySplits(candidate, source.calendar, dates, command.folds, plan)
-        required = StudyWorkspaceBytes(source.universe_size, (len(dates) + command.folds - 1) // command.folds, candidate)
+        required = StudyWorkspaceBytes(
+            source.universe_size, (len(dates) + command.folds - 1) // command.folds, candidate,
+            splits=splits, calendar=source.calendar,
+        )
         # All folds retain compact forecasts for the paired evaluation until this arm finishes.
         required += source.universe_size * (len(dates) - len(dates) // command.folds) * 720
         if candidate.algorithm == "kronos_mini" and (probe := runner.kronos_evidence) is not None:
@@ -338,15 +342,16 @@ def ExecuteDailyStudy(
     elif not dates or not command.dates and len(dates) != command.evaluation_days:
         gaps.append("study_history_too_short")
     else:
+        states: list[int] = []
         if command.require_regimes:
-            states = []
             for expected, day in zip(development, source.days(development, lookback=0), strict=True):
                 check()
                 if day.trade_date != expected or len(day.rows) > source.universe_size:
                     raise ValueError("study_source_identity_changed")
                 states.append(day.regime)
                 observations.append(day.qualification)
-            regimes = DevelopmentRegimes(states.count(-1), states.count(0), states.count(1))
+                del day
+            regimes = DevelopmentRegimes(states.count(-1), states.count(0), states.count(1), signal_only_no_labels=True)
             if regimes.sufficient:
                 observations.clear()
             else:
@@ -356,14 +361,27 @@ def ExecuteDailyStudy(
             if not factors.complete:
                 gaps.append("factor_evidence_incomplete")
         elif regimes is None or regimes.sufficient:
-            for _ in observe(development):
+            observed_states = []
+            for observed in observe(development):
                 check()
+                if command.kind == "models" and command.fit:
+                    observed_states.append(observed.regime)
+                del observed
+            if observed_states:
+                if states and observed_states != states:
+                    raise ValueError("study_regime_evidence_changed")
+                regimes = DevelopmentRegimes(
+                    observed_states.count(-1), observed_states.count(0), observed_states.count(1),
+                )
+                # In a development-only run this limits inference, not execution of the requested fits.
+                if confirmation and not regimes.sufficient:
+                    gaps.append("regime_days_insufficient")
         if families and not command.fit:
             gaps.append("fit_not_requested")
         company_issues = {day.company_issue for day in observations if day.company_issue is not None}
         gaps.extend(sorted(company_issues))
         blocked = "study_company_evidence_unverified" if company_issues else None
-        if regimes is not None and not regimes.sufficient:
+        if regimes is not None and regimes.signal_only_no_labels:
             blocked = "regime_days_insufficient"
         confirmations: list[tuple[StudyCandidate, ...]] = []
         for family in families:
@@ -393,8 +411,9 @@ def ExecuteDailyStudy(
             else:
                 # Freeze every combined trial before reading a single confirmation day.
                 confirmation_hash = CanonicalResearchHash((identity, tuple(confirmations)))
-                for _ in observe(confirmation):
+                for observed in observe(confirmation):
                     check()
+                    del observed
                 for pair in confirmations:
                     results.extend(_execute_family(
                         pair, confirmation, confirmation_hash, command, source, runner, plan, capacity, heat, check, monotonic,

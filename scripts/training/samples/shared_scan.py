@@ -5,10 +5,10 @@ from __future__ import annotations
 import hashlib
 import resource
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import Executor, ThreadPoolExecutor
 from contextlib import closing, contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import TypeVar
@@ -55,6 +55,7 @@ from trader.training.infra.sample_sequences import SampleSequenceLayout
 from trader.training.infra.training_settings import LoadD25TrainingSettings
 
 _Result = TypeVar("_Result")
+_REUSED: tuple[ScoringProfileId, ...] = ("v2", "v5")
 
 
 @dataclass(frozen=True)
@@ -64,6 +65,7 @@ class _Fixture:
     policy: SQLiteIoPolicy
     resources: TrainingResourceSettings
     targets: PredictionTargets
+    cancelled: Callable[[], bool] = lambda: False
 
 
 @dataclass(frozen=True)
@@ -82,14 +84,15 @@ def _results(run: SelectedTrainingRun[_Result]) -> tuple[_Result, ...]:
     return tuple(values)
 
 
-def _d25_task(fixture: _Fixture, root: Path, profile_id: ScoringProfileId) -> SelectedTrainingTask[int]:
+def _d25_task(fixture: _Fixture, path: Path, profile_id: ScoringProfileId, *, reuse: bool) -> SelectedTrainingTask[int]:
     source = fixture.source
     dates = source.snapshot.calendar.open_dates
     cutoff = source.snapshot.source_cutoff
     samples = fixture.resources.samples
     target = fixture.targets.for_profile(profile_id, Strategy.D25)
-    path = root / f"{profile_id}.sqlite3"
     if profile_id == "v1":
+        if reuse:
+            raise ValueError("shared_scan_v1_requires_sample_build")
         rank_settings = LoadV1TrainingSettings(fixture.checkout)
         splits = (BuildLearnedRankDateSplit(dates, rank_settings, maturity_sessions=5),)
         readable = BuildLearnedRankReadDates(dates, cutoff, rank_settings) if samples.reuse_window_state else frozenset(dates)
@@ -116,20 +119,23 @@ def _d25_task(fixture: _Fixture, root: Path, profile_id: ScoringProfileId) -> Se
         with SQLiteTrainingSampleIndex(
             path, names, sqlite_policy=fixture.policy, sample_settings=samples,
             sequence_layout=SampleSequenceLayout(len(names) - 360, 60, 6) if profile.algorithm == "tcn" else None,
+            prepared_split_hash=split.content_hash if reuse else None,
         ) as index:
+            if reuse:
+                return index.count()
             engine.BuildTrainingSamples(
                 TrainingSampleBuildRequest(source, source.snapshot.training_codes, window, index, profile, d25_target=target),
                 aligned_rows=rows, aligned_dates=window.readable_dates,
             )
             return index.count()
 
-    return SelectedTrainingTask(profile_id, window.readable_dates, build)
+    return SelectedTrainingTask(profile_id, frozenset() if reuse else window.readable_dates, build)
 
 
 def _dispatch_d25(
     fixture: _Fixture, tasks: tuple[SelectedTrainingTask[int], ...], executor: Executor,
     observer: TrainingExecutionMeasurements, rows: Iterator[HistoryTrainingRow], *, shared: bool,
-) -> tuple[int, ...]:
+) -> SelectedTrainingRun[int]:
     snapshot = fixture.source.snapshot
 
     @contextmanager
@@ -142,14 +148,13 @@ def _dispatch_d25(
         )) as stream:
             yield stream
 
-    run = RunSelectedTrainingTasks(
-        tasks, aligned, executor, lambda: False, settings=fixture.resources.fanout, observer=observer,
+    return RunSelectedTrainingTasks(
+        tasks, aligned, executor, fixture.cancelled, settings=fixture.resources.fanout, observer=observer,
     )
-    return _results(run)
 
 
 def _measure(
-    fixture: _Fixture, root: Path, *, shared: bool,
+    fixture: _Fixture, root: Path, *, shared: bool, prepared: Path | None = None,
 ) -> tuple[tuple[_Samples, ...], dict[str, object]]:
     root.mkdir()
     source = fixture.source
@@ -157,7 +162,15 @@ def _measure(
     calendar = snapshot.calendar.open_dates
     dates = frozenset(calendar)
     stocks = len(snapshot.training_codes)
-    tasks = tuple(_d25_task(fixture, root, profile) for profile in SCORING_PROFILE_IDS)
+    reused = _REUSED if prepared is not None else ()
+
+    def sample_path(profile: ScoringProfileId) -> Path:
+        directory = prepared if prepared is not None and profile in reused else root
+        return directory / f"{profile}.sqlite3"
+
+    tasks = tuple(
+        _d25_task(fixture, sample_path(profile), profile, reuse=profile in reused) for profile in SCORING_PROFILE_IDS
+    )
     # The outer queue keys identify the two consumers. The inner queue keys are the real D25 profiles.
     outer = TrainingExecutionMeasurements(("v5", "v1"), time.monotonic)
     inner = TrainingExecutionMeasurements(SCORING_PROFILE_IDS, time.monotonic)
@@ -169,15 +182,15 @@ def _measure(
             source_identity=snapshot.snapshot_hash, listing_intervals=snapshot.listing_intervals,
         )
 
-    def d25(rows: Iterator[HistoryTrainingRow]) -> tuple[int, ...]:
+    def d25(rows: Iterator[HistoryTrainingRow]) -> SelectedTrainingRun[int]:
         return _dispatch_d25(fixture, tasks, executor, inner, rows, shared=shared)
 
-    consumers: tuple[SelectedTrainingTask[TomorrowV5Measurement | tuple[int, ...]], ...] = (
+    consumers: tuple[SelectedTrainingTask[TomorrowV5Measurement | SelectedTrainingRun[int]], ...] = (
         SelectedTrainingTask("v5", dates, tomorrow), SelectedTrainingTask("v1", dates, d25),
     )
     groups = (consumers,) if shared else (consumers[:1], consumers[1:])
     scans = rows_read = 0
-    results: list[TomorrowV5Measurement | tuple[int, ...]] = []
+    results: list[TomorrowV5Measurement | SelectedTrainingRun[int]] = []
     before = resource.getrusage(resource.RUSAGE_SELF)
     started, cpu = time.perf_counter(), time.process_time()
     with MeasureSampleComponents(include_v1=True) as components, ThreadPoolExecutor(max_workers=len(tasks) + 2) as executor:
@@ -195,7 +208,7 @@ def _measure(
                     yield stream
 
             run = RunSelectedTrainingTasks(
-                group, read, executor, lambda: False, settings=fixture.resources.fanout, observer=outer,
+                group, read, executor, fixture.cancelled, settings=fixture.resources.fanout, observer=outer,
             )
             results.extend(_results(run))
             scans += run.history_scan_passes
@@ -204,14 +217,20 @@ def _measure(
     after = resource.getrusage(resource.RUSAGE_SELF)
     if scans != len(groups) or rows_read != stocks * len(calendar) * scans:
         raise ValueError("shared_scan_incomplete_fixture")
-    measured, counts = results
-    if isinstance(measured, tuple) or not isinstance(counts, tuple) or min(counts) <= 0:
+    measured, d25_run = results
+    if isinstance(measured, SelectedTrainingRun) or not isinstance(d25_run, SelectedTrainingRun):
+        raise ValueError("shared_scan_invalid_results")
+    counts = _results(d25_run)
+    if min(counts) <= 0:
         raise ValueError("shared_scan_incomplete_samples")
+    timing = inner.snapshot()
+    if any(item.profile in reused and item.first_batch_after_seconds is not None for item in timing.profiles):
+        raise ValueError("shared_scan_unexpected_cached_delivery")
     # Verify the persisted tables outside the scan/build measurements.
     samples = (
         _Samples("tomorrow_v5", measured["samples"], measured["numeric_hash"]),
         *(
-            _Samples(f"d25_{task.profile}", count, SampleTableDigest(root / f"{task.profile}.sqlite3", fixture.policy)[0])
+            _Samples(f"d25_{task.profile}", count, SampleTableDigest(sample_path(task.profile), fixture.policy)[0])
             for task, count in zip(tasks, counts, strict=True)
         ),
     )
@@ -220,14 +239,46 @@ def _measure(
         "seconds": elapsed, "process_cpu_seconds": cpu_seconds,
         "io_read_blocks": after.ru_inblock - before.ru_inblock, "io_write_blocks": after.ru_oublock - before.ru_oublock,
         "samples": [asdict(item) for item in samples],
-        "outer_fanout": asdict(outer.snapshot()), "d25_fanout": asdict(inner.snapshot()),
+        "outer_fanout": asdict(outer.snapshot()), "d25_fanout": asdict(timing),
+        "d25_reopened_samples": reused,
         "d25_readable_days": {task.profile: len(task.readable_dates) for task in tasks},
         "d25_components": components(), "tomorrow_v5": measured,
     }
 
 
+def _check_boundaries(fixture: _Fixture, root: Path, baseline: tuple[_Samples, ...]) -> dict[str, object]:
+    # Reopen only this invocation's prepared SQLite samples, never an external cache or model.
+    partial, reused = _measure(fixture, root / "partial", shared=True, prepared=root / "separate")
+    if partial != baseline:
+        raise ValueError("shared_scan_reopened_sample_mismatch")
+
+    snapshot = fixture.source.snapshot
+    codes = snapshot.training_codes
+    source = SQLiteHistoryTrainingInputSnapshot.open(
+        fixture.source.history_root, sqlite_policy=fixture.policy,
+        industry_snapshot=snapshot.industry_snapshot.project(codes[:-1]),
+    )
+    industry = source.snapshot.industry_snapshot
+    if source.snapshot.snapshot_hash != snapshot.snapshot_hash or tuple(gap.code for gap in industry.gaps) != codes[-1:]:
+        raise ValueError("shared_scan_industry_gap_fixture_mismatch")
+    missing = replace(fixture, source=source)
+    expected, separate = _measure(missing, root / "gap-separate", shared=False)
+    actual, shared = _measure(missing, root / "gap-shared", shared=True)
+    if expected != actual or actual[0] != baseline[0]:
+        raise ValueError("shared_scan_industry_gap_sample_mismatch")
+    # All stocks in this fixture have a complete, equally long price history.
+    for before, after in zip(baseline[1:], actual[1:], strict=True):
+        if after.samples * len(codes) != before.samples * len(industry.members):
+            raise ValueError(f"shared_scan_industry_gap_count_mismatch:{before.name}")
+    return {
+        "partial_sample_reuse": reused,
+        "industry_gap": {"missing_codes": len(industry.gaps), "separate": separate, "shared": shared},
+    }
+
+
 def CompareSharedScan(
     checkout: Path, root: Path, size: int, sessions: int, *, medium: DiskKind, runtime: RuntimeSettings,
+    check_boundaries: bool = False,
 ) -> dict[str, object]:
     """Exercise the two schedules on the same synthetic publication, with independent sample stores."""
     for protected in (PROJECT_ROOT, checkout, runtime.data_paths.root, runtime.runtime_dir):
@@ -239,6 +290,8 @@ def CompareSharedScan(
         raise ValueError("shared_scan_requires_new_output_and_selected_checkout")
     if not 1 <= size <= 128 or sessions != 2000:
         raise ValueError("shared_scan_requires_1_to_128_codes_and_2000_dates")
+    if check_boundaries and size < 2:
+        raise ValueError("shared_scan_industry_gap_requires_two_or_more_codes")
     policy = runtime.sqlite_policy.for_medium(medium)
     resources = LoadTrainingResourceSettings(checkout, medium)
     targets = LoadPredictionTargets(checkout / "config/strategy.json")
@@ -256,7 +309,7 @@ def CompareSharedScan(
     actual, shared = _measure(fixture, root / "shared", shared=True)
     if expected != actual:
         raise ValueError("shared_scan_sample_mismatch")
-    return {
+    report: dict[str, object] = {
         "scope": "instrumented_sqlite_fixture_tomorrow_v5_and_d25", "fixture": True,
         "models_trained": 0, "performance_acceptance": False, "production_authority": False,
         "stocks": size, "calendar_dates": sessions, "sample_policy_medium": medium,
@@ -268,5 +321,8 @@ def CompareSharedScan(
         "outer_profiles": {"v5": "tomorrow_v5", "v1": "d25_dispatch"},
         "accounting": "fixed_order_separate_then_shared; overlapping_workers; tomorrow_v5.cpu_seconds_is_process_wide",
         "separate": separate, "shared": shared, "identical_samples": True,
-        "process_peak_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024,
     }
+    if check_boundaries:
+        report["boundaries"] = _check_boundaries(fixture, root, expected)
+    report["process_peak_rss_bytes"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
+    return report

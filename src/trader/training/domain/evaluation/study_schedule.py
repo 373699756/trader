@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
+from trader.recommendation.domain.market.v5.features import SEQUENCE_CHANNELS, SEQUENCE_STEPS
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
@@ -151,8 +152,28 @@ def RollingStudySplits(
     return tuple(result)
 
 
+def StudySequenceOffsets(calendar: tuple[date, ...], dates: tuple[date, ...]) -> tuple[int, ...]:
+    """Locate each signal's history by trading session. Disjoint windows share no steps."""
+    positions = {day: index for index, day in enumerate(calendar)}
+    if not dates or any(day not in positions for day in dates):
+        raise ValueError("study_sequence_dates_invalid")
+    offsets = [0]
+    for previous, current in zip(dates, dates[1:]):
+        gap = positions[current] - positions[previous]
+        if gap <= 0:
+            raise ValueError("study_sequence_dates_invalid")
+        offsets.append(offsets[-1] + min(SEQUENCE_STEPS, gap))
+    return tuple(offsets)
+
+
 def StudyWorkspaceBytes(
-    universe: int, evaluation_days: int, candidate: StudyCandidate | None, *, scan_lookback: int = 120,
+    universe: int,
+    evaluation_days: int,
+    candidate: StudyCandidate | None,
+    *,
+    scan_lookback: int = 120,
+    splits: tuple[StudySplit, ...] = (),
+    calendar: tuple[date, ...] = (),
 ) -> int:
     """Bound one rolling history, dense numeric storage, worker scratch and retained control statistics."""
     if universe < 0 or evaluation_days < 0:
@@ -169,9 +190,21 @@ def StudyWorkspaceBytes(
     scratch = 384 * 1024**2 if candidate.profile == "v5" else 192 * 1024**2
     retained = rolling + scratch + universe * evaluation_days * 720
     if candidate.profile == "v5":
-        # Four views share one float32 allocation. Allow two intp position vectors and eight
-        # bytes of masks/labels per row, including the transition between industries.
-        dense = universe * days * (row_bytes + 24)
+        # Reserve each stock's largest calendar span, including embargoes and non-contiguous dates.
+        # Without a pinned schedule, every window could be disjoint.
+        if any(
+            len(split.fitting) > candidate.window or len(split.early) > 20
+            or len(split.calibration) > candidate.calibration_days or len(split.evaluation) > evaluation_days
+            for split in splits
+        ):
+            raise ValueError("study_capacity_input_invalid")
+        steps = max(
+            (StudySequenceOffsets(calendar, split.dates)[-1] + SEQUENCE_STEPS for split in splits),
+            default=days * SEQUENCE_STEPS,
+        )
+        step_bytes = len(SEQUENCE_CHANNELS) * 4
+        # Keep one int64 offset per row plus two intp index vectors and eight bytes for masks/labels.
+        dense = universe * (steps * step_bytes + days * (row_bytes - SEQUENCE_STEPS * step_bytes + 8 + 24))
         # Tomorrow's auxiliary head also constructs same-day means and excess returns.
         auxiliary = universe * candidate.window * 32 if candidate.algorithm == "tcn_auxiliary" else 0
         # Raw scores, calibration design, weighted design, labels, sort buffers and outputs.
@@ -180,7 +213,8 @@ def StudyWorkspaceBytes(
         # Fixed CPU runtime and 5/20/60-step autograd activations are in the V5 scratch above.
         extra = {"tcn_regime": 3, "kronos_mini": KRONOS_FEATURE_LIMIT}.get(candidate.algorithm, 0)
         batch = TCN_BATCH_ROWS * (width + extra) * 8 * 8
-        return retained + dense + auxiliary + predictions + batch
+        # Each stock keeps its last Python sequence and references to the original points.
+        return retained + dense + auxiliary + predictions + batch + universe * 16 * 1024
     if candidate.profile == "v1":
         design_width = width + (len(INTERACTION_PAIRS) if candidate.algorithm == "logistic_interactions" else 0)
         # One shared input spans the four partitions. A regime expert takes one additional slice at a time.
@@ -190,5 +224,9 @@ def StudyWorkspaceBytes(
         # Prediction needs only one working batch in addition to score and calibration vectors.
         predictions = universe * (candidate.calibration_days + evaluation_days)
         batch = min(predictions, max(universe, LOGISTIC_BATCH_ROWS))
-        return retained + dense + fitting + 8 * (10 * predictions + 3 * batch * design_width)
+        # The history iterator and last population are released before fitting creates its designs.
+        # Keep the matrix, retained forecasts and worker reserve in both peak phases.
+        rank_windows = universe * 32 * 1024 if candidate.target.strategy is Strategy.D25 else 0
+        workspace = max(rolling + rank_windows, fitting + 8 * (10 * predictions + 3 * batch * design_width))
+        return scratch + universe * evaluation_days * 720 + dense + workspace
     return retained + universe * days * row_bytes * 3
