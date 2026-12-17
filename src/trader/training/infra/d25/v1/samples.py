@@ -333,6 +333,11 @@ class LearnedRankSampleStream:
     progress: TrainingProgressPort | None = None
     cancel_requested: Callable[[], bool] | None = None
     aligned_rows: Iterator[HistoryTrainingRow] | None = None
+    aligned_dates: frozenset[date] | None = None
+
+    def __post_init__(self) -> None:
+        if (self.aligned_rows is None) != (self.aligned_dates is None):
+            raise ValueError("training_sample_aligned_dates_required")
 
 
 _STANDALONE_STREAM = LearnedRankSampleStream()
@@ -356,8 +361,12 @@ def BuildLearnedRankSamples(
     if history_sessions < 1:
         raise ValueError("learned-rank history sessions must be positive")
     first_position = min(positions[day] for day in selected) - history_sessions
-    readable = frozenset(day for day in calendar[first_position:] if day <= source.snapshot.source_cutoff)
-    readable = AlignmentReadDates(calendar, readable)
+    required = frozenset(day for day in calendar[first_position:] if day <= source.snapshot.source_cutoff)
+    readable = AlignmentReadDates(calendar, required)
+    if stream.aligned_dates is not None:
+        if not required <= stream.aligned_dates <= readable:
+            raise ValueError("learned_rank_aligned_window_invalid")
+        readable = stream.aligned_dates
     tracker = TrainingSampleProgressTracker(readable, min(selected), progress, interval_rows=512)
     rolling: dict[str, _RollingCode] = {}
     reuse_window = index.sample_settings.reuse_window_state and history_sessions == LEARNED_RANK_HISTORY_SESSIONS
@@ -488,6 +497,7 @@ __all__ = [
     "LearnedRankMatrixRequest",
     "LearnedRankInputPort",
     "LearnedRankSampleIndex",
+    "LearnedRankSampleStream",
     "LearnedRankCandidate",
     "LearnedRankPendingDay",
 ]

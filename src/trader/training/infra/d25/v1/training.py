@@ -7,7 +7,7 @@ import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from importlib.metadata import version
 from pathlib import Path
 
@@ -154,9 +154,7 @@ class LearnedRankTrainingAdapter:
     sample_settings: TrainingSampleSettings
     history_root: Path
     settings: V1TrainingSettings
-    progress: TrainingProgressPort | None
-    cancel_requested: Callable[[], bool] | None
-    aligned_rows: Iterator[HistoryTrainingRow] | None
+    stream: LearnedRankSampleStream
     memory_admission: TrainingMemoryAdmissionPort | None
     sqlite_policy: SQLiteIoPolicy
     cpu_admission: TrainingCpuAdmissionPort | None
@@ -172,17 +170,17 @@ class LearnedRankTrainingAdapter:
         with (
             _operation_boundary(),
             HistoryMaintenanceLock(self.history_root.with_name(".history.lock"))
-            if self.aligned_rows is None else nullcontext(),
+            if self.stream.aligned_rows is None else nullcontext(),
             HistoryMaintenanceLock(self.model_root / ".v1.training.lock")
-            if self.aligned_rows is None else nullcontext(),
+            if self.stream.aligned_rows is None else nullcontext(),
         ):
-            CheckV1Cancellation(self.cancel_requested)
+            CheckV1Cancellation(self.stream.cancel_requested)
             RequireHistoryRepackIdle(self.history_root)
             input_source = self.input_factory()
             yield _PinnedLearnedRankSession(
                 _training_source(input_source, self.settings, self.compute_threads, self.strategies, self.d25_target),
                 self.settings,
-                self.model_root, self.cancel_requested, self, input_source, d25_target=self.d25_target,
+                self.model_root, self.stream.cancel_requested, self, input_source, d25_target=self.d25_target,
             )
 
 
@@ -199,7 +197,7 @@ class _PinnedLearnedRankSession(_LearnedRankInspection):
 
     @property
     def progress(self) -> TrainingProgressPort | None:
-        return self.adapter.progress
+        return self.adapter.stream.progress
 
     def date_upper_bounds(self, plan: LearnedRankTrainingPlan) -> tuple[TrainingDateCoverage, ...]:
         return self.input_source.snapshot.date_upper_bounds(
@@ -236,7 +234,7 @@ class _LearnedRankSamples:
                     plan.splits,
                     index,
                     history_sessions=plan.settings.history_sessions,
-                    stream=LearnedRankSampleStream(adapter.progress, adapter.cancel_requested, adapter.aligned_rows),
+                    stream=adapter.stream,
                     d25_target=adapter.d25_target,
                 )
             coverage = index.coverage(plan.splits)
@@ -281,7 +279,7 @@ class _LearnedRankFitter:
         adapter = self.session.adapter
         self.session.fitted_models.d25_probability = FitV1D25Probability(
             self.index, self.directory / "d25-probability", split, adapter.settings, self.session.binding(split),
-            cancel_requested=adapter.cancel_requested, clock=adapter.clock,
+            cancel_requested=self.session.cancel_requested, clock=adapter.clock,
         )
 
 
@@ -336,6 +334,7 @@ def RunV1Training(
     progress: TrainingProgressPort | None = None,
     cancel_requested: Callable[[], bool] | None = None,
     aligned_rows: Iterator[HistoryTrainingRow] | None = None,
+    aligned_dates: frozenset[date] | None = None,
     memory_admission: TrainingMemoryAdmissionPort | None = None,
     sqlite_policy: SQLiteIoPolicy,
     cpu_admission: TrainingCpuAdmissionPort | None = None,
@@ -353,7 +352,8 @@ def RunV1Training(
         raise ValueError("d25_probability_requires_d25_head")
     return learned_rank_training.TrainLearnedRank(LearnedRankTrainingAdapter(
         input_factory, model_root, sample_root, sample_settings, history_root, settings,
-        progress, cancel_requested, aligned_rows, memory_admission, sqlite_policy, cpu_admission,
+        LearnedRankSampleStream(progress, cancel_requested, aligned_rows, aligned_dates),
+        memory_admission, sqlite_policy, cpu_admission,
         compute_threads, execution_options, execution_observer, strategies, d25_target, clock,
     ))
 

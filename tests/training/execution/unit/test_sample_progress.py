@@ -21,6 +21,7 @@ from trader.training.application.training_progress import (
 )
 from trader.training.domain.production_diagnostic_dates import BuildProductionDiagnosticDatePlan
 from trader.training.domain.v1.learned_rank import BuildLearnedRankDateSplit
+from trader.training.domain.v1.training_plan import BuildLearnedRankReadDates
 from trader.training.entrypoints.training_progress import TrainingProgressPrinter
 from trader.training.infra.d25.v1.samples import BuildLearnedRankSamples, LearnedRankSampleIndex, LearnedRankSampleStream
 from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
@@ -134,10 +135,63 @@ def test_v1_interrupted_input_keeps_partial_progress(tmp_path, failure):
     )) as index, pytest.raises(failure):
         BuildLearnedRankSamples(
             history, splits, index, history_sessions=settings.history_sessions, d25_target=PredictionTarget(Strategy.D25, 100),
-            stream=LearnedRankSampleStream(capture, aligned_rows=rows()),
+            stream=LearnedRankSampleStream(capture, aligned_rows=rows(), aligned_dates=frozenset(history.dates)),
         )
     assert not any(e.state == "completed" for e in capture.events)
     assert 0 < capture.events[-1].completed_units < capture.events[-1].total_units
+
+
+def test_v1_shared_window_preserves_samples_and_reports_only_dispatched_days(tmp_path):
+    history, settings = _History(), _settings()
+    required = BuildLearnedRankReadDates(history.dates, history.dates[-1], settings)
+    splits = (BuildLearnedRankDateSplit(history.dates, settings, maturity_sessions=5),)
+    full = frozenset(history.dates)
+    assert required < full
+    first = min(required)
+    original = history.iter_training_rows
+
+    def suspended_first_day(dates):
+        assert dates == full
+        for row in original(dates):
+            if row.trade_date == first and row.code == history.codes[0]:
+                yield replace(row, cell_status="supplier_marked_suspended", point=None)
+            else:
+                yield row
+
+    history.iter_training_rows = suspended_first_day
+    for name, dates in (("full", full), ("window", required)):
+        shared, profile = _Capture(), _Capture()
+        policy = TrainingSampleSettingsFixture(reuse_window_state=True)
+        request = Mock(progresses=(shared,), sample_settings=policy)
+        request.cancelled.return_value = False
+        session = _SelectedTrainingSession(request, history, Mock(), Mock(), Mock(), (), Mock())
+        with session.read_rows(dates) as rows, closing(LearnedRankSampleIndex(
+            tmp_path / name, sqlite_policy=SQLitePolicyFixture(), sample_settings=policy,
+        )) as index:
+            counts = BuildLearnedRankSamples(
+                history, splits, index, history_sessions=settings.history_sessions,
+                d25_target=PredictionTarget(Strategy.D25, 100),
+                stream=LearnedRankSampleStream(profile, aligned_rows=rows, aligned_dates=dates),
+            )
+        assert shared.events[-1].input_progress.completed_days == len(full)
+        assert profile.events[-1].completed_units == profile.events[-1].total_units == len(dates)
+        assert counts.source_rows == len(dates) * len(history.codes)
+        assert counts.samples == len(splits[0].sample_dates) * len(history.codes)
+    assert (tmp_path / "full").read_bytes() == (tmp_path / "window").read_bytes()
+
+
+def test_v1_shared_stream_requires_the_complete_window():
+    history, settings = _History(), _settings()
+    required = BuildLearnedRankReadDates(history.dates, history.dates[-1], settings)
+    with pytest.raises(ValueError, match="training_sample_aligned_dates_required"):
+        LearnedRankSampleStream(aligned_rows=iter(()))
+    for invalid in (required - {min(required)}, required | {history.dates[-1] + timedelta(days=1)}):
+        with pytest.raises(ValueError, match="learned_rank_aligned_window_invalid"):
+            BuildLearnedRankSamples(
+                history, (BuildLearnedRankDateSplit(history.dates, settings, maturity_sessions=5),), Mock(),
+                history_sessions=settings.history_sessions, d25_target=PredictionTarget(Strategy.D25, 100),
+                stream=LearnedRankSampleStream(aligned_rows=iter(()), aligned_dates=invalid),
+            )
 
 
 def test_exhausted_input_with_missing_days_preserves_the_gap(capsys):

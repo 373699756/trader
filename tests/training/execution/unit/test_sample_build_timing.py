@@ -104,7 +104,7 @@ def test_v1_builder_observation_survives_failure_without_entering_fitting(tmp_pa
             settings=_settings(), d25_target=PredictionTarget(Strategy.D25, 100),
             sample_settings=TrainingSampleSettingsFixture(),
             sqlite_policy=SQLitePolicyFixture(),
-            aligned_rows=iter(()),
+            aligned_rows=iter(()), aligned_dates=frozenset(_History().dates),
             execution_observer=observed,
         )
         assert result.status == "failed" and result.failure_reasons == ("ValueError",)
@@ -114,8 +114,8 @@ def test_v1_builder_observation_survives_failure_without_entering_fitting(tmp_pa
     assert not list((tmp_path / "models").rglob("model.json"))
 
 
-@pytest.mark.parametrize("profile", ("v1", "v3"))
-def test_selected_factory_injects_the_same_job_observer_into_both_builder_owners(tmp_path, monkeypatch, profile):
+@pytest.mark.parametrize(("profile", "reuse"), (("v1", False), ("v1", True), ("v3", False)))
+def test_selected_factory_injects_the_same_job_observer_into_both_builder_owners(tmp_path, monkeypatch, profile, reuse):
     class IndustryHistory(_History):
         def has_industry_window(self, _dates, _required_sessions):
             return True
@@ -133,12 +133,14 @@ def test_selected_factory_injects_the_same_job_observer_into_both_builder_owners
         TrainingLocations(tmp_path / "history", tmp_path / "models", tmp_path / "samples", tmp_path / "maintenance.sqlite3"),
         cpu_budget=TrainingCpuBudget(3, settings=TrainingResourceSettingsFixture().cpu),
         fanout_settings=TrainingResourceSettingsFixture().fanout,
-        sample_settings=TrainingSampleSettingsFixture(),
+        sample_settings=TrainingSampleSettingsFixture(reuse_window_state=reuse),
     )
     received = []
     result = V1TrainingResult("failed", "fixture", "a" * 64, 0)
 
     def run_v1(*_args, **kwargs):
+        assert kwargs["aligned_dates"] == task.readable_dates
+        assert task.readable_dates == frozenset(history.dates[-306:] if reuse else history.dates)
         received.append(kwargs["execution_observer"])
         return result
 
@@ -155,8 +157,9 @@ def test_selected_factory_injects_the_same_job_observer_into_both_builder_owners
     monkeypatch.setattr(selected_training, "InspectSelectedProfile", inspect)
     monkeypatch.setattr(selected_training, "FitSelectedProfile", run_standard)
     with ExitStack() as resources:
+        history = IndustryHistory()
         factory = selected_training._TrainingTaskFactory(
-            selection, IndustryHistory(), resources, observed, sqlite_policy=SQLitePolicyFixture(),
+            selection, history, resources, observed, sqlite_policy=SQLitePolicyFixture(),
             prediction_targets=LoadPredictionTargets(runtime.project_root / "config/selection.json"),
         )
         task = factory.prepare(profile, selection.progresses[0])

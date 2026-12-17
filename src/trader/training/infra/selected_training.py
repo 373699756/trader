@@ -493,13 +493,17 @@ class _TrainingTaskFactory:
         )
         if blocked is not None:
             return SelectedTrainingTask("v1", frozenset(), partial(_reused, blocked))
-        dates = AlignmentReadDates(calendar, BuildLearnedRankReadDates(
+        dates = BuildLearnedRankReadDates(
             calendar, self.history.snapshot.source_cutoff, settings, strategies=strategies,
-        ))
+        )
+        # The shared reader seeds earlier valuations before dispatching the requested days.
+        if not selection.sample_settings.reuse_window_state:
+            dates = AlignmentReadDates(calendar, dates)
         execute = partial(
             RunV1Training,
             lambda: self.history,
             paths.models,
+            aligned_dates=dates,
             sample_root=paths.samples,
             history_root=paths.history,
             settings=settings,
