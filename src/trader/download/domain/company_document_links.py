@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from trader.download.domain.company_events import CompanyEvidenceLink
 
@@ -32,9 +33,21 @@ class CompanyPublishedEvidenceLink:
 
 
 @dataclass(frozen=True, slots=True)
+class CompanyRiskReceipt:
+    code: str
+    event_id: str
+    confirmed_at: datetime
+
+    def __post_init__(self) -> None:
+        if not self.code or not self.event_id or self.confirmed_at.utcoffset() is None:
+            raise ValueError("company_risk_receipt_invalid")
+
+
+@dataclass(frozen=True, slots=True)
 class CompanyDocumentLinkSnapshot:
     publication_hash: str
     links: tuple[CompanyPublishedEvidenceLink, ...]
+    risk_receipts: tuple[CompanyRiskReceipt, ...] = ()
 
     def __post_init__(self) -> None:
         if (
@@ -43,6 +56,7 @@ class CompanyDocumentLinkSnapshot:
                 or any(char not in "0123456789abcdef" for char in self.publication_hash)
             )
             or not isinstance(self.links, tuple) or len(self.links) > 120_000
-            or not self.publication_hash and self.links
+            or not isinstance(self.risk_receipts, tuple)
+            or not self.publication_hash and (self.links or self.risk_receipts)
         ):
             raise ValueError("company_document_link_snapshot_invalid")

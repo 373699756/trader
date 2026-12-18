@@ -202,10 +202,15 @@ class CorporateRiskFact:
     case_id: str = ""
     expires_at: datetime | None = None
     persistent: bool = False
+    confirmed_at: datetime | None = None
 
     def __post_init__(self) -> None:
         if self.announced_at.tzinfo is None or self.announced_at.utcoffset() is None:
             raise ValueError("corporate risk announcement time must be timezone-aware")
+        if self.confirmed_at is not None and (
+            self.confirmed_at.utcoffset() is None or self.confirmed_at < self.announced_at
+        ):
+            raise ValueError("corporate risk confirmation time is invalid")
         if self.resolved_at is not None:
             if self.resolved_at.tzinfo is None or self.resolved_at.utcoffset() is None:
                 raise ValueError("corporate risk resolution time must be timezone-aware")

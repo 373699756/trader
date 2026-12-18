@@ -25,15 +25,16 @@ from trader.recommendation.application.pipeline.freeze_publish.event_stream impo
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import FreezeQuerySources, UnifiedFreezeQueries
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
+from trader.recommendation.domain.market.research import DeriveCorporateRiskFeatures
 from trader.web import CreateApp
 
 
-def _publication(tmp_path, *, url="https://example.test/investigation.pdf"):
+def _publication(tmp_path, *, url="https://example.test/investigation.pdf", receipt_at=_AT, republish_at=None):
     snapshot = _snapshot()
     document, = snapshot.announcements
     digest = hashlib.sha256(document.text.encode()).hexdigest()
     disclosure = replace(document.disclosure, digest=digest, url=url)
-    snapshot = replace(snapshot, announcements=(replace(document, disclosure=disclosure),))
+    snapshot = replace(snapshot, published_at=receipt_at, announcements=(replace(document, disclosure=disclosure),))
     facts = CompileCompanyFacts(snapshot, CompanyEventPolicyFixture())
     writer = SQLiteCompanyFactsIndexFixture(tmp_path / "company.sqlite3")
     writer.initialize()
@@ -43,10 +44,13 @@ def _publication(tmp_path, *, url="https://example.test/investigation.pdf"):
     )
     receipt = CompanyInputReceipt(
         disclosure.source, disclosure.identity, facts.code, digest, writer.extraction_hash,
-        hashlib.sha256(document.text.encode()).digest(), _AT,
+        hashlib.sha256(document.text.encode()).digest(), receipt_at,
     )
-    writer.publish((facts,), {disclosure.identity: disclosure.source}, None, _AT,
-                   receipts=(receipt,), document_links=(link,))
+    sources = {disclosure.identity: disclosure.source}
+    first = writer.publish((facts,), sources, None, receipt_at, receipts=(receipt,), document_links=(link,))
+    if republish_at is not None:
+        updated = replace(facts, published_at=republish_at, checked_at=republish_at)
+        writer.publish((updated,), sources, first.identity, republish_at)
     reader = SQLiteCompanyEvidenceReaderFixture(writer.path)
     research = PublishedCompanyResearchFixture(
         reader, wall_clock=lambda: _AT, open_dates=lambda: _DATES, monotonic=time.monotonic,
@@ -84,6 +88,27 @@ def test_real_formal_links_reach_actual_http_usecase_without_request_io(tmp_path
     assert client.get(f"/api/company/{link.code}/documents?evidence_id=unknown").get_json()["documents"] == []
     assert client.get(f"/api/company/{link.code}/documents").status_code == 400
     assert writer.path.exists()
+
+
+def test_later_company_update_retains_only_risk_with_an_earlier_checked_receipt(tmp_path):
+    later = _AT + timedelta(days=1)
+    close = later.replace(hour=15)
+    _, reader, _, link = _publication(tmp_path, receipt_at=close, republish_at=later)
+    research = PublishedCompanyResearchFixture(
+        reader, wall_clock=lambda: later, open_dates=lambda: _DATES, monotonic=time.monotonic,
+    )
+    research.initialize((link.code,), cancelled=lambda: False)
+    assert not research.cached((link.code,), as_of=close - timedelta(microseconds=1), include_structured=True)
+    restrictions = {}
+    row = research.cached((link.code,), as_of=close, include_structured=True, action_restrictions=restrictions)[link.code]
+    risk, = row.corporate_risk_facts
+    assert risk.announced_at == _AT and risk.confirmed_at == close
+    assert row.company_context is None and row.financial is None and not row.evidence
+    assert row.pledge_ratio_pct is None and not row.corporate_risk_window_complete
+    assert "research_data_degraded" in restrictions[link.code]
+    values = DeriveCorporateRiskFeatures(row.corporate_risk_facts, close, window_complete=row.corporate_risk_window_complete)
+    assert values["official_investigation_history"] == values["corporate_risk_window_unavailable"] == 1
+    assert research.cached((link.code,), as_of=later, include_structured=True)[link.code].company_context is not None
 
 
 def test_mismatched_link_publication_is_never_adopted_with_old_facts(tmp_path, monkeypatch):

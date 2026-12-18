@@ -335,7 +335,7 @@ class PublishedCompanyResearch:
 
     def _adopt_projection(
         self,
-        rows: Mapping[str, ResearchObservation],
+        rows: dict[str, ResearchObservation],
         links: CompanyDocumentLinkSnapshot,
         observed_at: datetime,
         publication: str,
@@ -368,6 +368,13 @@ class PublishedCompanyResearch:
         if cancelled() or self._monotonic() >= deadline:
             self._last_error = "company_preload_cancelled" if cancelled() else "company_preload_deadline"
             return
+        confirmed = {(item.code, item.event_id): item.confirmed_at for item in links.risk_receipts}
+        for code, row in rows.items():
+            if row.corporate_risk_facts:
+                rows[code] = replace(row, corporate_risk_facts=tuple(
+                    replace(fact, confirmed_at=confirmed.get((code, fact.evidence_id)))
+                    for fact in row.corporate_risk_facts
+                ))
         epoch = _research_epoch(
             rows,
             observed_at,
@@ -433,7 +440,7 @@ class PublishedCompanyResearch:
         for code in codes:
             original = epoch.observations.get(code) if epoch is not None else None
             if original is not None and original.snapshot_at is not None and original.snapshot_at > now:
-                original = None
+                original = _previously_confirmed_risks(original, now)
             item = (
                 _qualified(
                     original, now, required, self._company_policy.events.unlock_days, self._financial_max_age_days, adopted_at,
@@ -628,6 +635,22 @@ def _event_reservation(row: ResearchObservation) -> int:
     events: tuple[CompanyRiskEvent | CompanyPositiveEvent, ...] = (*facts.risk_events, *facts.positive_events)
     return sum(4096 + 4 * (len(event.summary) + sum(map(len, event.evidence_ids))) for event in events) + 1024 * len(
         facts.review_reasons
+    )
+
+
+def _previously_confirmed_risks(item: ResearchObservation, cutoff: datetime) -> ResearchObservation | None:
+    """Keep only independently verified exclusions, never backdate the newer company snapshot."""
+    risks = tuple(
+        fact for fact in item.corporate_risk_facts
+        if fact.confirmed_at is not None and fact.confirmed_at <= cutoff
+    )
+    if not risks:
+        return None
+    return ResearchObservation(
+        data_version=item.data_version,
+        corporate_risk_facts=risks,
+        corporate_risk_evidence_version=item.corporate_risk_evidence_version,
+        source_errors=("company_snapshot:after_cutoff",),
     )
 
 

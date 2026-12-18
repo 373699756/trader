@@ -10,12 +10,14 @@ from unittest.mock import Mock
 
 import pytest
 
+from tests.helpers.download.company.company_score_ledger import BuildCompanyDocument, BuildCompanyFacts
 from tests.helpers.recommendation import market_data
 from tests.helpers.recommendation.company_replay_fixture import _D25Predictor
 from tests.helpers.recommendation.cycle_fixture import BuildCycleFixture
 from tests.helpers.recommendation.publication.freeze_identity import BuildScoredFreeze
 from tests.helpers.recommendation.publication.tomorrow_projection import _verified_feature, _with_model_features
-from tests.helpers.recommendation.runtime.input_runtime import FreezeDependencies, MarketFixture
+from tests.helpers.recommendation.runtime.input_runtime import FreezeDependencies, MarketFixture, PolicyFixture
+from tests.helpers.recommendation.runtime.official_static_population import BuildStaticPopulationFixture
 from tests.helpers.recommendation.runtime.scheduler import (
     DataRefresh,
     FixedClock,
@@ -29,10 +31,12 @@ from tests.helpers.recommendation.runtime.scheduler import (
 )
 from tests.helpers.recommendation.scoring_helpers import BuildTestProfile
 from tests.helpers.shared.reference_fixtures import PreparedFixture
+from trader.download.domain.company_document_links import CompanyDocumentLinkSnapshot
 from trader.download.domain.security_master import ListedSecurity
 from trader.infra.shutdown import ShutdownDeadline
 from trader.infra.workers import BoundedExecutor
 from trader.recommendation.application.outcome_settlement import OutcomeSettlementAdapter, OutcomeSettlementService
+from trader.recommendation.application.pipeline.final_selection.freeze_projection import BuildScoredLocal, ScoredProjectionInputs
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
 from trader.recommendation.application.pipeline.freeze_publish.freeze_coordinator import (
     FreezeRuntimeIdentity,
@@ -49,6 +53,7 @@ from trader.recommendation.application.ports.runtime import (
     FreezeUnavailableError,
     SettlementUnavailableError,
 )
+from trader.recommendation.application.ports.scoring import D25NativeInput, TomorrowNativeInput
 from trader.recommendation.application.runtime.cadence import (
     PipelineTask,
     ScheduledPipelineTask,
@@ -59,6 +64,7 @@ from trader.recommendation.application.runtime.runtime_dependencies import Runti
 from trader.recommendation.application.runtime.schedule import SHANGHAI, MarketPhase, SchedulePoint
 from trader.recommendation.application.runtime.scheduler_runtime import SchedulerRuntime
 from trader.recommendation.application.tomorrow.v2.plan import V2_TOMORROW_PLAN
+from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
 from trader.recommendation.domain.outcomes.models import BenchmarkReturn
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, FormalScoredFreeze
@@ -530,6 +536,90 @@ class _ClosePredictor:
         return (0.9,) * len(rows)
 
 
+@pytest.mark.parametrize("delay", (timedelta(), timedelta(microseconds=1), timedelta(hours=5)))
+def test_close_limits_company_facts_before_market_and_candidate_filtering(delay, application_feature_factory):
+    close = market_data.NOW.astimezone(SHANGHAI).replace(hour=15)
+    observed = close + timedelta(hours=6)
+    published = close + delay
+    filing = BuildCompanyDocument(
+        "case", "收到中国证监会立案告知书", "本公司收到证监会立案告知书〔2026〕调查1号。", at=published,
+    )
+    facts = BuildCompanyFacts((filing,), at=published)
+
+    class Reader:
+        def publication_version(self):
+            return "a" * 64
+
+        def read_document_links(self, codes, *, cancel_requested=None):
+            return CompanyDocumentLinkSnapshot(self.publication_version(), ())
+
+        def visit(self, codes, consume, *, cancel_requested=None):
+            consume(facts)
+
+    codes = ("600001", "600002")
+    quotes = tuple(
+        replace(
+            _verified_feature(application_feature_factory(code, observed)).quote,
+            source_time=close, received_time=observed, previous_close=10.59, volume=100_000.0,
+        ) for code in codes
+    )
+    population = tuple(ListedSecurity(code, "普通股份", "main", date(1999, 1, 1), None, "fixture") for code in codes)
+    _, _, _, service = BuildStaticPopulationFixture(
+        quotes=quotes, population=population, company_evidence_reader=Reader(), wall_clock=lambda: observed,
+    )
+    assert service.research.cached(codes, include_structured=True)["600001"].corporate_risk_facts
+    market = service.fetch_market_feature_batch(observed, force=True).features
+    candidates = service.read_candidate_features(codes, observed, include_structured_research=True)
+    for rows in (market, service.fetch_market_feature_batch(observed).features, candidates):
+        by_code = {item.quote.code: item for item in rows}
+        assert set(by_code) == set(codes)
+        assert by_code["600002"].company_context is None
+        company = by_code["600001"]
+        assert company.quote.received_time == observed
+        if delay:
+            assert company.company_context is None
+            assert "research_data_degraded" in company.quote.execution_restrictions
+            assert all(item.evidence_type != "regulatory_filing" for item in company.evidence)
+        else:
+            assert company.company_context.facts == facts
+            assert company.values["official_investigation_history"] == 1
+
+    def model_inputs(rows):
+        # Supply the model fixture's history only. Keep the actual company features and restrictions.
+        return tuple(
+            replace(_with_model_features(row, i), history_days=251, model_history_quality=ModelHistoryQuality())
+            for i, row in enumerate(rows)
+        )
+
+    model = _close_model()
+    policy = PolicyFixture()
+    for strategy in (TomorrowNativeInput, D25NativeInput):
+        native = strategy(
+            trade_date=close.date(),
+            phase="close_fallback",
+            data_version="close",
+            config_version="test",
+            evaluated_at=observed,
+            market_features=model_inputs(market),
+            requested_codes=codes,
+            candidate_features=model_inputs(candidates),
+            preselect_max_age_seconds=30,
+            score_max_age_seconds=30,
+        )
+        local = BuildScoredLocal(native, policy, sequence=1, runtime=ScoredProjectionInputs(model_scoring=model)).local
+        formal = CommittedFreezeRecord(replace(local, is_formal=True), observed, "close_fallback")
+        selected = {item.code for item in formal.freeze.items if item.selected}
+        assert selected == (set(codes) if delay else {"600002"}), (native.strategy, local.filter_aggregates)
+
+
+def _close_model():
+    return BuildProfileScoring(
+        "v2", BuildTestProfile(_D25Predictor("v2"), Strategy.D25), history_sessions=251, model_failure="", maintenance=None,
+        tomorrow_target=PredictionTarget(Strategy.TOMORROW, 500), d25_target=PredictionTarget(Strategy.D25, 100),
+        tomorrow_predictor=_ClosePredictor(),
+    )
+
+
 @pytest.mark.parametrize("excluded,scenario", ((999, "late"), (1000, "late"), (1000, "ready"), (1000, "missing")))
 def test_close_retry_uses_security_coverage_across_market_row_threshold(
     application_feature_factory, monkeypatch, excluded, scenario,
@@ -573,11 +663,7 @@ def test_close_retry_uses_security_coverage_across_market_row_threshold(
     market = market_data.BuildMarketService(
         gateway, history, Features(), published_references=references, wall_clock=clock.now,
     )
-    model = BuildProfileScoring(
-        "v2", BuildTestProfile(_D25Predictor("v2"), Strategy.D25), history_sessions=251, model_failure="", maintenance=None,
-        tomorrow_target=PredictionTarget(Strategy.TOMORROW, 500), d25_target=PredictionTarget(Strategy.D25, 100),
-        tomorrow_predictor=_ClosePredictor(),
-    )
+    model = _close_model()
     fixture = BuildCycleFixture(
         market, config_version="test", freeze_build=replace(FreezeDependencies(now=clock.now), model_scoring=model),
     )

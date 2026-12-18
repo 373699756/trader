@@ -19,7 +19,7 @@ from trader.recommendation.application.ports.market_data import (
     MarketDataUnavailableError,
     MarketSnapshotMetadata,
 )
-from trader.recommendation.application.runtime.schedule import SHANGHAI
+from trader.recommendation.application.runtime.schedule import FREEZE_TIME, SHANGHAI, ShanghaiNow
 from trader.recommendation.application.runtime.round_inputs import ProfileRoundInputs
 from trader.recommendation.domain.market.eligibility import (
     EligibilityFactsFromQuote,
@@ -156,6 +156,13 @@ class MarketFeatureService:
         codes = tuple(item.code for item in reference.records if not item.is_st)
         return self._eligible_codes(codes, observed_at)
 
+    def _company_as_of(self, observed_at: datetime) -> datetime:
+        """Bound production research before filtering, without backdating quote receipts."""
+        if self._preview_context is not None:
+            return observed_at
+        local = ShanghaiNow(observed_at)
+        return min(local, datetime.combine(local.date(), FREEZE_TIME, SHANGHAI))
+
     def fetch_market_features(
         self,
         observed_at: datetime,
@@ -208,7 +215,7 @@ class MarketFeatureService:
                 cached_codes,
                 include_structured=True,
                 action_restrictions=cached_action_restrictions,
-                as_of=observed_at,
+                as_of=self._company_as_of(observed_at),
             )
             features = (
                 self.quotes.build_market_features(
@@ -284,7 +291,7 @@ class MarketFeatureService:
             history_codes,
             include_structured=True,
             action_restrictions=action_restrictions,
-            as_of=observed_at,
+            as_of=self._company_as_of(observed_at),
         )
         self.quotes.gateway.record_local_latency("market_research_lookup", self._elapsed_ms(feature_started))
         features = self._apply_issuer_risk_facts(
@@ -350,7 +357,7 @@ class MarketFeatureService:
         action_restrictions: dict[str, set[str]] = {}
         research = self.research.load(
             normalized,
-            observed_at,
+            self._company_as_of(observed_at),
             include_structured=include_structured_research,
             action_restrictions=action_restrictions,
         )
@@ -444,7 +451,7 @@ class MarketFeatureService:
                 normalized,
                 include_structured=True,
                 action_restrictions=action_restrictions,
-                as_of=observed_at,
+                as_of=self._company_as_of(observed_at),
             ),
             intraday_minutes=None,
             action_restrictions=action_restrictions,
@@ -497,7 +504,7 @@ class MarketFeatureService:
                 normalized,
                 include_structured=False,
                 action_restrictions=action_restrictions,
-                as_of=observed_at,
+                as_of=self._company_as_of(observed_at),
             ),
             intraday_minutes=None,
             action_restrictions=action_restrictions,
@@ -618,7 +625,7 @@ class MarketFeatureService:
             normalized,
             include_structured=include_structured_research,
             action_restrictions=action_restrictions,
-            as_of=observed_at,
+            as_of=self._company_as_of(observed_at),
         )
         self.quotes.gateway.record_local_latency("candidate_research_lookup", self._elapsed_ms(started))
         started = self._monotonic()
