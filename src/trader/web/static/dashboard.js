@@ -10,6 +10,7 @@
     calendarYear: Number(window.TraderSelection.shanghaiDate().slice(0, 4)),
     calendarMonth: Number(window.TraderSelection.shanghaiDate().slice(5, 7)),
     calendarDates: [],
+    calendarToday: "",
     calendarDatesAvailability: "unknown",
     calendarRequestSequence: 0,
     payload: null,
@@ -34,6 +35,7 @@
   };
   const CACHE_MAX_AGE_MS = configuredSnapshotRetentionMs();
   const HISTORY_REFRESH_MS = 3000;
+  const HISTORY_RETRY_MS = 250;
   const READ_TIMEOUT_MS = 8000;
   let viewReads;
   let calendarRead;
@@ -247,8 +249,11 @@
     connectStream();
     window.setInterval(loadStatus, 15000);
     window.setInterval(() => statusView.updateQuoteAge(dom), 1000);
+    let historyTick = 0;
     window.setInterval(() => {
-      if (state.date && document.visibilityState !== "hidden") loadRecommendations("history_overlay");
+      if (!state.date || document.visibilityState === "hidden") return;
+      if (state.selectedDateAvailability === "available" && !selection.historyRefreshDue(state.payload, ++historyTick)) return;
+      loadRecommendations("history_overlay");
     }, HISTORY_REFRESH_MS);
   }
 
@@ -375,8 +380,16 @@
         const profile = new URLSearchParams(query).get("profile");
         if (profile) params.set("profile", profile);
       }
-      const response = await fetch(`/api/freezes/${encodeURIComponent(strategy)}/dates?${params.toString()}`, readOptions(controller));
-      const payload = await response.json();
+      const endpoint = `/api/freezes/${encodeURIComponent(strategy)}/dates?${params.toString()}`;
+      const options = readOptions(controller);
+      let response = await fetch(endpoint, options);
+      let payload = await response.json();
+      if (response.status === 503 && payload.error?.code === "history_dates_pending") {
+        await new Promise(resolve => window.setTimeout(resolve, HISTORY_RETRY_MS));
+        if (controller.signal.aborted || requestId !== state.calendarRequestSequence) return null;
+        response = await fetch(endpoint, options);
+        payload = await response.json();
+      }
       if (!response.ok) throw new Error("历史日期接口请求失败");
       if (selectionId !== state.selectionSequence || requestId !== state.calendarRequestSequence || strategy !== state.strategy) return null;
       const profile = deliveryProfile(strategy);
@@ -388,7 +401,7 @@
       return Array.from(new Set(payload.dates.filter((value) => typeof value === "string" && value.startsWith(monthPrefix))));
     } catch (_error) {
       if (!controller.signal.aborted && selectionId === state.selectionSequence && strategy === state.strategy) {
-        stateRenderer.setNotice("历史日期暂不可用，正在直接读取所选日期", "warn");
+        stateRenderer.setNotice("历史日期暂不可用", "warn");
       }
       return null;
     }
@@ -430,14 +443,17 @@
 
   async function refreshCalendarDates() {
     const selectionId = state.selectionSequence;
+    const wasAvailable = state.calendarDatesAvailability === "available";
     state.calendarDatesAvailability = "loading";
-    renderCalendar();
+    if (!state.calendarDates.length) renderCalendar();
     const request = loadDates(state.strategy, selectionId, state.calendarYear, state.calendarMonth);
     const requestId = state.calendarRequestSequence;
     const dates = await request;
     if (selectionId !== state.selectionSequence || requestId !== state.calendarRequestSequence) return;
-    state.calendarDates = dates || [];
     state.calendarDatesAvailability = dates === null ? "unknown" : "available";
+    if (dates?.length && wasAvailable && state.calendarToday === selection.shanghaiDate()
+      && state.calendarDates.join() === dates.join()) return;
+    if (dates) state.calendarDates = dates;
     renderCalendar();
   }
 
@@ -451,17 +467,8 @@
     state.calendarMonth = month;
     updateHistoryWatch();
     state.calendarDates = [];
-    state.calendarDatesAvailability = "loading";
-    renderCalendar();
-    const selectionId = state.selectionSequence;
-    const request = loadDates(state.strategy, selectionId, year, month);
-    const requestId = state.calendarRequestSequence;
-    const dates = await request;
-    if (selectionId !== state.selectionSequence || requestId !== state.calendarRequestSequence
-      || year !== state.calendarYear || month !== state.calendarMonth) return;
-    state.calendarDates = dates || [];
-    state.calendarDatesAvailability = dates === null ? "unknown" : "available";
-    renderCalendar();
+    state.calendarDatesAvailability = "unknown";
+    await refreshCalendarDates();
   }
 
   function renderCalendar() {
@@ -472,8 +479,9 @@
     dom.dateCalendarPrevious.disabled = year === 1 && month === 1;
     dom.dateCalendarNext.disabled = year === 9999 && month === 12;
     dom.dateCalendarGrid.replaceChildren();
-    const dates = state.calendarDatesAvailability === "available" ? state.calendarDates : [];
+    const dates = state.calendarDates;
     const today = selection.shanghaiDate();
+    state.calendarToday = today;
     for (const cell of selection.calendarCells(year, month, dates, state.date)) {
       if (!cell.date) {
         const empty = document.createElement("span");
@@ -492,9 +500,9 @@
       }
       button.dataset.tradeDate = cell.date;
       button.textContent = cell.day;
-      button.disabled = !cell.hasFreeze || state.calendarDatesAvailability !== "available";
-      const availability = state.calendarDatesAvailability === "available"
-        ? (cell.hasFreeze ? "有冻结记录" : "无冻结记录") : "冻结记录待查询";
+      button.disabled = !cell.hasFreeze;
+      const availability = cell.hasFreeze ? "有冻结记录"
+        : state.calendarDatesAvailability === "available" ? "无冻结记录" : "冻结记录待查询";
       button.setAttribute("aria-label", `${cell.date}，${availability}`);
       button.setAttribute("aria-pressed", String(cell.selected));
       dom.dateCalendarGrid.append(button);
@@ -504,7 +512,8 @@
     } else if (state.calendarDatesAvailability === "loading") {
       dom.dateCalendarStatus.textContent = "正在读取本月冻结日期…";
     } else if (state.calendarDatesAvailability === "unknown") {
-      dom.dateCalendarStatus.textContent = "日期暂不可用；关闭后重新打开可重试";
+      dom.dateCalendarStatus.textContent = dates.length
+        ? "日期刷新失败，仍可选择上次读到的日期" : "日期暂不可用，关闭后重新打开可重试";
     } else if (!state.calendarDates.length) {
       dom.dateCalendarStatus.textContent = "本月没有冻结记录";
     } else {
@@ -566,28 +575,24 @@
   }
 
   async function loadRecommendations(reason) {
+    const background = reason === "history_overlay";
     if (reason === "date") resetVisibleSnapshot();
-    else renderModelPanel();
+    else if (!background) renderModelPanel();
     const strategy = state.strategy;
     const selectedDate = state.date;
     const view = state.view;
-    if (
-      selectedDate
-      && state.selectedDateAvailability === "missing"
-      && reason !== "manual"
-    ) {
-      return;
-    }
-    const requestId = ++state.requestSequence;
     const key = recommendationKey(strategy, selectedDate, view);
+    if (selectedDate && state.selectedDateAvailability === "missing" && reason !== "manual") return;
+    if (background && state.inflight.has(key)) return;
+    const requestId = ++state.requestSequence;
     const cached = displayableCachedPayload(key, strategy, selectedDate, view);
-    dom.refreshButton.classList.add("is-busy");
+    if (!background) dom.refreshButton.classList.add("is-busy");
     if (cached) {
       if (state.payload !== cached) {
         state.payload = cached;
         renderPayload(cached);
       }
-    } else if (!state.payload || reason === "strategy" || reason === "date") {
+    } else if (!background && (!state.payload || reason === "strategy" || reason === "date")) {
       if (strategy === "long" && !selectedDate) {
         const fallback = longGroups.staticFallbackPayload("long_api_pending");
         state.payload = fallback;
@@ -649,6 +654,14 @@
       }
     } finally {
       if (requestId === state.requestSequence) dom.refreshButton.classList.remove("is-busy");
+      if (selectedDate && !background && requestId === state.requestSequence
+        && (state.selectedDateAvailability === "pending" || state.payload?.read_reasons?.includes("settlement_pending"))) {
+        window.setTimeout(() => {
+          if (requestId === state.requestSequence && !state.releaseMismatch && document.visibilityState !== "hidden") {
+            loadRecommendations("history_overlay");
+          }
+        }, HISTORY_RETRY_MS);
+      }
     }
   }
 
@@ -666,7 +679,7 @@
     const request = (async () => {
       const query = freezeProfileQuery(strategy);
       const endpoint = selectedDate
-        ? `/api/freezes/${encodeURIComponent(strategy)}/history?date=${encodeURIComponent(selectedDate)}${query ? `&${query}` : ""}`
+        ? `/api/freezes/${encodeURIComponent(strategy)}/history?date=${encodeURIComponent(selectedDate)}&include_summary=0${query ? `&${query}` : ""}`
         : `/api/freezes/${encodeURIComponent(strategy)}/current${query ? `?${query}` : ""}`;
       const headers = {};
       if (cachedAtRequest && state.etags.has(key)) headers["If-None-Match"] = state.etags.get(key);
@@ -689,7 +702,7 @@
       const compatibility = releaseContract.freezePayloadCompatibility(rawPayload);
       if (!compatibility.compatible) throw releaseContract.mismatchError(compatibility.reason);
       diagnostics.recommendationFullResponses += 1;
-      const payload = normalizeFreezePayload(rawPayload, strategy, selectedDate, view);
+      let payload = normalizeFreezePayload(rawPayload, strategy, selectedDate, view);
       diagnostics.fullResponseBytes += formatters.utf8Bytes(JSON.stringify(payload));
       if (payload.strategy !== strategy) throw new Error("推荐快照策略不匹配");
       if (!cacheIdentityValid(payload, strategy, selectedDate, view)) throw new Error("推荐快照身份不匹配");
@@ -701,6 +714,7 @@
       }
       const latest = state.payloads.get(key);
       if (!selectedDate && latest && latest !== cachedAtRequest) return latest;
+      if (selectedDate) payload = selection.retainPendingSettlements(latest, payload);
       const etag = response.headers.get("ETag");
       if (etag) state.etags.set(key, etag);
       else state.etags.delete(key);

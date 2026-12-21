@@ -4,7 +4,7 @@ import threading
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, time
 from typing import Literal
 
 from trader.recommendation.application.ports.runtime import (
@@ -66,7 +66,9 @@ class CloseControlCoordinator:
         self._control_pending: set[str] = set()
         self._control_completed: OrderedDict[str, None] = OrderedDict()
         self._close_input: RefreshOutcome | None = None
-        self._last_target_settlement: dict[Strategy, float] = {}
+        self._last_target_settlement: dict[tuple[Strategy, bool], float] = {}
+        self._scan_started: dict[Strategy, tuple[date, str]] = {}
+        self._scan_completed: dict[Strategy, tuple[date, str]] = {}
 
     def rotate_session(self) -> None:
         with self._lock:
@@ -287,33 +289,68 @@ class CloseControlCoordinator:
             self._hooks.failure("settlement", "settlement_capacity_rejected", None)
 
     def submit_target_settlements(self, at: datetime) -> None:
-        self._submit_target_settlement(Strategy.TOMORROW, self._dependencies.tomorrow_settlement, at)
-        self._submit_target_settlement(Strategy.D25, self._dependencies.d25_settlement, at)
+        # Before close, catch up previously matured sessions once per observed publication.
+        # The evidence reader still enforces 15:00 on the target's final trading day.
+        catch_up = None
+        if at.time() < time(15):
+            publication = self._dependencies.settlement_publication
+            if publication is None or self._dependencies.settlement_scan_at_start is None:
+                return
+            identity = publication()
+            if identity is None:
+                return
+            catch_up = (at.date(), identity)
+        self._submit_target_settlement(Strategy.TOMORROW, self._dependencies.tomorrow_settlement, at, catch_up)
+        self._submit_target_settlement(Strategy.D25, self._dependencies.d25_settlement, at, catch_up)
 
     def _submit_target_settlement(
-        self, strategy: Strategy, settle: Callable[[datetime], object] | None, at: datetime,
+        self,
+        strategy: Strategy,
+        settle: Callable[[datetime], object] | None,
+        at: datetime,
+        catch_up: tuple[date, str] | None,
     ) -> None:
         if settle is None:
             return
         key = f"target_settlement:{strategy.value}"
         with self._lock:
+            if catch_up is not None and self._scan_completed.get(strategy) == catch_up:
+                return
             now = self._dependencies.monotonic()
-            last = self._last_target_settlement.get(strategy)
+            # A pre-close scan cannot see today's close. Do not delay the first post-close read.
+            lane = (strategy, catch_up is not None)
+            last = self._last_target_settlement.get(lane)
             if last is not None and now - last < 60:
                 return
             if not self._reserve_control(key):
                 return
-            self._last_target_settlement[strategy] = now
-        if self._control.submit(self._run_target_settlement, key, strategy, at, settle) is None:
+            self._last_target_settlement[lane] = now
+        if self._control.submit(self._run_target_settlement, key, strategy, at, settle, catch_up) is None:
             self._finish_control(key, success=False)
             self._hooks.failure("settlement", f"{strategy.value}_settlement_capacity_rejected", strategy)
 
     def _run_target_settlement(
-        self, key: str, strategy: Strategy, at: datetime, settle: Callable[[datetime], object]
+        self,
+        key: str,
+        strategy: Strategy,
+        at: datetime,
+        settle: Callable[[datetime], object],
+        catch_up: tuple[date, str] | None,
     ) -> None:
+        at_start = self._dependencies.settlement_scan_at_start
         try:
+            # A failure or a publication change mid-scan requires another full pass.
+            if catch_up is not None and at_start is not None and at_start(strategy):
+                with self._lock:
+                    self._scan_started[strategy] = catch_up
             settle(at)
+            if catch_up is not None and at_start is not None and at_start(strategy):
+                with self._lock:
+                    if self._scan_started.get(strategy) == catch_up:
+                        self._scan_completed[strategy] = catch_up
         except (OSError, RuntimeError, ValueError) as exc:
+            with self._lock:
+                self._scan_started.pop(strategy, None)
             self._hooks.failure("settlement", f"{strategy.value}_settlement:{type(exc).__name__}", strategy)
         else:
             self._hooks.success("settlement", strategy)

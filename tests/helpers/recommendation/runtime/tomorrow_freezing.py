@@ -66,13 +66,14 @@ def AssertFormalCurrentAndHistory(
         clock.value = at
         current = queries.current(record.strategy)
         history = queries.history(record.strategy, record.trade_date)
+        assert current.content_hash is None
+        assert history.content_hash == record.freeze.content_hash
         for view in (current, history):
             assert view.status == "ready"
             assert view.frozen is True
             assert view.frozen_at == record.committed_at
             assert view.freeze_kind == record.commit_kind
             assert view.freeze_version == record.freeze.version
-            assert view.content_hash is None
             assert view.input_versions == record.freeze.input_versions
             assert view.draft is None
         for current_items, history_items in ((current.items, history.items), (current.top_scores, history.top_scores)):

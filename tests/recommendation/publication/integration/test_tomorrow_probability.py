@@ -327,6 +327,10 @@ def test_independent_tomorrow_freezes_preserve_read_only_grouped_history_and_its
         hit, = second.target_outcomes(record)
         assert (hit.code, hit.label, hit.actual_return_pct) == ("600001", "hit", 5.0)
     after = queries.history(Strategy.TOMORROW, close.date())
+    single_day = queries.history(Strategy.TOMORROW, close.date(), include_summary=False)
+    assert single_day.items == after.items
+    assert not single_day.outcome_summaries and not single_day.read_reasons
+    assert single_day.etag != after.etag
     assert SerializeFreezeView(after)["items"][0]["tomorrow_outcome"] == "hit"
     assert SerializeFreezeView(after)["items"][0]["actual_return_pct"] == 5.0
     assert before.etag != after.etag
@@ -499,8 +503,13 @@ def test_failed_outcome_database_read_keeps_the_same_scan_position(tmp_path: Pat
         with pytest.raises(SettlementUnavailableError):
             index.pending_tomorrow_targets(limit=2)
     assert len(attempts) == 1
+    assert index.settlement_scan_at_start(Strategy.TOMORROW)
     first, = index.pending_tomorrow_targets(limit=1)
     assert first.recommend_date == close.date().isoformat()
+    assert not index.settlement_scan_at_start(Strategy.TOMORROW)
+    assert index.settlement_scan_at_start(Strategy.D25)
+    assert len(index.pending_tomorrow_targets(limit=2)) == 1
+    assert index.settlement_scan_at_start(Strategy.TOMORROW)
 
 
 def test_bad_tomorrow_date_cannot_block_later_pages_or_be_cleared_by_a_clean_page(tmp_path: Path) -> None:

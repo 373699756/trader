@@ -332,7 +332,7 @@ def test_close_recovery_retries_downstream_without_recollecting(tmp_path: Path, 
         assert formal is not None
         for view in (queries.current(Strategy.TOMORROW), queries.history(Strategy.TOMORROW, at.date())):
             assert view.status == "ready" and view.frozen
-            assert view.content_hash is None
+            assert view.content_hash == (formal.freeze.content_hash if view.view == "history" else None)
             assert view.freeze_version == formal.freeze.version
         if failure == "commit":
             assert len(attempts) == 2 and attempts[0] == attempts[1]

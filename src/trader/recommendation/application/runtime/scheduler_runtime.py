@@ -310,8 +310,7 @@ class SchedulerRuntime:
             with self._lock:
                 self._phase = MarketPhase.CLOSED
             return retry_delay
-        if observed_at.time() >= wall_time(15):
-            self._close_control.submit_target_settlements(observed_at)
+        self._close_control.submit_target_settlements(observed_at)
         batch = self._dependencies.cadence.plan(observed_at, is_trading_day=is_trading_day)
         with self._lock:
             self._phase = (

@@ -368,7 +368,7 @@ class UnifiedFreezeQueries:
             if code in codes and reference.classification == "中国上市公司协会上市公司行业分类标准" and reference.effective_date <= now.date()
         }
 
-    def history(self, strategy: Strategy, trade_date: date) -> FreezeView:
+    def history(self, strategy: Strategy, trade_date: date, *, include_summary: bool = True) -> FreezeView:
         now = self._clock.now()
         if strategy is Strategy.LONG:
             return _empty_view(strategy, trade_date, "history", "not_applicable", "history_not_applicable")
@@ -432,13 +432,8 @@ class UnifiedFreezeQueries:
                 ))
             except (OSError, RuntimeError, ValueError):
                 view = replace(view, read_reasons=(*view.read_reasons, "history_prices_unavailable"))
-        if self._outcome_summaries is not None:
-            try:
-                view = replace(view, outcome_summaries=self._outcome_summaries.summaries(strategy))
-            except HistoryPendingError:
-                view = replace(view, read_reasons=(*view.read_reasons, "outcome_summary_pending"))
-            except (OSError, RuntimeError, ValueError):
-                view = replace(view, read_reasons=(*view.read_reasons, "outcome_summary_unavailable"))
+        # Both reads share one worker. Queue the selected day before any cross-day work.
+        settlement_reason = None
         try:
             identity = dict(view.input_versions).get("prediction_target")
             target = ParsePredictionTargetIdentity(identity)
@@ -465,9 +460,18 @@ class UnifiedFreezeQueries:
                     items=tuple(settled_items),
                 )
         except HistoryPendingError:
-            view = replace(view, read_reasons=(*view.read_reasons, "settlement_pending"))
+            settlement_reason = "settlement_pending"
         except (OSError, RuntimeError, ValueError):
-            view = replace(view, read_reasons=(*view.read_reasons, "settlement_unavailable"))
+            settlement_reason = "settlement_unavailable"
+        if include_summary and self._outcome_summaries is not None:
+            try:
+                view = replace(view, outcome_summaries=self._outcome_summaries.summaries(strategy))
+            except HistoryPendingError:
+                view = replace(view, read_reasons=(*view.read_reasons, "outcome_summary_pending"))
+            except (OSError, RuntimeError, ValueError):
+                view = replace(view, read_reasons=(*view.read_reasons, "outcome_summary_unavailable"))
+        if settlement_reason is not None:
+            view = replace(view, read_reasons=(*view.read_reasons, settlement_reason))
         summary_identity = tuple(
             (
                 item.tier,
@@ -626,7 +630,7 @@ def _scored_view(freeze: ScoredFreeze | HistoricalFreezeSnapshot, now: datetime,
         digest = hashlib.sha256(
             json.dumps(quote_identity, ensure_ascii=True, separators=(",", ":")).encode()
         ).hexdigest()[:16]
-        etag = f"{freeze.version}+history:{digest}"
+        etag = f"{freeze.version}+history:{freeze.content_hash}:{digest}"
     return FreezeView(
         "ready",
         freeze.strategy,
@@ -634,7 +638,7 @@ def _scored_view(freeze: ScoredFreeze | HistoricalFreezeSnapshot, now: datetime,
         view,
         "scored",
         freeze.version,
-        None,
+        freeze.content_hash if view == "history" else None,
         freeze.observed_at,
         max(0.0, (now - freeze.observed_at).total_seconds()),
         freeze.stage,

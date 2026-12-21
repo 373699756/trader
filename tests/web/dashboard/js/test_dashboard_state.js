@@ -199,7 +199,7 @@ vm.runInNewContext(source.replace(suffix, `
     normalizeFreezePayload, configuredScoringProfile, state,
     applyRecommendationBatch, requestRecommendations, loadRecommendations, confirmMissingHistory,
     showProfile, loadStatus, reconcileRecommendationIdentity, updateHistoryWatch,
-    selectCurrentDate, toggleDateCalendar, updateDatePickerButton,
+    selectCurrentDate, toggleDateCalendar, updateDatePickerButton, refreshCalendarDates, changeCalendarMonth,
     renderHealth, selectProfile,
     configureHealthTest(setIssues) {
       Object.assign(dom, { runtimeStatus: {}, runtimeDot: { dataset: {} }, marketPhase: {}, streamStatus: {},
@@ -3175,9 +3175,9 @@ async function verifyHistoricalSettlementRefresh() {
     view: "current", selectedDateAvailability: "available" });
   const painted = [];
   dashboard.configureBatchTest((payload) => painted.push(payload), () => {});
-  const pending = { code: "600001", quote: { price: 10, status: "live" }, tomorrow_outcome: "pending" };
+  const pending = { code: "600001", selected: true, quote: { price: 10, status: "live" }, tomorrow_outcome: "pending" };
   const raw = { status: "ready", strategy: ui.strategy, trade_date: ui.date, scoring_profile: ui.profile,
-    view: "history", frozen: true, freeze_version: "history", items: [pending] };
+    view: "history", frozen: true, freeze_version: "history", content_hash: "digest", items: [pending] };
   const headers = [];
   const responses = [
     { ok: true, status: 200, json: async () => raw, headers: { get: () => '"pending"' } },
@@ -3185,13 +3185,23 @@ async function verifyHistoricalSettlementRefresh() {
       tomorrow_outcome: "hit", actual_return_pct: 5 }] }), headers: { get: () => '"settled"' } },
     { status: 304 },
   ];
-  sandbox.fetch = async (_url, options) => { headers.push(options.headers["If-None-Match"]); return responses.shift(); };
+  sandbox.fetch = async (url, options) => {
+    assert.strictEqual(new URL(url, "http://localhost").searchParams.get("include_summary"), "0");
+    headers.push(options.headers["If-None-Match"]);
+    return responses.shift();
+  };
   for (let poll = 0; poll < 3; poll++) await dashboard.loadRecommendations("history_overlay");
   assert.deepStrictEqual(headers, [undefined, '"pending"', '"settled"']);
   assert.deepStrictEqual(painted.map(({ items }) => [items[0].quote_status, items[0].tomorrow_outcome]), [
     ["live", "pending"], ["retained", "hit"],
   ]);
   assert.strictEqual(painted[1].items[0].actual_return_pct, 5);
+  const { historyRefreshDue } = sandbox.window.TraderSelection;
+  const settledDay = { ...painted[1], items: [{ ...painted[1].items[0], performance: { status: "complete" } }] };
+  assert.deepStrictEqual([1, 2, 3, 4, 5].filter(tick => historyRefreshDue(settledDay, tick)), [5]);
+  assert(historyRefreshDue(painted[0], 1));
+  assert(historyRefreshDue(painted[1], 1));
+  assert(historyRefreshDue({ ...settledDay, read_reasons: ["settlement_pending"] }, 1));
 
   const unavailable = (reason) => ({
     ok: true, status: 200, headers: { get: () => null },
@@ -3212,6 +3222,25 @@ async function verifyHistoricalSettlementRefresh() {
   sandbox.fetch = async () => ({ status: 304 });
   await dashboard.loadRecommendations("history_overlay");
   assert.strictEqual(dashboard.publicationMeta(), "不会改变正式记录");
+  const quoted = { ...pending, tomorrow_outcome: null, quote: { price: 11, status: "live" } };
+  const refresh = async (fields) => {
+    sandbox.fetch = async () => ({ ok: true, status: 200, headers: { get: () => null },
+      json: async () => ({ ...raw, items: [quoted], top_scores: [quoted], ...fields }) });
+    await dashboard.loadRecommendations("history_overlay");
+  };
+  const waiting = { read_reasons: ["settlement_pending"] };
+  await refresh(waiting);
+  assert.strictEqual(ui.payload.items[0].price, 11, "a pending settlement still updates quotes");
+  assert.strictEqual(ui.payload.items[0].actual_return_pct, 5);
+  assert.strictEqual(ui.payload.top_scores[0].tomorrow_outcome, "hit");
+  assert.match(state.tableRows(ui.payload.items, ui.payload), /data-result="hit"/);
+  assert.strictEqual(ui.payload.read_reasons[0], "settlement_pending");
+  for (const replacement of [{ ...waiting, content_hash: "other" }, { ...waiting, freeze_version: "other" },
+    { read_reasons: ["settlement_unavailable"] }, { read_reasons: [] }]) {
+    await refresh({ items: [{ ...pending, tomorrow_outcome: "hit", actual_return_pct: 5 }] });
+    await refresh(replacement);
+    assert.strictEqual(ui.payload.items[0].tomorrow_outcome, null);
+  }
   let visibleIssues;
   dashboard.configureHealthTest((issues) => { visibleIssues = issues; });
   ui.payload.degraded_reasons = ["research_data_degraded"];
@@ -3229,9 +3258,13 @@ async function verifyHistoricalSettlementRefresh() {
     retryHeaders.push(options.headers["If-None-Match"]);
     return retryHeaders.length === 1 ? unavailable("history_pending") : ready;
   };
+  let retryPending;
+  sandbox.window.setTimeout = (retry) => { retryPending = retry; };
   await dashboard.loadRecommendations("manual");
+  sandbox.window.setTimeout = setTimeout;
   assert.strictEqual(ui.selectedDateAvailability, "pending");
-  await dashboard.loadRecommendations("history_overlay");
+  retryPending();
+  await new Promise(resolve => setImmediate(resolve));
   assert.strictEqual(ui.selectedDateAvailability, "available");
   assert.deepStrictEqual(retryHeaders, [undefined, undefined]);
   assert.strictEqual(ui.etags.get(key), '"ready"');
@@ -3279,6 +3312,49 @@ async function verifyHistoricalSettlementRefresh() {
   ui.date = "";
   await dashboard.loadRecommendations("date");
   assert.strictEqual(ui.payload, null, "returning to today also clears the history");
+}
+
+async function verifyCalendarRefresh() {
+  const dashboard = sandbox.window.TraderDashboardTest;
+  const ui = dashboard.state;
+  const dom = dashboard.configureHealthTest(() => {});
+  const buttons = [];
+  const create = sandbox.document.createElement;
+  sandbox.document.createElement = () => ({ dataset: {}, classList: { add() {} }, setAttribute() {} });
+  Object.assign(dom, {
+    dateCalendarGrid: { append(button) { buttons.push(button); }, replaceChildren() { buttons.length = 0; } },
+    dateCalendarStatus: {}, dateCalendarTitle: {}, dateCalendarPrevious: {}, dateCalendarNext: {},
+  });
+  Object.assign(ui, { calendarYear: 2026, calendarMonth: 7, calendarDates: [], calendarDatesAvailability: "unknown" });
+  const listed = dates => ({ ok: true, json: async () => ({ strategy: ui.strategy, scoring_profile: ui.profile, dates }) });
+  const day = () => buttons.find(button => button.dataset.tradeDate === "2026-07-26");
+  const results = [
+    { ok: false, status: 503, json: async () => ({ error: { code: "history_dates_pending" } }) },
+    listed(["2026-07-26"]), listed(["2026-07-26"]), listed(["2026-07-26"]),
+    { ok: false, status: 503, json: async () => ({ error: { code: "history_dates_unavailable" } }) },
+    listed([]), listed(["2026-07-26"]),
+  ];
+  sandbox.fetch = async () => results.shift();
+  await dashboard.refreshCalendarDates();
+  const selected = day();
+  assert.strictEqual(selected.disabled, false);
+  const loading = dashboard.refreshCalendarDates();
+  assert.strictEqual(day(), selected);
+  await loading;
+  assert.strictEqual(day(), selected, "an unchanged month keeps its buttons");
+  ui.calendarToday = "2000-01-01";
+  await dashboard.refreshCalendarDates();
+  assert.notStrictEqual(day(), selected, "a new Shanghai day updates the today marker");
+  await dashboard.refreshCalendarDates();
+  assert.strictEqual(day().disabled, false);
+  assert.match(dom.dateCalendarStatus.textContent, /刷新失败/);
+  await dashboard.refreshCalendarDates();
+  assert.strictEqual(day().disabled, true, "a confirmed empty month clears dates");
+  await dashboard.refreshCalendarDates();
+  await dashboard.changeCalendarMonth(1);
+  assert.strictEqual(ui.calendarDates.length, 0);
+  assert(!day());
+  sandbox.document.createElement = create;
 }
 
 async function verifyHistoryWatchRelease() {
@@ -3426,7 +3502,7 @@ function verifyClosedStreamCannotDeliverOrDisconnectItsReplacement() {
 }
 
 verifyAtomicBatchCache().then(verifyLongCurrentQuote).then(verifyHistoricalSettlementRefresh)
-  .then(verifyHistoryWatchRelease).then(verifyStatusRecovery).then(() => {
+  .then(verifyHistoryWatchRelease).then(verifyStatusRecovery).then(verifyCalendarRefresh).then(() => {
     verifyClosedStreamCannotDeliverOrDisconnectItsReplacement();
     verifyTodayNavigation();
     console.log("dashboard state contract passed");

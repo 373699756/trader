@@ -63,6 +63,8 @@ class RuntimeDependencies:
     d25_model_ready: bool = True
     tomorrow_settlement: Callable[[datetime], object] | None = None
     d25_settlement: Callable[[datetime], object] | None = None
+    settlement_publication: Callable[[], str | None] | None = None
+    settlement_scan_at_start: Callable[[Strategy], bool] | None = None
     formal_freeze_strategies: frozenset[Strategy] = frozenset({Strategy.TOMORROW, Strategy.D25})
     record_round_latency: Callable[[str, float], None] | None = None
 

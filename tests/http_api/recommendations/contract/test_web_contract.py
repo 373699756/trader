@@ -468,6 +468,14 @@ def test_history_etag_tracks_outcome_summary_fields_and_availability(change):
     assert client.get(url, headers={"If-None-Match": changed_etag}).status_code == 304
 
     summaries.unavailable = True
+    single_day = client.get(url + "&include_summary=0", headers={"If-None-Match": changed_etag})
+    assert single_day.status_code == 200
+    body = single_day.get_json()
+    assert body["content_hash"] == freeze.content_hash
+    assert body["outcome_summaries"] == [] and not body["read_reasons"]
+    assert client.get(url + "&include_summary=0", headers={"If-None-Match": single_day.headers["ETag"]}).status_code == 304
+    for invalid in ("", "false", "0&include_summary=1"):
+        assert client.get(url + "&include_summary=" + invalid).status_code == 400
     failed = client.get(url, headers={"If-None-Match": changed_etag})
     assert failed.status_code == 200
     assert failed.headers["ETag"] != changed_etag

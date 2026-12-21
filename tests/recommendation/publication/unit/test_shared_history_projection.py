@@ -16,7 +16,7 @@ from trader.infra.settings.models import HistoryPreloadSettings
 
 from trader.infra.shutdown import ShutdownDeadline
 
-from trader.recommendation.application.ports.market_data import MarketDataPendingError
+from trader.recommendation.application.ports.market_data import MarketDataPendingError, MarketDataUnavailableError
 
 from trader.recommendation.domain.outcomes.models import OutcomeTarget
 
@@ -373,6 +373,41 @@ def test_all_failed_profiles_release_shared_bars_reservation(cancel_after_reserv
     cache.initialize(cancelled=lambda: cancelled[0])
     assert cache.entries() == {}
     assert reservations[0] > 0 and reservations[-1] == 0
+
+
+def test_frozen_prices_read_one_batch_and_tomorrow_only_uses_mature_sessions():
+    codes = ("600001", "600002")
+    source = HistoryInput(61, 0, codes)
+    history = ReadPublishedHistoryUseCase(source)
+    cache = PublishedHistoryCache(
+        history, outcome_history=history, lookback_sessions=61, monotonic=lambda: 0.0,
+        projection_owner=SharedHistoryProjection(history, monotonic=lambda: 0.0, settings=HistoryPreloadSettings(300)),
+    )
+    first, signal, last = source.current.calendar_dates[-3:]
+    assert cache.settlement_publication() is None
+    with pytest.raises(MarketDataPendingError):
+        cache.read_frozen_prices(codes, first, last, lambda: None)
+    cache.record_maintenance("unavailable")
+    with pytest.raises(MarketDataUnavailableError, match="history_snapshot_unavailable"):
+        cache.read_frozen_prices(codes, first, last, lambda: None)
+    cache.bind_outcome_manifest(source.current)
+    assert cache.settlement_publication() == source.current.snapshot_hash
+    prices = cache.read_frozen_prices(codes, first, NOW.date(), lambda: None)
+    assert source.reads == [codes]
+    assert set(prices) == set(codes)
+    assert all(tuple(point.trade_date for point in path) == (first, signal, last) for path in prices.values())
+    targets = tuple(
+        OutcomeTarget(code, Strategy.TOMORROW, day.isoformat(), code, 10.0, None)
+        for code, day in zip(codes, (first, signal), strict=True)
+    )
+    before_close = NOW.combine(last, NOW.timetz())
+    publication = source.current
+    source.current = None
+    with pytest.raises(MarketDataUnavailableError, match="history_snapshot_unavailable"):
+        cache.read_tomorrow_close_evidence(targets, before_close)
+    source.current = publication
+    assert [item.code for item in cache.read_tomorrow_close_evidence(targets, before_close)] == ["600001"]
+    assert [item.code for item in cache.read_tomorrow_close_evidence(targets, before_close.replace(hour=15))] == list(codes)
 
 
 def test_online_eligibility_does_not_filter_immutable_outcome_history():

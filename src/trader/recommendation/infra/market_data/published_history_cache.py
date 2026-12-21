@@ -559,6 +559,15 @@ class PublishedHistoryCache:
                 self._outcome_disk_snapshot_hash = outcome
                 self._publication_observation_failure = None if identity is not None else "history_publication_unavailable"
 
+    def settlement_publication(self) -> str | None:
+        """Skip this scheduler tick if startup is still publishing the input pack."""
+        if not self._lock.acquire(blocking=False):
+            return None
+        try:
+            return self._outcome_disk_snapshot_hash
+        finally:
+            self._lock.release()
+
     def confirmed_data_cutoff(self) -> date | None:
         with self._lock:
             if (self._manifest is None or self._publication_observation_failure is not None
@@ -639,24 +648,29 @@ class PublishedHistoryCache:
 
     def read_frozen_prices(
         self,
-        code: str,
+        codes: tuple[str, ...],
         signal: date,
         through: date,
         check: Callable[[], None],
-    ) -> tuple[HistoryPriceAnchor, ...]:
-        """Read observed closes from one pinned publication for a watched seat."""
+    ) -> Mapping[str, tuple[HistoryPriceAnchor, ...]]:
+        """Read a batch of same-day seats against one verified publication."""
         manifest, history = self._outcome_manifest, self._outcome_history
-        if manifest is None or history is None:
-            raise RuntimeError("history_snapshot_unavailable")
+        if history is None or manifest is None:
+            if history is not None and self._maintenance_state in ("idle", "loading"):
+                raise MarketDataPendingError("history_snapshot_pending")
+            raise MarketDataUnavailableError("history_snapshot_unavailable")
         end = min(through, manifest.data_cutoff)
         if signal > end or signal not in manifest.calendar_dates:
-            return ()
-        windows = history.read_range(manifest, (code,), signal, end, frozen_outcomes=True, check=check)
-        return tuple(
-            HistoryPriceAnchor(cell.trade_date, float(pair[0]), float(pair[1]))
-            for window in windows for cell in window.cells
-            if cell.status == "complete" and (pair := _observed_paired_close(cell)) is not None
-        )
+            return {}
+        windows = history.read_range(manifest, codes, signal, end, frozen_outcomes=True, check=check)
+        return {
+            window.code: tuple(
+                HistoryPriceAnchor(cell.trade_date, float(pair[0]), float(pair[1]))
+                for cell in window.cells
+                if cell.status == "complete" and (pair := _observed_paired_close(cell)) is not None
+            )
+            for window in windows
+        }
 
     def read_tomorrow_close_evidence(
         self, targets: Sequence[OutcomeTarget], observed_at: datetime
@@ -695,6 +709,8 @@ class PublishedHistoryCache:
             raise ValueError("outcome_observation_time_invalid")
         manifest = history.manifest()
         if manifest is None:
+            if self._outcome_disk_snapshot_hash is not None:
+                raise MarketDataUnavailableError("history_snapshot_unavailable")
             return
         by_day: dict[date, list[str]] = {}
         for target in targets:

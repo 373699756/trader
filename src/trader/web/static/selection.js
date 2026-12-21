@@ -140,6 +140,31 @@
     return Boolean(error && error.code === "snapshot_not_found");
   }
 
+  function historyRefreshDue(payload, tick) {
+    if (tick % 5 === 0 || !payload?.historical || payload.status !== "ready" || payload.read_reasons?.length) return true;
+    return payload.items.some(item => !["hit", "miss"].includes(item.tomorrow_outcome || item.d25_outcome)
+      || !Number.isFinite(item.price) || item.performance?.status !== "complete");
+  }
+
+  function retainPendingSettlements(previous, next) {
+    if (!next.read_reasons?.includes("settlement_pending") || next.read_reasons.includes("settlement_unavailable")
+      || !next.frozen || !previous?.frozen || !next.freeze_version || !next.content_hash
+      || next.freeze_version !== previous.freeze_version || next.content_hash !== previous.content_hash
+      || next.scoring_profile !== previous.scoring_profile || next.strategy !== previous.strategy
+      || next.trade_date !== previous.trade_date) return next;
+    // A queued read has no new verdict. Keep current quotes and the pending notice.
+    const settled = new Map(previous.items.filter(item =>
+      item.selected && ["hit", "miss"].includes(item.tomorrow_outcome || item.d25_outcome)
+    ).map(item => [item.code, item]));
+    const retain = (item) => {
+      const prior = settled.get(item.code);
+      if (!prior || !item.selected || item.tomorrow_outcome || item.d25_outcome) return item;
+      return { ...item, tomorrow_outcome: prior.tomorrow_outcome, d25_outcome: prior.d25_outcome,
+        actual_return_pct: prior.actual_return_pct, d25_returns_pct: prior.d25_returns_pct };
+    };
+    return { ...next, items: next.items.map(retain), top_scores: next.top_scores.map(retain) };
+  }
+
   function strategyLabel(strategy) {
     return ({ tomorrow: "明天", d25: "D25", long: "长期" })[strategy] || strategy;
   }
@@ -155,6 +180,8 @@
     observationDisplayState,
     observationEmptyMessage,
     recommendationSummary,
+    historyRefreshDue,
+    retainPendingSettlements,
     resolveStrategyDate,
     strategyLabel,
     visibleRecommendations,

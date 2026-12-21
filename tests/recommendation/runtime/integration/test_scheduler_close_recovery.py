@@ -376,6 +376,63 @@ def test_after_close_current_reuse_requires_a_non_retained_head(retained_head, r
     assert index.snapshot(Strategy.LONG).formal is None
 
 
+def test_before_close_catches_up_once_per_publication_and_retries_incomplete_scans():
+    start = datetime(2026, 8, 11, 7, 0, tzinfo=SHANGHAI)
+    clock = FixedClock(start)
+    publication = None
+    tomorrow, d25 = [], []
+    benchmark = Settlement()
+
+    def settle_d25(at):
+        d25.append(at)
+        if len(d25) == 1:
+            raise RuntimeError("temporary failure")
+
+    runtime = SchedulerRuntime(
+        RuntimeDependencies(
+            control_pool=BoundedExecutor(worker_count=1, queue_capacity=4, thread_name_prefix="test-catch-up"),
+            clock=clock, calendar=TradingCalendar(), cadence=CadenceFixture(start),
+            market_refresh=DataRefresh(), freezes=Freezes(), reviews=SharedReviews(), index=UnifiedFreezeIndex(),
+            observer=AsyncFreezeObserver((), capacity=4, thread_name="test-catch-up-observer"),
+            sealing=Sealing(), settlement=benchmark, research_factory=NoopResearchRuntime,
+            publish_freeze=lambda _event: None, monotonic=clock.monotonic,
+            tomorrow_settlement=tomorrow.append, d25_settlement=settle_d25,
+            settlement_publication=lambda: publication,
+            settlement_scan_at_start=lambda strategy: strategy is Strategy.D25 or len(tomorrow) % 2 == 0,
+        ),
+        config_version="runtime-current",
+        shutdown_timeout_seconds=2.0,
+    )
+
+    def tick(seconds):
+        clock.current = start + timedelta(seconds=seconds)
+        runtime.submit_due(clock.current)
+        assert runtime.wait_idle(2.0)
+        return len(tomorrow), len(d25)
+
+    runtime.start()
+    try:
+        assert tick(0) == (0, 0)
+        publication = "first"
+        assert tick(1) == (1, 1)
+        assert tick(59) == (1, 1)
+        assert tick(61) == (2, 2)
+        assert tick(121) == (2, 2)
+        publication = "second"
+        assert tick(181) == (3, 3)
+        publication = "third"
+        assert tick(241) == (4, 4)
+        assert tick(301) == (5, 4)
+        assert tick(361) == (6, 4)
+        assert tick(421) == (6, 4)
+        assert not benchmark.calls
+        publication = "fourth"
+        assert tick(8 * 3600 - 1) == (7, 5)
+        assert tick(8 * 3600) == (8, 6)
+    finally:
+        runtime.stop(ShutdownDeadline.start(2.0))
+
+
 @pytest.mark.parametrize("missing_head", (None, Strategy.TOMORROW, Strategy.D25))
 def test_after_close_target_settlement_does_not_wait_for_new_formal_records(missing_head) -> None:
     after_close = datetime(2026, 8, 11, 15, 5, tzinfo=SHANGHAI)

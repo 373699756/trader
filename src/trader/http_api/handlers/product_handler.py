@@ -165,6 +165,9 @@ def _history(services: WebServices | None, strategy_name: str) -> RouteResponse:
     trade_date = _strict_date(raw_date)
     if trade_date is None:
         return _error("invalid_date", "date must use YYYY-MM-DD", 400)
+    summary = request.args.getlist("include_summary")
+    if summary and summary not in (["0"], ["1"]):
+        return _error("invalid_include_summary", "include_summary must be 0 or 1 and supplied only once", 400)
     invalid_profile = _invalid_profile_response(services)
     if invalid_profile is not None:
         return invalid_profile
@@ -172,7 +175,8 @@ def _history(services: WebServices | None, strategy_name: str) -> RouteResponse:
     if selected is None:
         return _not_ready()
     profile_id, lane = selected
-    return _view_response(lane.queries.history(strategy, trade_date), profile_id=profile_id)
+    view = lane.queries.history(strategy, trade_date, include_summary=summary != ["0"])
+    return _view_response(view, profile_id=profile_id)
 
 
 def _dates(services: WebServices | None, strategy_name: str) -> RouteResponse:

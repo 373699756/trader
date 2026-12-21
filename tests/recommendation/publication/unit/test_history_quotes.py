@@ -6,6 +6,7 @@ import pytest
 
 from trader.recommendation.application.history_quotes import HistoryQuoteMonth, HistoryQuotes
 from trader.recommendation.application.ports.freeze_records import FreezeRecordUnavailableError
+from trader.recommendation.application.ports.market_data import MarketDataPendingError
 from trader.recommendation.domain.market.models import MarketQuote
 from trader.recommendation.domain.market.price_basis import HistoryPriceAnchor
 from trader.recommendation.domain.market.quote_freshness import DEFAULT_QUOTE_SESSION_TIMES
@@ -32,14 +33,20 @@ def test_watched_closes_preserve_missing_trade_days_and_never_read_on_get():
     now = [NOW + timedelta(days=4)]
     calls = []
 
-    def prices(code, signal, through, check):
+    def prices(codes, signal, through, check):
         check()
-        calls.append((code, signal, through))
-        return (HistoryPriceAnchor(day, 10, 5), HistoryPriceAnchor(dates[1], 6, 6),
-                HistoryPriceAnchor(dates[3], 5.4, 5.4))
+        calls.append((codes, signal, through))
+        return {"600000": (
+            HistoryPriceAnchor(day, 10, 5), HistoryPriceAnchor(dates[1], 6, 6),
+            HistoryPriceAnchor(dates[3], 5.4, 5.4),
+        )}
+
+    def source(*args):
+        assert owner.price_path(day, "600000", 10, now[0]).status == "incomplete"
+        return ()
 
     records = FreezeQueryRecords(CommittedFreezeRecord(BuildHistoryFreeze(), NOW.replace(hour=15), "scheduled"))
-    owner = HistoryQuotes((records, records), lambda *_: (), lambda: now[0], lambda: dates,
+    owner = HistoryQuotes((records, records), source, lambda: now[0], lambda: dates,
                           DEFAULT_QUOTE_SESSION_TIMES, read_prices=prices)
     owner.watch("a", (HistoryQuoteMonth(day.year, day.month),))
     assert owner.price_path(day, "600000", 10, now[0]).status == "loading"
@@ -52,24 +59,69 @@ def test_watched_closes_preserve_missing_trade_days_and_never_read_on_get():
     mismatch = owner.price_path(day, "600000", 11, now[0])
     assert mismatch.status == "anchor_mismatch" and mismatch.closes[0].price == 10
     assert all(point.gain_pct is None for point in mismatch.closes)
-    assert calls == [("600000", day, dates[3])]
+    assert calls == [(("600000",), day, dates[3])]
     now[0] = now[0].replace(hour=15)
     owner.refresh()
-    assert calls[-1] == ("600000", day, dates[4])
+    assert calls[-1] == (("600000",), day, dates[4])
     owner.release("a")
     owner.refresh()
     assert owner.price_path(day, "600000", 10, now[0]).status == "loading"
+
+
+@pytest.mark.parametrize("expire_batch", (True, False))
+def test_local_prices_retry_after_startup_and_isolate_one_bad_code(expire_batch):
+    day = NOW.date()
+    now = NOW.replace(hour=15)
+    tick = 0.0
+    readers = []
+    for code in ("600000", "600001"):
+        freeze = BuildHistoryFreeze()
+        item = freeze.items[0]
+        seat = replace(item, code=code, quote=replace(item.quote, code=code))
+        readers.append(FreezeQueryRecords(CommittedFreezeRecord(replace(freeze, items=(seat,)), now, "scheduled")))
+    batches = []
+
+    def prices(codes, signal, through, check):
+        nonlocal tick
+        batches.append(codes)
+        if len(batches) == 1:
+            raise MarketDataPendingError("startup")
+        if expire_batch and len(codes) > 1:
+            tick += 11
+            check()
+        if "600001" in codes:
+            raise ValueError("invalid observation")
+        return {"600000": (HistoryPriceAnchor(signal, 10, 10),)}
+
+    states = []
+
+    def source(*args):
+        states.append(owner.price_path(day, "600000", 10, now).status)
+        return ()
+
+    owner = HistoryQuotes(tuple(readers), source, lambda: now, lambda: (day,), DEFAULT_QUOTE_SESSION_TIMES,
+                          monotonic=lambda: tick, read_prices=prices)
+    owner.watch("a", (HistoryQuoteMonth(day.year, day.month),))
+    owner.refresh()
+    assert states == ["loading"]
+    owner.refresh()
+    if expire_batch:
+        assert len(batches) == 2
+        owner.refresh()
+    assert batches == [("600001", "600000")] * 2 + [("600001",), ("600000",)]
+    assert owner.price_path(day, "600000", 10, now).status == "complete"
+    assert owner.price_path(day, "600001", 10, now).status == "unavailable"
 
 
 def test_price_timeout_drops_late_results_and_retries_at_refresh_interval():
     tick = [0.0]
     calls = []
 
-    def prices(code, signal, through, check):
-        calls.append(code)
+    def prices(codes, signal, through, check):
+        calls.extend(codes)
         if len(calls) == 1:
             tick[0] += 11
-        return (HistoryPriceAnchor(signal, 10, 10),)
+        return {codes[0]: (HistoryPriceAnchor(signal, 10, 10),)}
 
     day = NOW.date()
     now = NOW.replace(hour=15)

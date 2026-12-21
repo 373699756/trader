@@ -957,6 +957,8 @@ def _build_scheduler(
 ) -> SchedulerRuntime:
     settings, profile_id = context.settings, context.strategy.scoring_profile
     market_data, calendar, run_scope = market.market_data, market.calendar, market.run_scope
+    outcomes = persistence.outcomes
+    settlement = OutcomeSettlementService(market_data, outcomes, outcomes, session_distance=calendar.session_distance)
     clock = ShanghaiClock(context.now)
     model_scoring = scoring.service
     policy = policy_settings.BuildRecommendationPolicy(context.strategy, quote_sessions=context.cadence_policy.sessions)
@@ -1006,17 +1008,14 @@ def _build_scheduler(
             index=publication.freeze_index,
             observer=publication.observer,
             sealing=FreezeAdapter(publication.tomorrow_freezer, publication.d25_freezer),
-            settlement=OutcomeSettlementAdapter(
-                market_data,
-                OutcomeSettlementService(
-                    market_data, persistence.outcomes, persistence.outcomes, session_distance=calendar.session_distance
-                ),
-            ),
+            settlement=OutcomeSettlementAdapter(market_data, settlement),
             tomorrow_model_ready=scoring.tomorrow_ready,
             d25_model_ready=scoring.d25_ready,
             formal_freeze_strategies=authorized_strategies,
-            tomorrow_settlement=TomorrowOutcomeSettlementService(market_data, persistence.outcomes).settle,
-            d25_settlement=D25OutcomeSettlementService(market_data, persistence.outcomes).settle,
+            tomorrow_settlement=TomorrowOutcomeSettlementService(market_data, outcomes).settle,
+            d25_settlement=D25OutcomeSettlementService(market_data, outcomes).settle,
+            settlement_publication=market_data.history.settlement_publication,
+            settlement_scan_at_start=outcomes.settlement_scan_at_start,
             research_factory=ResearchRuntime,
             publish_freeze=partial(publication.freeze_events.publish_committed, profile=profile_id),
             latency=context.latency,

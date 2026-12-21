@@ -244,6 +244,12 @@ class SQLiteOutcomeEvidenceIndex:
     def pending_d25_targets(self, *, limit: int) -> Sequence[OutcomeTarget]:
         return self._pending_prediction_targets(Strategy.D25, limit=limit)
 
+    def settlement_scan_at_start(self, strategy: Strategy) -> bool:
+        """A page with no pending targets can still have older or newer pages left to check."""
+        with self._lock:
+            cursor = self._tomorrow_cursor if strategy is Strategy.TOMORROW else self._d25_cursor
+            return cursor.after is None
+
     def _pending_prediction_targets(self, strategy: Strategy, *, limit: int) -> Sequence[OutcomeTarget]:
         if limit < 1:
             raise ValueError("outcome target limit must be positive")
