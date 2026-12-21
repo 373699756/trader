@@ -875,7 +875,7 @@ def BuildProfiledSystem(
         ShanghaiClock(_utc_now).now,
         ChinaTradingCalendar(primary.market_data.references.reference, now=_utc_now).open_dates,
         policy_settings.BuildCadencePolicy(settings.pipeline).sessions,
-        history_settings, read_prices=primary.market_data.history.read_frozen_prices,
+        history_settings, price_source=primary.market_data.history.frozen_price_source,
     )
     for system in systems:
         system.freeze_queries.bind_history_quotes(history_quotes, history_quotes.price_path)

@@ -24,6 +24,7 @@ from trader.recommendation.domain.evidence.pipeline import (
     PipelineStageStatus,
     RecommendationPipelineStatus,
 )
+from trader.recommendation.domain.market.frozen_performance import FrozenClose
 from trader.recommendation.domain.market.research import ResearchComponentCoverage
 from trader.recommendation.domain.outcomes.prediction_target import ParsePredictionTargetIdentity, PredictionTarget
 from trader.recommendation.domain.publication.freeze_identity import FreezeItem, FreezeQuote
@@ -314,6 +315,10 @@ def _serialize_pipeline_reason(value: PipelineReasonCount | HistoricalReasonCoun
     return {"reason": value.reason, "count": value.count}
 
 
+def _serialize_close(point: FrozenClose) -> dict[str, object]:
+    return {"date": point.trade_date.isoformat(), "price": point.price, "gain_pct": point.gain_pct}
+
+
 def SerializeFreezeItem(item: FreezeItemView) -> dict[str, object]:
     return {
         "code": item.code,
@@ -336,10 +341,9 @@ def SerializeFreezeItem(item: FreezeItemView) -> dict[str, object]:
             "status": item.performance.status,
             "high_pct": item.performance.high_pct,
             "drawdown_pct": item.performance.drawdown_pct,
-            "closes": [
-                {"date": point.trade_date.isoformat(), "price": point.price, "gain_pct": point.gain_pct}
-                for point in item.performance.closes
-            ],
+            "closes": [_serialize_close(point) for point in item.performance.closes],
+            "quote_close": _serialize_close(item.performance.quote_close) if item.performance.quote_close else None,
+            "retained_through": item.performance.retained_through.isoformat() if item.performance.retained_through else None,
         }} if item.performance is not None else {}),
         "score_status": item.score_status,
         "scores": {

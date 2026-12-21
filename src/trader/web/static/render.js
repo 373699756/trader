@@ -528,7 +528,40 @@
     return 11;
   }
 
-  function settlement(item, snapshot) {
+  function historyPeriods(item, snapshot) {
+    const d25 = snapshot.strategy === "d25";
+    const settled = ["hit", "miss"].includes(item.tomorrow_outcome || item.d25_outcome);
+    const path = item.performance;
+    return (d25 ? [2, 3, 4, 5] : [1]).map((day, index) => {
+      const point = path?.closes[day];
+      const date = point?.date || snapshot.prediction_dates?.[index];
+      const prefix = date ? date + " · " : "";
+      if (settled) {
+        const gain = d25 ? item.d25_returns_pct?.[index] : item.actual_return_pct;
+        return { ...pct(gain), source: d25 ? "结算" : "", title: "正式结算" };
+      }
+      if (snapshot.read_reasons?.includes("history_prices_unavailable") || path?.status === "unavailable") {
+        return { text: "暂不可用", title: prefix + "日线读取失败" };
+      }
+      if (!path || path.status === "loading") return { text: "加载中", title: prefix + "正在读取日线" };
+      if (!path.closes.length) return { text: "待核", title: prefix + "交易日历待核" };
+      if (!point) return { text: "未到期", due: date, title: prefix + "等待对应交易日收盘" };
+      if (path.status === "anchor_mismatch") return { text: "待核", title: prefix + "冻结价与历史收盘价不符" };
+      if (path.status === "missing") return { text: "待核", title: prefix + "缺少冻结日行情" };
+      if (Number.isFinite(point.gain_pct)) {
+        return { ...pct(point.gain_pct), source: "日线观察", title: prefix + "日线观察，尚未结算" };
+      }
+      const quote = path.quote_close;
+      if (path.status === "incomplete" && day === path.closes.length - 1
+        && point.date && quote?.date === point.date && Number.isFinite(quote.gain_pct)) {
+        return { ...pct(quote.gain_pct), source: "收盘参考", quote,
+          title: prefix + "收盘参考，按已核实的收盘报价计算，未计入正式结算" };
+      }
+      return { text: "缺日线", missing: true, title: prefix + "缺少可比收盘行情" };
+    });
+  }
+
+  function settlement(item, snapshot, periods) {
     const label = item.tomorrow_outcome || item.d25_outcome;
     if (label === "hit") return ["命中", "hit"];
     if (label === "miss") return ["未命中", "miss"];
@@ -540,12 +573,11 @@
     if (!path || path.status === "loading") return ["待结算", "pending"];
     if (path.status === "anchor_mismatch") return ["冻结价待核", "missing"];
     if (path.status === "unavailable") return ["日线暂不可用", "missing"];
-    const end = snapshot.strategy === "d25" ? 5 : 1;
     if (!path.closes.length) return ["日历待核", "missing"];
-    if (path.closes.length <= end) return ["等待交易日", "pending"];
-    if (path.closes.slice(end === 5 ? 2 : 1, end + 1).some(p => !hasValue(p.gain_pct))) {
-      return ["行情数据不足", "missing"];
-    }
+    if (path.status === "missing") return ["缺冻结日行情", "missing"];
+    if (periods.some(period => period.missing)) return ["行情数据不足", "missing"];
+    if (path.closes.length <= (snapshot.strategy === "d25" ? 5 : 1)) return ["等待交易日", "pending"];
+    if (periods.some(period => period.quote)) return ["待补日线", "pending"];
     return ["待结算", "pending"];
   }
 
@@ -555,14 +587,16 @@
   }
 
   function historyRow(item, snapshot) {
-    const [status, state] = settlement(item, snapshot);
+    const periods = historyPeriods(item, snapshot);
+    const [status, state] = settlement(item, snapshot, periods);
+    const retained = item.performance?.retained_through;
+    const warning = retained ? `<span class="stock-code" title="日线更新失败，保留至 ${escapeHtml(retained)}">保留日线</span>` : "";
     const complete = state === "hit" || state === "miss";
     const d25 = snapshot.strategy === "d25";
-    const daily = item.performance?.closes || [];
-    const periods = (d25 ? [2, 3, 4, 5] : [1]).map(day => {
-      if (complete) return gainCell(d25 ? item.d25_returns_pct?.[day - 2] : item.actual_return_pct, "正式结算");
-      const point = daily[day];
-      return gainCell(point?.gain_pct, point ? point.date + " · 日线观察，尚未结算" : "");
+    const cells = periods.map(period => {
+      const caption = period.quote ? "收盘参考" : period.due?.slice(5);
+      const hint = caption ? `<span class="stock-code">${escapeHtml(caption)}</span>` : "";
+      return `<td class="${period.className || ""}" title="${escapeHtml(period.title)}">${period.text}${hint}</td>`;
     }).join("");
     const time = item.source_time ? formatDateTime(item.source_time) : "";
     const day = item.source_time?.slice(0, 10);
@@ -576,8 +610,8 @@
       <td>${stock(item, false)}</td>
       <td>${number(item.anchor_price, 2)}</td>
       ${gainCell(item.anchor_daily_return_pct)}
-      ${periods}${d25 ? gainCell(complete ? item.actual_return_pct : null, "T+2 至 T+5 相对冻结日的平均涨幅") : ""}
-      <td class="seat-result" data-result="${state}">${status}</td>
+      ${cells}${d25 ? gainCell(complete ? item.actual_return_pct : null, "T+2 至 T+5 相对冻结日的平均涨幅，仅显示正式结算") : ""}
+      <td class="seat-result" data-result="${state}">${status}${warning}</td>
       <td title="${escapeHtml(origin + time)}">${number(item.price, 2)}<span class="stock-code">${escapeHtml(note)}</span>${stamp ? '<span class="stock-code">' + escapeHtml(stamp) + '</span>' : ""}</td>
       ${gainCell(item.pct_change, time)}
       ${gainCell(item.anchor_to_now_pct, "最新报价相对冻结价的涨跌幅，未复权")}
@@ -610,7 +644,9 @@
   }
 
   function historyDetails(item, snapshot) {
-    const [status, state] = settlement(item, snapshot);
+    const periods = historyPeriods(item, snapshot);
+    const [status, state] = settlement(item, snapshot, periods);
+    const reference = periods.find(period => period.quote)?.quote;
     const path = item.performance;
     const points = path?.closes || [];
     const bps = snapshot.prediction_target?.threshold_bps;
@@ -620,8 +656,11 @@
     const result = detailGrid([
       ["结算结果", status], ["冻结目标", target],
       ["冻结日收盘价", valueNumber(points[0]?.price, 2)],
-      [d25 ? "四日平均涨幅" : "次日涨幅", ["hit", "miss"].includes(state) ? valuePct(item.actual_return_pct) : null],
-      ...(item.d25_returns_pct || []).map((gain, i) => ["T+" + (i + 2) + " 结算", valuePct(gain)]),
+      ["四日平均涨幅", d25 && ["hit", "miss"].includes(state) ? valuePct(item.actual_return_pct) : null],
+      ...periods.map((period, i) => [
+        (d25 ? "T+" + (i + 2) : "次日涨幅") + (period.source ? " " + period.source : ""),
+        period.due ? period.text + " · " + period.due : period.text,
+      ]),
       ["最高收盘涨幅", valuePct(path?.high_pct)], ["最大收盘回撤", valuePct(path?.drawdown_pct)],
     ]);
     const chart = closeChart(points, threshold);
@@ -630,12 +669,17 @@
       anchor_mismatch: "冻结价与历史收盘价不符，暂不计算走势", incomplete: "部分交易日缺少行情，统计仅含有价收盘日",
     }[path?.status];
     const rows = points.map((p, i) => {
-      const gain = pct(p.gain_pct);
-      return `<div><span>${i ? "T+" + i : "冻结"}</span><span>${escapeHtml(p.date)}</span><span>${number(p.price, 2)}</span><span class="${gain.className}">${gain.text}</span></div>`;
+      const quoted = reference && reference.date === p.date;
+      const close = quoted ? reference : p;
+      const gain = pct(close.gain_pct);
+      const label = quoted ? '<span class="stock-code">收盘参考</span>' : "";
+      return `<div><span>${i ? "T+" + i : "冻结"}${label}</span><span>${escapeHtml(p.date)}</span><span>${number(close.price, 2)}</span><span class="${gain.className}">${gain.text}</span></div>`;
     }).join("");
     const daily = points.some(p => hasValue(p.price)) ? chart + note("收盘价为未复权价格，累计涨幅按可比收盘计算。命中以正式结算为准。", "muted")
       + `<div class="close-days"><div><span>时点</span><span>交易日</span><span>收盘价</span><span>累计涨幅</span></div>${rows}</div>` : "";
-    return section("冻结后表现", result + (reason ? note(reason, "muted") : "") + daily);
+    const quoteNote = reference ? note("收盘参考取自已核实的收盘报价，未计入走势、统计和正式结算。", "muted") : "";
+    const retained = path?.retained_through ? note("日线更新失败，保留至 " + path.retained_through + " 的数据。", "muted") : "";
+    return section("冻结后表现", result + retained + (reason ? note(reason, "muted") : "") + quoteNote + daily);
   }
 
   function drawer(item, snapshot) {
@@ -926,6 +970,7 @@
     const reason = String(value || "").trim();
     if (!reason) return "部分数据暂不可用";
     if (GENERATION_LABELS.has(reason)) return GENERATION_LABELS.get(reason);
+    if (reason === "history_quotes:history_publication_unavailable") return "历史日线更新失败，保留上次可用数据";
     if (reason.startsWith("history_quotes:")) return "历史榜单的最新报价暂不可用";
     if (Object.hasOwn(DEGRADED_REASON_LABELS, reason)) return DEGRADED_REASON_LABELS[reason];
     const separator = reason.indexOf(":");

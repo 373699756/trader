@@ -1,10 +1,15 @@
 from dataclasses import replace
-from datetime import timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from threading import Event
 
 import pytest
 
-from trader.recommendation.application.history_quotes import HistoryQuoteMonth, HistoryQuotes
+from trader.http_api.route_services import ProfiledWebServices, UnifiedWebServices
+from trader.recommendation.application.history_quotes import FrozenPriceSource, HistoryQuoteMonth, HistoryQuotes
+from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
+from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
+from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
+from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
 from trader.recommendation.application.ports.freeze_records import FreezeRecordUnavailableError
 from trader.recommendation.application.ports.market_data import MarketDataPendingError
 from trader.recommendation.domain.market.models import MarketQuote
@@ -12,6 +17,7 @@ from trader.recommendation.domain.market.price_basis import HistoryPriceAnchor
 from trader.recommendation.domain.market.quote_freshness import DEFAULT_QUOTE_SESSION_TIMES
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord
 from trader.recommendation.domain.publication.models import Strategy
+from trader.web import CreateApp
 from tests.helpers.recommendation.publication.freeze_queries import NOW, FreezeQueryRecords, BuildHistoryFreeze
 
 
@@ -47,7 +53,7 @@ def test_watched_closes_preserve_missing_trade_days_and_never_read_on_get():
 
     records = FreezeQueryRecords(CommittedFreezeRecord(BuildHistoryFreeze(), NOW.replace(hour=15), "scheduled"))
     owner = HistoryQuotes((records, records), source, lambda: now[0], lambda: dates,
-                          DEFAULT_QUOTE_SESSION_TIMES, read_prices=prices)
+                          DEFAULT_QUOTE_SESSION_TIMES, price_source=lambda: FrozenPriceSource("history", dates[-1], prices))
     owner.watch("a", (HistoryQuoteMonth(day.year, day.month),))
     assert owner.price_path(day, "600000", 10, now[0]).status == "loading"
     owner.refresh()
@@ -100,7 +106,7 @@ def test_local_prices_retry_after_startup_and_isolate_one_bad_code(expire_batch)
         return ()
 
     owner = HistoryQuotes(tuple(readers), source, lambda: now, lambda: (day,), DEFAULT_QUOTE_SESSION_TIMES,
-                          monotonic=lambda: tick, read_prices=prices)
+                          monotonic=lambda: tick, price_source=lambda: FrozenPriceSource("history", day, prices))
     owner.watch("a", (HistoryQuoteMonth(day.year, day.month),))
     owner.refresh()
     assert states == ["loading"]
@@ -127,7 +133,8 @@ def test_price_timeout_drops_late_results_and_retries_at_refresh_interval():
     now = NOW.replace(hour=15)
     records = FreezeQueryRecords(CommittedFreezeRecord(BuildHistoryFreeze(), now, "scheduled"))
     owner = HistoryQuotes((records,), lambda *_: (), lambda: now, lambda: (day,),
-                          DEFAULT_QUOTE_SESSION_TIMES, monotonic=lambda: tick[0], read_prices=prices)
+                          DEFAULT_QUOTE_SESSION_TIMES, monotonic=lambda: tick[0],
+                          price_source=lambda: FrozenPriceSource("history", day, prices))
     owner.watch("a", (HistoryQuoteMonth(day.year, day.month),))
     owner.refresh()
     owner.refresh()
@@ -136,6 +143,98 @@ def test_price_timeout_drops_late_results_and_retries_at_refresh_interval():
     tick[0] += 60
     owner.refresh()
     assert owner.price_path(day, "600000", 10, now).status == "complete"
+
+
+def test_closing_quote_requires_verified_previous_trading_day_and_keeps_daily_gaps():
+    thursday, friday, monday, tuesday = dates = tuple(date(2026, 12, d) for d in (17, 18, 21, 22))
+    close = datetime.combine(monday, NOW.timetz()).replace(hour=15, minute=0)
+    now = close + timedelta(minutes=1)
+    records = FreezeQueryRecords(CommittedFreezeRecord(
+        BuildHistoryFreeze(trade_date=thursday), datetime.combine(thursday, close.timetz()), "scheduled",
+    ))
+    points = (HistoryPriceAnchor(thursday, 10, 5), HistoryPriceAnchor(friday, 6, 6))
+    source = FrozenPriceSource("first", friday, lambda *_: {"600000": points})
+    owner = HistoryQuotes((records,), lambda *_: (), lambda: now, lambda: dates,
+                          DEFAULT_QUOTE_SESSION_TIMES, price_source=lambda: source)
+    owner.watch("a", (HistoryQuoteMonth(2026, 12),))
+    owner.refresh()
+    quote = replace(_quote(close), price=6.3, previous_close=6, pct_change=5)
+    path = owner.price_path(thursday, quote.code, 10, now, quote)
+    assert path.quote_close.trade_date == monday
+    assert path.quote_close.gain_pct == pytest.approx(26)
+    assert path.status == "incomplete" and len(path.closes) == 3
+    assert path.closes[-1].price is None and path.closes[-1].gain_pct is None
+    assert path.high_pct == pytest.approx(20) and path.drawdown_pct == 0
+    assert owner.price_path(thursday, quote.code, 10.01, now, quote).quote_close is None
+    for change in (
+        {"source_time": close - timedelta(seconds=1)}, {"source_time": now + timedelta(seconds=1)},
+        {"source_time": datetime.combine(friday, close.timetz())}, {"source_time": close.replace(tzinfo=None)},
+        {"code": "600001"}, {"is_suspended": True}, {"price": 0}, {"price": float("nan")},
+        {"previous_close": None}, {"previous_close": 6.01},
+    ):
+        assert owner.price_path(thursday, quote.code, 10, now, replace(quote, **change)).quote_close is None
+    assert owner.price_path(thursday, quote.code, 10, close - timedelta(seconds=1), quote).quote_close is None
+    # No price substitution inside an already published window, or across a gap in the preceding session.
+    source = replace(source, snapshot_hash="second", data_cutoff=monday)
+    owner.refresh()
+    assert owner.price_path(thursday, quote.code, 10, now, quote).quote_close is None
+    next_quote = replace(quote, source_time=datetime.combine(tuesday, close.timetz()))
+    assert owner.price_path(thursday, quote.code, 10, next_quote.source_time, next_quote).quote_close is None
+
+
+def test_history_api_preserves_quote_reference_until_new_publication_replaces_it():
+    friday, monday = date(2026, 12, 18), date(2026, 12, 21)
+    close = datetime.combine(monday, NOW.timetz()).replace(hour=15, minute=0)
+    tick = 0.0
+    calls = []
+    records = FreezeQueryRecords(CommittedFreezeRecord(
+        BuildHistoryFreeze(trade_date=friday), datetime.combine(friday, close.timetz()), "scheduled",
+    ))
+    quote = replace(_quote(close), price=10.25, previous_close=10.25)
+
+    def prices(codes, signal, through, check):
+        calls.append(source.snapshot_hash)
+        if len(calls) == 1:
+            return {"600000": (HistoryPriceAnchor(friday, 10.25, 5),)}
+        if len(calls) == 2:
+            raise OSError("reading the new publication failed")
+        return {"600000": (HistoryPriceAnchor(friday, 10.25, 10), HistoryPriceAnchor(monday, 10.76, 10.5))}
+
+    class Clock:
+        def now(self):
+            return close
+
+    source = FrozenPriceSource("first", friday, prices)
+    owner = HistoryQuotes((records,), lambda *_: (quote,), Clock().now, lambda: (friday, monday),
+                          DEFAULT_QUOTE_SESSION_TIMES, monotonic=lambda: tick, price_source=lambda: source)
+    query = UnifiedFreezeQueries(UnifiedFreezeIndex(), UnifiedFreezeDraftIndex(), records, Clock())
+    query.bind_history_quotes(owner, owner.price_path)
+    client = CreateApp(services=UnifiedWebServices(query, UnifiedFreezeEventStream(), lambda: {})).test_client()
+    url = f"/api/freezes/tomorrow/history?date={friday}&include_summary=0"
+    owner.watch("a", (HistoryQuoteMonth(2026, 12),))
+    owner.refresh()
+    initial = client.get(url)
+    item = initial.json["items"][0]
+    assert "tomorrow_outcome" not in item and "actual_return_pct" not in item
+    assert item["performance"]["quote_close"] == {"date": str(monday), "price": 10.25, "gain_pct": 0}
+    assert item["performance"]["closes"][1]["gain_pct"] is None
+    assert client.get(url, headers={"If-None-Match": initial.headers["ETag"]}).status_code == 304
+    source = replace(source, snapshot_hash="new", data_cutoff=monday)
+    owner.refresh()
+    retained = client.get(url, headers={"If-None-Match": initial.headers["ETag"]})
+    assert retained.status_code == 200
+    prior = retained.json["items"][0]["performance"]
+    assert prior["retained_through"] == str(friday) and prior["quote_close"] == item["performance"]["quote_close"]
+    owner.refresh()
+    assert calls == ["first", "new"]
+    tick = 60
+    owner.refresh()
+    updated = client.get(url, headers={"If-None-Match": retained.headers["ETag"]})
+    assert updated.status_code == 200 and updated.json["content_hash"] == initial.json["content_hash"]
+    path = updated.json["items"][0]["performance"]
+    assert path["status"] == "complete" and path["quote_close"] is None and path["retained_through"] is None
+    assert path["closes"][1]["gain_pct"] == pytest.approx(5)
+    assert calls == ["first", "new", "new"]
 
 
 def test_months_deduplicate_profiles_and_enforce_cadence_and_expiration():
@@ -348,13 +447,6 @@ def test_nontrading_day_accepts_previous_session_close_and_worker_stops():
 
 
 def test_http_watch_returns_before_background_source_and_get_never_fetches():
-    from trader.http_api.route_services import ProfiledWebServices, UnifiedWebServices
-    from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
-    from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
-    from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
-    from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
-    from trader.web import CreateApp
-
     called = Event()
 
     def source(codes, now, deadline, cancelled):

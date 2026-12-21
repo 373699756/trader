@@ -8,10 +8,12 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time
 from decimal import Decimal
+from functools import partial
 
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
 from trader.download.domain.published_history import PublishedHistoryCell, PublishedHistoryManifest, PublishedHistoryWindow
 from trader.infra.cache_contracts import CanonicalJsonBytes
+from trader.recommendation.application.history_quotes import FrozenPriceSource
 from trader.recommendation.domain.market.history_metrics import (
     BuildHistoryContext,
     DailyBar,
@@ -132,6 +134,7 @@ class PublishedHistoryCache:
         self._outcome_manifest: PublishedHistoryManifest | None = None
         self._disk_snapshot_hash: str | None = None
         self._outcome_disk_snapshot_hash: str | None = None
+        self._frozen_price_source: FrozenPriceSource | None = None
         self._publication_observation_failure: str | None = None
         self._daily_pack: DailyFeaturePack | None = None
         self._entry_bytes = 0
@@ -646,19 +649,43 @@ class PublishedHistoryCache:
     def cancel_outcome_reads(self) -> None:
         self._outcome_cancelled.set()
 
-    def read_frozen_prices(
-        self,
+    def frozen_price_source(self) -> FrozenPriceSource:
+        """Pin one publication for the watch worker without changing the scoring projection."""
+        if not self._lock.acquire(blocking=False):
+            raise MarketDataPendingError("history_publication_pending")
+        try:
+            manifest, history = self._outcome_manifest, self._outcome_history
+            identity = self._outcome_disk_snapshot_hash
+            if history is None or identity is None:
+                if (history is not None and manifest is None and self._publication_observation_failure is None
+                        and self._maintenance_state in ("idle", "loading")):
+                    raise MarketDataPendingError("history_snapshot_pending")
+                raise MarketDataUnavailableError("history_snapshot_unavailable")
+        finally:
+            self._lock.release()
+        cached = self._frozen_price_source
+        if cached is not None and cached.snapshot_hash == identity:
+            return cached
+        if manifest is None or manifest.snapshot_hash != identity:
+            manifest = history.manifest()
+            if manifest is None or manifest.snapshot_hash != identity:
+                raise MarketDataUnavailableError("history_publication_unavailable")
+        source = FrozenPriceSource(
+            manifest.snapshot_hash, manifest.data_cutoff, partial(self._read_frozen_prices, history, manifest),
+        )
+        self._frozen_price_source = source
+        return source
+
+    @staticmethod
+    def _read_frozen_prices(
+        history: ReadPublishedHistoryUseCase,
+        manifest: PublishedHistoryManifest,
         codes: tuple[str, ...],
         signal: date,
         through: date,
         check: Callable[[], None],
     ) -> Mapping[str, tuple[HistoryPriceAnchor, ...]]:
         """Read a batch of same-day seats against one verified publication."""
-        manifest, history = self._outcome_manifest, self._outcome_history
-        if history is None or manifest is None:
-            if history is not None and self._maintenance_state in ("idle", "loading"):
-                raise MarketDataPendingError("history_snapshot_pending")
-            raise MarketDataUnavailableError("history_snapshot_unavailable")
         end = min(through, manifest.data_cutoff)
         if signal > end or signal not in manifest.calendar_dates:
             return {}

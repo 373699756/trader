@@ -27,7 +27,7 @@ from trader.recommendation.application.runtime.schedule import SHANGHAI
 from trader.recommendation.domain.evidence.document_reference import CompanyDocumentReference
 from trader.recommendation.domain.evidence.pipeline import RecommendationPipelineStatus
 from trader.recommendation.domain.market.models import MarketQuote, ModelIndustryReference
-from trader.recommendation.domain.market.frozen_performance import FrozenPerformance
+from trader.recommendation.domain.market.frozen_performance import FrozenClose, FrozenPerformance
 from trader.recommendation.domain.market.research import ResearchComponentCoverage
 from trader.recommendation.domain.outcomes.prediction_target import ParsePredictionTargetIdentity
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
@@ -52,6 +52,7 @@ from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.domain.publication.score_ledger import ScoreLedger
 
 FreezeViewStatus = Literal["ready", "not_ready", "not_applicable"]
+_PricePath = Callable[[date, str, float | None, datetime, MarketQuote | None], FrozenPerformance]
 ScoreStatus = Literal["scored", "not_applicable"]
 _TASK_NAMES = frozenset(task.value for task in PipelineTask)
 _COMPANY_ERROR_CODES = frozenset({
@@ -288,14 +289,14 @@ class UnifiedFreezeQueries:
         self._history = history
         self._clock = clock
         self._history_quotes = sources.history_quotes if sources is not None else None
-        self._price_path: Callable[[date, str, float | None, datetime], FrozenPerformance] | None = None
+        self._price_path: _PricePath | None = None
         self._outcome_summaries = sources.outcome_summaries if sources is not None else None
         self._industry_classifications = sources.industry_classifications if sources is not None else None
         self._company_documents = sources.company_documents if sources is not None else None
 
     def bind_history_quotes(
         self, quotes: HistoryQuoteReaderPort,
-        price_path: Callable[[date, str, float | None, datetime], FrozenPerformance] | None = None,
+        price_path: _PricePath | None = None,
     ) -> None:
         """Composition-only binding before serving requests."""
         self._history_quotes = quotes
@@ -427,7 +428,9 @@ class UnifiedFreezeQueries:
         if self._price_path is not None:
             try:
                 view = replace(view, items=tuple(
-                    replace(item, performance=self._price_path(trade_date, item.code, item.anchor_price, now))
+                    replace(item, performance=self._price_path(
+                        trade_date, item.code, item.anchor_price, now, cached[item.code] if item.code in quotes else None,
+                    ))
                     for item in view.items
                 ))
             except (OSError, RuntimeError, ValueError):
@@ -491,7 +494,9 @@ class UnifiedFreezeQueries:
                     (item.tomorrow_outcome, item.d25_outcome, item.actual_return_pct, item.d25_returns_pct,
                      None if item.performance is None else (
                          item.performance.status, item.performance.high_pct, item.performance.drawdown_pct,
-                         tuple((p.trade_date.isoformat(), p.price, p.gain_pct) for p in item.performance.closes),
+                         tuple(_close_identity(p) for p in item.performance.closes),
+                         _close_identity(item.performance.quote_close) if item.performance.quote_close else None,
+                         item.performance.retained_through.isoformat() if item.performance.retained_through else None,
                      )) for item in view.items
                 )),
                 ensure_ascii=True,
@@ -518,6 +523,10 @@ class UnifiedFreezeQueries:
             raise
         except (FreezeRecordError, OSError):
             return None
+
+
+def _close_identity(point: FrozenClose) -> tuple[str, float | None, float | None]:
+    return point.trade_date.isoformat(), point.price, point.gain_pct
 
 
 def _current_scored(

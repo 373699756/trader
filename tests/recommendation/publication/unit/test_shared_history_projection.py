@@ -386,13 +386,13 @@ def test_frozen_prices_read_one_batch_and_tomorrow_only_uses_mature_sessions():
     first, signal, last = source.current.calendar_dates[-3:]
     assert cache.settlement_publication() is None
     with pytest.raises(MarketDataPendingError):
-        cache.read_frozen_prices(codes, first, last, lambda: None)
+        cache.frozen_price_source()
     cache.record_maintenance("unavailable")
     with pytest.raises(MarketDataUnavailableError, match="history_snapshot_unavailable"):
-        cache.read_frozen_prices(codes, first, last, lambda: None)
+        cache.frozen_price_source()
     cache.bind_outcome_manifest(source.current)
     assert cache.settlement_publication() == source.current.snapshot_hash
-    prices = cache.read_frozen_prices(codes, first, NOW.date(), lambda: None)
+    prices = cache.frozen_price_source().read(codes, first, NOW.date(), lambda: None)
     assert source.reads == [codes]
     assert set(prices) == set(codes)
     assert all(tuple(point.trade_date for point in path) == (first, signal, last) for path in prices.values())
@@ -408,6 +408,46 @@ def test_frozen_prices_read_one_batch_and_tomorrow_only_uses_mature_sessions():
     source.current = publication
     assert [item.code for item in cache.read_tomorrow_close_evidence(targets, before_close)] == ["600001"]
     assert [item.code for item in cache.read_tomorrow_close_evidence(targets, before_close.replace(hour=15))] == list(codes)
+
+
+def test_watched_prices_follow_a_verified_publication_without_changing_scoring_inputs():
+    class Source(HistoryInput):
+        identity = None
+
+        def publication_identity(self, *, cancel_requested=None):
+            return self.identity
+
+    source = Source(61, 1, ("600001",))
+    initial = source.current
+    history = ReadPublishedHistoryUseCase(source)
+    cache = PublishedHistoryCache(
+        history, outcome_history=history, lookback_sessions=61, monotonic=lambda: 0.0,
+        projection_owner=SharedHistoryProjection(history, monotonic=lambda: 0.0, settings=HistoryPreloadSettings(300)),
+    )
+    cache.observe_publication(lambda: False)
+    with pytest.raises(MarketDataUnavailableError, match="history_snapshot_unavailable"):
+        cache.frozen_price_source()
+    source.identity = initial.snapshot_hash
+    cache.observe_publication(lambda: False)
+    first = cache.frozen_price_source()
+    assert first.data_cutoff == initial.data_cutoff and cache.status().outcome_snapshot_hash is None
+    cache.bind_outcome_manifest(initial)
+    source.identity = "b" * 64
+    cache.observe_publication(lambda: False)
+    with pytest.raises(MarketDataUnavailableError, match="history_publication_unavailable"):
+        cache.frozen_price_source()
+    source.current = replace(HistoryInput(61, 0, ("600001",)).current, snapshot_hash=source.identity, sequence=2)
+    latest = cache.frozen_price_source()
+    assert latest.data_cutoff == source.current.data_cutoff > first.data_cutoff
+    assert latest.snapshot_hash == source.identity and cache.frozen_price_source() is latest
+    assert cache.status().outcome_snapshot_hash == initial.snapshot_hash
+    for reader, count in ((first, 1), (latest, 2)):
+        rows = reader.read(("600001",), initial.data_cutoff, latest.data_cutoff, lambda: None)
+        assert len(rows["600001"]) == count
+    source.identity = None
+    cache.observe_publication(lambda: False)
+    with pytest.raises(MarketDataUnavailableError, match="history_snapshot_unavailable"):
+        cache.frozen_price_source()
 
 
 def test_online_eligibility_does_not_filter_immutable_outcome_history():

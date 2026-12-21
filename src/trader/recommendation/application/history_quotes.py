@@ -6,7 +6,7 @@ import math
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from datetime import time as wall_time
 from typing import Protocol
@@ -27,9 +27,13 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.application.runtime.schedule import SHANGHAI
 
 _PRICE_BATCH_SIZE = 16
-_PriceReader = Callable[
-    [tuple[str, ...], date, date, Callable[[], None]], Mapping[str, tuple[HistoryPriceAnchor, ...]]
-]
+
+
+@dataclass(frozen=True, slots=True)
+class FrozenPriceSource:
+    snapshot_hash: str
+    data_cutoff: date
+    read: Callable[[tuple[str, ...], date, date, Callable[[], None]], Mapping[str, tuple[HistoryPriceAnchor, ...]]]
 
 
 @dataclass(frozen=True, order=True)
@@ -88,8 +92,16 @@ class _MonthScan:
 @dataclass(frozen=True)
 class _Prices:
     through: date
+    snapshot_hash: str
+    data_cutoff: date
     points: tuple[HistoryPriceAnchor, ...]
-    retry_at: float | None = None
+
+
+@dataclass(frozen=True)
+class _PriceRetry:
+    through: date
+    snapshot_hash: str
+    retry_at: float
 
 
 def _closed_days(calendar: tuple[date, ...], now: datetime) -> tuple[date, ...]:
@@ -104,7 +116,7 @@ class HistoryQuotes:
                  now: Callable[[], datetime], open_dates: Callable[[], tuple[date, ...]],
                  sessions: QuoteSessionTimes, settings: HistoryQuoteSettings | None = None,
                  monotonic: Callable[[], float] = time.monotonic, *,
-                 read_prices: _PriceReader | None = None,
+                 price_source: Callable[[], FrozenPriceSource] | None = None,
                  ) -> None:
         self._records, self._source, self._now = records, source, now
         self._directories = tuple(
@@ -117,8 +129,11 @@ class HistoryQuotes:
         self._watches: dict[str, _Watch] = {}
         self._quotes: dict[str, MarketQuote] = {}
         self._due: dict[str, float] = {}
-        self._read_prices = read_prices
+        self._price_source = price_source
+        self._price_error = ""
+        self._price_retry_at = 0.0
         self._prices: dict[tuple[date, str], _Prices] = {}
+        self._price_retries: dict[tuple[date, str], _PriceRetry] = {}
         self._month_seats: dict[HistoryQuoteMonth, tuple[float, frozenset[tuple[date, str]]]] = {}
         self._month_scans: dict[HistoryQuoteMonth, _MonthScan] = {}
         self._wake, self._stop = threading.Event(), threading.Event()
@@ -149,22 +164,27 @@ class HistoryQuotes:
         with self._lock:
             return {code: self._quotes[code] for code in codes if code in self._quotes}
 
-    def price_path(self, day: date, code: str, anchor: float | None, now: datetime) -> FrozenPerformance:
+    def price_path(
+        self, day: date, code: str, anchor: float | None, now: datetime, quote: MarketQuote | None = None,
+    ) -> FrozenPerformance:
         """Use only the trading calendar and cached observations on the request thread."""
         with self._lock:
             prices = self._prices.get((day, code))
+            failed = bool(self._price_error) or (day, code) in self._price_retries
         dates = tuple(d for d in _closed_days(self._open_dates(), now) if day <= d)
         if not dates or dates[0] != day:
             return FrozenPerformance((), None, None, "missing")
-        if prices is None or prices.through != dates[-1]:
-            return FrozenPerformance((), None, None, "loading")
-        if prices.retry_at is not None:
-            return FrozenPerformance((), None, None, "unavailable")
-        return FrozenClosePerformance(dates, prices.points, anchor)
+        if prices is None:
+            return FrozenPerformance((), None, None, "unavailable" if failed else "loading")
+        path = FrozenClosePerformance(
+            dates, prices.points, anchor, observed_at=now, snapshot_hash=prices.snapshot_hash,
+            quote=quote if quote is not None and quote.code == code and dates[-1] > prices.data_cutoff else None,
+        )
+        return replace(path, retained_through=min(prices.through, prices.data_cutoff)) if failed else path
 
     def diagnostic(self) -> tuple[str, int, int]:
         with self._lock:
-            return self._scan_error or self._error, len(self._watches), len(self._quotes)
+            return self._scan_error or self._price_error or self._error, len(self._watches), len(self._quotes)
 
     def start(self) -> bool:
         with self._lock:
@@ -238,10 +258,13 @@ class HistoryQuotes:
             self._quotes = {code: quote for code, quote in self._quotes.items() if code in codes}
             self._due = {code: due for code, due in self._due.items() if code in codes}
             self._prices = {seat: prices for seat, prices in self._prices.items() if seat in seats}
+            self._price_retries = {seat: retry for seat, retry in self._price_retries.items() if seat in seats}
             if not codes:
                 self._error = ""
+                self._price_error = ""
+                self._price_retry_at = 0.0
                 return
-        if self._read_prices is not None and not self._stop.is_set():
+        if self._price_source is not None and not self._stop.is_set():
             self._refresh_prices(seats, self._now().astimezone(SHANGHAI))
             with self._lock:
                 self._expire()
@@ -250,12 +273,22 @@ class HistoryQuotes:
         self._refresh_quotes(codes, months, self._now().astimezone(SHANGHAI))
 
     def _refresh_prices(self, seats: set[tuple[date, str]], now: datetime) -> None:
-        read = self._read_prices
         dates = _closed_days(self._open_dates(), now)
-        if read is None or not dates:
+        if self._price_source is None or not dates or self._monotonic() < self._price_retry_at:
             return
         through = dates[-1]
         deadline = self._monotonic() + self.settings.timeout_seconds
+        try:
+            source = self._price_source()
+        except MarketDataPendingError:
+            return
+        except (OSError, RuntimeError, ValueError):
+            with self._lock:
+                self._price_error = "history_publication_unavailable"
+                self._price_retry_at = self._monotonic() + self.settings.interval_seconds
+            return
+        with self._lock:
+            self._price_error = ""
 
         def check() -> None:
             if self._stop.is_set() or self._monotonic() >= deadline:
@@ -264,11 +297,17 @@ class HistoryQuotes:
         due: dict[tuple[date, int], list[str]] = {}
         for day, code in sorted(seats, reverse=True):
             cached = self._prices.get((day, code))
-            if day > through or (cached is not None and cached.through == through
-                                 and (cached.retry_at is None or cached.retry_at > self._monotonic())):
+            retry = self._price_retries.get((day, code))
+            if retry and (retry.through != through or retry.snapshot_hash != source.snapshot_hash):
+                with self._lock:
+                    del self._price_retries[day, code]
+                retry = None
+            if day > through or (cached and cached.through == through and cached.snapshot_hash == source.snapshot_hash):
+                continue
+            if retry and retry.retry_at > self._monotonic():
                 continue
             # A batch may not fit in one worker tick. Resume its members individually.
-            size = 1 if cached is not None and cached.retry_at is not None else _PRICE_BATCH_SIZE
+            size = 1 if retry else _PRICE_BATCH_SIZE
             due.setdefault((day, size), []).append(code)
         for (day, size), codes in due.items():
             month = HistoryQuoteMonth(day.year, day.month)
@@ -278,7 +317,7 @@ class HistoryQuotes:
                     return
                 batch = batches.pop(0)
                 try:
-                    points = read(batch, day, through, check)
+                    points = source.read(batch, day, through, check)
                 except MarketDataPendingError:
                     # The startup snapshot has not been bound yet. Retry on the next worker tick.
                     return
@@ -296,10 +335,12 @@ class HistoryQuotes:
                     for code in batch:
                         if tick >= deadline or points is None:
                             retry_at = tick if len(batch) > 1 else tick + self.settings.interval_seconds
-                            prices = _Prices(through, (), retry_at)
+                            self._price_retries[day, code] = _PriceRetry(through, source.snapshot_hash, retry_at)
                         else:
-                            prices = _Prices(through, points.get(code, ()))
-                        self._prices[day, code] = prices
+                            self._price_retries.pop((day, code), None)
+                            self._prices[day, code] = _Prices(
+                                through, source.snapshot_hash, source.data_cutoff, points.get(code, ()),
+                            )
 
     def _refresh_quotes(self, codes: set[str], months: set[HistoryQuoteMonth], now: datetime) -> None:
         window = self._quote_window(now)

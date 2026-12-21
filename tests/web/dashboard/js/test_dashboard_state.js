@@ -559,6 +559,37 @@ assert.doesNotMatch(settledRow, /≥5%|涨幅目标/);
 const pendingRow = state.tableRows([{ ...settledItem, tomorrow_outcome: "pending" }], settledSnapshot);
 assert.match(pendingRow, /待结算/);
 assert.doesNotMatch(pendingRow, /实测/);
+const nextTradingDay = { ...settledSnapshot, trade_date: "2026-12-18", prediction_dates: ["2026-12-21"] };
+const quoteClose = { date: "2026-12-21", price: 105, gain_pct: 5 };
+const friday = { date: "2026-12-18", price: 100, gain_pct: 0 };
+const monday = { date: "2026-12-21", price: null, gain_pct: null };
+const observed = { ...targetItem, tomorrow_outcome: "pending",
+  performance: { status: "incomplete", closes: [friday, monday], quote_close: quoteClose } };
+const observedRow = state.tableRows([observed], nextTradingDay);
+assert.match(observedRow, /2026-12-21 · 收盘参考[^"]*">\+5\.00%<span[^>]*>收盘参考[\s\S]*待补日线/);
+assert.doesNotMatch(observedRow, /data-result="(?:hit|miss)"/);
+const observedDetail = state.drawer(observed, nextTradingDay);
+assert.match(observedDetail, /次日涨幅 收盘参考[\s\S]*\+5\.00%[\s\S]*2026-12-21[\s\S]*105\.00/);
+assert.doesNotMatch(observedDetail, /class="close-chart"/);
+const retainedDay = { ...observed, performance: { ...observed.performance, retained_through: "2026-12-18" } };
+assert.match(state.tableRows([retainedDay], nextTradingDay), /收盘参考[\s\S]*保留日线/);
+assert.match(state.drawer(retainedDay, nextTradingDay), /日线更新失败，保留至 2026-12-18/);
+for (const [change, expected] of [
+  [{ quote_close: null }, /2026-12-21 · 缺少可比收盘行情">缺日线/],
+  [{ quote_close: { ...quoteClose, date: "2026-12-22" } }, /缺日线/],
+  [{ status: "loading", closes: [] }, /加载中/],
+  [{ status: "anchor_mismatch" }, /待核[\s\S]*冻结价待核/],
+  [{ status: "missing" }, /待核[\s\S]*缺冻结日行情/],
+  [{ closes: [friday] }, /2026-12-21 · 等待对应交易日收盘">未到期/],
+  [{ closes: [friday, { ...monday, price: 100, gain_pct: 0 }] }, /日线观察[^"]*">0\.00%/],
+]) {
+  const row = state.tableRows([{ ...observed, performance: { ...observed.performance, ...change } }], nextTradingDay);
+  assert.match(row, expected);
+  assert.doesNotMatch(row, /收盘参考/);
+}
+const formal = { ...observed, tomorrow_outcome: "miss", actual_return_pct: 4 };
+assert.match(state.tableRows([formal], nextTradingDay), /正式结算">\+4\.00%[\s\S]*未命中/);
+assert.doesNotMatch(state.drawer(formal, nextTradingDay), /收盘参考/);
 const settledView = sandbox.window.TraderDashboardTest.renderSettlementTest(settledSnapshot);
 assert.doesNotMatch(settledRow, /命中率|已结算|推荐 T\+/);
 const dailySnapshot = { ...settledSnapshot, strategy: "d25", prediction_target: d25Target };
@@ -571,8 +602,23 @@ const dailyItem = { ...targetItem, d25_outcome: "pending", performance: {
 assert.match(state.tableRows([dailyItem], dailySnapshot), /日线观察[\s\S]*行情数据不足/);
 assert.match(state.tableRows([dailyItem], { ...dailySnapshot, read_reasons: ["settlement_pending"] }), /正在读取结算/);
 assert.match(state.tableRows([dailyItem], { ...dailySnapshot, prediction_target: null }), /历史未结算/);
-assert.match(state.tableRows([{ ...dailyItem, performance: { closes: dailyItem.performance.closes.slice(0, 4) } }],
-  dailySnapshot), /等待交易日/);
+const partialD25 = { ...dailyItem, performance: { status: "incomplete", closes: dailyItem.performance.closes.slice(0, 4) } };
+assert.match(state.tableRows([partialD25], dailySnapshot), /缺日线[\s\S]*\+4\.00%[\s\S]*未到期[\s\S]*行情数据不足/);
+const observedD25 = { ...dailyItem, performance: { status: "incomplete", quote_close: quoteClose,
+  closes: [{ date: "2026-12-16", price: 100, gain_pct: 0 }, { date: "2026-12-17", price: 99, gain_pct: -1 }, friday, monday],
+} };
+const wednesdaySnapshot = { ...dailySnapshot, trade_date: "2026-12-16" };
+assert.match(state.tableRows([observedD25], wednesdaySnapshot),
+  /日线观察[^"]*">0\.00%[\s\S]*\+5\.00%<span[^>]*>收盘参考[\s\S]*未到期[\s\S]*平均涨幅[^"]*">-<\/td>[\s\S]*等待交易日/);
+assert.match(state.drawer(observedD25, wednesdaySnapshot), /T\+2 日线观察[\s\S]*T\+3 收盘参考[\s\S]*T\+4[\s\S]*未到期/);
+const thursdayD25 = { ...observedD25, performance: { ...observedD25.performance,
+  closes: [{ date: "2026-12-17", price: 100, gain_pct: 0 }, friday, monday] } };
+assert.match(state.drawer(thursdayD25, { ...dailySnapshot, trade_date: "2026-12-17" }), /T\+2 收盘参考[\s\S]*T\+3[\s\S]*未到期/);
+const fridayD25 = state.tableRows([{ ...dailyItem, performance: observed.performance }], {
+  ...dailySnapshot, trade_date: "2026-12-18", prediction_dates: ["2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25"],
+});
+assert.match(fridayD25, /2026-12-22 · 等待对应交易日收盘">未到期<span[^>]*>12-22<\/span>/);
+assert.doesNotMatch(fridayD25, /收盘参考|缺日线/);
 const finalDaily = { ...dailyItem, d25_outcome: "miss", d25_returns_pct: [2, -1, 0, 1], actual_return_pct: 0.5 };
 assert.match(state.tableRows([finalDaily], dailySnapshot), /\+2\.00%[\s\S]*-1\.00%[\s\S]*\+0\.50%[\s\S]*未命中/);
 const dailyDetail = state.drawer(finalDaily, dailySnapshot);
