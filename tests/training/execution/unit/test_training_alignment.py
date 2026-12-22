@@ -569,7 +569,7 @@ def test_training_resource_observer_reports_filesystem_space_without_claiming_ow
     assert "other_processes" in measurement.result["filesystem_measurement_scope"]
 
 
-@pytest.mark.parametrize("computation_candidate", ("baseline", "combined"))
+@pytest.mark.parametrize("computation_candidate", ("baseline", "combined", "d25_ratio"))
 def test_real_published_history_training_never_persists_due_observations(tmp_path, monkeypatch, computation_candidate):
     from scripts.training.jobs import training_alignment
     from trader.infra.settings import LoadRuntimeSettings
@@ -600,6 +600,9 @@ def test_real_published_history_training_never_persists_due_observations(tmp_pat
     if computation_candidate == "combined":
         assert summary["computation_candidate"]["indexed_anchor_calls"] > 0
         assert summary["computation_candidate"]["schema_requests"] > summary["computation_candidate"]["schema_computations"] > 0
+    if computation_candidate == "d25_ratio":
+        assert summary["computation_candidate"]["d25_label_calls"] > 0
+        assert summary["computation_candidate"]["production_enabled"] is False
     assert summary["source_files_unchanged"] and summary["source_data_writes"] == 0
     assert summary["input_mode"] == "published_history_read_only"
     assert summary["repeat"]["execution"]["history_scan_passes"] == 0

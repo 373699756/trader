@@ -21,12 +21,12 @@ from scripts.training.jobs.history_inputs import InspectHistoryInputs, Published
 from scripts.training.jobs.workload_measurement import MeasureSamplePreparation, MeasureTrainingRun, PeakProcessRssBytes
 from scripts.training.output_paths import RequireIndependentOutput
 from scripts.training.resources.execution_selection import (
+    COMPUTATION_CANDIDATES, ComputationCandidate,
     CpuCandidate, ExecutionCandidate, ExecutionComponent, FanoutCandidate, ParseExecutionComponents,
 )
 
 if TYPE_CHECKING:
     from scripts.training.resources.execution_candidates import TrainingExecutionExperiment
-    from scripts.training.samples.computation_candidates import ComputationCandidate
     from scripts.training.samples.computation_candidates import ComputationCandidateCounts
     from scripts.training.resources.scheduling_candidates import SchedulingCandidate
     from scripts.training.resources.scheduling_candidates import SchedulingExperiment
@@ -189,6 +189,8 @@ def _probe(
     files_unchanged = not published_history_read_only or source_files == PublishedInputSignature(history)
     released = scheduling_report.get("pending_requests", 0) == scheduling_report.get("reserved_threads", 0) == 0
     complete = bool(initial["complete"] and repeat is not None and repeat["complete"] and unchanged and files_unchanged and released)
+    if computation_candidate == "d25_ratio" and (computation is None or not computation.d25_label_calls):
+        complete = False
     equal = repeat is not None and initial["numeric_fingerprints"] == repeat["numeric_fingerprints"]
     reuse_failures = TrainingReuseFailures(initial, repeat, profiles)
     return {
@@ -455,9 +457,7 @@ def Main() -> int:
     parser.add_argument("--execution-components")
     parser.add_argument("--fanout-candidate", choices=("baseline", "batch_double", "queue_double"), default="baseline")
     parser.add_argument("--cpu-candidate", choices=("baseline", "two_plus_one", "three_single"), default="baseline")
-    parser.add_argument(
-        "--computation-candidate", choices=("baseline", "indexed_anchors", "schema_cache", "combined"), default="baseline"
-    )
+    parser.add_argument("--computation-candidate", choices=COMPUTATION_CANDIDATES, default="baseline")
     parser.add_argument(
         "--benchmark-mode",
         choices=("serial_before", "parallel", "serial_after", "baseline_before", "candidate", "baseline_after"),

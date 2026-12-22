@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
-from typing import Literal
 
 import pytest
 
@@ -13,7 +12,7 @@ from scripts.training.cli import BuildParser, ParseOptions
 from scripts.training.commands import BuildCommands
 from scripts.training.jobs.training_performance import BuildTrainingBenchmarkCommands, SummarizeTrainingBenchmark
 from scripts.training.options import TrainingOptions
-from scripts.training.resources.execution_selection import FanoutCandidate
+from scripts.training.resources.execution_selection import ComputationCandidate, FanoutCandidate
 from tests.helpers.training.scripts.training_execution_performance import BuildBenchmarkResults, BenchmarkSummary, RequireBenchmarkMapping
 
 
@@ -128,7 +127,7 @@ def test_fanout_alone_does_not_add_cpu_or_execution_candidates(tmp_path: Path, a
     assert "--execution-candidate" not in selected.argv
 
 
-@pytest.mark.parametrize("computation", ("indexed_anchors", "schema_cache", "combined"))
+@pytest.mark.parametrize("computation", ("indexed_anchors", "schema_cache", "combined", "d25_ratio"))
 def test_performance_computation_selection_does_not_rewrite_baseline_arguments(
     tmp_path: Path, computation: str,
 ) -> None:
@@ -175,7 +174,7 @@ def test_all_explicit_performance_candidates_and_repeated_rounds_require_checkou
 def test_direct_performance_command_builder_also_enforces_checkout(
     tmp_path: Path,
     fanout: FanoutCandidate,
-    computation: Literal["baseline", "indexed_anchors", "schema_cache", "combined"],
+    computation: ComputationCandidate,
 ) -> None:
     options = _parse(tmp_path, "training-performance")
     changed = replace(options, fanout_candidate=fanout, computation_candidate=computation)
@@ -201,6 +200,28 @@ def test_intentional_candidate_fanout_and_computation_differences_preserve_numer
     assert comparison["comparable"] is True
     assert comparison["timing_acceptance"] is True
     assert comparison["performance_acceptance"] is False
+
+
+@pytest.mark.parametrize("defect", (None, "no_calls", "digest", "different_checkout", "baseline_calls", "baseline_name"))
+def test_repeated_d25_ratio_requires_label_calls_and_matching_sources(defect: str | None) -> None:
+    results = _selected_results()
+    for result in results:
+        summary = BenchmarkSummary(result)
+        computation = RequireBenchmarkMapping(summary["computation_candidate"])
+        if defect != "different_checkout":
+            summary["training_implementation_sha256"] = "b" * 64
+        if ":candidate:" in result.name:
+            computation.update(
+                name="d25_ratio", d25_label_calls=0 if defect == "no_calls" else 3,
+                candidate_source_hash=("x" if defect == "digest" else "a") * 64,
+            )
+        elif defect == "baseline_calls":
+            computation["d25_label_calls"] = 3
+        elif defect == "baseline_name":
+            computation["name"] = "combined"
+    comparison = SummarizeTrainingBenchmark(results)
+    assert comparison["comparable"] is (defect is None)
+    assert comparison["timing_acceptance"] is (defect is None)
 
 
 @pytest.mark.parametrize("change", ("components", "fanout", "computation", "batch_rows", "queue_batches", "baseline_batch"))

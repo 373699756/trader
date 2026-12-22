@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
 from scripts.training.output_paths import RequireIndependentOutput
+from scripts.training.resources.execution_selection import COMPUTATION_CANDIDATES, ComputationCandidate
 
 import argparse
 import hashlib
@@ -24,7 +25,6 @@ if TYPE_CHECKING:
     from cProfile import Profile
 
     from trader.infra.sqlite_policy import SQLiteIoPolicy
-    from scripts.training.samples.computation_candidates import ComputationCandidate
     from trader.infra.disk_types import DiskKind
     from trader.training.application.resources import TrainingSampleSettings
 
@@ -66,6 +66,8 @@ def _measure_feature_construction(
             profile_functions=profile_functions,
             include_tomorrow_v5=include_tomorrow_v5,
         )
+        if computation_candidate == "d25_ratio" and not counts.d25_label_calls:
+            raise ValueError("d25_ratio_candidate_unused")
         report["computation_candidate"] = ProjectComputationCandidate(counts)
     return report
 
@@ -569,9 +571,7 @@ def Main() -> int:
     parser.add_argument("--statistics-industries", type=int)
     parser.add_argument("--include-tomorrow-v5", action="store_true")
     parser.add_argument("--profile-functions", action="store_true")
-    parser.add_argument(
-        "--computation-candidate", choices=("baseline", "indexed_anchors", "schema_cache", "combined"), default="baseline"
-    )
+    parser.add_argument("--computation-candidate", choices=COMPUTATION_CANDIDATES, default="baseline")
     parser.add_argument("--runtime-config", type=Path)
     args = parser.parse_args()
     RequireIndependentOutput(args.root, TOOL_ROOT)

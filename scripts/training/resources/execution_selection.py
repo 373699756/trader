@@ -1,6 +1,6 @@
 """Product-free names and canonical parsing for explicit diagnostic experiments."""
 
-from typing import Literal
+from typing import Literal, get_args
 
 ExecutionCandidate = Literal[
     "baseline", "resources", "selected",
@@ -8,6 +8,8 @@ ExecutionCandidate = Literal[
 CpuCandidate = Literal["baseline", "two_plus_one", "three_single"]
 ExecutionComponent = Literal["resources"]
 FanoutCandidate = Literal["baseline", "batch_double", "queue_double"]
+ComputationCandidate = Literal["baseline", "indexed_anchors", "schema_cache", "combined", "d25_ratio"]
+COMPUTATION_CANDIDATES: tuple[ComputationCandidate, ...] = get_args(ComputationCandidate)
 
 
 def ParseExecutionComponents(value: str) -> tuple[ExecutionComponent, ...]:
@@ -18,6 +20,8 @@ def ParseExecutionComponents(value: str) -> tuple[ExecutionComponent, ...]:
 
 
 __all__ = [
+    "COMPUTATION_CANDIDATES",
+    "ComputationCandidate",
     "CpuCandidate",
     "ExecutionCandidate",
     "ExecutionComponent",

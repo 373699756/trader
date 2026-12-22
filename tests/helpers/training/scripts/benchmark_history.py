@@ -6,7 +6,7 @@ import json
 import math
 from collections.abc import Generator
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, time, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -155,6 +155,9 @@ def PrepareBenchmarkHistory(
     history = PrepareTrainingHistory(root, size=4, sessions=2000, sqlite_policy=sqlite_policy)
     PublishBenchmarkIndustry(history, sqlite_policy)
     published = LoadPublishedHistorySnapshot(history, sqlite_policy=sqlite_policy)
+    # The 2,000 synthetic sessions can extend beyond the host date. Fit after the final close.
+    training_time = datetime.combine(published.calendar.open_dates[-1], time(8), tzinfo=timezone.utc)
+    monkeypatch.setattr("trader.bootstrap._utc_now", lambda: training_time)
     InstallTomorrowHistory(monkeypatch, published.calendar.open_dates, published.snapshot.content_hash)
     settings = LoadD25TrainingSettings(Path(__file__).resolve().parents[4], "v3")
     settings = replace(settings, fitting=replace(settings.fitting, minimum_industry_training_rows=10))

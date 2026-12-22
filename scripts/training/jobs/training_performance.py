@@ -647,9 +647,7 @@ def _repeated_policy(result: DiagnosticResult) -> str | None:
     if not isinstance(summary, Mapping):
         return None
     implementation = summary.get("training_implementation_sha256")
-    if not isinstance(implementation, str) or len(implementation) != 64 or any(
-        character not in "0123456789abcdef" for character in implementation
-    ):
+    if not _valid_digest(implementation):
         return None
     policy: dict[str, object] = {"implementation": implementation}
     for key in ("execution_candidate", "computation_candidate", "scheduling_candidate"):
@@ -703,11 +701,28 @@ def _run_budgets(value: object) -> list[dict[str, object]] | None:
     return settings
 
 
+def _valid_digest(digest: object) -> bool:
+    return (
+        isinstance(digest, str) and len(digest) == 64
+        and all(character in "0123456789abcdef" for character in digest)
+    )
+
+
+def ValidD25RatioEvidence(candidate: Mapping[str, object]) -> bool:
+    """Keep label calls exclusive to an exercised, identifiable D25 experiment."""
+    if candidate.get("name") != "d25_ratio":
+        return "d25_label_calls" not in candidate
+    calls = candidate.get("d25_label_calls")
+    return type(calls) is int and calls > 0 and _valid_digest(candidate.get("candidate_source_hash"))
+
+
 def _summarize_checkouts(results: Sequence[DiagnosticResult]) -> dict[str, object]:
     rounds: list[_CheckoutRound] = []
     fingerprints = []
     profiles = []
     configuration_hashes = []
+    implementation_hashes = []
+    computation_names = []
     modes = ("baseline_before", "candidate", "baseline_after")
     for mode in modes:
         selected = tuple(result for result in results if result.name.startswith("training_alignment:" + mode + ":"))
@@ -716,15 +731,15 @@ def _summarize_checkouts(results: Sequence[DiagnosticResult]) -> dict[str, objec
         if not isinstance(summary, Mapping):
             summary = {}
             complete = False
+        computation = summary.get("computation_candidate")
+        computation_names.append(computation.get("name") if isinstance(computation, Mapping) else None)
+        implementation_hashes.append(summary.get("training_implementation_sha256"))
+        if isinstance(computation, Mapping):
+            complete = complete and ValidD25RatioEvidence(computation)
         initial, repeat = summary.get("initial"), summary.get("repeat")
         configuration_hash = summary.get("training_configuration_sha256")
         configuration_hashes.append(configuration_hash)
-        complete = (
-            complete
-            and isinstance(configuration_hash, str)
-            and len(configuration_hash) == 64
-            and all(character in "0123456789abcdef" for character in configuration_hash)
-        )
+        complete = complete and _valid_digest(configuration_hash)
         if not isinstance(initial, Mapping) or not isinstance(repeat, Mapping):
             initial, repeat = {}, {}
             complete = False
@@ -778,6 +793,12 @@ def _summarize_checkouts(results: Sequence[DiagnosticResult]) -> dict[str, objec
         and profiles[0] == profiles[1] == profiles[2]
         and configuration_hashes[0] == configuration_hashes[1] == configuration_hashes[2]
     )
+    if "d25_ratio" in computation_names:
+        comparable = (
+            comparable and computation_names == ["baseline", "d25_ratio", "baseline"]
+            and _valid_digest(implementation_hashes[0])
+            and implementation_hashes[0] == implementation_hashes[1] == implementation_hashes[2]
+        )
     ratios = {}
     for scenario in ("initial_seconds", "sample_reuse_seconds", "repeat_seconds"):
         old, current, old_after = (_seconds(item[scenario]) for item in rounds)

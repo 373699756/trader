@@ -9,6 +9,7 @@ from typing import Literal
 
 from scripts.core.paths import PROJECT_ROOT
 from scripts.training.resources.execution_selection import (
+    ComputationCandidate,
     CpuCandidate,
     ExecutionCandidate,
     ExecutionComponent,
@@ -39,7 +40,7 @@ class TrainingOptions:
     sample_cache_transfer: Literal["copy", "hardlink"] = "copy"
     scheduling_candidate: Literal["baseline", "fixed", "long_task_first", "borrowing"] = "baseline"
     scheduling_evidence: Path | None = None
-    computation_candidate: Literal["baseline", "indexed_anchors", "schema_cache", "combined"] = "baseline"
+    computation_candidate: ComputationCandidate = "baseline"
     execution_candidate: ExecutionCandidate = "baseline"
     cpu_candidate: CpuCandidate = "baseline"
     training_benchmark_rounds: int = 1

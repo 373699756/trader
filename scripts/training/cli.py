@@ -11,7 +11,7 @@ from pathlib import Path
 from scripts.core.paths import PROJECT_ROOT, ExternalPath
 from scripts.training.options import TrainingOptions
 from scripts.training.output_paths import RequireIndependentOutput
-from scripts.training.resources.execution_selection import ParseExecutionComponents
+from scripts.training.resources.execution_selection import COMPUTATION_CANDIDATES, ParseExecutionComponents
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
 
@@ -101,7 +101,7 @@ def BuildParser(
     if action_identity in ("training-alignment",):
         parser.add_argument("--scheduling-evidence", type=Path)
     if action_identity in ("training-alignment", "training-performance"):
-        parser.add_argument("--computation-candidate", choices=("baseline", "indexed_anchors", "schema_cache", "combined"), default="baseline")
+        parser.add_argument("--computation-candidate", choices=COMPUTATION_CANDIDATES, default="baseline")
     if action_identity in ("training-alignment", "training-performance"):
         parser.add_argument("--execution-candidate", choices=("baseline", "resources", "selected"), default="baseline")
         parser.add_argument("--cpu-candidate", choices=("baseline", "two_plus_one", "three_single"), default="baseline")
