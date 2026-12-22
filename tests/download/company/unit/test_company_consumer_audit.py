@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import time
 from dataclasses import replace
 from datetime import timedelta
 
@@ -16,7 +17,10 @@ from tests.helpers.download.company import company_evidence as fixtures
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.tool_cli import BuildToolCommands, ParseBusinessOptions, ParseToolArguments
 from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
-from trader.download.domain.company_events import CompanyEvidenceLink
+from trader.download.domain.company_events import CompanyDataState, CompanyEvidenceLink
+from trader.download.domain.company_normalization import CompanyNormalizationCommit
+from trader.download.infra.company_facts_index import CompanyInputReceipt
+from trader.infra.sqlite_connection import SQLiteSession
 
 
 def _index(tmp_path):
@@ -30,6 +34,78 @@ def _audit(index):
         index.facts_path, now=fixtures.NOW, budget_seconds=30,
         sqlite_policy=SQLitePolicyFixture(), event_policy=CompanyEventPolicyFixture(),
     )
+
+
+@pytest.fixture
+def adopted_index(tmp_path, monkeypatch):
+    index = fixtures.BuildCompanyEvidence(tmp_path)
+    original = fixtures.NOW - timedelta(minutes=2)
+    adopted = fixtures.NOW - timedelta(minutes=1)
+    index.publish(("600001",), original)
+    with SQLiteSession(index.facts_path) as formal:
+        parent = audit.ReadCompanyPublicationIdentity(formal)
+        fact, = audit.ReadCompanyFactRows(formal, ("600001",))
+    end = original.date() + timedelta(days=180)
+    fact = replace(fact, unlock_checked_at=original, unlock_coverage_end=end, unlock_state=CompanyDataState.COMPLETE)
+    signature = b"p" * 32
+    proof = CompanyInputReceipt(
+        "cninfo", "unlock", fact.code, "1" * 64, signature, b"b" * 32, original,
+        "field_attempted", f"unlock_window:{end}:{signature.hex()}",
+    )
+    monkeypatch.setattr(index._facts, "_adoption_clock", lambda: adopted)
+    publication = index._facts.publish(
+        (fact,), {}, parent, original, receipts=(proof,), normalization=CompanyNormalizationCommit("9" * 64, b"g" * 32),
+    )
+    return index, fact, publication.identity
+
+
+@pytest.mark.parametrize("later_fact", (False, True))
+def test_consumer_audit_uses_later_of_fact_and_confirmed_adoption(adopted_index, later_fact):
+    index, fact, adoption = adopted_index
+    assert fact.published_at < adoption.published_at < fixtures.NOW
+    if later_fact:
+        fact = replace(fact, published_at=fixtures.NOW)
+        index._facts.publish((fact,), {}, adoption, fixtures.NOW)
+    reader = audit.SQLiteCompanyEvidenceReader(
+        index.facts_path, event_policy=CompanyEventPolicyFixture(), sqlite_policy=SQLitePolicyFixture(),
+    )
+    assert reader.read((fact.code,)) == (replace(fact, published_at=max(fact.published_at, adoption.published_at)),)
+    report = _audit(index)
+    assert report["status"] == "passed" and report["summary"]["consumer_audit"]["consumer_read"]["facts_equal"]
+
+
+def test_publication_audit_accepts_adoption_but_still_reports_incomplete_components(adopted_index):
+    index, _, _ = adopted_index
+    result = audit.AuditCompanyPublication(
+        index.path, index.facts_path, now=fixtures.NOW, deadline=time.monotonic() + 30,
+        sqlite_policy=SQLitePolicyFixture(), event_policy=CompanyEventPolicyFixture(),
+    )
+    assert result["consumer_read"]["consistent"] and "company_consumer_read_not_verified" not in result["findings"]
+    assert "company_components_incomplete" in result["findings"]
+
+
+def test_consumer_audit_rejects_reader_returning_unprojected_fact(adopted_index, monkeypatch):
+    index, fact, _ = adopted_index
+    monkeypatch.setattr(audit.SQLiteCompanyEvidenceReader, "visit",
+                        lambda reader, codes, consume, **kwargs: consume(fact))
+    report = _audit(index)
+    consumer = report["summary"]["consumer_audit"]["consumer_read"]
+    assert report["status"] == "degraded" and not consumer["facts_equal"] and not consumer["consistent"]
+
+
+@pytest.mark.parametrize("change", (
+    "DELETE FROM company_normalization_commit",
+    "DELETE FROM company_input_receipt WHERE policy_id GLOB 'formal_risk_adoption:*'",
+    "UPDATE company_input_receipt SET published_at=published_at-1 WHERE policy_id GLOB 'formal_risk_adoption:*'",
+), ids=("missing-commit", "missing-receipt", "backdated-receipt"))
+def test_consumer_audit_rejects_invalid_adoption_confirmation(adopted_index, change):
+    index, _, _ = adopted_index
+    with SQLiteSession(index.facts_path) as formal:
+        formal.run(change)
+    index._facts.publish_file()
+    report = _audit(index)
+    assert report["status"] == "degraded" and "company_consumer_read_not_verified" in report["findings"]
+    assert report["summary"]["consumer_audit"]["consumer_read"]["failure"] == "company_consumer_unreadable"
 
 
 def test_formal_consumer_audit_never_plans_repairs_or_checks_source_quality(tmp_path, monkeypatch):

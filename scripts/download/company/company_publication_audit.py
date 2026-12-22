@@ -14,6 +14,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from trader.download.infra.company_evidence_adoption import ProjectCompanyEvidenceAdoptions
 from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
 from trader.download.infra.company_financial_input_use import ReadUnusedCompanyFinancialInputs
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
@@ -167,12 +168,13 @@ def _consumer_read(
     identity = ReadCompanyPublicationIdentity(formal)
     if identity is None or not codes or len(codes) > 12000:
         return {"checked": False, "http_checked": False, "failure": "company_consumer_population_or_publication_missing"}
-    expected_facts = ReadCompanyFactRows(formal, codes)
     expected_fields = ReadCompanyFieldResults(formal, codes)
     expected_links = ReadCompanyDocumentLinks(formal, codes)
     reader = SQLiteCompanyEvidenceReader(facts_path, event_policy=event_policy, sqlite_policy=sqlite_policy)
     actual_facts: list[CompanyFacts] = []
     try:
+        # Formal adoption can make a fact visible later than its stored publication time.
+        expected_facts = ProjectCompanyEvidenceAdoptions(formal, ReadCompanyFactRows(formal, codes), identity.extraction_hash)
         reader.visit(codes, actual_facts.append, cancel_requested=cancel_requested)
         actual_fields = reader.read_fields(codes, cancel_requested=cancel_requested)
         actual_links = reader.read_document_links(codes, cancel_requested=cancel_requested)
