@@ -14,8 +14,12 @@ from tests.helpers.download.configuration import CompanyEventPolicyFixture, Comp
 from tests.helpers.download.company import company_evidence as fixtures
 from tests.helpers.download.company_resources import CninfoMarketDisclosureSourceFixture
 from tests.helpers.download.company.company_document_parser import CreateCompanyPdf
+from tests.helpers.download.company.sync_scope import SYNC_SCOPE
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.company_evidence import BuildCompanyDocumentPolicies, CompanyDocumentFailure, CompanySyncConfiguration
-from trader.download.infra.company_raw_files import CompanyRawFiles
+from trader.download.domain.company_sync import CompanySyncFamily, CompanySyncPhasePlan, CompanySyncPhaseState
+from trader.download.infra.company_raw_files import CompanyRawCapacityError, CompanyRawFiles
+from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
 from trader.download.domain.company_sync import CompanySourceCancelled
 from trader.infra.http_contracts import HttpResponse, HttpTimeout
 from trader.infra.http_transport import RequestsHttpTransport
@@ -169,6 +173,123 @@ def test_usage_does_not_hide_permission_errors_and_underestimate_capacity(tmp_pa
     monkeypatch.setattr(os, "scandir", scandir)
     with pytest.raises(PermissionError, match="not readable"):
         _raw(tmp_path).usage()
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_small_pdf_fits_remaining_download_space_and_oversized_response_stays_pending(tmp_path, declared):
+    item = _item()
+    payload = b"%PDF-1.4\nsmall\n%%EOF"
+    metadata = b'{"validator":""}'
+    raw = CompanyRawFiles(
+        tmp_path,
+        capacity=len(metadata) + 65536 + len(payload) + 100,
+        analysis_reserve=100,
+        free_reserve=1,
+        maximum_document_bytes=64 * 1024**2,
+    )
+    raw.directory(item).mkdir(parents=True)
+    (raw.directory(item) / "download.json").write_bytes(metadata)
+    attempts = []
+    response = payload + b"x"
+
+    def send(request):
+        headers = (("Content-Length", str(len(response))),) if declared else ()
+        return HttpResponse(200, response, headers)
+
+    with RequestsHttpTransport(execute_request=send, observe=attempts.append, monotonic=lambda: 0) as transport:
+        source = CninfoMarketDisclosureSourceFixture(transport, raw_files=raw, monotonic=lambda: 0, sleeper=lambda _: None)
+        with pytest.raises(CompanyRawCapacityError) as caught:
+            source.download_document(item)
+        assert caught.value.snapshot.limit == "download_headroom"
+        assert caught.value.snapshot.requested_bytes == 65536 + len(response)
+        assert raw.local(item) is None and (raw.directory(item) / "download.part").stat().st_size == 0
+        assert len(attempts) == 1
+        response = payload
+        source.download_document(item)
+        assert raw.local(item).path.read_bytes() == payload
+        assert len(attempts) == 2 and raw.usage() <= raw.capacity - raw.analysis_reserve
+
+
+def test_restart_after_stream_capacity_observation_keeps_charge_and_reopens_step(tmp_path):
+    family = CompanySyncFamily.ANNOUNCEMENTS
+    scope = replace(SYNC_SCOPE, families=(family,))
+    plans = (CompanySyncPhasePlan(family, "a" * 64),)
+    path = tmp_path / "sync.sqlite3"
+    journal = SQLiteCompanySyncRoundJournal(path, sqlite_policy=SQLitePolicyFixture(), publication_identity=lambda: "")
+    journal.initialize()
+    round_id = journal.begin(scope, plans, max_source_calls=2)
+    journal.start(round_id, family, CompanySyncPhaseState("b" * 64, True))
+    raw = _raw(tmp_path)
+    raw.capacity = raw.analysis_reserve + 65536 + 100
+    with RequestsHttpTransport(
+        authorize=journal.authorize_request,
+        observe=journal.observe_attempt,
+        execute_request=lambda request: HttpResponse(200, b"%PDF-" + b"x" * 100),
+        monotonic=lambda: 0,
+    ) as transport:
+        source = CninfoMarketDisclosureSourceFixture(transport, raw_files=raw, monotonic=lambda: 0, sleeper=lambda _: None)
+        with pytest.raises(CompanyRawCapacityError):
+            source.download_document(_item())
+    # No producer finish call before restarting.
+    restarted = SQLiteCompanySyncRoundJournal(path, sqlite_policy=SQLitePolicyFixture(), publication_identity=lambda: "")
+    assert restarted.begin(scope, plans, max_source_calls=2) == round_id
+    assert restarted.outstanding_family(round_id) is None
+    result = restarted.family(round_id, family)
+    assert result.source_calls == 1 and result.unknown_attempts == result.accepted_inputs == 0
+    assert result.result.can_continue and result.work_gap == "company_raw_capacity_unavailable"
+    assert not restarted.can_refresh(round_id)
+
+
+def test_response_validator_must_fit_checkpoint_before_modifying_the_partial_file(tmp_path):
+    raw = _raw(tmp_path)
+    item = _item()
+    directory = raw.directory(item)
+    directory.mkdir(parents=True)
+    part = directory / "download.part"
+    part.write_bytes(b"%PDF-")
+    with RequestsHttpTransport(
+        execute_request=lambda request: HttpResponse(200, b"%PDF-1.4", (("ETag", "\\" * 5000),)),
+        monotonic=lambda: 0,
+    ) as transport:
+        source = CninfoMarketDisclosureSourceFixture(transport, raw_files=raw, monotonic=lambda: 0, sleeper=lambda _: None)
+        with pytest.raises(CompanyDocumentFailure, match="disclosure_document_response_invalid"):
+            source.download_document(item)
+    assert part.read_bytes() == b"%PDF-" and not (directory / "download.json").exists()
+
+
+@pytest.mark.parametrize("declared", (True, False))
+def test_resume_only_charges_growth_and_rejects_overflow_before_truncation(tmp_path, declared):
+    item = _item()
+    prefix, tail = b"%PDF-1.4\n", b"data\n%%EOF"
+    length = len(prefix) + len(tail)
+    raw = _raw(tmp_path)
+    directory = raw.directory(item)
+    directory.mkdir(parents=True)
+    part = directory / "download.part"
+    part.write_bytes(prefix)
+    metadata = directory / "download.json"
+    metadata.write_bytes(b'{"validator":"stable"}')
+    raw.capacity = raw.usage() + raw.analysis_reserve + 65536 + len(tail)
+    attempts = []
+
+    def send(request):
+        assert dict(request.headers)["Range"] == f"bytes={len(prefix)}-"
+        attempts.append(request)
+        if len(attempts) == 1:
+            return (HttpResponse(200, b"", (("Content-Length", str(length + 1)),))
+                    if declared else HttpResponse(200, prefix + tail + b"!", (("ETag", "replacement"),)))
+        return HttpResponse(206, tail, (
+            ("Content-Range", f"bytes {len(prefix)}-{length - 1}/{length}"), ("ETag", "stable"),
+        ))
+
+    with RequestsHttpTransport(execute_request=send, monotonic=lambda: 0) as transport:
+        source = CninfoMarketDisclosureSourceFixture(transport, raw_files=raw, monotonic=lambda: 0, sleeper=lambda _: None)
+        with pytest.raises(CompanyRawCapacityError):
+            source.download_document(item)
+        assert part.read_bytes() == prefix and metadata.read_bytes() == b'{"validator":"stable"}'
+        source.download_document(item)
+        assert raw.local(item).path.read_bytes() == prefix + tail
+        assert len(attempts) == 2
 
 
 def test_restart_reuses_pdf_after_analysis_failure_and_then_reuses_result(tmp_path):

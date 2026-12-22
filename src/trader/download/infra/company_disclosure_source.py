@@ -46,7 +46,7 @@ from trader.download.infra.company_document_ocr import CompanyOcrEngine
 from trader.download.domain.download_failure import DownloadValidationFailure
 from trader.download.infra.company_document_parser import CompanyTextCapability
 from trader.download.infra.company_document_process import CaptureDocumentTool
-from trader.download.infra.company_raw_files import CompanyLocalDocument, CompanyRawFiles
+from trader.download.infra.company_raw_files import CompanyLocalDocument, CompanyRawCapacityError, CompanyRawFiles
 from trader.infra.atomic_files import AtomicReadJson, AtomicWriteJson
 from trader.infra.atomic_files.json import SyncDirectory
 from trader.infra.regular_file import OpenRegularFile
@@ -64,8 +64,17 @@ from trader.infra.http_contracts import (
 
 CNINFO_DIRECTORY_URL = "https://www.cninfo.com.cn/new/hisAnnouncement/query"
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
+_DOWNLOAD_VALIDATOR_MAX_BYTES = 8192
 _DEFAULT_POLICIES = CompanyDocumentPolicies("text_4:poppler-path", "ocr_3:unavailable", "limits_1:default")
 _DEFAULT_TEXT_CAPABILITY = CompanyTextCapability("poppler-path", "pdftotext", "pdfinfo")
+
+
+class CompanyDownloadCapacityError(HttpError):
+    """Mark a GET interrupted by local admission in the durable HTTP observation."""
+
+    def __init__(self, error: CompanyRawCapacityError) -> None:
+        super().__init__("company_raw_capacity_unavailable")
+        self.snapshot = error.snapshot
 
 
 class CninfoMarketDisclosureSource:
@@ -224,6 +233,7 @@ class CninfoMarketDisclosureSource:
             raise CompanyInputValidationFailure("cninfo_security_list_incomplete")
         return tuple(DisclosureQuery(query.plate, members[i : i + 32]) for i in range(0, len(members), 32))
 
+    @CompanySourceOperation
     def repair_queries(
         self,
         partition: DisclosurePartition,
@@ -238,36 +248,44 @@ class CninfoMarketDisclosureSource:
         code-sorted parent samples discover absent issuers; only a later exact
         record-union check can declare coverage, even if discovery is incomplete.
         """
+        if missing_rows <= 0:
+            return ()
         known = {(member.code, member.org_id) for member in members}
-        found: list[DisclosureSecurity] = []
-        records: set[tuple[str, tuple[str, ...]]] = set()
-        for plate in sorted({_plate(member.code) for member in members}):
-            orders = ["asc", "desc"]
-            for number in range(1, 101):
-                for order in tuple(orders):
-                    sample = replace(partition, query=DisclosureQuery(plate), page=number)
-                    response = self._request(partial(self._fetch_page, sample, order=order))
-                    payload = _response_json(response)
-                    page = _parse_page(payload, sample)
-                    if report is not None:
-                        report(replace(sample, expected_rows=page.total))
-                    assert isinstance(payload, Mapping)  # The page parser has validated the envelope.
-                    rows = payload.get("announcements") or []
-                    for raw, item in zip(rows, page.rows, strict=True):
-                        issuer = str(raw.get("orgId") or "")
-                        for code in item.codes:
-                            if issuer and (code, issuer) not in known:
-                                found.append(DisclosureSecurity(code, issuer))
-                                known.add((code, issuer))
-                        if any(member.org_id == issuer for member in found):
-                            records.add((item.identity, item.codes))
-                    if len(records) >= missing_rows:
-                        return _repair_groups(found)
-                    if not page.has_more:
-                        orders.remove(order)
-                if not orders:
-                    break
-        return _repair_groups(found)
+        # Check both edges of every board before spending the next page on any one board.
+        boards = sorted({_plate(member.code) for member in members})
+        directions = [(board, order) for board in boards for order in ("asc", "desc")]
+        for number in range(1, 101):
+            for plate, order in tuple(directions):
+                sample = replace(partition, query=DisclosureQuery(plate), page=number)
+                response = self._request(partial(self._fetch_page, sample, order=order))
+                payload = _response_json(response)
+                page = _parse_page(payload, sample)
+                if report is not None:
+                    report(replace(sample, expected_rows=page.total))
+                assert isinstance(payload, Mapping)  # The page parser has validated the envelope.
+                found: list[DisclosureSecurity] = []
+                for raw, item in zip(payload.get("announcements") or [], page.rows, strict=True):
+                    issuer = raw.get("orgId")
+                    if not isinstance(issuer, str) or not issuer:
+                        continue
+                    for code in item.codes:
+                        if (code, issuer) in known:
+                            continue
+                        try:
+                            found.append(DisclosureSecurity(code, issuer))
+                        except ValueError as exc:
+                            raise CompanyInputValidationFailure("cninfo_security_list_invalid") from exc
+                        known.add((code, issuer))
+                if found:
+                    # Persist the new group before spending another request on discovery.
+                    if len({member.code for member in found}) != len(found):
+                        raise CompanyInputValidationFailure("cninfo_security_list_invalid")
+                    return _repair_groups(found)
+                if not page.has_more:
+                    directions.remove((plate, order))
+            if not directions:
+                break
+        return ()
 
     def _request(self, send: Callable[[], HttpResponse], *, attempt_limit: int = 3) -> HttpResponse:
         # Only the read-only CNInfo protocol owns retries; the shared transport remains single-attempt.
@@ -386,7 +404,7 @@ class CninfoMarketDisclosureSource:
             validator = ""
             metadata_path = directory / "download.json"
             if metadata_path.exists():
-                with OpenRegularFile(metadata_path, maximum_bytes=8192, check=check) as metadata_file:
+                with OpenRegularFile(metadata_path, maximum_bytes=_DOWNLOAD_VALIDATOR_MAX_BYTES, check=check) as metadata_file:
                     metadata = json.loads(metadata_file.read())
                 if not isinstance(metadata, dict) or not isinstance(saved_validator := metadata.get("validator"), str):
                     return False
@@ -497,10 +515,19 @@ class CninfoMarketDisclosureSource:
                 self._retain_document_response(item, status, size, digest)
                 transferred = (size, digest)
 
-        with self._raw_files.reserve(directory, self._extended_document_limits.max_bytes + 65536):
+        with self._raw_files.reserve_download(directory, self._extended_document_limits.max_bytes) as check:
+            def check_size(size: int) -> None:
+                try:
+                    check(size)
+                except CompanyRawCapacityError as exc:
+                    raise CompanyDownloadCapacityError(exc) from exc
+
             try:
-                self._request(partial(self._transfer_document, item, directory, retain=retain if self._retain_document_response else None),
-                              attempt_limit=attempt_limit)
+                callback = retain if self._retain_document_response else None
+                send = partial(self._transfer_document, item, directory, check_size, retain=callback)
+                self._request(send, attempt_limit=attempt_limit)
+            except CompanyDownloadCapacityError as exc:
+                raise CompanyRawCapacityError(exc.snapshot) from exc
             except HttpResponseTooLarge as exc:
                 raise CompanyDocumentFailure("disclosure_document_oversized") from exc
             try:
@@ -510,7 +537,14 @@ class CninfoMarketDisclosureSource:
                     raise
                 raise CompanyDocumentFailure("disclosure_document_verification_mismatch") from exc
 
-    def _transfer_document(self, item: Disclosure, directory: Path, *, retain: Callable[[int, int, bytes], None] | None = None) -> HttpResponse:
+    def _transfer_document(
+        self,
+        item: Disclosure,
+        directory: Path,
+        check_size: Callable[[int], None],
+        *,
+        retain: Callable[[int, int, bytes], None] | None = None,
+    ) -> HttpResponse:
         partial_path, metadata_path = directory / "download.part", directory / "download.json"
         metadata = AtomicReadJson(metadata_path) if metadata_path.exists() else None
         validator = metadata.get("validator", "") if isinstance(metadata, dict) else ""
@@ -520,10 +554,11 @@ class CninfoMarketDisclosureSource:
             headers += (("Range", f"bytes={offset}-"), ("If-Range", validator))
         expected: int | None = None
         response_status = 0
+        checkpoint: str | None = None
         payload_digest = hashlib.sha256() if retain is not None else None
         with partial_path.open("r+b" if partial_path.exists() else "w+b") as stream:
             def receive_headers(status: int, values: tuple[tuple[str, str], ...]) -> None:
-                nonlocal offset, expected, response_status
+                nonlocal offset, expected, response_status, checkpoint
                 response_status = status
                 response = HttpResponse(status, b"", values)
                 if status == 416:
@@ -566,6 +601,8 @@ class CninfoMarketDisclosureSource:
                     raise CompanyDocumentFailure("disclosure_document_response_invalid")
                 if expected is not None and expected > self._extended_document_limits.max_bytes:
                     raise CompanyDocumentFailure("disclosure_document_oversized")
+                if expected is not None:
+                    check_size(expected)
                 if payload_digest is not None and offset:
                     stream.seek(0)
                     remaining = offset
@@ -577,16 +614,27 @@ class CninfoMarketDisclosureSource:
                             raise HttpConnectionError("company_download_incomplete")
                         payload_digest.update(prefix)
                         remaining -= len(prefix)
-                stream.seek(offset)
-                stream.truncate()
                 tag = fields.get("ETag", "")
                 if tag.startswith("W/"):
                     tag = ""
-                AtomicWriteJson(metadata_path, {"validator": tag or fields.get("Last-Modified", "")})
+                checkpoint = tag or fields.get("Last-Modified", "")
+                serialized = json.dumps({"validator": checkpoint}, ensure_ascii=False, separators=(",", ":")).encode()
+                if len(serialized) > _DOWNLOAD_VALIDATOR_MAX_BYTES:
+                    raise CompanyDocumentFailure("disclosure_document_response_invalid")
+                stream.seek(offset)
 
             def receive_chunk(chunk: bytes) -> None:
-                if stream.tell() + len(chunk) > self._extended_document_limits.max_bytes:
+                nonlocal checkpoint
+                size = stream.tell() + len(chunk)
+                if size > self._extended_document_limits.max_bytes:
                     raise CompanyDocumentFailure("disclosure_document_oversized")
+                check_size(size)
+                # A server can ignore Range and stream a replacement without a length.
+                # Keep the saved prefix and validator until the first block fits.
+                if checkpoint is not None:
+                    stream.truncate()
+                    AtomicWriteJson(metadata_path, {"validator": checkpoint})
+                    checkpoint = None
                 stream.write(chunk)
                 if payload_digest is not None:
                     payload_digest.update(chunk)
@@ -793,8 +841,9 @@ def _directory_page_form(partition: DisclosurePartition, *, order: str) -> dict[
 
 def DecodeCninfoDirectoryResponse(
     body: bytes, response: HttpResponse, *, children_complete: Callable[[DisclosurePartition], bool] | None = None,
+    issuer_probe: Callable[[DisclosurePartition], bool] | None = None,
 ) -> tuple[DisclosurePartition, DisclosurePage] | None:
-    """Decode an ordinary page or the first parent sample after all child queries finish."""
+    """Validate the exact saved form, including optional read-only issuer probes."""
     try:
         form = dict(parse_qsl(body.decode("ascii"), keep_blank_values=True, strict_parsing=True, max_num_fields=14))
         market = form["column"]
@@ -805,11 +854,17 @@ def DecodeCninfoDirectoryResponse(
             cast(Market, market), date.fromisoformat(start), date.fromisoformat(end),
             page=int(form["pageNum"]), page_size=int(form["pageSize"]),
         )
-        if (
-            partition.page > 100 or partition.page_size != 30
-            or body != urlencode(_directory_page_form(partition, order="desc")).encode("ascii")
-        ):
+        if partition.page > 100 or partition.page_size != 30:
             return None
+        if body != urlencode(_directory_page_form(partition, order="desc")).encode("ascii"):
+            if issuer_probe is None or partition.start != partition.end or form["sortType"] not in {"asc", "desc"}:
+                return None
+            sample = replace(partition, query=DisclosureQuery(form["plate"]))
+            if body != urlencode(_directory_page_form(sample, order=form["sortType"])).encode("ascii"):
+                return None
+            if not issuer_probe(replace(partition, page=1)):
+                return None
+            return sample, _parse_page(_response_json(response), sample)
         page = _parse_page(_response_json(response), partition)
     except (KeyError, ValueError, DownloadValidationFailure, HttpError):
         return None
@@ -917,4 +972,9 @@ def _layout_policy(policy: str) -> str:
     return hashlib.sha256((policy + "\0pdftotext:-layout").encode()).hexdigest()
 
 
-__all__ = ["CNINFO_DIRECTORY_URL", "CninfoMarketDisclosureSource", "DecodeCninfoDirectoryResponse"]
+__all__ = [
+    "CNINFO_DIRECTORY_URL",
+    "CninfoMarketDisclosureSource",
+    "CompanyDownloadCapacityError",
+    "DecodeCninfoDirectoryResponse",
+]

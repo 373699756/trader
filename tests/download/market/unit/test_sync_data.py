@@ -1,6 +1,6 @@
 from concurrent.futures import CancelledError
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import sqlite3
 from pathlib import Path
@@ -66,6 +66,26 @@ def test_replaced_request_is_charged_separately_from_observed_and_unresolved_cal
     summary = next(row for row in ProjectSyncResult(result)["tasks"][0]["families"] if row["family"] == "announcements")
     assert summary["request_slots_consumed"] == 2 and summary["unknown_attempts"] == 0
     assert summary["observed_attempts"] == summary["replaced_attempts"] == 1
+
+
+@pytest.mark.parametrize("delay", [timedelta(), timedelta(hours=2)])
+def test_company_capacity_block_explains_pending_before_incomplete_window_or_newer_cutoff(delay):
+    company = CompanySyncRoundFixture(_NOW, families=tuple(
+        CompanySyncFamilyFixture(
+            family, complete=False, can_continue=True, pending_count=None,
+            gaps=("persistent_risk_initial_state_unverified", "company_raw_capacity_unavailable"),
+        ) if family == CompanySyncFamily.ANNOUNCEMENTS else CompanySyncFamilyFixture(family)
+        for family in COMPANY_SYNC_FAMILIES
+    ))
+    latest = CompanyLatestSnapshot(_NOW + delay, 1, 1, 0, None, None, False, False)
+    company = replace(company, latest=latest)
+    result = SyncData(lambda: PreparedFixture(_NOW), lambda _: _history(), lambda _: company, lambda: False).execute("company")
+    projected = ProjectSyncResult(result)["tasks"][0]
+    assert result.exit_code == 1 and projected["status"] == "pending"
+    assert projected["reason"] == "announcements:company_raw_capacity_unavailable"
+    summary = FormatCompanySyncSummary(result, "待继续")
+    assert "公告原件空间不足" in summary and "company_sync_step.gaps" in summary and company.round_id in summary
+    assert replace(company, budget_exhausted=True).retry_reason == "company_round_budget_exhausted"
 
 
 def test_latest_fields_completion_reports_source_nulls_separately_from_history():

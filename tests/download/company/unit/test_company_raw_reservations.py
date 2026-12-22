@@ -6,6 +6,36 @@ from trader.download.infra.company_raw_files import CompanyRawFiles, CompanyRawC
 
 
 @pytest.mark.parametrize("candidate", [False, True])
+def test_streaming_reservation_protects_remaining_space_and_partial_replacement(tmp_path, monkeypatch, candidate):
+    import shutil
+
+    raw = CompanyRawFiles(
+        tmp_path,
+        capacity=2**20,
+        analysis_reserve=2**18,
+        free_reserve=1000,
+        maximum_document_bytes=2**20,
+        scan_reservations_once=candidate,
+    )
+    directory = tmp_path / "documents" / "partial"
+    directory.mkdir(parents=True)
+    (directory / "download.part").write_bytes(b"x" * 50)
+    disk = shutil.disk_usage(tmp_path)._replace(free=raw.free_reserve + 65536 + 100)
+    monkeypatch.setattr("trader.download.infra.company_raw_files.shutil.disk_usage", lambda _path: disk)
+    with raw.reserve_download(directory, 500) as check:
+        check(100)
+        with pytest.raises(CompanyRawCapacityError) as caught:
+            check(101)
+        assert caught.value.snapshot.limit == "physical_space"
+        assert caught.value.snapshot.requested_bytes == 65536 + 101
+        with pytest.raises(CompanyRawCapacityError), raw.reserve(tmp_path / "text", 1, analysis=True):
+            pytest.fail("a second reservation cannot spend the first download's headroom")
+    disk = disk._replace(free=raw.free_reserve + 65536)
+    with pytest.raises(CompanyRawCapacityError), raw.reserve_download(directory, 500):
+        pytest.fail("metadata alone cannot admit a new download")
+
+
+@pytest.mark.parametrize("candidate", [False, True])
 def test_reservation_growth_counts_owned_files_and_unused_reservations_once(tmp_path, candidate):
     raw = CompanyRawFiles(
         tmp_path,

@@ -17,7 +17,8 @@ from trader.download.domain.company_document_demand import IsCompanyResearchNoti
 from trader.download.domain.company_evidence import (
     COMPANY_DOCUMENT_OCR_REQUIRED, CompanyDocumentExtraction, DocumentRetry, DocumentRoute,
     CompanyInputValidationFailure, CompanyDocumentFailure, CompanyDocumentPolicies, CompanySourceFailure, IsTransientCompanyDocumentFailure,
-    CompanySyncConfiguration, CompanyDocumentRouteForFailure, Disclosure, DisclosurePartition, EvidenceMarket, StructuredCompanyQuery,
+    CompanySyncConfiguration, CompanyDocumentRouteForFailure, Disclosure, DisclosureCoverageMismatchError,
+    DisclosurePartition, EvidenceMarket, StructuredCompanyQuery,
 )
 from datetime import datetime
 from trader.download.domain.company_sync import (
@@ -613,6 +614,8 @@ class CompanyAnnouncementProducer:
         restored = DecodeCninfoDirectoryResponse(
             receipt.request_body, HttpResponse(200, receipt.response_content, encoding=receipt.encoding),
             children_complete=lambda parent: self._material.disclosure_queries(parent) == (),
+            issuer_probe=lambda parent: CanonicalDigest(parent) == receipt.state_hash
+                and bool(self._material.disclosure_members(parent)),
         )
         if restored is None:
             return None
@@ -623,6 +626,10 @@ class CompanyAnnouncementProducer:
             or not any(EvidenceMarket(code) == partition.market for code in self._current_codes)
         ):
             return None
+        if partition.query is not None:
+            # The last response was only a discovery sample. Acknowledge the request,
+            # then let the material cursor select the saved child or repeat the parent check.
+            return CompanySyncStepResult(False, True)
         self._emit_download(CompanyDownloadOperation(self._plan.family, "announcement_recover", partition))
         acceptance = self._material.recover_directory_page(partition, page, scope.cutoff, receipt.state_hash)
         if acceptance is None:
@@ -712,7 +719,20 @@ class CompanyAnnouncementProducer:
                     return CompanySyncStepResult(False, True, failure=code, gaps=("announcement_directory_retry",))
                 raise
             if checking_union:
-                acceptance = self._material.commit_query_coverage(partition, page, scope.cutoff)
+                try:
+                    acceptance = self._material.commit_query_coverage(partition, page, scope.cutoff)
+                except DisclosureCoverageMismatchError as exc:
+                    if exc.refresh_required or exc.missing_rows <= 0 or page.total <= 100 * partition.page_size:
+                        raise
+                    members = self._material.disclosure_members(partition)
+                    if not members:
+                        raise
+                    queries = self._source.repair_queries(partition, members, missing_rows=exc.missing_rows)
+                    if not queries or not self._material.split_query(partition, queries):
+                        raise
+                    self._emit_download(CompanyDownloadIssue(operation, str(exc), material_accepted=False, action="split"))
+                    self._emit_download(CompanyDisclosureDownloadProgress(partition, "split", None, page.total))
+                    return CompanySyncStepResult(False, True, source_calls=1)
                 if self._financial_documents is not None:
                     self._financial_documents.observe_directory(page.rows, window_changed=acceptance.complete)
                 if acceptance.reconciled:

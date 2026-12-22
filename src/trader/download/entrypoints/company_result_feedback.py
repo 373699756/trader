@@ -90,7 +90,10 @@ _ROUND_REASON_EXPLANATIONS = {
     "field_proof_incomplete": "仍有适用字段缺值或字段凭据待核",
     "request_counts_unconfirmed": "步骤中断，终态请求数待核",
     "source_budget_exhausted": "本轮来源请求额度已用完",
-    "company_raw_capacity_unavailable": "公告原件空间预约未通过，恢复容量后可沿原轮次续传",
+    "company_raw_capacity_unavailable": "公告原件空间不足，请核对原件容量、分析预留和磁盘余量，恢复空间后重跑原命令续传",
+    "inventory_not_checked": "尚未核对剩余库存",
+    "incomplete": "本轮范围尚未处理完",
+    "pending": "仍有待处理任务",
     "step_interrupted": "本次步骤中断，沿原回执续传",
     "company_round_page_number_mismatch": "财务返回的页码与请求不符",
     "company_round_total_changed": "财务分页总数变化",
@@ -115,6 +118,7 @@ _ROUND_REASON_EXPLANATIONS = {
     "cninfo_page_count_inconsistent": "巨潮目录分页计数不一致",
     "cninfo_duplicate_page_links": "巨潮目录出现重复公告链接，本页无法确认覆盖完整",
     "cninfo_partition_split_page_limit": "巨潮目录查询范围超过单个分区的100页上限",
+    "cninfo_query_coverage_mismatch": "巨潮分组去重结果与总目录不一致，尚未确认覆盖",
     "supplier_input_rejected": "来源返回内容未通过校验，具体原因见错误码",
     "source_retry_pending": "来源请求暂时失败，冷却到期后继续复核",
     "announcement_retry_pending": "公告资料正在冷却或等待续传，其余可处理资料已调度",
@@ -269,10 +273,11 @@ def FormatCompanySyncSummary(result: SyncResult, state: ProgressState) -> str:
             pending.append(label)
     if failures:
         lines.append("异常：" + "。".join(failures) + "。")
-    elif task is not None and task.reason is not None:
-        reason = ExplainCompanyRoundReason(task.reason.rsplit(":", 1)[-1])
-        if reason is not None:
-            lines.append("待续原因：" + reason + "。")
+    elif task is not None and task.status == "pending" and task.reason and not company.paused:
+        reason = task.reason.rsplit(":", 1)[-1]
+        lines.append("待续原因：" + _summary_failure(reason) + "。")
+        if reason == "company_raw_capacity_unavailable":
+            lines.append(f"断点见 company/company_sync.sqlite3 的 company_sync_step.gaps，轮次 {company.round_id}。")
     if pending and not result.cancelled:
         lines.append("待处理：" + "、".join(pending) + "。")
     if evidence and not result.cancelled:

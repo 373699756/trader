@@ -3,7 +3,7 @@
 import json
 from dataclasses import replace
 from datetime import timedelta
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode
 
 import pytest
 
@@ -30,6 +30,7 @@ from trader.download.infra.company_announcement_preparation import (
 from trader.download.infra.company_disclosure_source import DecodeCninfoDirectoryResponse
 from trader.download.infra.company_sync_producers import CompanyAnnouncementProducer
 from trader.infra.http_contracts import HttpResponse
+from trader.infra.http_transport import RequestsHttpTransport
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
@@ -280,7 +281,78 @@ def test_parent_requires_every_issuer_link_of_a_shared_child_record(tmp_path):
             assert db.run("SELECT count(*) FROM disclosure_codes").require_one()[0] == 2
 
 
-def test_over_limit_live_parent_with_missing_child_rows_reports_a_rejected_step(tmp_path, monkeypatch):
+def test_over_limit_issuer_probe_resumes_without_coverage_then_reconciles_the_exact_union(tmp_path):
+    runtime, _, unused, _ = BuildCompanyRuntime(tmp_path)
+    unused.close()
+    scope = replace(SYNC_SCOPE, families=(CompanySyncFamily.ANNOUNCEMENTS,))
+    runtime.initialize(scope.codes, scope.cutoff)
+    index, journal = runtime.material, runtime.journal
+    current = DisclosureSecurity("600001", "same-issuer")
+    historical = DisclosureSecurity("900901", "same-issuer")
+    requests = []
+
+    def send(request):
+        form = dict(parse_qsl(request.body.decode(), keep_blank_values=True))
+        requests.append((form["plate"], form["stock"]))
+        if form["stock"]:
+            assert form["stock"] == "900901,same-issuer"
+        row = {"announcementId": "missing", "secCode": historical.code, "orgId": historical.org_id,
+               "announcementTitle": "历史公告", "announcementTime": int(scope.cutoff.timestamp() * 1000)}
+        total = 1 if form["stock"] else 3001
+        return HttpResponse(200, json.dumps({"totalRecordNum": total, "hasMore": total > 1, "announcements": [row]}).encode())
+
+    with RequestsHttpTransport(
+        monotonic=lambda: 0, authorize=journal.authorize_request, observe=journal.observe_attempt,
+        inspect_response=journal.retain_directory_response, execute_request=send,
+    ) as transport:
+        source = CninfoMarketDisclosureSourceFixture(transport, monotonic=lambda: 0, sleeper=lambda _: None)
+        producer = CompanyAnnouncementProducer(
+            runtime.inputs, index, source, scope, sqlite_policy=SQLitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash,
+        )
+        producer.advance(scope, cancel_requested=lambda: False, deadline=10)
+        parent = producer._partitions[0]
+        child, = index.split_query(parent, (DisclosureQuery("shmb", (current,)),))
+        for page in range(100):
+            rows = tuple(Disclosure("cninfo", f"known-{n}", scope.codes, "公告", scope.cutoff, "", f"{n:064x}")
+                         for n in range(page * 30, page * 30 + 30))
+            index.commit_page(child, DisclosurePage(rows, 3000, page < 99), scope.cutoff)
+            if page < 99:
+                child, = index.disclosure_queries(parent)
+
+        # Interrupt after the observed probe, before saving a query or acknowledging the parent step.
+        round_id = journal.begin(scope, (producer.plan,), max_source_calls=10)
+        journal.start(round_id, producer.plan.family, producer.state(scope))
+        source.fetch(parent, order="desc")
+        assert source.repair_queries(parent, (current,), missing_rows=1) == (DisclosureQuery("shmb", (historical,)),)
+        receipt = journal.directory_response(round_id)
+        assert receipt and producer.recover_directory(scope, replace(receipt, state_hash=CanonicalDigest(child))) is None
+
+        def run(steps):
+            result = RunCompanySyncRound(
+                journal, (producer,), scope, CompanySyncBudget(steps, 10, steps, 10),
+                monotonic=lambda: 0, cancel_requested=lambda: False, recover_directory=producer.recover_directory,
+            )
+            return result.families[0]
+
+        restored = run(1)
+        assert restored.source_calls == 2 and restored.accepted_inputs == restored.unknown_attempts == 0
+        assert index.disclosure_queries(parent) == () and index.pending_partitions(parent) == (parent,)
+        repaired = run(1)
+        assert repaired.source_calls == 4 and repaired.accepted_inputs == 0 and repaired.result.failure is None
+        added, = index.disclosure_queries(parent)
+        assert added.query == DisclosureQuery("shmb", (historical,))
+        with SQLiteSession(index.path) as db:
+            assert db.run("SELECT count(*) FROM coverage").require_one()[0] == 0
+            assert db.run("SELECT count(*) FROM disclosure_query_rows").require_one()[0] == 3000
+        assert run(1).accepted_inputs == 1 and index.pending_partitions(parent) == (parent,)
+        final = run(1)
+        assert final.source_calls == len(requests) == 6 and final.unknown_attempts == 0
+        assert final.accepted_inputs == 1 and final.result.accepted_inputs == 0 and final.result.failure is None
+        assert not index.pending_partitions(parent) and requests[-1] == ("sh", "")
+
+
+@pytest.mark.parametrize("with_members", (True, False))
+def test_over_limit_live_parent_with_missing_child_rows_reports_a_rejected_step(tmp_path, monkeypatch, with_members):
     runtime, _, transport, requests = BuildCompanyRuntime(tmp_path)
     scope = replace(SYNC_SCOPE, families=(CompanySyncFamily.ANNOUNCEMENTS,))
     runtime.initialize(scope.codes, scope.cutoff)
@@ -297,10 +369,13 @@ def test_over_limit_live_parent_with_missing_child_rows_reports_a_rejected_step(
         return DisclosurePage((notice,), 3001, True)
 
     monkeypatch.setattr(runtime._official_source, "fetch", fetch)
+    if with_members:
+        monkeypatch.setattr(runtime._official_source, "repair_queries", lambda *args, **kwargs: ())
     with transport:
         producer.advance(scope, cancel_requested=lambda: False, deadline=10)
         parent = producer._partitions[0]
-        child, = index.split_query(parent, (DisclosureQuery("shmb"),))
+        members = (DisclosureSecurity(scope.codes[0], "current"),) if with_members else ()
+        child, = index.split_query(parent, (DisclosureQuery("shmb", members),))
         index.commit_page(child, DisclosurePage((notice,), 1, False), scope.cutoff)
         result = RunCompanySyncRound(
             runtime.journal, (producer,), scope, CompanySyncBudget(1, 1, 1, 10),

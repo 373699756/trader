@@ -369,6 +369,10 @@ class CompanySyncRoundResult:
                 return f"{item.family.value}:accepted_input_count_unconfirmed"
             if item.result.retry_after_seconds is not None and "announcement_retry_pending" in item.result.gaps:
                 return f"{item.family.value}:announcement_retry_pending"
+        # A stalled download also leaves the window and any newer cutoff pending.
+        for item in self.families:
+            if "company_raw_capacity_unavailable" in item.result.gaps:
+                return f"{item.family.value}:company_raw_capacity_unavailable"
         latest = self.latest
         if latest is not None:
             if self.scope.cutoff != latest.requested_cutoff:

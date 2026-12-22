@@ -11,7 +11,7 @@ from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.company_annual_income import CompanyAnnualIncomeRequest
 from trader.download.domain.company_evidence import (
-    Disclosure, DisclosurePage, DisclosurePartition, DocumentRoute, StructuredCompanyPage, StructuredCompanyQuery,
+    Disclosure, DisclosurePage, DisclosurePartition, DisclosureSecurity, DocumentRoute, StructuredCompanyPage, StructuredCompanyQuery,
 )
 from trader.download.domain.company_financial_admission import CompanyFinancialRevisionProof
 from trader.download.domain.company_financial_report import CompanyFinancialReportRequest
@@ -69,6 +69,11 @@ class _DisclosureSource:
 
     def split_queries(self, partition: DisclosurePartition) -> NoReturn:
         raise AssertionError("empty_page_must_not_be_split")
+
+    def repair_queries(
+        self, partition: DisclosurePartition, members: tuple[DisclosureSecurity, ...], *, missing_rows: int,
+    ) -> NoReturn:
+        raise AssertionError("empty_page_must_not_need_issuer_repair")
 
     def document_ready(self, item: Disclosure) -> NoReturn:
         raise AssertionError("no_exact_missing_dependency_must_not_plan_pdf")

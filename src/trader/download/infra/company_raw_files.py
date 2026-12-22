@@ -9,7 +9,7 @@ import shutil
 import stat
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from threading import RLock
 from typing import Literal
@@ -19,6 +19,8 @@ from trader.download.domain.company_sync import CompanyRawCapacitySnapshot
 from trader.infra.atomic_files import AtomicReadJson, AtomicWriteJson
 from trader.infra.atomic_files.json import SyncDirectory
 from trader.infra.regular_file import OpenRegularFile, RegularFileStream
+
+_DOWNLOAD_METADATA_BYTES = 65536
 
 
 @dataclass(frozen=True)
@@ -41,6 +43,7 @@ class _Reservation:
     maximum: int
     initial: int
     analysis: bool
+    prefix_bytes: int
 
 
 class CompanyRawFiles:
@@ -152,6 +155,24 @@ class CompanyRawFiles:
 
     @contextmanager
     def reserve(self, directory: Path, maximum: int, *, analysis: bool = False) -> Iterator[None]:
+        with self._reserve(directory, maximum, analysis=analysis, streaming=False):
+            yield
+
+    @contextmanager
+    def reserve_download(self, directory: Path, maximum: int) -> Iterator[Callable[[int], None]]:
+        """Reserve available growth and check the entire PDF size before each write."""
+        with self._reserve(directory, maximum + _DOWNLOAD_METADATA_BYTES, analysis=False, streaming=True) as check:
+            yield check
+
+    @contextmanager
+    def _reserve(
+        self,
+        directory: Path,
+        maximum: int,
+        *,
+        analysis: bool,
+        streaming: bool,
+    ) -> Iterator[Callable[[int], None]]:
         with self._lock:
             self.root.mkdir(parents=True, exist_ok=True)
             if self._scan_reservations_once:
@@ -165,37 +186,60 @@ class CompanyRawFiles:
                         analysis_held += remaining
                 used = self.usage()
                 initial = 0
-            # Analysis reservations use their reserved headroom; charging them
-            # against the reduced download ceiling would reserve that space twice.
-            download_required = used + held - analysis_held + maximum
+            partial = 0
+            if streaming:
+                path = directory / "download.part"
+                if path.is_file():
+                    partial = min(path.stat().st_size, maximum - _DOWNLOAD_METADATA_BYTES)
+            requested = maximum - partial
             free = shutil.disk_usage(self.root).free
-            limit: Literal["total_capacity", "download_headroom", "physical_space"] | None = None
-            if used + held + maximum > self.capacity:
-                limit = "total_capacity"
-            elif not analysis and download_required > self.capacity - self.analysis_reserve:
-                limit = "download_headroom"
-            elif free - held - maximum < self.free_reserve:
-                limit = "physical_space"
-            if limit is not None:
-                raise CompanyRawCapacityError(CompanyRawCapacitySnapshot(
+            total = self.capacity - used - held
+            # Analysis reservations already consume the reserved headroom.
+            download = total + analysis_held - self.analysis_reserve
+            # A 200 response can replace a sparse or shared prefix. Truncating it
+            # may not return any physical space, so only credit it to logical limits.
+            disk_held = held + sum(r.prefix_bytes for r in self._reservations)
+            physical = free - self.free_reserve - disk_held - partial
+            limit: Literal["total_capacity", "download_headroom", "physical_space"]
+            available, limit = total, "total_capacity"
+            if not analysis and download < available:
+                available, limit = download, "download_headroom"
+            if physical < available:
+                available, limit = physical, "physical_space"
+            snapshot = None
+            if requested > available:
+                snapshot = CompanyRawCapacitySnapshot(
                     used_bytes=used,
-                    held_bytes=held,
+                    held_bytes=disk_held if limit == "physical_space" else held,
                     analysis_held_bytes=analysis_held,
-                    requested_bytes=maximum,
+                    requested_bytes=maximum if limit == "physical_space" else requested,
                     capacity_bytes=self.capacity,
                     analysis_reserve_bytes=self.analysis_reserve,
                     free_bytes=free,
                     free_reserve_bytes=self.free_reserve,
                     analysis=analysis,
                     limit=limit,
-                ))
+                )
+                if not streaming or available <= _DOWNLOAD_METADATA_BYTES:
+                    raise CompanyRawCapacityError(snapshot)
+                maximum = available + partial
             if not self._scan_reservations_once:
                 initial = self._size(directory)
-            reservation = _Reservation(str(directory), maximum, initial, analysis)
-            self._reservations.append(reservation)
+            # Keep the prefix reserved even when a server ignores Range and we truncate it.
+            reservation = _Reservation(str(directory), maximum, initial - partial, analysis, partial)
             directory.mkdir(parents=True, exist_ok=True)
+            self._reservations.append(reservation)
+
+        def check_size(size: int) -> None:
+            required = size + _DOWNLOAD_METADATA_BYTES
+            if required > maximum:
+                if snapshot is None:
+                    raise ValueError("company_raw_document_limit_invalid")
+                growth = required if snapshot.limit == "physical_space" else required - partial
+                raise CompanyRawCapacityError(replace(snapshot, requested_bytes=growth))
+
         try:
-            yield
+            yield check_size
         finally:
             with self._lock:
                 self._reservations.remove(reservation)

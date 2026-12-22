@@ -23,7 +23,7 @@ from trader.download.infra.company_document_transfer import (
     CompanyDocumentVerificationRetryFailure, ReadCompanyDocumentRequest, RetainCompanyDocumentTransfer,
 )
 from trader.download.domain.company_evidence import Disclosure
-from trader.download.infra.company_disclosure_source import CNINFO_DIRECTORY_URL
+from trader.download.infra.company_disclosure_source import CNINFO_DIRECTORY_URL, CompanyDownloadCapacityError
 from trader.download.infra.company_sync_io import CompanySyncIoBudget
 from trader.download.domain.company_sync import CompanySyncRequestHash, CompanySyncRoundIdentity
 from trader.download.domain.company_sync import (
@@ -224,6 +224,20 @@ class SQLiteCompanySyncRoundJournal:
                 raise ValueError("company_sync_active_scope_must_resume")
             if current[1] != limit:
                 connection.run("UPDATE company_sync_round SET max_source_calls=? WHERE round_id=?", (limit, round_id))
+            # The HTTP observation may have committed just before a crash in the producer.
+            # Only this exact local refusal proves that a successful GET was not accepted.
+            blocked = connection.run("""
+                SELECT p.gaps FROM company_sync_step s JOIN company_sync_plan p USING(round_id,family)
+                JOIN company_sync_request r USING(round_id,family,step)
+                WHERE s.round_id=? AND s.family='announcements' AND s.complete=0 AND s.source_required=1
+                  AND r.method='GET' AND r.host='static.cninfo.com.cn' AND r.status IN (200,206)
+                  AND r.observed=1 AND r.failure=?
+                  AND r.attempt=(SELECT MAX(attempt) FROM company_sync_request WHERE round_id=?)
+                """, (round_id, CompanyDownloadCapacityError.__name__, round_id)).fetchone()
+            if blocked is not None and not _has_pending_request(connection, round_id):
+                SQLiteCompanySyncRoundJournal._finish(connection, round_id, "announcements", CompanySyncStepResult(
+                    False, False, gaps=(*JournalStrings(blocked[0]), "company_raw_capacity_unavailable"),
+                ))
             for plan in plans:
                 if plan.refresh_on_input_change:
                     connection.run("INSERT OR IGNORE INTO company_sync_local_plan VALUES(?,?,?,?)",
