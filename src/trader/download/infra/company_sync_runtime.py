@@ -59,6 +59,7 @@ from trader.download.infra.company_financial_publication import (
 )
 from trader.download.infra.company_material_index import SQLiteCompanyMaterialIndex
 from trader.download.infra.company_normalized_index import CompanyNormalizationBaseline, SQLiteCompanyNormalizedIndex
+from trader.download.infra.company_pipeline_queries import MarkCompanyDirty
 from trader.download.infra.company_sync_inputs import SQLiteCompanySyncInputs
 from trader.download.infra.company_sync_io import CompanySyncIoBudget
 from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
@@ -938,6 +939,8 @@ class CompanySyncRuntime:
                 row_cache=row_cache)
             # Only acknowledge finished issuers after the formal receipt and dependency refresh.
             # The sync writer owns source changes until this transaction commits.
+            # Retained documents from an earlier round may have no current dirty marker.
+            MarkCompanyDirty(raw, tuple(item.facts.code for item in prepared if item.pending_retained))
             raw.run("DELETE FROM company_dirty_codes WHERE code IN (SELECT value FROM json_each(?))",
                     (json.dumps([item.facts.code for item in prepared if not item.pending_retained]),))
             return _field_result(formal, eligible_codes, len(prepared), changed, sum(item.pending_retained for item in prepared))
@@ -973,8 +976,11 @@ class _FieldProducer:
                 raise CompanySyncInterrupted("company_sync_local_preparation_interrupted")
         previous, current = self._prepared, self._current
         self._prepared = self._current = None
+        # Preflight has a fixed journal key and runs without a preceding state() call.
+        if current is None:
+            current = self._runtime.field_watermark(scope, self._eligible_codes, check, financial_query=self._financial_query)
         affected = None
-        if previous is not None and current is not None and current.publication == self._confirmed:
+        if previous is not None and current.publication == self._confirmed:
             if previous.publication == current.publication or self._recheck_codes:
                 affected = current.changed_issuers(previous, self._eligible_codes) | self._recheck_codes
         evidence_codes: set[str] = set()
@@ -983,7 +989,9 @@ class _FieldProducer:
             financial_query=self._financial_query, row_cache=self._row_cache, affected_codes=affected,
             expected_publication=self._confirmed, observe_evidence=evidence_codes.add,
         )
-        if current is not None and result.processed_scope_complete:
+        # A committed partial pass leaves its remaining issuers in company_dirty_codes.
+        # Interrupted preparation never reaches this point and invalidates the baseline.
+        if result.failure is None and not result.deferred:
             self._confirmed = self._runtime._read_publication_identity(self._runtime.facts.path)
             self._recheck_codes = frozenset(result.changed_codes)
             # A newly published receipt or link may enable a second proof without changing a fact.

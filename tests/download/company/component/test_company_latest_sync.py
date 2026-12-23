@@ -351,6 +351,47 @@ def test_local_pass_rechecks_only_changed_issuers_after_confirmed_snapshot(tmp_p
     assert not requests
 
 
+def test_field_preflight_keeps_pending_issuers_and_merges_new_work(tmp_path):
+    runtime, reader, _, requests = BuildCompanyRuntime(tmp_path)
+    scope = replace(SYNC_SCOPE, codes=("600001", "600002", "600003"))
+    runtime.initialize(scope.codes, scope.cutoff)
+    runtime.material.set_population(scope.codes)
+    query = BuildCompanyFinancialRoundQuery(scope.cutoff)
+    producer = _FieldProducer(runtime, lambda: 0, scope.codes, query)
+    for index in range(19):
+        text = f"证券代码：600001 公告编号：2026-{index:03d}\n本公司收到中国证券监督管理委员会立案告知书。"
+        CommitAnnouncement(runtime, text + DISCLOSURE_DETAIL, key=f"case{index}")
+    # Retained inputs may predate this round and have no pending source write.
+    with SQLiteSession(runtime.material.path) as raw:
+        raw.run("DELETE FROM company_dirty_codes")
+
+    def advance():
+        return producer.advance(scope, cancel_requested=lambda: False, deadline=10)
+
+    first = advance()  # Preflight runs before the scheduler asks for state.
+    assert (first.accepted_inputs, first.pending_count, first.can_continue) == (3, 11, True)
+    with SQLiteSession(runtime.material.path) as raw:
+        assert [r[0] for r in raw.run("SELECT code FROM company_dirty_codes")] == ["600001"]
+    producer.state(scope)
+    second = advance()
+    assert (second.accepted_inputs, second.pending_count, second.processed_scope_complete) == (1, 3, False)
+    runtime.material.register_disclosures((Disclosure("cninfo", "another-issuer", ("600002",),
+        "关于立案调查的公告", scope.cutoff, "https://example.test/another.pdf", "1" * 64),))
+    producer.state(scope)
+    last = advance()
+    assert (last.accepted_inputs, last.pending_count, last.processed_scope_complete) == (2, 0, True)
+    assert [fact.pending_document_count for fact in reader.read(scope.codes)] == [0, 1, 0]
+    with SQLiteSession(runtime.material.path) as raw:
+        assert raw.run("SELECT COUNT(*) FROM company_dirty_codes").require_one()[0] == 0
+    with SQLiteSession(runtime.facts.path) as formal:
+        assert formal.run("SELECT COUNT(*) FROM company_input_receipt WHERE source_key GLOB 'case*'").require_one()[0] == 19
+    before = reader.read(scope.codes)
+    producer = _FieldProducer(runtime, lambda: 0, scope.codes, query)
+    assert advance().accepted_inputs == 3
+    assert reader.read(scope.codes) == before
+    assert not requests
+
+
 def test_partial_directory_keeps_pending_fields_and_complete_window_rechecks_whole_market(tmp_path, monkeypatch):
     runtime, reader, _, requests = BuildCompanyRuntime(tmp_path)
     scope = replace(SYNC_SCOPE, codes=("000001", "600001", "600002"))
