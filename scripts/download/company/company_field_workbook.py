@@ -64,6 +64,8 @@ def WriteCompanyFieldWorkbook(stream: BinaryIO, report: CompanyFieldReport) -> N
         ("观察时间", report.observed_at.isoformat()),
         ("正式发布", report.publication),
         ("最新来源", "每股使用本轮最新可用报告。0 为有效数值。来源与正式覆盖页分别列出来源观测与正式核验结果。"),
+        ("每股净资产（BPS）", "单位为元／股。来源行统计供应商给了数值的股票，正式行统计最新正式财报里有该项数值的股票。正式行 0 股表示该项暂无核验结果。"),
+        ("财报与风险过滤", "八项齐全才计入完整财报。已核实的最新归母净利润或扣非净利润为负时，亏损规则可独立生效。"),
         ("全池无值率", "全池无值股数除以本轮股票总数。同一字段在多条适用事件中有任一有效值，该股即计为有值。"),
         ("适用股票", "已有正式事件且字段适用的股票。有值股和已核股各自去重。有一条适用事件缺值也会计入最右列。"),
         ("覆盖与缺值", "来源有值、正式事实有值、完成核验分别统计。缺少某类事件记录仍需核对窗口覆盖。"),
@@ -94,12 +96,13 @@ def WriteCompanyFieldWorkbook(stream: BinaryIO, report: CompanyFieldReport) -> N
 
     main = _sheet(book, "来源与正式覆盖", (
         ("类别", 23), ("字段或指标", 32), ("有值或满足条件股数", 23), ("无值或未满足股数", 23),
-        ("股票总数", 16), ("无值或未满足比例", 24), ("说明", 86),
+        ("股票总数", 16), ("有值或满足比例", 22), ("无值或未满足比例", 24), ("说明", 86),
     ))
     for metric in report.metrics:
         missing = total - metric.present
-        main.append((metric.category, metric.field, metric.present, missing, total, _fraction(missing, total), metric.note))
-    _style(main, percent=(6,))
+        main.append((metric.category, metric.field, metric.present, missing, total,
+                     _fraction(metric.present, total), _fraction(missing, total), metric.note))
+    _style(main, percent=(6, 7))
 
     events = _sheet(book, "事件字段适用范围", (
         ("事件字段", 31), ("适用股数", 17), ("至少一项有值股数", 22), ("至少一项已核股数", 22),

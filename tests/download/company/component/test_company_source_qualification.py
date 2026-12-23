@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from io import BytesIO
 from datetime import timedelta
 from pathlib import Path
@@ -29,6 +30,7 @@ from tests.helpers.download.company.company_financial_report import BODY
 from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.company_evidence import CompanyLatestFinancialQuery, CompanyRatio, StructuredCompanyPage, StructuredCompanyQuery
+from trader.download.domain.company_source_records import CompanyFinancialSourceRecordHash
 from trader.download.domain.company_sync import (
     CompanyFinancialRequestIdentity,
     CompanySyncFamily,
@@ -58,7 +60,7 @@ class _UnusedSource:
         raise AssertionError(f"unexpected_source_call:{operation}")
 
 
-def _inputs(tmp_path: Path, *, latest: bool = False):
+def _inputs(tmp_path: Path, *, latest: bool = False, observation=None, body: str = BODY):
     paths = DataPaths(tmp_path)
     paths.company_sources.parent.mkdir(parents=True)
     sqlite_policy = SQLitePolicyFixture()
@@ -110,7 +112,8 @@ def _inputs(tmp_path: Path, *, latest: bool = False):
         for family in scope.families
     ), max_source_calls=12)
     normalized.accept(
-        financial, FinancialPage(FinancialObservation(eps=None), FinancialObservation(code=_CODES[1], parent=-100.0)), _CODES, FINANCIAL_CUTOFF,
+        financial, FinancialPage(observation if observation is not None else FinancialObservation(eps=None),
+                                 FinancialObservation(code=_CODES[1], parent=-100.0)), _CODES, FINANCIAL_CUTOFF,
     )
     pledge_day = today - timedelta(days=1)
     inputs.freeze_pledge_day(scope.identity, pledge_day, FINANCIAL_CUTOFF)
@@ -131,7 +134,7 @@ def _inputs(tmp_path: Path, *, latest: bool = False):
     notice = DisclosureFixture("notice", "2026年第三季度报告提示性公告", when=NOTICE_TIME)
     revision = DisclosureFixture("revision", "关于2026年第三季度报告的更正", when=NOTICE_TIME + timedelta(days=2))
     material.register_disclosures((original, unrelated, notice, revision))
-    material.commit_document(original, DocumentExtraction(BODY), FINANCIAL_CUTOFF)
+    material.commit_document(original, DocumentExtraction(body), FINANCIAL_CUTOFF)
     return paths, documents, policy.unlock_days
 
 
@@ -162,13 +165,24 @@ def test_field_workbook_uses_frozen_population_and_keeps_formal_and_source_separ
     assert report.population == 2
     assert report.missing_financial == ((_CODES[0], ("每股收益（EPS）",)),)
     assert next(m.present for m in report.metrics if m.category == "D25正式读取") == 0
+    assert [m.present for m in report.metrics if m.category == "公告来源"] == [1, 1]
     with BytesIO() as stream:
         WriteCompanyFieldWorkbook(stream, report)
         stream.seek(0)
         book = load_workbook(stream, read_only=True)
         try:
-            eps = next(row for row in book["来源与正式覆盖"].values if row[1] == "每股收益（EPS）")
-            assert eps[2:6] == (1, 1, 2, 0.5)
+            coverage = list(book["来源与正式覆盖"].values)
+            assert coverage[0][5:7] == ("有值或满足比例", "无值或未满足比例")
+            supplier = [row for row in coverage if row[0] == "最新财务来源"]
+            formal = [row for row in coverage if row[0] == "正式最新披露财报"]
+            assert [row[1] for row in formal] == [row[1] for row in supplier[:8]]
+            assert supplier[0][1:7] == ("每股收益（EPS）", 1, 1, 2, 0.5, 0.5)
+            assert supplier[1][1:7] == ("每股净资产（BPS）", 2, 0, 2, 1, 0)
+            assert formal[1][1:7] == ("每股净资产（BPS）", 0, 2, 2, 0, 1)
+            assert next(row[5:7] for row in coverage if row[0] == "D25正式读取") == (0, 1)
+            assert [row[1] for row in coverage if row[0] == "正式至少部分覆盖"] == [
+                "财报八项", "质押比例", "未来解禁窗口", "年度公告风险窗口",
+            ]
             contract = next(row for row in book["事件字段适用范围"].values if row[0] == "合同金额")
             assert contract[1] == 0 and contract[7] is None
             assert book["正式库全部物理列"].max_row == len(report.columns) + 1
@@ -258,6 +272,55 @@ def test_source_qualification_reads_original_candidates_without_admitting_observ
     assert "same_basis_total_shares" in audit["pledge"]["required_evidence"]
     assert "market_and_window_coverage" in audit["unlock"]["required_evidence"]
     assert [path.read_bytes() for path in databases] == before
+
+
+def test_field_report_excludes_later_disclosures_and_keeps_directory_only_separate(tmp_path):
+    paths, _, _ = _inputs(tmp_path)
+    with SQLiteSession(paths.company_sources, sqlite_policy=SQLitePolicyFixture()) as source:
+        source.run("UPDATE disclosures SET published_at=? WHERE body_retained=1",
+                   ((FINANCIAL_CUTOFF + timedelta(seconds=1)).isoformat(),))
+    report = ReadCompanyFieldReport(paths, FINANCIAL_CUTOFF + timedelta(days=1))
+    assert [m.present for m in report.metrics if m.category == "公告来源"] == [1, 0]
+
+
+def test_field_report_counts_a_conflicting_issuer_once_only_after_its_new_receipt(tmp_path):
+    paths, _, _ = _inputs(tmp_path)
+    policy = CompanyEventPolicyFixture()
+    options = SQLitePolicyFixture()
+    facts = SQLiteCompanyFactsIndex(paths.company, event_policy=policy, sqlite_policy=options)
+    normalized = SQLiteCompanyNormalizedIndex(paths.company_sources, facts, event_policy=policy, sqlite_policy=options,
+                                               clean_material=lambda: None)
+    for day in (0, 1):
+        cutoff = FINANCIAL_CUTOFF + timedelta(days=day)
+        query = StructuredCompanyQuery("financial", cutoff.date() - timedelta(days=365), cutoff.date())
+        if day:
+            revision = FinancialObservation(eps=None, cutoff=cutoff, update_delay=timedelta(days=1))
+            normalized.accept(query, FinancialPage(revision), _CODES, cutoff)
+        assert normalized.publish_financial_scoring(query, _CODES, cutoff, eligible_codes=_CODES, available_at=cutoff)
+    for day in (0, 1):
+        report = ReadCompanyFieldReport(paths, FINANCIAL_CUTOFF + timedelta(days=day))
+        assert next(m.present for m in report.metrics if m.category == "D25正式读取") == 2 - day
+        assert next(m.present for m in report.metrics if m.category == "D25财报冲突") == day
+
+
+@pytest.mark.parametrize(("amount", "published", "profit_conflicts"), (
+    (2.000000001, "2.00", {"core_net_profit"}),
+    (100000000000000.02, "100000000000000.01", {"core_net_profit"}),
+    (2.0, "2.00", set()),
+))
+def test_source_qualification_respects_display_precision_without_hiding_profit_conflicts(tmp_path, amount, published, profit_conflicts):
+    source = FinancialObservation(eps=None)
+    report = replace(source.financial, revenue_growth_pct=21.0049, core_profit_growth_pct=34.005,
+                     roe_pct=-0.0049, core_net_profit=amount)
+    digest = CompanyFinancialSourceRecordHash(
+        report, source.source_security_identity, source.source_notice_at, source.source_updated_at, source.currency,
+    )
+    body = BODY.replace("2.00  34.00%", f"{published}  34.00%")
+    inputs = _inputs(tmp_path, observation=replace(source, financial=report, record_hash=digest), body=body)
+    original, = _audit(*inputs)["financial"]["review"][0]["original_candidates"]
+    assert {"revenue_growth_pct", "roe_pct"} <= set(original["compared_fields"])
+    assert set(original["conflicting_fields"]) == {"core_profit_growth_pct"} | profit_conflicts
+    assert original["source_null_numeric_fields"] == ["basic_eps"]
 
 
 def test_source_qualification_refuses_uncheckpointed_inputs(tmp_path):

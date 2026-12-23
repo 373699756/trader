@@ -9,7 +9,7 @@ import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,7 +17,7 @@ from tempfile import TemporaryDirectory
 from scripts.core.projection_values import ProjectMapping, SafeNonnegativeInt, SafeStringList, SafeText
 from scripts.download.company.company_stock_fields import BuildStockFieldReport, StockFieldReport
 from trader.download.application.company_financial_producer import ResolveCompanyFinancialScoringQuery
-from trader.download.domain.company_evidence import CompanyDocument, CompanyLatestFinancialQuery, StructuredCompanyQuery
+from trader.download.domain.company_evidence import CompanyDocument, CompanyFinancial, CompanyLatestFinancialQuery, StructuredCompanyQuery
 from trader.download.domain.company_events import CompanyDataState
 from trader.download.domain.company_financial_admission import ReadCompanyOriginalFinancialValues
 from trader.download.domain.company_source_records import CompanyFinancialMarketPrefix, CompanyFinancialSourceObservation, CompanyFinancialSourceValues
@@ -172,6 +172,30 @@ def _group(observation: CompanyFinancialSourceObservation, policy: LongResearchP
     return _GROUPS[2 * int(loss) + int(deterioration)]
 
 
+def _confirmed_fields(report: CompanyFinancial, document: CompanyDocument) -> set[str]:
+    # A profit mismatch can invalidate a whole quarter or mask its growth rate.
+    # Check ratios independently and let the issuer reader compare each amount
+    # against its original decimal text before any float conversion.
+    ratios = ReadCompanyOriginalFinancialValues(
+        replace(report, parent_net_profit=None, core_net_profit=None), document, compare_supplier=True,
+    )
+    confirmed: set[str] = set()
+    if ratios is not None:
+        confirmed.update(
+            field for field, value in CompanyFinancialSourceValues(ratios)
+            if field not in ("parent_net_profit", "core_net_profit") and value is not None
+        )
+    if report.parent_net_profit is not None:
+        parent = ReadCompanyOriginalFinancialValues(replace(report, core_net_profit=None), document, compare_supplier=True)
+        if parent is not None and parent.parent_net_profit is not None:
+            confirmed.add("parent_net_profit")
+    if report.core_net_profit is not None:
+        core = ReadCompanyOriginalFinancialValues(replace(report, parent_net_profit=None), document, compare_supplier=True)
+        if core is not None and core.core_net_profit is not None:
+            confirmed.add("core_net_profit")
+    return confirmed
+
+
 def _materials(
     collected: SQLiteConnection,
     documents: CompanyDocumentFiles,
@@ -215,8 +239,10 @@ def _materials(
                 body_status = "retained_text_unusable"
             else:
                 body_status = "exact_retained_text"
-                parsed = ReadCompanyOriginalFinancialValues(report, CompanyDocument(disclosure, text, True), compare_supplier=False)
+                document = CompanyDocument(disclosure, text, True)
+                parsed = ReadCompanyOriginalFinancialValues(report, document, compare_supplier=False)
                 if parsed is not None and not revision:
+                    confirmed = _confirmed_fields(report, document)
                     for (field, source_value), (_, issuer_value) in zip(CompanyFinancialSourceValues(report),
                         CompanyFinancialSourceValues(parsed), strict=True):
                         if issuer_value is None:
@@ -225,7 +251,7 @@ def _materials(
                             numeric_candidates.append(field)
                         else:
                             compared.append(field)
-                            if not math.isclose(source_value, issuer_value, rel_tol=1e-9, abs_tol=1e-9):
+                            if field not in confirmed:
                                 conflicting.append(field)
         known.append(
             _Material(

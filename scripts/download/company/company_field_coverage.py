@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo
@@ -22,7 +22,7 @@ from trader.download.domain.company_source_records import CompanyFinancialSource
 from trader.download.domain.company_sync import CompanySyncFamily, CompanySyncPhasePlan, CompanySyncRoundScope
 from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
 from trader.download.infra.company_facts_protocol import DATA_STATES, RISK_TYPES
-from trader.download.infra.company_financial_observations import ReadCompanyFinancialScoringObservations, ReadRoundLatestCompanyFinancialObservations
+from trader.download.infra.company_financial_observations import ReadCompanyFinancialScoringSelection, ReadRoundLatestCompanyFinancialObservations
 from trader.infra.serialization.sealing import PublishImmutableFile
 from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.settings.data_paths import DataPaths
@@ -66,6 +66,12 @@ _FINANCIAL = {
     "core_profit_growth_pct": "扣非净利润同比", "roe_pct": "净资产收益率（ROE）",
     "parent_net_profit": "归母净利润", "core_net_profit": "扣非净利润",
 }
+_LATEST_COLUMNS = {
+    "basic_eps": "eps", "book_value_per_share": "bps",
+    "revenue_growth_pct": "revenue_growth_pct", "net_profit_growth_pct": "profit_growth_pct",
+    "core_profit_growth_pct": "core_profit_growth_pct", "roe_pct": "roe_pct",
+    "parent_net_profit": "parent_profit", "core_net_profit": "core_profit",
+}
 _EVENTS = {
     "planned_pct": "计划减持比例", "start_date": "减持开始日期", "end_date": "减持结束日期",
     "completion_disclosed_at": "减持完成披露时间", "actual_pct": "回购或增持实际比例", "repurchase_purpose": "回购用途",
@@ -94,21 +100,12 @@ def _formal_metrics(connection: SQLiteConnection, population: set[str]) -> list[
     states = [tuple(row)[1:] for row in connection.run(
         "SELECT code,finance_state,pledge_state,unlock_state,announcement_state FROM company_facts") if row[0] in population]
     metrics = []
-    for index, label in enumerate(("完整财报", "质押比例", "未来解禁窗口", "近期公告风险窗口")):
+    for index, label in enumerate(("财报八项", "质押比例", "未来解禁窗口", "年度公告风险窗口")):
         counts = Counter(row[index] for row in states)
         complete = counts[DATA_STATES[CompanyDataState.COMPLETE]]
         metrics.append(CoverageMetric("正式完整核验", label, complete, "完成全部核验的股票。"))
-        if index in (2, 3):
-            metrics.append(CoverageMetric("正式至少部分覆盖", label, complete + counts[DATA_STATES[CompanyDataState.PARTIAL]],
-                "包含已取得部分证据和已完整核验的股票。"))
-    profits = [(parent, core) for code, parent, core in connection.run(
-        "SELECT code,parent_profit,core_profit FROM company_latest_financial") if code in population]
-    metrics.extend((
-        CoverageMetric("正式最新披露财报", "归母净利润", sum(parent is not None for parent, _ in profits),
-                       "亏损硬过滤可读取的最新财报字段。"),
-        CoverageMetric("正式最新披露财报", "扣非净利润", sum(core is not None for _, core in profits),
-                       "任一项已确认利润为负即可触发亏损条件。"),
-    ))
+        metrics.append(CoverageMetric("正式至少部分覆盖", label, complete + counts[DATA_STATES[CompanyDataState.PARTIAL]],
+            "包含已取得部分证据和已完整核验的股票。"))
     for label, table in (("已登记公告风险", "company_risk_event"), ("已登记回购、增持或合同", "company_positive_event"),
                          ("至少一笔已核解禁", "company_unlock"), ("有正式公告链接", "company_document_link")):
         present = sum(r[0] in population for r in connection.run(f"SELECT DISTINCT code FROM {table}"))
@@ -155,6 +152,13 @@ def ReadCompanyFieldReport(
                                               (scope.identity,)):
                 if code in stocks:
                     ratios[component].add(code)
+            start = scope.cutoff.date() - timedelta(days=365)
+            announcements = tuple(source.run(
+                """SELECT c.code, MAX(d.body_checked AND d.body_retained AND length(d.body_hash)=32)
+                   FROM disclosures d JOIN disclosure_codes c ON c.disclosure_id=d.id
+                   WHERE d.kind='announcement' AND d.published_at>=? AND d.published_at<=?
+                   GROUP BY c.code""", (start.isoformat(), scope.cutoff.isoformat()),
+            ))
         by_code = {item.financial.code: item for item in reports if item.financial.code in stocks}
         if len(by_code) != len(reports):
             raise ValueError("本轮逐股最新财报含重复股票或范围外记录")
@@ -174,24 +178,37 @@ def ReadCompanyFieldReport(
                     counts[key] += 1
             if absent:
                 missing.append((code, tuple(absent)))
-        metrics = [CoverageMetric("最新财务来源", label, counts[key], note) for key, label in _FINANCIAL.items()]
+        with SQLiteTransaction(formal):
+            identity = ReadCompanyPublicationIdentity(formal)
+            if identity is None:
+                raise ValueError("公司库尚无正式发布")
+            selection = ReadCompanyFinancialScoringSelection(formal, codes, observed_at, identity.extraction_hash)
+            formal_metrics = _formal_metrics(formal, stocks)
+            events = _events(formal, stocks)
+            columns = ReadCompanyColumnCoverage(formal, codes)
+        latest = {c.field: c.present for c in columns if c.table == "company_latest_financial" and c.present is not None}
+        metrics = []
+        for field, label in _FINANCIAL.items():
+            metrics.append(CoverageMetric("最新财务来源", label, counts[field], note))
+            metrics.append(CoverageMetric("正式最新披露财报", label, latest[_LATEST_COLUMNS[field]],
+                "正式最新财报中该项有值。与本轮来源的报告期可能不同，单项有值不代表八项齐备。"))
         metrics.extend((CoverageMetric("最新财务来源", "八项财务全部有值", len(codes) - len(missing), note),
                         CoverageMetric("最新财务来源", "报告期、披露日", len(by_code), note)))
         metrics.extend((
             CoverageMetric("结构化来源", "质押日期、比例", len(ratios["pledge"]), "显示为 0.00% 的来源比例也计为有值，舍入后仍可能有质押余额。"),
             CoverageMetric("结构化来源", "未来解禁日期、比例", len(ratios["unlock"]), "至少有一条有值观测，无记录时解禁状态仍待核。"),
+            CoverageMetric("公告来源", "至少一条公告目录", sum(code in stocks for code, _ in announcements),
+                           f"按披露时间从 {start} 至本轮截止统计，按股票去重。单条记录不能证明全窗已覆盖。"),
+            CoverageMetric("公告来源", "至少一份留存正文", sum(code in stocks and bool(retained) for code, retained in announcements),
+                           "同一披露窗口内，来源库标记正文已核、已留存且有正文摘要。这里未逐篇重读原件。"),
         ))
-        with SQLiteTransaction(formal):
-            identity = ReadCompanyPublicationIdentity(formal)
-            if identity is None:
-                raise ValueError("公司库尚无正式发布")
-            visible = ReadCompanyFinancialScoringObservations(formal, codes, observed_at, identity.extraction_hash)
-            matches = sum(x.observation.financial.code in by_code and
-                by_code[x.observation.financial.code].record_hash == x.observation.record_hash for x in visible)
-            metrics.append(CoverageMetric("D25正式读取", "与本轮最新来源报告一致", matches, "以报表检查时刻读取，逐股核对来源记录摘要。"))
-            metrics.extend(_formal_metrics(formal, stocks))
-            events = _events(formal, stocks)
-            columns = ReadCompanyColumnCoverage(formal, codes)
+        matches = sum(x.observation.financial.code in by_code and
+            by_code[x.observation.financial.code].record_hash == x.observation.record_hash for x in selection.readable)
+        metrics.append(CoverageMetric("D25正式读取", "与本轮最新来源报告一致", matches, "以报表检查时刻读取，逐股核对来源记录摘要。"))
+        conflicts = {code for code, _ in selection.conflicting_records}
+        metrics.append(CoverageMetric("D25财报冲突", "最新可见报告期有多份有效记录", len(conflicts),
+            "按股票去重。冲突股票不提供该期评分观测，无冲突也可能缺少可用报告。"))
+        metrics.extend(formal_metrics)
         if versions != tuple(c.run("PRAGMA data_version").require_one()[0] for c in connections):
             raise ValueError("读取期间公司库发生提交，请重新运行以生成同一快照的统计")
     return CompanyFieldReport(round_id, scope.cutoff, observed_at, identity.content_hash.hex(), len(codes),
