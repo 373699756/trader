@@ -5,10 +5,12 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
 
+from scripts.training.models import d25_tree_comparison as comparison
 from scripts.training.models.d25_tree_comparison import _Day, _Fold, _fold, _metrics
 from scripts.training.samples.d25_tree_windows import TreeDatePlans, _verify_overlap
 from trader.infra.sqlite_codec import EncodeDate
@@ -62,6 +64,46 @@ def test_fixed_seats_keep_stable_ties_board_limit_and_unsettled_rows() -> None:
     assert partial.daily_hits[0] is None
     probabilities[6] = np.nan
     assert _metrics(fold, probabilities).vacant == 1
+
+
+def test_recency_pair_excludes_unsettled_or_vacant_days_on_either_side() -> None:
+    metrics = _metrics(_fixture(), np.tile(np.array([0.5] * 7 + [np.nan]), 20))
+    control = replace(metrics, daily_hits=(None, 4, 0, 3, 5))
+    recent = replace(metrics, daily_hits=(6, None, 2, 3, 4))
+    assert comparison._paired_days(control, recent) == {
+        "settled_days": 3, "excluded_days": 2, "control_hits": 8, "recent_hits": 9,
+        "recent_wins": 1, "ties": 1, "recent_losses": 1,
+    }
+
+
+@pytest.mark.parametrize("industry_recency", [False, True])
+def test_recency_pair_does_not_change_default_comparison(
+    monkeypatch: pytest.MonkeyPatch, industry_recency: bool,
+) -> None:
+    scores = Mock(return_value=np.tile(np.array([0.9, 0.1, 0.3, 0.2, 0.7, 0.1, 0.8, np.nan]), 40))
+    monkeypatch.setattr(comparison, "D25TreeScores", scores)
+    result = comparison._compare(TreeDatePlans(_calendar())[0], _fixture(), lambda: None, industry_recency=industry_recency)
+    algorithms = tuple(call.args[0] for call in scores.call_args_list)
+    if industry_recency:
+        assert algorithms == ("lightgbm", "lightgbm_recent")
+        assert result["full"] == result["common"]
+        assert "paired_days" in result
+    else:
+        assert algorithms == ("lightgbm_market", "lightgbm", "lightgbm_recent_market", "catboost_market")
+        assert "paired_days" not in result
+
+
+@pytest.mark.parametrize("start", [0, 160])
+def test_recency_pair_rejects_different_rows_even_for_equal_coverage_counts(
+    monkeypatch: pytest.MonkeyPatch, start: int,
+) -> None:
+    control = np.tile(np.array([0.9, 0.1, 0.3, 0.2, 0.7, 0.1, 0.8, np.nan]), 40)
+    recent = control.copy()
+    control[start] = np.nan
+    recent[start + 1] = np.nan
+    monkeypatch.setattr(comparison, "D25TreeScores", Mock(side_effect=[control, recent]))
+    with pytest.raises(ValueError, match="tree_comparison_industry_coverage_changed"):
+        comparison._compare(TreeDatePlans(_calendar())[0], _fixture(), lambda: None, industry_recency=True)
 
 
 def test_overlap_requires_complete_row_equality(tmp_path: Path) -> None:
