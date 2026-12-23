@@ -409,7 +409,15 @@ T03/T05 提速证据不足。[既有分段记录](g_施工进度.md#45-codexc后
 
 **哪些待结算席位已有足够日线？** 22 日发布的 History 截至 21 日。14 日 D25 的四个退出日为 16、17、18、21 日，18 日 Tomorrow 的退出日为 21 日。两组共 48 席均能在副本完成结算。21 日 Tomorrow 缺 22 日日线，17 日 D25 到 24 日才满四期。
 
-**为什么 17 日仍有待核？** 四档 Tomorrow 7 席、D25 6 席共 11 只股票的腾讯报价与同日未复权收盘差 0.01 至 0.03 元。来源时间在 15:00:00 的有 3 席，15:00:01 的有 10 席。次日日线有 2 席昨收支持日线值，其余 11 席无昨收。现有证据不足以裁定冲突来源，保留原冻结及待核，不用收盘参考覆盖正式结果。
+#### 12 月 17 日冻结价差复核
+
+**哪一侧与交易所收盘价一致？** 12 月 23 日只读复核，11 股的本地未复权收盘价均与交易所一致。四份冻结副本和原库摘要逐一相同。17 日八榜均为 `close_fallback`，观察时刻为 15:00:20.839 至 15:00:22.233。48 席中 35 席相符，Tomorrow 7 席和 D25 6 席不符。冻结价高于收盘的有 7 席，低于收盘的有 6 席，绝对价差为 0.01、0.02、0.03 元的分别有 6、4、3 席。
+
+截至 22 日的发布 `b4afd8fb0551` 中，17 日日线有 10 股来自腾讯、1 股来自 BaoStock。逐股按代码和交易日核对[深交所日线](https://www.szse.cn/api/market/ssjjhq/getHistoryData?cycleType=32&marketId=1&code=002648) 9 股、[上交所日线](https://yunhq.sse.com.cn:32042/v1/sh1/dayk/601225?select=date,open,high,low,close,volume,amount&begin=-10&end=-1) 2 股，开盘价、最高价、最低价、收盘价和成交量均与本地一致。[英为财情历史收盘价](https://cn.investing.com/equities/shaanxi-coal-historical-data)也逐股相符。当日原价与前复权收盘相同，次日仅 2 席有昨收可佐证。
+
+**冻结价对应哪个时点？** 13 席冻结价均与[腾讯分时](https://web.ifzq.gtimg.cn/appstock/app/day/query?code=sz002648)的 14:58、14:59 价格一致。11 股在 15:00 的分时价都与交易所收盘价一致，累计成交量、成交额均比 14:59 增加。冻结报价的来源时间为 15:00:00 的有 3 席，15:00:01 的有 10 席。13 席冻结时记录的成交额也都低于全天成交额。仅凭来源时间达到 15:00，无法确认报价已反映最终收盘价。[冻结记录](../src/trader/recommendation/domain/publication/freeze_identity.py#L48)未留逐次原始响应及接收时刻，无法进一步区分供应商更新与本地缓存的影响。以上链接为查询示例，接口窗口会滚动。11 股公开行情摘录和逐股链接暂存于 `/tmp/trader-281-price.rh5PbpQ0/public-prices.tsv`，SHA-256 前缀 `2e776ceca38e`。
+
+**能否补算这 13 席？** 不能。以 17、18 日两天的已发布行情逐席调用[历史涨幅计算](../src/trader/recommendation/domain/market/frozen_performance.py#L39)，13 席均返回 `anchor_mismatch`，涨幅为空。保留原冻结，[Tomorrow](../src/trader/recommendation/application/tomorrow_outcome_settlement.py#L50) 和 [D25](../src/trader/recommendation/application/d25_outcome_settlement.py#L53) 仍要求原冻结价与当日未复权收盘相等。
 
 ## 26. 全工程复核与四档启动（2026-12-12）
 
