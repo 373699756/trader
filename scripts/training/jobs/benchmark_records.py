@@ -10,13 +10,12 @@ from pathlib import Path
 
 from scripts.core.contracts import DiagnosticResult
 from scripts.training.jobs.training_performance import (
+    IsComputationEvidenceValid,
     SummarizeTrainingBenchmark,
     TrainingModelEvidence,
     TrainingReuseFailures,
     TrainingSampleReuseFailures,
-    ValidD25RatioEvidence,
 )
-from scripts.training.resources.execution_selection import COMPUTATION_CANDIDATES
 from trader.infra.atomic_files.json import SyncDirectory
 from trader.infra.serialization.sealing import PublishImmutable
 
@@ -389,7 +388,6 @@ def _resources(value: object) -> dict[str, object]:
 
 def _policy(value: object, name: str) -> dict[str, object]:
     fields = _mapping(value, "training_benchmark_policy_missing:" + name)
-    projected: dict[str, object] = {}
     if name == "execution_candidate":
         if (fields.get("execution") not in ("baseline", "resources", "selected")
                 or fields.get("cpu") not in ("baseline", "two_plus_one", "three_single")
@@ -411,15 +409,11 @@ def _policy(value: object, name: str) -> dict[str, object]:
             _hash(fields.get("candidate_source_hash"))
             if "options" not in fields:
                 raise ValueError("training_benchmark_policy_options_invalid")
-    elif name == "computation_candidate":
-        if fields.get("name") not in COMPUTATION_CANDIDATES:
-            raise ValueError("training_benchmark_policy_invalid")
-        if not ValidD25RatioEvidence(fields):
-            raise ValueError("training_benchmark_d25_ratio_evidence_invalid")
-        if fields.get("name") == "d25_ratio":
-            projected["d25_label_calls"] = fields["d25_label_calls"]
+    elif name == "computation_candidate" and not IsComputationEvidenceValid(fields):
+        raise ValueError("training_benchmark_policy_invalid")
     elif name == "scheduling_candidate" and fields.get("name") not in ("baseline", "fixed", "long_task_first", "borrowing"):
         raise ValueError("training_benchmark_policy_invalid")
+    projected: dict[str, object] = {}
     for key in ("name", "execution", "cpu", "fanout", "candidate_source_hash"):
         if key in fields:
             projected[key] = _hash(fields[key]) if key == "candidate_source_hash" else _text(fields[key], "training_benchmark_policy_invalid")

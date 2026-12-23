@@ -11,10 +11,10 @@ from dataclasses import replace
 from statistics import median
 from typing import TypedDict
 
-from scripts.core.contracts import DiagnosticCommand
+from scripts.core.contracts import DiagnosticCommand, DiagnosticResult
 from scripts.training.options import TrainingOptions
 from scripts.training.output_paths import RequireIndependentOutput
-from scripts.core.contracts import DiagnosticResult
+from scripts.training.resources.execution_selection import COMPUTATION_CANDIDATES
 
 
 SAMPLE_PREPARATION_CONTROLLED_CAUSE = "training_sample_probe_controlled_fit_failure"
@@ -708,12 +708,15 @@ def _valid_digest(digest: object) -> bool:
     )
 
 
-def ValidD25RatioEvidence(candidate: Mapping[str, object]) -> bool:
-    """Keep label calls exclusive to an exercised, identifiable D25 experiment."""
-    if candidate.get("name") != "d25_ratio":
-        return "d25_label_calls" not in candidate
-    calls = candidate.get("d25_label_calls")
-    return type(calls) is int and calls > 0 and _valid_digest(candidate.get("candidate_source_hash"))
+def IsComputationEvidenceValid(candidate: Mapping[str, object]) -> bool:
+    """A baseline must not carry counters from a computation experiment."""
+    name = candidate.get("name")
+    if name not in COMPUTATION_CANDIDATES:
+        return False
+    allowed = {"name", "production_enabled", "performance_evidence"}
+    if name != "baseline":
+        allowed.update(("indexed_anchor_calls", "schema_requests", "schema_computations", "schema_cache_capacity"))
+    return candidate.keys() <= allowed
 
 
 def _summarize_checkouts(results: Sequence[DiagnosticResult]) -> dict[str, object]:
@@ -721,8 +724,6 @@ def _summarize_checkouts(results: Sequence[DiagnosticResult]) -> dict[str, objec
     fingerprints = []
     profiles = []
     configuration_hashes = []
-    implementation_hashes = []
-    computation_names = []
     modes = ("baseline_before", "candidate", "baseline_after")
     for mode in modes:
         selected = tuple(result for result in results if result.name.startswith("training_alignment:" + mode + ":"))
@@ -732,10 +733,7 @@ def _summarize_checkouts(results: Sequence[DiagnosticResult]) -> dict[str, objec
             summary = {}
             complete = False
         computation = summary.get("computation_candidate")
-        computation_names.append(computation.get("name") if isinstance(computation, Mapping) else None)
-        implementation_hashes.append(summary.get("training_implementation_sha256"))
-        if isinstance(computation, Mapping):
-            complete = complete and ValidD25RatioEvidence(computation)
+        complete = complete and isinstance(computation, Mapping) and IsComputationEvidenceValid(computation)
         initial, repeat = summary.get("initial"), summary.get("repeat")
         configuration_hash = summary.get("training_configuration_sha256")
         configuration_hashes.append(configuration_hash)
@@ -793,12 +791,6 @@ def _summarize_checkouts(results: Sequence[DiagnosticResult]) -> dict[str, objec
         and profiles[0] == profiles[1] == profiles[2]
         and configuration_hashes[0] == configuration_hashes[1] == configuration_hashes[2]
     )
-    if "d25_ratio" in computation_names:
-        comparable = (
-            comparable and computation_names == ["baseline", "d25_ratio", "baseline"]
-            and _valid_digest(implementation_hashes[0])
-            and implementation_hashes[0] == implementation_hashes[1] == implementation_hashes[2]
-        )
     ratios = {}
     for scenario in ("initial_seconds", "sample_reuse_seconds", "repeat_seconds"):
         old, current, old_after = (_seconds(item[scenario]) for item in rounds)

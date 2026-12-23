@@ -1,7 +1,9 @@
 import json
-from contextlib import closing
+import weakref
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from math import inf, nextafter
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -76,6 +78,8 @@ def test_partial_logistic_prediction_keeps_finite_peers_and_strict_assessment() 
 def test_d25_exact_binary_label_requires_four_prices() -> None:
     prices = (100, 101, 101, 102)
     assert D25HitLabel(_TARGET, 100, prices) == 1
+    assert D25HitLabel(_TARGET, 100, (*prices[:3], nextafter(102, -inf))) == 0
+    assert D25HitLabel(_TARGET, 100, (*prices[:3], nextafter(102, inf))) == 1
     assert D25HitLabel(_TARGET, 100, (100, 101, 101, 101.999999)) == 0
     assert D25HitLabel(_OTHER, 100, prices) == 0
     assert D25HitLabel(_TARGET, 100, (100, 101, None, 102)) is None
@@ -317,6 +321,52 @@ def test_v3_ranker_groups_complete_days_across_industries_and_sql_batches(tmp_pa
         ):
             pytest.fail("sealed data was opened")
         assert not tuple(tmp_path.glob("sample-fit-*"))
+
+
+@pytest.mark.parametrize("single_class", (False, True))
+def test_d25_releases_industry_arrays_before_allocating_the_next_matrix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, single_class: bool,
+) -> None:
+    from trader.training.infra import sample_index
+
+    contract = StandardD25Profile("v2").heads[0]
+    split = BuildProductionDiagnosticDatePlan(
+        _CALENDAR, source_cutoff=_CALENDAR[-1], fit_sessions=10, early_stopping_sessions=0, history_sessions=61,
+    )
+    parameters = LightGBMFittingParameters(10, 0.1, 3, 7, 2, 8, None, 63, 16, 7)
+    request = D25EventFitRequest("v2", contract, split, parameters, 1, BindDiagnosticRun("v2", _BINDING))
+    allocate = sample_index._empty_matrix
+    arrays: list[weakref.ReferenceType[np.ndarray]] = []
+
+    def observed(
+        rows: int, width: int, name: str, directory: Path | None, resources: ExitStack,
+    ) -> sample_index.TrainingSampleMatrix:
+        assert all(ref() is None for ref in arrays)
+        matrix = allocate(rows, width, name, directory, resources)
+        arrays.extend((weakref.ref(matrix.features), weakref.ref(matrix.labels)))
+        return matrix
+
+    monkeypatch.setattr(sample_index, "_empty_matrix", observed)
+    with SQLiteTrainingSampleIndex(
+        tmp_path / "samples.sqlite3", contract.feature_manifest.names,
+        sqlite_policy=SQLitePolicyFixture(), sample_settings=TrainingSampleSettingsFixture(matrix_memory_bytes=1024**2),
+    ) as samples:
+        samples.add_final(
+            TrainingSample(
+                str(600000 + offset + i), day, "main", industry, 1e7, (float(i % 2),) * len(contract.feature_positions),
+                0 if single_class else (1 - i % 2 if day in split.calibration_dates else i % 2),
+            )
+            for day in (*split.fitting_dates, *split.calibration_dates, *split.validation_dates)
+            for industry, offset in (("first", 0), ("second", 100))
+            for i in range(16)
+        )
+        samples.prepare_for_model_fitting(split)
+        if single_class:
+            with pytest.raises(ValueError, match="d25_probability_industry_labels_insufficient"):
+                FitD25Probability(samples, request, lambda: None)
+        else:
+            assert len(FitD25Probability(samples, request, lambda: None).industry_models) == 2
+    assert len(arrays) == 4 and all(ref() is None for ref in arrays)
 
 
 @pytest.mark.parametrize(("profile_id", "single_class"), (("v2", False), ("v3", False), ("v5", False), ("v3", True)))

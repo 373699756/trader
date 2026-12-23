@@ -8,7 +8,7 @@ ExecutionCandidate = Literal[
 CpuCandidate = Literal["baseline", "two_plus_one", "three_single"]
 ExecutionComponent = Literal["resources"]
 FanoutCandidate = Literal["baseline", "batch_double", "queue_double"]
-ComputationCandidate = Literal["baseline", "indexed_anchors", "schema_cache", "combined", "d25_ratio"]
+ComputationCandidate = Literal["baseline", "indexed_anchors", "schema_cache", "combined"]
 COMPUTATION_CANDIDATES: tuple[ComputationCandidate, ...] = get_args(ComputationCandidate)
 
 

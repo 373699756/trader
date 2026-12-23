@@ -30,9 +30,10 @@ def FitD25Tcn(
     training: TrainingSampleMatrix, parameters: TcnFittingParameters, threads: int, check: Callable[[], None],
     *, report: Callable[[int, int, int], None] | None = None,
 ) -> tuple[D25TcnModel, Callable[[np.ndarray], np.ndarray]]:
+    """Consume this industry's private training features, leaving labels intact."""
     if parameters.epochs != 10:
         raise ValueError("d25_probability_v5_requires_10_epochs")
-    fitted = FitBinaryTcn(training, parameters, threads, check, report=report)
+    fitted = FitBinaryTcn(training, parameters, threads, check, report=report, consume_features=True)
     return (
         D25TcnModel(tuple(fitted.means), tuple(fitted.scales), parameters.dropout,
                     fitted.network.tensors(), parameters.architecture), fitted.logits,

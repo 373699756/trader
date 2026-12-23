@@ -254,28 +254,11 @@ def test_invalid_selected_components_cannot_seal_identity(tmp_path: Path, compon
     assert not (tmp_path / "identity.json").exists()
 
 
-@pytest.mark.parametrize("calls,digest", [(0, "b" * 64), (True, "b" * 64), (4, None), (4, "b" * 64)])
-def test_d25_ratio_review_requires_calls_and_candidate_identity(
-    tmp_path: Path, calls: int, digest: str | None,
-) -> None:
-    payload = _payload()
-    policy = RequireBenchmarkMapping(RequireBenchmarkMapping(payload["summary"])["computation_candidate"])
-    policy.update(name="d25_ratio", d25_label_calls=calls, candidate_source_hash=digest)
-    _record, reviewed = _review(tmp_path, payload)
-    if calls != 4 or digest is None:
-        assert reviewed["status"] == "failed"
-        assert not (tmp_path / "identity.json").exists()
-        return
-    assert reviewed["status"] == "verified"
-    policies = RequireBenchmarkMapping(RequireBenchmarkMapping(reviewed["details"])["policies"])
-    projected = RequireBenchmarkMapping(policies["computation_candidate"])
-    assert projected["d25_label_calls"] == calls and projected["candidate_source_hash"] == digest
-
-
-def test_baseline_cannot_hide_d25_label_calls(tmp_path: Path) -> None:
+@pytest.mark.parametrize("field", ("indexed_anchor_calls", "unexpected_calls"))
+def test_baseline_cannot_hide_computation_counters(tmp_path: Path, field: str) -> None:
     payload = _payload(mode="baseline_before")
     policy = RequireBenchmarkMapping(RequireBenchmarkMapping(payload["summary"])["computation_candidate"])
-    policy.update(d25_label_calls=4, candidate_source_hash="b" * 64)
+    policy[field] = 4
     _record, reviewed = _review(tmp_path, payload)
     assert reviewed["status"] == "failed"
     assert not (tmp_path / "identity.json").exists()

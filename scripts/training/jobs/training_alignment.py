@@ -189,8 +189,6 @@ def _probe(
     files_unchanged = not published_history_read_only or source_files == PublishedInputSignature(history)
     released = scheduling_report.get("pending_requests", 0) == scheduling_report.get("reserved_threads", 0) == 0
     complete = bool(initial["complete"] and repeat is not None and repeat["complete"] and unchanged and files_unchanged and released)
-    if computation_candidate == "d25_ratio" and (computation is None or not computation.d25_label_calls):
-        complete = False
     equal = repeat is not None and initial["numeric_fingerprints"] == repeat["numeric_fingerprints"]
     reuse_failures = TrainingReuseFailures(initial, repeat, profiles)
     return {

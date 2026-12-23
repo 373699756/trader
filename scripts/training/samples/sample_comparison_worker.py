@@ -66,8 +66,6 @@ def _measure_feature_construction(
             profile_functions=profile_functions,
             include_tomorrow_v5=include_tomorrow_v5,
         )
-        if computation_candidate == "d25_ratio" and not counts.d25_label_calls:
-            raise ValueError("d25_ratio_candidate_unused")
         report["computation_candidate"] = ProjectComputationCandidate(counts)
     return report
 

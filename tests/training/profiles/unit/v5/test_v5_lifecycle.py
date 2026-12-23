@@ -4,6 +4,7 @@ from tests.helpers.training.training_resources import TrainingSampleSettingsFixt
 
 import hashlib
 import json
+import mmap
 import time
 from contextlib import contextmanager
 from datetime import date, timedelta
@@ -18,8 +19,99 @@ from tests.helpers.training.configuration import TcnFittingParametersFixture
 from trader.training.domain.training_dates import BuildTrainingDateSplit
 from scripts.training.samples.v5_samples import V5_SAMPLE_LAYOUT
 from trader.training.infra.d25.v5.contracts import V5_D25_HEAD
+from trader.training.infra.d25.v5.probability import FitD25Tcn
 from trader.training.infra.sample_cache import TrainingSampleCache
-from trader.training.infra.sample_index import TrainingSample
+from trader.training.infra.sample_index import TrainingSample, TrainingSampleMatrix
+from trader.training.infra.tcn.binary_fitting import FitBinaryTcn
+
+
+def _training_matrix():
+    rng = np.random.default_rng(344)
+    features = rng.normal(size=(9, len(V5_D25_HEAD.feature_manifest.names)))
+    return TrainingSampleMatrix(features, (np.arange(9) % 2).astype(np.float64))
+
+
+@pytest.mark.slow_training
+@pytest.mark.skipif(find_spec("torch") is None, reason="V5 requires the optional CPU tensor dependency")
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_d25_v5_reuses_exact_batches_without_changing_weights(monkeypatch, dtype):
+    from trader.training.infra.tcn.network import PreserveTcnRuntime, TcnNetwork
+
+    parameters = TcnFittingParametersFixture(batch_size=4, compute_threads=1, compute_dtype=dtype)
+    source = _training_matrix()
+    private = TrainingSampleMatrix(source.features.copy(), source.labels.copy())
+    batches = []
+    reused = []
+    forward = TcnNetwork.forward
+
+    def record(network, values):
+        if network.training:
+            batch = values.detach().numpy()
+            batches.append((len(batch), batch.tobytes()))
+            reused.append(np.shares_memory(batch, private.features))
+        return forward(network, values)
+
+    monkeypatch.setattr(TcnNetwork, "forward", record)
+    with PreserveTcnRuntime():
+        baseline = FitBinaryTcn(source, parameters, 1, lambda: None)
+        assert source.features.tobytes() == private.features.tobytes()
+        assert source.labels.tobytes() == private.labels.tobytes()
+        expected = batches.copy()
+        batches.clear()
+        reused.clear()
+        model, logits = FitD25Tcn(private, parameters, 1, lambda: None)
+        assert [rows for rows, _ in batches] == [4, 4, 1] * 10
+        assert batches == expected and all(reused[3:])
+        assert source.labels.tobytes() == private.labels.tobytes()
+        assert model.tensors == baseline.network.tensors()
+        assert model.means == tuple(baseline.means) and model.scales == tuple(baseline.scales)
+        assert logits(source.features).tobytes() == baseline.logits(source.features).tobytes()
+
+
+@pytest.mark.slow_training
+@pytest.mark.skipif(find_spec("torch") is None, reason="V5 requires the optional CPU tensor dependency")
+def test_d25_v5_checks_cancellation_on_reused_batches():
+    from trader.training.infra.tcn.network import PreserveTcnRuntime
+
+    parameters = TcnFittingParametersFixture(batch_size=4, compute_threads=1)
+    progress = []
+
+    def check():
+        if progress and progress[-1] == (2, 1, 3):
+            raise InterruptedError("cancel_after_first_reused_batch")
+
+    with PreserveTcnRuntime(), pytest.raises(InterruptedError, match="cancel_after_first_reused_batch"):
+        FitD25Tcn(_training_matrix(), parameters, 1, check, report=lambda *item: progress.append(item))
+    assert progress[-1] == (2, 1, 3)
+
+
+@pytest.mark.slow_training
+@pytest.mark.skipif(find_spec("torch") is None, reason="V5 requires the optional CPU tensor dependency")
+def test_d25_v5_rejects_overlapping_labels_and_borrowed_features():
+    features = _training_matrix().features
+    before = features.tobytes()
+    with pytest.raises(ValueError, match="binary_probability_tcn_invalid_feature_workspace"):
+        FitD25Tcn(TrainingSampleMatrix(features, features[:, 0]), TcnFittingParametersFixture(), 1, lambda: None)
+    with pytest.raises(ValueError, match="binary_probability_tcn_invalid_feature_workspace"):
+        FitD25Tcn(TrainingSampleMatrix(features[:-1], np.zeros(8)), TcnFittingParametersFixture(), 1, lambda: None)
+    assert features.tobytes() == before
+
+
+@pytest.mark.slow_training
+@pytest.mark.skipif(find_spec("torch") is None, reason="V5 requires the optional CPU tensor dependency")
+def test_d25_v5_releases_mapped_features_before_predicting():
+    from trader.training.infra.tcn.network import PreserveTcnRuntime
+
+    source = _training_matrix()
+    parameters = TcnFittingParametersFixture(batch_size=4, compute_threads=1)
+    with PreserveTcnRuntime():
+        with mmap.mmap(-1, source.features.nbytes) as buffer:
+            mapped = np.ndarray(source.features.shape, dtype=np.float64, buffer=buffer)
+            mapped[:] = source.features
+            model, logits = FitD25Tcn(TrainingSampleMatrix(mapped, source.labels), parameters, 1, lambda: None)
+        baseline = FitBinaryTcn(source, parameters, 1, lambda: None)
+        assert model.tensors == baseline.network.tensors()
+        assert logits(source.features).tobytes() == baseline.logits(source.features).tobytes()
 
 
 def _source(root, fit_dates=61):

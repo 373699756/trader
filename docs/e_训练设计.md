@@ -152,6 +152,8 @@ D25的样本库采用以下布局。V2/V3/V5在 `data/train/samples/<profile>/` 
 
 D25 V1 的十因子及 V5 的 60×6 历史序列见 c 第7章。物理字段、列顺序和消费者见第3.4–3.6节。Tomorrow 信号日列见第2章。
 
+V2/V3/V5 保持样本明细的输入顺序。每批按交易日和行业汇总总行数与非空标签数，按键排序后一次批量累加到 `sample_statistics`。标签 0 计入非空行数，整组无标签时只写总行数。
+
 ### 3.3 日期与标签
 
 2000 日是整体历史目标，251/61 日是特征回看，V1/V2/V3/V5 的有效拟合窗口分别为 500/750/500/120 日。原研究切分的 200 日终端留出只适用于相应研究。新股不要求上市前有数据，不统一要求每股拥有全部历史。
@@ -159,6 +161,8 @@ D25 V1 的十因子及 V5 的 60×6 历史序列见 c 第7章。物理字段、�
 同一市场日历定位标签。已发布资料中的确认停牌、推定停牌、个股缺行和整市场缺日分别处理；可按合同用此前同源收盘作估值时保留estimated标志，量额为0不等于随意填缺失为0。异常单侧价格不能补造，不能向后借值；原始库事实不改写。
 
 停牌日不生成新的信号样本。Tomorrow 的目标日确认停牌计为未命中，推定停牌或缺行情保留待定，待定行从拟合和校准的标签分母剔除。D25 对齐保留同日原始收盘凭据和前复权重建标记，固定按D+2至D+5四个市场日期计算。确认停牌的期限须具备同日来源的有效raw收盘和qfq估值，且qfq未重建，才进入达标标签。前收估值可参与历史特征，任一达标期限缺证时该标签保持空值。
+
+D25 训练与结算共用[精确判定](../src/trader/recommendation/domain/outcomes/prediction_target.py)。四个收盘价按十进制原值通分，以整数交叉相乘比较收益和基点阈值，恰好达到阈值计命中。需要实际收益时才把同一分子和正分母转换为分数。缺价、非正价格和非有限价格仍为待定。
 
 训练准入按每个策略的全局有效日期核验拟合、适用的早停、校准和验证分区。缺日不得静默缩短分区，也不要求每个证券或每个行业都拥有全部日期。上市前无数据、个别股票某期限缺标签分别按原合同处理，缺 T+1 不自动删除有效 D25。
 
@@ -551,6 +555,8 @@ D25 V2/V3/V5到期判断与真实拟合共用`BuildTrainingContractHash`，组�
 
 各档独立持有模型、样本和决策身份。V1 按当前配置分 4,096 行批读，V2/V3/V5 使用样本统计小表，V5 读取重叠序列块。缓存命中、数值一致性及退出释放须按实际消费者验证。完整负载性能沿第9章取证。
 
+D25 分行业拟合时，每个行业独占一份训练矩阵。拟合结束或因标签单一而跳过后，先释放矩阵再处理下一行业。V5 先在完整拟合段估计均值和尺度，首轮逐批标准化并转换为网络精度，将结果写回已读取的私有矩阵区域。后九轮直接读取相同批次，无需另分配整份矩阵。标签、校准和验证输入保持原值。每批仍检查取消，轮次、样本顺序、尾批和 CPU 线程预算不变。Tomorrow V5 的共享输入保持只读。
+
 每个档位、策略分别生成 `model.json` 和 `metadata.json`。`PublishD25Probability` 先编码和完整解码本次候选，核对目标、特征、模型、校准及验证凭据，再交给 `PublishStrategyModelFiles` 持锁切换当前策略目录。拟合、校准或写入失败不发布部分工件，同档另一策略和上一份有效工件按原身份保留。
 
 D25 训练按当前已发布历史、行业和配置重建本档 `D25ProbabilityBinding`。`ReadD25ProbabilityReceipt` 要求实际模型完整且输入绑定匹配。配置、目标、训练实现、样本口径或语义输入变化时重新拟合。行业分组未变而发布凭据刷新时，沿用原工件和训练完成时间。
@@ -635,11 +641,11 @@ Tomorrow 在锁内直接解码备份文件，沿用启动加载的模型、校�
 
 ### 7.4 公共计算与校验的隔离候选
 
-P52/P55的候选由既有`sample_comparison_worker --construct-features`或完整作业`training_alignment`注册worker显式选择，生产训练不导入`computation_candidates.py`。`--computation-candidate`为`baseline/indexed_anchors/schema_cache/combined/d25_ratio`，缺省baseline；样本worker离开特征构建模式、完整worker处于inputs-only模式均不能启用候选。C后台从同一冻结checkout、配置和输入在当前PC运行，数值摘要一致后再比较整作业成本；两台PC进度分别保留，不能把单轮报告或fixture当性能通过。
+P52/P55的候选由既有`sample_comparison_worker --construct-features`或完整作业`training_alignment`注册worker显式选择，生产训练不导入`computation_candidates.py`。`--computation-candidate`为`baseline/indexed_anchors/schema_cache/combined`，缺省baseline；样本worker离开特征构建模式、完整worker处于inputs-only模式均不能启用候选。C后台从同一冻结checkout、配置和输入在当前PC运行，数值摘要一致后再比较整作业成本；两台PC进度分别保留，不能把单轮报告或fixture当性能通过。
 
 - indexed_anchors在同一次纯计算中构造一次只读lag索引，再调用现有`CalculateProfileQfqAlpha`，不重写公式，也不跨股票、日期、总体或档位复用原始特征。V1独立完成日输入不切换，V2不同窗口及V3/V5不同总体不会被合并。
 - schema_cache最多保留64个完全相同的不可变列序/序列布局校验摘要；实际摘要仍由`SampleFeatureHash`首次校验/计算。列序、布局值与标量类型均区分，异常不缓存。库内schema、feature/split身份、样本形状/值、标签成熟和防泄漏检查全部保留，不把“曾校验”当作跳过逐行或外部内容审计的资格。
-- `combined` 只组合上面两项。`d25_ratio` 单独替换隔离进程中的 D25 训练标签判定。沿用原价格转换和缺价规则，把四个收盘价通分后用整数交叉相乘比较达标阈值，恰好达标计命中。Tomorrow、结算和生产训练沿用原实现。报告记录 `d25_label_calls` 与候选源码摘要，完整作业未调用该判定时不能通过。
+- `combined` 只组合上面两项。D25 精确标签由共用的目标判定函数计算。比较其耗时时，分别指定改动前后的冻结源码，沿用同一配置和输入。
 - 候选只允许在隔离worker主线程安装；完整作业的四档线程沿原执行器运行并在退出候选作用域前收尾，计数加锁，LRU允许并发首次计算同一键。样本构建/拟合过程中可按原语义失败或取消，退出时恢复本次替换的调用绑定并清空本轮缓存。报告按候选投影调用计数，production_enabled及performance_evidence均为false；计数锁与钩子开销包含在候选耗时内，完整对照另行裁决。
 
 使用既有统一入口的内部worker参数，在外部输出目录运行：`python3 -m scripts.tools --internal-worker scripts.training.samples.sample_comparison_worker -- --checkout <冻结版本> --root <全新仓库外目录> --size 64 --sessions 2000 --medium ssd --construct-features --computation-candidate combined --runtime-config <对应PC配置>`。`--medium`必须明确选择本轮hdd/ssd，并透传给样本资源配置；上层采用探测后的介质，不能仍硬编码另一机器段。baseline及各单候选分别运行，不能只测组合后将收益归给某一项；该fixture最大128代码，不替代真实完整负载。

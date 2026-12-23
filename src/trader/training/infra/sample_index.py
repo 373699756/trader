@@ -10,7 +10,6 @@ from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import date
-from itertools import groupby
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import cast
@@ -171,15 +170,18 @@ class SQLiteTrainingSampleIndex:
             f"INSERT INTO samples VALUES ({placeholders})",  # noqa: S608
             (self._encode(sample) for sample in values),
         )
-        for (day, industry), group in groupby(
-            sorted(values, key=lambda item: (item.trade_date, item.industry)),
-            key=lambda item: (item.trade_date, item.industry),
-        ):
-            population = tuple(group)
-            statistics = [(EncodeDate(day), industry, "rows", len(population))]
-            hits = tuple(item.d25_hit for item in population if item.d25_hit is not None)
-            if hits:
-                statistics.append((EncodeDate(day), industry, D25_HIT_COLUMN, len(hits)))
+        counts: dict[tuple[date, str], tuple[int, int]] = {}
+        for sample in values:
+            key = sample.trade_date, sample.industry
+            rows, labelled = counts.get(key, (0, 0))
+            counts[key] = rows + 1, labelled + (sample.d25_hit is not None)
+        statistics: list[tuple[int, str, str, int]] = []
+        for (day, industry), (rows, labelled) in sorted(counts.items()):
+            encoded_day = EncodeDate(day)
+            statistics.append((encoded_day, industry, "rows", rows))
+            if labelled:
+                statistics.append((encoded_day, industry, D25_HIT_COLUMN, labelled))
+        if statistics:
             self._connection.run_many(
                 "INSERT INTO sample_statistics VALUES (?, ?, ?, ?) "
                 "ON CONFLICT(trade_date,industry,target) DO UPDATE SET "

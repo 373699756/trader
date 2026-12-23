@@ -188,6 +188,7 @@ def _checkout_results():
                         "repeat": repeat,
                         "source_identity_unchanged": True,
                         "training_configuration_sha256": "d" * 64,
+                        "computation_candidate": {"name": "baseline", "production_enabled": False, "performance_evidence": False},
                         "sample_reuse": BuildSampleScenario(mode, 2.0, ("v1",)),
                     },
                 },

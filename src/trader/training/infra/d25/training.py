@@ -96,6 +96,8 @@ def FitD25Probability(
                     )
                     training_rows += len(training.labels)
                     training_positive_rows += int(training.labels.sum())
+            # The memory reservation covers one industry. Drop the previous matrix before the next allocation.
+            del training
         if model_result is None:
             skipped += 1
             report("running", TrainingFitDetail(

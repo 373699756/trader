@@ -5,12 +5,10 @@ from tests.helpers.training.training_resources import TrainingSampleSettingsFixt
 import struct
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
-from decimal import localcontext
-from math import inf, nextafter
 
 import pytest
 
-from scripts.training.samples.computation_candidates import ProjectComputationCandidate, UseComputationCandidate
+from scripts.training.samples.computation_candidates import UseComputationCandidate
 from trader.recommendation.domain.market.feature_contracts import CalculateProfileQfqAlpha, QfqPriceAnchors
 from trader.training.infra import sample_builder, sample_index, sample_schema
 from trader.training.infra.sample_sequences import SampleSequenceLayout
@@ -18,40 +16,6 @@ from trader.training.infra.sample_sequences import SampleSequenceLayout
 
 def _bits(values):
     return tuple((item.feature_id.value, None if item.value is None else struct.pack("!d", item.value)) for item in values)
-
-
-def test_d25_ratio_preserves_label_boundaries_and_restores_after_cancellation():
-    from trader.recommendation.domain.outcomes.prediction_target import EvaluatePredictionTarget, PredictionTarget
-    from trader.recommendation.domain.publication.models import Strategy
-    from trader.training.infra.d25 import labels
-
-    def evaluate(case):
-        threshold, signal, closes = case
-        return labels.D25HitLabel(PredictionTarget(Strategy.D25, threshold), signal, closes)
-
-    cases = [
-        (100, 100, (100, 101, 101, last))
-        for last in (102, nextafter(102, -inf), nextafter(102, inf), None, 0, -1, inf, float("nan"))
-    ] + [
-        (150, 100, (100, 101, 101, 102)), (0, 0.125, (0.1, 0.2, 0.125, 0.075)),
-        (100, 1e-20, (1e-20, 1.01e-20, 1.01e-20, 1.02e-20)),
-        (100, None, (100,) * 4), (100, 100, (100,) * 3), (100, 0, (100,) * 4),
-    ]
-    expected = list(map(evaluate, cases))
-    assert expected[:3] == [1, 0, 1]
-    with pytest.raises(InterruptedError), UseComputationCandidate("d25_ratio") as counts:
-        assert labels.EvaluatePredictionTarget is not EvaluatePredictionTarget
-        with localcontext() as context:
-            context.prec = 3
-            assert list(map(evaluate, cases)) == expected
-        with ThreadPoolExecutor(max_workers=4) as workers:
-            assert list(workers.map(evaluate, cases)) == expected
-        raise InterruptedError("fixture")
-    assert labels.EvaluatePredictionTarget is EvaluatePredictionTarget
-    report = ProjectComputationCandidate(counts)
-    assert report["d25_label_calls"] == 2 * len(cases)
-    assert len(report["candidate_source_hash"]) == 64
-    assert report["production_enabled"] is report["performance_evidence"] is False
 
 
 @pytest.mark.parametrize("horizons", ((20, 40, 60), (20, 40, 60, 120, 250)))
@@ -185,7 +149,7 @@ def test_full_fixture_sample_rows_partitions_and_sequences_match_baseline(tmp_pa
         history_excludes_signal=profile.algorithm == "tcn",
     )
     results = []
-    for label in ("baseline", "combined", "d25_ratio"):
+    for label in ("baseline", "combined"):
         path = tmp_path / (label + ".sqlite3")
         layout = SampleSequenceLayout(5, 60, 6) if profile.algorithm == "tcn" else None
         with UseComputationCandidate(label), sample_index.SQLiteTrainingSampleIndex(
@@ -200,7 +164,7 @@ def test_full_fixture_sample_rows_partitions_and_sequences_match_baseline(tmp_pa
             tables = tuple(row[0] for row in connection.run("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"))
             contents = tuple((table, tuple(tuple(row) for row in connection.run('SELECT * FROM "' + table + '"'))) for table in tables)
         results.append(contents)
-    assert results[0] == results[1] == results[2]
+    assert results[0] == results[1]
     assert any(table == "samples" and rows for table, rows in results[0])
 
 

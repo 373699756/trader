@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
+from math import lcm
 
 from trader.recommendation.domain.outcomes.tomorrow_target import (
     TOMORROW_CLOSE_GAIN_TARGET,
@@ -94,10 +95,11 @@ def EvaluatePredictionTarget(
             next_raw_close=next_raw_close,
             threshold_bps=target.threshold_bps,
         )
-    actual_return = ComparableCloseReturn(signal_close, future_closes, sessions=4)
-    if actual_return is None:
+    ratio = _close_return_ratio(signal_close, future_closes, sessions=4)
+    if ratio is None:
         return TargetOutcome.PENDING
-    return TargetOutcome.HIT if actual_return * 10_000 >= target.threshold_bps else TargetOutcome.MISS
+    gain, basis = ratio
+    return TargetOutcome.HIT if gain * 10_000 >= basis * target.threshold_bps else TargetOutcome.MISS
 
 
 def ComparableCloseReturn(
@@ -106,9 +108,27 @@ def ComparableCloseReturn(
     *,
     sessions: int,
 ) -> Fraction | None:
+    ratio = _close_return_ratio(signal_close, future_closes, sessions=sessions)
+    return None if ratio is None else Fraction(*ratio)
+
+
+def _close_return_ratio(
+    signal_close: Decimal | None,
+    future_closes: tuple[Decimal | None, ...],
+    *,
+    sessions: int,
+) -> tuple[int, int] | None:
+    """Keep prices exact without rounding the mean or reducing intermediate fractions."""
     if signal_close is None or not signal_close.is_finite() or signal_close <= 0 or sessions < 1 or len(future_closes) != sessions:
         return None
-    qualified = tuple(Fraction(close) for close in future_closes if close is not None and close.is_finite() and close > 0)
-    if len(qualified) != sessions:
-        return None
-    return sum(qualified) / (sessions * Fraction(signal_close)) - 1
+    total, scale = 0, 1
+    for close in future_closes:
+        if close is None or not close.is_finite() or close <= 0:
+            return None
+        units, denominator = close.as_integer_ratio()
+        common = lcm(scale, denominator)
+        total = total * (common // scale) + units * (common // denominator)
+        scale = common
+    signal, divisor = signal_close.as_integer_ratio()
+    basis = sessions * signal * scale
+    return total * divisor - basis, basis
