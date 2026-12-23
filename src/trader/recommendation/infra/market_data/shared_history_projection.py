@@ -81,6 +81,7 @@ class SharedHistoryProjection:
         self._reserve_bytes = reserve_bytes
         self._context_builder = context_builder or (lambda bars, lookback: BuildHistoryContext(bars, lookback_sessions=lookback))
         self._lock = threading.Lock()
+        self._settlement_reader = threading.Lock()
         self._profiles: list[PublishedHistoryCache] = []
         self._initialized = False
         self._codes: frozenset[str] | None = None
@@ -122,6 +123,21 @@ class SharedHistoryProjection:
                 raise RuntimeError("history projection registration is closed")
             if profile not in self._profiles:
                 self._profiles.append(profile)
+
+    def read_settlement_manifest(
+        self, history: ReadPublishedHistoryUseCase, check: Callable[[], None],
+    ) -> PublishedHistoryManifest | None:
+        # The catalog verification itself cannot be interrupted. Only one profile
+        # may enter it, and waiting profiles can stop without waiting for its I/O.
+        while not self._settlement_reader.acquire(timeout=0.05):
+            check()
+        try:
+            check()
+            manifest = history.manifest()
+            check()
+            return manifest
+        finally:
+            self._settlement_reader.release()
 
     def initialize(self, cancelled: Callable[[], bool], *, codes: frozenset[str] | None = None) -> None:
         ValidatePublishedHistoryCodes(codes)

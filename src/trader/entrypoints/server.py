@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Generic, Protocol, TypeVar, cast
 
 from flask import Flask
-from werkzeug.serving import BaseWSGIServer, make_server
+from werkzeug.serving import make_server
 
 from trader.infra.process_lock import ProcessLock, ProcessLockError
 from trader.infra.linux_process import ReadLinuxProcessIdentity
@@ -48,6 +48,23 @@ class _PendingShutdown(Generic[_StopResultT]):
 
 class _StoppableSystem(Protocol):
     def stop(self, *, deadline: ShutdownDeadline) -> ShutdownReport: ...
+
+
+class _WebServer(Protocol):
+    def serve_forever(self) -> None: ...
+
+    def shutdown(self) -> None: ...
+
+    def server_close(self) -> None: ...
+
+
+class _ShutdownController(Protocol):
+    @property
+    def exit_code(self) -> int: ...
+
+    def begin_shutdown(self) -> ShutdownDeadline: ...
+
+    def mark_completed(self) -> None: ...
 
 
 class _RuntimeSystem(_StoppableSystem, Protocol):
@@ -118,7 +135,7 @@ def _run_system(
     started = False
     delegated = False
     cleanup_started = False
-    server: BaseWSGIServer | None = None
+    server: _WebServer | None = None
     try:
         controller.install()
         try:
@@ -167,10 +184,10 @@ def _run_system(
 
 
 def _serve_with_controller(
-    server: BaseWSGIServer,
+    server: _WebServer,
     system: _StoppableSystem,
     *,
-    controller: ShutdownSignalController,
+    controller: _ShutdownController,
     shutdown_requested: threading.Event,
 ) -> int:
     server_failed = threading.Event()
@@ -178,14 +195,11 @@ def _serve_with_controller(
     def serve() -> None:
         try:
             server.serve_forever()
-        except BaseException:
+        except BaseException as exc:
             _begin_shutdown(controller)
             server_failed.set()
             shutdown_requested.set()
-            try:
-                _LOGGER.exception("web server terminated unexpectedly")
-            except Exception:
-                pass
+            _queue_web_failure(type(exc).__name__)
 
     web_thread: threading.Thread | None = None
     try:
@@ -201,7 +215,22 @@ def _serve_with_controller(
     return 2 if server_failed.is_set() else controller.exit_code
 
 
-def _begin_shutdown(controller: ShutdownSignalController) -> ShutdownDeadline:
+def _queue_web_failure(failure: str) -> None:
+    # The application must be able to join the serving thread even with a blocked log handler.
+    def project() -> None:
+        try:
+            _LOGGER.error("web server terminated unexpectedly: %s", failure)
+        except Exception:
+            pass
+
+    try:
+        threading.Thread(target=project, name="trader-web-failure", daemon=True).start()
+    except RuntimeError:
+        # A diagnostic thread is optional after both failure and shutdown have been signalled.
+        pass
+
+
+def _begin_shutdown(controller: _ShutdownController) -> ShutdownDeadline:
     try:
         return controller.begin_shutdown()
     except ShutdownWatchdogStartError:
@@ -213,8 +242,8 @@ def _begin_shutdown(controller: ShutdownSignalController) -> ShutdownDeadline:
 def _shutdown_resources(
     system: _StoppableSystem,
     *,
-    controller: ShutdownSignalController,
-    server: BaseWSGIServer | None = None,
+    controller: _ShutdownController,
+    server: _WebServer | None = None,
     web_thread: threading.Thread | None = None,
 ) -> None:
     deadline = _begin_shutdown(controller)
@@ -264,7 +293,7 @@ def _shutdown_resources(
 
 
 def _start_web_stop(
-    server: BaseWSGIServer,
+    server: _WebServer,
     web_thread: threading.Thread | None,
     deadline: ShutdownDeadline,
 ) -> _PendingShutdown[None]:

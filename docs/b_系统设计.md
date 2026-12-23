@@ -157,12 +157,14 @@ flowchart TD
 | --- | --- | --- |
 | 每档control池 | 组合根创建；SchedulerRuntime启动，normal/urgent独立；每档各一份 | RuntimeSupervisor → SchedulerRuntime按统一ShutdownDeadline停池；BoundedExecutorStatus报告在途/拒绝/完成/运行状态 |
 | source_data及两个报价池、分钟池 | 组合根创建，第一档拥有，后续档共享；ApplicationResources.start启动 | 源lane先禁新请求再等待；共享池仅第一档stop，各自回收排队Future并按同一deadline等待在途；后续档不重复关闭 |
-| HTTP隔离进程池 | 组合根创建，第一档启动；请求时惰性spawn进程并独占transport | stop先停止接收/发取消，等待并terminate/kill/join自有进程；未回收不归还并发名额，ShutdownStep报告未完成 |
+| HTTP隔离进程池 | 组合根创建，第一档启动。按需启动子进程，每个进程独占 transport | 停止接收后取消请求，按共享剩余期限回收进程。请求结束与进程回收分别记账，回收失败仍占名额。需要该名额时先重试一次，停机时逐个复核。未回收不得重启，关闭报告保留失败次数和末次异常类型 |
 | company_exclusions单writer池 | 组合根固定1 worker/1排队，CompanyEligibility启动；它是串行事实写入的职责上限 | CompanyEligibility先停派发、排空已承诺写入，stop保留失败/未提交原因；不把单writer变成可并行写库参数 |
 | scheduler与deferred初始化线程 | RuntimeSupervisor启动，后者只在有后台初始化器时创建 | 启动异常沿同一个stop路径发停止信号并保留线程引用，等待所有实际已启动线程；未启动线程不join。停止报告分别包含scheduler/runtime/deferred_initializers，后台初始化未退出不能标completed |
 | Long、输入预载、缓存与预算 | 组合根注入；Long每档独立，共享预载/缓存/预算归第一档 | ProfiledApplicationSystem先向全部档位派发预载及收益读取取消，再逆序停止并等待，第一档最后关闭共享资源；超时线程不能强杀，明确返回未完成，调用者继续遵守整轮回收门 |
 
 所有监督器默认停止期限使用已注入单调时钟，显式传入deadline时各资源共用该对象。后台初始化收到停止后不再执行后续初始化器；某个正在执行的不可取消调用超时，只能报告未完成，不能以daemon线程替代回收证明。
+
+四档共用的历史投影一次只允许一个档位核验结算清单。每档仍从自身的发布读取端核对最新清单，等候时每 50 毫秒检查一次取消。已经进入的清单核验允许完成，收到取消后不再读取后续席位价格。
 
 资源或档位的普通关闭异常须记入原`ShutdownReport`后继续尝试其余owner，跨档仍逆序关闭，第一档最后回收共享资源；失败诊断只保留有界异常类型因果链，不输出原异常载荷。部分启动失败也回收已尝试启动的owner，关闭不完整时保留报告与原启动异常因果，外层沿用已有回滚期限；预算句柄由application资源编排统一最后关闭并计入报告。缓存停止可先释放等待者，但真实loader登记和计数仅在loader退出后移除，重复停止不得因等待者已释放而报告全部回收。
 

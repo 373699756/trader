@@ -1,4 +1,6 @@
 import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 from dataclasses import replace
 
@@ -10,7 +12,7 @@ from tests.helpers.recommendation.market.candidate_history_tail import CALENDAR,
 
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
 
-from trader.download.domain.published_history import PublishedHistoryCell, PublishedHistoryWindow
+from trader.download.domain.published_history import PublishedHistoryCell, PublishedHistoryManifest, PublishedHistoryWindow
 
 from trader.infra.settings.models import HistoryPreloadSettings
 
@@ -408,6 +410,52 @@ def test_frozen_prices_read_one_batch_and_tomorrow_only_uses_mature_sessions():
     source.current = publication
     assert [item.code for item in cache.read_tomorrow_close_evidence(targets, before_close)] == ["600001"]
     assert [item.code for item in cache.read_tomorrow_close_evidence(targets, before_close.replace(hour=15))] == list(codes)
+
+
+def test_shutdown_cancels_waiting_profiles_before_an_uninterruptible_catalog_read_finishes() -> None:
+    reading = threading.Event()
+    waiting = threading.Event()
+    release = threading.Event()
+    reads: list[str] = []
+
+    class SlowHistory(HistoryInput):
+        def manifest(self) -> PublishedHistoryManifest:
+            reads.append("catalog")
+            reading.set()
+            assert release.wait(5)
+            return self.current
+
+    class WaitingProfile(PublishedHistoryCache):
+        def _check_outcome_read(self) -> None:
+            super()._check_outcome_read()
+            waiting.set()
+
+    source = SlowHistory(61, 0, ("600001",))
+    history = ReadPublishedHistoryUseCase(source)
+    owner = SharedHistoryProjection(history, monotonic=lambda: 0.0, settings=HistoryPreloadSettings(300))
+    first, second, remaining = (
+        profile(history, outcome_history=history, lookback_sessions=61, monotonic=lambda: 0.0, projection_owner=owner)
+        for profile in (PublishedHistoryCache, WaitingProfile, PublishedHistoryCache)
+    )
+    signal = source.current.calendar_dates[-2]
+    targets = (OutcomeTarget("frozen", Strategy.TOMORROW, signal.isoformat(), "600001", 10.0, None),)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        started = pool.submit(first.read_tomorrow_close_evidence, targets, NOW)
+        try:
+            assert reading.wait(1)
+            queued = pool.submit(second.read_tomorrow_close_evidence, targets, NOW)
+            assert waiting.wait(1)
+            second.cancel_outcome_reads()
+            with pytest.raises(InterruptedError, match="outcome_history_read_cancelled"):
+                queued.result(timeout=1)
+            assert not started.done() and reads == ["catalog"]
+            first.cancel_outcome_reads()
+        finally:
+            release.set()
+        with pytest.raises(InterruptedError, match="outcome_history_read_cancelled"):
+            started.result(timeout=1)
+    assert not source.reads
+    assert len(remaining.read_tomorrow_close_evidence(targets, NOW)) == 1
 
 
 def test_watched_prices_follow_a_verified_publication_without_changing_scoring_inputs():

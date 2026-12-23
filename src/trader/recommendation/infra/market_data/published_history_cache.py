@@ -734,7 +734,7 @@ class PublishedHistoryCache:
             return
         if observed_at.utcoffset() is None:
             raise ValueError("outcome_observation_time_invalid")
-        manifest = history.manifest()
+        manifest = self._projection_owner.read_settlement_manifest(history, self._check_outcome_read)
         if manifest is None:
             if self._outcome_disk_snapshot_hash is not None:
                 raise MarketDataUnavailableError("history_snapshot_unavailable")

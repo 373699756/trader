@@ -22,7 +22,7 @@ from trader.infra.shutdown import (
 
 
 class _Controller:
-    deadline = None
+    deadline: ShutdownDeadline | None = None
 
     def __init__(self, **_kwargs: object) -> None:
         pass
@@ -50,8 +50,6 @@ class _System:
 
 
 class _GuardController(_Controller):
-    deadline: ShutdownDeadline | None
-
     def __init__(self, deadline: ShutdownDeadline | None = None) -> None:
         self.deadline = deadline
         self.watchdog_started = False
@@ -362,12 +360,12 @@ def test_web_failure_arms_the_guard_and_notifies_before_diagnostics(
         raise RuntimeError("optional diagnostics failed")
 
     bound = Server()
-    monkeypatch.setattr(server_entrypoint._LOGGER, "exception", log)
+    monkeypatch.setattr(server_entrypoint._LOGGER, "error", log)
     result = server_entrypoint._serve_with_controller(
         bound, System("127.0.0.1", 5000), controller=controller, shutdown_requested=notified,
     )
     assert result == 2
-    assert diagnosed.is_set()
+    assert diagnosed.wait(1)
     assert received == [controller.deadline]
     assert bound.shutdown_count == bound.close_count == 1
     assert controller.completed_count == 1
@@ -738,10 +736,16 @@ server._run_system(System(), timeout_seconds=0.15)
 @pytest.mark.parametrize("scenario", ("bind", "url", "web", "web_start", "signal"))
 def test_service_failures_leave_no_unbounded_exit_tail_with_blocked_logging(scenario: str) -> None:
     code = f"SCENARIO = {scenario!r}\n" + """
-import logging, os, signal, threading
+import faulthandler, os, time
+faulthandler.dump_traceback_later(2)
+def mark(phase):
+    os.write(2, f'{time.monotonic():.6f} cpu={time.process_time():.6f} {phase}\\n'.encode())
+mark('importing')
+import logging, signal, threading
 from types import SimpleNamespace
 from trader.entrypoints import server
 from trader.infra.shutdown import ShutdownReport, ShutdownStep
+mark('imported')
 
 entered = threading.Event()
 release = threading.Event()
@@ -752,15 +756,18 @@ class BlockedHandler(logging.Handler):
 server._LOGGER.addHandler(BlockedHandler())
 threading.Thread(target=lambda: server._LOGGER.error('controlled blocker'), daemon=True).start()
 assert entered.wait(1), 'controlled logging holder did not enter'
+mark('logging_blocked')
 
 controllers = []
 original_deadline = []
-real_controller = server.ShutdownSignalController
-def create_controller(**kwargs):
-    controller = real_controller(**kwargs)
-    controllers.append(controller)
-    return controller
-server.ShutdownSignalController = create_controller
+class Controller(server.ShutdownSignalController):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        controllers.append(self)
+    def mark_completed(self):
+        super().mark_completed()
+        mark('resources_closed')
+server.ShutdownSignalController = Controller
 
 class System:
     settings = SimpleNamespace(server=SimpleNamespace(host='127.0.0.1', port=5000))
@@ -798,16 +805,24 @@ if SCENARIO == 'web_start':
     start_thread = threading.Thread.start
     def start(thread):
         if thread.name == 'trader-web':
+            mark('web_start_failed')
             raise RuntimeError('controlled thread startup failure')
         return start_thread(thread)
     threading.Thread.start = start
 
 server._run_system(System(), timeout_seconds=0.15)
 """
-    completed = subprocess.run(
-        (sys.executable, "-c", code), env=_subprocess_environment(), timeout=3, check=False, capture_output=True,
-    )
-    assert completed.returncode == 2, completed.stderr.decode(errors="replace")
+    try:
+        completed = subprocess.run(
+            (sys.executable, "-c", code), env=_subprocess_environment(), timeout=3, check=False, capture_output=True,
+        )
+    except subprocess.TimeoutExpired as exc:
+        evidence = (exc.stderr or b"").decode(errors="replace")
+        load = os.getloadavg() if sys.platform == "linux" else None
+        pytest.fail(f"{scenario} exceeded 3s, load={load}\n{evidence}\n{exc.stdout!r}", pytrace=False)
+    diagnostics = completed.stderr.decode(errors="replace")
+    assert completed.returncode == 2, diagnostics
+    assert diagnostics.count("resources_closed\n") == 1, diagnostics
     assert completed.stdout.count(b"system_stop\n") == 1
     if scenario in {"url", "web", "web_start"}:
         assert completed.stdout.count(b"socket_closed\n") == 1
