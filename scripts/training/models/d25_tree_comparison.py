@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import sqlite3
 import sys
 import time
-from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import date
 from importlib.metadata import version
@@ -19,7 +17,7 @@ from numpy.typing import NDArray
 
 from scripts.training.samples.d25_tree_windows import PrepareTreeWindows, TreeWindows
 from trader.infra.sqlite_codec import EncodeDate
-from trader.training.domain.evaluation.selection_experiment import FixedBoardSeats, SELECTION_PORTFOLIO_POLICY
+from trader.training.domain.evaluation.selection_experiment import SELECTION_PORTFOLIO_POLICY, FixedBoardSeats
 from trader.training.domain.production_diagnostic_dates import ProductionDiagnosticDatePlan
 from trader.training.infra.d25.calibration import CalibrateD25Probability, CalibratedD25Probabilities
 from trader.training.infra.d25.v2.contracts import V2_D25_HEAD
@@ -80,18 +78,13 @@ def _read_days(windows: TreeWindows, check: Check) -> tuple[dict[date, _Day], tu
         day for split in windows.splits
         for day in (*split.fitting_dates, *split.calibration_dates, *split.validation_dates)
     }
-    def connect(path: Path) -> sqlite3.Connection:
-        return sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True, timeout=5)
-
-    windows.original.require_unchanged()
-    windows.earlier.require_unchanged()
-    with closing(connect(windows.original.path)) as original, closing(connect(windows.earlier.path)) as earlier:
+    with windows.original.open() as original, windows.earlier.open() as earlier:
         for index, day in enumerate(windows.calendar):
             if day not in needed:
                 continue
             check()
             source = earlier if day < windows.first_original else original
-            rows = source.execute(query, (EncodeDate(day),)).fetchall()
+            rows = source.run(query, (EncodeDate(day),)).fetchall()
             features = np.asarray([row[:-3] for row in rows], dtype=np.float32)
             if not rows or not np.isfinite(features).all():
                 raise ValueError("tree_comparison_day_invalid")
@@ -100,8 +93,6 @@ def _read_days(windows: TreeWindows, check: Check) -> tuple[dict[date, _Day], tu
                 np.asarray([names.setdefault(row[-2], len(names)) for row in rows], dtype=np.int32),
                 tuple(sys.intern(row[-1]) for row in rows) if day >= windows.splits[0].validation_dates[0] else (),
             )
-    windows.original.require_unchanged()
-    windows.earlier.require_unchanged()
     return days, tuple(names)
 
 
@@ -247,8 +238,8 @@ def _compare(
     return result
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+def Main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--samples", type=Path, required=True, help="Absolute path of sealed D25 V2 diagnostic cache")
     parser.add_argument("--prefix", type=Path, required=True, help="Independent absolute path for the earlier samples")
@@ -273,13 +264,11 @@ def main() -> None:
         check()
         results.append(_compare(split, _fold(days, names, split), check, industry_recency=args.industry_recency))
     check()
-    print(json.dumps({
+    summary = {
         "input_hash": windows.input_hash, "original_identity": windows.original.identity,
         "earlier_identity": windows.earlier.identity, "overlap_rows": windows.overlap_rows,
         "versions": versions, "features": V2_D25_HEAD.feature_manifest.names, "precision": "float32",
         "top_k": _POLICY.top_k, "max_per_board": _POLICY.max_per_board, "folds": results,
-    }, allow_nan=False))
-
-
-if __name__ == "__main__":
-    main()
+    }
+    print(json.dumps({"status": "passed", "summary": summary}, allow_nan=False))
+    return 0

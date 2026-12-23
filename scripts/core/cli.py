@@ -112,10 +112,11 @@ def ParseArguments(argv: list[str]) -> tuple[ToolDefinition, argparse.Namespace]
         if args.command_timeout_seconds is not None:
             parser.error("foreground maintenance actions do not accept a child-process deadline")
     else:
+        limit = definition.native_timeout_seconds or 7200
         if args.command_timeout_seconds is None:
-            args.command_timeout_seconds = 180.0
-        if not math.isfinite(args.command_timeout_seconds) or not 1 <= args.command_timeout_seconds <= 7200:
-            parser.error("command deadline must be finite and within 1..7200 seconds")
+            args.command_timeout_seconds = definition.native_timeout_seconds or 180.0
+        if not math.isfinite(args.command_timeout_seconds) or not 1 <= args.command_timeout_seconds <= limit:
+            parser.error(f"command deadline must be finite and within 1..{limit} seconds")
     return definition, args
 
 

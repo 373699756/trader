@@ -1,36 +1,38 @@
 from __future__ import annotations
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from tests.helpers.recommendation.scoring_helpers import BOARD_AMOUNT_EXPOSURE_FIXTURE, BuildCrossSectionalScorer, BuildTestProfile
 from trader.recommendation.application.pipeline.local_score.model_scoring import ProductionModelScoringService
-from trader.recommendation.application.ports.loaded_profile import ModelInput, ModelPrediction
+from trader.recommendation.application.ports.loaded_profile import ModelInput, ModelPrediction, ModelPredictorPort
 from trader.recommendation.domain.market.models import FeatureSnapshot
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 
 NOW = datetime(2026, 8, 31, 14, 50, tzinfo=ZoneInfo("Asia/Shanghai"))
 
 
 
-def BuildTomorrowModelService(predictor: object) -> ProductionModelScoringService:
+def BuildTomorrowModelService(predictor: ModelPredictorPort) -> ProductionModelScoringService:
     return BuildCrossSectionalScorer(
         BuildTestProfile(predictor),
         Strategy.TOMORROW,
-    )  # type: ignore[arg-type]
+    )
 
 
-def BuildStrategyModelService(predictor: object, strategy: Strategy) -> ProductionModelScoringService:
+def BuildStrategyModelService(predictor: ModelPredictorPort, strategy: Strategy) -> ProductionModelScoringService:
     return BuildCrossSectionalScorer(
         BuildTestProfile(predictor, strategy),
         strategy,
-    )  # type: ignore[arg-type]
+    )
 
 
 class TomorrowModelPredictor:
-    profile_id = "v2"
+    profile_id: ScoringProfileId = "v2"
     model_id = "daily_reconstructible_ensemble"
     model_hash = "a" * 64
-    feature_ids = (
+    feature_ids: tuple[str, ...] = (
         "qfq_return_1d",
         "qfq_return_3d",
         "qfq_return_5d",
@@ -41,7 +43,7 @@ class TomorrowModelPredictor:
     exposure_contract = BOARD_AMOUNT_EXPOSURE_FIXTURE
     industry_ids: tuple[str, ...] = ()
 
-    def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
+    def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
         return tuple(
             ModelPrediction(
                 code=item.code,

@@ -15,7 +15,9 @@ from trader.download.application.company_financial_producer import CompanyFinanc
 from trader.download.application.company_source_ports import (
     CompanyAnnualIncomeSourcePort, CompanyFinancialObservationSourcePort, CompanyOfficialDocumentSourcePort, CompanyRatioSourcePort,
 )
-from trader.download.application.company_sync import CompanySyncProducerPort, ResumeCompanySyncPendingStep, RunCompanySyncRound
+from trader.download.application.company_sync import (
+    CompanySyncProducerPort, InterruptedCompanySyncRound, ResumeCompanySyncPendingStep, RunCompanySyncRound,
+)
 from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview
 from trader.download.domain.company_events import CompanyDataState, CompanyEventPolicy
 from trader.download.domain.company_evidence import (
@@ -35,7 +37,7 @@ from trader.download.infra.company_financial_observations import (
 )
 from trader.download.domain.company_sync import (
     CompanyFinancialCursorIdentity, CompanyLatestSnapshot, CompanySourceDownloadProgress, CompanySyncBudget,
-    CompanySyncFamily, CompanySyncFamilyResult, CompanySyncPauseReason,
+    CompanySyncFamily, CompanySyncFamilyResult,
     CompanySyncInterrupted, CompanySyncPhasePlan, CompanySyncPhaseState,
     CompanySyncRoundRebuildBlocked, CompanySyncRoundIdentity, CompanySyncRoundResult, CompanySyncRoundScope, CompanySyncStepResult, CompanySourceCancelled,
 )
@@ -302,16 +304,9 @@ class CompanySyncRuntime:
             if isinstance(exc, CompanySourceCancelled) and not cancel_requested() and monotonic() < budget.deadline:
                 raise
             scope = self._execution_scope if self._execution_scope is not None else CompanySyncRoundScope(codes, cutoff)
-            return self._stopped(self._execution_round_id, scope, budget, cancel_requested, monotonic)
-
-    @staticmethod
-    def _stopped(
-        round_id: str, scope: CompanySyncRoundScope, budget: CompanySyncBudget,
-        cancel_requested: Callable[[], bool], monotonic: Callable[[], float],
-    ) -> CompanySyncRoundResult:
-        cancelled = cancel_requested()
-        reason: CompanySyncPauseReason | None = "deadline" if not cancelled and monotonic() >= budget.deadline else None
-        return CompanySyncRoundResult(round_id, scope, (), cancelled, not cancelled, "", pause_reason=reason)
+            return InterruptedCompanySyncRound(
+                self._execution_round_id, scope, budget, cancel_requested=cancel_requested, monotonic=monotonic,
+            )
 
     def _run(
         self, codes: tuple[str, ...], cutoff: datetime, budget: CompanySyncBudget, *,
@@ -319,9 +314,11 @@ class CompanySyncRuntime:
         financial_query: StructuredCompanyQuery | None = None, new_refresh: bool = True, after_backfill: str | None = None,
         latest_only: bool = False, retry_handoff: bool = True,
     ) -> CompanySyncRoundResult:
-        if cancel_requested() or monotonic() >= budget.deadline:
-            return self._stopped("", CompanySyncRoundScope(codes, cutoff), budget, cancel_requested, monotonic)
         requested_scope = CompanySyncRoundScope(codes, cutoff)
+        if cancel_requested() or monotonic() >= budget.deadline:
+            return InterruptedCompanySyncRound(
+                "", requested_scope, budget, cancel_requested=cancel_requested, monotonic=monotonic,
+            )
         requested_source_limit = budget.max_source_calls
         unfinished_round = self.journal.unfinished_round() if after_backfill is None else None
         current_codes = frozenset(codes)
@@ -490,7 +487,9 @@ class CompanySyncRuntime:
                 try:
                     prepared = fields.advance(scope, cancel_requested=cancel_requested, deadline=budget.deadline)
                 except CompanySyncInterrupted:
-                    return self._stopped(round_id, scope, budget, cancel_requested, monotonic)
+                    return InterruptedCompanySyncRound(
+                        round_id, scope, budget, cancel_requested=cancel_requested, monotonic=monotonic,
+                    )
                 self.journal.finish(round_id, CompanySyncFamily.FIELDS, replace(prepared, processed_scope_complete=False, can_continue=True, deferred=True))
                 self.inputs.complete_task(scope.identity, "fields", preflight_task, prepared.accepted_inputs or 0, CanonicalDigest((prepared.changed_codes, fields.plan)))
             if self._observe is not None:
@@ -522,7 +521,9 @@ class CompanySyncRuntime:
                     family_needed=latest_family_needed if latest_only else None,
                     financial_material_pending=lambda: announcements.financial_material_pending(scope))
         except CompanySyncInterrupted:
-            return self._stopped(round_id, scope, budget, cancel_requested, monotonic)
+            return InterruptedCompanySyncRound(
+                round_id, scope, budget, cancel_requested=cancel_requested, monotonic=monotonic,
+            )
         if population_gaps:
             result = replace(result, families=tuple(replace(item, result=replace(item.result,
                 gaps=item.result.gaps + tuple(gap for gap in population_gaps if gap not in item.result.gaps))) for item in result.families))

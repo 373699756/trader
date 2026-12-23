@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 
 from datetime import datetime, timedelta
@@ -50,6 +51,7 @@ from trader.recommendation.application.ports.runtime import FreezeUnavailableErr
 
 
 
+from trader.recommendation.domain.market.models import FeatureSnapshot
 from trader.recommendation.domain.publication.models import Strategy
 
 
@@ -151,15 +153,18 @@ def test_local_scoring_injects_ranking_selection(application_feature_factory) ->
     assert ranking.calls == 1
 
 
-def test_published_model_scoring_only_delegates_to_a_capability() -> None:
+def test_published_model_scoring_only_delegates_to_a_capability(
+    application_feature_factory: Callable[[str, datetime], FeatureSnapshot],
+) -> None:
     capability = RecordingModelCapability()
-    service = PublishedModelScoringService(capability)  # type: ignore[arg-type]
+    service = PublishedModelScoringService(capability)
+    feature = application_feature_factory("600001", EVALUATED_AT)
 
     assert service.uses_model(Strategy.TOMORROW) is True
     assert service.history_required_sessions(Strategy.TOMORROW) == 61
-    assert service.is_input_eligible(Strategy.TOMORROW, object()) is True  # type: ignore[arg-type]
-    assert service.score(Strategy.TOMORROW, ()) == "published-batch"
-    assert service.status() is capability._status
+    assert service.is_input_eligible(Strategy.TOMORROW, feature) is True
+    assert service.score(Strategy.TOMORROW, ()) is capability.batch
+    assert service.status() is capability.profile_status
     assert capability.score_calls == 1
 
 

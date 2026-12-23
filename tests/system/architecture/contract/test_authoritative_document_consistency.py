@@ -224,12 +224,17 @@ def test_scoring_and_download_contracts_do_not_reintroduce_retired_behavior() ->
         "latest_inferred_suspended_codes",
     ):
         assert invariant in history
+    profiles = json.loads(ReadSourceText(ROOT / "config/training.json"))["profiles"]
+    fit_dates = {item["profile"]: item["fit_dates"] for item in profiles}
+    assert fit_dates == {"v1": 500, "v2": 750, "v3": 500, "v5": 120}
+    windows = " | ".join(str(fit_dates[profile]) for profile in SCORING_PROFILE_IDS)
     for invariant in (
         "CLI的`train`通过唯一组合根 `bootstrap.ExecuteSelectedTraining`独立启动，只使用本地已发布资料，不补下载",
         "推定停牌或缺行情保留待定，待定行从拟合和校准的标签分母剔除",
         "异常单侧价格不能补造，不能向后借值",
         "新股不要求上市前有数据",
-        "| 拟合窗口（交易日） | 750 | 1000 | 750 | 61 |",
+        "| 项目 | V1 | V2 | V3 | V5 |",
+        f"| 拟合窗口（交易日） | {windows} |",
         "LightGBM",
         "D25 各档只训练达标模型",
         "样本唯一的标签列是可空的 `target_d25_hit`",
@@ -294,7 +299,12 @@ def test_research_review_separates_measurements_from_return_claims() -> None:
         assert topic in review
     for topic in (
         "DeepSeek增量研究暂缓",
-        "历史证券人口、行业、财报和公告必须满足当时已可见",
+        "历史证券人口、财报和公告均按当时可见性核验",
+        "正式点时研究还须验证行业在当日可见",
+        "`research-models` 的 D25 日线对照",
+        "固定作业开始时的当前行业用于所有日期、分折和候选，缺行业保持缺失",
+        "“按当前行业分组回测”，不计入历史行业资格",
+        "Tomorrow 不引入当前行业",
         "拆分模型门、本地分、动作门和风险门的贡献",
         "当前V1的20日工程预测评价不替代长期收益验证",
         "成本与收益准入",

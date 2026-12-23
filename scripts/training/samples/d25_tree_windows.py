@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import sqlite3
 import sys
 import time
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
@@ -18,6 +18,8 @@ from trader.download.infra.history_control_index import HistoryMaintenanceLock
 from trader.download.infra.history_partition_repack import RequireHistoryRepackIdle
 from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.sqlite_codec import EncodeDate
+from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
 from trader.training.application.tomorrow_training import ProductionTrainingWindow
@@ -41,11 +43,20 @@ class _SealedSample:
     identity: str
     inode: int
     changed_ns: int
+    sqlite_policy: SQLiteIoPolicy
 
     def require_unchanged(self) -> None:
         stamp = self.path.stat()
         if self.path.is_symlink() or (stamp.st_ino, stamp.st_ctime_ns) != (self.inode, self.changed_ns):
             raise ValueError("tree_sample_changed")
+
+    @contextmanager
+    def open(self) -> Iterator[SQLiteConnection]:
+        self.require_unchanged()
+        options = SQLiteConnectionOptions(read_only=True, immutable=True)
+        with SQLiteSession(self.path, options, sqlite_policy=self.sqlite_policy) as connection:
+            yield connection
+        self.require_unchanged()
 
 
 @dataclass(frozen=True)
@@ -84,16 +95,14 @@ def TreeDatePlans(calendar: tuple[date, ...]) -> tuple[ProductionDiagnosticDateP
     )
 
 
-def _verify_overlap(first: Path, second: Path, overlap: tuple[date, ...]) -> int:
-    with (
-        closing(sqlite3.connect(first.as_uri() + "?mode=ro&immutable=1", uri=True, timeout=5)) as earlier,
-        closing(sqlite3.connect(second.as_uri() + "?mode=ro&immutable=1", uri=True, timeout=5)) as original,
-    ):
+def _verify_overlap(first: _SealedSample, second: _SealedSample, overlap: tuple[date, ...]) -> int:
+    with first.open() as earlier, second.open() as original:
         count = 0
         for day in overlap:
             query = "SELECT * FROM samples WHERE trade_date=? ORDER BY code"
-            rows = earlier.execute(query, (EncodeDate(day),)).fetchall()
-            if not rows or rows != original.execute(query, (EncodeDate(day),)).fetchall():
+            parameters = (EncodeDate(day),)
+            rows = earlier.run(query, parameters).fetchall()
+            if not rows or rows != original.run(query, parameters).fetchall():
                 raise ValueError("tree_sample_overlap_mismatch")
             count += len(rows)
         return count
@@ -117,7 +126,7 @@ def PrepareTreeWindows(config: Path, samples: Path, prefix: Path, deadline: floa
 
     def verify(cache: TrainingSampleCache) -> _SealedSample:
         stamp = cache.path.stat()
-        sealed = _SealedSample(cache.path, cache.identity, stamp.st_ino, stamp.st_ctime_ns)
+        sealed = _SealedSample(cache.path, cache.identity, stamp.st_ino, stamp.st_ctime_ns, policy)
         if not cache.audit():
             raise ValueError("tree_sample_seal_invalid")
         with SQLiteTrainingSampleIndex(
@@ -184,7 +193,7 @@ def PrepareTreeWindows(config: Path, samples: Path, prefix: Path, deadline: floa
                     raise ValueError("tree_sample_history_changed")
                 earlier.seal(index)
         verified_earlier = verify(earlier)
-        overlap_rows = _verify_overlap(earlier.path, source.path, overlap)
+        overlap_rows = _verify_overlap(verified_earlier, verified_source, overlap)
         return TreeWindows(
             calendar, splits, overlap[0], verified_earlier, verified_source, snapshot.training_input_hash, overlap_rows,
         )

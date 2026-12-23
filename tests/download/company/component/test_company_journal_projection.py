@@ -4,12 +4,12 @@ from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 import multiprocessing
+from multiprocessing.process import BaseProcess
 import os
+from pathlib import Path
 from threading import Event
 from time import monotonic
 import sqlite3
-import subprocess
-import sys
 
 import pytest
 
@@ -23,6 +23,26 @@ from trader.infra.http_contracts import HttpAttempt, HttpRequest
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 
+def _interrupt_request_update(path: Path) -> None:
+    with SQLiteSession(path) as connection:
+        connection.run("PRAGMA cache_size=2")
+        with SQLiteTransaction(connection):
+            connection.run("UPDATE company_sync_request SET observed=1, request_hash=zeroblob(262144)")
+            os._exit(23)
+
+
+def _expect_interrupted_writer(process: BaseProcess, timeout: float) -> None:
+    process.start()
+    try:
+        process.join(timeout)
+        assert process.exitcode == 23
+    finally:
+        if process.is_alive():
+            process.kill()
+            process.join(5)
+        process.close()
+
+
 def test_startup_recovers_hot_journal_and_keeps_committed_request(tmp_path):
     path = tmp_path / "journal.sqlite3"
     journal = SQLiteCompanySyncRoundJournal(path, sqlite_policy=SQLitePolicyFixture(), publication_identity=lambda: "")
@@ -33,14 +53,8 @@ def test_startup_recovers_hot_journal_and_keeps_committed_request(tmp_path):
     journal.start(round_id, family, CompanySyncPhaseState("a" * 64, True))
     journal.authorize_request(HttpRequest("POST", "https://example.test/directory", 1))
     # Spill dirty pages and exit without giving SQLite a chance to roll back.
-    crash = """
-import os, sqlite3, sys
-connection = sqlite3.connect(sys.argv[1])
-connection.execute("PRAGMA cache_size=2")
-connection.execute("UPDATE company_sync_request SET observed=1, request_hash=zeroblob(262144)")
-os._exit(0)
-"""
-    subprocess.run([sys.executable, "-c", crash, str(path)], check=True, timeout=10)
+    process = multiprocessing.get_context("spawn").Process(target=_interrupt_request_update, args=(path,))
+    _expect_interrupted_writer(process, timeout=10)
     with pytest.raises(sqlite3.OperationalError):
         journal.unfinished_round()
     journal.validate_existing()
@@ -139,15 +153,7 @@ def _stop_after_journal_commit(path, observed):
 def test_wal_budget_survives_process_exit_before_writer_close(tmp_path, observed):
     path = tmp_path / "journal.sqlite3"
     process = multiprocessing.get_context("spawn").Process(target=_stop_after_journal_commit, args=(path, observed))
-    process.start()
-    try:
-        process.join(15)
-        assert process.exitcode == 23
-    finally:
-        if process.is_alive():
-            process.kill()
-            process.join(5)
-        process.close()
+    _expect_interrupted_writer(process, timeout=15)
     assert path.with_name(path.name + "-wal").stat().st_size > 0
     journal = SQLiteCompanySyncRoundJournal(path, sqlite_policy=SQLitePolicyFixture(), publication_identity=lambda: "")
     journal.validate_existing()

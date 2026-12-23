@@ -153,11 +153,11 @@ def ApplyCompanyRatioProofs(
             pending = tuple(review for review in facts.review_reasons if review.scope == "unlock")
             if any(review.reason_code != "window_incomplete" or review.evidence_id != proof.key for review in pending):
                 continue
-            active = tuple(row for row in facts.unlock_schedule if cutoff.date() <= row.day <= proof.day)
-            if active and active != proof.values:
+            published_unlocks = tuple(row for row in facts.unlock_schedule if cutoff.date() <= row.day <= proof.day)
+            if published_unlocks and published_unlocks != proof.values:
                 # A previously published single listing carried only the rounded disclosure.
                 # Refine it only with the very same original and a reconciled share table.
-                if (not pending or len(active) != 1 or len(proof.values) != 1 or active[0].day != proof.values[0].day
+                if (not pending or len(published_unlocks) != 1 or len(proof.values) != 1 or published_unlocks[0].day != proof.values[0].day
                     or formal.run("""SELECT 1 FROM company_input_receipt WHERE code=? AND source='cninfo' AND source_key=?
                         AND outcome='valid' AND record_hash=? AND body_hash=? AND extraction_hash=?""",
                         (facts.code, proof.key, proof.record, proof.body, extraction_hash)).fetchone() is None):

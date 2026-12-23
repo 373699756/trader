@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import timedelta
 
@@ -20,6 +21,7 @@ from trader.recommendation.domain.market.history_alignment import ModelHistoryQu
 from trader.recommendation.domain.market.v5.features import ModelPriceVolumeSequence
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.recommendation.domain.scoring.residualization import TRAINED_HEAD_EXPOSURE_CONTRACT
 from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
@@ -110,12 +112,12 @@ class _InputRecordingPredictor:
     industry_ids = ("capco:modeled",)
     exposure_contract = TRAINED_HEAD_EXPOSURE_CONTRACT
 
-    def __init__(self, profile_id: str, feature_ids: tuple[str, ...]) -> None:
+    def __init__(self, profile_id: ScoringProfileId, feature_ids: tuple[str, ...]) -> None:
         self.profile_id = profile_id
         self.feature_ids = feature_ids
         self.inputs: tuple[ModelInput, ...] = ()
 
-    def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
+    def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
         self.inputs = (*self.inputs, *inputs)
         return tuple(ModelPrediction(item.code, 0.02, 0.0 if self.profile_id == "v3" else None) for item in inputs)
 

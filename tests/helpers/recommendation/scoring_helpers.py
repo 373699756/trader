@@ -10,6 +10,7 @@ from trader.recommendation.application.pipeline.local_score.model_scoring import
 from trader.recommendation.application.ports.loaded_profile import (
     HeadRuntime,
     LoadedScoringProfile,
+    ModelPredictorPort,
     ProfileEvidence,
 )
 from trader.recommendation.domain.publication.models import Strategy
@@ -35,7 +36,7 @@ def BuildCrossSectionalScorer(
 
 
 def BuildTestProfile(
-    predictor,  # noqa: ANN001 - structural test double
+    predictor: ModelPredictorPort,
     strategy: Strategy = Strategy.TOMORROW,
 ) -> LoadedScoringProfile:
     return LoadedScoringProfile(

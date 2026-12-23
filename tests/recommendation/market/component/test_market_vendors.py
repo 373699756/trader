@@ -23,7 +23,6 @@ from tests.helpers.recommendation.market_data import (
     MarketDataGateway,
     MarketDataNoDataError,
     MarketQuote,
-    PriceAdjustment,
     Route,
     SinaClient,
     SourceLaneScheduler,
@@ -655,7 +654,9 @@ def test_tencent_neutral_day_requires_matching_raw_before_outcome_pairing() -> N
     assert client.fetch_history("600001", days=20) == ()
     bars = client.fetch_outcome_history("600001", days=20)
     assert len(bars) == 20
-    assert all(bar.qfq.adjustment is PriceAdjustment.QFQ and bar.qfq.close == bar.raw.close for bar in bars)
+    for index, bar in enumerate(bars, start=1):
+        assert bar.trade_date == (date(2026, 6, 1) + timedelta(days=index)).isoformat()
+        assert bar.qfq == bar.raw == OutcomePrice(10.0, 13.0, 9.9, 10.0 + index / 10)
     assert client.fetch_outcome_history("600001", days=20) == ()
 
 

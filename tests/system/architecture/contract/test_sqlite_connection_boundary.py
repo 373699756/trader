@@ -68,7 +68,7 @@ def test_all_python_consumers_use_the_shared_sqlite_connection_boundary():
         ))
         # Include embedded Python executed by subprocesses in crash tests.
         for node in ast.walk(tree):
-            if isinstance(node, ast.Constant) and isinstance(node.value, str) and "import sqlite3" in node.value:
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and "sqlite3" in node.value and "import" in node.value:
                 try:
                     lines = _raw_connection_lines(ast.parse(node.value))
                 except SyntaxError:

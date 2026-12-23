@@ -557,14 +557,14 @@ def OwnedFreeze(record: _Record | None, owner: _Owner) -> _Record | None:
     key, excluded = _foreign_versions(record.strategy, owner)
     if any(name == key and value in excluded for name, value in record.freeze.input_versions):
         if owner == "shared":
-            _report_foreign_archive(record.trade_date, record.payload_hash)
+            _report_misplaced_profile_freeze(record.trade_date, record.payload_hash)
             return None
         raise InvalidFreezeRecordError("freeze record belongs to a different scoring profile", record.payload_hash)
     return record
 
 
 @lru_cache(maxsize=512)
-def _report_foreign_archive(trade_date: date, digest: str) -> None:
+def _report_misplaced_profile_freeze(trade_date: date, digest: str) -> None:
     logging.getLogger(__name__).warning("共享历史库含独立档位冻结，已跳过：日期=%s", trade_date)
 
 

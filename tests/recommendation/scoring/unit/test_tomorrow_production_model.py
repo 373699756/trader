@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 
+from collections.abc import Sequence
 from dataclasses import replace
 
 
@@ -155,7 +156,7 @@ def test_v3_heads_share_only_feature_computation_and_keep_prediction_caches_inde
         def __init__(self) -> None:
             self.calls = 0
 
-        def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
+        def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
             self.calls += 1
             return super().predict(inputs)
 
@@ -165,7 +166,7 @@ def test_v3_heads_share_only_feature_computation_and_keep_prediction_caches_inde
         def __init__(self) -> None:
             self.calls = 0
 
-        def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
+        def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
             self.calls += 1
             return super().predict(inputs)
 
@@ -209,8 +210,8 @@ def test_industry_model_uses_csrc_reference_without_overwriting_display_industry
         def __init__(self) -> None:
             self.inputs: tuple[ModelInput, ...] = ()
 
-        def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
-            self.inputs = inputs
+        def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
+            self.inputs = tuple(inputs)
             return super().predict(inputs)
 
     predictor = _IndustryPredictor()
@@ -282,7 +283,7 @@ def test_production_model_skips_physical_prediction_when_every_input_is_ineligib
         def __init__(self) -> None:
             self.calls = 0
 
-        def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
+        def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
             self.calls += 1
             return super().predict(inputs)
 
@@ -308,7 +309,7 @@ def test_v3_preserves_industry_evidence_for_whole_market_prediction(application_
         def __init__(self) -> None:
             self.industries: tuple[str, ...] = ()
 
-        def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
+        def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
             self.industries = tuple(item.industry for item in inputs)
             return super().predict(inputs)
 
@@ -394,7 +395,7 @@ def test_incremental_scoring_reuses_unchanged_groups_and_batches_prediction(
         def __init__(self) -> None:
             self.calls = 0
 
-        def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
+        def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
             self.calls += 1
             return super().predict(inputs)
 
@@ -426,7 +427,7 @@ def test_incremental_scoring_recomputes_only_catalog_dependent_groups(
         def __init__(self) -> None:
             self.calls = 0
 
-        def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
+        def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
             self.calls += 1
             return super().predict(inputs)
 
@@ -455,7 +456,7 @@ def test_incremental_scoring_propagates_momentum_changes_and_keeps_cost_outside_
         def __init__(self) -> None:
             self.calls = 0
 
-        def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
+        def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
             self.calls += 1
             return super().predict(inputs)
 
@@ -490,7 +491,7 @@ def test_incremental_scoring_ignores_quote_overlay_when_model_facts_are_unchange
         def __init__(self) -> None:
             self.calls = 0
 
-        def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
+        def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
             self.calls += 1
             return super().predict(inputs)
 

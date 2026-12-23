@@ -187,8 +187,23 @@ def test_long_evidence_and_public_report_require_distinct_files(tmp_path) -> Non
     assert not Path(target).exists()
 
 
+def test_tree_comparison_budget_is_specific_to_its_worker() -> None:
+    action = ["training", "models", "d25-tree-comparison"]
+    definition, arguments = ParseArguments([*action, "--", "--industry-recency"])
+    assert definition.worker == "scripts.training.models.d25_tree_comparison"
+    assert arguments.native_arguments == ["--industry-recency"]
+    assert arguments.command_timeout_seconds == 10_860
+    with pytest.raises(SystemExit):
+        ParseArguments([*action, "--command-timeout-seconds", "10861"])
+    with pytest.raises(SystemExit):
+        ParseArguments([*SelectionArguments("memory"), "--command-timeout-seconds", "7201"])
+
+
 @pytest.mark.parametrize("identity,option", (
     ("training-alignment", "--training-probe-directory"),
+    ("d25-tree-comparison", "--samples"),
+    ("d25-tree-comparison", "--prefix"),
+    ("d25-tree-comparison", "--config"),
     ("v5-lite", "--v5-sample-root"),
     ("memory", "--train-root"),
     ("memory", "--sample-root"),

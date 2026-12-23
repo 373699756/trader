@@ -144,7 +144,7 @@ def test_profile_write_rejects_intraday_and_restores_only_the_matching_formal_re
     assert replace(owner, target=PredictionTarget(strategy, 800)).load(strategy, day) == record
 
 
-def test_independent_record_in_shared_archive_neither_shadows_nor_blocks_a_profile(tmp_path, caplog):
+def test_independent_record_in_shared_history_neither_shadows_nor_blocks_a_profile(tmp_path, caplog):
     policy = SQLitePolicyFixture()
     records = SQLiteFreezeRecords(tmp_path / "v3.sqlite3", sqlite_policy=policy)
     shared = SQLiteFreezeRecords(tmp_path / "shared.sqlite3", sqlite_policy=policy)

@@ -1,10 +1,11 @@
 """Profile-complete synthetic workload checks without fitting or external I/O."""
 
 from __future__ import annotations
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from trader.infra.settings.models import (
+    DatabaseMediumPerformanceSettings,
     DatabasePerformanceSettings,
     PerformanceBudgetSettings,
     PerformanceMemorySettings,
@@ -38,7 +39,7 @@ class _Predictor:
     model_hash: str = "a" * 64
     exposure_contract = TRAINED_HEAD_EXPOSURE_CONTRACT
 
-    def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
+    def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
         raise AssertionError("fixture qualification must not call prediction")
 
 
@@ -74,7 +75,10 @@ def _budgets() -> PerformanceBudgetSettings:
         {},
         PerformanceMemorySettings(536870912, 3221225472, 20.0),
         10.0,
-        DatabasePerformanceSettings(10.0, 15.0),
+        DatabasePerformanceSettings(
+            hdd=DatabaseMediumPerformanceSettings(10.0, 15.0, 4, "validated"),
+            ssd=DatabaseMediumPerformanceSettings(10.0, 15.0, 4, "unverified"),
+        ),
     )
 
 

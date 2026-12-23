@@ -1,14 +1,16 @@
 from __future__ import annotations
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from tests.helpers.recommendation.scoring_helpers import BOARD_AMOUNT_EXPOSURE_FIXTURE, BuildCrossSectionalScorer, BuildTestProfile
 from trader.recommendation.application.pipeline.local_score.model_router import ModelScoringRouter
-from trader.recommendation.application.ports.loaded_profile import ModelInput, ModelPrediction
+from trader.recommendation.application.ports.loaded_profile import ModelInput, ModelPrediction, ModelPredictorPort
 from trader.recommendation.application.ports.scoring import ScoredNativeInput, TomorrowNativeInput
 from trader.recommendation.domain.market.models import FeatureSnapshot
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.recommendation.domain.scoring.residualization import TRAINED_HEAD_EXPOSURE_CONTRACT
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -21,7 +23,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[4]
 
 
 class _ProductionPredictor:
-    profile_id = "v2"
+    profile_id: ScoringProfileId = "v2"
     model_id = "daily_reconstructible_ensemble"
     model_hash = "b" * 64
     feature_ids = (
@@ -35,7 +37,7 @@ class _ProductionPredictor:
     exposure_contract = BOARD_AMOUNT_EXPOSURE_FIXTURE
     industry_ids: tuple[str, ...] = ()
 
-    def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
+    def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
         return tuple(ModelPrediction(item.code, 0.01 + index / 1000.0) for index, item in enumerate(inputs))
 
 
@@ -43,13 +45,13 @@ class RecordingProductionPredictor(_ProductionPredictor):
     def __init__(self) -> None:
         self.codes: tuple[str, ...] = ()
 
-    def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
+    def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
         self.codes = tuple(item.code for item in inputs)
         return super().predict(inputs)
 
 
 class LowProbabilityPredictor(_ProductionPredictor):
-    def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
+    def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
         return tuple(ModelPrediction(item.code, 0.001 + (index % 3) * 0.0001) for index, item in enumerate(inputs))
 
 
@@ -58,11 +60,11 @@ class IndustryProductionPredictor(_ProductionPredictor):
     industry_ids = ("capco:J66货币金融服务",)
 
 
-def BuildModelRouter(predictor: object) -> ModelScoringRouter:
+def BuildModelRouter(predictor: ModelPredictorPort) -> ModelScoringRouter:
     service = BuildCrossSectionalScorer(
         BuildTestProfile(predictor),
         Strategy.TOMORROW,
-    )  # type: ignore[arg-type]
+    )
     return ModelScoringRouter("v2", {Strategy.TOMORROW: service})
 
 

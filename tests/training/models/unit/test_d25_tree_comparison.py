@@ -1,7 +1,8 @@
 """Rolling D25 diagnostics must keep future industries and labels out of the fitted model."""
 
+import json
 import sqlite3
-from contextlib import closing
+import sys
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -10,14 +11,42 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
+from scripts.core.contracts import DiagnosticResult
+from scripts.core.projections import BuildReport
 from scripts.training.models import d25_tree_comparison as comparison
 from scripts.training.models.d25_tree_comparison import _Day, _Fold, _fold, _metrics
-from scripts.training.samples.d25_tree_windows import TreeDatePlans, _verify_overlap
+from scripts.training.samples.d25_tree_windows import TreeDatePlans, _SealedSample, _verify_overlap
+from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.infra.sqlite_codec import EncodeDate
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 
 
 def _calendar() -> tuple[date, ...]:
     return tuple(date(2020, 1, 1) + timedelta(days=i) for i in range(1180))
+
+
+def test_tree_worker_retains_all_fold_results_in_the_public_report(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    windows = Mock(input_hash="input", overlap_rows=8, splits=TreeDatePlans(_calendar()))
+    windows.original.identity = "original"
+    windows.earlier.identity = "earlier"
+    folds = [{"fold": index} for index in range(5)]
+    monkeypatch.setattr(sys, "argv", ["worker", "--config", "config", "--samples", "samples", "--prefix", "earlier"])
+    monkeypatch.setattr(comparison, "version", lambda name: "fixture")
+    monkeypatch.setattr(comparison, "PrepareTreeWindows", Mock(return_value=windows))
+    monkeypatch.setattr(comparison, "_read_days", Mock(return_value=({}, ())))
+    monkeypatch.setattr(comparison, "_fold", Mock())
+    monkeypatch.setattr(comparison, "_compare", Mock(side_effect=folds))
+    assert comparison.Main() == 0
+    result = DiagnosticResult("d25-tree-comparison", 0, 1.0, json.loads(capsys.readouterr().out), None)
+    report = BuildReport(result.name, (result,))
+    assert report["status"] == "passed"
+    checks = report["checks"]
+    assert isinstance(checks, list)
+    summary = checks[0]["summary"]
+    assert (summary["original_identity"], summary["earlier_identity"], summary["overlap_rows"]) == ("original", "earlier", 8)
+    assert summary["folds"] == folds
 
 
 def test_five_windows_are_adjacent_and_reserve_t5_at_each_cutoff() -> None:
@@ -106,15 +135,36 @@ def test_recency_pair_rejects_different_rows_even_for_equal_coverage_counts(
         comparison._compare(TreeDatePlans(_calendar())[0], _fixture(), lambda: None, industry_recency=True)
 
 
+def _sealed_sample(path: Path) -> _SealedSample:
+    stamp = path.stat()
+    policy = replace(SQLitePolicyFixture(), connection_timeout_seconds=0.25)
+    return _SealedSample(path, "fixture", stamp.st_ino, stamp.st_ctime_ns, policy)
+
+
+def test_sealed_sample_is_read_only_and_uses_the_selected_timeout(tmp_path: Path) -> None:
+    path = tmp_path / "sealed.db"
+    with SQLiteSession(path, SQLiteConnectionOptions(journal_mode="WAL")) as db, SQLiteTransaction(db):
+        db.run("CREATE TABLE samples(code TEXT)")
+    sample = _sealed_sample(path)
+    with sample.open() as reader:
+        assert reader.run("PRAGMA busy_timeout").require_one()[0] == 250
+        assert reader.run("PRAGMA query_only").require_one()[0] == 1
+        assert reader.run("SELECT COUNT(*) FROM samples").require_one()[0] == 0
+        assert tuple(tmp_path.iterdir()) == (path,)
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            reader.run("DELETE FROM samples")
+
+
 def test_overlap_requires_complete_row_equality(tmp_path: Path) -> None:
     first, second = tmp_path / "first.db", tmp_path / "second.db"
     overlap = _calendar()[:5]
     for path in (first, second):
-        with closing(sqlite3.connect(path, timeout=5)) as db, db:
-            db.execute("CREATE TABLE samples(trade_date INTEGER,code TEXT,label INTEGER)")
-            db.executemany("INSERT INTO samples VALUES (?,'000001',0)", [(EncodeDate(d),) for d in overlap])
-    assert _verify_overlap(first, second, overlap) == 5
-    with closing(sqlite3.connect(first, timeout=5)) as db, db:
-        db.execute("UPDATE samples SET label=1 WHERE trade_date=?", (EncodeDate(overlap[-1]),))
+        with SQLiteSession(path) as db, SQLiteTransaction(db):
+            db.run("CREATE TABLE samples(trade_date INTEGER,code TEXT,label INTEGER)")
+            db.run_many("INSERT INTO samples VALUES (?,'000001',0)", [(EncodeDate(d),) for d in overlap])
+    original = _sealed_sample(second)
+    assert _verify_overlap(_sealed_sample(first), original, overlap) == 5
+    with SQLiteSession(first) as db, SQLiteTransaction(db):
+        db.run("UPDATE samples SET label=1 WHERE trade_date=?", (EncodeDate(overlap[-1]),))
     with pytest.raises(ValueError, match="tree_sample_overlap_mismatch"):
-        _verify_overlap(first, second, overlap)
+        _verify_overlap(_sealed_sample(first), original, overlap)

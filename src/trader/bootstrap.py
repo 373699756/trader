@@ -664,22 +664,14 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
             profile_id, tomorrow_target.identity, type(exc).__name__,
         )
     watchlist = configuration.watchlist if configuration is not None else LoadLongWatchlist(settings.long_watchlist_path)
-    effective_config_version = f"{settings.config_version}+{strategy.strategy_version}"
     now = _utc_now
     latency = LatencyWaterfall()
     cadence_policy = policy_settings.BuildCadencePolicy(settings.pipeline)
     cadence_planner = CadencePlanner(cadence_policy, started_at=ShanghaiClock(now).now())
     workers = _build_worker_context(settings, latency, shared_inputs.workers if shared_inputs else None)
     context = composition_inputs.RuntimeBuildContext(
-        settings,
-        strategy,
-        watchlist,
-        effective_config_version,
-        now,
-        latency,
-        cadence_policy,
-        workers,
-        owns_shared_runtime,
+        settings, strategy, watchlist, f"{settings.config_version}+{strategy.strategy_version}",
+        now, latency, cadence_policy, workers, owns_shared_runtime,
     )
     persistence = BuildPublicationPersistence(
         context, shared_inputs.budget if shared_inputs else None, budget_path=budget_path,
@@ -749,22 +741,10 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
         context, market, scoring, persistence, publication, reviewer, publication_io=publication_io,
         authorized_strategies=authorized_strategies, recommendation_rounds=recommendation_rounds, cadence_planner=cadence_planner,
     )
-    initialize_published_inputs = partial(
-        PreloadProfileInputs, context=context, market_data=market_data, eligibility=eligibility,
+    input_preloader = _build_input_preloader(
+        context, market, shared_inputs, model_publications,
         model_version=ProfileModelIdentity(loaded_profile, tomorrow_predictor, model_failure),
-        register_blacklist=shared_inputs is None and owns_shared_runtime,
     )
-    input_preloader = (
-        shared_inputs.input_preloader
-        if shared_inputs
-        else PublishedInputPreloader(market_data.history, initialize=initialize_published_inputs)
-    )
-    if shared_inputs:
-        input_preloader.register(market_data.history, initialize_published_inputs)
-    input_preloader.register_startup_observer(model_publications.initialize)
-    for observe in (market_data.references.observe_publication, market_data.history.observe_publication,
-                    market_data.research.observe_publication, model_publications.observe_publication):
-        input_preloader.register_publication_observer(observe)
     supervisor = runtime_supervisor.RuntimeSupervisor(
         scheduler,
         runtime_supervisor.RuntimeSupervisorConfig(
@@ -810,6 +790,28 @@ def BuildSystem(  # noqa: PLR0915 - the sole composition root explicitly wires r
         owns_shared_resources=shared_inputs is None,
         history_runtimes=(publication.history_views,),
     )
+
+
+def _build_input_preloader(
+    context: composition_inputs.RuntimeBuildContext, market: composition_inputs.RuntimeMarketInputs,
+    shared_inputs: composition_inputs.SharedRecommendationInputs | None,
+    model_publications: PublishedTrainingState, *, model_version: str,
+) -> PublishedInputPreloader:
+    market_data = market.market_data
+    initialize = partial(
+        PreloadProfileInputs, context=context, market_data=market_data, eligibility=market.eligibility,
+        model_version=model_version, register_blacklist=shared_inputs is None and context.owns_shared_runtime,
+    )
+    if shared_inputs is None:
+        preloader = PublishedInputPreloader(market_data.history, initialize=initialize)
+    else:
+        preloader = shared_inputs.input_preloader
+        preloader.register(market_data.history, initialize)
+    preloader.register_startup_observer(model_publications.initialize)
+    for observe in (market_data.references.observe_publication, market_data.history.observe_publication,
+                    market_data.research.observe_publication, model_publications.observe_publication):
+        preloader.register_publication_observer(observe)
+    return preloader
 
 
 def BuildProfiledSystem(
@@ -1354,6 +1356,7 @@ def ExecuteCompanySync(
     settings: RuntimeSettings, scope: CompanySyncRoundScope, *,
     cancel_requested: Callable[[], bool], report: SyncProgress, latest_only: bool = True,
 ) -> CompanySyncRoundResult:
+    from trader.download.application.company_sync import InterruptedCompanySyncRound
     from trader.download.domain.company_sync import COMPANY_SYNC_FAMILIES, CompanySyncBudget, CompanySyncInterrupted
     from trader.download.infra.company_disclosure_source import CninfoMarketDisclosureSource
     from trader.download.infra.company_document_files import CompanyDocumentFiles
@@ -1378,22 +1381,21 @@ def ExecuteCompanySync(
     company_policy = LoadCompanyScoringPolicy(settings.strategy_config_path)
     event_policy = company_policy.events
     sqlite_policy, paths = BuildSQLitePolicy(settings), settings.data_paths
-    cutoff = ShanghaiClock(lambda: scope.cutoff).now()
+    codes, cutoff = scope.codes, scope.cutoff
     duration = configuration.round_timeout_seconds
     deadline = None if duration is None else time.monotonic() + duration
     # Leave bounded time for the already authorized response and journal confirmation.
     source_deadline = None if deadline is None else deadline - 2.0
     io_budget = CompanySyncIoBudget(deadline=deadline, monotonic=time.monotonic, cancel_requested=cancel_requested)
-    codes = scope.codes
+    budget = CompanySyncBudget(configuration.round_step_limit, configuration.round_request_limit,
+        None if configuration.round_step_limit is None else min(256, configuration.round_step_limit),
+        float("inf") if deadline is None else deadline)
     progress = company_evidence_progress.CompanyRoundProgress(report, time.monotonic)
     progress.start(len(codes))
 
     def paused() -> CompanySyncRoundResult:
-        cancelled = cancel_requested()
-        deadline_reached = not cancelled and deadline is not None and time.monotonic() >= deadline
-        result = CompanySyncRoundResult("", CompanySyncRoundScope(codes, cutoff), (), cancelled, not cancelled, "",
-            pause_reason="deadline" if deadline_reached else None)
-        progress.finish(result, time_limit_seconds=configuration.round_timeout_seconds, step_limit=configuration.round_step_limit)
+        result = InterruptedCompanySyncRound("", scope, budget, cancel_requested=cancel_requested, monotonic=time.monotonic)
+        progress.finish(result, time_limit_seconds=duration, step_limit=budget.max_steps)
         return result
 
     stopped = io_budget.stopped
@@ -1486,9 +1488,6 @@ def ExecuteCompanySync(
             io_budget=io_budget, sleeper=time.sleep, wall_clock=ShanghaiClock(_utc_now).now,
             source_ready=lambda: source_deadline is None or time.monotonic() < source_deadline,
         )
-        budget = CompanySyncBudget(configuration.round_step_limit, configuration.round_request_limit,
-            None if configuration.round_step_limit is None else min(256, configuration.round_step_limit),
-            float("inf") if deadline is None else deadline)
         try:
             runtime.initialize(codes, cutoff)
             with journal.writer_session():
@@ -1496,5 +1495,5 @@ def ExecuteCompanySync(
                                      latest_only=latest_only)
         except CompanySyncInterrupted:
             return paused()
-        progress.finish(result, time_limit_seconds=configuration.round_timeout_seconds, step_limit=configuration.round_step_limit)
+        progress.finish(result, time_limit_seconds=duration, step_limit=budget.max_steps)
         return result

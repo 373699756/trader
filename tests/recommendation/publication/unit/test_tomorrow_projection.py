@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 
 from datetime import timedelta, timezone
@@ -129,7 +130,7 @@ def test_quality_batch_membership_is_linear_and_checks_complete_values(applicati
 
 def test_fourteenth_stage_cannot_select_beyond_the_global_score_six(application_feature_factory) -> None:
     class LastRowPositivePredictor(_ProductionPredictor):
-        def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
+        def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
             return tuple(ModelPrediction(item.code, 1.0 if item.code == "600006" else -0.10) for item in inputs)
 
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))

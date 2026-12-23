@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
 
@@ -44,7 +44,7 @@ class _D25Predictor(_ProductionPredictor):
         self.profile_id = profile
         self.model_id = D25_MODEL_IDS[profile]
 
-    def predict(self, inputs: tuple[ModelInput, ...]) -> tuple[ModelPrediction, ...]:
+    def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
         return tuple(
             replace(prediction, target_probability=0.60, rank_raw=0.2 if self.profile_id == "v3" else None)
             for prediction in super().predict(inputs)

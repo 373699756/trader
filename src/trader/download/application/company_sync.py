@@ -123,6 +123,16 @@ class _FamilyProgress:
     retry_at: float | None = None
 
 
+def InterruptedCompanySyncRound(
+    round_id: str, scope: CompanySyncRoundScope, budget: CompanySyncBudget, *,
+    cancel_requested: Callable[[], bool], monotonic: Callable[[], float],
+) -> CompanySyncRoundResult:
+    """Report interruption before or during a round, giving user cancellation priority."""
+    cancelled = cancel_requested()
+    reason: CompanySyncPauseReason | None = "deadline" if not cancelled and monotonic() >= budget.deadline else None
+    return CompanySyncRoundResult(round_id, scope, (), cancelled, not cancelled, "", pause_reason=reason)
+
+
 def RunCompanySyncRound(
     journal:CompanySyncRoundJournalPort,
     producers:tuple[CompanySyncProducerPort,...],

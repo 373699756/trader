@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -209,11 +210,22 @@ def test_process_limits_preserve_partial_evidence_and_reap_children(tmp_path: Pa
     assert raw and len(raw) <= 1024
     child = int(raw.splitlines()[0])
     stat = Path(f"/proc/{child}/stat")
-    if stat.exists():
-        assert stat.read_text().split()[2] == "Z"  # dead orphan awaiting host init reap
-    else:
-        with pytest.raises(ProcessLookupError):
+    # The group leader can exit before the kernel delivers SIGKILL to its child.
+    deadline = time.monotonic() + 1
+    while True:
+        try:
             os.kill(child, 0)
+        except ProcessLookupError:
+            break
+        if sys.platform == "linux":
+            try:
+                state = stat.read_text().rsplit(") ", 1)[1].split()[0]
+            except (FileNotFoundError, ProcessLookupError):
+                break
+            if state == "Z":  # dead orphan awaiting host init reap
+                break
+        assert time.monotonic() < deadline, f"worker descendant still alive: {child}"
+        time.sleep(0.01)
 
 
 def test_process_start_error_is_bounded(tmp_path: Path) -> None:

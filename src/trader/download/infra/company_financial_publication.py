@@ -165,8 +165,8 @@ def PrepareCompanyFinancialAdmissions(
                 ranges = ReadCompanyRevisionWindow(collected, EvidenceMarket(report.code), start, cutoff)
                 if not ranges:
                     continue
-                stored = ReadCompanyFinancialObservation(collected, report.code, report.report_date, item.record_hash)
-                if stored is None or stored.observed_at > cutoff:
+                observation = ReadCompanyFinancialObservation(collected, report.code, report.report_date, item.record_hash)
+                if observation is None or observation.observed_at > cutoff:
                     continue
             original = ReadRetainedCompanyDocument(collected, original_id, report.code, cutoff, read_document, check)
             if original is None:
