@@ -240,7 +240,22 @@ def test_old_v1_decisions_do_not_gain_the_current_seat_rule(tmp_path: Path, targ
     assert reader.read("v1", target.strategy, target, DAY).reason == "freeze_model_mismatch"
 
 
-@pytest.mark.parametrize("case", ("board", "count", "rank", "selection_rank", "nonformal", "wrong_profile"))
+def test_nonformal_target_rejected_at_commit_and_historical_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    record = BuildBaselineRecord("v2", D25, DAY, "a" * 64, (0.5,))
+    with pytest.raises(ValueError, match="formal closing snapshot"):
+        replace(record, freeze=replace(record.freeze, is_formal=False))
+    _commit(tmp_path, "v2", record)
+    policy = SQLitePolicyFixture()
+    records = SQLiteFreezeRecords(DataPaths(tmp_path).recommendation("v2") / "freeze.sqlite3", sqlite_policy=policy)
+    saved = records.load_history(Strategy.D25, DAY)
+    assert saved is not None
+    nonformal = replace(saved, freeze=replace(saved.freeze, is_formal=False))
+    monkeypatch.setattr(SQLiteFreezeRecords, "load_history", lambda *_args: nonformal)
+    reader = BaselineFreezeReader(tmp_path, sqlite_policy=policy)
+    assert reader.read("v2", Strategy.D25, D25, DAY).reason == "freeze_not_production"
+
+
+@pytest.mark.parametrize("case", ("board", "count", "rank", "selection_rank", "wrong_profile"))
 def test_rejects_inconsistent_freezes_without_reranking(tmp_path: Path, case: str) -> None:
     count = 7 if case == "count" else 6
     record = BuildBaselineRecord("v2", D25, DAY, "a" * 64, (0.5,) * count)
@@ -252,11 +267,11 @@ def test_rejects_inconsistent_freezes_without_reranking(tmp_path: Path, case: st
     elif case == "selection_rank":
         items[0] = replace(items[0], selection_rank=2)
     profile: ScoringProfileId = "v5" if case == "wrong_profile" else "v2"
-    freeze = replace(record.freeze, items=tuple(items), is_formal=case != "nonformal")
+    freeze = replace(record.freeze, items=tuple(items))
     _commit(tmp_path, profile, replace(record, freeze=freeze))
     reader = BaselineFreezeReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
-    expected = {"wrong_profile": "freeze_model_mismatch", "nonformal": "freeze_not_production"}
-    assert reader.read(profile, Strategy.D25, D25, DAY).reason == expected.get(case, "freeze_seats_invalid")
+    expected = "freeze_model_mismatch" if case == "wrong_profile" else "freeze_seats_invalid"
+    assert reader.read(profile, Strategy.D25, D25, DAY).reason == expected
 
 
 @pytest.mark.parametrize("corrupt_outcome", (True, False))

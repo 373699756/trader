@@ -14,11 +14,12 @@ from zoneinfo import ZoneInfo
 
 from trader.infra.regular_file import OpenRegularFile
 from trader.infra.settings.parser import Boolean, Integer, Number, RequireExactKeys, RequireMapping, Text
+from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import RecommendationAction, ScoredDisposition, Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.recommendation.domain.selection.scored_selection import SplitFilterReasonCounts
-from trader.training.application.company_replay import CompanyReplayEvidenceKind, CompanyReplayReadiness
+from trader.training.application.company_replay import CompanyReplayEvidenceKind, CompanyReplayInputAudit, CompanyReplayReadiness
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
 from trader.training.domain.evaluation.company_replay import (
     COMPANY_REPLAY_ARMS,
@@ -59,9 +60,22 @@ class _Replay:
 
 
 class CompanyReplayEvidenceReader:
-    def __init__(self, root: Path, *, cancel_requested: Callable[[], bool]) -> None:
+    def __init__(self, root: Path, *, sqlite_policy: SQLiteIoPolicy, cancel_requested: Callable[[], bool]) -> None:
         self._root = root
+        self._sqlite_policy = sqlite_policy
         self._cancel_requested = cancel_requested
+
+    def inspect_input(
+        self, trade_date: date, profile: ScoringProfileId, target: PredictionTarget,
+    ) -> CompanyReplayInputAudit:
+        from trader.training.infra.research.company_replay_freezes import InspectCompanyReplayFreeze
+
+        self._check()
+        audit = InspectCompanyReplayFreeze(
+            self._root, profile, target, _close_at(trade_date), sqlite_policy=self._sqlite_policy,
+        )
+        self._check()
+        return audit
 
     def inspect(self) -> CompanyReplayReadiness:
         try:

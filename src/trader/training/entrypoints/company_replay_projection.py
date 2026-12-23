@@ -19,6 +19,23 @@ def ProjectCompanyReplayReport(report: CompanyReplayReport) -> dict[str, object]
         "production_authority": False,
         "quality_accepted": False,
         "terminal_holdout_opened": False,
+        "input_audits": [
+            {
+                "trade_date": audit.trade_date.isoformat(),
+                "profile": audit.profile,
+                "strategy": audit.strategy.value,
+                "failure_reasons": audit.failure_reasons,
+                "commit_kind": audit.commit_kind,
+                "observed_at": audit.observed_at.isoformat() if audit.observed_at is not None else None,
+                "seats": audit.seats,
+                "input_observed_at": audit.input_observed_at.isoformat() if audit.input_observed_at is not None else None,
+                "population_count": audit.population_count,
+                "population_hash": audit.population_hash,
+                "features_after_close": audit.features_after_close,
+                "quotes_after_close": audit.quotes_after_close,
+            }
+            for audit in report.input_audits
+        ],
         "diagnostics": None if metrics is None else {
             "dates": tuple(day.isoformat() for day in metrics.trade_dates),
             "cost_scenarios_bps": SELECTION_COST_BPS,

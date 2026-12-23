@@ -333,9 +333,9 @@ class SQLiteFreezeTraceIndex:
             {key: value for key, value in proposed.items() if key != "research_audit"}
         )
 
-    def get(self, freeze_version: str) -> HistoricalFreezeObservation | None:
+    def get(self, freeze_version: str, *, trade_date: date | None = None) -> HistoricalFreezeObservation | None:
         with self._lock:
-            for database in self._source_databases():
+            for database in self._source_databases(trade_date):
                 with SQLiteSession(database, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
                     row = connection.run(
                         "SELECT * FROM committed_events WHERE freeze_id = ?",
@@ -347,6 +347,8 @@ class SQLiteFreezeTraceIndex:
                         observation = _verified_event(row, maximum_decoded_bytes=self._maximum_decoded_payload_bytes)
                     except (TypeError, ValueError) as exc:
                         raise ResearchTraceConflictError("research trace verification failed") from exc
+                    if trade_date is not None and observation.event.trade_date != trade_date:
+                        raise ResearchTraceConflictError("research trace partition date mismatch")
                     if _is_hybrid_audit(observation):
                         parent_row = connection.run(
                             "SELECT * FROM committed_events WHERE freeze_id = ?",

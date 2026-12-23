@@ -120,7 +120,11 @@ def AddResearchEvidenceParsers(subparsers: argparse._SubParsersAction) -> None:
                 "--evidence-dir",
                 type=Path,
                 required=True,
-                help="External directory with plan.json, qualification.json, replays.jsonl, and outcomes.jsonl.",
+                help="External sealed replay directory, or an isolated data root for --audit-dates.",
+            )
+            parser.add_argument(
+                "--audit-dates", type=date.fromisoformat, nargs="+",
+                help="Audit formal freezes and research traces only, for up to 366 ascending dates (YYYY-MM-DD).",
             )
         else:
             parser.add_argument("--history-root", type=Path, required=True, help="explicit read-only history root")
@@ -197,7 +201,10 @@ def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_r
             ExternalPath(args.evidence_dir, project_root=project_root, option="--evidence-dir")
         )
     if args.command == "research-company-replay":
-        return CompanyReplayCommand(ExternalPath(args.evidence_dir, project_root=project_root, option="--evidence-dir"))
+        return CompanyReplayCommand(
+            ExternalPath(args.evidence_dir, project_root=project_root, option="--evidence-dir"),
+            tuple(args.audit_dates or ()),
+        )
     if args.command in {"research-h1-capability", "research-data-qualification"}:
         from trader.training.domain.evaluation.h1_point_in_time import H1_SOURCE_CUTOFF
 

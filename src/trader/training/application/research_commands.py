@@ -162,6 +162,11 @@ class SelectionCommand:
 @dataclass(frozen=True)
 class CompanyReplayCommand:
     evidence_dir: Path
+    audit_dates: tuple[date, ...] = ()
+
+    def __post_init__(self) -> None:
+        if len(self.audit_dates) > 366 or tuple(sorted(set(self.audit_dates))) != self.audit_dates:
+            raise ValueError("company replay audit requires up to 366 strictly ascending dates")
 
 
 ResearchEvidenceCommand = (

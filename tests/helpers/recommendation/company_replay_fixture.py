@@ -77,6 +77,9 @@ def BuildCompanyReplayCase(
     uncertain = ResearchComponentCoverage("known_clear", "unknown", "known_clear", "unknown")
     points = (94.0, 83.0, 78.0, 72.0, 67.0, 60.0, 58.0, 54.0, 52.0)
     covered_at = evaluated_at - timedelta(seconds=10)
+    close = evaluated_at.replace(hour=15, minute=0, second=0, microsecond=0)
+    if covered_at < close <= evaluated_at:
+        covered_at = close
     codes = ("600000", "600001", "600002", "600003", "300000", "300001", "688000", "688001", "688002")
     rows = tuple(
         _with_financial(replace(

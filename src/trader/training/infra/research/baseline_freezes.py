@@ -2,6 +2,7 @@
 
 from collections import Counter
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.freeze_identity import FreezeItem, VisibleScoredSeats
+from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord
 from trader.recommendation.domain.publication.historical_pipeline import HistoricalPipelineStage, HistoricalStageSnapshot
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import (
@@ -24,6 +26,14 @@ from trader.recommendation.domain.scoring.profile_identity import (
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
 from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
 from trader.training.domain.evaluation.frozen_baseline import BASELINE_SEATS, BaselineDay, BaselineObservation, BaselineSeat
+
+
+@dataclass(frozen=True)
+class CheckedBaselineFreeze:
+    record: HistoricalFreezeRecord
+    model_identity: str
+    seats: tuple[FreezeItem, ...]
+    probabilities: tuple[float, ...]
 
 
 class BaselineFreezeReader:
@@ -43,13 +53,13 @@ class BaselineFreezeReader:
     def dates(self, profile: ScoringProfileId, strategy: Strategy) -> tuple[date, ...]:
         return self._records(profile, strategy).list_dates(strategy, limit=366)
 
-    def read(
+    def read_freeze(
         self, profile: ScoringProfileId, strategy: Strategy, target: PredictionTarget, trade_date: date,
-    ) -> BaselineObservation:
-        records = self._records(profile, strategy)
-        record = records.load_history(strategy, trade_date)
+    ) -> CheckedBaselineFreeze | str:
+        """Validate the saved production decision without opening an outcome index."""
+        record = self._records(profile, strategy).load_history(strategy, trade_date)
         if record is None:
-            return BaselineObservation(None, "freeze_missing")
+            return "freeze_missing"
         freeze = record.freeze
         versions = dict(freeze.input_versions)
         if (
@@ -59,22 +69,34 @@ class BaselineFreezeReader:
             or not versions.get("native")
             or versions.get(f"{strategy.value}_close_evidence") != f"official-close:{versions['native']}"
         ):
-            return BaselineObservation(None, "freeze_not_production")
+            return "freeze_not_production"
         if target.strategy is not strategy or versions.get("prediction_target") != target.identity:
-            return BaselineObservation(None, "freeze_target_mismatch")
+            return "freeze_target_mismatch"
         identity = _model_identity(versions, profile, strategy)
         if identity is None:
-            return BaselineObservation(None, "freeze_model_mismatch")
+            return "freeze_model_mismatch"
 
         seats = VisibleScoredSeats(freeze)
         if len(seats) != len(freeze.items) or not _fixed_seats(seats, profile):
-            return BaselineObservation(None, "freeze_seats_invalid")
-        probabilities = tuple(_probability(item, profile, strategy) for item in seats)
-        if any(value is None for value in probabilities):
-            return BaselineObservation(None, "freeze_probability_invalid")
+            return "freeze_seats_invalid"
+        probabilities: list[float] = []
+        for item in seats:
+            probability = _probability(item, profile, strategy)
+            if probability is None:
+                return "freeze_probability_invalid"
+            probabilities.append(probability)
+        return CheckedBaselineFreeze(record, identity, seats, tuple(probabilities))
 
+    def read(
+        self, profile: ScoringProfileId, strategy: Strategy, target: PredictionTarget, trade_date: date,
+    ) -> BaselineObservation:
+        checked = self.read_freeze(profile, strategy, target, trade_date)
+        if isinstance(checked, str):
+            return BaselineObservation(None, checked)
+        record, seats = checked.record, checked.seats
+        freeze = record.freeze
         index = SQLiteOutcomeEvidenceIndex(
-            self._paths.research(profile), records, sqlite_policy=self._sqlite_policy,
+            self._paths.research(profile), self._records(profile, strategy), sqlite_policy=self._sqlite_policy,
             tomorrow_database=self._paths.root / "research/tomorrow/outcomes.sqlite3",
         )
         outcomes = index.target_outcomes(record)
@@ -82,8 +104,7 @@ class BaselineFreezeReader:
         if len(by_code) != len(outcomes) or by_code.keys() - {item.code for item in seats}:
             raise OutcomeEvidenceConflictError("baseline_outcome_seats_mismatch")
         observations: list[BaselineSeat] = []
-        for item, probability in zip(seats, probabilities, strict=True):
-            assert probability is not None
+        for item, probability in zip(seats, checked.probabilities, strict=True):
             outcome = by_code.get(item.code)
             observations.append(BaselineSeat(
                 probability,
@@ -99,7 +120,7 @@ class BaselineFreezeReader:
         snapshots = freeze.pipeline.stage_snapshots if freeze.pipeline is not None else ()
         inputs, outputs = _model_counts(snapshots)
         day = BaselineDay(
-            trade_date, identity, record.version, tuple(observations), inputs, outputs,
+            trade_date, checked.model_identity, record.version, tuple(observations), inputs, outputs,
             freeze.model_use.quality if freeze.model_use is not None else None, record.committed_at, record.payload_hash,
             stage_snapshots=snapshots,
         )
@@ -161,4 +182,4 @@ def _model_counts(snapshots: tuple[HistoricalStageSnapshot, ...]) -> tuple[int |
     return None, None
 
 
-__all__ = ["BaselineFreezeReader"]
+__all__ = ["BaselineFreezeReader", "CheckedBaselineFreeze"]

@@ -13,6 +13,9 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from tests.helpers.recommendation.publication.freeze_identity import BuildScoredFreeze
+from tests.helpers.training.research.baseline_freezes import BuildBaselineRecord
+from trader.entrypoints.cli import Main
+from trader.infra.settings.data_paths import DataPaths
 from trader.infra.sqlite_connection import (
     SQLiteConnectionOptions,
     SQLiteSession,
@@ -23,6 +26,10 @@ from trader.recommendation.application.pipeline.freeze_publish.freeze_events imp
     FreezeObservation,
     HistoricalFreezeObservation,
 )
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, FormalScoredFreeze
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
 from trader.recommendation.infra.persistence.freeze_trace_index import (
     ResearchTraceConflictError,
     ResearchTraceLimits,
@@ -30,6 +37,7 @@ from trader.recommendation.infra.persistence.freeze_trace_index import (
     _observation_from_bytes,
 )
 from trader.recommendation.infra.persistence.trace_capacity import ResearchTraceCapacityError
+from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
 from trader.recommendation.infra.persistence.trace_projection import ObservationBytes
 from trader.recommendation.infra.persistence.trace_codec import DEFAULT_DECODED_PAYLOAD_BYTES, DecodedPayloadBytes, PersistedPayloadBytes
 from trader.training.application.research_audit import (
@@ -42,6 +50,7 @@ from trader.training.application.research_audit import (
     ResearchFreezeSetAudit,
     ResearchPopulationAudit,
 )
+from trader.training.infra.research.company_replay_evidence import CompanyReplayEvidenceReader
 from trader.training.infra.research.research_trace_index import ResearchTraceIndex
 
 
@@ -537,6 +546,59 @@ def test_committed_research_audit_rejects_freezes_outside_passed_population() ->
 
     with pytest.raises(ValueError, match="hard-filter passed population"):
         replace(audit, passed_candidates=())
+
+
+@pytest.mark.parametrize("case", ["scheduled", "late_commit", "late_input", "different_seat", "missing_trace"])
+def test_company_audit_binds_formal_seats_to_original_inputs_without_outcomes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], case: str,
+) -> None:
+    day = date(2026, 8, 17)
+    target = PredictionTarget(Strategy.TOMORROW, 500)
+    record = BuildBaselineRecord("v1", target, day, "a" * 64, (0.75,))
+    close = record.committed_at
+    received = close + timedelta(seconds=36) if case in {"late_commit", "late_input"} else close
+    local = replace(record.freeze, is_formal=False, observed_at=received, population_count=1, rejected_count=0)
+    if received != close:
+        formal = FormalScoredFreeze(local, input_versions=(("official_close", "official-close:fixture"),))
+        record = CommittedFreezeRecord(formal, received, "close_fallback")
+    else:
+        record = CommittedFreezeRecord(FormalScoredFreeze(local), close, "scheduled")
+    paths, policy = DataPaths(tmp_path), SQLitePolicyFixture()
+    records = SQLiteFreezeRecords(paths.recommendation("v1") / "freeze.sqlite3", sqlite_policy=policy)
+    records.initialize()
+    records.commit(record)
+    if case != "missing_trace":
+        if case == "different_seat":
+            local = replace(local, items=(replace(local.items[0], reason="other"),))
+        event = BuildFreezeCommitted(local)
+        audit = _point_in_time_audit(local.version, local.content_hash, received if case == "late_input" else close)
+        traces = SQLiteFreezeTraceIndex(paths.research("v1"), sqlite_policy=policy)
+        traces.record(FreezeObservation(event, replace(audit, input_version="fixture")))
+
+    def forbidden(*args: object, **kwargs: object) -> None:
+        pytest.fail("input audit must not read replay plans, replay rows or outcomes")
+
+    monkeypatch.setattr(SQLiteOutcomeEvidenceIndex, "__init__", forbidden)
+    monkeypatch.setattr(CompanyReplayEvidenceReader, "_read_document", forbidden)
+    monkeypatch.setattr(CompanyReplayEvidenceReader, "_read_lines", forbidden)
+    config = Path(__file__).resolve().parents[4] / "config/runtime.json"
+    args = ["--config", str(config), "research-company-replay", "--evidence-dir", str(tmp_path)]
+    assert Main([*args, "--audit-dates", day.isoformat()]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "historical_data_insufficient"
+    assert "independent_point_in_time_replay_proof_unavailable" in report["failure_reasons"]
+    assert report["diagnostics"] is None and not report["terminal_holdout_opened"]
+    first, *missing = report["input_audits"]
+    assert len(missing) == 7 and all(row["failure_reasons"] == ["freeze_missing"] for row in missing)
+    assert first["seats"] == 1
+    if case in {"missing_trace", "different_seat"}:
+        assert first["failure_reasons"] == ["research_trace_missing" if case == "missing_trace" else "research_trace_mismatch"]
+        assert first["features_after_close"] is None
+    else:
+        assert first["population_count"] == 1
+        late = case == "late_input"
+        assert first["features_after_close"] == first["quotes_after_close"] == int(late)
+        assert first["failure_reasons"] == (["input_time_mismatch", "features_after_close", "quotes_after_close"] if late else [])
 
 
 def _audit(freeze_version: str, freeze_hash: str) -> CommittedResearchAudit:

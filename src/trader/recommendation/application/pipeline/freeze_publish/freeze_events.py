@@ -118,13 +118,13 @@ def BuildFreezeCommitted(
 
         filter_aggregates=freeze.filter_aggregates,
         degraded_reasons=freeze.degraded_reasons,
-        items=tuple(_event_item(item) for item in freeze.items),
+        items=tuple(ProjectCommittedFreezeItem(item) for item in freeze.items),
         projection_version=projection_version or freeze.version,
         projection=freeze,
     )
 
 
-def _event_item(item: FreezeItem) -> CommittedFreezeItem:
+def ProjectCommittedFreezeItem(item: FreezeItem) -> CommittedFreezeItem:
     return CommittedFreezeItem(
         code=item.code,
         action=item.action,
@@ -146,4 +146,5 @@ __all__ = [
     "HistoricalFreezeCommitted",
     "HistoricalFreezeObservation",
     "BuildFreezeCommitted",
+    "ProjectCommittedFreezeItem",
 ]

@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal, Protocol
 
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget, PredictionTargets
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.training.domain.evaluation.company_replay import (
     CompanyReplayDay,
     CompanyReplayMetrics,
@@ -27,7 +27,27 @@ class CompanyReplayReadiness:
     plan_sha256: str | None = None
 
 
+@dataclass(frozen=True)
+class CompanyReplayInputAudit:
+    trade_date: date
+    profile: ScoringProfileId
+    strategy: Strategy
+    failure_reasons: tuple[str, ...]
+    commit_kind: str | None = None
+    observed_at: datetime | None = None
+    seats: int | None = None
+    input_observed_at: datetime | None = None
+    population_count: int | None = None
+    population_hash: str | None = None
+    features_after_close: int | None = None
+    quotes_after_close: int | None = None
+
+
 class CompanyReplayEvidencePort(Protocol):
+    def inspect_input(
+        self, trade_date: date, profile: ScoringProfileId, target: PredictionTarget,
+    ) -> CompanyReplayInputAudit: ...
+
     def inspect(self) -> CompanyReplayReadiness: ...
 
     def read_mature_days(
@@ -44,11 +64,26 @@ class CompanyReplayReport:
     target_bps: int | None
     failure_reasons: tuple[str, ...]
     metrics: CompanyReplayMetrics | None = None
+    input_audits: tuple[CompanyReplayInputAudit, ...] = ()
 
 
 def ExecuteCompanyReplay(
     evidence: CompanyReplayEvidencePort, targets: PredictionTargets, *, evaluation_at: datetime,
+    audit_dates: tuple[date, ...] = (),
 ) -> CompanyReplayReport:
+    if audit_dates:
+        audits = tuple(
+            evidence.inspect_input(day, profile, targets.for_profile(profile, strategy))
+            for day in audit_dates
+            for strategy in (Strategy.TOMORROW, Strategy.D25)
+            for profile in SCORING_PROFILE_IDS
+        )
+        # A matched production trace alone cannot reconstruct independent company and market inputs.
+        gaps = {reason for audit in audits for reason in audit.failure_reasons}
+        gaps.add("independent_point_in_time_replay_proof_unavailable")
+        return CompanyReplayReport(
+            "historical_data_insufficient", "point_in_time", None, None, None, tuple(sorted(gaps)), input_audits=audits,
+        )
     readiness = evidence.inspect()
     profile, target = readiness.profile, readiness.target
     strategy = target.strategy if target is not None else None
@@ -94,6 +129,7 @@ def ExecuteCompanyReplay(
 __all__ = [
     "CompanyReplayEvidenceKind",
     "CompanyReplayEvidencePort",
+    "CompanyReplayInputAudit",
     "CompanyReplayReadiness",
     "CompanyReplayReport",
     "ExecuteCompanyReplay",
