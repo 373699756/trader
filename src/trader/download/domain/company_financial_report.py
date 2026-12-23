@@ -93,8 +93,8 @@ def CompanyFinancialTitlePeriods(title: str) -> frozenset[date]:
     return frozenset(date(int(match[1]), *_PERIOD_END[match[2]]) for match in _PERIOD_MENTION.finditer("".join(title.split())))
 
 
-def ExtractCompanyFinancialReport(document: CompanyDocument) -> CompanyFinancialReport | None:
-    """Read supported four-column layout text; native column streams stay unsupported."""
+def CompanyFinancialOriginalPeriod(document: CompanyDocument) -> date | None:
+    """Bind an original to its issuer and period independently of the tables it contains."""
     title = "".join(document.disclosure.title.split())
     matched = re.search(_TITLE, title)
     if (not document.checked or document.terminal_failure
@@ -110,12 +110,23 @@ def ExtractCompanyFinancialReport(document: CompanyDocument) -> CompanyFinancial
         header = "".join(document.text[:2500].split())
         if period >= document.disclosure.published_at.date() or CompanyFinancialTitlePeriods(header) != {period}:
             return None
-        return CompanyFinancialReport(document.disclosure.codes[0], period, ())
+        return period
     year = int(matched[1])
     period = date(year, 9, 30)
     if (period >= document.disclosure.published_at.date()
         or {int(match[1]) for match in re.finditer(r"(20[0-9]{2})年第三季度报告", "".join(document.text[:2500].split()))} != {year}):
         return None
+    return period
+
+
+def ExtractCompanyFinancialReport(document: CompanyDocument) -> CompanyFinancialReport | None:
+    """Read supported four-column layout text; native column streams stay unsupported."""
+    period = CompanyFinancialOriginalPeriod(document)
+    if period is None:
+        return None
+    if period.month != 9:
+        return CompanyFinancialReport(document.disclosure.codes[0], period, ())
+    year = period.year
     headings = tuple(re.finditer(_HEADING, "".join(document.text[:12000].split())))
     start = re.search(r"主要\s*会计\s*数据\s*和\s*财务\s*指标", document.text[:12000])
     if not headings or start is None:
@@ -282,6 +293,7 @@ def _issuer_matches(document: CompanyDocument) -> bool:
 __all__ = [
     "COMPANY_FINANCIAL_REPORT_DIGEST",
     "COMPANY_FINANCIAL_REPORT_FIELDS",
+    "CompanyFinancialOriginalPeriod",
     "CompanyFinancialReportRequest",
     "CompanyFinancialReportCell",
     "CompanyFinancialReport",

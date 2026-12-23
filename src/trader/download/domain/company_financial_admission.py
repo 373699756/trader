@@ -11,7 +11,12 @@ from zoneinfo import ZoneInfo
 
 from trader.download.domain.company_evidence import CompanyDocument, CompanyFinancial, Disclosure
 from trader.download.domain.company_announcement_numbers import ExtractCompanyAnnouncementNumbers
-from trader.download.domain.company_financial_report import CompanyFinancialReportCell, CompanyFinancialReportField, ExtractCompanyFinancialReport
+from trader.download.domain.company_financial_report import (
+    CompanyFinancialOriginalPeriod,
+    CompanyFinancialReportCell,
+    CompanyFinancialReportField,
+    ExtractCompanyFinancialReport,
+)
 from trader.download.domain.company_source_records import CompanyFinancialSourceObservation, CompanyFinancialSourceValues
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -23,6 +28,11 @@ _PROFIT_LABEL = r"归属于上市公司股东(?:的)?净利润(?:[（(]元[）)]
 _CORE_LABEL = r"归属于上市公司股东(?:的)?扣除非经常性损益(?:的)?净利润(?:[（(]元[）)])?"
 _NATIVE_AMOUNT = re.compile(r"单位[:：]元币种[:：]人民币")
 _BPS = r"(?:归属于上市公司(?:普通股)?股东的每股净资产|归属于母公司普通股股东的每股净资产)[（(]元[/／]股[）)]"
+_SCALED_YUAN = re.compile(r"单位[:：](?:人民币(?:千|百万)元|(?:千|百万)元(?:币种[:：])?人民币)")
+_PER_SHARE_YUAN = re.compile(r"归属于(?:本行普通股|上市公司普通股|母公司(?:普通股)?)股东的每股净资产[（(]元(?:[/／]股)?[）)]")
+_BALANCE_HEADING = re.compile(r"(?m)^[ \t]*(?:[（(]一[）)]|[12]\.1)[ \t]*" + _METRICS.pattern + r"[ \t]*$")
+_BALANCE_END = re.compile(r"(?m)^[ \t]*(?:[（(][二三][）)]|[12]\.2)\s*非经常性损益")
+_HEADER_SYMBOLS = str.maketrans("（％）", "(%)")
 _VALUE_CELL = re.compile(_PERCENT + r"|不适用|[-—－]{1,2}|/|(?:增加|减少)[0-9.]+个百分点")
 
 
@@ -102,7 +112,31 @@ def MatchCompanyFinancialOriginal(
 def ReadCompanyOriginalFinancialValues(row: CompanyFinancial, document: CompanyDocument, *, compare_supplier: bool) -> CompanyFinancial | None:
     """Read current-period issuer values independently for audit, or reconcile them for admission."""
     original = ExtractCompanyFinancialReport(document)
-    if original is None or (original.code, original.report_date) != (row.code, row.report_date):
+    if original is None:
+        # A scaled balance sheet can explicitly quote yuan per share even when
+        # none of its aggregate amounts qualify for the four-column reader.
+        if row.report_date.month != 9 or "每股净资产" not in "".join(document.text[:26000].split()):
+            return None
+        if document.disclosure.codes != (row.code,) or CompanyFinancialOriginalPeriod(document) != row.report_date:
+            return None
+        expected = row.book_value_per_share if compare_supplier else None
+        value = _scaled_table_book_value(document.text, row.report_date, expected)
+        if value is None:
+            return None
+        return CompanyFinancial(
+            row.code,
+            row.report_date,
+            document.disclosure.published_at,
+            basic_eps=None,
+            book_value_per_share=value,
+            revenue_growth_pct=None,
+            net_profit_growth_pct=None,
+            core_profit_growth_pct=None,
+            roe_pct=None,
+            parent_net_profit=None,
+            core_net_profit=None,
+        )
+    if (original.code, original.report_date) != (row.code, row.report_date):
         return None
     if row.report_date.month != 9:
         return _period_report(row, document, compare_supplier=compare_supplier)
@@ -248,6 +282,63 @@ def _table_cells(section: str, pattern: str, count: int) -> tuple[str, ...]:
         if re.fullmatch(pattern, label):
             matches.append(tuple(cells[-count:]))
     return matches[0] if len(matches) == 1 else ()
+
+
+def _scaled_table_book_value(text: str, period: date, expected: float | None) -> float | None:
+    """Read just the explicitly denominated current BPS cell of a three-column balance sheet."""
+    headings = tuple(_BALANCE_HEADING.finditer(text, 0, 12000))
+    if len(headings) != 1:
+        return None
+    body = text[headings[0].end():headings[0].end() + 14000]
+    end = _BALANCE_END.search(body)
+    if end is None:
+        return None
+    lines = [line.strip() for line in body[:end.start()].splitlines() if line.strip()]
+    compact = ["".join(line.split()).translate(_HEADER_SYMBOLS) for line in lines]
+    section = "".join(compact)
+    if section.count("每股净资产") != 1 or re.search(r"美元|港元|欧元|调整前|调整后|[√✓☑\uf052]是", section):
+        return None
+
+    start = _balance_rows_start(compact, period.year)
+    if start is None:
+        return None
+    units = [line for line in compact[:start] if line.startswith(("单位：", "单位:"))]
+    if len(units) != 1 or not _SCALED_YUAN.fullmatch(units[0]):
+        return None
+    for index in range(start, min(start + 24, len(lines))):
+        if re.match(r"单位[:：]|注[:：]|项目|本报告期|上年度末|[0-9]{4}年|[0-9]+\.[0-9]+[\u4e00-\u9fff]", compact[index]):
+            break
+        cells = re.split(r"\s{2,}", lines[index])
+        if len(cells) == 4:
+            label = "".join(cells[0].split())
+        elif len(cells) == 3 and index > start and index + 1 < len(lines):
+            label = compact[index - 1] + compact[index + 1]
+        else:
+            continue
+        if (
+            _PER_SHARE_YUAN.fullmatch(label)
+            and re.fullmatch(_AMOUNT, cells[-3])
+            and re.fullmatch(_AMOUNT, cells[-2])
+            and re.fullmatch(_PERCENT, cells[-1])
+        ):
+            return _matching_ratio(expected, Decimal(cells[-3].replace(",", "")))
+    return None
+
+
+def _balance_rows_start(compact: list[str], year: int) -> int | None:
+    """Require exactly one table ordered as current end, prior year end, change."""
+    starts = []
+    for index, line in enumerate(compact):
+        if line == "项目本报告期末上年度末":
+            if compact[index + 1:index + 2] == ["增减变动幅度(%)"]:
+                starts.append(index + 2)
+            elif compact[index + 1:index + 3] == ["增减变动幅", "度(%)"]:
+                starts.append(index + 3)
+        elif line == f"项目{year}年9月30日{year - 1}年12月31日比上年末增减(%)":
+            starts.append(index + 1)
+        elif compact[index:index + 3] == [f"{year}年{year - 1}年较上年末", "项目", "9月30日12月31日增减(%)"]:
+            starts.append(index + 3)
+    return starts[0] if len(starts) == 1 else None
 
 
 def _book_value(body: str, report_date: date, expected: float | None) -> float | None:

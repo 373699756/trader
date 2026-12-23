@@ -25,6 +25,7 @@ from trader.download.domain.company_financial_admission import (
     CompanyFinancialAdmission,
     CompanyFinancialRevisionProof,
     MatchCompanyFinancialOriginal,
+    ReadCompanyOriginalFinancialValues,
 )
 from trader.download.domain.company_financial_report import IsCompanyFinancialReportTitle
 from trader.download.domain.company_normalization import ApplyCompanyFinancialAdmission, CompanyNormalizationCommit
@@ -79,6 +80,54 @@ def test_admission_binds_ytd_profits_and_only_independently_proven_ratios():
 
     missing_unit = MatchCompanyFinancialOriginal(supplier, ReportDocument(ORIGINAL_REPORT.replace("-16.08%", "-16.08")), ADMISSION_CUTOFF)
     assert missing_unit is not None and missing_unit.net_profit_growth_pct is None
+
+
+_BANK_REPORT = (
+    "证券代码：600001\n示例银行2026年第三季度报告\n"
+    "2.1 主要会计数据和财务指标\n单位：百万元人民币\n"
+    "2026 年     2025 年  较上年末\n项目\n9 月 30 日 12 月 31 日     增减(%)\n"
+    "归属于本行普通股股东的权益总额  758,556  723,865  4.79\n"
+    "归属于本行普通股股东的每股净资产（元）  9.00  8.50  5.88\n"
+    "2.2 非经常性损益项目和金额\n"
+)
+
+
+@pytest.mark.parametrize(("header", "label"), (
+    ("2026 年     2025 年  较上年末\n项目\n9 月 30 日 12 月 31 日     增减(%)", "归属于本行普通股股东的每股净资产（元）  {}"),
+    ("项目  2026年9月30日  2025年12月31日  比上年末增减(%)", "归属于本行普通股股东的\n{}\n每股净资产（元/股）"),
+    ("项目  本报告期末  上年度末\n增减变动幅\n度（％）", "归属于母公司股东的每股净资产\n{}\n（元／股）"),
+    ("项目  本报告期末  上年度末\n增减变动幅度(%)", "归属于上市公司普通股股东的\n{}\n每股净资产（元/股）"),
+))
+def test_bank_balance_sheet_only_admits_explicit_yuan_per_share(header, label):
+    body = _BANK_REPORT.replace("2026 年     2025 年  较上年末\n项目\n9 月 30 日 12 月 31 日     增减(%)", header)
+    body = body.replace("归属于本行普通股股东的每股净资产（元）  9.00  8.50  5.88", label.format("9.00  8.50  5.88"))
+    supplier = AdmissionObservation()
+    result = MatchCompanyFinancialOriginal(supplier, ReportDocument(body), ADMISSION_CUTOFF)
+    assert result is not None and result.book_value_per_share == 9
+    assert sum(value is not None for _, value in CompanyFinancialSourceValues(result)) == 1
+    other = ReportDocument(body.replace("9.00", "13.63"))
+    assert MatchCompanyFinancialOriginal(supplier, other, ADMISSION_CUTOFF) is None
+    audited = ReadCompanyOriginalFinancialValues(supplier.financial, other, compare_supplier=False)
+    assert audited is not None and audited.book_value_per_share == 13.63
+
+
+@pytest.mark.parametrize(("old", "new"), (
+    ("证券代码：600001", "证券代码：600002"),
+    ("百万元人民币", "百万美元"),
+    ("9 月 30 日 12 月 31 日", "12 月 31 日 9 月 30 日"),
+    ("2026 年     2025 年", "2025 年     2026 年"),
+    ("每股净资产（元）", "每股净资产（万元）"),
+    ("每股净资产（元）", "每股净资产"),
+    ("归属于本行普通股股东的每股", "注：归属于本行普通股股东的每股"),
+    ("9.00  8.50", "8.50"),
+    ("9.00  8.50", "-  9.00"),
+    ("9.00  8.50", "9.00  8.50  8.00"),
+    ("2.2 非经常性损益", "归属于本行普通股股东的每股净资产（元）  9.00  8.50  5.88\n2.2 非经常性损益"),
+    ("2.2 非经常性损益", "其他章节"),
+))
+def test_bank_book_value_requires_unambiguous_original_and_current_column(old, new):
+    document = ReportDocument(_BANK_REPORT.replace(old, new))
+    assert ReadCompanyOriginalFinancialValues(AdmissionObservation().financial, document, compare_supplier=False) is None
 
 
 @pytest.mark.parametrize(("period", "name", "header", "columns"), (
