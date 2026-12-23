@@ -302,6 +302,56 @@ def test_age_at_decision_and_at_api_delivery_are_separate():
     head = report["rounds"][0]["heads"][0]
     assert head["decision_source_age_max_seconds"] == 2
     assert head["api_delivery_source_age_max_seconds"] == 47
+    assert head["decision_to_event_seconds"] == 45
+    assert head["event_to_api_seconds"] == 0
+    assert report["summary"]["event_source_age_qualified_rounds"] == 0
+
+
+@pytest.mark.parametrize(("hour", "minute", "accepted"), (
+    (9, 29, False), (9, 30, True), (11, 30, False), (13, 0, True), (15, 0, False),
+))
+def test_recent_fixed_snapshot_cannot_count_as_intraday(monkeypatch, hour, minute, accepted):
+    monkeypatch.setitem(globals(), "_START", _START.replace(hour=hour, minute=minute))
+    event, atomic = _batch(1)
+    report = _Fixture([(15, event, atomic, 11, "batch")]).run()
+    assert report["summary"]["delivery_source_age_qualified_rounds"] == 1
+    assert report["summary"]["source_age_qualified_rounds"] == int(accepted)
+    assert report["rounds"][0]["reason"] == ("accepted" if accepted else "outside_continuous_session")
+
+
+def test_reopening_starts_a_new_streak_even_when_publication_numbers_are_consecutive(monkeypatch):
+    monkeypatch.setitem(globals(), "_START", _START.replace(hour=11, minute=29, second=40))
+    fixture = _Fixture([(15, *_batch(1), 11, "batch"), (90, *_batch(2, elapsed=90), 12, "batch")])
+    fixture.sessions["afternoon_open"] = 691
+    report = fixture.run(required=2)
+    assert report["summary"]["source_age_qualified_rounds"] == 2
+    assert report["summary"]["maximum_consecutive_qualified_rounds"] == 1
+    assert report["status"] == "failed"
+
+
+def test_future_decision_is_rejected_even_when_source_is_fresh():
+    event, atomic = _batch(1, elapsed=16)
+    report = _Fixture([(15, event, atomic, 11, "batch")]).run()
+    assert report["rounds"][0]["reason"] == "delivery_clock_regressed"
+    assert report["status"] == "failed"
+
+
+def test_api_crossing_into_lunch_cannot_complete_a_fresh_morning_round(monkeypatch):
+    monkeypatch.setitem(globals(), "_START", _START.replace(hour=11, minute=29, second=44))
+    fixture = _Fixture([(15, *_batch(1), 11, "batch")])
+    fetch = fixture.fetch
+
+    def delayed_fetch(url, timeout):
+        if url.endswith("/api/freezes/current"):
+            fixture.elapsed += 1
+        return fetch(url, timeout)
+
+    monkeypatch.setattr(fixture, "fetch", delayed_fetch)
+    report = fixture.run()
+    assert report["summary"]["event_source_age_qualified_rounds"] == 1
+    assert report["summary"]["delivery_source_age_qualified_rounds"] == 1
+    assert report["rounds"][0]["heads"][0]["event_to_api_seconds"] == 1
+    assert report["rounds"][0]["reason"] == "outside_continuous_session"
 
 
 def test_configured_sessions_apply_to_decision_age_without_relaxing_real_delivery_age():
@@ -537,7 +587,7 @@ def test_real_requests_batch_poll_and_exit_keep_bound_evidence(outcome, record_p
     from trader.bootstrap import OpenExternalHttp
     from scripts.recommendation.web.web_health import FetchError, FetchMapping
 
-    at = datetime.now(ZoneInfo("Asia/Shanghai"))
+    at = _START + timedelta(minutes=5)
     event, atomic = _batch(1, elapsed=(at - _START).total_seconds(), source_age=31 if outcome == "age_unqualified" else 2)
     if outcome == "atomic_advanced":
         atomic = _batch(2, elapsed=(at - _START).total_seconds() + 1)[1]
@@ -634,7 +684,7 @@ def test_real_requests_batch_poll_and_exit_keep_bound_evidence(outcome, record_p
             report = ObserveCompleteRounds(
                 f"http://127.0.0.1:{server.server_port}", required_rounds=1, observation_seconds=18,
                 interval_seconds=15, timeout_seconds=0.5, scoring_profile="v2", fetch_mapping=fetch,
-                transport=transport, monotonic=monotonic,
+                transport=transport, monotonic=monotonic, wall_clock=lambda: at,
             )
         elapsed = time.monotonic() - started
         record_property("physical_elapsed_seconds", elapsed)

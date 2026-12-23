@@ -34,6 +34,7 @@ def _head(profile: str, strategy: str) -> dict[str, object]:
         "quote_source_min": "2026-11-06T13:59:59+08:00", "quote_source_max": "2026-11-06T14:00:00+08:00",
         "decision_source_age_max_seconds": 1.0, "event_delivery_source_age_max_seconds": 3.0,
         "api_delivery_source_age_max_seconds": 5.0,
+        "decision_to_event_seconds": 2.0, "event_to_api_seconds": 2.0,
         "stages": [_stage(stage.value) for stage in PIPELINE_STAGES],
         "prices": [123.45], "raw": _PRIVATE,
     }
@@ -57,6 +58,7 @@ def _report() -> dict[str, object]:
             "current_consecutive_qualified_rounds": 5, "maximum_consecutive_qualified_rounds": 5,
             "round_target_policy": "consecutive_published_sequence_and_qualified_atomic_heads",
             "identity_matched_rounds": 5, "decision_source_age_qualified_rounds": 5,
+            "event_source_age_qualified_rounds": 5,
             "delivery_source_age_qualified_rounds": 5, "source_age_qualified_rounds": 5,
             "duplicate_rounds": 1, "duplicate_events": 0, "initial_replay_events": 1,
             "http_poll_samples": 8, "stop_reason": "goal_reached", "scope": "live_sse_atomic_api",
@@ -105,6 +107,7 @@ def test_complete_round_projection_preserves_eight_heads_and_their_bound_eleven_
     }
     for head in round_["heads"]:
         assert head["publication_id"] and head["projection_version"]
+        assert head["decision_to_event_seconds"] == head["event_to_api_seconds"] == 2.0
         assert head["observed_at"] == "2026-11-06T14:00:00+08:00"
         assert head["selected_count"] == 6 and head["evaluated_count"] == 8
         assert head["decision_source_age_max_seconds"] == 1.0

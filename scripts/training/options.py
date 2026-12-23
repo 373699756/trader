@@ -28,6 +28,7 @@ class TrainingOptions:
     history_root: Path | None = None
     v5_probe_directory: Path | None = None
     v5_kernel_probe: bool = False
+    v5_window_comparison: bool = False
     training_probe_directory: Path | None = None
     wide_sample_source: Path | None = None
     baseline_checkout: Path | None = None

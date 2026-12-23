@@ -26,7 +26,7 @@ _STRATEGIES = ("tomorrow", "d25")
 _MAX_ROUND_RECORDS = 64
 _MAX_STREAM_BYTES = 64 * 1024 * 1024
 _AGE_LIMIT_SECONDS = 30.0
-_StageOutcome = Literal["pending", "matched", "source_age_unqualified", "superseded", "identity_mismatch"]
+_StageOutcome = Literal["pending", "matched", "source_age_unqualified", "superseded", "identity_mismatch", "invalid_timing"]
 
 
 class ObservationFetchError(RuntimeError):
@@ -193,6 +193,17 @@ def _batch_heads(payload: Mapping[str, object], *, event: bool) -> tuple[tuple[_
     return tuple(heads)
 
 
+def _session_start(moment: datetime, sessions: QuoteSessionTimes) -> datetime | None:
+    local = moment.astimezone(_SHANGHAI)
+    if local.weekday() < 5:
+        for start, end in (
+            (sessions.morning_open, sessions.morning_close), (sessions.afternoon_open, sessions.afternoon_close),
+        ):
+            if start <= local.hour * 60 + local.minute < end:
+                return local.replace(hour=start // 60, minute=start % 60, second=0, microsecond=0)
+    return None
+
+
 def _age_max(
     source_times: tuple[datetime, ...], observed_at: datetime, *, decision: bool, sessions: QuoteSessionTimes,
 ) -> float | None:
@@ -259,6 +270,7 @@ class _Observation:
         self.seen: set[tuple[str, int, int]] = set()
         self.last_published_sequence: int | None = None
         self.last_qualified_sequence: int | None = None
+        self.last_qualified_session: datetime | None = None
         self.current_qualified_streak = 0
         self.maximum_qualified_streak = 0
         self.pending: int | None = None
@@ -276,6 +288,7 @@ class _Observation:
     def break_streak(self) -> None:
         self.current_qualified_streak = 0
         self.last_qualified_sequence = None
+        self.last_qualified_session = None
 
     def reject_batch(self) -> None:
         self.break_streak()
@@ -480,32 +493,47 @@ class _Observation:
             head.decision_age_max_seconds is not None and head.decision_age_max_seconds <= _AGE_LIMIT_SECONDS
             for head in evidence
         )
+        event_qualified = all(
+            head.event_delivery_age_max_seconds is not None and head.event_delivery_age_max_seconds <= _AGE_LIMIT_SECONDS
+            for head in evidence
+        )
         delivery_qualified = all(
             head.api_delivery_age_max_seconds is not None and head.api_delivery_age_max_seconds <= _AGE_LIMIT_SECONDS
             for head in evidence
         )
         self.counts["decision_source_age_qualified_rounds"] += int(decision_qualified)
+        self.counts["event_source_age_qualified_rounds"] += int(event_qualified)
         self.counts["delivery_source_age_qualified_rounds"] += int(delivery_qualified)
-        qualified = decision_qualified and delivery_qualified
+        session = _session_start(received_at, self.sessions)
+        outcome = "matched"
+        reason = "accepted"
+        if session is None or pending.event_received_at < session or any(head.observed_at < session for head in identities):
+            outcome, reason = "invalid_timing", "outside_continuous_session"
+        elif pending.event_received_at > received_at or any(head.observed_at > pending.event_received_at for head in identities):
+            outcome, reason = "invalid_timing", "delivery_clock_regressed"
+        elif not (decision_qualified and event_qualified and delivery_qualified):
+            outcome, reason = "source_age_unqualified", "source_age_exceeded_or_missing"
+        qualified = outcome == "matched"
         self.counts["source_age_qualified_rounds"] += int(qualified)
         if qualified:
             self.current_qualified_streak = (
                 self.current_qualified_streak + 1
-                if self.last_qualified_sequence is not None and pending.sequence == self.last_qualified_sequence + 1
+                if self.last_qualified_session == session and self.last_qualified_sequence is not None
+                and pending.sequence == self.last_qualified_sequence + 1
                 else 1
             )
             self.last_qualified_sequence = pending.sequence
+            self.last_qualified_session = session
             self.maximum_qualified_streak = max(self.maximum_qualified_streak, self.current_qualified_streak)
         else:
             self.break_streak()
         self.rounds[index] = replace(
-            pending, outcome="matched" if qualified else "source_age_unqualified",
-            reason="accepted" if qualified else "source_age_exceeded_or_missing", heads=evidence,
+            pending, outcome=outcome, reason=reason, heads=evidence,
             atomic_heads=identities,
         )
         self.pending = None
         if not qualified:
-            self.reasons["source_age_exceeded_or_missing"] += 1
+            self.reasons[reason] += 1
         if self.current_qualified_streak >= self.required:
             self.stop("target_reached")
 
@@ -521,7 +549,7 @@ class _Observation:
                 "round_target_policy": "consecutive_published_sequence_and_qualified_atomic_heads",
                 **{key: self.counts[key] for key in (
                     "observed_batch_events", "complete_published_rounds", "identity_matched_rounds",
-                    "decision_source_age_qualified_rounds", "delivery_source_age_qualified_rounds",
+                    "decision_source_age_qualified_rounds", "event_source_age_qualified_rounds", "delivery_source_age_qualified_rounds",
                     "source_age_qualified_rounds", "duplicate_rounds", "duplicate_events",
                     "initial_replay_events", "http_poll_samples",
                 )},
@@ -534,7 +562,7 @@ class _Observation:
             "configuration": {
                 "observation_seconds": self.duration, "minimum_poll_interval_seconds": self.interval,
                 "status_profile": self.profile, "quote_age_limit_seconds": _AGE_LIMIT_SECONDS,
-                "required_age_scope": "decision_and_api_delivery", "maximum_round_records": _MAX_ROUND_RECORDS,
+                "required_age_scope": "decision_event_and_api_same_continuous_session", "maximum_round_records": _MAX_ROUND_RECORDS,
                 "maximum_stream_bytes": _MAX_STREAM_BYTES,
                 "market_sessions": {
                     "morning_open": self.sessions.morning_open,
@@ -572,6 +600,8 @@ def _round_payload(item: _RoundEvidence) -> dict[str, object]:
             "decision_source_age_max_seconds": head.decision_age_max_seconds,
             "event_delivery_source_age_max_seconds": head.event_delivery_age_max_seconds,
             "api_delivery_source_age_max_seconds": head.api_delivery_age_max_seconds,
+            "decision_to_event_seconds": (item.event_received_at - head.identity.observed_at).total_seconds(),
+            "event_to_api_seconds": (head.api_received_at - item.event_received_at).total_seconds(),
             "stages": [{
                 "key": stage.key, "input_count": stage.input_count, "output_count": stage.output_count,
                 "rejected_count": stage.rejected_count, "pending_count": stage.pending_count,

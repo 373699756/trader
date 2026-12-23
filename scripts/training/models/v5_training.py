@@ -106,6 +106,7 @@ class _FrozenSubsetSupplier:
 def _probe(
     source: Path, work: Path, *, project: Path, strategy_path: Path,
     sample_settings: TrainingSampleSettings, sqlite_policy: SQLiteIoPolicy,
+    window_comparison: bool = False,
 ) -> dict[str, object]:
     import resource
 
@@ -117,8 +118,6 @@ def _probe(
     state = HistoryControlIndex(source / "catalog.sqlite3", sqlite_policy=sqlite_policy).load_published_state()
     if state is None:
         raise ValueError("V5 probe requires a published history")
-    published = HistoryControlIndex(source / "catalog.sqlite3", sqlite_policy=sqlite_policy).read_universe_reference(state.universe.content_hash)
-    reference = ReadBoundHistoryReference(source, state.source.supplier_contract, sqlite_policy=sqlite_policy)
     from trader.bootstrap import ReadIndustrySnapshot
 
     industry_snapshot = ReadIndustrySnapshot(
@@ -131,9 +130,19 @@ def _probe(
     industry, members = max(groups.items(), key=lambda pair: len(pair[1]))
     selected = sorted(
         (eligible[code] for code in members if code in eligible), key=lambda item: (item.listed_on, item.code)
-    )[:40]
+    )[:128 if window_comparison else 40]
     if len(selected) < 30:
         raise ValueError("V5 probe requires at least thirty securities in one industry")
+    if window_comparison:
+        from scripts.training.models.v5_windows import CompareV5Windows
+
+        return CompareV5Windows(
+            source, work, project=project, strategy_path=strategy_path, sample_settings=sample_settings,
+            sqlite_policy=sqlite_policy, industry_snapshot=industry_snapshot, industry=industry,
+            codes=tuple(sorted(item.code for item in selected)), expected_snapshot=state.snapshot,
+        )
+    published = HistoryControlIndex(source / "catalog.sqlite3", sqlite_policy=sqlite_policy).read_universe_reference(state.universe.content_hash)
+    reference = ReadBoundHistoryReference(source, state.source.supplier_contract, sqlite_policy=sqlite_policy)
     universe = tuple(
         ListedSecurity(item.code, item.name, item.board, item.listed_on, item.delisted_on, "bounded_v5_diagnostic")
         for item in selected
@@ -235,6 +244,7 @@ def Main() -> int:
     parser.add_argument("--work-root", type=Path)
     synthetic = parser.add_mutually_exclusive_group()
     synthetic.add_argument("--kernel-probe", action="store_true")
+    synthetic.add_argument("--window-comparison", action="store_true")
     synthetic.add_argument("--tomorrow-fit-checkout", type=Path)
     parser.add_argument("--runtime-config", type=Path, default=TOOL_ROOT / "config/runtime.json")
     args = parser.parse_args()
@@ -262,7 +272,7 @@ def Main() -> int:
                 raise ValueError("V5 training probe requires history and output directories")
             report = _probe(
                 args.history_root, args.work_root, project=runtime.project_root, strategy_path=runtime.strategy_config_path,
-                sample_settings=sample_settings, sqlite_policy=sqlite_policy,
+                sample_settings=sample_settings, sqlite_policy=sqlite_policy, window_comparison=args.window_comparison,
             )
     except (ImportError, OSError, RuntimeError, ValueError, AssertionError) as exc:
         report = {

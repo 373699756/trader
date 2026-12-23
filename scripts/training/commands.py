@@ -32,6 +32,7 @@ def BuildCommands(
                 "-m",
                 "scripts.training.models.v5_training",
                 "--runtime-config", str(options.runtime_config),
+                *(("--window-comparison",) if options.v5_window_comparison else ()),
                 *(
                     ("--kernel-probe",)
                     if options.v5_kernel_probe

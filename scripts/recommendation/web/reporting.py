@@ -104,7 +104,8 @@ def _complete_round_details(source: Mapping[str, object], payload: dict[str, obj
     payload["summary"] = {key: summary.get(key) for key in (
         "required_complete_rounds", "observed_batch_events", "complete_published_rounds", "identity_matched_rounds",
         "current_consecutive_qualified_rounds", "maximum_consecutive_qualified_rounds", "round_target_policy",
-        "decision_source_age_qualified_rounds", "delivery_source_age_qualified_rounds", "source_age_qualified_rounds",
+        "decision_source_age_qualified_rounds", "event_source_age_qualified_rounds",
+        "delivery_source_age_qualified_rounds", "source_age_qualified_rounds",
         "duplicate_rounds", "duplicate_events", "initial_replay_events", "http_poll_samples", "stop_reason", "scope",
         "performance_acceptance", "browser_acceptance", "freeze_recovery_acceptance",
     )}
@@ -145,6 +146,7 @@ def _complete_round_details(source: Mapping[str, object], payload: dict[str, obj
                 "input_identity_sha256", "selected_codes_sha256",
                 "api_received_at", "selected_count", "evaluated_count", "quote_source_min", "quote_source_max",
                 "decision_source_age_max_seconds", "event_delivery_source_age_max_seconds", "api_delivery_source_age_max_seconds",
+                "decision_to_event_seconds", "event_to_api_seconds",
             )}
             stages = head.get("stages")
             projected_head["stages"] = [

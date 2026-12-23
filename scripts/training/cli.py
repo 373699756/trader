@@ -31,6 +31,7 @@ def BuildParser(
         history_root=None,
         v5_probe_directory=None,
         v5_kernel_probe=False,
+        v5_window_comparison=False,
         training_probe_directory=None,
         wide_sample_source=None,
         baseline_checkout=None,
@@ -66,6 +67,7 @@ def BuildParser(
         parser.add_argument('--v5-probe-directory', type=Path, help='new external directory for isolated V5 training')
     if action_identity in ("v5-training",):
         parser.add_argument('--v5-kernel-probe', action='store_true', help='synthetic CPU kernel comparison; no history reads')
+        parser.add_argument('--v5-window-comparison', action='store_true', help='compare D25 V5 windows and inputs on a bounded industry')
     if action_identity in ("v5-samples","training-samples","v5-lite","training-alignment","training-performance",):
         parser.add_argument('--training-probe-directory', type=Path, help='new external directory for all-profile training')
     if action_identity in ("v5-samples",):
@@ -125,6 +127,7 @@ def ParseOptions(args: argparse.Namespace) -> TrainingOptions:
         history_root=args.history_root.expanduser().resolve() if args.history_root is not None else None,
         v5_probe_directory=ExternalPath(args.v5_probe_directory, "--v5-probe-directory"),
         v5_kernel_probe=args.v5_kernel_probe,
+        v5_window_comparison=args.v5_window_comparison,
         training_probe_directory=ExternalPath(args.training_probe_directory, "--training-probe-directory"),
         wide_sample_source=args.wide_sample_source.expanduser().resolve() if args.wide_sample_source is not None else None,
         baseline_checkout=ExternalPath(args.baseline_checkout, "--baseline-checkout"),
@@ -159,6 +162,8 @@ def ParseOptions(args: argparse.Namespace) -> TrainingOptions:
             if checkout is not None:
                 RequireIndependentOutput(options.training_probe_directory, checkout)
     if options.action_identity == "v5-training":
+        if options.v5_window_comparison and options.v5_kernel_probe:
+            raise ValueError("V5 window comparison requires real history")
         if options.v5_kernel_probe and options.v5_probe_directory is not None:
             raise ValueError("V5 kernel and real training probes are mutually exclusive")
         if not options.v5_kernel_probe and options.v5_probe_directory is None:

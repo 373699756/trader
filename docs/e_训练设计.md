@@ -658,6 +658,7 @@ P52/P55的候选由既有`sample_comparison_worker --construct-features`或完�
 
 - `scripts.training.samples.sample_comparison_worker` 单独使用 `--statistics-industries 83 --size 4399 --sessions 24`，保留上述源码、输出、介质及配置参数，去掉特征构造参数。按股票序号循环分配行业，只计 D25 V2 每日 `add_final` 样本和统计写入。封存后用明细表独立核对每日各行业总行数及非空标签数，0 也计入非空，整组缺标签时只记总数。另核整个样本库的 SHA-256。最多 6,000 股、128 个行业、64 天，行业数不能超过股票数。
 - `scripts.training.models.v5_training --tomorrow-fit-checkout <冻结目录>` 使用同一份只读合成矩阵，按所选 V5 配置划分诊断拟合与重拟合窗口。每天 12 行含 1 个缺失标签，保留 10 轮、批次顺序和末批。两次拟合分别计时，不含后续预测、校准或发布。先确认代码身份有别、拟合配置与输入摘要一致，再逐窗口对比标准化参数和权重的联合摘要及全矩阵原始预测摘要。单次成功只表示该次探针完成。
+- `.venv/bin/python3 scripts/tools.py training v5 training --v5-window-comparison --v5-probe-directory <全新仓库外目录> --command-timeout-seconds 1800` 只读已发布历史，选当前最大行业中上市最早的至多 128 股，同日按代码排序。按研究配置取嵌套拟合窗口，共用最长窗口的局部残差样本、校准期和最近 20 个成熟验证日。在生产窗口另将序列或辅助列置零，逐组重新拟合与校准。每日前六按组内概率降序、代码升序统计。`training_prior_shift_brier` 仅估算将截距加上拟合期与校准期达标率的对数几率差后的误差，不使用验证标签计算偏移。完成状态只表示诊断跑完，不授权模型采用，也不替代全市场、完整选席和独立确认。
 
 仅在上述特征构造模式显式加`--profile-functions`，用进程CPU时钟的cProfile在四档实际样本builder调用期间启用，报告最多30项调用次数和自身/累计CPU；夹具准备、配置和摘要扫描在启用区间之外，不执行模型拟合。不保证线程隔离：解释器事件覆盖随Python运行时而异，较新运行时可记录同进程其它Python线程，进程CPU计时也包含其它线程及原生计算。已有`sys.getprofile`状态或解释器保留的profiler槽已占用时明确拒绝，避免覆盖调用者；成功、失败及取消均退出本轮profiler作用域。源码路径只给相对checkout/工具路径，运行库绝对路径省略；累计时间相互重叠且含插桩开销，始终标fixture/instrumented、性能与生产授权false。默认不开profiler；构样工具的 V3、V5 按近期窗口切分。当前 V2 拟合 750 日，含预热、隔离和各段留出共需 1,665 日。工具仍接受 1,800 至 2,000 日的特征构造夹具。
 
