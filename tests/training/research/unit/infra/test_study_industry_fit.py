@@ -94,6 +94,27 @@ def test_recent_lightgbm_halves_weight_per_250_market_sessions(monkeypatch: pyte
     assert weights.mean() == pytest.approx(1.0)
 
 
+def test_recent_market_weights_stay_aligned_after_excluding_unknown_industries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fitting = _matrix(np.array([0, 1, -1, 0], dtype=np.int32), 0)
+    fitting.dates[:] = (3, 253, 420, 503)
+    early = _matrix(np.array([0, 1], dtype=np.int32), 509)
+    blind = _matrix(np.array([0, -1, 1], dtype=np.int32), 515, blind=True)
+    dataset = Mock()
+    train = Mock()
+    train.return_value.predict.return_value = np.array([0.2, 0.4, 0.6])
+    monkeypatch.setattr(study_trees.lgb, "Dataset", dataset)
+    monkeypatch.setattr(study_trees.lgb, "train", train)
+    scores = FitStudyScores("v2", Strategy.D25, "lightgbm_recent_market", fitting, early, blind, check=lambda: None)
+    np.testing.assert_allclose(scores, [0.2, np.nan, 0.6])
+    np.testing.assert_array_equal(dataset.call_args.args[0][:, -1], [0, 1, 0])
+    np.testing.assert_array_equal(dataset.call_args.kwargs["label"], [0, 1, 1])
+    weights = dataset.call_args.kwargs["weight"]
+    np.testing.assert_allclose(weights / weights[0], [1, 2, 4])
+    assert weights.mean() == pytest.approx(1.0)
+
+
 def test_market_fits_do_not_apply_per_industry_admission() -> None:
     assert not UsesStudyIndustryModels("v1", Strategy.D25, "logistic")
     assert not UsesStudyIndustryModels("v3", Strategy.D25, "lambdarank")

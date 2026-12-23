@@ -16,7 +16,8 @@ from trader.training.infra.fitting_settings import LightGBMFittingParameters
 from trader.training.infra.logistic_fitting import FitBinaryLogistic
 from trader.training.infra.ranking import DailyBinaryRankRows, FitDailyBinaryRanker
 from trader.training.infra.research.study_algorithms import (
-    Check, DailyGroups, Features, Scores, StudyAlgorithmUnavailableError, StudyMatrix, TomorrowAuxiliaryTargets,
+    Check, DailyGroups, Features, IndustryFitCollector, Scores, StudyAlgorithmUnavailableError, StudyIndustryGroups,
+    StudyMatrix, TomorrowAuxiliaryTargets,
 )
 from trader.training.infra.sample_index import TrainingSampleMatrix
 
@@ -72,18 +73,20 @@ def _lightgbm(
             return scores
 
         return predict
-    weights = None
-    if recent:
-        weights = np.exp2((fitting.dates - fitting.dates[-1]) / 250.0)
-        weights /= weights.mean()
+    dates = fitting.dates
     x = fitting.features
     y = labels
     if industry:
         present = fitting.industries >= 0
         x = np.column_stack((x[present], fitting.industries[present].astype(np.float32)))
         y = labels[present]
+        dates = dates[present]
         if not np.any(y == 0) or not np.any(y == 1):
             raise StudyAlgorithmUnavailableError("study_industry_sample_missing")
+    weights = None
+    if recent:
+        weights = np.exp2((dates - dates[-1]) / 250.0)
+        weights /= weights.mean()
     model = lgb.train(
         {**_parameters(), "objective": "regression" if regression else "binary"},
         lgb.Dataset(x, label=y, weight=weights, categorical_feature=[x.shape[1] - 1] if industry else "auto"),
@@ -162,14 +165,39 @@ def _combination_weight(primary: Scores, alternative: Scores, labels: NDArray[np
 
 
 @_tree_operation
-def MarketTreeScores(
+def D25TreeScores(
+    algorithm: str, fitting: StudyMatrix, prediction: StudyMatrix, check: Check,
+    collect: IndustryFitCollector | None = None,
+) -> Scores:
+    """D25 trees do not use early stopping. Industry admission is decided on fitting rows alone."""
+    if algorithm in {"lightgbm_market", "lightgbm_recent_market"}:
+        predictor = _lightgbm(fitting, fitting.labels, check, industry=True, recent=algorithm == "lightgbm_recent_market")
+        output = predictor(np.column_stack((prediction.features, prediction.industries.astype(np.float32))))
+    elif algorithm == "catboost_market":
+        output = _catboost(fitting, (prediction.features,), check, industries=prediction.industries)[0]
+    elif algorithm in {"lightgbm", "lightgbm_recent", "catboost"}:
+        output = np.full(len(prediction.features), np.nan, dtype=np.float64)
+        for key, selected in StudyIndustryGroups(fitting, 20_000, check, collect):
+            focus = prediction.industries == key
+            subset = StudyMatrix(
+                fitting.features[selected], fitting.labels[selected], fitting.returns_pct[selected],
+                fitting.dates[selected], fitting.industries[selected], fitting.regimes[selected], fitting.factor_names,
+            )
+            part = TreeScores(algorithm, subset, prediction.features[focus], check)
+            if not np.isfinite(part).all():
+                raise StudyAlgorithmUnavailableError("study_scores_invalid")
+            output[focus] = part
+            del subset
+    else:
+        raise StudyAlgorithmUnavailableError("study_algorithm_invalid")
+    output[prediction.industries < 0] = np.nan
+    return output
+
+
+@_tree_operation
+def TomorrowTreeScores(
     algorithm: str, fitting: StudyMatrix, early: StudyMatrix, prediction: StudyMatrix, check: Check,
 ) -> Scores:
-    if algorithm == "lightgbm_market":
-        predictor = _lightgbm(fitting, fitting.labels, check, industry=True)
-        return predictor(np.column_stack((prediction.features, prediction.industries.astype(np.float32))))
-    if algorithm == "catboost_market":
-        return _catboost(fitting, (prediction.features,), check, industries=prediction.industries)[0]
     if algorithm == "tree_auxiliary":
         # Every input to the second level comes from a model fitted strictly before its first day.
         early_columns: list[Scores] = []
@@ -184,6 +212,8 @@ def MarketTreeScores(
             np.column_stack(early_columns), early.labels.astype(np.float64), 10, check,
         )
         return np.asarray(np.column_stack(prediction_columns) @ weights + intercept, dtype=np.float64)
+    if algorithm not in {"tree_equal", "tree_oos"}:
+        raise StudyAlgorithmUnavailableError("study_algorithm_invalid")
     classifier = _lightgbm(fitting, fitting.labels, check)
     early_cat, future_cat = _catboost(fitting, (early.features, prediction.features), check)
     weight = 0.5 if algorithm == "tree_equal" else _combination_weight(

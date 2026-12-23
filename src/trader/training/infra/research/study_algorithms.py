@@ -121,7 +121,8 @@ def StudyAlgorithms(profile: ScoringProfileId, strategy: Strategy) -> tuple[str,
         return ("logistic", "logistic_interactions", "elastic_net", "logistic_experts", *DAILY_LOGISTIC_ALGORITHMS)
     if profile == "v2":
         return ("lightgbm", "lightgbm_recent", "catboost") + (
-            ("tree_equal", "tree_oos", "tree_auxiliary") if tomorrow else ("lightgbm_market", "catboost_market")
+            ("tree_equal", "tree_oos", "tree_auxiliary") if tomorrow
+            else ("lightgbm_market", "catboost_market", "lightgbm_recent_market")
         )
     if profile == "v3":
         return ("lambdarank", "lambdarank_6", "lambdarank_20", "lambdarank_graded", "rankglu") + (
@@ -259,24 +260,18 @@ def _scores(
     if profile == "v1" and algorithm != "logistic_experts":
         return _logistic(algorithm, fitting, prediction.features, prediction.dates, check, collect)
     industry_specific = UsesStudyIndustryModels(profile, strategy, algorithm)
-    if (industry_specific and profile == "v2") or algorithm == "logistic_experts":
-        predict_keys = prediction.industries if industry_specific else prediction.regimes
-        groups = (
-            StudyIndustryGroups(fitting, 20000, check, collect_industry)
-            if industry_specific else _regime_groups(fitting, prediction, check)
-        )
-        output = np.full(len(predict_keys), np.nan, dtype=np.float64)
-        for key, selected in groups:
-            focus = predict_keys == key
+    if profile == "v2" and strategy is Strategy.D25:
+        from trader.training.infra.research.study_trees import D25TreeScores
+        return D25TreeScores(algorithm, fitting, prediction, check, collect_industry)
+    if algorithm == "logistic_experts":
+        output = np.full(len(prediction.regimes), np.nan, dtype=np.float64)
+        for key, selected in _regime_groups(fitting, prediction, check):
+            focus = prediction.regimes == key
             subset = StudyMatrix(
                 fitting.features[selected], fitting.labels[selected], fitting.returns_pct[selected],
                 fitting.dates[selected], fitting.industries[selected], fitting.regimes[selected], fitting.factor_names,
             )
-            if algorithm == "logistic_experts":
-                part = _logistic(algorithm, subset, prediction.features[focus], prediction.dates[focus], check, collect)
-            else:
-                from trader.training.infra.research.study_trees import TreeScores
-                part = TreeScores(algorithm, subset, prediction.features[focus], check)
+            part = _logistic(algorithm, subset, prediction.features[focus], prediction.dates[focus], check, collect)
             if not np.isfinite(part).all():
                 raise StudyAlgorithmUnavailableError("study_scores_invalid")
             output[focus] = part
@@ -286,8 +281,8 @@ def _scores(
         from trader.training.infra.research.study_trees import RankScores
         return RankScores(strategy, algorithm, fitting, early, prediction.features, check)
     if profile == "v2" and algorithm not in {"lightgbm", "lightgbm_recent", "catboost"}:
-        from trader.training.infra.research.study_trees import MarketTreeScores
-        return MarketTreeScores(algorithm, fitting, early, prediction, check)
+        from trader.training.infra.research.study_trees import TomorrowTreeScores
+        return TomorrowTreeScores(algorithm, fitting, early, prediction, check)
     if profile == "v2":
         from trader.training.infra.research.study_trees import TreeScores
         return TreeScores(algorithm, fitting, prediction.features, check)
