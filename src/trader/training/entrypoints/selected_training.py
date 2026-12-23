@@ -41,6 +41,7 @@ from trader.training.entrypoints.report_output import ProjectTrainingError, Trai
 from trader.training.application.error_diagnostics import CaptureTrainingError, TrainingErrorDiagnostic
 from trader.training.application.profile_training import TrainingRunResult
 from trader.training.application.training_diagnostics import BuildTrainingOperationIssue
+from trader.training.domain.model_publication import HeadTrainingStatus
 from trader.training.domain.tomorrow_probability import TomorrowProbabilityProfileResult
 from trader.training.infra.cpu_admission import TrainingCpuBudget
 from trader.training.infra.d25.contracts import StandardD25Profile
@@ -100,10 +101,13 @@ def RunSelectedTraining(
                 )
                 run = TrainSelectedProfiles(prepare_training(request), WorkerFutureExecutor(executor))
                 _report_tomorrow(command, run.tomorrow_probability)
+                # Closing the first heartbeat starts the shared shutdown deadline.
+                # Finish maintenance reads first, but keep report writes under that deadline.
+                maintenance = _check_maintenance(run, request, sqlite_policy, load_expectation)
                 # Preserve the actual training result if a heartbeat fails on context exit.
                 training_code = _training_code(run, cancelled)
             training_code = None
-            codes = _emit_profiles(progress, run, request, sqlite_policy, load_expectation)
+            codes = _emit_profiles(progress, run, maintenance)
             code = 130 if cancelled.is_set() or 130 in codes else int(
                 any(not head.result.ready for head in run.tomorrow_probability) or any(codes)
             )
@@ -250,38 +254,55 @@ def _training_code(run: SelectedTrainingRun[SelectedProfileResult], cancelled: M
     return int(any(not head.result.ready for head in run.tomorrow_probability) or any(map(_outcome_code, run.outcomes)))
 
 
-def _emit_profiles(
-    progress: _ProfileProgress,
+_MaintenanceResult = tuple[HeadTrainingStatus, ...] | TrainingErrorDiagnostic | None
+
+
+def _check_maintenance(
     run: SelectedTrainingRun[SelectedProfileResult],
     request: SelectedTrainingRequest,
     sqlite_policy: SQLiteIoPolicy,
     load_expectation: Callable[[TrainedProfileContract, datetime], HistoryTrainingExpectation],
+) -> tuple[_MaintenanceResult, ...]:
+    checks: list[_MaintenanceResult] = []
+    d25_targets = dict(run.d25_targets)
+    for outcome in run.outcomes:
+        if not isinstance(outcome.result, TrainingRunResult) or request.cancelled():
+            checks.append(None)
+            continue
+        contract = StandardD25Profile(outcome.profile)
+        try:
+            checks.append(EvaluateAllHistoryTrainingDue(
+                request.paths.history, request.paths.models, datetime.now(ZoneInfo("Asia/Shanghai")),
+                load_expectation=load_expectation, maintenance_path=request.paths.training_maintenance,
+                selected_profile=contract, selected_target=d25_targets.get(outcome.profile), sqlite_policy=sqlite_policy,
+            ))
+        except (OSError, RuntimeError, ValueError) as exc:
+            checks.append(CaptureTrainingError(exc))
+    return tuple(checks)
+
+
+def _emit_profiles(
+    progress: _ProfileProgress,
+    run: SelectedTrainingRun[SelectedProfileResult],
+    maintenance: tuple[_MaintenanceResult, ...],
 ) -> list[int]:
     codes: list[int] = []
     d25_targets = dict(run.d25_targets)
-    for outcome in run.outcomes:
+    for outcome, check in zip(run.outcomes, maintenance, strict=True):
         payload = _project_outcome(outcome)
         target = d25_targets.get(outcome.profile)
         if target is not None:
             payload["d25_target"] = {"identity": target.identity, "threshold_bps": target.threshold_bps}
         code = _outcome_code(outcome)
-        if isinstance(outcome.result, TrainingRunResult) and not request.cancelled():
-            contract = StandardD25Profile(outcome.profile)
-            try:
-                maintenance = EvaluateAllHistoryTrainingDue(
-                    request.paths.history, request.paths.models, datetime.now(ZoneInfo("Asia/Shanghai")),
-                    load_expectation=load_expectation, maintenance_path=request.paths.training_maintenance,
-                    selected_profile=contract, selected_target=target, sqlite_policy=sqlite_policy,
-                )
-                payload["maintenance"] = [ProjectHeadTrainingStatus(head) for head in maintenance]
-            except (OSError, RuntimeError, ValueError) as exc:
-                code = code or 1
-                diagnostic = CaptureTrainingError(exc)
-                payload["maintenance_failure"] = type(exc).__name__
-                payload["maintenance_diagnostic"] = ProjectTrainingError(diagnostic)
-                progress.output_for(outcome.profile).report_notice(
-                    "训练维护", "模型结果已返回；维护失败 " + TrainingErrorSummary(diagnostic), state="失败",
-                )
+        if isinstance(check, TrainingErrorDiagnostic):
+            code = code or 1
+            payload["maintenance_failure"] = check.causes[0].error_type
+            payload["maintenance_diagnostic"] = ProjectTrainingError(check)
+            progress.output_for(outcome.profile).report_notice(
+                "训练维护", "模型结果已返回；维护失败 " + TrainingErrorSummary(check), state="失败",
+            )
+        elif check is not None:
+            payload["maintenance"] = [ProjectHeadTrainingStatus(head) for head in check]
         progress.emit(outcome, payload)
         codes.append(code)
     return codes

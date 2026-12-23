@@ -126,13 +126,17 @@ def test_industry_failure_reports_separate_strategy_outcomes(
 
 
 @pytest.mark.parametrize("terminal_columns", (None, 92))
+@pytest.mark.parametrize("maintenance_failure", (False, True))
 def test_selected_profiles_share_one_layout_and_report_brief_date_gaps_with_complete_json(
-    tmp_path, monkeypatch, capsys, terminal_columns,
+    tmp_path, monkeypatch, capsys, terminal_columns, maintenance_failure,
 ):
     resources = TrainingResourceSettingsFixture()
     width_reads = []
     layouts = []
+    scopes = []
     reporter = selected_training.TrainingProgressPrinter
+    report_notice = reporter.report_notice
+    emit = TrainingReportOutput.emit
 
     def layout():
         width_reads.append(True)
@@ -140,6 +144,8 @@ def test_selected_profiles_share_one_layout_and_report_brief_date_gaps_with_comp
 
     def output(**options):
         layouts.append(options["layout"])
+        if options.get("start_heartbeat"):
+            scopes.append(options["cancellation"])
         return reporter(**options)
 
     required = tuple(date(2026, 10, 1) + timedelta(days=index) for index in range(10))
@@ -164,9 +170,23 @@ def test_selected_profiles_share_one_layout_and_report_brief_date_gaps_with_comp
         return SelectedTrainingRun(outcomes, 0, 0, d25_targets=(("v3", target),))
 
     def maintenance(*_args, selected_profile, selected_target, **_options):
+        assert not scopes[0].watchdog_started
         assert selected_profile.profile_id == "v3" and selected_target == target
+        if maintenance_failure:
+            raise ValueError("fixture_maintenance_failed")
         return ()
 
+    def notice(printer, stage, details, **options):
+        if stage == "训练维护":
+            assert scopes[0].watchdog_started
+        return report_notice(printer, stage, details, **options)
+
+    def write_report(reports, payload):
+        assert scopes[0].watchdog_started
+        return emit(reports, payload)
+
+    monkeypatch.setattr(reporter, "report_notice", notice)
+    monkeypatch.setattr(TrainingReportOutput, "emit", write_report)
     monkeypatch.setattr(selected_training, "ReadTrainingProgressLayout", layout)
     monkeypatch.setattr(selected_training, "TrainingProgressPrinter", output)
     monkeypatch.setattr(selected_training, "TrainSelectedProfiles", train)
@@ -197,7 +217,12 @@ def test_selected_profiles_share_one_layout_and_report_brief_date_gaps_with_comp
         reports = ReadJsonReports(captured.out)
         assert reports[0]["date_coverage"][0]["missing_dates"] == [day.isoformat() for day in required[1:]]
         assert reports[1]["heads"][0]["date_coverage"] == reports[0]["date_coverage"]
-        assert reports[1]["maintenance"] == [] and reports[1]["d25_target"]["identity"] == target.identity
+        assert reports[1]["d25_target"]["identity"] == target.identity
+        if maintenance_failure:
+            assert "训练维护" in text and reports[1]["maintenance_failure"] == "ValueError"
+            assert reports[1]["maintenance_diagnostic"]["causes"][0]["code"] == "fixture_maintenance_failed"
+        else:
+            assert reports[1]["maintenance"] == []
     finally:
         pool.stop(wait=True, cancel_futures=True, deadline=ShutdownDeadline.start(2))
 
