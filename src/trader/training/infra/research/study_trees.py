@@ -16,6 +16,7 @@ from trader.training.infra.fitting_settings import LightGBMFittingParameters
 from trader.training.infra.logistic_fitting import FitBinaryLogistic
 from trader.training.infra.ranking import DailyBinaryRankRows, FitDailyBinaryRanker
 from trader.training.infra.research.study_algorithms import (
+    MARKET_HALF_LIVES, RECENT_HALF_LIFE,
     Check, DailyGroups, Features, IndustryFitCollector, Scores, StudyAlgorithmUnavailableError, StudyIndustryGroups,
     StudyMatrix, TomorrowAuxiliaryTargets,
 )
@@ -57,11 +58,11 @@ def _predict(model: lgb.Booster, features: Features, check: Check) -> Scores:
 
 def _lightgbm(
     fitting: StudyMatrix, labels: NDArray[np.int8] | Scores, check: Check, *,
-    recent: bool = False, regression: bool = False, industry: bool = False,
+    half_life: int | None = None, regression: bool = False, industry: bool = False,
 ) -> _Predictor:
     if not regression and (np.all(labels == 0) or np.all(labels == 1)):
         raise StudyAlgorithmUnavailableError("study_tree_single_class")
-    if not (recent or regression or industry):
+    if half_life is None and not regression and not industry:
         _, predictor = FitD25LightGBM(TrainingSampleMatrix(fitting.features, labels), _TREE, 1, check)
 
         def predict(features: Features) -> Scores:
@@ -84,8 +85,8 @@ def _lightgbm(
         if not np.any(y == 0) or not np.any(y == 1):
             raise StudyAlgorithmUnavailableError("study_industry_sample_missing")
     weights = None
-    if recent:
-        weights = np.exp2((dates - dates[-1]) / 250.0)
+    if half_life is not None:
+        weights = np.exp2((dates - dates[-1]) / half_life)
         weights /= weights.mean()
     model = lgb.train(
         {**_parameters(), "objective": "regression" if regression else "binary"},
@@ -148,7 +149,8 @@ def _catboost(
 def TreeScores(algorithm: str, fitting: StudyMatrix, prediction: Features, check: Check) -> Scores:
     if algorithm == "catboost":
         return _catboost(fitting, (prediction,), check)[0]
-    return _lightgbm(fitting, fitting.labels, check, recent=algorithm == "lightgbm_recent")(prediction)
+    half_life = RECENT_HALF_LIFE if algorithm == "lightgbm_recent" else None
+    return _lightgbm(fitting, fitting.labels, check, half_life=half_life)(prediction)
 
 
 def _probability(scores: Scores) -> Scores:
@@ -170,8 +172,8 @@ def D25TreeScores(
     collect: IndustryFitCollector | None = None,
 ) -> Scores:
     """D25 trees do not use early stopping. Industry admission is decided on fitting rows alone."""
-    if algorithm in {"lightgbm_market", "lightgbm_recent_market"}:
-        predictor = _lightgbm(fitting, fitting.labels, check, industry=True, recent=algorithm == "lightgbm_recent_market")
+    if algorithm in MARKET_HALF_LIVES:
+        predictor = _lightgbm(fitting, fitting.labels, check, industry=True, half_life=MARKET_HALF_LIVES[algorithm])
         output = predictor(np.column_stack((prediction.features, prediction.industries.astype(np.float32))))
     elif algorithm == "catboost_market":
         output = _catboost(fitting, (prediction.features,), check, industries=prediction.industries)[0]

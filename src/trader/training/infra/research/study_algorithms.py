@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import TypeAlias
 
 import numpy as np
@@ -29,6 +30,18 @@ Check: TypeAlias = Callable[[], None]
 IndustryFitCollector: TypeAlias = Callable[[int, NDArray[np.intp], str | None], None]
 _Collector: TypeAlias = Callable[[StudyCoefficients], None]
 DAILY_LOGISTIC_ALGORITHMS = ("logistic_daily_zscore", "logistic_daily_percentile")
+RECENT_HALF_LIFE = 250
+MARKET_HALF_LIVES: MappingProxyType[str, int | None] = MappingProxyType({
+    "lightgbm_market": None,
+    "lightgbm_recent_125_market": 125,
+    "lightgbm_recent_market": RECENT_HALF_LIFE,
+    "lightgbm_recent_500_market": 500,
+})
+MARKET_RECENCY_ALGORITHMS = tuple(MARKET_HALF_LIVES)
+# Keep earlier trials in registration order even though the sensitivity sweep orders by half-life.
+_ADDITIONAL_MARKET_TRIALS = tuple(
+    name for name, days in MARKET_HALF_LIVES.items() if days is not None and days != RECENT_HALF_LIFE
+)
 SEQUENCE_WIDTH = SEQUENCE_STEPS * len(SEQUENCE_CHANNELS)
 
 
@@ -122,7 +135,7 @@ def StudyAlgorithms(profile: ScoringProfileId, strategy: Strategy) -> tuple[str,
     if profile == "v2":
         return ("lightgbm", "lightgbm_recent", "catboost") + (
             ("tree_equal", "tree_oos", "tree_auxiliary") if tomorrow
-            else ("lightgbm_market", "catboost_market", "lightgbm_recent_market")
+            else ("lightgbm_market", "catboost_market", "lightgbm_recent_market", *_ADDITIONAL_MARKET_TRIALS)
         )
     if profile == "v3":
         return ("lambdarank", "lambdarank_6", "lambdarank_20", "lambdarank_graded", "rankglu") + (

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Protocol
 
@@ -16,12 +16,13 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.training.application.research_commands import KronosEvidence
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
 from trader.training.domain.evaluation.study_coefficients import StudyCoefficients
+from trader.training.domain.evaluation.history_qualification import HistoryDayQualification
 from trader.training.domain.evaluation.study_local import ConstrainedLocalWeights, LocalStudyRanks, LocalWeights, MeasureLocalSpread
 from trader.training.domain.evaluation.study_inputs import StudyDay, StudyHeatPasses
 from trader.training.domain.evaluation.study_run import (
     CalibrationReceipt, StudyIndustryFit, StudyInputCoverage, StudyRun, StudyTimings,
 )
-from trader.training.domain.evaluation.study_schedule import StudyCandidate, StudySequenceOffsets, StudySplit
+from trader.training.domain.evaluation.study_schedule import StudyCandidate, StudySequenceOffsets, StudySplit, StudyWorkspaceBytes
 from trader.training.domain.evaluation.study_selection import (
     CompanyExclusions,
     MeasureCompanyExclusions,
@@ -31,7 +32,7 @@ from trader.training.domain.evaluation.study_selection import (
 )
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.research.study_algorithms import (
-    DAILY_LOGISTIC_ALGORITHMS, SEQUENCE_WIDTH, FitStudyScores, FrozenKronosMini, IndustryFitCollector,
+    DAILY_LOGISTIC_ALGORITHMS, MARKET_RECENCY_ALGORITHMS, SEQUENCE_WIDTH, FitStudyScores, FrozenKronosMini, IndustryFitCollector,
     StudyAlgorithmUnavailableError, StudyAlgorithms, StudyMatrix, StudySequenceWindows, UsesStudyIndustryModels,
 )
 from trader.training.infra.research.study_calibration import CalibrateStudyScores
@@ -63,6 +64,20 @@ class _PredictionDay:
     weak_structure: tuple[str, ...]
     company_exclusions: CompanyExclusions | None
     valuation_restored: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _FoldInputs:
+    fitting: StudyMatrix
+    early: StudyMatrix
+    prediction: StudyMatrix
+    calibration_labels: NDArray[np.int8]
+    evaluation: tuple[_PredictionDay, ...]
+    industry_names: tuple[str, ...]
+    weights: LocalWeights | None
+    history_seconds: float
+    feature_seconds: float
+    cpu_start: float
 
 
 class _SequenceWriter:
@@ -259,10 +274,72 @@ class StudyFitRunner:
             return StudyRun((), (), "study_memory_unavailable")
         return StudyRun(tuple(forecasts), tuple(receipts))
 
+    def run_market_folds(
+        self, jobs: tuple[tuple[StudySplit, tuple[StudyCandidate, ...]], ...], check: Callable[[], None],
+        observe: Callable[[HistoryDayQualification], None],
+        consume: Callable[[StudySplit, StudyCandidate, StudyRun, StudyRun | None], None],
+    ) -> None:
+        """Share each D25 V2 market fold across weight choices. Retain at most the control and one trial."""
+        if not jobs or any(not family for _, family in jobs):
+            raise ValueError("study_market_plan_missing")
+        base = jobs[0][1][0]
+        splits = tuple(split for split, _ in jobs)
+        positions = {day: index for index, day in enumerate(self._source.calendar)}
+        if (
+            base.profile != "v2" or base.target.strategy is not Strategy.D25 or base.algorithm != "lightgbm_market"
+            or base.change != "control"
+            or any(
+                family[0] != base or len({arm.algorithm for arm in family}) != len(family)
+                or any(arm.algorithm not in MARKET_RECENCY_ALGORITHMS or
+                       arm != replace(base, algorithm=arm.algorithm, change="algorithm") for arm in family[1:])
+                for _, family in jobs
+            )
+            or any(
+                len(split.fitting) != base.window or not 1 <= len(split.early) <= 20
+                or len(split.calibration) != base.calibration_days or not split.evaluation
+                or split.dates != tuple(sorted(set(split.dates)))
+                or any(day not in positions for day in split.dates)
+                or positions[split.evaluation[0]] - positions[split.calibration[-1]] <= 5
+                for split in splits
+            )
+        ):
+            raise ValueError("study_market_plan_mismatch")
+        universe = self._source.universe_size
+        size = max(len(split.evaluation) for split in splits)
+        required = StudyWorkspaceBytes(universe, size, base) + universe * size * 720
+        with self._budget.reserve(required, check):
+            rolling = _RollingFit(_matrix(max(len(split.dates) for split in splits) * universe, base, None))
+            for split, family in jobs:
+                check()
+                inputs = self._prepare_fold(base, split, check, rolling, observe)
+                # Category numbers introduced only after the fitting dates cannot be scored.
+                known = np.unique(inputs.fitting.industries)
+                inputs.prediction.industries[~np.isin(inputs.prediction.industries, known)] = -1
+                for part in (inputs.fitting, inputs.early, inputs.prediction):
+                    for column in (part.features, part.labels, part.dates, part.industries, part.returns_pct, part.regimes):
+                        column.flags.writeable = False
+                control = None
+                for candidate in family:
+                    check()
+                    receipt, forecasts = self._score_fold(candidate, split, check, None, inputs, control is None)
+                    run = StudyRun(forecasts, (receipt,))
+                    consume(split, candidate, run, control)
+                    if control is None:
+                        control = run
+                    del run, forecasts
+                del inputs, control
+
     def _fold(
         self, candidate: StudyCandidate, split: StudySplit, check: Callable[[], None], kronos: FrozenKronosMini | None,
         rolling: _RollingFit | None = None,
     ) -> tuple[CalibrationReceipt, tuple[StudyForecast, ...]]:
+        inputs = self._prepare_fold(candidate, split, check, rolling)
+        return self._score_fold(candidate, split, check, kronos, inputs, True)
+
+    def _prepare_fold(
+        self, candidate: StudyCandidate, split: StudySplit, check: Callable[[], None], rolling: _RollingFit | None,
+        observe: Callable[[HistoryDayQualification], None] | None = None,
+    ) -> _FoldInputs:
         source = self._source
         cpu_start = self._cpu_time()
         history_seconds = feature_seconds = 0.0
@@ -290,6 +367,8 @@ class StudyFitRunner:
             check()
             if expected != day.trade_date or len(day.rows) > source.universe_size:
                 raise ValueError("study_source_identity_changed")
+            if observe is not None:
+                observe(day.qualification)
             index = calendar_indices[expected]
             blind = expected >= split.evaluation[0]
             population = BuildStudyPopulation(
@@ -380,8 +459,20 @@ class StudyFitRunner:
         data.labels[early_end:cursor] = -1
         data.returns_pct[early_end:cursor] = np.nan
         prediction = _slice(data, early_end, cursor)
+        return _FoldInputs(
+            fitting, early, prediction, calibration_labels, tuple(evaluation), tuple(industries), weights,
+            history_seconds, feature_seconds, cpu_start,
+        )
+
+    def _score_fold(
+        self, candidate: StudyCandidate, split: StudySplit, check: Callable[[], None], kronos: FrozenKronosMini | None,
+        inputs: _FoldInputs, include_preparation: bool,
+    ) -> tuple[CalibrationReceipt, tuple[StudyForecast, ...]]:
+        cpu_start = inputs.cpu_start if include_preparation else self._cpu_time()
+        fitting, early, prediction = inputs.fitting, inputs.early, inputs.prediction
+        calibration_labels = inputs.calibration_labels
         coefficients: list[StudyCoefficients] = []
-        industry_names = tuple(industries)
+        industry_names = inputs.industry_names
         industry_fits: list[StudyIndustryFit] = []
         fitted_dates: set[int] = set()
 
@@ -401,18 +492,24 @@ class StudyFitRunner:
         scored = self._monotonic()
         if scores.shape != (len(prediction.features),) or scores.dtype != np.float64 or np.isinf(scores).any():
             raise StudyAlgorithmUnavailableError("study_scores_invalid")
+        if candidate.algorithm in MARKET_RECENCY_ALGORITHMS and not np.array_equal(
+            np.isfinite(scores), prediction.industries >= 0,
+        ):
+            raise StudyAlgorithmUnavailableError("study_market_coverage_changed")
         if UsesStudyIndustryModels(candidate.profile, candidate.target.strategy, candidate.algorithm):
             training_rows = sum(item.rows for item in industry_fits if item.fitted)
             training_positive = sum(item.positive_rows for item in industry_fits if item.fitted)
             if not training_rows:
                 raise StudyAlgorithmUnavailableError("study_industry_models_unavailable")
+            calendar_indices = {day: index for index, day in enumerate(self._source.calendar)}
             if fitted_dates != {calendar_indices[day] for day in split.fitting}:
                 raise StudyAlgorithmUnavailableError("study_fitting_dates_incomplete")
         else:
+            daily = candidate.algorithm in DAILY_LOGISTIC_ALGORITHMS
             training_labels = fitting.labels[fitting.labels >= 0] if daily else fitting.labels
             training_rows = len(training_labels)
             training_positive = int(training_labels.sum())
-        boundary = calibration_end - early_end
+        boundary = len(calibration_labels)
         raw_calibration = scores[:boundary]
         present = np.isfinite(raw_calibration) & (calibration_labels >= 0)
         if len(np.unique(prediction.dates[:boundary][present])) != len(split.calibration):
@@ -422,10 +519,11 @@ class StudyFitRunner:
             candidate.calibration, raw_calibration[present], calibration_labels[present], raw, check,
         )
         timings = StudyTimings(
-            history_seconds, feature_seconds, scored - scoring, self._monotonic() - scored, self._cpu_time() - cpu_start,
+            inputs.history_seconds if include_preparation else 0.0, inputs.feature_seconds if include_preparation else 0.0,
+            scored - scoring, self._monotonic() - scored, self._cpu_time() - cpu_start,
         )
         return CalibrationReceipt(
             calibrated.method, calibrated.raw_slope, calibrated.slope, calibrated.constant, calibrated.rows,
-            training_rows, early_end - fit_end, training_positive / training_rows, tuple(coefficients), weights, timings,
+            training_rows, len(early.labels), training_positive / training_rows, tuple(coefficients), inputs.weights, timings,
             industry_fits=tuple(sorted(industry_fits, key=lambda item: item.industry)), training_dates=len(split.fitting),
-        ), tuple(_forecast(day, raw, calibrated.probabilities, candidate) for day in evaluation)
+        ), tuple(_forecast(day, raw, calibrated.probabilities, candidate) for day in inputs.evaluation)

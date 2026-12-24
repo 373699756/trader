@@ -19,7 +19,7 @@ from trader.training.domain.evaluation.study_schedule import StudyCandidate, Stu
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.training.infra.research import study_fit, study_trees
 from trader.training.infra.research.study_algorithms import (
-    FitStudyScores, StudyIndustryGroups, StudyMatrix, UsesStudyIndustryModels,
+    MARKET_RECENCY_ALGORITHMS, FitStudyScores, StudyAlgorithms, StudyIndustryGroups, StudyMatrix, UsesStudyIndustryModels,
 )
 from trader.training.infra.research.study_features import StudyFeatureRow, StudyPopulation
 from trader.training.infra.research.study_fit import StudyFitRunner
@@ -94,8 +94,24 @@ def test_recent_lightgbm_halves_weight_per_250_market_sessions(monkeypatch: pyte
     assert weights.mean() == pytest.approx(1.0)
 
 
-def test_recent_market_weights_stay_aligned_after_excluding_unknown_industries(
-    monkeypatch: pytest.MonkeyPatch,
+def test_market_recency_trials_are_d25_only_and_keep_prior_registration_order() -> None:
+    assert MARKET_RECENCY_ALGORITHMS == (
+        "lightgbm_market", "lightgbm_recent_125_market", "lightgbm_recent_market", "lightgbm_recent_500_market",
+    )
+    assert StudyAlgorithms("v2", Strategy.D25) == (
+        "lightgbm", "lightgbm_recent", "catboost", "lightgbm_market", "catboost_market",
+        "lightgbm_recent_market", "lightgbm_recent_125_market", "lightgbm_recent_500_market",
+    )
+    assert not set(MARKET_RECENCY_ALGORITHMS).intersection(StudyAlgorithms("v2", Strategy.TOMORROW))
+    assert not any(UsesStudyIndustryModels("v2", Strategy.D25, name) for name in MARKET_RECENCY_ALGORITHMS)
+
+
+@pytest.mark.parametrize(("algorithm", "half_life"), (
+    ("lightgbm_market", None), ("lightgbm_recent_125_market", 125),
+    ("lightgbm_recent_market", 250), ("lightgbm_recent_500_market", 500),
+))
+def test_market_weights_stay_aligned_after_excluding_unknown_industries(
+    algorithm: str, half_life: int | None, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fitting = _matrix(np.array([0, 1, -1, 0], dtype=np.int32), 0)
     fitting.dates[:] = (3, 253, 420, 503)
@@ -106,13 +122,16 @@ def test_recent_market_weights_stay_aligned_after_excluding_unknown_industries(
     train.return_value.predict.return_value = np.array([0.2, 0.4, 0.6])
     monkeypatch.setattr(study_trees.lgb, "Dataset", dataset)
     monkeypatch.setattr(study_trees.lgb, "train", train)
-    scores = FitStudyScores("v2", Strategy.D25, "lightgbm_recent_market", fitting, early, blind, check=lambda: None)
+    scores = FitStudyScores("v2", Strategy.D25, algorithm, fitting, early, blind, check=lambda: None)
     np.testing.assert_allclose(scores, [0.2, np.nan, 0.6])
     np.testing.assert_array_equal(dataset.call_args.args[0][:, -1], [0, 1, 0])
     np.testing.assert_array_equal(dataset.call_args.kwargs["label"], [0, 1, 1])
     weights = dataset.call_args.kwargs["weight"]
-    np.testing.assert_allclose(weights / weights[0], [1, 2, 4])
-    assert weights.mean() == pytest.approx(1.0)
+    if half_life is None:
+        assert weights is None
+    else:
+        np.testing.assert_allclose(weights / weights[0], [1, 2 ** (250 / half_life), 2 ** (500 / half_life)])
+        assert weights.mean() == pytest.approx(1.0)
 
 
 def test_market_fits_do_not_apply_per_industry_admission() -> None:
