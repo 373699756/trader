@@ -285,6 +285,30 @@ def test_gaps_suspensions_and_reconstructed_closes_do_not_shift_the_window(tmp_p
     assert totals.eligible == 4 and totals.one_price_limit == 1
 
 
+def test_adjacent_d25_histories_match_individual_reads_across_listing_and_signal_gaps(tmp_path: Path) -> None:
+    other = replace(_STOCK, code="600002", listed_on=_DATES[2], delisted_on=_DATES[8])
+    cells = (
+        _cell(_DATES[0]), _suspended(_DATES[1]), _cell(_DATES[2], 102),
+        _cell(_DATES[4], 103), BaoStockDailyCell(_STOCK.code, _DATES[5], "tencent_inferred_suspended", None, None),
+        _cell(_DATES[6], 104), _without_preclose(_cell(_DATES[7], 105)), _cell(_DATES[8], 106),
+        *(_cell(day, code=other.code) for day in _DATES[1:8]),
+    )
+    _publish(tmp_path, cells, securities=(_STOCK, other))
+    _record_sources(tmp_path)
+    reader = _reader(tmp_path)
+    dates = _DATES[:6] + _DATES[7:]
+    rolling = tuple(reader.days(dates, lookback=250))
+    assert rolling == tuple(day for signal in dates for day in reader.days((signal,), lookback=250))
+    assert rolling[2].rows[0].resumed
+    assert rolling[2].rows[1].history[:2] == (None, None)
+    assert rolling[2].rows[1].turnover_history_pct == (None, None, 3.0)
+    assert len(rolling[-1].rows) == 1
+    last = rolling[-1].rows[0]
+    assert [position for position, _ in last.valuations] == [1, 3, 5]
+    assert last.turnover_history_pct == (3.0, None, 3.0, None, 3.0, None, 3.0, 3.0, 3.0)
+    assert last.history[-2] is not None and last.history[-2].raw_preclose == 104
+
+
 def test_same_day_market_and_history_populations_have_distinct_denominators(tmp_path: Path) -> None:
     stocks = (
         _STOCK, replace(_STOCK, code="600002"), replace(_STOCK, code="600003", listed_on=_DATES[2]),
@@ -463,11 +487,16 @@ def test_long_history_is_bounded_and_dates_or_publication_changes_are_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     dates = tuple(day for i in range(380) if (day := date(2025, 1, 1) + timedelta(days=i)).weekday() < 5)
-    _publish(tmp_path, tuple(_cell(day) for day in dates), dates=dates)
+    suspended = (dates[-252], dates[-3])
+    _publish(tmp_path, tuple(_suspended(day) if day in suspended else _cell(day) for day in dates), dates=dates)
     reader = _reader(tmp_path)
     for lookback in (1, 21, 60, 61, 120, 250, 251):
         signal, = reader.days((dates[-1],), lookback=lookback)
         assert len(signal.rows[0].history) == lookback + 1
+        if lookback == 250:
+            first, second, last = reader.days(dates[-3:], lookback=lookback)
+            assert last == signal
+            assert [[i for i, _ in day.rows[0].valuations] for day in (first, second, last)] == [[1], [0, 249], [248]]
     with pytest.raises(ValueError, match="study_history_lookback_invalid"):
         tuple(reader.days(dates, lookback=252))
     with pytest.raises(ValueError, match="study_history_dates_invalid"):

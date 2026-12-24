@@ -192,15 +192,17 @@ def _study(config: Path, runtime: RuntimeSettings, deadline: float, progress: Ca
     batches = tuple(tuple(_Arm(c) for c in period.family) for period in periods)
     observations: dict[date, HistoryDayQualification] = {}
     costs = tuple(scenario.round_trip_return for scenario in plan.cost_scenarios)
-    total = 0
+    scheduled = tuple(sorted({day for split, _ in jobs for day in split.dates}))
 
     def observe(item: HistoryDayQualification) -> None:
-        nonlocal total
-        if item.company_hash != company or item.company_issue or observations.setdefault(item.trade_date, item) != item:
+        index = len(observations)
+        if (item.company_hash != company or item.company_issue
+                or index >= len(scheduled) or item.trade_date != scheduled[index]):
             raise ValueError("market_recency_input_changed")
-        total += 1
-        if total == 1 or total % 25 == 0:
-            progress(f"samples {total} {item.trade_date}")
+        observations[item.trade_date] = item
+        total = len(observations)
+        if total in (1, len(scheduled)) or total % 25 == 0:
+            progress(f"samples {total}/{len(scheduled)} {item.trade_date}")
 
     def consume(split: StudySplit, candidate: StudyCandidate, run: StudyRun, control: StudyRun | None) -> None:
         period, arms = next((p, group) for p, group in zip(periods, batches, strict=True) if split in p.splits)
@@ -211,6 +213,8 @@ def _study(config: Path, runtime: RuntimeSettings, deadline: float, progress: Ca
         progress(f"completed {period.name} {split.evaluation[0]} {candidate.algorithm}")
 
     runner.run_market_folds(jobs, check, observe, consume)
+    if len(observations) != len(scheduled):
+        raise ValueError("market_recency_input_changed")
     evaluation = tuple(observations[d] for split, _ in jobs for d in split.evaluation)
     qualification = AggregateHistoryQualification(evaluation)
     reports = [_period_report(p, arms, identity, check) for p, arms in zip(periods, batches, strict=True)]
@@ -219,7 +223,7 @@ def _study(config: Path, runtime: RuntimeSettings, deadline: float, progress: Ca
         "registration": identity, "implementation": implementation, "history": source.snapshot_hash,
         "industry": industry.content_hash, "industry_members": industry.members, "company": company,
         "versions": versions, "plan": plan.content_hash, "memory_bytes": capacity,
-        "input": CanonicalResearchHash(tuple(observations[d] for d in sorted(observations))),
+        "input": CanonicalResearchHash(tuple(observations.values())), "sample_days": len(observations),
         "coverage": asdict(qualification.totals), "gaps": qualification.failure_reasons,
         "periods": reports, "terminal_holdout_opened": False, "production_authority": False,
     }

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import closing
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Protocol
@@ -37,7 +38,7 @@ from trader.training.infra.research.study_algorithms import (
 )
 from trader.training.infra.research.study_calibration import CalibrateStudyScores
 from trader.training.infra.research.study_features import (
-    BuildStudyPopulation, StudyFitLookback, StudyRankCache, StudySequenceCache,
+    BuildStudyPopulation, StudyFitLookback, StudyPopulation, StudyRankCache, StudySequenceCache,
 )
 from trader.training.infra.research.study_history import StudyHistory
 from trader.training.infra.research.study_kronos import LocalKronosMini
@@ -130,6 +131,13 @@ def _slice(data: StudyMatrix, start: int, stop: int) -> StudyMatrix:
     )
 
 
+def _shared_fitting_days(previous: tuple[date, ...], fitting: tuple[date, ...]) -> int:
+    if fitting[0] not in previous:
+        return 0
+    suffix = previous[previous.index(fitting[0]):]
+    return len(suffix) if suffix == fitting[:len(suffix)] else 0
+
+
 @dataclass(slots=True)
 class _RollingFit:
     """Reuse only a suffix of labeled fitting rows for the next fold of the same arm."""
@@ -143,11 +151,7 @@ class _RollingFit:
         self, fitting: tuple[date, ...], first_index: int, industries: dict[str, int], check: Callable[[], None],
     ) -> tuple[int, int]:
         data = self.data
-        shared = 0
-        if fitting[0] in self.dates:
-            suffix = self.dates[self.dates.index(fitting[0]):]
-            if suffix == fitting[:len(suffix)]:
-                shared = len(suffix)
+        shared = _shared_fitting_days(self.dates, fitting)
         start = int(np.searchsorted(data.dates[:self.rows], first_index)) if shared else self.rows
         count = self.rows - start
         if count:
@@ -173,6 +177,109 @@ class _RollingFit:
         data.returns_pct[count:] = np.nan
         data.industries[count:] = -1
         return shared, count
+
+
+@dataclass(frozen=True, slots=True)
+class _MarketRows:
+    """Unmasked features and outcomes for a later, strictly pre-evaluation partition."""
+
+    trade_date: date
+    regime: int
+    features: NDArray[np.float32]
+    labels: NDArray[np.int8]
+    returns_pct: NDArray[np.float32]
+    industries: tuple[str | None, ...]
+
+    def append(
+        self, matrix: StudyMatrix, start: int, index: int, codes: dict[str, int], *, calibrating: bool,
+    ) -> int:
+        # Calibration retains features with pending labels. Fitting and early rows must be settled.
+        selected = slice(None) if calibrating else self.labels >= 0
+        labels = self.labels[selected]
+        stop = start + len(labels)
+        rows = slice(start, stop)
+        matrix.features[rows] = self.features[selected]
+        matrix.labels[rows] = labels
+        matrix.returns_pct[rows] = self.returns_pct[selected]
+        matrix.dates[rows] = index
+        matrix.regimes[rows] = self.regime
+        # Encoding order is determined by this fold, including removal of dropped industries.
+        matrix.industries[rows] = [
+            codes.setdefault(name, len(codes)) if name else -1
+            for name, label in zip(self.industries, self.labels, strict=True)
+            if calibrating or label >= 0
+        ]
+        return stop
+
+
+class _MarketScan:
+    """Read the union once. Keep only dates needed again outside the rolling fitting suffix."""
+
+    def __init__(
+        self, splits: tuple[StudySplit, ...], candidate: StudyCandidate, source: StudyHistory,
+        observe: Callable[[HistoryDayQualification], None], check: Callable[[], None],
+    ) -> None:
+        self._source = source
+        self._candidate = candidate
+        self._observe = observe
+        self._check = check
+        self._last: dict[date, int] = {}
+        self._cache: dict[date, _MarketRows] = {}
+        previous: tuple[date, ...] = ()
+        for fold, split in enumerate(splits):
+            shared = _shared_fitting_days(previous, split.fitting)
+            self._last.update((day, fold) for day in split.dates[shared:])
+            previous = split.fitting
+        self.dates = tuple(sorted(self._last))
+        peak = max(
+            sum(day <= split.evaluation[-1] and last > fold for day, last in self._last.items())
+            for fold, split in enumerate(splits)
+        )
+        # One spare day for handover, including float32 returns, int8 labels and industry references.
+        self.required_bytes = (peak + 1) * (1024 + source.universe_size * (candidate.width * 4 + 16))
+        self.history = source.days(self.dates, lookback=StudyFitLookback(candidate))
+        self._stream = zip(self.dates, self.history, strict=True)
+        self._fold = -1
+
+    def remember(self, day: date, population: StudyPopulation) -> None:
+        if self._last[day] <= self._fold:
+            return
+        rows = tuple(item for item in population.rows if item.features is not None)
+        target = self._candidate.target
+        self._cache[day] = _MarketRows(
+            day, population.regime,
+            np.asarray([row.features for row in rows], dtype=np.float32).reshape(len(rows), self._candidate.width),
+            np.asarray([
+                int(hit) if (hit := row.security.hit(target)) is not None else -1 for row in rows
+            ], dtype=np.int8),
+            np.asarray([row.security.realized(target.strategy) for row in rows], dtype=np.float32),
+            tuple(row.security.industry for row in rows),
+        )
+
+    def days(self, dates: tuple[date, ...]) -> Iterator[tuple[date, StudyDay | _MarketRows]]:
+        self._fold += 1
+        for expected in dates:
+            if expected in self._cache:
+                cached = self._cache[expected]
+                if self._last[expected] == self._fold:
+                    del self._cache[expected]
+                yield expected, cached
+                continue
+            for current, day in self._stream:
+                self._check()
+                if current != day.trade_date or current > expected or len(day.rows) > self._source.universe_size:
+                    raise ValueError("study_source_identity_changed")
+                self._observe(day.qualification)
+                yield current, day
+                del day
+                if current == expected:
+                    break
+            else:
+                raise ValueError("study_source_identity_changed")
+
+    def finish(self) -> None:
+        if next(self._stream, None) is not None or self._cache:
+            raise ValueError("study_source_identity_changed")
 
 
 def _forecast(
@@ -302,16 +409,19 @@ class StudyFitRunner:
                 or positions[split.evaluation[0]] - positions[split.calibration[-1]] <= 5
                 for split in splits
             )
+            or any(a.evaluation[-1] >= b.evaluation[0] for a, b in zip(splits, splits[1:]))
         ):
             raise ValueError("study_market_plan_mismatch")
         universe = self._source.universe_size
         size = max(len(split.evaluation) for split in splits)
         required = StudyWorkspaceBytes(universe, size, base) + universe * size * 720
-        with self._budget.reserve(required, check):
+        scan = _MarketScan(splits, base, self._source, observe, check)
+        with closing(scan.history), self._budget.reserve(required + scan.required_bytes, check):
             rolling = _RollingFit(_matrix(max(len(split.dates) for split in splits) * universe, base, None))
             for split, family in jobs:
                 check()
-                inputs = self._prepare_fold(base, split, check, rolling, observe)
+                self._source.check_publication()
+                inputs = self._prepare_fold(base, split, check, rolling, scan)
                 # Category numbers introduced only after the fitting dates cannot be scored.
                 known = np.unique(inputs.fitting.industries)
                 inputs.prediction.industries[~np.isin(inputs.prediction.industries, known)] = -1
@@ -328,6 +438,8 @@ class StudyFitRunner:
                         control = run
                     del run, forecasts
                 del inputs, control
+            scan.finish()
+            self._source.check_publication()
 
     def _fold(
         self, candidate: StudyCandidate, split: StudySplit, check: Callable[[], None], kronos: FrozenKronosMini | None,
@@ -338,7 +450,7 @@ class StudyFitRunner:
 
     def _prepare_fold(
         self, candidate: StudyCandidate, split: StudySplit, check: Callable[[], None], rolling: _RollingFit | None,
-        observe: Callable[[HistoryDayQualification], None] | None = None,
+        market: _MarketScan | None = None,
     ) -> _FoldInputs:
         source = self._source
         cpu_start = self._cpu_time()
@@ -361,61 +473,94 @@ class StudyFitRunner:
         sequences = StudySequenceCache() if writer is not None else None
         ranks = StudyRankCache() if candidate.profile == "v1" and candidate.target.strategy is Strategy.D25 else None
         started = self._monotonic()
-        for expected, day in zip(dates, source.days(dates, lookback=StudyFitLookback(candidate)), strict=True):
+        selected_dates = frozenset(dates)
+        days = market.days(dates) if market is not None else zip(
+            dates, source.days(dates, lookback=StudyFitLookback(candidate)), strict=True,
+        )
+        for expected, day in days:
             decoded = self._monotonic()
             history_seconds += decoded - started
             check()
-            if expected != day.trade_date or len(day.rows) > source.universe_size:
+            if expected != day.trade_date:
                 raise ValueError("study_source_identity_changed")
-            if observe is not None:
-                observe(day.qualification)
             index = calendar_indices[expected]
             blind = expected >= split.evaluation[0]
-            population = BuildStudyPopulation(
-                day, candidate, source.calendar[max(0, index - 61):index], check, local_weights=weights,
-                include_local=blind, sequence_cache=sequences, rank_cache=ranks,
-            )
-            if candidate.local_rule == "rolling" and expected in split.fitting[-60:]:
-                eligible = tuple(item.security for item in population.rows if item.features is not None)
-                spread = MeasureLocalSpread(LocalStudyRanks(eligible), tuple(
-                    (row.code, label) for row in eligible if (label := row.hit(candidate.target)) is not None
-                ))
-                del eligible
-                if spread is not None:
-                    spreads.append(spread)
-                if expected == split.fitting[-1]:
-                    weights = ConstrainedLocalWeights(tuple(spreads))
-                    if weights is None:
-                        raise StudyAlgorithmUnavailableError("study_local_weights_unavailable")
             start = cursor
             calibrating = split.calibration[0] <= expected < split.evaluation[0]
             keep_unlabelled = calibrating or (daily and expected <= split.fitting[-1])
-            positions: list[tuple[int, float | None] | None] = []
-            for item in population.rows:
-                row = item.security
-                if item.features is None:
-                    if blind:
-                        positions.append(None)
-                    continue
+            if isinstance(day, _MarketRows):
                 if blind:
-                    positions.append((cursor - calibration_end, item.local_score))
-                elif (hit := row.hit(candidate.target)) is not None:
-                    data.labels[cursor] = int(hit)
-                    realized = row.realized(candidate.target.strategy)
-                    if realized is not None:
-                        data.returns_pct[cursor] = realized
-                elif not keep_unlabelled:
-                    continue
-                if writer is None:
-                    data.features[cursor] = item.features
-                else:
-                    data.features[cursor] = item.features[:-SEQUENCE_WIDTH]
-                    writer.append(expected, row.code, cursor, item.features[-SEQUENCE_WIDTH:])
-                data.dates[cursor] = index
-                data.regimes[cursor] = population.regime
-                if row.industry:
-                    data.industries[cursor] = industries.setdefault(row.industry, len(industries))
-                cursor += 1
+                    raise ValueError("study_market_evaluation_overlap")
+                cursor = day.append(data, cursor, index, industries, calibrating=calibrating)
+            else:
+                if len(day.rows) > source.universe_size:
+                    raise ValueError("study_source_identity_changed")
+                population = BuildStudyPopulation(
+                    day, candidate, source.calendar[max(0, index - 61):index], check, local_weights=weights,
+                    include_local=blind, sequence_cache=sequences, rank_cache=ranks,
+                )
+                if market is not None:
+                    market.remember(expected, population)
+                    # A later fold may use an embargoed date. It never enters this fold's matrix.
+                    if expected not in selected_dates:
+                        started = self._monotonic()
+                        feature_seconds += started - decoded
+                        del day, population
+                        continue
+                if candidate.local_rule == "rolling" and expected in split.fitting[-60:]:
+                    eligible = tuple(item.security for item in population.rows if item.features is not None)
+                    spread = MeasureLocalSpread(LocalStudyRanks(eligible), tuple(
+                        (row.code, label) for row in eligible if (label := row.hit(candidate.target)) is not None
+                    ))
+                    del eligible
+                    if spread is not None:
+                        spreads.append(spread)
+                    if expected == split.fitting[-1]:
+                        weights = ConstrainedLocalWeights(tuple(spreads))
+                        if weights is None:
+                            raise StudyAlgorithmUnavailableError("study_local_weights_unavailable")
+                positions: list[tuple[int, float | None] | None] = []
+                for item in population.rows:
+                    row = item.security
+                    if item.features is None:
+                        if blind:
+                            positions.append(None)
+                        continue
+                    if blind:
+                        positions.append((cursor - calibration_end, item.local_score))
+                    elif (hit := row.hit(candidate.target)) is not None:
+                        data.labels[cursor] = int(hit)
+                        realized = row.realized(candidate.target.strategy)
+                        if realized is not None:
+                            data.returns_pct[cursor] = realized
+                    elif not keep_unlabelled:
+                        continue
+                    if writer is None:
+                        data.features[cursor] = item.features
+                    else:
+                        data.features[cursor] = item.features[:-SEQUENCE_WIDTH]
+                        writer.append(expected, row.code, cursor, item.features[-SEQUENCE_WIDTH:])
+                    data.dates[cursor] = index
+                    data.regimes[cursor] = population.regime
+                    if row.industry:
+                        data.industries[cursor] = industries.setdefault(row.industry, len(industries))
+                    cursor += 1
+                if blind:
+                    outcomes = tuple(StudyRealization(
+                        row.code, row.hit(candidate.target),
+                        row.realized(candidate.target.strategy) if row.hit(candidate.target) is not None else None,
+                        resumed=row.resumed, resumed_after_inferred=row.resumed_after_inferred,
+                    ) for row in day.rows if row.eligible)
+                    evaluation.append(_PredictionDay(
+                        expected, population.regime, outcomes,
+                        tuple((item.security.code, item.security.board, item.security.industry) for item in population.rows),
+                        tuple(positions), population.company_vetoes,
+                        tuple(item.security.code for item in population.rows if not StudyHeatPasses(item.security, "F"))
+                        if candidate.group == "E" else (),
+                        MeasureCompanyExclusions(day, candidate.target),
+                        tuple(item.security.code for item in population.rows if item.valuation_restored),
+                    ))
+                del population
             if start == cursor and not blind:
                 raise StudyAlgorithmUnavailableError("study_required_date_without_model_rows")
             if keep_unlabelled and not np.any(data.labels[start:cursor] >= 0):
@@ -428,24 +573,9 @@ class StudyFitRunner:
                 early_end = cursor
             if expected == split.calibration[-1]:
                 calibration_end = cursor
-            if blind:
-                outcomes = tuple(StudyRealization(
-                    row.code, row.hit(candidate.target),
-                    row.realized(candidate.target.strategy) if row.hit(candidate.target) is not None else None,
-                    resumed=row.resumed, resumed_after_inferred=row.resumed_after_inferred,
-                ) for row in day.rows if row.eligible)
-                evaluation.append(_PredictionDay(
-                    expected, population.regime, outcomes,
-                    tuple((item.security.code, item.security.board, item.security.industry) for item in population.rows),
-                    tuple(positions), population.company_vetoes,
-                    tuple(item.security.code for item in population.rows if not StudyHeatPasses(item.security, "F"))
-                    if candidate.group == "E" else (),
-                    MeasureCompanyExclusions(day, candidate.target),
-                    tuple(item.security.code for item in population.rows if item.valuation_restored),
-                ))
             started = self._monotonic()
             feature_seconds += started - decoded
-            del day, population
+            del day
         del writer, sequences, ranks
         if cursor == calibration_end:
             raise StudyAlgorithmUnavailableError("study_no_evaluation_coverage")

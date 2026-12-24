@@ -103,6 +103,7 @@ def test_market_folds_share_read_only_blind_scores_and_forbid_new_industries(mon
     arms = tuple(_Arm(candidate) for candidate in family)
     observations: list[HistoryDayQualification] = []
     matrices: list[StudyMatrix] = []
+    computed: list[date] = []
 
     def days(dates: tuple[date, ...], *, lookback: int) -> Iterator[StudyDay]:
         assert lookback == 250
@@ -115,6 +116,7 @@ def test_market_folds_share_read_only_blind_scores_and_forbid_new_industries(mon
             yield StudyDay(day, rows, HistoryDayQualification(day, HistoryCoverage(listed=8, complete=8, eligible=8)))
 
     def population(day: StudyDay, *args: object, **kwargs: object) -> StudyPopulation:
+        computed.append(day.trade_date)
         return StudyPopulation(tuple(
             StudyFeatureRow(row, (float(int(row.code) % 2),) * 9, None) for row in day.rows
         ), 0, ())
@@ -142,7 +144,9 @@ def test_market_folds_share_read_only_blind_scores_and_forbid_new_industries(mon
     monkeypatch.setattr(study_fit, "BuildStudyPopulation", population)
     runner = StudyFitRunner(source, TrainingMemoryBudget(256 * 1024**2), monotonic=lambda: 0.0, cpu_time=lambda: 0.0, fit=fit)
     runner.run_market_folds(tuple((s, family) for s in splits), Mock(), observations.append, consume)
-    assert [item.trade_date for item in observations] == list(splits[0].dates + splits[1].dates[4:])
+    union = sorted(set(splits[0].dates + splits[1].dates))
+    assert [item.trade_date for item in observations] == computed == union
+    source.days.assert_called_once_with(tuple(union), lookback=250)
     assert matrices[0] is matrices[1] and matrices[2] is matrices[3] and matrices[0] is not matrices[2]
     report = json.loads(json.dumps(_period_report(period, arms, "test", Mock()), allow_nan=False))
     pair = report["paired"]["lightgbm_recent_market"]
@@ -153,4 +157,72 @@ def test_market_folds_share_read_only_blind_scores_and_forbid_new_industries(mon
     with pytest.raises(ValueError, match="study_market_plan_mismatch"):
         leaking = replace(splits[0], evaluation=calendar[40:41])
         runner.run_market_folds(((leaking, family),), Mock(), Mock(), Mock())
-    assert source.days.call_count == 2
+    assert source.days.call_count == 1
+
+
+def test_market_replay_rebuilds_labels_and_industry_codes_for_later_partitions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calendar = tuple(date(2020, 1, 1) + timedelta(days=i) for i in range(82))
+    # The first evaluation dates enter the next calibration and eventually the third fitting set.
+    splits = tuple(StudySplit(
+        calendar[i:i + 5], calendar[10 + i:11 + i], calendar[16 + i:36 + i], calendar[41 + i:43 + i],
+    ) for i in (0, 8, 39))
+    base = StudyCandidate("v2", PredictionTarget(Strategy.D25, 100), "lightgbm_market", 5, ())
+    matrices: list[tuple[bytes, ...]] = []
+    results: list[StudyRun] = []
+    closed: list[bool] = []
+
+    def days(dates: tuple[date, ...], *, lookback: int) -> Iterator[StudyDay]:
+        try:
+            for day in dates:
+                point = HistoryTrainingPoint(day, 100, 100)
+                rows = tuple(StudySecurity(
+                    str(600000 + i), Board.MAIN, (point,),
+                    "new" if i == 2 and day >= calendar[41] else "known", True, None,
+                    None if i == 3 and day == calendar[41] else float(i % 2) * 2,
+                ) for i in range(4))
+                yield StudyDay(day, rows, HistoryDayQualification(day, HistoryCoverage(listed=4, complete=4, eligible=4)))
+        finally:
+            closed.append(True)
+
+    def population(day: StudyDay, *args: object, **kwargs: object) -> StudyPopulation:
+        return StudyPopulation(tuple(
+            StudyFeatureRow(row, (float(i % 2), float(day.trade_date.day)) + (0.0,) * 7, None)
+            for i, row in enumerate(day.rows)
+        ), 1, ())
+
+    def fit(
+        profile: ScoringProfileId, strategy: Strategy, algorithm: str, fitting: StudyMatrix, early: StudyMatrix,
+        prediction: StudyMatrix, **kwargs: object,
+    ) -> NDArray[np.float64]:
+        matrices.append(tuple(
+            column.tobytes() for part in (fitting, early, prediction)
+            for column in (part.features, part.labels, part.returns_pct, part.dates, part.industries, part.regimes)
+        ))
+        assert np.all(prediction.labels == -1) and np.all(np.isnan(prediction.returns_pct))
+        return np.where(prediction.industries < 0, np.nan, prediction.features[:, 0].astype(np.float64))
+
+    def consume(split: StudySplit, candidate: StudyCandidate, run: StudyRun, control: StudyRun | None) -> None:
+        results.append(run)
+
+    source = Mock(spec=StudyHistory)
+    source.calendar = calendar
+    source.universe_size = 4
+    source.days.side_effect = days
+    monkeypatch.setattr(study_fit, "BuildStudyPopulation", population)
+    runner = StudyFitRunner(source, TrainingMemoryBudget(256 * 1024**2), monotonic=lambda: 0.0, cpu_time=lambda: 0.0, fit=fit)
+    jobs = tuple((split, (base,)) for split in splits)
+    runner.run_market_folds(jobs, Mock(), Mock(), consume)
+    assert len(closed) == 1
+    assert len(results[0].forecasts[0].signals) == 3
+    assert results[1].receipts[0].rows == 76
+    assert results[2].receipts[0].training_rows == 19 and len(results[2].forecasts[0].signals) == 4
+    for job in jobs:
+        runner.run_market_folds((job,), Mock(), Mock(), consume)
+    assert matrices[:3] == matrices[3:] and results[:3] == results[3:]
+
+    source.check_publication.side_effect = [None, ValueError("study_price_publication_changed")]
+    with pytest.raises(ValueError, match="study_price_publication_changed"):
+        runner.run_market_folds(jobs, Mock(), Mock(), consume)
+    assert len(closed) == 5 and len(results) == 7

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import closing
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
@@ -62,6 +62,15 @@ class _Bar:
     reconstructed: bool = False
     valuation: AlignedMarketSession | None = None
     used_previous_close: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _HistoryTail:
+    """Only past price inputs can pass from one D25 V2 signal to the next."""
+
+    points: tuple[HistoryTrainingPoint | None, ...]
+    turnovers: tuple[float | None, ...]
+    valuations: tuple[tuple[int, AlignedMarketSession], ...]
 
 
 def _bar(cell: PublishedHistoryCell) -> _Bar:
@@ -319,7 +328,8 @@ class StudyHistory:
         if self._cancel_requested():
             raise ResearchCancelledError("research_cancelled")
 
-    def _check_source(self) -> None:
+    def check_publication(self) -> None:
+        """Recheck cancellation and the pinned price and company publications before reusing inputs."""
         self._check()
         if self._control.publication_identity() != self.snapshot_hash:
             raise ValueError("study_price_publication_changed")
@@ -455,18 +465,19 @@ class StudyHistory:
             self._empty_financial_anchors.add(anchor)
         return result
 
-    def days(self, dates: tuple[date, ...], *, lookback: int = _LOOKBACK) -> Iterator[StudyDay]:
+    def days(self, dates: tuple[date, ...], *, lookback: int = _LOOKBACK) -> Generator[StudyDay, None, None]:
         if type(lookback) is not int or not 0 <= lookback <= 251:
             raise ValueError("study_history_lookback_invalid")
         if dates != tuple(sorted(set(dates))) or any(day not in self._positions for day in dates):
             raise ValueError("study_history_dates_invalid")
         window: dict[int, dict[str, _Bar]] = {}
+        tails: dict[str, _HistoryTail] = {}
         securities = {item.code: item for item in self._source.universe.securities}
         previous: dict[str, _Bar] = {}
         cursor = 0
         try:
-            for day in dates:
-                self._check_source()
+            for offset, day in enumerate(dates):
+                self.check_publication()
                 index = self._positions[day]
                 # A precheck may use the preceding session's close, but never opens labels.
                 signal_only = lookback == 0
@@ -489,16 +500,22 @@ class StudyHistory:
                 cursor = stop
                 history = tuple(window[position] for position in range(start, index + 1))
                 future = tuple(window[position] for position in range(index + 1, stop))
-                self._check_source()
-                result = self._day(index, history, future)
-                self._check_source()
+                self.check_publication()
+                result = self._day(index, history, future, tails)
+                tails.clear()
+                self.check_publication()
                 if result.qualification.company_issue != self._company_issue:
                     # A concurrent publication invalidated the first, still unconsumed observation.
                     # Rebuild from verified prices only and keep company inputs disabled for this entire scan.
-                    result = self._day(index, history, future)
+                    result = self._day(index, history, future, tails)
                 if self._observed.setdefault((day, signal_only), result.qualification) != result.qualification:
                     raise ValueError("study_daily_evidence_changed")
                 yield result
+                if lookback == 250 and offset + 1 < len(dates) and self._positions[dates[offset + 1]] == index + 1:
+                    tails = {
+                        row.code: _HistoryTail(row.history, row.turnover_history_pct, row.valuations)
+                        for row in result.rows
+                    }
                 del result, history, future
         except InterruptedError as exc:
             if self._cancel_requested() and not isinstance(exc, ResearchCancelledError):
@@ -506,7 +523,11 @@ class StudyHistory:
             raise
 
     def _day(
-        self, index: int, history: tuple[dict[str, _Bar], ...], future: tuple[dict[str, _Bar], ...],
+        self,
+        index: int,
+        history: tuple[dict[str, _Bar], ...],
+        future: tuple[dict[str, _Bar], ...],
+        tails: dict[str, _HistoryTail],
     ) -> StudyDay:
         day = self.calendar[index]
         anchor = datetime.combine(day, time(15), tzinfo=_SHANGHAI)
@@ -536,7 +557,7 @@ class StudyHistory:
                 member.reference.industry_id if member is not None and member.reference.effective_date <= day else None
             )
             rows.append(self._security(
-                item, index, history, future, reference, industry_id, company, counts,
+                item, index, history, future, reference, industry_id, company, counts, tails.pop(item.code, None),
             ))
 
         not_yet_listed = sum(item.listed_on > day for item in universe)
@@ -576,6 +597,7 @@ class StudyHistory:
         self, item: HistorySecurityIdentity, index: int,
         history: tuple[dict[str, _Bar], ...], future: tuple[dict[str, _Bar], ...],
         reference: _Reference, industry: str | None, company: _Company, counts: Counter[str],
+        tail: _HistoryTail | None,
     ) -> StudySecurity:
         code = item.code
         board = Board(item.board)
@@ -590,22 +612,35 @@ class StudyHistory:
 
         # Calendar positions are never compacted, including suspensions and pre-listing gaps.
         first = bisect_left(self.calendar, item.listed_on)
-        start = index + 1 - len(history)
-        bars = tuple(
-            prices.get(code) if position >= first else None for position, prices in enumerate(history, start=start)
-        )
-        points = tuple(bar.point if bar is not None else None for bar in bars)
-        turnovers = tuple(bar.turnover if bar is not None else None for bar in bars)
+        if tail is None:
+            start = index + 1 - len(history)
+            bars = tuple(
+                prices.get(code) if position >= first else None for position, prices in enumerate(history, start=start)
+            )
+            points = tuple(bar.point if bar is not None else None for bar in bars)
+            turnovers = tuple(bar.turnover if bar is not None else None for bar in bars)
+            current = bars[-1]
+            prior = bars[-2] if len(bars) > 1 else None
+            valuations = tuple(
+                (position, bar.valuation) for position, bar in enumerate(bars)
+                if bar is not None and bar.valuation is not None and position < len(bars) - 1
+            )
+        else:
+            # The calendar prefix grows until the first full window, then drops one session at a time.
+            current, prior = history[-1].get(code), history[-2].get(code)
+            drop = len(tail.points) + 1 - len(history)
+            points = tail.points[drop:] + (current.point if current is not None else None,)
+            turnovers = tail.turnovers[drop:] + (current.turnover if current is not None else None,)
+            valuations = tail.valuations
+            if drop and valuations:
+                valuations = tuple((position - drop, value) for position, value in valuations if position >= drop)
+            # A same-day valuation becomes a model input only on the next signal date.
+            if prior is not None and prior.valuation is not None:
+                valuations += ((len(history) - 2, prior.valuation),)
         # The quote rule can reject a one-price bar. Board and age alone cannot prove the legal limit.
-        current = bars[-1]
         counts[current.status if current is not None and current.status is not None else "no_row"] += 1
         counts["reconstructed"] += current is not None and current.status == "complete" and current.reconstructed
         point = points[-1]
-        prior = bars[-2] if len(bars) > 1 else None
-        valuations = tuple(
-            (position, bar.valuation) for position, bar in enumerate(bars)
-            if bar is not None and bar.valuation is not None and position < len(bars) - 1
-        )
         substituted = current is not None and current.used_previous_close
         counts["tencent_previous_close"] += substituted
         counts["preclose_missing"] += point is not None and (substituted or not point.raw_preclose)
