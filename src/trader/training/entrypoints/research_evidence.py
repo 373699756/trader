@@ -20,6 +20,7 @@ from trader.recommendation.domain.scoring.profile_selection import ParseProfileS
 from trader.training.application.research_commands import (
     BaselineCommand,
     CapabilityCommand,
+    CompanyCaptureCommand,
     CompanyReplayCommand,
     DailyStudyCommand,
     HoldoutCommand,
@@ -120,6 +121,10 @@ def AddResearchEvidenceParsers(subparsers: argparse._SubParsersAction) -> None:
             )
         elif name == "research-company-replay":
             parser.add_argument(
+                "--capture-candidate", type=Path, metavar="PUBLISHED_DB",
+                help="Before 15:00, preload an independent candidate database and seal today's inputs.",
+            )
+            parser.add_argument(
                 "--evidence-dir",
                 type=Path,
                 required=True,
@@ -213,6 +218,17 @@ def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_r
         )
     if args.command == "research-company-replay":
         scope = args.audit_population
+        if args.capture_candidate is not None:
+            if args.audit_dates or scope is not None:
+                raise ValueError("candidate capture cannot audit historical dates")
+            destination = ExternalPath(args.evidence_dir, project_root=project_root, option="--output-dir")
+            candidate = ExternalPath(args.capture_candidate, project_root=project_root, option="--capture-candidate")
+            if (
+                candidate != args.capture_candidate or candidate.name != "company_published.sqlite3"
+                or _overlap(destination, candidate.parent) or _overlap(candidate, data_root.resolve())
+            ):
+                raise ValueError("capture needs an independent candidate publication")
+            return CompanyCaptureCommand(data_root.resolve(), candidate, destination)
         return CompanyReplayCommand(
             ExternalPath(args.evidence_dir, project_root=project_root, option="--evidence-dir"),
             tuple(args.audit_dates or ()),
@@ -282,14 +298,21 @@ def RunResearchEvidence(
         if include_details and output is None:
             raise ValueError("--include-details requires an external --output path")
         command = ParseEvidenceCommand(args, project_root=project_root, data_root=data_root)
+        if isinstance(command, CompanyCaptureCommand) and (
+            Path(args.config).expanduser().resolve() != config_dir / "runtime.json"
+            or strategy_config_path != config_dir / "strategy.json"
+        ):
+            from trader.training.application.company_replay import CompanyCaptureError
+
+            raise CompanyCaptureError("candidate_capture_configuration_mismatch")
         _validate_output_separation(command, output)
         runtime = (data_root.resolve(), config_dir.resolve(), strategy_config_path.resolve())
-        artifacts = command.output_dir if isinstance(command, (CapabilityCommand, HoldoutCommand)) else None
+        artifacts = command.output_dir if isinstance(command, (CapabilityCommand, CompanyCaptureCommand, HoldoutCommand)) else None
         for destination in (output, artifacts):
             if destination is not None and any(_overlap(root, destination) for root in runtime):
                 raise ValueError("research output overlaps runtime files")
         with ExitStack() as resources:
-            require_new = isinstance(command, (IndustryAuditCommand, QualificationCommand, CapabilityCommand, HoldoutCommand))
+            require_new = isinstance(command, (IndustryAuditCommand, QualificationCommand, CapabilityCommand, CompanyCaptureCommand, HoldoutCommand))
             if output is not None:
                 from trader.training.infra.research.selection_reports import ReserveResearchSummary
 
@@ -327,7 +350,9 @@ def RunResearchEvidence(
 
 def _validate_output_separation(command: ResearchEvidenceCommand, summary: Path | None) -> None:
     roots: tuple[Path, ...]
-    if isinstance(command, CapabilityCommand):
+    if isinstance(command, CompanyCaptureCommand):
+        roots = (command.output_dir, command.candidate.parent)
+    elif isinstance(command, CapabilityCommand):
         roots = (command.runtime_dir, command.output_dir)
         if _overlap(command.runtime_dir, command.output_dir):
             raise ValueError("H1 input and output directories must be separate")
@@ -366,10 +391,13 @@ def _write(payload: dict[str, object], output: Path | None) -> None:
 
 
 def _error_code(exc: BaseException, command: str) -> str:
+    from trader.training.application.company_replay import CompanyCaptureError
     from trader.training.application.terminal_holdout_execution import ResearchCancelledError, TerminalHoldoutAlreadyOpenedError
     from trader.training.domain.evaluation.research_registration import ResearchNotReadyError
     from trader.training.infra.research.selection_reports import SelectionReportConflictError, StudyReportBudgetExceededError
 
+    if isinstance(exc, CompanyCaptureError):
+        return str(exc)
     if isinstance(exc, StudyReportBudgetExceededError):
         return "study_report_budget_exceeded"
     if isinstance(exc, ResearchCancelledError):

@@ -501,6 +501,23 @@ def test_conflicting_cases_of_same_subject_stay_unknown_and_cannot_clear_previou
     assert not ExtractCompanyEvents((negative,), AT, CompanyEventPolicy()).risks
 
 
+@pytest.mark.parametrize(("statement", "resolved"), (
+    ("本公司收到证监会〔2026〕调查1号通知，立案调查终结。", True),
+    ("本公司向证监会申请〔2026〕调查1号立案调查终结。", False),
+    ("本公司未收到证监会〔2026〕调查1号立案调查终结通知书。", False),
+    ("本公司收到证监会〔2026〕调查1号通知，立案调查终结。上述立案调查终结决定已撤销。", False),
+))
+def test_investigation_closure_requires_an_effective_decision_for_the_same_case(statement: str, resolved: bool) -> None:
+    initial = BuildCompanyDocument("case", "收到立案告知书", "本公司收到证监会立案告知书〔2026〕调查1号。")
+    previous = ExtractCompanyEvents((initial,), AT, CompanyEventPolicy())
+    later = AT + timedelta(days=1)
+    notice = BuildCompanyDocument("closure", "关于立案调查终结的公告", statement, later)
+    result = ExtractCompanyEvents((notice,), later, CompanyEventPolicy(), previous_risks=previous.risks)
+    event, = result.risks
+    assert event.resolved_at == (later if resolved else None)
+    assert IsCompanyRiskEffective(event, later) is not resolved
+
+
 def test_another_subject_cannot_resolve_an_issuer_case_even_when_case_number_matches():
     initial = BuildCompanyDocument("case", "收到立案告知书", "本公司收到证监会立案告知书〔2026〕调查1号。")
     previous = ExtractCompanyEvents((initial,), AT, CompanyEventPolicy())

@@ -40,6 +40,7 @@ from trader.download.domain.company_source_records import (
     CompanyFinancialSourceObservation,
     CompanyFinancialSourceValues,
 )
+from trader.infra.clock.shanghai import InShanghaiTime
 from trader.infra.serialization.fields import AsSequence, IsBoolean, IsFiniteNumber, IsInteger
 from trader.recommendation.application.ports.scoring import D25NativeInput, ScoredNativeInput, TomorrowNativeInput
 from trader.recommendation.domain.evidence.review import RiskFact
@@ -386,7 +387,9 @@ def _at(value: object) -> datetime:
     at = datetime.fromisoformat(text)
     if at.utcoffset() is None or at.isoformat() != text:
         raise ValueError("replay_native_timestamp_invalid")
-    return at
+    # Restore the business zone without changing the original offset of supplier receipts.
+    local = InShanghaiTime(at)
+    return local if local.utcoffset() == at.utcoffset() else at
 
 
 def _mapping(raw: object) -> dict[str, object]:

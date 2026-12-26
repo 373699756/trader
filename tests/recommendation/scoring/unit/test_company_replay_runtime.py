@@ -189,9 +189,11 @@ def test_replay_reproduces_original_company_rows_and_bounds_the_paired_adoption(
         candidate_features=(row,),
     )
 
-    def replay(source, adopted_at=_AT, identity=paired_id):
+    preload = _CLOSE - timedelta(hours=1)
+
+    def replay(source, adopted_at=preload, identity=paired_id):
         candidate_path.with_name("adoption.json").write_text(json.dumps({
-            "publication": identity, "observed_at": _AT.isoformat(), "adopted_at": adopted_at.isoformat(),
+            "publication": identity, "observed_at": preload.isoformat(), "adopted_at": adopted_at.isoformat(),
         }), encoding="utf-8")
         return BuildCompanyReplayPublications(
             tmp_path,
@@ -226,5 +228,7 @@ def test_replay_reproduces_original_company_rows_and_bounds_the_paired_adoption(
         replay(replace(native, market_features=(row, replace(unqueried, quote=replace(suspended, is_suspended=False)))))
     with pytest.raises(ValueError, match="candidate_publication_mismatch"):
         replay(native, identity=initial_id)
+    with pytest.raises(ValueError, match="adoption_invalid"):
+        replay(native, adopted_at=_CLOSE)
     with pytest.raises(ValueError, match="adoption_invalid"):
         replay(native, adopted_at=_CLOSE + timedelta(microseconds=1))

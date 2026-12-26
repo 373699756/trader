@@ -580,6 +580,15 @@ V5 同时报共同覆盖与完整总体，不能通过缩窄样本、降低行�
 
 `trader-cli --config <绝对配置路径> research-company-replay --evidence-dir <仓库外目录> --output <仓库外报告>` 按档位及策略执行四组诊断。夹具从 `replays.jsonl` 读取对照。真实研究从同期来源重算四组，不能提交一份自行声明的一致名单代替重算。基准时点为上海 15:00。缺少原证据时在读取收益前返回 `historical_data_insufficient`。该诊断独立于正式冻结、留出开启及生产授权。
 
+**收盘前准备独立输入。** 当日证券与行业已发布、两组公司库和模型已经就绪时，在首批待核特征及初筛之前执行下列命令。候选库和证据目录均使用独立的仓库外绝对路径，候选库旁保留原 `.sha256`。候选库不能与原库指向同一文件。
+
+```bash
+.venv/bin/trader-cli --config "$PWD/config/runtime.json" research-company-replay \
+  --evidence-dir "$EVIDENCE" --capture-candidate "$CANDIDATE/company_published.sqlite3"
+```
+
+命令只读取本地发布，在隔离副本对当日合格名单实际预载候选公司资料，用上海时钟记录观测和采用时刻。使用同目录的 `runtime.json` 和 `strategy.json`，只接收已完成检查点的数据库。两组发布均须在候选观测时已可见，候选不能早于原组，同一内容身份的发布时间必须一致。封存环境需要 V5 的 PyTorch 依赖。在副本按配置与现行实现解码八组模型，核对目标和训练时点。任何一组不符即停止并保留当日重试机会。候选观测和采用必须与信号日同日，封存须在 180 秒内且当日 15:00 前完成。输入变动、超时、缺件或已有当日目录时停止。不能指定历史日期。成功时一次生成 `inputs/YYYY-MM-DD/` 下两份公司库及回执、候选 `adoption.json`、参考、行业、配置和八组模型副本。保存返回的 `candidate_adoption_sha256` 供核对。该结果仅证明隔离候选完成预载，原组的采用和两组的实际可见性仍须与当日收盘附件核对。冻结和研究事件由正式流程保留，另取同日隔离副本，不以磁盘文件代替实际加载证据。
+
 **真实研究分两次执行同一命令。** 仓库外 `plan.json` 声明 `evidence_kind=point_in_time`、`profile`、`strategy`、`prediction_target_bps`、递增的 `trade_dates`、覆盖成熟日的 `calendar_dates` 和 `qualification_sha256`。首次将 `replays_sha256`、`outcomes_sha256` 同设为 JSON 空值。全部日期复现后返回 `point_in_time_blind_completed`、逐组席位和换席原因，以及绑定逐股决策的摘要。此时不打开收益。锁定本轮报告，第二次将两字段填为首次的 `replays_sha256` 和成熟 `outcomes.jsonl` 文件的 SHA-256。所有日期重新盲算一致且全窗成熟后才读结算。少一天、缺一份所需定向报价、模型不符或动作不一致都不读取收益。只用已存概率无法核实的 D25 V3 次序必须由原树重新打分复现。混合榜与本地结果有动作差异时不重调 DeepSeek。
 
 `qualification.json` 仍须声明 `status=qualified`、`point_in_time_parity=true`、空的 `failure_reasons`，且 `terminal_holdout_opened` 和 `production_authority` 均为假。其 `sessions` 按计划日期逐一绑定以下字段。

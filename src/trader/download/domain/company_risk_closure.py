@@ -4,7 +4,7 @@ import re
 
 from trader.download.domain.company_events import CompanyRiskType
 
-_CLOSURE = r"(?:调查终结|终止调查|撤销立案|不予处罚决定)"
+_CLOSURE = r"(?:(?:立案)?调查终结|终止调查|撤销立案|不予处罚决定)"
 _CONTRADICTED = re.compile(
     rf"(?<!未)(?<!不)(?<!没有)(?:撤销|撤回|废止|取消)(?:原|此前|前述|上述|关于|《){{0,3}}{_CLOSURE}"
     rf"|(?:{_CLOSURE}(?:的?(?:决定书?|通知书?|结论|表述|公告))?|(?:该|上述|前述|原)(?:决定书?|通知书?|结论))"

@@ -20,6 +20,22 @@ from trader.training.domain.evaluation.company_replay import (
 CompanyReplayEvidenceKind = Literal["fixture", "point_in_time"]
 
 
+class CompanyCaptureError(ValueError):
+    """A capture failure with a public reason code, without paths or external input."""
+
+
+@dataclass(frozen=True)
+class CompanyCaptureReport:
+    """A candidate was adopted in the isolated projection. No outcomes have been opened."""
+
+    trade_date: date
+    observed_at: datetime
+    adopted_at: datetime
+    publication: str
+    candidate_adoption_sha256: str
+    population_count: int
+
+
 @dataclass(frozen=True)
 class CompanyReplayReadiness:
     evidence_kind: CompanyReplayEvidenceKind | None

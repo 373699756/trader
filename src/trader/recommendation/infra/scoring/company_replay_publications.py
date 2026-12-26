@@ -13,17 +13,18 @@ from pathlib import Path
 from types import MappingProxyType
 from zoneinfo import ZoneInfo
 
+from trader.download.domain.company_events import CompanyEventPolicy
 from trader.download.domain.company_facts import CompanyFacts
 from trader.download.infra.company_evidence_adoption import ProjectCompanyEvidenceAdoptions
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
-from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
+from trader.download.infra.company_facts_index import CompanyPublicationIdentity, ReadCompanyPublicationIdentity
 from trader.download.infra.company_facts_protocol import CompanyExtractionHash
 from trader.download.infra.company_facts_schema import COMPANY_FACTS_SCHEMA
 from trader.download.infra.company_financial_observations import ReadCompanyFinancialScoringSelection
 from trader.infra.regular_file import ReadRegularFile
 from trader.infra.serialization.fields import IsSha256Text
 from trader.infra.settings.parser import RequireExactKeys, RequireMapping, Text
-from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteConnectionOptions, SQLiteSession
+from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteConnection, SQLiteConnectionOptions, SQLiteSession
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.sqlite_publication import VerifySQLiteFile
 from trader.recommendation.application.pipeline.final_selection.company_replay import CompanyReplayPublication
@@ -132,14 +133,11 @@ def BuildCompanyReplayPublications(
             raise ValueError("company_replay_original_company_features_mismatch")
     scope.check()
     adoption = _read_adoption(candidate_path.with_name("adoption.json"))
+    # Unlike a continuously running original, the isolated candidate must be observed on this signal day.
+    if adoption.observed_at.date() != native.trade_date or adoption.adopted_at.time() >= native.evaluated_at.time():
+        raise ValueError("company_replay_candidate_adoption_invalid")
     candidate = _read_cut(candidate_path, scope, adoption.observed_at, adoption.adopted_at)
-    if (
-        candidate.publication.identity != adoption.publication
-        or candidate.publication.published_at < original.publication.published_at
-        or candidate.publication.identity == original.publication.identity
-        and candidate.publication.published_at != original.publication.published_at
-    ):
-        raise ValueError("company_replay_candidate_publication_mismatch")
+    _require_pair(original.publication, candidate.publication, adoption)
     variant = replace(
         native,
         market_features=tuple(
@@ -149,6 +147,44 @@ def BuildCompanyReplayPublications(
     )
     scope.check()
     return variant, original.publication, candidate.publication
+
+
+def _require_pair(
+    original: CompanyReplayPublication, candidate: CompanyReplayPublication, adoption: CompanyAdoption,
+) -> None:
+    if (
+        candidate.identity != adoption.publication or candidate.published_at < original.published_at
+        or candidate.identity == original.identity and candidate.published_at != original.published_at
+    ):
+        raise ValueError("company_replay_candidate_publication_mismatch")
+
+
+def _publication_identity(
+    connection: SQLiteConnection, observed_at: datetime, events: CompanyEventPolicy,
+) -> CompanyPublicationIdentity:
+    EnsureSQLiteSchema(connection, COMPANY_FACTS_SCHEMA, exact=True)
+    identity = ReadCompanyPublicationIdentity(connection)
+    if (
+        identity is None or identity.published_at > observed_at
+        or identity.extraction_hash != CompanyExtractionHash(events)
+    ):
+        raise ValueError("company_replay_publication_identity_invalid")
+    return identity
+
+
+def VerifyCapturedCompanyPair(
+    root: Path, adoption: CompanyAdoption, events: CompanyEventPolicy, sqlite_policy: SQLiteIoPolicy,
+    cancel_requested: Callable[[], bool],
+) -> None:
+    """Check both sealed copies at preload time. Original adoption still requires the actual freeze."""
+    def read(group: str) -> CompanyReplayPublication:
+        path = root / group / "company_published.sqlite3"
+        options = SQLiteConnectionOptions(read_only=True, immutable=True)
+        with SQLiteSession(path, options, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested) as connection:
+            identity = _publication_identity(connection, adoption.observed_at, events)
+            return CompanyReplayPublication(identity.content_hash.hex(), identity.published_at)
+
+    _require_pair(read("current"), read("candidate"), adoption)
 
 
 def _unique_fields(items: list[tuple[str, object]]) -> dict[str, object]:
@@ -195,13 +231,7 @@ def _read_cut(path: Path, scope: _ReplayScope, observed_at: datetime, adopted_at
         with SQLiteSession(
             path, options, sqlite_policy=scope.sqlite_policy, cancel_requested=scope.cancel_requested,
         ) as connection:
-            EnsureSQLiteSchema(connection, COMPANY_FACTS_SCHEMA, exact=True)
-            identity = ReadCompanyPublicationIdentity(connection)
-            if (
-                identity is None or identity.published_at > observed_at
-                or identity.extraction_hash != CompanyExtractionHash(settings.company_scoring.events)
-            ):
-                raise ValueError("company_replay_publication_identity_invalid")
+            identity = _publication_identity(connection, observed_at, settings.company_scoring.events)
             publication = CompanyReplayPublication(identity.content_hash.hex(), identity.published_at)
             rows: list[CompanyFacts] = []
             for start in range(0, len(scope.codes), 512):
@@ -245,9 +275,14 @@ def _require_visible(facts: CompanyFacts, observed_at: datetime) -> None:
         max(facts.checked_at, facts.published_at) > observed_at
         or facts.unlock_checked_at is not None and facts.unlock_checked_at > observed_at
         or facts.pledge is not None and facts.pledge.day > observed_at.date()
-        or any(event.last_disclosed_at > observed_at for event in (*facts.risk_events, *facts.positive_events))
-        or any(event.resolved_at is not None and event.resolved_at > observed_at for event in facts.risk_events)
-        or any(event.cancelled_at is not None and event.cancelled_at > observed_at for event in facts.positive_events)
+        or any(
+            risk.last_disclosed_at > observed_at or risk.resolved_at is not None and risk.resolved_at > observed_at
+            for risk in facts.risk_events
+        )
+        or any(
+            event.last_disclosed_at > observed_at or event.cancelled_at is not None and event.cancelled_at > observed_at
+            for event in facts.positive_events
+        )
         or any(item.qualified_at > observed_at for event in facts.positive_events for item in event.level_milestones)
         or any(item.detected_at > observed_at for item in facts.review_reasons)
         or any(report is not None and report.published_at > observed_at for report in (facts.financial, facts.latest_financial))
@@ -314,4 +349,4 @@ def _project(row: FeatureSnapshot, cut: _CompanyCut, scope: _ReplayScope, *, unq
     )
 
 
-__all__ = ["BuildCompanyReplayPublications"]
+__all__ = ["BuildCompanyReplayPublications", "VerifyCapturedCompanyPair"]

@@ -523,10 +523,13 @@ def ExecuteResearchEvidence(
     """Lazily assemble one offline research use case; never build the server runtime."""
     from trader.training.application import research_commands
     from trader.training.infra.research_settings import LoadResearchPlan
-    from trader.training.infra.research import command_evidence
+    from trader.training.infra.research import command_evidence, company_capture
     from trader.training.infra.memory_admission import FittingMemoryCapacity, TrainingMemoryBudget
     from trader.training.infra.research.baseline_training import ReadBaselineTraining
 
+    now = ShanghaiClock(_utc_now).now
+    if isinstance(command, research_commands.CompanyCaptureCommand):
+        return company_capture.CaptureCompanyInputs(command, config_dir, sqlite_policy, now, time.monotonic, cancel_requested)
     if isinstance(command, research_commands.DailyStudyCommand):
         from trader.training.application.daily_study import ExecuteDailyStudy
         from trader.training.infra.implementation_identity import TrainingImplementationIdentity
@@ -540,7 +543,7 @@ def ExecuteResearchEvidence(
         history = StudyHistory(
             command.evidence_dir, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested,
             company_policy=LoadCompanyScoringPolicy(strategy_config_path).events,
-            current_industry_at=ShanghaiClock(_utc_now).now() if command.kind == "models" else None,
+            current_industry_at=now() if command.kind == "models" else None,
         )
         runner = StudyFitRunner(history, budget, monotonic=time.monotonic, cpu_time=time.process_time, kronos=kronos)
         return ExecuteDailyStudy(
@@ -561,17 +564,15 @@ def ExecuteResearchEvidence(
         from trader.training.infra.research.company_replay_evidence import CompanyReplayEvidenceReader
         return ExecuteCompanyReplay(
             CompanyReplayEvidenceReader(command.evidence_dir, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested),
-            LoadPredictionTargets(strategy_config_path), evaluation_at=ShanghaiClock(_utc_now).now(),
+            LoadPredictionTargets(strategy_config_path), evaluation_at=now(),
             audit_dates=command.audit_dates, audit_population=command.audit_population,
         )
     if isinstance(command, research_commands.SelectionCommand):
         from trader.training.application.selection_execution import ExecuteSelectionResearch
         from trader.training.infra.research.selection_evidence import SelectionEvidenceReader
 
-        return ExecuteSelectionResearch(
-            SelectionEvidenceReader(command.evidence_dir), LoadResearchPlan(config_dir, strategy_config_path),
-            evaluation_at=ShanghaiClock(_utc_now).now(),
-        )
+        plan = LoadResearchPlan(config_dir, strategy_config_path)
+        return ExecuteSelectionResearch(SelectionEvidenceReader(command.evidence_dir), plan, evaluation_at=now())
     if isinstance(command, research_commands.IndustryAuditCommand):
         from trader.training.application.historical_industry_audit import AuditHistoricalIndustry
 
@@ -586,11 +587,11 @@ def ExecuteResearchEvidence(
         source = TerminalHoldoutInputFiles(command.evidence_dir, command.openings, cancel_requested=cancel_requested)
         plan = LoadResearchPlan(config_dir, strategy_config_path)
         if command.output_dir is None:
-            return InspectTerminalHoldout(parents, source, plan, now=ShanghaiClock(_utc_now).now, cancel_requested=cancel_requested)
+            return InspectTerminalHoldout(parents, source, plan, now=now, cancel_requested=cancel_requested)
         return ExecuteTerminalHoldout(
             parents, source, command_evidence.TerminalConclusionPublisher(command.output_dir), plan,
             TrainingMemoryBudget(FittingMemoryCapacity(LoadTrainingResourceSettings(config_dir.parent, "unknown").memory)),
-            now=ShanghaiClock(_utc_now).now, monotonic=time.monotonic, cancel_requested=cancel_requested,
+            now=now, monotonic=time.monotonic, cancel_requested=cancel_requested,
         ).execute()
 
     from trader.download.infra.history_source_capability import FreeHistorySourceCapability

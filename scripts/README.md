@@ -102,6 +102,20 @@ repair已移除手动补缺的联网导出／恢复模式和`--repair-codes`参�
 
 连续回放用`timing_contract`区分候选质量检查的计时口径；旧口径报告不能直接用作新口径基线。每档`stage_ms`单列候选并集规划、共享刷新特征和逐头特征/质量检查，质量仍由生产`PrepareNativeQualityBatch`只计算一次。每头`candidate_preparation`投影动态过滤、候选规划和质量检查的实际计数及原阶段耗时；它们嵌套在对应外层操作中，不与`stage_ms`再次相加。共享刷新特征只在档位计一次，不重复分摊至双头；阶段3仍仅测已取得报价的因子组装，采集/分钟/研究I/O、预载、正式冻结和Web继续排除。
 
+**收盘研究附件容量诊断。** 使用已经隔离的仓库外输入目录，内含完整 `config/` 和 `data/train/{v1,v2,v3,v5}/{tomorrow,d25}/{metadata,model}.json`。配置按项目相对路径指向 `data` 和同目录的 `strategy.json`。输出目录与报告均使用尚不存在的独立仓库外路径，父目录须存在。输入、输出和报告相互分离。
+
+```bash
+.venv/bin/python3 scripts/tools.py recommendation pipeline close-capture \
+  --command-timeout-seconds 1800 --report /external/close-report.json -- \
+  --inputs /external/close-inputs --output-dir /external/close-output
+```
+
+默认采用 `performance.json` 的市场规模。仅验证链路可在命令末尾加 `--rows 8`。配置与模型先复制到输出下的临时目录，复制限时 180 秒。正常模型读取器需接受全部八份工件，输入来源与训练质量另验。用同一套合成行情和历史夹具将观测及报价时刻设为模拟交易日上海 15:00。逐档生成双策略本地结果，再向四个观察队列集中投递八份研究记录，最多等待 300 秒排空。保留输出目录 `research/` 里的隔离研究事件和附件。失败或中断后使用新输出路径。
+
+报告中 `checks[0].summary` 分列本地计算、审计准备、投递、投递至排空、读回和全程的墙钟、进程 CPU 时间和 RSS。峰值是进程启动至各次采样的累计峰值，含夹具构建、保留比对用原始输入和读回的开销。读写字节取 Linux `/proc/self/io` 增量，不可用时为空。投递已包含在投递至排空的计时中。另列队列完成、拒收和失败计数，各档附件及 SQLite 文件字节，逐榜原始与定向行情数量、附件大小和摘要。须无拒收或消费失败、排空停机成功、八份独立附件与本次输入逐项读回一致，且进程峰值在配置预算内才返回成功。
+
+本诊断不联网，不启动交易时段调度或写入正式冻结。合成输入不含公司及证券参考凭证。读回成功仅表示本次合成规模的投递与留证通过，不能证明真实收盘可见性、行情延迟、公司回放收益或发布验收。
+
 业务目录直接位于`scripts/`下，按recommendation、download、training、infra、engineering归属。`core/catalog.py`是选择关系的唯一可执行来源；`core`只持有中立选择、执行、报告和公共类型，不导入业务参数或默认值。各业务的`cli.py`解析和校验输入，`options.py`持有不可变业务类型，`commands.py`构造明确选中的命令；没有包含全部业务字段的全局Options对象。未选worker不导入，根帮助和清单不加载产品、下载或训练实现。
 
 JSON输出为两空格缩进、中文直显；按当前字段及既有命令身份解析，不带额外格式版本标签。顶层selection保存business/module/action，逐项报告passed、degraded、failed、timed_out、cancelled、skipped、empty；超时和取消不能算通过。工程debt只记录退出码及输出字节数；显式transform/skills另保留受限的工具报告文本，供审阅命名清单、预览或评测比较，不转发行情与供应商原文。原生动作的`-- --help`或`-- -h`直接显示参数帮助，不运行业务。单个子进程默认180秒，公共超时上限沿业务校验；原生工程参数路径前使用`--`。捕获输出合计上限20 MiB；脚本与公告文档解析共用`infra.process_family.ProcessFamily`。POSIX在leader仍可等待、PID未回收时保留组身份；超时或取消先发SIGINT并最多留5秒让worker的finally回收session，再强制清理自有进程组并wait，正常完成同样清理后代。缺少WNOWAIT等能力会明确拒绝，不按旧PID发信号；Windows共用Job Object及启动门。平台代码与模拟验证不代表Windows实机已验收。

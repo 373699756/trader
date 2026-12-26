@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
     from trader.training.application.daily_study import DailyStudyReport
     from trader.training.application.capability_completion import CapabilityExecution
-    from trader.training.application.company_replay import CompanyReplayReport
+    from trader.training.application.company_replay import CompanyCaptureReport, CompanyReplayReport
     from trader.training.application.cross_strategy_conclusion import CrossStrategyConclusion
     from trader.training.application.research_baseline import ResearchBaseline
     from trader.training.application.selection_execution import SelectionResearchExecution
@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
     ResearchEvidenceResult: TypeAlias = (
         CapabilityExecution
+        | CompanyCaptureReport
         | CompanyReplayReport
         | CrossStrategyConclusion
         | HistoricalIndustryDatasetReport
@@ -163,6 +164,15 @@ class SelectionCommand:
 
 
 @dataclass(frozen=True)
+class CompanyCaptureCommand:
+    """Prepare a separate candidate projection before the day's scoring cut."""
+
+    data_root: Path
+    candidate: Path
+    output_dir: Path
+
+
+@dataclass(frozen=True)
 class CompanyReplayCommand:
     evidence_dir: Path
     audit_dates: tuple[date, ...] = ()
@@ -179,6 +189,6 @@ class CompanyReplayCommand:
 
 
 ResearchEvidenceCommand = (
-    BaselineCommand | CapabilityCommand | CompanyReplayCommand | QualificationCommand
+    BaselineCommand | CapabilityCommand | CompanyCaptureCommand | CompanyReplayCommand | QualificationCommand
     | IndustryAuditCommand | HoldoutCommand | SelectionCommand | DailyStudyCommand
 )

@@ -1,0 +1,365 @@
+"""Run the two-pass company replay on isolated publications and an actual formal freeze."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from tests.helpers.download.company.company_startup import _AT
+from tests.helpers.shared.configuration import RuntimeSettingsFixture, SQLitePolicyFixture
+from tests.helpers.training.company_replay import (
+    REPLAY_CLOSE,
+    REPLAY_CODES,
+    REPLAY_DATES,
+    REPLAY_LISTED,
+    CompanyReplayPublications,
+    CompanyReplayReferences,
+    WriteReplayJson,
+)
+from tests.helpers.training.company_replay_models import PublishReplayModels
+from trader.infra.regular_file import OpenRegularFile
+from trader.infra.settings import LoadRuntimeSettings
+from trader.infra.settings.data_paths import DataPaths
+from trader.recommendation.application.pipeline.final_selection.freeze_projection import BuildScoredLocal
+from trader.recommendation.application.pipeline.freeze_publish.freeze_events import (
+    BuildFreezeCommitted,
+    FreezeObservation,
+)
+from trader.recommendation.application.ports.scoring import D25NativeInput, TomorrowNativeInput
+from trader.recommendation.domain.market.history_metrics import DailyBar, PriceAdjustment
+from trader.recommendation.domain.market.models import Board, FeatureSnapshot, ModelIndustryReference
+from trader.recommendation.domain.market.price_basis import HistoryPriceAnchor, HistoryPriceBasis
+from trader.recommendation.domain.market.v1.features import (
+    LEARNED_RANK_FEATURE_IDS,
+    CalculateLearnedRankFeatures,
+    LearnedRankDailyPoint,
+)
+from trader.recommendation.domain.market.v5.features import CalculatePriceVolumeSequence, PriceVolumePoint
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget, PredictionTargets
+from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, FormalScoredFreeze
+from trader.recommendation.domain.publication.model_use import ModelUse, PredictionDates
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
+from trader.recommendation.infra.market_data.published_company_research import PublishedCompanyResearch
+from trader.recommendation.infra.normalization.features import FeatureBuilder
+from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
+from trader.recommendation.infra.persistence.freeze_trace_index import SQLiteFreezeTraceIndex
+from trader.recommendation.infra.scoring.company_replay_runtime import BuildCompanyReplayRuntime
+from trader.recommendation.infra.settings.loading import LoadStrategySettings
+from trader.recommendation.infra.settings.models import StrategySettings
+from trader.training.application.company_replay import ExecuteCompanyReplay
+from trader.training.application.research_audit import PrepareResearchAuditFactory
+from trader.training.application.research_commands import CompanyCaptureCommand
+from trader.training.infra.d25.probability_model import ReadD25Metadata
+from trader.training.infra.research import company_replay_evidence
+from trader.training.infra.research.company_capture import CaptureCompanyInputs
+from trader.training.infra.research.company_replay_evidence import CompanyReplayEvidenceReader
+from trader.training.infra.tomorrow.probability_model import ReadTomorrowPublicationIdentity, TomorrowTrainingContract
+from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
+
+_DAY = REPLAY_CLOSE.date()
+_Factory = Callable[[str, datetime], FeatureSnapshot]
+
+
+def _features(
+    settings: StrategySettings, factory: _Factory, research: PublishedCompanyResearch, industry: ModelIndustryReference,
+) -> tuple[FeatureSnapshot, ...]:
+    builder = FeatureBuilder(
+        settings.news_signal,
+        settings.tomorrow_tail_signal,
+        settings.market_regime,
+        settings.long_research,
+        settings.feature_component_weights,
+        model_momentum_horizons=(20, 40, 60, 120, 250) if settings.scoring_profile == "v2" else (20, 40, 60),
+    )
+    quotes = tuple(
+        replace(
+            factory(code, REPLAY_CLOSE).quote,
+            received_time=REPLAY_CLOSE.astimezone(timezone.utc),
+            volume=1_000_000.0,
+            industry=industry.display_name,
+            board=Board.MAIN if code.startswith("6") else Board.CHINEXT,
+            exchange="SSE" if code.startswith("6") else "SZSE",
+            listing_date=REPLAY_LISTED,
+            cross_source_deviation_pct=0.1,
+        )
+        for code in REPLAY_CODES
+    )
+    bars = tuple(
+        DailyBar(
+            day.isoformat(), price, price, price + 0.1, price - 0.1, 1_000_000, 200_000_000, 0.1,
+            adjustment=PriceAdjustment.QFQ, source="fixture",
+        )
+        for i, day in enumerate(_AT.date() - timedelta(days=j) for j in reversed(range(251)))
+        for price in (9.15 + i / 100,)
+    )
+    basis = HistoryPriceBasis(_DAY, _AT.date(), (HistoryPriceAnchor(_AT.date(), 11.65, 11.65),), "basis")
+    features = builder.build(
+        quotes,
+        {code: bars for code in REPLAY_CODES},
+        REPLAY_CLOSE,
+        research_observations=research.cached(REPLAY_CODES, include_structured=True, as_of=REPLAY_CLOSE),
+        history_price_bases={code: basis for code in REPLAY_CODES},
+    )
+    if settings.scoring_profile == "v1":
+        learned = CalculateLearnedRankFeatures(tuple(
+            LearnedRankDailyPoint(datetime.fromisoformat(bar.trade_date).date(), bar.close, bar.amount) for bar in bars
+        ))
+        assert learned is not None
+        features = tuple(replace(
+            row, values={**row.values, **dict(zip(LEARNED_RANK_FEATURE_IDS, learned, strict=True))},
+        ) for row in features)
+    if settings.scoring_profile == "v5":
+        prices = tuple(
+            PriceVolumePoint(day, bar.open_price, bar.high, bar.low, bar.close, bar.volume, bar.amount)
+            for day, bar in zip(REPLAY_DATES[:61], bars[-61:], strict=True)
+        )
+        features = tuple(replace(
+            row, model_sequence=CalculatePriceVolumeSequence(
+                row.quote.code, prices, expected_dates=REPLAY_DATES[:61], source_identity="fixture",
+            ),
+        ) for row in features)
+    return tuple(replace(row, model_industry=industry) for row in features)
+
+
+@dataclass(frozen=True)
+class _CapturedInputs:
+    directory: Path
+    source: Path
+    research: PublishedCompanyResearch
+    reference: str
+    industry: ModelIndustryReference
+    proof: str
+
+
+@pytest.fixture(scope="module")
+def captured_inputs(tmp_path_factory: pytest.TempPathFactory) -> _CapturedInputs:
+    # Sealing one signal day validates all eight heads, even for a single-profile replay.
+    pytest.importorskip("torch")
+    root = tmp_path_factory.mktemp("company-replay")
+    source = DataPaths(root / "source")
+    runtime = RuntimeSettingsFixture()
+    source.reference.mkdir(parents=True)
+    reference, industry = CompanyReplayReferences(source.reference)
+    (source.reference / "reference.sqlite3").rename(source.reference_database)
+    settings = LoadStrategySettings(runtime.strategy_config_path, scoring_profile="v1")
+    research, _, _ = CompanyReplayPublications(root, settings)
+    shutil.copytree(root / "current", source.company.parent)
+    PublishReplayModels(source.models, runtime.project_root)
+    report = CaptureCompanyInputs(
+        CompanyCaptureCommand(source.root, root / "candidate" / source.company.name, root),
+        runtime.config_path.parent,
+        SQLitePolicyFixture(),
+        lambda: REPLAY_CLOSE - timedelta(hours=1),
+        time.monotonic,
+        lambda: False,
+    )
+    return _CapturedInputs(
+        root / "inputs", source.models, research, reference, industry, report.candidate_adoption_sha256,
+    )
+
+
+def _model(source: Path, profile: ScoringProfileId, target: PredictionTarget) -> ModelUse:
+    if target.strategy is Strategy.TOMORROW:
+        contract = TomorrowTrainingContract.from_settings(LoadTomorrowFitSettings(RuntimeSettingsFixture().project_root, profile))
+        publication = ReadTomorrowPublicationIdentity(source, contract, target, cancel_requested=lambda: False)
+    else:
+        metadata = ReadD25Metadata(source, profile, cancel_requested=lambda: False)
+        assert metadata is not None
+        _, publication = metadata
+    assert publication is not None and publication.quality is not None
+    return ModelUse(
+        publication.model_hash,
+        publication.quality,
+        REPLAY_CLOSE,
+        _AT,
+        REPLAY_CLOSE,
+        PredictionDates(target.strategy, _DAY, REPLAY_DATES),
+    )
+
+
+def _outcomes(root: Path, target: PredictionTarget, signal: str) -> str:
+    sessions = REPLAY_DATES[62:63] if target.strategy is Strategy.TOMORROW else REPLAY_DATES[62:]
+    return WriteReplayJson(root / "outcomes.jsonl", {
+        "trade_date": _DAY.isoformat(), "signal_identity": signal, "strategy": target.strategy.value,
+        "prediction_target_bps": target.threshold_bps, "maturity_date": sessions[-1].isoformat(),
+        "settled_at": datetime.combine(sessions[-1], REPLAY_CLOSE.timetz()).isoformat(), "source_identity": "paired-prices",
+        "outcomes": [
+            {
+                "code": code,
+                "entry": {
+                    "trade_date": _DAY.isoformat(), "raw_close": 12, "qfq_close": 12,
+                    "suspended": False, "buy_blocked": False, "atr20_qfq": 0.2,
+                },
+                "sessions": [
+                    {
+                        "trade_date": day.isoformat(), "raw_close": 12.60, "raw_reference": 12,
+                        "qfq_close": 12.60, "qfq_low": 12, "suspended": False, "sell_blocked": False,
+                    }
+                    for day in sessions
+                ],
+            }
+            for code in REPLAY_CODES
+        ],
+    })
+
+
+def _write_signal(
+    tmp_path: Path,
+    application_feature_factory: _Factory,
+    captured_inputs: _CapturedInputs,
+    profile: ScoringProfileId,
+    strategy: Strategy,
+    *,
+    omit_loser: bool = False,
+) -> tuple[CompanyReplayEvidenceReader, PredictionTargets]:
+    directory = shutil.copytree(captured_inputs.directory, tmp_path / "inputs") / _DAY.isoformat()
+    runtime = LoadRuntimeSettings(directory / "config/runtime.json", offline=True)
+    settings = LoadStrategySettings(runtime.strategy_config_path, scoring_profile=profile)
+    target = settings.prediction_targets.for_profile(profile, strategy)
+    use = _model(captured_inputs.source, profile, target)
+    features = _features(settings, application_feature_factory, captured_inputs.research, captured_inputs.industry)
+    native = (TomorrowNativeInput if strategy is Strategy.TOMORROW else D25NativeInput)(
+        _DAY, "final_review", "market:2", f"{runtime.config_version}+{settings.strategy_version}",
+        REPLAY_CLOSE, features, (*REPLAY_CODES[2:], *REPLAY_CODES[:2]), features, 30.0, 30.0,
+    )
+    policy, scoring = BuildCompanyReplayRuntime(
+        directory / "models", runtime.config_path, native, profile, target, use, REPLAY_CLOSE, "market:1",
+        cancel_requested=lambda: False,
+    )
+    projection = BuildScoredLocal(native, policy, sequence=1, runtime=scoring)
+    assert projection.input_quality.publishable, projection.input_quality
+    quotes = tuple(row.quote for row in features)
+    local = replace(projection.local, model_use=use)
+    directed = quotes
+    if omit_loser:
+        winners = {seat.code for seat in local.items if seat.selected}
+        directed = tuple(quote for quote in quotes if quote.code in winners)
+        assert len(directed) == len(quotes) - 1
+    projection = replace(
+        projection, local=local, discovery_at=REPLAY_CLOSE, discovery_version="market:1",
+        replay_market_quotes=quotes, replay_directed_quotes=directed,
+    )
+    build = PrepareResearchAuditFactory(
+        projection, adoption=captured_inputs.research.replay_adoption, reference=lambda: captured_inputs.reference,
+    )
+    paths = DataPaths(tmp_path)
+    traces = SQLiteFreezeTraceIndex(paths.research(profile), sqlite_policy=SQLitePolicyFixture())
+    traces.record(FreezeObservation(BuildFreezeCommitted(local), build(local)))
+    if strategy is Strategy.D25:
+        # A hybrid retaining its local actions has its own event and only its parent owns the inputs.
+        local = replace(local, stage="hybrid", parent_version=local.version, sequence=2)
+        traces.record(FreezeObservation(BuildFreezeCommitted(local), build(local)))
+    records = SQLiteFreezeRecords(paths.recommendation(profile) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
+    records.initialize()
+    records.commit(CommittedFreezeRecord(FormalScoredFreeze(local), REPLAY_CLOSE, "scheduled"))
+
+    reader = CompanyReplayEvidenceReader(tmp_path, sqlite_policy=SQLitePolicyFixture(), cancel_requested=lambda: False)
+    audit = reader.inspect_input(_DAY, profile, target)
+    assert audit.replay_digest and audit.seats == 6 and audit.population_count == 7, audit
+    receipt = WriteReplayJson(tmp_path / "qualification.json", {
+        "status": "qualified", "point_in_time_parity": True, "failure_reasons": [],
+        "terminal_holdout_opened": False, "production_authority": False,
+        "sessions": [{
+            "trade_date": _DAY.isoformat(), "record_sha256": audit.record_hash, "local_event_sha256": audit.local_event_hash,
+            "capture_sha256": audit.replay_digest,
+            "candidate_adoption_sha256": captured_inputs.proof,
+            "benchmark_sha256": audit.benchmark_sha256,
+        }],
+    })
+    WriteReplayJson(tmp_path / "plan.json", {
+        "evidence_kind": "point_in_time", "profile": profile, "strategy": strategy.value,
+        "prediction_target_bps": target.threshold_bps, "trade_dates": [_DAY.isoformat()],
+        "calendar_dates": [day.isoformat() for day in REPLAY_DATES[61:]], "qualification_sha256": receipt,
+        "replays_sha256": None, "outcomes_sha256": None,
+    })
+    return reader, settings.prediction_targets
+
+
+def _assert_rejected(reader: CompanyReplayEvidenceReader, targets: PredictionTargets, expected: str) -> None:
+    mature = datetime.combine(REPLAY_DATES[-1], REPLAY_CLOSE.timetz())
+    with patch.object(company_replay_evidence, "OpenRegularFile", wraps=OpenRegularFile) as opened:
+        rejected = ExecuteCompanyReplay(reader, targets, evaluation_at=mature)
+    assert rejected.status == "historical_data_insufficient" and rejected.metrics is None
+    assert rejected.failure_reasons == (f"{_DAY.isoformat()}:{expected}",)
+    assert opened.call_count and all(call.args[0].name != "outcomes.jsonl" for call in opened.call_args_list)
+
+
+def test_missing_directed_quote_for_loser_blocks_even_with_all_six_original_seats(
+    tmp_path: Path, application_feature_factory: _Factory, captured_inputs: _CapturedInputs,
+) -> None:
+    reader, targets = _write_signal(
+        tmp_path, application_feature_factory, captured_inputs, "v3", Strategy.TOMORROW, omit_loser=True,
+    )
+    # A caller claiming a prior blind seal must still produce every required quote on the second pass.
+    plan = json.loads((tmp_path / "plan.json").read_bytes())
+    WriteReplayJson(tmp_path / "plan.json", {**plan, "replays_sha256": "a" * 64, "outcomes_sha256": "b" * 64})
+    _assert_rejected(reader, targets, "replay_directed_input_missing")
+
+
+@pytest.mark.parametrize("profile", SCORING_PROFILE_IDS)
+@pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
+def test_original_freeze_to_four_arm_settlement(
+    tmp_path: Path,
+    application_feature_factory: _Factory,
+    captured_inputs: _CapturedInputs,
+    profile: ScoringProfileId,
+    strategy: Strategy,
+) -> None:
+    reader, targets = _write_signal(tmp_path, application_feature_factory, captured_inputs, profile, strategy)
+    target = targets.for_profile(profile, strategy)
+    blind = ExecuteCompanyReplay(reader, targets, evaluation_at=REPLAY_CLOSE)
+    assert blind.status == "point_in_time_blind_completed", blind.failure_reasons
+    assert blind.metrics is None and blind.replays_sha256
+    day, = blind.blind_days
+    assert len(day.selections) == 4 and day.benchmark_count == 7
+    plan = json.loads((tmp_path / "plan.json").read_bytes())
+    plan["replays_sha256"] = blind.replays_sha256
+    plan["outcomes_sha256"] = _outcomes(tmp_path, target, day.signal_identity)
+    WriteReplayJson(tmp_path / "plan.json", plan)
+    mature = datetime.combine(REPLAY_DATES[62] if strategy is Strategy.TOMORROW else REPLAY_DATES[-1], REPLAY_CLOSE.timetz())
+    report = ExecuteCompanyReplay(reader, targets, evaluation_at=mature)
+    assert report.status == "point_in_time_diagnostics_completed", report.failure_reasons
+    assert report.metrics is not None and report.metrics.seats[0].hits == 6
+    assert report.blind_days == blind.blind_days
+    assert report.replays_sha256 == blind.replays_sha256
+    baseline, risk, financial, combined = day.selections
+    assert "600001" in baseline.fixed and "600001" not in risk.fixed
+    assert risk.fixed == combined.fixed and financial.fixed == baseline.fixed
+    assert all(item.hits == 6 for item in report.metrics.seats if item.seat_group == "fixed")
+
+    # Alter only the isolated copy after the successful replay. No outcome may be opened on the failed repeat.
+    directory = tmp_path / "inputs" / _DAY.isoformat()
+    if profile == "v1":
+        (directory / "candidate/adoption.json").rename(directory / "candidate/unavailable.json")
+        expected = "replay_company_evidence_mismatch"
+    elif profile == "v2":
+        model = directory / "models" / profile / strategy.value / "model.json"
+        model.write_bytes((directory / "models" / "v3" / strategy.value / model.name).read_bytes())
+        expected = "replay_model_or_configuration_mismatch"
+    elif profile == "v3":
+        adoption_path = directory / "candidate/adoption.json"
+        adoption = json.loads(adoption_path.read_bytes())
+        if strategy is Strategy.TOMORROW:
+            adoption["adopted_at"] = (REPLAY_CLOSE + timedelta(microseconds=1)).isoformat()
+        else:
+            previous = REPLAY_CLOSE - timedelta(days=1, hours=1)
+            adoption["observed_at"] = previous.isoformat()
+            adoption["adopted_at"] = previous.isoformat()
+        qualification = json.loads((tmp_path / "qualification.json").read_bytes())
+        qualification["sessions"][0]["candidate_adoption_sha256"] = WriteReplayJson(adoption_path, adoption)
+        plan["qualification_sha256"] = WriteReplayJson(tmp_path / "qualification.json", qualification)
+        WriteReplayJson(tmp_path / "plan.json", plan)
+        expected = "replay_company_evidence_mismatch"
+    else:
+        (directory / "industry.sqlite3").rename(directory / "unavailable.sqlite3")
+        expected = "replay_reference_mismatch"
+    _assert_rejected(reader, targets, expected)

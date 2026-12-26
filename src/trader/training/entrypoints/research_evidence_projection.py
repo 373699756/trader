@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from trader.training.application.capability_completion import CapabilityExecution, CapabilityPublication
-from trader.training.application.company_replay import CompanyReplayReport
+from trader.training.application.company_replay import CompanyCaptureReport, CompanyReplayReport
 from trader.training.application.cross_strategy_conclusion import CrossStrategyConclusion
 from trader.training.application.h1_point_in_time_completion import H1ResearchCompletion
 from trader.training.application.research_baseline import ResearchBaseline
@@ -43,6 +43,18 @@ def ProjectEvidenceResult(
         return ProjectResearchBaseline(report), 0 if report.complete else 1
     if isinstance(report, SelectionResearchExecution):
         return ProjectSelectionValidation(report), 0 if report.report.status == "historical_experiment_completed" else 1
+    if isinstance(report, CompanyCaptureReport):
+        return {
+            "status": "candidate_inputs_captured",
+            "trade_date": report.trade_date.isoformat(),
+            "observed_at": report.observed_at.isoformat(),
+            "adopted_at": report.adopted_at.isoformat(),
+            "publication": report.publication,
+            "candidate_adoption_sha256": report.candidate_adoption_sha256,
+            "population_count": report.population_count,
+            "production_authority": False,
+            "terminal_holdout_opened": False,
+        }, 0
     if isinstance(report, CompanyReplayReport):
         complete = report.status in {
             "fixture_diagnostics_completed", "point_in_time_blind_completed", "point_in_time_diagnostics_completed",

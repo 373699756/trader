@@ -140,17 +140,13 @@ def BuildCompanyReplayRuntime(
                 settings.project_root,
                 profile,
                 target,
-                use,
                 check,
             )
+            publication = predictor.publication
         else:
-            loaded = _read_d25(
-                directory,
-                profile,
-                target,
-                use,
-                check,
-            )
+            loaded = _read_d25(directory, profile, target, check)
+            publication, = loaded.publications
+        _require_publication(publication, profile, native.strategy, use)
         scoring = BuildProfileScoring(
             profile,
             loaded,
@@ -182,8 +178,8 @@ def BuildCompanyReplayRuntime(
     return policy, runtime
 
 
-def LoadCompanyReplaySettings(config_path: Path, config_version: str) -> tuple[RuntimeSettings, StrategySettings]:
-    """Bind the exact runtime and strategy contents shared by scoring and company projection."""
+def LoadCompanyReplayRuntimeSettings(config_path: Path) -> RuntimeSettings:
+    """Require a self-contained runtime before loading any strategy for capture or replay."""
     if (
         config_path.name != "runtime.json" or config_path.parent.name != "config"
         or config_path.absolute() != config_path.resolve(strict=True)
@@ -198,6 +194,12 @@ def LoadCompanyReplaySettings(config_path: Path, config_version: str) -> tuple[R
     settings = LoadRuntimeSettings(config_path, offline=True)
     if settings.strategy_config_path != config_path.resolve().with_name("strategy.json"):
         raise ValueError("company_replay_strategy_outside_copy")
+    return settings
+
+
+def LoadCompanyReplaySettings(config_path: Path, config_version: str) -> tuple[RuntimeSettings, StrategySettings]:
+    """Bind the exact runtime and strategy contents shared by scoring and company projection."""
+    settings = LoadCompanyReplayRuntimeSettings(config_path)
     matches = tuple(
         item for item in LoadProfileStrategySettings(settings.strategy_config_path, SCORING_PROFILE_IDS)
         if f"{settings.config_version}+{item.strategy_version}" == config_version
@@ -205,6 +207,25 @@ def LoadCompanyReplaySettings(config_path: Path, config_version: str) -> tuple[R
     if len(matches) != 1 or matches[0].company_scoring.enabled:
         raise ValueError("company_replay_configuration_mismatch")
     return settings, matches[0]
+
+
+def VerifyCompanyReplayModels(
+    root: Path, strategy: StrategySettings, captured_at: datetime, check: Callable[[], None],
+) -> None:
+    """Reject unusable copied models before reserving the day. The freeze must still prove actual model use."""
+    profile = strategy.scoring_profile
+    targets = strategy.prediction_targets
+    directory = root / "models" / profile
+    check()
+    with _replay_computation(profile):
+        predictor = _read_tomorrow(
+            directory / "tomorrow", root, profile, targets.for_profile(profile, Strategy.TOMORROW), check,
+        )
+        loaded = _read_d25(directory / "d25", profile, targets.for_profile(profile, Strategy.D25), check)
+    for publication in (predictor.publication, *loaded.publications):
+        if publication.quality is None or publication.quality.trained_at > captured_at:
+            raise ValueError("company_replay_model_unavailable_at_capture")
+    check()
 
 
 def _require_cut(
@@ -256,16 +277,12 @@ def _read_tomorrow(
     project_root: Path,
     profile: ScoringProfileId,
     target: PredictionTarget,
-    use: ModelUse,
     check: Callable[[], None],
 ) -> tomorrow.LoadedTomorrowProbabilityModel:
     # The live loader takes an on-disk publication lock. Use its original bounded JSON codec on the copy.
     if {path.name for path in islice(directory.iterdir(), 3)} != {"model.json", "metadata.json"}:
         raise ValueError("company_replay_model_files_invalid")
     metadata = ReadRegularFile(directory / "metadata.json", maximum_bytes=tomorrow._MAX_METADATA_BYTES)
-    _, identity, published_target, _ = tomorrow._parse_metadata(metadata, profile)
-    if identity != use.model_hash or target != published_target:
-        raise ValueError("company_replay_model_publication_mismatch")
     check()
     model = ReadRegularFile(directory / "model.json", maximum_bytes=tomorrow._MAX_MODEL_BYTES)
     check()
@@ -278,7 +295,6 @@ def _read_tomorrow(
     )
     if predictor is None:
         raise ValueError("company_replay_tomorrow_predictor_missing")
-    _require_publication(predictor.publication, profile, Strategy.TOMORROW, use)
     return predictor
 
 
@@ -286,17 +302,12 @@ def _read_d25(
     directory: Path,
     profile: ScoringProfileId,
     target: PredictionTarget,
-    use: ModelUse,
     check: Callable[[], None],
 ) -> LoadedScoringProfile:
     # Keep training source hashes intact. Its public profile loader always acquires a writable lock.
     documents = ReadD25ModelDocuments(directory, include_model=True)
     check()
-    _, identity, _ = documents.decode_metadata(d25._KEYS)
-    if identity != use.model_hash:
-        raise ValueError("company_replay_model_publication_mismatch")
     _, publication, model = d25._decode(documents, profile, target)
-    _require_publication(publication, profile, Strategy.D25, use)
     if model is None:
         raise ValueError("company_replay_d25_predictor_missing")
     scorers: dict[str, Callable[[Sequence[ModelInput]], np.ndarray]] = {}
@@ -368,5 +379,7 @@ def _discovery(
 
 __all__ = [
     "BuildCompanyReplayRuntime",
+    "LoadCompanyReplayRuntimeSettings",
     "LoadCompanyReplaySettings",
+    "VerifyCompanyReplayModels",
 ]

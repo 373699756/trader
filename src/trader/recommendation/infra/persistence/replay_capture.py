@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from trader.infra.atomic_files.json import SyncDirectory
+from trader.infra.clock.shanghai import InShanghaiTime
 from trader.infra.regular_file import ReadRegularFile
 from trader.infra.serialization.fields import IsSha256Text
 from trader.infra.settings.parser import Integer, RequireExactKeys, RequireMapping, Text
@@ -163,10 +164,10 @@ def ReadReplayCapture(root: Path, day: date, digest: str) -> ReplayCapture:
         fields = RequireMapping(raw, "company")
         RequireExactKeys(fields, {"publication", "observed_at", "adopted_at"}, "replay_company")
         company = CompanyAdoption(
-            Text(fields, "publication"), datetime.fromisoformat(Text(fields, "observed_at")),
-            datetime.fromisoformat(Text(fields, "adopted_at")),
+            Text(fields, "publication"), InShanghaiTime(datetime.fromisoformat(Text(fields, "observed_at"))),
+            InShanghaiTime(datetime.fromisoformat(Text(fields, "adopted_at"))),
         )
-    discovery_at = datetime.fromisoformat(Text(raw, "discovery_at"))
+    discovery_at = InShanghaiTime(datetime.fromisoformat(Text(raw, "discovery_at")))
     boundary = original.find(b"\n", offset + 1, offset + MAX_SOURCE_QUOTE_BYTES + 2)
     if boundary < 0:
         raise ValueError("invalid_replay_source_quotes")
