@@ -12,6 +12,7 @@ from datetime import date, datetime
 from typing import Literal
 
 from trader.recommendation.application.pipeline.final_selection.freeze_projection import ScoredLocalProjection
+from trader.recommendation.application.ports.loaded_profile import ModelDiagnostics, TomorrowProbability
 from trader.recommendation.domain.publication.freeze_identity import ScoredFreeze
 from trader.recommendation.domain.publication.models import ScoredDisposition, Strategy
 
@@ -141,6 +142,32 @@ class ResearchRiskFactAudit:
             raise ValueError("research risk fact confidence must be in [0, 1]")
 
 
+@dataclass(frozen=True, slots=True)
+class ResearchDecisionAudit:
+    """Values observed before fixing the seats, including stocks outside the top six."""
+
+    received_at: datetime
+    price: float | None
+    amount: float | None
+    local_score: float | None
+    ranking_score: float | None
+    target_probability: float | None
+    execution_gate: str | None
+    skip_reason: str | None
+
+    def __post_init__(self) -> None:
+        if self.received_at.utcoffset() is None:
+            raise ValueError("research quote receipt must be timezone-aware")
+        for value in (self.price, self.amount, self.local_score, self.ranking_score, self.target_probability):
+            if value is not None and (isinstance(value, bool) or not math.isfinite(value)):
+                raise ValueError("research decision requires finite numbers")
+        _validate_scores(*(score for score in (self.local_score, self.ranking_score) if score is not None))
+        if self.target_probability is not None and not 0 <= self.target_probability <= 1:
+            raise ValueError("research probability outside [0, 1]")
+        if self.execution_gate == "" or self.skip_reason == "":
+            raise ValueError("empty research decision reason")
+
+
 @dataclass(frozen=True)
 class ResearchPopulationAudit:
     code: str
@@ -160,6 +187,7 @@ class ResearchPopulationAudit:
     filter_reasons: tuple[str, ...]
     disposition: str
     requested_for_refresh: bool
+    decision: ResearchDecisionAudit | None = None
 
     def __post_init__(self) -> None:
         if not all((self.code, self.board, self.industry, self.quote_source, self.data_version)):
@@ -341,6 +369,11 @@ def _validate_population_evidence(
     population_codes = {item.code for item in population}
     if not passed_codes.issubset(population_codes):
         raise ValueError("research passed candidates must belong to the point-in-time population")
+    if any(item.decision is not None for item in population):
+        if any(item.decision is None for item in population):
+            raise ValueError("partial research decision population")
+        if passed_codes != {item.code for item in population if item.disposition != ScoredDisposition.REJECT.value}:
+            raise ValueError("research decisions disagree with the passed population")
     expected_hash = PointInTimePopulationHash(population)
     if audit.shadow_mode == "control_copy" and not population:
         raise ValueError("research local audit requires the complete point-in-time population")
@@ -491,10 +524,19 @@ def _candidate_audits(projection: ScoredLocalProjection) -> tuple[ResearchCandid
 
 def _population_audits(projection: ScoredLocalProjection) -> tuple[ResearchPopulationAudit, ...]:
     requested_codes = set(projection.native_input.requested_codes)
+    signals = dict(projection.model_diagnostics)
     result: list[ResearchPopulationAudit] = []
     for evaluation in projection.selection.evaluations:
         feature = evaluation.features
         quote = feature.quote
+        signal = signals.get(evaluation.code)
+        probability = signal.probability if isinstance(signal, TomorrowProbability) else (
+            signal.target_probability if signal is not None else None
+        )
+        # D25 computes the reference population before local scoring and execution gates.
+        ranking_score = evaluation.ranking_score
+        if evaluation.local_score is None and isinstance(signal, ModelDiagnostics):
+            ranking_score = signal.signal_score
         result.append(
             ResearchPopulationAudit(
                 code=evaluation.code,
@@ -523,6 +565,16 @@ def _population_audits(projection: ScoredLocalProjection) -> tuple[ResearchPopul
                 filter_reasons=tuple(reason.code for reason in evaluation.filter_reasons),
                 disposition=evaluation.disposition.value,
                 requested_for_refresh=evaluation.code in requested_codes,
+                decision=ResearchDecisionAudit(
+                    received_at=quote.received_time,
+                    price=quote.price,
+                    amount=quote.amount,
+                    local_score=evaluation.local_score,
+                    ranking_score=ranking_score,
+                    target_probability=probability,
+                    execution_gate=evaluation.execution_gate_reason or None,
+                    skip_reason=evaluation.selection_skip_reason or None,
+                ),
             )
         )
     population = tuple(sorted(result, key=lambda item: item.code))
@@ -592,15 +644,16 @@ def _audit_payload(
                 "input_observed_at": (
                     audit.input_observed_at.isoformat() if audit.input_observed_at is not None else None
                 ),
-                "point_in_time_population": [_population_audit_payload(item) for item in population],
+                "point_in_time_population": [ProjectResearchPopulationRow(item) for item in population],
                 "point_in_time_population_hash": audit.point_in_time_population_hash,
             }
     )
     return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
 
 
-def _population_audit_payload(item: ResearchPopulationAudit) -> dict[str, object]:
-    return {
+def ProjectResearchPopulationRow(item: ResearchPopulationAudit) -> dict[str, object]:
+    """Use the same immutable field set for the population digest and trace codec."""
+    payload: dict[str, object] = {
         "code": item.code,
         "board": item.board,
         "industry": item.industry,
@@ -628,10 +681,28 @@ def _population_audit_payload(item: ResearchPopulationAudit) -> dict[str, object
         "disposition": item.disposition,
         "requested_for_refresh": item.requested_for_refresh,
     }
+    decision = item.decision
+    if decision is not None:
+        payload["decision"] = {
+            "received_at": decision.received_at.isoformat(),
+            "price": _decision_number(decision.price),
+            "amount": _decision_number(decision.amount),
+            "local_score": _decision_number(decision.local_score),
+            "ranking_score": _decision_number(decision.ranking_score),
+            "target_probability": _decision_number(decision.target_probability),
+            "execution_gate": decision.execution_gate,
+            "skip_reason": decision.skip_reason,
+        }
+    return payload
+
+
+def _decision_number(value: float | None) -> float | None:
+    # Match the trace reader before hashing, including integer prices, amounts and zeroes.
+    return float(value) if value is not None else None
 
 
 def PointInTimePopulationHash(population: tuple[ResearchPopulationAudit, ...]) -> str:
-    payload = [_population_audit_payload(item) for item in population]
+    payload = [ProjectResearchPopulationRow(item) for item in population]
     return _sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode())
 
 
@@ -731,6 +802,8 @@ def _sha256(payload: bytes) -> str:
 
 
 __all__ = [
+    "ProjectResearchPopulationRow",
+    "ResearchDecisionAudit",
     "HistoricalResearchAudit",
     "HasCompleteResearchEvidence",
     "HasValidResearchAuditFields",

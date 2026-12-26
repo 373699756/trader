@@ -9,6 +9,7 @@ from typing import Literal, Protocol
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget, PredictionTargets
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
+from trader.training.application.freeze_selection_audit import FrozenSelectionReview
 from trader.training.domain.evaluation.company_replay import (
     CompanyReplayDay,
     CompanyReplayMetrics,
@@ -54,11 +55,13 @@ class CompanyReplayInputAudit:
     missing_probabilities: int | None = None
     model_evidence_gaps: tuple[str, ...] = ()
     rejected_count: int | None = None
+    selection: FrozenSelectionReview | None = None
 
 
 class CompanyReplayEvidencePort(Protocol):
     def inspect_input(
         self, trade_date: date, profile: ScoringProfileId, target: PredictionTarget,
+        *, include_rows: bool = False,
     ) -> CompanyReplayInputAudit: ...
 
     def inspect(self) -> CompanyReplayReadiness: ...
@@ -93,13 +96,19 @@ def _input_gaps(audits: tuple[CompanyReplayInputAudit, ...], reasons: tuple[str,
 def ExecuteCompanyReplay(
     evidence: CompanyReplayEvidencePort, targets: PredictionTargets, *, evaluation_at: datetime,
     audit_dates: tuple[date, ...] = (),
+    audit_population: tuple[ScoringProfileId, Strategy] | None = None,
 ) -> CompanyReplayReport:
+    if audit_population is not None and len(audit_dates) != 1:
+        raise ValueError("population details require one explicit signal date")
     if audit_dates:
         audits = tuple(
-            evidence.inspect_input(day, profile, targets.for_profile(profile, strategy))
+            evidence.inspect_input(
+                day, profile, targets.for_profile(profile, strategy), include_rows=audit_population is not None,
+            )
             for day in audit_dates
             for strategy in (Strategy.TOMORROW, Strategy.D25)
             for profile in SCORING_PROFILE_IDS
+            if audit_population is None or (profile, strategy) == audit_population
         )
         return CompanyReplayReport(
             "historical_data_insufficient", "point_in_time", None, None, None, _input_gaps(audits), input_audits=audits,

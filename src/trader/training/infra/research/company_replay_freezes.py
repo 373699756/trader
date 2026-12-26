@@ -16,6 +16,7 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.recommendation.infra.persistence.freeze_trace_index import ResearchTraceConflictError, SQLiteFreezeTraceIndex
 from trader.training.application.company_replay import CompanyReplayInputAudit
+from trader.training.application.freeze_selection_audit import ReviewFrozenSelection
 from trader.training.application.research_audit import (
     HasCompleteResearchEvidence, HistoricalResearchAudit, MatchesResearchAuditParent, ResearchPopulationAudit,
 )
@@ -24,6 +25,7 @@ from trader.training.infra.research.baseline_freezes import BaselineFreezeReader
 
 def InspectCompanyReplayFreeze(
     root: Path, profile: ScoringProfileId, target: PredictionTarget, cutoff: datetime, *, sqlite_policy: SQLiteIoPolicy,
+    include_rows: bool = False,
 ) -> CompanyReplayInputAudit:
     day, strategy = cutoff.date(), target.strategy
     result = CompanyReplayInputAudit(day, profile, strategy, ())
@@ -75,10 +77,20 @@ def InspectCompanyReplayFreeze(
     if any(fact.observed_at > cutoff for item in population for fact in item.external_risk_facts):
         gaps.append("risk_facts_after_close")
     gaps.extend(_seat_gaps(checked, audit, population))
+    selection = ReviewFrozenSelection(
+        local,
+        checked.seats,
+        profile=profile,
+        strategy=strategy,
+        cutoff=cutoff,
+        include_rows=include_rows,
+    )
+    gaps.extend(selection.issues)
     return replace(
         result, failure_reasons=tuple(gaps), input_observed_at=local.input_observed_at,
         population_count=len(population), population_hash=local.point_in_time_population_hash,
         rejected_count=freeze.rejected_count,
+        selection=selection,
         features_after_close=features, quotes_after_close=quotes,
     )
 
@@ -94,6 +106,8 @@ def _formal_evidence(
     if use is None:
         gaps.append("model_use_missing")
     else:
+        if use.generated_at > record.committed_at:
+            gaps.append("model_generated_after_commit")
         if use.quality.trained_at > cutoff or use.quality.source_cutoff > cutoff.date():
             gaps.append("future_training_evidence")
         if not use.quality.trained_at <= use.adopted_at <= use.generated_at:

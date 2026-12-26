@@ -30,6 +30,8 @@ from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, FormalScoredFreeze
 from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
+from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes
+from trader.recommendation.infra.persistence.historical_freeze_codec import HistoricalRecordFromBytes
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
 from trader.recommendation.infra.persistence.freeze_trace_index import (
     ResearchTraceConflictError,
@@ -41,17 +43,24 @@ from trader.recommendation.infra.persistence.trace_capacity import ResearchTrace
 from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
 from trader.recommendation.infra.persistence.trace_projection import ObservationBytes
 from trader.recommendation.infra.persistence.trace_codec import DEFAULT_DECODED_PAYLOAD_BYTES, DecodedPayloadBytes, PersistedPayloadBytes
+from trader.training.application.company_replay import CompanyReplayInputAudit
+from trader.training.application.freeze_selection_audit import ReviewFrozenSelection
 from trader.training.application.research_audit import (
     CommittedResearchAudit,
     HistoricalResearchAudit,
     HasCompleteResearchEvidence,
     PointInTimePopulationHash,
     ResearchCandidateAudit,
+    ResearchDecisionAudit,
     ResearchFreezeCandidateAudit,
     ResearchFreezeSetAudit,
     ResearchPopulationAudit,
 )
+from trader.training.domain.model_quality import ModelQuality
+from trader.training.domain.probability_calibration import ProbabilityCalibration
+from trader.training.infra.research.baseline_freezes import CheckedBaselineFreeze
 from trader.training.infra.research.company_replay_evidence import CompanyReplayEvidenceReader
+from trader.training.infra.research.company_replay_freezes import _formal_evidence
 from trader.training.infra.research.research_trace_index import ResearchTraceIndex
 
 
@@ -553,6 +562,7 @@ def test_committed_research_audit_rejects_freezes_outside_passed_population() ->
     ("case", "seat_gap"),
     [
         ("scheduled", None),
+        ("late_receipt", None),
         ("late_commit", None),
         ("late_input", None),
         ("different_seat", None),
@@ -616,6 +626,16 @@ def test_company_audit_binds_formal_seats_to_original_inputs_without_outcomes(
             local = replace(local, items=(replace(local.items[0], reason="other"),))
         event = BuildFreezeCommitted(local)
         audit = _point_in_time_audit(local.version, local.content_hash, received if late else close)
+        if case == "late_receipt":
+            decision = ResearchDecisionAudit(
+                close + timedelta(seconds=1), seat.quote.price, seat.quote.amount, seat.local_score,
+                None, seat.tomorrow_probability, None, None,
+            )
+            population = (replace(audit.point_in_time_population[0], decision=decision, disposition="pass"),)
+            audit = replace(
+                audit, passed_candidates=(replace(audit.passed_candidates[0], full_population_scored=True),),
+                point_in_time_population=population, point_in_time_population_hash=PointInTimePopulationHash(population),
+            )
         if case == "different_board":
             population = (replace(audit.point_in_time_population[0], board=Board.STAR.value),)
             audit = replace(
@@ -657,7 +677,116 @@ def test_company_audit_binds_formal_seats_to_original_inputs_without_outcomes(
         reasons = ["input_time_mismatch", "features_after_close", "quotes_after_close"] if late else []
         if seat_gap:
             reasons.append(seat_gap)
+        if case == "different_board":
+            reasons.append("research_candidate_identity_mismatch")
+        if case == "late_receipt":
+            reasons.append("quotes_received_after_close")
         assert first["failure_reasons"] == reasons
+    if case in {"scheduled", "late_receipt"}:
+        assert first["selection"]["stage_counts"] == {"fixed": 1}
+        assert "rows" not in first["selection"]
+        assert Main([*args, "--audit-dates", day.isoformat(), "--audit-population", "v1", "tomorrow"]) == 1
+        detail, = json.loads(capsys.readouterr().out)["input_audits"]
+        row, = detail["selection"]["rows"]
+        assert (row["code"], row["rank"], row["action"]) == (seat.code, 1, seat.action.value)
+        if case == "scheduled":
+            assert row["received_at"] is row["tied_for_seat"] is detail["selection"]["rankable"] is None
+        else:
+            assert row["received_at"] == (close + timedelta(seconds=1)).isoformat()
+            assert row["target_probability"] == 0.75
+            assert detail["selection"]["received_after_close"] == detail["selection"]["rankable"] == 1
+
+
+@pytest.mark.parametrize("kind", ("scheduled", "close_fallback"))
+@pytest.mark.parametrize("seconds", (0, 60))
+def test_replay_checks_model_generation_against_both_commit_kinds(kind, seconds) -> None:
+    day = date(2026, 12, 17)
+    quality = ModelQuality(
+        datetime(2026, 12, 17, 9, tzinfo=ZoneInfo("Asia/Shanghai")), day, day,
+        ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 200, 40, 0.2, False),
+        day, day, 200, 0.14, 0.16, True,
+    )
+    target = PredictionTarget(Strategy.TOMORROW, 500)
+    source = BuildBaselineRecord("v1", target, day, "a" * 64, (0.75,), quality)
+    close = source.committed_at
+    model = replace(source.freeze.model_use, generated_at=close + timedelta(seconds=seconds))
+    freeze = replace(source.freeze, model_use=model)
+    record = HistoricalRecordFromBytes(CommittedRecordBytes(replace(source, freeze=freeze, commit_kind=kind)))
+    checked = CheckedBaselineFreeze(record, model.model_hash, record.freeze.items, (0.75,))
+    audit = _formal_evidence(CompanyReplayInputAudit(day, "v1", target.strategy, ()), checked, close)
+    assert audit.model_evidence_gaps == (("model_generated_after_commit",) if seconds else ())
+
+
+@pytest.mark.parametrize("amount", (100, 100.0, 0))
+def test_rejected_quote_numbers_round_trip_as_the_same_research_population(tmp_path, amount) -> None:
+    freeze = replace(BuildScoredFreeze(), items=())
+    audit = _point_in_time_audit(freeze.version, freeze.content_hash, freeze.observed_at)
+    empty = ResearchFreezeSetAudit(freeze.version, ())
+    item = replace(
+        audit.point_in_time_population[0], disposition="reject", filter_reasons=("invalid_amount",),
+        decision=ResearchDecisionAudit(freeze.observed_at, 4.0, amount, None, None, None, None, None),
+    )
+    audit = replace(
+        audit, production_local=empty, research_shadow=empty, passed_candidates=(),
+        point_in_time_population=(item,), point_in_time_population_hash=PointInTimePopulationHash((item,)),
+    )
+    traces = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
+    observation = FreezeObservation(_persistent_event(freeze), audit)
+    traces.record(observation)
+    _assert_original_observation(traces.get(freeze.version, trade_date=freeze.trade_date), observation)
+
+
+@pytest.mark.parametrize(
+    ("profile", "last_probability", "issue"),
+    (
+        ("v2", 0.30, None), ("v5", 0.30, None),
+        ("v2", 0.99, "research_d25_percentile_mismatch"),
+        ("v5", 0.99, "research_d25_percentile_mismatch"),
+        ("v3", 0.30, "research_d25_raw_rank_unavailable"),
+    ),
+)
+def test_d25_lost_seat_requires_full_percentile_evidence(profile, last_probability, issue) -> None:
+    record = BuildBaselineRecord(
+        profile, PredictionTarget(Strategy.D25, 100), date(2026, 12, 17), "a" * 64,
+        (0.90, 0.80, 0.70, 0.60, 0.50, 0.40, 0.30),
+    )
+    close = record.committed_at
+    all_rows = record.freeze.items
+    freeze = replace(record.freeze, items=all_rows[:6], is_formal=False)
+    source = _point_in_time_audit(freeze.version, freeze.content_hash, close)
+    population = tuple(
+        replace(
+            source.point_in_time_population[0], code=item.code, board=item.board.value, disposition="pass",
+            decision=ResearchDecisionAudit(
+                close, item.quote.price, item.quote.amount, item.local_score, item.final_score,
+                item.d25_probability if item.rank < 7 else last_probability, None, None,
+            ),
+        )
+        for item in all_rows
+    )
+    passed = tuple(
+        replace(source.passed_candidates[0], code=item.code, board=item.board, full_population_scored=True)
+        for item in population
+    )
+    fixed = ResearchFreezeSetAudit(freeze.version, tuple(
+        replace(
+            source.production_local.candidates[0], code=item.code, rank=item.rank, local_score=item.local_score,
+            final_score=item.final_score, action=item.action.value, skip_reason=item.reason,
+        )
+        for item in freeze.items
+    ))
+    audit = replace(
+        source, point_in_time_population=population, point_in_time_population_hash=PointInTimePopulationHash(population),
+        passed_candidates=passed, production_local=fixed, research_shadow=fixed,
+    )
+    payload = ObservationBytes(FreezeObservation(_persistent_event(freeze), audit))
+    saved = _observation_from_bytes(payload, sha256(payload).hexdigest())
+    selection = ReviewFrozenSelection(
+        saved.research_audit, freeze.items, profile=profile, strategy=Strategy.D25, cutoff=close, include_rows=True,
+    )
+    assert selection.issues == ((issue,) if issue else ())
+    assert selection.rankable == (None if issue else 7)
+    assert selection.rows[-1].stage == ("scored_reason_unknown" if issue else "below_top_six")
 
 
 def _audit(freeze_version: str, freeze_hash: str) -> CommittedResearchAudit:

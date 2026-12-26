@@ -561,10 +561,10 @@ def ExecuteResearchEvidence(
     if isinstance(command, research_commands.CompanyReplayCommand):
         from trader.training.application.company_replay import ExecuteCompanyReplay
         from trader.training.infra.research.company_replay_evidence import CompanyReplayEvidenceReader
-
         return ExecuteCompanyReplay(
             CompanyReplayEvidenceReader(command.evidence_dir, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested),
-            LoadPredictionTargets(strategy_config_path), evaluation_at=ShanghaiClock(_utc_now).now(), audit_dates=command.audit_dates,
+            LoadPredictionTargets(strategy_config_path), evaluation_at=ShanghaiClock(_utc_now).now(),
+            audit_dates=command.audit_dates, audit_population=command.audit_population,
         )
     if isinstance(command, research_commands.SelectionCommand):
         from trader.training.application.selection_execution import ExecuteSelectionResearch

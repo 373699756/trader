@@ -1,0 +1,159 @@
+"""Synthetic pre-heat ranking, supervised labels, and same-window research receipts."""
+
+from collections.abc import Generator
+from dataclasses import replace
+from datetime import date, timedelta
+from hashlib import sha256
+from io import BytesIO
+import json
+from math import inf, nextafter
+from pathlib import Path
+import sys
+from unittest.mock import Mock
+
+import numpy as np
+import pytest
+
+from scripts.core.cli import ParseArguments
+from scripts.training.models import tomorrow_rank_study as study
+from scripts.training.models.tomorrow_rank_metrics import RankAdmission, RankComparison
+from tests.helpers.shared.configuration import RuntimeSettingsFixture
+from trader.download.domain.history_revision import HistoryTrainingPoint
+from trader.recommendation.domain.market.models import Board
+from trader.recommendation.domain.publication.models import Strategy
+from trader.training.domain.evaluation.history_qualification import HistoryCoverage, HistoryDayQualification
+from trader.training.domain.evaluation.study_inputs import StudyDay, StudySecurity
+from trader.training.domain.evaluation.study_run import CalibrationReceipt, StudyRun
+from trader.training.domain.evaluation.study_schedule import StudySplit
+from trader.training.domain.evaluation.study_selection import StudyForecast, StudyRealization, StudySignal
+from trader.training.infra.research.study_fit import RankReturn
+from trader.training.infra.research.study_history import StudyHistory
+from trader.training.infra.research.study_trees import Relevance
+from trader.training.infra.research_settings import LoadResearchPlan
+
+_CONFIG = Path(__file__).resolve().parents[4] / "config"
+_CALENDAR = tuple(date(2025, 3, 27) + timedelta(days=i) for i in range(-570, 29)) + tuple(
+    date(2025, 5, 13) + timedelta(days=i) for i in range(206)
+)
+
+
+@pytest.mark.parametrize("edge,grade", [(-5.0, 1), (0.0, 2), (3.0, 3), (5.0, 4), (8.0, 5)])
+def test_rank_matrix_keeps_the_original_side_of_each_edge(edge: float, grade: int) -> None:
+    values = [nextafter(edge, -inf), edge, nextafter(edge, inf), 4.999999772727283, 5.0000001]
+    stored = np.array([RankReturn(value) for value in values], dtype=np.float32)
+    assert Relevance(Strategy.TOMORROW, stored).tolist() == [grade - 1, grade, grade, 3, 4]
+
+
+def _jobs() -> study.RankPlan:
+    return study.BuildRankPlan(_CALENDAR, LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json"))
+
+
+def test_same_windows_and_terminal_isolation() -> None:
+    jobs = _jobs()
+    assert jobs.challenger == replace(jobs.control, algorithm="lambdarank_graded", change="algorithm")
+    assert jobs.control.window == len(jobs.split.fitting) == 500
+    assert len(jobs.split.early) == len(jobs.split.calibration) == 20
+    assert len(jobs.split.evaluation) == 30
+    with pytest.raises(ValueError, match="outside_development_period"):
+        study.BuildRankPlan(_CALENDAR[:-1], LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json"))
+
+
+def test_public_entry_protects_the_signals_and_binds_both_script_sources(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    action = ["training", "models", "tomorrow-rank-study"]
+    ledger = tmp_path / "ledger.jsonl"
+    native = ["--config", str(_CONFIG / "runtime.json"), "--signals-file", str(ledger)]
+    definition, args = ParseArguments([*action, "--", *native])
+    assert definition.worker == study.__name__ and args.command_timeout_seconds == 10_860
+    with pytest.raises(SystemExit):
+        ParseArguments([*action, "--report", str(ledger), "--", *native])
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "argv", ["worker", *args.native_arguments])
+    ledger.write_bytes(b"existing")
+    monkeypatch.setattr(study, "LoadRuntimeSettings", Mock(return_value=RuntimeSettingsFixture()))
+    assert study.Main() == 1
+    assert json.loads(capsys.readouterr().out)["summary"]["reason"] == "FileExistsError"
+    assert ledger.read_bytes() == b"existing"
+    primary, metrics = tmp_path / "tomorrow_rank_study.py", tmp_path / "tomorrow_rank_metrics.py"
+    monkeypatch.setattr(study, "__file__", str(primary))
+    primary.write_bytes(b"one")
+    metrics.write_bytes(b"two")
+    first = study.RankImplementationIdentity()
+    metrics.write_bytes(b"three")
+    second = study.RankImplementationIdentity()
+    primary.write_bytes(b"four")
+    assert len({first, second, study.RankImplementationIdentity()}) == 3
+
+
+def test_full_ranking_includes_heat_reject_and_does_not_invent_incomplete_returns() -> None:
+    jobs = _jobs()
+    day = jobs.split.evaluation[0]
+    codes = tuple(f"60000{i}" for i in range(5)) + ("688001", "688002", "688003", "688004")
+    population = tuple((code, Board.MAIN if code.startswith("60") else Board.STAR, "A") for code in codes)
+    outcomes = tuple(StudyRealization(code, code == codes[-1], 7.0 if code == codes[-1] else 0.0) for code in codes)
+    signals = tuple(StudySignal(*item, 0.0, 0.5, None) for item in population)
+    forecast = StudyForecast(day, 0, signals, outcomes, codes, population, (), ())
+    challenger = signals[:-2] + (
+        replace(signals[-2], probability=0.7), replace(signals[-1], probability=0.9),
+    )
+    receipt = CalibrationReceipt("production", 1.0, 1.0, False, 20, 100, 20, 0.1)
+    ledger = BytesIO()
+
+    def record(payload: bytes) -> None:
+        ledger.write(payload)
+
+    def compare(original: StudyForecast) -> dict[str, object]:
+        return RankComparison(
+            (jobs.control, jobs.challenger),
+            (StudyRun((original,), (receipt,)), StudyRun((replace(original, signals=challenger),), (receipt,))),
+            StudySplit((), (), (), (day,)), (day,), (0.002, 0.005, 0.01),
+            (RankAdmission(day, codes[:-1], ()),), record,
+        )
+
+    actual = json.loads(json.dumps(compare(forecast), allow_nan=False))
+    assert actual["full_population_net_return_ndcg_at_6"] == [0.0, 1.0]
+    daily, = actual["daily"]
+    assert daily["incoming_codes"] == ["688003"] and daily["outgoing_codes"] == ["688002"]
+    before, after = (json.loads(line) for line in ledger.getvalue().splitlines())
+    assert before["competing_codes"] == ["600004", "688003"]
+    assert after["rows"][-1][-3:] == [0.9, None, None]
+    missing = replace(forecast, outcomes=outcomes[:-1] + (StudyRealization(codes[-1], None, None),))
+    assert compare(missing)["full_population_net_return_ndcg_at_6"] is None
+
+
+def test_synthetic_pair_records_both_early_curves_and_the_pre_filter_signals(monkeypatch: pytest.MonkeyPatch) -> None:
+    def init(source: StudyHistory, *args: object, **kwargs: object) -> None:
+        source.calendar = _CALENDAR
+        source.universe_size = 8
+        source.snapshot_hash = "d" * 64
+
+    def days(source: StudyHistory, dates: tuple[date, ...], *, lookback: int) -> Generator[StudyDay, None, None]:
+        for day in dates:
+            bar = HistoryTrainingPoint(
+                day, 100, 1_000_000, raw_volume=1000, raw_open=99, raw_high=102,
+                raw_low=98, raw_close_price=100, raw_preclose=100,
+            )
+            rows = tuple(
+                StudySecurity(
+                    f"60000{i}", Board.MAIN,
+                    (replace(bar, raw_volume=1000 + i, raw_preclose=90 if i == 7 else 100),),
+                    "A", True, (4.999999772727283 if i == 4 else float(i)), None,
+                ) for i in range(8)
+            )
+            yield StudyDay(day, rows, HistoryDayQualification(day, HistoryCoverage(8, 8, 8), company_hash="a" * 64))
+
+    monkeypatch.setattr(StudyHistory, "__init__", init)
+    monkeypatch.setattr(StudyHistory, "days", days)
+    monkeypatch.setattr(StudyHistory, "check_publication", Mock())
+    monkeypatch.setattr(study, "RequireHistoryRepackIdle", Mock())
+    output = BytesIO()
+    summary = json.loads(json.dumps(study._run(_CONFIG / "runtime.json", RuntimeSettingsFixture(), inf, output)))
+    assert summary["inputs"]["lambdarank"] == summary["inputs"]["lambdarank_graded"]
+    for arm in ("lambdarank", "lambdarank_graded"):
+        early = summary["early_stopping"][arm]
+        assert 1 <= early["best_iteration"] <= len(early["early_ndcg_at_6"]) <= 200
+    assert summary["signal_evidence"] == {"sha256": sha256(output.getvalue()).hexdigest(), "lines": 60}
+    lines = output.getvalue().splitlines()
+    assert len(lines) == 60 and len(json.loads(lines[0])["rows"]) == 8
+    assert summary["comparison"]["daily"][0]["model_population"] == 7

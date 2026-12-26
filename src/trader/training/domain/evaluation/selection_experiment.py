@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 import re
 from collections import defaultdict
-from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Literal, Protocol, TypeVar
@@ -29,7 +28,7 @@ from trader.training.domain.evaluation.research_registration import (
     ValidateDailyModelRanks,
     ValidateResearchBoard,
 )
-from trader.training.domain.evaluation.baseline import PopulationSpearman
+from trader.training.domain.evaluation.baseline import PopulationSpearman, ReturnNdcgAtSix
 from trader.training.domain.evaluation.constrained_oracle import (
     ConstrainedOracle,
     ConstrainedOracleCandidate,
@@ -922,7 +921,7 @@ def _accumulate_day(
     rank_ic = PopulationSpearman(pairs)
     if rank_ic is not None:
         accumulator.rank_ics.append(rank_ic)
-    ndcg = _ndcg_at_6(tuple(row for _, row in predictions), actuals)
+    ndcg = ReturnNdcgAtSix(tuple(actuals[row.code] for _, row in predictions))
     if ndcg is not None:
         accumulator.ndcgs.append(ndcg)
     if selected:
@@ -938,20 +937,6 @@ def _accumulate_day(
                 for target in _D25_HORIZONS
             )  # type: ignore[arg-type]
         )
-
-
-def _ndcg_at_6(ranked: tuple[PairedSelectionRow, ...], actuals: Mapping[str, float]) -> float | None:
-    if not ranked:
-        return None
-    shift = min(0.0, min(actuals[row.code] for row in ranked))
-    ordered = ranked[:6]
-    ideal = tuple(sorted(ranked, key=lambda row: (-actuals[row.code], row.code))[:6])
-
-    def discounted(rows: tuple[PairedSelectionRow, ...]) -> float:
-        return math.fsum((actuals[row.code] - shift) / math.log2(index + 2.0) for index, row in enumerate(rows))
-
-    ideal_value = discounted(ideal)
-    return discounted(ordered) / ideal_value if ideal_value > 0.0 else None
 
 
 def _with_control_increment(

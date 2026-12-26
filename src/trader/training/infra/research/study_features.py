@@ -232,10 +232,23 @@ def StudyFitLookback(candidate: StudyCandidate) -> int:
     return max(1, _required_sessions(candidate) - 1)
 
 
+def StudyAdmission(
+    population: tuple[StudySecurity, ...], candidate: StudyCandidate,
+) -> tuple[tuple[int, ...], tuple[str, ...]]:
+    """Return eligible positions after heat and company vetoes, preserving the original order."""
+    passed = tuple(i for i, row in enumerate(population) if StudyHeatPasses(row, candidate.group))
+    vetoes = tuple(population[i].code for i in passed if any(
+        key in {"financial_fraud_history", "forced_delisting_risk"} and value > 0 for key, value in population[i].company
+    ))
+    excluded = frozenset(vetoes)
+    return tuple(i for i in passed if population[i].code not in excluded), vetoes
+
+
 def BuildStudyPopulation(
     day: StudyDay, candidate: StudyCandidate, preceding: tuple[date, ...], check: Callable[[], None],
     *, local_weights: LocalWeights | None = None, include_local: bool = True,
     sequence_cache: StudySequenceCache | None = None, rank_cache: StudyRankCache | None = None,
+    before_filters: bool = False,
 ) -> StudyPopulation:
     check()
     if sequence_cache is not None:
@@ -243,12 +256,14 @@ def BuildStudyPopulation(
     if rank_cache is not None:
         rank_cache.advance()
     population = day.population(candidate.target.strategy)
-    passed = tuple(i for i, row in enumerate(population) if StudyHeatPasses(row, candidate.group))
-    vetoes = tuple(population[i].code for i in passed if any(
-        key in {"financial_fraud_history", "forced_delisting_risk"} and value > 0 for key, value in population[i].company
-    ))
-    excluded = frozenset(vetoes)
-    positions = tuple(i for i in passed if population[i].code not in excluded)
+    positions: tuple[int, ...]
+    vetoes: tuple[str, ...]
+    if before_filters:
+        if candidate.profile != "v3" or candidate.target.strategy is not Strategy.TOMORROW or candidate.factors:
+            raise ValueError("study_pre_filter_features_not_independent")
+        positions, vetoes = tuple(range(len(population))), ()
+    else:
+        positions, vetoes = StudyAdmission(population, candidate)
     rows = tuple(population[i] for i in positions)
     regime = day.regime
     if not rows:

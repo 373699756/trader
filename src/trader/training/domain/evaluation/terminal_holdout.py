@@ -14,7 +14,7 @@ from typing import Literal
 
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.recommendation.domain.market.factors import RoundScore
-from trader.training.domain.evaluation.baseline import PopulationSpearman
+from trader.training.domain.evaluation.baseline import PopulationSpearman, ReturnNdcgAtSix
 from trader.training.domain.evaluation.constrained_oracle import ConstrainedOraclePolicy
 from trader.training.domain.evaluation.point_in_time_dataset import PointInTimeDateSplit
 from trader.recommendation.domain.scoring.profile_identity import (
@@ -782,7 +782,7 @@ def _accumulate_terminal_rank(
     if not predictions:
         return
     ordered = tuple(row for _, row in sorted(predictions, key=lambda item: (-item[0], item[1].code)))
-    ndcg = _ndcg_at_6(ordered)
+    ndcg = ReturnNdcgAtSix(tuple(row.net_excess_returns[0] for row in ordered))
     if ndcg is not None:
         accumulator.ndcgs.append(ndcg)
     # Only the registered Tomorrow top six use the raw probability to break percentage collisions.
@@ -959,17 +959,6 @@ def _cost_means(values: tuple[tuple[float, float, float], ...]) -> tuple[float, 
 
 def _six_slot_returns(values: tuple[tuple[float, float, float], ...]) -> tuple[float, float, float]:
     return tuple(math.fsum(item[index] for item in values) / 6.0 for index in range(3))  # type: ignore[return-value]
-
-
-def _ndcg_at_6(ranked: tuple[TerminalHoldoutRow, ...]) -> float | None:
-    actual = tuple(row.net_excess_returns[0] for row in ranked)
-    shift = min(0.0, min(actual))
-
-    def discounted(values: tuple[float, ...]) -> float:
-        return math.fsum((value - shift) / math.log2(index + 2.0) for index, value in enumerate(values))
-
-    ideal_value = discounted(tuple(sorted(actual, reverse=True)[:6]))
-    return discounted(actual[:6]) / ideal_value if ideal_value > 0.0 else None
 
 
 def _cost_drawdowns(daily: list[tuple[float, float, float]]) -> tuple[float, float, float]:

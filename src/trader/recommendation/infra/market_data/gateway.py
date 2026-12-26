@@ -38,7 +38,7 @@ from trader.recommendation.domain.market.models import (
     MarketQuote,
 )
 from trader.recommendation.domain.market.quote_freshness import (
-    DEFAULT_QUOTE_SESSION_TIMES, QuoteFreshnessAgeSeconds, QuoteSessionTimes, QuoteSnapshotTime,
+    DEFAULT_QUOTE_SESSION_TIMES, IsProvisionalClose, QuoteFreshnessAgeSeconds, QuoteSessionTimes, QuoteSnapshotTime,
 )
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.infra.market_data.gateway_health import (
@@ -639,6 +639,13 @@ class MarketDataGateway:
                     key.partition(".")[0] for key, reason in snapshot.missing_reasons.items()
                     if reason == "freshness_expired"
                 }
+                # Preserving a previous price can replace the failed row's missing
+                # marker. Its original timestamp still identifies the unfilled close.
+                expired.update(
+                    quote.code for quote in quotes if quote.price is not None and quote.source_time < anchor
+                )
+                if any(IsProvisionalClose(quote, observed_at) and not QuoteStReasons(quote) for quote in valid):
+                    return None
                 if expired and not expired.issubset(quote.code for quote in valid):
                     return None
             return valid if len(valid) >= self._minimum_market_rows else None

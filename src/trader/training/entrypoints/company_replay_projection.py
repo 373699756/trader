@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from trader.training.application.company_replay import CompanyReplayReport
+from trader.training.application.freeze_selection_audit import FrozenCandidateReview, FrozenSelectionReview
 from trader.training.domain.evaluation.company_replay import CompanyReplaySeatMetrics
 from trader.training.domain.evaluation.selection_experiment import SELECTION_COST_BPS
 
@@ -45,6 +46,7 @@ def ProjectCompanyReplayReport(report: CompanyReplayReport) -> dict[str, object]
                 "population_hash": audit.population_hash,
                 "features_after_close": audit.features_after_close,
                 "quotes_after_close": audit.quotes_after_close,
+                "selection": _selection(audit.selection) if audit.selection is not None else None,
             }
             for audit in report.input_audits
         ],
@@ -76,6 +78,58 @@ def ProjectCompanyReplayReport(report: CompanyReplayReport) -> dict[str, object]
                 for item in metrics.risk_effects
             ],
         },
+    }
+
+
+def _selection(selection: FrozenSelectionReview) -> dict[str, object]:
+    return {
+        "stage_counts": dict(selection.stage_counts),
+        "rejection_reasons": dict(selection.rejection_reasons),
+        "unscored_reasons": dict(selection.unscored_reasons),
+        "action_counts": dict(selection.action_counts),
+        "missing_pledge": selection.missing_pledge,
+        "missing_unlock": selection.missing_unlock,
+        "received_after_close": selection.received_after_close,
+        "rankable": selection.rankable,
+        "distinct_ranking_values": selection.distinct_ranking_values,
+        "tied_outside": selection.tied_outside,
+        "issues": selection.issues,
+        **({"rows": [_candidate(row) for row in selection.rows]} if selection.rows else {}),
+    }
+
+
+def _candidate(row: FrozenCandidateReview) -> dict[str, object]:
+    item, candidate, seat = row.observation, row.candidate, row.seat
+    decision = item.decision
+    risks = dict(item.structured_risk_values)
+    return {
+        "code": item.code,
+        "board": item.board,
+        "industry": item.industry,
+        "stage": row.stage,
+        "tied_for_seat": row.tied_for_seat,
+        "disposition": item.disposition,
+        "requested_for_refresh": item.requested_for_refresh,
+        "filter_reasons": item.filter_reasons,
+        "preselection_status": candidate.preselection_status if candidate else None,
+        "full_population_scored": candidate.full_population_scored if candidate else None,
+        "feature_observed_at": item.feature_observed_at.isoformat(),
+        "quote_source": item.quote_source,
+        "quote_source_time": item.quote_source_time.isoformat(),
+        "data_version": item.data_version,
+        "received_at": decision.received_at.isoformat() if decision else None,
+        "price": decision.price if decision else None,
+        "amount": decision.amount if decision else None,
+        "local_score": decision.local_score if decision else None,
+        "ranking_score": decision.ranking_score if decision else None,
+        "target_probability": decision.target_probability if decision else None,
+        "execution_gate": decision.execution_gate if decision else None,
+        "skip_reason": decision.skip_reason if decision else None,
+        "pledge_risk": risks["pledge_risk"],
+        "unlock_risk": risks["unlock_risk"],
+        "rank": seat.rank if seat else None,
+        "action": seat.action.value if seat else None,
+        "action_reason": seat.reason if seat else None,
     }
 
 

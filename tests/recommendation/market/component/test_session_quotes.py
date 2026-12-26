@@ -258,6 +258,54 @@ def test_close_boundary_collects_actual_close_instead_of_pinning_last_intraday_q
     assert market.calls == 2
 
 
+def test_close_retry_replaces_retained_intraday_price_even_when_other_rows_meet_minimum():
+    at = [datetime(2026, 11, 10, 14, 59, 59, tzinfo=_SHANGHAI)]
+    early = replace(BuildMarketQuote(), source_time=at[0], received_time=at[0])
+    close = at[0] + timedelta(seconds=1)
+    peer = replace(early, code="600002", source_time=close, received_time=close)
+    final = replace(
+        early,
+        source_time=close + timedelta(seconds=10),
+        received_time=close + timedelta(seconds=10),
+        price=11.99,
+        amount=300_100_000.0,
+    )
+    confirmed_peer = replace(peer, source_time=final.source_time, received_time=final.received_time)
+    market = SequenceMarketClient(((early,), (early, peer), (final, confirmed_peer)))
+    gateway, _, _, _ = _gateway(at, early.source_time, market=market)
+    assert gateway.fetch_market(observed_at=at[0], force=True)[0].source_time == early.source_time
+    at[0] = close
+    partial = gateway.fetch_market(observed_at=at[0], force=True)
+    assert {row.code: row.source_time for row in partial} == {early.code: early.source_time, peer.code: close}
+    at[0] = final.received_time
+    recovered = gateway.fetch_market(observed_at=at[0], force=True)
+    row = next(row for row in recovered if row.code == final.code)
+    assert (row.source_time, row.received_time, row.price, row.amount) == (
+        final.source_time, final.received_time, final.price, final.amount,
+    )
+    assert gateway.fetch_market(observed_at=at[0], force=True) == recovered
+    assert market.calls == 3
+
+
+@pytest.mark.parametrize("second", (0, 1))
+def test_forced_close_refresh_rechecks_first_provider_ticks(second):
+    close = datetime(2026, 12, 17, 15, tzinfo=_SHANGHAI)
+    at = [close + timedelta(seconds=2)]
+    first = replace(BuildMarketQuote(), source_time=close.replace(second=second), received_time=at[0])
+    final = replace(
+        first, price=11.99, amount=300_100_000.0, source_time=close.replace(second=10),
+        received_time=close.replace(second=11),
+    )
+    market = SequenceMarketClient(((first,), (final,)))
+    gateway, _, _, _ = _gateway(at, close, market=market)
+    assert gateway.fetch_market(observed_at=at[0], force=True)[0].price == first.price
+    at[0] = final.received_time
+    refreshed = gateway.fetch_market(observed_at=at[0], force=True)
+    assert (refreshed[0].price, refreshed[0].amount) == (final.price, final.amount)
+    assert gateway.fetch_market(observed_at=at[0], force=True) == refreshed
+    assert market.calls == 2
+
+
 def test_long_never_adopts_a_new_preclose_response_after_close_and_reuses_actual_close():
     at = [datetime(2026, 11, 10, 15, 0, 10, tzinfo=_SHANGHAI)]
     early = at[0].replace(hour=14, minute=59, second=59)

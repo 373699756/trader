@@ -33,6 +33,7 @@ from trader.recommendation.domain.market.models import (
     MarketQuote,
 )
 from trader.recommendation.domain.market.refresh import IntradayRefreshResult
+from trader.recommendation.domain.market.quote_freshness import IsProvisionalClose
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.domain.evidence.pipeline import SourceHealthState
 from trader.recommendation.infra.market_data.candidate_quote_cache import QuoteCache
@@ -276,6 +277,21 @@ class MarketFeatureService:
         quotes = tuple(
             quote for quote in quotes if quote.code in current_codes and not QuoteStReasons(quote)
         )
+        if self._preview_context is None and observed_at.time() >= FREEZE_TIME:
+            # The merge can omit an expired security entirely on a cold start.
+            # A peer's valid close does not establish coverage of that security.
+            missing = set(eligible_codes).difference(
+                row.code for row in raw_quotes if row.price is not None or row.is_suspended or QuoteStReasons(row)
+            )
+            if missing:
+                snapshot = self.quotes.gateway.canonical_snapshot()
+                if snapshot is not None and any(
+                    reason == "freshness_expired" and key.partition(".")[0] in missing
+                    for key, reason in snapshot.missing_reasons.items()
+                ):
+                    raise MarketDataUnavailableError("market_close_quote_expired")
+            if any(IsProvisionalClose(quote, observed_at) for quote in quotes):
+                raise MarketDataUnavailableError("market_close_quote_provisional")
         assembly_started = self._monotonic()
         history_codes = SelectHistoryPopulationCodes(quotes)
         action_restrictions: dict[str, set[str]] = {}

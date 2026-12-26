@@ -39,6 +39,20 @@ def PopulationSpearman(pairs: tuple[tuple[float, float], ...]) -> float | None:
     return covariance / math.sqrt(left_variance * right_variance)
 
 
+def ReturnNdcgAtSix(actual: tuple[float, ...]) -> float | None:
+    """Compare returns in predicted order with the ideal top six in this same population."""
+    if not actual:
+        return None
+    _finite(actual)
+    shift = min(0.0, min(actual))
+
+    def discounted(values: tuple[float, ...]) -> float:
+        return math.fsum((value - shift) / math.log2(index + 2.0) for index, value in enumerate(values))
+
+    ideal_value = discounted(tuple(sorted(actual, reverse=True)[:6]))
+    return discounted(actual[:6]) / ideal_value if ideal_value > 0.0 else None
+
+
 def MeanRankIc(values: tuple[float | None, ...]) -> float | None:
     known = tuple(value for value in values if value is not None)
     if not known:
@@ -78,4 +92,4 @@ def _finite(values: tuple[float, ...]) -> None:
         raise ValueError("research metric inputs must be finite")
 
 
-__all__ = ["MeanRankIc", "PopulationSpearman", "QuantileBucket", "StockNetContribution"]
+__all__ = ["MeanRankIc", "PopulationSpearman", "QuantileBucket", "ReturnNdcgAtSix", "StockNetContribution"]

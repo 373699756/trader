@@ -271,7 +271,9 @@ def test_unsettled_seats_keep_frozen_quality_without_creating_evidence(tmp_path:
     audit = InspectCompanyReplayFreeze(tmp_path, "v1", TOMORROW, record.committed_at, sqlite_policy=SQLitePolicyFixture())
     assert audit.model_trained_at == audit.model_adopted_at == audit.model_quote_as_of == late
     assert audit.model_source_cutoff == quality.source_cutoff
-    assert audit.model_evidence_gaps == ("future_training_evidence", "model_adopted_after_close", "model_quote_after_close")
+    assert audit.model_evidence_gaps == (
+        "model_generated_after_commit", "future_training_evidence", "model_adopted_after_close", "model_quote_after_close",
+    )
     assert audit.failure_reasons == ("research_trace_missing",)
 
     before = late - timedelta(minutes=3)

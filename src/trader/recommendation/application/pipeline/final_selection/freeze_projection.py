@@ -481,6 +481,12 @@ def BuildScoredLocal(
             preselection_transient_invalid=runtime.preselection_transient_invalid,
         ),
     )
+    # Discovery can drop a stale quote before directed refresh. The final
+    # evaluations retain those rows and exclude definitive business rejections.
+    if official_close_evidence is not None and quality.refresh_pending_count:
+        official_close_evidence = None
+        if native_input.phase == "close_fallback" and quality.publishable:
+            raise ValueError(f"{strategy.value}_closing_evidence_pending")
     fixed = FixScoredSeats(risk_stage, freeze_policy, native_input.evaluated_at, runtime.monotonic)
     candidates = SelectScoredReviewCandidates(fixed.records, freeze_policy) if production_authority else ()
     input_version = native_input.input_version

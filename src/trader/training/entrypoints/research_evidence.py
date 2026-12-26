@@ -13,6 +13,8 @@ from pathlib import Path
 from collections.abc import Callable
 
 from trader.infra.http_contracts import HttpError, HttpTimeout
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.scoring.profile_identity import ParseScoringProfile
 from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
 
 from trader.training.application.research_commands import (
@@ -127,6 +129,10 @@ def AddResearchEvidenceParsers(subparsers: argparse._SubParsersAction) -> None:
                 "--audit-dates", type=date.fromisoformat, nargs="+",
                 help="Audit formal freezes and research traces only, for up to 366 ascending dates (YYYY-MM-DD).",
             )
+            parser.add_argument(
+                "--audit-population", nargs=2, metavar=("PROFILE", "STRATEGY"),
+                help="Show recorded selection details for one --audit-dates date, e.g. v3 tomorrow.",
+            )
         else:
             parser.add_argument("--history-root", type=Path, required=True, help="explicit read-only history root")
         if name == "research-industry-audit":
@@ -206,9 +212,11 @@ def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_r
             ExternalPath(args.evidence_dir, project_root=project_root, option="--evidence-dir")
         )
     if args.command == "research-company-replay":
+        scope = args.audit_population
         return CompanyReplayCommand(
             ExternalPath(args.evidence_dir, project_root=project_root, option="--evidence-dir"),
             tuple(args.audit_dates or ()),
+            (ParseScoringProfile(scope[0]), Strategy(scope[1])) if scope is not None else None,
         )
     if args.command in {"research-h1-capability", "research-data-qualification"}:
         from trader.training.domain.evaluation.h1_point_in_time import H1_SOURCE_CUTOFF

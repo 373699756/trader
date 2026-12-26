@@ -67,12 +67,14 @@ class CompanyReplayEvidenceReader:
 
     def inspect_input(
         self, trade_date: date, profile: ScoringProfileId, target: PredictionTarget,
+        *, include_rows: bool = False,
     ) -> CompanyReplayInputAudit:
         from trader.training.infra.research.company_replay_freezes import InspectCompanyReplayFreeze
 
         self._check()
         audit = InspectCompanyReplayFreeze(
             self._root, profile, target, _close_at(trade_date), sqlite_policy=self._sqlite_policy,
+            include_rows=include_rows,
         )
         self._check()
         return audit

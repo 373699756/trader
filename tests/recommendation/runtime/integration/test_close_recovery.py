@@ -335,10 +335,14 @@ def test_close_recovery_retries_downstream_without_recollecting(tmp_path: Path, 
             assert view.content_hash == (formal.freeze.content_hash if view.view == "history" else None)
             assert view.freeze_version == formal.freeze.version
         if failure == "commit":
-            assert len(attempts) == 2 and attempts[0] == attempts[1]
+            assert len(attempts) == 2 and attempts[1] == formal
+            assert attempts[0].committed_at == at
+            assert formal.committed_at == at + timedelta(seconds=1)
+            assert replace(attempts[0], committed_at=formal.committed_at) == formal
             assert builds.count(Strategy.TOMORROW) == 1
         if failure == "commit_after":
             assert len(attempts) == 1 and attempts[0] == formal
+            assert formal.committed_at == at
             assert builds.count(Strategy.TOMORROW) == 1
         if failure == "settlement":
             assert builds.count(Strategy.TOMORROW) == before.count(Strategy.TOMORROW)
@@ -620,7 +624,13 @@ def _close_model():
     )
 
 
-@pytest.mark.parametrize("excluded,scenario", ((999, "late"), (1000, "late"), (1000, "ready"), (1000, "missing")))
+@pytest.mark.parametrize(
+    "excluded,scenario",
+    (
+        (999, "late"), (1000, "late"), (1000, "ready"), (1000, "missing"),
+        (1000, "provisional"), (1000, "stuck"), (1000, "confirmed"),
+    ),
+)
 def test_close_retry_uses_security_coverage_across_market_row_threshold(
     application_feature_factory, monkeypatch, excluded, scenario,
 ):
@@ -629,12 +639,17 @@ def test_close_retry_uses_security_coverage_across_market_row_threshold(
     clock, index = FixedClock(at), UnifiedFreezeIndex()
     code = "601234"
     feature = _with_model_features(_verified_feature(application_feature_factory(code, at)), 0)
-    ready = replace(feature.quote, source_time=close, volume=100_000.0)
+    ready = replace(feature.quote, source_time=at, volume=100_000.0)
     early = replace(ready, source_time=close - timedelta(seconds=1))
+    if scenario in ("provisional", "stuck", "confirmed"):
+        early = replace(ready, source_time=close, price=11.99, amount=299_900_000.0)
     others = tuple(replace(ready, code=str(600000 + i), name="ST样本", is_st=True) for i in range(excluded))
     first = (*others, ready if scenario == "ready" else early)
-    later = (*others, early if scenario == "missing" else ready)
-    source = market_data.SequenceMarketClient([first] + [later] * 6)
+    if scenario == "confirmed":
+        ready = replace(ready, source_time=close, received_time=close + timedelta(seconds=30))
+    later = (*others, early if scenario in ("missing", "stuck") else ready)
+    batches = [first] * (5 if scenario == "confirmed" else 1)
+    source = market_data.SequenceMarketClient(batches + [later] * 6)
     backup = market_data.CountingMarketClient(())
     directed = Mock(spec=market_data.StaticTencentClient)
     gateway = MarketDataGateway(
@@ -657,7 +672,10 @@ def test_close_retry_uses_security_coverage_across_market_row_threshold(
                 candidate_reads.append(tuple(row.code for row in quotes))
             return tuple(replace(
                 feature, observed_at=observed_at, history_days=251,
-                quote=replace(ready, code=row.code, source=row.source, source_time=row.source_time, received_time=row.received_time),
+                quote=replace(
+                    ready, code=row.code, source=row.source, source_time=row.source_time,
+                    received_time=row.received_time, price=row.price, amount=row.amount,
+                ),
             ) for row in quotes)
 
     market = market_data.BuildMarketService(
@@ -681,17 +699,90 @@ def test_close_retry_uses_security_coverage_across_market_row_threshold(
                 assert not sealing.close_fallback_calls and source.calls == 1
         directed.fetch_quotes.assert_not_called()
         assert backup.calls == 0
-        if scenario == "missing":
+        if scenario in ("missing", "stuck"):
             assert 2 <= source.calls <= 6 and not sealing.close_fallback_calls and not candidate_reads
             assert all(index.snapshot(strategy).formal is None for strategy in (Strategy.TOMORROW, Strategy.D25))
             return
         for strategy in (Strategy.TOMORROW, Strategy.D25):
             formal = index.snapshot(strategy).formal
             assert formal is not None
-            assert [(item.quote.code, item.quote.source_time) for item in formal.freeze.items] == [(code, close)]
+            assert [
+                (item.quote.code, item.quote.source_time, item.quote.price, item.quote.amount) for item in formal.freeze.items
+            ] == [(code, ready.source_time, ready.price, ready.amount)]
         assert len(sealing.close_fallback_calls) == 2 and set(candidate_reads) == {(code,)}
         assert len(gateway.fetch_market(observed_at=clock.current, force=True)) == excluded + 1
-        assert source.calls == (1 if scenario == "ready" else 2)
+        assert source.calls == (1 if scenario == "ready" else len(batches) + 1)
+    finally:
+        runtime.stop(ShutdownDeadline.start(5))
+
+
+@pytest.mark.parametrize("scenario", ("ready", "late", "still_missing", "excluded", "business_empty"))
+def test_close_waits_for_unresolved_market_quotes_before_fixing_either_list(application_feature_factory, scenario):
+    close = datetime(2026, 8, 11, 15, tzinfo=SHANGHAI)
+    at = close + timedelta(seconds=10)
+    clock, index = FixedClock(at), UnifiedFreezeIndex()
+    rows = []
+    for position, code in enumerate(("600001", "600002")):
+        feature = _with_model_features(_verified_feature(application_feature_factory(code, at)), position)
+        rows.append(replace(
+            feature,
+            quote=replace(feature.quote, volume=100_000.0, source_time=close),
+            history_days=251,
+            model_history_quality=ModelHistoryQuality(),
+        ))
+    first, peer = rows
+    if scenario != "ready":
+        first = replace(first, quote=replace(
+            first.quote,
+            source_time=close - timedelta(seconds=1),
+            is_st=scenario in {"excluded", "business_empty"},
+        ))
+    if scenario == "business_empty":
+        peer = replace(peer, quote=replace(peer.quote, is_suspended=True))
+    market = MarketFixture((first, peer))
+    fixture = BuildCycleFixture(
+        market, config_version="test", freeze_build=replace(FreezeDependencies(now=clock.now), model_scoring=_close_model()),
+    )
+    sealing = Sealing(index)
+    runtime = _close_runtime(
+        clock,
+        CadenceFixture(at),
+        index,
+        sealing,
+        Settlement(),
+        fixture.market_inputs,
+        freezes=fixture.freezes,
+    )
+    strategies = (Strategy.TOMORROW, Strategy.D25)
+    runtime.start()
+    try:
+        for milliseconds in (0, 999, 1000, 3000, 8000, 18000, 48000, 60000):
+            clock.current = at + timedelta(milliseconds=milliseconds)
+            if scenario == "late" and milliseconds == 1000:
+                market._features = tuple(rows)
+            runtime.submit_due(clock.current)
+            assert runtime.wait_idle(WAIT_IDLE_SECONDS)
+            if milliseconds < 1000:
+                assert market.market_fetch_count == 1
+                if scenario in {"late", "still_missing"}:
+                    assert not sealing.close_fallback_calls
+                    assert all(index.snapshot(strategy).formal is None for strategy in strategies)
+        if scenario == "still_missing":
+            assert 2 <= market.market_fetch_count <= 6
+            assert not sealing.close_fallback_calls
+            return
+        assert market.market_fetch_count == (2 if scenario == "late" else 1)
+        assert len(sealing.close_fallback_calls) == 2
+        expected = {"600001", "600002"}
+        if scenario == "excluded":
+            expected = {"600002"}
+        elif scenario == "business_empty":
+            expected = set()
+        for strategy in strategies:
+            formal = index.snapshot(strategy).formal
+            assert formal is not None and formal.commit_kind == "close_fallback"
+            assert {item.code for item in formal.freeze.items} == expected
+            assert all(item.quote.source_time == close for item in formal.freeze.items)
     finally:
         runtime.stop(ShutdownDeadline.start(5))
 

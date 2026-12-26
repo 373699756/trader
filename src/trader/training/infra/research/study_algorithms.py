@@ -28,6 +28,7 @@ Features: TypeAlias = NDArray[np.float32]
 Scores: TypeAlias = NDArray[np.float64]
 Check: TypeAlias = Callable[[], None]
 IndustryFitCollector: TypeAlias = Callable[[int, NDArray[np.intp], str | None], None]
+RankFitCollector: TypeAlias = Callable[[int, tuple[float, ...]], None]
 _Collector: TypeAlias = Callable[[StudyCoefficients], None]
 DAILY_LOGISTIC_ALGORITHMS = ("logistic_daily_zscore", "logistic_daily_percentile")
 RECENT_HALF_LIFE = 250
@@ -154,6 +155,7 @@ def FitStudyScores(
     *, check: Check, kronos: FrozenKronosMini | None = None,
     collect_coefficients: _Collector | None = None,
     collect_industry: IndustryFitCollector | None = None,
+    collect_rank: RankFitCollector | None = None,
 ) -> Scores:
     """Return uncalibrated logits or rank scores in original row order. Missing coverage stays NaN."""
     check()
@@ -175,7 +177,7 @@ def FitStudyScores(
         with threadpool_limits(limits=1, user_api="blas"):
             scores = _scores(
                 profile, strategy, algorithm, fitting, early, prediction, check, kronos, collect_coefficients,
-                collect_industry,
+                collect_industry, collect_rank,
             )
     except (StudyAlgorithmUnavailableError, InterruptedError, TimeoutError):
         raise
@@ -269,6 +271,7 @@ def _scores(
     fitting: StudyMatrix, early: StudyMatrix, prediction: StudyMatrix, check: Check, kronos: FrozenKronosMini | None,
     collect: _Collector | None,
     collect_industry: IndustryFitCollector | None,
+    collect_rank: RankFitCollector | None,
 ) -> Scores:
     if profile == "v1" and algorithm != "logistic_experts":
         return _logistic(algorithm, fitting, prediction.features, prediction.dates, check, collect)
@@ -292,7 +295,7 @@ def _scores(
         return output
     if profile == "v3" and algorithm != "rankglu":
         from trader.training.infra.research.study_trees import RankScores
-        return RankScores(strategy, algorithm, fitting, early, prediction.features, check)
+        return RankScores(strategy, algorithm, fitting, early, prediction.features, check, collect_rank)
     if profile == "v2" and algorithm not in {"lightgbm", "lightgbm_recent", "catboost"}:
         from trader.training.infra.research.study_trees import TomorrowTreeScores
         return TomorrowTreeScores(algorithm, fitting, early, prediction, check)

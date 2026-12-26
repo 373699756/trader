@@ -423,6 +423,8 @@ class UnifiedFreezeIndex:
                 return UnifiedFreezeSealResult(False, "preview_only")
             existing = self._seals.get(strategy)
             if existing is not None:
+                if existing.source != "current":
+                    return UnifiedFreezeSealResult(False, "no_eligible_freeze")
                 if existing.boundary_at == boundary_at:
                     return UnifiedFreezeSealResult(
                         True,
@@ -438,6 +440,7 @@ class UnifiedFreezeIndex:
                 isinstance(current, ScoredFreeze)
                 and current.trade_date == boundary_at.date()
                 and current.observed_at <= boundary_at
+                and (current.model_use is None or current.model_use.generated_at <= boundary_at)
             ):
                 return self._seal(current, boundary_at, "current")
             return UnifiedFreezeSealResult(False, "no_eligible_freeze")

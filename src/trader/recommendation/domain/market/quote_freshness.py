@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 if TYPE_CHECKING:
+    from trader.recommendation.domain.market.models import MarketQuote
     from trader.recommendation.domain.publication.preview import PreviewContext
 
 
@@ -29,6 +30,23 @@ class QuoteSessionTimes:
 
 
 DEFAULT_QUOTE_SESSION_TIMES = QuoteSessionTimes(570, 690, 780, 900)
+
+
+def IsProvisionalClose(quote: MarketQuote, observed_at: datetime) -> bool:
+    """The first two provider clock ticks can still contain pre-auction prices.
+
+    Only a freshly received row can end this guard. Waiting with the same
+    cached row must never promote it to a closing observation.
+    """
+    observed = observed_at.astimezone(_SHANGHAI)
+    close = _at_minute(observed, 900)
+    return (
+        observed >= close
+        and not quote.is_suspended
+        and quote.price is not None
+        and 0 <= (quote.source_time - close).total_seconds() < 2
+        and (quote.received_time - close).total_seconds() < 30
+    )
 
 
 def QuoteSnapshotTime(
@@ -80,4 +98,10 @@ def _at_minute(observed: datetime, minute: int) -> datetime:
     return observed.replace(hour=minute // 60, minute=minute % 60, second=0, microsecond=0)
 
 
-__all__ = ["QuoteFreshnessAgeSeconds", "QuoteSnapshotTime", "QuoteSessionTimes", "DEFAULT_QUOTE_SESSION_TIMES"]
+__all__ = [
+    "DEFAULT_QUOTE_SESSION_TIMES",
+    "IsProvisionalClose",
+    "QuoteFreshnessAgeSeconds",
+    "QuoteSessionTimes",
+    "QuoteSnapshotTime",
+]

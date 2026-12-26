@@ -158,7 +158,9 @@ class ScoredFreezeCoordinator:
             observation.output_version = seal.freeze.version if seal.freeze is not None else None
         if not seal.accepted or seal.freeze is None:
             return FreezeOperationResult(seal.reason)
-        record = CommittedFreezeRecord(seal.freeze, max(close, freeze.observed_at), "close_fallback")
+        # The seal uses a stable input boundary across attempts. A successful
+        # fallback records the time of this attempt, after the list was built.
+        record = CommittedFreezeRecord(seal.freeze, now, "close_fallback")
         return self._commit(record)
 
     def restore(self, trade_date: date) -> FreezeOperationResult:
@@ -207,7 +209,9 @@ class ScoredFreezeCoordinator:
                 "no_eligible_freeze",
             ),
             (
-                freeze.observed_at > now or not official_close_version.startswith("official-close:")
+                freeze.observed_at > now
+                or (freeze.model_use is not None and freeze.model_use.generated_at > now)
+                or not official_close_version.startswith("official-close:")
                 or (
                     close_key is not None and versions.get(close_key) != official_close_version
                 ),

@@ -14,11 +14,10 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.training.infra.d25.v2.probability import FitD25LightGBM
 from trader.training.infra.fitting_settings import LightGBMFittingParameters
 from trader.training.infra.logistic_fitting import FitBinaryLogistic
-from trader.training.infra.ranking import DailyBinaryRankRows, FitDailyBinaryRanker
 from trader.training.infra.research.study_algorithms import (
     MARKET_HALF_LIVES, RECENT_HALF_LIFE,
     Check, DailyGroups, Features, IndustryFitCollector, Scores, StudyAlgorithmUnavailableError, StudyIndustryGroups,
-    StudyMatrix, TomorrowAuxiliaryTargets,
+    RankFitCollector, StudyMatrix, TomorrowAuxiliaryTargets,
 )
 from trader.training.infra.sample_index import TrainingSampleMatrix
 
@@ -273,19 +272,8 @@ def _head_objective(scores: Scores, data: lgb.Dataset) -> tuple[Scores, Scores]:
 @_tree_operation
 def RankScores(
     strategy: Strategy, algorithm: str, fitting: StudyMatrix, early: StudyMatrix, prediction: Features, check: Check,
+    collect: RankFitCollector | None = None,
 ) -> Scores:
-    def cancel_requested() -> bool:
-        check()
-        return False
-
-    def rank_rows(part: StudyMatrix) -> DailyBinaryRankRows:
-        return DailyBinaryRankRows(part.features, part.labels, DailyGroups(part.dates))
-
-    if algorithm == "lambdarank":
-        model = FitDailyBinaryRanker(
-            rank_rows(fitting), rank_rows(early), _TREE, compute_threads=1, cancel_requested=cancel_requested,
-        )
-        return _predict(model, prediction, check)
     graded = algorithm == "lambdarank_graded"
     pairs = algorithm == "lambdarank_pairs"
 
@@ -296,6 +284,10 @@ def RankScores(
         return lgb.Dataset(part.features, label=labels, group=np.asarray(groups, dtype=np.int32), weight=weights)
 
     level = {"lambdarank_6": 6, "lambdarank_20": 20}.get(algorithm, 10)
+    history: dict[str, dict[str, list[float]]] = {}
+    callbacks = [lambda _environment: check(), lgb.early_stopping(_TREE.early_stopping_rounds, verbose=False)]
+    if collect is not None:
+        callbacks.append(lgb.record_evaluation(history))
     model = lgb.train(
         {
             **_parameters(), "objective": _head_objective if pairs else "lambdarank",
@@ -303,6 +295,11 @@ def RankScores(
             "lambdarank_truncation_level": level, "lambdarank_norm": False,
         },
         dataset(fitting), num_boost_round=_TREE.boosting_rounds, valid_sets=[dataset(early)],
-        callbacks=[lambda _environment: check(), lgb.early_stopping(20, verbose=False)],
+        valid_names=["early"], callbacks=callbacks,
     )
+    if collect is not None:
+        curve = tuple(float(value) for value in history["early"]["ndcg@6"])
+        if not 1 <= model.best_iteration <= len(curve) or not np.isfinite(curve).all():
+            raise StudyAlgorithmUnavailableError("study_rank_curve_invalid")
+        collect(model.best_iteration, curve)
     return _predict(model, prediction, check)

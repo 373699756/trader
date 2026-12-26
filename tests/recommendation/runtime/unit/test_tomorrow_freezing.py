@@ -26,10 +26,12 @@ from trader.recommendation.application.pipeline.freeze_publish.read_only_queries
 
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
 
-
+from trader.recommendation.domain.publication.model_use import ModelUse
 from trader.recommendation.domain.publication.models import Strategy
 
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
+from trader.training.domain.model_quality import ModelQuality
+from trader.training.domain.probability_calibration import ProbabilityCalibration
 
 from tests.helpers.recommendation.runtime.tomorrow_freezing import (
     PROJECT_ROOT,
@@ -155,6 +157,7 @@ def test_close_fallback_admission_and_recovered_formal_reads(
     assert result.status == "frozen"
     assert result.record is not None
     assert result.record.commit_kind == "close_fallback"
+    assert result.record.committed_at == clock.now()
     assert dict(result.record.freeze.input_versions)["official_close"] == "official-close:20260811"
     AssertFormalCurrentAndHistory(index, records, clock, result.record)
 
@@ -169,6 +172,71 @@ def test_close_fallback_admission_and_recovered_formal_reads(
     assert duplicate.status == "already_frozen"
     assert duplicate.record == result.record
     AssertFormalCurrentAndHistory(restored, records, clock, result.record)
+
+
+def test_late_generation_requires_fallback_and_failed_write_retries_with_actual_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    close = TomorrowFreezeTime(15, 0)
+    clock = TomorrowFreezeClock(close)
+    records = SQLiteFreezeRecords(tmp_path / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
+    records.initialize()
+    index = UnifiedFreezeIndex()
+    coordinator = BuildFreezeCoordinator(index, records, clock)
+    quality = ModelQuality(
+        TomorrowFreezeTime(9, 0),
+        close.date(),
+        close.date(),
+        ProbabilityCalibration("fitted", 1.0, 0.0, 1.0, 200, 40, 0.2, False),
+        close.date(),
+        close.date(),
+        200,
+        0.14,
+        0.16,
+        True,
+    )
+    model = ModelUse(
+        "a" * 64,
+        quality,
+        TomorrowFreezeTime(15, 1),
+        TomorrowFreezeTime(9, 30),
+        close,
+        (),
+    )
+    current = replace(
+        BuildScoredFreeze(), observed_at=close, input_versions=(("score_model", model.model_hash),), model_use=model,
+    )
+    PublishFreeze(index, current)
+    assert coordinator.freeze_scheduled().status == "no_eligible_freeze"
+    assert coordinator.freeze_close_fallback(
+        current, recovery_path="current", official_close_version="official-close:fixture",
+    ).status == "invalid_official_close"
+    assert not index.is_sealed(Strategy.TOMORROW, close.date())
+
+    def unavailable(_record: object) -> None:
+        raise OSError("controlled_write_failure")
+
+    clock.value = model.generated_at
+    with monkeypatch.context() as patch:
+        patch.setattr(records, "commit", unavailable)
+        assert coordinator.freeze_close_fallback(
+            current, recovery_path="current", official_close_version="official-close:fixture",
+        ).status == "persistence_failed"
+    clock.value = TomorrowFreezeTime(15, 2)
+    assert coordinator.freeze_scheduled().status == "no_eligible_freeze"
+    result = coordinator.freeze_close_fallback(
+        current, recovery_path="current", official_close_version="official-close:fixture",
+    )
+    assert result.status == "frozen" and result.record is not None
+    assert result.record.freeze.observed_at == close
+    assert result.record.freeze.model_use == model
+    assert result.record.committed_at == clock.now()
+    assert result.record.commit_kind == "close_fallback"
+    clock.value = TomorrowFreezeTime(15, 3)
+    duplicate = coordinator.freeze_close_fallback(
+        current, recovery_path="current", official_close_version="official-close:fixture",
+    )
+    assert duplicate.status == "already_frozen" and duplicate.record == result.record
 
 
 def test_weight_configuration_hash_participates_in_freeze_runtime_identity(tmp_path: Path) -> None:

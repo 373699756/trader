@@ -9,6 +9,9 @@ from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Literal, TypeAlias
 
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
+
 if TYPE_CHECKING:
     from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
     from trader.training.application.daily_study import DailyStudyReport
@@ -163,10 +166,16 @@ class SelectionCommand:
 class CompanyReplayCommand:
     evidence_dir: Path
     audit_dates: tuple[date, ...] = ()
+    audit_population: tuple[ScoringProfileId, Strategy] | None = None
 
     def __post_init__(self) -> None:
         if len(self.audit_dates) > 366 or tuple(sorted(set(self.audit_dates))) != self.audit_dates:
             raise ValueError("company replay audit requires up to 366 strictly ascending dates")
+        if self.audit_population is not None and (
+            len(self.audit_dates) != 1 or self.audit_population[0] not in SCORING_PROFILE_IDS
+            or self.audit_population[1] not in (Strategy.TOMORROW, Strategy.D25)
+        ):
+            raise ValueError("population details require one date, one profile and one scored strategy")
 
 
 ResearchEvidenceCommand = (

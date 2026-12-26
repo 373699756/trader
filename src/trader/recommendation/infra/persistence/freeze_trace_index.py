@@ -97,6 +97,7 @@ from trader.training.application.research_audit import (
     HasValidResearchAuditFields,
     MatchesResearchAuditParent,
     ResearchCandidateAudit,
+    ResearchDecisionAudit,
     ResearchFreezeCandidateAudit,
     ResearchFreezeSetAudit,
     ResearchPopulationAudit,
@@ -705,6 +706,25 @@ def _population_audit(raw: dict[str, object]) -> ResearchPopulationAudit:
         filter_reasons=tuple(_strings(raw.get("filter_reasons"), "filter_reasons")),
         disposition=_text(raw, "disposition"),
         requested_for_refresh=_boolean(raw, "requested_for_refresh"),
+        decision=_decision_audit(_object(raw["decision"], "decision")) if "decision" in raw else None,
+    )
+
+
+def _decision_audit(raw: dict[str, object]) -> ResearchDecisionAudit:
+    if set(raw) != {
+        "received_at", "price", "amount", "local_score", "ranking_score", "target_probability",
+        "execution_gate", "skip_reason",
+    }:
+        raise ValueError("invalid research decision fields")
+    return ResearchDecisionAudit(
+        received_at=datetime.fromisoformat(_text(raw, "received_at")),
+        price=_optional_number(raw["price"]),
+        amount=_optional_number(raw["amount"]),
+        local_score=_optional_number(raw["local_score"]),
+        ranking_score=_optional_number(raw["ranking_score"]),
+        target_probability=_optional_number(raw["target_probability"]),
+        execution_gate=_optional_text(raw["execution_gate"]),
+        skip_reason=_optional_text(raw["skip_reason"]),
     )
 
 

@@ -112,6 +112,14 @@ class _SequenceWriter:
         self._tails[code] = base, stop
 
 
+def RankReturn(value: float) -> float:
+    """Round toward minus infinity. Every grade edge is exactly representable in float32."""
+    rounded = np.float32(value)
+    if float(rounded) > value:
+        return float(np.nextafter(rounded, np.float32(-np.inf)))
+    return float(rounded)
+
+
 def _matrix(size: int, candidate: StudyCandidate, sequences: StudySequenceWindows | None) -> StudyMatrix:
     width = candidate.width - (SEQUENCE_WIDTH if sequences is not None else 0)
     return StudyMatrix(
@@ -310,10 +318,12 @@ class StudyFitRunner:
         self, source: StudyHistory, budget: TrainingMemoryBudget, *,
         monotonic: Callable[[], float], cpu_time: Callable[[], float],
         fit: StudyFitterPort = FitStudyScores, kronos: LocalKronosMini | None = None,
+        evaluate_before_filters: bool = False,
     ) -> None:
         self._source = source
         self._budget = budget
         self._fit = fit
+        self._evaluate_before_filters = evaluate_before_filters
         self._kronos = kronos
         self._monotonic, self._cpu_time = monotonic, cpu_time
 
@@ -498,6 +508,7 @@ class StudyFitRunner:
                 population = BuildStudyPopulation(
                     day, candidate, source.calendar[max(0, index - 61):index], check, local_weights=weights,
                     include_local=blind, sequence_cache=sequences, rank_cache=ranks,
+                    before_filters=blind and self._evaluate_before_filters,
                 )
                 if market is not None:
                     market.remember(expected, population)
@@ -532,7 +543,7 @@ class StudyFitRunner:
                         data.labels[cursor] = int(hit)
                         realized = row.realized(candidate.target.strategy)
                         if realized is not None:
-                            data.returns_pct[cursor] = realized
+                            data.returns_pct[cursor] = RankReturn(realized) if candidate.profile == "v3" else realized
                     elif not keep_unlabelled:
                         continue
                     if writer is None:

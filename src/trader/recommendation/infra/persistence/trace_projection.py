@@ -13,8 +13,7 @@ from trader.training.application.research_audit import (
     ResearchCandidateAudit,
     ResearchFreezeCandidateAudit,
     ResearchFreezeSetAudit,
-    ResearchPopulationAudit,
-    ResearchRiskFactAudit,
+    ProjectResearchPopulationRow,
 )
 
 
@@ -79,44 +78,12 @@ def _audit_dict(audit: CommittedResearchAudit | None) -> dict[str, object] | Non
             if audit.input_observed_at is not None
             else None,
             "point_in_time_population": tuple(
-                _population_audit_dict(item) for item in audit.point_in_time_population
+                ProjectResearchPopulationRow(item) for item in audit.point_in_time_population
             ),
             "point_in_time_population_hash": audit.point_in_time_population_hash,
         }
     )
     return payload
-
-
-def _population_audit_dict(item: ResearchPopulationAudit) -> dict[str, object]:
-    return {
-        "code": item.code,
-        "board": item.board,
-        "industry": item.industry,
-        "feature_observed_at": item.feature_observed_at.isoformat(),
-        "quote_source_time": item.quote_source_time.isoformat(),
-        "quote_source": item.quote_source,
-        "data_version": item.data_version,
-        "is_st": item.is_st,
-        "listing_date": item.listing_date.isoformat() if item.listing_date is not None else None,
-        "is_relisted_first_session": item.is_relisted_first_session,
-        "is_delisting_period_first_session": item.is_delisting_period_first_session,
-        "has_delisting_name": item.has_delisting_name,
-        "structured_risk_values": item.structured_risk_values,
-        "external_risk_facts": tuple(_risk_fact_audit_dict(fact) for fact in item.external_risk_facts),
-        "filter_reasons": item.filter_reasons,
-        "disposition": item.disposition,
-        "requested_for_refresh": item.requested_for_refresh,
-    }
-
-
-def _risk_fact_audit_dict(item: ResearchRiskFactAudit) -> dict[str, object]:
-    return {
-        "risk_code": item.risk_code,
-        "source": item.source,
-        "observed_at": item.observed_at.isoformat(),
-        "confidence": item.confidence,
-        "veto": item.veto,
-    }
 
 
 def _candidate_audit_dict(item: ResearchCandidateAudit) -> dict[str, object]:
