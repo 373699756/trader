@@ -105,6 +105,11 @@ def test_window_seats_keep_replacements_and_do_not_substitute_the_common_order_f
     result = json.loads(json.dumps(report, allow_nan=False))
     day, = result["daily"]
     assert day["incoming"] == ["688003"] and day["outgoing"] == ["600000"]
+    incoming, outgoing = day["seat_changes"]
+    assert (incoming["code"], incoming["control_stage"], incoming["candidate_rank"]) == ("688003", "lower_rank", 6)
+    assert (outgoing["code"], outgoing["candidate_stage"], outgoing["candidate_rank"]) == (
+        "600000", "model_unavailable", None,
+    )
     assert day["seats"][-1]["hit"] is True and day["seats"][-1]["return_pct"] == 6.0
     assert day["common_candidate"] == day["common_control"] and day["common_rows"] == 6
     assert day["full_population_gap"] == "prediction_incomplete"
@@ -112,6 +117,72 @@ def test_window_seats_keep_replacements_and_do_not_substitute_the_common_order_f
     shared = result["common_coverage"]
     assert shared["control"]["costs"] == shared["candidate"]["costs"]
     assert shared["candidate"]["costs"][0]["mean_selected_net_excess_pct"] == pytest.approx(0.8 - 6 / 7)
+    attribution = shared["fixed_six_attribution"]
+    assert attribution["hit_rate_delta_pp"]["restrict_control_to_common"] == pytest.approx(100 / 6)
+    for cost in attribution["costs"]:
+        assert cost["net_excess_delta_pct"] == pytest.approx({
+            "restrict_control_to_common": 1, "rerank_common": 0,
+            "restore_candidate_coverage": 0, "candidate_minus_control": 1,
+        })
+
+
+def test_attribution_distinguishes_reranking_cash_pending_and_no_shared_predictions() -> None:
+    run, _ = _runs(pending=False)
+    forecast, = run.forecasts
+    signals = forecast.signals
+    dates = (forecast.trade_date,)
+    splits = (StudySplit((), (), (), dates),)
+    costs = (0.002, 0.005, 0.01)
+
+    def compare(left: StudyForecast, right: StudyForecast) -> dict[str, object]:
+        base, trial = replace(run, forecasts=(left,)), replace(run, forecasts=(right,))
+        metrics = MeasureCandidate(_TRIAL, trial, _BASE, base, splits, dates, costs)
+        report = WindowSeats(_TRIAL, trial, _BASE, base, metrics, costs, lambda: None)
+        return report
+
+    promoted = replace(forecast, signals=(*signals[:-1], replace(signals[-1], probability=0.9)))
+    report = json.loads(json.dumps(compare(forecast, promoted)))
+    changed = report["common_coverage"]["fixed_six_attribution"]
+    assert changed["hit_rate_delta_pp"]["rerank_common"] == pytest.approx(100 / 6)
+    assert [row["net_excess_delta_pct"]["rerank_common"] for row in changed["costs"]] == pytest.approx([1, 1, 1])
+
+    # The extra main-board name competes for the fourth board seat even though the list still has room.
+    extra = replace(signals[3], code="600004")
+    capped = replace(
+        forecast,
+        signals=(*signals, extra),
+        outcomes=(*forecast.outcomes, StudyRealization(extra.code, False, 0)),
+        eligible=(*forecast.eligible, extra.code),
+        model_population=(*forecast.model_population, (extra.code, extra.board, extra.industry)),
+    )
+    promoted_main = replace(capped, signals=(*signals, replace(extra, probability=0.9)))
+    swaps = json.loads(json.dumps(compare(capped, promoted_main)))["daily"][0]["seat_changes"]
+    assert [(row["control_stage"], row["candidate_stage"]) for row in swaps] == [
+        ("board_cap", "selected"), ("selected", "board_cap"),
+    ]
+
+    # Two slots versus one. The extra stock alone incurs costs, the five empty slots contribute zero.
+    left = replace(forecast, signals=signals[:1])
+    right = replace(forecast, signals=(signals[0], signals[-1]))
+    cash = json.loads(json.dumps(compare(left, right)))["common_coverage"]["fixed_six_attribution"]
+    assert cash["common_days"] == cash["settled_days"] == cash["priced_excess_days"] == 1
+    for row in cash["costs"]:
+        excess = row["net_excess_delta_pct"]
+        assert excess["restrict_control_to_common"] == excess["rerank_common"] == 0
+        assert excess["restore_candidate_coverage"] == pytest.approx((6 - 6 / 7 - row["cost_bps"] / 100) / 6)
+        assert excess["candidate_minus_control"] == excess["restore_candidate_coverage"]
+
+    pending, _ = _runs(pending=True)
+    unknown, = pending.forecasts
+    for base_day, trial_day, common, settled in (
+        (left, replace(right, signals=signals[-1:]), 0, 0),
+        (unknown, replace(unknown, signals=signals[1:]), 1, 0),
+        (unknown, unknown, 1, 1),
+    ):
+        result = json.loads(json.dumps(compare(base_day, trial_day)))["common_coverage"]["fixed_six_attribution"]
+        assert (result["common_days"], result["settled_days"], result["priced_excess_days"]) == (common, settled, 0)
+        assert (result["hit_rate_delta_pp"] is not None) == bool(settled)
+        assert all(row["net_excess_delta_pct"] is None for row in result["costs"])
 
 
 def test_pre_filter_ranking_is_independent_of_the_admitted_order_and_missing_benchmark() -> None:

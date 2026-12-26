@@ -5,11 +5,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
 from statistics import fmean
+from typing import NamedTuple
 
 from scripts.training.models.d25_market_metrics import MarketPairMetrics
 from scripts.training.models.d25_window_metrics import WindowSeatSummary
-from scripts.training.models.tomorrow_rank_metrics import FullPopulationNdcg
+from scripts.training.models.tomorrow_rank_metrics import FullPopulationNdcg, RankAdmission, SeatChanges
 from trader.training.domain.evaluation.frozen_baseline import BASELINE_SEATS
+from trader.training.domain.evaluation.selection_experiment import SELECTION_COST_BPS
 from trader.training.domain.evaluation.study_metrics import CandidateMetrics
 from trader.training.domain.evaluation.study_run import StudyRun
 from trader.training.domain.evaluation.study_schedule import StudyCandidate
@@ -47,6 +49,48 @@ def _common_day(
     return EvaluateStudyDay(arm, shared, ranking, previous, costs, None, arm), ranking.selected
 
 
+class _CoveragePath(NamedTuple):
+    control: SelectionDay
+    common_control: SelectionDay
+    common_candidate: SelectionDay
+    candidate: SelectionDay
+
+
+def _coverage_attribution(paths: tuple[_CoveragePath, ...]) -> dict[str, object]:
+    """Decompose the same six-slot change along a fixed path, keeping the original market benchmark."""
+    common = tuple(path for path in paths if path.candidate.common_rows)
+    settled = tuple(path for path in common if all(not arm.selected.pending for arm in path))
+    priced = tuple(path for path in settled if all(arm.net_excess_pct for arm in path))
+
+    def increments(
+        rows: tuple[_CoveragePath, ...], value: Callable[[SelectionDay], float],
+    ) -> dict[str, float] | None:
+        if not rows or len(rows) != len(paths):
+            return None
+        original, left, right, trial = (
+            fmean(value(arm) for arm in column) for column in zip(*rows, strict=True)
+        )
+        return {
+            "restrict_control_to_common": left - original,
+            "rerank_common": right - left,
+            "restore_candidate_coverage": trial - right,
+            "candidate_minus_control": trial - original,
+        }
+
+    return {
+        "days": len(paths), "common_days": len(common),
+        "settled_days": len(settled), "priced_excess_days": len(priced),
+        "hit_rate_delta_pp": increments(settled, lambda arm: arm.selected.hits * 100 / BASELINE_SEATS),
+        "costs": [
+            {
+                "cost_bps": bps, "stress_only": bps == 100,
+                "net_excess_delta_pct": increments(priced, lambda arm: arm.net_excess_pct[index]),
+            }
+            for index, bps in enumerate(SELECTION_COST_BPS)
+        ],
+    }
+
+
 def WindowSeats(
     candidate: StudyCandidate,
     run: StudyRun,
@@ -57,13 +101,12 @@ def WindowSeats(
     check: Callable[[], None],
 ) -> dict[str, object]:
     """Compare daily replacements and rerank the common coverage before releasing each challenger."""
-    if not costs or costs[0] != 0.002:
+    if costs != tuple(bps / 10_000 for bps in SELECTION_COST_BPS):
         raise ValueError("d25_window_primary_cost_changed")
     daily = []
     scores: list[float] = []
     baseline_scores: list[float] = []
-    shared_control: list[SelectionDay] = []
-    shared_trial: list[SelectionDay] = []
+    paths: list[_CoveragePath] = []
     previous_base: frozenset[str] | None = None
     previous_trial: frozenset[str] | None = None
     heads: dict[int, list[tuple[int, float]]] = {1: [], 3: [], BASELINE_SEATS: []}
@@ -115,12 +158,16 @@ def WindowSeats(
                 and (new.selected.hits, old.selected.hits) != (measured.common_hits, measured.common_control_hits)
             ):
                 raise ValueError("d25_window_common_seats_changed")
-            shared_control.append(old)
-            shared_trial.append(new)
+            original_day = EvaluateStudyDay(base, reference, original, None, costs, None, base)
+            paths.append(_CoveragePath(original_day, old, new, measured))
             previous_base, previous_trial = frozenset(old_codes), frozenset(new_codes)
+            # Both arms share the post-filter population, so a changed seat can only exit inside it.
+            retained = tuple(code for code, _, _ in day.model_population)
+            admission = RankAdmission(day.trade_date, retained, day.company_vetoes)
             row.update({
                 "incoming": tuple(code for code in ranking.selected if code not in original.selected),
                 "outgoing": tuple(code for code in original.selected if code not in ranking.selected),
+                "seat_changes": SeatChanges(reference, day, original, ranking, admission),
                 "common_rows": len(common), "common_control": old_codes, "common_candidate": new_codes,
             })
         daily.append(row)
@@ -137,10 +184,12 @@ def WindowSeats(
     }
     if control is not None:
         complete = bool(daily) and len(scores) == len(baseline_scores) == len(daily)
-        left, right = tuple(shared_control), tuple(shared_trial)
+        left = tuple(path.common_control for path in paths)
+        right = tuple(path.common_candidate for path in paths)
         report["common_coverage"] = {
             "control": WindowSeatSummary(left), "candidate": WindowSeatSummary(right),
             "paired": MarketPairMetrics(left, right),
+            "fixed_six_attribution": _coverage_attribution(tuple(paths)),
         }
         report["full_population_net_return_ndcg_at_6"] = {
             "control": fmean(baseline_scores) if complete else None,

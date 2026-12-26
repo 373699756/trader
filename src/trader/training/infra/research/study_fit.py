@@ -125,19 +125,13 @@ class _SequenceWriter:
         self._tails[code] = base, stop
 
 
-def RankReturn(value: float) -> float:
-    """Round toward minus infinity. Every grade edge is exactly representable in float32."""
-    rounded = np.float32(value)
-    if float(rounded) > value:
-        return float(np.nextafter(rounded, np.float32(-np.inf)))
-    return float(rounded)
-
-
 def _matrix(size: int, candidate: StudyCandidate, sequences: StudySequenceWindows | None) -> StudyMatrix:
     width = candidate.width - (SEQUENCE_WIDTH if sequences is not None else 0)
+    # Relative ranks need the original ordering even between two adjacent float32 values.
+    returns = np.full(size, np.nan, dtype=np.float64 if candidate.profile == "v3" else np.float32)
     return StudyMatrix(
         np.empty((size, width), dtype=np.float32), np.full(size, -1, dtype=np.int8),
-        np.full(size, np.nan, dtype=np.float32), np.zeros(size, dtype=np.int32),
+        returns, np.zeros(size, dtype=np.int32),
         np.full(size, -1, dtype=np.int32), np.zeros(size, dtype=np.int8), candidate.factors, sequences,
     )
 
@@ -625,7 +619,7 @@ class StudyFitRunner:
                         data.labels[cursor] = int(hit)
                         realized = row.realized(candidate.target.strategy)
                         if realized is not None:
-                            data.returns_pct[cursor] = RankReturn(realized) if candidate.profile == "v3" else realized
+                            data.returns_pct[cursor] = realized
                     elif not keep_unlabelled:
                         continue
                     if writer is None:

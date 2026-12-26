@@ -1,4 +1,4 @@
-"""Compare binary and graded Tomorrow V3 targets on one fixed daily development fold."""
+"""Compare one registered Tomorrow V3 ranking objective with binary LambdaRank."""
 
 from __future__ import annotations
 
@@ -52,6 +52,8 @@ from trader.training.infra.research.study_history import StudyHistory
 from trader.training.infra.research_settings import LoadResearchPlan
 from trader.training.infra.resource_settings import LoadTrainingResourceSettings
 
+_CHALLENGERS = ("lambdarank_graded", "lambdarank_percentile", "rank_xendcg")
+
 
 class _RankRejected(ValueError):
     """A safe diagnostic reason without paths or stock identifiers."""
@@ -64,7 +66,9 @@ class RankPlan:
     split: StudySplit
 
 
-def BuildRankPlan(calendar: tuple[date, ...], plan: ResearchExecutionPlan) -> RankPlan:
+def BuildRankPlan(
+    calendar: tuple[date, ...], plan: ResearchExecutionPlan, challenger_algorithm: str = _CHALLENGERS[0],
+) -> RankPlan:
     """Reserve the terminal period and require the exact registered 500/20/20/30 fold."""
     first, last = date(2025, 3, 27), date(2025, 5, 13)
     dates = tuple(day for day in calendar if first <= day <= last)
@@ -76,7 +80,9 @@ def BuildRankPlan(calendar: tuple[date, ...], plan: ResearchExecutionPlan) -> Ra
     if plan.settings.tomorrow_embargo_sessions != 5 or plan.settings.terminal_holdout_sessions < 200:
         raise _RankRejected("tomorrow_rank_isolation_changed")
     control = StudyCandidate("v3", target, "lambdarank", 500, ())
-    challenger = replace(control, algorithm="lambdarank_graded", change="algorithm")
+    if challenger_algorithm not in _CHALLENGERS:
+        raise _RankRejected("tomorrow_rank_challenger_invalid")
+    challenger = replace(control, algorithm=challenger_algorithm, change="algorithm")
     splits = RollingStudySplits(control, calendar, dates, 1, plan)
     if not splits or calendar.index(splits[0].fitting[0]) < 1:
         raise _RankRejected("tomorrow_rank_history_insufficient")
@@ -157,7 +163,9 @@ class _RankInput:
 
 
 class _RankFit:
-    def __init__(self, expected: _RankInput | None) -> None:
+    def __init__(self, algorithm: str, implementation: str, expected: _RankInput | None) -> None:
+        self.algorithm = algorithm
+        self.implementation = implementation
         self.expected = expected
         self.observed: _RankInput | None = None
         self.best_iteration = 0
@@ -179,9 +187,12 @@ class _RankFit:
         check: Callable[[], None],
         **kwargs: object,
     ) -> NDArray[np.float64]:
+        check()
+        if RankImplementationIdentity() != self.implementation:
+            raise _RankRejected("tomorrow_rank_implementation_changed")
         if (
             self.observed is not None or profile != "v3" or strategy is not Strategy.TOMORROW
-            or algorithm != ("lambdarank" if self.expected is None else "lambdarank_graded")
+            or algorithm != self.algorithm
             or np.any(prediction.labels != -1) or not np.isnan(prediction.returns_pct).all()
         ):
             raise _RankRejected("tomorrow_rank_blind_fit_invalid")
@@ -214,34 +225,47 @@ def RankImplementationIdentity() -> str:
     TrainingImplementationIdentity.cache_clear()
     scripts = tuple(
         (name, sha256(Path(__file__).with_name(name).read_bytes()).hexdigest())
-        for name in ("tomorrow_rank_study.py", "tomorrow_rank_metrics.py")
+        for name in ("tomorrow_rank_study.py", "tomorrow_rank_metrics.py", "d25_market_metrics.py")
     )
     return CanonicalResearchHash((TrainingImplementationIdentity(), scripts))
 
 
-def _run(config: Path, runtime: RuntimeSettings, deadline: float, stream: BinaryIO) -> dict[str, object]:
+def _run(
+    config: Path,
+    runtime: RuntimeSettings,
+    deadline: float,
+    stream: BinaryIO,
+    challenger: str = _CHALLENGERS[0],
+) -> dict[str, object]:
     def check() -> None:
         if time.monotonic() >= deadline:
             raise TimeoutError("tomorrow_rank_timeout")
 
+    implementation = RankImplementationIdentity()
+    # Resolve the fitting module before opening the long history scan.
+    try:
+        from trader.training.infra.research.study_trees import RankScores
+    except (ImportError, OSError) as exc:
+        raise _RankRejected("tomorrow_rank_tree_import_failed") from exc
+    if not callable(RankScores):
+        raise _RankRejected("tomorrow_rank_tree_import_failed")
     plan = LoadResearchPlan(config.parent, runtime.strategy_config_path)
     memory = LoadTrainingResourceSettings(runtime.project_root, runtime.disk_medium or "unknown").memory
     capacity = min(3 * 1024**3, FittingMemoryCapacity(memory))
     RequireHistoryRepackIdle(runtime.data_paths.history)
     source = _RankHistory(runtime, deadline)
-    jobs = BuildRankPlan(source.calendar, plan)
+    jobs = BuildRankPlan(source.calendar, plan, challenger)
     split = jobs.split
     size = len(split.evaluation)
     # Both full forecasts plus the admitted views and their membership evidence.
     required = StudyWorkspaceBytes(source.universe_size, size, jobs.control) + source.universe_size * size * 1080
     if required > capacity:
         raise _RankRejected("tomorrow_rank_memory_insufficient")
-    implementation = RankImplementationIdentity()
     versions = {name: version(name) for name in ("numpy", "lightgbm")}
     first, = source.days(split.fitting[:1], lookback=0)
     company = first.qualification.company_hash
     identity = CanonicalResearchHash((
-        jobs, plan.content_hash, implementation, source.snapshot_hash, company, tuple(versions.items()),
+        jobs, _CHALLENGERS, plan.content_hash, implementation, source.snapshot_hash, company, tuple(versions.items()),
         "comparable_returns_fitting_and_early_only", required, capacity,
     ))
     print(f"registered {identity} required_bytes={required} capacity_bytes={capacity}", file=sys.stderr, flush=True)
@@ -257,7 +281,7 @@ def _run(config: Path, runtime: RuntimeSettings, deadline: float, stream: Binary
         source.observations.clear()
         source.calibration.clear()
         source.admissions.clear()
-        fit = _RankFit(inputs[0] if inputs else None)
+        fit = _RankFit(arm.algorithm, implementation, inputs[0] if inputs else None)
         runner = StudyFitRunner(
             source, TrainingMemoryBudget(capacity), monotonic=time.monotonic, cpu_time=time.process_time, fit=fit,
             evaluate_before_filters=True,
@@ -265,6 +289,8 @@ def _run(config: Path, runtime: RuntimeSettings, deadline: float, stream: Binary
         print(arm.identifier, file=sys.stderr, flush=True)
         run = runner.run(arm, (split,), required, check)
         source.check_publication()
+        if RankImplementationIdentity() != implementation:
+            raise _RankRejected("tomorrow_rank_implementation_changed")
         if run.unavailable:
             raise StudyAlgorithmUnavailableError(run.unavailable)
         rows = fit.observed
@@ -301,6 +327,7 @@ def _run(config: Path, runtime: RuntimeSettings, deadline: float, stream: Binary
     comparison = RankComparison(
         (jobs.control, jobs.challenger), (runs[0], runs[1]), split, source.calendar, costs,
         tuple(source.admissions), write_day,
+        identity=identity, check=check, challengers=_CHALLENGERS,
     )
     check()
     source.check_publication()
@@ -332,6 +359,7 @@ def Main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--signals-file", type=Path, required=True)
+    parser.add_argument("--challenger", choices=_CHALLENGERS, default=_CHALLENGERS[0])
     args = parser.parse_args()
     try:
         runtime = LoadRuntimeSettings(args.config)
@@ -341,7 +369,13 @@ def Main() -> int:
         RequireIndependentOutput(path, runtime.project_root)
         RequireIndependentOutput(path, runtime.data_paths.root)
         with path.open("xb") as stream, ReadOnlyTrainingSource(runtime.data_paths.history), threadpool_limits(limits=1):
-            report = _run(args.config, runtime, time.monotonic() + 10_800, stream)
+            report = _run(
+                args.config,
+                runtime,
+                time.monotonic() + 10_800,
+                stream,
+                args.challenger,
+            )
     except (ValueError, RuntimeError, OSError, ImportError, MemoryError, sqlite3.Error) as exc:
         reason = type(exc).__name__
         if isinstance(exc, (_RankRejected, StudyAlgorithmUnavailableError)) or str(exc) in {

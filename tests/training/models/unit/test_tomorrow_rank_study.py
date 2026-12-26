@@ -26,7 +26,7 @@ from trader.training.domain.evaluation.study_inputs import StudyDay, StudySecuri
 from trader.training.domain.evaluation.study_run import CalibrationReceipt, StudyRun
 from trader.training.domain.evaluation.study_schedule import StudySplit
 from trader.training.domain.evaluation.study_selection import StudyForecast, StudyRealization, StudySignal
-from trader.training.infra.research.study_fit import RankReturn
+from trader.training.infra.research import study_fit
 from trader.training.infra.research.study_history import StudyHistory
 from trader.training.infra.research.study_trees import Relevance
 from trader.training.infra.research_settings import LoadResearchPlan
@@ -40,8 +40,10 @@ _CALENDAR = tuple(date(2025, 3, 27) + timedelta(days=i) for i in range(-570, 29)
 @pytest.mark.parametrize("edge,grade", [(-5.0, 1), (0.0, 2), (3.0, 3), (5.0, 4), (8.0, 5)])
 def test_rank_matrix_keeps_the_original_side_of_each_edge(edge: float, grade: int) -> None:
     values = [nextafter(edge, -inf), edge, nextafter(edge, inf), 4.999999772727283, 5.0000001]
-    stored = np.array([RankReturn(value) for value in values], dtype=np.float32)
-    assert Relevance(Strategy.TOMORROW, stored).tolist() == [grade - 1, grade, grade, 3, 4]
+    returns = study_fit._matrix(len(values), _jobs().control, None).returns_pct
+    returns[:] = values
+    assert returns.tolist() == values
+    assert Relevance(Strategy.TOMORROW, returns).tolist() == [grade - 1, grade, grade, 3, 4]
 
 
 def _jobs() -> study.RankPlan:
@@ -56,9 +58,11 @@ def test_same_windows_and_terminal_isolation() -> None:
     assert len(jobs.split.evaluation) == 30
     with pytest.raises(ValueError, match="outside_development_period"):
         study.BuildRankPlan(_CALENDAR[:-1], LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json"))
+    with pytest.raises(ValueError, match="challenger_invalid"):
+        study.BuildRankPlan(_CALENDAR, LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json"), "lambdarank")
 
 
-def test_public_entry_protects_the_signals_and_binds_both_script_sources(
+def test_public_entry_protects_the_signals_and_binds_script_sources(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
     action = ["training", "models", "tomorrow-rank-study"]
@@ -79,11 +83,15 @@ def test_public_entry_protects_the_signals_and_binds_both_script_sources(
     monkeypatch.setattr(study, "__file__", str(primary))
     primary.write_bytes(b"one")
     metrics.write_bytes(b"two")
+    costs = tmp_path / "d25_market_metrics.py"
+    costs.write_bytes(b"three")
     first = study.RankImplementationIdentity()
-    metrics.write_bytes(b"three")
+    metrics.write_bytes(b"four")
     second = study.RankImplementationIdentity()
-    primary.write_bytes(b"four")
-    assert len({first, second, study.RankImplementationIdentity()}) == 3
+    primary.write_bytes(b"five")
+    third = study.RankImplementationIdentity()
+    costs.write_bytes(b"six")
+    assert len({first, second, third, study.RankImplementationIdentity()}) == 4
 
 
 def test_research_receipts_recheck_the_training_sources(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -127,6 +135,7 @@ def test_full_ranking_includes_heat_reject_and_does_not_invent_incomplete_return
             (StudyRun((original,), (receipt,)), StudyRun((replace(original, signals=challenger),), (receipt,))),
             StudySplit((), (), (), (day,)), (day,), (0.002, 0.005, 0.01),
             (RankAdmission(day, codes[:-1], ()),), record,
+            identity="b" * 64, check=lambda: None, challengers=(jobs.challenger.algorithm,),
         )
 
     actual = json.loads(json.dumps(compare(forecast), allow_nan=False))
@@ -145,7 +154,7 @@ def test_full_ranking_includes_heat_reject_and_does_not_invent_incomplete_return
     assert compare(missing)["full_population_net_return_ndcg_at_6"] is None
 
 
-def test_synthetic_pair_records_both_early_curves_and_the_pre_filter_signals(monkeypatch: pytest.MonkeyPatch) -> None:
+def _synthetic_history(monkeypatch: pytest.MonkeyPatch) -> None:
     def init(source: StudyHistory, *args: object, **kwargs: object) -> None:
         source.calendar = _CALENDAR
         source.universe_size = 8
@@ -170,10 +179,39 @@ def test_synthetic_pair_records_both_early_curves_and_the_pre_filter_signals(mon
     monkeypatch.setattr(StudyHistory, "days", days)
     monkeypatch.setattr(StudyHistory, "check_publication", Mock())
     monkeypatch.setattr(study, "RequireHistoryRepackIdle", Mock())
+
+
+def test_source_change_stops_before_fitting_or_writing_signals(monkeypatch: pytest.MonkeyPatch) -> None:
+    _synthetic_history(monkeypatch)
+    fit = Mock()
+    monkeypatch.setattr(study, "RankImplementationIdentity", Mock(side_effect=("a" * 64, "b" * 64)))
+    monkeypatch.setattr(study, "FitStudyScores", fit)
     output = BytesIO()
-    summary = json.loads(json.dumps(study._run(_CONFIG / "runtime.json", RuntimeSettingsFixture(), inf, output)))
-    assert summary["inputs"]["lambdarank"] == summary["inputs"]["lambdarank_graded"]
-    for arm in ("lambdarank", "lambdarank_graded"):
+    with pytest.raises(ValueError, match="tomorrow_rank_implementation_changed"):
+        study._run(_CONFIG / "runtime.json", RuntimeSettingsFixture(), inf, output)
+    fit.assert_not_called()
+    assert not output.getvalue()
+
+
+@pytest.mark.parametrize("challenger", ("lambdarank_graded", "lambdarank_percentile", "rank_xendcg"))
+def test_synthetic_pair_records_both_early_curves_and_the_pre_filter_signals(
+    monkeypatch: pytest.MonkeyPatch, challenger: str,
+) -> None:
+    _synthetic_history(monkeypatch)
+    output = BytesIO()
+    summary = json.loads(json.dumps(study._run(
+        _CONFIG / "runtime.json",
+        RuntimeSettingsFixture(),
+        inf,
+        output,
+        challenger,
+    ), allow_nan=False))
+    assert summary["inputs"]["lambdarank"] == summary["inputs"][challenger]
+    inference = summary["comparison"]["fixed_six_inference"]
+    assert len(inference["registered_challengers"]) == 3
+    assert len(inference["not_evaluated_in_this_run"]) == 2
+    assert challenger not in inference["not_evaluated_in_this_run"]
+    for arm in ("lambdarank", challenger):
         early = summary["early_stopping"][arm]
         assert 1 <= early["best_iteration"] <= len(early["early_ndcg_at_6"]) <= 200
     assert summary["signal_evidence"] == {"sha256": sha256(output.getvalue()).hexdigest(), "lines": 60}

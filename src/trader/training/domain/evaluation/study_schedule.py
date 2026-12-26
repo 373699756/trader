@@ -186,7 +186,7 @@ def StudyWorkspaceBytes(
     days = candidate.window + 20 + candidate.calibration_days + evaluation_days
     width = candidate.width
     # Float32 predictors plus labels, date, industry, regime, response and model-dependent copies.
-    row_bytes = width * 4 + 14
+    row_bytes = width * 4 + (18 if candidate.profile == "v3" else 14)
     scratch = 384 * 1024**2 if candidate.profile == "v5" else 192 * 1024**2
     retained = rolling + scratch + universe * evaluation_days * 720
     if candidate.profile == "v5":

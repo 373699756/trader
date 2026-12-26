@@ -80,7 +80,7 @@ class StudyMatrix:
 
     features: Features
     labels: NDArray[np.int8]
-    returns_pct: NDArray[np.float32]
+    returns_pct: NDArray[np.float32] | NDArray[np.float64]
     dates: NDArray[np.int32]
     industries: NDArray[np.int32]
     regimes: NDArray[np.int8]
@@ -96,8 +96,10 @@ class StudyMatrix:
         if self.sequences is not None and self.sequences.offsets.shape != shape:
             raise StudyAlgorithmUnavailableError("study_sequence_layout_invalid")
         # Inspect only metadata here. The prediction outcomes are never model inputs.
+        if self.returns_pct.shape != shape or self.returns_pct.dtype not in (np.float32, np.float64):
+            raise StudyAlgorithmUnavailableError("study_column_invalid")
         for column, dtype in (
-            (self.labels, np.int8), (self.returns_pct, np.float32), (self.dates, np.int32),
+            (self.labels, np.int8), (self.dates, np.int32),
             (self.industries, np.int32), (self.regimes, np.int8),
         ):
             if column.shape != shape or column.dtype != dtype:
@@ -140,7 +142,7 @@ def StudyAlgorithms(profile: ScoringProfileId, strategy: Strategy) -> tuple[str,
         )
     if profile == "v3":
         return ("lambdarank", "lambdarank_6", "lambdarank_20", "lambdarank_graded", "rankglu") + (
-            ("lambdarank_pairs",) if tomorrow else ()
+            ("lambdarank_pairs", "lambdarank_percentile", "rank_xendcg") if tomorrow else ()
         )
     if profile == "v5":
         return ("tcn", "tcn_multiscale", "tcn_attention", "tcn_regime", "kronos_mini") + (

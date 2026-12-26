@@ -137,7 +137,16 @@ def test_single_scan_aligns_targets_and_forecasts_without_training_models(
         source, TrainingMemoryBudget(16 * 1024**2), monotonic=lambda: 0.0, cpu_time=lambda: 0.0,
         fit=scores, observe_population=evidence.capture, evaluate_before_filters=True,
     )
-    result = json.loads(json.dumps(runner.compare(trials, evidence, _COSTS, 8 * 1024**2, lambda: None), allow_nan=False))
+    reports = runner.compare(
+        trials,
+        evidence,
+        _COSTS,
+        8 * 1024**2,
+        lambda: None,
+        identity="synthetic",
+        implementation=study._implementation(),
+    )
+    result = json.loads(json.dumps(reports, allow_nan=False))
     read.assert_called_once_with(21 if batch == "v1-v2" else 61)
     assert calls == (["v2", "v1"] if batch == "v1-v2" else ["v5", "v5"])
     assert evidence.admissions[0].vetoes == ("688007",)

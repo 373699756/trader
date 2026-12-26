@@ -356,6 +356,32 @@ def test_daily_rank_variants_keep_time_groups_and_raw_scores(
     assert rows.label.tolist() == ([1, 5, 3, 4] if algorithm == "lambdarank_graded" else [0, 1, 0, 1])
 
 
+@pytest.mark.parametrize("algorithm", ("lambdarank_percentile", "rank_xendcg"))
+def test_rank_objectives_keep_ties_local_and_the_future_blind(algorithm: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert algorithm not in StudyAlgorithms("v3", Strategy.D25)
+    model = Mock()
+    model.predict.return_value = [0, 1, 2, 3]
+    train = Mock(return_value=model)
+    monkeypatch.setattr(study_trees.lgb, "train", train)
+    fitting = replace(_matrix(0), returns_pct=np.array([5.0, 5.000000001, -1.0, -1.0]))
+    FitStudyScores("v3", Strategy.TOMORROW, algorithm, fitting, _matrix(7), _matrix(14, blind=True), check=_check)
+    params, rows = train.call_args.args
+    early, = train.call_args.kwargs["valid_sets"]
+    assert params["ndcg_eval_at"] == [6]
+    assert rows.group.tolist() == early.group.tolist() == [2, 2]
+    if algorithm == "rank_xendcg":
+        assert params["objective"] == "rank_xendcg" and params["objective_seed"] == 0
+        assert "lambdarank_truncation_level" not in params
+        assert rows.label.tolist() == early.label.tolist() == [0, 1, 0, 1]
+    else:
+        assert params["objective"] == "lambdarank"
+        assert rows.label.tolist() == [0, 5, 1, 1]
+        assert early.label.tolist() == [0, 5, 0, 5]
+        missing = replace(fitting, returns_pct=np.array([np.nan, 5, -1, -1]))
+        with pytest.raises(StudyAlgorithmUnavailableError, match="study_grade_returns_missing"):
+            FitStudyScores("v3", Strategy.TOMORROW, algorithm, missing, _matrix(7), _matrix(14, blind=True), check=_check)
+
+
 def test_ranking_labels_and_pairs_respect_day_boundaries() -> None:
     assert DailyGroups(np.array([2, 2, 3, 5, 5, 5], dtype=np.int32)) == (2, 1, 3)
     gains = np.array([-5.1, -5, 0, 0.5, 1, 3, 5, 8], dtype=np.float32)

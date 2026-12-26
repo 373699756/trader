@@ -1,12 +1,60 @@
-"""Paired D25 daily diagnostics with separate denominators for hits, prices and benchmark excess."""
+"""Daily study diagnostics with separate denominators for hits, prices and benchmark excess."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from math import fsum
 from statistics import fmean
 
 from trader.training.domain.evaluation.frozen_baseline import BASELINE_SEATS
-from trader.training.domain.evaluation.selection_experiment import SELECTION_COST_BPS
+from trader.training.domain.evaluation.selection_experiment import MaximumExcessDrawdown, SELECTION_COST_BPS
 from trader.training.domain.evaluation.study_selection import SelectionDay
+
+
+@dataclass(frozen=True, slots=True)
+class WindowCost:
+    cost_bps: int
+    stress_only: bool
+    mean_six_slot_net_pct: float | None
+    mean_selected_net_pct: float | None
+    mean_six_slot_net_excess_pct: float | None
+    mean_selected_net_excess_pct: float | None
+    max_cumulative_excess_drawdown_pct: float | None
+
+
+def WindowCostSummary(days: tuple[SelectionDay, ...], index: int) -> WindowCost:
+    """Charge only occupied seats. Missing benchmarks invalidate excess, never known absolute returns."""
+    if not 0 <= index < len(SELECTION_COST_BPS) or any(
+        (day.mean_return_pct is None) != (day.priced == 0)
+        or not 0 <= day.priced <= day.selected.count <= BASELINE_SEATS
+        or day.net_excess_pct and (day.benchmark_pct is None or len(day.net_excess_pct) != len(SELECTION_COST_BPS))
+        for day in days
+    ):
+        raise ValueError("study_window_cost_evidence_invalid")
+    bps = SELECTION_COST_BPS[index]
+    slots = len(days) * BASELINE_SEATS
+    selected = sum(day.selected.count for day in days)
+    net = excess = drawdown = None
+    if days and all(day.priced == day.selected.count and not day.selected.pending for day in days):
+        net = fsum(
+            (day.mean_return_pct - bps / 100) * day.selected.count
+            for day in days if day.mean_return_pct is not None
+        )
+        # Daily excess already includes costs and the six-slot denominator.
+        # Empty days need neither a price nor a benchmark.
+        if all(not day.selected.count or day.net_excess_pct for day in days):
+            daily = tuple(day.net_excess_pct[index] if day.selected.count else 0.0 for day in days)
+            excess = fsum(daily) * BASELINE_SEATS
+            drawdown = MaximumExcessDrawdown(daily)
+    return WindowCost(
+        cost_bps=bps,
+        stress_only=bps == 100,
+        mean_six_slot_net_pct=net / slots if net is not None else None,
+        mean_selected_net_pct=net / selected if net is not None and selected else None,
+        mean_six_slot_net_excess_pct=excess / slots if excess is not None else None,
+        mean_selected_net_excess_pct=excess / selected if excess is not None and selected else None,
+        max_cumulative_excess_drawdown_pct=drawdown,
+    )
 
 
 def _summary(pairs: tuple[tuple[SelectionDay, SelectionDay], ...]) -> dict[str, object]:

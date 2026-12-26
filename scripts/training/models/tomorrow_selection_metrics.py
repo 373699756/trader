@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from datetime import date
 from math import isfinite
@@ -10,6 +11,7 @@ from statistics import fmean
 from scripts.training.models.d25_market_metrics import MarketPairMetrics
 from scripts.training.models.tomorrow_rank_metrics import (
     AdmitStudyDay,
+    FixedSeatInference,
     FullPopulationNdcg,
     ObserveSeats,
     RankAdmission,
@@ -163,6 +165,8 @@ def SelectionComparison(
     downside: tuple[tuple[float, ...], ...] | None = None,
     *,
     admissions: tuple[RankAdmission, ...],
+    identity: str,
+    check: Callable[[], None],
     admitted_local: tuple[AdmittedLocal, ...] | None = None,
 ) -> dict[str, object]:
     """Keep the original target probabilities, including when only the selection order changes."""
@@ -202,6 +206,7 @@ def SelectionComparison(
     previous: list[frozenset[str] | None] = [None, None]
     replacements = incoming_seats = 0
     for index, (original, proposed) in enumerate(zip(runs[0].forecasts, runs[1].forecasts, strict=True)):
+        check()
         if (
             original.eligible != proposed.eligible or original.outcomes != proposed.outcomes
             or original.regime not in swaps or original.regime != proposed.regime
@@ -330,6 +335,15 @@ def SelectionComparison(
             **asdict(MeasureProbabilityErrors(tuple(downside_observations))),
         } if downside is not None else None,
         "paired": MarketPairMetrics(tuple(measures[0]), tuple(measures[1])),
+        "fixed_six_inference": FixedSeatInference(
+            tuple(measures[0]),
+            tuple(measures[1]),
+            calendar,
+            identity=identity,
+            challenger=candidate.identifier,
+            challengers=(candidate.identifier,),
+            check=check,
+        ),
         "cost_bps": SELECTION_COST_BPS,
         "ranking_population": "daily_eligible_before_heat_and_veto", "ranking_cost_bp": SELECTION_COST_BPS[0],
         "full_population_net_return_ndcg_at_6": means,

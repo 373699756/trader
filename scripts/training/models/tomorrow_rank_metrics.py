@@ -11,12 +11,14 @@ import json
 from math import fsum, isfinite
 from statistics import fmean
 
+from scripts.training.models.d25_market_metrics import WindowCostSummary
 from trader.recommendation.domain.market.models import Board
+from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.evaluation.baseline import ReturnNdcgAtSix
 from trader.training.domain.evaluation.frozen_baseline import BASELINE_SEATS
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
-from trader.training.domain.evaluation.selection_experiment import MaximumExcessDrawdown, SELECTION_COST_BPS
-from trader.training.domain.evaluation.study_inference import MINIMUM_REGIME_DAYS
+from trader.training.domain.evaluation.selection_experiment import SELECTION_COST_BPS
+from trader.training.domain.evaluation.study_inference import EvaluateStudyFamily, MINIMUM_REGIME_DAYS
 from trader.training.domain.evaluation.study_metrics import MeasureCandidate
 from trader.training.domain.evaluation.study_run import StudyRun
 from trader.training.domain.evaluation.study_schedule import StudyCandidate, StudySplit
@@ -29,6 +31,7 @@ from trader.training.domain.evaluation.study_selection import (
     StudyRanking,
     StudySignal,
 )
+from trader.training.entrypoints.study_inference_projection import ProjectStudyInference
 
 _BOARDS = (Board.MAIN, Board.CHINEXT, Board.STAR)
 
@@ -233,16 +236,20 @@ def SeatDiagnostics(days: tuple[SeatDay, ...], calendar: tuple[date, ...]) -> di
         longest = max(streak, longest)
         previous = position
     turnover = tuple(row.metrics.turnover for row in days if row.metrics.turnover is not None)
+    measures = tuple(row.metrics for row in days)
+    priced = tuple(day for day in measures if day.net_excess_pct)
+    invested = sum(day.selected.count for day in priced)
     costs = []
-    for i, bps in enumerate(SELECTION_COST_BPS):
-        values = tuple(row.metrics.net_excess_pct[i] for row in days if row.metrics.net_excess_pct)
-        invested = sum(row.metrics.selected.count for row in days if row.metrics.net_excess_pct)
-        complete = bool(days) and len(values) == len(days)
+    for i in range(len(SELECTION_COST_BPS)):
+        summary = WindowCostSummary(measures, i)
         costs.append({
-            "cost_bps": bps, "priced_excess_days": len(values), "priced_excess_seats": invested,
-            "fixed_mean_excess_pct": fmean(values) if complete else None,
-            "selected_mean_excess_pct": fsum(values) * BASELINE_SEATS / invested if complete and invested else None,
-            "fixed_max_drawdown_pct": MaximumExcessDrawdown(values) if complete else None,
+            "cost_bps": summary.cost_bps, "stress_only": summary.stress_only,
+            "priced_excess_days": len(priced), "priced_excess_seats": invested,
+            "fixed_mean_net_pct": summary.mean_six_slot_net_pct,
+            "selected_mean_net_pct": summary.mean_selected_net_pct,
+            "fixed_mean_excess_pct": summary.mean_six_slot_net_excess_pct,
+            "selected_mean_excess_pct": summary.mean_selected_net_excess_pct,
+            "fixed_max_drawdown_pct": summary.max_cumulative_excess_drawdown_pct,
         })
     regimes = {
         str(regime): tuple(row for row in days if row.metrics.regime == regime) for regime in (-1, 0, 1)
@@ -253,6 +260,41 @@ def SeatDiagnostics(days: tuple[SeatDay, ...], calendar: tuple[date, ...]) -> di
         "turnover_pairs": len(turnover), "mean_turnover": fmean(turnover) if turnover else None,
         "costs": costs, "regimes": {key: SeatSummary(group) for key, group in regimes.items()},
         "regime_sample_sufficient": all(len(group) >= MINIMUM_REGIME_DAYS for group in regimes.values()),
+    }
+
+
+def FixedSeatInference(
+    control: tuple[SelectionDay, ...],
+    candidate: tuple[SelectionDay, ...],
+    calendar: tuple[date, ...],
+    *,
+    identity: str,
+    challenger: str,
+    challengers: tuple[str, ...],
+    check: Callable[[], None],
+) -> dict[str, object]:
+    """Use all six slots and keep unrun alternatives in the registered testing family."""
+    if (
+        not identity or challenger not in challengers or len(challengers) > 3 or not all(challengers)
+        or len(set(challengers)) != len(challengers) or not control or len(control) != len(candidate)
+    ):
+        raise ValueError("tomorrow_inference_family_invalid")
+    positions = {day: index for index, day in enumerate(calendar)}
+    if any(
+        a.trade_date != b.trade_date or a.trade_date not in positions
+        for a, b in zip(control, candidate, strict=True)
+    ):
+        raise ValueError("tomorrow_inference_dates_invalid")
+    # Resampling across a calendar gap would turn disjoint observations into adjacent sessions.
+    if any(positions[b.trade_date] != positions[a.trade_date] + 1 for a, b in zip(control, control[1:])):
+        return {"unavailable": "nonconsecutive_sessions", "terminal_eligible": False}
+    trials = tuple((name, candidate if name == challenger else ()) for name in challengers)
+    family = EvaluateStudyFamily(identity, Strategy.TOMORROW, control, trials, check=check)
+    result = family[challengers.index(challenger)]
+    return {
+        **ProjectStudyInference(result),
+        "registered_challengers": challengers,
+        "not_evaluated_in_this_run": tuple(name for name in challengers if name != challenger),
     }
 
 
@@ -345,9 +387,15 @@ def RankComparison(
     costs: tuple[float, ...],
     admissions: tuple[RankAdmission, ...],
     write_day: Callable[[bytes], None],
+    *,
+    identity: str,
+    check: Callable[[], None],
+    challengers: tuple[str, ...],
 ) -> dict[str, object]:
     """Compare a fixed population. Missing prices never enter the head-return denominator."""
     names = tuple(arm.algorithm for arm in arms)
+    if names[0] in challengers or names[1] not in challengers:
+        raise ValueError("tomorrow_inference_family_invalid")
     if costs != tuple(bps / 10_000 for bps in SELECTION_COST_BPS):
         raise ValueError("tomorrow_rank_primary_cost_changed")
     complete_scores: dict[str, list[float]] = {name: [] for name in names}
@@ -455,6 +503,15 @@ def RankComparison(
     return {
         "order": names, "arms": report, "daily": daily, "replacement_days": changed, "incoming_seats": swaps,
         "paired": {str(size): _paired_head(pairs, size) for size, pairs in heads.items()},
+        "fixed_six_inference": FixedSeatInference(
+            measured[0].days,
+            measured[1].days,
+            calendar,
+            identity=identity,
+            challenger=names[1],
+            challengers=challengers,
+            check=check,
+        ),
         "seat_diagnostics": {name: SeatDiagnostics(tuple(rows), calendar) for name, rows in seats_by_arm.items()},
         "full_population_net_return_ndcg_at_6": means,
         "full_population_improved": means[1] > means[0] if means else None,
@@ -465,6 +522,7 @@ def RankComparison(
 __all__ = [
     "AdmitStudyDay",
     "BoundaryTies",
+    "FixedSeatInference",
     "FullPopulationNdcg",
     "ObserveSeats",
     "RankAdmission",

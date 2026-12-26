@@ -10,6 +10,7 @@ import lightgbm as lgb
 import numpy as np
 from numpy.typing import NDArray
 
+from trader.recommendation.domain.market.factors import AverageRankPercentiles
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.infra.d25.v2.probability import FitD25LightGBM
 from trader.training.infra.fitting_settings import LightGBMFittingParameters
@@ -225,12 +226,27 @@ def TomorrowTreeScores(
     return np.asarray(np.log(bounded) - np.log1p(-bounded), dtype=np.float64)
 
 
-def Relevance(strategy: Strategy, returns_pct: Features) -> NDArray[np.int8]:
+def Relevance(strategy: Strategy, returns_pct: Features | Scores) -> NDArray[np.int8]:
     if not np.isfinite(returns_pct).all():
         raise StudyAlgorithmUnavailableError("study_grade_returns_missing")
     # Each exact band edge belongs to the higher grade. D25 uses its own four-close mean.
     edges = (-5, 0, 3, 5, 8) if strategy is Strategy.TOMORROW else (-5, 0, 0.5, 1, 3)
     return np.searchsorted(edges, returns_pct, side="right").astype(np.int8)
+
+
+def _relative_grades(part: StudyMatrix, groups: tuple[int, ...], check: Check) -> NDArray[np.int8]:
+    """Compare realized returns only within each supervised date, preserving tied ranks."""
+    if not np.isfinite(part.returns_pct).all():
+        raise StudyAlgorithmUnavailableError("study_grade_returns_missing")
+    grades = np.empty_like(part.labels)
+    start = 0
+    for count in groups:
+        check()
+        rows = slice(start, start + count)
+        ranks = AverageRankPercentiles(tuple(float(value) for value in part.returns_pct[rows]))
+        grades[rows] = np.searchsorted((0.50, 0.80, 0.90, 0.95, 0.99), ranks, side="right")
+        start += count
+    return grades
 
 
 def HeadPairs(labels: NDArray[np.int8], scores: Scores) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
@@ -274,25 +290,35 @@ def RankScores(
     strategy: Strategy, algorithm: str, fitting: StudyMatrix, early: StudyMatrix, prediction: Features, check: Check,
     collect: RankFitCollector | None = None,
 ) -> Scores:
-    graded = algorithm == "lambdarank_graded"
+    graded = algorithm in {"lambdarank_graded", "lambdarank_percentile"}
     pairs = algorithm == "lambdarank_pairs"
 
     def dataset(part: StudyMatrix) -> lgb.Dataset:
         groups = DailyGroups(part.dates)
-        labels = Relevance(strategy, part.returns_pct) if graded else part.labels
+        labels = part.labels
+        if algorithm == "lambdarank_percentile":
+            labels = _relative_grades(part, groups, check)
+        elif graded:
+            labels = Relevance(strategy, part.returns_pct)
         weights = None if pairs else np.repeat(len(labels) / (len(groups) * np.asarray(groups)), groups)
         return lgb.Dataset(part.features, label=labels, group=np.asarray(groups, dtype=np.int32), weight=weights)
 
     level = {"lambdarank_6": 6, "lambdarank_20": 20}.get(algorithm, 10)
+    objective: dict[str, object] = (
+        {"objective": "rank_xendcg", "objective_seed": _TREE.seed}
+        if algorithm == "rank_xendcg" else {
+            "objective": _head_objective if pairs else "lambdarank",
+            "lambdarank_truncation_level": level, "lambdarank_norm": False,
+        }
+    )
     history: dict[str, dict[str, list[float]]] = {}
     callbacks = [lambda _environment: check(), lgb.early_stopping(_TREE.early_stopping_rounds, verbose=False)]
     if collect is not None:
         callbacks.append(lgb.record_evaluation(history))
     model = lgb.train(
         {
-            **_parameters(), "objective": _head_objective if pairs else "lambdarank",
+            **_parameters(), **objective,
             "metric": "ndcg", "ndcg_eval_at": [6], "label_gain": [0, 1, 3, 7, 15, 31] if graded else [0, 1],
-            "lambdarank_truncation_level": level, "lambdarank_norm": False,
         },
         dataset(fitting), num_boost_round=_TREE.boosting_rounds, valid_sets=[dataset(early)],
         valid_names=["early"], callbacks=callbacks,

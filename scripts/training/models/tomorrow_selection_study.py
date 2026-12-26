@@ -284,7 +284,7 @@ class SelectionRunner(StudyFitRunner):
 
     def compare(
         self, trials: tuple[Trial, ...], evidence: _Observations, costs: tuple[float, ...],
-        required: int, check: Callable[[], None],
+        required: int, check: Callable[[], None], *, identity: str, implementation: str,
     ) -> dict[str, object]:
         main = trials[0]
         calendar = self._source.calendar
@@ -308,12 +308,16 @@ class SelectionRunner(StudyFitRunner):
             for trial in trials:
                 check()
                 self._source.check_publication()
+                if _implementation() != implementation:
+                    raise StudyAlgorithmUnavailableError("selection_identity_changed")
                 profile, split = trial.control.profile, trial.split
                 print(f"fitting {profile}", file=sys.stderr, flush=True)
                 fold = _local_inputs(inputs, trial, evidence, calendar) if profile == "v1" else inputs
                 receipt, days = self._score_fold(trial.control, split, check, None, fold, trial == main)
                 control = StudyRun(days, (receipt,))
                 self._source.check_publication()
+                if _implementation() != implementation:
+                    raise StudyAlgorithmUnavailableError("selection_identity_changed")
                 downside = None
                 loss_receipt = None
                 admitted_local = None
@@ -359,6 +363,7 @@ class SelectionRunner(StudyFitRunner):
                     "comparison": SelectionComparison(
                         (trial.control, trial.candidate), (control, candidate), split, calendar, costs, downside,
                         admissions=tuple(evidence.admissions), admitted_local=admitted_local,
+                        identity=identity, check=check,
                     ),
                 }
                 del control, candidate, days
@@ -371,6 +376,7 @@ def _run(config: Path, runtime: RuntimeSettings, batch: str, deadline: float) ->
         if time.monotonic() >= deadline:
             raise StudyAlgorithmUnavailableError("selection_timeout")
 
+    implementation = _implementation()
     # Import the selected estimator before reading history, including its optional native dependencies.
     if batch == "v5":
         from trader.training.infra.research.study_networks import NetworkScores
@@ -409,7 +415,6 @@ def _run(config: Path, runtime: RuntimeSettings, batch: str, deadline: float) ->
     if first.qualification.company_issue or not company:
         raise StudyAlgorithmUnavailableError("selection_company_unverified")
     del first
-    implementation = _implementation()
     identity = CanonicalResearchHash((
         trials, plan.content_hash, implementation, source.snapshot_hash, company, versions, required, capacity,
     ))
@@ -420,7 +425,15 @@ def _run(config: Path, runtime: RuntimeSettings, batch: str, deadline: float) ->
         observe_population=evidence.capture, evaluate_before_filters=True,
     )
     costs = tuple(item.round_trip_return for item in plan.cost_scenarios)
-    reports = runner.compare(trials, evidence, costs, required, check)
+    reports = runner.compare(
+        trials,
+        evidence,
+        costs,
+        required,
+        check,
+        identity=identity,
+        implementation=implementation,
+    )
     if evidence.inputs[0].company_hash != company or _implementation() != implementation:
         raise StudyAlgorithmUnavailableError("selection_identity_changed")
     coverage = AggregateHistoryQualification(tuple(evidence.inputs[-len(trials[0].split.evaluation):]))
