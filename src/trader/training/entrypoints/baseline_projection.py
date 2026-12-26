@@ -8,7 +8,7 @@ from trader.training.application.research_baseline import ProfileBaseline, Resea
 from trader.training.domain.evaluation.baseline_training import BaselineModel, BaselineTraining
 from trader.training.domain.evaluation.frozen_baseline import BASELINE_SEATS, BaselineMetrics, DailyPrecision
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
-from trader.training.domain.evaluation.seat_performance import SeatPerformance
+from trader.training.domain.evaluation.seat_performance import SeatPerformance, SeatReturnOrder
 
 
 def _rate(numerator: int, denominator: int) -> float | None:
@@ -127,8 +127,9 @@ def _metrics(metrics: BaselineMetrics, performance: SeatPerformance, strategy: S
             "negative_rate": _rate(metrics.negative_returns, metrics.return_count),
             "loss_at_least_5pct_rate": _rate(metrics.losses_at_least_five_pct, metrics.return_count),
         },
+        "mature_without_probability": mature - metrics.calibration_rows,
         "mature_seat_calibration": {
-            "rows": mature,
+            "rows": metrics.calibration_rows,
             "brier": metrics.seat_calibration.brier,
             "ece": metrics.seat_calibration.ece,
         },
@@ -201,6 +202,21 @@ def _observation(item: ProfileBaseline) -> dict[str, object]:
     }
 
 
+def _return_order(order: SeatReturnOrder) -> dict[str, object]:
+    return {
+        "dates": [day.isoformat() for day in order.dates],
+        "days": len(order.dates),
+        "mean_return_by_rank_pct": order.mean_return_by_rank_pct,
+        "top_three_mean_pct": order.top_three_mean_pct,
+        "bottom_three_mean_pct": order.bottom_three_mean_pct,
+        "top_minus_bottom_pp": order.top_minus_bottom_pp,
+        "first_minus_last_pp": order.first_minus_last_pp,
+        "earlier_higher": order.earlier_higher,
+        "tied": order.tied,
+        "later_higher": order.later_higher,
+    }
+
+
 def _profile(item: ProfileBaseline) -> dict[str, object]:
     model = item.model
     scale = TomorrowScoreScale(item.profile) if item.target.strategy is Strategy.TOMORROW else D25ScoreScale(item.profile)
@@ -216,6 +232,11 @@ def _profile(item: ProfileBaseline) -> dict[str, object]:
         "daily": [_daily(row) for row in item.observed.daily],
         "observed": _metrics(item.observed, item.observed_performance, item.target.strategy),
         "common_settled": _metrics(item.common, item.common_performance, item.target.strategy),
+        "six_seat_order": {
+            "observed": _return_order(item.observed_order),
+            "strategy_common": _return_order(item.strategy_order),
+            "all_common": _return_order(item.common_order),
+        },
         "forward_observation": _observation(item),
         "adoption": {
             "decision": "retain_current",

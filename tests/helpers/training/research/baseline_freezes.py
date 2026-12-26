@@ -89,7 +89,7 @@ def BuildBaselineRecord(
             action=RecommendationAction.EXECUTABLE if rank == 1 else RecommendationAction.OBSERVE,
             quote=replace(seed.quote, code=code, price=100.0, source_time=close),
             local_score=local, final_score=local if profile == "v1" else probability * 100.0 if tomorrow else percentile,
-            tomorrow_probability=probability if tomorrow and profile == "v1" else None,
+            tomorrow_probability=probability if tomorrow else None,
             d25_probability=probability if not tomorrow else None,
         ))
     pipeline = BuildFreezePipeline()

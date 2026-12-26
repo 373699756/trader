@@ -16,6 +16,7 @@ from tests.helpers.training.research.baseline_training import WriteBaselineTrain
 from trader.entrypoints.cli import Main
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets
 from trader.training.application.research_baseline import ExecuteResearchBaseline
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
@@ -117,6 +118,27 @@ def test_joint_report_uses_only_bound_models_and_the_job_wall_clock(evidence, ca
             assert row["ranking_source"] == "local_score"
     text = json.dumps(payload)
     assert "600001" not in text and "record:" not in text and "diagnostics.json" not in text
+
+
+def test_six_seat_order_separates_priced_dates_from_common_settlements(tmp_path, capsys):
+    probabilities = (0.9, 0.8, 0.7, 0.6, 0.5, 0.4)
+    for strategy in (Strategy.TOMORROW, Strategy.D25):
+        for profile in SCORING_PROFILE_IDS:
+            WriteBaselineFreeze(tmp_path, profile, strategy, _DAY, probabilities=probabilities)
+            short = strategy is Strategy.D25 and profile == "v3"
+            WriteBaselineFreeze(tmp_path, profile, strategy, _LATER, probabilities=probabilities[:5] if short else probabilities)
+    assert Main([*_ARGUMENTS, "--evidence-dir", str(tmp_path), "--dates", _DAY.isoformat(), _LATER.isoformat()]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["common_settled_dates"] == [_DAY.isoformat(), _LATER.isoformat()]
+    for row in report["profiles"]:
+        orders = row["six_seat_order"]
+        tomorrow = row["strategy"] == "tomorrow"
+        assert orders["observed"]["days"] == (2 if tomorrow or row["profile"] != "v3" else 1)
+        assert orders["strategy_common"]["days"] == (2 if tomorrow else 1)
+        common = orders["all_common"]
+        assert common["dates"] == [_DAY.isoformat()]
+        assert common["mean_return_by_rank_pct"] == [5.0 if tomorrow else 1.0, *([-5.0] * 5)]
+        assert (common["earlier_higher"], common["tied"], common["later_higher"]) == (5, 10, 0)
 
 
 def test_date_union_keeps_missing_days_pending_seats_and_empty_freezes_distinct(evidence, capsys):

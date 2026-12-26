@@ -28,7 +28,7 @@ BASELINE_SEATS = 6
 
 @dataclass(frozen=True, slots=True)
 class BaselineSeat:
-    probability: float
+    probability: float | None
     outcome: TargetOutcome
     actual_return_pct: float | None
     board: Board | None = None
@@ -40,7 +40,9 @@ class BaselineSeat:
 
     def __post_init__(self) -> None:
         if (
-            type(self.probability) not in (int, float) or not 0 <= self.probability <= 1
+            (self.probability is not None and (
+                type(self.probability) not in (int, float) or not 0 <= self.probability <= 1
+            ))
             or not isinstance(self.outcome, TargetOutcome)
         ):
             raise ValueError("baseline_seat_probability_or_outcome_invalid")
@@ -92,6 +94,10 @@ class BaselineDay:
     def complete(self) -> bool:
         return all(seat.outcome is not TargetOutcome.PENDING for seat in self.seats)
 
+    @property
+    def six_priced(self) -> bool:
+        return len(self.seats) == BASELINE_SEATS and all(seat.actual_return_pct is not None for seat in self.seats)
+
 
 @dataclass(frozen=True, slots=True)
 class BaselineObservation:
@@ -138,6 +144,8 @@ def _observe_day(day: BaselineDay, model: BaselineModel) -> FormalObservationDay
     gaps: list[str] = []
     if pending:
         gaps.append("settlements_pending")
+    if any(seat.probability is None for seat in seats):
+        gaps.append("frozen_probability_missing")
     if len(returns) < len(seats) - pending:
         gaps.append("realized_returns_incomplete")
     if model.strategy is Strategy.D25 and any(
@@ -323,6 +331,7 @@ class BaselineMetrics:
     losses_at_least_five_pct: int
     mean_return_pct: float | None
     worst_return_pct: float | None
+    calibration_rows: int
     seat_calibration: ProbabilityErrors
     pipeline_losses: PipelineLosses
     actions: tuple[ActionOutcomes, ...]
@@ -346,6 +355,9 @@ def MeasureBaseline(
     daily = complete if common_only else sequence
     seats = tuple(seat for day in days for seat in day.seats)
     mature = tuple(seat for seat in seats if seat.outcome is not TargetOutcome.PENDING)
+    calibration = tuple(
+        (seat.probability, float(seat.outcome is TargetOutcome.HIT)) for seat in mature if seat.probability is not None
+    )
     returns = tuple(seat.actual_return_pct for seat in mature if seat.actual_return_pct is not None)
     return BaselineMetrics(
         requested_days=len(daily),
@@ -370,9 +382,8 @@ def MeasureBaseline(
         losses_at_least_five_pct=sum(value <= -5 for value in returns),
         mean_return_pct=fmean(returns) if returns else None,
         worst_return_pct=min(returns, default=None),
-        seat_calibration=MeasureProbabilityErrors(tuple(
-            (seat.probability, float(seat.outcome is TargetOutcome.HIT)) for seat in mature
-        )),
+        calibration_rows=len(calibration),
+        seat_calibration=MeasureProbabilityErrors(calibration),
         pipeline_losses=MeasurePipelineLosses(tuple(day.stage_snapshots for day in days)),
         actions=_actions(seats),
     )

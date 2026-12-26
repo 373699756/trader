@@ -26,9 +26,10 @@ from trader.recommendation.application.pipeline.freeze_publish.freeze_events imp
     FreezeObservation,
     HistoricalFreezeObservation,
 )
+from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, FormalScoredFreeze
-from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
 from trader.recommendation.infra.persistence.freeze_trace_index import (
     ResearchTraceConflictError,
@@ -548,16 +549,59 @@ def test_committed_research_audit_rejects_freezes_outside_passed_population() ->
         replace(audit, passed_candidates=())
 
 
-@pytest.mark.parametrize("case", ["scheduled", "late_commit", "late_input", "different_seat", "missing_trace"])
+@pytest.mark.parametrize(
+    ("case", "seat_gap"),
+    [
+        ("scheduled", None),
+        ("late_commit", None),
+        ("late_input", None),
+        ("different_seat", None),
+        ("missing_trace", None),
+        ("different_score", "research_shadow_seat_mismatch"),
+        ("different_action", "research_shadow_seat_mismatch"),
+        ("different_board", "research_seat_board_mismatch"),
+        ("different_version", "research_seat_quote_mismatch"),
+        ("different_source", "research_seat_quote_mismatch"),
+        ("late_quote_mismatch", "research_seat_quote_mismatch"),
+    ],
+)
 def test_company_audit_binds_formal_seats_to_original_inputs_without_outcomes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], case: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+    seat_gap: str | None,
 ) -> None:
     day = date(2026, 8, 17)
     target = PredictionTarget(Strategy.TOMORROW, 500)
     record = BuildBaselineRecord("v1", target, day, "a" * 64, (0.75,))
     close = record.committed_at
-    received = close + timedelta(seconds=36) if case in {"late_commit", "late_input"} else close
-    local = replace(record.freeze, is_formal=False, observed_at=received, population_count=1, rejected_count=0)
+    late = case in {"late_input", "late_quote_mismatch"}
+    received = close + timedelta(seconds=36) if late or case == "late_commit" else close
+    seat = record.freeze.items[0]
+    assert seat.quote is not None
+    # Match the research fixture except for the single field under test.
+    score = seat.local_score if case == "different_score" else 88.0
+    seat = replace(
+        seat,
+        local_score=score,
+        final_score=score,
+        action=RecommendationAction.OBSERVE if case == "different_action" else seat.action,
+        quote=replace(
+            seat.quote,
+            source="other" if case == "different_source" else seat.quote.source,
+            source_time=received if case == "late_input" else close,
+            data_version=seat.quote.data_version if case == "different_version" else "market-input",
+        ),
+    )
+    local = replace(
+        record.freeze,
+        is_formal=False,
+        observed_at=received,
+        population_count=1,
+        rejected_count=0,
+        items=(seat,),
+    )
     if received != close:
         formal = FormalScoredFreeze(local, input_versions=(("official_close", "official-close:fixture"),))
         record = CommittedFreezeRecord(formal, received, "close_fallback")
@@ -571,7 +615,12 @@ def test_company_audit_binds_formal_seats_to_original_inputs_without_outcomes(
         if case == "different_seat":
             local = replace(local, items=(replace(local.items[0], reason="other"),))
         event = BuildFreezeCommitted(local)
-        audit = _point_in_time_audit(local.version, local.content_hash, received if case == "late_input" else close)
+        audit = _point_in_time_audit(local.version, local.content_hash, received if late else close)
+        if case == "different_board":
+            population = (replace(audit.point_in_time_population[0], board=Board.STAR.value),)
+            audit = replace(
+                audit, point_in_time_population=population, point_in_time_population_hash=PointInTimePopulationHash(population),
+            )
         traces = SQLiteFreezeTraceIndex(paths.research("v1"), sqlite_policy=policy)
         traces.record(FreezeObservation(event, replace(audit, input_version="fixture")))
 
@@ -591,14 +640,24 @@ def test_company_audit_binds_formal_seats_to_original_inputs_without_outcomes(
     first, *missing = report["input_audits"]
     assert len(missing) == 7 and all(row["failure_reasons"] == ["freeze_missing"] for row in missing)
     assert first["seats"] == 1
+    saved = records.load_history(Strategy.TOMORROW, day)
+    assert saved is not None
+    assert first["freeze_hash"] == record.freeze.content_hash
+    assert first["record_hash"] == sha256(saved.record_bytes).hexdigest()
+    assert first["committed_at"] == record.committed_at.isoformat()
+    assert first["model_hash"] == "a" * 64 and first["missing_probabilities"] == 0
+    assert first["model_evidence_gaps"] == ["model_use_missing"]
+    assert "model_use_missing" in report["failure_reasons"]
     if case in {"missing_trace", "different_seat"}:
         assert first["failure_reasons"] == ["research_trace_missing" if case == "missing_trace" else "research_trace_mismatch"]
         assert first["features_after_close"] is None
     else:
-        assert first["population_count"] == 1
-        late = case == "late_input"
+        assert first["population_count"] == 1 and first["rejected_count"] == 0
         assert first["features_after_close"] == first["quotes_after_close"] == int(late)
-        assert first["failure_reasons"] == (["input_time_mismatch", "features_after_close", "quotes_after_close"] if late else [])
+        reasons = ["input_time_mismatch", "features_after_close", "quotes_after_close"] if late else []
+        if seat_gap:
+            reasons.append(seat_gap)
+        assert first["failure_reasons"] == reasons
 
 
 def _audit(freeze_version: str, freeze_hash: str) -> CommittedResearchAudit:

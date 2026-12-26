@@ -34,6 +34,7 @@ from trader.training.domain.evaluation.frozen_baseline import BaselineSeat
 from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.infra.research.baseline_freezes import BaselineFreezeReader, _fixed_seats
+from trader.training.infra.research.company_replay_freezes import InspectCompanyReplayFreeze
 
 DAY = date(2026, 8, 17)
 TOMORROW = PredictionTarget(Strategy.TOMORROW, 500)
@@ -112,6 +113,34 @@ def test_exact_tomorrow_seat_probabilities_survive_baseline_replay(tmp_path: Pat
         replace(freeze, items=(replace(ranked[0], tomorrow_probability=None), ranked[1]))
 
 
+def test_score_only_tomorrow_tie_keeps_frozen_rank_and_missing_probabilities(tmp_path: Path) -> None:
+    record = BuildBaselineRecord("v2", TOMORROW, DAY, "a" * 64, (0.5, 0.5))
+    first, second = record.freeze.items
+    items = (
+        replace(first, code=second.code, quote=second.quote, tomorrow_probability=None),
+        replace(second, code=first.code, quote=first.quote, tomorrow_probability=None),
+    )
+    _commit(tmp_path, "v2", replace(record, freeze=replace(record.freeze, items=items)))
+    reader = BaselineFreezeReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
+    day = reader.read("v2", TOMORROW.strategy, TOMORROW, DAY).day
+    assert day is not None
+    assert [(seat.code, seat.probability) for seat in day.seats] == [(second.code, None), (first.code, None)]
+    assert not _fixed_seats((replace(items[0], final_score=10.0), items[1]), "v2")
+    audit = InspectCompanyReplayFreeze(tmp_path, "v2", TOMORROW, record.committed_at, sqlite_policy=SQLitePolicyFixture())
+    assert audit.missing_probabilities == 2 and "frozen_probability_missing" in audit.model_evidence_gaps
+
+
+@pytest.mark.parametrize("profile", ("v2", "v5"))
+@pytest.mark.parametrize("probabilities", ((0.5, 0.5), (0.2, 0.9)))
+def test_d25_probability_percentiles_must_match_even_on_a_partial_population(
+    tmp_path: Path, profile: ScoringProfileId, probabilities: tuple[float, float],
+) -> None:
+    record = BuildBaselineRecord(profile, D25, DAY, "b" * 64, probabilities)
+    _commit(tmp_path, profile, record)
+    reader = BaselineFreezeReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
+    assert reader.read_freeze(profile, Strategy.D25, D25, DAY) == "freeze_seats_invalid"
+
+
 def test_d25_keeps_each_period_in_order_and_binds_it_to_the_frozen_seat(tmp_path: Path) -> None:
     record = WriteBaselineFreeze(
         tmp_path, "v3", Strategy.D25, DAY, probabilities=(0.5,) * 5, outcomes=(TargetOutcome.PENDING,) * 5,
@@ -173,6 +202,19 @@ def test_vetoes_require_applied_details_or_explicit_reason_and_missing_stages_st
     )
 
 
+@pytest.mark.parametrize(("target", "profile"), ((TOMORROW, "v1"), (D25, "v1"), (D25, "v2"), (D25, "v3"), (D25, "v5")))
+def test_two_decimal_ranking_cannot_use_extra_digits_to_break_a_tie(
+    target: PredictionTarget, profile: ScoringProfileId,
+) -> None:
+    record = BuildBaselineRecord(profile, target, DAY, "a" * 64, (0.8, 0.7))
+    first, second = record.freeze.items
+    seats = (
+        replace(first, code=second.code, quote=second.quote, final_score=80.004, local_score=80.004),
+        replace(second, code=first.code, quote=first.quote, final_score=80.003, local_score=80.003),
+    )
+    assert not _fixed_seats(seats, profile)
+
+
 def test_matching_selection_ranks_cannot_conceal_a_gap_in_historical_seats() -> None:
     record = BuildBaselineRecord("v2", D25, DAY, "a" * 64, (0.8, 0.6, 0.2))
     first, second, third = record.freeze.items
@@ -219,6 +261,28 @@ def test_unsettled_seats_keep_frozen_quality_without_creating_evidence(tmp_path:
     )
     assert not (tmp_path / "research").exists()
 
+    next_day = DAY + timedelta(days=1)
+    late = datetime(2026, 8, 18, 15, 1, tzinfo=SHANGHAI)
+    record = BuildBaselineRecord("v1", TOMORROW, next_day, "c" * 64, (0.4,), replace(quality, trained_at=late))
+    use = record.freeze.model_use
+    assert use is not None
+    freeze = replace(record.freeze, model_use=replace(use, adopted_at=late, quote_as_of=late, generated_at=late))
+    _commit(tmp_path, "v1", replace(record, freeze=freeze))
+    audit = InspectCompanyReplayFreeze(tmp_path, "v1", TOMORROW, record.committed_at, sqlite_policy=SQLitePolicyFixture())
+    assert audit.model_trained_at == audit.model_adopted_at == audit.model_quote_as_of == late
+    assert audit.model_source_cutoff == quality.source_cutoff
+    assert audit.model_evidence_gaps == ("future_training_evidence", "model_adopted_after_close", "model_quote_after_close")
+    assert audit.failure_reasons == ("research_trace_missing",)
+
+    before = late - timedelta(minutes=3)
+    mismatched = replace(
+        use, adopted_at=before, quote_as_of=before, quality=replace(quality, trained_at=before + timedelta(minutes=1)),
+    )
+    other = tmp_path / "out-of-order"
+    _commit(other, "v1", replace(record, freeze=replace(freeze, model_use=mismatched)))
+    audit = InspectCompanyReplayFreeze(other, "v1", TOMORROW, record.committed_at, sqlite_policy=SQLitePolicyFixture())
+    assert audit.model_evidence_gaps == ("model_use_time_mismatch", "model_quote_time_mismatch")
+
 
 @pytest.mark.parametrize("target", (TOMORROW, D25))
 def test_old_v1_decisions_do_not_gain_the_current_seat_rule(tmp_path: Path, target: PredictionTarget) -> None:
@@ -255,13 +319,15 @@ def test_nonformal_target_rejected_at_commit_and_historical_read(tmp_path: Path,
     assert reader.read("v2", Strategy.D25, D25, DAY).reason == "freeze_not_production"
 
 
-@pytest.mark.parametrize("case", ("board", "count", "rank", "selection_rank", "wrong_profile"))
+@pytest.mark.parametrize("case", ("board", "wrong_board", "count", "rank", "selection_rank", "wrong_profile"))
 def test_rejects_inconsistent_freezes_without_reranking(tmp_path: Path, case: str) -> None:
     count = 7 if case == "count" else 6
     record = BuildBaselineRecord("v2", D25, DAY, "a" * 64, (0.5,) * count)
     items = list(record.freeze.items)
     if case == "board":
         items[-1] = replace(items[-1], board=Board.MAIN)
+    elif case == "wrong_board":
+        items[-1] = replace(items[-1], board=Board.CHINEXT)
     elif case == "rank":
         items[0] = replace(items[0], final_score=1.0)
     elif case == "selection_rank":

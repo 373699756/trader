@@ -43,6 +43,7 @@ from trader.training.domain.evaluation.selection_experiment import (
     SELECTION_PORTFOLIO_POLICY,
     SELECTION_RESEARCH_IDENTITY,
     FixedBoardSeats,
+    MaximumExcessDrawdown,
     PassesProductionAction,
     ProductionRankingValue,
     ProductionSelectionEvidence,
@@ -972,19 +973,8 @@ def _ndcg_at_6(ranked: tuple[TerminalHoldoutRow, ...]) -> float | None:
 
 
 def _cost_drawdowns(daily: list[tuple[float, float, float]]) -> tuple[float, float, float]:
-    primary, robust, stress = (_maximum_drawdown(tuple(day[i] for day in daily)) for i in range(3))
+    primary, robust, stress = (MaximumExcessDrawdown(tuple(day[i] for day in daily)) for i in range(3))
     return primary, robust, stress
-
-
-def _maximum_drawdown(values: tuple[float, ...]) -> float:
-    cumulative = 0.0
-    peak = 0.0
-    maximum = 0.0
-    for value in values:
-        cumulative += value
-        peak = max(peak, cumulative)
-        maximum = max(maximum, peak - cumulative)
-    return maximum
 
 
 def _cost_lowers(

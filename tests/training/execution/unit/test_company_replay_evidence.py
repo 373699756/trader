@@ -99,6 +99,11 @@ def test_company_replay_cli_evaluates_native_fixed_action_and_gate_pairs(
     seats = {(item["arm"], item["seat_group"]): item for item in diagnostics["seats"]}
     baseline = seats["baseline", "fixed"]
     assert baseline["seats"] == baseline["known_targets"] == 6
+    assert baseline["selected_return_count"] == 6
+    assert baseline["empty_slots"] == baseline["empty_days"] == baseline["unknown_return_days"] == 0
+    assert baseline["mean_selected_net_excess_returns"] == baseline["mean_six_slot_net_excess_returns"]
+    assert baseline["maximum_drawdowns"] == [0.0, 0.0, 0.0]
+    assert baseline["turnover_pairs"] == 0 and baseline["turnover"] is None
     assert baseline["hits"] == 1
     assert seats["risk", "fixed"]["hits"] == 0
     assert seats["baseline", "executable"]["seats"] == len([
@@ -109,6 +114,8 @@ def test_company_replay_cli_evaluates_native_fixed_action_and_gate_pairs(
     assert effect["comparison"] == "risk_minus_baseline"
     assert effect["paired_days"] == 1
     assert effect["mean_six_slot_net_excess_delta"] == pytest.approx([-0.04 / 6] * 3)
+    assert effect["selected_paired_days"] == 1
+    assert effect["mean_selected_net_excess_delta"] == pytest.approx([-0.04 / 6] * 3)
     gate = diagnostics["risk_gate_effects"][0]
     assert gate["newly_rejected_seats"] == gate["profitable_at_20bp"] == gate["severe_losses"] == 1
     assert gate["reason_counts"] == {"latest_disclosed_report_loss": 1}
@@ -133,11 +140,15 @@ def test_company_replay_refuses_outcomes_before_evidence_or_maturity(
     assert code == 1
     assert payload["status"] == "historical_data_insufficient"
     assert payload["diagnostics"] is None
-    assert payload["failure_reasons"] == [
-        "independent_point_in_time_replay_proof_unavailable"
-        if case == "unproven_real_data"
-        else "mature_replay_evidence_unavailable"
-    ]
+    if case == "unproven_real_data":
+        assert payload["failure_reasons"] == ["freeze_missing", "independent_point_in_time_replay_proof_unavailable"]
+        audit, = payload["input_audits"]
+        assert audit["trade_date"] == _SIGNAL.date().isoformat()
+        assert audit["profile"] == payload["profile"] and audit["strategy"] == payload["strategy"]
+        assert audit["failure_reasons"] == ["freeze_missing"]
+    else:
+        assert payload["failure_reasons"] == ["mature_replay_evidence_unavailable"]
+        assert payload["input_audits"] == []
 
 
 def test_company_replay_reports_partial_outcomes_without_imputing_paired_returns(
@@ -150,8 +161,14 @@ def test_company_replay_reports_partial_outcomes_without_imputing_paired_returns
     diagnostics = payload["diagnostics"]
     baseline = diagnostics["seats"][0]
     assert baseline["seats"] == 6 and baseline["known_targets"] == 5
+    assert baseline["selected_return_count"] == 0 and baseline["unknown_return_days"] == 1
+    assert baseline["empty_slots"] == baseline["empty_days"] == 0
     assert baseline["mean_six_slot_net_excess_returns"] is None
+    assert baseline["mean_selected_net_excess_returns"] is None
+    assert baseline["maximum_drawdowns"] is None
     assert diagnostics["paired_effects"][0]["paired_days"] == 0
+    assert diagnostics["paired_effects"][0]["selected_paired_days"] == 0
+    assert diagnostics["paired_effects"][0]["mean_selected_net_excess_delta"] is None
     assert diagnostics["risk_gate_effects"][0]["known_risk_outcomes"] == 0
 
 

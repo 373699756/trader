@@ -8,7 +8,7 @@ import pytest
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.training.domain.evaluation.frozen_baseline import BaselineDay, BaselineSeat
-from trader.training.domain.evaluation.seat_performance import BoardPerformance, MeasureSeatPerformance
+from trader.training.domain.evaluation.seat_performance import BoardPerformance, MeasureSeatPerformance, MeasureSeatReturnOrder
 
 _DATES = tuple(date(2026, 1, day) for day in (9, 12, 13, 14, 15, 16))
 
@@ -19,6 +19,26 @@ def _day(index: int, *seats: BaselineSeat) -> BaselineDay:
         day, "a" * 64, f"freeze-{index}", seats, None, None, None,
         datetime.combine(day, time(15), tzinfo=ZoneInfo("Asia/Shanghai")), "b" * 64,
     )
+
+
+def test_order_preserves_frozen_ranks_and_compares_only_complete_sixes_on_the_same_day() -> None:
+    falling = tuple(BaselineSeat(None, TargetOutcome.MISS, value) for value in (4, 3, 2, 1, 0, -1))
+    rising = tuple(BaselineSeat(0.4, TargetOutcome.MISS, value) for value in (-3, -3, -2, -1, 0, 1))
+    days = (
+        _day(0, *falling), _day(1, *rising), _day(2), _day(3, *falling[:5]),
+        _day(4, *falling[:5], BaselineSeat(0.5, TargetOutcome.PENDING, None)),
+        _day(5, *falling[:5], BaselineSeat(0.5, TargetOutcome.MISS, None)),
+    )
+    result = MeasureSeatReturnOrder(days, frozenset(_DATES))
+    assert result.dates == _DATES[:2]
+    assert result.mean_return_by_rank_pct == (0.5, 0, 0, 0, 0, 0)
+    assert result.top_three_mean_pct == result.top_minus_bottom_pp == pytest.approx(1 / 6)
+    assert result.bottom_three_mean_pct == 0 and result.first_minus_last_pp == 0.5
+    assert (result.earlier_higher, result.tied, result.later_higher) == (15, 1, 14)
+    empty = MeasureSeatReturnOrder(days, frozenset(_DATES[2:]))
+    assert empty.dates == empty.mean_return_by_rank_pct == ()
+    assert empty.top_minus_bottom_pp is empty.first_minus_last_pp is None
+    assert empty.earlier_higher == empty.tied == empty.later_higher == 0
 
 
 def test_board_returns_exclude_pending_and_confirmed_suspension_with_no_price() -> None:

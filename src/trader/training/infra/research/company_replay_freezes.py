@@ -2,13 +2,14 @@
 
 from dataclasses import replace
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 import sqlite3
 
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.application.pipeline.freeze_publish.freeze_events import (
-    HistoricalFreezeCommitted, HistoricalFreezeObservation, ProjectCommittedFreezeItem,
+    HistoricalFreezeCommitted, ProjectCommittedFreezeItem,
 )
 from trader.recommendation.application.ports.freeze_records import FreezeRecordUnavailableError
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
@@ -16,7 +17,7 @@ from trader.recommendation.domain.scoring.profile_identity import ScoringProfile
 from trader.recommendation.infra.persistence.freeze_trace_index import ResearchTraceConflictError, SQLiteFreezeTraceIndex
 from trader.training.application.company_replay import CompanyReplayInputAudit
 from trader.training.application.research_audit import (
-    HasCompleteResearchEvidence, HistoricalResearchAudit, MatchesResearchAuditParent,
+    HasCompleteResearchEvidence, HistoricalResearchAudit, MatchesResearchAuditParent, ResearchPopulationAudit,
 )
 from trader.training.infra.research.baseline_freezes import BaselineFreezeReader, CheckedBaselineFreeze
 
@@ -34,7 +35,7 @@ def InspectCompanyReplayFreeze(
         return replace(result, failure_reasons=(checked,))
     record = checked.record
     freeze = record.freeze
-    result = replace(result, commit_kind=record.commit_kind, observed_at=freeze.observed_at, seats=len(checked.seats))
+    result = _formal_evidence(result, checked, cutoff)
     traces = SQLiteFreezeTraceIndex(DataPaths(root).research(profile), sqlite_policy=sqlite_policy)
     try:
         observation = traces.get(freeze.version.removesuffix(":formal"), trade_date=day)
@@ -42,7 +43,10 @@ def InspectCompanyReplayFreeze(
             return replace(result, failure_reasons=("research_trace_missing",))
         if not _matches_formal(checked, observation.event):
             return replace(result, failure_reasons=("research_trace_mismatch",))
-        local = _local_audit(observation, traces)
+        audit = observation.research_audit
+        if not isinstance(audit, HistoricalResearchAudit):
+            return replace(result, failure_reasons=("research_population_unavailable",))
+        local = _local_audit(observation.event, audit, traces)
     except InterruptedError:
         raise
     except ResearchTraceConflictError:
@@ -70,10 +74,46 @@ def InspectCompanyReplayFreeze(
         gaps.append("quotes_after_close")
     if any(fact.observed_at > cutoff for item in population for fact in item.external_risk_facts):
         gaps.append("risk_facts_after_close")
+    gaps.extend(_seat_gaps(checked, audit, population))
     return replace(
         result, failure_reasons=tuple(gaps), input_observed_at=local.input_observed_at,
         population_count=len(population), population_hash=local.point_in_time_population_hash,
+        rejected_count=freeze.rejected_count,
         features_after_close=features, quotes_after_close=quotes,
+    )
+
+
+def _formal_evidence(
+    result: CompanyReplayInputAudit, checked: CheckedBaselineFreeze, cutoff: datetime,
+) -> CompanyReplayInputAudit:
+    record = checked.record
+    freeze = record.freeze
+    use = freeze.model_use
+    missing = checked.probabilities.count(None)
+    gaps = ["frozen_probability_missing"] if missing else []
+    if use is None:
+        gaps.append("model_use_missing")
+    else:
+        if use.quality.trained_at > cutoff or use.quality.source_cutoff > cutoff.date():
+            gaps.append("future_training_evidence")
+        if not use.quality.trained_at <= use.adopted_at <= use.generated_at:
+            gaps.append("model_use_time_mismatch")
+        if use.adopted_at > cutoff:
+            gaps.append("model_adopted_after_close")
+        if use.quote_as_of > cutoff:
+            gaps.append("model_quote_after_close")
+        if use.quote_as_of > use.generated_at or any(
+            seat.quote is not None and seat.quote.source_time > use.quote_as_of for seat in checked.seats
+        ):
+            gaps.append("model_quote_time_mismatch")
+    return replace(
+        result, commit_kind=record.commit_kind, observed_at=freeze.observed_at, seats=len(checked.seats),
+        committed_at=record.committed_at, freeze_hash=freeze.content_hash, record_hash=sha256(record.record_bytes).hexdigest(),
+        model_hash=checked.model_identity, missing_probabilities=missing, model_evidence_gaps=tuple(gaps),
+        model_trained_at=use.quality.trained_at if use else None,
+        model_generated_at=use.generated_at if use else None,
+        model_source_cutoff=use.quality.source_cutoff if use else None,
+        model_adopted_at=use.adopted_at if use else None, model_quote_as_of=use.quote_as_of if use else None,
     )
 
 
@@ -101,14 +141,8 @@ def _matches_formal(checked: CheckedBaselineFreeze, event: HistoricalFreezeCommi
 
 
 def _local_audit(
-    observation: HistoricalFreezeObservation, traces: SQLiteFreezeTraceIndex,
+    event: HistoricalFreezeCommitted, audit: HistoricalResearchAudit, traces: SQLiteFreezeTraceIndex,
 ) -> HistoricalResearchAudit | None:
-    event, audit = observation.event, observation.research_audit
-    if not isinstance(audit, HistoricalResearchAudit):
-        return None
-    audited = sorted((item.rank, item.code) for item in audit.research_shadow.candidates if item.selected)
-    if audited != sorted((item.rank, item.code) for item in event.items if item.selected):
-        return None
     if event.stage == "hybrid":
         if event.parent_version is None:
             return None
@@ -119,6 +153,41 @@ def _local_audit(
             return None
         audit = parent.research_audit
     return audit if HasCompleteResearchEvidence(audit) else None
+
+
+def _seat_gaps(
+    checked: CheckedBaselineFreeze, audit: HistoricalResearchAudit, population: tuple[ResearchPopulationAudit, ...],
+) -> list[str]:
+    # A hybrid's actions belong to its own shadow. Only the population comes from its local parent.
+    shadow = sorted((item for item in audit.research_shadow.candidates if item.selected), key=lambda item: item.rank)
+    gaps: list[str] = []
+    if len(shadow) != len(checked.seats) or any(
+        item.code != seat.code
+        or item.rank != seat.rank
+        or item.action != seat.action.value
+        or item.local_score != seat.local_score
+        or item.final_score != seat.final_score
+        or item.components != seat.score_components
+        or item.skip_reason != seat.reason
+        for item, seat in zip(shadow, checked.seats, strict=True)
+    ):
+        gaps.append("research_shadow_seat_mismatch")
+
+    # The recorded evaluations already include directed quotes for the scored candidates.
+    by_code = {item.code: item for item in population}
+    if any(seat.code not in by_code for seat in checked.seats):
+        return [*gaps, "research_population_mismatch"]
+    if any(by_code[seat.code].board != seat.board.value for seat in checked.seats):
+        gaps.append("research_seat_board_mismatch")
+    if any(
+        seat.quote is None
+        or by_code[seat.code].quote_source != seat.quote.source.strip()
+        or by_code[seat.code].quote_source_time != seat.quote.source_time
+        or by_code[seat.code].data_version != seat.quote.data_version
+        for seat in checked.seats
+    ):
+        gaps.append("research_seat_quote_mismatch")
+    return gaps
 
 
 __all__ = ["InspectCompanyReplayFreeze"]

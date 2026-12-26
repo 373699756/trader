@@ -88,6 +88,7 @@ class CompanyReplayEvidenceReader:
         except FileNotFoundError:
             return CompanyReplayReadiness(
                 plan.evidence_kind, plan.profile, plan.target, ("point_in_time_qualification_unavailable",),
+                trade_dates=plan.trade_dates,
             )
         if hashlib.sha256(qualification).hexdigest() != plan.qualification_sha256:
             raise ValueError("company replay qualification digest mismatch")
@@ -101,14 +102,13 @@ class CompanyReplayEvidenceReader:
         reasons = _text_items(receipt, "failure_reasons")
         if parity == bool(reasons):
             raise ValueError("company replay qualification reasons are inconsistent")
-        if plan.evidence_kind == "point_in_time":
-            reasons = (*reasons, "independent_point_in_time_replay_proof_unavailable")
         return CompanyReplayReadiness(
             plan.evidence_kind,
             plan.profile,
             plan.target,
             reasons,
             hashlib.sha256(content).hexdigest(),
+            plan.trade_dates,
         )
 
     def read_mature_days(

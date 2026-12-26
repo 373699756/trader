@@ -680,7 +680,7 @@ def _evaluate_variant(
         _mean(tuple(accumulator.rank_ics)) if accumulator.rank_ics else None,
         _mean(tuple(accumulator.ndcgs)) if accumulator.ndcgs else None,
         sum(item[0] > 0.0 for item in accumulator.daily_returns) / len(accumulator.daily_returns),
-        _maximum_drawdown(tuple(item[0] for item in accumulator.daily_returns)),
+        MaximumExcessDrawdown(tuple(item[0] for item in accumulator.daily_returns)),
         _turnover(accumulator.selection_sets),
         _mean(tuple(accumulator.severe)) if accumulator.severe else None,
         _mean(tuple(accumulator.maes)) if accumulator.maes else None,
@@ -969,7 +969,8 @@ def _mean_costs(values: list[tuple[float, float, float]]) -> tuple[float, float,
     return tuple(_mean(tuple(item[index] for item in values)) for index in range(3))  # type: ignore[return-value]
 
 
-def _maximum_drawdown(values: tuple[float, ...]) -> float:
+def MaximumExcessDrawdown(values: tuple[float, ...]) -> float:
+    """Peak-to-trough loss on cumulative daily net excess, starting at zero."""
     cumulative = 0.0
     peak = 0.0
     maximum = 0.0
@@ -1002,6 +1003,7 @@ __all__ = [
     "SELECTION_MODES",
     "EvaluatePairedSelectionExperiment",
     "FixedBoardSeats",
+    "MaximumExcessDrawdown",
     "PassesProductionAction",
     "ValidateProductionEvidence",
     "InsufficientPairedSelectionExperimentReport",

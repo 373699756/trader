@@ -10,7 +10,7 @@ from trader.infra.serialization.fields import IsSha256Text
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.application.ports.outcomes import OutcomeEvidenceConflictError
-from trader.recommendation.domain.market.models import Board
+from trader.recommendation.domain.market.factors import RoundScore
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.freeze_identity import FreezeItem, VisibleScoredSeats
@@ -26,6 +26,7 @@ from trader.recommendation.domain.scoring.profile_identity import (
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
 from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
 from trader.training.domain.evaluation.frozen_baseline import BASELINE_SEATS, BaselineDay, BaselineObservation, BaselineSeat
+from trader.training.domain.evaluation.research_registration import ValidateDailyModelRanks, ValidateResearchBoard
 
 
 @dataclass(frozen=True)
@@ -33,7 +34,7 @@ class CheckedBaselineFreeze:
     record: HistoricalFreezeRecord
     model_identity: str
     seats: tuple[FreezeItem, ...]
-    probabilities: tuple[float, ...]
+    probabilities: tuple[float | None, ...]
 
 
 class BaselineFreezeReader:
@@ -79,13 +80,27 @@ class BaselineFreezeReader:
         seats = VisibleScoredSeats(freeze)
         if len(seats) != len(freeze.items) or not _fixed_seats(seats, profile):
             return "freeze_seats_invalid"
-        probabilities: list[float] = []
-        for item in seats:
-            probability = _probability(item, profile, strategy)
-            if probability is None:
+        if any(item.model_diagnostics is not None for item in seats):
+            return "freeze_probability_invalid"
+        if strategy is Strategy.D25:
+            probabilities = tuple(item.d25_probability for item in seats)
+            if any(value is None for value in probabilities):
                 return "freeze_probability_invalid"
-            probabilities.append(probability)
-        return CheckedBaselineFreeze(record, identity, seats, tuple(probabilities))
+            if profile in ("v2", "v5"):
+                try:
+                    ValidateDailyModelRanks(
+                        ((trade_date, item.d25_probability, item.final_score) for item in seats),
+                        full_population=False,
+                    )
+                except ValueError:
+                    return "freeze_seats_invalid"
+        else:
+            probabilities = tuple(item.tomorrow_probability for item in seats)
+            if any(item.d25_probability is not None for item in seats) or (
+                profile == "v1" and any(value is None for value in probabilities)
+            ):
+                return "freeze_probability_invalid"
+        return CheckedBaselineFreeze(record, identity, seats, probabilities)
 
     def read(
         self, profile: ScoringProfileId, strategy: Strategy, target: PredictionTarget, trade_date: date,
@@ -152,27 +167,34 @@ def _model_identity(
 
 def _fixed_seats(seats: tuple[FreezeItem, ...], profile: ScoringProfileId) -> bool:
     boards = Counter(item.board for item in seats)
+    try:
+        for item in seats:
+            ValidateResearchBoard(item.code, item.board.value)
+    except ValueError:
+        return False
+    if any(
+        (profile == "v1" or item.d25_probability is not None) and item.final_score != RoundScore(item.final_score)
+        for item in seats
+    ):
+        return False
     probability_order = profile != "v1" and any(item.tomorrow_probability is not None for item in seats)
     if probability_order and any(
         item.tomorrow_probability is None or item.tomorrow_probability * 100.0 != item.final_score for item in seats
     ):
         return False
+    # Old Tomorrow lists can have distinct probabilities with the same stored percentage.
+    # Preserve the original order within such ties. Never reconstruct a probability.
+    score_only = profile != "v1" and all(item.target_probability is None for item in seats)
+    expected = (
+        sorted(seats, key=lambda item: -item.final_score) if score_only
+        else sorted(seats, key=lambda item: item.seat_order(by_probability=probability_order))
+    )
     return (
-        len(seats) <= BASELINE_SEATS and Board.UNSUPPORTED not in boards and all(count <= 4 for count in boards.values())
+        len(seats) <= BASELINE_SEATS and all(count <= 4 for count in boards.values())
         and all(item.selection_rank == item.rank == rank for rank, item in enumerate(seats, start=1))
         and (profile != "v1" or all(item.final_score == item.local_score for item in seats))
-        and seats == tuple(sorted(seats, key=lambda item: item.seat_order(by_probability=probability_order)))
+        and seats == tuple(expected)
     )
-
-
-def _probability(item: FreezeItem, profile: ScoringProfileId, strategy: Strategy) -> float | None:
-    if item.model_diagnostics is not None:
-        return None
-    if strategy is Strategy.D25:
-        return item.d25_probability
-    if profile == "v1" or item.tomorrow_probability is not None:
-        return item.tomorrow_probability
-    return item.final_score / 100.0 if item.d25_probability is None else None
 
 
 def _model_counts(snapshots: tuple[HistoricalStageSnapshot, ...]) -> tuple[int | None, int | None]:

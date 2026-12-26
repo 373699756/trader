@@ -27,6 +27,13 @@ def _day(
     )
 
 
+def test_historical_score_only_seats_count_for_outcomes_but_never_for_calibration() -> None:
+    days = (_day(5, BaselineSeat(None, TargetOutcome.HIT, 6.0), BaselineSeat(0.0, TargetOutcome.MISS, -4.0)),)
+    metrics = MeasureBaseline(days, _calendar(1))
+    assert metrics.hits == 1 and metrics.mean_return_pct == 1.0
+    assert metrics.calibration_rows == 1 and metrics.seat_calibration == ProbabilityErrors(0.0, 0.0)
+
+
 def test_known_empty_slots_and_missing_freezes_have_distinct_hit_bounds() -> None:
     empty = _day(5)
     complete = _day(6, BaselineSeat(1.0, TargetOutcome.HIT, 5.0), BaselineSeat(0.0, TargetOutcome.MISS, -1.0))

@@ -6,9 +6,10 @@ import math
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date
+from itertools import pairwise
 from typing import Literal
 
-from trader.training.domain.evaluation.selection_experiment import SELECTION_COST_BPS
+from trader.training.domain.evaluation.selection_experiment import SELECTION_COST_BPS, MaximumExcessDrawdown
 
 CompanyReplayArm = Literal["baseline", "risk", "financial", "combined"]
 CompanyReplaySeats = Literal["fixed", "executable"]
@@ -109,6 +110,7 @@ class CompanyReplaySeatMetrics:
     arm: CompanyReplayArm
     seat_group: CompanyReplaySeats
     seats: int
+    empty_slots: int
     empty_days: int
     known_targets: int
     hits: int
@@ -119,7 +121,13 @@ class CompanyReplaySeatMetrics:
     known_exits: int
     untradable_exits: int
     known_return_days: int
+    unknown_return_days: int
+    selected_return_count: int
     mean_six_slot_net_excess_returns: CompanyReplayCosts | None
+    mean_selected_net_excess_returns: CompanyReplayCosts | None
+    maximum_drawdowns: CompanyReplayCosts | None
+    turnover_pairs: int
+    turnover: float | None
 
 
 @dataclass(frozen=True)
@@ -128,6 +136,8 @@ class CompanyReplayEffect:
     seat_group: CompanyReplaySeats
     paired_days: int
     mean_six_slot_net_excess_delta: CompanyReplayCosts | None
+    selected_paired_days: int
+    mean_selected_net_excess_delta: CompanyReplayCosts | None
 
 
 @dataclass(frozen=True)
@@ -151,9 +161,9 @@ class CompanyReplayMetrics:
 
 @dataclass(frozen=True)
 class _SeatDay:
-    selected: int
+    codes: frozenset[str]
     outcomes: tuple[CompanyReplayOutcome, ...]
-    net_excess: CompanyReplayCosts | None
+    net_totals: CompanyReplayCosts | None
 
 
 def EvaluateCompanyReplay(days: tuple[CompanyReplayDay, ...]) -> CompanyReplayMetrics:
@@ -165,15 +175,15 @@ def EvaluateCompanyReplay(days: tuple[CompanyReplayDay, ...]) -> CompanyReplayMe
     effects: list[CompanyReplayEffect] = []
     outcomes_by_day = tuple({outcome.code: outcome for outcome in day.outcomes} for day in days)
     for seat_group in _SEAT_GROUPS:
-        nets: list[tuple[CompanyReplayCosts | None, ...]] = []
+        arms: list[tuple[_SeatDay, ...]] = []
         for index, arm in enumerate(COMPANY_REPLAY_ARMS):
             seat_days = tuple(
                 _seat_day(day.selections[index].seats(seat_group), outcomes)
                 for day, outcomes in zip(days, outcomes_by_day, strict=True)
             )
             metrics.append(_seat_metrics(arm, seat_group, seat_days))
-            nets.append(tuple(item.net_excess for item in seat_days))
-        effects.extend(_paired_effects(seat_group, nets))
+            arms.append(seat_days)
+        effects.extend(_paired_effects(seat_group, arms))
     return CompanyReplayMetrics(
         dates,
         tuple(metrics),
@@ -186,28 +196,30 @@ def EvaluateCompanyReplay(days: tuple[CompanyReplayDay, ...]) -> CompanyReplayMe
 
 
 def _seat_day(codes: tuple[str, ...], outcomes: dict[str, CompanyReplayOutcome]) -> _SeatDay:
+    selected = frozenset(codes)
     known = tuple(outcomes[code] for code in codes if code in outcomes)
     if len(known) != len(codes):
-        return _SeatDay(len(codes), known, None)
+        return _SeatDay(selected, known, None)
     pre_cost_returns: list[float] = []
     for outcome in known:
         if outcome.entry_tradable is False:
+            # Keep this seat in the selection count, with no trade and no cost.
             continue
         pre_cost = outcome.pre_cost_return
         if outcome.entry_tradable is None or pre_cost is None or outcome.exit_untradable is None:
-            return _SeatDay(len(codes), known, None)
+            return _SeatDay(selected, known, None)
         # The established exit valuation remains in the outcome even on an untradable exit.
         pre_cost_returns.append(pre_cost)
-    return _SeatDay(len(codes), known, _six_slot_returns(pre_cost_returns))
+    return _SeatDay(selected, known, _net_totals(pre_cost_returns))
 
 
-def _six_slot_returns(pre_cost_returns: list[float]) -> CompanyReplayCosts:
+def _net_totals(pre_cost_returns: list[float]) -> CompanyReplayCosts:
     gross = math.fsum(pre_cost_returns)
     count = len(pre_cost_returns)
     return (
-        (gross - count * SELECTION_COST_BPS[0] / 10_000) / _SEATS,
-        (gross - count * SELECTION_COST_BPS[1] / 10_000) / _SEATS,
-        (gross - count * SELECTION_COST_BPS[2] / 10_000) / _SEATS,
+        gross - count * SELECTION_COST_BPS[0] / 10_000,
+        gross - count * SELECTION_COST_BPS[1] / 10_000,
+        gross - count * SELECTION_COST_BPS[2] / 10_000,
     )
 
 
@@ -215,12 +227,17 @@ def _seat_metrics(
     arm: CompanyReplayArm, seat_group: CompanyReplaySeats, days: tuple[_SeatDay, ...]
 ) -> CompanyReplaySeatMetrics:
     outcomes = tuple(outcome for day in days for outcome in day.outcomes)
-    returns = tuple(day.net_excess for day in days if day.net_excess is not None)
+    returns = tuple(day.net_totals for day in days if day.net_totals is not None)
+    seats = sum(len(day.codes) for day in days)
+    selected_count = sum(len(day.codes) for day in days if day.net_totals is not None)
+    pairs = len(days) - 1
+    entrants = sum(len(current.codes - previous.codes) for previous, current in pairwise(days))
     return CompanyReplaySeatMetrics(
         arm=arm,
         seat_group=seat_group,
-        seats=sum(day.selected for day in days),
-        empty_days=sum(day.selected == 0 for day in days),
+        seats=seats,
+        empty_slots=len(days) * _SEATS - seats,
+        empty_days=sum(not day.codes for day in days),
         known_targets=sum(outcome.hit is not None for outcome in outcomes),
         hits=sum(outcome.hit is True for outcome in outcomes),
         known_risk_outcomes=sum(outcome.severe_loss is not None for outcome in outcomes),
@@ -230,12 +247,25 @@ def _seat_metrics(
         known_exits=sum(outcome.exit_untradable is not None for outcome in outcomes),
         untradable_exits=sum(outcome.exit_untradable is True for outcome in outcomes),
         known_return_days=len(returns),
-        mean_six_slot_net_excess_returns=_mean_costs(returns),
+        unknown_return_days=len(days) - len(returns),
+        selected_return_count=selected_count,
+        mean_six_slot_net_excess_returns=_mean_costs(returns, len(returns) * _SEATS),
+        mean_selected_net_excess_returns=_mean_costs(returns, selected_count),
+        maximum_drawdowns=_maximum_drawdowns(returns) if len(returns) == len(days) else None,
+        turnover_pairs=pairs,
+        turnover=entrants / (pairs * _SEATS) if pairs else None,
     )
 
 
+def _maximum_drawdowns(totals: tuple[CompanyReplayCosts, ...]) -> CompanyReplayCosts:
+    primary, robust, stress = (
+        MaximumExcessDrawdown(tuple(day[i] / _SEATS for day in totals)) for i in range(len(SELECTION_COST_BPS))
+    )
+    return primary, robust, stress
+
+
 def _paired_effects(
-    seat_group: CompanyReplaySeats, nets: list[tuple[CompanyReplayCosts | None, ...]]
+    seat_group: CompanyReplaySeats, arms: list[tuple[_SeatDay, ...]],
 ) -> tuple[CompanyReplayEffect, ...]:
     comparisons: tuple[tuple[CompanyReplayComparison, tuple[float, ...]], ...] = (
         ("risk_minus_baseline", (-1.0, 1.0, 0.0, 0.0)),
@@ -245,31 +275,51 @@ def _paired_effects(
     )
     result: list[CompanyReplayEffect] = []
     for comparison, weights in comparisons:
-        selected = tuple((weight, net) for weight, net in zip(weights, nets, strict=True) if weight)
-        day_deltas: list[CompanyReplayCosts] = []
-        for terms in zip(*(net for _, net in selected), strict=True):
-            present = tuple(term for term in terms if term is not None)
-            if len(present) != len(selected):
-                continue
-            paired = tuple(zip((weight for weight, _ in selected), present, strict=True))
-            day_deltas.append(
-                (
-                    math.fsum(weight * value[0] for weight, value in paired),
-                    math.fsum(weight * value[1] for weight, value in paired),
-                    math.fsum(weight * value[2] for weight, value in paired),
-                )
-            )
-        result.append(CompanyReplayEffect(comparison, seat_group, len(day_deltas), _mean_costs(tuple(day_deltas))))
+        involved = tuple((weight, days) for weight, days in zip(weights, arms, strict=True) if weight)
+        paired = tuple(
+            index for index in range(len(arms[0]))
+            if all(days[index].net_totals is not None for _, days in involved)
+        )
+        # Cash days have a six-slot return but no per-selection observation.
+        nonempty = tuple(index for index in paired if all(days[index].codes for _, days in involved))
+        result.append(CompanyReplayEffect(
+            comparison=comparison,
+            seat_group=seat_group,
+            paired_days=len(paired),
+            mean_six_slot_net_excess_delta=_paired_delta(involved, paired, per_selection=False),
+            selected_paired_days=len(nonempty),
+            mean_selected_net_excess_delta=_paired_delta(involved, nonempty, per_selection=True),
+        ))
     return tuple(result)
 
 
-def _mean_costs(values: tuple[CompanyReplayCosts, ...]) -> CompanyReplayCosts | None:
-    if not values:
+def _paired_delta(
+    arms: tuple[tuple[float, tuple[_SeatDay, ...]], ...], indices: tuple[int, ...], *, per_selection: bool,
+) -> CompanyReplayCosts | None:
+    if not indices:
+        return None
+    terms = []
+    for weight, days in arms:
+        denominator = sum(len(days[index].codes) for index in indices) if per_selection else len(indices) * _SEATS
+        for index in indices:
+            values = days[index].net_totals
+            if values is None:
+                raise ValueError("paired company replay requires complete daily returns")
+            terms.append((weight / denominator, values))
+    return (
+        math.fsum(weight * value[0] for weight, value in terms),
+        math.fsum(weight * value[1] for weight, value in terms),
+        math.fsum(weight * value[2] for weight, value in terms),
+    )
+
+
+def _mean_costs(values: tuple[CompanyReplayCosts, ...], denominator: int) -> CompanyReplayCosts | None:
+    if not denominator:
         return None
     return (
-        math.fsum(value[0] for value in values) / len(values),
-        math.fsum(value[1] for value in values) / len(values),
-        math.fsum(value[2] for value in values) / len(values),
+        math.fsum(value[0] for value in values) / denominator,
+        math.fsum(value[1] for value in values) / denominator,
+        math.fsum(value[2] for value in values) / denominator,
     )
 
 

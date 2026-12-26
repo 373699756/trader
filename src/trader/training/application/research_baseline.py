@@ -22,7 +22,9 @@ from trader.training.domain.evaluation.frozen_baseline import (
     MeasureFormalObservation,
 )
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
-from trader.training.domain.evaluation.seat_performance import MeasureSeatPerformance, SeatPerformance
+from trader.training.domain.evaluation.seat_performance import (
+    MeasureSeatPerformance, MeasureSeatReturnOrder, SeatPerformance, SeatReturnOrder,
+)
 
 _KEYS = tuple((profile, strategy) for strategy in (Strategy.TOMORROW, Strategy.D25) for profile in SCORING_PROFILE_IDS)
 _MAX_DATES = 366
@@ -47,6 +49,9 @@ class ProfileBaseline:
     common: BaselineMetrics
     observed_performance: SeatPerformance
     common_performance: SeatPerformance
+    observed_order: SeatReturnOrder
+    strategy_order: SeatReturnOrder
+    common_order: SeatReturnOrder
     evidence_hash: str
     observation: FormalObservation
 
@@ -90,7 +95,8 @@ def _model_conflict(day: BaselineDay, model: BaselineModel | None) -> str | None
 
 
 def _summarize(
-    observations: _ProfileObservations, dates: tuple[date, ...], common_dates: frozenset[date], *, explicit_dates: bool,
+    observations: _ProfileObservations, dates: tuple[date, ...], common_dates: frozenset[date], *,
+    strategy_priced: frozenset[date], common_priced: frozenset[date], explicit_dates: bool,
 ) -> ProfileBaseline:
     days = observations.days
     common = tuple(day for day in days if day.trade_date in common_dates)
@@ -98,6 +104,8 @@ def _summarize(
         observations.profile, observations.target, observations.model, len({day.model_identity for day in days}),
         observations.excluded, MeasureBaseline(days, dates), MeasureBaseline(common, dates, common_only=True),
         MeasureSeatPerformance(days, dates), MeasureSeatPerformance(common, dates),
+        MeasureSeatReturnOrder(days, frozenset(dates)), MeasureSeatReturnOrder(days, strategy_priced),
+        MeasureSeatReturnOrder(days, common_priced),
         CanonicalResearchHash((dates, observations)),
         MeasureFormalObservation(days, observations.model, observations.excluded, explicit_dates=explicit_dates),
     )
@@ -126,6 +134,7 @@ def ExecuteResearchBaseline(
 
     selected: list[_ProfileObservations] = []
     common = frozenset(dates)
+    priced = {Strategy.TOMORROW: common, Strategy.D25: common}
     for profile, strategy in _KEYS:
         target = targets.for_profile(profile, strategy)
         model = None if training is None else next(
@@ -151,9 +160,14 @@ def ExecuteResearchBaseline(
                 continue
             days.append(day)
         common = common.intersection(day.trade_date for day in days if day.complete)
+        priced[strategy] = priced[strategy].intersection(day.trade_date for day in days if day.six_priced)
         selected.append(_ProfileObservations(profile, target, model, tuple(days), tuple(sorted(reasons.items()))))
 
-    profiles = tuple(_summarize(item, dates, common, explicit_dates=explicit) for item in selected)
+    common_priced = priced[Strategy.TOMORROW] & priced[Strategy.D25]
+    profiles = tuple(_summarize(
+        item, dates, common, strategy_priced=priced[item.target.strategy],
+        common_priced=common_priced, explicit_dates=explicit,
+    ) for item in selected)
     gaps: list[str] = []
     if len({item.target for item in profiles}) != 2:
         gaps.append("profile_targets_differ")
@@ -168,6 +182,8 @@ def ExecuteResearchBaseline(
             gaps.append("formal_freezes_incomplete")
         if any(item.observed.pending for item in profiles):
             gaps.append("settlements_pending")
+        if any(seat.probability is None for item in selected for day in item.days for seat in day.seats):
+            gaps.append("frozen_probability_missing")
         if any(item.observed.coverage_days < item.observed.frozen_days or not item.observed.model_inputs
                for item in profiles):
             gaps.append("model_coverage_incomplete")

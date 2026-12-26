@@ -25,6 +25,7 @@ class CompanyReplayReadiness:
     target: PredictionTarget | None
     failure_reasons: tuple[str, ...]
     plan_sha256: str | None = None
+    trade_dates: tuple[date, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,18 @@ class CompanyReplayInputAudit:
     population_hash: str | None = None
     features_after_close: int | None = None
     quotes_after_close: int | None = None
+    committed_at: datetime | None = None
+    freeze_hash: str | None = None
+    record_hash: str | None = None
+    model_hash: str | None = None
+    model_trained_at: datetime | None = None
+    model_source_cutoff: date | None = None
+    model_adopted_at: datetime | None = None
+    model_generated_at: datetime | None = None
+    model_quote_as_of: datetime | None = None
+    missing_probabilities: int | None = None
+    model_evidence_gaps: tuple[str, ...] = ()
+    rejected_count: int | None = None
 
 
 class CompanyReplayEvidencePort(Protocol):
@@ -67,6 +80,16 @@ class CompanyReplayReport:
     input_audits: tuple[CompanyReplayInputAudit, ...] = ()
 
 
+def _input_gaps(audits: tuple[CompanyReplayInputAudit, ...], reasons: tuple[str, ...] = ()) -> tuple[str, ...]:
+    # Matching a saved production trace cannot reconstruct independent company and market inputs.
+    gaps = set(reasons)
+    for audit in audits:
+        gaps.update(audit.failure_reasons)
+        gaps.update(audit.model_evidence_gaps)
+    gaps.add("independent_point_in_time_replay_proof_unavailable")
+    return tuple(sorted(gaps))
+
+
 def ExecuteCompanyReplay(
     evidence: CompanyReplayEvidencePort, targets: PredictionTargets, *, evaluation_at: datetime,
     audit_dates: tuple[date, ...] = (),
@@ -78,16 +101,24 @@ def ExecuteCompanyReplay(
             for strategy in (Strategy.TOMORROW, Strategy.D25)
             for profile in SCORING_PROFILE_IDS
         )
-        # A matched production trace alone cannot reconstruct independent company and market inputs.
-        gaps = {reason for audit in audits for reason in audit.failure_reasons}
-        gaps.add("independent_point_in_time_replay_proof_unavailable")
         return CompanyReplayReport(
-            "historical_data_insufficient", "point_in_time", None, None, None, tuple(sorted(gaps)), input_audits=audits,
+            "historical_data_insufficient", "point_in_time", None, None, None, _input_gaps(audits), input_audits=audits,
         )
     readiness = evidence.inspect()
     profile, target = readiness.profile, readiness.target
     strategy = target.strategy if target is not None else None
     target_bps = target.threshold_bps if target is not None else None
+    if readiness.evidence_kind is not None and (
+        profile is None or target is None or targets.for_profile(profile, target.strategy) != target
+    ):
+        raise ValueError("company replay prediction target differs from the configured profile and strategy")
+    if readiness.evidence_kind == "point_in_time":
+        assert profile is not None and target is not None
+        audits = tuple(evidence.inspect_input(day, profile, target) for day in readiness.trade_dates)
+        return CompanyReplayReport(
+            "historical_data_insufficient", readiness.evidence_kind, profile, strategy, target_bps,
+            _input_gaps(audits, readiness.failure_reasons), input_audits=audits,
+        )
     if readiness.failure_reasons:
         return CompanyReplayReport(
             "historical_data_insufficient",
@@ -97,8 +128,8 @@ def ExecuteCompanyReplay(
             target_bps,
             readiness.failure_reasons,
         )
-    if profile is None or target is None or targets.for_profile(profile, target.strategy) != target:
-        raise ValueError("company replay prediction target differs from the configured profile and strategy")
+    if readiness.evidence_kind != "fixture":
+        raise ValueError("company replay requires admitted evidence")
     days = evidence.read_mature_days(readiness=readiness, evaluation_at=evaluation_at)
     if days is None:
         return CompanyReplayReport(

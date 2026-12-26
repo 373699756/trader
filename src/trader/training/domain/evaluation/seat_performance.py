@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import date
+from itertools import combinations
 from statistics import fmean
 
 from trader.recommendation.domain.market.models import Board
@@ -9,6 +10,45 @@ from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.training.domain.evaluation.frozen_baseline import BASELINE_SEATS, BaselineDay, BaselineSeat
 
 _BOARDS = (Board.MAIN, Board.CHINEXT, Board.STAR)
+
+
+@dataclass(frozen=True, slots=True)
+class SeatReturnOrder:
+    dates: tuple[date, ...]
+    mean_return_by_rank_pct: tuple[float, ...]
+    top_three_mean_pct: float | None
+    bottom_three_mean_pct: float | None
+    top_minus_bottom_pp: float | None
+    first_minus_last_pp: float | None
+    earlier_higher: int
+    tied: int
+    later_higher: int
+
+
+def MeasureSeatReturnOrder(days: tuple[BaselineDay, ...], dates: frozenset[date]) -> SeatReturnOrder:
+    """Compare all 15 pairs within each complete six, in saved rank order."""
+    selected = tuple(day for day in days if day.trade_date in dates and day.six_priced)
+    if not selected:
+        return SeatReturnOrder((), (), None, None, None, None, 0, 0, 0)
+    rows = tuple(
+        tuple(seat.actual_return_pct for seat in day.seats if seat.actual_return_pct is not None)
+        for day in selected
+    )
+    earlier_higher = tied = later_higher = 0
+    for row in rows:
+        for earlier, later in combinations(row, 2):
+            if earlier > later:
+                earlier_higher += 1
+            elif earlier == later:
+                tied += 1
+            else:
+                later_higher += 1
+    means = tuple(fmean(column) for column in zip(*rows, strict=True))
+    top, bottom = fmean(means[:3]), fmean(means[3:])
+    return SeatReturnOrder(
+        tuple(day.trade_date for day in selected), means, top, bottom, top - bottom, means[0] - means[-1],
+        earlier_higher, tied, later_higher,
+    )
 
 
 @dataclass(frozen=True, slots=True)
