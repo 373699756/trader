@@ -4,6 +4,142 @@
 
 复查时先看[当前未完成事项](g_施工进度.md#其它未完成事项)。各节中的失败、建议和运行进度对应当次基线。已有修复回执的反例仅用于回归，不能凭早期结论重新派工。
 
+## 31. 全工程七轮复核（2026-12-26）
+
+**整体验收未通过。** 共复现 14 项问题（P0 三项、P1 七项、P2 四项）。研究命令能覆盖已有报告，终端评估能接受错板和排序劣化。先保护原始证据，暂停使用受影响路径形成准入结论。以下为可复验的隔离反例，未发现真实文件已被覆盖的证据，亦未据此认定真实榜单已经换席。[修复顺序和验证记录](g_施工进度.md#36-12月26日全工程复核计划)
+
+基线、被审提交和本地上游均为 `Afuture@877f5624`。Linux x86_64，Python 3.14.4，Node 24.18.0。按 [review](review.md) 对照 a–e、h 和仓库规则。Git 跟踪 2,101 个文件，含 src 881、配置 22、脚本 211、测试目录 942。原工作树仅 `config/runtime.json` 的 `disk_medium` 从 hdd 改成 ssd，以及未跟踪的四档双策略共 16 个模型和元数据文件。只核文件清单，不读活动库或加载现场工件。介质配置不证明实际硬件。全树检查清单、源码行数、依赖合同及 TODO，按风险抽查实现和消费者，未逐行审完全部文件。下文源码路径相对 `src/trader/`。
+
+### 已复现的证据风险
+
+| 问题与判定 | 最短复验、预期与实得 | 首个偏差与影响 |
+| --- | --- | --- |
+| 31.1 · P0 · T09/S03 研究输出破坏旧证据，未通过 | 仓外临时目录以 `test_history_training_input._Supplier`、`RunHistoryFixture` 生成单股四日发布。先用 `PublishSelectionReport` 封存测试报告，再以同一路径作为 `research-industry-audit --history-root <隔离历史> --output <已有报告>` 的输出。应拒绝冲突并保持原字节。经解析和 `RunResearchEvidence` 实际退出 1，旧文件被 2,821 字节的 `historical_data_insufficient` 取代 | `training/entrypoints/research_evidence.py:272–293,310–344` 只分隔部分目录，通用摘要由 `write_text` 直接覆盖。与 `training/infra/research/selection_reports.py:26` 的只追加约束冲突。能力核验、资料资格和终端摘要也走此分支，仅静态追踪。未调用真实入口写现场文件 |
+| 27.3 复验 · P0 · T09/R08/R14 板块来源，未通过 | 沿 `tests/training/research/unit/domain/test_terminal_holdout.py:83` 的 Tomorrow V2 完整总体，200 日每天 20 股。只把代码前三位改为 600，保留三板标签。项目 `BoardForCode` 全判主板，双方每天同板六席应拒绝。实际双方各计 1,200 股次，三板各报 200 日，20／50 bp 下界 +87.5／+57.5 bp，仍为 `historical_validated`。把标签对齐为 main 则首日拒绝越限 | `training/infra/research/terminal_holdout_inputs.py:272`、`training/domain/evaluation/terminal_holdout.py:125–128,630–655,728` 和 `selection_experiment.py:157–160,716–724` 信任板块枚举。原逐日计数修复仍有效，本次证实错板输入能绕过计数。真实板块应与当日发布名单交叉核实，不能据前缀改写旧榜 |
+| 31.2 · P0 · T09/R14 收益排序全面退步仍通过，未通过 | 同一夹具，日和股从零编号，令 k 为股序减日序模 20。候选名次在 k 小于 6 时为 5−k，6、7 不变，余下为 27−k。对照在原 k 上仅交换 5、6。双方概率为 (100−名次)/100，候选排序分为概率乘 100，各取名次小于 6 的股票。三档成本配对均增 1/6 bp，但候选／对照的 Rank IC 为 0.517293／0.998496，NDCG@6 为 0.999400／0.999947，首尾五分位差为 6／518.5 bp。按 c §15.5 不满足排序改善，仍为 `historical_validated` | `training/domain/evaluation/terminal_holdout.py:705–721,972–975` 只累计候选排序，检查秩相关和分位差是否为正。`training/infra/research/terminal_holdout_reports.py:48–61,235–237` 读回也缺对照。父级封签不检验这批未见日期的改善。具体排序主指标须事前确定。此例与 27.9 乘 100 并列的精度裁决独立 |
+
+后两例另以合成就绪父对象复验，登记对照模型和训练摘要分别为 64 个 d、64 个 e，动作线 78。经 `TomorrowPointInTimeHoldoutService.execute` 及临时 `TerminalHoldoutReportIndex.write/verify` 仍得到相同状态，`production_authority=false`。没有使用真实父凭据、开启真实留出或取得生产授权。
+
+### 会改变输入或配对结论的反例
+
+| 问题与判定 | 最短复验、预期与实得 | 首个偏差与消费者 |
+| --- | --- | --- |
+| 31.3 · P1 · D07/D12/D14/R10 驳回申请被判解除，未通过 | 沿 `tests/download/company/component/test_company_announcement_window.py:213` 的三库夹具，先登记调查中。次日同案标题为“关于申请终止调查的进展公告”，正文为“本公司就〔2026〕调查1号申请终止调查，证监会已驳回本公司的申请。”应保留原风险。首次和重跑都读回 RESOLVED，公告 COMPLETE、零待核。仅申请待批也误解除，明确终结与撤销终结的对照正常 | `download/domain/company_event_extraction.py:164–171,770,903–950` 以终止词和同案关联推定生效。`recommendation/domain/scoring/company.py:173` 的有效性从真变假，经 `published_company_research.py:762` 和 `domain/market/research.py:464–495` 可漏掉立案硬门 |
+| 31.4 · P1 · D07/D12/D14/R10 一篇公告漏掉另一项风险，未通过 | 沿前例，正文写同案调查终结并由证监会认定公司实施财务造假。标题“关于因财务造假收到行政处罚决定书的公告”能读回造假。仅在“造假”后加入“调查终结并”，两次读回只剩已解除调查，零待核。应同时保留新造假事实 | 同文件 496–501 行在处理解除标题后直接跳到下一篇，绕过 `_confirm_risks` 等，影响独立的 `financial_fraud_history`。与 31.3 的解除生效判断分开复验 |
+| 31.5 · P1 · D03/D13/T02/R15 不可能的日价被发布，未通过 | 用下述三日夹具，仅将第二日 qfq 高价改为 8，低 9、收 10。应拒收并留缺。实得 complete、零缺口，重跑已最新。`AlignTrainingRows` 与 `BuildAlignedHistoryBars` 均取到高 8，`VerifiedD25Close` 仍为 10，`OutcomeBars` 报 OHLC 不一致 | `download/infra/baostock_gateway.py:385` 进入 `download/domain/baostock_daily.py:50–64` 时只检查数值、正值与齐全性。可影响历史特征和依赖该校验的结算读取，未量化实际受损股日 |
+| 31.6 · P1 · D03/D04/D13 混合缺口无法续传，未通过 | 恢复合法高低价。首日或次日 qfq 单独返回 `adjustflag=3` 均能补齐并记录锚。两日同时返回 3，第三日仍有合法锚。预期按相同条件分别处理，实际两轮均为 3 个 `unknown_missing`，备用源调用从 1 增至 2 | `download/infra/baostock_gateway.py:412–416,457–460` 的 repaired 包含停牌日，requested 已排除停牌日，集合比较必然失败。重建价格仍须与真实成交证据分开 |
+| 28.8 复验 · P1 · D06/D17/D18/D20/R10 合同归属和冲突比例，未通过 | `test_company_field_delivery.py:25,327` 的 2 亿合同、10 亿年营收夹具。披露“占公司2025年度营业收入的30%”正确待核，仅改为“为公司2025年度营业收入的30%”即正式读回已核实 20%、可比、利好 3 级。改为已解除的原合同 2 亿、新金额未定，也得到同一结果。应保留可独立证明的值，冲突比例待核且不授级 | `download/domain/company_contract_fields.py:28–33,64–93,121–134` 只识别“占”类比较，金额前的归属未核。公司额外加分当前关闭，未证实实盘加分 |
+| 28.5 复验 A · P1 · T09/R07/R16 配对允许虚假同分，未通过 | 下述九股夹具中 D25 V2、V5 双方概率均从 0.50 递增至 0.58。正确百分位为 0 至 100、间隔 12.5。仅把候选百分位全写成 50，未被拒绝，固定六席换掉两股，20 bp 后候选从 100 变成 120 bp，对照仍为 100 bp | `training/domain/evaluation/selection_experiment.py:598–608` 调用 `research_registration.py:46–66` 时沿用部分样本检查，未重算完整总体平均秩。终端路径已重算，早期配对仍可能给出虚假增量 |
+| 28.5 复验 B · P1 · T09/R14 配对计入零容量，未通过 | 九股 Tomorrow V2 的 `execution_capacity` 全为 0。容量不足时实际入选 0，仅改 `capacity_sufficient=true`，两侧实入 6 席，平均容量仍为零，三档成本后计入 135／105／55 bp。应拒绝矛盾声明，不能产生可执行收益 | `selection_evidence.py:252–253` 分开解析，`selection_experiment.py:746–755,919–925` 只用布尔值决定准入，数值只统计。与 `terminal_holdout.py:643` 要求正容量不一致。两例均得到 `historical_experiment_completed`，未外推至终端通过 |
+
+**复验输入。** 31.5–6 使用 `tests/download/history/unit/test_history_tencent_coverage.py:30` 的 600001，2026-09-08 至 10 日，腾讯原价空且 day 不合格，备用源接假 SDK 及真实隔离年库。开、收、昨收均 10，首日明确停牌，量额零、四价 10。其余日高 11、低 9，量 10,000、额 100,000，正常复权标记 2。28.5 两例使用 `tests/training/research/unit/domain/test_selection_experiment.py` 的 `_specification`、`_rows`，代码为按序循环的 600、300、688 加三位零起序号，板块一致。除说明的变量外沿用原值，A 组统一容量充足，实际走 `EvaluatePairedSelectionExperiment`。
+
+### 接口与桌面反例
+
+| 问题与判定 | 操作和实际结果 | 首个偏差与影响 |
+| --- | --- | --- |
+| 31.7 · P2 · R01/R03/R09/S10 无旧榜且漏收首个失败事件，未通过 | V3 首读 not_ready，发布仅有 `ScoredHeadGap` 的失败。Flask 当前 GET 有 unavailable 和失败身份。漏收该次推送后，Firefox 的 D25 连续三次模拟 15 秒轮询，整批请求计数仍为 6，仍显示“待评分／未就绪”。手动刷新到第 7 次才显示“本轮不可用”。Node 以 Tomorrow 得同一结果 | `http_api/response/status_projection.py:99` 在无 freeze_version 时丢掉 `read_only_queries.py:558–560` 的失败身份，`web/static/dashboard.js:1219–1231` 未触发重读。应只公开已提交失败状态的变化，继续隐藏未发布草稿 |
+| 31.8 · P2 · R03/R15 同榜行业显示不一致，未通过 | 沿 `test_freeze_queries.py:95` 的 600000，展示行业空、有中上协 D44。对同一 local:1 取当前 GET 与 cursor=0 的 SSE，送入 Node `tableRows`。GET 带行业投影后缀并显示“中上协行业 D44电力、热力生产和供应业”，SSE 无后缀且显示“-”。预期同批同值 | `recommendation/application/pipeline/freeze_publish/read_only_queries.py:349–370,632` 对当前榜补展示行业，`event_stream.py:285–310` 和 `http_api/response/freeze_projection.py:609–623` 未用相同投影。仅证实显示差异，未证实模型路由变化 |
+| 31.9 · P2 · R03/S10 重复档位，未通过 | `test_web_contract.py:536` 的双档 Flask 客户端对状态、Tomorrow 当前及按日历史、D25 目录、HEAD events 传 `?profile=v2&profile=v3` 或第二项 x，均返回 200。前四项取首值，反序取 V3，单 x 返回 400。按 b §8.2 应在读取或订阅前拒绝重复项 | `http_api/handlers/product_handler.py:337,355–361` 只取首个参数，调用方可能看到不同档位。缺省档和 Long 独立路由另验 |
+
+### 测试反例
+
+**31.10 · P2 · R01/R02/S09，行情回归依赖执行时钟，未通过。** `tests/recommendation/market/component/test_market_gateway.py:71,390,444,483,520,549` 七例（含有无通道两种并发）和同目录 `test_market_lanes.py:371` 一例使用系统时间。首轮分别出现空结果、源未启动或未抛预期异常。开盘时段原样复跑 8 项通过。在独立进程仅替换两测试模块及 `recommendation/infra/market_data/gateway.py` 的 datetime，从 2026-12-26 上海时间各起点随单调时钟推进，依次直接调用相同用例。09:29 失败 8 项，09:30 和 10:00 均失败 0 项。另以报价夹具日期 7 月 16 日重放，09:30 有 5 项失败，10:00 全过。夹具报价固定 10:00。网关第 246、287、601–602 行按实际当前时刻分流，开盘前合法返回空序列。应固定报价和请求的同一业务时钟，另测盘前空返回，保留超时取消断言。未据此认定生产行情故障。
+
+### 验收结果
+
+下列真实数值来自[既有回执](g_施工进度.md)，均保留原日期、对象与分母。本次重跑的是隔离用例。五个目标中，资料正确性有确定反例，下载、训练、出榜速度与真实净超额均缺同口径实测。研究判据失效不能用来推断实际盈亏。
+
+| 目标与需求编号 | 负载、样本与单位 | 基线或预期 | 实测与差异 | 判定依据 | 结论 | 证据或缺口 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 下载 D01/D10/D15 | 首次、增量、无变化、恢复、年度补采 | 公司首次全量 ≤8 小时，其余同批比较 | 12 月 23 日人工停止，退出 130。阶段 422 的 48 股三步预检 53.16→31.53 秒，仅局部 | d §5、7 | 证据不足 | 缺各负载启动至退出、有效股日/分钟、新增和复用字段/小时、分段等待及资源 |
+| 调度 D04/D12 | 轮次 8ef05da05359 | 全范围核对、无待续任务 | 40 次请求均有回执，字段第 12 步已提交，第 13 步待恢复，前轮仍有正文超时 | d §1.1 | 未通过 | 仅指该次任务未结束。隔离用例验证仅余证据缺口可退出 0 |
+| 正式资料 D06/D12/D17/D20 | 12 月 23 日 4,399 股，发布 896332a44d3e | 分类核必需项 | 财报、质押、解禁、年度风险至少部分覆盖各 3,422／0／12／3,636 股，完整各 0 股 | d §5 | 未通过 | 来源八项齐备 4,362 股。D25 与来源一致 4,395 股，3 股同期间冲突，301639 缺依据。下游按字段限用 |
+| 完整度 D03/D05/D11/D20 | 历史股日、公告事件、必需字段 | 分别核应有、可用、待核、缺失及受影响候选 | 原回执全库 1,155 个字段、6,322 条链接，口径与上述股票数不同 | d §3–6 | 证据不足 | 缺同窗日历、合格名单、事件总体、逐项凭据和未知分类。不能拿扫描量或有正文的 4,389 股作分母 |
+| 提取与交接 D03/D07/D13/D14/T02/R10/R15 | 隔离年库、三库、模型输入与风险读取 | 错价不得发布，独立风险保留，冲突不授级 | 异常高价传至训练与在线，申请误解除、漏造假、错授合同等级 | d §3、5，c §6–7 | 未通过 | 31.3–6、28.8。真实误选数及各字段标注集精确率、召回率未知 |
+| 训练 T03/T05/T11 | 八组初训、三组复用封存样本再拟合 | 五组初训至少四组更快，耗时比中位 ≤0.90，另两负载 ≤1.05 | 12 月 23 日 SSD 配置八模型写完，进程墙钟 2:32:18，退出 2。修后未重做初训 | e §7.5、9 | 证据不足 | 缺正常结束回执、末组、扫描字节、资源峰值与同机五对。封存样本负载须另核 D25 V2/V3/V5 确实重拟合 |
+| 复用 T03/T10 | 同批八组全复用，限原回执 | 零扫描、零拟合、身份不变 | 修后退出 0，墙钟 81.55 秒、回执 71.252 秒，八组复用、两策略扫描 0，指纹一致 | e §7，g §4.5 | 通过 | 仅原批复用功能，不能代替初训耗时或本次服务采用 |
+| 盘中 R01/R02/R04/R14 | 新进程连续五轮 | 采集至发布每轮 <120 秒，八榜完整新鲜，零连接、零 SQL | 原 281 记录 0/5，本次无真实轮次 | b §10，c §14 | 证据不足 | 无各轮来源年龄、失败、回收、发布至绘制或 P50/P95/最慢值，无法定位一分钟等待 |
+| 收益 R07/R08/R14/T09 | 双策略各四档，逐日固定六席及实际入选 | 20/50 bp 后绝对净超额及相对固定对照增量下界均正 | 380 九日 72 组无完整同期证明。31.2 可在排序退步时通过 | c §15 | 证据不足 | 实际收益、覆盖、召回、严重亏损、回撤、换手、容量均缺独立有效样本，研究准入判据另判未通过 |
+| 模型质量 T06/T09 | 12 月 22 日复核、行情截至 18 日的 D25 V3、V5 | Brier 低于同期常数对照 | 0.248797、0.248219，分别高于 0.242204、0.243912 | e §8，审核 30.2 | 未通过 | 仅原批质量，不能外推其余六组或代替收益验证 |
+| 稳定性 S02/S09/R06/T07 | 连续 100 tick、在途退出、恢复 | 共享缓存 ≤512 MiB，RSS ≤3 GiB，忙退 ≤30 秒 | 仅隔离取消、重试及恢复，31.6 有续传反例 | b §10 | 证据不足 | 缺同机 CPU、RSS、I/O、换页、空间、线程、队列、句柄和重启前后存量。续传单项未通过 |
+| 桌面 R03/R09/S10 | Firefox、Flask、Node | 批次同值，失败能补读，拒绝歧义参数 | 漏同步、行业不一、重复档位被接受 | b §8 | 未通过 | 31.7–9 |
+| 时延 R03/S10 | 快照 API、SSE、绘制 | P95 各 ≤200／100／100 毫秒 | 模拟事件仅验内容，未计真实传输和绘制 | b §10 | 证据不足 | 缺独立端到端计时和分位样本 |
+| 工程 S01/S03/S05/T09 | 研究文件、配对、留出与读回 | 保留旧证据，准入可重算 | 同路径覆盖、错板、排序退步、虚假百分位和零容量均可接受 | b §9，c §15，e §8 | 未通过 | 31.1–2、27.3、28.5。静态类型检查未覆盖上述语义 |
+
+### 七轮核对和复验范围
+
+**一、架构与配置。** S01/S03–09、D01/T01/R04–06。对照 `pyproject.toml`、CLI、服务入口和 `bootstrap.py:211,340,817,1355`，手动下载、训练、服务分别组合。核对 `CreateApp` 无启动 I/O、HTTP 只读查询与月份登记例外，抽查领域依赖、端口、锁、跨业务对象和消费者。沿 `selection.json` 的 500／100 bp、6 席、动作线 78／76 和 `cost.json` 的三档成本追至选席、研究与展示。核对训练配置、调度超时、介质资源与缓存分配。配置变更不证明服务已重新加载。未逐字段重建全量字典，未切换数据、兼容旧结构或变更所有者。
+
+**二、数据与存储。** D01–21。沿 `download/application/sync_data.py:65–117`、`history_download_flow.py:224,281,701–868`、`company_sync_journal.py:381,639` 追派发、单库提交和回执。D02/D08–09/D16/D19/D21 抽验首次资格、续传、跨库未确认、失败原件保留、规则变化恢复及清理。核 `company_sync_runtime.py:403,406,694,787,815` 的 365 天和解禁未来 180 天，D12 沿 `company_sync.py:319–404` 分辨退出和完整。复查 27.7、28.6–9 及 414 的正文缺失与版本不符，原用例通过，邻例见上。D05/D10–11/D15 的扫描字节、真实介质、全链采用及 30 秒心跳仅有代码和局部用例。未联网验证供应商、真实 PDF/OCR 或年度回补。
+
+**三、训练与研究。** T01–11。沿 `training/infra/selected_training.py:222,306–345` 核选档、固定历史和先 Tomorrow 后 D25，前者可独训，后者锁定当前行业。`sample_builder.py:405–432` 与 `model_scoring.py` 对照残差总体和标签筛选，`aligned_training_rows.py:177–181` 查 raw 成交量、qfq 成交额及已完成 20 日窗口。对照 e §3–7 的拟合、早停、校准和列序。抽验 27.8、28.10–11、28.15 涉及的日期、价格修订、相同内容重新封签、错误元数据、取消与旧工件保留。T08 字典、T11 五秒进度按样本核对，未实测完整作业的内存回收。
+
+按配置逐组核对口径。下表“缺”指该组缺同批完整凭据，无法串起历史发布与日期、训练回执、工件摘要、服务实际加载、首次预测、15:00 决策、冻结及成熟结算。每组历史核验均请求九日。总数不平摊到各档。
+
+| 组合 | 拟合交易日、模型与输入 | 选席依据 | 九日原始证据链与真实收益 |
+| --- | --- | --- | --- |
+| Tomorrow V1 | 500，全市场 Logistic，6 项 | 两位本地分 | 缺，证据不足 |
+| Tomorrow V2 | 750，全市场 LightGBM，6 项 | 原始概率 | 缺，证据不足 |
+| Tomorrow V3 | 500，全市场按日 LambdaRank，6 项 | 原始概率 | 缺，证据不足 |
+| Tomorrow V5 | 120，全市场 TCN，366 项，10 轮 | 原始概率 | 缺，证据不足 |
+| D25 V1 | 500，全市场 Logistic，10 项 | 两位本地分 | 缺，证据不足 |
+| D25 V2 | 750，分行业 LightGBM，9 项 | 概率百分位 | 缺，证据不足 |
+| D25 V3 | 500，全市场按日 LambdaRank，5 项 | 原始排名分百分位 | 缺，证据不足 |
+| D25 V5 | 120，分行业 TCN，365 项，10 轮 | 概率百分位 | 缺，证据不足 |
+
+**四、荐股与冻结。** R01–21。沿 `eligibility.py:259,375` 和 `permanent_filter_service.py:52` 核 ST 未核实放行、报价新增 ST 先剔除及后续资格独立。核定所有档先有有效概率，0 有效。V1 扣风险后按 `ROUND_HALF_UP` 保留两位，同分按代码。百分位同值平均秩、单股中性，默认每板上限 4。对照 `scored_fusion.py:633` 和研究分支，差异见 27.3、28.5。核公司正式事实和 D25 东财观测分工，15:00 前封签、采用与风险生效分开。DeepSeek 默认关闭，沿 `budget.py:232–291` 与 `client.py:110` 查按物理请求预扣、失败和重试、全局 168 次及独立桶、结构化证据与父决策，不消耗真实预算。
+
+沿 `recommendation_round.py:258–329`、`snapshot_publisher.py:224–269` 追单档失败与整轮超时、旧榜、提交前期限和十一层审计。查报价午休及收盘时点、冻结协调器读取错误与缺失区别、首份有效记录和补冻、Long 独立刷新。手算信号价 10，Tomorrow 次日 10.49 未中、10.50 命中，确证停牌未中、缺证待定。D25 四期为 10、10、10、10.39 时未中，末期 10.40 命中，缺末期待定。沿 `EvaluatePredictionTarget`、`d25_outcome_settlement` 到历史读回，当前每席成熟后只记一条 horizon=5。隔离边界不能证明八组真实输入一致。
+
+**五、接口与桌面。** R01–03/R09/R11–12/R15/R17/S10。复查 27.10–11、27.13、27.15、28.16–22、29.4–5、419–420 相关用例，覆盖历史 GET 在线程内不打开 SQLite、重启后 +5% 结算、慢客户端与旧游标、月份释放、迟到空批次和收盘展示。Firefox 154 无头窗口 1366×768、视口 1366×682、100% 缩放。首次驱动连接超时，重试成功。用 Flask 测试页面和模拟响应，从默认 V2 查看 Tomorrow 600000 详情，切 V1/V5/V3、12 月到空的 11 月、Long 600001、断流重连和重载。重连保留 V3，重载恢复 V2。未见页面脚本报错。31.7 临时脱敏截图位于仓外临时目录 `trader-review-web-w9p8rdkh`，分别为 `gap.png` 与 `retry.png`，不入库。31.8–9 分别止于 Node 和 HTTP。未验真实八榜并发到屏、慢网和缩放。
+
+**六、工程与运行保障。** S01–10、D02/D08–09/T07/T11/R13。对照工程命名规范，抽查配置名、注入端口、公开符号、请求及回执、排序分与概率、成本基点与小数、来源与发布时间、失败与未知。重点差异在同名板块、容量和行业的取值约束，见 27.3、28.5、31.8。没有仅凭拼写提出改名。活动源码最长 `dashboard.js` 1,500 行，`bootstrap.py` 1,499 行。src、tests、scripts 未发现待办性质的 TODO/FIXME，工程债务检测中的匹配词除外。未验证全部文档图形渲染。
+
+抽查时限、队列、取消、锁、路径隔离及缓存，比较下载事实提交、工件发布、读榜和两类报告写入。普通工具 `scripts/core/cli.py:54–110` 检查公共报告路径与输入、原生输出的冲突，`WriteReport` 独占创建。31.1 属于独立业务入口。核 `scripts/tools.py` 三层选择、注册、内部工作进程白名单及前台分发，结合脚本说明、Make、三种启动器与安装命令。下表按 `scripts/core/catalog.py` 的 58 个动作身份合并列出副作用，相同默认项只列一次。未选动作不因本次审查启动。仅抽查实现，声明不能证明所有路径均无其它写入。
+
+| 动作身份 | 读取、请求、进程和输出边界 |
+| --- | --- |
+| disk、training-coverage、training-resources、model-inputs、history-publication、history-space、qfq-sqlite、download-failures、research、assets | 设备、资料、资源或就绪检查。assets 前台，其余按注册分发。默认标准输出，可用的公共报告另核 |
+| snapshot、performance、baostock-qfq-shadow、company-ledger、browser、web、browser-live、shutdown | 当前数据隔离回放与可选分析目录、已发布历史、隔离浏览器、本机 HTTP 或浏览器。shutdown 前台，显式发信号或管理自启子进程 |
+| history、security-master、tencent、tencent-transport、tushare、baostock-concurrency、history-daily-capability、tencent-download、tencent-history-window、history-source-compare、market-factor-compare、research-source-compare、history-industry | 供应商网络。能力、下载、窗口用临时库，比较可读已发布历史或输出诊断材料，行业写外部候选。真实请求和限额未验 |
+| history-sqlite、price-repair-audit、history-write、download-performance、database-baseline、company-resume、long-watchlist | 历史读取或隔离库。续传诊断读公司资料，显式网络审计或隔离回放。Long 可写外部证据 |
+| v5-training、v5-samples、training-samples、v5-lite、training-alignment、training-performance、memory、d25-tree-comparison、d25-market-recency | 历史、公司、封存样本或指定检出。隔离构样、拟合、结果与进度按动作选择，核对原生目录和超时，未执行实训 |
+| quality-debt、quality-transform、wheel-install、skill-evaluation | 读源码并调用 Ruff、显式改源码、隔离安装、运行时付费请求和外部输出。均未调用 |
+| assets-generate、history-repack-build、history-repack-activate、history-repack-rollback、history-repack-finalize、company-live-sync、company-field-coverage | 前台分别可写打包资源、建候选、切换或回退目录、删已核备份、联网写公司数据、读公司库并写工作簿。均未执行 |
+
+**七、整链与交付。** S02/S03/S08–10、R01–03/R11–14/R17。Linux 当前解释器下验证安装布局用例，在临时项目执行离线无依赖目标目录安装，核包资源和入口。Python 3.10–3.13、Windows、完整仓库外 wheel 及依赖矩阵未验。五时段仅有午休、收盘、盘后、恢复等隔离覆盖和旧回执，未运行同一候选真实上午、午间、15:00、盘后及重启整链。未执行完整旧发布与匹配数据回退、真实预算耗尽、性能对照或发布。缺完整实测，无法判定本候选是否越过绝对预算。
+
+### 收益独立复核与改进假设
+
+**真实基线证据不足。** 380 原九日为 11 月 27 日和 12 月 1、7、14、17、18、21、22、23 日，非连续全市场交易日。72 组中 1 组缺冻结、5 组生产凭据不符、9 组模型不符、33 组无同批研究记录。其余 24 榜 144 席能对上，仍缺收盘当时可见的输入。另一七日副本 56 组中 27 组输入晚到、29 组被拒，不与九日相加。`training/infra/research/company_replay_evidence.py:103–114` 真实计划仍返回缺独立证明。未读受限结算。各档有效冻结日、补冻、空榜、实际入选、空席与未知席、成熟日、首位／前三／前六命中、连续未中及误拒均不能从这些合计数恢复，不填零。
+
+**分母复算通过，限夹具。** `MeasureBaseline` 一个交易日四股依次中、未中、中、未中，首位 1/1、前三 2/3，固定六席 2/6，实际 2/4。末席改待定，已命中 2、待定 1、完整日为 0，固定六席只能报 2/6 至 3/6。28.5 A 中候选换出 688008、688005，换入 300001、600000，收益的变化来自错误的排名输入。配对和终端应先证明同一总体、同一排序与可成交性。
+
+**已有对照未证明可提收益。** [原分段回看](g_施工进度.md#35-训练历史窗口优化方案)按当前行业比较 D25 V2 全市场树的等权和 250 日半衰期，固定 750 日拟合。294 个六席完整配对日，命中从 637/1,764 降到 628/1,764。20／50／100 bp 后机会收益均值从 −0.285%／−0.585%／−1.085% 变为 −0.182%／−0.482%／−0.982%。前后段分别仅 45、38 日具备完整市场基准。不能从中推出相对正式分行业模型的净超额或账户收益。
+
+**需验证的设计限制。** D25 分行业最低样本量会改变可选股票。12 月 22 日所核 V2、V5 仅覆盖 33、27 个行业（各 83 个），V5 有标签 87,555 行中 73,596 行有评分。可比较正式 V5 与单独改变序列、校准或窗口的方案，保留 10 轮，在全体及共同覆盖分别看换入换出、净超额和退步行业。公司资料按原方案、仅风险、仅财务、两者并用四组同窗比较，财务对照只影响 D25。假设是补齐当时证据能降低误拒或漏阻，尚无收益改善证据。无需据此删库。晚到公告、当时名单、原始行情、发布时间和采用凭据不能靠重下恢复。
+
+终端输入还受预检容量限制。按 `EstimateTerminalWorkingSet` 单份 200 日、3 GiB 预算，日均 1,882 行估算 3,220,556,800 字节，1,883 行为 3,222,195,200 字节，后者超限。若每日 4,399 行则为 7,344,409,600 字节。此为假设负载，不代表实际研究总体或 RSS。执行前预约见 `terminal_holdout_execution.py:161–167`。可在合成输入上比较逐日分批与整份计算，验证总体、摘要、配对及统计逐值一致，保留防重开机制，不能为过预算删掉证券。
+
+**独立验收条件。** 先固定总体、交易日、对照、分区、成熟隔离及排序改善判据。原价核成交、停牌与延迟，逐期用可比退出价除以 15:00 入场价减一，再减同期可交易总体等权收益和一次完整成本。Tomorrow 看 T+1，D25 取四期均值。每日净超额和除以 6 与实际入选均值分报，空席为零，未知单列。逐年、行业、板块和市场状态核换席、Rank IC、NDCG@6、回撤、容量、换手与 MAE/ATR20 ≤−1.5／−2.5 的严重亏损，缺盘中证据不推算。两策略分别按 5／10 日移动区块抽样 10,000 次，Holm 0.05 校正，20／50 bp 下两类 95% 下界须正，100 bp 仅压力。全体及逐板覆盖 ≥95%，Oracle Top20／50 召回下界 ≥95%／90%，排序改善且风险不劣。独立确认、至少 200 个未见交易日的一次留出及前瞻均未完成。
+
+### 定向检查范围
+
+以下各组分别用 `.venv/bin/python3 -m pytest`，路径相对 tests，省略共同的 `test_` 和 `.py`。组间有重叠，未相加。每组跳过和中断均为 0，除标明外失败和收集后排除均为 0。未选目录不计入收集。按 tests 说明、conftest、pytest.ini 和 Makefile 核对标记，Node 同属 js 和 contract，未运行格式工具、聚合门禁及无关脚本。
+
+| 范围与筛选 | 实际结果 |
+| --- | --- |
+| download 的 market/unit 的 prepare_reference、reference_publication、sync_data，history/unit 的 history_tencent_coverage、tencent_history_recovery、tencent_history_supplier、history_qfq_basis，history/component 的 qfq_recovery。company/component 的 company_ 前缀下 sync_round、sync_runtime、field_delivery、field_recovery、document_verification、announcement_window、financial_revision_publication、unlock_window、pledge、progress_boundaries | 559 通过 |
+| download 的 history/unit/baostock_gateway 及 company/component 的 company_batch_cleanup、company_durable_documents、company_latest_financial_series | 88 通过 |
+| training 的 production_diagnostic_dates、completed_amount_window、training_progress、probability_publication_dates。terminal_holdout 仅 positive_paired_increment、terminal_mae_boundary、rotating_six_same_board、costs_apply_once、d25_uses_all_four、production_decision_replays 开头的节点，history_training_input 仅 d25_due_compares_every_used_exit、resealing_unchanged_prices、training_uses_one_current_mapping 开头的节点 | 106 通过 |
+| recommendation 的 scoring、selection、market、publication、risk、runtime，忽略 runtime/unit 的 pipeline_diagnostic_options 和 research_readiness。system 的 bootstrap、packaging 及 architecture/contract 的 architecture、business_boundaries、external_io_boundary、evidence_publication_contract、authoritative_document_consistency。筛选 `not performance and not slow_training` | 首轮 3,308 通过、8 失败。仅原失败节点复跑 8 通过。31.10 说明时钟反例，首轮仍判未通过 |
+| infra 的 cache、database/unit 的 sqlite*、filesystem/unit 的 regular_file、evidence_publication、disk_probe、concurrency/unit 的 future_cleanup、workers、progress_heartbeat。tooling 的 diagnostic_selection、tools_control_options、reporting。training 的 d25_market_recency、study_history、frozen_baseline、baseline_identity、selection_experiment | 318 通过 |
+| tooling/cli/unit/check_entrypoint 按 catalogue、list_filters、public_report、distinct_result_states、deadline_is_reported、empty_payload 任一关键词 | 37 通过，72 排除，含 2 个格式工具用例 |
+| http_api、web 及 history_quotes、history_views、historical_freeze_projection、long_runtime、close_quote_freshness。另组为 bootstrap 的历史 GET 不开库、tomorrow_probability 的重启读回结算、freeze_queries、freeze_stream | 189 通过（含 3 个 Node 用例），另组 35 通过 |
+
+源码 mypy 855 文件通过。未针对每个问题检出旧提交做前后实测。原问题按本次所列反例判定，其余沿用原回执，不扩大通过范围。审查中另有公司同步、诊断及组合根等并行修改，未纳入冻结基线及本批提交。先保护研究输出，再核板块、排序与配对输入，按[分工和前置条件](g_施工进度.md#36-12月26日全工程复核计划)复验。
+
 ## 30. 训练历史窗口专项审查（2026-12-17）
 
 **日常训练需要 2,000 个交易日吗？** 归档仍保留 2,000 个交易日。12 月 17 日[正式拟合窗口](e_训练设计.md)已改为 V1／V2／V3／V5 各 500／750／500／120 日。下表的 1,000 日拟合和 1,330 日排期是变更前的测算，旧试验已停止。效果及另行登记的对照见[训练窗口记录](g_施工进度.md#35-训练历史窗口优化方案)。
