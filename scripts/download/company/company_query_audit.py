@@ -46,6 +46,7 @@ from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.download.infra.download_failure_diagnostics import ReadDownloadFailures
 from trader.download.infra.download_settings import LoadCompanySyncConfiguration, LoadDownloadFailureConfiguration
 from trader.download.domain.company_events import CompanyEventPolicy
+from trader.download.domain.company_sync import CompanySyncInterrupted
 from trader.infra.http_contracts import HttpRequest, HttpResponse
 from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteConnectionOptions, SQLiteSchema, SQLiteSession, SQLiteTransaction
 
@@ -245,10 +246,15 @@ def AuditCompanyDatabase(
             event_policy=event_policy,
             failures_only=failures_only,
         )
-    except (sqlite3.OperationalError, _DatabaseAuditBudgetError, CompanyFailureAuditTimeoutError, ConsumerAuditBudgetError) as exc:
+    except (
+        sqlite3.OperationalError, _DatabaseAuditBudgetError, CompanyFailureAuditTimeoutError,
+        ConsumerAuditBudgetError, CompanySyncInterrupted,
+    ) as exc:
         # Python 3.10 has no sqlite_errorcode. The exact SQLite interruption
         # message alone is insufficient: our own deadline callback must cancel.
         if not deadline_cancelled or isinstance(exc, sqlite3.OperationalError) and str(exc) != "interrupted":
+            raise
+        if isinstance(exc, CompanySyncInterrupted) and str(exc) != "company_financial_input_use_cancelled":
             raise
         return {
             "status": "failed",
@@ -578,6 +584,8 @@ def _audit_company_database(
             risk_findings.append("company_old_risks_require_review")
         if not comparison.stable_read or comparison.publication_hash != publication.get("publication_hash"):
             risk_findings.append("company_audit_concurrent_change")
+    if cancel_requested():
+        raise _DatabaseAuditBudgetError("company_database_audit_budget_exhausted")
     return {
         "status": "degraded" if partitions or pending or publication_findings or risk_findings else "passed",
         "summary": {

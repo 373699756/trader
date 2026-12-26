@@ -189,8 +189,11 @@ def _consumer_read(
         } and cancel_requested():
             raise ConsumerAuditBudgetError("company_consumer_audit_budget_exhausted") from exc
         raise
-    except (OSError, RuntimeError, ValueError):
-        return {"checked": False, "http_checked": False, "failure": "company_consumer_unreadable"}
+    except (OSError, RuntimeError, ValueError) as exc:
+        failure = "company_consumer_unreadable"
+        if isinstance(exc, ValueError) and str(exc) == "company_field_rules_unreproved":
+            failure = "company_field_rules_unreproved"
+        return {"checked": False, "http_checked": False, "failure": failure}
     same_facts = tuple(actual_facts) == expected_facts
     same_fields = actual_fields.results == expected_fields
     same_links = actual_links.links == expected_links
@@ -203,6 +206,30 @@ def _consumer_read(
     }
 
 
+def _audit_indexed_fields(
+    formal: SQLiteConnection, raw: SQLiteConnection, path: Path, observed_at: datetime,
+) -> dict[str, object]:
+    """Give the existing field readers transaction-local access paths on the two read-only files."""
+    # SQLite's unary + leaves the stored kind unchanged and disqualifies the
+    # (kind, published_at) index. Look up the issuer's disclosure IDs first
+    # instead of walking the entire market's date range for each report.
+    raw.run("""CREATE TEMP VIEW disclosures AS
+        SELECT id,source,source_key,+kind AS kind,title,published_at,url,record_hash,body_hash,body_checked,body_retained
+        FROM main.disclosures""")
+    # Keep every receipt, including superseded and conflicting evidence. The
+    # primary key starts with source, while revision checks start with code.
+    formal.run("CREATE TEMP TABLE company_input_receipt AS SELECT * FROM main.company_input_receipt")
+    formal.run("CREATE INDEX temp.receipt_policy ON company_input_receipt(code,policy_id)")
+    formal.run("""CREATE UNIQUE INDEX temp.receipt_identity ON company_input_receipt(
+        source,source_key,code,record_hash,extraction_hash)""")
+    result = AuditCompanyFields(formal, path, raw=raw, observed_at=observed_at)
+    # Consumer comparisons must query the original tables. On any exception
+    # the caller rolls back both transactions and closes the private sessions.
+    raw.run("DROP VIEW temp.disclosures")
+    formal.run("DROP TABLE temp.company_input_receipt")
+    return result
+
+
 def AuditCompanyPublication(
     path: Path, facts_path: Path | None, *, now: datetime, deadline: float, sqlite_policy: SQLiteIoPolicy,
     cancel_requested: Callable[[], bool] | None = None,
@@ -211,7 +238,9 @@ def AuditCompanyPublication(
     """Two read snapshots, with concurrent changes rejected; not a source completeness certificate."""
     if facts_path is None or not facts_path.exists():
         return {"available": False, "findings": ["company_formal_unavailable"]}
-    options = SQLiteConnectionOptions(read_only=True, timeout_seconds=5)
+    # mode=ro protects the database files. Allow SQLite to build TEMP indexes
+    # only on these short-lived audit connections, with file-backed spill.
+    options = SQLiteConnectionOptions(read_only=True, query_only=False, temp_mode="FILE", timeout_seconds=5)
     findings: list[str] = []
     cancel = cancel_requested if cancel_requested is not None else lambda: time.monotonic() >= deadline
     with (
@@ -306,7 +335,7 @@ def AuditCompanyPublication(
                 findings.append("company_reviews_pending")
             if missing_risk_evidence:
                 findings.append("company_risk_evidence_missing")
-            field_audit = AuditCompanyFields(formal, path, raw=raw, observed_at=now)
+            field_audit = _audit_indexed_fields(formal, raw, path, now)
             field_findings = field_audit["findings"]
             if not isinstance(field_findings, list):
                 raise ValueError("company_field_findings_invalid")

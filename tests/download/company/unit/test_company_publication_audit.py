@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 import json
+import sqlite3
 
 from scripts.core.contracts import DiagnosticResult
 from scripts.core.projections import BuildReport
@@ -47,6 +48,77 @@ def _audit(index, now=fixtures.NOW):
 
 
 
+def test_field_indexes_leave_both_files_read_only_and_consumer_on_original_tables(tmp_path, monkeypatch):
+    from scripts.download.company import company_publication_audit
+    from tests.helpers.download.company.company_annual_income import PublishAnnualContract
+
+    index = fixtures.BuildCompanyEvidence(tmp_path)
+    PublishAnnualContract(index)
+    fields = company_publication_audit.AuditCompanyFields
+    consumer = company_publication_audit._consumer_read
+    checked = []
+
+    def check_files(formal, path, *, raw, observed_at):
+        for connection, table in ((formal, "company_input_receipt"), (raw, "disclosures")):
+            with pytest.raises(sqlite3.OperationalError, match="readonly"):
+                connection.run(f"DELETE FROM main.{table} WHERE 0")
+            for left, right in (("temp", "main"), ("main", "temp")):
+                assert connection.run(
+                    f"SELECT * FROM {left}.{table} EXCEPT SELECT * FROM {right}.{table}"
+                ).fetchone() is None
+        checked.append("files")
+        return fields(formal, path, raw=raw, observed_at=observed_at)
+
+    def check_consumer(formal, *args):
+        assert formal.run("SELECT name FROM sqlite_temp_master WHERE name='company_input_receipt'").fetchone() is None
+        checked.append("consumer")
+        return consumer(formal, *args)
+
+    monkeypatch.setattr(company_publication_audit, "AuditCompanyFields", check_files)
+    monkeypatch.setattr(company_publication_audit, "_consumer_read", check_consumer)
+    result = AuditCompanyPublication(
+        index.path, index.facts_path, now=fixtures.NOW, deadline=time.monotonic() + 30,
+        sqlite_policy=SQLitePolicyFixture(), event_policy=CompanyEventPolicyFixture(),
+    )
+    assert checked == ["files", "consumer"] and result["consumer_read"]["consistent"]
+
+
+def test_inventory_distinguishes_unreproved_rules_from_an_unreadable_database(tmp_path, monkeypatch):
+    from tests.helpers.download.company.company_annual_income import PublishAnnualContract
+    from trader.download.infra import company_facts_reader
+
+    index = fixtures.BuildCompanyEvidence(tmp_path)
+    PublishAnnualContract(index)
+    monkeypatch.setattr(company_facts_reader, "CompanyFieldProofRulesHash", lambda: b"x" * 32)
+    result = AuditCompanyPublication(
+        index.path, index.facts_path, now=fixtures.NOW, deadline=time.monotonic() + 30,
+        sqlite_policy=SQLitePolicyFixture(), event_policy=CompanyEventPolicyFixture(),
+    )
+    assert result["consumer_read"]["failure"] == "company_field_rules_unreproved"
+    assert not result["consumer_read"]["checked"]
+    assert "company_consumer_read_not_verified" in result["findings"]
+
+
+def test_report_reuse_requires_same_values_and_stays_within_one_audit(tmp_path, monkeypatch):
+    from scripts.download.company import company_field_audit
+    from tests.helpers.download.company.company_annual_income import PublishAnnualContract
+
+    index = fixtures.BuildCompanyEvidence(tmp_path)
+    PublishAnnualContract(index)
+    read = company_field_audit.ReadCompanyFinancialIssuerEvidence
+    observed = []
+
+    def record(raw, formal, report, observed_at, extraction_hash):
+        observed.append(report.book_value_per_share)
+        return read(raw, formal, report, observed_at, extraction_hash)
+
+    monkeypatch.setattr(company_field_audit, "ReadCompanyFinancialIssuerEvidence", record)
+    _audit(index)
+    assert observed == [1.0]
+    with SQLiteSession(index.facts_path) as formal:
+        formal.run("UPDATE company_latest_financial SET bps=2 WHERE code='600001'")
+    _audit(index)
+    assert observed == [1.0, 1.0, 2.0]
 
 
 def test_known_population_without_formal_publication_cannot_pass(tmp_path):
@@ -56,6 +128,19 @@ def test_known_population_without_formal_publication_cannot_pass(tmp_path):
     assert "company_publication_missing" in result["findings"]
     assert "company_population_unpublished" in result["findings"]
     assert not result["summary"]["database"]["request_history"]["available"]
+
+
+def test_public_inventory_keeps_failed_verification_reasons_without_private_details():
+    reasons = [
+        "company_financial_source_identity_unconfirmed", "company_latest_financial_fields_missing",
+        "company_consumer_read_not_verified", "company_failure_inventory_incomplete",
+        "company_failure_audit_concurrent_change",
+    ]
+    publication = {"findings": [*reasons, "private_detail"]}
+    report = {"status": "degraded", "summary": {"database": {"publication": publication}}}
+    public = BuildReport("company-resume", (DiagnosticResult("company_resume", 0, 0, report, None),))
+    assert public["checks"][0]["summary"]["database"]["publication"]["findings"] == reasons
+    assert "private_detail" not in json.dumps(public)
 
 
 def test_recovery_audit_separates_requests_retained_attempts_and_exact_receipts(tmp_path):

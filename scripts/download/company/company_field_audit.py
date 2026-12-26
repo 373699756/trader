@@ -8,6 +8,7 @@ from pathlib import Path
 from collections.abc import Mapping
 from collections import Counter
 from datetime import date, datetime
+from functools import lru_cache
 from math import isfinite
 
 from trader.infra.sqlite_connection import SQLiteConnection
@@ -23,7 +24,9 @@ from trader.download.infra.company_document_files import CompanyDocumentFiles
 from trader.download.infra.company_fact_rows import ReadCompanyFactRows
 from trader.download.infra.company_facts_protocol import DecodeCompanyDate, EncodeCompanyTime, EVIDENCE_SOURCES, RequireCompanyTime
 from trader.download.infra.company_financial_observations import ReadCommittedCompanyFinancialReports
-from trader.download.infra.company_financial_publication import ReadCompanyFinancialIssuerEvidence, ReadCompanyFinancialSourceProofs
+from trader.download.infra.company_financial_publication import (
+    CompanyFinancialIssuerEvidence, ReadCompanyFinancialIssuerEvidence, ReadCompanyFinancialSourceProofs,
+)
 from scripts.core.projection_values import SafeStringList, SafeNonnegativeInt, SafeText, ProjectMapping
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
 from trader.download.infra.company_field_recovery import ReadCompanyFieldRecovery
@@ -196,6 +199,15 @@ def _financial_sources(formal: SQLiteConnection, raw: SQLiteConnection, observed
         (item.code, item.report_date): item
         for item in ReadCommittedCompanyFinancialReports(formal, codes, identity.published_at, identity.extraction_hash)
     } if identity is not None and identity.published_at <= observed_at else {}
+
+    # Retained and latest rows may share a period but differ in any of the eight values.
+    # Only the identical, immutable report can reuse proof within this pair of snapshots.
+    @lru_cache(maxsize=12_000 if formal.in_transaction and raw.in_transaction else 0)
+    def issuer_evidence(report: CompanyFinancial) -> CompanyFinancialIssuerEvidence | None:
+        if identity is None or identity.published_at > observed_at:
+            return None
+        return ReadCompanyFinancialIssuerEvidence(raw, formal, report, observed_at, identity.extraction_hash)
+
     result: dict[str, object] = {}
     for name, table in (("retained", "company_facts"), ("latest", "company_latest_financial")):
         rows = formal.run(f"SELECT code,report_date,disclosed_at,{','.join(columns)} FROM {table} WHERE report_date IS NOT NULL ORDER BY code").fetchall()
@@ -213,9 +225,7 @@ def _financial_sources(formal: SQLiteConnection, raw: SQLiteConnection, observed
                 day is not None and type(row["disclosed_at"]) is int
                 and all(row[field] is None or type(row[field]) in {int, float} and isfinite(row[field]) for field in columns)
             ) else None
-            issuer = ReadCompanyFinancialIssuerEvidence(raw, formal, published, observed_at, identity.extraction_hash) if (
-                published is not None and identity is not None and identity.published_at <= observed_at
-            ) else None
+            issuer = issuer_evidence(published) if published is not None else None
             if issuer is not None:
                 source = issuer.supplier_report
             source_values = dict(zip(columns, (value for _, value in CompanyFinancialSourceValues(source)), strict=True)) if source is not None else {}

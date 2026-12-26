@@ -14,7 +14,9 @@ from scripts.core import execution
 from scripts.core.cli import Main as ToolMain
 from scripts.download.company import company_publication_audit, company_query_audit, company_resume
 from tests.helpers.download.company import company_evidence as fixtures
+from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
+from trader.download.domain.company_sync import CompanySyncInterrupted
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteSession
 
 
@@ -137,6 +139,57 @@ def test_unrelated_timeout_keeps_its_identity_and_cause_even_after_deadline_canc
             Path("unused.sqlite3"), now=fixtures.NOW, budget_seconds=30, sqlite_policy=SQLitePolicyFixture(),
         )
     assert captured.value is error and captured.value.__cause__ is cause
+
+
+@pytest.mark.parametrize(("expired", "reason"), (
+    (True, "company_financial_input_use_cancelled"),
+    (False, "company_financial_input_use_cancelled"),
+    (True, "company_other_operation_cancelled"),
+))
+def test_financial_cancellation_only_reports_the_audit_deadline(tmp_path, monkeypatch, expired, reason):
+    index = fixtures.BuildCompanyEvidence(tmp_path)
+    clock = _Clock()
+    monkeypatch.setattr(company_query_audit.time, "monotonic", clock)
+    error = CompanySyncInterrupted(reason)
+
+    def interrupted(*args, cancel_requested, **kwargs):
+        clock.now = 30 if expired else 1
+        assert cancel_requested() is expired
+        raise error
+
+    monkeypatch.setattr(company_query_audit, "ReadUnusedCompanyFinancialInputs", interrupted)
+
+    def audit():
+        return company_query_audit.AuditCompanyDatabase(
+            index.path, facts_path=index.facts_path, now=fixtures.NOW, budget_seconds=30,
+            sqlite_policy=SQLitePolicyFixture(), event_policy=CompanyEventPolicyFixture(),
+        )
+
+    if expired and reason == "company_financial_input_use_cancelled":
+        report = audit()
+        assert report["status"] == "failed"
+        assert report["summary"]["database"]["budget_exhausted"]
+    else:
+        with pytest.raises(CompanySyncInterrupted) as captured:
+            audit()
+        assert captured.value is error
+
+
+def test_expiry_during_last_read_cannot_report_a_complete_inventory(tmp_path, monkeypatch):
+    index = fixtures.BuildCompanyEvidence(tmp_path)
+    clock = _Clock()
+    monkeypatch.setattr(company_query_audit.time, "monotonic", clock)
+
+    def overrun(*args, **kwargs):
+        clock.now = 30
+        return {"findings": []}
+
+    monkeypatch.setattr(company_query_audit, "AuditCompanyPublication", overrun)
+    result = company_query_audit.AuditCompanyDatabase(
+        index.path, facts_path=index.facts_path, now=fixtures.NOW, budget_seconds=30, sqlite_policy=SQLitePolicyFixture(),
+    )
+    assert result["status"] == "failed" and not result["summary"]["database"]["complete"]
+    assert result["findings"] == ["company_database_audit_budget_exhausted"]
 
 
 def test_publication_registers_the_same_caller_budget_for_both_snapshots(tmp_path, monkeypatch):

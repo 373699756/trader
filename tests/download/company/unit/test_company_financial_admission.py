@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import time
 from dataclasses import replace
 from datetime import date, timedelta
 
@@ -9,6 +10,7 @@ import pytest
 
 from scripts.download.company.company_field_audit import AuditCompanyFields
 from scripts.download.company.company_financial_replay import AuditCompanyFinancialAdoption
+from scripts.download.company.company_publication_audit import AuditCompanyPublication
 from tests.helpers.download.company.financial_admission import (
     ADMISSION_CUTOFF,
     REPORT_PERIOD,
@@ -392,6 +394,15 @@ def test_published_issuer_receipt_traces_filled_value_at_official_time(tmp_path)
         assert all(item["source"] == "sse" for item in latest["official_evidence"])
         assert latest["source_identity_unconfirmed_rows"] == 0 and latest["value_mismatch_rows"] == 0
         assert latest["reasons"] == {"official_value_unverified": 2}
+
+    # The indexed audit must preserve the exact issuer evidence, including
+    # a released body and the retained value outside this issuer's proof.
+    before = raw_path.read_bytes(), writer.path.read_bytes()
+    indexed = AuditCompanyPublication(
+        raw_path, writer.path, now=ADMISSION_CUTOFF, deadline=time.monotonic() + 10, sqlite_policy=policy,
+    )
+    assert indexed["stable_read"] and indexed["field_audit"] == audit
+    assert before == (raw_path.read_bytes(), writer.path.read_bytes())
 
     annotations = tmp_path / "annotations.json"
     annotation = {

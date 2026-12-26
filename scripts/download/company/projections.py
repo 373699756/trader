@@ -447,6 +447,9 @@ def ProjectCompanyResume(
                 "company_unlock_180_days_incomplete", "company_reviews_pending", "company_risk_evidence_missing",
                 "company_released_body_receipt_missing", "company_audit_concurrent_change",
                 "company_field_integrity_failed", "company_applicable_fields_missing",
+                "company_financial_source_identity_unconfirmed", "company_latest_financial_fields_missing",
+                "company_consumer_read_not_verified", "company_failure_inventory_incomplete",
+                "company_failure_audit_concurrent_change",
             }
         ]
         field_audit = ProjectMapping(publication.get("field_audit"))
