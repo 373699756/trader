@@ -82,7 +82,9 @@ def test_joint_report_uses_only_bound_models_and_the_job_wall_clock(evidence, ca
         assert totals["model_filter"]["coverage"] == 2 / 3
         assert totals["realized_returns"]["loss_at_least_5pct_rate"] == 0.5
         assert totals["realized_returns"]["mean_pct"] == (0 if row["strategy"] == "tomorrow" else -2)
-        assert totals["mature_seat_calibration"] == {"rows": 2, "brier": 0.0625, "ece": 0.25}
+        paired = {"rows": 2, "expected_hits": 1.0, "actual_hits": 1, "expected_minus_actual": 0.0}
+        assert day["mature_seat_calibration"] == paired
+        assert totals["mature_seat_calibration"] == {**paired, "brier": 0.0625, "ece": 0.25}
         attribution = totals["attribution"]
         assert attribution["days_with_verified_stages"] == 1
         assert len(attribution["stages"]) == 11
@@ -162,10 +164,21 @@ def test_date_union_keeps_missing_days_pending_seats_and_empty_freezes_distinct(
     partial = rows["v1", "tomorrow"]["daily"][1]
     assert partial["status"] == "pending" and partial["hits"] is partial["precision_at_6"] is None
     assert partial["precision_at_6_lower"] == 1 / 6 and partial["precision_at_6_upper"] == 2 / 6
+    assert partial["mature_without_probability"] == 0
+    assert partial["mature_seat_calibration"] == {
+        "rows": 1, "expected_hits": 0.75, "actual_hits": 1, "expected_minus_actual": -0.25,
+    }
+    assert tomorrow["mature_seat_calibration"]["rows"] == 3
+    assert tomorrow["mature_seat_calibration"]["expected_hits"] == 1.75
+    assert tomorrow["mature_seat_calibration"]["actual_hits"] == 2
+    assert rows["v1", "tomorrow"]["common_settled"]["mature_seat_calibration"]["rows"] == 2
     d25 = rows["v1", "d25"]["observed"]
     assert d25["empty_seats"] == 10 and d25["fixed_six_hit_rate"] == 1 / 12
     empty = rows["v1", "d25"]["daily"][1]
     assert empty["empty_seats"] == 6 and empty["hits"] == empty["precision_at_6"] == 0
+    assert empty["mature_seat_calibration"] == {
+        "rows": 0, "expected_hits": None, "actual_hits": None, "expected_minus_actual": None,
+    }
     assert empty["selected_hit_rate"] is None and d25["longest_miss_streak_on_requested_dates"] == 1
     assert d25["turnover_pairs"] == 1 and d25["turnover"] == 0
     assert rows["v2", "d25"]["excluded_days_by_reason"] == {"training_model_mismatch": 1}
@@ -173,6 +186,7 @@ def test_date_union_keeps_missing_days_pending_seats_and_empty_freezes_distinct(
     missing = rows["v5", "tomorrow"]["observed"]
     gap = rows["v5", "tomorrow"]["daily"][1]
     assert gap["status"] == "missing" and gap["hits"] is gap["selected"] is None
+    assert gap["mature_seat_calibration"] is gap["mature_without_probability"] is None
     assert gap["unknown_seats"] == 6 and gap["precision_at_6_upper"] == 1
     assert missing["missing_days"] == 1 and missing["empty_seats"] == 4
     assert missing["fixed_six_hit_rate_upper"] == 7 / 12

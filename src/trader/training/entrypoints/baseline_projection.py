@@ -6,7 +6,9 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import D25ScoreScale, RankingSource, TomorrowScoreScale
 from trader.training.application.research_baseline import ProfileBaseline, ResearchBaseline
 from trader.training.domain.evaluation.baseline_training import BaselineModel, BaselineTraining
-from trader.training.domain.evaluation.frozen_baseline import BASELINE_SEATS, BaselineMetrics, DailyPrecision
+from trader.training.domain.evaluation.frozen_baseline import (
+    BASELINE_SEATS, BaselineMetrics, DailyPrecision, SeatHitForecast,
+)
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.domain.evaluation.seat_performance import SeatPerformance, SeatReturnOrder
 
@@ -15,8 +17,18 @@ def _rate(numerator: int, denominator: int) -> float | None:
     return numerator / denominator if denominator else None
 
 
+def _hit_forecast(forecast: SeatHitForecast) -> dict[str, object]:
+    return {
+        "rows": forecast.rows,
+        "expected_hits": forecast.expected_hits,
+        "actual_hits": forecast.actual_hits,
+        "expected_minus_actual": forecast.expected_minus_actual,
+    }
+
+
 def _daily(row: DailyPrecision) -> dict[str, object]:
     settled = not row.unknown
+    forecast = row.hit_forecast
     return {
         "trade_date": row.trade_date.isoformat(),
         "status": "missing" if row.selected is None else "pending" if row.pending else "settled",
@@ -29,6 +41,10 @@ def _daily(row: DailyPrecision) -> dict[str, object]:
         "precision_at_6_lower": row.known_hits / BASELINE_SEATS,
         "precision_at_6_upper": (row.known_hits + row.unknown) / BASELINE_SEATS,
         "selected_hit_rate": _rate(row.known_hits, row.selected) if settled and row.selected else None,
+        "mature_without_probability": (
+            row.selected - row.pending - forecast.rows if row.selected is not None and forecast is not None else None
+        ),
+        "mature_seat_calibration": _hit_forecast(forecast) if forecast is not None else None,
     }
 
 
@@ -127,9 +143,9 @@ def _metrics(metrics: BaselineMetrics, performance: SeatPerformance, strategy: S
             "negative_rate": _rate(metrics.negative_returns, metrics.return_count),
             "loss_at_least_5pct_rate": _rate(metrics.losses_at_least_five_pct, metrics.return_count),
         },
-        "mature_without_probability": mature - metrics.calibration_rows,
+        "mature_without_probability": mature - metrics.hit_forecast.rows,
         "mature_seat_calibration": {
-            "rows": metrics.calibration_rows,
+            **_hit_forecast(metrics.hit_forecast),
             "brier": metrics.seat_calibration.brier,
             "ece": metrics.seat_calibration.ece,
         },

@@ -259,7 +259,13 @@ def BuildStudyPopulation(
     positions: tuple[int, ...]
     vetoes: tuple[str, ...]
     if before_filters:
-        if candidate.profile != "v3" or candidate.target.strategy is not Strategy.TOMORROW or candidate.factors:
+        # Tomorrow's six columns and per-stock V5 sequence are independent of admission.
+        # V1 local ranks must be calculated separately on each population.
+        if (
+            candidate.profile not in ("v2", "v3", "v5")
+            or candidate.target.strategy is not Strategy.TOMORROW
+            or candidate.factors or candidate.local_rule != "full"
+        ):
             raise ValueError("study_pre_filter_features_not_independent")
         positions, vetoes = tuple(range(len(population))), ()
     else:

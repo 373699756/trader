@@ -68,7 +68,9 @@ class _PredictionDay:
 
 
 @dataclass(frozen=True, slots=True)
-class _FoldInputs:
+class StudyFoldInputs:
+    """Matrices and evaluation positions for one fold shared by paired research fits."""
+
     fitting: StudyMatrix
     early: StudyMatrix
     prediction: StudyMatrix
@@ -79,6 +81,16 @@ class _FoldInputs:
     history_seconds: float
     feature_seconds: float
     cpu_start: float
+
+    def freeze(self) -> None:
+        """Keep a shared fold intact across fits, including overlapping V5 history windows."""
+        for part in (self.fitting, self.early, self.prediction):
+            for column in (part.features, part.labels, part.dates, part.industries, part.returns_pct, part.regimes):
+                column.flags.writeable = False
+            if part.sequences is not None:
+                part.sequences.steps.flags.writeable = False
+                part.sequences.offsets.flags.writeable = False
+        self.calibration_labels.flags.writeable = False
 
 
 class _SequenceWriter:
@@ -319,11 +331,13 @@ class StudyFitRunner:
         monotonic: Callable[[], float], cpu_time: Callable[[], float],
         fit: StudyFitterPort = FitStudyScores, kronos: LocalKronosMini | None = None,
         evaluate_before_filters: bool = False,
+        observe_population: Callable[[StudyDay, StudyPopulation], None] | None = None,
     ) -> None:
         self._source = source
         self._budget = budget
         self._fit = fit
         self._evaluate_before_filters = evaluate_before_filters
+        self._observe_population = observe_population
         self._kronos = kronos
         self._monotonic, self._cpu_time = monotonic, cpu_time
 
@@ -435,9 +449,7 @@ class StudyFitRunner:
                 # Category numbers introduced only after the fitting dates cannot be scored.
                 known = np.unique(inputs.fitting.industries)
                 inputs.prediction.industries[~np.isin(inputs.prediction.industries, known)] = -1
-                for part in (inputs.fitting, inputs.early, inputs.prediction):
-                    for column in (part.features, part.labels, part.dates, part.industries, part.returns_pct, part.regimes):
-                        column.flags.writeable = False
+                inputs.freeze()
                 control = None
                 for candidate in family:
                     check()
@@ -461,7 +473,7 @@ class StudyFitRunner:
     def _prepare_fold(
         self, candidate: StudyCandidate, split: StudySplit, check: Callable[[], None], rolling: _RollingFit | None,
         market: _MarketScan | None = None,
-    ) -> _FoldInputs:
+    ) -> StudyFoldInputs:
         source = self._source
         cpu_start = self._cpu_time()
         history_seconds = feature_seconds = 0.0
@@ -510,6 +522,8 @@ class StudyFitRunner:
                     include_local=blind, sequence_cache=sequences, rank_cache=ranks,
                     before_filters=blind and self._evaluate_before_filters,
                 )
+                if self._observe_population is not None:
+                    self._observe_population(day, population)
                 if market is not None:
                     market.remember(expected, population)
                     # A later fold may use an embargoed date. It never enters this fold's matrix.
@@ -600,14 +614,14 @@ class StudyFitRunner:
         data.labels[early_end:cursor] = -1
         data.returns_pct[early_end:cursor] = np.nan
         prediction = _slice(data, early_end, cursor)
-        return _FoldInputs(
+        return StudyFoldInputs(
             fitting, early, prediction, calibration_labels, tuple(evaluation), tuple(industries), weights,
             history_seconds, feature_seconds, cpu_start,
         )
 
     def _score_fold(
         self, candidate: StudyCandidate, split: StudySplit, check: Callable[[], None], kronos: FrozenKronosMini | None,
-        inputs: _FoldInputs, include_preparation: bool,
+        inputs: StudyFoldInputs, include_preparation: bool,
     ) -> tuple[CalibrationReceipt, tuple[StudyForecast, ...]]:
         cpu_start = inputs.cpu_start if include_preparation else self._cpu_time()
         fitting, early, prediction = inputs.fitting, inputs.early, inputs.prediction

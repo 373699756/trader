@@ -115,6 +115,7 @@ class _RankHistory(StudyHistory):
                 if day.trade_date in self.jobs.split.evaluation:
                     self.admissions.append(RankAdmission(
                         day.trade_date, tuple(population[index].code for index in positions), vetoes,
+                        tuple(row.code for row in population if row.change_pct is None),
                     ))
                 else:
                     self.calibration.append(CanonicalResearchHash((
@@ -209,6 +210,8 @@ class _RankFit:
 
 
 def RankImplementationIdentity() -> str:
+    # The closing check must reread the implementation pinned before the first fold.
+    TrainingImplementationIdentity.cache_clear()
     scripts = tuple(
         (name, sha256(Path(__file__).with_name(name).read_bytes()).hexdigest())
         for name in ("tomorrow_rank_study.py", "tomorrow_rank_metrics.py")

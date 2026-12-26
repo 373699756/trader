@@ -86,6 +86,24 @@ def test_public_entry_protects_the_signals_and_binds_both_script_sources(
     assert len({first, second, study.RankImplementationIdentity()}) == 3
 
 
+def test_research_receipts_recheck_the_training_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    from scripts.training.models.tomorrow_selection_study import _implementation
+
+    original = Path.read_bytes
+    before = study.RankImplementationIdentity(), _implementation()
+
+    def edited(path: Path) -> bytes:
+        content = original(path)
+        return content + b"\n" if path.name == "study_fit.py" else content
+
+    monkeypatch.setattr(Path, "read_bytes", edited)
+    try:
+        assert study.RankImplementationIdentity() != before[0]
+        assert _implementation() != before[1]
+    finally:
+        study.TrainingImplementationIdentity.cache_clear()
+
+
 def test_full_ranking_includes_heat_reject_and_does_not_invent_incomplete_returns() -> None:
     jobs = _jobs()
     day = jobs.split.evaluation[0]
@@ -115,6 +133,11 @@ def test_full_ranking_includes_heat_reject_and_does_not_invent_incomplete_return
     assert actual["full_population_net_return_ndcg_at_6"] == [0.0, 1.0]
     daily, = actual["daily"]
     assert daily["incoming_codes"] == ["688003"] and daily["outgoing_codes"] == ["688002"]
+    for name in actual["order"]:
+        stages = daily[name]["seat_summary"]["first_exit_or_selected"]
+        assert stages["heat"]["hits"] == 1
+        assert stages["selected"]["hits"] == 0
+        assert sum(stage["count"] for stage in stages.values()) == len(codes)
     before, after = (json.loads(line) for line in ledger.getvalue().splitlines())
     assert before["competing_codes"] == ["600004", "688003"]
     assert after["rows"][-1][-3:] == [0.9, None, None]

@@ -31,7 +31,10 @@ def test_historical_score_only_seats_count_for_outcomes_but_never_for_calibratio
     days = (_day(5, BaselineSeat(None, TargetOutcome.HIT, 6.0), BaselineSeat(0.0, TargetOutcome.MISS, -4.0)),)
     metrics = MeasureBaseline(days, _calendar(1))
     assert metrics.hits == 1 and metrics.mean_return_pct == 1.0
-    assert metrics.calibration_rows == 1 and metrics.seat_calibration == ProbabilityErrors(0.0, 0.0)
+    assert metrics.hit_forecast.rows == 1 and metrics.seat_calibration == ProbabilityErrors(0.0, 0.0)
+    assert metrics.daily[0].hit_forecast == metrics.hit_forecast
+    assert metrics.hit_forecast.expected_hits == metrics.hit_forecast.actual_hits == 0
+    assert metrics.hit_forecast.expected_minus_actual == 0
 
 
 def test_known_empty_slots_and_missing_freezes_have_distinct_hit_bounds() -> None:
@@ -59,6 +62,7 @@ def test_missing_close_is_pending_but_confirmed_suspension_is_a_miss_without_a_r
     assert not days[0].complete and days[1].complete
     assert (metrics.hits, metrics.pending, metrics.settled_day_seats) == (0, 1, 1)
     assert metrics.seat_calibration == ProbabilityErrors(1.0, 1.0)
+    assert metrics.hit_forecast.expected_minus_actual == 1
     assert metrics.return_count == metrics.negative_returns == metrics.losses_at_least_five_pct == 0
     assert metrics.mean_return_pct is None and metrics.worst_return_pct is None
 
@@ -80,6 +84,9 @@ def test_coverage_uses_all_recorded_inputs_and_risk_uses_only_observed_returns()
 def test_empty_and_unsettled_seats_cannot_produce_calibration_or_coverage() -> None:
     metrics = MeasureBaseline((_day(5), _day(6, BaselineSeat(0.9, TargetOutcome.PENDING, None))), _calendar(2))
     assert metrics.seat_calibration == ProbabilityErrors(None, None)
+    assert metrics.hit_forecast.rows == 0
+    assert metrics.hit_forecast.expected_hits is metrics.hit_forecast.actual_hits is None
+    assert metrics.hit_forecast.expected_minus_actual is None
     assert metrics.coverage_days == metrics.model_inputs == metrics.model_outputs == 0
     assert metrics.settled_days == 1 and metrics.settled_day_seats == 0
 

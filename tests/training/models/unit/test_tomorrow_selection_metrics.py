@@ -1,0 +1,216 @@
+"""In-memory checks for local, calibrated and downside-adjusted Tomorrow rankings."""
+
+from dataclasses import replace
+from datetime import date
+import json
+
+import pytest
+
+from scripts.training.models.tomorrow_rank_metrics import RankAdmission
+from scripts.training.models.tomorrow_selection_metrics import AdmittedLocal, SelectionComparison
+from trader.recommendation.domain.market.models import Board
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.publication.models import Strategy
+from trader.training.domain.evaluation.study_run import CalibrationReceipt, StudyRun
+from trader.training.domain.evaluation.study_schedule import StudyCandidate, StudySplit
+from trader.training.domain.evaluation.study_selection import StudyForecast, StudyRealization, StudySignal
+
+_DAY = date(2025, 3, 27)
+_SPLIT = StudySplit((), (), (), (_DAY,))
+_TARGET = PredictionTarget(Strategy.TOMORROW, 500)
+_COSTS = (0.002, 0.005, 0.01)
+_CODES = ("600001", "600002", "600003", "600004", "600005", "688001", "688002", "688003")
+_LOSSES = ((0.75, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5),)
+_GATES = (RankAdmission(_DAY, _CODES, ()),)
+_LOCAL = tuple((code, float(i)) for i, code in enumerate(_CODES))
+
+
+def _run() -> StudyRun:
+    population = tuple((code, Board.MAIN if code.startswith("60") else Board.STAR, "A") for code in _CODES)
+    signals = tuple(StudySignal(*item, 1.0, 0.5, float(i)) for i, item in enumerate(population))
+    outcomes = tuple(
+        StudyRealization(code, i == 4, 5.0 if i == 4 else -5.0 if i == 0 else 0.0)
+        for i, code in enumerate(_CODES)
+    )
+    day = StudyForecast(_DAY, 0, signals, outcomes, _CODES, population, (), ())
+    receipt = CalibrationReceipt("production", 1.0, 1.0, False, 20, 100, 20, 0.1)
+    return StudyRun((day,), (receipt,))
+
+
+def test_downside_only_changes_order_and_preserves_board_limits_and_probability() -> None:
+    arm = StudyCandidate("v2", _TARGET, "lightgbm", 750, ())
+    run = _run()
+    report = SelectionComparison((arm, arm), (run, run), _SPLIT, (_DAY,), _COSTS, _LOSSES, admissions=_GATES)
+    result = json.loads(json.dumps(report, allow_nan=False))
+    day, = result["daily"]
+    assert day["incoming_codes"] == ["600005"]
+    assert day["outgoing_codes"] == ["600001"]
+    incoming, outgoing = day["seat_changes"]
+    assert (incoming["code"], incoming["control_stage"], incoming["candidate_rank"]) == ("600005", "board_cap", 4)
+    assert (outgoing["code"], outgoing["candidate_stage"], outgoing["return_pct"]) == ("600001", "lower_rank", -5)
+    stages = day["control"]["seat_summary"]["first_exit_or_selected"]
+    assert stages["board_cap"]["hits"] == stages["selected"]["close_losses_at_least_5pct"] == 1
+    assert sum(item["count"] for item in stages.values()) == len(_CODES)
+    assert day["incoming"]["hits"] == day["outgoing"]["close_losses_at_least_5pct"] == 1
+    assert day["candidate"]["seats"] == list(_CODES[1:7])
+    assert day["candidate"]["heads"]["3"]["hits"] == 0
+    assert day["candidate"]["heads"]["6"]["hits"] == 1
+    assert day["control"]["heads"]["1"]["close_losses_at_least_5pct"] == 1
+    assert day["control"]["heads"]["1"]["net_excess_pct"] == pytest.approx([-5.2, -5.5, -6.0])
+    assert day["candidate"]["heads"]["3"]["net_excess_pct"] == pytest.approx([-0.2, -0.5, -1.0])
+    assert all(item["target_probability"] == 0.5 for item in day["candidate"]["seat_details"])
+    costs = result["paired"]["overall"]["costs"]
+    assert [row["candidate_mean_excess_pct"] for row in costs] == pytest.approx([5 / 6 - c for c in (0.2, 0.5, 1)])
+    control, candidate = result["full_population_net_return_ndcg_at_6"]
+    assert 0 < control < candidate <= 1
+    assert result["common_brier_delta"] == 0
+    assert result["rankable_downside_errors"]["priced"] == len(_CODES)
+    assert result["rankable_downside_errors"]["brier"] == (0.25**2 + 0.5**2) / 8
+    assert day["common_paired_hits"] == [0, 1] and day["swap_hit_delta"] == 1
+    assert result["swaps_by_regime"]["0"]["outgoing"]["close_losses_at_least_5pct"] == 1
+    assert day["candidate"]["common_seats"] == day["candidate"]["seats"]
+    summary = result["seat_diagnostics"]["candidate"]
+    assert summary["overall"]["settled_probability_sum"] == 3.0
+    assert summary["overall"]["expected_minus_observed"] == 2.0
+    assert summary["overall"]["eligible_settled_hit_rate"] == 1 / 8
+    assert summary["regimes"]["-1"]["fixed_hit_rate_bounds"] is None
+    assert summary["regime_sample_sufficient"] is False
+
+
+def test_v1_filters_before_recomputing_seat_scores_but_keeps_pre_filter_ranking() -> None:
+    arm = StudyCandidate("v1", _TARGET, "logistic", 500, ())
+    run = _run()
+    retained = _CODES[1:-1]
+    gate = RankAdmission(_DAY, retained, (_CODES[0],))
+    local = AdmittedLocal(_LOCAL[1:-1], tuple((code, 10 - score) for code, score in _LOCAL[1:-1]))
+    report = SelectionComparison(
+        (arm, replace(arm, local_rule="rolling")),
+        (run, run),
+        _SPLIT,
+        (_DAY,),
+        _COSTS,
+        admissions=(gate,),
+        admitted_local=(local,),
+    )
+    result = json.loads(json.dumps(report, allow_nan=False))
+    row, = result["daily"]
+    assert row["control"]["pre_filter_rankable"] == len(_CODES)
+    assert row["control"]["seats"] == list(reversed(retained))
+    assert row["candidate"]["seats"] == list(retained)
+    assert row["seat_changes"] == []
+    stages = row["control"]["seat_summary"]["first_exit_or_selected"]
+    assert stages["company_veto"]["close_losses_at_least_5pct"] == stages["heat"]["count"] == 1
+    assert row["control"]["local_score_quintiles"]["4"]["selected"]["hits"] == 1
+    assert result["full_population_improved"] is False
+
+
+def test_v2_pre_filter_ranking_uses_downside_of_stock_excluded_by_heat() -> None:
+    arm = StudyCandidate("v2", _TARGET, "lightgbm", 750, ())
+    run = _run()
+    report = SelectionComparison(
+        (arm, arm),
+        (run, run),
+        _SPLIT,
+        (_DAY,),
+        _COSTS,
+        _LOSSES,
+        admissions=(RankAdmission(_DAY, _CODES[1:], ()),),
+    )
+    result = json.loads(json.dumps(report, allow_nan=False))
+    row, = result["daily"]
+    assert row["control"]["seats"] == row["candidate"]["seats"]
+    assert row["candidate"]["seat_details"][0]["downside_probability"] == 0
+    assert result["full_population_improved"] is True
+
+
+@pytest.mark.parametrize("profile", ("v1", "v5"))
+def test_local_and_probability_heads_keep_unknown_outcomes_and_benchmark_gaps(profile: str) -> None:
+    arm = StudyCandidate(profile, _TARGET, "logistic" if profile == "v1" else "tcn", 500, ())
+    run = _run()
+    day, = run.forecasts
+    missing = replace(day, outcomes=day.outcomes[:-1] + (StudyRealization(_CODES[-1], None, None),))
+    changed = replace(missing, signals=missing.signals[:-1], missing_factors=(_CODES[-1],))
+    report = SelectionComparison(
+        (arm, arm),
+        (replace(run, forecasts=(missing,)), replace(run, forecasts=(changed,))),
+        _SPLIT,
+        (_DAY,),
+        _COSTS,
+        admissions=_GATES,
+        admitted_local=(AdmittedLocal(_LOCAL, _LOCAL),) if profile == "v1" else None,
+    )
+    result = json.loads(json.dumps(report, allow_nan=False))
+    row, = result["daily"]
+    assert row["common_rankable"] == 7
+    assert row["control"]["seats"][0] == ("688003" if profile == "v1" else "600001")
+    assert row["control"]["heads"]["1"]["pending"] == int(profile == "v1")
+    assert row["candidate"]["net_excess_pct"] is None
+    assert row["candidate"]["heads"]["3"]["net_excess_pct"] is None
+    assert row["candidate"]["heads"]["3"]["net_return_pct"] is not None
+    assert result["paired"]["overall"]["excess_days"] == 0
+    assert result["paired"]["overall"]["costs"][0]["control_mean_excess_pct"] is None
+    assert result["full_population_net_return_ndcg_at_6"] is None
+    assert row["candidate"]["full_population_gap"] == "prediction_incomplete"
+    assert row["control"]["full_population_gap"] == "benchmark_or_price_missing"
+    stages = row["candidate"]["seat_summary"]["first_exit_or_selected"]
+    assert stages["missing_features"]["pending"] == stages["missing_features"]["unpriced"] == 1
+    assert stages["missing_features"]["hits"] == stages["missing_features"]["close_losses_at_least_5pct"] == 0
+    if profile == "v1":
+        assert row["swap_hit_delta"] is None
+        summary = result["seat_diagnostics"]["control"]
+        assert summary["overall"]["settled_probability_sum"] == 2.5
+        assert summary["overall"]["fixed_hit_rate_bounds"] == [1 / 6, 2 / 6]
+        assert summary["costs"][0]["fixed_max_drawdown_pct"] is None
+
+
+def test_short_list_has_no_six_seat_cost_proxy() -> None:
+    arm = StudyCandidate("v5", _TARGET, "tcn", 120, ())
+    run = _run()
+    day, = run.forecasts
+    short = replace(run, forecasts=(replace(day, signals=day.signals[:4]),))
+    report = SelectionComparison((arm, arm), (run, short), _SPLIT, (_DAY,), _COSTS, admissions=_GATES)
+    result = json.loads(json.dumps(report, allow_nan=False))
+    candidate = result["daily"][0]["candidate"]
+    assert candidate["heads"]["3"]["net_excess_pct"] is not None
+    assert candidate["heads"]["6"]["net_return_pct"] is None
+    assert candidate["heads"]["6"]["net_excess_pct"] is candidate["net_excess_pct"] is None
+    assert result["paired"]["overall"]["priced_days"] == 0
+    assert candidate["fixed_six_net_excess_pct"] == pytest.approx([(-5 - 4 * c) / 6 for c in (0.2, 0.5, 1)])
+    assert result["seat_diagnostics"]["candidate"]["costs"][0]["selected_mean_excess_pct"] == pytest.approx(-1.45)
+
+
+def test_downside_comparison_rejects_misaligned_rows_and_changed_primary_signal() -> None:
+    arm = StudyCandidate("v2", _TARGET, "lightgbm", 750, ())
+    pair, run = (arm, arm), _run()
+    day, = run.forecasts
+    flipped = replace(run, forecasts=(replace(day, signals=tuple(reversed(day.signals))),))
+    with pytest.raises(ValueError, match="arms_invalid"):
+        SelectionComparison(pair, (run, flipped), _SPLIT, (_DAY,), _COSTS, _LOSSES, admissions=_GATES)
+    for values in (_LOSSES[0][1:], (float("nan"),) * 8, (-0.1,) * 8):
+        with pytest.raises(ValueError, match="alignment_invalid"):
+            SelectionComparison(pair, (run, run), _SPLIT, (_DAY,), _COSTS, (values,), admissions=_GATES)
+
+
+def test_gaps_in_market_calendar_break_streaks_and_unpriced_dates_void_period_means() -> None:
+    arm = StudyCandidate("v5", _TARGET, "tcn", 120, ())
+    run = _run()
+    day, = run.forecasts
+    calendar = (_DAY, date(2025, 3, 28), date(2025, 3, 31), date(2025, 4, 1))
+    dates = (calendar[0], calendar[1], calendar[-1])
+    final = replace(day, trade_date=dates[-1], outcomes=day.outcomes[:-1] + (StudyRealization(_CODES[-1], None, None),))
+    series = replace(run, forecasts=(day, replace(day, trade_date=dates[1]), final))
+    report = SelectionComparison(
+        (arm, arm),
+        (series, series),
+        replace(_SPLIT, evaluation=dates),
+        calendar,
+        _COSTS,
+        admissions=tuple(RankAdmission(stamp, _CODES, ()) for stamp in dates),
+    )
+    result = json.loads(json.dumps(report, allow_nan=False))
+    summary = result["seat_diagnostics"]["control"]
+    assert summary["longest_no_hit_streak"] == 2
+    assert summary["turnover_pairs"] == 1
+    assert summary["costs"][0]["priced_excess_days"] == 2
+    assert summary["costs"][0]["fixed_mean_excess_pct"] is None
+    assert result["full_population_net_return_ndcg_at_6"] is None

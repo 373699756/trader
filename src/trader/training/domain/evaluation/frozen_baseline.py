@@ -258,6 +258,36 @@ def MeasureFormalObservation(
 
 
 @dataclass(frozen=True, slots=True)
+class SeatHitForecast:
+    """Compare the frozen probabilities with outcomes on exactly the same settled seats."""
+
+    rows: int
+    expected_hits: float | None
+    actual_hits: int | None
+
+    @property
+    def expected_minus_actual(self) -> float | None:
+        if self.expected_hits is None or self.actual_hits is None:
+            return None
+        return self.expected_hits - self.actual_hits
+
+
+def _calibration_pairs(seats: tuple[BaselineSeat, ...]) -> tuple[tuple[float, float], ...]:
+    return tuple(
+        (seat.probability, float(seat.outcome is TargetOutcome.HIT))
+        for seat in seats if seat.probability is not None and seat.outcome is not TargetOutcome.PENDING
+    )
+
+
+def _hit_forecast(pairs: tuple[tuple[float, float], ...]) -> SeatHitForecast:
+    if not pairs:
+        return SeatHitForecast(0, None, None)
+    return SeatHitForecast(
+        len(pairs), math.fsum(probability for probability, _ in pairs), sum(target == 1 for _, target in pairs),
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class DailyPrecision:
     trade_date: date
     selected: int | None
@@ -265,6 +295,7 @@ class DailyPrecision:
     known_hits: int
     top_three_hits: int
     first_hits: int
+    hit_forecast: SeatHitForecast | None
 
     @property
     def unknown(self) -> int:
@@ -273,11 +304,11 @@ class DailyPrecision:
 
 def _daily_precision(trade_date: date, day: BaselineDay | None) -> DailyPrecision:
     if day is None:
-        return DailyPrecision(trade_date, None, 0, 0, 0, 0)
+        return DailyPrecision(trade_date, None, 0, 0, 0, 0, None)
     hits = tuple(seat.outcome is TargetOutcome.HIT for seat in day.seats)
     return DailyPrecision(
         trade_date, len(hits), sum(seat.outcome is TargetOutcome.PENDING for seat in day.seats),
-        sum(hits), sum(hits[:3]), sum(hits[:1]),
+        sum(hits), sum(hits[:3]), sum(hits[:1]), _hit_forecast(_calibration_pairs(day.seats)),
     )
 
 
@@ -331,7 +362,7 @@ class BaselineMetrics:
     losses_at_least_five_pct: int
     mean_return_pct: float | None
     worst_return_pct: float | None
-    calibration_rows: int
+    hit_forecast: SeatHitForecast
     seat_calibration: ProbabilityErrors
     pipeline_losses: PipelineLosses
     actions: tuple[ActionOutcomes, ...]
@@ -355,9 +386,7 @@ def MeasureBaseline(
     daily = complete if common_only else sequence
     seats = tuple(seat for day in days for seat in day.seats)
     mature = tuple(seat for seat in seats if seat.outcome is not TargetOutcome.PENDING)
-    calibration = tuple(
-        (seat.probability, float(seat.outcome is TargetOutcome.HIT)) for seat in mature if seat.probability is not None
-    )
+    calibration = _calibration_pairs(seats)
     returns = tuple(seat.actual_return_pct for seat in mature if seat.actual_return_pct is not None)
     return BaselineMetrics(
         requested_days=len(daily),
@@ -382,7 +411,7 @@ def MeasureBaseline(
         losses_at_least_five_pct=sum(value <= -5 for value in returns),
         mean_return_pct=fmean(returns) if returns else None,
         worst_return_pct=min(returns, default=None),
-        calibration_rows=len(calibration),
+        hit_forecast=_hit_forecast(calibration),
         seat_calibration=MeasureProbabilityErrors(calibration),
         pipeline_losses=MeasurePipelineLosses(tuple(day.stage_snapshots for day in days)),
         actions=_actions(seats),
