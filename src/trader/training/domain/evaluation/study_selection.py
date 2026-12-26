@@ -125,6 +125,7 @@ class StudyForecast:
     weak_structure: tuple[str, ...] = ()
     company_exclusions: CompanyExclusions | None = None
     valuation_restored: tuple[str, ...] = ()
+    pre_filter_signals: tuple[StudySignal, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)

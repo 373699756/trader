@@ -244,6 +244,43 @@ def StudyAdmission(
     return tuple(i for i in passed if population[i].code not in excluded), vetoes
 
 
+def BuildV5RankingRows(
+    day: StudyDay,
+    candidate: StudyCandidate,
+    preceding: tuple[date, ...],
+    admitted: StudyPopulation,
+    check: Callable[[], None],
+) -> tuple[StudyFeatureRow, ...]:
+    """Build a separate D25 cross-section only when a full pre-filter ranking is possible."""
+    if candidate.profile != "v5" or candidate.target.strategy is not Strategy.D25 or candidate.factors:
+        raise ValueError("study_v5_ranking_candidate_invalid")
+    # A missing sequence or raw input cannot be fixed by changing the residual population.
+    if any(item.features is None for item in admitted.rows):
+        return ()
+    rows = day.population(Strategy.D25)
+    known = {item.security.code: item.features for item in admitted.rows}
+    width = SEQUENCE_STEPS * len(SEQUENCE_CHANNELS)
+    sequences = []
+    for index, row in enumerate(rows):
+        if index % 128 == 0:
+            check()
+        if not _d25_input_available(row):
+            return ()
+        features = known.get(row.code)
+        sequence = features[-width:] if features is not None else _sequence(row, preceding)
+        if sequence is None:
+            return ()
+        sequences.append(sequence)
+    # Reusing the admitted residuals would let heat and vetoes change this diagnostic.
+    auxiliary = _d25_features(rows, candidate, check)
+    if len(auxiliary) != len(rows):
+        return ()
+    return tuple(
+        StudyFeatureRow(row, (*auxiliary[row.code], *sequence), None)
+        for row, sequence in zip(rows, sequences, strict=True)
+    )
+
+
 def BuildStudyPopulation(
     day: StudyDay, candidate: StudyCandidate, preceding: tuple[date, ...], check: Callable[[], None],
     *, local_weights: LocalWeights | None = None, include_local: bool = True,

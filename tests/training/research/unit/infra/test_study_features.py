@@ -181,6 +181,20 @@ def test_v5_missing_sequence_does_not_change_other_d25_residuals() -> None:
     assert _population(candidate, primary, other).rows[0].features != reference
 
 
+def test_d25_window_ranking_rebuilds_residuals_without_changing_selected_inputs() -> None:
+    primary, hot = _security(), _security("600001", change=9, slope=2)
+    candidate = _candidate("v5", Strategy.D25)
+    day = StudyDay(_DATES[-1], (primary, hot), HistoryDayQualification(_DATES[-1], HistoryCoverage(2, 2, 2)))
+    admitted = _population(candidate, primary, hot)
+    full = study_features.BuildV5RankingRows(day, candidate, _PRECEDING, admitted, lambda: None)
+    assert admitted.rows == _population(candidate, primary).rows
+    assert full == _population(replace(candidate, group="E"), primary, hot).rows
+    before, after = full[0].features, admitted.rows[0].features
+    assert before and after and before[:5] != after[:5] and before[5:] == after[5:]
+    missing = replace(day, rows=(primary, replace(hot, industry=None)))
+    assert not study_features.BuildV5RankingRows(missing, candidate, _PRECEDING, admitted, lambda: None)
+
+
 @pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
 def test_local_industry_ranks_use_the_same_pre_heat_strength_as_model_features(strategy: Strategy) -> None:
     first = _security("600001", change=1)

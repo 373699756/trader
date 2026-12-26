@@ -94,7 +94,8 @@ def _seat_comparison(days: tuple[SelectionDay, ...]) -> dict[str, object]:
     }
 
 
-def _metrics(metrics: CandidateMetrics) -> dict[str, object]:
+def ProjectStudyMetrics(metrics: CandidateMetrics) -> dict[str, object]:
+    """Project the same coverage, selection and calibration evidence for each offline study."""
     days = metrics.days
     mature = tuple(day for day in days if not day.selected.pending)
     limited = tuple(day.action_limited for day in days if day.action_limited is not None)
@@ -187,7 +188,7 @@ def _execution(item: StudyExecution) -> dict[str, object]:
         } for split in item.splits],
         "workspace_estimate_bytes": item.required_bytes, "unavailable": item.unavailable,
         "elapsed_seconds": item.elapsed_seconds, "heat": _heat(item.heat),
-        "metrics": _metrics(item.metrics) if item.metrics else None,
+        "metrics": ProjectStudyMetrics(item.metrics) if item.metrics else None,
         "inference": ProjectStudyInference(item.inference) if item.inference else None,
         "development_passed": item.passed,
     }

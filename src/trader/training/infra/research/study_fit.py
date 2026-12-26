@@ -38,7 +38,7 @@ from trader.training.infra.research.study_algorithms import (
 )
 from trader.training.infra.research.study_calibration import CalibrateStudyScores
 from trader.training.infra.research.study_features import (
-    BuildStudyPopulation, StudyFitLookback, StudyPopulation, StudyRankCache, StudySequenceCache,
+    BuildStudyPopulation, BuildV5RankingRows, StudyFitLookback, StudyPopulation, StudyRankCache, StudySequenceCache,
 )
 from trader.training.infra.research.study_history import StudyHistory
 from trader.training.infra.research.study_kronos import LocalKronosMini
@@ -65,6 +65,7 @@ class _PredictionDay:
     weak_structure: tuple[str, ...]
     company_exclusions: CompanyExclusions | None
     valuation_restored: tuple[str, ...]
+    ranking_rows: tuple[tuple[str, Board, str | None, int], ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,14 +97,14 @@ class StudyFoldInputs:
 class _SequenceWriter:
     """Check exact overlaps before sharing completed steps, including skipped stocks and embargo gaps."""
 
-    def __init__(self, calendar: tuple[date, ...], dates: tuple[date, ...], universe: int) -> None:
+    def __init__(self, calendar: tuple[date, ...], dates: tuple[date, ...], universe: int, extra_rows: int = 0) -> None:
         offsets = StudySequenceOffsets(calendar, dates)
         self._starts = dict(zip(dates, offsets, strict=True))
         self._span = offsets[-1] + SEQUENCE_STEPS
         self._tails: dict[str, tuple[int, int]] = {}
         self.windows = StudySequenceWindows(
             np.empty((universe * self._span, len(SEQUENCE_CHANNELS)), dtype=np.float32),
-            np.zeros(universe * len(dates), dtype=np.int64),
+            np.zeros(universe * len(dates) + extra_rows, dtype=np.int64),
         )
 
     def append(self, day: date, code: str, position: int, values: tuple[float, ...]) -> None:
@@ -318,10 +319,16 @@ def _forecast(
         if not np.isfinite(probabilities[index]):
             continue
         signals.append(StudySignal(code, board, industry, float(raw[index]), float(probabilities[index]), local))
+    ranking_signals = None
+    if day.ranking_rows is not None:
+        ranking_signals = tuple(
+            StudySignal(code, board, industry, float(raw[index]), float(probabilities[index]), None)
+            for code, board, industry, index in day.ranking_rows if np.isfinite(probabilities[index])
+        )
     return StudyForecast(
         day.trade_date, day.regime, tuple(signals), day.outcomes, tuple(row.code for row in day.outcomes),
         day.population, tuple(missing), day.company_vetoes, day.weak_structure, day.company_exclusions,
-        day.valuation_restored,
+        day.valuation_restored, ranking_signals,
     )
 
 
@@ -463,6 +470,63 @@ class StudyFitRunner:
             scan.finish()
             self._source.check_publication()
 
+    def run_v5_windows(
+        self, jobs: tuple[tuple[StudyCandidate, StudySplit], ...], check: Callable[[], None],
+        consume: Callable[[StudyCandidate, StudySplit, StudyRun, StudyRun | None], None],
+    ) -> None:
+        """Fit one D25 V5 family on suffixes of the same matrix, retaining only the control."""
+        if not 2 <= len(jobs) <= 4:
+            raise ValueError("study_v5_window_plan_missing")
+        base = jobs[0][0]
+        widest, full = max(jobs, key=lambda job: job[0].window)
+        calendar = self._source.calendar
+        positions = {day: index for index, day in enumerate(calendar)}
+        if (
+            base.profile != "v5" or base.target.strategy is not Strategy.D25
+            or base != StudyCandidate("v5", base.target, "tcn", base.window, ())
+            or len({(c.algorithm, c.window) for c, _ in jobs}) != len(jobs)
+            or len(full.fitting) != widest.window or len(full.early) != 20
+            or len(full.calibration) != base.calibration_days or not full.evaluation
+            or full.dates != tuple(sorted(set(full.dates))) or not set(full.dates) <= positions.keys()
+            or any(positions[b[0]] - positions[a[-1]] <= 5 for a, b in (
+                (full.fitting, full.early), (full.early, full.calibration), (full.calibration, full.evaluation),
+            ))
+            or any(
+                candidate not in (
+                    replace(base, window=candidate.window, change="window"),
+                    replace(base, algorithm="tcn_no_sequence", change="algorithm"),
+                ) for candidate, _ in jobs[1:]
+            )
+            or any(split != replace(full, fitting=full.fitting[-candidate.window:]) for candidate, split in jobs)
+        ):
+            raise ValueError("study_v5_window_plan_mismatch")
+        universe, size = self._source.universe_size, len(full.evaluation)
+        required = StudyWorkspaceBytes(universe, size, widest, splits=(full,), calendar=calendar)
+        # Reserve the second forecast, pre-filter matrix rows, positions and both arms' ranking signals.
+        with self._budget.reserve(required + universe * size * (720 + 1024), check):
+            self._source.check_publication()
+            inputs = self._prepare_fold(widest, full, check, None, v5_ranking=True)
+            inputs.freeze()
+            control = None
+            for candidate, split in jobs:
+                check()
+                self._source.check_publication()
+                start = int(np.searchsorted(inputs.fitting.dates, positions[split.fitting[0]]))
+                fitting = _slice(inputs.fitting, start, len(inputs.fitting.labels))
+                try:
+                    receipt, forecasts = self._score_fold(
+                        candidate, split, check, None, replace(inputs, fitting=fitting), candidate == base,
+                    )
+                    run = StudyRun(forecasts, (receipt,))
+                    del forecasts
+                except StudyAlgorithmUnavailableError as exc:
+                    run = StudyRun((), (), str(exc))
+                consume(candidate, split, run, control)
+                if candidate == base:
+                    control = run
+                del run
+            self._source.check_publication()
+
     def _fold(
         self, candidate: StudyCandidate, split: StudySplit, check: Callable[[], None], kronos: FrozenKronosMini | None,
         rolling: _RollingFit | None = None,
@@ -473,13 +537,17 @@ class StudyFitRunner:
     def _prepare_fold(
         self, candidate: StudyCandidate, split: StudySplit, check: Callable[[], None], rolling: _RollingFit | None,
         market: _MarketScan | None = None,
+        *, v5_ranking: bool = False,
     ) -> StudyFoldInputs:
         source = self._source
         cpu_start = self._cpu_time()
         history_seconds = feature_seconds = 0.0
         dates = split.dates
-        writer = _SequenceWriter(source.calendar, dates, source.universe_size) if candidate.profile == "v5" else None
-        data = rolling.data if rolling else _matrix(len(dates) * source.universe_size, candidate, writer.windows if writer else None)
+        extra = len(split.evaluation) * source.universe_size if v5_ranking else 0
+        writer = _SequenceWriter(source.calendar, dates, source.universe_size, extra) if candidate.profile == "v5" else None
+        data = rolling.data if rolling else _matrix(
+            len(dates) * source.universe_size + extra, candidate, writer.windows if writer else None,
+        )
         daily = candidate.algorithm in DAILY_LOGISTIC_ALGORITHMS
         spreads: list[LocalWeights] = []
         weights = None
@@ -576,6 +644,31 @@ class StudyFitRunner:
                         row.realized(candidate.target.strategy) if row.hit(candidate.target) is not None else None,
                         resumed=row.resumed, resumed_after_inferred=row.resumed_after_inferred,
                     ) for row in day.rows if row.eligible)
+                    ranking_rows = None
+                    if v5_ranking and writer is not None and len(population.rows) != len(outcomes):
+                        full = BuildV5RankingRows(day, candidate, source.calendar[index - 61:index], population, check)
+                        # Both cross-sections use the same stock history. Only the five auxiliary columns differ.
+                        offsets = {
+                            item.security.code: writer.windows.offsets[calibration_end + position[0]]
+                            for item, position in zip(population.rows, positions, strict=True) if position is not None
+                        }
+                        ranking = []
+                        for item in full:
+                            row = item.security
+                            if item.features is None or not row.industry:
+                                raise ValueError("study_v5_ranking_row_invalid")
+                            data.features[cursor] = item.features[:-SEQUENCE_WIDTH]
+                            if row.code in offsets:
+                                writer.windows.offsets[cursor] = offsets[row.code]
+                            else:
+                                writer.append(expected, row.code, cursor, item.features[-SEQUENCE_WIDTH:])
+                            data.dates[cursor] = index
+                            data.regimes[cursor] = population.regime
+                            data.industries[cursor] = industries.setdefault(row.industry, len(industries))
+                            ranking.append((row.code, row.board, row.industry, cursor - calibration_end))
+                            cursor += 1
+                        ranking_rows = tuple(ranking)
+                        del full, offsets, ranking
                     evaluation.append(_PredictionDay(
                         expected, population.regime, outcomes,
                         tuple((item.security.code, item.security.board, item.security.industry) for item in population.rows),
@@ -584,6 +677,7 @@ class StudyFitRunner:
                         if candidate.group == "E" else (),
                         MeasureCompanyExclusions(day, candidate.target),
                         tuple(item.security.code for item in population.rows if item.valuation_restored),
+                        ranking_rows,
                     ))
                 del population
             if start == cursor and not blind:

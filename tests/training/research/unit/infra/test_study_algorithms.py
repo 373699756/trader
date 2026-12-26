@@ -1,4 +1,4 @@
-"""Check the study boundary, scoring algebra and CPU forwards without fitting any model."""
+"""Check the study boundary, scoring algebra and CPU networks with synthetic inputs."""
 
 from __future__ import annotations
 
@@ -57,6 +57,8 @@ def test_d25_excludes_auxiliary_targets_and_blends() -> None:
     assert "rankglu" in StudyAlgorithms("v3", Strategy.D25)
     assert not set(StudyAlgorithms("v2", Strategy.D25)) & {"tree_oos", "tree_equal", "tree_auxiliary"}
     assert "tcn_auxiliary" not in StudyAlgorithms("v5", Strategy.D25)
+    assert "tcn_no_sequence" in StudyAlgorithms("v5", Strategy.D25)
+    assert "tcn_no_sequence" not in StudyAlgorithms("v5", Strategy.TOMORROW)
     with pytest.raises(StudyAlgorithmUnavailableError, match="study_algorithm_invalid"):
         FitStudyScores("v5", Strategy.D25, "tcn_auxiliary", _matrix(0), _matrix(7), _matrix(14), check=_check)
     with pytest.raises(StudyAlgorithmUnavailableError, match="study_strategy_invalid"):
@@ -191,6 +193,39 @@ def test_d25_tcn_passes_only_industry_positions_and_restores_prediction_order(mo
     np.testing.assert_array_equal(future.indices, [0, 4])
     np.testing.assert_array_equal(training.positions(0), training.indices[:TCN_BATCH_ROWS])
     assert len(training.positions(19 * TCN_BATCH_ROWS)) == 5000 % TCN_BATCH_ROWS
+
+
+def test_d25_sequence_ablation_matches_the_same_tcn_fitted_on_zero_history(monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("torch")
+    from trader.training.infra.research import study_networks
+
+    # Lower only the industry row minimum for this four-row fixture. Keep all ten training epochs.
+    monkeypatch.setattr(study_networks, "_TCN", replace(study_networks._TCN, minimum_industry_training_rows=4))
+    steps = np.arange(63 * 6, dtype=np.float32).reshape(63, 6)
+    steps.flags.writeable = False
+
+    def score(algorithm: str, history: np.ndarray) -> np.ndarray:
+        windows = study_algorithms.StudySequenceWindows(history, np.arange(4, dtype=np.int64))
+
+        def partition(day: int) -> StudyMatrix:
+            rows = _matrix(day, blind=day == 14)
+            return replace(rows, features=rows.features[:, :5], industries=np.zeros(4, dtype=np.int32), sequences=windows)
+
+        return FitStudyScores(
+            "v5",
+            Strategy.D25,
+            algorithm,
+            partition(0),
+            partition(7),
+            partition(14),
+            check=_check,
+        )
+
+    actual = score("tcn_no_sequence", steps)
+    expected = score("tcn", np.zeros_like(steps))
+    assert np.isfinite(actual).all() and np.ptp(actual) > 0
+    np.testing.assert_array_equal(actual, expected)
+    np.testing.assert_array_equal(steps.ravel(), np.arange(steps.size))
 
 
 def test_kronos_context_is_gathered_in_batches_before_transform_fitting(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -219,6 +219,11 @@ def _context(
     check()
     if len(x) > _TCN.batch_size:
         raise StudyAlgorithmUnavailableError("study_sequence_batch_too_large")
+    if algorithm == "tcn_no_sequence":
+        # Mask before fitting transforms and on every training and prediction batch.
+        masked: Features = x.copy()
+        masked[:, -SEQUENCE_WIDTH:] = 0
+        return masked
     if algorithm == "kronos_mini":
         if kronos is None:
             raise StudyAlgorithmUnavailableError("kronos_artifact_missing")
@@ -268,7 +273,7 @@ def _sequence_scores(
     del first
     multiple = algorithm == "tcn_auxiliary"
     network: nn.Module
-    if algorithm in ("tcn", "kronos_mini"):
+    if algorithm in ("tcn", "tcn_no_sequence", "kronos_mini"):
         network = TcnNetwork(auxiliary, _TCN.dropout, _TCN.architecture)
     else:
         network = MultiScaleTcn(auxiliary, attention=algorithm != "tcn_multiscale", heads=3 if multiple else 1)

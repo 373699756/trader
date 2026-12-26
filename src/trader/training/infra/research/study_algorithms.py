@@ -144,7 +144,7 @@ def StudyAlgorithms(profile: ScoringProfileId, strategy: Strategy) -> tuple[str,
         )
     if profile == "v5":
         return ("tcn", "tcn_multiscale", "tcn_attention", "tcn_regime", "kronos_mini") + (
-            ("tcn_auxiliary",) if tomorrow else ()
+            ("tcn_auxiliary",) if tomorrow else ("tcn_no_sequence",)
         )
     raise StudyAlgorithmUnavailableError("study_profile_invalid")
 

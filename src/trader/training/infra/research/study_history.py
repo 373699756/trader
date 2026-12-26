@@ -340,6 +340,30 @@ class StudyHistory:
                 raise ValueError("study_company_publication_changed")
             self._company_issue = "study_company_publication_changed"
 
+    def check_industry_publication(self, observed_at: datetime) -> None:
+        """Require the pinned grouping, including its gaps, to remain fresh and independently readable."""
+        self._check()
+        receipt = self.industry_receipt
+        if receipt is None or receipt.issue or not receipt.members:
+            raise ValueError("study_industry_publication_changed")
+        try:
+            current, issue = _industry(self._industries, observed_at)
+        except (ValueError, RuntimeError) as exc:
+            raise ValueError("study_industry_publication_changed") from exc
+        self._check()
+        if (
+            current is None or issue or current.publication_hash != receipt.publication_hash
+            or current.observed_at != receipt.observed_at
+        ):
+            raise ValueError("study_industry_publication_changed")
+        codes = tuple(sorted(item.code for item in self._source.universe.securities))
+        grouping = current.project(codes)
+        if (
+            grouping.content_hash != receipt.content_hash or len(grouping.members) != receipt.members
+            or len(grouping.gaps) != receipt.missing
+        ):
+            raise ValueError("study_industry_publication_changed")
+
     def _read_prices(self, day: date, *, codes: frozenset[str] | None = None) -> dict[str, _Bar]:
         prices: dict[str, _Bar] = {}
         # The verified reader fetches at most 512 codes per SQLite cursor batch for this session.

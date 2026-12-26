@@ -222,6 +222,38 @@ def test_current_grouping_is_fixed_for_d25_only_and_does_not_create_historical_e
     assert all(row.industry is None for row in next(expired.days((_DATES[-1],))).population(Strategy.D25))
 
 
+def test_industry_publication_recheck_refuses_replacement_expiry_and_missing_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _publish(tmp_path, tuple(_cell(day) for day in _DATES))
+    now = _close(_DATES[-1])
+    codes = (_STOCK.code, "600002")
+    current = CurrentIndustrySnapshotFixture(codes, observed_at=now)
+    read = Mock(return_value=current)
+    monkeypatch.setattr(CurrentIndustryCache, "read_fresh_snapshot", read)
+    reader = StudyHistory(
+        tmp_path, sqlite_policy=SQLitePolicyFixture(), cancel_requested=lambda: False, current_industry_at=now,
+    )
+    later = now + timedelta(minutes=1)
+    reader.check_industry_publication(later)
+    with pytest.raises(ValueError, match="study_industry_publication_changed"):
+        reader.check_industry_publication(current.refresh_after)
+    for changed in (
+        replace(current, publication_hash="a" * 64),
+        CurrentIndustrySnapshotFixture(codes, observed_at=now, sectors=(("C13", "农副食品加工业"),)),
+    ):
+        read.return_value = changed
+        with pytest.raises(ValueError, match="study_industry_publication_changed"):
+            reader.check_industry_publication(later)
+    read.side_effect = ValueError("current_industry_not_published")
+    with pytest.raises(ValueError, match="study_industry_publication_changed"):
+        reader.check_industry_publication(later)
+    read.side_effect = RuntimeError("industry_query_cache_unavailable")
+    with pytest.raises(ValueError, match="study_industry_publication_changed") as error:
+        reader.check_industry_publication(later)
+    assert error.value.__cause__ is read.side_effect
+
+
 def test_regime_scan_reads_only_signal_dates_and_agrees_with_full_evaluation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
