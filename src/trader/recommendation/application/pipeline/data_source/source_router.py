@@ -119,11 +119,13 @@ class _SharedInputBatch:
     source_epoch: str
     reference_version: str
     population_qualifications: FilteredCandidateInputs
+    replay_market_quotes: tuple[MarketQuote, ...]
 
 
 @dataclass(frozen=True)
 class _ScoringFeatureBatch:
     features: tuple[FeatureSnapshot, ...]
+    source_quotes: tuple[MarketQuote, ...]
 
 
 @dataclass(frozen=True)
@@ -202,6 +204,7 @@ class MarketReaderPort(Protocol):
         *,
         include_intraday_tail: bool = False,
         include_structured_research: bool = False,
+        observe_quotes: Callable[[tuple[MarketQuote, ...]], None] | None = None,
     ) -> Sequence[FeatureSnapshot]: ...
 
 
@@ -233,6 +236,7 @@ class MarketInputCoordinator(DataRefreshPort):
         self._last_preload_failure: str | None = None
         self._batches: dict[tuple[Strategy, str], InputBatch] = {}
         self._latest_market_features: tuple[FeatureSnapshot, ...] = ()
+        self._latest_market_quotes: tuple[MarketQuote, ...] = ()
         self._issuer_eligibility: IssuerEligibilityBatch | None = None
         self._market_stages: tuple[PipelineStageSnapshot, ...] = ()
         self._candidate_pipeline: CandidatePipelineResult | None = None
@@ -258,7 +262,7 @@ class MarketInputCoordinator(DataRefreshPort):
         self._market_quote_versions: dict[str, MarketQuote] = {}
         self._candidate_quote_versions: dict[str, MarketQuote] = {}
         self._topk_version = "topk:unavailable"
-        self._score_feature_batches: dict[tuple[int, str, bool, tuple[str, ...]], tuple[FeatureSnapshot, ...]] = {}
+        self._score_feature_batches: dict[tuple[int, str, bool, tuple[str, ...]], _ScoringFeatureBatch] = {}
         self._input_quality: dict[Strategy, InputQualityObservation] = {}
         self._quality_revision = 0
         self._round_started: float | None = None
@@ -371,6 +375,7 @@ class MarketInputCoordinator(DataRefreshPort):
             if changed or requested_changed or request.task is PipelineTask.CLOSE_QUOTES:
                 self._invalidate_scoring_locked()
             self._latest_market_features = features
+            self._latest_market_quotes = market_batch.raw_quotes
             self._issuer_eligibility = issuer_eligibility
             self._market_stages = (*market_batch.static_stages, market_batch.dynamic_stage.snapshot)
             self._candidate_pipeline = candidate_pipeline
@@ -757,7 +762,8 @@ class MarketInputCoordinator(DataRefreshPort):
         self, request: CycleRequest, shared: _SharedInputBatch, preparation_started: float,
     ) -> InputBatch:
         try:
-            candidate_features = self._score_features(request, shared).features if shared.requested_codes else ()
+            scored = self._score_features(request, shared) if shared.requested_codes else _ScoringFeatureBatch((), ())
+            candidate_features = scored.features
         except (MarketDataUnavailableError, OSError, RuntimeError, TypeError, ValueError) as exc:
             raise DataRefreshUnavailableError(_failure_code(exc)) from exc
         reference_version = shared.reference_version
@@ -809,6 +815,8 @@ class MarketInputCoordinator(DataRefreshPort):
             ),
             shared.started_monotonic,
             population_qualifications=shared.population_qualifications,
+            replay_market_quotes=shared.replay_market_quotes,
+            replay_directed_quotes=scored.source_quotes,
         )
 
     def _capture_input_locked(self, request: CycleRequest) -> _SharedInputBatch:
@@ -852,6 +860,7 @@ class MarketInputCoordinator(DataRefreshPort):
             self._scoring_epoch_locked(include_intraday_tail=request.strategy is Strategy.TOMORROW),
             self._market.reference_version(),
             qualifications,
+            self._latest_market_quotes,
         )
 
     def _observed_input_locked(
@@ -887,14 +896,16 @@ class MarketInputCoordinator(DataRefreshPort):
             key = (generation, epoch + (":close" if request.phase == "close_fallback" else ""), include_intraday_tail, requested)
             cached = self._score_feature_batches.get(key)
             if cached is not None:
-                return _ScoringFeatureBatch(cached)
+                return cached
         requested_codes = frozenset(requested)
+        close_quotes: list[MarketQuote] = []
         prepared = (
             self._market.read_candidate_features(
                 requested,
                 request.observed_at,
                 include_intraday_tail=include_intraday_tail,
                 include_structured_research=True,
+                observe_quotes=close_quotes.extend,
             )
             if request.phase == "close_fallback"
             else self._market.prepare_scoring_features(
@@ -902,12 +913,16 @@ class MarketInputCoordinator(DataRefreshPort):
             )
         )
         features = tuple(feature for feature in prepared if feature.quote.code in requested_codes)
+        source_quotes = tuple(close_quotes) if request.phase == "close_fallback" else tuple(
+            feature.quote for feature in shared.candidate_features
+        )
+        scored = _ScoringFeatureBatch(features, source_quotes)
         with SessionGuard(session), self._lock:
             if epoch == self._scoring_epoch_locked(include_intraday_tail=include_intraday_tail):
-                self._score_feature_batches[key] = features
+                self._score_feature_batches[key] = scored
                 while len(self._score_feature_batches) > 8:
                     self._score_feature_batches.pop(next(iter(self._score_feature_batches)))
-        return _ScoringFeatureBatch(features)
+        return scored
 
     def _scoring_epoch_locked(self, *, include_intraday_tail: bool) -> str:
         versions = (

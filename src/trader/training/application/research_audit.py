@@ -7,12 +7,15 @@ import json
 import math
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import Literal
 
 from trader.recommendation.application.pipeline.final_selection.freeze_projection import ScoredLocalProjection
 from trader.recommendation.application.ports.loaded_profile import ModelDiagnostics, TomorrowProbability
+from trader.recommendation.application.ports.scoring import ScoredNativeInput
+from trader.recommendation.domain.market.epochs import CompanyAdoption
+from trader.recommendation.domain.market.models import MarketQuote
 from trader.recommendation.domain.publication.freeze_identity import ScoredFreeze
 from trader.recommendation.domain.publication.models import ScoredDisposition, Strategy
 
@@ -207,6 +210,18 @@ class ResearchPopulationAudit:
 
 
 @dataclass(frozen=True)
+class ReplayCapture:
+    native: ScoredNativeInput
+    sequence: int
+    discovery_at: datetime
+    discovery_version: str
+    company: CompanyAdoption | None
+    reference_identity: str | None
+    market_quotes: tuple[MarketQuote, ...] = ()
+    directed_quotes: tuple[MarketQuote, ...] = ()
+
+
+@dataclass(frozen=True)
 class CommittedResearchAudit:
     freeze_version: str
     freeze_hash: str
@@ -220,6 +235,7 @@ class CommittedResearchAudit:
     input_observed_at: datetime | None = None
     point_in_time_population: tuple[ResearchPopulationAudit, ...] = ()
     point_in_time_population_hash: str = ""
+    replay_capture: ReplayCapture | None = field(default=None, compare=False, repr=False)
     content_hash: str = field(init=False)
 
     def __post_init__(self) -> None:
@@ -409,6 +425,7 @@ class ResearchAuditInput:
     passed_candidates: tuple[ResearchCandidateAudit, ...]
     population: tuple[ResearchPopulationAudit, ...]
     seats: tuple[_ResearchSeat, ...]
+    replay_capture: ReplayCapture | None = None
 
 
 def PrepareResearchAuditInput(projection: ScoredLocalProjection) -> ResearchAuditInput:
@@ -456,14 +473,27 @@ def BuildCommittedResearchAudit(source: ResearchAuditInput, committed: ScoredFre
         input_observed_at=source.input_observed_at,
         point_in_time_population=source.population if committed.stage == "local" else (),
         point_in_time_population_hash=PointInTimePopulationHash(source.population),
+        replay_capture=source.replay_capture if committed.stage == "local" else None,
     )
 
 
 def PrepareResearchAuditFactory(
     projection: ScoredLocalProjection,
+    *,
+    adoption: Callable[[], CompanyAdoption | None] | None = None,
+    reference: Callable[[], str | None] | None = None,
 ) -> Callable[[ScoredFreeze], CommittedResearchAudit | None]:
     try:
         source = PrepareResearchAuditInput(projection)
+        if (
+            source.input_observed_at.hour >= 15 and projection.local.preview_context is None
+            and projection.discovery_at is not None and projection.discovery_version is not None
+        ):
+            source = replace(source, replay_capture=ReplayCapture(
+                projection.native_input, projection.local.sequence, projection.discovery_at,
+                projection.discovery_version, adoption() if adoption else None, reference() if reference else None,
+                projection.replay_market_quotes, projection.replay_directed_quotes,
+            ))
     except (TypeError, ValueError):
         return _unavailable_audit
 
@@ -809,6 +839,7 @@ __all__ = [
     "HasValidResearchAuditFields",
     "MatchesResearchAuditParent",
     "CommittedResearchAudit",
+    "ReplayCapture",
     "ResearchCandidateAudit",
     "ResearchFreezeCandidateAudit",
     "ResearchFreezeSetAudit",

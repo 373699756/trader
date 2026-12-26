@@ -1,0 +1,293 @@
+"""A point-in-time plan may open settlement only after every blind day is bound."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager
+from dataclasses import dataclass, replace
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from tests.helpers.recommendation.company_replay_fixture import BuildCompanyReplayCase
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from trader.infra.regular_file import OpenRegularFile, RegularFileStream
+from trader.infra.serialization.canonical_codec import CanonicalDigest
+from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.recommendation.application.pipeline.final_selection.company_replay import ReplayCompanyDecisions
+from trader.recommendation.domain.market.models import FeatureSnapshot
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.publication.models import ScoredDisposition, Strategy
+from trader.training.application.company_replay import CompanyReplayInputAudit, RealReplayEvidence
+from trader.training.application.research_audit import ReplayCapture
+from trader.training.infra.research import company_replay_blind as blind
+from trader.training.infra.research import company_replay_evidence as evidence
+
+_ZONE = ZoneInfo("Asia/Shanghai")
+_CALENDAR = tuple(date.fromisoformat(day) for day in (
+    "2026-07-29", "2026-07-30", "2026-07-31", "2026-08-03", "2026-08-04", "2026-08-05", "2026-08-06",
+))
+_DATES = _CALENDAR[:2]
+_MATURE = datetime.combine(_CALENDAR[-1], time(15), _ZONE)
+_Factory = Callable[[str, datetime], FeatureSnapshot]
+
+
+def _write(path: Path, *rows: object) -> str:
+    content = b"".join((json.dumps(row) + "\n").encode() for row in rows)
+    path.write_bytes(content)
+    return hashlib.sha256(content).hexdigest()
+
+
+def _settlement(proof: blind.BlindDecisions, index: int) -> dict[str, object]:
+    day = proof.result.trade_date
+    future = _CALENDAR[index + 1:index + 6]
+    return {
+        "trade_date": day.isoformat(),
+        "signal_identity": proof.result.signal_identity,
+        "strategy": "d25",
+        "prediction_target_bps": 100,
+        "maturity_date": future[-1].isoformat(),
+        "settled_at": datetime.combine(future[-1], time(15), _ZONE).isoformat(),
+        "source_identity": "fixture-adjusted-and-raw",
+        "outcomes": [
+            {
+                "code": code,
+                "entry": {
+                    "trade_date": day.isoformat(), "raw_close": 12, "qfq_close": 12,
+                    "suspended": False, "buy_blocked": False, "atr20_qfq": 0.2,
+                },
+                "sessions": [
+                    {
+                        "trade_date": session.isoformat(), "raw_close": 12.12, "raw_reference": 12,
+                        "qfq_close": 12.12, "qfq_low": 12, "suspended": False, "sell_blocked": False,
+                    }
+                    for session in future
+                ],
+            }
+            for code in proof.benchmark_codes
+        ],
+    }
+
+
+@dataclass
+class _Case:
+    root: Path
+    reader: evidence.CompanyReplayEvidenceReader
+    audits: tuple[CompanyReplayInputAudit, ...]
+    proofs: dict[date, blind.BlindDecisions]
+    reads: list[str]
+    qualification: str
+    outcomes: str
+
+    def read(self, digest: str | None = None, at: datetime = _MATURE) -> RealReplayEvidence:
+        self.reads.clear()
+        _write(self.root / "plan.json", {
+            "evidence_kind": "point_in_time", "profile": "v3", "strategy": "d25", "prediction_target_bps": 100,
+            "trade_dates": [day.isoformat() for day in _DATES],
+            "calendar_dates": [day.isoformat() for day in _CALENDAR],
+            "qualification_sha256": self.qualification,
+            "replays_sha256": digest,
+            "outcomes_sha256": self.outcomes if digest is not None else None,
+        })
+        return self.reader.read_point_in_time(self.reader.inspect(), self.audits, evaluation_at=at)
+
+
+@pytest.fixture
+def case(tmp_path: Path, application_feature_factory: _Factory, monkeypatch: pytest.MonkeyPatch) -> _Case:
+    # Only the external proof provider is substituted. Use the real local four-arm
+    # decisions, admission and digest implementation, bounded file reader and settlement.
+    proofs: dict[date, blind.BlindDecisions] = {}
+    reads: list[str] = []
+    audits = []
+    for day in _DATES:
+        inputs, policy, runtime, _ = BuildCompanyReplayCase(
+            application_feature_factory, evaluated_at=datetime.combine(day, time(15), _ZONE),
+        )
+        # Keep the originally filtered ninth row out of both qualifying sets
+        # here. Its expansion without a quote is the separate failure below.
+        candidate = inputs.candidate_company_features
+        matched = replace(
+            candidate, market_features=(*candidate.market_features[:-1], inputs.baseline.market_features[-1]),
+        )
+        result = ReplayCompanyDecisions(
+            replace(inputs, candidate_company_features=matched, require_complete_quotes=True), policy, runtime=runtime,
+        )
+        quotes = tuple((item.quote.code, item.quote.price) for item in inputs.baseline.market_features)
+        eligible = tuple(sorted(
+            row.code for row in result.arms[0].decision.rows if row.disposition is not ScoredDisposition.REJECT
+        ))
+        proofs[day] = blind.BlindDecisions(result, eligible, quotes, ())
+        audits.append(CompanyReplayInputAudit(
+            day, "v3", Strategy.D25, ("research_d25_raw_rank_unavailable",),
+            model_hash=result.model_identity, replay_digest="b" * 64, record_hash="a" * 64, local_event_hash="c" * 64,
+        ))
+
+    def reproduce(
+        root: Path, target: PredictionTarget, admission: CompanyReplayInputAudit,
+        receipt: Mapping[str, object], horizons: tuple[date, ...], **kwargs: object,
+    ) -> blind.BlindDecisions:
+        assert root == tmp_path and target == PredictionTarget(Strategy.D25, 100)
+        day = admission.trade_date
+        reads.append(day.isoformat())
+        assert receipt["trade_date"] == day.isoformat()
+        index = _DATES.index(day)
+        assert horizons == _CALENDAR[index + 1:index + 6]
+        if day not in proofs:
+            raise blind.ReplayProofUnavailable("replay_model_or_configuration_mismatch")
+        return proofs[day]
+
+    def observe_open(
+        path: Path, *, maximum_bytes: int, check: Callable[[], None] | None = None,
+    ) -> AbstractContextManager[RegularFileStream]:
+        if path.name == "outcomes.jsonl":
+            reads.append(path.name)
+        return OpenRegularFile(path, maximum_bytes=maximum_bytes, check=check)
+
+    monkeypatch.setattr(blind, "ReproduceCompanyReplay", reproduce)
+    monkeypatch.setattr(evidence, "OpenRegularFile", observe_open)
+    qualification = _write(tmp_path / "qualification.json", {
+        "status": "qualified", "point_in_time_parity": True, "terminal_holdout_opened": False,
+        "production_authority": False, "failure_reasons": [],
+        "sessions": [
+            {
+                "trade_date": audit.trade_date.isoformat(), "record_sha256": audit.record_hash,
+                "local_event_sha256": audit.local_event_hash, "capture_sha256": audit.replay_digest,
+                "candidate_adoption_sha256": "d" * 64,
+                "benchmark_sha256": CanonicalDigest(proofs[audit.trade_date].benchmark_codes),
+            }
+            for audit in audits
+        ],
+    })
+    outcomes = _write(tmp_path / "outcomes.jsonl", *(
+        _settlement(proofs[day], index) for index, day in enumerate(_DATES)
+    ))
+    reader = evidence.CompanyReplayEvidenceReader(
+        tmp_path, sqlite_policy=SQLitePolicyFixture(), cancel_requested=lambda: False,
+    )
+    return _Case(tmp_path, reader, tuple(audits), proofs, reads, qualification, outcomes)
+
+
+def test_seal_then_recompute_every_day_before_reading_the_common_settlement(case: _Case) -> None:
+    first = case.read()
+    assert first.days is None and not first.failure_reasons and first.replays_sha256
+    assert tuple(day.trade_date for day in first.blind_days) == _DATES
+    assert all(
+        len(day.selections) == 4 and day.benchmark_count == len(case.proofs[day.trade_date].benchmark_codes)
+        for day in first.blind_days
+    )
+    assert case.reads == [day.isoformat() for day in _DATES]
+    settled = case.read(first.replays_sha256)
+    assert case.reads == [*(day.isoformat() for day in _DATES), "outcomes.jsonl"]
+    assert settled.blind_days == first.blind_days and settled.replays_sha256 == first.replays_sha256
+    assert settled.days and tuple(day.trade_date for day in settled.days) == _DATES
+    for day, original in zip(settled.days, first.blind_days, strict=True):
+        assert day.selections == original.selections and day.outcomes
+        assert all(row.hit is True and row.pre_cost_excess_returns is not None for row in day.outcomes)
+
+
+def test_second_day_incomplete_or_immature_never_opens_even_the_first_settlement(case: _Case) -> None:
+    digest = case.read().replays_sha256
+    assert digest
+    early = case.read(digest, _MATURE - timedelta(microseconds=1))
+    assert early.failure_reasons == ("replay_not_mature",) and early.days is None
+    assert "outcomes.jsonl" not in case.reads
+    del case.proofs[_DATES[-1]]
+    missing = case.read(digest)
+    assert missing.failure_reasons == ("2026-07-30:replay_model_or_configuration_mismatch",)
+    assert missing.days is None and len(missing.blind_days) == 1 and missing.replays_sha256 is None
+    assert case.reads == [day.isoformat() for day in _DATES]
+    case.audits = (case.audits[0], replace(case.audits[1], replay_digest=None))
+    assert case.read(digest).failure_reasons == ("2026-07-30:replay_inputs_not_recorded",)
+    assert not case.reads
+
+
+def test_changed_loser_or_incorrect_seal_prevents_outcome_access_even_with_identical_seats(case: _Case) -> None:
+    first = case.read()
+    assert first.replays_sha256
+    assert case.read("0" * 64).failure_reasons == ("blind_replay_digest_mismatch",)
+    assert "outcomes.jsonl" not in case.reads
+    proof = case.proofs[_DATES[-1]]
+    arm, *others = proof.result.arms
+    loser = next(item for item in arm.decision.rows if item.rank is None)
+    rows = tuple(
+        replace(item, selection_reason="changed") if item is loser else item for item in arm.decision.rows
+    )
+    changed = replace(arm, decision=replace(arm.decision, rows=rows))
+    case.proofs[_DATES[-1]] = replace(proof, result=replace(proof.result, arms=(changed, *others)))
+    mismatch = case.read(first.replays_sha256)
+    assert mismatch.blind_days == first.blind_days and mismatch.failure_reasons == ("blind_replay_digest_mismatch",)
+    assert "outcomes.jsonl" not in case.reads
+
+
+def test_late_publication_and_changed_settlement_are_rejected_at_their_respective_boundaries(case: _Case) -> None:
+    digest = case.read().replays_sha256
+    assert digest
+    proof = case.proofs[_DATES[-1]]
+    late = replace(proof.result.candidate_company, published_at=proof.result.evaluated_at + timedelta(microseconds=1))
+    case.proofs[_DATES[-1]] = replace(proof, result=replace(proof.result, candidate_company=late))
+    with pytest.raises(ValueError, match="original cutoff"):
+        case.read(digest)
+    assert "outcomes.jsonl" not in case.reads
+    case.proofs[_DATES[-1]] = proof
+    case.outcomes = "0" * 64
+    with pytest.raises(ValueError, match="settlements differ"):
+        case.read(digest)
+    assert case.reads == [*(day.isoformat() for day in _DATES), "outcomes.jsonl"]
+
+
+def test_newly_eligible_loser_requires_an_original_directed_input_before_settlement(
+    case: _Case, application_feature_factory: _Factory, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    digest = case.read().replays_sha256
+    assert digest
+    inputs, policy, runtime, _ = BuildCompanyReplayCase(
+        application_feature_factory, evaluated_at=datetime.combine(_DATES[-1], time(15), _ZONE),
+    )
+    # The ninth name is rejected by the original risk gate. Removing the loss
+    # flag admits it, but its directed quote was never captured.
+    assert inputs.baseline.market_features[-1].quote.code not in inputs.baseline.requested_codes
+    with pytest.raises(ValueError, match="company_replay_directed_input_missing"):
+        ReplayCompanyDecisions(replace(inputs, require_complete_quotes=True), policy, runtime=runtime)
+
+    reproduce = blind.ReproduceCompanyReplay
+
+    def incomplete(
+        root: Path, target: PredictionTarget, admission: CompanyReplayInputAudit,
+        receipt: Mapping[str, object], horizons: tuple[date, ...],
+        *, sqlite_policy: SQLiteIoPolicy, cancel_requested: Callable[[], bool],
+    ) -> blind.BlindDecisions:
+        proof = reproduce(
+            root, target, admission, receipt, horizons, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested,
+        )
+        if admission.trade_date == _DATES[-1]:
+            raise blind.ReplayProofUnavailable("replay_directed_input_missing")
+        return proof
+
+    monkeypatch.setattr(blind, "ReproduceCompanyReplay", incomplete)
+    missing = case.read(digest)
+    assert missing.failure_reasons == ("2026-07-30:replay_directed_input_missing",)
+    assert missing.days is None and "outcomes.jsonl" not in case.reads
+
+
+def test_source_quotes_include_rejected_rows_and_cannot_be_retimed(application_feature_factory: _Factory) -> None:
+    inputs, _, runtime, _ = BuildCompanyReplayCase(
+        application_feature_factory, evaluated_at=datetime.combine(_DATES[0], time(15), _ZONE),
+    )
+    native = inputs.baseline
+    assert runtime.population_qualifications is not None
+    discovery = runtime.population_qualifications.request
+    market = tuple(feature.quote for feature in native.market_features)
+    directed = tuple(feature.quote for feature in native.candidate_features)
+    capture = ReplayCapture(native, 4, discovery.evaluated_at, discovery.data_version, None, None, market, directed)
+    blind._verify_quotes(capture, lambda: None)
+    with pytest.raises(ValueError, match="replay_market_input_missing"):
+        blind._verify_quotes(replace(capture, market_quotes=market[:-1]), lambda: None)
+    late = replace(market[-1], received_time=discovery.evaluated_at + timedelta(microseconds=1))
+    with pytest.raises(ValueError, match="replay_duplicate_or_late_quote"):
+        blind._verify_quotes(replace(capture, market_quotes=(*market[:-1], late)), lambda: None)
+    with pytest.raises(ValueError, match="company_replay_directed_input_missing"):
+        blind._verify_quotes(replace(capture, directed_quotes=directed[:-1]), lambda: None)

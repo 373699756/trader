@@ -578,7 +578,21 @@ V5 同时报共同覆盖与完整总体，不能通过缩窄样本、降低行�
 
 公司资料配对诊断复用本地决策链。先用相同冻结输入重现已记录的基准，再分别输入已核风险、D25财务子分及两者。财务子分变化保留基准硬门和资料覆盖。风险变化重算资格总体，原批缺少的定向报价标明无法回放。结果保留逐股原因、固定席位、动作和来源发布身份。Tomorrow 按冻结时的排序口径回放，财务对照仅作用于 D25。
 
-`trader-cli --config <绝对配置路径> research-company-replay --evidence-dir <仓库外目录> --output <仓库外报告>`读取封存的同窗决策和成熟结算证据，按档位及策略输出六槽和配对统计。当前入口验证显式标明的夹具资料。真实研究须绑定独立的当时可见总体、公司及行情证据，缺少该绑定时在读取收益前返回`historical_data_insufficient`。基准时点为上海15:00。该诊断独立于正式冻结、留出开启及生产授权。
+`trader-cli --config <绝对配置路径> research-company-replay --evidence-dir <仓库外目录> --output <仓库外报告>` 按档位及策略执行四组诊断。夹具从 `replays.jsonl` 读取对照。真实研究从同期来源重算四组，不能提交一份自行声明的一致名单代替重算。基准时点为上海 15:00。缺少原证据时在读取收益前返回 `historical_data_insufficient`。该诊断独立于正式冻结、留出开启及生产授权。
+
+**真实研究分两次执行同一命令。** 仓库外 `plan.json` 声明 `evidence_kind=point_in_time`、`profile`、`strategy`、`prediction_target_bps`、递增的 `trade_dates`、覆盖成熟日的 `calendar_dates` 和 `qualification_sha256`。首次将 `replays_sha256`、`outcomes_sha256` 同设为 JSON 空值。全部日期复现后返回 `point_in_time_blind_completed`、逐组席位和换席原因，以及绑定逐股决策的摘要。此时不打开收益。锁定本轮报告，第二次将两字段填为首次的 `replays_sha256` 和成熟 `outcomes.jsonl` 文件的 SHA-256。所有日期重新盲算一致且全窗成熟后才读结算。少一天、缺一份所需定向报价、模型不符或动作不一致都不读取收益。只用已存概率无法核实的 D25 V3 次序必须由原树重新打分复现。混合榜与本地结果有动作差异时不重调 DeepSeek。
+
+`qualification.json` 仍须声明 `status=qualified`、`point_in_time_parity=true`、空的 `failure_reasons`，且 `terminal_holdout_opened` 和 `production_authority` 均为假。其 `sessions` 按计划日期逐一绑定以下字段。
+
+| 字段 | 核对来源 |
+| --- | --- |
+| `trade_date`、`record_sha256`、`local_event_sha256`、`capture_sha256` | 预检的日期、正式记录原文、原本地研究事件和收盘附件摘要。附件中的两次来源报价分别与全市场和定向特征核对，保留实际接收时刻 |
+| `candidate_adoption_sha256` | 原时点另行采集的候选公司资料采用凭证原文。禁止用事后下载时间或公告日推定采用 |
+| `benchmark_sha256` | 同日原策略通过资格的逐股代码按升序组成 JSON 数组，紧凑编码的 SHA-256。结算时再按实际可交易性构造同窗等权基准 |
+
+每个信号日另备 `inputs/YYYY-MM-DD/`。同日 `reference.sqlite3` 和 `industry.sqlite3` 要与采集的证券、行业和交易日历匹配。`config/` 提供完整配置副本，`models/<档位>/<策略>/` 提供当时加载的模型与元数据。`current/`、`candidate/` 各有完整检查点的 `company_published.sqlite3` 独立副本和原 `.sha256`。候选目录还须有 `adoption.json`，只含 `publication`、`observed_at`、`adopted_at`。原组采用时刻来自收盘附件。两组均须在决策可见时点前完成发布、读取和采用。只使用同一交易日可见的来源，禁止以后来重建的资料补齐。
+
+成熟文件每天一行，含 `trade_date`、`signal_identity`、`strategy`、`settled_at`、`maturity_date`、`prediction_target_bps`、`source_identity` 和 `outcomes`，每行至多 32 MiB。成员为基准及各组席位并集，每股含 `code`、`entry` 和逐日 `sessions`。入场记录需要交易日 `trade_date`、原价 `raw_close`、可比价 `qfq_close`、停牌 `suspended`、买入受限 `buy_blocked` 及 `atr20_qfq`。后续记录保留前三个价格和日期相关字段及停牌状态，另有 `raw_reference`、`qfq_low`、`sell_blocked`。Tomorrow 提供次日，D25 提供第 1 至 5 日完整路径，按第 2 至 5 日评价。入场锚点按当时实际报价与同日原价、可比价换算。命中仍按可比收盘判定。未知以 JSON 空值保留，不能直接提交命中、收益或基准均值。
 
 同一命令加 `--audit-dates 2026-12-22 2026-12-23` 时，`--evidence-dir` 指向含 `recommendation/` 和 `research/` 的仓库外隔离副本。一次可指定最多 366 个严格递增的日期。每个日期按四档双策略核对正式冻结、原研究记录、席位和总体摘要。`input_audits` 分列冻结观察时刻、总体输入时刻、15:00 后的特征和报价数量，无法核对的计数留空。合法补冻保留实际时刻，单凭补冻时间无法判断原输入是否在 15:00 可见。
 

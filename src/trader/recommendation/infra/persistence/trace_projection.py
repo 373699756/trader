@@ -17,12 +17,14 @@ from trader.training.application.research_audit import (
 )
 
 
-def ObservationBytes(observation: FreezeObservation) -> bytes:
+def ObservationBytes(
+    observation: FreezeObservation, *, replay_digest: str | None = None, replay_issue: str | None = None,
+) -> bytes:
     audit = observation.research_audit
     if audit is not None and not isinstance(audit, CommittedResearchAudit):
         raise ValueError("historical research is read-only")
     event = observation.event
-    payload = {
+    payload: dict[str, object] = {
         "event_id": event.event_id,
         "strategy": event.strategy.value,
         "trade_date": event.trade_date.isoformat(),
@@ -39,6 +41,10 @@ def ObservationBytes(observation: FreezeObservation) -> bytes:
         "items": tuple(_item_dict(item) for item in event.items),
         "research_audit": _audit_dict(audit),
     }
+    if replay_digest is not None:
+        payload["replay_digest"] = replay_digest
+    if replay_issue is not None:
+        payload["replay_issue"] = replay_issue
     return json.dumps(payload, ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":")).encode()
 
 

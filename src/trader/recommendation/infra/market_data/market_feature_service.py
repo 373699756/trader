@@ -247,7 +247,7 @@ class MarketFeatureService:
                 dynamic,
                 snapshot=replace(dynamic.snapshot, operation_durations=(("cache_reuse", dynamic.snapshot.latency_ms),)),
             )
-            return FullMarketFeatureBatch(features, eligibility_batch, static_stages, dynamic)
+            return FullMarketFeatureBatch(features, eligibility_batch, static_stages, dynamic, raw_quotes=original_quotes)
         acquisition_started = self._monotonic()
 
         def fetch_market(_codes: tuple[str, ...]) -> tuple[MarketQuote, ...]:
@@ -350,7 +350,7 @@ class MarketFeatureService:
                 ),
             ),
         )
-        return FullMarketFeatureBatch(tuple(published), eligibility_batch, static_stages, dynamic)
+        return FullMarketFeatureBatch(tuple(published), eligibility_batch, static_stages, dynamic, raw_quotes=raw_quotes)
 
     def _elapsed_ms(self, started: float) -> int:
         return max(0, int((self._monotonic() - started) * 1000))
@@ -623,6 +623,7 @@ class MarketFeatureService:
         *,
         include_intraday_tail: bool = False,
         include_structured_research: bool = False,
+        observe_quotes: Callable[[tuple[MarketQuote, ...]], None] | None = None,
     ) -> Sequence[FeatureSnapshot]:
         normalized = self._eligible_codes(codes, observed_at)
         if not normalized:
@@ -653,8 +654,11 @@ class MarketFeatureService:
         if include_intraday_tail:
             self.quotes.gateway.record_local_latency("candidate_intraday_lookup", self._elapsed_ms(started))
         started = self._monotonic()
+        snapshot = self.quotes.candidate_snapshot(normalized)
+        if observe_quotes is not None:
+            observe_quotes(snapshot)
         features = self.quotes.build_candidate_features(
-            self.quotes.candidate_snapshot(normalized),
+            snapshot,
             histories,
             observed_at,
             research_observations=research,

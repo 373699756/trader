@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.training.application.company_replay import CompanyReplayReport
+from trader.training.application.company_replay import BlindReplayDay, CompanyReplayReport
 from trader.training.application.freeze_selection_audit import FrozenCandidateReview, FrozenSelectionReview
 from trader.training.domain.evaluation.company_replay import CompanyReplaySeatMetrics
 from trader.training.domain.evaluation.selection_experiment import SELECTION_COST_BPS
@@ -20,6 +20,8 @@ def ProjectCompanyReplayReport(report: CompanyReplayReport) -> dict[str, object]
         "production_authority": False,
         "quality_accepted": False,
         "terminal_holdout_opened": False,
+        "replays_sha256": report.replays_sha256,
+        "blind_days": [_blind_day(day) for day in report.blind_days],
         "input_audits": [
             {
                 "trade_date": audit.trade_date.isoformat(),
@@ -30,6 +32,10 @@ def ProjectCompanyReplayReport(report: CompanyReplayReport) -> dict[str, object]
                 "committed_at": audit.committed_at.isoformat() if audit.committed_at else None,
                 "freeze_hash": audit.freeze_hash,
                 "record_hash": audit.record_hash,
+                "replay_digest": audit.replay_digest,
+                "replay_issue": audit.replay_issue,
+                "local_event_hash": audit.local_event_hash,
+                "benchmark_sha256": audit.benchmark_sha256,
                 "model_hash": audit.model_hash,
                 "model_trained_at": audit.model_trained_at.isoformat() if audit.model_trained_at else None,
                 "model_source_cutoff": audit.model_source_cutoff.isoformat() if audit.model_source_cutoff else None,
@@ -78,6 +84,45 @@ def ProjectCompanyReplayReport(report: CompanyReplayReport) -> dict[str, object]
                 for item in metrics.risk_effects
             ],
         },
+    }
+
+
+def _blind_day(day: BlindReplayDay) -> dict[str, object]:
+    return {
+        "trade_date": day.trade_date.isoformat(),
+        "signal_identity": day.signal_identity,
+        "config_identity": day.config_identity,
+        "model_identity": day.model_identity,
+        "current_company": day.current_company,
+        "current_published_at": day.current_published_at.isoformat(),
+        "candidate_company": day.candidate_company,
+        "candidate_published_at": day.candidate_published_at.isoformat(),
+        "benchmark_count": day.benchmark_count,
+        "benchmark_sha256": day.benchmark_sha256,
+        "selections": [
+            {
+                "arm": selection.arm,
+                "fixed": selection.fixed,
+                "executable": selection.executable,
+                "rejections": [
+                    {"code": item.code, "reasons": item.reasons} for item in selection.rejections
+                ],
+            }
+            for selection in day.selections
+        ],
+        "changes": [
+            {
+                "arm": item.arm,
+                "code": item.code,
+                "before_rank": item.before_rank,
+                "after_rank": item.after_rank,
+                "before_action": item.before_action,
+                "after_action": item.after_action,
+                "before_reasons": item.before_reasons,
+                "after_reasons": item.after_reasons,
+            }
+            for item in day.changes
+        ],
     }
 
 

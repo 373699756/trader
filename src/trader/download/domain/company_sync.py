@@ -34,8 +34,14 @@ _EVIDENCE_GAPS = {
         "latest_financial_revision_conflict",
         "financial_rows_skipped",
     ),
-    CompanySyncFamily.PLEDGE: ("pledge_total_share_denominator_unverified", "pledge_population_coverage_unverified"),
-    CompanySyncFamily.UNLOCK: ("unlock_total_share_denominator_unverified", "unlock_population_coverage_unverified"),
+    CompanySyncFamily.PLEDGE: (
+        "pledge_total_share_denominator_unverified", "pledge_population_coverage_unverified",
+        "pledge_query_unverified", "pledge_observation_missing", "pledge_summary_missing",
+    ),
+    CompanySyncFamily.UNLOCK: (
+        "unlock_total_share_denominator_unverified", "unlock_population_coverage_unverified",
+        "unlock_query_unverified", "unlock_observations_unsupported", "unlock_listing_missing", "unlock_schedule_missing",
+    ),
     CompanySyncFamily.ANNOUNCEMENTS: (
         "persistent_risk_initial_state_unverified",
         "issuer_revision_relationship_unverified",

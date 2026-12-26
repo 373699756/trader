@@ -44,7 +44,7 @@ from trader.download.domain.company_sync import (
 from trader.download.domain.company_pledge import IsCompanyPledgeSummaryNotice
 from trader.download.domain.company_unlock_notice import IsCompanyUnlockListingNotice, IsCompanyUnlockScheduleNotice
 from trader.download.infra.company_ratio_publication import (
-    ApplyCompanyRatioProofs, CompanyRatioProof, CompanyRatioQueryDigest, PrepareCompanyRatioProofs,
+    ApplyCompanyRatioProofs, CompanyRatioProof, CompanyRatioQueryDigest, PrepareCompanyRatioProofs, ReadCompanyRatioInputGaps,
 )
 from trader.download.infra.company_fact_rows import CompanyFactRowCache, ReadCompanyFactRows
 from trader.download.infra.company_announcement_preparation import IsCompanyAnnouncementDirectoryComplete, ReadCompanyAnnouncementCoverage
@@ -564,11 +564,19 @@ class CompanySyncRuntime:
             (latest.financial_skipped_rows, "financial_rows_skipped"),
             (latest_only and latest.financial_conflict_stocks, "latest_financial_revision_conflict"),
         ) if present)
-        if financial_gaps:
-            result = replace(result, families=tuple(
-                replace(item, result=replace(item.result, gaps=(*item.result.gaps, *financial_gaps)))
-                if item.family is CompanySyncFamily.FINANCIAL else item for item in result.families
-            ))
+        with self._session(self.material.path, read_only=True, check=check) as raw, SQLiteTransaction(raw):
+            ratio_gaps = ReadCompanyRatioInputGaps(
+                raw, scope, eligible_codes, unlock_days=self._event_policy.unlock_days, check=check,
+            )
+        evidence_gaps = {
+            CompanySyncFamily.FINANCIAL: financial_gaps,
+            CompanySyncFamily.PLEDGE: ratio_gaps.pledge,
+            CompanySyncFamily.UNLOCK: ratio_gaps.unlock,
+        }
+        result = replace(result, families=tuple(
+            replace(item, result=replace(item.result, gaps=(*item.result.gaps, *evidence_gaps[item.family])))
+            if evidence_gaps.get(item.family) else item for item in result.families
+        ))
         if latest.financial_conflict_stocks and not latest_only:
             verified_inputs = False
         settled = (verified_inputs and self.journal.outstanding_family(round_id) is None

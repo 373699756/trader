@@ -56,9 +56,7 @@ from trader.download.infra.tencent_request_budget import TencentRequestBudget
 from trader.download.infra.published_history_snapshot import HddHistoryReadAhead, SQLitePublishedHistorySnapshot
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.download.infra.sync_database_failure import AdaptSyncDatabaseFailures
-from trader.download.infra.tencent_qfq_supplier import (
-    TencentQfqDependencies, TencentQfqOptions, TencentQfqSupplier, TencentSessionPool,
-)
+from trader.download.infra.tencent_qfq_supplier import TencentQfqDependencies, TencentQfqOptions, TencentQfqSupplier, TencentSessionPool
 from trader.download.infra.terminal_progress import TerminalDownloadProgress
 from trader.http_api.route_services import ProfiledWebServices, UnifiedWebServices, WebApiConfig
 from trader.infra.cache import BoundedLruCache
@@ -986,7 +984,8 @@ def _build_scheduler(
             clock.now,
             model_scoring,
             local_scoring,
-            PrepareResearchAuditFactory,
+            partial(PrepareResearchAuditFactory, adoption=market_data.research.replay_adoption,
+                    reference=lambda: market_data.references.versions().get("security_master")),
             monotonic=time.monotonic,
             loaded_models=scoring.forecasts,
             model_adopted_at=publication.freeze_index.model_adopted_at,

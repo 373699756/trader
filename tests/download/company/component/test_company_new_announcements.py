@@ -1137,7 +1137,7 @@ def test_supplemental_unlock_original_dispatch_requires_the_same_scope_issuer_ob
     assert physical == []
 
 
-def test_latest_unlock_dispatch_reuses_cached_or_explicitly_dated_older_material(tmp_path):
+def test_latest_unlock_dispatch_fetches_undated_originals_for_known_release(tmp_path):
     runtime, _, _, _ = BuildCompanyRuntime(tmp_path)
     scope = SYNC_SCOPE
     runtime.initialize(scope.codes, scope.cutoff)
@@ -1146,7 +1146,8 @@ def test_latest_unlock_dispatch_reuses_cached_or_explicitly_dated_older_material
                           "https://example.test/dated.PDF", "a" * 64)
     cached = replace(template, identity="cached", title=_UNLOCK_TITLE, digest="b" * 64)
     unrelated = replace(template, identity="unrelated", title=f"{day + timedelta(days=1)}{_UNLOCK_TITLE}", digest="c" * 64)
-    runtime.material.register_disclosures((template, cached, unrelated))
+    undated = replace(template, identity="undated", title=_UNLOCK_TITLE.replace("限售", "限 售"), digest="d" * 64)
+    runtime.material.register_disclosures((template, cached, unrelated, undated))
     runtime.inputs.accept_ratios(scope.identity, StructuredCompanyQuery("unlock", scope.cutoff.date(), day),
         StructuredCompanyPage("unlock", 1, 1, 1, ratios=(CompanyRatio(scope.codes[0], day, 12),)), scope.cutoff)
     reads, downloads = [], []
@@ -1177,7 +1178,33 @@ def test_latest_unlock_dispatch_reuses_cached_or_explicitly_dated_older_material
             break
         producer.advance(scope, cancel_requested=lambda: False, deadline=100)
     assert producer.latest_inputs_complete(scope)
-    assert set(reads) == {"cached", "dated"} and downloads == ["dated"]
+    assert set(reads) == {"cached", "dated", "undated"} and downloads == ["dated", "undated"]
+
+
+def test_summary_and_empty_schedule_share_ratio_turn_without_using_pre_close_balance(tmp_path):
+    runtime, _, _, _ = BuildCompanyRuntime(tmp_path)
+    scope = SYNC_SCOPE
+    runtime.initialize(scope.codes, scope.cutoff)
+    stamp = scope.cutoff - timedelta(days=4)
+    title = "关于公司全体股东股份质 押情况汇总公告"
+    notice = Disclosure("cninfo", "summary", scope.codes, title, stamp.replace(hour=16),
+                        "https://example.test/summary.PDF", "a" * 64)
+    early = replace(notice, identity="before_close", published_at=stamp.replace(hour=14), digest="b" * 64)
+    schedule = replace(notice, identity="schedule", title="关于公司限售股份解禁安排公告",
+                       published_at=stamp.replace(hour=10), digest="c" * 64)
+    runtime.material.register_disclosures((early, schedule))
+    config = CompanySyncConfigurationFixture()
+    producer = CompanyAnnouncementProducer(runtime.inputs, runtime.material, runtime._official_source, scope,
+        sqlite_policy=SQLitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash, configuration=config,
+        policies=BuildCompanyDocumentPolicies(config, "ocr"), wall_clock=lambda: scope.cutoff, latest_only=True)
+    producer.freeze_latest_window(scope)
+    assert producer._new_document(scope, priority_only=True, prefer_unlock=True) == schedule
+    runtime.inputs.freeze_pledge_day(scope.identity, stamp.date(), scope.cutoff)
+    runtime.inputs.accept_ratios(scope.identity, StructuredCompanyQuery("pledge", stamp.date(), stamp.date()),
+        StructuredCompanyPage("pledge", 1, 1, 1, ratios=(CompanyRatio(scope.codes[0], stamp.date(), 0),)), scope.cutoff)
+    assert producer._new_document(scope, priority_only=False, prefer_unlock=True) == schedule
+    runtime.material.register_disclosures((notice,))
+    assert producer._new_document(scope, priority_only=True, prefer_unlock=True) == notice
 
 
 @pytest.mark.parametrize(

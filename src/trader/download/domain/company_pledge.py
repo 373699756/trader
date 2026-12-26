@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, time
+from datetime import date, datetime, time
 from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
 
@@ -15,7 +15,7 @@ from trader.download.domain.company_ratio_evidence import CompanySharePercentage
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _TITLE = re.compile(
     r"关于(?:本?公司)?(?:全体股东(?:所持(?:本?公司)?)?|全部A股)(?:股份|股票|股权)?质押"
-    r"(?:情况(?:汇总)?|信息汇总|汇总)的公告$"
+    r"(?:情况(?:的?汇总)?|信息汇总|汇总(?:情况)?)的?公告$"
 )
 _REVISIONS = ("更正", "修订", "补正", "修正", "撤回", "撤销", "取消", "作废", "勘误", "更新", "补充说明", "补充公告")
 _SHARES = r"(?:0|[1-9][0-9]{0,14}|[1-9][0-9]{0,2}(?:[,，][0-9]{3}){1,4})"
@@ -23,9 +23,9 @@ _STATEMENT = re.compile(
     r"(?:^|[。；：])根据中国证券登记结算有限责任公司(?:(?P<branch>上海|深圳|北京)分公司)?"
     r"(?:提供的证券质押登记数据|出具的《证券质押及司法冻结明细表》)[，,]"
     r"截至(?P<year>20[0-9]{2})年(?P<month>[0-9]{1,2})月(?P<day>[0-9]{1,2})日收盘(?:时)?[，,]"
-    rf"本公司全体股东累计质押股份(?:数量)?(?:为)?(?P<pledged>{_SHARES})股[，,]"
-    rf"(?:本)?公司总股本为(?P<total>{_SHARES})股[，,]其中A股总股本为(?P<a_shares>{_SHARES})股[，,]"
-    r"质押股份占(?:本)?公司总股本的(?:比例为)?(?P<ratio>[0-9]{1,3}(?:\.[0-9]{1,8})?)[%％]。"
+    rf"本?公司全体股东累计质押股份(?:数量|总数)?(?:为)?(?P<pledged>{_SHARES})股[，,]"
+    rf"本?公司总股本为(?P<total>{_SHARES})股[，,]其中[，,]?A股总股本为(?P<a_shares>{_SHARES})股[，,]"
+    r"(?:上述)?质押股份占本?公司总股本的?(?:比例为)?(?P<ratio>[0-9]{1,3}(?:\.[0-9]{1,8})?)[%％]。"
 )
 _LIMITATIONS = (
     "不含", "不包括", "不包含", "未包含", "未包括", "未经", "未核实", "预计", "假设", "示例",
@@ -59,6 +59,16 @@ def IsCompanyPledgeRevision(title: str) -> bool:
     return "质押" in compact and any(marker in compact for marker in _REVISIONS)
 
 
+def IsCompanyPledgePublicationVisible(published: datetime, day: date, cutoff: datetime) -> bool:
+    """A date-only notice is visible on the next day at the earliest."""
+    if published.utcoffset() is None or cutoff.utcoffset() is None:
+        return False
+    published = published.astimezone(_SHANGHAI)
+    cutoff = cutoff.astimezone(_SHANGHAI)
+    return (datetime.combine(day, time(15), _SHANGHAI) <= published <= cutoff
+            and (published.date() != cutoff.date() or published.time() != time.min))
+
+
 def ConfirmCompanyPledgeSummary(
     document: CompanyDocument,
     observation: CompanyRatio,
@@ -67,7 +77,7 @@ def ConfirmCompanyPledgeSummary(
     """Require the same close, issuer, all-share balance and capital basis."""
     item = document.disclosure
     if (
-        cutoff.utcoffset() is None
+        not IsCompanyPledgePublicationVisible(item.published_at, observation.day, cutoff)
         or not document.checked
         or document.terminal_failure
         or item.kind != "announcement"
@@ -75,13 +85,6 @@ def ConfirmCompanyPledgeSummary(
         or item.codes != (observation.code,)
         or not IsCompanyPledgeSummaryNotice(item.title)
         or isinstance(observation.ratio_pct, bool)
-    ):
-        return None
-    published = item.published_at.astimezone(_SHANGHAI)
-    cutoff = cutoff.astimezone(_SHANGHAI)
-    if (
-        not datetime.combine(observation.day, time(15), _SHANGHAI) <= published <= cutoff
-        or published.date() == cutoff.date() and published.time() == time.min
     ):
         return None
     identity = ExtractCompanyAnnouncementNumbers(document.text)
@@ -132,6 +135,7 @@ def ConfirmCompanyPledgeSummary(
 __all__ = [
     "CompanyPledgeMeasurement",
     "ConfirmCompanyPledgeSummary",
+    "IsCompanyPledgePublicationVisible",
     "IsCompanyPledgeRevision",
     "IsCompanyPledgeSummaryNotice",
 ]

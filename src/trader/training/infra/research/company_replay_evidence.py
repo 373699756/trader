@@ -13,13 +13,16 @@ from typing import TYPE_CHECKING, cast
 from zoneinfo import ZoneInfo
 
 from trader.infra.regular_file import OpenRegularFile
+from trader.infra.serialization.canonical_codec import CanonicalDigest, CanonicalText
 from trader.infra.settings.parser import Boolean, Integer, Number, RequireExactKeys, RequireMapping, Text
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import RecommendationAction, ScoredDisposition, Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.recommendation.domain.selection.scored_selection import SplitFilterReasonCounts
-from trader.training.application.company_replay import CompanyReplayEvidenceKind, CompanyReplayInputAudit, CompanyReplayReadiness
+from trader.training.application.company_replay import (
+    BlindReplayDay, CompanyReplayEvidenceKind, CompanyReplayInputAudit, CompanyReplayReadiness, RealReplayEvidence,
+)
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
 from trader.training.domain.evaluation.company_replay import (
     COMPANY_REPLAY_ARMS,
@@ -37,6 +40,7 @@ _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _CLOSE = time(15, 0)
 _MAX_REPLAY_DATES = 1000
 _MAX_LINE_BYTES = 64 * 1024
+_MAX_SETTLEMENT_BYTES = 32 * 1024**2
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
@@ -48,8 +52,16 @@ class _Plan:
     trade_dates: tuple[date, ...]
     maturity_dates: tuple[date, ...]
     qualification_sha256: str
-    replays_sha256: str
-    outcomes_sha256: str
+    replays_sha256: str | None
+    outcomes_sha256: str | None
+    horizons: tuple[tuple[date, ...], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Admission:
+    blind: BlindReplayDay
+    benchmark: tuple[str, ...]
+    entry_quotes: tuple[tuple[str, float | None], ...]
 
 
 @dataclass(frozen=True)
@@ -113,9 +125,7 @@ class CompanyReplayEvidenceReader:
             plan.trade_dates,
         )
 
-    def read_mature_days(
-        self, *, readiness: CompanyReplayReadiness, evaluation_at: datetime,
-    ) -> tuple[CompanyReplayDay, ...] | None:
+    def _admitted_plan(self, readiness: CompanyReplayReadiness) -> _Plan:
         content = self._read_document("plan.json")
         if (
             readiness.plan_sha256 is None
@@ -124,8 +134,122 @@ class CompanyReplayEvidenceReader:
         ):
             raise ValueError("company replay plan differs from admitted evidence")
         plan = _plan(_object(json.loads(content)))
+        if (
+            (plan.evidence_kind, plan.profile, plan.target, plan.trade_dates)
+            != (readiness.evidence_kind, readiness.profile, readiness.target, readiness.trade_dates)
+        ):
+            raise ValueError("company replay admission scope changed")
+        return plan
+
+    def read_point_in_time(
+        self, readiness: CompanyReplayReadiness, audits: tuple[CompanyReplayInputAudit, ...], *, evaluation_at: datetime,
+    ) -> RealReplayEvidence:
+        from trader.training.infra.research.company_replay_blind import ReplayProofUnavailable, ReproduceCompanyReplay
+
+        plan = self._admitted_plan(readiness)
+        if (
+            plan.evidence_kind != "point_in_time" or evaluation_at.utcoffset() is None
+            or tuple(audit.trade_date for audit in audits) != plan.trade_dates
+            or any(
+                audit.profile != plan.profile or audit.strategy is not plan.target.strategy
+                or audit.model_evidence_gaps or set(audit.failure_reasons) - {"research_d25_raw_rank_unavailable"}
+                for audit in audits
+            )
+        ):
+            raise ValueError("company replay requires a complete admitted input audit")
+        missing = tuple(f"{row.trade_date.isoformat()}:{row.replay_issue or 'replay_inputs_not_recorded'}"
+                        for row in audits if not row.replay_digest or row.replay_issue)
+        if missing:
+            return RealReplayEvidence((), missing)
+        qualification = self._read_document("qualification.json")
+        if hashlib.sha256(qualification).hexdigest() != plan.qualification_sha256:
+            raise ValueError("company replay qualification changed after admission")
+        receipt = _object(json.loads(qualification))
+        if "sessions" not in receipt or len(_items(receipt, "sessions")) != len(audits):
+            return RealReplayEvidence((), ("independent_point_in_time_replay_proof_unavailable",))
+
+        digest = hashlib.sha256()
+        admitted: list[_Admission] = []
+        gaps: list[str] = []
+        for audit, session, horizons in zip(audits, _items(receipt, "sessions"), plan.horizons, strict=True):
+            self._check()
+            try:
+                proof = ReproduceCompanyReplay(
+                    self._root, plan.target, audit, _object(session), horizons,
+                    sqlite_policy=self._sqlite_policy, cancel_requested=self._cancel_requested,
+                )
+            except ReplayProofUnavailable as exc:
+                gaps.append(f"{audit.trade_date.isoformat()}:{exc}")
+                continue
+            result = proof.result
+            projected = ProjectCompanyReplayDay(result)
+            restored = _replay(projected, plan)
+            if restored.trade_date != audit.trade_date or result.model_identity != audit.model_hash:
+                raise ValueError("company replay result differs from the admitted freeze")
+            blind = BlindReplayDay(
+                restored.trade_date, restored.signal_identity, result.config_identity, result.model_identity,
+                result.current_company.identity, result.current_company.published_at,
+                result.candidate_company.identity, result.candidate_company.published_at,
+                len(proof.benchmark_codes), CanonicalDigest(proof.benchmark_codes), restored.selections, proof.changes,
+            )
+            # Bind the entire blind run, including losers and both original and variant decisions.
+            digest.update(CanonicalText((session, blind, tuple(arm.decision.rows for arm in result.arms))).encode())
+            digest.update(b"\n")
+            admitted.append(_Admission(blind, proof.benchmark_codes, proof.entry_quotes))
+            del proof, result
+
+        rows = tuple(item.blind for item in admitted)
+        if gaps:
+            return RealReplayEvidence(rows, tuple(gaps))
+        identity = digest.hexdigest()
+        if plan.replays_sha256 is None:
+            return RealReplayEvidence(rows, (), replays_sha256=identity)
+        if identity != plan.replays_sha256:
+            return RealReplayEvidence(rows, ("blind_replay_digest_mismatch",), replays_sha256=identity)
+        if evaluation_at < _close_at(plan.maturity_dates[-1]):
+            return RealReplayEvidence(rows, ("replay_not_mature",), replays_sha256=identity)
+        if self._admitted_plan(readiness) != plan or self._read_document("qualification.json") != qualification:
+            raise ValueError("company replay sources changed during blind reproduction")
+        self._check()
+        try:
+            days = self._read_real_outcomes(plan, admitted, evaluation_at)
+        except FileNotFoundError:
+            return RealReplayEvidence(rows, ("mature_replay_evidence_unavailable",), replays_sha256=identity)
+        return RealReplayEvidence(rows, (), days, identity)
+
+    def _read_real_outcomes(
+        self, plan: _Plan, admitted: list[_Admission], evaluation_at: datetime,
+    ) -> tuple[CompanyReplayDay, ...]:
+        from trader.training.infra.research.company_replay_outcomes import RealCompanyReplayDay
+
+        if not plan.outcomes_sha256 or tuple(row.blind.trade_date for row in admitted) != plan.trade_dates:
+            raise ValueError("mature replay requires all admitted signals")
+        digest = hashlib.sha256()
+        days: list[CompanyReplayDay] = []
+        with OpenRegularFile(
+            self._root / "outcomes.jsonl", maximum_bytes=_MAX_SETTLEMENT_BYTES * len(admitted), check=self._check,
+        ) as stream:
+            for item, horizons in zip(admitted, plan.horizons, strict=True):
+                self._check()
+                line = stream.readline(_MAX_SETTLEMENT_BYTES + 1)
+                if not line or len(line) > _MAX_SETTLEMENT_BYTES:
+                    raise ValueError("missing or oversized company replay settlement")
+                digest.update(line)
+                days.append(RealCompanyReplayDay(
+                    _object(json.loads(line)), item.blind.trade_date, item.blind.signal_identity,
+                    plan.target, horizons, evaluation_at, item.blind.selections, item.benchmark, entry_quotes=item.entry_quotes,
+                ))
+            if stream.read(1) or digest.hexdigest() != plan.outcomes_sha256:
+                raise ValueError("company replay settlements differ from the sealed plan")
+        return tuple(days)
+
+    def read_mature_days(
+        self, *, readiness: CompanyReplayReadiness, evaluation_at: datetime,
+    ) -> tuple[CompanyReplayDay, ...] | None:
+        plan = self._admitted_plan(readiness)
         if plan.evidence_kind != "fixture":
             return None
+        assert plan.replays_sha256 and plan.outcomes_sha256
         if evaluation_at.utcoffset() is None:
             raise ValueError("company replay evaluation time must be timezone-aware")
         if evaluation_at < _close_at(plan.maturity_dates[-1]):
@@ -233,11 +357,14 @@ def _plan(raw: Mapping[str, object]) -> _Plan:
     offsets = {day: index for index, day in enumerate(calendar)}
     horizon = 1 if target.strategy is Strategy.TOMORROW else 5
     maturity = []
+    horizons = []
     for day in trade_dates:
         index = offsets.get(day)
         if index is None or index + horizon >= len(calendar):
             raise ValueError("company replay dates require all maturity sessions in the sealed trading calendar")
         maturity.append(calendar[index + horizon])
+        horizons.append(calendar[index + 1:index + 1 + horizon])
+    blind = kind == "point_in_time" and raw["replays_sha256"] is None and raw["outcomes_sha256"] is None
     return _Plan(
         cast(CompanyReplayEvidenceKind, kind),
         profile,
@@ -245,8 +372,9 @@ def _plan(raw: Mapping[str, object]) -> _Plan:
         trade_dates,
         tuple(maturity),
         _digest(raw, "qualification_sha256"),
-        _digest(raw, "replays_sha256"),
-        _digest(raw, "outcomes_sha256"),
+        None if blind else _digest(raw, "replays_sha256"),
+        None if blind else _digest(raw, "outcomes_sha256"),
+        tuple(horizons),
     )
 
 

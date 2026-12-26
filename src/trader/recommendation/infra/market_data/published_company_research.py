@@ -28,7 +28,7 @@ from trader.download.domain.company_source_records import CompanyFinancialScorin
 from trader.infra.settings.models import CompanyPreloadSettings
 from trader.recommendation.application.runtime.schedule import ShanghaiNow
 from trader.recommendation.domain.evidence.document_reference import CompanyDocumentReference
-from trader.recommendation.domain.market.epochs import ResearchEpoch
+from trader.recommendation.domain.market.epochs import CompanyAdoption, ResearchEpoch
 from trader.recommendation.domain.market.models import Evidence
 from trader.recommendation.domain.market.quality import FieldQualityState, FieldValue
 from trader.recommendation.domain.market.research import (
@@ -408,6 +408,12 @@ class PublishedCompanyResearch:
     def loaded_identity(self) -> str:
         with self._lock:
             return self._publication_version or "company:unavailable"
+
+    def replay_adoption(self) -> CompanyAdoption | None:
+        with self._lock:
+            if self._epoch is None or not self._publication_version or self._adopted_at is None:
+                return None
+            return CompanyAdoption(self._publication_version, self._epoch.observed_at, self._adopted_at)
 
     @property
     def input_identity(self) -> str:

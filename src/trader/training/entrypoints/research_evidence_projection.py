@@ -44,7 +44,10 @@ def ProjectEvidenceResult(
     if isinstance(report, SelectionResearchExecution):
         return ProjectSelectionValidation(report), 0 if report.report.status == "historical_experiment_completed" else 1
     if isinstance(report, CompanyReplayReport):
-        return ProjectCompanyReplayReport(report), 0 if report.status == "fixture_diagnostics_completed" else 1
+        complete = report.status in {
+            "fixture_diagnostics_completed", "point_in_time_blind_completed", "point_in_time_diagnostics_completed",
+        }
+        return ProjectCompanyReplayReport(report), 0 if complete else 1
     if isinstance(report, CapabilityExecution):
         return ProjectCapability(report.capability, report.completion, report.publication), 1
     if isinstance(report, PointInTimeDataQualificationReport):

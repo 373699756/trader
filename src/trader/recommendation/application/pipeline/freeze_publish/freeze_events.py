@@ -69,6 +69,8 @@ class HistoricalFreezeObservation:
     research_audit: ResearchAuditIdentity | None
     event_bytes: bytes
     event_hash: str
+    replay_digest: str | None = None
+    replay_issue: str | None = None
 
 
 @dataclass(frozen=True)

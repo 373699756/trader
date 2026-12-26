@@ -13,13 +13,14 @@ from trader.recommendation.application.pipeline.final_selection.freeze_projectio
     ScoredProjectionInputs,
 )
 from trader.recommendation.application.pipeline.policy import RecommendationPolicy
+from trader.recommendation.application.pipeline.quality_check.input_quality_service import PrepareNativeQualityBatch
 from trader.recommendation.application.ports.scoring import ScoredNativeInput
 from trader.recommendation.domain.market.models import FeatureSnapshot
 from trader.recommendation.domain.market.research import CorporateRiskCategory, ResearchComponentCoverage
 from trader.recommendation.domain.publication.models import RecommendationAction, ScoredDisposition, Strategy
 from trader.recommendation.domain.scoring.company import CompanyScoringContext
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-from trader.recommendation.domain.selection.scored_selection import FilterCandidateInputs
+from trader.recommendation.domain.selection.scored_selection import FilterCandidateInputs, PlanQuoteRefresh
 
 
 CompanyReplayArmName = Literal["baseline", "risk", "financial", "combined"]
@@ -111,6 +112,7 @@ class CompanyReplayInputs:
     current_company: CompanyReplayPublication
     candidate_company: CompanyReplayPublication
     expected_baseline: CompanyReplayDecision
+    require_complete_quotes: bool = False
 
 
 def ProjectCompanyReplayDecision(projection: ScoredLocalProjection) -> CompanyReplayDecision:
@@ -301,16 +303,23 @@ def _replay_arm(
         raise ValueError("company replay facts changed without a new publication identity")
     discovery = runtime.population_qualifications
     variant = replace(baseline, market_features=market, candidate_features=directed)
+    qualifications = FilterCandidateInputs(replace(discovery.request, features=market)) if discovery is not None else None
+    if inputs.require_complete_quotes:
+        if qualifications is None or not set(PlanQuoteRefresh(qualifications).qualified_codes()).issubset(
+            row.quote.code for row in directed
+        ):
+            raise ValueError("company_replay_directed_input_missing")
     return ProjectCompanyReplayDecision(BuildScoredLocal(
         variant,
         policy,
         sequence=inputs.expected_baseline.sequence,
         runtime=replace(
             runtime,
-            quality_batch=None,
-            population_qualifications=(
-                FilterCandidateInputs(replace(discovery.request, features=market)) if discovery is not None else None
+            quality_batch=(
+                PrepareNativeQualityBatch(variant, policy.hard_filter, discovery.request.minimum_history_sessions, runtime.monotonic)
+                if discovery is not None and runtime.quality_batch is not None else None
             ),
+            population_qualifications=qualifications,
         ),
     ))
 

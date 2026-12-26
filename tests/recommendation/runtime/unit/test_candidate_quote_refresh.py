@@ -416,6 +416,7 @@ def test_unrequested_vendor_candidate_is_discarded_before_scoring(
             *,
             include_intraday_tail=False,
             include_structured_research=False,
+            observe_quotes=None,
         ):
             return (
                 *super().read_candidate_features(
@@ -423,6 +424,7 @@ def test_unrequested_vendor_candidate_is_discarded_before_scoring(
                     observed_at,
                     include_intraday_tail=include_intraday_tail,
                     include_structured_research=include_structured_research,
+                    observe_quotes=observe_quotes,
                 ),
                 extra,
             )

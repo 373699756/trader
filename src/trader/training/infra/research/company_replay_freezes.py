@@ -6,10 +6,11 @@ from hashlib import sha256
 from pathlib import Path
 import sqlite3
 
+from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.application.pipeline.freeze_publish.freeze_events import (
-    HistoricalFreezeCommitted, ProjectCommittedFreezeItem,
+    HistoricalFreezeCommitted, HistoricalFreezeObservation, ProjectCommittedFreezeItem,
 )
 from trader.recommendation.application.ports.freeze_records import FreezeRecordUnavailableError
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
@@ -48,16 +49,18 @@ def InspectCompanyReplayFreeze(
         audit = observation.research_audit
         if not isinstance(audit, HistoricalResearchAudit):
             return replace(result, failure_reasons=("research_population_unavailable",))
-        local = _local_audit(observation.event, audit, traces)
+        matched = _local_audit(observation, audit, traces)
     except InterruptedError:
         raise
     except ResearchTraceConflictError:
         return replace(result, failure_reasons=("research_trace_invalid",))
     except (OSError, sqlite3.Error):
         return replace(result, failure_reasons=("research_trace_unavailable",))
-    if local is None or not local.point_in_time_population:
+    if matched is None or not matched[1].point_in_time_population:
         return replace(result, failure_reasons=("research_population_unavailable",))
+    source, local = matched
     population = local.point_in_time_population
+    assert population is not None
     if (
         local.input_version != dict(freeze.input_versions)["native"]
         or len(population) != freeze.population_count
@@ -91,6 +94,9 @@ def InspectCompanyReplayFreeze(
         population_count=len(population), population_hash=local.point_in_time_population_hash,
         rejected_count=freeze.rejected_count,
         selection=selection,
+        local_event_hash=source.event_hash, replay_digest=source.replay_digest,
+        benchmark_sha256=CanonicalDigest(tuple(item.code for item in local.passed_candidates)),
+        replay_issue=source.replay_issue or ("replay_inputs_not_recorded" if source.replay_digest is None else None),
         features_after_close=features, quotes_after_close=quotes,
     )
 
@@ -155,8 +161,9 @@ def _matches_formal(checked: CheckedBaselineFreeze, event: HistoricalFreezeCommi
 
 
 def _local_audit(
-    event: HistoricalFreezeCommitted, audit: HistoricalResearchAudit, traces: SQLiteFreezeTraceIndex,
-) -> HistoricalResearchAudit | None:
+    observation: HistoricalFreezeObservation, audit: HistoricalResearchAudit, traces: SQLiteFreezeTraceIndex,
+) -> tuple[HistoricalFreezeObservation, HistoricalResearchAudit] | None:
+    event = observation.event
     if event.stage == "hybrid":
         if event.parent_version is None:
             return None
@@ -165,8 +172,29 @@ def _local_audit(
             return None
         if not MatchesResearchAuditParent(audit, parent.research_audit):
             return None
+        observation = parent
         audit = parent.research_audit
-    return audit if HasCompleteResearchEvidence(audit) else None
+    return (observation, audit) if HasCompleteResearchEvidence(audit) else None
+
+
+def ReadReplayBaseline(
+    root: Path, target: PredictionTarget, admission: CompanyReplayInputAudit, *, sqlite_policy: SQLiteIoPolicy,
+) -> tuple[CheckedBaselineFreeze, HistoricalResearchAudit]:
+    """Pin the second read to the exact records that passed admission."""
+    day, profile = admission.trade_date, admission.profile
+    checked = BaselineFreezeReader(root, sqlite_policy=sqlite_policy).read_freeze(profile, target.strategy, target, day)
+    if isinstance(checked, str) or sha256(checked.record.record_bytes).hexdigest() != admission.record_hash:
+        raise ValueError("replay_formal_record_changed")
+    traces = SQLiteFreezeTraceIndex(DataPaths(root).research(profile), sqlite_policy=sqlite_policy)
+    observation = traces.get(checked.record.freeze.version.removesuffix(":formal"), trade_date=day)
+    if observation is None or not isinstance(observation.research_audit, HistoricalResearchAudit) or not _matches_formal(
+        checked, observation.event,
+    ):
+        raise ValueError("replay_formal_trace_changed")
+    matched = _local_audit(observation, observation.research_audit, traces)
+    if matched is None or matched[0].event_hash != admission.local_event_hash or matched[0].replay_digest != admission.replay_digest:
+        raise ValueError("replay_local_event_changed")
+    return checked, matched[1]
 
 
 def _seat_gaps(
@@ -204,4 +232,4 @@ def _seat_gaps(
     return gaps
 
 
-__all__ = ["InspectCompanyReplayFreeze"]
+__all__ = ["InspectCompanyReplayFreeze", "ReadReplayBaseline"]

@@ -2,12 +2,13 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Literal
 
 from trader.download.domain.company_events import CompanyDataState
 from trader.download.domain.company_evidence import CompanyRatio, EvidenceMarket
 from trader.download.domain.company_facts import CompanyFacts
+from trader.download.domain.company_pledge import IsCompanyPledgePublicationVisible, IsCompanyPledgeSummaryNotice
 from trader.download.domain.company_sync import CompanySyncRoundScope
 from trader.download.domain.company_unlock_notice import (
     ConfirmCompanyUnlockWindow, IsCompanyCapitalChangeNotice, IsCompanyUnlockListingNotice, IsCompanyUnlockScheduleNotice,
@@ -30,6 +31,14 @@ class CompanyRatioProof:
     record: str
     body: bytes
     digest: str
+
+
+@dataclass(frozen=True, slots=True)
+class CompanyRatioInputGaps:
+    """Missing inputs only. A matching original still requires independent verification."""
+
+    pledge: tuple[str, ...]
+    unlock: tuple[str, ...]
 
 
 def CompanyRatioQueryDigest(
@@ -60,6 +69,74 @@ def CompanyRatioQueryDigest(
     if observed.fetchone() is not None:
         return None
     return CanonicalDigest((scope.identity, component, start, end, tuple(row[5] for row in pages)))
+
+
+def ReadCompanyRatioInputGaps(
+    raw: SQLiteConnection, scope: CompanySyncRoundScope, eligible: tuple[str, ...],
+    *, unlock_days: int, check: Callable[[], None],
+) -> CompanyRatioInputGaps:
+    """Separate incomplete page proofs, absent observations and missing retained issuer text."""
+    if not eligible:
+        return CompanyRatioInputGaps((), ())
+    cutoff = scope.cutoff
+    end = cutoff.date() + timedelta(days=unlock_days)
+    snapshot = raw.run("SELECT day FROM company_pledge_day WHERE scope=?", (scope.identity,)).fetchone()
+    day = date.fromisoformat(snapshot[0]) if snapshot is not None else None
+    pledge_closed = day is not None and CompanyRatioQueryDigest(raw, scope, "pledge", eligible, day, day) is not None
+    unlock_closed = CompanyRatioQueryDigest(raw, scope, "unlock", eligible, cutoff.date(), end) is not None
+    population = frozenset(eligible)
+    summaries: set[str] = set()
+    listings: set[str] = set()
+    schedules = set(eligible) if unlock_closed else set()
+    unsupported = False
+    for component, code, count, minimum in raw.run("""
+        SELECT component,code,COUNT(*),MIN(ratio) FROM company_ratio_observation
+        WHERE scope=? GROUP BY component,code""", (scope.identity,)):
+        if code not in population:
+            continue
+        if component == "pledge" and pledge_closed:
+            summaries.add(code)
+        elif component == "unlock" and unlock_closed:
+            schedules.discard(code)
+            if count == 1 and minimum > 0:
+                listings.add(code)
+            else:
+                unsupported = True
+    missing_observation = pledge_closed and summaries != population
+    for code, title, stamp in raw.run("""
+        SELECT c.code,d.title,d.published_at FROM company_document_requirements required
+        CROSS JOIN disclosures d ON d.id=required.disclosure_id
+        CROSS JOIN disclosure_codes c ON c.disclosure_id=d.id
+        JOIN document_extractions x ON x.disclosure_id=d.id AND x.record_hash=d.record_hash AND x.method='text'
+        WHERE d.source='cninfo' AND d.kind='announcement' AND d.body_checked=1 AND d.body_retained=1
+        AND d.published_at BETWEEN ? AND ? AND (d.title LIKE '%限%售%' OR d.title LIKE '%质%押%')
+        AND (SELECT COUNT(*) FROM disclosure_codes members WHERE members.disclosure_id=d.id)=1""",
+        ((cutoff.date() - timedelta(days=365)).isoformat(), cutoff.isoformat())):
+        check()
+        published = datetime.fromisoformat(stamp)
+        if published.date() == cutoff.date() and published.time() == time.min:
+            continue
+        if code in summaries and day is not None and IsCompanyPledgeSummaryNotice(title) and IsCompanyPledgePublicationVisible(
+            published, day, cutoff
+        ):
+            summaries.remove(code)
+        if code in listings and IsCompanyUnlockListingNotice(title):
+            listings.remove(code)
+        if code in schedules and IsCompanyUnlockScheduleNotice(title):
+            schedules.remove(code)
+    return CompanyRatioInputGaps(
+        tuple(gap for missing, gap in (
+            (not pledge_closed, "pledge_query_unverified"),
+            (missing_observation, "pledge_observation_missing"),
+            (bool(summaries), "pledge_summary_missing"),
+        ) if missing),
+        tuple(gap for missing, gap in (
+            (not unlock_closed, "unlock_query_unverified"),
+            (unsupported, "unlock_observations_unsupported"),
+            (bool(listings), "unlock_listing_missing"),
+            (bool(schedules), "unlock_schedule_missing"),
+        ) if missing),
+    )
 
 
 def PrepareCompanyRatioProofs(
@@ -183,4 +260,7 @@ def ApplyCompanyRatioProofs(
     return facts, tuple(receipts)
 
 
-__all__ = ["ApplyCompanyRatioProofs", "CompanyRatioProof", "CompanyRatioQueryDigest", "PrepareCompanyRatioProofs"]
+__all__ = [
+    "ApplyCompanyRatioProofs", "CompanyRatioInputGaps", "CompanyRatioProof", "CompanyRatioQueryDigest",
+    "PrepareCompanyRatioProofs", "ReadCompanyRatioInputGaps",
+]

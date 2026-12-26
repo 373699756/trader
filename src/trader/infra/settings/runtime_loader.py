@@ -76,7 +76,8 @@ from trader.infra.settings.disk_medium import ParseDiskMedium
 from trader.infra.settings.sqlite_policy import ParseSQLiteSettings
 
 
-def LoadRuntimeSettings(config_path: str | os.PathLike[str]) -> RuntimeSettings:
+def LoadRuntimeSettings(config_path: str | os.PathLike[str], *, offline: bool = False) -> RuntimeSettings:
+    """Offline replay uses only captured configuration, without host overrides or credentials."""
     path = Path(config_path).expanduser().resolve()
     raw = _read_config_sections(
         path,
@@ -205,8 +206,11 @@ def LoadRuntimeSettings(config_path: str | os.PathLike[str]) -> RuntimeSettings:
         "api",
     )
 
-    host = os.environ.get("TRADER_HOST", _text(server_raw, "host"))
-    port = _environment_integer("TRADER_PORT", _integer(server_raw, "port", minimum=1, maximum=65535))
+    host = _text(server_raw, "host")
+    port = _integer(server_raw, "port", minimum=1, maximum=65535)
+    if not offline:
+        host = os.environ.get("TRADER_HOST", host)
+        port = _environment_integer("TRADER_PORT", port)
     runtime_dir = _resolve_project_path(project_root, _text(raw, "runtime_dir"))
     data_paths = DataPaths(_resolve_project_path(project_root, _text(raw, "data_dir")))
     strategy_config_path = _resolve_config_path(config_dir, _text(raw, "strategy_config"))
@@ -276,7 +280,7 @@ def LoadRuntimeSettings(config_path: str | os.PathLike[str]) -> RuntimeSettings:
             circuit_breaker_failures=_integer(market_raw, "circuit_breaker_failures", minimum=1),
             circuit_breaker_seconds=_integer(market_raw, "circuit_breaker_seconds", minimum=1),
             source_contracts=_text_mapping(market_raw, "source_contracts"),
-            tushare=_parse_tushare_settings(_mapping(market_raw, "tushare"), project_root),
+            tushare=_parse_tushare_settings(_mapping(market_raw, "tushare"), project_root, offline=offline),
             cache_policy=_parse_cache_policy(_mapping(market_raw, "cache_policy")),
         ),
         performance_budgets=_parse_performance_budgets(performance_raw),
@@ -292,7 +296,7 @@ def LoadRuntimeSettings(config_path: str | os.PathLike[str]) -> RuntimeSettings:
             strategy_limits=_integer_mapping(deepseek_raw, "strategy_limits", minimum=0),
             stage_targets=_integer_mapping(deepseek_raw, "stage_targets", minimum=0),
             stage_limits=_integer_mapping(deepseek_raw, "stage_limits", minimum=0),
-            api_key=_load_deepseek_api_key(project_root) if deepseek_enabled else "",
+            api_key=_load_deepseek_api_key(project_root) if deepseek_enabled and not offline else "",
             adaptive=DeepSeekAdaptiveSettings(
                 consecutive_failure_limit=_integer(
                     deepseek_adaptive_raw,
@@ -392,11 +396,11 @@ def _load_tushare_token(project_root: Path, configured_file: str) -> tuple[str, 
     return value, token_path
 
 
-def _parse_tushare_settings(raw: Mapping[str, object], project_root: Path) -> TushareSettings:
+def _parse_tushare_settings(raw: Mapping[str, object], project_root: Path, *, offline: bool) -> TushareSettings:
     _require_exact_keys(raw, {"enabled", "points", "timeout_seconds", "token_file"}, "market_data.tushare")
     timeout = _number(raw, "timeout_seconds", minimum=0.1, maximum=8.0)
     token_file = _text(raw, "token_file")
-    token, resolved_token_file = _load_tushare_token(project_root, token_file)
+    token, resolved_token_file = ("", None) if offline else _load_tushare_token(project_root, token_file)
     return TushareSettings(
         enabled=_boolean(raw, "enabled"),
         points=_integer(raw, "points", minimum=120),

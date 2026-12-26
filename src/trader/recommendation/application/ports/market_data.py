@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from types import MappingProxyType
@@ -13,7 +13,7 @@ from trader.recommendation.application.ports.json_values import JsonObject
 from trader.recommendation.domain.evidence.pipeline import PIPELINE_STAGES, PipelineStage, PipelineStageSnapshot
 from trader.recommendation.domain.market.data_plane import MarketDataPlaneSnapshot as _MarketDataPlaneSnapshot
 from trader.recommendation.domain.market.eligibility import IssuerEligibilityBatch
-from trader.recommendation.domain.market.models import FeatureSnapshot, LiveQuote
+from trader.recommendation.domain.market.models import FeatureSnapshot, LiveQuote, MarketQuote
 from trader.recommendation.domain.market.refresh import IntradayRefreshResult
 from trader.recommendation.domain.publication.preview import PreviewContext
 
@@ -90,6 +90,7 @@ class FullMarketFeatureBatch:
     issuer_eligibility: IssuerEligibilityBatch
     static_stages: tuple[PipelineStageSnapshot, ...]
     dynamic_stage: PipelineStageOutput[FeatureSnapshot]
+    raw_quotes: tuple[MarketQuote, ...] = ()
 
     def __post_init__(self) -> None:
         codes = tuple(item.quote.code for item in self.features)
@@ -155,6 +156,7 @@ class CandidateFeatureReaderPort(Protocol):
         *,
         include_intraday_tail: bool = False,
         include_structured_research: bool = False,
+        observe_quotes: Callable[[tuple[MarketQuote, ...]], None] | None = None,
     ) -> Sequence[FeatureSnapshot]: ...
 
 

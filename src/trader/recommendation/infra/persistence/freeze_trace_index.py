@@ -76,6 +76,7 @@ from trader.recommendation.application.pipeline.freeze_publish.freeze_events imp
 )
 from trader.recommendation.domain.publication.freeze_identity import FreezeStage, IsPreviewFreeze
 from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
+from trader.recommendation.infra.persistence.replay_capture import PrepareCapture, WriteCapture
 from trader.recommendation.infra.persistence.trace_capacity import ResearchTraceCapacityError, TracePhysicalBudget
 from trader.recommendation.infra.persistence.trace_codec import (
     DEFAULT_DECODED_PAYLOAD_BYTES,
@@ -243,10 +244,23 @@ class SQLiteFreezeTraceIndex:
             raise ValueError("historical research audit is read-only")
         database = self._database_for(event.trade_date)
         payload = None
+        capture = None
         if not _is_hybrid_audit(observation):
-            payload = self._prepare_payload(observation)
+            audit = observation.research_audit
+            if isinstance(audit, CommittedResearchAudit) and audit.replay_capture is not None:
+                try:
+                    capture = PrepareCapture(audit.replay_capture)
+                except (ValueError, TypeError, OverflowError):
+                    payload = self._prepare_payload(observation, replay_issue="replay_encoding_failed")
+            if payload is None:
+                payload = self._prepare_payload(observation, replay_digest=capture.digest if capture else None)
             self.initialize()
         with self._lock, self._writer_lock:
+            if capture is not None and self._existing_row(event.freeze_version, database) is None:
+                try:
+                    WriteCapture(self._root, event.trade_date, capture)
+                except (ValueError, OSError):
+                    payload = self._prepare_payload(observation, replay_issue="replay_storage_failed")
             if payload is None:
                 parent_version = event.parent_version
                 parent_row = self._existing_row(parent_version, database) if parent_version is not None else None
@@ -256,8 +270,10 @@ class SQLiteFreezeTraceIndex:
                 self.initialize()
             self._record_locked(observation, database, payload)
 
-    def _prepare_payload(self, observation: FreezeObservation) -> tuple[bytes, bytes, str]:
-        logical_payload = ObservationBytes(observation)
+    def _prepare_payload(
+        self, observation: FreezeObservation, *, replay_digest: str | None = None, replay_issue: str | None = None,
+    ) -> tuple[bytes, bytes, str]:
+        logical_payload = ObservationBytes(observation, replay_digest=replay_digest, replay_issue=replay_issue)
         if len(logical_payload) > self._maximum_decoded_payload_bytes:
             raise ResearchTraceCapacityError("research trace decoded payload capacity exhausted")
         payload = PersistedPayloadBytes(logical_payload)
@@ -330,8 +346,9 @@ class SQLiteFreezeTraceIndex:
             return False
         persisted = json.loads(DecodedPayloadBytes(existing_payload, maximum_bytes=self._maximum_decoded_payload_bytes))
         proposed = json.loads(logical_payload)
-        return CanonicalDigest({key: value for key, value in persisted.items() if key != "research_audit"}) == CanonicalDigest(
-            {key: value for key, value in proposed.items() if key != "research_audit"}
+        ignored = {"research_audit", "replay_digest", "replay_issue"}
+        return CanonicalDigest({key: value for key, value in persisted.items() if key not in ignored}) == CanonicalDigest(
+            {key: value for key, value in proposed.items() if key not in ignored}
         )
 
     def get(self, freeze_version: str, *, trade_date: date | None = None) -> HistoricalFreezeObservation | None:
@@ -636,7 +653,14 @@ def _observation_from_dict(raw: dict[str, object], event_bytes: bytes, event_has
     audit = None if audit_raw is None else _audit(_object(audit_raw, "research_audit"))
     if audit is not None and (audit.freeze_version != event.freeze_version or audit.freeze_hash != event.freeze_hash):
         raise ValueError("historical research audit identity mismatch")
-    return HistoricalFreezeObservation(event, audit, event_bytes, event_hash)
+    digest = _optional_text(raw.get("replay_digest"))
+    issue = _optional_text(raw.get("replay_issue"))
+    if digest is not None or issue is not None:
+        if stage != "local" or audit is None or (digest is not None and issue is not None):
+            raise ValueError("invalid replay attachment")
+        if issue is not None and issue not in {"replay_encoding_failed", "replay_storage_failed"}:
+            raise ValueError("invalid replay issue")
+    return HistoricalFreezeObservation(event, audit, event_bytes, event_hash, digest, issue)
 
 
 def _item(raw: dict[str, object]) -> CommittedFreezeItem:

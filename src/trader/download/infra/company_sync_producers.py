@@ -1,11 +1,13 @@
 """Bounded current-source producers; unavailable coverage never clears old facts."""
 
 import hashlib
+import re
 from collections.abc import Callable
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
+from typing import Literal
 
 from trader.download.application.company_sync import CompanyDirectoryResponseReceipt, CompanyDocumentRequestIntent
 from trader.download.application.company_failures import CompanyFailureCode
@@ -29,7 +31,7 @@ from trader.download.domain.company_sync import (
     CompanySyncRoundScope, CompanySyncStepResult,
 )
 from trader.download.domain.company_unlock_notice import IsCompanyUnlockListingNotice, IsCompanyUnlockListingRevision, IsCompanyUnlockScheduleNotice
-from trader.download.domain.company_pledge import IsCompanyPledgeRevision, IsCompanyPledgeSummaryNotice
+from trader.download.domain.company_pledge import IsCompanyPledgePublicationVisible, IsCompanyPledgeRevision, IsCompanyPledgeSummaryNotice
 from trader.download.domain.download_failure import DownloadValidationFailure
 from trader.download.infra.company_disclosure_source import DecodeCninfoDirectoryResponse
 from trader.download.infra.company_disclosure_queries import DISCLOSURE_PAGE_DRIFT
@@ -415,7 +417,7 @@ class CompanyAnnouncementProducer:
                     continue
                 required = _RequiredDocument(
                     item, dependency.body_hash, row["payload_hash"],
-                    dependency.scope in {"risk", "financial"} or _risk_priority(item.title),
+                    dependency.scope in {"risk", "financial", "pledge", "unlock"} or _risk_priority(item.title),
                 )
                 if (not self._inputs.task_done(scope.identity, "announcements", "document:" + _required_identity(required))
                     and not self._inputs.task_done(scope.identity, "announcements", "ineligible_document:" + _required_identity(required))):
@@ -709,7 +711,7 @@ class CompanyAnnouncementProducer:
             result = self._accept_document(scope, work)
             if work.before_partition is not None:
                 self._inputs.complete_announcement_turn(scope.identity, CanonicalDigest(work.before_partition),
-                    chose_unlock=_supplemental_unlock(work.disclosure.title))
+                    chose_unlock=_supplemental_ratio_kind(work.disclosure.title) is not None)
             return result
         if isinstance(work, DisclosurePartition):
             partition = work
@@ -834,7 +836,7 @@ class CompanyAnnouncementProducer:
             revision = """EXISTS(SELECT 1 FROM company_material_dependencies m WHERE m.disclosure_id=d.id
                 AND m.code=c.code AND m.record_hash<>d.record_hash)"""
             projection = revision if self._latest_only else "0"
-            selection = ("AND (d.published_at>=? OR revised OR retry.failure IS NOT NULL OR d.title LIKE '%限售%' OR d.title LIKE '%质押%')"
+            selection = ("AND (d.published_at>=? OR revised OR retry.failure IS NOT NULL OR d.title LIKE '%限%售%' OR d.title LIKE '%质%押%')"
                          if self._latest_only else "")
             bounds = (min(starts.values()),) if self._latest_only else ()
             # Visit required bodies first, avoiding a date scan of every announcement.
@@ -854,28 +856,32 @@ class CompanyAnnouncementProducer:
                     continue
                 title = row["title"]
                 is_risk = _risk_priority(title)
-                is_unlock = _supplemental_unlock(title)
-                is_pledge = IsCompanyPledgeSummaryNotice(title) and not CompanyDocumentNeedsReview(title)
+                ratio_kind = _supplemental_ratio_kind(title)
                 older = self._latest_only and row["published_at"] < starts[EvidenceMarket(row["code"])] and not row["revised"]
-                if older and not (is_unlock or is_pledge or IsCompanyUnlockScheduleNotice(title)) and not row["retry_failure"]:
+                if older and ratio_kind is None and not row["retry_failure"]:
                     continue
-                if not is_risk and not is_unlock and (priority_only or other is not None):
+                if not is_risk and ratio_kind is None and (priority_only or other is not None):
                     continue
                 if IsCompanyPledgeRevision(title) and not CompanyDocumentNeedsReview(title):
                     continue
-                if is_pledge and connection.run("""SELECT 1 FROM company_ratio_observation r
-                    JOIN company_pledge_day p ON r.scope=p.scope AND p.day=r.day
-                    WHERE r.scope=? AND r.component='pledge' AND r.code=? AND p.day<=?""",
-                    (scope_id, row["code"], row["published_at"][:10])).fetchone() is None:
+                if ratio_kind == "pledge":
+                    snapshot = connection.run("""SELECT p.day FROM company_ratio_observation r
+                        JOIN company_pledge_day p ON r.scope=p.scope AND p.day=r.day
+                        WHERE r.scope=? AND r.component='pledge' AND r.code=?""", (scope_id, row["code"])).fetchone()
+                    if snapshot is None or not IsCompanyPledgePublicationVisible(
+                        datetime.fromisoformat(row["published_at"]), date.fromisoformat(snapshot[0]), scope.cutoff
+                    ):
+                        continue
+                if ratio_kind is not None and row["published_at"] == date_only_cutoff:
                     continue
-                if is_unlock:
+                if ratio_kind == "listing":
                     days = connection.run("""SELECT day FROM company_ratio_observation
                         WHERE scope=? AND component='unlock' AND code=? AND day BETWEEN ? AND ? AND ratio>0""",
                         (scope_id, row["code"], *unlock_window)).fetchall()
-                    if row["published_at"] == date_only_cutoff or not days:
+                    if not days:
                         continue
-                    if older and not (any(_mentions_unlock_day(title, date.fromisoformat(day[0])) for day in days)
-                                      or self._source.document_payload_hash(DecodeCompanyDisclosure(row)) is not None):
+                    if (older and not _may_match_unlock_day(title, tuple(date.fromisoformat(day[0]) for day in days))
+                        and self._source.document_payload_hash(DecodeCompanyDisclosure(row)) is None):
                         continue
                 if IsCompanyUnlockListingRevision(title) and not CompanyDocumentNeedsReview(title):
                     continue
@@ -889,7 +895,7 @@ class CompanyAnnouncementProducer:
                     if row["id"] in unused_reports:
                         self._emit_download(CompanyUnusedReportProgress(row["source"], row["source_key"], row["record_hash"]))
                         continue
-                if (self._defer_research and not is_risk and not is_unlock and not row["revised"]
+                if (self._defer_research and not is_risk and ratio_kind is None and not row["revised"]
                     and not row["retry_failure"] and IsCompanyResearchNotice(title)):
                     if protected is None:
                         protected = self._protected_research_codes(connection)
@@ -906,8 +912,8 @@ class CompanyAnnouncementProducer:
                     retry = DocumentRetry(failure, datetime.fromisoformat(row["retry_at"]), row["ocr_policy_id"])
                     if self._body_pending(scope, item, retry):
                         continue
-                if is_unlock or is_risk:
-                    if is_unlock == prefer_unlock:
+                if ratio_kind is not None or is_risk:
+                    if (ratio_kind is not None) == prefer_unlock:
                         return item
                     if alternate is None:
                         alternate = item
@@ -1059,14 +1065,23 @@ def _can_skip_body(code: str) -> bool:
     })
 
 
-def _supplemental_unlock(title: str) -> bool:
-    return IsCompanyUnlockListingNotice(title) and not CompanyDocumentNeedsReview(title)
+def _supplemental_ratio_kind(title: str) -> Literal["listing", "schedule", "pledge"] | None:
+    if CompanyDocumentNeedsReview(title):
+        return None
+    if IsCompanyUnlockListingNotice(title):
+        return "listing"
+    if IsCompanyUnlockScheduleNotice(title):
+        return "schedule"
+    if IsCompanyPledgeSummaryNotice(title):
+        return "pledge"
+    return None
 
 
-def _mentions_unlock_day(title: str, day: date) -> bool:
-    return any(value in title for value in (
-        day.isoformat(), f"{day.year}年{day.month}月{day.day}日", day.strftime("%Y年%m月%d日"),
-    ))
+def _may_match_unlock_day(title: str, days: tuple[date, ...]) -> bool:
+    """Many issuer titles leave the listing date in the body only."""
+    dates = re.findall(r"(20[0-9]{2})[-年]([0-9]{1,2})[-月]([0-9]{1,2})(?![0-9])", "".join(title.split()))
+    mentioned = {(int(year), int(month), int(day)) for year, month, day in dates}
+    return not mentioned or any((day.year, day.month, day.day) in mentioned for day in days)
 
 
 def _risk_priority(title: str) -> bool:

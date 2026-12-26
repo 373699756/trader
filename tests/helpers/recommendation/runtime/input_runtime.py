@@ -17,7 +17,7 @@ from trader.recommendation.application.runtime.cadence import PipelineTask
 from trader.recommendation.application.runtime.round_inputs import ProfileRoundInputs
 from trader.recommendation.application.runtime.schedule import SHANGHAI
 from trader.recommendation.domain.evidence.pipeline import PipelineStageKey
-from trader.recommendation.domain.market.models import FeatureSnapshot
+from trader.recommendation.domain.market.models import FeatureSnapshot, MarketQuote
 from trader.recommendation.domain.market.refresh import IntradayRefreshResult, ResearchRefreshResult
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.policy_settings import BuildRecommendationPolicy
@@ -150,10 +150,14 @@ class MarketFixture:
         *,
         include_intraday_tail: bool = False,
         include_structured_research: bool = False,
+        observe_quotes: Callable[[tuple[MarketQuote, ...]], None] | None = None,
     ) -> tuple[FeatureSnapshot, ...]:
         self.candidate_reads.append((tuple(codes), include_intraday_tail, include_structured_research))
         requested = set(codes)
-        return tuple(feature for feature in self._features if feature.quote.code in requested)
+        features = tuple(feature for feature in self._features if feature.quote.code in requested)
+        if observe_quotes is not None:
+            observe_quotes(tuple(row.quote for row in features))
+        return features
 
     def refresh_intraday_tail(
         self,

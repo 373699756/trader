@@ -12,11 +12,12 @@ from trader.download.domain.company_evidence import CompanyDocument, CompanyRati
 from trader.download.domain.company_ratio_evidence import CompanySharePercentage, HasCompanyRatioAssurance
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
-_NOTICE = re.compile(r"限售股(?:份)?上市流通(?:的)?(?:提示性)?公告(?:[（(]临?20[0-9]{2}-[0-9]{1,4}[）)])?$")
+_NOTICE = re.compile(r"限售股(?:份)?(?:解除限售并)?上市流通的?(?:提示性)?公告(?:[（(]临?20[0-9]{2}-[0-9]{1,4}[）)])?$")
 _REVISIONS = ("更正", "修订", "延期", "取消", "终止", "暂缓", "变更", "撤回", "撤销", "作废", "补充说明")
-_SCHEDULE = re.compile(r"关于(?:本?公司)?(?:未来(?:180天|180日|六个月))?限售股(?:份)?(?:解禁|上市流通)安排的公告$")
+_SCHEDULE = re.compile(r"关于(?:本?公司)?(?:未来(?:180天|180日|六个月))?限售股(?:份)?(?:解禁|上市流通)安排的?公告$")
+_VALUE_PREFIX = r"(?:为[:：]?|[:：])"
 _DATE = re.compile(
-    r"本次(?:(?:股票|限售股(?:份)?|解除限售的股份)?上市流通日期|解除限售(?:的限制性股票|股份)的上市流通日)(?:为|[:：])"
+    rf"本次(?:(?:股票|限售股(?:份)?|解除限售(?:的限制性股票|的?股份))的?)?上市流通日期?{_VALUE_PREFIX}"
     r"(?P<year>20[0-9]{2})年(?P<month>[0-9]{1,2})月(?P<day>[0-9]{1,2})日"
 )
 _SHARES = r"[1-9][0-9]{0,9}|[1-9][0-9]{0,2}(?:[,，][0-9]{3}){1,3}"
@@ -25,12 +26,12 @@ _LISTING_COUNT = r"(?:上市流通的(?:(?:部分)?限售股(?:份)?|战略配�
 _RESTRICTED_COUNT = r"解除限售的限制性股票数量"
 _TOTAL_SHARES = re.compile(
     rf"本次(?:股票上市流通总数|{_LISTING_TOTAL}|{_LISTING_COUNT}|解除限售的?股份数量|{_RESTRICTED_COUNT})"
-    rf"(?:为|[:：])(?P<shares>{_SHARES})股"
+    rf"{_VALUE_PREFIX}(?P<shares>{_SHARES})股"
 )
 _RATIO = re.compile(
     rf"(?:本次(?:{_LISTING_COUNT}|{_LISTING_TOTAL}|{_RESTRICTED_COUNT})"
     rf"|可{_RESTRICTED_COUNT}|解除限售的?股份数量|持有公司限售股(?:份)?数量)"
-    rf"(?:为|[:：])(?P<shares>{_SHARES})股[，,]"
+    rf"{_VALUE_PREFIX}(?P<shares>{_SHARES})股[，,]"
     r"(?:股东数量为[0-9]+人[，,])?占(?:截至本公告披露之日|目前)?公司"
     r"(?:(?:目前|最新|发行后)?总股本(?:数)?|(?:目前)?(?:股本|股份)总数)(?:的)?(?:比例)?(?:为)?"
     r"(?P<percent>[0-9]{1,3}(?:\.[0-9]{1,8})?)[%％]"
@@ -127,12 +128,25 @@ _NO_RELEASE = re.compile(
     r"本公司(?:不存在|无)限售股(?:份)?(?:上市流通|解禁)安排。"
 )
 _TABLE_VALUE = r"([1-9][0-9]{0,11}|[1-9][0-9]{0,2}(?:[,，][0-9]{3}){1,3})"
+_COLUMN_UNIT = r"(?:（股）|\(股\))"
 _CAPITAL_TABLE = re.compile(
-    r"变动前(?:（股）)?\s+变动数(?:（股）)?\s+变动后(?:（股）)?\s+"
-    rf"有限售条件(?:的)?流通股\s+{_TABLE_VALUE}\s+[-－]{_TABLE_VALUE}\s+0\s+"
-    rf"无限售条件(?:的)?流通股\s+{_TABLE_VALUE}\s+[+＋]?{_TABLE_VALUE}\s+{_TABLE_VALUE}\s+"
-    rf"(?:股份)?合计\s+{_TABLE_VALUE}\s+0\s+{_TABLE_VALUE}(?=\s|$)"
+    rf"(?:本次)?变动前{_COLUMN_UNIT}?\s+(?:本次)?变动数{_COLUMN_UNIT}?\s+(?:本次)?变动后{_COLUMN_UNIT}?\s+"
+    rf"有限售条件的?(?:流通股|股份)\s+{_TABLE_VALUE}\s+[-－]{_TABLE_VALUE}\s+0\s+"
+    rf"无限售条件的?(?:流通股|股份)\s+{_TABLE_VALUE}\s+[+＋]?{_TABLE_VALUE}\s+{_TABLE_VALUE}\s+"
+    rf"(?:股份|股本)?(?:合计|总计)\s+{_TABLE_VALUE}\s+0\s+{_TABLE_VALUE}(?=\s|$)"
 )
+
+
+def _capital_table_in_shares(text: str, table: re.Match[str]) -> bool:
+    """Accept only a unit adjacent to this table or on all three of its columns."""
+    prefix = "".join(text[max(0, table.start() - 96):table.start()].split())
+    unit = re.search(r"单位[:：]([^:：，,。；]{1,6}?)(?:(?:股份|股本)(?:类别|性质|类型)|项目)?$", prefix)
+    if unit is not None:
+        return unit[1] == "股"
+    return re.match(
+        rf"(?:本次)?变动前{_COLUMN_UNIT}\s+(?:本次)?变动数{_COLUMN_UNIT}\s+(?:本次)?变动后{_COLUMN_UNIT}",
+        table.group(),
+    ) is not None
 
 
 def ConfirmCompanyUnlockWindow(
@@ -156,7 +170,7 @@ def ConfirmCompanyUnlockWindow(
             or not HasCompanyRatioAssurance(text) or len(statements) != 1):
             return None
         remainder = _NO_RELEASE.sub("", text)
-        if re.search(r"(?:上市流通|解禁|解除限售)(?!安排的公告)|[0-9]股", remainder):
+        if re.search(r"(?:上市流通|解禁|解除限售)(?!安排的?公告)|[0-9]股", remainder):
             return None
         y1, m1, d1, y2, m2, d2 = map(int, statements[0])
         try:
@@ -169,10 +183,11 @@ def ConfirmCompanyUnlockWindow(
     ):
         return None
     event = ConfirmCompanyUnlockListing(document, observations, cutoff)
-    tables = _CAPITAL_TABLE.findall(document.text)
-    if (event is None or len(tables) != 1 or "单位：股" not in text and "变动前（股）变动数（股）变动后（股）" not in text):
+    tables = _CAPITAL_TABLE.finditer(document.text)
+    table = next(tables, None)
+    if event is None or table is None or next(tables, None) is not None or not _capital_table_in_shares(document.text, table):
         return None
-    restricted, released, free, increase, after, total, final = map(_shares, tables[0])
+    restricted, released, free, increase, after, total, final = map(_shares, table.groups())
     if (restricted != released or released != increase or restricted + free != total or after != final or final != total
         or {_shares(match["shares"]) for match in _TOTAL_SHARES.finditer(text)} != {released}):
         return None

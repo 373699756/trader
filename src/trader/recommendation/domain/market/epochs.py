@@ -412,6 +412,13 @@ class CandidateQuoteEpoch:
 
 
 @dataclass(frozen=True)
+class CompanyAdoption:
+    publication: str
+    observed_at: datetime
+    adopted_at: datetime
+
+
+@dataclass(frozen=True)
 class ResearchEpoch:
     trade_date: date
     sequence: int

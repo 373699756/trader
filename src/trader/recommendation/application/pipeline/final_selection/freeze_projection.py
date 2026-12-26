@@ -123,6 +123,10 @@ class ScoredLocalProjection:
     score_contract_hash: str | None = None
     production_authority: bool = True
     rank_population_version: str | None = None
+    discovery_at: datetime | None = None
+    discovery_version: str | None = None
+    replay_market_quotes: tuple[MarketQuote, ...] = ()
+    replay_directed_quotes: tuple[MarketQuote, ...] = ()
 
 
 @dataclass(frozen=True)

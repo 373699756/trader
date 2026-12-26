@@ -13,6 +13,7 @@ from trader.training.application.freeze_selection_audit import FrozenSelectionRe
 from trader.training.domain.evaluation.company_replay import (
     CompanyReplayDay,
     CompanyReplayMetrics,
+    CompanyReplaySelection,
     EvaluateCompanyReplay,
 )
 
@@ -56,6 +57,46 @@ class CompanyReplayInputAudit:
     model_evidence_gaps: tuple[str, ...] = ()
     rejected_count: int | None = None
     selection: FrozenSelectionReview | None = None
+    replay_digest: str | None = None
+    replay_issue: str | None = None
+    local_event_hash: str | None = None
+    benchmark_sha256: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ReplaySeatChange:
+    arm: str
+    code: str
+    before_rank: int | None
+    after_rank: int | None
+    before_action: str | None
+    after_action: str | None
+    before_reasons: tuple[str, ...]
+    after_reasons: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class BlindReplayDay:
+    trade_date: date
+    signal_identity: str
+    config_identity: str
+    model_identity: str
+    current_company: str
+    current_published_at: datetime
+    candidate_company: str
+    candidate_published_at: datetime
+    benchmark_count: int
+    benchmark_sha256: str
+    selections: tuple[CompanyReplaySelection, ...]
+    changes: tuple[ReplaySeatChange, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class RealReplayEvidence:
+    blind_days: tuple[BlindReplayDay, ...]
+    failure_reasons: tuple[str, ...]
+    days: tuple[CompanyReplayDay, ...] | None = None
+    replays_sha256: str | None = None
 
 
 class CompanyReplayEvidencePort(Protocol):
@@ -66,6 +107,10 @@ class CompanyReplayEvidencePort(Protocol):
 
     def inspect(self) -> CompanyReplayReadiness: ...
 
+    def read_point_in_time(
+        self, readiness: CompanyReplayReadiness, audits: tuple[CompanyReplayInputAudit, ...], *, evaluation_at: datetime,
+    ) -> RealReplayEvidence: ...
+
     def read_mature_days(
         self, *, readiness: CompanyReplayReadiness, evaluation_at: datetime,
     ) -> tuple[CompanyReplayDay, ...] | None: ...
@@ -73,7 +118,10 @@ class CompanyReplayEvidencePort(Protocol):
 
 @dataclass(frozen=True)
 class CompanyReplayReport:
-    status: Literal["historical_data_insufficient", "fixture_diagnostics_completed", "fixture_diagnostics_partial"]
+    status: Literal[
+        "historical_data_insufficient", "fixture_diagnostics_completed", "fixture_diagnostics_partial",
+        "point_in_time_blind_completed", "point_in_time_diagnostics_completed", "point_in_time_diagnostics_partial",
+    ]
     evidence_kind: CompanyReplayEvidenceKind | None
     profile: ScoringProfileId | None
     strategy: Strategy | None
@@ -81,6 +129,8 @@ class CompanyReplayReport:
     failure_reasons: tuple[str, ...]
     metrics: CompanyReplayMetrics | None = None
     input_audits: tuple[CompanyReplayInputAudit, ...] = ()
+    blind_days: tuple[BlindReplayDay, ...] = ()
+    replays_sha256: str | None = None
 
 
 def _input_gaps(audits: tuple[CompanyReplayInputAudit, ...], reasons: tuple[str, ...] = ()) -> tuple[str, ...]:
@@ -100,6 +150,7 @@ def ExecuteCompanyReplay(
 ) -> CompanyReplayReport:
     if audit_population is not None and len(audit_dates) != 1:
         raise ValueError("population details require one explicit signal date")
+    audits: tuple[CompanyReplayInputAudit, ...] = ()
     if audit_dates:
         audits = tuple(
             evidence.inspect_input(
@@ -121,14 +172,29 @@ def ExecuteCompanyReplay(
         profile is None or target is None or targets.for_profile(profile, target.strategy) != target
     ):
         raise ValueError("company replay prediction target differs from the configured profile and strategy")
+    real: RealReplayEvidence | None = None
     if readiness.evidence_kind == "point_in_time":
         assert profile is not None and target is not None
         audits = tuple(evidence.inspect_input(day, profile, target) for day in readiness.trade_dates)
-        return CompanyReplayReport(
-            "historical_data_insufficient", readiness.evidence_kind, profile, strategy, target_bps,
-            _input_gaps(audits, readiness.failure_reasons), input_audits=audits,
-        )
-    if readiness.failure_reasons:
+        # The archived V3 probabilities alone cannot prove a raw LambdaRank order.
+        # Only a full rerun against the original tree and population can discharge that gap.
+        gaps = _input_gaps(audits, readiness.failure_reasons)
+        if readiness.failure_reasons or not audits or set(gaps).difference({
+            "research_d25_raw_rank_unavailable", "independent_point_in_time_replay_proof_unavailable",
+        }):
+            return CompanyReplayReport(
+                "historical_data_insufficient", readiness.evidence_kind, profile, strategy, target_bps,
+                gaps, input_audits=audits,
+            )
+        real = evidence.read_point_in_time(readiness, audits, evaluation_at=evaluation_at)
+        days = real.days
+        if real.failure_reasons or days is None:
+            return CompanyReplayReport(
+                "historical_data_insufficient" if real.failure_reasons else "point_in_time_blind_completed",
+                readiness.evidence_kind, profile, strategy, target_bps, real.failure_reasons,
+                input_audits=audits, blind_days=real.blind_days, replays_sha256=real.replays_sha256,
+            )
+    elif readiness.failure_reasons:
         return CompanyReplayReport(
             "historical_data_insufficient",
             readiness.evidence_kind,
@@ -137,9 +203,10 @@ def ExecuteCompanyReplay(
             target_bps,
             readiness.failure_reasons,
         )
-    if readiness.evidence_kind != "fixture":
+    elif readiness.evidence_kind == "fixture":
+        days = evidence.read_mature_days(readiness=readiness, evaluation_at=evaluation_at)
+    else:
         raise ValueError("company replay requires admitted evidence")
-    days = evidence.read_mature_days(readiness=readiness, evaluation_at=evaluation_at)
     if days is None:
         return CompanyReplayReport(
             "historical_data_insufficient",
@@ -156,17 +223,24 @@ def ExecuteCompanyReplay(
         for item in metrics.seats
     )
     return CompanyReplayReport(
-        "fixture_diagnostics_partial" if incomplete else "fixture_diagnostics_completed",
+        ("fixture_diagnostics_partial" if incomplete else "fixture_diagnostics_completed") if real is None
+        else ("point_in_time_diagnostics_partial" if incomplete else "point_in_time_diagnostics_completed"),
         readiness.evidence_kind,
         profile,
         strategy,
         target_bps,
         ("mature_outcome_fields_incomplete",) if incomplete else (),
         metrics,
+        input_audits=audits,
+        blind_days=real.blind_days if real else (),
+        replays_sha256=real.replays_sha256 if real else None,
     )
 
 
 __all__ = [
+    "BlindReplayDay",
+    "RealReplayEvidence",
+    "ReplaySeatChange",
     "CompanyReplayEvidenceKind",
     "CompanyReplayEvidencePort",
     "CompanyReplayInputAudit",

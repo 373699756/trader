@@ -12,7 +12,7 @@ from trader.recommendation.application.ports.runtime import CycleRequest
 from trader.recommendation.application.runtime.trading_session import SessionLease
 from trader.recommendation.domain.evidence.pipeline import PipelineStageSnapshot
 from trader.recommendation.domain.market.eligibility import IssuerEligibilityBatch
-from trader.recommendation.domain.market.models import FeatureSnapshot
+from trader.recommendation.domain.market.models import FeatureSnapshot, MarketQuote
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.selection.scored_selection import (
     FilteredCandidateInputs,
@@ -54,6 +54,8 @@ class InputBatch:
     quality_identity: ScoringInputIdentity | None = None
     started_monotonic: float | None = None
     population_qualifications: FilteredCandidateInputs | None = None
+    replay_market_quotes: tuple[MarketQuote, ...] = ()
+    replay_directed_quotes: tuple[MarketQuote, ...] = ()
 
 
 @dataclass(frozen=True)

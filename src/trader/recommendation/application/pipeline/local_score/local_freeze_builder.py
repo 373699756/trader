@@ -215,6 +215,10 @@ class LocalFreezeBuilder(FreezeBuilderPort):
         projection = replace(
             projection,
             started_monotonic=batch.started_monotonic,
+            discovery_at=batch.population_qualifications.request.evaluated_at,
+            discovery_version=batch.population_qualifications.request.data_version,
+            replay_market_quotes=batch.replay_market_quotes,
+            replay_directed_quotes=batch.replay_directed_quotes,
             local=replace(
                 projection.local,
                 model_use=self._model_use(projection),

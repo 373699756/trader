@@ -31,6 +31,7 @@ from trader.download.domain.company_pledge import (
 from trader.download.domain.company_sync import CompanySyncStepResult
 from trader.download.infra.company_fact_inputs import ReadCompanyRevisionWindow
 from trader.download.infra.company_pledge import CompanyPledgeAdmission, PrepareCompanyPledgeAdmissions
+from trader.download.infra.company_ratio_publication import ReadCompanyRatioInputGaps
 from trader.infra.sqlite_connection import SQLiteSession
 
 _CUTOFF = SYNC_SCOPE.cutoff
@@ -86,6 +87,21 @@ def test_pledge_requires_exact_zero_balance_and_a_visible_issuer_summary() -> No
     assert not IsCompanyPledgeSummaryNotice("关于控股股东股份质押情况的公告")
     assert not IsCompanyPledgeSummaryNotice("关于公司部分股东股份解除质押的公告")
     assert IsCompanyPledgeRevision(_TITLE + "（修订稿）")
+
+
+@pytest.mark.parametrize("observed", [False, True])
+def test_pledge_source_missing_is_distinct_from_missing_issuer_summary(tmp_path: Path, observed: bool) -> None:
+    runtime, _, _, _ = BuildCompanyRuntime(tmp_path)
+    runtime.initialize(SYNC_SCOPE.codes, _CUTOFF)
+    runtime.inputs.freeze_pledge_day(SYNC_SCOPE.identity, _DAY, _CUTOFF)
+    runtime.inputs.accept_ratios(
+        SYNC_SCOPE.identity, StructuredCompanyQuery("pledge", _DAY, _DAY),
+        StructuredCompanyPage("pledge", 1, 1, int(observed), ratios=(_RATIO,) if observed else ()), _CUTOFF,
+    )
+    with SQLiteSession(runtime.material.path) as raw:
+        gaps = ReadCompanyRatioInputGaps(raw, SYNC_SCOPE, SYNC_SCOPE.codes, unlock_days=180, check=lambda: None)
+    assert gaps.pledge == (("pledge_summary_missing",) if observed else ("pledge_observation_missing",))
+    assert gaps.unlock == ("unlock_query_unverified",)
 
 
 @pytest.mark.parametrize("conflict", [_TITLE, _TITLE + "的更正公告"])
@@ -161,7 +177,12 @@ def test_pledge_formal_snapshot_preserves_prior_amount_after_withdrawal(tmp_path
         _CUTOFF,
         eligible_codes=SYNC_SCOPE.codes,
     )
-    notice = CommitAnnouncement(runtime, text, key="summary", title=_TITLE)
+    title = _TITLE
+    if precise == 9.999:
+        title = "关于公司全体股东股份质押情况汇总公告"
+        text = (text.replace(_TITLE, title).replace("累计质押股份", "累计质押股份总数为")
+                .replace("其中A股", "其中，A股").replace("，质押股份占", "，上述质押股份占"))
+    notice = CommitAnnouncement(runtime, text, key="summary", title=title)
     partition = DisclosurePartition("sse", _DAY, _CUTOFF.date())
     runtime.material.register_partition(partition, _CUTOFF)
     runtime.material.commit_page(partition, DisclosurePage((notice,), 1, False), _CUTOFF)
