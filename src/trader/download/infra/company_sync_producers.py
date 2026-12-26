@@ -22,7 +22,7 @@ from trader.download.domain.company_evidence import (
 )
 from datetime import datetime
 from trader.download.domain.company_sync import (
-    CompanyDisclosureDownloadProgress, CompanyDocumentDownloadProgress, CompanyDocumentDownloadTarget,
+    CompanyDisclosureDownloadProgress, CompanyDocumentDownloadProgress, CompanyDocumentDownloadTarget, CompanyDocumentGaps,
     CompanyDownloadIssue, CompanyDownloadOperation, CompanyPledgeSnapshotProgress, CompanyUnusedReportProgress,
     CompanySourceDownloadProgress, CompanyStructuredDownloadProgress,
     CompanySourceCancelled, CompanySyncFamily, CompanySyncInterrupted, CompanySyncPhasePlan, CompanySyncPhaseState,
@@ -161,7 +161,8 @@ class CompanyAnnouncementProducer:
         self._latest_windows: tuple[DisclosurePartition, ...] = ()
         self._latest_coverage_recorded = False
         self._unread_latest_document = False
-        self._skipped_document = False
+        self._downloads_pending: set[tuple[str, str, str]] = set()
+        self._extractions_pending: set[tuple[str, str, str]] = set()
         markets = tuple(sorted({EvidenceMarket(code) for code in scope.codes}))
         self._partitions = tuple(DisclosurePartition(market, start, end)
             for start, end in ((scope.cutoff.date(), scope.cutoff.date()),
@@ -209,6 +210,27 @@ class CompanyAnnouncementProducer:
     def _missing_financial(self) -> bool:
         return self._financial_documents is not None and self._financial_documents.unavailable
 
+    @property
+    def _skipped_document(self) -> bool:
+        return bool(self._downloads_pending or self._extractions_pending)
+
+    def document_gaps(self) -> CompanyDocumentGaps:
+        """Report only the revisions seen during the final inventory pass."""
+        return CompanyDocumentGaps(
+            len(self._downloads_pending),
+            len(self._extractions_pending),
+            self._financial_documents.unverified_codes if self._financial_documents is not None else (),
+            self._financial_documents.unmatched_originals if self._financial_documents is not None else (),
+        )
+
+    def _original_gaps(self) -> tuple[str, ...]:
+        gaps = []
+        if self._latest_only and (self._unread_latest_document or self._skipped_document):
+            gaps.append("latest_announcement_original_unverified")
+        if self._missing_financial():
+            gaps.append("financial_original_unverified")
+        return tuple(gaps)
+
     def settled_evidence(self, scope: CompanySyncRoundScope) -> tuple[str, ...] | None:
         """Recount dispatchable work and verify the actual window before reporting zero tasks."""
         if self._configuration is None or self._policies is None or self._wall_clock is None:
@@ -229,16 +251,10 @@ class CompanyAnnouncementProducer:
                         return None
         if self._unread_latest_document or (self._financial_documents is not None and self._financial_documents.blocked):
             return None
-        gaps = []
-        if self._skipped_document:
-            gaps.append("latest_announcement_original_unverified")
-        if self._missing_financial():
-            gaps.append("financial_original_unverified")
-            if self._latest_only and not self._skipped_document:
-                gaps.append("latest_announcement_original_unverified")
+        gaps = self._original_gaps()
         if self._research_deferred:
-            gaps.append("research_material_deferred")
-        return tuple(gaps)
+            return (*gaps, "research_material_deferred")
+        return gaps
 
     def latest_inputs_settled(self, scope: CompanySyncRoundScope, *, handoff: bool = False) -> bool:
         """Only a successor can take over ordinary body retries from a closed directory."""
@@ -288,7 +304,8 @@ class CompanyAnnouncementProducer:
             pending = self._inputs.task_done(scope.identity, "new_announcement_document", CanonicalDigest((item, self._policies)))
         if pending:
             if skip:
-                self._skipped_document = True
+                revisions = self._downloads_pending if _download_failure(retry.failure) else self._extractions_pending
+                revisions.add((item.source, item.identity, item.digest))
             else:
                 self._unread_latest_document = True
         return pending
@@ -413,7 +430,8 @@ class CompanyAnnouncementProducer:
     ) -> _RequiredDocument | _NewDocument | DisclosurePartition | CompanyFinancialDirectoryLookup | None:
         self._next_retry = None
         self._unread_latest_document = False
-        self._skipped_document = False
+        self._downloads_pending.clear()
+        self._extractions_pending.clear()
         self._research_deferred = False
         self.freeze_latest_window(scope)
         required = self._document(scope)
@@ -767,14 +785,14 @@ class CompanyAnnouncementProducer:
                 delay = max(0.0, (self._next_retry - self._wall_clock()).total_seconds())
                 return CompanySyncStepResult(False, True, gaps=("announcement_retry_pending",), deferred=True,
                     retry_after_seconds=delay)
-            financial_gaps = (("financial_original_unverified",)
-                if self._financial_documents is not None and self._financial_documents.unavailable else ())
+            gaps = self._original_gaps()
             if self._latest_only:
                 # The annual cursor can still have work once today's inputs are exhausted.
-                gap = "latest_announcement_original_unverified" if self._unread_latest_document or self._skipped_document or financial_gaps else "announcement_required_material_not_fully_verified"
-                return CompanySyncStepResult(False, True, deferred=True, gaps=(gap, *financial_gaps))
+                return CompanySyncStepResult(
+                    False, True, deferred=True, gaps=gaps or ("announcement_required_material_not_fully_verified",)
+                )
             return CompanySyncStepResult(True, False, pending_count=None,
-                gaps=("announcement_required_material_not_fully_verified", *financial_gaps))
+                gaps=("announcement_required_material_not_fully_verified", *gaps))
         if document.disclosure.codes[0] not in self._current_codes:
             self._inputs.complete_task(scope.identity, "announcements", "ineligible_document:" + _required_identity(document), 0, _required_identity(document))
             return CompanySyncStepResult(False, True, gaps=("population_members_became_ineligible",))
@@ -995,7 +1013,13 @@ class CompanyAnnouncementProducer:
             payload_hash=exc.payload_hash if isinstance(exc, CompanyDocumentFailure) else None,
             diagnostic=exc.diagnostic if isinstance(exc, CompanyDocumentFailure) else None, ocr_policy=self._policies.ocr_retry)
         if gap == "latest_announcement_original_unverified":
-            self._emit_download(CompanyDownloadIssue(operation, code, material_accepted=False, action="skip"))
+            self._emit_download(CompanyDownloadIssue(
+                operation,
+                code,
+                material_accepted=False,
+                action="skip",
+                retry_at=retry_at if transient else None,
+            ))
         elif code == "disclosure_document_ocr_timeout_exhausted":
             self._emit_download(CompanyDownloadIssue(operation, code, material_accepted=False, action="stop"))
         else:
@@ -1019,14 +1043,19 @@ class CompanyAnnouncementProducer:
 __all__ = ["CompanyRatioProducer", "CompanyAnnouncementProducer"]
 
 
+def _download_failure(code: str) -> bool:
+    return code.startswith("http_") or code in {
+        "timeout", "access_denied", "rate_limited", "disclosure_document_encoding_unsupported",
+        "disclosure_document_response_invalid", "disclosure_document_unavailable", "disclosure_document_oversized",
+    }
+
+
 def _can_skip_body(code: str) -> bool:
     """Only observed supplier failures or exhausted document extraction can be skipped."""
     if code == COMPANY_DOCUMENT_OCR_REQUIRED:
         return False
-    return (CompanyDocumentRouteForFailure(code) != "standard" or code.startswith("http_") or code in {
-        "timeout", "access_denied", "rate_limited", "disclosure_document_encoding_unsupported",
+    return (CompanyDocumentRouteForFailure(code) != "standard" or _download_failure(code) or code in {
         "disclosure_document_encrypted", "disclosure_document_parse_timeout",
-        "disclosure_document_response_invalid", "disclosure_document_unavailable",
     })
 
 

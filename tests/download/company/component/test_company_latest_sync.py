@@ -18,7 +18,7 @@ from trader.download.domain.company_evidence import (
     Disclosure, DisclosurePage, DisclosurePartition,
     StructuredCompanyPage, StructuredCompanyQuery,
 )
-from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily
+from trader.download.domain.company_sync import CompanyDocumentGaps, CompanyDownloadIssue, CompanySyncBudget, CompanySyncFamily
 from trader.download.infra.company_sync_producers import CompanyAnnouncementProducer
 from trader.download.infra.company_sync_runtime import _FieldProducer
 from trader.infra.sqlite_connection import SQLiteSession
@@ -73,6 +73,7 @@ def test_latest_conflict_requires_a_visible_receipt_for_this_exact_revision(tmp_
         after, _ = runtime._input_snapshot(result, result.scope, query, ())
         assert after.financial_observed_stocks == 1
         assert after.financial_conflict_stocks == int(day > 0)
+        assert after.financial_conflict_codes == (codes if day else ())
         assert after.financial_published_stocks == int(day == 0)
         assert len(reader.read_financial_scoring_observations(codes, as_of=cutoff)) == int(day == 0)
 
@@ -126,6 +127,46 @@ def test_latest_refresh_uses_new_same_day_cutoff_and_keeps_backfill_cursor(tmp_p
                            monotonic=lambda: 0, cancel_requested=lambda: False)
         assert resumed == [2] and runtime.material.pending_partitions(window) == ()
         assert fill.inputs_settled and fill.partial_evidence and not fill.needs_retry
+
+
+def test_exhausted_report_lookup_is_not_an_incremental_document_failure(tmp_path, monkeypatch):
+    runtime, _, transport, physical = BuildCompanyRuntime(tmp_path)
+    scope = SYNC_SCOPE
+    runtime._document_configuration = CompanySyncConfigurationFixture()
+    runtime._document_policies = BuildCompanyDocumentPolicies(runtime._document_configuration, "ocr")
+    runtime._wall_clock = lambda: scope.cutoff
+    target = FinancialObservation(at=scope.cutoff - timedelta(days=10), cutoff=scope.cutoff, eps=None)
+
+    def financial(query, *, observed_at):
+        transport.get("https://example.test/market", timeout=1)
+        return FinancialPage(target)
+
+    def reports(request, *, observed_at):
+        assert request.code == target.financial.code
+        transport.get("https://example.test/reports", timeout=1)
+        return ()
+
+    monkeypatch.setattr(runtime._financial_source, "financial_observations", financial)
+    monkeypatch.setattr(runtime._official_source, "financial_reports", reports)
+    with transport:
+        runtime.initialize(scope.codes, scope.cutoff)
+        for _ in range(2):
+            result = runtime.run(
+                scope.codes,
+                scope.cutoff,
+                CompanySyncBudget(None, None, None, float("inf")),
+                monotonic=lambda: 0,
+                cancel_requested=lambda: False,
+                latest_only=True,
+            )
+            assert result.inputs_settled and result.partial_evidence and not result.needs_retry
+            assert result.latest.announcement_complete and not result.latest.ready
+            assert result.latest.document_gaps == CompanyDocumentGaps(0, 0, scope.codes, scope.codes)
+            step = next(item.result for item in result.families if item.family is CompanySyncFamily.ANNOUNCEMENTS)
+            assert "financial_original_unverified" in step.gaps
+            assert "latest_announcement_original_unverified" not in step.gaps
+            assert replace(result, inputs_settled=False).needs_retry
+        assert physical.count("https://example.test/reports") == 1
 
 
 @pytest.mark.parametrize("elapsed", (timedelta(minutes=1), timedelta(days=1)))
@@ -182,6 +223,8 @@ def test_one_body_retry_can_follow_latest_cutoff_but_missing_directory_cannot(tm
         return failure not in {"transport", "access_denied"} or item != old
 
     runtime._wall_clock = lambda: now
+    events = []
+    runtime._observe_download = events.append
     monkeypatch.setattr(source, "fetch", directory)
     monkeypatch.setattr(source, "document_payload_hash", lambda item: b"p" * 32 if ready(item) else None)
     monkeypatch.setattr(source, "document_ready", ready)
@@ -199,6 +242,10 @@ def test_one_body_retry_can_follow_latest_cutoff_but_missing_directory_cannot(tm
             assert accepted == ["sibling"]
             assert first.partial_evidence and first.inputs_settled and not first.needs_retry
             assert not first.latest.announcement_complete and not first.latest.ready
+            gaps = CompanyDocumentGaps(0, 1, ()) if failure == "ocr" else CompanyDocumentGaps(1, 0, ())
+            assert first.latest.document_gaps == gaps
+            issue, = (item for item in events if isinstance(item, CompanyDownloadIssue) and item.action == "skip")
+            assert issue.retry_at == (None if failure == "access_denied" else now + timedelta(minutes=15))
             with SQLiteSession(runtime.journal.path) as journal:
                 assert journal.run("SELECT count(*) FROM company_sync_step WHERE round_id=? AND family='announcements' "
                                    "AND failure IS NOT NULL", (first.round_id,)).require_one()[0] == 1
@@ -213,6 +260,7 @@ def test_one_body_retry_can_follow_latest_cutoff_but_missing_directory_cannot(tm
         assert second.latest.pledge.accepted_pages == second.latest.unlock.accepted_pages == 1
         assert second.partial_evidence and second.inputs_settled and not second.needs_retry
         assert not second.latest.announcement_complete and not second.latest.ready
+        assert second.latest.document_gaps == gaps
         assert accepted == ["sibling", "new"]
         assert attempts == ([scope.cutoff] if elapsed < timedelta(minutes=15) else [scope.cutoff, later])
         assert reader.read(scope.codes)[0].pending_document_count == 1

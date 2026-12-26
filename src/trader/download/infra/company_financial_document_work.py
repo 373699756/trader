@@ -60,9 +60,24 @@ class CompanyFinancialDocumentWork:
         self._correction_versions: dict[str, str] = {}
         self._ordinary: dict[str, Disclosure] = {}
         self._refresh_corrections = True
-        self.unavailable = False
+        self._unverified_codes: set[str] = set()
+        self._unmatched_originals: set[str] = set()
         self._blocked = False
         self._settled = False
+
+    @property
+    def unavailable(self) -> bool:
+        return bool(self._unverified_codes)
+
+    @property
+    def unverified_codes(self) -> tuple[str, ...]:
+        """Count an issuer once even when both the original and a correction lack proof."""
+        return tuple(sorted(self._unverified_codes))
+
+    @property
+    def unmatched_originals(self) -> tuple[str, ...]:
+        """Only a completed disclosure-date lookup can confirm no matching full report."""
+        return tuple(sorted(self._unmatched_originals))
 
     @property
     def settled(self) -> bool:
@@ -105,7 +120,8 @@ class CompanyFinancialDocumentWork:
     ) -> Disclosure | CompanyFinancialDirectoryLookup | None:
         if self._settled:
             return None
-        self.unavailable = False
+        self._unverified_codes.clear()
+        self._unmatched_originals.clear()
         self._blocked = False
         if self._targets is None:
             reports = self._read_reports()
@@ -197,7 +213,7 @@ class CompanyFinancialDocumentWork:
                 if code in self._correction_codes and item != proved and not ReadCompanyRevisionWindow(
                     connection, EvidenceMarket(code), period + timedelta(days=1), cutoff,
                 ):
-                    self.unavailable = True
+                    self._unverified_codes.add(code)
             if correction:
                 corrections.add((code, item.published_at.date().isoformat()))
             if not row["body_checked"]:
@@ -205,7 +221,7 @@ class CompanyFinancialDocumentWork:
                     return item
                 if not skip_failed_bodies:
                     self._blocked = True
-                self.unavailable = True
+                self._unverified_codes.add(code)
                 pending_body = True
             elif not row["body_retained"]:
                 # Cleanup releases only the file, keeping its hash. Without the
@@ -213,13 +229,13 @@ class CompanyFinancialDocumentWork:
                 body = row["body_hash"]
                 if not isinstance(body, bytes) or len(body) != 32 or has_receipt is None or not has_receipt(item, body):
                     self._blocked = True
-                self.unavailable = True
+                self._unverified_codes.add(code)
         for code in required_codes:
             target = self._targets[code]
             period = target.financial.report_date
             if not target.missing_fields and code not in self._correction_codes:
                 if code not in originals:
-                    self.unavailable = True
+                    self._unverified_codes.add(code)
                 continue
             anchors = []
             if code not in originals:
@@ -230,18 +246,20 @@ class CompanyFinancialDocumentWork:
                 anchors.append(updated)
             for anchor in anchors:
                 if not cutoff.date() - timedelta(days=365) <= anchor.date() <= cutoff.date():
-                    self.unavailable = True
+                    self._unverified_codes.add(code)
                     continue
                 work = CompanyFinancialDirectoryLookup(CompanyFinancialReportRequest(code, period, anchor), target.record_hash)
                 if connection.run("SELECT 1 FROM company_source_task WHERE scope=? AND family='financial_directory_failure' AND task=?",
                                   (self._scope_id, work.identity)).fetchone() is not None:
                     self._blocked = True
-                    self.unavailable = True
+                    self._unverified_codes.add(code)
                     continue
                 if connection.run("SELECT 1 FROM company_source_task WHERE scope=? AND family='financial_directory' AND task=?",
                                   (work.query_scope(cutoff), work.identity)).fetchone() is None:
                     return work
-                self.unavailable = True
+                if anchor == target.source_notice_at and code not in originals:
+                    self._unmatched_originals.add(code)
+                self._unverified_codes.add(code)
         # A complete supplier row still needs an issuer original. Only use
         # matching entries in the reconciled directory, never a guessed URL.
         for code, item in tuple(self._ordinary.items()):
@@ -257,7 +275,7 @@ class CompanyFinancialDocumentWork:
                 return item
             if not skip_failed_bodies:
                 self._blocked = True
-            self.unavailable = True
+            self._unverified_codes.add(code)
             pending_body = True
         self._settled = not pending_body
         return None

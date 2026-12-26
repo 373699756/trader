@@ -118,6 +118,7 @@ def Main() -> int:
     audit = parser.add_mutually_exclusive_group()
     audit.add_argument("--audit-only", action="store_true")
     audit.add_argument("--database-only", action="store_true")
+    audit.add_argument("--failures-only", action="store_true")
     audit.add_argument("--consumer-only", action="store_true")
     parser.add_argument("--consumer-http", action="store_true")
     audit.add_argument("--source-qualification-only", action="store_true")
@@ -137,7 +138,7 @@ def Main() -> int:
     audit.add_argument("--directory-only", action="store_true")
     args = parser.parse_args()
     if args.directory_only or not any((
-        args.audit_only, args.database_only, args.consumer_only, args.field_proof_only, args.source_qualification_only,
+        args.audit_only, args.database_only, args.failures_only, args.consumer_only, args.field_proof_only, args.source_qualification_only,
         args.field_replay_keys, args.field_proof_recovery_only, args.pagination_only,
         args.pipeline_only, args.pacing_only, args.material_keys,
         args.ocr_only, args.document_only,
@@ -149,6 +150,8 @@ def Main() -> int:
         parser.error("--risk-baseline requires read-only --database-only with --facts-database and without --directory")
     if args.budget_seconds is None:
         parser.error("--budget-seconds is required")
+    if args.failures_only and (args.facts_database is None or args.directory is not None):
+        parser.error("--failures-only requires --facts-database and does not accept --directory")
     if args.consumer_only and (args.facts_database is None or args.directory is not None):
         parser.error("--consumer-only requires --facts-database and does not accept --directory")
     if args.consumer_http and not args.consumer_only:
@@ -312,13 +315,14 @@ def Main() -> int:
             event_policy=LoadStrategySettings(runtime.strategy_config_path).company_scoring.events,
         ), ensure_ascii=False, indent=2))
         return 0
-    if args.database_only:
+    if args.database_only or args.failures_only:
         report = AuditCompanyDatabase(
             source_path,
             now=datetime.now(ZoneInfo("Asia/Shanghai")),
             budget_seconds=min(180.0, args.budget_seconds),
             facts_path=args.facts_database, sqlite_policy=sqlite_policy,
             risk_baseline=args.risk_baseline,
+            failures_only=args.failures_only,
             event_policy=LoadStrategySettings(runtime.strategy_config_path).company_scoring.events,
         )
         if args.directory is not None and report["status"] != "failed":

@@ -19,7 +19,12 @@ from typing import Literal, cast
 from urllib.parse import parse_qs
 
 from scripts.download.company.company_publication_audit import AuditCompanyPublication, ConsumerAuditBudgetError
-from scripts.download.company.company_failure_audit import AuditCompanyFailureObjects, CompanyFailureAuditTimeoutError
+from scripts.download.company.company_failure_audit import (
+    AuditCompanyFailureObjects,
+    AuditCompanyRequestHistory,
+    CompanyFailureAuditTimeoutError,
+    InvalidateCompanyFailureObjects,
+)
 from scripts.download.company.company_risk_comparison import CompareCompanyRisks, ProjectCompanyRiskComparison
 from trader.bootstrap import OpenExternalHttp
 from trader.download.domain.company_evidence import (
@@ -36,6 +41,7 @@ from trader.download.infra.company_financial_input_use import ReadUnusedCompanyF
 from trader.download.infra.company_facts_protocol import CompanyExtractionHash
 from trader.download.infra.company_facts_schema import COMPANY_FACTS_SCHEMA
 from trader.download.infra.company_source_schema import COMPANY_SOURCE_SCHEMA
+from trader.download.infra.company_sync_journal import COMPANY_SYNC_JOURNAL_SCHEMA
 from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.download.infra.download_failure_diagnostics import ReadDownloadFailures
 from trader.download.infra.download_settings import LoadCompanySyncConfiguration, LoadDownloadFailureConfiguration
@@ -217,8 +223,11 @@ def AuditCompanyDatabase(
     path: Path, *, now: datetime, budget_seconds: float, facts_path: Path | None = None, sqlite_policy: SQLiteIoPolicy,
     risk_baseline: Path | None = None,
     event_policy: CompanyEventPolicy | None = None,
+    failures_only: bool = False,
 ) -> dict[str, object]:
     """Count local records and persisted retry reasons without reading bodies into the report."""
+    if failures_only and (risk_baseline is not None or facts_path is None):
+        raise ValueError("company_failure_audit_requires_formal_without_baseline")
     deadline = time.monotonic() + budget_seconds
     deadline_cancelled = False
 
@@ -234,6 +243,7 @@ def AuditCompanyDatabase(
             facts_path=facts_path, sqlite_policy=sqlite_policy,
             risk_baseline=risk_baseline,
             event_policy=event_policy,
+            failures_only=failures_only,
         )
     except (sqlite3.OperationalError, _DatabaseAuditBudgetError, CompanyFailureAuditTimeoutError, ConsumerAuditBudgetError) as exc:
         # Python 3.10 has no sqlite_errorcode. The exact SQLite interruption
@@ -265,11 +275,16 @@ def _audit_company_database(
     sqlite_policy: SQLiteIoPolicy,
     risk_baseline: Path | None,
     event_policy: CompanyEventPolicy | None,
+    failures_only: bool,
 ) -> dict[str, object]:
     incompatible: list[str] = []
     databases: tuple[tuple[Path, str, SQLiteSchema], ...] = ((path, "sources", COMPANY_SOURCE_SCHEMA),)
     if facts_path is not None:
         databases += ((facts_path, "facts", COMPANY_FACTS_SCHEMA),)
+    journal = path.with_name("company_sync.sqlite3")
+    has_journal = journal.is_file() and not journal.is_symlink()
+    if has_journal:
+        databases += ((journal, "sync", COMPANY_SYNC_JOURNAL_SCHEMA),)
     for database_path, database_role, schema in databases:
         if cancel_requested():
             raise _DatabaseAuditBudgetError("company_database_audit_budget_exhausted")
@@ -306,6 +321,59 @@ def _audit_company_database(
     if hashlib.sha256(configuration_path.read_bytes()).hexdigest() != configuration_hash:
         raise ValueError("company_audit_configuration_changed")
     failure_configuration = LoadDownloadFailureConfiguration(project_root)
+    requests = AuditCompanyRequestHistory(
+        journal, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested,
+    ) if has_journal else {"available": False}
+    with SQLiteSession(
+        path,
+        SQLiteConnectionOptions(read_only=True, timeout_seconds=5),
+        cancel_requested=cancel_requested,
+        sqlite_policy=sqlite_policy,
+    ) as connection, SQLiteTransaction(connection):
+        failure_history = ReadDownloadFailures(
+            connection, replace(failure_configuration, query_limit=failure_configuration.retention_limit)
+        )
+    failure_objects = AuditCompanyFailureObjects(
+        path,
+        facts_path,
+        cast(list[dict[str, object]], failure_history["events"]),
+        file_limit=failure_configuration.retention_limit,
+        sqlite_policy=sqlite_policy,
+        cancel_requested=cancel_requested,
+    )
+    failure_objects["configuration_hash"] = configuration_hash
+    retained_pdfs = failure_objects.pop("retained_failed_pdfs")
+    incomplete = failure_objects["files_truncated"] or failure_objects["invalid_files"]
+    if failures_only:
+        findings = []
+        if incomplete:
+            findings.append("company_failure_inventory_incomplete")
+        if failure_objects["stable_read"] is False:
+            findings.append("company_failure_audit_concurrent_change")
+        if not has_journal:
+            findings.append("company_request_history_unavailable")
+        elif requests["failed_attempts"] != requests["later_success"]:
+            findings.append("company_failed_requests_without_later_success")
+        if not failure_objects["file_inventory_available"]:
+            findings.append("company_failure_files_unavailable")
+        if not failure_objects["publication_hash"]:
+            findings.append("company_publication_missing")
+        if requests.get("unconfirmed") or failure_objects["pending_bodies"] or failure_objects["unconfirmed_bodies"]:
+            findings.append("company_failure_recovery_pending")
+        if cancel_requested():
+            raise _DatabaseAuditBudgetError("company_database_audit_budget_exhausted")
+        return {
+            "status": "degraded" if findings else "passed",
+            "summary": {"database": {
+                "read_only": True, "scope": "failure_history", "field_correctness_verified": False,
+                "full_market_verified": False, "file_inventory_is_atomic": False,
+                "pdf_archived": failure_objects["file_inventory_available"],
+                "request_history": requests, "failure_history": failure_history,
+                "retained_failed_pdfs": retained_pdfs, "failure_receipts": failure_objects.pop("receipts"),
+                "failure_objects": failure_objects,
+            }},
+            "findings": findings,
+        }
     raw_root = path.parent / "raw"
     raw = CompanyRawFiles(
         raw_root,
@@ -342,9 +410,6 @@ def _audit_company_database(
                 (cutoff,),
             )
         ]
-        failure_history = ReadDownloadFailures(
-            connection, replace(failure_configuration, query_limit=failure_configuration.retention_limit)
-        )
         retry_inventory = []
         for row in connection.run(
             "SELECT d.source,d.source_key,d.kind,d.title,d.published_at,d.url,d.record_hash,MIN(c.code) AS code,"
@@ -465,8 +530,6 @@ def _audit_company_database(
                 )
             ]
     formal: dict[str, object] = {"available": False}
-    failure_receipts: list[dict[str, object]] = []
-    failure_objects: dict[str, object] = {"available": False}
     if facts_path is not None and facts_path.exists():
         with SQLiteSession(
             facts_path, SQLiteConnectionOptions(read_only=True, timeout_seconds=5),
@@ -483,12 +546,6 @@ def _audit_company_database(
                     )
                 ],
             }
-        failure_objects = AuditCompanyFailureObjects(
-            path, facts_path, cast(list[dict[str, object]], failure_history["events"]),
-            sqlite_policy=sqlite_policy, cancel_requested=cancel_requested,
-        )
-        failure_receipts = cast(list[dict[str, object]], failure_objects.pop("receipts"))
-        failure_objects["configuration_hash"] = configuration_hash
     publication = AuditCompanyPublication(
         path, facts_path, now=now, deadline=deadline, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested,
         event_policy=event_policy,
@@ -496,17 +553,17 @@ def _audit_company_database(
     publication_findings = publication["findings"]
     if not isinstance(publication_findings, list):
         raise ValueError("company_publication_findings_invalid")
+    if incomplete:
+        publication_findings.append("company_failure_inventory_incomplete")
     if failure_objects.get("available") and (
         failure_objects.get("stable_read") is False
+        or publication.get("stable_read") is False
         or failure_objects.get("publication_hash") != publication.get("publication_hash")
         or failure_objects.get("extraction_hash") != publication.get("extraction_hash")
     ):
-        failure_objects["stable_read"] = False
-        observed_objects = cast(list[dict[str, object]], failure_objects["objects"])
-        for failure_object in observed_objects:
-            failure_object["state"] = "unconfirmed"
-        failure_objects["states"] = {"unconfirmed": len(observed_objects)} if observed_objects else {}
+        InvalidateCompanyFailureObjects(failure_objects)
         publication_findings.append("company_failure_audit_concurrent_change")
+    failure_receipts = failure_objects.pop("receipts")
     risk_comparison: dict[str, object] | None = None
     risk_findings: list[str] = []
     if risk_baseline is not None:
@@ -526,8 +583,8 @@ def _audit_company_database(
         "summary": {
             "database": {
                 "read_only": True,
-                "pdf_archived": (raw_root / "failed").exists(),
-                "retained_failed_pdfs": sum(1 for _ in (raw_root / "failed").rglob("*.pdf")),
+                "pdf_archived": failure_objects["file_inventory_available"],
+                "retained_failed_pdfs": retained_pdfs,
                 "database_bytes": path.stat().st_size,
                 "free_bytes": page_size * free_pages,
                 "table_bytes": table_bytes,
@@ -552,6 +609,7 @@ def _audit_company_database(
                 ],
                 "retry_payload_hashes": retry_payload_hashes,
                 "failure_history": failure_history,
+                "request_history": requests,
                 "failure_receipts": failure_receipts,
                 "failure_objects": failure_objects,
                 "retry_inventory": retry_inventory,

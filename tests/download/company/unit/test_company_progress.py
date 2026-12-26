@@ -26,6 +26,7 @@ from trader.download.domain.company_evidence import (
 )
 from trader.download.entrypoints.company_evidence_progress import CompanyEvidenceProgress, CompanyRoundProgress, ReportCompanyStock
 from trader.download.entrypoints.sync_progress import SyncProgress
+from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.entrypoints.cli import Main
 from trader.download.domain.company_sync import (
     CompanyDisclosureDownloadProgress, CompanyDownloadOperation, CompanyStructuredDownloadProgress, CompanySyncFamily, CompanySyncFamilyResult, CompanySyncStepResult,
@@ -35,6 +36,70 @@ from tests.helpers.download.company_round import CompanySyncFamilyFixture, Compa
 
 
 _ROUND_AT = datetime(2026, 11, 21, 11, tzinfo=ZoneInfo("Asia/Shanghai"))
+
+
+def test_capacity_progress_shows_quota_growth_and_disk_limit_only_at_boundaries(tmp_path, monkeypatch):
+    import shutil
+
+    mib = 1024**2
+    raw = CompanyRawFiles(
+        tmp_path, capacity=11 * mib, analysis_reserve=mib, free_reserve=mib, maximum_document_bytes=mib,
+    )
+    original = tmp_path / "failed" / "retained.pdf"
+    original.parent.mkdir()
+    original.write_bytes(b"x" * (9 * mib))
+    disk = shutil.disk_usage(tmp_path)._replace(free=3 * mib)
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: disk)
+    messages = []
+    progress = CompanyRoundProgress(SyncProgress(messages.append, lambda: 0), lambda: 0)
+    progress.configure_snapshots(
+        stopped=lambda: False,
+        read_fields=lambda _: None,
+        read_financial=lambda _: None,
+        read_ratio=lambda *_: None,
+        read_pending=lambda _: 0,
+        read_capacity=raw.read_capacity,
+    )
+    result = CompanySyncRoundFixture(_ROUND_AT)
+    progress.start(1)
+    progress.begin_scope(result.scope)
+    (original.parent / "note").write_bytes(b"x" * (mib // 2))
+    disk = disk._replace(free=2 * mib)
+    progress.finish(result)
+    start, finish = (
+        " ".join(field.text for field in message.fields)
+        for message in messages if any("容量核对" in field.text for field in message.fields)
+    )
+    assert "下载额度 1.0 MiB" in start and "原件下载额度偏低" in start and "磁盘余量偏低" not in start
+    assert "本次占用变化 +0.50 MiB" in finish and "磁盘余量偏低" in finish
+    assert "下载额度 0.5 MiB" in finish and "扣除磁盘预留后可用 1.0 MiB" in finish
+
+
+def test_capacity_scan_timeout_keeps_the_round_and_reports_unknown_usage():
+    clock = [0.0]
+    messages = []
+    progress = CompanyRoundProgress(SyncProgress(messages.append, lambda: clock[0]), lambda: clock[0])
+
+    def slow_read(check):
+        clock[0] += 5
+        check()
+        raise AssertionError("the capacity scan exceeded its deadline")
+
+    progress.configure_snapshots(
+        stopped=lambda: False,
+        read_fields=lambda _: None,
+        read_financial=lambda _: None,
+        read_ratio=lambda *_: None,
+        read_pending=lambda _: 0,
+        read_capacity=slow_read,
+    )
+    result = CompanySyncRoundFixture(_ROUND_AT)
+    progress.start(1)
+    progress.begin_scope(result.scope)
+    progress.finish(result)
+    fields = [field.text for message in messages for field in message.fields]
+    assert fields.count("原件容量未核对") == 2
+    assert not any("原件占用" in text or "本次占用变化" in text for text in fields)
 
 
 def test_company_round_start_has_heartbeat_and_finishes_with_owner():

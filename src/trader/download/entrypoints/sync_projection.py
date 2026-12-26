@@ -92,12 +92,18 @@ def _task(task: SyncTaskResult) -> dict[str, object]:
         )
         latest = company.latest
         if latest is not None:
+            gaps = latest.document_gaps
             summary["latest"] = {
                 "ready": latest.ready,
                 "requested_cutoff": latest.requested_cutoff.isoformat(),
                 "financial_observed_stocks": latest.financial_observed_stocks,
                 "financial_published_stocks": latest.financial_published_stocks,
                 "financial_conflict_stocks": latest.financial_conflict_stocks,
+                "financial_conflict_codes": latest.financial_conflict_codes,
+                "financial_unverified_codes": gaps.financial_unverified_codes if gaps is not None else None,
+                "financial_unmatched_codes": gaps.financial_unmatched_codes if gaps is not None else None,
+                "document_download_pending": gaps.download_pending if gaps is not None else None,
+                "document_extraction_pending": gaps.extraction_pending if gaps is not None else None,
                 "financial_skipped_rows": latest.financial_skipped_rows,
                 "financial_missing_values": latest.financial_missing_values,
                 "announcement_complete": latest.announcement_complete,

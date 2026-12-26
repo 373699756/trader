@@ -15,12 +15,13 @@ from threading import RLock
 from typing import Literal
 
 from trader.download.domain.company_evidence import CompanyDocumentExtraction, CompanyDocumentOutputIdentity, CompanyOcrDiagnostic, Disclosure
-from trader.download.domain.company_sync import CompanyRawCapacitySnapshot
+from trader.download.domain.company_sync import CompanyRawCapacityProgress, CompanyRawCapacitySnapshot
 from trader.infra.atomic_files import AtomicReadJson, AtomicWriteJson
 from trader.infra.atomic_files.json import SyncDirectory
 from trader.infra.regular_file import OpenRegularFile, RegularFileStream
 
 _DOWNLOAD_METADATA_BYTES = 65536
+_RAW_AREAS = ("documents", "text", "failed")
 
 
 @dataclass(frozen=True)
@@ -72,8 +73,17 @@ class CompanyRawFiles:
         self._reservations: list[_Reservation] = []
         self._scan_reservations_once = scan_reservations_once
 
+    @staticmethod
+    def document_key(source: str, identity: str, digest: str) -> str:
+        return hashlib.sha256(json.dumps((source, identity, digest)).encode()).hexdigest()
+
+    @staticmethod
+    def failure_filename(policy: str, attempted_at: str) -> str:
+        identity = hashlib.sha256(f"{policy}:{attempted_at}".encode()).hexdigest()
+        return f"failure-{identity}.json"
+
     def directory(self, item: Disclosure) -> Path:
-        key = hashlib.sha256(json.dumps((item.source, item.identity, item.digest)).encode()).hexdigest()
+        key = self.document_key(item.source, item.identity, item.digest)
         retained = self.root / "failed" / key[:2] / key
         return retained if retained.exists() else self.root / "documents" / key[:2] / key
 
@@ -95,8 +105,7 @@ class CompanyRawFiles:
             if directory != target and directory.exists():
                 os.replace(directory, target)
             target.mkdir(exist_ok=True)
-            identity = hashlib.sha256(f"{policy}:{attempted_at}".encode()).hexdigest()
-            AtomicWriteJson(target / f"failure-{identity}.json", {
+            AtomicWriteJson(target / self.failure_filename(policy, attempted_at), {
                 "source": item.source, "source_key": item.identity, "record_hash": item.digest,
                 "failure": failure, "policy": policy, "attempted_at": attempted_at,
                 "diagnostic": asdict(diagnostic) if diagnostic is not None else None,
@@ -105,20 +114,48 @@ class CompanyRawFiles:
             return target
 
     def usage(self) -> int:
-        return sum(self._size(self.root / name) for name in ("documents", "text", "failed"))
+        return sum(self._size(self.root / name) for name in _RAW_AREAS)
+
+    def read_capacity(self, check: Callable[[], None]) -> CompanyRawCapacityProgress:
+        """Sample outside reservations. Never reuse a progress reading for admission."""
+        with self._lock:
+            if self._reservations:
+                raise RuntimeError("company_raw_reservations_pending")
+            check()
+            used = sum(
+                size
+                for name in _RAW_AREAS
+                for _, size in self._file_sizes(self.root / name, single_stat=True, check=check)
+            )
+            check()
+            return CompanyRawCapacityProgress(
+                used,
+                self.capacity,
+                self.analysis_reserve,
+                shutil.disk_usage(self.root).free,
+                self.free_reserve,
+                self._maximum_document_bytes,
+                _DOWNLOAD_METADATA_BYTES,
+            )
 
     @staticmethod
     def _size(directory: Path) -> int:
         return sum(size for _path, size in CompanyRawFiles._file_sizes(directory))
 
     @staticmethod
-    def _file_sizes(directory: Path, *, single_stat: bool = False) -> Iterator[tuple[Path, int]]:
+    def _file_sizes(
+        directory: Path, *, single_stat: bool = False, check: Callable[[], None] | None = None,
+    ) -> Iterator[tuple[Path, int]]:
         def scan_error(error: OSError) -> None:
             if not isinstance(error, FileNotFoundError):
                 raise error
 
         for root, _directories, files in os.walk(directory, onerror=scan_error):
+            if check is not None:
+                check()
             for name in files:
+                if check is not None:
+                    check()
                 path = Path(root) / name
                 try:
                     if single_stat:
@@ -132,7 +169,7 @@ class CompanyRawFiles:
 
     def _reservation_usage(self, directory: Path) -> tuple[int, int, int, int]:
         """Diagnostic candidate: one observation of owned trees and reservations, never a cache."""
-        roots = tuple(self.root / name for name in ("documents", "text", "failed"))
+        roots = tuple(self.root / name for name in _RAW_AREAS)
         targets = tuple(dict.fromkeys((*[Path(item.key) for item in self._reservations], directory)))
         sizes = {target: 0 for target in targets}
         used = 0

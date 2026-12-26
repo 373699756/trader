@@ -57,6 +57,7 @@ def BuildCommands(
                 str(options.company_audit_budget_seconds),
                 *(("--audit-only",) if options.company_query_audit else ()),
                 *(("--database-only",) if options.company_database_audit else ()),
+                *(("--failures-only",) if options.company_failure_audit else ()),
                 *(("--consumer-only",) if options.company_consumer_audit else ()),
                 *(("--consumer-http",) if options.company_consumer_http else ()),
                 *(("--source-qualification-only",) if options.company_source_qualification_audit else ()),

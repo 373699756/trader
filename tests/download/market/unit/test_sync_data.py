@@ -13,7 +13,7 @@ from trader.download.application.prepare_reference import ReferenceDatabaseIncom
 from trader.download.application.sync_data import SyncData, SyncDatabaseError, SyncResult, SyncTaskResult
 from trader.download.entrypoints.sync_progress import SyncProgress
 from trader.download.domain.company_evidence import CompanyDatabaseIncompatibleError, CompanyDatabaseRole
-from trader.download.domain.company_sync import COMPANY_SYNC_FAMILIES, CompanyLatestSnapshot, CompanySyncFamily
+from trader.download.domain.company_sync import COMPANY_SYNC_FAMILIES, CompanyDocumentGaps, CompanyLatestSnapshot, CompanySyncFamily
 from trader.download.entrypoints.company_result_feedback import FormatCompanySyncSummary
 from tests.helpers.download.company_round import CompanySyncFamilyFixture, CompanySyncRoundFixture
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
@@ -119,16 +119,37 @@ def test_skipped_financial_rows_report_partial_success_without_hiding_missing_re
     assert replace(company, inputs_settled=False).needs_retry
 
 
+def test_missing_report_is_independent_of_download_and_extraction_in_summary():
+    families = tuple(
+        CompanySyncFamilyFixture(family, gaps=("financial_original_unverified",))
+        if family == CompanySyncFamily.ANNOUNCEMENTS else CompanySyncFamilyFixture(family)
+        for family in COMPANY_SYNC_FAMILIES
+    )
+    documents = CompanyDocumentGaps(0, 0, ("301639",), ("301639",))
+    latest = CompanyLatestSnapshot(_NOW, 1, 1, 1, None, None, True, False, document_gaps=documents)
+    company = replace(CompanySyncRoundFixture(_NOW, families=families), latest=latest, inputs_settled=True)
+    result = SyncData(lambda: PreparedFixture(_NOW), lambda _: _history(), lambda _: company, lambda: False).execute("company")
+    rendered = FormatCompanySyncSummary(result, "完成")
+    assert result.exit_code == 0 and company.partial_evidence
+    assert "新增公告检查完成" in rendered and "本次增量公告有未能读取" not in rendered
+    assert "下载失败待补 0 篇，正文提取失败待补 0 篇" in rendered
+    assert "定向查询未匹配财报全文 1 股（301639）" in rendered
+    projected = ProjectSyncResult(result)["tasks"][0]["latest"]
+    assert projected["financial_unmatched_codes"] == projected["financial_unverified_codes"] == ("301639",)
+    assert projected["document_download_pending"] == projected["document_extraction_pending"] == 0
+
+
 def test_receipted_conflict_finishes_as_partial_without_claiming_readable_data():
     families = (
         CompanySyncFamilyFixture(CompanySyncFamily.FINANCIAL, gaps=("latest_financial_revision_conflict",)),
         *(CompanySyncFamilyFixture(family) for family in COMPANY_SYNC_FAMILIES if family != CompanySyncFamily.FINANCIAL),
     )
-    latest = CompanyLatestSnapshot(_NOW, 1, 0, 0, None, None, True, False, financial_conflict_stocks=1)
+    latest = CompanyLatestSnapshot(_NOW, 1, 0, 0, None, None, True, False, financial_conflict_codes=("002600",))
     company = replace(CompanySyncRoundFixture(_NOW, families=families), latest=latest, inputs_settled=True)
     result = SyncData(lambda: PreparedFixture(_NOW), lambda _: _history(), lambda _: company, lambda: False).execute("company")
     assert result.exit_code == 0 and company.partial_evidence and not company.business_complete
-    assert "来源版本冲突 1 股" in FormatCompanySyncSummary(result, "完成")
+    assert "来源版本冲突 1 股（002600）" in FormatCompanySyncSummary(result, "完成")
+    assert ProjectSyncResult(result)["tasks"][0]["latest"]["financial_conflict_codes"] == ("002600",)
     assert ProjectSyncResult(result)["tasks"][0]["latest"]["financial_conflict_stocks"] == 1
     assert replace(company, inputs_settled=False).needs_retry
     assert replace(company, latest=replace(latest, financial_observed_stocks=2)).needs_retry

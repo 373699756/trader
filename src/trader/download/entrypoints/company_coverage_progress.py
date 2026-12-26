@@ -1,9 +1,10 @@
 """Project formal company coverage and accepted financial source observations for the download terminal."""
 
 from trader.download.application.company_round_progress import CompanyEventFieldCoverage, CompanyFormalCoverage
-from trader.download.application.progress_message import ProgressField, ProgressRow
+from trader.download.application.progress_message import ProgressField, ProgressLevel, ProgressRow
 from trader.download.domain.company_field_results import CompanyFieldName
 from trader.download.domain.company_source_records import CompanyFinancialBatchCoverage
+from trader.download.domain.company_sync import CompanyRawCapacityProgress
 
 
 _FINANCIAL_OBSERVATION_LABELS = {
@@ -34,6 +35,27 @@ _EVENT_FIELD_LABELS: dict[CompanyFieldName, str] = {
 
 def CompanyProgressQuantity(value: int | None) -> str:
     return "未核对" if value is None else str(value)
+
+
+def CompanyRawCapacityFields(
+    current: CompanyRawCapacityProgress, previous: CompanyRawCapacityProgress | None,
+) -> tuple[ProgressField, ...]:
+    """Show the limiting budget before another PDF, independently of a rejected reservation."""
+    mib = 1024**2
+    fields = [
+        ProgressField(f"原件占用 {current.used_bytes / mib:,.1f}/{current.capacity_bytes / mib:,.1f} MiB"),
+        ProgressField(f"扣除分析预留后下载额度 {current.download_bytes / mib:,.1f} MiB"),
+        ProgressField(f"扣除磁盘预留后可用 {current.physical_bytes / mib:,.1f} MiB"),
+    ]
+    if previous is not None:
+        fields.append(ProgressField(f"本次占用变化 {(current.used_bytes - previous.used_bytes) / mib:+,.2f} MiB"))
+    maximum = current.maximum_document_bytes + current.metadata_bytes
+    if (current.download_bytes * 100 <= (current.capacity_bytes - current.analysis_reserve_bytes) * 15
+            or current.download_bytes < maximum):
+        fields.append(ProgressField("原件下载额度偏低，请核对容量上限", ProgressLevel.WARNING))
+    if current.physical_bytes < maximum:
+        fields.append(ProgressField("磁盘余量偏低，请核对可用空间", ProgressLevel.WARNING))
+    return tuple(fields)
 
 
 def CompanyCoverageRate(count: int, total: int) -> str:

@@ -48,7 +48,7 @@ _DIRECTORY_RESPONSE_LIMIT = 16 * 1024 * 1024
 _UNLIMITED_REQUESTS = -1
 
 
-_SCHEMA = SQLiteSchema((
+COMPANY_SYNC_JOURNAL_SCHEMA = SQLiteSchema((
     """CREATE TABLE company_sync_round (
       round_id TEXT PRIMARY KEY,cutoff TEXT NOT NULL,max_source_calls INTEGER NOT NULL,
       active INTEGER NOT NULL CHECK(active IN (0,1))
@@ -96,12 +96,14 @@ class SQLiteCompanySyncRoundJournal:
         publication_identity: Callable[[], str],
         io_budget: CompanySyncIoBudget | None = None,
         observe_requests: Callable[[CompanyRequestProgress], None] | None = None,
+        observe_request_failure: Callable[[tuple[str, CompanySyncFamily, int], int, HttpAttempt], None] | None = None,
     ) -> None:
         self.path = path
         self._io_budget = io_budget
         self._sqlite_policy = sqlite_policy
         self._publication_identity = publication_identity
         self._observe_requests = observe_requests
+        self._observe_request_failure = observe_request_failure
         self._latest_request_progress: CompanyRequestProgress | None = None
         self._executing: tuple[str, CompanySyncFamily, int] | None = None
         self._verification: tuple[CompanyDocumentRequestIntent, Callable[[], datetime]] | None = None
@@ -164,7 +166,7 @@ class SQLiteCompanySyncRoundJournal:
     def initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection:
-            EnsureSQLiteSchema(connection, _SCHEMA, allow_create=True, exact=True)
+            EnsureSQLiteSchema(connection, COMPANY_SYNC_JOURNAL_SCHEMA, allow_create=True, exact=True)
 
     def _write_transaction(self, connection: SQLiteConnection) -> SQLiteTransaction:
         # A diagnostic's one-operation native wait already consumes its shrinking
@@ -176,7 +178,7 @@ class SQLiteCompanySyncRoundJournal:
         if self.path.exists():
             # The sync owner must let SQLite roll back an interrupted transaction before reading the ledger.
             with self._session(self.path, SQLiteConnectionOptions(query_only=True), sqlite_policy=self._sqlite_policy) as connection:
-                EnsureSQLiteSchema(connection, _SCHEMA, validate=_validate_unfinished_families, exact=True)
+                EnsureSQLiteSchema(connection, COMPANY_SYNC_JOURNAL_SCHEMA, validate=_validate_unfinished_families, exact=True)
 
     def unfinished_round(self) -> CompanySyncResume | None:
         with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
@@ -662,6 +664,8 @@ class SQLiteCompanySyncRoundJournal:
             transaction.commit()
             if previous is not None:
                 self._report_requests(replace(previous, unknown=previous.unknown - 1))
+            if attempt.failure and self._observe_request_failure is not None:
+                self._observe_request_failure(executing, row[0], attempt)
 
     def _request_progress(self, connection: SQLiteConnection, round_id: str) -> CompanyRequestProgress | None:
         if self._observe_requests is None:
@@ -787,4 +791,7 @@ def _directory_recovery_step(
     return None if row is None else (bool(row[0]), bool(row[1]))
 
 
-__all__ = ["SQLiteCompanySyncRoundJournal"]
+__all__ = [
+    "COMPANY_SYNC_JOURNAL_SCHEMA",
+    "SQLiteCompanySyncRoundJournal",
+]

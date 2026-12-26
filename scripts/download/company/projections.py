@@ -342,6 +342,7 @@ def ProjectCompanyResume(
         projected_database = {
             key: database.get(key)
             for key in (
+                "scope",
                 "read_only",
                 "complete",
                 "budget_exhausted",
@@ -370,15 +371,25 @@ def ProjectCompanyResume(
                 "file_inventory_is_atomic",
             )
         }
+        requests = ProjectMapping(database.get("request_history"))
+        if requests:
+            projected_database["request_history"] = {key: requests.get(key) for key in (
+                "available", "attempts", "failed_attempts", "later_success", "same_step_success",
+                "unobserved_replaced", "unconfirmed", "failures", "step_failures",
+            )}
         failures = ProjectMapping(database.get("failure_objects"))
         if failures:
             projected_failures = {key: failures.get(key) for key in (
                 "available", "stable_read", "events", "unidentified_events", "population_stocks", "population_hash",
                 "publication_hash", "extraction_hash", "configuration_hash", "object_count", "states",
+                "file_inventory_available", "file_events", "file_failures", "file_objects", "invalid_files", "files_truncated",
+                "recovered_bodies", "pending_bodies", "unconfirmed_bodies",
             )}
             objects = failures.get("objects")
             projected_failures["objects"] = [
-                {key: row.get(key) for key in ("source_key", "record_hash", "events", "state")}
+                {key: row.get(key) for key in (
+                    "source_key", "record_hash", "events", "state", "file_events", "last_failure_at", "recovery_seconds",
+                )}
                 for row in (objects[:50] if isinstance(objects, list) else []) if isinstance(row, dict)
             ]
             projected_failures["truncated"] = isinstance(objects, list) and len(objects) > 50
@@ -470,6 +481,24 @@ def ProjectCompanyResume(
             for row in (extractions[:4] if isinstance(extractions, list) else [])
             if isinstance(row, dict)
         ]
+        if database.get("scope") == "failure_history":
+            projected_database = {key: projected_database[key] for key in (
+                "scope", "read_only", "field_correctness_verified", "full_market_verified", "file_inventory_is_atomic",
+                "pdf_archived", "request_history", "failure_history", "retained_failed_pdfs", "failure_receipts",
+                "failure_objects",
+            ) if key in projected_database}
+            findings = source.get("findings")
+            if isinstance(findings, list):
+                warnings = [
+                    {"code": code, "severity": "warning"}
+                    for code in findings[:16] if isinstance(code, str) and code in {
+                        "company_failure_inventory_incomplete", "company_failure_audit_concurrent_change",
+                        "company_request_history_unavailable", "company_failed_requests_without_later_success",
+                        "company_failure_files_unavailable", "company_publication_missing", "company_failure_recovery_pending",
+                    }
+                ]
+                if warnings:
+                    payload["findings"] = warnings
         selected["database"] = projected_database
     selected["runs"] = (
         [

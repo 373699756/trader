@@ -1,5 +1,10 @@
 """Publication coverage and receipt diagnostics must not turn missing evidence into success."""
 
+from datetime import timedelta
+import json
+
+from scripts.core.contracts import DiagnosticResult
+from scripts.core.projections import BuildReport
 from tests.helpers.download.configuration import CompanyEventPolicyFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 
@@ -11,7 +16,9 @@ from scripts.download.company.company_publication_audit import AuditCompanyPubli
 from scripts.download.company.company_query_audit import AuditCompanyDatabase
 from tests.helpers.download.company import company_evidence as fixtures
 from trader.download.domain.company_evidence import DisclosurePage
-from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
+from trader.download.infra.company_raw_files import CompanyRawFiles
+from trader.download.infra.company_sync_journal import COMPANY_SYNC_JOURNAL_SCHEMA
+from trader.infra.sqlite_connection import EnsureSQLiteSchema, SQLiteSession, SQLiteTransaction
 
 
 
@@ -48,6 +55,96 @@ def test_known_population_without_formal_publication_cannot_pass(tmp_path):
     assert result["status"] == "degraded"
     assert "company_publication_missing" in result["findings"]
     assert "company_population_unpublished" in result["findings"]
+    assert not result["summary"]["database"]["request_history"]["available"]
+
+
+def test_recovery_audit_separates_requests_retained_attempts_and_exact_receipts(tmp_path):
+    index = fixtures.BuildCompanyEvidence(tmp_path)
+    item = fixtures.DisclosureFixture("first", digest="a" * 64)
+    older = fixtures.DisclosureFixture("first", digest="b" * 64)
+    raw = CompanyRawFiles(
+        tmp_path / "raw",
+        capacity=1_000_000,
+        analysis_reserve=10_000,
+        free_reserve=10_000,
+        maximum_document_bytes=10_000,
+    )
+    for minutes, document in ((10, older), (8, item), (3, item)):
+        attempted = fixtures.NOW - timedelta(minutes=minutes)
+        raw.retain_failure(document, "timeout", "private_policy", attempted.isoformat())
+    index.register_disclosures((item,))
+    assert index.commit_document(item, fixtures.DocumentExtraction("公告正文"), fixtures.NOW)
+    index.publish(item.codes, fixtures.NOW)
+    journal = tmp_path / "company_sync.sqlite3"
+    with SQLiteSession(journal) as connection:
+        EnsureSQLiteSchema(connection, COMPANY_SYNC_JOURNAL_SCHEMA, allow_create=True, exact=True)
+        connection.run_many(
+            "INSERT INTO company_sync_request VALUES(?, 'round', 'announcements', ?, ?, 'example.test', 'GET', ?, ?, ?)",
+            (
+                (1, 1, "a", 1, 200, "timeout"),
+                (2, 1, "a", 1, 206, ""),
+                (3, 2, "a", 1, None, "connection_failed"),
+                (4, 3, "a", 1, 200, ""),
+                (5, 4, "b", 0, None, "unobserved_document_replaced"),
+                (6, 5, "b", 0, None, ""),
+                (7, 6, "c", 1, 200, "timeout"),
+            ),
+        )
+    before = (index.path.read_bytes(), index.facts_path.read_bytes(), journal.read_bytes())
+    report = AuditCompanyDatabase(
+        index.path,
+        facts_path=index.facts_path,
+        now=fixtures.NOW,
+        budget_seconds=10,
+        sqlite_policy=SQLitePolicyFixture(),
+    )
+    public = BuildReport("company-resume", (DiagnosticResult("company_resume", 0, 0, report, None),))
+    database = public["checks"][0]["summary"]["database"]
+    assert database["request_history"] == {
+        "available": True, "attempts": 7, "failed_attempts": 3, "later_success": 2, "same_step_success": 1,
+        "unconfirmed": 1, "unobserved_replaced": 1, "failures": {"timeout": 2, "connection_failed": 1},
+        "step_failures": {},
+    }
+    failures = database["failure_objects"]
+    assert failures["events"] == database["failure_history"]["total"] == 0
+    assert failures["file_events"] == 3 and failures["file_objects"] == 2
+    assert failures["states"] == {"published": 1, "revision_changed": 1}
+    assert failures["recovered_bodies"] == failures["unconfirmed_bodies"] == 1
+    assert failures["pending_bodies"] == 0
+    assert [row["recovery_seconds"] for row in failures["objects"]] == [180, None]
+    assert "private_policy" not in json.dumps(public)
+    focused = AuditCompanyDatabase(
+        index.path,
+        facts_path=index.facts_path,
+        now=fixtures.NOW,
+        budget_seconds=10,
+        sqlite_policy=SQLitePolicyFixture(),
+        failures_only=True,
+    )
+    assert focused["status"] == "degraded"
+    assert "company_failed_requests_without_later_success" in focused["findings"]
+    public = BuildReport("company-resume", (DiagnosticResult("company_resume", 0, 0, focused, None),))
+    assert "company_failed_requests_without_later_success" in {item["code"] for item in public["findings"]}
+    assert "publication" not in public["checks"][0]["summary"]["database"]
+    assert before == (index.path.read_bytes(), index.facts_path.read_bytes(), journal.read_bytes())
+
+
+def test_malformed_failure_file_marks_the_inventory_incomplete_without_exposing_contents(tmp_path):
+    index = fixtures.BuildCompanyEvidence(tmp_path)
+    root = tmp_path / "raw" / "failed"
+    root.mkdir(parents=True)
+    (root / "failure-invalid.json").write_text("private_data", encoding="utf-8")
+    report = AuditCompanyDatabase(
+        index.path,
+        facts_path=index.facts_path,
+        now=fixtures.NOW,
+        budget_seconds=10,
+        sqlite_policy=SQLitePolicyFixture(),
+    )
+    assert "company_failure_inventory_incomplete" in report["findings"]
+    failures = report["summary"]["database"]["failure_objects"]
+    assert failures["invalid_files"] == 1 and failures["recovered_bodies"] is None
+    assert "private_data" not in json.dumps(report)
 
 
 

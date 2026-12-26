@@ -1407,12 +1407,12 @@ def ExecuteCompanySync(
                                        cancel_requested=stopped, io_budget=io_budget, adoption_clock=ShanghaiClock(_utc_now).now)
         reader = company_facts_reader.SQLiteCompanyEvidenceReader(formal_path, event_policy=event_policy,
             sqlite_policy=sqlite_policy, io_budget=io_budget)
-        journal = SQLiteCompanySyncRoundJournal(paths.company_sync, sqlite_policy=sqlite_policy,
-            publication_identity=reader.publication_identity, io_budget=io_budget, observe_requests=progress.observe_requests)
+        journal = SQLiteCompanySyncRoundJournal(paths.company_sync, sqlite_policy=sqlite_policy, io_budget=io_budget,
+            publication_identity=reader.publication_identity, observe_requests=progress.observe_requests,
+            observe_request_failure=progress.observe_request_failure)
         documents = CompanyDocumentFiles(paths.company_documents,
             max_text_characters=configuration.extended_document_limits.max_text_characters,
             max_bytes=configuration.temporary_text_capacity_bytes, reserve_bytes=configuration.temporary_disk_reserve_bytes)
-
         raw_files = CompanyRawFiles(paths.company_raw, capacity=configuration.raw_capacity_bytes,
             analysis_reserve=configuration.raw_analysis_reserve_bytes, free_reserve=configuration.temporary_disk_reserve_bytes,
             maximum_document_bytes=configuration.extended_document_limits.max_bytes)
@@ -1466,6 +1466,7 @@ def ExecuteCompanySync(
                     cancel_requested=stopped),
                 read_financial=lambda frozen: normalized.financial_batch(financial, frozen.codes, frozen.cutoff),
                 read_ratio=inputs.ratio_download_progress,
+                read_capacity=raw_files.read_capacity,
                 read_pending=lambda frozen: material.pending_registered_documents(frozen.codes, frozen.cutoff),
             )
             progress.begin_scope(selected)

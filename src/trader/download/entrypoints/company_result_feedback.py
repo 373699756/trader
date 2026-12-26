@@ -218,6 +218,10 @@ def ProjectCompanyRoundFamilyStatus(family: CompanySyncFamilyResult, result: Com
     return "待继续" if step.can_continue or (step.pending_count is None and not step.gaps) else "待补证"
 
 
+def _code_sample(codes: tuple[str, ...]) -> str:
+    return "、".join(codes[:10]) + ("等" if len(codes) > 10 else "")
+
+
 def FormatCompanySyncSummary(result: SyncResult, state: ProgressState) -> str:
     """Summarize an explicit company command without projecting internal JSON."""
     status: str = state
@@ -247,7 +251,10 @@ def FormatCompanySyncSummary(result: SyncResult, state: ProgressState) -> str:
                  f"取得最新来源报告 {latest.financial_observed_stocks:,}/{population:,} 股，"
                  f"D25正式可读 {latest.financial_published_stocks:,} 股，来源空值 {latest.financial_missing_values:,} 项。"]
         if latest.financial_conflict_stocks:
-            lines.append(f"同报告期来源版本冲突 {latest.financial_conflict_stocks:,} 股，回执已核对，保留待核。")
+            lines.append(
+                f"同报告期来源版本冲突 {latest.financial_conflict_stocks:,} 股"
+                f"（{_code_sample(latest.financial_conflict_codes)}），回执已核对，保留待核。"
+            )
         if latest.financial_skipped_rows:
             lines.append(f"跳过异常财务行 {latest.financial_skipped_rows:,} 条，已逐条记录股票、报告期、字段和原因。")
         for label, batch in (("质押", latest.pledge), ("解禁", latest.unlock)):
@@ -256,6 +263,16 @@ def FormatCompanySyncSummary(result: SyncResult, state: ProgressState) -> str:
                              f"{batch.accepted_rows:,} 条，正式字段按各自凭据核验。")
         announcement = "完成" if latest.announcement_complete else "结束，原件待核" if partial else "待续"
         lines.append(f"新增公告检查{announcement}，年度补采断点保留。")
+        documents = latest.document_gaps
+        if documents is not None:
+            lines.append(
+                f"公告原件下载失败待补 {documents.download_pending:,} 篇，"
+                f"正文提取失败待补 {documents.extraction_pending:,} 篇。"
+            )
+            if codes := documents.financial_unverified_codes:
+                lines.append(f"财报原件或更正资料待核 {len(codes):,} 股（{_code_sample(codes)}）。")
+            if unmatched := documents.financial_unmatched_codes:
+                lines.append(f"其中定向查询未匹配财报全文 {len(unmatched):,} 股（{_code_sample(unmatched)}）。")
     failures: list[str] = []
     pending: list[str] = []
     evidence: list[str] = []
@@ -284,6 +301,8 @@ def FormatCompanySyncSummary(result: SyncResult, state: ProgressState) -> str:
         lines.append("仍待补证：" + "、".join(evidence) + "。")
     if partial:
         gaps = tuple(dict.fromkeys(gap for family in company.families for gap in family.result.gaps))
+        if latest is not None and latest.document_gaps is not None and latest.document_gaps.financial_unverified_codes:
+            gaps = tuple(gap for gap in gaps if gap != "financial_original_unverified")
         if gaps:
             lines.append("待核原因：" + "。".join(_summary_failure(gap) for gap in gaps) + "。")
     lines.append(_request_totals(company))

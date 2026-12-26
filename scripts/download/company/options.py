@@ -20,6 +20,7 @@ class CompanyOptions:
     company_replay_directory: Path | None = None
     company_query_audit: bool = False
     company_database_audit: bool = False
+    company_failure_audit: bool = False
     company_consumer_audit: bool = False
     company_consumer_http: bool = False
     company_source_qualification_audit: bool = False

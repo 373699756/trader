@@ -134,6 +134,27 @@ class CompanyDownloadOperation:
 
 
 @dataclass(frozen=True, slots=True)
+class CompanyRawCapacityProgress:
+    """Space observed between tasks with no outstanding document reservations."""
+
+    used_bytes: int
+    capacity_bytes: int
+    analysis_reserve_bytes: int
+    free_bytes: int
+    free_reserve_bytes: int
+    maximum_document_bytes: int
+    metadata_bytes: int
+
+    @property
+    def download_bytes(self) -> int:
+        return max(0, self.capacity_bytes - self.analysis_reserve_bytes - self.used_bytes)
+
+    @property
+    def physical_bytes(self) -> int:
+        return max(0, self.free_bytes - self.free_reserve_bytes)
+
+
+@dataclass(frozen=True, slots=True)
 class CompanyRawCapacitySnapshot:
     used_bytes: int
     held_bytes: int
@@ -300,6 +321,16 @@ CompanySyncPauseReason = Literal["deadline", "step_limit", "request_limit", "sou
 
 
 @dataclass(frozen=True, slots=True)
+class CompanyDocumentGaps:
+    """Outstanding revisions and issuers after reconciling the current source window."""
+
+    download_pending: int
+    extraction_pending: int
+    financial_unverified_codes: tuple[str, ...]
+    financial_unmatched_codes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class CompanyLatestSnapshot:
     """Current supplier batches and formally readable evidence at the requested cutoff."""
 
@@ -311,8 +342,13 @@ class CompanyLatestSnapshot:
     unlock: CompanyStructuredDownloadProgress | None
     announcement_complete: bool
     ready: bool
-    financial_conflict_stocks: int = 0
+    financial_conflict_codes: tuple[str, ...] = ()
     financial_skipped_rows: int = 0
+    document_gaps: CompanyDocumentGaps | None = None
+
+    @property
+    def financial_conflict_stocks(self) -> int:
+        return len(self.financial_conflict_codes)
 
 
 @dataclass(frozen=True,slots=True)
@@ -379,7 +415,10 @@ class CompanySyncRoundResult:
                 return "latest_requested_cutoff_pending"
             if latest.financial_observed_stocks != latest.financial_published_stocks + latest.financial_conflict_stocks:
                 return "latest_financial_publication_pending"
-            partial_financial = latest.financial_conflict_stocks or latest.financial_skipped_rows
+            partial_financial = bool(
+                latest.financial_conflict_stocks or latest.financial_skipped_rows
+                or (latest.document_gaps is not None and latest.document_gaps.financial_unverified_codes)
+            )
             if latest.announcement_complete and not latest.ready and not (partial_financial and self.inputs_settled):
                 return "latest_current_inputs_pending"
             if not latest.announcement_complete:

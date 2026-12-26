@@ -78,6 +78,14 @@ from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.sqlite_publication import SqlitePublicationError
 
 
+def _settled_announcement_gaps(previous: tuple[str, ...], evidence: tuple[str, ...]) -> tuple[str, ...]:
+    """Recount original documents at close, preserving unrelated journal findings."""
+    retained = tuple(gap for gap in previous if gap not in {
+        "latest_announcement_original_unverified", "financial_original_unverified",
+    })
+    return tuple(dict.fromkeys((*retained, *evidence)))
+
+
 @dataclass(frozen=True, slots=True)
 class _FieldDependencies:
     complete_financials: tuple[str, ...]
@@ -541,7 +549,7 @@ class CompanySyncRuntime:
             result = replace(result, families=tuple(
                 replace(item, result=replace(
                     item.result, processed_scope_complete=True, can_continue=False, deferred=False, pending_count=0,
-                    gaps=tuple(dict.fromkeys((*item.result.gaps, *evidence))),
+                    gaps=_settled_announcement_gaps(item.result.gaps, evidence),
                 )) if item.family is CompanySyncFamily.ANNOUNCEMENTS and item.result.failure is None
                 and item.result.retry_after_seconds is None else item
                 for item in result.families
@@ -550,6 +558,8 @@ class CompanySyncRuntime:
         # Fill reconciles the original fixed scope. A latest refresh must reach
         # the new requested cutoff even if it resumed the same journal first.
         latest, verified_inputs = self._input_snapshot(result, requested_scope if latest_only else scope, query, evidence)
+        if latest_only and evidence is not None:
+            latest = replace(latest, document_gaps=announcements.document_gaps())
         financial_gaps = tuple(reason for present, reason in (
             (latest.financial_skipped_rows, "financial_rows_skipped"),
             (latest_only and latest.financial_conflict_stocks, "latest_financial_revision_conflict"),
@@ -585,13 +595,13 @@ class CompanySyncRuntime:
             published = ReadCompanyFinancialScoringSelection(formal, scope.codes, visible_at, self.facts.extraction_hash)
             latest_by_code = {item.observation.financial.code: item.observation for item in published.readable}
             matched = 0
-            conflicts = 0
+            conflicts = []
             older = []
             for item in observations:
                 actual = latest_by_code.get(item.financial.code)
                 if actual is None:
                     if (item.financial.code, item.record_hash) in published.conflicting_records:
-                        conflicts += 1
+                        conflicts.append(item.financial.code)
                     continue
                 if actual.record_hash == item.record_hash:
                     matched += 1
@@ -613,7 +623,7 @@ class CompanySyncRuntime:
                         and HasVisibleCompanyFinancialScoringReceipt(formal, item, visible_at, self.facts.extraction_hash)):
                         matched += 1
         latest_announcements = evidence is not None and "latest_announcement_original_unverified" not in evidence
-        confirmed = (requested == scope and batch.pages_complete and matched + conflicts == batch.latest_observed_stocks
+        confirmed = (requested == scope and batch.pages_complete and matched + len(conflicts) == batch.latest_observed_stocks
             and self._ratio_inputs_closed(scope) and evidence is not None and bool(result.publication_hash)
             and all(family.result.failure is None and family.unknown_attempts == 0 for family in result.families)
             and any(family.family is CompanySyncFamily.FIELDS and family.result.processed_scope_complete
@@ -621,8 +631,9 @@ class CompanySyncRuntime:
         return CompanyLatestSnapshot(requested.cutoff, batch.latest_observed_stocks, matched,
             sum(count for _, count in batch.missing_fields), self.inputs.ratio_download_progress(scope.identity, "pledge"),
             self.inputs.ratio_download_progress(scope.identity, "unlock"), latest_announcements,
-            confirmed and latest_announcements and not conflicts and not batch.skipped_rows,
-            financial_conflict_stocks=conflicts, financial_skipped_rows=batch.skipped_rows), confirmed
+            confirmed and latest_announcements and not conflicts and not batch.skipped_rows
+            and evidence is not None and "financial_original_unverified" not in evidence,
+            financial_conflict_codes=tuple(sorted(conflicts)), financial_skipped_rows=batch.skipped_rows), confirmed
 
     def _ratio_inputs_closed(self, scope: CompanySyncRoundScope) -> bool:
         identity = scope.identity

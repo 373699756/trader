@@ -16,6 +16,8 @@ import pytest
 from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.domain.company_sync import CompanySourceBudgetError, CompanySyncFamily, CompanySyncInterrupted, CompanySyncPhasePlan, CompanySyncPhaseState, CompanySyncStepResult
+from trader.download.entrypoints.company_evidence_progress import CompanyRoundProgress
+from trader.download.entrypoints.sync_progress import SyncProgress
 from trader.download.infra.company_journal_projection import CompanyJournalProjection
 from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
 from trader.download.infra.company_sync_io import CompanySyncIoBudget
@@ -61,6 +63,43 @@ def test_startup_recovers_hot_journal_and_keeps_committed_request(tmp_path):
     assert journal.unfinished_round().round_id == round_id
     assert journal.source_calls(round_id) == 1
     assert journal.outstanding_has_unobserved_request(round_id, family)
+
+
+def test_failed_attempts_report_each_committed_receipt_without_url_or_body(tmp_path):
+    messages = []
+    progress = CompanyRoundProgress(SyncProgress(messages.append, monotonic), monotonic)
+    journal = SQLiteCompanySyncRoundJournal(
+        tmp_path / "journal.sqlite3",
+        sqlite_policy=SQLitePolicyFixture(),
+        publication_identity=lambda: "",
+        observe_requests=progress.observe_requests,
+        observe_request_failure=progress.observe_request_failure,
+    )
+    journal.initialize()
+    family = CompanySyncFamily.ANNOUNCEMENTS
+    scope = replace(SYNC_SCOPE, families=(family,))
+    round_id = journal.begin(scope, (CompanySyncPhasePlan(family, "b" * 64),), max_source_calls=3)
+    journal.start(round_id, family, CompanySyncPhaseState("a" * 64, True))
+    request = HttpRequest("POST", "https://example.test/private?key=secret", 10, body=b"payload")
+    journal.authorize_request(request)
+    with pytest.raises(ValueError, match="company_sync_attempt_identity_mismatch"):
+        journal.observe_attempt(HttpAttempt("other.test", "POST", 1, 0, None, "timeout"))
+    assert not messages
+    journal.observe_attempt(HttpAttempt("example.test", "POST", 8.125, 2000, 200, "timeout"))
+    journal.authorize_request(request)
+    journal.observe_attempt(HttpAttempt("example.test", "POST", 0.2, 0, None, "connection_failed"))
+    journal.authorize_request(request)
+    journal.observe_attempt(HttpAttempt("example.test", "POST", 0.3, 1234, 200, ""))
+
+    assert journal.source_calls(round_id) == 3
+    assert not journal.outstanding_has_unobserved_request(round_id, family)
+    assert len(messages) == 2 and all(message.immediate and not message.heartbeat for message in messages)
+    first, second = (" ".join(field.text for field in message.fields) for message in messages)
+    assert all(part in first for part in (
+        round_id[:12], "巨潮公告第1步", "第1次", "example.test", "[timeout]", "HTTP 状态 200", "8.125秒", "2000字节",
+    ))
+    assert all(part in second for part in ("第2次", "[connection_failed]", "HTTP 状态 未取得", "0字节"))
+    assert all(part not in first + second for part in ("private", "secret", "payload"))
 
 
 @pytest.mark.parametrize("mode", ("wal", "released", "cancelled", "diagnostic"))

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from trader.infra.http_contracts import HttpAttempt
 from trader.infra.progress_format import ProgressDuration, ShortProgressText
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 
 import logging
+import re
 import sqlite3
 import sys
 import time
@@ -44,7 +46,7 @@ from trader.download.domain.history_sync import HistoryStCheckFailure, HistorySt
 from trader.download.domain.company_events import CompanyDataState
 from trader.download.entrypoints.company_coverage_progress import (
     CompanyCoverageRate, CompanyFinancialBatchRows, CompanyFinancialBatchTotals, CompanyFormalCoverageRows,
-    CompanyFormalCoverageSummary, CompanyProgressQuantity,
+    CompanyFormalCoverageSummary, CompanyProgressQuantity, CompanyRawCapacityFields,
 )
 from trader.download.domain.company_source_records import CompanyFinancialBatchCoverage
 from trader.download.domain.company_sync import (
@@ -52,7 +54,7 @@ from trader.download.domain.company_sync import (
     CompanyDocumentDownloadTarget, CompanyDownloadIssue, CompanyDownloadOperation, CompanyPledgeSnapshotProgress,
     CompanySourceCancelled, CompanySourceDownloadProgress, CompanyStructuredDownloadProgress, CompanySyncFamily,
     CompanySyncFamilyResult, CompanySyncInterrupted, CompanySyncRoundResult, CompanySyncRoundScope,
-    CompanySourceBudgetError, UnconfirmedDirectoryRequestError, CompanyUnusedReportProgress,
+    CompanySourceBudgetError, UnconfirmedDirectoryRequestError, CompanyUnusedReportProgress, CompanyRawCapacityProgress,
 )
 from trader.download.domain.download_failure import DownloadFailureObservation, DownloadValidationFailure
 from trader.download.entrypoints.company_result_feedback import (
@@ -233,6 +235,8 @@ class CompanyRoundProgress:
         self._read_ratio: Callable[[str, Literal["pledge", "unlock"]], CompanyStructuredDownloadProgress | None] | None = None
         self._read_pending: Callable[[CompanySyncRoundScope], int] | None = None
         self._pending: tuple[int, float] | None = None
+        self._read_capacity: Callable[[Callable[[], None]], CompanyRawCapacityProgress] | None = None
+        self._initial_capacity: CompanyRawCapacityProgress | None = None
 
     def configure_snapshots(
         self,
@@ -242,12 +246,16 @@ class CompanyRoundProgress:
         read_financial: Callable[[CompanySyncRoundScope], CompanyFinancialBatchCoverage],
         read_ratio: Callable[[str, Literal["pledge", "unlock"]], CompanyStructuredDownloadProgress | None],
         read_pending: Callable[[CompanySyncRoundScope], int],
+        read_capacity: Callable[[Callable[[], None]], CompanyRawCapacityProgress],
     ) -> None:
         """Use the composition root's read-only ports on the work thread."""
         self._stopped, self._read_fields, self._read_financial, self._read_ratio = stopped, read_fields, read_financial, read_ratio
         self._read_pending = read_pending
+        self._read_capacity = read_capacity
 
     def begin_scope(self, scope: CompanySyncRoundScope) -> None:
+        if self._scope is None:
+            self._sample_capacity(scope, initial=True)
         self._scope = scope
         self._initial_fields = self._snapshot(self._read_fields, scope, "正式库")
         self._next_coverage_check = self._monotonic() + 30.0
@@ -257,6 +265,28 @@ class CompanyRoundProgress:
         if self._read_ratio is not None:
             for component in ("pledge", "unlock"):
                 self._resume_ratio(scope, component)
+
+    def _sample_capacity(self, scope: CompanySyncRoundScope, *, initial: bool) -> None:
+        read = self._read_capacity
+        if read is None:
+            return
+        deadline = self._monotonic() + 5
+
+        def check() -> None:
+            if self._stopped is not None and self._stopped():
+                raise CompanySyncInterrupted("company_capacity_check_interrupted")
+            if self._monotonic() >= deadline:
+                raise TimeoutError("company_capacity_check_timeout")
+
+        current = self._snapshot(lambda _: read(check), scope, "原件容量")
+        fields = (CompanyRawCapacityFields(current, self._initial_capacity) if current is not None else
+                  (ProgressField("原件容量未核对", ProgressLevel.WARNING),))
+        if initial:
+            self._initial_capacity = current
+        self._report(ProgressMessage(
+            (ProgressField("启动时容量核对" if initial else "收尾容量核对"), *fields),
+            task=_COMPANY_SOURCE_TASK, immediate=True, heartbeat=False, compact=True,
+        ))
 
     def _resume_ratio(self, scope: CompanySyncRoundScope, component: Literal["pledge", "unlock"]) -> None:
         reader = self._read_ratio
@@ -314,6 +344,30 @@ class CompanyRoundProgress:
             if self._requests is None or latest.round_id != self._requests.round_id:
                 self._starting_requests = latest.used
             self._requests = latest
+
+    def observe_request_failure(self, step: _JournalStep, number: int, attempt: HttpAttempt) -> None:
+        """Report each committed failure, including attempts recovered within the same step."""
+        with self._lock:
+            if self._finished:
+                return
+            timing = self._families[step[1]]
+            operation = timing.operation if timing.step == step else None
+        target = (ProgressField(_operation_text(operation)),) if operation is not None else ()
+        host = attempt.host if re.fullmatch(r"[a-zA-Z0-9.-]{1,253}", attempt.host) else "主机未核实"
+        reason = attempt.failure if re.fullmatch(r"[a-zA-Z0-9_]{1,64}", attempt.failure) else "原因未核实"
+        status = str(attempt.status_code) if attempt.status_code is not None else "未取得"
+        self._report(ProgressMessage(
+            (
+                *_step_fields(step),
+                *target,
+                ProgressField(f"请求账本第{number}次 {host} 请求失败 [{reason}]", ProgressLevel.WARNING),
+                ProgressField(f"HTTP 状态 {status}，调用耗时 {attempt.elapsed_seconds:.3f}秒，已收 {attempt.response_bytes}字节"),
+            ),
+            task=_COMPANY_SOURCE_TASK,
+            immediate=True,
+            heartbeat=False,
+            compact=True,
+        ))
 
     def download(self, event: CompanySourceDownloadProgress, step: _JournalStep | None) -> None:
         """Observe source operations and committed material without conflating the ledger."""
@@ -381,7 +435,8 @@ class CompanyRoundProgress:
         }[issue.action]
         explanation = ExplainCompanyRoundReason(issue.code)
         outcome = "来源材料已接纳" if issue.material_accepted else "本次材料未接纳"
-        retry_at = (ProgressField(f"可重试时间 {issue.retry_at.isoformat(timespec='seconds')}"),) if issue.retry_at else ()
+        retry_label = "后续轮次最早重试时间" if issue.action == "skip" else "可重试时间"
+        retry_at = (ProgressField(f"{retry_label} {issue.retry_at.isoformat(timespec='seconds')}"),) if issue.retry_at else ()
         capacity = issue.capacity
         capacity_fields: tuple[ProgressField, ...] = ()
         if capacity is not None:
@@ -573,6 +628,7 @@ class CompanyRoundProgress:
             previous = self._initial_fields
             financial_fresh = self._sample_financial(result.scope)
             pending = self._sample_pending(result.scope)
+            self._sample_capacity(result.scope, initial=False)
         with self._lock:
             if self._running is not None:
                 raise ValueError("company_sync_progress_activity_unfinished")

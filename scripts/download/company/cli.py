@@ -42,6 +42,7 @@ def BuildParser(
         company_replay_directory=None,
         company_query_audit=False,
         company_database_audit=False,
+        company_failure_audit=False,
         company_consumer_audit=False,
         company_consumer_http=False,
         company_source_qualification_audit=False,
@@ -92,6 +93,7 @@ def BuildParser(
         modes = parser.add_mutually_exclusive_group()
         modes.add_argument('--company-query-audit', action='store_true', help='read-only bounded CNInfo query coverage audit')
         modes.add_argument('--company-database-audit', action='store_true', help='read-only local company text and retry counts; no network')
+        modes.add_argument('--company-failure-audit', action='store_true', help='read-only local request and document failure history with recovery evidence')
         modes.add_argument('--company-consumer-audit', action='store_true', help='read-only formal facts/fields/publication comparison with the production reader; no collection or recovery planning')
         parser.add_argument('--company-consumer-http', action='store_true', help='also verify published document links through a bounded loopback HTTP server using the supplied runtime configuration; requires --company-consumer-audit')
         modes.add_argument('--company-source-qualification-audit', action='store_true', help='review frozen local financial and ratio inputs, and locate retained issuer materials without network or publication')
@@ -163,6 +165,7 @@ def ParseOptions(args: argparse.Namespace) -> CompanyOptions:
         company_replay_directory=ExternalPath(args.company_replay_directory, "--company-replay-directory"),
         company_query_audit=args.company_query_audit,
         company_database_audit=args.company_database_audit,
+        company_failure_audit=args.company_failure_audit,
         company_consumer_audit=args.company_consumer_audit,
         company_consumer_http=args.company_consumer_http,
         company_source_qualification_audit=args.company_source_qualification_audit,
@@ -217,6 +220,8 @@ def ParseOptions(args: argparse.Namespace) -> CompanyOptions:
         raise ValueError("--company-risk-baseline requires read-only --company-database-audit without replay output")
     if options.company_consumer_audit and options.company_replay_directory is not None:
         raise ValueError("--company-consumer-audit does not accept a replay directory")
+    if options.company_failure_audit and options.company_replay_directory is not None:
+        raise ValueError("--company-failure-audit does not accept a replay directory")
     if options.company_consumer_http and not options.company_consumer_audit:
         raise ValueError("--company-consumer-http requires --company-consumer-audit")
     if options.company_field_proof_audit and options.company_replay_directory is not None:
@@ -229,7 +234,7 @@ def ParseOptions(args: argparse.Namespace) -> CompanyOptions:
         raise ValueError("--company-field-proof-recovery-manifest requires --company-field-proof-recovery")
     if sum((
         options.company_query_audit, options.company_database_audit, options.company_consumer_audit, options.company_field_proof_audit,
-        options.company_source_qualification_audit,
+        options.company_source_qualification_audit, options.company_failure_audit,
         options.company_field_proof_recovery, options.company_pagination_audit,
         options.company_pipeline_audit, options.company_ocr_audit, options.company_document_audit,
         options.company_directory_audit, options.company_pacing_audit,
@@ -238,7 +243,7 @@ def ParseOptions(args: argparse.Namespace) -> CompanyOptions:
         raise ValueError("company audit modes are mutually exclusive")
     if options.action_identity == "company-resume" and options.company_replay_directory is None and not (
         options.company_query_audit or options.company_database_audit or options.company_consumer_audit or options.company_field_proof_audit or options.company_pagination_audit
-        or options.company_source_qualification_audit
+        or options.company_source_qualification_audit or options.company_failure_audit
         or options.company_document_audit or options.company_material_keys
     ):
         raise ValueError("company-resume requires --company-replay-directory")

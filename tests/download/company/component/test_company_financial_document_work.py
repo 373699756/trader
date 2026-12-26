@@ -209,6 +209,7 @@ def test_exhausted_original_lookup_is_distinct_from_failed_lookup(tmp_path, fail
         resumed = CompanyFinancialDocumentWork(lambda: (target,), scope.codes, scope, ())
         assert resumed.next_material(raw, lambda _: True) is None
         assert resumed.settled and resumed.unavailable and resumed.blocked is failed
+        assert resumed.unmatched_originals == (() if failed else scope.codes)
     assert not physical
 
 
