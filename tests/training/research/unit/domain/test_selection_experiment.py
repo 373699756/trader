@@ -71,11 +71,18 @@ def _target(target: SelectionEvidenceTarget, value: float) -> SelectionTargetEvi
     )
 
 
-def _production(strategy: SelectionStrategy, profile_id: ScoringProfileId, score: float) -> ProductionSelectionEvidence:
+_CODES = ("000000", "000001", "000002", "300003", "300004", "300005", "688006", "688007", "688008")
+
+
+def _production(
+    strategy: SelectionStrategy, profile_id: ScoringProfileId, score: float, *, position: int = 0,
+) -> ProductionSelectionEvidence:
     if strategy == "tomorrow":
         return ProductionSelectionEvidence(True, score / 100, None)
-    rank = score if profile_id != "v1" else None
-    return ProductionSelectionEvidence(True, score / 100, rank, "c" * 64 if profile_id == "v3" else None)
+    rank = 100 - position * 12.5 if profile_id != "v1" else None
+    if profile_id == "v3":
+        return ProductionSelectionEvidence(True, score / 100, rank, "c" * 64, score)
+    return ProductionSelectionEvidence(True, score / 100, rank)
 
 
 def _rows(strategy: SelectionStrategy = "tomorrow", profile_id: ScoringProfileId = "v2") -> tuple[PairedSelectionRow, ...]:
@@ -95,8 +102,8 @@ def _rows(strategy: SelectionStrategy = "tomorrow", profile_id: ScoringProfileId
         rows.append(
             PairedSelectionRow(
                 trade_date=date(2026, 1, 5),
-                code=f"600{index:03d}",
-                board=("main", "chinext", "star")[index % 3],
+                code=_CODES[index],
+                board=("main", "chinext", "star")[index // 3],
                 industry=f"industry-{index}",
                 parent_row_hash=f"{index + 1:x}" * 64,
                 rule_score=float(100 - index),
@@ -110,8 +117,8 @@ def _rows(strategy: SelectionStrategy = "tomorrow", profile_id: ScoringProfileId
                 target_evidence=evidence,
                 point_in_time_parity=True,
                 local_hard_veto=False,
-                profile_production=_production(strategy, profile_id, float(100 - index)),
-                control_production=_production(strategy, profile_id, float(100 - index)),
+                profile_production=_production(strategy, profile_id, float(100 - index), position=index),
+                control_production=_production(strategy, profile_id, float(100 - index), position=index),
             )
         )
     return tuple(rows)
@@ -124,7 +131,7 @@ def test_production_replay_distinguishes_near_probabilities_at_board_limit(profi
     probabilities = (0.9, 0.8, 0.7, lower, higher)
     rows = tuple(
         replace(
-            row, board="main",
+            row, board="main", code="600" + row.code[-3:],
             profile_production=ProductionSelectionEvidence(True, value, None),
             control_production=ProductionSelectionEvidence(True, lower if value == higher else value, None),
         )
@@ -145,8 +152,8 @@ def test_production_control_and_chain_use_the_profile_ranking_and_local_gates_wi
     rows = tuple(
         replace(
             row, rule_score=float(95 - index) if index < 8 else 10.0,
-            profile_production=_production(strategy, profile_id, float(90 + index)),
-            control_production=_production(strategy, profile_id, float(100 - (index + 3) % 9)),
+            profile_production=_production(strategy, profile_id, float(90 + index), position=8 - index),
+            control_production=_production(strategy, profile_id, float(100 - (index + 3) % 9), position=(index + 3) % 9),
             local_hard_veto=index == 7,
             capacity_sufficient=index != 0, risk_eligible=index != 7, action_eligible=index != 4,
         )
@@ -157,23 +164,23 @@ def test_production_control_and_chain_use_the_profile_ranking_and_local_gates_wi
     control = next(result for result in report.results if result.variant.arm == "production_control" and result.variant.target == target)
     production = next(result for result in report.results if result.variant.arm == "production_chain" and result.variant.target == target)
     if strategy == "tomorrow" and profile_id != "v1":
-        assert control.days[0].fixed_codes == ("600006", "600008", "600000", "600001", "600002", "600003")
-        assert control.days[0].selected_codes == ("600006", "600001", "600002", "600003")
-        assert production.days[0].fixed_codes == ("600008", "600006", "600005", "600004", "600003", "600002")
-        assert production.days[0].selected_codes == ("600006", "600005", "600003", "600002")
+        assert control.days[0].fixed_codes == ("688006", "688008", "000000", "000001", "000002", "300003")
+        assert control.days[0].selected_codes == ("688006", "000001", "000002", "300003")
+        assert production.days[0].fixed_codes == ("688008", "688006", "300005", "300004", "300003", "000002")
+        assert production.days[0].selected_codes == ("688006", "300005", "300003", "000002")
     elif profile_id != "v1":
-        assert control.days[0].fixed_codes == ("600006", "600007", "600008", "600000", "600001", "600002")
-        assert control.days[0].selected_codes == ("600006", "600001", "600002")
-        assert production.days[0].fixed_codes == ("600008", "600007", "600006", "600005", "600004", "600003")
-        assert production.days[0].selected_codes == ("600006", "600005", "600003")
+        assert control.days[0].fixed_codes == ("688006", "688007", "688008", "000000", "000001", "000002")
+        assert control.days[0].selected_codes == ("688006", "000001", "000002")
+        assert production.days[0].fixed_codes == ("688008", "688007", "688006", "300005", "300004", "300003")
+        assert production.days[0].selected_codes == ("688006", "300005", "300003")
     else:
         for result in (control, production):
-            assert result.days[0].fixed_codes == tuple(f"600{index:03d}" for index in range(6))
-            assert result.days[0].selected_codes == ("600001", "600002", "600003", "600005")
-            assert "600006" not in result.days[0].selected_codes
+            assert result.days[0].fixed_codes == tuple(_CODES[index] for index in range(6))
+            assert result.days[0].selected_codes == ("000001", "000002", "300003", "300005")
+            assert "688006" not in result.days[0].selected_codes
     ablation = next(result for result in report.results if result.variant.arm == "rule_only" and result.variant.target == target and result.variant.selection_mode == "fixed_score_top6")
-    assert ablation.days[0].fixed_codes == tuple(f"600{index:03d}" for index in range(6))
-    assert "600008" not in control.days[0].selected_codes and "600008" not in production.days[0].selected_codes
+    assert ablation.days[0].fixed_codes == tuple(_CODES[index] for index in range(6))
+    assert "688008" not in control.days[0].selected_codes and "688008" not in production.days[0].selected_codes
 
 
 @pytest.mark.parametrize("profile_id", ["v1", "v2", "v3", "v5"])
@@ -193,7 +200,7 @@ def test_every_production_profile_uses_half_up_local_action_threshold(profile_id
     for result in report.results:
         if result.variant.arm in {"production_control", "production_chain"}:
             assert len(result.days[0].fixed_codes) == 6
-            assert result.days[0].selected_codes == (("600000",) if selected else ())
+            assert result.days[0].selected_codes == (("000000",) if selected else ())
 
 
 @pytest.mark.parametrize("profile_id", ["v1", "v2", "v3", "v5"])
@@ -213,10 +220,10 @@ def test_tomorrow_production_requires_real_probability_but_not_positive_utility(
         for index, (row, p) in enumerate(zip(_rows("tomorrow", profile_id), probabilities, strict=True))
     )
     report = EvaluatePairedSelectionExperiment(_specification(profile_id=profile_id), rows)
-    first_two = ("600000", "600001") if profile_id == "v1" else ("600001", "600000")
+    first_two = ("000000", "000001") if profile_id == "v1" else ("000001", "000000")
     for result in report.results:
         if result.variant.arm in {"production_control", "production_chain"}:
-            assert result.days[0].fixed_codes == (*first_two, "600002", "600003", "600004", "600005")
+            assert result.days[0].fixed_codes == (*first_two, "000002", "300003", "300004", "300005")
             assert result.days[0].selected_codes == result.days[0].fixed_codes
         elif result.variant.arm == "rule_model_gate" and result.variant.selection_mode == "model_gate_then_fixed_top6":
             assert result.days[0].fixed_codes == ()
@@ -271,6 +278,7 @@ def test_d25_b_to_c_recovers_synthetic_coverage_and_seats_before_cost_stress(pro
         prediction = ProductionSelectionEvidence(
             True, probabilities[index], None if profile_id == "v1" else RoundScore(c_percentiles[index]),
             "c" * 64 if profile_id == "v3" else None,
+            float(signal[index]) if profile_id == "v3" else None,
         )
         rows.append(replace(row, capacity_sufficient=True, profile_production=prediction, control_production=prediction))
     specification = _specification("d25", profile_id=profile_id)
@@ -310,7 +318,7 @@ def test_v1_probability_swaps_do_not_break_local_ties_or_fill_missing_prediction
     )
     paired = EvaluatePairedSelectionExperiment(_specification(strategy, profile_id="v1"), rows).results[:2]
     for result in paired:
-        assert result.days[0].selected_codes == ("600000", "600001", "600003", "600004", "600005", "600006")
+        assert result.days[0].selected_codes == ("000000", "000001", "300003", "300004", "300005", "688006")
 
 
 @pytest.mark.parametrize("profile_id", ["v1", "v2", "v3", "v5"])
@@ -331,8 +339,8 @@ def test_d25_production_does_not_screen_on_returns_or_costs_across_research_exit
     report = EvaluatePairedSelectionExperiment(_specification("d25", profile_id=profile_id), rows)
     production = tuple(result for result in report.results if result.variant.arm in {"production_control", "production_chain"})
     assert len(production) == 8
-    assert all(result.days[0].fixed_codes == tuple(f"600{index:03d}" for index in range(6)) for result in production)
-    assert all(result.days[0].selected_codes == ("600000", "600002", "600003", "600004", "600005") for result in production)
+    assert all(result.days[0].fixed_codes == tuple(_CODES[index] for index in range(6)) for result in production)
+    assert all(result.days[0].selected_codes == ("000000", "000002", "300003", "300004", "300005") for result in production)
     assert len({result.days[0].six_slot_net_excess_returns for result in production}) > 1
 
 
@@ -370,8 +378,52 @@ def test_d25_rejects_probability_percentiles_in_reversed_order(profile_id: Scori
     first, *rest = _rows("d25", profile_id)
     wrong = replace(first.profile_production, ranking_score=0.0)
     first = replace(first, profile_production=wrong) if arm == "candidate" else replace(first, control_production=wrong)
-    with pytest.raises(ValueError, match="daily probability order"):
+    with pytest.raises(ValueError, match="full daily probability population"):
         EvaluatePairedSelectionExperiment(_specification("d25", profile_id=profile_id), (first, *rest))
+
+
+@pytest.mark.parametrize("profile_id", ("v2", "v3", "v5"))
+@pytest.mark.parametrize("arm", ("profile_production", "control_production"))
+def test_full_population_refuses_fabricated_ties_on_either_side(profile_id: ScoringProfileId, arm: str) -> None:
+    spec = _specification("d25", profile_id=profile_id)
+    rows = tuple(
+        replace(
+            row, capacity_sufficient=True, code=("600", "300", "688")[index % 3] + f"{index:03d}",
+            board=("main", "chinext", "star")[index % 3],
+            profile_production=_production("d25", profile_id, 50.0 + index, position=8 - index),
+            control_production=_production("d25", profile_id, 50.0 + index, position=8 - index),
+        )
+        for index, row in enumerate(_rows("d25", profile_id))
+    )
+    correct = EvaluatePairedSelectionExperiment(spec, rows)
+    for side in ("production_chain", "production_control"):
+        day = next(result.days[0] for result in correct.results
+                   if result.variant.arm == side and result.variant.target == "mean_t2_t5")
+        assert day.selected_codes == tuple(row.code for row in reversed(rows[3:]))
+        assert day.six_slot_net_excess_returns == pytest.approx((0.01, 0.007, 0.002))
+    flat = tuple(replace(row, **{arm: replace(row.profile_production, ranking_score=50.0)}) for row in rows)
+    with pytest.raises(ValueError, match="full daily"):
+        EvaluatePairedSelectionExperiment(spec, flat)
+    single = replace(rows[0].profile_production, ranking_score=50.0)
+    result = EvaluatePairedSelectionExperiment(
+        spec, (replace(rows[0], profile_production=single, control_production=single),),
+    )
+    assert result.results[0].days[0].fixed_codes == (rows[0].code,)
+
+
+def test_paired_selection_rejects_wrong_board_and_unexecutable_capacity() -> None:
+    rows = _rows()
+    with pytest.raises(ValueError, match="board"):
+        EvaluatePairedSelectionExperiment(_specification(), tuple(
+            replace(row, code=f"600{index:03d}") for index, row in enumerate(rows)
+        ))
+    unavailable = tuple(replace(row, execution_capacity=0.0, capacity_sufficient=False) for row in rows)
+    report = EvaluatePairedSelectionExperiment(_specification(), unavailable)
+    assert all(result.metrics.selected_rows == 0 for result in report.results)
+    with pytest.raises(ValueError, match="positive execution capacity"):
+        EvaluatePairedSelectionExperiment(
+            _specification(), tuple(replace(row, capacity_sufficient=True) for row in unavailable),
+        )
 
 
 def test_d25_v3_compares_event_ranking_to_preregistered_logistic_probability_ranking() -> None:
@@ -393,15 +445,15 @@ def test_d25_v3_compares_event_ranking_to_preregistered_logistic_probability_ran
     )
     report = EvaluatePairedSelectionExperiment(spec, rows)
     control, candidate = report.results[:2]
-    assert control.days[0].fixed_codes == tuple(f"600{index:03d}" for index in reversed(range(3, 9)))
-    assert candidate.days[0].fixed_codes == tuple(f"600{index:03d}" for index in range(6))
+    assert control.days[0].fixed_codes == tuple(_CODES[index] for index in reversed(range(3, 9)))
+    assert candidate.days[0].fixed_codes == tuple(_CODES[index] for index in range(6))
     with pytest.raises(ValueError, match="exclusive to the D25 V3 LambdaRank model"):
         EvaluatePairedSelectionExperiment(spec, _rows("d25", "v3"))
     ineligible = replace(rows[0].control_production, eligible=False)
     with pytest.raises(ValueError, match="same eligibility"):
         EvaluatePairedSelectionExperiment(spec, (replace(rows[0], control_production=ineligible), *rows[1:]))
     tied = replace(rows[0].control_production, target_probability=rows[1].control_production.target_probability)
-    with pytest.raises(ValueError, match="daily probability order"):
+    with pytest.raises(ValueError, match="full daily probability population"):
         EvaluatePairedSelectionExperiment(spec, (replace(rows[0], control_production=tied), *rows[1:]))
 
 
@@ -421,14 +473,14 @@ def test_tomorrow_ablation_arms_keep_their_original_ranking_semantics(profile_id
     report = EvaluatePairedSelectionExperiment(_specification("tomorrow", profile_id=profile_id), rows)
     for result in report.results:
         if result.variant.arm in {"rule_only", "rule_model_gate"}:
-            assert result.days[0].fixed_codes == tuple(f"600{index:03d}" for index in range(6))
+            assert result.days[0].fixed_codes == tuple(_CODES[index] for index in range(6))
         elif result.variant.arm == "profile_model_utility" or (
             result.variant.arm == "pooled_model_utility" and result.variant.pooled_model_family == "ridge"
         ):
-            assert result.days[0].fixed_codes == tuple(f"600{index:03d}" for index in range(8, 2, -1))
+            assert result.days[0].fixed_codes == tuple(_CODES[index] for index in range(8, 2, -1))
         elif result.variant.arm == "pooled_model_utility":
             assert result.variant.pooled_model_family == "lightgbm"
-            assert result.days[0].fixed_codes == tuple(f"600{index:03d}" for index in range(6))
+            assert result.days[0].fixed_codes == tuple(_CODES[index] for index in range(6))
 
 
 def test_tomorrow_experiment_runs_four_arms_two_pooled_families_and_two_selection_modes() -> None:
@@ -457,7 +509,7 @@ def test_tomorrow_experiment_runs_four_arms_two_pooled_families_and_two_selectio
     assert fixed.metrics.selected_rows == 5
     assert refilled.metrics.selected_rows == 5
     assert len(refilled.days[0].fixed_codes) == 6
-    assert "600006" not in refilled.days[0].selected_codes
+    assert "688006" not in refilled.days[0].selected_codes
     assert refilled.metrics.capacity_shortfall_rate == pytest.approx(1 / 9)
     assert report.production_authority is False
     assert report.terminal_holdout_opened is False
@@ -468,6 +520,7 @@ def test_board_limit_applies_before_fixing_seats_without_an_industry_limit() -> 
         replace(
             row,
             board="main" if index < 6 else "star",
+            code=("600" if index < 6 else "688") + f"{index:03d}",
             industry="same-industry",
             capacity_sufficient=True,
         )
@@ -485,7 +538,7 @@ def test_board_limit_applies_before_fixing_seats_without_an_industry_limit() -> 
         if result.variant.arm == "rule_only" and result.variant.selection_mode == "model_gate_then_fixed_top6"
     )
     assert fixed.metrics.selected_rows == 6
-    assert fixed.days[0].fixed_codes == ("600000", "600001", "600002", "600003", "600006", "600007")
+    assert fixed.days[0].fixed_codes == ("600000", "600001", "600002", "600003", "688006", "688007")
     assert refilled.metrics.selected_rows == 6
 
 
@@ -531,10 +584,10 @@ def test_model_gate_moves_before_fixed_seats_but_action_and_veto_never_refill() 
     rows[3] = replace(rows[3], action_eligible=False)
     report = EvaluatePairedSelectionExperiment(_specification(), tuple(rows))
     fixed, production = tuple(item for item in report.results if item.variant.arm == "rule_model_gate")
-    assert fixed.days[0].fixed_codes == tuple(f"600{index:03d}" for index in range(6))
-    assert production.days[0].fixed_codes == tuple(f"600{index:03d}" for index in range(1, 7))
-    assert production.days[0].selected_codes == ("600001", "600004", "600005", "600006")
-    assert "600007" not in production.days[0].selected_codes
+    assert fixed.days[0].fixed_codes == tuple(_CODES[index] for index in range(6))
+    assert production.days[0].fixed_codes == tuple(_CODES[index] for index in range(1, 7))
+    assert production.days[0].selected_codes == ("000001", "300004", "300005", "688006")
+    assert "688007" not in production.days[0].selected_codes
 
 
 def test_empty_day_and_selected_mean_keep_distinct_denominators_and_cost_once() -> None:
@@ -554,7 +607,7 @@ def test_complete_population_has_no_business_capacity_or_same_industry_cutoff() 
     prototype = replace(_rows()[0], capacity_sufficient=True)
     rows = tuple(
         replace(
-            prototype, code=f"{index:06d}", board=("main", "star")[index % 2],
+            prototype, code=("000" if index % 2 == 0 else "688") + f"{index:03d}", board=("main", "star")[index % 2],
             control_production=ProductionSelectionEvidence(True, 0.90 if index == 390 else 0.80, None),
         )
         for index in range(391)

@@ -96,7 +96,9 @@ def _strategy_status(view: FreezeView) -> dict[str, object]:
         "status": view.status,
         "trade_date": view.trade_date.isoformat() if view.trade_date is not None else None,
         "freeze_version": view.freeze_version,
-        "projection_version": view.projection_version if view.freeze_version is not None else None,
+        "projection_version": (
+            view.projection_version if view.freeze_version is not None or view.head_gap is not None else None
+        ),
         "data_age_seconds": view.data_age_seconds,
         "stage": view.stage,
         "score_status": view.score_status,

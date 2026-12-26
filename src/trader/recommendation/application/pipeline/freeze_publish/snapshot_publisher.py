@@ -195,11 +195,10 @@ class UnifiedFreezeIndex:
                 self._seals.pop(freeze.strategy, None)
                 self._formal.pop(freeze.strategy, None)
                 self._closed.pop(freeze.strategy, None)
-            projection_version = f"{freeze.version}+{initial_overlay.version}"
             return UnifiedFreezePublishResult(
                 True,
                 "accepted",
-                BuildFreezeCommitted(freeze, projection_version=projection_version),
+                BuildFreezeCommitted(freeze, initial_overlay_version=initial_overlay.version),
             )
 
     def publish_scored_pair(
@@ -562,7 +561,7 @@ def _scored_pair_events(
     overlays: tuple[FreezeOverlay, ...],
 ) -> tuple[FreezeCommitted, ...]:
     return tuple(
-        BuildFreezeCommitted(freeze, projection_version=f"{freeze.version}+{overlay.version}")
+        BuildFreezeCommitted(freeze, initial_overlay_version=overlay.version)
         for freeze, overlay in zip(freezes, overlays, strict=True)
     )
 

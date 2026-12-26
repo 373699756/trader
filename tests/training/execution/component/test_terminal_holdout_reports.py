@@ -7,9 +7,13 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers.training.research.registrations import CandidateRegistrationFixture
 from trader.training.application.cross_strategy_conclusion import CrossStrategyConclusionService
+from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
+from trader.training.domain.evaluation.selection_experiment import SELECTION_RESEARCH_IDENTITY, ProductionSelectionEvidence
 from trader.training.domain.evaluation.terminal_holdout import (
     EvaluateTerminalHoldout,
+    TerminalDecision,
     TerminalHoldoutEvaluation,
     TerminalHoldoutReport,
     TerminalHoldoutRow,
@@ -25,19 +29,29 @@ def _report() -> TerminalHoldoutReport:
     rows = tuple(
         TerminalHoldoutRow(
             trade_date=date(2025, 1, 1) + timedelta(days=day),
-            code=f"60{stock:04d}",
-            board=("main", "chinext", "star")[stock % 3],
+            code=("600", "300", "688")[(day + stock) % 20 % 3] + f"{(day + stock) % 20:03d}",
+            board=("main", "chinext", "star")[(day + stock) % 20 % 3],
             industry=f"industry-{stock % 10}",
             market_state=("up", "down", "sideways")[day % 3],
             volatility_state=("low", "high")[day % 2],
             liquidity_state=("high", "low")[day % 2],
-            ranking_score=(50.0 + stock) / 100.0 * 100.0, local_score=50.0 + stock,
-            target_probability=(50.0 + stock) / 100.0,
+            ranking_score=(100.0 - stock) / 100.0 * 100.0,
+            local_score=90.0,
+            target_probability=(100.0 - stock) / 100.0,
             entry_price=100.0,
-            exit_prices=(101.2,),
-            benchmark_returns=(0.0,),
-            selected=stock in {(day + offset) % 20 for offset in range(6)},
-            baseline_selected=stock in {(day + offset) % 20 for offset in range(6)},
+            exit_prices=(105.0 - 0.5 * stock,),
+            benchmark_returns=(0.0025,),
+            selected=stock < 6,
+            baseline_selected=6 <= stock < 12,
+            decision=TerminalDecision(
+                True,
+                True,
+                ProductionSelectionEvidence(True, (100 - (stock - 6) % 20) / 100, None),
+                False,
+                True,
+                True,
+                True,
+            ),
             severe_loss=False,
             baseline_severe_loss=False,
             mae_atr20=-0.3,
@@ -55,7 +69,9 @@ def _report() -> TerminalHoldoutReport:
         TerminalHoldoutEvaluation(
             strategy="tomorrow",
             profile_id="v2",
-            research_identity="score_tomorrow_historical_candidate",
+            research_identity=SELECTION_RESEARCH_IDENTITY,
+            registration=CandidateRegistrationFixture(),
+            action_threshold=78.0,
             parent_hash="a" * 64,
             candidate_hash="b" * 64,
             rows=rows,
@@ -74,6 +90,32 @@ def test_terminal_holdout_report_is_idempotent_and_detects_tampering(tmp_path: P
     (tmp_path / "report.json").write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(TerminalHoldoutReportConflictError):
         evidence.verify()
+
+
+def test_terminal_verification_rechecks_top_six_order_even_with_a_matching_hash(tmp_path: Path) -> None:
+    report = _report()
+    assert report.status == "historical_validated"
+    with pytest.raises(ValueError, match="registered control rankings"):
+        replace(report, research_identity="score_tomorrow_historical_candidate")
+    with pytest.raises(ValueError, match="same local score"):
+        replace(report, profile_id="v1")
+    evidence = TerminalHoldoutReportIndex(tmp_path, strategy="tomorrow")
+    assert evidence.write(report).metrics == report.metrics
+    path = tmp_path / "report.json"
+    original = path.read_text(encoding="utf-8")
+    for score, reason in (
+        (report.metrics.ndcg_at_6, "ndcg_at_6_not_improved"),
+        (None, "ndcg_at_6_comparison_missing"),
+        (1.01, "rates"),
+    ):
+        payload = json.loads(original)
+        del payload["content_hash"]
+        payload["metrics"]["baseline_ndcg_at_6"] = score
+        payload["content_hash"] = CanonicalResearchHash(payload)
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        with pytest.raises(TerminalHoldoutReportConflictError) as failure:
+            evidence.verify()
+        assert reason in str(failure.value.__cause__)
 
 
 def test_terminal_holdout_report_rejects_different_content(tmp_path: Path) -> None:

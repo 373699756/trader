@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
-from trader.download.domain.company_announcement_normalization import IsCompanyInvestigationClosure, NormalizeCompanyAnnouncementFacts
+from trader.download.domain.company_announcement_normalization import NormalizeCompanyAnnouncementFacts
 from trader.download.domain.company_descriptions import CompanyReviewDescription
 from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
 from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview, CompanyDocumentRiskRelevant
@@ -16,6 +16,7 @@ from trader.download.domain.company_facts import CompanyFacts
 from trader.download.domain.company_pledge import IsCompanyPledgeRevision, IsCompanyPledgeSummaryNotice
 from trader.download.domain.company_reduction_scope import IsCompanyJudicialReductionNotice
 from trader.download.domain.company_regulatory_warning import IsCompanyRegulatorWarningNotice
+from trader.download.domain.company_risk_closure import IsCompanyInvestigationClosure
 from trader.download.domain.company_unlock_notice import (
     ConfirmCompanyUnlockListing, IsCompanyUnlockListingNotice, IsCompanyUnlockListingRevision, IsCompanyUnlockScheduleNotice,
 )

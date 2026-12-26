@@ -8,6 +8,7 @@ from datetime import date
 from typing import Literal, Protocol
 
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
+from trader.training.domain.evaluation.research_registration import ValidateResearchBoard
 from trader.training.domain.evaluation.selection_experiment import (
     EvaluatePairedSelectionExperiment,
     InsufficientPairedSelectionExperimentReport,
@@ -25,10 +26,12 @@ class SelectionExperimentParentRowIdentity:
     trade_date: date
     code: str
     parent_row_hash: str
+    board: str
 
     def __post_init__(self) -> None:
         if len(self.code) != 6 or not self.code.isdigit() or _HASH.fullmatch(self.parent_row_hash) is None:
             raise ValueError("selection experiment parent row identity is invalid")
+        ValidateResearchBoard(self.code, self.board)
 
 
 @dataclass(frozen=True)
@@ -140,9 +143,9 @@ class PairedSelectionExperimentBuilder:
                     ("selection_experiment_evidence_unavailable",),
                 )
             expected = tuple(
-                (item.trade_date, item.code, item.parent_row_hash) for item in prerequisite.population_rows
+                (item.trade_date, item.code, item.board, item.parent_row_hash) for item in prerequisite.population_rows
             )
-            actual = tuple(sorted((item.trade_date, item.code, item.parent_row_hash) for item in rows))
+            actual = tuple(sorted((item.trade_date, item.code, item.board, item.parent_row_hash) for item in rows))
             if actual != expected:
                 raise ValueError("selection experiment evidence does not cover the exact parent rows")
             return EvaluatePairedSelectionExperiment(specification, rows)

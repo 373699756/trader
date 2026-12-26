@@ -41,7 +41,8 @@ def CompanyFieldProofRulesHash() -> bytes:
     digest.update(CanonicalDigest(COMPANY_FIELD_RULES).encode())
     for relative in (
         "domain/company_annual_income.py", "infra/company_sync_preparation.py",
-        "domain/company_announcement_normalization.py", "domain/company_announcement_numbers.py", "infra/company_announcement_preparation.py",
+        "domain/company_announcement_normalization.py", "domain/company_risk_closure.py",
+        "domain/company_announcement_numbers.py", "infra/company_announcement_preparation.py",
         "domain/company_unlock_notice.py", "domain/company_financial_admission.py",
         "domain/company_pledge.py", "infra/company_pledge.py", "infra/company_ratio_publication.py",
         "domain/company_ratio_evidence.py",

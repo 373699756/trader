@@ -47,7 +47,7 @@ from tests.helpers.recommendation.market.candidate_history_tail import (
 def test_qfq_projection_uses_actual_raw_volume_with_adjusted_prices() -> None:
     cell = BuildHistoryCell("600001", NOW.date())
     assert cell.qfq is not None and cell.unadjusted is not None
-    adjusted = replace(cell.qfq, close_price=5.0, volume=200_000.0)
+    adjusted = replace(cell.qfq, open_price=5.0, high_price=5.1, low_price=4.9, close_price=5.0, volume=200_000.0)
     published = ProjectHistoryCell(replace(cell, qfq=adjusted))
     bars = QfqBars(PublishedHistoryWindow("600001", (published,)))
     assert bars[0].close == 5.0

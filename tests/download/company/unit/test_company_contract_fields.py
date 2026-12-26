@@ -83,6 +83,9 @@ def test_signed_contract_compares_the_stated_year_and_precision_without_losing_s
     (_BODY + "本合同金额占公司2025年度营业收入的比例是20%。", 200_000_000, 20),
     (_BODY + "本合同金额占公司2025年度营业收入的百分之二十。", 200_000_000, 20),
     (_BODY + "本合同金额占公司2025年度营业收入的百分之二十至三十。", 200_000_000, None),
+    (_BODY + "本合同的金额为公司2025年度营业收入的20%。", 200_000_000, 20),
+    (_BODY.replace("合同金额", "原合同金额人民币3亿元。新合同金额"), 200_000_000, 20),
+    (_BODY + "原合同金额为公司2025年度营业收入的30%。", 200_000_000, 20),
     (_BODY + "其他业务占公司2025年度营业收入的30%。", 200_000_000, 20),
 ))
 def test_amount_and_ratio_boundaries_do_not_silently_choose_a_component_or_unrelated_ratio(text, amount, ratio):

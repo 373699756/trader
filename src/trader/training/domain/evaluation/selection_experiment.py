@@ -16,7 +16,6 @@ from trader.recommendation.domain.market.factors import RoundScore
 from trader.recommendation.domain.scoring.profile_identity import (
     D25ScoreScale,
     LEARNED_RANK_SCORE_SCALE,
-    MODEL_PREDICTION_RANK_SCORE_SCALE,
     MODEL_RANK_SCORE_SCALES,
     SCORING_PROFILE_IDS,
     TOMORROW_PROBABILITY_SCORE_SCALE,
@@ -27,7 +26,8 @@ from trader.training.domain.evaluation.research_registration import (
     CandidateResearchRegistration,
     IsSevereLoss,
     ResearchNotReadyError,
-    ValidateDailyProbabilityRanks,
+    ValidateDailyModelRanks,
+    ValidateResearchBoard,
 )
 from trader.training.domain.evaluation.baseline import PopulationSpearman
 from trader.training.domain.evaluation.constrained_oracle import (
@@ -114,6 +114,7 @@ class ProductionSelectionEvidence:
     target_probability: float | None
     ranking_score: float | None
     event_rank_model_hash: str | None = None
+    event_rank_raw: float | None = None
 
     def __post_init__(self) -> None:
         if type(self.eligible) is not bool:
@@ -162,7 +163,7 @@ class PairedSelectionRow:
         ):
             raise ValueError("paired selection row identity is invalid")
         if any(
-            not math.isfinite(value)
+            isinstance(value, bool) or not math.isfinite(value)
             for value in (self.rule_score, self.estimated_round_trip_cost, self.execution_capacity, self.mae_atr20)
         ):
             raise ValueError("paired selection row values must be finite")
@@ -170,8 +171,11 @@ class PairedSelectionRow:
             raise ValueError("paired selection cost, capacity or MAE is invalid")
         if not 0.0 <= self.rule_score <= 100.0:
             raise ValueError("paired selection rule score must be the risk-adjusted local score")
-        if type(self.local_hard_veto) is not bool:
-            raise ValueError("paired selection local hard veto must be explicit")
+        if any(type(flag) is not bool for flag in (
+            self.local_hard_veto, self.risk_eligible, self.action_eligible, self.capacity_sufficient,
+            self.point_in_time_parity, self.severe_loss,
+        )):
+            raise ValueError("paired selection gates must be explicit")
         targets = tuple(item.target for item in evidence)
         if len(set(targets)) != len(targets):
             raise ValueError("paired selection target evidence must be unique")
@@ -575,6 +579,9 @@ def _validate_rows(
     candidate_scale = registration.candidate_score_scale
     control_scale = registration.control_score_scale
     for row in rows:
+        ValidateResearchBoard(row.code, row.board)
+        if row.capacity_sufficient and row.execution_capacity == 0:
+            raise ValueError("paired selection sufficient capacity requires positive execution capacity")
         if row.severe_loss is not IsSevereLoss(specification.strategy, row.mae_atr20):
             raise ValueError("selection severe-loss label must match strategy MAE/ATR20 units")
         targets = tuple(item.target for item in row.target_evidence)
@@ -595,16 +602,18 @@ def _validate_rows(
             and candidate.eligible != control.eligible
         ):
             raise ValueError("D25 probability comparison must use the same eligibility")
-    if candidate_scale == MODEL_PREDICTION_RANK_SCORE_SCALE:
-        ValidateDailyProbabilityRanks(
-            (row.trade_date, row.profile_production.target_probability, row.profile_production.ranking_score)
-            for row in rows
-        )
-    if control_scale == MODEL_PREDICTION_RANK_SCORE_SCALE:
-        ValidateDailyProbabilityRanks(
-            (row.trade_date, row.control_production.target_probability, row.control_production.ranking_score)
-            for row in rows
-        )
+    for scale, candidate_side in ((candidate_scale, True), (control_scale, False)):
+        if scale in MODEL_RANK_SCORE_SCALES:
+            predictions = (
+                (row.trade_date, row.profile_production if candidate_side else row.control_production)
+                for row in rows
+            )
+            event_rank = scale == LEARNED_RANK_SCORE_SCALE
+            ValidateDailyModelRanks(
+                ((day, item.event_rank_raw if event_rank else item.target_probability, item.ranking_score)
+                 for day, item in predictions),
+                full_population=True, event_rank=event_rank,
+            )
 
 
 def ValidateProductionEvidence(
@@ -614,7 +623,7 @@ def ValidateProductionEvidence(
         expected_hash = event_model_hash if evidence.ranking_score is not None else None
         if evidence.event_rank_model_hash != expected_hash:
             raise ValueError("D25 V3 ranking must come from the registered event LambdaRank")
-    elif evidence.event_rank_model_hash is not None:
+    elif evidence.event_rank_model_hash is not None or evidence.event_rank_raw is not None:
         raise ValueError("event rank model identity is exclusive to the D25 V3 LambdaRank model")
     if strategy == "tomorrow":
         if evidence.ranking_score is not None:

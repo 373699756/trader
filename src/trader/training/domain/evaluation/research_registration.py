@@ -12,7 +12,9 @@ from itertools import groupby, pairwise
 from typing import Literal
 
 from trader.infra.serialization.canonical_codec import CanonicalDigest
+from trader.recommendation.domain.candidate.filters import BoardForCode
 from trader.recommendation.domain.market.factors import AverageRankPercentiles, RoundScore
+from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.scoring.profile_identity import (
     D25ScoreScale,
@@ -43,21 +45,30 @@ def IsSevereLoss(strategy: ResearchStrategy, mae_atr20: float) -> bool:
     return mae_atr20 <= (-1.5 if strategy == "tomorrow" else -2.5)
 
 
-def ValidateDailyProbabilityRanks(
-    observations: Iterable[tuple[date, float | None, float | None]], *, full_population: bool = False,
+def ValidateResearchBoard(code: str, board: str) -> None:
+    """Reject inconsistent dated inputs without relabelling the security."""
+    expected = BoardForCode(code)
+    if not code.isascii() or expected is Board.UNSUPPORTED or expected.value != board:
+        raise ValueError("research board conflicts with security code")
+
+
+def ValidateDailyModelRanks(
+    observations: Iterable[tuple[date, float | None, float | None]], *, full_population: bool, event_rank: bool = False,
 ) -> None:
     """Replay full-population ranks or check the ordering of a partial sample."""
     for _, daily in groupby(observations, key=lambda observation: observation[0]):
         pairs: list[tuple[float, float]] = []
-        for _, probability, score in daily:
-            if probability is None and score is None:
+        for _, value, score in daily:
+            if value is None and score is None:
                 continue
-            if probability is None or score is None:
-                raise ValueError("D25 probability and percentile must be paired")
-            pairs.append((probability, score))
+            if value is None or score is None or isinstance(value, bool) or not math.isfinite(value):
+                raise ValueError("D25 finite model output and percentile must be paired")
+            pairs.append((value, score))
         if full_population:
-            ranks = AverageRankPercentiles(tuple(probability for probability, _ in pairs), scale=100)
+            ranks = AverageRankPercentiles(tuple(value for value, _ in pairs), scale=100)
             if any(score != RoundScore(rank) for (_, score), rank in zip(pairs, ranks, strict=True)):
+                if event_rank:
+                    raise ValueError("D25 percentile conflicts with full daily LambdaRank population")
                 raise ValueError("D25 percentile conflicts with full daily probability population")
             continue
         pairs.sort()
@@ -291,5 +302,5 @@ __all__ = [
     "CandidateResearchRegistration", "ResearchComponentRole", "ResearchModelComponent", "ResearchModelFamily",
     "ResearchNotReadyError", "ResearchParameter",
     "ResearchStateDay", "ResearchStateRegistration", "ResearchStateRule", "ResearchStrategy",
-    "ValidateDailyProbabilityRanks", "ValidateResearchComponents",
+    "ValidateDailyModelRanks", "ValidateResearchBoard", "ValidateResearchComponents",
 ]

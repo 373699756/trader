@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 
 from tests.helpers.recommendation.market_data import (
     FEATURE_WEIGHT_POLICY,
@@ -36,6 +36,7 @@ from tests.helpers.recommendation.market_data import (
     time,
     timedelta,
 )
+from trader.recommendation.application.runtime.schedule import ShanghaiNow
 from trader.recommendation.application.runtime.source_lanes import SourceLaneScheduler
 
 import pytest
@@ -68,8 +69,28 @@ def test_physical_fetch_inflight_counts_only_the_fetcher_and_resets_on_every_exi
     assert gateway.health().sources["tencent_market"].physical_fetch_inflight_count == 0
 
 
-def test_gateway_falls_back_and_tracks_health() -> None:
-    quote = BuildMarketQuote()
+def test_gateway_skips_both_sources_before_open() -> None:
+    before_open = ShanghaiNow(NOW).replace(hour=9, minute=29)
+    primary = CountingMarketClient(())
+    backup = CountingMarketClient(())
+    gateway = MarketDataGateway(
+        primary,
+        backup,
+        StaticTencentClient(()),
+        minimum_market_rows=1,
+        circuit_breaker_failures=1,
+        circuit_breaker_seconds=60,
+        wall_clock=lambda: before_open,
+    )
+
+    assert tuple(gateway.fetch_market()) == ()
+    assert primary.calls == backup.calls == 0
+    assert gateway.canonical_snapshot() is None
+
+
+@pytest.mark.parametrize("observed_at", (ShanghaiNow(NOW).replace(hour=9, minute=30), ShanghaiNow(NOW)), ids=("09:30", "10:00"))
+def test_gateway_falls_back_and_tracks_health(observed_at: datetime) -> None:
+    quote = replace(BuildMarketQuote(), source_time=observed_at, received_time=observed_at)
     gateway = MarketDataGateway(
         FailingMarketClient(),
         StaticMarketClient((quote,)),
@@ -77,6 +98,7 @@ def test_gateway_falls_back_and_tracks_health() -> None:
         minimum_market_rows=1,
         circuit_breaker_failures=1,
         circuit_breaker_seconds=60,
+        wall_clock=lambda: observed_at,
     )
 
     fetched = tuple(gateway.fetch_market())
@@ -396,6 +418,7 @@ def test_gateway_marks_circuit_open_vendor_as_skipped_in_route_health() -> None:
         minimum_market_rows=1,
         circuit_breaker_failures=1,
         circuit_breaker_seconds=60,
+        wall_clock=lambda: NOW,
     )
     gateway._states["tencent_market"].open_until = gateway._monotonic() + 60.0
 
@@ -454,6 +477,7 @@ def test_gateway_coalesces_concurrent_full_market_requests_into_one_physical_cal
         circuit_breaker_seconds=60,
         worker_pool=pool,
         source_lanes=lanes,
+        wall_clock=lambda: NOW,
     )
     results: list[tuple[MarketQuote, ...]] = []
     threads = [threading.Thread(target=lambda: results.append(tuple(gateway.fetch_market()))) for _index in range(2)]
@@ -464,7 +488,7 @@ def test_gateway_coalesces_concurrent_full_market_requests_into_one_physical_cal
             thread.start()
         assert source.started.wait(1.0)
         with pytest.raises(MarketDataDeadlineExceededError):
-            gateway.fetch_market(deadline=datetime.now(timezone.utc) + timedelta(seconds=0.02))
+            gateway.fetch_market(deadline=NOW + timedelta(seconds=0.02))
     finally:
         source.release.set()
         for thread in threads:
@@ -499,6 +523,7 @@ def test_gateway_allows_one_recovery_probe_after_circuit_timeout() -> None:
         circuit_breaker_failures=1,
         circuit_breaker_seconds=60,
         monotonic=monotonic,
+        wall_clock=lambda: NOW,
         recovery_probes={"tencent_market": source.probe_market},
     )
 
@@ -525,6 +550,7 @@ def test_gateway_reports_recoverable_unavailability_when_all_sources_fail() -> N
         minimum_market_rows=1,
         circuit_breaker_failures=1,
         circuit_breaker_seconds=60,
+        wall_clock=lambda: NOW,
     )
 
     with pytest.raises(MarketDataUnavailableError, match=r"tencent_market: offline; sina: offline"):
@@ -554,6 +580,7 @@ def test_gateway_health_records_no_data_route_fallback() -> None:
         minimum_market_rows=1,
         circuit_breaker_failures=1,
         circuit_breaker_seconds=60,
+        wall_clock=lambda: NOW,
     )
 
     with pytest.raises(MarketDataUnavailableError, match=r"sina: only 0 market rows;.*tencent_market: offline"):

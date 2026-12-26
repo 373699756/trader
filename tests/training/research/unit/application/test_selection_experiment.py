@@ -101,7 +101,7 @@ def _ready_prerequisite(parent_row_hash: str = "1" * 64) -> SelectionExperimentP
         candidate_recall_hash="b" * 64,
         point_in_time_parity=True,
         terminal_holdout_opened=False,
-        population_rows=(SelectionExperimentParentRowIdentity(date(2026, 1, 5), "600001", parent_row_hash),),
+        population_rows=(SelectionExperimentParentRowIdentity(date(2026, 1, 5), "600001", parent_row_hash, "main"),),
         failure_reasons=(),
     )
 

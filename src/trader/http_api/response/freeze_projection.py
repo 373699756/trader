@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import datetime
 
@@ -15,7 +16,12 @@ from trader.recommendation.application.pipeline.freeze_publish.event_stream impo
     ResyncEventPayload,
     UnifiedPublishedEvent,
 )
-from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import FreezeItemView, FreezeView
+from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import (
+    CurrentProjectionVersion,
+    FreezeItemView,
+    FreezeView,
+    UnifiedFreezeQueries,
+)
 from trader.recommendation.domain.evidence.pipeline import (
     PipelineFacet,
     PipelineMetricRange,
@@ -412,12 +418,16 @@ def SerializeFreezeItem(item: FreezeItemView) -> dict[str, object]:
     }
 
 
-def SerializeEvent(event: UnifiedPublishedEvent) -> dict[str, object]:
+def SerializeEvent(
+    event: UnifiedPublishedEvent, *, event_queries: Callable[[str | None], UnifiedFreezeQueries] | None = None
+) -> dict[str, object]:
     payload = event.payload
     common: dict[str, object] = {}
     if isinstance(payload, FreezeBatchPayload):
         profiles = {
-            profile.profile: {freeze.strategy.value: _serialize_freeze_event(freeze) for freeze in profile.freezes}
+            profile.profile: {
+                freeze.strategy.value: _serialize_freeze_event(freeze, event_queries) for freeze in profile.freezes
+            }
             for profile in payload.profiles
         }
         common.update(
@@ -433,17 +443,7 @@ def SerializeEvent(event: UnifiedPublishedEvent) -> dict[str, object]:
         if head_gaps:
             common["round_head_gaps"] = head_gaps
     elif isinstance(payload, FreezeEventPayload):
-        common.update(
-            strategy=payload.strategy.value,
-            trade_date=payload.trade_date,
-            version=payload.version,
-            content_hash=payload.content_hash,
-            stage=payload.stage,
-            publication_id=payload.version,
-            scoring_profile=payload.profile,
-        )
-        if payload.replacement is not None:
-            common.update(_serialize_freeze_replacement(payload, payload.replacement))
+        return _serialize_freeze_event(payload, event_queries)
     elif isinstance(payload, OverlayEventPayload):
         common.update(
             strategy=payload.strategy.value,
@@ -471,7 +471,9 @@ def _serialize_head_gap(gap: ScoredHeadGap) -> dict[str, object]:
     }
 
 
-def _serialize_freeze_event(payload: FreezeEventPayload) -> dict[str, object]:
+def _serialize_freeze_event(
+    payload: FreezeEventPayload, event_queries: Callable[[str | None], UnifiedFreezeQueries] | None
+) -> dict[str, object]:
     serialized: dict[str, object] = {
 
         "strategy": payload.strategy.value,
@@ -483,7 +485,8 @@ def _serialize_freeze_event(payload: FreezeEventPayload) -> dict[str, object]:
         "scoring_profile": payload.profile,
     }
     if payload.replacement is not None:
-        serialized.update(_serialize_freeze_replacement(payload, payload.replacement))
+        queries = event_queries(payload.profile) if event_queries is not None else None
+        serialized.update(_serialize_freeze_replacement(payload, payload.replacement, queries))
     return serialized
 
 
@@ -542,25 +545,36 @@ def _serialize_overlay_quote(quote: FreezeQuote) -> dict[str, object]:
 def _serialize_freeze_replacement(
     payload: FreezeEventPayload,
     replacement: FreezeReplacementPatch,
+    queries: UnifiedFreezeQueries | None,
 ) -> dict[str, object]:
     diagnostics = replacement.selection_diagnostics
+    industries = queries.event_industries(replacement.items) if queries is not None else {}
+    projection_version = CurrentProjectionVersion(payload.version, replacement.initial_overlay_version, industries)
+    # The publisher checks every initial overlay quote against its seat's immutable anchor.
+    # A replay must never substitute quotes from a later overlay.
+    quote_status = "live" if replacement.initial_overlay_version is not None else "freeze_anchor"
+
+    def serialize_items(items: tuple[FreezeItem, ...]) -> list[dict[str, object]]:
+        return [
+            _serialize_freeze_patch_item(
+                item, rank=rank, classified_industry=industries.get(item.code), quote_status=quote_status
+            )
+            for rank, item in enumerate(items, start=1)
+        ]
+
     return {
         **_preview_fields(replacement.preview_context, replacement.observed_at),
         "snapshot_id": payload.version,
         "publication_id": payload.version,
-        "projection_version": replacement.projection_version,
+        "projection_version": projection_version,
         "publication_sequence": replacement.publication_sequence,
-        "etag": replacement.projection_version,
+        "etag": projection_version,
         "replace": True,
         "base_projection_version": "",
         "removed_codes": [],
         "removals": [],
-        "upserts": [
-            _serialize_freeze_patch_item(item, rank=rank) for rank, item in enumerate(replacement.items, start=1)
-        ],
-        "top_scores": [
-            _serialize_freeze_patch_item(item, rank=rank) for rank, item in enumerate(replacement.top_scores, start=1)
-        ],
+        "upserts": serialize_items(replacement.items),
+        "top_scores": serialize_items(replacement.top_scores),
         "view": "live",
         "current_trade_date": payload.trade_date,
         "phase": payload.stage,
@@ -605,7 +619,9 @@ def _serialize_freeze_replacement(
     }
 
 
-def _serialize_freeze_patch_item(item: FreezeItem, *, rank: int) -> dict[str, object]:
+def _serialize_freeze_patch_item(
+    item: FreezeItem, *, rank: int, classified_industry: str | None, quote_status: str
+) -> dict[str, object]:
     quote = item.quote
     components = dict(item.score_components)
     downside = item.downside
@@ -620,6 +636,7 @@ def _serialize_freeze_patch_item(item: FreezeItem, *, rank: int) -> dict[str, ob
         "name": item.name,
         "board": item.board.value,
         "industry": item.industry,
+        "classified_industry": classified_industry,
         "price": quote.price if quote is not None else None,
         "pct_change": quote.pct_change if quote is not None else None,
         "turnover_rate": quote.turnover_rate if quote is not None else None,
@@ -627,7 +644,7 @@ def _serialize_freeze_patch_item(item: FreezeItem, *, rank: int) -> dict[str, ob
         "market_cap": quote.market_cap if quote is not None else None,
         "source": quote.source if quote is not None else None,
         "source_time": _time(quote.source_time) if quote is not None else None,
-        "quote_status": "freeze_anchor" if quote is not None else "missing",
+        "quote_status": quote_status if quote is not None else "missing",
         "action": item.action.value,
         "action_reason": item.reason,
         "anchor_price": quote.price if quote is not None else None,

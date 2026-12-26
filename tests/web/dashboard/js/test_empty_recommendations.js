@@ -52,7 +52,15 @@ for (const [profile, scale] of [
     selection_diagnostics: { empty_reason: "no_scored_candidates" },
   };
   assert.equal(emptyRecommendationMessage(snapshot, 0, action), "本轮没有可评分候选");
-  assert.equal(frozenEmptyMessage({ ...snapshot, historical: true }), "所选日期没有评分榜单");
+  assert.equal(frozenEmptyMessage({ ...snapshot, historical: true, status: "not_ready" }), "所选日期没有评分榜单");
+  for (const historical of [false, true]) {
+    const frozen = { ...snapshot, historical, status: "ready", frozen: true, phase: "local", freeze_kind: "scheduled" };
+    const message = frozenEmptyMessage(frozen);
+    assert.match(message, /已正式冻结，没有股票入选。本轮没有可评分候选/);
+    assert.doesNotMatch(message, /没有评分榜单|未保存|收盘补算/);
+    assert.match(frozenEmptyMessage({ ...frozen, freeze_kind: "close_fallback" }), /收盘补算后已冻结/);
+    assert.match(frozenEmptyMessage({ ...frozen, selection_diagnostics: null }), /未提供可识别的空榜原因/);
+  }
 }
 
 for (const [strategy, scale, label] of [
@@ -71,6 +79,10 @@ for (const [strategy, scale, label] of [
         executable_threshold: 78,
       },
     };
+    const frozen = frozenEmptyMessage({ ...snapshot, historical: true, status: "ready", frozen: true });
+    assert.ok(frozen.includes(label));
+    assert.match(frozen, /本地评分未达到观察线/);
+    assert.doesNotMatch(frozen, /距离正式线|已达到正式线|低于观察门槛/);
     for (const quality of [action, null]) {
       const detail = emptyRecommendationMessage(snapshot, 0, quality);
       assert.ok(detail.includes(label));

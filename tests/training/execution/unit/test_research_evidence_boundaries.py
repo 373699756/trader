@@ -141,7 +141,7 @@ def test_bootstrap_closes_the_only_session_on_success_and_publication_failure(
     ["repo_output", "details_stdout", "archive_summary", "h1_overlap", "holdout_overlap", "bad_code", "nan_timeout"],
 )
 def test_cli_rejects_invalid_boundaries_before_evidence_io(tmp_path, monkeypatch, capsys, case):
-    monkeypatch.setattr(bootstrap, "ExecuteResearchEvidence", lambda _c: pytest.fail("must reject before I/O"))
+    monkeypatch.setattr(bootstrap, "ExecuteResearchEvidence", lambda _c, **_kw: pytest.fail("must reject before I/O"))
     command = "research-industry-audit"
     argv = ["--history-root", str(tmp_path / "input")]
     if case == "repo_output":
@@ -164,6 +164,83 @@ def test_cli_rejects_invalid_boundaries_before_evidence_io(tmp_path, monkeypatch
     assert payload["production_authority"] is False
     assert "private-input" not in json.dumps(payload)
     assert not (tmp_path / "input").exists()
+
+
+@pytest.mark.parametrize("command", [
+    "research-industry-audit", "research-data-qualification", "research-h1-capability", "research-terminal-holdout",
+])
+def test_research_summary_conflict_precedes_requests_and_one_time_opening(tmp_path, monkeypatch, capsys, command):
+    from trader.training.infra.research.selection_reports import PublishSelectionReport
+
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("summary conflict must be rejected before execution")
+
+    monkeypatch.setattr(bootstrap, "ExecuteResearchEvidence", unexpected)
+    inputs, artifacts = tmp_path / "inputs", tmp_path / "artifacts"
+    output = tmp_path / "sealed.json"
+    PublishSelectionReport(output, {"original": True})
+    original = output.read_bytes()
+    if command == "research-terminal-holdout":
+        options = ["--parent-artifact-dir", str(tmp_path / "parents"), "--evidence-dir", str(inputs),
+                   "--output-dir", str(artifacts)]
+    elif command == "research-h1-capability":
+        options = ["--h1-runtime-dir", str(inputs), "--artifact-dir", str(artifacts)]
+    else:
+        options = ["--history-root", str(inputs)]
+    for path in (output, inputs / "new.json"):
+        assert _cli(command, [*options, "--output", str(path)]) == 2
+        payload = json.loads(capsys.readouterr().out)
+        if path == output:
+            assert payload["error_code"] == "artifact_conflict"
+        assert not payload["production_authority"]
+        assert output.read_bytes() == original
+    assert not inputs.exists() and not artifacts.exists()
+
+
+def test_research_summary_reserves_name_before_execution_and_rejects_dangling_link(tmp_path, monkeypatch, capsys):
+    from trader.training.entrypoints import research_evidence_projection
+
+    output = tmp_path / "new" / "summary.json"
+    args = ["--history-root", str(tmp_path / "inputs"), "--output", str(output)]
+    calls = []
+
+    def execute(*_args, **_kwargs):
+        calls.append(1)
+        assert not output.exists() and len(calls) == 1
+        assert _cli("research-industry-audit", args) == 2
+        assert json.loads(capsys.readouterr().out)["error_code"] == "artifact_conflict"
+        return object()
+
+    monkeypatch.setattr(bootstrap, "ExecuteResearchEvidence", execute)
+    monkeypatch.setattr(research_evidence_projection, "ProjectEvidenceResult", lambda *_a, **_kw: ({"ok": True}, 1))
+    assert _cli("research-industry-audit", args) == 1
+    assert json.loads(output.read_bytes()) == {"ok": True}
+    link = tmp_path / "alias"
+    try:
+        link.symlink_to(tmp_path / "missing")
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    assert _cli("research-industry-audit", [*args[:-1], str(link)]) == 2
+    assert link.is_symlink() and not link.exists() and calls == [1]
+
+
+def test_failed_execution_leaves_summary_available_for_retry(tmp_path, monkeypatch, capsys):
+    from trader.training.entrypoints import research_evidence_projection
+
+    output = tmp_path / "reports" / "summary.json"
+    args = ["--history-root", str(tmp_path / "inputs"), "--output", str(output)]
+
+    def fail(*_args, **_kwargs):
+        raise ValueError("invalid input")
+
+    monkeypatch.setattr(bootstrap, "ExecuteResearchEvidence", fail)
+    assert _cli("research-industry-audit", args) == 2
+    assert not output.exists()
+    assert json.loads(capsys.readouterr().out)["error_code"] == "invalid_industry_evidence"
+    monkeypatch.setattr(bootstrap, "ExecuteResearchEvidence", lambda *_a, **_kw: object())
+    monkeypatch.setattr(research_evidence_projection, "ProjectEvidenceResult", lambda *_a, **_kw: ({"ok": True}, 0))
+    assert _cli("research-industry-audit", args) == 0
+    assert json.loads(output.read_bytes()) == {"ok": True}
 
 
 def test_report_write_failure_returns_bounded_stdout_without_retry(tmp_path, monkeypatch, capsys):

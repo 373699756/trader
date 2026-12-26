@@ -74,6 +74,21 @@ def test_script_seals_sanitized_insufficient_terminal_chain_outside_project(tmp_
     assert (output_dir / "h1_research_terminal.json").is_file()
 
 
+def test_capability_rejects_nested_artifact_link_before_publication(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(_Session, "get", lambda *_a, **_kw: pytest.fail("invalid output must prevent requests"))
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    (artifacts / "h1_research_terminal.json").symlink_to(tmp_path / "missing")
+    result = _run_capability(
+        ["--h1-runtime-dir", str(tmp_path / "archive"), "--artifact-dir", str(artifacts)],
+        session_factory=_Session, monkeypatch=monkeypatch,
+    )
+    assert result == 2
+    assert json.loads(capsys.readouterr().out)["error_code"] == "artifact_conflict"
+    assert not (artifacts / "h1_capability_audit.json").exists()
+    assert not (tmp_path / "missing").exists()
+
+
 def test_script_reports_partial_probe_failure_without_discarding_success(tmp_path, capsys, monkeypatch) -> None:
     result = _run_capability(
         [

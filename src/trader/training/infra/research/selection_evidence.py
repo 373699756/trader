@@ -163,12 +163,13 @@ def _prerequisite(raw: Mapping[str, object]) -> SelectionExperimentPrerequisite:
     parents: list[SelectionExperimentParentRowIdentity] = []
     for value in _list(raw, "population_rows"):
         item = _object(value)
-        RequireExactKeys(item, {"trade_date", "code", "parent_row_hash"}, "selection_parent")
+        RequireExactKeys(item, {"trade_date", "code", "board", "parent_row_hash"}, "selection_parent")
         parents.append(
             SelectionExperimentParentRowIdentity(
                 date.fromisoformat(Text(item, "trade_date")),
                 Text(item, "code"),
                 Text(item, "parent_row_hash"),
+                Text(item, "board"),
             )
         )
     return SelectionExperimentPrerequisite(
@@ -262,14 +263,17 @@ def _row(raw: Mapping[str, object], strategy: SelectionStrategy) -> PairedSelect
 
 
 def DecodeProductionEvidence(raw: Mapping[str, object]) -> ProductionSelectionEvidence:
+    has_event_rank = raw.get("event_rank_model_hash") is not None
     RequireExactKeys(raw, {
         "eligible", "target_probability", "ranking_score", "event_rank_model_hash",
+        *({"event_rank_raw"} if has_event_rank else set()),
     }, "production_selection")
     return ProductionSelectionEvidence(
         eligible=Boolean(raw, "eligible"),
         target_probability=_number_or_none(raw, "target_probability"),
         ranking_score=_number_or_none(raw, "ranking_score"),
         event_rank_model_hash=Text(raw, "event_rank_model_hash") if raw["event_rank_model_hash"] is not None else None,
+        event_rank_raw=Number(raw, "event_rank_raw") if has_event_rank else None,
     )
 
 

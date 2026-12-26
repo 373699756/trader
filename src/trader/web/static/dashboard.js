@@ -1217,13 +1217,13 @@
   }
 
   function reconcileRecommendationIdentity(statusPayload) {
-    if (state.date || state.releaseMismatch) return;
     const current = statusPayload.strategies?.[state.strategy];
-    if (!current) return;
+    if (state.date || state.releaseMismatch || !current) return;
     if (state.strategy !== "long" && state.inflight.has("current_batch")) return;
     const visible = state.payload;
     if (!visible || current.status !== visible.status || current.trade_date !== visible.trade_date
-      || (current.projection_version && current.projection_version !== visible.projection_version)) {
+      || ((current.projection_version || visible.head_availability)
+        && current.projection_version !== visible.projection_version)) {
       return loadRecommendations("status_identity");
     }
     if (visible.status === "not_ready" && ["open", "warming"].includes(
@@ -1446,7 +1446,7 @@
     return Object.freeze({
       currentHeadDecision: () => "apply",
       emptyRecommendationMessage: () => "当前没有达到正式推荐条件的股票",
-      frozenEmptyMessage: () => "正式冻结结果为空；观察池已关闭且未保存",
+      frozenEmptyMessage: () => "已正式冻结，没有股票入选",
       mergePatchItems: (items) => items || [],
       notReadyMessage: (payload) => payload && payload.strategy === "long"
         ? { message: "长期策略当前尚无可用数据", notice: "长期策略只展示当前研究快照", level: "idle" }

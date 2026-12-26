@@ -136,6 +136,21 @@ def test_published_month_query_seeks_dates_in_annual_file_and_preserves_revision
         assert before[0].point.qfq_close_price == 9.0 and after[0].point.qfq_close_price == 11.0
 
 
+@pytest.mark.parametrize("column", ("raw_open", "raw_close", "qfq_open", "qfq_close"))
+def test_trading_bar_outside_range_is_rejected_by_both_published_projections(tmp_path, column):
+    path = tmp_path / "prices_2026.sqlite3"
+    month = HistoryPricePartition(path, 2026, 9, sqlite_policy=SQLitePolicyFixture())
+    month.initialize()
+    day = date(2026, 9, 10)
+    month.save_revisions((_revision(day, 1, 10.0),))
+    with SQLiteSession(path) as connection:
+        connection.run(f"UPDATE daily_price_revision SET {column}=?", (8.0 if column.endswith("open") else 11.0,))
+    for read in (month.iter_published_cells, month.iter_training_rows):
+        with pytest.raises(HistoryPricePartitionError) as failure:
+            tuple(read(day, day, snapshot_sequence=1))
+        assert "OHLC" in str(failure.value.__cause__)
+
+
 @pytest.mark.parametrize("operation", ("proof", "cells"))
 def test_published_history_read_checks_budget_inside_sqlite(tmp_path: Path, operation: str) -> None:
     path = tmp_path / "prices_2026.sqlite3"

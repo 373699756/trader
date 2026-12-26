@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import queue
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 from flask import Response, stream_with_context
 
@@ -16,12 +16,14 @@ from trader.recommendation.application.pipeline.freeze_publish.event_stream impo
     UnifiedPublishedEvent,
     UnifiedSubscription,
 )
+from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
 
 
 def FreezeEventResponse(
     stream: UnifiedFreezeEventStream,
     subscription: UnifiedSubscription,
     *,
+    event_queries: Callable[[str | None], UnifiedFreezeQueries],
     heartbeat_seconds: float,
 ) -> Response:
     def generate() -> Iterator[str]:
@@ -29,20 +31,20 @@ def FreezeEventResponse(
         try:
             yield ": connected\n\n"
             if subscription.resync_reason is not None:
-                yield _encode(_resync(subscription.server_sequence_at_open, subscription.resync_reason))
+                yield _encode(_resync(subscription.server_sequence_at_open, subscription.resync_reason), event_queries)
             else:
                 for event in subscription.replay:
-                    yield _encode(event)
+                    yield _encode(event, event_queries)
             while True:
                 if not stream.is_subscribed(subscriber):
-                    yield _encode(_resync(stream.last_sequence(), "slow_subscriber"))
+                    yield _encode(_resync(stream.last_sequence(), "slow_subscriber"), event_queries)
                     return
                 try:
                     event = subscriber.get(timeout=max(1.0, heartbeat_seconds))
                 except queue.Empty:
                     yield ": heartbeat\n\n"
                     continue
-                yield _encode(event)
+                yield _encode(event, event_queries)
         finally:
             stream.unsubscribe(subscriber)
 
@@ -54,9 +56,9 @@ def FreezeEventResponse(
     return response
 
 
-def _encode(event: UnifiedPublishedEvent) -> str:
+def _encode(event: UnifiedPublishedEvent, event_queries: Callable[[str | None], UnifiedFreezeQueries]) -> str:
     payload = json.dumps(
-        SerializeEvent(event),
+        SerializeEvent(event, event_queries=event_queries),
         ensure_ascii=False,
         allow_nan=False,
         separators=(",", ":"),

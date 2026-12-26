@@ -12,19 +12,87 @@ import pytest
 from tests.helpers.download.qfq import DAYS, PublishWindows, QfqWindowFixture
 from tests.helpers.download.history.qfq_windows import PlainFeedback, QfqUpdater, SHANGHAI, Supplier
 from tests.helpers.download.history_fixtures import RunHistoryFixture
+from tests.helpers.download.history.baostock_gateway import BaoStockResult
 from tests.helpers.download.history.history_sync_progress import CompactProgressLog
 from tests.helpers.download.history.infra.history_sync import ProgressRecorder, BuildCodeDownload
 from tests.helpers.download.history.history_supplier_router import Baseline, Prices, BuildCurrentUniverse, BuildHistoryRouter, HistorySyncAfter
 from tests.helpers.download.history.tencent_history_supplier import ROW, TencentHttp
+from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockDailySpec
 from trader.download.domain.history_supplier_failure import HistorySupplierPendingError
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture as HistorySyncConfiguration
 from trader.download.domain.published_history import PublishedHistoryWindow
 from trader.download.entrypoints.history_sync_progress import StderrHistorySyncProgress
 from trader.download.infra import history_sync_io
+from trader.download.infra.baostock_gateway import BaoStockRowGateway
 from trader.download.infra.history_control_index import HistoryControlIndex
 from trader.download.infra.history_direct_prices import HistoryDirectPrices
 from trader.download.infra.history_download_index import HistoryDownloadIndex
 from trader.download.infra.history_snapshot_reader import HistorySnapshotReader
+from trader.training.infra.d25.labels import VerifiedD25Close
+
+
+@pytest.mark.parametrize("failure", ("inverted_qfq", "invalid_raw", "no_anchor", "suspended_anchor"))
+def test_baostock_invalid_prices_leave_retryable_gaps_then_mixed_repairs_keep_anchors(tmp_path, failure):
+    days = (date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10))
+
+    class Source(Baseline):
+        __version__ = "fixture"
+
+        def fetch_code(self, security, dates):
+            self.calls.append((security.code, dates))
+            return BaoStockRowGateway(self, python_version="fixture", dependency_versions=()).fetch_code_download(
+                BaoStockDailySpec(sessions=len(dates), source_cutoff=dates[-1]), security, BaoStockCalendar(dates),
+            )
+
+        def query_history_k_data_plus(self, code, fields, start_date, end_date, *, adjustflag, frequency):
+            rows = []
+            for day in days:
+                if not start_date <= day.isoformat() <= end_date:
+                    continue
+                suspended = day == days[0] or (len(self.calls) == 1 and failure == "suspended_anchor" and day == days[2])
+                high, low = ("10", "10") if suspended else ("11", "9")
+                volume, amount = ("0", "0") if suspended else ("10000", "100000")
+                flag = adjustflag
+                if len(self.calls) == 1:
+                    if day == days[1] and failure == "inverted_qfq" and adjustflag == "2":
+                        high = "8"
+                    if day == days[1] and failure == "invalid_raw" and adjustflag == "3":
+                        low = "11"
+                    if failure == "no_anchor" or failure == "suspended_anchor" and day != days[2]:
+                        flag = "3"
+                elif day != days[2]:
+                    flag = "3"
+                rows.append((day.isoformat(), code, "10", high, low, "10", "10", volume, amount,
+                             flag, "0", "0" if suspended else "1", "0", "0"))
+            return BaoStockResult(tuple(fields.split(",")), rows)
+
+    baseline = Source(days)
+    http = TencentHttp()
+    http.raw = []
+    http.adjusted = {"day": [[day.isoformat(), *ROW[1:9], "1", "0"] for day in days]}
+    config = HistorySyncConfiguration(
+        tmp_path, sessions=3, reread_sessions=2, minimum_free_bytes=0, reference_root=tmp_path.parent / "reference",
+    )
+
+    def sync():
+        router = BuildHistoryRouter(baseline, http.supplier(), BuildCurrentUniverse("600001"))
+        return RunHistoryFixture(config, router, clock=lambda: HistorySyncAfter(days[-1]))
+
+    control = HistoryControlIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture())
+    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
+    assert sync().unresolved_price_cells == 3
+    prior = control.load_state().published_snapshot
+    before = reader.read_published_code_window("600001", days, prior)
+    assert all(cell.status == "unknown_missing" for cell in before)
+    assert sync().unresolved_price_cells == 0
+    current = control.load_state().published_snapshot
+    after = reader.read_published_code_window("600001", days, current)
+    assert tuple(cell.status for cell in after) == ("supplier_marked_suspended", "complete", "complete")
+    assert tuple(cell.qfq.reconstructed_from for cell in after) == (days[0], days[2], None)
+    rows = tuple(reader.iter_training_rows(current, days, ("600001",), industry_snapshot=None))
+    assert tuple(map(VerifiedD25Close, rows)) == (None, None, 10)
+    assert sync().unresolved_price_cells == 0 and baseline.calls == [("600001", days)] * 2
+    assert reader.read_published_code_window("600001", days, prior) == before
 
 
 @pytest.mark.parametrize("conflict", (False, True))

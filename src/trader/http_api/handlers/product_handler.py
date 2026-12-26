@@ -30,6 +30,7 @@ def RegisterRoutes(app: Flask, services: WebServices | None) -> None:
 
 def _create_product_blueprint(services: WebServices | None) -> Blueprint:
     blueprint = Blueprint("product", __name__)
+    blueprint.before_request(partial(_invalid_profile_response, services))
     blueprint.add_url_rule("/api/freezes/history/watches/<viewer>", "history_watch",
                            partial(_history_watch, services), methods=["PUT", "DELETE"])
     blueprint.add_url_rule("/", "root", partial(_root, services))
@@ -146,9 +147,6 @@ def _current(services: WebServices | None, strategy_name: str) -> RouteResponse:
     strategy = _strategy(strategy_name)
     if strategy is None:
         return _error("invalid_strategy", "strategy must be tomorrow, d25 or long", 400)
-    invalid_profile = _invalid_profile_response(services)
-    if invalid_profile is not None:
-        return invalid_profile
     selected = _select_services(services, strategy=strategy)
     if selected is None:
         return _not_ready()
@@ -168,9 +166,6 @@ def _history(services: WebServices | None, strategy_name: str) -> RouteResponse:
     summary = request.args.getlist("include_summary")
     if summary and summary not in (["0"], ["1"]):
         return _error("invalid_include_summary", "include_summary must be 0 or 1 and supplied only once", 400)
-    invalid_profile = _invalid_profile_response(services)
-    if invalid_profile is not None:
-        return invalid_profile
     selected = _select_services(services, strategy=strategy)
     if selected is None:
         return _not_ready()
@@ -191,9 +186,6 @@ def _dates(services: WebServices | None, strategy_name: str) -> RouteResponse:
         selected_month = _strict_month(years[0], months[0])
         if selected_month is None:
             return _error("invalid_month", "year and month must use YYYY and 1–12", 400)
-    invalid_profile = _invalid_profile_response(services)
-    if invalid_profile is not None:
-        return invalid_profile
     selected = _select_services(services, strategy=strategy)
     if selected is None:
         return _not_ready()
@@ -221,9 +213,6 @@ def _dates(services: WebServices | None, strategy_name: str) -> RouteResponse:
 
 
 def _company_documents(services: WebServices | None, code: str) -> RouteResponse:
-    invalid_profile = _invalid_profile_response(services)
-    if invalid_profile is not None:
-        return invalid_profile
     selected = _select_services(services)
     if selected is None:
         return _not_ready()
@@ -252,9 +241,6 @@ def _company_documents(services: WebServices | None, code: str) -> RouteResponse
 
 
 def _status(services: WebServices | None) -> RouteResponse:
-    invalid_profile = _invalid_profile_response(services)
-    if invalid_profile is not None:
-        return invalid_profile
     selected = _select_services(services)
     if selected is None:
         return _not_ready()
@@ -276,9 +262,6 @@ def _status(services: WebServices | None) -> RouteResponse:
 
 
 def _events(services: WebServices | None) -> RouteResponse:
-    invalid_profile = _invalid_profile_response(services)
-    if invalid_profile is not None:
-        return invalid_profile
     selected = _select_services(services)
     if selected is None:
         return _not_ready()
@@ -297,9 +280,16 @@ def _events(services: WebServices | None) -> RouteResponse:
         subscription = lane.events.open_subscription(cursor)
     except UnifiedSubscriberLimitError:
         return _error("stream_capacity", "event stream connection limit reached", 503)
+
+    def event_queries(profile: str | None) -> UnifiedFreezeQueries:
+        if profile is not None and isinstance(services, ProfiledWebServices):
+            return services.profiles[profile].queries
+        return lane.queries
+
     return FreezeEventResponse(
         lane.events,
         subscription,
+        event_queries=event_queries,
         heartbeat_seconds=lane.config.heartbeat_seconds,
     )
 
@@ -353,12 +343,17 @@ def _configured_target(services: WebServices | None, profile: str, strategy: Str
 
 
 def _invalid_profile_response(services: WebServices | None) -> RouteResponse | None:
-    if not isinstance(services, ProfiledWebServices):
+    if request.endpoint == "product.root" or "profile" not in request.args:
         return None
-    profile = request.args.get("profile")
-    if profile is None or profile in services.profiles:
+    requested = request.args.getlist("profile")
+    if len(requested) != 1:
+        return _error("invalid_profile", "profile must be supplied only once", 400)
+    if services is None:
         return None
-    return _error("invalid_profile", f"profile must be one of {', '.join(services.profiles)}", 400)
+    profiles = tuple(services.profiles) if isinstance(services, ProfiledWebServices) else (services.profile_id,)
+    if requested[0] in profiles:
+        return None
+    return _error("invalid_profile", f"profile must be one of {', '.join(profiles)}", 400)
 
 
 def _strategy(raw: str) -> Strategy | None:

@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import date, timedelta
 
 import pytest
+from trader.recommendation.domain.market.factors import RoundScore
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 
 from tests.helpers.training.research.registrations import CandidateRegistrationFixture
@@ -93,6 +94,148 @@ def _production_evaluation() -> TerminalHoldoutEvaluation:
     )
 
 
+def test_higher_six_slot_return_cannot_offset_worse_order_of_the_top_six() -> None:
+    evaluation = _production_evaluation()
+    registration = evaluation.registration
+    assert registration is not None
+    control_model = replace(registration.control_components[0], model_hash="d" * 64, training_hash="e" * 64)
+    registration = replace(registration, control_components=(control_model,))
+    rows = []
+    for index, row in enumerate(evaluation.rows):
+        day, stock = divmod(index, 20)
+        rank = (stock - day) % 20
+        candidate_rank = 5 - rank if rank < 6 else rank if rank < 8 else 27 - rank
+        control_rank = 11 - rank if rank in (5, 6) else rank
+        probability = (100 - candidate_rank) / 100
+        assert row.decision is not None
+        control = replace(row.decision.control, target_probability=(100 - control_rank) / 100)
+        rows.append(replace(
+            row,
+            target_probability=probability,
+            ranking_score=100 * probability,
+            decision=replace(row.decision, control=control),
+            baseline_selected=control_rank < 6,
+        ))
+    report = EvaluateTerminalHoldout(replace(evaluation, rows=tuple(rows), registration=registration))
+    metrics = report.metrics
+    assert metrics.paired_net_increments == pytest.approx((1 / 60_000,) * 3)
+    assert metrics.rank_ic == pytest.approx(0.5172932330827068)
+    assert metrics.baseline_rank_ic == pytest.approx(0.9984962406015038)
+    assert metrics.ndcg_at_6 == pytest.approx(0.9993998255794891)
+    assert metrics.baseline_ndcg_at_6 == pytest.approx(0.9999468261493325)
+    assert metrics.top_bottom_quintile_spread == pytest.approx(0.0006)
+    assert metrics.baseline_top_bottom_quintile_spread == pytest.approx(0.05185)
+    assert report.status == "historical_rejected"
+    assert report.failure_reasons == ("ndcg_at_6_not_improved",)
+    with pytest.raises(ValueError, match="ndcg_at_6_not_improved"):
+        replace(report, status="historical_validated", failure_reasons=())
+
+    # Reorder just the six seats. The other two metrics still trail the control.
+    ordered_rows = tuple(
+        replace(row, ranking_score=original.ranking_score, target_probability=original.target_probability)
+        if row.selected else row
+        for row, original in zip(rows, evaluation.rows, strict=True)
+    )
+    validated = EvaluateTerminalHoldout(replace(evaluation, rows=ordered_rows, registration=registration))
+    improved = validated.metrics
+    assert validated.status == "historical_validated"
+    assert improved.ndcg_at_6 == pytest.approx(1.0)
+    assert improved.rank_ic is not None and metrics.baseline_rank_ic is not None
+    assert improved.rank_ic < metrics.baseline_rank_ic
+    assert improved.top_bottom_quintile_spread is not None and metrics.baseline_top_bottom_quintile_spread is not None
+    assert improved.top_bottom_quintile_spread < metrics.baseline_top_bottom_quintile_spread
+    with pytest.raises(ValueError, match="ndcg_at_6_not_improved"):
+        replace(validated, metrics=replace(improved, ndcg_at_6=metrics.baseline_ndcg_at_6))
+    with pytest.raises(ValueError, match="rank_ic_not_positive"):
+        replace(validated, metrics=replace(improved, rank_ic=0.0))
+    with pytest.raises(ValueError, match="quintile_spread_not_positive"):
+        replace(validated, metrics=replace(improved, top_bottom_quintile_spread=0.0))
+
+
+def test_one_missing_control_prediction_cannot_shrink_the_comparison_population() -> None:
+    evaluation = _production_evaluation()
+    rows = list(evaluation.rows)
+    last = rows[-1]
+    assert last.decision is not None and not last.baseline_selected
+    missing = replace(last.decision.control, target_probability=None, eligible=False)
+    rows[-1] = replace(last, decision=replace(last.decision, control=missing))
+    report = EvaluateTerminalHoldout(replace(evaluation, rows=tuple(rows)))
+    assert report.metrics.ndcg_at_6 == pytest.approx(1.0)
+    assert report.metrics.baseline_ndcg_at_6 is None
+    assert report.status == "historical_data_insufficient"
+    assert report.failure_reasons == ("ndcg_at_6_comparison_missing",)
+
+
+def test_top_six_uses_both_raw_probabilities_when_percentages_collide() -> None:
+    evaluation = _production_evaluation()
+    high, low = 0.3201026729146284, 0.32010267291462835
+    assert high > low and high * 100 == low * 100
+    rows = []
+    for row in evaluation.rows:
+        assert row.decision is not None
+        control = replace(row.decision.control, target_probability=high if row.baseline_selected else low)
+        rows.append(replace(
+            row,
+            target_probability=high if row.selected else low,
+            ranking_score=100 * low,
+            decision=replace(row.decision, control=control),
+        ))
+    report = EvaluateTerminalHoldout(replace(evaluation, rows=tuple(rows)))
+    assert report.metrics.ndcg_at_6 == pytest.approx(0.9997676483920124)
+    assert report.metrics.baseline_ndcg_at_6 == pytest.approx(0.9968077670810137)
+    assert report.metrics.rank_ic is report.metrics.baseline_rank_ic is None
+    assert report.status == "historical_rejected"
+    assert "ndcg_at_6_not_improved" not in report.failure_reasons
+    independent = EvaluateTerminalHoldout(replace(_rotating_evaluation(), rows=tuple(rows)))
+    assert independent.metrics.ndcg_at_6 == pytest.approx(0.946669, abs=0.000001)
+    assert independent.metrics.baseline_ndcg_at_6 is None
+
+
+def test_d25_v3_compares_both_event_rankings_even_with_constant_probabilities() -> None:
+    evaluation = _production_evaluation()
+    registration = CandidateRegistrationFixture("v3", strategy="d25")
+    event_hash = registration.candidate_components[0].model_hash
+    control_hash = "d" * 64
+    control_model = replace(registration.control_components[0], model_hash=control_hash, training_hash="e" * 64)
+    rows = []
+    for index, row in enumerate(evaluation.rows):
+        day, stock = divmod(index, 20)
+        rank = (stock - day) % 20
+        raw = 19.0 - rank
+        baseline_raw = 19.0 - (rank - 6) % 20
+        assert row.decision is not None
+        control = ProductionSelectionEvidence(
+            True,
+            0.5,
+            RoundScore(100 * baseline_raw / 19),
+            control_hash,
+            baseline_raw,
+        )
+        rows.append(replace(
+            row,
+            target_probability=0.5,
+            event_rank_model_hash=event_hash,
+            event_rank_raw=raw,
+            ranking_score=RoundScore(100 * raw / 19),
+            decision=replace(row.decision, control=control),
+            exit_prices=row.exit_prices * 4,
+            benchmark_returns=row.benchmark_returns * 4,
+        ))
+    report = EvaluateTerminalHoldout(replace(
+        evaluation,
+        strategy="d25",
+        profile_id="v3",
+        rows=tuple(rows),
+        registration=replace(registration, control_components=(control_model,)),
+        event_rank_model_hash=event_hash,
+    ))
+    assert report.status == "historical_validated"
+    assert report.metrics.ndcg_at_6 == pytest.approx(1.0)
+    assert report.metrics.baseline_ndcg_at_6 is not None and report.metrics.baseline_ndcg_at_6 < 1.0
+    assert report.metrics.rank_ic == pytest.approx(1.0)
+    assert report.metrics.baseline_rank_ic is not None and report.metrics.baseline_rank_ic < 0.0
+
+
 def test_positive_paired_increment_cannot_offset_negative_market_lower_bounds() -> None:
     report = EvaluateTerminalHoldout(_rotating_evaluation(volatile=True))
     assert report.metrics.mean_net_excess_returns[:2] == pytest.approx((0.00375, 0.00075))
@@ -118,10 +261,13 @@ def test_only_admission_costs_require_strictly_positive_lower_bounds() -> None:
     ):
         with pytest.raises(ValueError, match=reason):
             replace(report, metrics=replace(report.metrics, **changes))
-    for field in ("net_excess_lower_bounds", "bootstrap_lower_bounds"):
-        for bounds in ((None, 0.01, None), (0.01, None, None), (0.0, 0.01, None), (0.01, 0.0, None)):
+    for bounds in ((None, 0.01, None), (0.01, None, None), (0.0, 0.01, None), (0.01, 0.0, None)):
+        for metrics in (
+            replace(report.metrics, net_excess_lower_bounds=bounds),
+            replace(report.metrics, bootstrap_lower_bounds=bounds),
+        ):
             with pytest.raises(ValueError, match="lower bound"):
-                replace(report, metrics=replace(report.metrics, **{field: bounds}))
+                replace(report, metrics=metrics)
 
 
 def test_terminal_same_seats_use_one_price_path_and_no_paired_increment() -> None:
@@ -196,9 +342,10 @@ def test_production_decision_replays_both_sides_before_accepting_declared_member
         EvaluateTerminalHoldout(replace(evaluation, research_identity="score_tomorrow_historical_candidate"))
     for row in (
         replace(first, local_score=77.99), replace(first, capacity=0.0, baseline_capacity=0.0),
-        *(replace(first, decision=replace(first.decision, **{flag: False})) for flag in (
-            "candidate_eligible", "action_eligible", "risk_eligible", "capacity_sufficient",
-        )),
+        replace(first, decision=replace(first.decision, candidate_eligible=False)),
+        replace(first, decision=replace(first.decision, action_eligible=False)),
+        replace(first, decision=replace(first.decision, risk_eligible=False)),
+        replace(first, decision=replace(first.decision, capacity_sufficient=False)),
         replace(first, decision=replace(first.decision, local_hard_veto=True)),
         replace(first, selected=False),
     ):
@@ -223,21 +370,35 @@ def test_production_decision_replays_both_sides_before_accepting_declared_member
 
 
 @pytest.mark.parametrize("side", ["candidate", "control"])
-def test_d25_registered_population_cannot_collapse_distinct_probabilities_into_an_artificial_tie(side: str) -> None:
+@pytest.mark.parametrize("profile", ["v2", "v3"])
+def test_d25_registered_population_cannot_collapse_distinct_model_outputs_into_an_artificial_tie(
+    side: str, profile: ScoringProfileId,
+) -> None:
+    registration = CandidateRegistrationFixture(profile, strategy="d25")
+    event_hash = registration.candidate_components[0].model_hash if profile == "v3" else None
     rows = tuple(
         replace(
             row, local_score=90.0, selected=True, baseline_selected=True,
             exit_prices=(10_100.0,) * 4, benchmark_returns=(0.01,) * 4, ranking_score=100.0 * index,
+            event_rank_model_hash=event_hash,
+            event_rank_raw=float(index - 1) if event_hash else None,
+            target_probability=0.5 if event_hash else row.target_probability,
             decision=TerminalDecision(
-                True, True, ProductionSelectionEvidence(True, row.target_probability, 100.0 * index),
+                True, True, ProductionSelectionEvidence(
+                    True,
+                    0.5 if event_hash else row.target_probability,
+                    100.0 * index,
+                    event_hash,
+                    float(index - 1) if event_hash else None,
+                ),
                 False, True, True, True,
             ),
         )
         for index, row in enumerate(_rows(1)[:2])
     )
     evaluation = TerminalHoldoutEvaluation(
-        "d25", SELECTION_RESEARCH_IDENTITY, "a" * 64, "b" * 64, rows, profile_id="v2",
-        registration=CandidateRegistrationFixture("v2", strategy="d25"), action_threshold=76.0,
+        "d25", SELECTION_RESEARCH_IDENTITY, "a" * 64, "b" * 64, rows, profile_id=profile,
+        registration=registration, action_threshold=76.0, event_rank_model_hash=event_hash,
     )
     assert EvaluateTerminalHoldout(evaluation).status == "historical_data_insufficient"
     first, second = rows
@@ -247,7 +408,8 @@ def test_d25_registered_population_cannot_collapse_distinct_probabilities_into_a
         first = replace(first, decision=replace(first.decision, control=control))
     else:
         first = replace(first, ranking_score=100.0)
-    with pytest.raises(ValueError, match="full daily probability population"):
+    expected = "full daily LambdaRank population" if event_hash else "full daily probability population"
+    with pytest.raises(ValueError, match=expected):
         EvaluateTerminalHoldout(replace(evaluation, rows=(first, second)))
 
 
@@ -310,11 +472,20 @@ def test_rotating_six_same_board_seats_cannot_pass_by_pooled_board_share() -> No
     rows = []
     for index, row in enumerate(evaluation.rows):
         stock = index % 20
-        board, prefix = ("main", "60") if stock < 6 else ("chinext", "30") if stock < 12 else ("star", "68")
-        rows.append(replace(row, board=board, code=f"{prefix}{stock:04d}"))
+        board, prefix = ("main", "600") if stock < 6 else ("chinext", "300") if stock < 12 else ("star", "688")
+        rows.append(replace(row, board=board, code=f"{prefix}{stock:03d}"))
     assert sum(row.selected and row.board == "star" for row in rows) / 1200 == 0.4
     with pytest.raises(ValueError, match="candidate board"):
         EvaluateTerminalHoldout(replace(evaluation, rows=tuple(rows)))
+
+
+def test_registered_main_board_population_cannot_declare_three_boards() -> None:
+    evaluation = _production_evaluation()
+    rows = tuple(replace(row, code="600" + row.code[3:]) for row in evaluation.rows)
+    with pytest.raises(ValueError, match="board"):
+        ValidateTerminalRow("tomorrow", "v2", rows[1])
+    with pytest.raises(ValueError, match="board"):
+        EvaluateTerminalHoldout(replace(evaluation, rows=rows))
 
 
 @pytest.mark.parametrize(("identity", "limit"), [("score_tomorrow_historical_candidate", 3), (SELECTION_RESEARCH_IDENTITY, 4)])
@@ -327,11 +498,13 @@ def test_both_portfolios_respect_their_daily_board_and_industry_limits(identity:
         for slot, position in enumerate(positions):
             rows[position] = replace(
                 rows[position],
+                code=("600" if slot < limit else "688") + rows[position].code[3:],
                 board="main" if slot < limit else "star",
                 industry="bank" if slot < 2 or limit == 4 else f"industry-{slot}",
             )
         invalid = rows.copy()
-        invalid[positions[limit]] = replace(invalid[positions[limit]], board="main")
+        changed = invalid[positions[limit]]
+        invalid[positions[limit]] = replace(changed, board="main", code="600" + changed.code[3:])
         with pytest.raises(ValueError, match=f"{side} board"):
             EvaluateTerminalHoldout(replace(evaluation, rows=tuple(invalid)))
         if limit == 3:
@@ -344,19 +517,22 @@ def test_both_portfolios_respect_their_daily_board_and_industry_limits(identity:
 
 def test_only_independent_review_keeps_the_additional_pooled_board_gate() -> None:
     evaluation = _production_evaluation()
-    rows = tuple(
-        replace(
+
+    def main_board_seats(row: TerminalHoldoutRow) -> TerminalHoldoutRow:
+        assert row.decision is not None
+        return replace(
             row,
             selected=row.target_probability >= 0.98,
             baseline_selected=0.92 <= row.target_probability <= 0.94,
+            code="600" + row.code[3:] if row.selected or row.baseline_selected else row.code,
             board="main" if row.selected or row.baseline_selected else row.board,
             decision=replace(
                 row.decision, candidate_eligible=row.target_probability >= 0.98,
                 control=replace(row.decision.control, eligible=0.92 <= row.target_probability <= 0.94),
             ),
         )
-        for row in evaluation.rows
-    )
+
+    rows = tuple(main_board_seats(row) for row in evaluation.rows)
     independent = EvaluateTerminalHoldout(replace(_rotating_evaluation(), rows=rows))
     current = EvaluateTerminalHoldout(replace(evaluation, rows=rows, research_identity=SELECTION_RESEARCH_IDENTITY))
     assert current.metrics.maximum_board_fraction == independent.metrics.maximum_board_fraction == 1.0

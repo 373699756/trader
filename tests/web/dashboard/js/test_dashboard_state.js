@@ -3141,6 +3141,32 @@ async function verifyAtomicBatchCache() {
   assert.strictEqual(ui.payload.status, "not_ready", "a missing formal close replaces the intraday view");
   assert.strictEqual(ui.payload.snapshot_id, null);
   assert.strictEqual(dashboard.reconcileRecommendationIdentity(status(empty.profiles.v5.tomorrow)), undefined);
+
+  ui.runtimePhase = "morning_main";
+  for (const reason of ["scoring_output_unavailable", "model_scoring_deadline"]) {
+    const failed = structuredClone(empty);
+    const lane = failed.profiles.v5.tomorrow;
+    lane.projection_version = `+head-gap:${lane.trade_date}:${retained.failed_at}:${reason}`;
+    lane.head_availability = { ...retained, status: "unavailable", reason };
+    const { status: readiness, trade_date, projection_version } = lane;
+    const summary = status({ status: readiness, trade_date, projection_version });
+    sandbox.fetch = async () => complete(failed);
+    await dashboard.reconcileRecommendationIdentity(summary);
+    assert.strictEqual(ui.payload.head_availability.reason, reason, "a missed failure event must be recovered by status");
+    assert.strictEqual(dashboard.reconcileRecommendationIdentity(summary), undefined, "unchanged failure is already visible");
+  }
+  const draft = structuredClone(empty);
+  draft.profiles.v5.tomorrow.projection_version = "unpublished-draft";
+  draft.profiles.v5.tomorrow.draft = { items: [], top_scores: [] };
+  sandbox.fetch = async () => complete(draft);
+  await dashboard.reconcileRecommendationIdentity(status(empty.profiles.v5.tomorrow));
+  assert.strictEqual(ui.payload.head_availability, undefined, "the failed head was cleared before the first publication");
+  assert.strictEqual(ui.payload.projection_version, "unpublished-draft");
+  assert.strictEqual(dashboard.reconcileRecommendationIdentity(status(empty.profiles.v5.tomorrow)), undefined,
+    "the status projection intentionally omits an unpublished draft");
+  sandbox.fetch = async () => complete(httpBatch(13));
+  await dashboard.reconcileRecommendationIdentity(status(httpBatch(13).profiles.v5.tomorrow));
+  assert.strictEqual(ui.payload.snapshot_id, "v5-tomorrow-13");
 }
 
 async function verifyLongCurrentQuote() {

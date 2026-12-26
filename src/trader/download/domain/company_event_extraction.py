@@ -31,6 +31,9 @@ from trader.download.domain.company_events import (
 )
 from trader.download.domain.company_evidence import CompanyDocument
 from trader.download.domain.company_regulatory_warning import IsCompanyRegulatorWarningNotice, ReadCompanyRegulatorWarningDecision
+from trader.download.domain.company_risk_closure import (
+    CompanyRiskClosureTypes, ConfirmedCompanyRiskClosures, IsCompanyPositiveCancellation,
+)
 from trader.download.domain.company_field_results import CompanyFieldConclusion, CompanyFieldName, CompanyFieldUnit
 from trader.download.domain.company_field_source import BuildCompanyFieldEvidence
 from trader.download.domain.company_reduction_scope import CompanyQualifiedReduction, ExtractCompanyQualifiedReduction, IsCompanyJudicialReductionNotice, COMPANY_REDUCTION_NONPARTICIPANT_DECLARATION
@@ -163,14 +166,12 @@ def ExtractCompanyLinkCandidate(document: CompanyDocument, now: datetime, policy
     if verified is None:
         return None
     body = _subject_body(verified)
-    closures = tuple(kind for kind in _risk_closure(verified.title) if kind in _risk_closure(body))
-    if any(marker in body for marker in ("尚未", "未解除", "未终止", "未结案", "未完成")):
-        closures = ()
+    closures = ConfirmedCompanyRiskClosures(verified.title, body)
     if not _reduction_closure_is_unambiguous(verified):
         closures = tuple(kind for kind in closures if kind is not CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION)
     kind = _positive_type(verified.title)
     supersedes = tuple(sorted(set(re.findall(r"(?:本公告|本次公告)(?:的全部内容)?(?:更正并替代|完整替代|全部替代)(?:原)?公告(?:编号)?[：:（(]?([A-Za-z0-9_-]{4,80})", body))))
-    cancellation = any(x in verified.title for x in ("终止", "撤销", "取消"))
+    cancellation = IsCompanyPositiveCancellation(verified.title)
     positive = _positive_event(verified, kind, policy, None)[0] if kind is not None else None
     if not closures and positive is None and not supersedes:
         return None
@@ -201,10 +202,10 @@ def ExtractCompanyFieldEvidence(
     if issuer_codes and item.codes[0] not in issuer_codes:
         return ()
     verified, _ = _verify_document(document, observed_at)
-    if verified is None or any(marker in verified.title for marker in ("终止", "撤销", "取消")):
+    if verified is None or IsCompanyPositiveCancellation(verified.title):
         return ()
     if (verified.qualified_reduction is not None or CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION in _risk_categories(verified.title)
-        or CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION in _risk_closure(verified.title)):
+        or CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION in CompanyRiskClosureTypes(verified.title)):
         return _reduction_field_evidence(verified)
     kind = _positive_type(verified.title)
     if kind is CompanyPositiveType.OPERATING_CONTRACT:
@@ -478,7 +479,8 @@ def ExtractCompanyEvents(
         if verified is None:
             continue
         checked += 1
-        if (CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION in _risk_closure(verified.title)
+        closures = CompanyRiskClosureTypes(verified.title)
+        if (CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION in closures
             and _reduction_closure_is_confirmed(verified.body)):
             # Earlier parsers treated expiry notices as new plans. Only the
             # notice's own isolated derivation can be retired on exact replay.
@@ -493,12 +495,14 @@ def ExtractCompanyEvents(
                 and (sum(item.identity in other.evidence_ids for other in risks)
                      + sum(item.identity in other.evidence_ids for other in positives)) == 1
             )]
-        resolved = _resolve_risks(risks, verified, policy)
-        if _risk_closure(verified.title):
-            if not resolved:
+        if closures:
+            body = _subject_body(verified)
+            confirmed = ConfirmedCompanyRiskClosures(verified.title, body)
+            if CompanyRiskType.OFFICIAL_INVESTIGATION in closures and CompanyRiskType.OFFICIAL_INVESTIGATION not in confirmed:
+                reviews.append(_review(document, observed_at, "risk", "conclusion_unverified", "同案调查解除尚无正式生效依据"))
+            elif not _resolve_risks(risks, verified, policy, body, confirmed):
                 reviews.append(_review(document, observed_at, "risk", "resolution_unlinked", "解除公告未关联原事件"))
-            continue
-        reviews.extend(_confirm_risks(risks, verified, observed_at, policy))
+        reviews.extend(_confirm_risks(risks, verified, observed_at, policy, closures))
         positive_type = _positive_type(verified.title)
         if positive_type is not None:
             reason = _append_positive(positives, verified, positive_type, policy)
@@ -564,7 +568,8 @@ def _verify_document(
 
 
 def _confirm_risks(
-    risks: list[CompanyRiskEvent], verified: _VerifiedDocument, observed_at: datetime, policy: CompanyEventPolicy
+    risks: list[CompanyRiskEvent], verified: _VerifiedDocument, observed_at: datetime, policy: CompanyEventPolicy,
+    closures: tuple[CompanyRiskType, ...],
 ) -> list[CompanyReviewReason]:
     document = verified.document
     if IsCompanyJudicialReductionNotice(verified.title):
@@ -572,7 +577,11 @@ def _confirm_risks(
             return [_review(document, observed_at, "risk", "conclusion_unverified", "法院卖出裁定与唯一控股股东减持计划尚未核实")]
         _append_risk(risks, verified, CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION, policy)
         return []
-    categories = _risk_categories(verified.title)
+    # An ending plan is not a new plan. Other findings in the same decision
+    # still need independent confirmation against the issuer's original.
+    categories = tuple(kind for kind in _risk_categories(verified.title) if kind not in closures)
+    if closures and not categories:
+        return []
     if IsCompanyRegulatorWarningNotice(verified.title):
         case_id = ReadCompanyRegulatorWarningDecision(document)
         if case_id is None or verified.subject is not CompanySubject.ISSUER:
@@ -761,31 +770,6 @@ def _append_risk(
         risks.append(event)
 
 
-def _risk_closure(text: str) -> tuple[CompanyRiskType, ...]:
-    result: list[CompanyRiskType] = []
-    if (any(x in text for x in ("减持结果", "终止减持"))
-        or re.search(r"减持(?:股份)?(?:计划)?(?:已)?(?:实施)?(?:完成|完毕|期限(?:已)?届满)", text)
-        or "减持" in text and "期限已届满" in text):
-        result.append(CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION)
-    if any(x in text for x in ("撤销立案", "终止调查", "调查终结", "不予处罚决定")):
-        result.append(CompanyRiskType.OFFICIAL_INVESTIGATION)
-    if any(x in text for x in ("撤回终止上市", "终止强制退市", "撤销退市决定")):
-        result.append(CompanyRiskType.FORCED_DELISTING)
-    if "资金占用" in text and any(x in text for x in ("全部归还", "全部清偿", "解除")):
-        result.append(CompanyRiskType.FUND_OCCUPATION)
-    if "担保" in text and any(x in text for x in ("解除", "全部终止")):
-        result.append(CompanyRiskType.ILLEGAL_GUARANTEE)
-    if "撤销" in text and "处罚" in text:
-        result.extend(
-            (CompanyRiskType.ADMINISTRATIVE_PENALTY, CompanyRiskType.FINANCIAL_FRAUD, CompanyRiskType.MAJOR_ILLEGAL)
-        )
-    if "撤销" in text and "警示函" in text:
-        result.append(CompanyRiskType.REGULATORY_WARNING)
-    if "撤销" in text and "处分" in text:
-        result.append(CompanyRiskType.DISCIPLINARY_ACTION)
-    return tuple(result)
-
-
 def _reduction_closure_is_unambiguous(verified: _VerifiedDocument) -> bool:
     # Subject enums cannot distinguish several named holders in one notice.
     # Such a notice can be classified, but cannot clear a whole linked plan.
@@ -900,10 +884,11 @@ def _planned_reduction_intent(text: str) -> bool:
     )
 
 
-def _resolve_risks(risks: list[CompanyRiskEvent], verified: _VerifiedDocument, policy: CompanyEventPolicy) -> bool:
-    document, title, body = verified.document, verified.title, _subject_body(verified)
-    if any(marker in body for marker in ("尚未", "未解除", "未终止", "未结案", "未完成")):
-        return False
+def _resolve_risks(
+    risks: list[CompanyRiskEvent], verified: _VerifiedDocument, policy: CompanyEventPolicy,
+    body: str, confirmed: tuple[CompanyRiskType, ...],
+) -> bool:
+    document = verified.document
     case_ids = set(_CASE.findall(body))
     if len(case_ids) > 1:
         return False
@@ -912,7 +897,7 @@ def _resolve_risks(risks: list[CompanyRiskEvent], verified: _VerifiedDocument, p
     for index, event in enumerate(risks):
         if event.subject_type is not verified.subject:
             continue
-        if event.risk_type not in _risk_closure(title) or event.risk_type not in _risk_closure(body):
+        if event.risk_type not in confirmed:
             continue
         if (event.risk_type is CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION
             and not _reduction_closure_is_unambiguous(verified)):
@@ -1028,7 +1013,7 @@ def _append_positive(
             or previous.event_id != f"{item.identity}:{kind.value}"
             or not previous.first_disclosed_at == previous.last_disclosed_at == item.published_at)):
         return "implementation_or_measurement_unverified"
-    if any(x in title for x in ("终止", "撤销", "取消")):
+    if IsCompanyPositiveCancellation(title):
         if previous is None:
             return "cancellation_unlinked"
         positives[positives.index(previous)] = replace(

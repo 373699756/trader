@@ -350,6 +350,10 @@ def test_all_contract_source_fields_publish_and_second_publication_reuses_proofs
     (_CONTRACT.replace("2亿元", "2亿元至3亿元"), False),
     (_CONTRACT.replace("2亿元", "2亿元另加人民币100万元"), False),
     (_CONTRACT + "本合同金额占公司2025年度营业收入的30%。", True),
+    (_CONTRACT + "本合同金额为公司2025年度营业收入的30%。", True),
+    (_CONTRACT + "本合同金额相当于本公司2024年度营业收入的20%。", True),
+    (_CONTRACT.replace("合同金额", "解除的原合同金额") + "新合同金额尚未确定。", False),
+    (_CONTRACT.replace("合同金额", "上年度协议总金额") + "本次协议金额待定。", False),
     (_CONTRACT + "本合同金额占公司2025年度营业收入的比例是30%。", True),
     (_CONTRACT + "本合同金额占公司2025年度营业收入的百分之三十。", True),
 ))

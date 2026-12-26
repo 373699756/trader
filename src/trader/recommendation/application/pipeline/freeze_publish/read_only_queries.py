@@ -8,6 +8,7 @@ import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time
+from types import MappingProxyType
 from typing import Literal, Protocol
 
 from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
@@ -342,26 +343,32 @@ class UnifiedFreezeQueries:
             draft = _current_draft(self._drafts.snapshot(strategy), strategy, now)
             if draft is None:
                 return empty
-            classified_industries = self._classified_industries(draft, now)
+            classified_industries = self._classified_industries(VisibleScoredSeats(draft), now)
             draft_view = _observation_draft(draft, classified_industries)
-            return replace(empty, draft=draft_view, etag=_classified_etag(draft.version, classified_industries))
-        quotes = _valid_overlay_quotes(freeze, snapshot.overlay)
-        classified_industries = self._classified_industries(freeze, now)
+            return replace(
+                empty, draft=draft_view, etag=CurrentProjectionVersion(draft.version, None, classified_industries)
+            )
+        overlay = _matching_overlay(freeze, snapshot.overlay)
+        classified_industries = self._classified_industries(VisibleScoredSeats(freeze), now)
         view_input = _ScoredViewInput(
             "current",
-            quotes,
-            snapshot.overlay.version if quotes and snapshot.overlay is not None else None,
+            {quote.code: quote for quote in overlay.quotes} if overlay is not None else {},
+            overlay.version if overlay is not None else None,
             formal,
             classified_industries,
         )
         view = _scored_view(freeze, now, view_input)
         return _with_head_gap(view, gap) if gap is not None else view
 
-    def _classified_industries(self, freeze: ScoredFreeze, now: datetime) -> Mapping[str, str]:
+    def event_industries(self, items: tuple[FreezeItem, ...]) -> Mapping[str, str]:
+        """Resolve display labels for the event's own seats, including on replay."""
+        return MappingProxyType(self._classified_industries(items, self._clock.now()))
+
+    def _classified_industries(self, items: tuple[FreezeItem, ...], now: datetime) -> dict[str, str]:
         source = self._industry_classifications
         if source is None:
             return {}
-        codes = tuple(item.code for item in VisibleScoredSeats(freeze) if not item.industry.strip())
+        codes = tuple(item.code for item in items if not item.industry.strip())
         references = source.model_industries(codes) if codes else {}
         return {
             code: reference.display_name
@@ -629,7 +636,7 @@ def _scored_view(freeze: ScoredFreeze | HistoricalFreezeSnapshot, now: datetime,
         )
     else:
         coverage = ScoredFreezeCoverage(freeze)
-    etag = _classified_etag(_etag(freeze.version, view_input.overlay_version), view_input.classified_industries)
+    etag = CurrentProjectionVersion(freeze.version, view_input.overlay_version, view_input.classified_industries)
     if view == "history":
         quote_identity = [
             (code, quote.price, quote.pct_change, quote.amount, quote.turnover_rate, quote.market_cap,
@@ -815,15 +822,15 @@ def _long_item(item: LongProjectionItem) -> FreezeItemView:
     )
 
 
-def _valid_overlay_quotes(freeze: ScoredFreeze, overlay: FreezeOverlay | None) -> dict[str, FreezeQuote]:
+def _matching_overlay(freeze: ScoredFreeze, overlay: FreezeOverlay | None) -> FreezeOverlay | None:
     if (
         overlay is None
         or overlay.strategy is not freeze.strategy
         or overlay.trade_date != freeze.trade_date
         or overlay.parent_version != freeze.version
     ):
-        return {}
-    return {quote.code: quote for quote in overlay.quotes}
+        return None
+    return overlay
 
 
 def _empty_view(
@@ -857,13 +864,11 @@ def _empty_view(
     )
 
 
-def _etag(freeze_version: str, overlay_version: str | None) -> str:
-    if overlay_version is None:
-        return freeze_version
-    return f"{freeze_version}+{overlay_version}"
-
-
-def _classified_etag(base: str, classified_industries: Mapping[str, str]) -> str:
+def CurrentProjectionVersion(
+    freeze_version: str, overlay_version: str | None, classified_industries: Mapping[str, str]
+) -> str:
+    """A validated overlay belongs to its publication even when there are no seats."""
+    base = freeze_version if overlay_version is None else f"{freeze_version}+{overlay_version}"
     if not classified_industries:
         return base
     identity = tuple(sorted(classified_industries.items()))
@@ -873,6 +878,7 @@ def _classified_etag(base: str, classified_industries: Mapping[str, str]) -> str
 
 __all__ = [
     "CompanySourceErrorCode",
+    "CurrentProjectionVersion",
     "HistoryQuoteReaderPort",
     "FreezeQuerySources",
     "FreezeDraftView",

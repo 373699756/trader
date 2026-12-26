@@ -30,13 +30,11 @@ from tests.helpers.recommendation.market_data import (
     StaticTencentClient,
     BuildMarketQuote,
     BuildMarketService,
-    datetime,
     pytest,
     replace,
     threading,
     time,
     timedelta,
-    timezone,
 )
 
 
@@ -372,6 +370,11 @@ def test_full_market_source_lane_deadline_cancels_and_drains_source_io() -> None
     pool = BoundedExecutor(worker_count=5, queue_capacity=5, thread_name_prefix="source-data")
     lanes = SourceLaneScheduler(pool)
     eastmoney = BlockingMarketClient((replace(BuildMarketQuote(), source="eastmoney"),))
+    origin = time.monotonic()
+
+    def wall_clock():
+        return NOW + timedelta(seconds=time.monotonic() - origin)
+
     gateway = MarketDataGateway(
         eastmoney,
         StaticMarketClient((replace(BuildMarketQuote(), source="sina"),)),
@@ -382,15 +385,16 @@ def test_full_market_source_lane_deadline_cancels_and_drains_source_io() -> None
         circuit_breaker_seconds=60,
         worker_pool=pool,
         source_lanes=lanes,
+        wall_clock=wall_clock,
     )
     pool.start()
-    observed_at = datetime.now(timezone.utc)
-    deadline = observed_at + timedelta(seconds=0.01)
     release_timer = threading.Timer(0.6, eastmoney.release.set)
     release_timer.start()
 
     started = time.monotonic()
     try:
+        observed_at = wall_clock()
+        deadline = observed_at + timedelta(seconds=0.01)
         with pytest.raises(MarketDataDeadlineExceededError, match="deadline"):
             gateway.fetch_market(observed_at=observed_at, deadline=deadline)
         elapsed = time.monotonic() - started

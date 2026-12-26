@@ -20,8 +20,9 @@ from trader.recommendation.application.pipeline.freeze_publish.read_only_queries
 )
 from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex, UnifiedProfilePair
 from trader.recommendation.domain.evidence.document_reference import CompanyDocumentReference
+from trader.recommendation.domain.market.models import ModelIndustryReference
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
-from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, SelectionDiagnostics
+from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, FreezeOverlay, SelectionDiagnostics
 from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes
 from trader.recommendation.infra.persistence.historical_freeze_codec import HistoricalRecordFromBytes
 from trader.recommendation.domain.publication.models import RecommendationAction, ScoredHeadGap, Strategy
@@ -207,6 +208,16 @@ def test_current_and_sse_report_head_failures_without_replacing_the_previous_res
     unavailable = client.get("/api/freezes/current").get_json()["profiles"]["v3"]["d25"]
     assert unavailable["head_availability"]["status"] == "unavailable"
     assert unavailable["freeze_version"] is None and unavailable["items"] == []
+    summaries = client.get("/api/status").get_json()["strategies"]
+    assert summaries["tomorrow"]["projection_version"] == retained["projection_version"]
+    assert summaries["d25"]["projection_version"] == unavailable["projection_version"]
+    assert unavailable["projection_version"]
+
+    changed_gap = replace(gaps[1], reason="model_scoring_deadline")
+    assert index.publish_scored_batch((UnifiedProfilePair("v3", index, (), (), (), (changed_gap,)),)).accepted
+    changed_summary = client.get("/api/status").get_json()["strategies"]["d25"]
+    assert changed_summary["projection_version"] != unavailable["projection_version"]
+    assert changed_summary["projection_version"] == client.get("/api/freezes/d25/current").get_json()["projection_version"]
 
     response = client.get("/api/events?cursor=0", buffered=False)
     try:
@@ -217,6 +228,98 @@ def test_current_and_sse_report_head_failures_without_replacing_the_previous_res
         assert [gap["strategy"] for gap in batch["round_head_gaps"]["v3"]] == ["tomorrow", "d25"]
     finally:
         response.close()
+
+
+def test_event_industry_matches_current_for_each_profile_even_when_replaying_an_earlier_publication():
+    source = BuildWebFreeze()
+    blank = replace(source, items=(replace(source.items[0], industry=""),))
+    reference = ModelIndustryReference(
+        "capco:D44电力、热力生产和供应业", "中国上市公司协会上市公司行业分类标准", NOW.date(), "cninfo", "industry:1"
+    )
+
+    class Classifications:
+        def model_industries(self, codes):
+            assert codes == ("600000",)
+            return {"600000": reference}
+
+    index, stream = UnifiedFreezeIndex(), UnifiedFreezeEventStream()
+    assert index.publish(blank, expected_version=None).accepted
+    lanes = {}
+    for profile, classifications in (("v2", None), ("v3", Classifications())):
+        queries = UnifiedFreezeQueries(
+            index,
+            UnifiedFreezeDraftIndex(),
+            WebFreezeRecords(),
+            WebContractClock(),
+            FreezeQuerySources(industry_classifications=classifications),
+        )
+        lanes[profile] = UnifiedWebServices(queries, stream, lambda: {}, profile_id=profile)
+    client = CreateApp(services=ProfiledWebServices(lanes, default_profile="v2")).test_client()
+    current = client.get("/api/freezes/current").get_json()["profiles"]
+    event = BuildFreezeCommitted(blank)
+    stream.publish_batch(1, tuple((profile, (event,)) for profile in lanes))
+    stream.publish_committed(event, profile="v3")
+    assert index.publish(replace(source, sequence=2), expected_version=blank.version).accepted
+
+    with client.get("/api/events?profile=v2&cursor=0", buffered=False) as response:
+        events = iter(response.response)
+        next(events)
+        batch = json.loads(next(events).decode().split("data: ", 1)[1])["profiles"]
+        single = json.loads(next(events).decode().split("data: ", 1)[1])
+    assert single == batch["v3"]["tomorrow"]
+    for profile, expected in (("v2", None), ("v3", reference.display_name)):
+        patch = batch[profile]["tomorrow"]
+        view = current[profile]["tomorrow"]
+        assert patch["projection_version"] == patch["etag"] == view["projection_version"]
+        assert patch["publication_id"] == view["freeze_version"] == blank.version
+        for row in (patch["upserts"][0], patch["top_scores"][0], view["items"][0]):
+            assert row["industry"] == ""
+            assert row["classified_industry"] == expected
+        assert patch["upserts"][0]["quote_status"] == view["items"][0]["quote"]["status"] == "freeze_anchor"
+
+
+@pytest.mark.parametrize("batch", (False, True))
+@pytest.mark.parametrize("seats", (0, 1))
+def test_sse_replays_initial_overlay_without_borrowing_later_quotes(batch, seats):
+    index, stream = UnifiedFreezeIndex(), UnifiedFreezeEventStream()
+    source = BuildWebFreeze()
+    freeze = replace(source, items=source.items[:seats])
+    overlay = FreezeOverlay(
+        freeze.strategy, freeze.trade_date, freeze.version, NOW, tuple(item.quote for item in freeze.items), sequence=1
+    )
+    if batch:
+        pair = UnifiedProfilePair("v2", index, (freeze,), (overlay,), (None,))
+        published = index.publish_scored_batch((pair,))
+        assert published.accepted
+        stream.publish_batch(1, published.events)
+    else:
+        result = index.publish_scored(freeze, overlay, expected_version=None)
+        assert result.accepted
+        stream.publish_committed(result.event, profile="v2")
+    queries = UnifiedFreezeQueries(index, UnifiedFreezeDraftIndex(), WebFreezeRecords(), WebContractClock())
+    client = CreateApp(services=UnifiedWebServices(queries, stream, lambda: {})).test_client()
+    view = client.get("/api/freezes/current").get_json()["profiles"]["v2"]["tomorrow"]
+    summary = client.get("/api/status").get_json()["strategies"]["tomorrow"]
+    if seats:
+        corrected = replace(overlay, sequence=2, quotes=(replace(overlay.quotes[0], price=10.50),))
+        assert index.publish_overlay(corrected, expected_version=overlay.version).accepted
+        latest = client.get("/api/freezes/tomorrow/current").get_json()
+        assert latest["items"][0]["quote"]["price"] == 10.50
+        assert latest["projection_version"] != view["projection_version"]
+    with client.get("/api/events?cursor=0", buffered=False) as response:
+        events = iter(response.response)
+        next(events)
+        event = json.loads(next(events).decode().split("data: ", 1)[1])
+    patch = event["profiles"]["v2"]["tomorrow"] if batch else event
+    assert patch["projection_version"] == view["projection_version"] == summary["projection_version"]
+    assert patch["projection_version"] == f"{freeze.version}+{overlay.version}"
+    assert patch["top_scores"] == patch["upserts"]
+    assert len(patch["upserts"]) == len(view["items"]) == seats
+    if seats:
+        row, quote = patch["upserts"][0], view["items"][0]["quote"]
+        assert row["price"] == quote["price"] == 10.25
+        assert row["source_time"] == quote["source_time"]
+        assert row["quote_status"] == quote["status"] == "live"
 
 
 def test_current_and_events_keep_equal_tomorrow_thresholds_in_independent_profiles():
@@ -571,6 +674,32 @@ def test_profiled_web_selects_v2_or_v3_while_long_remains_owned_by_v2() -> None:
     assert 'name="trader-long-scoring-profile" content="v2"' in page
 
 
+@pytest.mark.parametrize("profiles", [("v2", "v3"), ("v3", "v2"), ("v2", "v2"), ("v2", "x")])
+def test_duplicate_profile_is_rejected_before_query_or_subscription(profiles, monkeypatch):
+    _, queries, stream = BuildWebApp()
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("ambiguous profile reached a read or subscription")
+
+    for method in ("current", "current_batch", "history", "dates", "company_documents"):
+        monkeypatch.setattr(UnifiedFreezeQueries, method, unexpected)
+    monkeypatch.setattr(stream, "open_subscription", unexpected)
+    lanes = {profile: UnifiedWebServices(queries, stream, unexpected, profile_id=profile) for profile in ("v2", "v3")}
+    for services in (lanes["v2"], ProfiledWebServices(lanes, default_profile="v3")):
+        client = CreateApp(services=services).test_client()
+        for route in (
+            "status", "freezes/current", "freezes/tomorrow/current", "freezes/long/current",
+            "freezes/tomorrow/history?date=2026-08-08", "freezes/d25/dates", "company/600000/documents?evidence_id=x",
+            "events",
+        ):
+            separator = "&" if "?" in route else "?"
+            response = client.get(f"/api/{route}{separator}profile={profiles[0]}&profile={profiles[1]}")
+            assert response.status_code == 400
+            assert response.get_json()["error"]["code"] == "invalid_profile"
+        assert client.head("/api/events", query_string={"profile": profiles}).status_code == 400
+        assert stream.status().subscriber_count == 0
+
+
 @pytest.mark.parametrize("production_authority", (True, False), ids=("production", "legacy_shadow"))
 def test_v1_lane_keeps_rank_scale_and_execution_identity_in_get_and_sse(production_authority: bool) -> None:
     _, existing_queries, existing_stream = BuildWebApp()
@@ -813,7 +942,7 @@ def test_event_cursor_bounds_resync_and_release_subscription(via_header: bool, r
 def test_sse_head_and_unstarted_response_release_subscriber_capacity() -> None:
     from trader.http_api.freeze_sse import FreezeEventResponse
 
-    app, _, stream = BuildWebApp()
+    app, queries, stream = BuildWebApp()
     client = app.test_client()
     for _ in range(40):
         response = client.head("/api/events")
@@ -822,7 +951,7 @@ def test_sse_head_and_unstarted_response_release_subscriber_capacity() -> None:
         assert stream.status().subscriber_count == 0
     with app.test_request_context("/api/events"):
         subscription = stream.open_subscription(None)
-        response = FreezeEventResponse(stream, subscription, heartbeat_seconds=1)
+        response = FreezeEventResponse(stream, subscription, event_queries=lambda _: queries, heartbeat_seconds=1)
         assert stream.status().subscriber_count == 1
         response.close()
         response.close()

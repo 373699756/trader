@@ -31,7 +31,8 @@ from trader.recommendation.domain.scoring.profile_identity import (
 from trader.training.domain.evaluation.research_registration import (
     CandidateResearchRegistration,
     IsSevereLoss,
-    ValidateDailyProbabilityRanks,
+    ValidateDailyModelRanks,
+    ValidateResearchBoard,
 )
 from trader.training.domain.evaluation.paired_statistics import (
     PairedMovingBlockStatistics,
@@ -119,6 +120,7 @@ class TerminalHoldoutRow:
     local_score: float = field(kw_only=True)
     target_probability: float = field(kw_only=True)
     event_rank_model_hash: str | None = field(default=None, kw_only=True)
+    event_rank_raw: float | None = field(default=None, kw_only=True)
     decision: TerminalDecision | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
@@ -187,6 +189,9 @@ class TerminalHoldoutRow:
 
 
 def ValidateTerminalRow(strategy: TerminalStrategy, profile_id: ScoringProfileId, row: TerminalHoldoutRow) -> None:
+    ValidateResearchBoard(row.code, row.board)
+    if row.decision is not None and row.decision.capacity_sufficient and row.capacity == 0:
+        raise ValueError("terminal candidate selection requires positive capacity when marked sufficient")
     if row.severe_loss is not IsSevereLoss(strategy, row.mae_atr20):
         raise ValueError("terminal candidate severe-loss label conflicts with strategy MAE/ATR20")
     if row.baseline_severe_loss is not IsSevereLoss(strategy, row.baseline_mae_atr20):
@@ -197,7 +202,7 @@ def ValidateTerminalRow(strategy: TerminalStrategy, profile_id: ScoringProfileId
     if scale == LEARNED_RANK_SCORE_SCALE:
         if row.event_rank_model_hash is None or _SHA256.fullmatch(row.event_rank_model_hash) is None:
             raise ValueError("terminal D25 V3 event ranking identity missing")
-    elif row.event_rank_model_hash is not None:
+    elif row.event_rank_model_hash is not None or row.event_rank_raw is not None:
         raise ValueError("terminal event rank identity is exclusive to D25 V3")
     if scale == TOMORROW_PROBABILITY_SCORE_SCALE:
         if row.ranking_score != 100.0 * row.target_probability:
@@ -225,8 +230,11 @@ class TerminalHoldoutMetrics:
     turnover: float
     baseline_turnover: float
     rank_ic: float | None
+    baseline_rank_ic: float | None
     ndcg_at_6: float | None
+    baseline_ndcg_at_6: float | None
     top_bottom_quintile_spread: float | None
+    baseline_top_bottom_quintile_spread: float | None
     win_rate: float
     baseline_win_rate: float
     maximum_drawdowns: tuple[float, float, float]
@@ -281,8 +289,11 @@ class TerminalHoldoutMetrics:
                 self.severe_loss_rate,
                 self.baseline_severe_loss_rate,
                 self.rank_ic,
+                self.baseline_rank_ic,
                 self.ndcg_at_6,
+                self.baseline_ndcg_at_6,
                 self.top_bottom_quintile_spread,
+                self.baseline_top_bottom_quintile_spread,
                 self.mean_mae_atr20,
                 self.baseline_mean_mae_atr20,
                 self.exit_untradable_rate,
@@ -292,10 +303,13 @@ class TerminalHoldoutMetrics:
         )
         if any(not math.isfinite(value) for value in all_values):
             raise ValueError("terminal holdout metrics must be finite")
+        if any(value is not None and not -1.0 <= value <= 1.0 for value in (self.rank_ic, self.baseline_rank_ic)):
+            raise ValueError("terminal holdout rank correlation must be in [-1, 1]")
         rates = (
             self.severe_loss_rate,
             self.baseline_severe_loss_rate,
             self.ndcg_at_6,
+            self.baseline_ndcg_at_6,
             self.win_rate,
             self.baseline_win_rate,
             self.exit_untradable_rate,
@@ -352,6 +366,7 @@ class TerminalHoldoutReport:
         if self.status == "historical_validated" and _lower_bound_failures(self.metrics):
             raise ValueError("validated terminal holdout requires positive net and paired lower bounds")
         _validate_report_settlement(self.strategy, self.metrics, self.terminal_trade_dates)
+        _validate_report_rankings(self.research_identity, self.profile_id, self.metrics)
         if self.status == "historical_validated":
             failures = _gate_failures(self.metrics, self.strategy, _portfolio_policy(self.strategy, self.research_identity))
             if failures:
@@ -363,6 +378,22 @@ class TerminalHoldoutReport:
         object.__setattr__(self, "failure_reasons", reasons)
         object.__setattr__(self, "terminal_trade_dates", tuple(self.terminal_trade_dates))
         object.__setattr__(self, "content_hash", _canonical_hash(self))
+
+
+def _validate_report_rankings(
+    identity: str, profile: ScoringProfileId | None, metrics: TerminalHoldoutMetrics,
+) -> None:
+    for candidate, baseline in (
+        (metrics.rank_ic, metrics.baseline_rank_ic),
+        (metrics.ndcg_at_6, metrics.baseline_ndcg_at_6),
+        (metrics.top_bottom_quintile_spread, metrics.baseline_top_bottom_quintile_spread),
+    ):
+        if baseline is None:
+            continue
+        if identity != SELECTION_RESEARCH_IDENTITY:
+            raise ValueError("independent terminal review has no registered control rankings")
+        if profile == "v1" and candidate != baseline:
+            raise ValueError("terminal V1 rankings must use the same local score on both sides")
 
 
 def _validate_report_settlement(
@@ -430,6 +461,7 @@ class TerminalHoldoutParentState:
     date_split: PointInTimeDateSplit | None = None
     profile_id: ScoringProfileId | None = None
     registration: CandidateResearchRegistration | None = None
+    board_membership_hash: str | None = None
 
     @property
     def ready(self) -> bool:
@@ -474,12 +506,16 @@ def EvaluateTerminalHoldout(evaluation: TerminalHoldoutEvaluation) -> TerminalHo
         ValidateTerminalRow(evaluation.strategy, evaluation.profile_id, row)
         if row.event_rank_model_hash != evaluation.event_rank_model_hash:
             raise ValueError("terminal D25 V3 ranking differs from registered event LambdaRank")
-    if evaluation.strategy == "d25" and D25ScoreScale(evaluation.profile_id) == MODEL_PREDICTION_RANK_SCORE_SCALE:
-        ValidateDailyProbabilityRanks(
-            ((row.trade_date, row.target_probability, row.ranking_score) for row in ordered),
-            full_population=evaluation.research_identity == SELECTION_RESEARCH_IDENTITY,
+    full_population = evaluation.research_identity == SELECTION_RESEARCH_IDENTITY
+    scale = D25ScoreScale(evaluation.profile_id) if evaluation.strategy == "d25" else None
+    if scale == MODEL_PREDICTION_RANK_SCORE_SCALE or (full_population and scale == LEARNED_RANK_SCORE_SCALE):
+        event_rank = scale == LEARNED_RANK_SCORE_SCALE
+        ValidateDailyModelRanks(
+            ((row.trade_date, row.event_rank_raw if event_rank else row.target_probability, row.ranking_score)
+             for row in ordered),
+            full_population=full_population, event_rank=event_rank,
         )
-    if evaluation.research_identity == SELECTION_RESEARCH_IDENTITY:
+    if full_population:
         _validate_production_decisions(ordered, evaluation)
     elif evaluation.registration is not None:
         raise ValueError("registered terminal evaluation must use the production research identity")
@@ -495,11 +531,11 @@ def EvaluateTerminalHoldout(evaluation: TerminalHoldoutEvaluation) -> TerminalHo
         ordered,
         strategy=evaluation.strategy,
         policy=policy,
+        control_scale=evaluation.registration.control_score_scale if evaluation.registration is not None else None,
         bootstrap_block_days=evaluation.bootstrap_block_days or (10 if evaluation.strategy == "d25" else 5),
     )
     failures = _gate_failures(metrics, evaluation.strategy, policy)
-    insufficient_state = "state_sample_below_40" in failures
-    if insufficient_state:
+    if "state_sample_below_40" in failures or failures == ("ndcg_at_6_comparison_missing",):
         result_status: TerminalStatus = "historical_data_insufficient"
     else:
         result_status = "historical_validated" if not failures else "historical_rejected"
@@ -539,14 +575,20 @@ def _closed_report(
 
 
 @dataclass
+class _RankAccumulator:
+    rank_ics: list[float] = field(default_factory=list)
+    spreads: list[float] = field(default_factory=list)
+    ndcgs: list[float] = field(default_factory=list)
+
+
+@dataclass
 class _TerminalMetricAccumulator:
     candidate_daily: list[tuple[float, float, float]] = field(default_factory=list)
     baseline_daily: list[tuple[float, float, float]] = field(default_factory=list)
     candidate_sets: list[frozenset[str]] = field(default_factory=list)
     baseline_sets: list[frozenset[str]] = field(default_factory=list)
-    rank_ics: list[float] = field(default_factory=list)
-    spreads: list[float] = field(default_factory=list)
-    ndcgs: list[float] = field(default_factory=list)
+    candidate_ranks: _RankAccumulator = field(default_factory=_RankAccumulator)
+    baseline_ranks: _RankAccumulator = field(default_factory=_RankAccumulator)
     positive_by_code: dict[str, float] = field(default_factory=lambda: defaultdict(float))
     severe_values: list[float] = field(default_factory=list)
     baseline_severe_values: list[float] = field(default_factory=list)
@@ -606,7 +648,7 @@ def _validate_production_decisions(
             candidate = ProductionSelectionEvidence(
                 decision.candidate_eligible, row.target_probability,
                 row.ranking_score if registration.candidate_score_scale in MODEL_RANK_SCORE_SCALES else None,
-                row.event_rank_model_hash,
+                row.event_rank_model_hash, row.event_rank_raw,
             )
             candidate_score = ProductionRankingValue(candidate, registration.candidate_score_scale, row.local_score)
             control_score = ProductionRankingValue(control, registration.control_score_scale, row.local_score)
@@ -621,11 +663,13 @@ def _validate_production_decisions(
             mean = sum((row.price_returns[index] for row in members), Decimal(0)) / len(members)
             if not math.isclose(float(mean), declared, rel_tol=0.0, abs_tol=1e-12):
                 raise ValueError("terminal benchmark conflicts with equal-weight population")
-        if registration.control_score_scale == MODEL_PREDICTION_RANK_SCORE_SCALE:
-            ValidateDailyProbabilityRanks(
-                ((row.trade_date, row.decision.control.target_probability, row.decision.control.ranking_score)
-                 for row in day if row.decision is not None),
-                full_population=True,
+        if registration.control_score_scale in MODEL_RANK_SCORE_SCALES:
+            event_rank = registration.control_score_scale == LEARNED_RANK_SCORE_SCALE
+            predictions = ((row.trade_date, row.decision.control) for row in day if row.decision is not None)
+            ValidateDailyModelRanks(
+                ((trade_date, item.event_rank_raw if event_rank else item.target_probability, item.ranking_score)
+                 for trade_date, item in predictions),
+                full_population=True, event_rank=event_rank,
             )
         for side, ranked in (("candidate", candidates), ("baseline", controls)):
             reported = tuple(row for row in day if (row.selected if side == "candidate" else row.baseline_selected))
@@ -664,6 +708,7 @@ def _accumulate_terminal_day(
     accumulator: _TerminalMetricAccumulator,
     day_rows: tuple[TerminalHoldoutRow, ...],
     policy: ConstrainedOraclePolicy,
+    control_scale: str | None,
 ) -> None:
     if any(row.benchmark_returns != day_rows[0].benchmark_returns for row in day_rows):
         raise ValueError("terminal daily benchmark must be identical across the population")
@@ -677,7 +722,13 @@ def _accumulate_terminal_day(
     accumulator.candidate_daily.append(_six_slot_returns(tuple(row.net_excess_returns for row in selected)))
     accumulator.baseline_daily.append(_six_slot_returns(tuple(row.net_excess_returns for row in baseline)))
     _accumulate_terminal_risk(accumulator, selected, baseline)
-    _accumulate_terminal_rank(accumulator, day_rows)
+    use_probability = control_scale == TOMORROW_PROBABILITY_SCORE_SCALE
+    predictions = tuple((row.target_probability if use_probability else row.ranking_score, row) for row in day_rows)
+    _accumulate_terminal_rank(accumulator.candidate_ranks, predictions, use_probability=use_probability)
+    if control_scale is not None:
+        _accumulate_terminal_rank(
+            accumulator.baseline_ranks, _control_rankings(day_rows, control_scale), use_probability=use_probability,
+        )
     _accumulate_terminal_states(accumulator, day_rows)
     _accumulate_terminal_horizon(accumulator, day_rows, selected, baseline)
 
@@ -701,19 +752,46 @@ def _accumulate_terminal_risk(
     accumulator.baseline_capacities.append(math.fsum(row.baseline_capacity for row in baseline))
 
 
+def _control_rankings(
+    day_rows: tuple[TerminalHoldoutRow, ...], control_scale: str,
+) -> tuple[tuple[float, TerminalHoldoutRow], ...]:
+    # Measure the entire same-day population before eligibility, seat and action filters on both sides.
+    predictions = []
+    for row in day_rows:
+        if row.decision is None or row.decision.control.target_probability is None:
+            return ()
+        if control_scale == TOMORROW_PROBABILITY_SCORE_SCALE:
+            score = row.decision.control.target_probability
+        elif control_scale == WEIGHTED_EVIDENCE_SCORE_SCALE:
+            score = row.local_score
+        else:
+            if row.decision.control.ranking_score is None:
+                return ()
+            score = row.decision.control.ranking_score
+        predictions.append((score, row))
+    return tuple(predictions)
+
+
 def _accumulate_terminal_rank(
-    accumulator: _TerminalMetricAccumulator,
-    day_rows: tuple[TerminalHoldoutRow, ...],
+    accumulator: _RankAccumulator,
+    predictions: tuple[tuple[float, TerminalHoldoutRow], ...],
+    *,
+    use_probability: bool,
 ) -> None:
-    pairs = tuple((row.ranking_score, row.net_excess_returns[0]) for row in day_rows)
-    value = PopulationSpearman(pairs)
-    ndcg = _ndcg_at_6(day_rows)
+    if not predictions:
+        return
+    ordered = tuple(row for _, row in sorted(predictions, key=lambda item: (-item[0], item[1].code)))
+    ndcg = _ndcg_at_6(ordered)
     if ndcg is not None:
         accumulator.ndcgs.append(ndcg)
+    # Only the registered Tomorrow top six use the raw probability to break percentage collisions.
+    if use_probability:
+        predictions = tuple((100.0 * score, row) for score, row in predictions)
+        ordered = tuple(row for _, row in sorted(predictions, key=lambda item: (-item[0], item[1].code)))
+    value = PopulationSpearman(tuple((score, row.net_excess_returns[0]) for score, row in predictions))
     if value is None:
         return
     accumulator.rank_ics.append(value)
-    ordered = sorted(day_rows, key=lambda row: (-row.ranking_score, row.code))
     split = max(1, len(ordered) // 5)
     accumulator.spreads.append(
         _mean(tuple(row.net_excess_returns[0] for row in ordered[:split]))
@@ -776,7 +854,11 @@ def _horizon_means(values: list[tuple[float, ...]]) -> tuple[float, ...]:
 
 
 def _metrics(
-    rows: tuple[TerminalHoldoutRow, ...], *, strategy: TerminalStrategy, policy: ConstrainedOraclePolicy,
+    rows: tuple[TerminalHoldoutRow, ...],
+    *,
+    strategy: TerminalStrategy,
+    policy: ConstrainedOraclePolicy,
+    control_scale: str | None,
     bootstrap_block_days: int,
 ) -> TerminalHoldoutMetrics:
     grouped: dict[date, list[TerminalHoldoutRow]] = defaultdict(list)
@@ -784,7 +866,14 @@ def _metrics(
         grouped[row.trade_date].append(row)
     accumulator = _TerminalMetricAccumulator()
     for day in sorted(grouped):
-        _accumulate_terminal_day(accumulator, tuple(grouped[day]), policy)
+        _accumulate_terminal_day(accumulator, tuple(grouped[day]), policy, control_scale)
+
+    def ranking_mean(values: list[float]) -> float | None:
+        # A partial series would compare different dates or omit a missing prediction.
+        if not values or (control_scale is not None and len(values) != len(grouped)):
+            return None
+        return _mean(tuple(values))
+
     paired: tuple[float, float, float] = tuple(
         _mean(
             tuple(
@@ -825,9 +914,12 @@ def _metrics(
         ),
         turnover=_turnover(accumulator.candidate_sets),
         baseline_turnover=_turnover(accumulator.baseline_sets),
-        rank_ic=_mean(tuple(accumulator.rank_ics)) if accumulator.rank_ics else None,
-        ndcg_at_6=_mean(tuple(accumulator.ndcgs)) if accumulator.ndcgs else None,
-        top_bottom_quintile_spread=_mean(tuple(accumulator.spreads)) if accumulator.spreads else None,
+        rank_ic=ranking_mean(accumulator.candidate_ranks.rank_ics),
+        baseline_rank_ic=ranking_mean(accumulator.baseline_ranks.rank_ics),
+        ndcg_at_6=ranking_mean(accumulator.candidate_ranks.ndcgs),
+        baseline_ndcg_at_6=ranking_mean(accumulator.baseline_ranks.ndcgs),
+        top_bottom_quintile_spread=ranking_mean(accumulator.candidate_ranks.spreads),
+        baseline_top_bottom_quintile_spread=ranking_mean(accumulator.baseline_ranks.spreads),
         win_rate=sum(value[0] > 0.0 for value in accumulator.candidate_daily) / len(accumulator.candidate_daily),
         baseline_win_rate=sum(value[0] > 0.0 for value in accumulator.baseline_daily) / len(accumulator.baseline_daily),
         maximum_drawdowns=_cost_drawdowns(accumulator.candidate_daily),
@@ -868,17 +960,15 @@ def _six_slot_returns(values: tuple[tuple[float, float, float], ...]) -> tuple[f
     return tuple(math.fsum(item[index] for item in values) / 6.0 for index in range(3))  # type: ignore[return-value]
 
 
-def _ndcg_at_6(rows: tuple[TerminalHoldoutRow, ...]) -> float | None:
-    actual = {row.code: row.net_excess_returns[0] for row in rows}
-    shift = min(0.0, min(actual.values()))
-    ranked = sorted(rows, key=lambda row: (-row.ranking_score, row.code))[:6]
-    ideal = sorted(rows, key=lambda row: (-actual[row.code], row.code))[:6]
+def _ndcg_at_6(ranked: tuple[TerminalHoldoutRow, ...]) -> float | None:
+    actual = tuple(row.net_excess_returns[0] for row in ranked)
+    shift = min(0.0, min(actual))
 
-    def discounted(values: list[TerminalHoldoutRow]) -> float:
-        return math.fsum((actual[row.code] - shift) / math.log2(index + 2.0) for index, row in enumerate(values))
+    def discounted(values: tuple[float, ...]) -> float:
+        return math.fsum((value - shift) / math.log2(index + 2.0) for index, value in enumerate(values))
 
-    ideal_value = discounted(ideal)
-    return discounted(ranked) / ideal_value if ideal_value > 0.0 else None
+    ideal_value = discounted(tuple(sorted(actual, reverse=True)[:6]))
+    return discounted(actual[:6]) / ideal_value if ideal_value > 0.0 else None
 
 
 def _cost_drawdowns(daily: list[tuple[float, float, float]]) -> tuple[float, float, float]:
@@ -937,6 +1027,11 @@ def _gate_failures(
         *_risk_gate_failures(metrics),
         *_concentration_gate_failures(metrics, policy),
     ]
+    if policy == SELECTION_PORTFOLIO_POLICY:
+        if metrics.ndcg_at_6 is None or metrics.baseline_ndcg_at_6 is None:
+            failures.append("ndcg_at_6_comparison_missing")
+        elif metrics.ndcg_at_6 <= metrics.baseline_ndcg_at_6:
+            failures.append("ndcg_at_6_not_improved")
     counts = dict(metrics.state_sample_counts)
     if any(counts.get(label, 0) < 40 for label in _REQUIRED_STATE_LABELS):
         failures.append("state_sample_below_40")
@@ -1031,8 +1126,11 @@ def _empty_metrics() -> TerminalHoldoutMetrics:
         turnover=0.0,
         baseline_turnover=0.0,
         rank_ic=None,
+        baseline_rank_ic=None,
         ndcg_at_6=None,
+        baseline_ndcg_at_6=None,
         top_bottom_quintile_spread=None,
+        baseline_top_bottom_quintile_spread=None,
         win_rate=0.0,
         baseline_win_rate=0.0,
         maximum_drawdowns=(0.0, 0.0, 0.0),

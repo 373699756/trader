@@ -1,6 +1,5 @@
 """Compile issuer documents and extend only a previously verified risk window."""
 
-import re
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
@@ -11,16 +10,7 @@ from trader.download.domain.company_event_extraction import (
 from trader.download.domain.company_events import CompanyDataState, CompanyEventPolicy, CompanyReviewReason
 from trader.download.domain.company_evidence import CompanyDocument, CompanyEvidenceInput
 from trader.download.domain.company_facts import CompanyFacts, CompileCompanyFacts, FinalizeCompanyFacts, NormalizeCompanyReviewReasons
-
-_CLOSURE = r"(?:调查终结|终止调查|撤销立案|不予处罚决定)"
-_CONTRADICTED = re.compile(
-    rf"(?<!未)(?<!不)(?<!没有)(?:撤销|撤回|废止|取消)(?:原|此前|前述|上述|关于|《){{0,3}}{_CLOSURE}"
-    rf"|(?:{_CLOSURE}(?:的?(?:决定书?|通知书?|结论|表述|公告))?|(?:该|上述|前述|原)(?:决定书?|通知书?|结论))"
-    r"(?:现已|已经|现|已)?(?:被|予以)?(?:撤销|撤回|作废|废止|取消|失效|无效|未生效|有误|不实)"
-    rf"|(?:尚未|未曾|未|并非|没有|不予)(?:收到|作出|认定|确认|决定|有关|关于|《){{0,3}}{_CLOSURE}"
-    rf"|(?:未曾?|没有)(?:收到|接到|获悉|确认)[^。；;，,]{{0,48}}{_CLOSURE}"
-    r"|调查(?:尚未|并未|未|没有)终结|仍(?:在|处于)调查中|继续(?:对本公司)?调查"
-)
+from trader.download.domain.company_risk_closure import IsCompanyInvestigationRevision
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,11 +29,6 @@ class CompanyAnnouncementWindow:
     failure: str | None
 
 
-def IsCompanyInvestigationClosure(title: str) -> bool:
-    """Select investigation decisions whose original may disprove the reported closure."""
-    return re.search(_CLOSURE, "".join(title.split())) is not None
-
-
 def IsCompanyRiskRevision(title: str, text: str = "") -> bool:
     """Distinguish revocation of an investigation from revocation of its closure."""
     compact = "".join(title.split()).replace("撤回终止上市", "终止上市")
@@ -51,9 +36,7 @@ def IsCompanyRiskRevision(title: str, text: str = "") -> bool:
         return False
     if any(marker in compact for marker in ("更正", "修订", "修正", "撤回", "撤销公告", "作废", "取消披露", "勘误", "补正")):
         return True
-    return IsCompanyInvestigationClosure(compact) and (
-        _CONTRADICTED.search(compact) is not None or _CONTRADICTED.search("".join(text.split())) is not None
-    )
+    return IsCompanyInvestigationRevision(compact, "".join(text.split()))
 
 
 def NormalizeCompanyAnnouncementFacts(
@@ -139,7 +122,6 @@ def NormalizeCompanyAnnouncementFacts(
 __all__ = [
     "CompanyAnnouncementNormalization",
     "CompanyAnnouncementWindow",
-    "IsCompanyInvestigationClosure",
     "IsCompanyRiskRevision",
     "NormalizeCompanyAnnouncementFacts",
 ]

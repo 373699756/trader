@@ -7,6 +7,7 @@ from trader.infra.sqlite_policy import SQLiteIoPolicy
 import argparse
 import json
 import math
+from contextlib import ExitStack
 from datetime import date
 from pathlib import Path
 from collections.abc import Callable
@@ -141,6 +142,10 @@ def ExternalPath(value: Path, *, project_root: Path, option: str) -> Path:
     if not path.is_absolute():
         raise ValueError(f"{option} must be an absolute repository-external path")
     resolved = path.resolve()
+    if option in {"--output", "--output-dir", "--artifact-dir"} and (
+        resolved != path or path.is_symlink() or any(parent.is_symlink() for parent in path.parents)
+    ):
+        raise ValueError(f"{option} cannot contain links or indirect paths")
     if resolved == project_root or project_root in resolved.parents:
         raise ValueError(f"{option} must be outside the repository")
     return resolved
@@ -270,27 +275,32 @@ def RunResearchEvidence(
             raise ValueError("--include-details requires an external --output path")
         command = ParseEvidenceCommand(args, project_root=project_root, data_root=data_root)
         _validate_output_separation(command, output)
-        if isinstance(command, DailyStudyCommand) and output is not None and any(
-            _overlap(root.resolve(), output) for root in (data_root, config_dir)
-        ):
-            raise ValueError("study output overlaps runtime files")
-        report = ExecuteResearchEvidence(
-            command, config_dir=config_dir, strategy_config_path=strategy_config_path,
-            sqlite_policy=sqlite_policy, cancel_requested=cancel_requested,
-        )
-        payload, exit_code = ProjectEvidenceResult(report, include_details=include_details)
-        if output is not None and isinstance(command, DailyStudyCommand):
-            from trader.training.infra.research.selection_reports import PublishStudyReport
+        runtime = (data_root.resolve(), config_dir.resolve(), strategy_config_path.resolve())
+        artifacts = command.output_dir if isinstance(command, (CapabilityCommand, HoldoutCommand)) else None
+        for destination in (output, artifacts):
+            if destination is not None and any(_overlap(root, destination) for root in runtime):
+                raise ValueError("research output overlaps runtime files")
+        with ExitStack() as resources:
+            require_new = isinstance(command, (IndustryAuditCommand, QualificationCommand, CapabilityCommand, HoldoutCommand))
+            if output is not None:
+                from trader.training.infra.research.selection_reports import ReserveResearchSummary
 
-            PublishStudyReport(output, payload)
-        elif output is not None and (
-            isinstance(command, (BaselineCommand, SelectionCommand, CompanyReplayCommand))
-        ):
-            from trader.training.infra.research.selection_reports import PublishSelectionReport
+                resources.enter_context(ReserveResearchSummary(output, require_new=require_new))
+            report = ExecuteResearchEvidence(
+                command, config_dir=config_dir, strategy_config_path=strategy_config_path,
+                sqlite_policy=sqlite_policy, cancel_requested=cancel_requested,
+            )
+            payload, exit_code = ProjectEvidenceResult(report, include_details=include_details)
+            if output is None or require_new:
+                _write(payload, output)
+            elif isinstance(command, DailyStudyCommand):
+                from trader.training.infra.research.selection_reports import PublishStudyReport
 
-            PublishSelectionReport(output, payload)
-        else:
-            _write(payload, output)
+                PublishStudyReport(output, payload)
+            else:
+                from trader.training.infra.research.selection_reports import PublishSelectionReport
+
+                PublishSelectionReport(output, payload)
         return exit_code
     except (OSError, RuntimeError, TypeError, ValueError, HttpError) as exc:
         from trader.training.application.terminal_holdout_execution import ResearchCancelledError
@@ -321,13 +331,13 @@ def _validate_output_separation(command: ResearchEvidenceCommand, summary: Path 
         roots = (command.evidence_dir,)
         if isinstance(command, DailyStudyCommand) and command.kronos is not None:
             roots += (command.kronos.encoder, command.kronos.probe)
-        if command.diagnostics is not None and summary == command.diagnostics.resolve():
-            raise ValueError("baseline report must be separate from training diagnostics")
+        if command.diagnostics is not None:
+            roots += (command.diagnostics.resolve(),)
     elif isinstance(command, (SelectionCommand, CompanyReplayCommand)):
         roots = (command.evidence_dir,)
     else:
         roots = (command.history_root,)
-    if summary is not None and any(summary == root or root in summary.parents for root in roots):
+    if summary is not None and any(_overlap(summary, root) for root in roots):
         raise ValueError("summary output must be separate from evidence directories")
 
 
@@ -340,8 +350,11 @@ def _write(payload: dict[str, object], output: Path | None) -> None:
     if output is None:
         print(rendered, end="", flush=True)
     else:
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(rendered, encoding="utf-8")
+        from trader.infra.serialization.sealing import PublishImmutable
+        from trader.training.infra.research.selection_reports import SelectionReportConflictError
+
+        if not PublishImmutable(output, rendered):
+            raise SelectionReportConflictError("research summary already exists")
 
 
 def _error_code(exc: BaseException, command: str) -> str:

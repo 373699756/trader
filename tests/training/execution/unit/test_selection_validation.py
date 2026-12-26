@@ -85,19 +85,23 @@ def _evidence(
     parents = []
     for trade_date in dates:
         for index in range(9):
-            parent = {"trade_date": trade_date, "code": f"600{index:03d}", "parent_row_hash": str(index + 1) * 64}
+            code = ("600", "300", "688")[index % 3] + f"{index:03d}"
+            parent = {
+                "trade_date": trade_date, "code": code, "board": ("main", "chinext", "star")[index % 3],
+                "parent_row_hash": str(index + 1) * 64,
+            }
             parents.append(parent)
             targets = ("t1",) if strategy == "tomorrow" else ("t2", "t3", "t4", "t5", "predefined_exit")
             production = {
                 "eligible": True,
                 "target_probability": (90 - index) / 100,
-                "ranking_score": 90 - index if strategy == "d25" and profile_id != "v1" else None,
+                "ranking_score": 100 - 12.5 * index if strategy == "d25" and profile_id != "v1" else None,
                 "event_rank_model_hash": "d" * 64 if strategy == "d25" and profile_id == "v3" else None,
+                **({"event_rank_raw": -index} if strategy == "d25" and profile_id == "v3" else {}),
             }
             rows.append(
                 {
                     **parent,
-                    "board": ("main", "chinext", "star")[index % 3],
                     "industry": "same-industry",
                     "rule_score": 90 - index,
                     "estimated_round_trip_cost": 0.002,
@@ -370,12 +374,15 @@ def test_prerequisite_failure_reads_no_outcomes_even_if_the_row_file_is_missing(
     "case", [
         "missing_row", "duplicate_row", "wrong_parent", "digest", "profile", "cost_reference", "old_capacity",
         "old_production_fields", "probability_missing_key", "probability_not_numeric", "wrong_strategy_utility",
-        "d25_return_filter", "d25_return_prediction",
+        "d25_return_filter", "d25_return_prediction", "d25_missing_event_rank", "swapped_security",
     ],
 )
 def test_input_conflicts_never_produce_new_target_results(tmp_path, case):
     root = tmp_path / "evidence"
-    plan = _evidence(root, strategy="d25" if case.startswith("d25_") else "tomorrow")
+    plan = _evidence(
+        root, strategy="d25" if case.startswith("d25_") else "tomorrow",
+        profile_id="v3" if case == "d25_missing_event_rank" else "v2",
+    )
     rows = [json.loads(line) for line in (root / "rows.jsonl").read_text().splitlines()]
     if case == "missing_row":
         rows.pop()
@@ -383,6 +390,10 @@ def test_input_conflicts_never_produce_new_target_results(tmp_path, case):
         rows.append(rows[0])
     elif case == "wrong_parent":
         rows[0]["parent_row_hash"] = "8" * 64
+    elif case == "swapped_security":
+        rows[0].update(code="300999", board="chinext")
+    elif case == "d25_missing_event_rank":
+        rows[0]["control_production"].pop("event_rank_raw")
     elif case == "profile":
         plan["specification"]["profile_id"] = "v3"
     elif case == "cost_reference":

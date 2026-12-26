@@ -27,6 +27,8 @@ class CapabilityPublication:
 
 
 class CompletionPublicationPort(Protocol):
+    def check_output(self) -> None: ...
+
     def publish(
         self, capability: H1CapabilityAuditReport, completion: H1ResearchCompletion
     ) -> CapabilityPublication: ...
@@ -48,6 +50,7 @@ class CompleteCapabilityEvidence:
         self._publisher = publisher
 
     def execute(self, *, code: str, historical_anchor_date: date) -> CapabilityExecution:
+        self._publisher.check_output()
         capability = self._probe.run(code=code, historical_anchor_date=historical_anchor_date)
         metadata = tuple(self._metadata.label_metadata(H1PointInTimeSpec(s)) for s in ("tomorrow", "d25"))
         completion = CompleteH1Research(capability=capability, metadata=metadata)

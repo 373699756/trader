@@ -42,7 +42,7 @@ EventType = Literal["batch", "freeze", "overlay", "resync_required"]
 
 @dataclass(frozen=True)
 class FreezeReplacementPatch:
-    projection_version: str
+    initial_overlay_version: str | None
     observed_at: datetime
     strategy_version: str
     input_versions: tuple[tuple[str, str], ...]
@@ -291,7 +291,7 @@ def _freeze_payload(event: FreezeCommitted, *, profile: str | None = None) -> Fr
         top_scores = VisibleScoredSeats(freeze)
         selected = top_scores
         replacement = FreezeReplacementPatch(
-            event.projection_version or event.freeze_version,
+            event.initial_overlay_version,
             freeze.observed_at,
             freeze.strategy_version,
             freeze.input_versions,

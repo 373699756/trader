@@ -17,7 +17,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Literal, cast
 
-from trader.download.domain.baostock_daily import BaoStockCellStatus
+from trader.download.domain.baostock_daily import BaoStockCellStatus, ValidateTradingPriceRange
 from trader.download.application.history_ports import HistoryRepairTiming
 from trader.download.domain.security_master import ListingBoard
 from trader.download.domain.history_control import HistorySnapshotPartition
@@ -1374,6 +1374,9 @@ def _decode_training_row(row: tuple[object, ...]) -> HistoryTrainingRow:
         )
         else None
     )
+    if point is not None and raw_status == qfq_status == "trading":
+        ValidateTradingPriceRange(point.raw_open, point.raw_high, point.raw_low, point.raw_close_price)
+        ValidateTradingPriceRange(point.qfq_open, point.qfq_high, point.qfq_low, point.qfq_close_price)
     return HistoryTrainingRow(
         code,
         trade_date,

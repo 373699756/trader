@@ -26,6 +26,7 @@ class TerminalHoldoutPartition:
     registration_hash: str
     state_registration: ResearchStateRegistration | None
     prediction_target: PredictionTarget
+    board_membership_hash: str
 
     def __post_init__(self) -> None:
         if (
@@ -35,6 +36,7 @@ class TerminalHoldoutPartition:
             or len(self.trade_dates) > 20_000 or type(self.row_count) is not int
             or not len(self.trade_dates) <= self.row_count <= 2_000_000
             or self.profile_id not in SCORING_PROFILE_IDS or re.fullmatch(r"[0-9a-f]{64}", self.registration_hash) is None
+            or re.fullmatch(r"[0-9a-f]{64}", self.board_membership_hash) is None
         ):
             raise ValueError("terminal partition metadata is invalid")
 
@@ -68,6 +70,8 @@ class TerminalHoldoutEvidence:
                     raise ValueError("terminal_profile_or_registration_mismatch")
                 if partition.prediction_target != parent.registration.prediction_target:
                     raise ValueError("terminal_prediction_target_differs_from_registration")
+                if partition.board_membership_hash != parent.board_membership_hash:
+                    raise ValueError("terminal_board_membership_differs_from_parent")
                 state = partition.state_registration
                 if state is None:
                     raise ResearchNotReadyError("terminal_state_registration_missing")

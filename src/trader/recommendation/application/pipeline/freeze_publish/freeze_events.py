@@ -41,7 +41,7 @@ class FreezeCommitted:
     filter_aggregates: tuple[tuple[str, int], ...]
     degraded_reasons: tuple[str, ...]
     items: tuple[CommittedFreezeItem, ...]
-    projection_version: str = field(default="", compare=False, repr=False)
+    initial_overlay_version: str | None = field(default=None, compare=False, repr=False)
     projection: ScoredFreeze | None = field(default=None, compare=False, repr=False)
 
 
@@ -98,7 +98,7 @@ class FreezeObservation:
 def BuildFreezeCommitted(
     freeze: ScoredFreeze,
     *,
-    projection_version: str | None = None,
+    initial_overlay_version: str | None = None,
 ) -> FreezeCommitted:
     if not isinstance(freeze, ScoredFreeze):
         raise ValueError("historical snapshots are read-only")
@@ -119,7 +119,7 @@ def BuildFreezeCommitted(
         filter_aggregates=freeze.filter_aggregates,
         degraded_reasons=freeze.degraded_reasons,
         items=tuple(ProjectCommittedFreezeItem(item) for item in freeze.items),
-        projection_version=projection_version or freeze.version,
+        initial_overlay_version=initial_overlay_version,
         projection=freeze,
     )
 

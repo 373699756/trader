@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import stat
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
-from trader.infra.process_lock import ProcessLock
+from trader.infra.process_lock import ProcessLock, ProcessLockError
 from trader.infra.regular_file import ReadRegularFile
 from trader.infra.serialization.canonical import CanonicalJsonText
 from trader.infra.serialization.sealing import PublishImmutable
@@ -27,6 +30,38 @@ def PublishSelectionReport(path: Path, payload: dict[str, object]) -> None:
     _publish(path, CanonicalJsonText(payload))
 
 
+def _lock_exists(lock: Path) -> bool:
+    try:
+        metadata = lock.lstat()
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1 or metadata.st_size != 1:
+        raise ValueError("study_report_lock_invalid")
+    return True
+
+
+@contextmanager
+def ReserveResearchSummary(path: Path, *, require_new: bool) -> Iterator[None]:
+    """Keep competing CLI writers out without exposing an empty report during execution."""
+    if path.name == _STUDY_LOCK or path.name.startswith(".research-summary-"):
+        raise ValueError("reserved research output name")
+    if path.is_symlink() or (path.exists() and (require_new or not path.is_file())):
+        raise SelectionReportConflictError("research summary already exists")
+    key = hashlib.sha256(os.fsencode(os.path.normcase(path.name))).hexdigest()
+    lock = path.parent / f".research-summary-{key}.lock"
+    if not _lock_exists(lock) and not require_new:
+        # Pure replayable reports already publish atomically and need no persistent reservation.
+        yield
+        return
+    try:
+        with ProcessLock(lock, label="research summary"):
+            if require_new and (path.exists() or path.is_symlink()):
+                raise SelectionReportConflictError("research summary already exists")
+            yield
+    except ProcessLockError as exc:
+        raise SelectionReportConflictError("research summary in progress") from exc
+
+
 def PublishStudyReport(path: Path, payload: dict[str, object], *, maximum_bytes: int = 100 * 1024**2) -> None:
     """Publish into a dedicated external report directory already separated from all data roots."""
     if type(maximum_bytes) is not int or maximum_bytes <= 0:
@@ -42,13 +77,7 @@ def PublishStudyReport(path: Path, payload: dict[str, object], *, maximum_bytes:
     if remaining < 0:
         raise StudyReportBudgetExceededError("study_report_budget_exceeded")
     lock = path.parent / _STUDY_LOCK
-    try:
-        metadata = lock.lstat()
-    except FileNotFoundError:
-        pass
-    else:
-        if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1 or metadata.st_size != 1:
-            raise ValueError("study_report_lock_invalid")
+    _lock_exists(lock)
     # A single stable inode serializes budget checks for different destination names.
     with ProcessLock(lock, label="study report publication"):
         if path.exists():
@@ -83,5 +112,5 @@ def _verify(path: Path, rendered: str) -> None:
 
 
 __all__ = [
-    "PublishSelectionReport", "PublishStudyReport", "SelectionReportConflictError", "StudyReportBudgetExceededError",
+    "PublishSelectionReport", "PublishStudyReport", "ReserveResearchSummary", "SelectionReportConflictError", "StudyReportBudgetExceededError",
 ]

@@ -60,6 +60,8 @@ class TerminalParentsPort(Protocol):
 
 
 class TerminalConclusionPublicationPort(Protocol):
+    def check_output(self, *, opening: bool) -> None: ...
+
     def publish(self, conclusion: CrossStrategyConclusion) -> None: ...
 
 
@@ -149,6 +151,7 @@ class ExecuteTerminalHoldout:
         )
         tomorrow_parent, d25_parent = preflight.parents
         evidence = preflight.evidence
+        self._publisher.check_output(opening=evidence is not None)
         tomorrow_rows: tuple[TerminalHoldoutRow, ...] = ()
         d25_rows: tuple[TerminalHoldoutRow, ...] = ()
         if evidence is not None:
@@ -164,6 +167,7 @@ class ExecuteTerminalHoldout:
                     self._check_cancel()
                     if self._parents.read() != preflight.parents:
                         raise ValueError("terminal_parents_changed_during_admission")
+                    self._publisher.check_output(opening=True)
                     tomorrow_rows, d25_rows = prepared.open_once()
                     self._check_cancel()
                     return self._evaluate(tomorrow_rows, d25_rows, tomorrow_parent, d25_parent, evidence_hash=evidence.content_hash)

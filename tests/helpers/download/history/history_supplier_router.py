@@ -49,7 +49,7 @@ class Prices:
             cell = ProjectHistoryCell(value)
             raw = replace(cell.unadjusted, preclose=None, pct_change=None, turnover=None)
             if self.conflict:
-                raw = replace(raw, close_price=raw.close_price + 1)
+                raw = replace(raw, high_price=raw.high_price + 1, close_price=raw.close_price + 1)
             cells.append(
                 PublishedHistoryCell(
                     cell.code,

@@ -13,7 +13,7 @@ from tests.helpers.download.company.sync_scope import SYNC_SCOPE
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.company_financial_producer import BuildCompanyFinancialRoundQuery
 from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
-from trader.download.domain.company_events import CompanyDataState, CompanyEventStatus, CompanyEvidenceLink, CompanyReviewReason
+from trader.download.domain.company_events import CompanyDataState, CompanyEventStatus, CompanyEvidenceLink, CompanyReviewReason, CompanyRiskType
 from trader.download.domain.company_evidence import CompanyDocumentExtraction, Disclosure
 from trader.download.domain.company_facts import CompanyFacts
 from trader.download.infra.company_announcement_window import ReadCompanyAnnouncementWindow
@@ -22,6 +22,7 @@ from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceRead
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
 from trader.download.infra.company_sync_runtime import CompanySyncRuntime
 from trader.infra.sqlite_connection import SQLiteSession
+from trader.recommendation.domain.scoring.company import IsCompanyRiskEffective
 
 _CUTOFF = SYNC_SCOPE.cutoff
 _START = _CUTOFF.date() - timedelta(days=365)
@@ -209,6 +210,53 @@ def test_old_investigation_survives_rollover_and_needs_an_unambiguous_closure(
             assert after.risk_events[0].status is CompanyEventStatus.RESOLVED
             assert after.risk_events[0].evidence_ids == ("investigation", "closure")
         assert _prepare(runtime, reader) == after and not physical
+
+
+@pytest.mark.parametrize("backfill", (False, True))
+@pytest.mark.parametrize(("title", "statement", "resolved", "fraud"), (
+    ("关于申请终止调查的进展公告", "本公司就〔2026〕调查1号申请终止调查，证监会已驳回本公司的申请。", False, False),
+    ("关于申请终止调查的进展公告", "本公司就〔2026〕调查1号向证监会申请终止调查，等待审批。", False, False),
+    ("关于终止调查的公告", "本公司收到证监会〔2026〕调查1号终止调查申请受理通知。", False, False),
+    ("关于终止调查的公告", "本公司就〔2026〕调查1号向证监会咨询终止调查事宜。", False, False),
+    ("关于终止调查的公告", "本公司收到证监会〔2026〕调查1号通知，证监会决定终止调查。", True, False),
+    ("关于因财务造假调查终结并收到行政处罚决定书的公告",
+     "本公司收到证监会〔2026〕调查1号行政处罚决定书，调查终结。证监会认定本公司实施财务造假。", True, True),
+))
+def test_issuer_decision_requires_effective_closure_and_keeps_independent_findings(
+    tmp_path: Path, title: str, statement: str, resolved: bool, fraud: bool, backfill: bool,
+) -> None:
+    runtime, reader, transport, physical = BuildCompanyRuntime(tmp_path)
+    with transport:
+        _seed(runtime, reader)
+        _directory(runtime)
+        if not backfill:
+            CommitAnnouncement(runtime, _INVESTIGATION, days=2)
+            assert IsCompanyRiskEffective(_prepare(runtime, reader).risk_events[0], _CUTOFF)
+        text = f"证券代码：600001 公告编号：2026-002\n{title}\n{statement}" + DISCLOSURE_DETAIL
+        decision = CommitAnnouncement(runtime, text, key="decision", title=title)
+        if backfill:
+            _prepare(runtime, reader)
+            CommitAnnouncement(runtime, _INVESTIGATION, days=2)
+        fact = _prepare(runtime, reader)
+        risks = {event.risk_type: event for event in fact.risk_events}
+        assert len(fact.risk_events) == len(risks) == 1 + int(fraud)
+        investigation = risks[CompanyRiskType.OFFICIAL_INVESTIGATION]
+        assert investigation.case_id == "〔2026〕调查1号"
+        assert IsCompanyRiskEffective(investigation, _CUTOFF) is not resolved
+        if resolved:
+            assert investigation.resolved_at == decision.published_at
+            assert investigation.evidence_ids == ("investigation", "decision")
+            assert fact.announcement_state is CompanyDataState.COMPLETE
+        else:
+            assert investigation.status is CompanyEventStatus.ONGOING
+            assert investigation.evidence_ids == ("investigation",)
+            assert fact.announcement_state is CompanyDataState.PARTIAL
+            assert any(reason.scope == "risk" and reason.evidence_id == "decision" for reason in fact.review_reasons)
+        if fraud:
+            finding = risks[CompanyRiskType.FINANCIAL_FRAUD]
+            assert finding.evidence_ids == ("decision",) and finding.case_id == investigation.case_id
+            assert IsCompanyRiskEffective(finding, _CUTOFF)
+        assert _prepare(runtime, reader) == fact and not physical
 
 
 def test_previously_unlinked_decision_cannot_bypass_the_amended_body_check(tmp_path: Path) -> None:

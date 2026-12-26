@@ -3,7 +3,9 @@
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 import json
+import os
 import re
+import stat
 from pathlib import Path
 from trader.infra.regular_file import ReadRegularFile
 
@@ -42,11 +44,37 @@ class HistoricalIndustryEvidenceReader:
         )
 
 
+def _check_output_file(path: Path, *, require_new: bool) -> None:
+    """Never follow an existing link or read a device as an immutable report."""
+    nearest = path.absolute().parent
+    for parent in reversed(path.absolute().parents):
+        try:
+            mode = parent.lstat().st_mode
+        except FileNotFoundError:
+            nearest = parent.parent
+            break
+        if not stat.S_ISDIR(mode):
+            raise RuntimeError("invalid research output directory")
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        if not os.access(nearest, os.W_OK | os.X_OK):
+            raise RuntimeError("research output directory is not writable")
+        return
+    if require_new or not stat.S_ISREG(mode):
+        raise RuntimeError("research output conflict")
+
+
 class CapabilityEvidencePublisher:
     def __init__(self, root: Path) -> None:
         self._root = root
 
+    def check_output(self) -> None:
+        for name in ("h1_capability_audit.json", "historical_label_preregistration.json", "h1_research_terminal.json"):
+            _check_output_file(self._root / name, require_new=False)
+
     def publish(self, capability: H1CapabilityAuditReport, completion: H1ResearchCompletion) -> CapabilityPublication:
+        self.check_output()
         H1CapabilityEvidenceIndex(self._root).write(capability)
         HistoricalLabelEvidenceIndex(self._root).write(completion.labels)
         index = H1ResearchCompletionEvidenceFiles(self._root).write(completion)
@@ -83,9 +111,11 @@ class TerminalHoldoutParentsReader:
             status = Text(item, "candidate_status")
             keys = {"candidate_status", "parent_hash", "candidate_hash", "failure_reasons", "date_split", "profile_id", "registration"}
             if status == "historical_candidate_ready":
-                keys.add("opening_path_hash")
+                keys.update({"opening_path_hash", "board_membership_hash"})
                 if item.get("opening_path_hash") != CanonicalResearchHash(self._openings.resolve().as_posix()):
                     raise ValueError("terminal_opening_path_unverified")
+                if re.fullmatch(r"[0-9a-f]{64}", Text(item, "board_membership_hash")) is None:
+                    raise ValueError("terminal_board_membership_invalid")
             RequireExactKeys(item, keys, "terminal_parent")
             reasons = item["failure_reasons"]
             if (
@@ -116,6 +146,7 @@ class TerminalHoldoutParentsReader:
             states.append(TerminalHoldoutParentState(
                 status, parent_hash, candidate_hash, tuple(reasons), date_split=split,
                 profile_id=profile, registration=registration,
+                board_membership_hash=Text(item, "board_membership_hash") if status == "historical_candidate_ready" else None,
             ))
         if states[0].profile_id != states[1].profile_id:
             raise ValueError("terminal_strategy_profile_pair_mismatch")
@@ -126,7 +157,12 @@ class TerminalConclusionPublisher:
     def __init__(self, root: Path) -> None:
         self._root = root
 
+    def check_output(self, *, opening: bool) -> None:
+        for name in ("tomorrow", "d25", "cross_strategy"):
+            _check_output_file(self._root / name / "report.json", require_new=opening)
+
     def publish(self, conclusion: CrossStrategyConclusion) -> None:
+        self.check_output(opening=False)
         TomorrowHoldoutReportIndex(self._root / "tomorrow").write(conclusion.tomorrow)
         D25TerminalHoldoutReportIndex(self._root / "d25").write(conclusion.d25)
         CrossStrategyConclusionReportIndex(self._root / "cross_strategy").write(conclusion)

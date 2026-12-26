@@ -451,12 +451,12 @@ def _reconstruct_unavailable_qfq(
         except (InvalidOperation, ZeroDivisionError) as exc:
             raise RuntimeError("supplier_adjustment_unavailable") from exc
         previous_qfq = qfq_by_date.get(previous_day)
-        if previous_qfq is not None:
+        if previous_qfq is not None and _has_qfq_anchor(previous_raw, previous_qfq):
             factor = _qfq_factor(previous_qfq, previous_raw)
             anchor_day = previous_day
         if previous_day in requested:
             repaired.append(_scaled_qfq(previous_raw, factor, anchor_day))
-    if {item.trade_date for item in repaired} != requested:
+    if {item.trade_date for item in repaired} != set(missing):
         raise RuntimeError("supplier_adjustment_unavailable")
     return tuple(sorted((*qfq, *repaired), key=lambda item: item.trade_date))
 
@@ -465,6 +465,8 @@ def _has_qfq_anchor(raw: BaoStockDailySide | None, qfq: BaoStockDailySide | None
     return bool(
         raw is not None
         and qfq is not None
+        and raw.trading_status == qfq.trading_status == "trading"
+        and qfq.reconstructed_from is None
         and raw.close_price is not None
         and qfq.close_price is not None
         and raw.close_price > 0

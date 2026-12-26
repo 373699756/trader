@@ -226,14 +226,14 @@ def test_all_event_preparation_precedes_final_eligibility_and_every_index_write(
     build_event = snapshot_publisher.BuildFreezeCommitted
     calls = 0
 
-    def prepare_event(identity, *, projection_version):
+    def prepare_event(identity, *, initial_overlay_version):
         nonlocal calls
         calls += 1
         if calls == 3:
             if failure == "event_error":
                 raise ValueError("event_projection_failed")
             clock.current = NOW.replace(hour=15, minute=0)
-        return build_event(identity, projection_version=projection_version)
+        return build_event(identity, initial_overlay_version=initial_overlay_version)
 
     monkeypatch.setattr(snapshot_publisher, "BuildFreezeCommitted", prepare_event)
     if failure == "event_error":
@@ -255,10 +255,10 @@ def test_publication_exception_releases_peers_and_next_round_can_publish(monkeyp
     notifications = []
     original = snapshot_publisher.BuildFreezeCommitted
 
-    def build(identity, *, projection_version):
+    def build(identity, *, initial_overlay_version):
         if fail and failure_at == "event_preparation" and identity is pairs[-1].freezes[-1]:
             raise error
-        return original(identity, projection_version=projection_version)
+        return original(identity, initial_overlay_version=initial_overlay_version)
 
     def notify(sequence, events, _head_gaps):
         if fail and failure_at == "batch_notification":

@@ -32,7 +32,7 @@ from trader.training.infra.research.command_evidence import TerminalHoldoutParen
 from trader.training.infra.research.terminal_holdout_inputs import TerminalHoldoutInputFiles
 from trader.training.infra.research_settings import LoadResearchPlan
 from trader.training.infra.research.point_in_time_dataset_evidence import EncodePointInTimeDateSplit
-from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
+from trader.training.domain.evaluation.research_identity import CanonicalResearchHash, ResearchRowsHash
 from trader.training.infra.memory_admission import TrainingMemoryBudget
 from trader.infra.regular_file import RegularFileStream
 from tests.helpers.training.research.registrations import (
@@ -68,14 +68,21 @@ def _split(fit_dates=750):
 
 
 class _Parents:
-    def __init__(self, status="historical_candidate_ready", *, profile_id="v2", fit_dates=750):
+    def __init__(self, status="historical_candidate_ready", *, profile_id="v2", fit_dates=750, vary_state=False):
+        securities = (("600001", "main"), ("300001", "chinext"), ("688001", "star"))
+        membership = ResearchRowsHash(
+            (day, *securities[index % 3 if vary_state else 0])
+            for index, day in enumerate(_split(fit_dates).terminal_holdout_dates)
+        ) if status == "historical_candidate_ready" else None
         self.values = (
             TerminalHoldoutParentState(
                 status, "a" * 64, "b" * 64, date_split=_split(fit_dates) if status == "historical_candidate_ready" else None,
+                board_membership_hash=membership,
                 profile_id=profile_id, registration=CandidateRegistrationFixture(profile_id, fit_dates=fit_dates) if status == "historical_candidate_ready" else None,
             ),
             TerminalHoldoutParentState(
                 status, "c" * 64, "d" * 64, date_split=_split(fit_dates) if status == "historical_candidate_ready" else None,
+                board_membership_hash=membership,
                 profile_id=profile_id, registration=CandidateRegistrationFixture(profile_id, strategy="d25", fit_dates=fit_dates) if status == "historical_candidate_ready" else None,
             ),
         )
@@ -93,7 +100,8 @@ def _seal_parents(root, parents):
             "date_split": EncodePointInTimeDateSplit(parent.date_split) if parent.date_split is not None else None,
             "profile_id": parent.profile_id,
             "registration": RegistrationPayloadFixture(parent.registration) if parent.registration is not None else None,
-            **({"opening_path_hash": CanonicalResearchHash((root.parent / _OPENINGS).resolve().as_posix())}
+            **({"opening_path_hash": CanonicalResearchHash((root.parent / _OPENINGS).resolve().as_posix()),
+                "board_membership_hash": parent.board_membership_hash}
                if parent.ready else {}),
         }
         for strategy, parent in zip(("tomorrow", "d25"), parents.values, strict=True)
@@ -125,6 +133,7 @@ def _inputs(root, parents, *, config_dir=_CONFIG, vary_state=False, metadata_onl
                         True, 0.5, 50.0 if strategy == "d25" and parent.profile_id != "v1" else None,
                         parent.registration.control_components[0].model_hash
                         if strategy == "d25" and parent.profile_id == "v3" else None,
+                        event_rank_raw=0.0 if strategy == "d25" and parent.profile_id == "v3" else None,
                     ),
                     False, True, True, True,
                 ),
@@ -133,8 +142,12 @@ def _inputs(root, parents, *, config_dir=_CONFIG, vary_state=False, metadata_onl
                     parent.registration.candidate_components[0].model_hash
                     if strategy == "d25" and parent.profile_id == "v3" else None
                 ),
+                event_rank_raw=0.0 if strategy == "d25" and parent.profile_id == "v3" else None,
             )
             payload = asdict(row)
+            for prediction in (payload, payload["decision"]["control"]):
+                if prediction["event_rank_model_hash"] is None:
+                    del prediction["event_rank_raw"]
             payload["trade_date"] = day.isoformat()
             encoded.append(json.dumps(payload, sort_keys=True) + "\n")
         content = "".join(encoded).encode()
@@ -146,6 +159,7 @@ def _inputs(root, parents, *, config_dir=_CONFIG, vary_state=False, metadata_onl
             "rows_sha256": hashlib.sha256(content).hexdigest(), "row_count": len(dates),
             "profile_id": parent.profile_id,
             "registration_hash": parent.registration.content_hash,
+            "board_membership_hash": parent.board_membership_hash,
             "prediction_target": parent.registration.prediction_target.identity,
             "state_registration": RegistrationPayloadFixture(state),
         }
@@ -229,6 +243,32 @@ def _assert_full_budget_available(budget: TrainingMemoryBudget) -> None:
         assert attempts == [True]
 
 
+@pytest.mark.parametrize("conflict", ["tomorrow", "d25", "cross_strategy", "alias", "blocked_parent", "readonly"])
+def test_output_conflict_never_consumes_a_terminal_opening(tmp_path, monkeypatch, conflict):
+    parents = _Parents()
+    source, plan = _inputs(tmp_path / "inputs", parents)
+    if conflict == "blocked_parent":
+        parents = _Parents("historical_data_insufficient")
+    access = _observe_outcome_reads(monkeypatch)
+    output = tmp_path / "out"
+    output.mkdir()
+    if conflict == "readonly":
+        real_access = os.access
+        monkeypatch.setattr(os, "access", lambda path, mode: path != output and real_access(path, mode))
+    elif conflict in {"alias", "blocked_parent"}:
+        (output / "d25").symlink_to(tmp_path / "inputs", target_is_directory=True)
+    else:
+        (output / conflict).mkdir()
+        (output / conflict / "report.json").write_bytes(b"sealed")
+    with pytest.raises(RuntimeError, match="output"):
+        _use_case(parents, source, TerminalConclusionPublisher(output), plan).execute()
+    assert not access.descriptors and not access.read_calls
+    assert not (tmp_path / _FIRST_OPENING).exists()
+    assert not (tmp_path / "inputs/report.json").exists()
+    if conflict not in {"alias", "blocked_parent", "readonly"}:
+        assert (output / conflict / "report.json").read_bytes() == b"sealed"
+
+
 @pytest.mark.parametrize("rejection", ["insufficient", "cancelled", "timeout"])
 def test_admission_rejection_reads_no_outcomes_and_preserves_the_unopened_partition(tmp_path, monkeypatch, rejection):
     parents = _Parents()
@@ -266,6 +306,7 @@ def test_admission_rejection_reads_no_outcomes_and_preserves_the_unopened_partit
 @pytest.mark.parametrize(("conflict", "reason"), (
     ("target", "terminal_prediction_target_differs_from_registration"),
     ("unbound_score_scale", "terminal_profile_or_registration_mismatch"),
+    ("wrong_board_list", "terminal_board_membership_differs_from_parent"),
 ))
 def test_registration_drift_is_rejected_before_opening_terminal_rows(tmp_path, monkeypatch, conflict, reason):
     parents = _Parents()
@@ -275,6 +316,8 @@ def test_registration_drift_is_rejected_before_opening_terminal_rows(tmp_path, m
     payload = json.loads(manifest.read_text())
     if conflict == "target":
         payload["tomorrow"]["prediction_target"] = "next_close_gain_at_least_501_bps"
+    elif conflict == "wrong_board_list":
+        payload["tomorrow"]["board_membership_hash"] = "0" * 64
     else:
         # The same V2 model family once used local scores instead of probability percentiles.
         payload["d25"]["registration_hash"] = CanonicalResearchHash(parents.values[1].registration)
@@ -349,6 +392,26 @@ def test_descriptor_or_metadata_replacement_during_admission_is_rejected_before_
     assert access.read_calls == []
     access.assert_closed()
     assert not (tmp_path / _FIRST_OPENING).exists()
+
+
+def test_report_appearing_during_admission_prevents_opening(tmp_path, monkeypatch):
+    parents = _Parents()
+    source, plan = _inputs(tmp_path / "inputs", parents)
+    access = _observe_outcome_reads(monkeypatch)
+    report = tmp_path / "out/cross_strategy/report.json"
+
+    def read():
+        if access.descriptors:
+            report.parent.mkdir(parents=True)
+            report.write_bytes(b"protected")
+        return parents.values
+
+    monkeypatch.setattr(parents, "read", read)
+    with pytest.raises(RuntimeError, match="output"):
+        _use_case(parents, source, TerminalConclusionPublisher(tmp_path / "out"), plan).execute()
+    access.assert_closed()
+    assert not access.read_calls and not (tmp_path / _FIRST_OPENING).exists()
+    assert report.read_bytes() == b"protected"
 
 
 def test_parent_change_during_admission_does_not_consume_the_partition(tmp_path, monkeypatch):
@@ -502,7 +565,7 @@ def test_preflight_rejects_damaged_or_incomplete_opening_history(tmp_path, name,
 @pytest.mark.parametrize(
     "corruption", [
         "digest", "daily_state", "d25_return_filter", "candidate_loss", "baseline_loss", "missing_mae",
-        "cost", "duplicate_control", "false_horizon_average", "missing_exit", "missing_action",
+        "cost", "duplicate_control", "false_horizon_average", "missing_exit", "missing_action", "swapped_security",
     ],
 )
 def test_invalid_content_burns_the_partition_and_a_second_attempt_reads_no_rows(tmp_path, monkeypatch, corruption):
@@ -517,6 +580,9 @@ def test_invalid_content_burns_the_partition_and_a_second_attempt_reads_no_rows(
     elif corruption == "digest":
         row["capacity"] = 10_001
         reason = "outcomes differ from their sealed metadata"
+    elif corruption == "swapped_security":
+        row.update(code="300002", board="chinext")
+        reason = "terminal_board_membership_differs_from_parent"
     elif corruption == "candidate_loss":
         row["mae_atr20"] = -1.5
         reason = "candidate severe-loss"
@@ -546,6 +612,11 @@ def test_invalid_content_burns_the_partition_and_a_second_attempt_reads_no_rows(
         row["market_state"] = "down"
         reason = "terminal_daily_state_differs_from_registration"
     path.write_text(json.dumps(row, sort_keys=True) + "\n" + "".join(lines[1:]))
+    if corruption == "swapped_security":
+        manifest = path.parent / "plan.json"
+        metadata = json.loads(manifest.read_text())
+        metadata["tomorrow"]["rows_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        manifest.write_text(json.dumps(metadata))
     access = _observe_outcome_reads(monkeypatch)
     with pytest.raises(ValueError, match=reason):
         _use_case(parents, holdout_source, TerminalConclusionPublisher(tmp_path / "out"), plan).execute()
@@ -687,7 +758,7 @@ def test_ready_bootstrap_consumes_real_fixture_rows_and_only_publication_can_rep
         configuration = json.loads(path.read_text())
         next(item for item in configuration["fit_date_candidates"] if item["profile"] == "v1")["dates"] = [750]
         path.write_text(json.dumps(configuration))
-    parents = _Parents(profile_id=profile_id, fit_dates=61 if profile_id == "v5" else 750)
+    parents = _Parents(profile_id=profile_id, fit_dates=61 if profile_id == "v5" else 750, vary_state=True)
     holdout_source, _plan = _inputs(tmp_path / "inputs", parents, config_dir=config_dir, vary_state=True)
     parent_root, output = tmp_path / "parents", tmp_path / "out"
     _seal_parents(parent_root, parents)

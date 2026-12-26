@@ -789,10 +789,16 @@ D25 四档在独立验证日期内计分。`assessment` 分别记录计划与实
 
 `research-terminal-holdout` 使用互不重叠的仓库外绝对目录。用 `--parent-artifact-dir` 指定含 `terminal_parents.json` 的父目录，`--evidence-dir` 指定留出证据目录。两个策略的父凭据必须属于同一档位。登记路径绑定和开启规则见[评分设计第 15.5 节](c_评分设计.md#终端留出预检与防重开)。
 
+配对父凭据的 `population_rows` 每行包含交易日、代码、`board` 和原行摘要。终端每个就绪策略在父凭据及 `plan.json` 分区内均须提供 `board_membership_hash`。从当日发布名单独立取得总体成员，按交易日、代码和板块排序，以 `ResearchRowsHash` 计算三元组序列的摘要。预检先对照两份摘要，实际开启后再核对收益行的成员。没有当日来源时不得用今天的名单补证。
+
+配对与终端证据中，凡以事件树排名并提供 `event_rank_model_hash` 的一侧还须提交有限数值 `event_rank_raw`，其他侧不提供该字段。终端报告同步保存 `baseline_rank_ic`、`baseline_ndcg_at_6` 和 `baseline_top_bottom_quintile_spread`，缺证以空值表达。新研究按当前结构独立封存，旧报告及已开启回执原样保留，不补列、不重开。
+
 | 二选一 | 读取与写入 | 结果边界 |
 | --- | --- | --- |
 | `--preflight` | 只输出到标准输出。有正式候选才查开启记录和 `plan.json`，不打开收益文件、不预约内存、不写登记 | 双策略核验通过返回 `terminal_metadata_verified` 和退出码 0。仅一项通过返回 `terminal_metadata_partially_verified`，均无资格返回 `historical_data_insufficient`，两者退出码均为 1 |
 | `--output-dir <报告目录>` | 重新核验，仅固定获准策略的 `tomorrow.jsonl` 或 `d25.jsonl`，预约工作集并登记成功后读取收益 | 分别写入 `tomorrow/`、`d25/` 和 `cross_strategy/`。预检成功不保证收益行有效、内存充足或收益达标 |
+
+实际开启前先检查三个报告位置，预约内存后再检查一次。已有报告、路径含链接或目录不可写时拒绝开启。无就绪策略时仍可重放同内容的阻断报告。预检查不到开启后的磁盘故障，已登记开启的分区不会因写报告失败而恢复。
 
 ## 9. 先测再实施的执行顺序
 

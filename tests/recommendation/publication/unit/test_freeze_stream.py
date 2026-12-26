@@ -140,6 +140,7 @@ def test_scored_freeze_event_serializes_complete_replace_patch_without_snapshot_
         "anchor_source_time": None,
         "anchor_daily_return_pct": None,
         "board": "main",
+        "classified_industry": None,
         "code": "600000",
         "downside": None,
         "industry": "",

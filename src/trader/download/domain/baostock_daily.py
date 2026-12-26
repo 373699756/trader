@@ -62,6 +62,18 @@ def ValidateDailyPrices(
         any(value is None or value <= 0 for value in prices) or any(value is None or value < 0 for value in flows)
     ):
         raise ValueError("BaoStock active daily side requires complete OHLCV and amount")
+    if trading_status == "trading":
+        opening, high, low, close = prices
+        ValidateTradingPriceRange(opening, high, low, close)
+
+
+def ValidateTradingPriceRange(
+    opening: float | None, high: float | None, low: float | None, close: float | None,
+) -> None:
+    """Trading bars must enclose both open and close, including one-price sessions."""
+    if (opening is None or high is None or low is None or close is None
+        or not (0 < low <= opening <= high and low <= close <= high and math.isfinite(high))):
+        raise ValueError("trading daily OHLC prices are inconsistent")
 
 
 def ValidateDailyRawFields(
@@ -438,6 +450,7 @@ __all__ = [
     "JoinBaostockDailySides",
     "ValidateDailySideValues",
     "ValidateDailyPrices",
+    "ValidateTradingPriceRange",
     "ValidateDailyRawFields",
     "ValidateDailyReconstruction",
 ]

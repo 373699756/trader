@@ -19,7 +19,7 @@ from trader.training.application.terminal_holdout_execution import ResearchCance
 from trader.training.domain.evaluation.terminal_inputs import (
     EstimateTerminalWorkingSet, TerminalHoldoutEvidence, TerminalHoldoutPartition, TerminalInputFootprint,
 )
-from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
+from trader.training.domain.evaluation.research_identity import CanonicalResearchHash, ResearchRowsHash
 from trader.training.domain.evaluation.research_registration import ResearchNotReadyError
 from trader.training.domain.evaluation.terminal_holdout import (
     TerminalDecision, TerminalHoldoutParentState, TerminalHoldoutRow, TerminalStrategy, ValidateTerminalRow,
@@ -204,6 +204,9 @@ class TerminalHoldoutInputFiles:
             or tuple(sorted({row.trade_date for row in rows})) != partition.trade_dates
         ):
             raise ValueError("terminal outcomes differ from their sealed metadata")
+        membership = sorted((row.trade_date, row.code, row.board) for row in rows)
+        if ResearchRowsHash(membership) != partition.board_membership_hash:
+            raise ValueError("terminal_board_membership_differs_from_parent")
         return tuple(rows)
 
 
@@ -232,7 +235,7 @@ def _object(raw: object) -> Mapping[str, object]:
 def _partition(raw: Mapping[str, object], strategy: TerminalStrategy) -> TerminalHoldoutPartition:
     RequireExactKeys(raw, {
         "parent_hash", "candidate_hash", "trade_dates", "rows_sha256", "row_count", "profile_id",
-        "registration_hash", "state_registration", "prediction_target",
+        "registration_hash", "state_registration", "prediction_target", "board_membership_hash",
     }, "terminal_partition")
     dates = raw["trade_dates"]
     if not isinstance(dates, list) or len(dates) > 20_000 or any(not isinstance(value, str) for value in dates):
@@ -246,6 +249,7 @@ def _partition(raw: Mapping[str, object], strategy: TerminalStrategy) -> Termina
         cast(ScoringProfileId, Text(raw, "profile_id")), Text(raw, "registration_hash"),
         None if raw["state_registration"] is None else DecodeStateRegistration(RequireMapping(raw, "state_registration")),
         DecodeResearchPredictionTarget(Text(raw, "prediction_target")),
+        Text(raw, "board_membership_hash"),
     )
 
 
@@ -257,12 +261,14 @@ def _numbers(raw: Mapping[str, object], name: str) -> tuple[float, ...]:
 
 
 def _row(raw: Mapping[str, object]) -> TerminalHoldoutRow:
+    has_event_rank = raw.get("event_rank_model_hash") is not None
     RequireExactKeys(raw, {
         "trade_date", "code", "board", "industry", "market_state", "volatility_state", "liquidity_state",
         "ranking_score", "local_score", "entry_price", "exit_prices", "benchmark_returns", "selected",
         "baseline_selected", "severe_loss", "baseline_severe_loss", "mae_atr20", "baseline_mae_atr20",
         "exit_untradable", "baseline_exit_untradable", "capacity", "baseline_capacity", "point_in_time_parity",
         "decision", "target_probability", "event_rank_model_hash",
+        *({"event_rank_raw"} if has_event_rank else set()),
     }, "terminal_row")
     decision = RequireMapping(raw, "decision")
     RequireExactKeys(decision, {
@@ -275,6 +281,7 @@ def _row(raw: Mapping[str, object]) -> TerminalHoldoutRow:
         ranking_score=Number(raw, "ranking_score"), local_score=Number(raw, "local_score"),
         target_probability=Number(raw, "target_probability"),
         event_rank_model_hash=Text(raw, "event_rank_model_hash") if raw["event_rank_model_hash"] is not None else None,
+        event_rank_raw=Number(raw, "event_rank_raw") if has_event_rank else None,
         entry_price=Number(raw, "entry_price"),
         exit_prices=_numbers(raw, "exit_prices"),
         benchmark_returns=_numbers(raw, "benchmark_returns"),

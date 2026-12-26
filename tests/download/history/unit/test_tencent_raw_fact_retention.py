@@ -101,7 +101,10 @@ def test_market_unknown_or_other_source_does_not_inherit_tencent_raw_facts(tmp_p
 def test_changed_raw_observation_cannot_inherit_previous_auxiliary_facts(field):
     supplier = _OnePriceSupplier()
     previous, _ = _known_window(supplier)
-    old = previous.cells[-1]
+    # A wider parent bar lets each individual price move without breaking OHLC.
+    last = previous.cells[-1]
+    old = replace(last, unadjusted=replace(last.unadjusted, high_price=11.0, low_price=7.0))
+    previous = replace(previous, cells=(*previous.cells[:-1], old))
     raw = replace(old.unadjusted, preclose=None, pct_change=None)
     incoming = replace(old, unadjusted=replace(raw, **{field: getattr(raw, field) + 1.0}))
 

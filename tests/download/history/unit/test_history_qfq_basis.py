@@ -66,7 +66,7 @@ class _BasisSupplier(FakeSupplier):
         if full_refresh and self.failure == "short":
             cells = cells[1:]
         if full_refresh and self.failure == "raw":
-            cells[0] = replace(cells[0], unadjusted=replace(cells[0].unadjusted, close_price=101.0))
+            cells[0] = replace(cells[0], unadjusted=replace(cells[0].unadjusted, high_price=101.0, close_price=101.0))
         window = PublishedHistoryWindow(security.code, tuple(cells))
         if full_refresh and self.failure == "pending":
             raise HistorySupplierPendingError(window, "tencent_qfq_invalid_price", dates[:1])

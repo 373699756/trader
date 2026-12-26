@@ -173,7 +173,10 @@ def test_history_conflicting_bao_candidate_keeps_old_prices_and_repairs_next_sto
             window = super().fetch_baostock_window(security, dates)
             if security.code == "600001":
                 cell = window.cells[-1]
-                raw = replace(cell.unadjusted, **{field: getattr(cell.unadjusted, field) + 100000.0})
+                changed = getattr(cell.unadjusted, field) + 100000.0
+                raw = replace(cell.unadjusted, high_price=changed, close_price=changed) if field == "close_price" else (
+                    replace(cell.unadjusted, **{field: changed})
+                )
                 window = replace(window, cells=(*window.cells[:-1], replace(cell, unadjusted=raw)))
             return window
 

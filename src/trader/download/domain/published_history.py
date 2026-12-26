@@ -15,6 +15,7 @@ from trader.download.domain.baostock_daily import (
     ValidateDailyPrices,
     ValidateDailyRawFields,
     ValidateDailyReconstruction,
+    ValidateTradingPriceRange,
 )
 
 
@@ -40,6 +41,8 @@ class PublishedHistorySide:
 
     def __post_init__(self, already_validated: bool) -> None:
         if already_validated:
+            if self.trading_status == "trading":
+                ValidateTradingPriceRange(self.open_price, self.high_price, self.low_price, self.close_price)
             return
         if len(self.code) != 6 or not self.code.isdigit() or type(self.trade_date) is not date:
             raise ValueError("published history side identity is invalid")

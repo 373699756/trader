@@ -155,6 +155,10 @@
     if (Number.isInteger(observations) && observations > 0) {
       return `本轮无正式推荐；${observations}只进入观察池，具体原因见下表`;
     }
+    return savedEmptyReason(payload) || "当前没有达到正式推荐条件的股票";
+  }
+
+  function savedEmptyReason(payload) {
     const diagnostics = payload && payload.selection_diagnostics || {};
     const maximum = Number(diagnostics.maximum_final_score);
     const floor = Number(diagnostics.observation_floor);
@@ -183,7 +187,7 @@
         ? `候选达到门槛，但均受最终选择限制：${reasons}`
         : "候选达到门槛，但均受最终选择限制；快照未记录具体限制";
     }
-    return "当前没有达到正式推荐条件的股票";
+    return "";
   }
 
   function scoredEmptySummary(payload, inputQuality) {
@@ -219,10 +223,14 @@
   }
 
   function frozenEmptyMessage(payload) {
-    if (payload?.historical) return "所选日期没有评分榜单";
-    return payload && payload.phase === "close_fallback"
-      ? "收盘补算未产生正式推荐；观察池已关闭且未保存"
-      : "正式冻结结果为空；观察池已关闭且未保存";
+    if (payload?.status !== "ready" || !payload.frozen) {
+      return payload?.historical ? "所选日期没有评分榜单" : "等待当前策略快照";
+    }
+    const method = payload.freeze_kind === "close_fallback" ? "经收盘补算后已冻结" : "已正式冻结";
+    const summary = payload.selection_diagnostics?.empty_reason === "score_below_observation_floor"
+      ? scoredEmptySummary(payload, payload) : "";
+    const reason = summary || savedEmptyReason(payload) || "原记录未提供可识别的空榜原因";
+    return `${payload.historical ? "所选日期" : "本轮"}${method}，没有股票入选。${reason}`;
   }
 
   function reasonCountSummary(values, limit) {
