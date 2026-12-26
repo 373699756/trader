@@ -269,7 +269,6 @@ def CreateCompanyEligibilityReader(path: Path, event_policy: company_events.Comp
 
 
 
-
 def _prepare_reference(
     reference_root: Path,
     observed_at: datetime,
@@ -295,6 +294,7 @@ def _prepare_reference(
             workers,
             lambda: cancel_requested() or not workers.is_running(),
             report=partial(company_evidence_progress.ReportStPreparation, progress),
+            check_report_path=reference_root / "company_st_check.json",
         )
         calendar = partial(
             FetchAkshareCalendar, 30.0, observed_on=observed_at.date(),

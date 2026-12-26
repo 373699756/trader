@@ -288,6 +288,10 @@ class HistoryStCheckFailure:
         ):
             raise ValueError("history_st_check_failure_invalid")
 
+    @property
+    def is_empty_history(self) -> bool:
+        return self.reason == "history_st_name_history_empty"
+
 
 @dataclass(frozen=True)
 class HistoryStCheckProgress:
@@ -297,12 +301,19 @@ class HistoryStCheckProgress:
     summary: HistoryStEligibilitySummary | None = None
     failures: tuple[HistoryStCheckFailure, ...] = ()
     cache_only: bool = False
+    request_limit: int | None = None
+    reused_empty_histories: int = 0
+    check_report_unreadable: bool = False
+    check_report_unsaved: bool = False
 
     def __post_init__(self) -> None:
         if (
             any(type(value) is not int for value in (self.processed, self.persisted, self.total))
             or not 0 <= self.persisted <= self.processed <= self.total
             or type(self.cache_only) is not bool
+            or self.request_limit is not None and (type(self.request_limit) is not int or self.request_limit < 1)
+            or type(self.reused_empty_histories) is not int or not 0 <= self.reused_empty_histories <= self.processed
+            or type(self.check_report_unreadable) is not bool or type(self.check_report_unsaved) is not bool
             or self.summary is not None and (
                 self.processed != self.total or self.persisted != self.total or self.summary.total != self.total
             )

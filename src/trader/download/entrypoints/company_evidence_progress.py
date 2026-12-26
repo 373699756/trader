@@ -42,7 +42,8 @@ from trader.download.domain.company_evidence import (
 )
 from trader.download.domain.company_annual_income import CompanyAnnualIncomeRequest
 from trader.download.domain.company_financial_report import CompanyFinancialReportRequest
-from trader.download.domain.history_sync import HistoryStCheckFailure, HistoryStCheckProgress
+from trader.download.domain.history_sync import HistoryStCheckProgress
+from trader.download.entrypoints.st_preparation_feedback import StPreparationFeedback
 from trader.download.domain.company_events import CompanyDataState
 from trader.download.entrypoints.company_coverage_progress import (
     CompanyCoverageRate, CompanyFinancialBatchRows, CompanyFinancialBatchTotals, CompanyFormalCoverageRows,
@@ -60,9 +61,6 @@ from trader.download.domain.download_failure import DownloadFailureObservation, 
 from trader.download.entrypoints.company_result_feedback import (
     BuildCompanyRoundFinishMessage, CompanyResultFeedback, ExplainCompanyRoundReason, ProjectCompanyRoundFamilyStatus,
 )
-
-_ST_TASK = ProgressTask("参考", "ST资格", "ST资格")
-_ST_INTERVAL_SECONDS = 30.0
 
 
 def ReportStPreparation(
@@ -83,39 +81,6 @@ def ReportStPreparation(
                 st_check=observation,
             )
         )
-
-
-def _st_failure_message(failure: HistoryStCheckFailure) -> ProgressMessage:
-    return ProgressMessage(tuple(ProgressField(value, ProgressLevel.WARNING) for value in (
-        "来源 新浪", f"股票 {failure.code} {ShortProgressText(failure.name, 20)}",
-        f"原因码 {failure.reason}", f"诊断 {failure.diagnostic}",
-        f"尝试 {failure.attempts}/{failure.maximum_attempts}",
-        f"核验累计 {failure.elapsed_seconds:.3f}秒", f"单次超时上限 {failure.timeout_seconds:.3f}秒",
-        "结果 待核unknown，继续下载", "后续 不阻断本轮同步，下次ST核验重查",
-    )), task=ProgressTask("参考", "ST核验失败", "ST核验失败"), state="失败", finished=True,
-       stock_failure_code=failure.code, immediate=True, heartbeat=False)
-
-
-def _st_progress_message(observation: HistoryStCheckProgress, empty_histories: int) -> ProgressMessage:
-    summary = observation.summary
-    if summary is None:
-        return ProgressMessage(
-            (ProgressField(f"已核验 {observation.processed}/{observation.total}股"),
-             ProgressField(f"已保存 {observation.persisted}股")),
-            task=_ST_TASK, heartbeat_interval_seconds=_ST_INTERVAL_SECONDS, throttle_to_heartbeat=True,
-        )
-
-    fields = [
-        ProgressField(f"总计 {summary.total}股"),
-        ProgressField(f"排除 {summary.ever_st}股"),
-        ProgressField(f"放行 {summary.clear + summary.unknown}股（非ST {summary.clear}股，待核 {summary.unknown}股）"),
-    ]
-    if empty_histories:
-        fields.append(ProgressField(f"曾用名为空 {empty_histories}股"))
-    if summary.unknown:
-        fields.append(ProgressField("待核下次重查", ProgressLevel.WARNING))
-    fields.append(ProgressField("来源 本地缓存（原来源 新浪）" if observation.cache_only else "来源 新浪"))
-    return ProgressMessage(tuple(fields), task=_ST_TASK, state="完成", finished=True)
 
 
 def ReportCompanyStock(
@@ -931,7 +896,7 @@ class CompanyEvidenceProgress:
         self._stocks: dict[str, CompanyStockProgress] = {}
         self._reported_failures: set[str] = set()
         self._latest: dict[str, EvidenceSyncProgress] = {}
-        self._st_empty_histories = 0
+        self._st = StPreparationFeedback()
         self._operations: dict[int, CompanyOperationProgress] = {}
         self._changed_codes: set[str] = set()
         self._unpublished_codes: set[str] = set()
@@ -951,11 +916,11 @@ class CompanyEvidenceProgress:
 
     def report_preparation(self, message: ProgressMessage) -> None:
         """Flush reference preparation and download handoff feedback under the invoked command."""
-        if message.task == _ST_TASK:
+        if message.task == self._st.task:
             with self._lock:
                 if message.state == "开始":
                     self._latest.pop("st_eligibility", None)
-                    self._st_empty_histories = 0
+                    self._st.reset()
                     # Only a pending batch opens periodic reporting. Cache hits go straight to the summary.
                     message = replace(message, heartbeat=False)
                 elif message.state == "完成":
@@ -1044,7 +1009,7 @@ class CompanyEvidenceProgress:
             if facts is not None and facts.status == "running":
                 self._latest["facts"] = replace(facts, status="complete")
         if progress.component == "st_eligibility" and progress.st_check is not None:
-            return self._st_messages(progress.st_check)
+            return self._st.messages(progress.st_check)
         if progress.component in {"st_eligibility", "calendar"}:
             return (self._message(progress, immediate=True),)
         if progress.component == "resume":
@@ -1096,18 +1061,6 @@ class CompanyEvidenceProgress:
             self._foreground = next((item.component for item in reversed(tuple(self._latest.values()))
                                      if item.component not in {"resume", "complete", "st_eligibility", "calendar"}
                                      and item.status == "running"), None)
-        return tuple(messages)
-
-    def _st_messages(self, observation: HistoryStCheckProgress) -> tuple[ProgressMessage, ...]:
-        messages = []
-        for failure in observation.failures:
-            if failure.reason == "history_st_name_history_empty":
-                self._st_empty_histories += 1
-            else:
-                messages.append(_st_failure_message(failure))
-        messages.append(_st_progress_message(observation, self._st_empty_histories))
-        if observation.summary is not None:
-            self._st_empty_histories = 0
         return tuple(messages)
 
     def heartbeat_message(self) -> ProgressMessage | None:

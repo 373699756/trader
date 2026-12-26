@@ -563,10 +563,10 @@ def test_small_worker_pool_checks_every_code_without_rejection(tmp_path):
         )
         result = source.fetch(BuildCurrentUniverse("600001", "600002", "600003", "600004"), date(2026, 10, 9))
         assert len(result) == 4 and all(item.status == "clear" for item in result)
-        assert reports[0] == HistoryStCheckProgress(0, 0, 4)
+        assert reports[0] == HistoryStCheckProgress(0, 0, 4, request_limit=2)
         assert any(report.processed == 2 and report.persisted == 0 for report in reports)
         assert any(report.processed == 4 and report.persisted == 0 for report in reports)
-        assert reports[-1] == HistoryStCheckProgress(4, 4, 4, HistoryStEligibilitySummary(4, 0, 0))
+        assert reports[-1] == HistoryStCheckProgress(4, 4, 4, HistoryStEligibilitySummary(4, 0, 0), request_limit=2)
         assert executor.status().rejected_count == 0
     finally:
         executor.stop(wait=True, cancel_futures=True)

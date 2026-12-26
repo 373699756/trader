@@ -92,6 +92,44 @@ def test_st_network_and_parse_failures_are_immediate_even_when_empty_history_is_
     assert "待核 3股" in _text(messages[-1]) and "曾用名为空 1股" in _text(messages[-1])
 
 
+def test_st_failures_emit_one_example_per_reason_and_update_counts_across_checkpoints():
+    clock = [0.0]
+    progress, shared, messages = _start_st_progress(clock, 5)
+
+    def failure(code, reason="history_st_connection_failed"):
+        return HistoryStCheckFailure(code, "示例", reason, "HttpConnectionError", 2, 2, 1.0, 15.0)
+
+    ReportStPreparation(progress, HistoryStCheckProgress(2, 0, 5, failures=(failure("600001"), failure("600002"))))
+    ReportStPreparation(progress, HistoryStCheckProgress(2, 2, 5))
+    ReportStPreparation(progress, HistoryStCheckProgress(
+        4, 2, 5, failures=(failure("600003"), failure("600004", "http_429")), request_limit=4,
+    ))
+    assert len(messages) == 3 and "同类仅显示首例" in _text(messages[1])
+    assert [message.stock_failure_code for message in messages[1:]] == ["600001", "600004"]
+    clock[0] = 30
+    shared.heartbeat()
+    assert "并发上限 4" in _text(messages[-1]) and "连接失败 3股" in _text(messages[-1])
+    ReportStPreparation(progress, HistoryStCheckProgress(
+        5, 5, 5, HistoryStEligibilitySummary(0, 0, 5), failures=(failure("600005"),),
+    ))
+    assert len(messages) == 5 and "核验异常 5股（连接失败 4股，请求过于频繁 1股）" in _text(messages[-1])
+    ReportStPreparation(progress, HistoryStCheckProgress(1, 0, 1, failures=(failure("600006"),)))
+    assert messages[-1].stock_failure_code == "600006"
+
+
+def test_st_summary_distinguishes_cached_blanks_from_diagnostic_io_failures():
+    progress, _, messages = _start_st_progress([0], 1)
+    summary = HistoryStEligibilitySummary(0, 0, 1)
+    ReportStPreparation(progress, HistoryStCheckProgress(1, 1, 1, summary, cache_only=True, reused_empty_histories=1))
+    assert "复用当日空历史 1股" in _text(messages[-1]) and "空历史次日重查" in _text(messages[-1])
+    assert "核验异常" not in _text(messages[-1]) and "曾用名为空" not in _text(messages[-1])
+    ReportStPreparation(progress, HistoryStCheckProgress(
+        1, 1, 1, summary, check_report_unreadable=True, check_report_unsaved=True,
+    ))
+    line = _text(messages[-1])
+    assert "未复用空历史" in line and "本轮ST检查记录未保存" in line and "待核下次重查" in line
+
+
 def test_empty_histories_accumulate_across_batches_and_preserve_the_original_events():
     clock = [0.0]
     progress, shared, messages = _start_st_progress(clock, 4)
@@ -115,7 +153,7 @@ def test_empty_histories_accumulate_across_batches_and_preserve_the_original_eve
     shared.heartbeat()
     assert [message.state for message in messages] == ["开始", "完成"]
     line = _text(messages[-1])
-    assert "曾用名为空 3股" in line and "待核 3股" in line and "下次重查" in line
+    assert "曾用名为空 3股" in line and "待核 3股" in line and "空历史次日重查" in line
     assert "ValueError" not in line and all(failure.name not in line for failure in failures)
 
 
