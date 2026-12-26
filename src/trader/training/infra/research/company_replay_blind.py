@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import sqlite3
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
@@ -22,14 +22,14 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.publication.freeze_identity import VisibleScoredSeats
 from trader.recommendation.domain.publication.model_use import PredictionDates
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.infra.persistence.replay_capture import ReadReplayCapture
 from trader.recommendation.infra.scoring.company_replay_publications import BuildCompanyReplayPublications
 from trader.recommendation.infra.scoring.company_replay_runtime import BuildCompanyReplayRuntime
 from trader.training.application.company_replay import CompanyReplayInputAudit, ReplaySeatChange
-from trader.training.application.research_audit import HistoricalResearchAudit, PrepareResearchAuditInput, ReplayCapture
+from trader.training.application.research_audit import HistoricalResearchAudit, PrepareResearchAuditInput
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
 from trader.training.infra.research.baseline_freezes import CheckedBaselineFreeze
 from trader.training.infra.research.company_replay_freezes import ReadReplayBaseline
+from trader.training.infra.research.company_replay_quotes import ReadBoundReplayCapture, ReplayQuoteError
 from trader.training.infra.research.company_replay_reference import VerifyReplayReference
 
 
@@ -79,16 +79,16 @@ def ReproduceCompanyReplay(
         stage = "replay_capture_unavailable"
         if not admission.replay_digest:
             raise ValueError(stage)
-        source = ReadReplayCapture(DataPaths(root).research(profile), day, admission.replay_digest)
+        source = ReadBoundReplayCapture(
+            DataPaths(root).research(profile),
+            admission.replay_digest,
+            checked,
+            local,
+            check,
+        )
         native, company = source.native, source.company
-        if (
-            native.input_version != local.input_version or native.config_version != freeze.config_version
-            or native.evaluated_at != local.input_observed_at or native.strategy is not target.strategy
-            or source.reference_identity is None or company is None
-        ):
+        if source.reference_identity is None or company is None:
             raise ValueError(stage)
-        stage = "replay_quote_evidence_mismatch"
-        _verify_quotes(source, check)
         stage = "replay_reference_mismatch"
         calendar = VerifyReplayReference(
             directory, native, source.discovery_at, source.reference_identity,
@@ -149,44 +149,12 @@ def ReproduceCompanyReplay(
         )
     except InterruptedError:
         raise
+    except ReplayQuoteError as exc:
+        raise ReplayProofUnavailable(str(exc)) from exc
     except (OSError, sqlite3.Error, ValueError, TypeError, RuntimeError, OverflowError) as exc:
         if isinstance(exc, ValueError) and str(exc) == "company_replay_directed_input_missing":
             stage = "replay_directed_input_missing"
         raise ReplayProofUnavailable(stage) from exc
-
-
-def _verify_quotes(source: ReplayCapture, check: Callable[[], None]) -> None:
-    native = source.native
-    if set(native.requested_codes) != {row.quote.code for row in native.candidate_features}:
-        raise ValueError("company_replay_directed_input_missing")
-    for original, features, cutoff, market in (
-        (source.market_quotes, native.market_features, source.discovery_at, True),
-        (source.directed_quotes, native.candidate_features, native.evaluated_at, False),
-    ):
-        quotes = {quote.code: quote for quote in original}
-        if len(quotes) != len(original) or any(
-            not quote.source_time <= quote.received_time <= cutoff for quote in original
-        ):
-            raise ValueError("replay_duplicate_or_late_quote")
-        refreshed = {"intraday_data_degraded"}
-        before_assembly = market or native.phase == "close_fallback"
-        if before_assembly:
-            refreshed.update(("history_data_degraded", "research_data_degraded"))
-        for row in features:
-            check()
-            scored = row.quote
-            received = quotes.get(scored.code)
-            if received is None:
-                raise ValueError("replay_market_input_missing" if market else "company_replay_directed_input_missing")
-            # Assembly adds industry labels and refreshes the applicable data quality flags.
-            if (
-                not (set(received.execution_restrictions) - refreshed).issubset(scored.execution_restrictions)
-                or replace(
-                    received, industry=scored.industry if before_assembly else received.industry,
-                    execution_restrictions=scored.execution_restrictions,
-                ) != scored
-            ):
-                raise ValueError("replay_quote_row_mismatch")
 
 
 def _compare_baseline(
@@ -200,7 +168,7 @@ def _compare_baseline(
         or rebuilt.population != local.point_in_time_population
         or tuple(sorted(rebuilt.passed_candidates, key=lambda item: item.code)) != local.passed_candidates
         or tuple(sorted(rebuilt.hard_filter_aggregates)) != local.hard_filter_aggregates
-        or rebuilt.production_local.candidates != local.production_local.candidates
+        or rebuilt.production_local != local.production_local
         or projection.score_model_version != versions.get("score_model")
         or projection.rank_population_version != versions.get("rank_population")
         or actual.strategy_version != checked.record.freeze.strategy_version

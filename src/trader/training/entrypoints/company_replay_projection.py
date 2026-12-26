@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from trader.training.application.company_replay import BlindReplayDay, CompanyReplayReport
-from trader.training.application.freeze_selection_audit import FrozenCandidateReview, FrozenSelectionReview
+from trader.training.application.freeze_selection_audit import FrozenCandidateReview, FrozenSelectionReview, QuoteTiming
 from trader.training.domain.evaluation.company_replay import CompanyReplaySeatMetrics
 from trader.training.domain.evaluation.selection_experiment import SELECTION_COST_BPS
 
@@ -34,6 +34,12 @@ def ProjectCompanyReplayReport(report: CompanyReplayReport) -> dict[str, object]
                 "record_hash": audit.record_hash,
                 "replay_digest": audit.replay_digest,
                 "replay_issue": audit.replay_issue,
+                "replay_quotes": None if audit.replay_quotes is None else {
+                    "discovery_at": audit.replay_quotes.discovery_at.isoformat(),
+                    "market": _timing(audit.replay_quotes.market),
+                    "directed": _timing(audit.replay_quotes.directed),
+                    "provisional_market_features": audit.replay_quotes.provisional_market_features,
+                },
                 "local_event_hash": audit.local_event_hash,
                 "benchmark_sha256": audit.benchmark_sha256,
                 "model_hash": audit.model_hash,
@@ -126,6 +132,21 @@ def _blind_day(day: BlindReplayDay) -> dict[str, object]:
     }
 
 
+def _timing(timing: QuoteTiming) -> dict[str, object]:
+    return {
+        "source_before_close": timing.source_before_close,
+        "source_at_close": timing.source_at_close,
+        "source_after_close": timing.source_after_close,
+        "receipt_unknown": timing.receipt_unknown,
+        "received_after_close": timing.received_after_close,
+        "close_source_received_late": timing.close_source_received_late,
+        "received_before_source": timing.received_before_source,
+        "received_after_input": timing.received_after_input,
+        "first_receipt": timing.first_receipt.isoformat() if timing.first_receipt else None,
+        "last_receipt": timing.last_receipt.isoformat() if timing.last_receipt else None,
+    }
+
+
 def _selection(selection: FrozenSelectionReview) -> dict[str, object]:
     return {
         "stage_counts": dict(selection.stage_counts),
@@ -135,6 +156,8 @@ def _selection(selection: FrozenSelectionReview) -> dict[str, object]:
         "missing_pledge": selection.missing_pledge,
         "missing_unlock": selection.missing_unlock,
         "received_after_close": selection.received_after_close,
+        "selected_quotes": _timing(selection.selected_quotes),
+        "unselected_quotes": _timing(selection.unselected_quotes),
         "rankable": selection.rankable,
         "distinct_ranking_values": selection.distinct_ranking_values,
         "tied_outside": selection.tied_outside,

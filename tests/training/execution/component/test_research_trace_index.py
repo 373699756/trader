@@ -18,18 +18,24 @@ from trader.entrypoints.cli import Main
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.sqlite_connection import (
     SQLiteConnectionOptions,
+    SQLiteParameters,
+    SQLiteResult,
     SQLiteSession,
     SQLiteTransaction,
 )
 from trader.recommendation.application.pipeline.freeze_publish.freeze_events import (
     BuildFreezeCommitted,
+    FreezeCommitted,
     FreezeObservation,
     HistoricalFreezeObservation,
 )
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
-from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, FormalScoredFreeze
+from trader.recommendation.domain.publication.freeze_identity import (
+    CommitKind, CommittedFreezeRecord, FormalScoredFreeze, ScoredFreeze,
+)
 from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
+from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes
 from trader.recommendation.infra.persistence.historical_freeze_codec import HistoricalRecordFromBytes
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
@@ -64,7 +70,9 @@ from trader.training.infra.research.company_replay_freezes import _formal_eviden
 from trader.training.infra.research.research_trace_index import ResearchTraceIndex
 
 
-def _assert_original_observation(saved, original):
+def _assert_original_observation(
+    saved: HistoricalFreezeObservation | None, original: FreezeObservation,
+) -> HistoricalFreezeObservation:
     assert isinstance(saved, HistoricalFreezeObservation)
     for field in fields(saved.event):
         assert getattr(saved.event, field.name) == getattr(original.event, field.name)
@@ -78,7 +86,7 @@ def _assert_original_observation(saved, original):
     return saved
 
 
-def _original_historical_observation(key):
+def _original_historical_observation(key: str) -> HistoricalFreezeObservation:
     path = Path(__file__).parents[3] / "fixtures/recommendation/history_553e9cc0.json"
     fixture = json.loads(path.read_text(encoding="utf-8"))
     payload = base64.b64decode(fixture[f"{key}_base64"])
@@ -86,26 +94,29 @@ def _original_historical_observation(key):
     assert observation.event_bytes == payload
     assert observation.event_hash == fixture[f"{key}_hash"]
     original = json.loads(DecodedPayloadBytes(payload, maximum_bytes=DEFAULT_DECODED_PAYLOAD_BYTES))
+    assert isinstance(observation.research_audit, HistoricalResearchAudit)
     assert observation.research_audit.content_hash == original["research_audit"]["content_hash"]
     return observation
 
 
-def _persistent_event(value):
+def _persistent_event(value: ScoredFreeze) -> FreezeCommitted:
     return FreezeObservation(BuildFreezeCommitted(value), None).materialize().event
 
 
-def test_summary_reuses_unchanged_partition_and_observes_external_commit(tmp_path, monkeypatch):
+def test_summary_reuses_unchanged_partition_and_observes_external_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from trader.infra.sqlite_connection import SQLiteConnection
 
     evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     evidence.record(FreezeObservation(_persistent_event(BuildScoredFreeze()), None))
     assert evidence.status().retained == 1
-    statements = []
+    statements: list[str] = []
     original = SQLiteConnection.run
 
-    def observe(connection, sql, *args, **kwargs):
+    def observe(connection: SQLiteConnection, sql: str, parameters: SQLiteParameters = ()) -> SQLiteResult:
         statements.append(sql)
-        return original(connection, sql, *args, **kwargs)
+        return original(connection, sql, parameters)
 
     monkeypatch.setattr(SQLiteConnection, "run", observe)
     assert evidence.status().retained == 1
@@ -118,7 +129,7 @@ def test_summary_reuses_unchanged_partition_and_observes_external_commit(tmp_pat
 
 
 @pytest.mark.parametrize("limit", ("physical_trade_date_bytes", "physical_total_bytes"))
-def test_physical_capacity_rejection_preserves_old_audit_and_allows_duplicate(tmp_path, limit):
+def test_physical_capacity_rejection_preserves_old_audit_and_allows_duplicate(tmp_path: Path, limit: str) -> None:
     first = FreezeObservation(_persistent_event(BuildScoredFreeze()), None)
     existing = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     existing.record(first)
@@ -130,7 +141,7 @@ def test_physical_capacity_rejection_preserves_old_audit_and_allows_duplicate(tm
     assert existing.status().retained == 1
 
 
-def test_physical_capacity_counts_wal_and_rejects_before_partition_creation(tmp_path):
+def test_physical_capacity_counts_wal_and_rejects_before_partition_creation(tmp_path: Path) -> None:
     from trader.recommendation.infra.persistence.trace_capacity import TracePhysicalBudget
 
     database = tmp_path / "audit.sqlite3"
@@ -149,7 +160,7 @@ def test_physical_capacity_counts_wal_and_rejects_before_partition_creation(tmp_
     assert not tuple((tmp_path / "limited").rglob("*.sqlite3"))
 
 
-def test_physical_commit_admission_rolls_back_index_and_payload_growth(tmp_path):
+def test_physical_commit_admission_rolls_back_index_and_payload_growth(tmp_path: Path) -> None:
     from trader.recommendation.infra.persistence.trace_capacity import TracePhysicalBudget
 
     database = tmp_path / "audit.sqlite3"
@@ -164,11 +175,12 @@ def test_physical_commit_admission_rolls_back_index_and_payload_growth(tmp_path)
             conn.run("INSERT INTO audit VALUES(2, zeroblob(262144))")
             TracePhysicalBudget(131072, 131072).require_commit(conn, (database,), database)
     with SQLiteSession(database, SQLiteConnectionOptions(read_only=True)) as conn:
-        assert conn.run("SELECT COUNT(*) FROM audit").fetchone()[0] == 1
+        row = conn.run("SELECT COUNT(*) FROM audit").fetchone()
+        assert row is not None and row[0] == 1
     assert database.stat().st_size == size_before
 
 
-def test_committed_event_trace_survives_restart_and_replays_idempotently(tmp_path) -> None:
+def test_committed_event_trace_survives_restart_and_replays_idempotently(tmp_path: Path) -> None:
     event = _persistent_event(BuildScoredFreeze())
     audit = _audit(event.freeze_version, event.freeze_hash)
     observation = FreezeObservation(event, audit)
@@ -187,7 +199,7 @@ def test_committed_event_trace_survives_restart_and_replays_idempotently(tmp_pat
     assert first.status().duplicate == 1
 
 
-def test_hybrid_audit_requires_matching_persisted_parent_on_write_and_read(tmp_path) -> None:
+def test_hybrid_audit_requires_matching_persisted_parent_on_write_and_read(tmp_path: Path) -> None:
     local, hybrid = _paired_observations()
     evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     evidence.record(local)
@@ -196,6 +208,7 @@ def test_hybrid_audit_requires_matching_persisted_parent_on_write_and_read(tmp_p
 
     reopened = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     original = _assert_original_observation(reopened.get(hybrid.event.freeze_version), hybrid)
+    assert isinstance(original.research_audit, HistoricalResearchAudit)
     assert not HasCompleteResearchEvidence(original.research_audit)
     assert original in reopened.list_by_trade_date(local.event.trade_date)
     assert evidence.status().duplicate == 1
@@ -210,8 +223,9 @@ def test_hybrid_audit_requires_matching_persisted_parent_on_write_and_read(tmp_p
 
 
 @pytest.mark.parametrize("parent_state", ("missing", "without_audit", "different_population", "different_candidates"))
-def test_hybrid_event_survives_unverified_parent_and_repeats_first_wins(tmp_path, parent_state) -> None:
+def test_hybrid_event_survives_unverified_parent_and_repeats_first_wins(tmp_path: Path, parent_state: str) -> None:
     local, hybrid = _paired_observations()
+    assert isinstance(local.research_audit, CommittedResearchAudit)
     evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     if parent_state == "without_audit":
         evidence.record(replace(local, research_audit=None))
@@ -240,6 +254,7 @@ def _paired_observations() -> tuple[FreezeObservation, FreezeObservation]:
     local = _persistent_event(BuildScoredFreeze())
     local_audit = _point_in_time_audit(local.freeze_version, local.freeze_hash, local.observed_at)
     hybrid = _persistent_event(BuildScoredFreeze(sequence=2, stage="hybrid", parent_version=local.freeze_version))
+    assert hybrid.freeze_hash is not None
     hybrid_audit = replace(
         local_audit,
         freeze_version=hybrid.freeze_version,
@@ -251,7 +266,7 @@ def _paired_observations() -> tuple[FreezeObservation, FreezeObservation]:
     return FreezeObservation(local, local_audit), FreezeObservation(hybrid, hybrid_audit)
 
 
-def test_saved_missing_population_is_read_only_and_ineligible_for_current_training(tmp_path) -> None:
+def test_saved_missing_population_is_read_only_and_ineligible_for_current_training(tmp_path: Path) -> None:
     historical = _original_historical_observation("legacy_event")
     audit = historical.research_audit
     assert isinstance(audit, HistoricalResearchAudit)
@@ -262,8 +277,8 @@ def test_saved_missing_population_is_read_only_and_ineligible_for_current_traini
     assert ResearchTraceIndex(lambda _day: (historical,)).latest_point_in_time_observation(
         historical.event.trade_date, historical.event.strategy
     ) is None
-    with pytest.raises(ValueError, match="read-only"):
-        SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture()).record(historical)
+    index = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
+    pytest.raises(ValueError, index.record, historical).match("read-only")
     assert not tuple(tmp_path.iterdir())
 
 
@@ -278,7 +293,7 @@ def test_saved_complete_population_is_available_at_its_original_cutoff_and_hash(
     assert not isinstance(selected, FreezeObservation)
 
 
-def test_point_in_time_population_survives_restart_and_obeys_cutoff(tmp_path) -> None:
+def test_point_in_time_population_survives_restart_and_obeys_cutoff(tmp_path: Path) -> None:
     before = replace(
         BuildScoredFreeze(sequence=1),
         observed_at=datetime(2026, 8, 11, 15, 0, tzinfo=ZoneInfo("Asia/Shanghai")),
@@ -311,7 +326,7 @@ def test_point_in_time_population_survives_restart_and_obeys_cutoff(tmp_path) ->
     )
 
 
-def test_committed_event_trace_reports_first_observation_per_trade_date(tmp_path) -> None:
+def test_committed_event_trace_reports_first_observation_per_trade_date(tmp_path: Path) -> None:
     evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     base = BuildScoredFreeze()
     late = replace(base, sequence=2, observed_at=datetime(2026, 8, 11, 15, 1, tzinfo=ZoneInfo("Asia/Shanghai")))
@@ -332,7 +347,7 @@ def test_committed_event_trace_reports_first_observation_per_trade_date(tmp_path
     assert observations[1].observed_at == base.observed_at
 
 
-def test_committed_event_trace_rejects_same_identity_with_different_payload(tmp_path) -> None:
+def test_committed_event_trace_rejects_same_identity_with_different_payload(tmp_path: Path) -> None:
     evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     evidence.initialize()
     event = _persistent_event(BuildScoredFreeze())
@@ -342,7 +357,7 @@ def test_committed_event_trace_rejects_same_identity_with_different_payload(tmp_
         evidence.record(FreezeObservation(replace(event, degraded_reasons=("conflicting_trace",)), None))
 
 
-def test_trace_reads_preserve_corrupt_bytes_and_writer_quarantines(tmp_path) -> None:
+def test_trace_reads_preserve_corrupt_bytes_and_writer_quarantines(tmp_path: Path) -> None:
     evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     evidence.initialize()
     event = _persistent_event(BuildScoredFreeze())
@@ -368,7 +383,7 @@ def test_trace_reads_preserve_corrupt_bytes_and_writer_quarantines(tmp_path) -> 
     assert reopened.status().quarantined == 1
 
 
-def test_committed_event_trace_refuses_capacity_without_deleting_immutable_rows(tmp_path) -> None:
+def test_committed_event_trace_refuses_capacity_without_deleting_immutable_rows(tmp_path: Path) -> None:
     evidence = SQLiteFreezeTraceIndex(tmp_path, limits=ResearchTraceLimits(events_per_trade_date=1), sqlite_policy=SQLitePolicyFixture())
     evidence.initialize()
     first = _persistent_event(BuildScoredFreeze(sequence=1))
@@ -381,7 +396,7 @@ def test_committed_event_trace_refuses_capacity_without_deleting_immutable_rows(
     assert evidence.status().retained == 1
 
 
-def test_committed_event_trace_rejects_payload_over_byte_limit(tmp_path) -> None:
+def test_committed_event_trace_rejects_payload_over_byte_limit(tmp_path: Path) -> None:
     evidence = SQLiteFreezeTraceIndex(
         tmp_path,
         limits=ResearchTraceLimits(payload_bytes=64, trade_date_bytes=128), sqlite_policy=SQLitePolicyFixture(),
@@ -393,7 +408,7 @@ def test_committed_event_trace_rejects_payload_over_byte_limit(tmp_path) -> None
     assert evidence.status().retained == 0
 
 
-def test_full_market_research_audit_is_compressed_and_survives_restart(tmp_path) -> None:
+def test_full_market_research_audit_is_compressed_and_survives_restart(tmp_path: Path) -> None:
     event = _persistent_event(BuildScoredFreeze())
     audit = _point_in_time_audit(event.freeze_version, event.freeze_hash, event.observed_at)
     template = audit.point_in_time_population[0]
@@ -427,7 +442,7 @@ def test_full_market_research_audit_is_compressed_and_survives_restart(tmp_path)
     )
 
 
-def test_research_trace_rejects_compressed_payload_over_decoded_limit(tmp_path) -> None:
+def test_research_trace_rejects_compressed_payload_over_decoded_limit(tmp_path: Path) -> None:
     evidence = SQLiteFreezeTraceIndex(
         tmp_path,
         limits=ResearchTraceLimits(
@@ -441,7 +456,7 @@ def test_research_trace_rejects_compressed_payload_over_decoded_limit(tmp_path) 
         evidence.record(FreezeObservation(_persistent_event(BuildScoredFreeze()), None))
 
 
-def test_committed_event_trace_rejects_total_bytes_without_deleting_rows(tmp_path) -> None:
+def test_committed_event_trace_rejects_total_bytes_without_deleting_rows(tmp_path: Path) -> None:
     first = FreezeObservation(_persistent_event(BuildScoredFreeze(sequence=1)), None)
     second = FreezeObservation(_persistent_event(BuildScoredFreeze(sequence=2)), None)
     probe = SQLiteFreezeTraceIndex(tmp_path / "probe", sqlite_policy=SQLitePolicyFixture())
@@ -460,7 +475,7 @@ def test_committed_event_trace_rejects_total_bytes_without_deleting_rows(tmp_pat
     assert evidence.status().retained == 1
 
 
-def test_committed_event_trace_rotates_by_trade_date_and_preserves_previous_partition(tmp_path) -> None:
+def test_committed_event_trace_rotates_by_trade_date_and_preserves_previous_partition(tmp_path: Path) -> None:
     first = FreezeObservation(_persistent_event(BuildScoredFreeze(sequence=1)), None)
     legacy = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
     legacy.record(first)
@@ -485,7 +500,7 @@ def test_committed_event_trace_rotates_by_trade_date_and_preserves_previous_part
     assert partitioned.status().trade_date_capacity == 120
 
 
-def test_full_previous_partition_does_not_block_a_new_trade_date(tmp_path) -> None:
+def test_full_previous_partition_does_not_block_a_new_trade_date(tmp_path: Path) -> None:
     first = FreezeObservation(_persistent_event(BuildScoredFreeze(sequence=1)), None)
     next_identity = replace(
         BuildScoredFreeze(sequence=2),
@@ -508,7 +523,7 @@ def test_full_previous_partition_does_not_block_a_new_trade_date(tmp_path) -> No
     assert partitioned.list_by_trade_date(first.event.trade_date) == (previous.get(first.event.freeze_version),)
 
 
-def test_evidence_capacity_rejects_a_new_partition_without_creating_an_empty_database(tmp_path) -> None:
+def test_evidence_capacity_rejects_a_new_partition_without_creating_an_empty_database(tmp_path: Path) -> None:
     first = FreezeObservation(_persistent_event(BuildScoredFreeze(sequence=1)), None)
     next_identity = replace(
         BuildScoredFreeze(sequence=2),
@@ -535,7 +550,7 @@ def test_evidence_capacity_rejects_a_new_partition_without_creating_an_empty_dat
     assert evidence.status().retained == 1
 
 
-def test_formal_replay_without_audit_preserves_existing_committed_audit(tmp_path) -> None:
+def test_formal_replay_without_audit_preserves_existing_committed_audit(tmp_path: Path) -> None:
     event = _persistent_event(BuildScoredFreeze())
     audit = _audit(event.freeze_version, event.freeze_hash)
     evidence = SQLiteFreezeTraceIndex(tmp_path, sqlite_policy=SQLitePolicyFixture())
@@ -563,6 +578,7 @@ def test_committed_research_audit_rejects_freezes_outside_passed_population() ->
     [
         ("scheduled", None),
         ("late_receipt", None),
+        ("fallback_receipt", None),
         ("late_commit", None),
         ("late_input", None),
         ("different_seat", None),
@@ -587,7 +603,8 @@ def test_company_audit_binds_formal_seats_to_original_inputs_without_outcomes(
     record = BuildBaselineRecord("v1", target, day, "a" * 64, (0.75,))
     close = record.committed_at
     late = case in {"late_input", "late_quote_mismatch"}
-    received = close + timedelta(seconds=36) if late or case == "late_commit" else close
+    received = close + timedelta(seconds=36) if late or case in {"late_commit", "fallback_receipt"} else close
+    receipt = close + timedelta(seconds=30 if case == "fallback_receipt" else 1)
     seat = record.freeze.items[0]
     assert seat.quote is not None
     # Match the research fixture except for the single field under test.
@@ -626,14 +643,16 @@ def test_company_audit_binds_formal_seats_to_original_inputs_without_outcomes(
             local = replace(local, items=(replace(local.items[0], reason="other"),))
         event = BuildFreezeCommitted(local)
         audit = _point_in_time_audit(local.version, local.content_hash, received if late else close)
-        if case == "late_receipt":
+        if case in {"late_receipt", "fallback_receipt"}:
+            assert seat.quote is not None
             decision = ResearchDecisionAudit(
-                close + timedelta(seconds=1), seat.quote.price, seat.quote.amount, seat.local_score,
+                receipt, seat.quote.price, seat.quote.amount, seat.local_score,
                 None, seat.tomorrow_probability, None, None,
             )
             population = (replace(audit.point_in_time_population[0], decision=decision, disposition="pass"),)
             audit = replace(
                 audit, passed_candidates=(replace(audit.passed_candidates[0], full_population_scored=True),),
+                input_observed_at=received,
                 point_in_time_population=population, point_in_time_population_hash=PointInTimePopulationHash(population),
             )
         if case == "different_board":
@@ -673,33 +692,46 @@ def test_company_audit_binds_formal_seats_to_original_inputs_without_outcomes(
         assert first["features_after_close"] is None
     else:
         assert first["population_count"] == 1 and first["rejected_count"] == 0
+        assert first["replay_issue"] == "replay_inputs_not_recorded" and first["replay_quotes"] is None
+        assert "replay_inputs_not_recorded" in report["failure_reasons"]
         assert first["features_after_close"] == first["quotes_after_close"] == int(late)
         reasons = ["input_time_mismatch", "features_after_close", "quotes_after_close"] if late else []
         if seat_gap:
             reasons.append(seat_gap)
         if case == "different_board":
             reasons.append("research_candidate_identity_mismatch")
-        if case == "late_receipt":
+        if case == "fallback_receipt":
+            reasons.append("input_time_mismatch")
+        if case in {"late_receipt", "fallback_receipt"}:
             reasons.append("quotes_received_after_close")
+        if case == "late_receipt":
+            reasons.append("quotes_received_after_input")
         assert first["failure_reasons"] == reasons
-    if case in {"scheduled", "late_receipt"}:
+    if case in {"scheduled", "late_receipt", "fallback_receipt"}:
         assert first["selection"]["stage_counts"] == {"fixed": 1}
         assert "rows" not in first["selection"]
         assert Main([*args, "--audit-dates", day.isoformat(), "--audit-population", "v1", "tomorrow"]) == 1
         detail, = json.loads(capsys.readouterr().out)["input_audits"]
         row, = detail["selection"]["rows"]
         assert (row["code"], row["rank"], row["action"]) == (seat.code, 1, seat.action.value)
+        selected = detail["selection"]["selected_quotes"]
+        assert selected["source_at_close"] == 1 and detail["selection"]["unselected_quotes"]["source_at_close"] == 0
         if case == "scheduled":
             assert row["received_at"] is row["tied_for_seat"] is detail["selection"]["rankable"] is None
+            assert selected["receipt_unknown"] == 1
+            assert selected["first_receipt"] is selected["last_receipt"] is selected["received_after_close"] is None
         else:
-            assert row["received_at"] == (close + timedelta(seconds=1)).isoformat()
+            assert row["received_at"] == receipt.isoformat()
+            assert selected["first_receipt"] == selected["last_receipt"] == row["received_at"]
+            assert selected["received_after_input"] == int(case == "late_receipt")
+            assert selected["close_source_received_late"] == 1 and selected["receipt_unknown"] == 0
             assert row["target_probability"] == 0.75
             assert detail["selection"]["received_after_close"] == detail["selection"]["rankable"] == 1
 
 
 @pytest.mark.parametrize("kind", ("scheduled", "close_fallback"))
 @pytest.mark.parametrize("seconds", (0, 60))
-def test_replay_checks_model_generation_against_both_commit_kinds(kind, seconds) -> None:
+def test_replay_checks_model_generation_against_both_commit_kinds(kind: CommitKind, seconds: int) -> None:
     day = date(2026, 12, 17)
     quality = ModelQuality(
         datetime(2026, 12, 17, 9, tzinfo=ZoneInfo("Asia/Shanghai")), day, day,
@@ -709,6 +741,7 @@ def test_replay_checks_model_generation_against_both_commit_kinds(kind, seconds)
     target = PredictionTarget(Strategy.TOMORROW, 500)
     source = BuildBaselineRecord("v1", target, day, "a" * 64, (0.75,), quality)
     close = source.committed_at
+    assert source.freeze.model_use is not None
     model = replace(source.freeze.model_use, generated_at=close + timedelta(seconds=seconds))
     freeze = replace(source.freeze, model_use=model)
     record = HistoricalRecordFromBytes(CommittedRecordBytes(replace(source, freeze=freeze, commit_kind=kind)))
@@ -718,7 +751,7 @@ def test_replay_checks_model_generation_against_both_commit_kinds(kind, seconds)
 
 
 @pytest.mark.parametrize("amount", (100, 100.0, 0))
-def test_rejected_quote_numbers_round_trip_as_the_same_research_population(tmp_path, amount) -> None:
+def test_rejected_quote_numbers_round_trip_as_the_same_research_population(tmp_path: Path, amount: float) -> None:
     freeze = replace(BuildScoredFreeze(), items=())
     audit = _point_in_time_audit(freeze.version, freeze.content_hash, freeze.observed_at)
     empty = ResearchFreezeSetAudit(freeze.version, ())
@@ -745,7 +778,9 @@ def test_rejected_quote_numbers_round_trip_as_the_same_research_population(tmp_p
         ("v3", 0.30, "research_d25_raw_rank_unavailable"),
     ),
 )
-def test_d25_lost_seat_requires_full_percentile_evidence(profile, last_probability, issue) -> None:
+def test_d25_lost_seat_requires_full_percentile_evidence(
+    profile: ScoringProfileId, last_probability: float, issue: str | None,
+) -> None:
     record = BuildBaselineRecord(
         profile, PredictionTarget(Strategy.D25, 100), date(2026, 12, 17), "a" * 64,
         (0.90, 0.80, 0.70, 0.60, 0.50, 0.40, 0.30),
@@ -754,16 +789,17 @@ def test_d25_lost_seat_requires_full_percentile_evidence(profile, last_probabili
     all_rows = record.freeze.items
     freeze = replace(record.freeze, items=all_rows[:6], is_formal=False)
     source = _point_in_time_audit(freeze.version, freeze.content_hash, close)
-    population = tuple(
-        replace(
+    observations = []
+    for item in all_rows:
+        assert item.quote is not None
+        observations.append(replace(
             source.point_in_time_population[0], code=item.code, board=item.board.value, disposition="pass",
             decision=ResearchDecisionAudit(
                 close, item.quote.price, item.quote.amount, item.local_score, item.final_score,
                 item.d25_probability if item.rank < 7 else last_probability, None, None,
             ),
-        )
-        for item in all_rows
-    )
+        ))
+    population = tuple(observations)
     passed = tuple(
         replace(source.passed_candidates[0], code=item.code, board=item.board, full_population_scored=True)
         for item in population
@@ -781,6 +817,7 @@ def test_d25_lost_seat_requires_full_percentile_evidence(profile, last_probabili
     )
     payload = ObservationBytes(FreezeObservation(_persistent_event(freeze), audit))
     saved = _observation_from_bytes(payload, sha256(payload).hexdigest())
+    assert isinstance(saved.research_audit, HistoricalResearchAudit)
     selection = ReviewFrozenSelection(
         saved.research_audit, freeze.items, profile=profile, strategy=Strategy.D25, cutoff=close, include_rows=True,
     )
@@ -789,7 +826,7 @@ def test_d25_lost_seat_requires_full_percentile_evidence(profile, last_probabili
     assert selection.rows[-1].stage == ("scored_reason_unknown" if issue else "below_top_six")
 
 
-def _audit(freeze_version: str, freeze_hash: str) -> CommittedResearchAudit:
+def _audit(freeze_version: str, freeze_hash: str | None) -> CommittedResearchAudit:
     return _point_in_time_audit(
         freeze_version,
         freeze_hash,
@@ -797,7 +834,7 @@ def _audit(freeze_version: str, freeze_hash: str) -> CommittedResearchAudit:
     )
 
 
-def _audit_components(freeze_version: str):
+def _audit_components(freeze_version: str) -> tuple[ResearchFreezeSetAudit, tuple[ResearchCandidateAudit, ...]]:
     freeze_set = ResearchFreezeSetAudit(
         freeze_version=freeze_version,
         candidates=(
@@ -840,7 +877,8 @@ def _audit_components(freeze_version: str):
     return freeze_set, passed_candidates
 
 
-def _point_in_time_audit(freeze_version: str, freeze_hash: str, observed_at: datetime) -> CommittedResearchAudit:
+def _point_in_time_audit(freeze_version: str, freeze_hash: str | None, observed_at: datetime) -> CommittedResearchAudit:
+    assert freeze_hash is not None
     freeze_set, passed_candidates = _audit_components(freeze_version)
     population = (
         ResearchPopulationAudit(

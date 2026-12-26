@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Literal
 from unittest.mock import patch
 
 import pytest
@@ -55,9 +56,10 @@ from trader.recommendation.infra.persistence.freeze_trace_index import SQLiteFre
 from trader.recommendation.infra.scoring.company_replay_runtime import BuildCompanyReplayRuntime
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.recommendation.infra.settings.models import StrategySettings
-from trader.training.application.company_replay import ExecuteCompanyReplay
+from trader.training.application.company_replay import CompanyReplayReport, ExecuteCompanyReplay
 from trader.training.application.research_audit import PrepareResearchAuditFactory
 from trader.training.application.research_commands import CompanyCaptureCommand
+from trader.training.entrypoints.company_replay_projection import ProjectCompanyReplayReport
 from trader.training.infra.d25.probability_model import ReadD25Metadata
 from trader.training.infra.research import company_replay_evidence
 from trader.training.infra.research.company_capture import CaptureCompanyInputs
@@ -67,6 +69,7 @@ from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
 
 _DAY = REPLAY_CLOSE.date()
 _Factory = Callable[[str, datetime], FeatureSnapshot]
+_Change = Literal["omit_directed", "shrink_population", "retime_loser", "sequence"]
 
 
 def _features(
@@ -219,7 +222,7 @@ def _write_signal(
     profile: ScoringProfileId,
     strategy: Strategy,
     *,
-    omit_loser: bool = False,
+    change: _Change | None = None,
 ) -> tuple[CompanyReplayEvidenceReader, PredictionTargets]:
     directory = shutil.copytree(captured_inputs.directory, tmp_path / "inputs") / _DAY.isoformat()
     runtime = LoadRuntimeSettings(directory / "config/runtime.json", offline=True)
@@ -240,7 +243,7 @@ def _write_signal(
     quotes = tuple(row.quote for row in features)
     local = replace(projection.local, model_use=use)
     directed = quotes
-    if omit_loser:
+    if change == "omit_directed":
         winners = {seat.code for seat in local.items if seat.selected}
         directed = tuple(quote for quote in quotes if quote.code in winners)
         assert len(directed) == len(quotes) - 1
@@ -253,7 +256,35 @@ def _write_signal(
     )
     paths = DataPaths(tmp_path)
     traces = SQLiteFreezeTraceIndex(paths.research(profile), sqlite_policy=SQLitePolicyFixture())
-    traces.record(FreezeObservation(BuildFreezeCommitted(local), build(local)))
+    original = build(local)
+    assert original is not None and original.replay_capture is not None
+    capture = original.replay_capture
+    if change in ("shrink_population", "retime_loser"):
+        # Update both input and supplier records before sealing. Internal consistency alone is insufficient.
+        winners = {seat.code for seat in local.items if seat.selected}
+        loser, = set(REPLAY_CODES) - winners
+        if change == "shrink_population":
+            remaining = tuple(item for item in features if item.quote.code != loser)
+            captured = replace(
+                native,
+                market_features=remaining,
+                requested_codes=tuple(code for code in native.requested_codes if code != loser),
+                candidate_features=remaining,
+            )
+            remaining_quotes = tuple(row.quote for row in remaining)
+            capture = replace(capture, native=captured, market_quotes=remaining_quotes, directed_quotes=remaining_quotes)
+        else:
+            earlier = REPLAY_CLOSE - timedelta(microseconds=1)
+            changed = tuple(
+                replace(row, quote=replace(row.quote, source_time=earlier, received_time=earlier))
+                if row.quote.code == loser else row for row in features
+            )
+            capture = replace(
+                capture, native=replace(native, candidate_features=changed), directed_quotes=tuple(row.quote for row in changed),
+            )
+    elif change == "sequence":
+        capture = replace(capture, sequence=capture.sequence + 1)
+    traces.record(FreezeObservation(BuildFreezeCommitted(local), replace(original, replay_capture=capture)))
     if strategy is Strategy.D25:
         # A hybrid retaining its local actions has its own event and only its parent owns the inputs.
         local = replace(local, stage="hybrid", parent_version=local.version, sequence=2)
@@ -293,16 +324,72 @@ def _assert_rejected(reader: CompanyReplayEvidenceReader, targets: PredictionTar
     assert opened.call_count and all(call.args[0].name != "outcomes.jsonl" for call in opened.call_args_list)
 
 
-def test_missing_directed_quote_for_loser_blocks_even_with_all_six_original_seats(
-    tmp_path: Path, application_feature_factory: _Factory, captured_inputs: _CapturedInputs,
+@pytest.mark.parametrize(
+    ("change", "issue"),
+    (
+        ("omit_directed", "replay_directed_input_missing"),
+        ("shrink_population", "replay_capture_population_mismatch"),
+        ("retime_loser", "replay_capture_evaluation_mismatch"),
+        ("sequence", "replay_capture_identity_mismatch"),
+    ),
+)
+def test_inconsistent_capture_blocks_even_with_all_six_original_seats(
+    tmp_path: Path,
+    application_feature_factory: _Factory,
+    captured_inputs: _CapturedInputs,
+    change: _Change,
+    issue: str,
 ) -> None:
     reader, targets = _write_signal(
-        tmp_path, application_feature_factory, captured_inputs, "v3", Strategy.TOMORROW, omit_loser=True,
+        tmp_path, application_feature_factory, captured_inputs, "v3", Strategy.TOMORROW, change=change,
     )
+    audit = ExecuteCompanyReplay(
+        reader, targets, evaluation_at=REPLAY_CLOSE, audit_dates=(_DAY,), audit_population=("v3", Strategy.TOMORROW),
+    )
+    assert audit.input_audits[0].replay_issue == issue
+    assert issue in audit.failure_reasons
     # A caller claiming a prior blind seal must still produce every required quote on the second pass.
     plan = json.loads((tmp_path / "plan.json").read_bytes())
     WriteReplayJson(tmp_path / "plan.json", {**plan, "replays_sha256": "a" * 64, "outcomes_sha256": "b" * 64})
-    _assert_rejected(reader, targets, "replay_directed_input_missing")
+    _assert_rejected(reader, targets, issue)
+
+
+def test_audit_checks_parent_attachment_and_blind_rechecks_after_admission(
+    tmp_path: Path, application_feature_factory: _Factory, captured_inputs: _CapturedInputs,
+) -> None:
+    reader, targets = _write_signal(tmp_path, application_feature_factory, captured_inputs, "v1", Strategy.D25)
+
+    def inspect() -> CompanyReplayReport:
+        with patch.object(reader, "_read_document", side_effect=AssertionError("opened replay plan")):
+            return ExecuteCompanyReplay(
+                reader, targets, evaluation_at=REPLAY_CLOSE, audit_dates=(_DAY,), audit_population=("v1", Strategy.D25),
+            )
+
+    report = inspect()
+    audit, = report.input_audits
+    assert report.status == "historical_data_insufficient" and report.metrics is None
+    assert audit.replay_issue is None and audit.replay_digest and audit.replay_quotes is not None
+    projected, = json.loads(json.dumps(ProjectCompanyReplayReport(report)))["input_audits"]
+    batches = projected["replay_quotes"]
+    assert batches["market"]["source_at_close"] == batches["directed"]["source_at_close"] == 7
+    assert batches["market"]["first_receipt"] == REPLAY_CLOSE.astimezone(timezone.utc).isoformat()
+    assert batches["provisional_market_features"] == 7
+    assert projected["selection"]["selected_quotes"]["source_at_close"] == 6
+    assert projected["selection"]["unselected_quotes"]["source_at_close"] == 1
+
+    readiness = reader.inspect()
+    attachment = DataPaths(tmp_path).research("v1") / "replay" / f"{_DAY.isoformat()}-{audit.replay_digest}.bin"
+    attachment.rename(attachment.with_suffix(".absent"))
+    missing = inspect()
+    assert missing.input_audits[0].replay_issue == "replay_capture_missing"
+    assert missing.input_audits[0].replay_quotes is None and "replay_capture_missing" in missing.failure_reasons
+    attachment.write_bytes(b"broken")
+    corrupt = inspect()
+    assert corrupt.input_audits[0].replay_issue == "replay_capture_invalid"
+    assert corrupt.input_audits[0].replay_digest == audit.replay_digest
+    changed = reader.read_point_in_time(readiness, (audit,), evaluation_at=REPLAY_CLOSE)
+    assert changed.failure_reasons == (f"{_DAY.isoformat()}:replay_capture_invalid",)
+    _assert_rejected(reader, targets, "replay_capture_invalid")
 
 
 @pytest.mark.parametrize("profile", SCORING_PROFILE_IDS)

@@ -26,6 +26,7 @@ from trader.training.application.company_replay import CompanyReplayInputAudit, 
 from trader.training.application.research_audit import ReplayCapture
 from trader.training.infra.research import company_replay_blind as blind
 from trader.training.infra.research import company_replay_evidence as evidence
+from trader.training.infra.research import company_replay_quotes as quotes
 
 _ZONE = ZoneInfo("Asia/Shanghai")
 _CALENDAR = tuple(date.fromisoformat(day) for day in (
@@ -283,11 +284,16 @@ def test_source_quotes_include_rejected_rows_and_cannot_be_retimed(application_f
     market = tuple(feature.quote for feature in native.market_features)
     directed = tuple(feature.quote for feature in native.candidate_features)
     capture = ReplayCapture(native, 4, discovery.evaluated_at, discovery.data_version, None, None, market, directed)
-    blind._verify_quotes(capture, lambda: None)
+    quotes._verify_quotes(capture, lambda: None)
     with pytest.raises(ValueError, match="replay_market_input_missing"):
-        blind._verify_quotes(replace(capture, market_quotes=market[:-1]), lambda: None)
+        quotes._verify_quotes(replace(capture, market_quotes=market[:-1]), lambda: None)
     late = replace(market[-1], received_time=discovery.evaluated_at + timedelta(microseconds=1))
-    with pytest.raises(ValueError, match="replay_duplicate_or_late_quote"):
-        blind._verify_quotes(replace(capture, market_quotes=(*market[:-1], late)), lambda: None)
-    with pytest.raises(ValueError, match="company_replay_directed_input_missing"):
-        blind._verify_quotes(replace(capture, directed_quotes=directed[:-1]), lambda: None)
+    with pytest.raises(ValueError, match="replay_market_received_after_input"):
+        quotes._verify_quotes(replace(capture, market_quotes=(*market[:-1], late)), lambda: None)
+    with pytest.raises(ValueError, match="replay_directed_input_missing"):
+        quotes._verify_quotes(replace(capture, directed_quotes=directed[:-1]), lambda: None)
+    with pytest.raises(ValueError, match="replay_directed_duplicate_quote"):
+        quotes._verify_quotes(replace(capture, directed_quotes=(*directed, directed[-1])), lambda: None)
+    early = replace(directed[-1], received_time=directed[-1].source_time - timedelta(microseconds=1))
+    with pytest.raises(ValueError, match="replay_directed_received_before_source"):
+        quotes._verify_quotes(replace(capture, directed_quotes=(*directed[:-1], early)), lambda: None)

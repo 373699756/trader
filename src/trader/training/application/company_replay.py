@@ -9,7 +9,7 @@ from typing import Literal, Protocol
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget, PredictionTargets
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
-from trader.training.application.freeze_selection_audit import FrozenSelectionReview
+from trader.training.application.freeze_selection_audit import FrozenSelectionReview, QuoteTiming
 from trader.training.domain.evaluation.company_replay import (
     CompanyReplayDay,
     CompanyReplayMetrics,
@@ -46,6 +46,16 @@ class CompanyReplayReadiness:
     trade_dates: tuple[date, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class ReplayQuoteAudit:
+    """Original supplier batches verified against the initial and directed feature inputs."""
+
+    discovery_at: datetime
+    market: QuoteTiming
+    directed: QuoteTiming
+    provisional_market_features: int
+
+
 @dataclass(frozen=True)
 class CompanyReplayInputAudit:
     trade_date: date
@@ -77,6 +87,12 @@ class CompanyReplayInputAudit:
     replay_issue: str | None = None
     local_event_hash: str | None = None
     benchmark_sha256: str | None = None
+    replay_quotes: ReplayQuoteAudit | None = None
+
+    @property
+    def blocks_reconstruction(self) -> bool:
+        """Only a full replay using the original D25 tree can resolve the missing raw rank."""
+        return bool(self.model_evidence_gaps or set(self.failure_reasons) - {"research_d25_raw_rank_unavailable"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,6 +171,8 @@ def _input_gaps(audits: tuple[CompanyReplayInputAudit, ...], reasons: tuple[str,
     for audit in audits:
         gaps.update(audit.failure_reasons)
         gaps.update(audit.model_evidence_gaps)
+        if audit.replay_issue:
+            gaps.add(audit.replay_issue)
     gaps.add("independent_point_in_time_replay_proof_unavailable")
     return tuple(sorted(gaps))
 
@@ -192,15 +210,11 @@ def ExecuteCompanyReplay(
     if readiness.evidence_kind == "point_in_time":
         assert profile is not None and target is not None
         audits = tuple(evidence.inspect_input(day, profile, target) for day in readiness.trade_dates)
-        # The archived V3 probabilities alone cannot prove a raw LambdaRank order.
-        # Only a full rerun against the original tree and population can discharge that gap.
-        gaps = _input_gaps(audits, readiness.failure_reasons)
-        if readiness.failure_reasons or not audits or set(gaps).difference({
-            "research_d25_raw_rank_unavailable", "independent_point_in_time_replay_proof_unavailable",
-        }):
+        # When only the capture is missing, the reader reports the affected signal dates.
+        if readiness.failure_reasons or not audits or any(audit.blocks_reconstruction for audit in audits):
             return CompanyReplayReport(
                 "historical_data_insufficient", readiness.evidence_kind, profile, strategy, target_bps,
-                gaps, input_audits=audits,
+                _input_gaps(audits, readiness.failure_reasons), input_audits=audits,
             )
         real = evidence.read_point_in_time(readiness, audits, evaluation_at=evaluation_at)
         days = real.days
@@ -256,6 +270,7 @@ def ExecuteCompanyReplay(
 __all__ = [
     "BlindReplayDay",
     "RealReplayEvidence",
+    "ReplayQuoteAudit",
     "ReplaySeatChange",
     "CompanyReplayEvidenceKind",
     "CompanyReplayEvidencePort",

@@ -86,7 +86,7 @@ class CompanyReplayEvidenceReader:
         self._check()
         audit = InspectCompanyReplayFreeze(
             self._root, profile, target, _close_at(trade_date), sqlite_policy=self._sqlite_policy,
-            include_rows=include_rows,
+            include_rows=include_rows, check=self._check,
         )
         self._check()
         return audit
@@ -152,7 +152,7 @@ class CompanyReplayEvidenceReader:
             or tuple(audit.trade_date for audit in audits) != plan.trade_dates
             or any(
                 audit.profile != plan.profile or audit.strategy is not plan.target.strategy
-                or audit.model_evidence_gaps or set(audit.failure_reasons) - {"research_d25_raw_rank_unavailable"}
+                or audit.blocks_reconstruction
                 for audit in audits
             )
         ):

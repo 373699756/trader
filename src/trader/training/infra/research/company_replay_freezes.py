@@ -1,5 +1,6 @@
 """Bind saved formal decisions to their own research population before any outcome read."""
 
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 from hashlib import sha256
@@ -22,11 +23,16 @@ from trader.training.application.research_audit import (
     HasCompleteResearchEvidence, HistoricalResearchAudit, MatchesResearchAuditParent, ResearchPopulationAudit,
 )
 from trader.training.infra.research.baseline_freezes import BaselineFreezeReader, CheckedBaselineFreeze
+from trader.training.infra.research.company_replay_quotes import (
+    InspectReplayQuotes,
+    ReadBoundReplayCapture,
+    ReplayQuoteError,
+)
 
 
 def InspectCompanyReplayFreeze(
     root: Path, profile: ScoringProfileId, target: PredictionTarget, cutoff: datetime, *, sqlite_policy: SQLiteIoPolicy,
-    include_rows: bool = False,
+    include_rows: bool = False, check: Callable[[], None] = lambda: None,
 ) -> CompanyReplayInputAudit:
     day, strategy = cutoff.date(), target.strategy
     result = CompanyReplayInputAudit(day, profile, strategy, ())
@@ -68,7 +74,15 @@ def InspectCompanyReplayFreeze(
     ):
         return replace(result, failure_reasons=("research_population_mismatch",))
     features = sum(item.feature_observed_at > cutoff for item in population)
-    quotes = sum(item.quote_source_time > cutoff for item in population)
+    selection = ReviewFrozenSelection(
+        local,
+        checked.seats,
+        profile=profile,
+        strategy=strategy,
+        cutoff=cutoff,
+        include_rows=include_rows,
+    )
+    quotes = selection.selected_quotes.source_after_close + selection.unselected_quotes.source_after_close
     gaps: list[str] = []
     # A late formal publication is legal. Check the saved input's own clock.
     if local.input_observed_at != cutoff:
@@ -80,15 +94,26 @@ def InspectCompanyReplayFreeze(
     if any(fact.observed_at > cutoff for item in population for fact in item.external_risk_facts):
         gaps.append("risk_facts_after_close")
     gaps.extend(_seat_gaps(checked, audit, population))
-    selection = ReviewFrozenSelection(
-        local,
-        checked.seats,
-        profile=profile,
-        strategy=strategy,
-        cutoff=cutoff,
-        include_rows=include_rows,
-    )
     gaps.extend(selection.issues)
+    replay_quotes = None
+    replay_issue = source.replay_issue
+    if source.replay_digest is None:
+        replay_issue = replay_issue or "replay_inputs_not_recorded"
+    else:
+        try:
+            capture = ReadBoundReplayCapture(
+                DataPaths(root).research(profile),
+                source.replay_digest,
+                checked,
+                local,
+                check,
+            )
+        except ReplayQuoteError as exc:
+            replay_issue = str(exc)
+        else:
+            replay_quotes = InspectReplayQuotes(capture, cutoff)
+            if capture.reference_identity is None or capture.company is None:
+                replay_issue = "replay_capture_metadata_missing"
     return replace(
         result, failure_reasons=tuple(gaps), input_observed_at=local.input_observed_at,
         population_count=len(population), population_hash=local.point_in_time_population_hash,
@@ -96,7 +121,7 @@ def InspectCompanyReplayFreeze(
         selection=selection,
         local_event_hash=source.event_hash, replay_digest=source.replay_digest,
         benchmark_sha256=CanonicalDigest(tuple(item.code for item in local.passed_candidates)),
-        replay_issue=source.replay_issue or ("replay_inputs_not_recorded" if source.replay_digest is None else None),
+        replay_issue=replay_issue, replay_quotes=replay_quotes,
         features_after_close=features, quotes_after_close=quotes,
     )
 

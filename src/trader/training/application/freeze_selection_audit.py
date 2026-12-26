@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -17,6 +18,58 @@ from trader.training.application.research_audit import (
 )
 from trader.training.domain.evaluation.research_registration import ValidateDailyModelRanks, ValidateResearchBoard
 from trader.training.domain.evaluation.selection_experiment import FixedBoardSeats
+
+
+@dataclass(frozen=True, slots=True)
+class QuoteTiming:
+    """Source and receipt clocks for one set of quotes, measured against its own input cut."""
+
+    source_before_close: int
+    source_at_close: int
+    source_after_close: int
+    receipt_unknown: int
+    received_after_close: int | None
+    close_source_received_late: int | None
+    received_before_source: int | None
+    received_after_input: int | None
+    first_receipt: datetime | None
+    last_receipt: datetime | None
+
+
+def SummarizeQuoteTiming(
+    quotes: Iterable[tuple[datetime, datetime | None]], *, cutoff: datetime, input_at: datetime,
+) -> QuoteTiming:
+    """Never substitute an observation or a formal commit for a missing receipt."""
+    before = at_close = after = unknown = late = late_close = reversed_clock = after_input = 0
+    first: datetime | None = None
+    last: datetime | None = None
+    for source, received in quotes:
+        before += source < cutoff
+        at_close += source == cutoff
+        after += source > cutoff
+        if received is None:
+            unknown += 1
+            continue
+        late += received > cutoff
+        late_close += source == cutoff and received > cutoff
+        reversed_clock += received < source
+        after_input += received > input_at
+        if first is None or received < first:
+            first = received
+        if last is None or received > last:
+            last = received
+    return QuoteTiming(
+        source_before_close=before,
+        source_at_close=at_close,
+        source_after_close=after,
+        receipt_unknown=unknown,
+        received_after_close=None if unknown else late,
+        close_source_received_late=None if unknown else late_close,
+        received_before_source=None if unknown else reversed_clock,
+        received_after_input=None if unknown else after_input,
+        first_receipt=first,
+        last_receipt=last,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,12 +89,19 @@ class FrozenSelectionReview:
     action_counts: tuple[tuple[str, int], ...]
     missing_pledge: int
     missing_unlock: int
-    received_after_close: int | None
+    selected_quotes: QuoteTiming
+    unselected_quotes: QuoteTiming
     rankable: int | None
     distinct_ranking_values: int | None
     tied_outside: int | None
     issues: tuple[str, ...]
     rows: tuple[FrozenCandidateReview, ...]
+
+    @property
+    def received_after_close(self) -> int | None:
+        selected = self.selected_quotes.received_after_close
+        unselected = self.unselected_quotes.received_after_close
+        return None if selected is None or unselected is None else selected + unselected
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,10 +174,21 @@ def ReviewFrozenSelection(
 ) -> FrozenSelectionReview:
     """Count mutually exclusive stages. Never infer a lost rank from a missing score."""
     population = audit.point_in_time_population
-    if not population:
+    if not population or audit.input_observed_at is None:
         raise ValueError("selection review requires a populated research trace")
     passed = {item.code: item for item in audit.passed_candidates}
     fixed = {seat.code: seat for seat in seats}
+    selected_quotes, unselected_quotes = (
+        SummarizeQuoteTiming(
+            (
+                (item.quote_source_time, item.decision.received_at if item.decision else None)
+                for item in population if (item.code in fixed) == selected
+            ),
+            cutoff=cutoff,
+            input_at=audit.input_observed_at,
+        )
+        for selected in (True, False)
+    )
     stages: Counter[str] = Counter()
     filtered: Counter[str] = Counter()
     unscored: Counter[str] = Counter()
@@ -125,7 +196,7 @@ def ReviewFrozenSelection(
     recorded = all(item.decision is not None for item in population)
     rows: list[FrozenCandidateReview] = []
     ranked: dict[str, _Ranked] = {}
-    late = pledge = unlock = tied_outside = 0
+    pledge = unlock = tied_outside = 0
     for item in population:
         candidate = passed.get(item.code)
         if (candidate is None) != (item.disposition == ScoredDisposition.REJECT.value) or (
@@ -139,9 +210,6 @@ def ReviewFrozenSelection(
         decision = item.decision
         if decision is None:
             continue
-        late += decision.received_at > cutoff
-        if decision.received_at < item.quote_source_time:
-            issues.add("research_quote_time_mismatch")
         if candidate is not None and candidate.full_population_scored != (decision.local_score is not None):
             issues.add("research_scoring_status_mismatch")
         if item.code in fixed and not _seat_matches(item, fixed[item.code]):
@@ -154,7 +222,11 @@ def ReviewFrozenSelection(
             if row is not None:
                 ranked[row.code] = row
 
-    if late:
+    if selected_quotes.received_before_source or unselected_quotes.received_before_source:
+        issues.add("research_quote_time_mismatch")
+    if selected_quotes.received_after_input or unselected_quotes.received_after_input:
+        issues.add("quotes_received_after_input")
+    if selected_quotes.received_after_close or unselected_quotes.received_after_close:
         issues.add("quotes_received_after_close")
     if recorded and strategy is Strategy.D25 and profile in ("v2", "v5"):
         try:
@@ -173,7 +245,8 @@ def ReviewFrozenSelection(
     selected = FixedBoardSeats(tuple(sorted(ranked.values(), key=lambda row: row.order)), 6, 4)
     if recorded and tuple(row.code for row in selected) != tuple(fixed):
         issues.add("research_seat_order_mismatch")
-    verified = recorded and not issues.difference({"quotes_received_after_close", "research_quote_time_mismatch"})
+    timing_issues = {"quotes_received_after_close", "quotes_received_after_input", "research_quote_time_mismatch"}
+    verified = recorded and not issues.difference(timing_issues)
     for item in population:
         candidate = passed.get(item.code)
         seat = fixed.get(item.code)
@@ -207,7 +280,8 @@ def ReviewFrozenSelection(
         action_counts=tuple(sorted(Counter(seat.action.value for seat in seats).items())),
         missing_pledge=pledge,
         missing_unlock=unlock,
-        received_after_close=late if recorded else None,
+        selected_quotes=selected_quotes,
+        unselected_quotes=unselected_quotes,
         rankable=len(ranked) if verified else None,
         distinct_ranking_values=len({row.value for row in ranked.values()}) if verified else None,
         tied_outside=tied_outside if verified else None,
@@ -219,5 +293,7 @@ def ReviewFrozenSelection(
 __all__ = [
     "FrozenCandidateReview",
     "FrozenSelectionReview",
+    "QuoteTiming",
     "ReviewFrozenSelection",
+    "SummarizeQuoteTiming",
 ]
