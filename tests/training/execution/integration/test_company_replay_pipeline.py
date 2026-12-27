@@ -71,7 +71,10 @@ from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
 
 _DAY = REPLAY_CLOSE.date()
 _Factory = Callable[[str, datetime], FeatureSnapshot]
-_Change = Literal["omit_directed", "shrink_population", "retime_loser", "sequence", "late_market_risk", "suspended"]
+_Change = Literal[
+    "omit_directed", "shrink_population", "retime_loser", "sequence", "late_market_risk", "suspended",
+    "market_industry", "directed_industry",
+]
 
 
 def _features(
@@ -310,6 +313,14 @@ def _write_signal(
         fact = RiskFact("review", "financial_deterioration", "high", 0, "deepseek", REPLAY_CLOSE + timedelta(seconds=10))
         market = (replace(features[0], external_risk_facts=(fact,)), *features[1:])
         capture = replace(capture, native=replace(native, market_features=market))
+    elif change in ("market_industry", "directed_industry"):
+        # Preserve the supplier's quote and the actual reference, changing only the assembled label.
+        mislabeled = (replace(features[0], quote=replace(features[0].quote, industry="I64")), *features[1:])
+        altered = (
+            replace(native, market_features=mislabeled) if change == "market_industry"
+            else replace(native, candidate_features=mislabeled)
+        )
+        capture = replace(capture, native=altered)
     traces.record(FreezeObservation(BuildFreezeCommitted(local), replace(original, replay_capture=capture)))
     if strategy is Strategy.D25:
         # A hybrid retaining its local actions has its own event and only its parent owns the inputs.
@@ -443,7 +454,16 @@ def test_fallback_checks_actual_decisions_but_cannot_unlock_settlement(
     assert strict.replays_sha256 is None and strict.metrics is None and not strict.blind_days
 
 
-@pytest.mark.parametrize("change", ("late_market_risk", "suspended"))
+def test_blind_replay_verifies_industry_even_when_a_directed_quote_replaces_the_market_row(
+    tmp_path: Path, application_feature_factory: _Factory, captured_inputs: _CapturedInputs,
+) -> None:
+    reader, targets = _write_signal(
+        tmp_path, application_feature_factory, captured_inputs, "v1", Strategy.TOMORROW, change="market_industry",
+    )
+    _assert_rejected(reader, targets, "replay_reference_mismatch")
+
+
+@pytest.mark.parametrize("change", ("late_market_risk", "directed_industry", "suspended"))
 def test_fallback_checks_all_original_market_rows(
     tmp_path: Path, application_feature_factory: _Factory, captured_inputs: _CapturedInputs, change: _Change,
 ) -> None:
@@ -462,6 +482,8 @@ def test_fallback_checks_all_original_market_rows(
         assert "risk_facts_after_close" not in audit.failure_reasons
         assert check.failure_reason == "replay_risk_fact_after_cut"
         assert not check.selections
+    elif change == "directed_industry":
+        assert check.failure_reason == "replay_reference_mismatch" and not check.selections
     else:
         assert check.failure_reason is None, audit
         assert len(check.selections) == 4 and all(not arm.fixed for arm in check.selections)

@@ -13,6 +13,7 @@ from trader.infra.market_data.observations import SourceObservation
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.application.ports.scoring import ScoredNativeInput
 from trader.recommendation.domain.market.eligibility import QuoteStReasons
+from trader.recommendation.domain.market.industry import QuoteWithIndustry
 from trader.recommendation.domain.market.models import ModelIndustryReference
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord
 from trader.recommendation.infra.scoring.company_replay_runtime import ReplayClose
@@ -98,7 +99,10 @@ def VerifyReplayReference(
                 or max(quote.received_time, quote.source_time) > cutoff
             ):
                 raise ValueError("company_replay_reference_not_visible")
-            if not _matches_industry(feature.model_industry, industries.get(quote.code)):
+            if (
+                not _matches_industry(feature.model_industry, industries.get(quote.code))
+                or QuoteWithIndustry(quote, feature.model_industry, day) != quote
+            ):
                 raise ValueError("company_replay_industry_evidence_mismatch")
     return reference.open_dates
 

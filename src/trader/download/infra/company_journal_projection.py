@@ -90,6 +90,21 @@ class _FamilySteps:
         self.gaps.subtract(self.removable.pop(step, ()))
         self.errors.pop(step, None)
 
+    def _confirmed_ratio_retry(
+        self, connection: SQLiteConnection, round_id: str, family: CompanySyncFamily, state_hash: str,
+    ) -> bool:
+        """The ratio cursor advanced before acknowledgement. Match both attempts without inferring a count."""
+        previous = self.retry_by_state.get(state_hash)
+        if not previous or len(previous) != 1 or self.errors.get(previous[0]) != "source_attempt_unconfirmed":
+            return False
+        return connection.run("""
+            SELECT COUNT(*)
+            FROM company_sync_request WHERE round_id=? AND family=? AND step IN (?,?)
+            HAVING COUNT(*)=2 AND COUNT(DISTINCT step)=2
+               AND COUNT(DISTINCT request_hash)=1 AND COUNT(DISTINCT host)=1
+               AND SUM(method='GET' AND observed=1 AND status=200 AND failure='')=2
+            """, (round_id, family.value, previous[0], self.step)).fetchone() is not None
+
     def read(self, connection: SQLiteConnection, round_id: str, family: CompanySyncFamily) -> None:
         for row in connection.run("""SELECT step,processed,can_continue,accepted,changed_codes,gaps,pending,failure,deferred,state_hash
             FROM company_sync_step WHERE round_id=? AND family=? AND step>? AND complete=1 ORDER BY step""",
@@ -119,7 +134,12 @@ class _FamilySteps:
                     elif gap.startswith(DOCUMENT_VERIFICATION_ORIGIN_PREFIX):
                         self.verification_steps.setdefault(int(gap.split(":", 1)[1]), []).append(step)
                         self.removable[step] = gaps
-            if failure is None and all(gap in self.plan_gaps for gap in gaps):
+            completed = failure is None and all(gap in self.plan_gaps for gap in gaps)
+            if (family in (CompanySyncFamily.PLEDGE, CompanySyncFamily.UNLOCK)
+                and failure is None and accepted is None and can_continue
+                and set(gaps).difference(self.plan_gaps) == {"accepted_input_count_unconfirmed"}):
+                completed = self._confirmed_ratio_retry(connection, round_id, family, state_hash)
+            if completed:
                 for old in self.retry_by_state.pop(state_hash, ()):
                     self._remove(old)
             recoverable = (family in (CompanySyncFamily.PLEDGE, CompanySyncFamily.UNLOCK) and failure == "source_attempt_unconfirmed"

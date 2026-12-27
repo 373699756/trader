@@ -19,6 +19,7 @@ from trader.infra.regular_file import OpenRegularFile, RegularFileStream
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.application.pipeline.final_selection.company_replay import ReplayCompanyDecisions
+from trader.recommendation.application.ports.scoring import D25NativeInput, TomorrowNativeInput
 from trader.recommendation.domain.market.models import FeatureSnapshot
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import ScoredDisposition, Strategy
@@ -297,3 +298,48 @@ def test_source_quotes_include_rejected_rows_and_cannot_be_retimed(application_f
     early = replace(directed[-1], received_time=directed[-1].source_time - timedelta(microseconds=1))
     with pytest.raises(ValueError, match="replay_directed_received_before_source"):
         quotes._verify_quotes(replace(capture, directed_quotes=(*directed[:-1], early)), lambda: None)
+
+
+@pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
+@pytest.mark.parametrize("phase", ("final_review", "close_fallback"))
+def test_quote_assembly_preserves_supplier_restrictions_and_limits_local_changes(
+    application_feature_factory: _Factory, strategy: Strategy, phase: str,
+) -> None:
+    at = datetime.combine(_DATES[0], time(15), _ZONE)
+    row = application_feature_factory("600001", at)
+    supplier = "market_data_degraded"
+    issuer = "issuer_risk:confirmed_fund_occupation"
+    raw = replace(row.quote, industry="supplier", execution_restrictions=(supplier, "history_data_degraded"))
+    market = replace(row.quote, execution_restrictions=(supplier, "history_data_pending", "research_data_degraded", issuer))
+    directed = raw if phase == "close_fallback" else replace(row.quote, execution_restrictions=(supplier,))
+    refreshed: tuple[str, ...] = (supplier,)
+    if phase == "close_fallback":
+        refreshed += ("history_data_pending", "research_data_degraded")
+    if strategy is Strategy.TOMORROW:
+        refreshed += ("intraday_data_degraded",)
+    refreshed = (*sorted(refreshed), issuer)
+    scored = replace(row.quote, execution_restrictions=refreshed)
+    input_type = TomorrowNativeInput if strategy is Strategy.TOMORROW else D25NativeInput
+    native = input_type(
+        at.date(), phase, "market:2", "config", at, (replace(row, quote=market),), (row.quote.code,),
+        (replace(row, quote=scored),), 30.0, 30.0,
+    )
+    capture = ReplayCapture(native, 1, at, "market:1", None, None, (raw,), (directed,))
+    quotes._verify_quotes(capture, lambda: None)
+    for invalid in (
+        (issuer,), (supplier, "invented"), (supplier, "issuer_risk:invented"),
+        (supplier, "issuer_risk:historical_audited_loss"),
+        (supplier, issuer, "issuer_risk:confirmed_major_illegal"),
+    ):
+        changed = replace(row, quote=replace(market, execution_restrictions=invalid))
+        with pytest.raises(quotes.ReplayQuoteError, match="replay_market_quote_mismatch"):
+            quotes._verify_quotes(replace(capture, native=replace(native, market_features=(changed,))), lambda: None)
+    forbidden = ["cross_source_deviation"]
+    if strategy is Strategy.D25:
+        forbidden.append("intraday_data_degraded")
+    if phase == "final_review":
+        forbidden.extend(("research_data_degraded", "history_data_pending"))
+    for reason in forbidden:
+        changed = replace(row, quote=replace(scored, execution_restrictions=(*refreshed, reason)))
+        with pytest.raises(quotes.ReplayQuoteError, match="replay_directed_quote_mismatch"):
+            quotes._verify_quotes(replace(capture, native=replace(native, candidate_features=(changed,))), lambda: None)

@@ -390,6 +390,13 @@ def _match_d25_target(
     return publications, failure
 
 
+def _inspection_failures(issue: str | None) -> tuple[str | None, str | None]:
+    """Separate training readiness from the disk read that established it."""
+    if issue is not None and issue.startswith("model_observation:"):
+        return "corrupt", issue
+    return issue, None if issue == "missing" else issue
+
+
 def EvaluateAllHistoryTrainingDue(
     history_root: Path,
     training_root: Path,
@@ -413,6 +420,7 @@ def EvaluateAllHistoryTrainingDue(
         heads, failure = _inspect_profile(training_root, profile)
         if selected_target is not None:
             heads, failure = _match_d25_target(heads, failure, selected_target)
+        failure, publication_failure = _inspection_failures(failure)
         try:
             expectation = load_expectation(profile, observed_at)
         except (OSError, RuntimeError, TypeError, ValueError, ImportError):
@@ -446,7 +454,7 @@ def EvaluateAllHistoryTrainingDue(
                     due.state if due else None,
                     failure if failure == "publication_busy"
                     else "training_inputs_unavailable" if expectation is None else failure,
-                    publication_observation_failure=failure if failure == D25_PROBABILITY_TARGET_MISMATCH else None,
+                    publication_observation_failure=publication_failure,
                 )
             )
     return tuple(results)
@@ -556,7 +564,7 @@ class PublishedTrainingState:
                 heads, failure = _match_d25_target(
                     heads, failure, self._targets.for_profile(profile.profile_id, Strategy.D25),
                 )
-            publication_failure = failure if failure == D25_PROBABILITY_TARGET_MISMATCH else None
+            failure, publication_failure = _inspection_failures(failure)
             if cancelled():
                 return
             try:
@@ -650,13 +658,25 @@ class PublishedTrainingState:
                 )
                 for strategy in self._strategies
             )
-        if self._tomorrow_target is not None and not cancelled():
+        if cancelled():
+            return
+        previous = {(item.profile_id, item.strategy): item.disk for item in self.status()}
+        refreshed = []
+        for item in results:
+            if item.publication_observation_failure not in {None, D25_PROBABILITY_TARGET_MISMATCH}:
+                item = replace(item, disk=previous.get((item.profile_id, item.strategy)))
+            refreshed.append(item)
+        if self._tomorrow_target is not None:
             tomorrow_identity, failure = self._read_tomorrow(cancelled)
-            results.append(self._tomorrow_status(tomorrow_identity, failure))
+            refreshed.append(self._tomorrow_status(
+                tomorrow_identity, failure, previous.get((self._owned_profile, Strategy.TOMORROW)),
+            ))
+        if cancelled():
+            return
+        updated = tuple(self._with_attempt(item) for item in refreshed)
         if not cancelled():
-            results = [self._with_attempt(item) for item in results]
             with self._lock:
-                self._status = tuple(results)
+                self._status = updated
 
     def _with_attempt(self, item: HeadTrainingStatus) -> HeadTrainingStatus:
         if not item.owned:
@@ -689,9 +709,7 @@ class PublishedTrainingState:
                 if not cancelled():
                     with self._lock:
                         self._status = tuple(
-                            self._tomorrow_status(
-                                identity if failure in {None, TomorrowTrainingContractMismatch.reason} else item.disk, failure,
-                            )
+                            self._tomorrow_status(identity, failure, item.disk)
                             if item.strategy is Strategy.TOMORROW and item.owned else item for item in self._status
                         )
             if not cancelled():
@@ -738,7 +756,10 @@ class PublishedTrainingState:
 
     def _tomorrow_status(
         self, identity: ModelPublicationIdentity | None, failure: str | None,
+        previous: ModelPublicationIdentity | None = None,
     ) -> HeadTrainingStatus:
+        if failure not in {None, TomorrowTrainingContractMismatch.reason}:
+            identity = previous
         loaded = next((item for item in self._loaded if (
             item.profile_id == self._owned_profile and item.strategy is Strategy.TOMORROW
         )), None)
@@ -787,8 +808,8 @@ def _inspect_profile(
         return (), "missing"
     except ProfilePublicationBusyError:
         return (), "publication_busy"
-    except (OSError, TypeError, ValueError):
-        return (), "corrupt"
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        return (), f"model_observation:{type(exc).__name__}"
 
 
 __all__ = [

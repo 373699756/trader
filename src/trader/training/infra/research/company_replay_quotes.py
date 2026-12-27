@@ -5,12 +5,19 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
+from trader.recommendation.domain.market.eligibility import IssuerEligibilityReason
 from trader.recommendation.domain.market.quote_freshness import IsProvisionalClose
+from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.persistence.replay_capture import ReadReplayCapture
 from trader.training.application.company_replay import ReplayQuoteAudit
 from trader.training.application.freeze_selection_audit import SummarizeQuoteTiming
 from trader.training.application.research_audit import HistoricalResearchAudit, ReplayCapture
 from trader.training.infra.research.baseline_freezes import CheckedBaselineFreeze
+
+_ISSUER_RESTRICTIONS = frozenset(
+    f"issuer_risk:{reason.value}" for reason in IssuerEligibilityReason
+    if reason is not IssuerEligibilityReason.HISTORICAL_AUDITED_LOSS
+)
 
 
 class ReplayQuoteError(ValueError):
@@ -100,6 +107,28 @@ def _verify_population(source: ReplayCapture, local: HistoricalResearchAudit, ch
             raise ReplayQuoteError("replay_capture_evaluation_mismatch")
 
 
+def _restrictions_match(
+    original: tuple[str, ...], scored: tuple[str, ...], *, before_assembly: bool, intraday: bool,
+) -> bool:
+    # Full market and rebuilt closes refresh auxiliary data. Ordinary directed input
+    # is already assembled and only Tomorrow refreshes minute coverage.
+    retained = set(original)
+    observed = set(scored)
+    if before_assembly:
+        retained.difference_update(("history_data_degraded", "research_data_degraded", "intraday_data_degraded"))
+    elif intraday:
+        retained.discard("intraday_data_degraded")
+    if len(observed) != len(scored) or not retained.issubset(observed):
+        return False
+    added = observed - retained
+    if before_assembly:
+        added.difference_update(("history_data_pending", "research_data_degraded"))
+    if intraday:
+        added.discard("intraday_data_degraded")
+    # The issuer eligibility view can append one selected reason for this code.
+    return len(added) <= 1 and added.issubset(_ISSUER_RESTRICTIONS)
+
+
 def _verify_quotes(source: ReplayCapture, check: Callable[[], None]) -> None:
     native = source.native
     if set(native.requested_codes) != {row.quote.code for row in native.candidate_features}:
@@ -118,19 +147,20 @@ def _verify_quotes(source: ReplayCapture, check: Callable[[], None]) -> None:
                 raise ReplayQuoteError(f"replay_{batch}_received_before_source")
             if quote.received_time > cutoff:
                 raise ReplayQuoteError(f"replay_{batch}_received_after_input")
-        refreshed = {"intraday_data_degraded"}
         before_assembly = market or native.phase == "close_fallback"
-        if before_assembly:
-            refreshed.update(("history_data_degraded", "research_data_degraded"))
+        intraday = not market and native.strategy is Strategy.TOMORROW
         for row in features:
             check()
             scored = row.quote
             received = quotes.get(scored.code)
             if received is None:
                 raise ReplayQuoteError(f"replay_{batch}_input_missing")
-            # Assembly adds industry labels and refreshes the applicable data quality flags.
+            # VerifyReplayReference checks assembled labels against the pinned industry publication.
             if (
-                not (set(received.execution_restrictions) - refreshed).issubset(scored.execution_restrictions)
+                not _restrictions_match(
+                    received.execution_restrictions, scored.execution_restrictions,
+                    before_assembly=before_assembly, intraday=intraday,
+                )
                 or replace(
                     received, industry=scored.industry if before_assembly else received.industry,
                     execution_restrictions=scored.execution_restrictions,

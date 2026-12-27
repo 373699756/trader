@@ -17,7 +17,7 @@ from trader.download.domain.company_sync import (
 )
 from trader.download.entrypoints.company_result_feedback import FormatCompanySyncSummary
 from trader.download.infra.company_disclosure_source import CNINFO_DIRECTORY_URL
-from trader.download.infra.company_journal_projection import CanRetryJournalRejection
+from trader.download.infra.company_journal_projection import CanRetryJournalRejection, CompanyJournalProjection
 from trader.download.infra.company_structured_source import EastmoneyCompanySource
 from trader.download.infra.company_sync_inputs import SQLiteCompanySyncInputs
 from trader.download.infra.company_sync_io import CompanySyncIoBudget
@@ -27,7 +27,7 @@ from trader.infra.http_contracts import HttpAttempt, HttpRequest, HttpResponse
 from trader.download.domain.company_sync import CompanySourceCancelled
 from trader.infra.http_transport import RequestsHttpTransport
 from trader.infra.serialization.canonical_codec import CanonicalDigest
-from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 
 
 class _Producer:
@@ -82,11 +82,15 @@ def test_exhausted_ratio_retry_does_not_reopen_as_a_transient_rejection():
     assert not CanRetryJournalRejection(0, "http_503", ("supplier_input_rejected", "ratio_page_retry_exhausted"))
 
 
-@pytest.mark.parametrize("outcome", ("resume", "unlock", "unknown", "changed_url", "changed_state", "failed", "accepted", "repeat", "retry_503"))
+@pytest.mark.parametrize("outcome", (
+    "resume", "unlock", "unknown", "changed_url", "changed_state", "failed", "accepted", "repeat", "retry_503",
+    "pledge_committed", "unlock_committed",
+))
 def test_interrupted_ratio_page_requires_exact_receipt_and_only_one_fresh_slot(tmp_path, outcome, monkeypatch):
     journal, producers, budget, physical, _, transport = _resources(tmp_path, maximum=1)
     scope = SYNC_SCOPE
-    family = CompanySyncFamily.UNLOCK if outcome == "unlock" else CompanySyncFamily.PLEDGE
+    family = CompanySyncFamily.UNLOCK if outcome in {"unlock", "unlock_committed"} else CompanySyncFamily.PLEDGE
+    committed_retry = outcome in {"pledge_committed", "unlock_committed"}
     inputs = producers[0].inputs
     day = scope.cutoff.date()
     query = StructuredCompanyQuery(family.value, day, day)
@@ -112,7 +116,7 @@ def test_interrupted_ratio_page_requires_exact_receipt_and_only_one_fresh_slot(t
         physical.append(request.url)
         if outcome == "retry_503" and len(physical) > 1:
             return HttpResponse(503, b"")
-        row = (b'{"SECURITY_CODE":"600001","FREE_DATE":"2026-11-17","TOTAL_RATIO":0.03}' if outcome == "unlock"
+        row = (b'{"SECURITY_CODE":"600001","FREE_DATE":"2026-11-17","TOTAL_RATIO":0.03}' if family is CompanySyncFamily.UNLOCK
                else b'{"SECURITY_CODE":"600001","TRADE_DATE":"2026-11-17","PLEDGE_RATIO":3}')
         return HttpResponse(200, b'{"code":0,"success":true,"result":{"count":501,"pages":2,"data":[' + row + b']}}')
 
@@ -143,20 +147,31 @@ def test_interrupted_ratio_page_requires_exact_receipt_and_only_one_fresh_slot(t
         if outcome == "retry_503":
             # A restart before the extra slot is reserved must not reset the retry limit.
             journal.start(round_id, family, state)
-        if outcome == "repeat":
+        if outcome == "repeat" or committed_retry:
+            accept = inputs.accept_ratios
+
             def interrupt(*args, **kwargs):
-                raise RuntimeError("interrupted before page commit")
+                if committed_retry:
+                    accept(*args, **kwargs)
+                raise RuntimeError("interrupted before step acknowledgement")
 
             with monkeypatch.context() as patch:
                 patch.setattr(inputs, "accept_ratios", interrupt)
-                with pytest.raises(RuntimeError, match="interrupted before page commit"):
+                with pytest.raises(RuntimeError, match="interrupted before step acknowledgement"):
                     run(None)
         run(None)
+        if committed_retry:
+            warm = journal.family(round_id, family)
         run(None)
     result = journal.family(round_id, family)
-    assert result.source_calls == journal.source_calls(round_id) == (2 if outcome in {"resume", "unlock", "repeat", "retry_503"} else 1)
+    retried = committed_retry or outcome in {"resume", "unlock", "repeat", "retry_503"}
+    assert result.source_calls == journal.source_calls(round_id) == (2 if retried else 1)
     assert result.unknown_attempts == int(outcome == "unknown")
-    if outcome in {"resume", "unlock", "accepted"}:
+    if committed_retry:
+        assert result == warm and result.accepted_inputs is None
+        assert "accepted_input_count_unconfirmed" in result.result.gaps
+        assert set(producer.plan.qualification_gaps) <= set(result.result.gaps)
+    if committed_retry or outcome in {"resume", "unlock", "accepted"}:
         assert result.result.processed_scope_complete and result.result.failure is None
         assert "source_attempt_unconfirmed" not in result.result.gaps and journal.can_refresh(round_id)
         assert inputs.ratios(scope.identity, family.value) == (CompanyRatio("600001", day, 3.0),)
@@ -166,6 +181,15 @@ def test_interrupted_ratio_page_requires_exact_receipt_and_only_one_fresh_slot(t
                 original = connection.run("SELECT failure FROM company_sync_step WHERE round_id=? AND family=? AND step=1",
                                           (round_id, family.value)).require_one()
                 assert original[0] == "source_attempt_unconfirmed"
+        if committed_retry:
+            # Matching state alone cannot settle a retry with a conflicting receipt.
+            with SQLiteSession(journal.path, sqlite_policy=SQLitePolicyFixture()) as connection, SQLiteTransaction(connection) as tx:
+                connection.run("UPDATE company_sync_request SET request_hash=? WHERE round_id=? AND family=? AND step=2",
+                               ("b" * 64, round_id, family.value))
+                conflict = CompanyJournalProjection(connection).family(round_id, family)
+                assert conflict.result.failure == "source_attempt_unconfirmed"
+                assert conflict.source_calls == 2 and conflict.accepted_inputs is None
+                tx.rollback()
     else:
         assert not journal.can_refresh(round_id)
         assert result.result.failure == ("http_503" if outcome == "retry_503" else "source_attempt_unconfirmed")
