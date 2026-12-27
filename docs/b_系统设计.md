@@ -632,7 +632,7 @@ flowchart TD
 
 在线页面使用 Long 当前接口返回的成员、选择锚点和分组，并保留服务的就绪状态。等待服务或读取失败且无可用在线快照时，页面标明正在展示随包名单。
 
-来源：`config/long_watchlist.json`，由`LoadLongWatchlist`解析，`LongRuntime`以watchlist_version消费。当前166个items、56个groups；实际成员值保留在该文件，不复制一份名单。启动生效，不参与短线模型/TopK/冻结。
+当前配置 `config/long_watchlist.json` 由 `LoadLongWatchlist` 解析，`LongRuntime` 启动时加载。共 113 只、33 组，其中卡脖子行业 49 只、高成长赛道 44 只、低价潜力股 20 只。成员和选入依据以配置为准，[本次筛选口径及证据缺口](f_人工审核.md#33-long-观察名单复核2026-12-27)供复查。Long 不参与短线模型、TopK 或冻结。
 
 | 路径模式 | 中文、类型/单位、当前值约定与约束 |
 | --- | --- |
