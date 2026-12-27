@@ -110,13 +110,29 @@ def _estimate(calibration: IndustryScores) -> tuple[float, dict[str, _Offset]]:
     return prior, offsets
 
 
-def _seats(population: IndustryScores, signals: NDArray[np.float64], rows: _Indices) -> tuple[int, ...]:
+@dataclass(frozen=True, slots=True)
+class IndustryRanking:
+    trade_date: date
+    ordered: tuple[int, ...]
+    selected: tuple[int, ...]
+    tied_6_7: bool | None
+    tied_20_21: bool | None
+
+
+def _rank(population: IndustryScores, signals: _Probabilities, rows: _Indices) -> IndustryRanking:
     percentiles = AverageRankPercentiles(signals[rows].tolist(), scale=100)
     scores = {i: RoundScore(rank) for i, rank in zip(rows.tolist(), percentiles, strict=True)}
-    ordered = sorted(scores, key=lambda i: (-scores[i], population.codes[i]))
+    ordered = tuple(sorted(scores, key=lambda i: (-scores[i], population.codes[i])))
     result = SelectStudySeats(tuple((population.codes[i], Board(population.boards[i])) for i in ordered))
     positions = {population.codes[i]: i for i in ordered}
-    return tuple(positions[code] for code in result.selected)
+
+    def tied(at: int) -> bool | None:
+        return scores[ordered[at - 1]] == scores[ordered[at]] if len(ordered) > at else None
+
+    return IndustryRanking(
+        population.dates[ordered[0]], ordered, tuple(positions[code] for code in result.selected),
+        tied(BASELINE_SEATS), tied(20),
+    )
 
 
 def _concordance(probabilities: _Probabilities, labels: NDArray[np.int8]) -> tuple[int, int]:
@@ -161,19 +177,26 @@ def _metrics(
     }
 
 
-def PublishedSeatDiagnostics(validation: IndustryScores) -> dict[str, object]:
-    """Select from all scored rows per day, then compare probabilities with the available labels."""
+def PublishedRankings(validation: IndustryScores) -> tuple[IndustryRanking, ...]:
+    """Rank all scored names once, including pending labels, before evaluating any portfolios."""
     days = _groups(validation.dates, np.arange(len(validation.dates), dtype=np.intp))
     signals = validation.rank_raw if validation.rank_raw is not None else validation.probabilities
-    daily = tuple((day, _seats(validation, signals, days[day])) for day in sorted(days))
+    return tuple(_rank(validation, signals, days[day]) for day in sorted(days))
+
+
+def PublishedSeatDiagnostics(
+    validation: IndustryScores, rankings: tuple[IndustryRanking, ...],
+) -> dict[str, object]:
+    """Compare probabilities with available labels on the original board-constrained seats."""
+    daily = tuple((day.trade_date, day.selected) for day in rankings)
     selected = tuple(i for _, seats in daily for i in seats)
     settled_seats = tuple(i for i in selected if validation.labels[i] >= 0)
     known = validation.labels >= 0
     probabilities, labels = validation.probabilities[known], validation.labels[known]
-    slots = len(days) * BASELINE_SEATS
+    slots = len(daily) * BASELINE_SEATS
     return {
         "ranking": "rank_raw" if validation.rank_raw is not None else "probability",
-        "days": len(days),
+        "days": len(daily),
         "rows": len(validation.dates),
         "settled": len(labels),
         "mean_probability": float(validation.probabilities.mean()),
@@ -211,8 +234,8 @@ def IndustryDiagnostics(calibration: IndustryScores, validation: IndustryScores)
             candidate[indices] = probability / (probability + (1.0 - probability) * exp(-offsets[key].intercept))
 
     # Freeze both rankings on *all* scored names before inspecting validation outcomes.
-    before = {i for group in days.values() for i in _seats(validation, validation.probabilities, group)}
-    after = {i for group in days.values() for i in _seats(validation, candidate, group)}
+    before = {i for group in days.values() for i in _rank(validation, validation.probabilities, group).selected}
+    after = {i for group in days.values() for i in _rank(validation, candidate, group).selected}
     industries: list[dict[str, object]] = []
     for key in sorted(set(calibration.industries) | groups.keys()):
         offset = offsets.get(key, _Offset(0, None, 0.0))
@@ -251,6 +274,8 @@ def IndustryDiagnostics(calibration: IndustryScores, validation: IndustryScores)
 
 __all__ = [
     "IndustryDiagnostics",
+    "IndustryRanking",
     "IndustryScores",
+    "PublishedRankings",
     "PublishedSeatDiagnostics",
 ]

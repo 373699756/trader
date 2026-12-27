@@ -17,7 +17,10 @@ from typing import Literal
 import numpy as np
 
 from scripts.training.jobs.training_source_guard import ReadOnlyTrainingSource
-from scripts.training.models.d25_industry_metrics import IndustryDiagnostics, IndustryScores, PublishedSeatDiagnostics
+from scripts.training.models.d25_industry_metrics import (
+    IndustryDiagnostics, IndustryScores, PublishedRankings, PublishedSeatDiagnostics,
+)
+from scripts.training.models.d25_industry_returns import RankEvidenceError, RankReturnDiagnostics
 from scripts.training.output_paths import RequireIndependentOutput
 from scripts.training.samples.d25_history_coverage import HistoryCoverageError, HistoryWindowCoverage
 from scripts.training.samples.v5_samples import V5_SAMPLE_LAYOUT
@@ -39,6 +42,7 @@ from trader.training.infra.d25.probability_model import D25ProbabilityModel, Loa
 from trader.training.infra.engine import ProfileTrainingRequest, _sample_cache_for
 from trader.training.infra.history.history_training_input import HistoryTrainingInputError, SQLiteHistoryTrainingInputSnapshot
 from trader.training.infra.model_bundles.profile_publication import ProfilePublicationBusyError
+from trader.training.infra.research_settings import LoadEvaluationCostScenarios
 from trader.training.infra.resource_settings import LoadTrainingResourceSettings
 from trader.training.infra.sample_builder import BuildTrainingSamples, TrainingSampleBuildRequest
 from trader.training.infra.sample_cache import TrainingSampleCache
@@ -187,7 +191,10 @@ def _verify(model: D25ProbabilityModel, calibration: IndustryScores, validation:
 
 def _replay(
     runtime: RuntimeSettings, profile: Literal["v2", "v3", "v5"], path: Path, *, sealed: Path | None = None,
+    rank_returns: bool = False,
 ) -> dict[str, object]:
+    if rank_returns and sealed is None:
+        raise _ReplayMismatch("industry_replay_returns_require_sealed_samples")
     progress = _Progress()
     paths = runtime.data_paths
     policy = BuildSQLitePolicy(runtime)
@@ -263,13 +270,19 @@ def _replay(
         validation = _score(connection, loaded, plan.validation_dates, reader, progress)
     _verify(model, calibration, validation)
     if sealed is not None:
+        rankings = PublishedRankings(validation)
         details.update(
-            published=PublishedSeatDiagnostics(validation),
+            published=PublishedSeatDiagnostics(validation, rankings),
             calibration_rows=model.calibration.rows, calibration_hits=model.calibration.positive_rows,
             calibration_mean=model.calibration.mean_probability, calibration_raw_slope=model.calibration.raw_slope,
             calibration_slope=model.calibration.slope, history_hash=binding.price_snapshot_hash,
             industry_hash=binding.industry_content_hash, training_run_hash=binding.training_run_hash,
         )
+        if rank_returns:
+            details["rank_returns"] = RankReturnDiagnostics(
+                validation, rankings, history, target, LoadEvaluationCostScenarios(runtime.config_path.parent),
+                progress.check,
+            )
     else:
         details["comparison"] = IndustryDiagnostics(calibration, validation)
     after = SQLiteHistoryTrainingInputSnapshot.open(
@@ -295,17 +308,21 @@ def Main() -> int:
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--profile", required=True, choices=("v2", "v3", "v5"))
     parser.add_argument("--sealed-samples", type=Path, help="independent copy of this profile's sealed sample directory")
+    parser.add_argument("--rank-returns", action="store_true", help="compare validation ranks and same-board swaps on sealed samples")
     args = parser.parse_args()
     try:
         runtime = LoadRuntimeSettings(args.config)
         with ReadOnlyTrainingSource(runtime.data_paths.history), TemporaryDirectory(prefix="industry-diagnostic-") as work:
             RequireHistoryRepackIdle(runtime.data_paths.history)
-            report = _replay(runtime, args.profile, Path(work) / "samples.sqlite3", sealed=args.sealed_samples)
+            report = _replay(
+                runtime, args.profile, Path(work) / "samples.sqlite3", sealed=args.sealed_samples,
+                rank_returns=args.rank_returns,
+            )
     except (
         ProfilePublicationBusyError, HistoryTrainingInputError, HistoryPartitionRepackError,
         ImportError, OSError, sqlite3.Error, ValueError,
     ) as exc:
-        reason = str(exc) if isinstance(exc, (_ReplayMismatch, HistoryCoverageError)) else type(exc).__name__
+        reason = str(exc) if isinstance(exc, (_ReplayMismatch, HistoryCoverageError, RankEvidenceError)) else type(exc).__name__
         print(json.dumps({"status": "failed", "summary": {"profile": args.profile, "reason": reason}}))
         return 1
     print(json.dumps({"status": "passed", "summary": report}, ensure_ascii=False, allow_nan=False))

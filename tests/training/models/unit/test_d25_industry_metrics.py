@@ -8,7 +8,9 @@ from typing import cast
 import numpy as np
 import pytest
 
-from scripts.training.models.d25_industry_metrics import IndustryDiagnostics, IndustryScores, PublishedSeatDiagnostics
+from scripts.training.models.d25_industry_metrics import (
+    IndustryDiagnostics, IndustryScores, PublishedRankings, PublishedSeatDiagnostics,
+)
 
 
 def _scores(day: int, labels: tuple[int, ...]) -> IndustryScores:
@@ -30,10 +32,10 @@ def test_published_v3_seats_use_raw_rank_but_evaluate_probabilities_only_on_sett
     raw.fill(0)
     assert ranked.rank_raw is not None and not ranked.rank_raw.flags.writeable
     # Five stocks on one board compete for four seats. The second stock keeps its seat despite a pending label.
-    by_probability = PublishedSeatDiagnostics(validation)
+    by_probability = PublishedSeatDiagnostics(validation, PublishedRankings(validation))
     assert by_probability["ranking"] == "probability"
     assert by_probability["seats"] == {"count": 4, "hits": 1, "pending": 1, "settled": 3, "expected_hits": 2.25}
-    assert PublishedSeatDiagnostics(ranked) == {
+    assert PublishedSeatDiagnostics(ranked, PublishedRankings(ranked)) == {
         "ranking": "rank_raw", "days": 1, "rows": 5, "settled": 4,
         "mean_probability": 0.675, "settled_mean_probability": 0.625, "actual_rate": 0.5, "brier": 0.46875,
         "fixed_seats": 6, "vacant": 2,
@@ -51,7 +53,7 @@ def test_published_seats_keep_pending_days_and_vacancies_separate_without_invent
     validation = replace(
         _scores(15, (-1, -1, -1)), dates=(date(2025, 1, 16), date(2025, 1, 15), date(2025, 1, 16)),
     )
-    report = PublishedSeatDiagnostics(validation)
+    report = PublishedSeatDiagnostics(validation, PublishedRankings(validation))
     assert report["days"] == 2 and report["fixed_seats"] == 12 and report["vacant"] == 9
     assert report["seats"] == {"count": 3, "hits": 0, "pending": 3, "settled": 0, "expected_hits": None}
     assert report["daily"] == [
