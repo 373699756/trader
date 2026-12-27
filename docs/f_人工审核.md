@@ -65,12 +65,29 @@ D25 11 月 23 日至 12 月 18 日 20 个验证日，概率误差 Brier 越低�
 | --- | --- |
 | 1 · R07、R08、T09 · 设计限制 | 达标目标、板限、动作与实际收益各有用途。只提高过线率或把回避写成观察无法修复上述大跌。所有原榜来自补冻，15:00 的可见性另验。 |
 | 2 · D03、R10 · P1 | [复权处理](../src/trader/download/infra/baostock_gateway.py#L489)可能留下重建标记。停牌日原收、重建收均为 10，次日复牌昨收 10，旧[行情对齐](../src/trader/recommendation/infra/market_data/aligned_history_bars.py#L101)能给出比例 1。现在保留估值，禁用重建锚，真实成对收盘仍可用。公司原件与旧榜实际采用缺口见[§32.15](#3215-原机恢复与独立价格复核2026-12-27)。 |
-| 3 · T04、T06、R15 · P1 待裁决 | D25 V2/V3 新股在 T 前恰有 250／60 日时，训练可构样。相同可比输入，线上历史截至 T−1 时拒绝、含 T 时通过。12 组内存边界对照下，同行另一股 60 日残差从 0 变到 0.056181。见[历史门](../src/trader/recommendation/infra/market_data/published_history_cache.py#L496)、[模型门](../src/trader/recommendation/application/pipeline/local_score/model_scoring.py#L860)和[保守门测试](../tests/recommendation/market/unit/test_v5_history_eligibility.py#L41)。未放宽资格。 |
+| 3 · T04、T06、R15 · P1 线上已修，训练待核 | 修复前，D25 V2/V3 在 T 前恰有 250／60 日时，线上历史截至 T−1 时拒绝、含 T 时通过。相同可比输入下，同行另一股 60 日残差曾从 0 变到 0.056181。见[复验与真实样本范围](#d25-completed-history)。 |
 | 3 · T09 · P1 研究限制 | [V5 窗口研究](../scripts/training/models/d25_window_study.py#L85)的[拟合总体](../src/trader/training/infra/research/study_features.py#L235)和[生产样本](../src/trader/training/infra/sample_builder.py#L145)过热过滤位置不同。某行业正负齐全恰有 5,000 行，若研究少一行即低于拟合门，还可能改变同日残差。此为边界推演，不能直接外推已有研究覆盖率。 |
 | 4 · R17、T09 · P1 | 次日同基 10→10.50，来源昨收 0 曾被当作缺失。[四组回放](../src/trader/training/infra/research/company_replay_history.py)与[日线研究](../src/trader/training/infra/research/study_history.py#L111)已保留无效判断。若次日原收 10.49、同基 10.50、昨收 10，量额为零且停牌未知，[基准判断](../src/trader/training/infra/research/company_replay_outcomes.py)也须剔除冲突收益。旧文件已将零写空时须查原发布，不能由空值反推。 |
 | 5 · R08、R19 · P2 | [页面](../src/trader/web/static/render.js)曾把 20.01→21.01 显示为 +5.00% 未命中，四期相同的 100.01→101.01 显示为 +1.00% 未命中。现在显示 +4.9975%、+0.9999%。本地 69、排序 99 且保护触发时，最终回避不再解释成转观察。 |
 | 6 · S01、R17 · P2 | 单席达标时，[跨日统计](b_系统设计.md#82-接口)曾把没有测量的正净超额次数写成 0。现在返回空值、列出目标对应的冻结日并纳入 ETag。旧净超额统计仍返回实际计数。Web 单日请求关闭该统计，不能用这个错误解释原榜负值。 |
 | 7 · 整链 | 原榜、结算、训练元数据只读复核和上述离线反例有证据。真实盘中、独立样本外收益、风险、性能、桌面联调及发布验收证据不足。未证明修正能挽回任一历史席位。 |
+
+<a id="d25-completed-history"></a>
+
+### 36.4 补入信号日行情会改变 D25 的六席吗
+
+**同一信息集下，历史入库早晚不应改变资格。** 原[特征摘要](../src/trader/recommendation/domain/market/history_metrics.py#L120)最多保存 N 日的统计。长度恰好为 N，可能是 N 个前置日，也可能包含 T。现在[历史预载](../src/trader/recommendation/infra/market_data/published_history_cache.py#L485)保留现有 N＋1 日窗口的实际对齐行数，按市场日扣除 T，再由[模型评分](../src/trader/recommendation/application/pipeline/local_score/model_scoring.py#L737)筛出可参与残差计算的股票。
+
+| 复验 | 观察结果 |
+| --- | --- |
+| [四档窗口](../tests/recommendation/market/unit/test_v5_history_eligibility.py) | V1/V2 在 T 前取 249、250、251 日，V3/V5 取 59、60、61 日。历史各截到 T−1 和 T。每档仅第三组过历史门。两种截止的量价因子、锚点、适用的十因子和序列一致。 |
+| [日线构样](e_训练设计.md#training-parity) | 用合成日线、内存索引替身和现有生产构样、逐折研究分别检查。V2 在前置 250 日、V3 在 60 日即可构样，均比线上少一日。V5 两边同为 61 日。只核特征可用性，未拟合或评价收益。 |
+| [同行输入](../tests/recommendation/scoring/unit/test_model_scoring_router.py#L214) | 同板、同行业、同均额，两股 60 日动量为 0.06、0.18。后一股历史不足，前股残差为 0。后一股合格，残差为 −0.06，V2 市场 250 日动量从 0.25 变为 0.50。再排除后一股，前股完整输入恢复。 |
+| [选席](../tests/recommendation/scoring/unit/test_d25_seat_ranking.py) | 内存对照用七股、三板、测试预测器和正式选席逻辑，给边界股足够高的本地分或模型排序。四档 12 组各比较两种截止，六席次序、分数和动作一致。边界股仅在前置日足够时入席。 |
+
+**能解释多少历史亏损？** 以 12 月 25 日发布 `5ed97a3dd409` 的 4,400 股名单和交易日历回查，V2/V3 有冻结榜的六日共 72 席。按上市日筛得 V2 在 12 月 17 日一例，V3 在 12 月 14、17、23 日各一例。只读核对这四个股日的已发布行情，T 行完整，窗口内无停牌或估值，两种截止的价格锚和前 20 日均额相同。原计数会从 250 变为 251 或从 60 变为 61。四例均未直接入席。后来的名单无法还原当时的落选股、其他断窗或行业总体，不能据此认定发生过换席或算出挽回的收益。
+
+日线训练和逐折研究仍可能在上述边界入样。依[训练对照](e_训练设计.md#training-parity)分别复核窗口、残差和样本覆盖，按[原收益计划](g_施工进度.md#return-work)另验独立日期、净超额和风险。
 
 <a id="design-review"></a>
 

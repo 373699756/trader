@@ -86,6 +86,7 @@ class CompletedRankInput:
 class PublishedHistoryEntry:
     bars: tuple[DailyBar, ...]
     context: HistoryContext
+    aligned_sessions: int
     learned_rank_inputs: tuple[CompletedRankInput, ...] = ()
     model_sequences: tuple[ModelPriceVolumeSequence, ...] = ()
     estimated_sessions: int = 0
@@ -494,11 +495,16 @@ class PublishedHistoryCache:
             return ModelHistoryQuality("history_invalid_prices")
         failure = None
         required_sessions = SEQUENCE_STEPS + 1 if self._sequence_inputs else self._lookback_sessions
-        if entry.context.sample_count < required_sessions:
+        # The feature context caps at N. Keep the N+1 alignment count so a published
+        # signal day neither fills a short window nor displaces a completed session.
+        latest = entry.context.latest_trade_date
+        signal = day.isoformat()
+        completed_sessions = entry.aligned_sessions - int(latest == signal)
+        if completed_sessions < required_sessions:
             failure = "history_window_insufficient"
-        elif entry.context.latest_trade_date > day.isoformat():
+        elif latest > signal:
             failure = "history_model_date_mismatch"
-        elif previous is not None and entry.context.latest_trade_date < previous.isoformat():
+        elif previous is not None and latest < previous.isoformat():
             failure = "history_model_date_mismatch"
         elif self._learned_rank_inputs and not any(item.through == previous for item in entry.learned_rank_inputs):
             failure = "history_window_insufficient" if entry.learned_rank_inputs else "history_invalid_prices"
@@ -775,6 +781,7 @@ class PublishedHistoryCache:
         return PublishedHistoryEntry(
             bars=shared_bars,
             context=context,
+            aligned_sessions=len(bars),
             learned_rank_inputs=tuple(
                 CompletedRankInput(date.fromisoformat(selected[-1].trade_date), values)
                 for selected in (bars, bars[:-1])

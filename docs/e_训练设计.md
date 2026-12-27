@@ -264,9 +264,11 @@ Tomorrow 独立报告不足的窗口与所需、实际日期数。D25 使用 `Tr
 | 输入 | 训练如何生成 | 推断时到哪里核对 |
 | --- | --- | --- |
 | Tomorrow 四档的信号日 6 项 | [历史原始行情](../src/trader/training/infra/tomorrow/training.py#L523)交给 [BuildTomorrowFeatures](../src/trader/recommendation/domain/market/tomorrow_probability.py#L46) | [BuildQuoteFeatures](../src/trader/recommendation/application/pipeline/local_score/tomorrow_probability.py#L157) 将当时开、高、低、现价、累计股数和板别交给同一函数 |
-| D25 V1 的 10 项 | [滚动构样](../src/trader/training/infra/d25/v1/samples.py#L346)只用信号日之前 251 个完成日 | [历史预载](../src/trader/recommendation/infra/market_data/published_history_cache.py#L909)使用同一套[十因子](#36-v1独立样本)，不以实时报价替换前日收盘 |
+| D25 V1 的 10 项 | [滚动构样](../src/trader/training/infra/d25/v1/samples.py#L346)只用信号日之前 251 个完成日 | [历史预载](../src/trader/recommendation/infra/market_data/published_history_cache.py#L905)使用同一套[十因子](#36-v1独立样本)，不以实时报价替换前日收盘 |
 | D25 V2/V3/V5 的 9 或 5 项 | [构样](../src/trader/training/infra/sample_builder.py#L331)用信号日收盘和历史锚点，按当日总体计算残差与适用的市场均值 | [在线量价计算](../src/trader/recommendation/infra/normalization/features.py#L552)用当时报价与已完成日锚点。另核[行业](#training-industry)、[均额](#training-amount)和参与计算的证券总体 |
-| 两策略 V5 另加的 360 项 | [Tomorrow](../src/trader/training/infra/tomorrow/v5/samples.py) 与 [D25](../src/trader/training/infra/sample_builder.py#L343) 都截止信号日前一完成日 | [历史预载](../src/trader/recommendation/infra/market_data/published_history_cache.py#L891)与训练共用[序列公式](../src/trader/recommendation/domain/market/v5/features.py#L60)，按日期及通道逐项核对 |
+| 两策略 V5 另加的 360 项 | [Tomorrow](../src/trader/training/infra/tomorrow/v5/samples.py) 与 [D25](../src/trader/training/infra/sample_builder.py#L343) 都截止信号日前一完成日 | [历史预载](../src/trader/recommendation/infra/market_data/published_history_cache.py#L881)与训练共用[序列公式](../src/trader/recommendation/domain/market/v5/features.py#L60)，按日期及通道逐项核对 |
+
+**先核入样资格，再核列值。** 当前 D25 V2、V3 的[日线构样](../src/trader/training/infra/sample_builder.py#L387)分别取 251、61 行，末行是 T。若 T 前恰有 250、60 日，最长动量锚已可用，日线仍可能入样。[线上资格](c_评分设计.md#decision-parity)多要求一个前置日。复验时先列出两边各自的证券清单，再比较同股锚点、前 20 日均额及同日残差。即使两边都有某只股票，同行增减也会改变它的输入。见[边界复核](f_人工审核.md#d25-completed-history)。
 
 **Tomorrow 列序。** 按 [TOMORROW_FEATURE_NAMES](../src/trader/recommendation/domain/market/tomorrow_probability.py#L13) 依次为 `close_to_open_return`、`high_to_low_log_range`、`close_in_range`、`log_volume_shares`、`is_chinext`、`is_star`。含义见[四档比较](#training-profiles)。最高等于最低时区间位置取 0.5。非正股数、无效价格范围或不支持的板别不能形成向量。V5 在六列后按步追加序列。
 

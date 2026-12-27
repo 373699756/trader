@@ -375,6 +375,8 @@ D25 每档只拟合本档达标目标。V1 只训练 Logistic。V3 用同一套�
 | T 当日 | Tomorrow 取完整原始日线与板别。D25 按档位使用完成日特征或当日价格锚点 | 同一观察时点核真实量价、[复权基准](#decision-prices)及[行业](#decision-industry)。盘中累计股数与收盘总股数可以不同，不能用差额直接认定处理错误 |
 | T 之后 | 用成熟的[目标标签](e_训练设计.md#training-labels)拟合和评价 | 当前决策不读未来价。固定原席位及目标后，随交易日推进另做[结算](#db-outcomes) |
 
+**D25 线上历史资格。** T 是报价对应的市场交易日。按[逐股对齐后的连续窗口](../src/trader/recommendation/infra/market_data/published_history_cache.py#L485)计数，V1、V2 至少要有 T 前 251 日，V3、V5 至少 61 日。历史已含 T 时先扣除这一日。比如 V3 已能取到 T−60 的价格，但只有 60 个前置日，仍记 `history_window_insufficient`。该股保留在覆盖统计中，不进本档模型、残差和市场动量总体，也不能入席。日线构样边界见[训练对照](e_训练设计.md#training-parity)。
+
 Tomorrow 的达标模型按下表顺序读取信号日的六列。训练使用完整原始日线，盘中推断使用截至本轮的报价、累计成交股数及板块。V5 在这六列之后追加下文的信号日前历史序列。本地评分和硬过滤另有自己的历史、分钟与公司资料要求。[Tomorrow 列定义与计算](../src/trader/recommendation/domain/market/tomorrow_probability.py)
 
 | Tomorrow 基础列 | 每列含义 |

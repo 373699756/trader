@@ -210,6 +210,33 @@ def test_unverified_history_price_basis_never_reaches_any_industry_predictor(
     assert set(batch.missing_codes) == {feature.quote.code for feature in blocked}
 
 
+@pytest.mark.parametrize("profile", (V2_D25_PROFILE, V3_D25_PROFILE), ids=lambda item: item.profile_id)
+def test_d25_history_quality_alone_changes_the_residual_population(application_feature_factory, profile):
+    population, _ = _cross_section_population(application_feature_factory, profile)
+    candidate = population[0]
+    peer = replace(population[2], model_industry=candidate.model_industry)
+    short = replace(peer, model_history_quality=ModelHistoryQuality("history_window_insufficient"))
+    names = profile.head_for_strategy(Strategy.D25).feature_manifest.names
+    predictor = _InputRecordingPredictor(profile.profile_id, names)
+    service = BuildCrossSectionalScorer(BuildTestProfile(predictor, Strategy.D25), Strategy.D25)
+
+    def model_input(*rows):
+        batch = service.score((candidate,), context=ModelScoringContext(population_features=rows))
+        assert tuple(item.code for item in batch.predictions) == (candidate.quote.code,)
+        return predictor.inputs[-1].alpha_features
+
+    alone = model_input(candidate)
+    assert model_input(candidate, short) == alone
+    together = model_input(candidate, peer)
+    residual = names.index("qfq_residual_momentum_60d_skip5")
+    assert alone[residual] == 0.0
+    assert together[residual] == pytest.approx(-0.06)
+    if profile.profile_id == "v2":
+        market = names.index("market_qfq_momentum_250d_skip5")
+        assert (alone[market], together[market]) == pytest.approx((0.25, 0.5))
+    assert model_input(candidate, short) == alone
+
+
 @pytest.mark.parametrize("strategy", (Strategy.D25,))
 @pytest.mark.parametrize("invalid", ("sequence", "raw", "history", "future_industry"))
 def test_invalid_reference_peers_do_not_enter_the_v5_training_residual_population(
