@@ -151,7 +151,14 @@ class TargetOutcomeView:
     code: str
     label: TargetOutcome
     actual_return_pct: float | None
+    evidence_dates: tuple[date, ...]
     d25_returns_pct: tuple[float, float, float, float] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TargetOutcomeAudit:
+    outcomes: tuple[TargetOutcomeView, ...]
+    calendar_conflicts: frozenset[str]
 
 
 class OutcomeSummaryReaderPort(Protocol):
@@ -924,6 +931,7 @@ __all__ = [
     "OutcomeTierSummary",
     "PublicTaskName",
     "RequireOutcomeTarget",
+    "TargetOutcomeAudit",
     "TargetOutcomeView",
     "UnifiedFreezeQueries",
 ]

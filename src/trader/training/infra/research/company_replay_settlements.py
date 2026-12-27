@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time
@@ -12,6 +13,7 @@ from zoneinfo import ZoneInfo
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import TargetOutcomeAudit
 from trader.recommendation.application.ports.freeze_records import FreezeRecordError
 from trader.recommendation.application.ports.outcomes import OutcomeEvidenceConflictError
 from trader.recommendation.application.ports.runtime import SettlementUnavailableError
@@ -22,7 +24,6 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.training.application.company_replay import SettlementAudit, SettlementSeat
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
-from trader.training.domain.evaluation.frozen_baseline import BaselineSeat
 from trader.training.infra.research.baseline_freezes import BaselineFreezeReader, CheckedBaselineFreeze
 from trader.training.infra.research.company_replay_history import ReplayDatabaseStamp, ReplayHistory
 
@@ -35,12 +36,27 @@ class _Window:
     current: tuple[date, ...]
     published: tuple[date, ...]
 
-    def blocker(self, evaluation_at: datetime) -> str | None:
+    def blocker(
+        self,
+        evaluation_at: datetime,
+        *,
+        signal: date,
+        reference: tuple[date, ...],
+        history: tuple[date, ...],
+    ) -> str | None:
         # Saved predictions alone cannot prove that the exchange sessions actually occurred.
         if not self.current and not self.published:
             return "calendar_missing"
         dates = self.current or self.published
         if (self.saved and self.saved != dates) or (self.published and self.published != dates):
+            return "calendar_mismatch"
+        # PredictionDates drops a short window and skips D+1 for D25. Compare all shared sessions first.
+        start = max(signal, reference[0], history[0])
+        end = min(dates[-1], reference[-1], history[-1])
+        if start <= end and (
+            reference[bisect_left(reference, start):bisect_right(reference, end)]
+            != history[bisect_left(history, start):bisect_right(history, end)]
+        ):
             return "calendar_mismatch"
         if evaluation_at < datetime.combine(dates[-1], time(15), _SHANGHAI):
             return "not_mature"
@@ -107,24 +123,33 @@ class SettlementAuditReader:
                         PredictionDates(strategy, day, current),
                         PredictionDates(strategy, day, published),
                     )
-                    blocker = window.blocker(evaluation_at)
-                    # Opening a baseline day also opens its returns. Never do so for an unproven window.
-                    settled = self._settled(profile, target, group) if blocker is None else ()
+                    blocker = window.blocker(evaluation_at, signal=day, reference=current, history=published)
+                    settled = self._settled(profile, target, group, evaluation_at) if blocker is None else None
                     for item in group.seats:
                         if item.code not in raw_prices:
                             raw_prices[item.code] = history.frozen_raw_close(day, item.code)
                         raw = raw_prices[item.code]
                         frozen = item.quote.price if item.quote is not None else None
-                        outcome = next((row for row in settled if row.code == item.code), None)
-                        reason = _reason(
-                            frozen, raw, outcome is not None, blocker,
-                            signal_published=day <= history.data_cutoff, window_published=bool(window.published),
-                        )
+                        outcome = None
+                        if settled is not None:
+                            outcome = next((row for row in settled.outcomes if row.code == item.code), None)
+                        if settled is not None and (
+                            item.code in settled.calendar_conflicts
+                            or outcome is not None and outcome.evidence_dates != (window.current or window.published)
+                        ):
+                            # An empty original window cannot authenticate the dates used by an old settlement.
+                            outcome = None
+                            reason = "calendar_mismatch"
+                        else:
+                            reason = _reason(
+                                frozen, raw, outcome is not None, blocker,
+                                signal_published=day <= history.data_cutoff, window_published=bool(window.published),
+                            )
                         seats.append(SettlementSeat(
                             profile, strategy, day, item.code, window.saved,
                             window.saved[-1] if window.saved else None, window.current, frozen, raw, reason,
                             item.rank, item.board.value, item.industry, item.local_score, item.target_probability,
-                            item.action, item.risk_codes, outcome.outcome is TargetOutcome.HIT if outcome else None,
+                            item.action, item.risk_codes, outcome.label is TargetOutcome.HIT if outcome else None,
                             outcome.actual_return_pct if outcome else None,
                         ))
         history.verify()
@@ -133,16 +158,22 @@ class SettlementAuditReader:
         return SettlementAudit(history.source_identity, history.data_cutoff, checked, tuple(rejected), tuple(seats))
 
     def _settled(
-        self, profile: ScoringProfileId, target: PredictionTarget, group: CheckedBaselineFreeze,
-    ) -> tuple[BaselineSeat, ...]:
+        self,
+        profile: ScoringProfileId,
+        target: PredictionTarget,
+        group: CheckedBaselineFreeze,
+        evaluation_at: datetime,
+    ) -> TargetOutcomeAudit:
         record = group.record
         try:
-            day = self._baseline.read(profile, target.strategy, target, record.trade_date).day
+            current = self._baseline.read_freeze(profile, target.strategy, target, record.trade_date)
+            if isinstance(current, str) or (
+                current.record.payload_hash != record.payload_hash or current.record.version != record.version
+            ):
+                raise ValueError("settlement_audit_source_changed")
+            return self._baseline.read_outcomes(profile, group, evaluation_at=evaluation_at)
         except (FreezeRecordError, OutcomeEvidenceConflictError, SettlementUnavailableError) as exc:
             raise ValueError("settlement_audit_evidence_unavailable") from exc
-        if day is None or day.record_version != record.version or day.payload_hash != record.payload_hash:
-            raise ValueError("settlement_audit_source_changed")
-        return tuple(seat for seat in day.seats if seat.code and seat.outcome is not TargetOutcome.PENDING)
 
 
 def _reason(

@@ -711,6 +711,8 @@ Tomorrow 原价与同基价的达标判断冲突时，该股命中和收盘下�
 
 **单独核对正式席位结算。** 加 `--audit-settlements 2026-12-24 2026-12-25`，只用含正式冻结、原结算、已发布历史及参考的仓库外隔离副本。此模式与预检、盲算、采集及补冻核对互斥。逐股列出原预测窗口及原到期日、现行参考窗口、冻结价、历史原价和原因。保留原榜名次、板块、行业、本地分、达标概率、动作和风险码。命中及收盘涨跌幅只读已结结果，待结保留空值。满窗至少要有独立日历支持，日历冲突或未成熟时不读该榜收益。已结结果保留，待结区分未成熟、日历缺失或冲突、冻结或原价缺失、原价冲突、历史未发布及结算缺失。缺榜及身份不符按榜单列，不虚增为待结席位。有待结或拒绝时退出 1。全程不改冻结及结算，不生成四组凭证。
 
+达标结算的写入、同值重试和读回均要求结算时刻不早于末个目标日上海 15:00。重试还要核对已存时刻，保留首次有效记录。只读审计排除结算时刻晚于评估时刻的结果。先比较现行参考与历史发布在信号日至末个目标日共同覆盖的开市日，含 D25 不计涨幅的第 1 日。共同覆盖区间冲突时不读收益。一份日历不足以给出完整窗口时，仅在共同区间无冲突且另一份有完整窗口时继续。逐席核对实际取价日，即使原预测窗口为空也不例外。错日或提前结算的席位报 `calendar_mismatch`，不显示命中和涨跌幅，同榜其余有效席位照常核对。
+
 每榜按本地事件的 `replay_digest` 实际读取附件，混合榜追到本地父榜。预检和盲算分别读回原件，共用摘要、配置身份、本地榜编号、策略、时点、市场特征名单和定向请求名单核对。逐股核对原始报价与特征，再按定向报价优先核对原评价中的来源、时间、板块、价格和成交额。供应商多返回的股票不计入评分总体。`replay_issue` 区分未记录、编码或写入失败、文件缺失、不可读、内容无效、身份不符、报价缺失和逐股不符。即使已发现晚到，预检仍报告同榜的附件问题。
 
 市场与定向两批逐行核对执行限制，保留原有限制，拒绝新增未知或重复原因。市场和补冻重建按装配规则刷新历史、公司和分钟资料标记，普通定向只允许 Tomorrow 刷新分钟标记。另可追加该股的一项有效发行人拦截原因。盲算和单日补冻复现均按同期参考核验行业归属及信号日有效的行业显示名。即使定向报价覆盖了初筛行，仍须核验被覆盖的行。
@@ -1461,9 +1463,9 @@ D25机会标签、固定六槽贡献、入选均值和真实资金收益分别�
 
 #### `data/research/<profile>/outcomes.sqlite3` 与 `data/research/tomorrow/outcomes.sqlite3`
 
-[待结算席位](../src/trader/recommendation/infra/persistence/outcome_evidence_index.py#L301)来自[正式提交](#db-freeze)的原名单，绑定 `record.version`、策略、证券、原报价及目标。先按[交易日历和标签成熟条件](e_训练设计.md#training-labels)确认取价日期，再核[信号日原价与可比收盘](#decision-prices)。全部入选席位与最终动作为“推荐”的席位[分别统计](../src/trader/recommendation/infra/persistence/outcome_evidence_index.py#L510)。缺榜、空席、待结算、已结但缺涨幅分别报告。
+[待结算席位](../src/trader/recommendation/infra/persistence/outcome_evidence_index.py#L335)来自[正式提交](#db-freeze)的原名单，绑定 `record.version`、策略、证券、原报价及目标。先按[交易日历和标签成熟条件](e_训练设计.md#training-labels)确认取价日期，再核[信号日原价与可比收盘](#decision-prices)。全部入选席位与最终动作为“推荐”的席位[分别统计](../src/trader/recommendation/infra/persistence/outcome_evidence_index.py#L567)。缺榜、空席、待结算、已结但缺涨幅分别报告。
 
-| 目标与位置 | [结算正文](../src/trader/recommendation/infra/persistence/outcome_evidence_index.py#L745)保留的证据 | 如何读 |
+| 目标与位置 | [结算正文](../src/trader/recommendation/infra/persistence/outcome_evidence_index.py#L845)保留的证据 | 如何读 |
 | --- | --- | --- |
 | Tomorrow，各档共用 `research/tomorrow/outcomes.sqlite3` | `horizon=1`，信号日价格、`next_date`、`next_close`、原价参照及 `confirmed_suspended` | 以正式提交身份区分档位。[次日确认停牌](../src/trader/recommendation/domain/outcomes/tomorrow_target.py#L23)且具备信号价时可结为未中，实际涨幅仍可能未知。不能补成 0% |
 | D25，各档各自的 `outcomes.sqlite3` | `horizon=5`，`sample_dates`、`future_closes`、`actual_return_pct` | 第 5 个交易日成熟后每席一行。用第 2 至 5 日各自相对同一信号日的[四期涨幅求均值](../src/trader/recommendation/domain/outcomes/models.py#L202)，不能只看第 5 日 |
@@ -1471,7 +1473,7 @@ D25机会标签、固定六槽贡献、入选均值和真实资金收益分别�
 
 单席读回、跨日统计和补结算均核对结算摘要、正文与行键，以及冻结身份、策略、日期、证券代码、期限和目标。带目标的结算还核对冻结原价，以次日或四个退出日的价格证据重算命中。遇到冲突时停止展示受影响的统计或结算，保留原记录并报告冲突。补结算跳过冲突日期，继续处理其它合格日期。分页扫描须完整一轮无冲突才解除此前的告警。
 
-[`benchmark_returns` 的 5 列](../src/trader/recommendation/infra/persistence/outcome_evidence_index.py#L855)只在各档结算库保存。独立的 Tomorrow 目标结算库只有 `recommendation_outcomes` 及其索引。[按日等权基准](../src/trader/recommendation/application/outcome_settlement.py#L122)只保留每日数值和凭据。要判断候选是否改善，仍须按[独立收益验收](#155-独立验收与一次终端留出)重核当时合格可交易总体、完整买卖成本、固定六席及同日配对增量。仅凭命中标签或一行基准不能得出收益结论。
+[`benchmark_returns` 的 5 列](../src/trader/recommendation/infra/persistence/outcome_evidence_index.py#L955)只在各档结算库保存。独立的 Tomorrow 目标结算库只有 `recommendation_outcomes` 及其索引。[按日等权基准](../src/trader/recommendation/application/outcome_settlement.py#L122)只保留每日数值和凭据。要判断候选是否改善，仍须按[独立收益验收](#155-独立验收与一次终端留出)重核当时合格可交易总体、完整买卖成本、固定六席及同日配对增量。仅凭命中标签或一行基准不能得出收益结论。
 
 | 原列 | SQL类型/单位与作用 | 空值/主键 |
 | --- | --- | --- |
@@ -1481,7 +1483,7 @@ D25机会标签、固定六槽贡献、入选均值和真实资金收益分别�
 | `record_hash` | BLOB，基准记录字节的 SHA-256 | 必填 |
 | `record_bytes` | BLOB，基准交易日与涨跌幅的规范字节 | 必填 |
 
-[`recommendation_outcomes` 的 9 列](../src/trader/recommendation/infra/persistence/outcome_evidence_index.py#L864)另有日期索引 `recommendation_outcomes_date_idx(freeze_date, strategy)`。下表四项联合主键共同确定一条结算。
+[`recommendation_outcomes` 的 9 列](../src/trader/recommendation/infra/persistence/outcome_evidence_index.py#L964)另有日期索引 `recommendation_outcomes_date_idx(freeze_date, strategy)`。下表四项联合主键共同确定一条结算。
 
 | 原列 | SQL类型/单位与作用 | 空值/主键 |
 | --- | --- | --- |

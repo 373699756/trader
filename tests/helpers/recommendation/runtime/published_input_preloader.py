@@ -1,11 +1,18 @@
 import time
-from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
+from collections.abc import Callable
+
+from trader.download.application.read_published_history import PublishedHistoryReadPort, ReadPublishedHistoryUseCase
 from trader.infra.settings.models import HistoryPreloadSettings
 from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
 from trader.recommendation.infra.market_data.shared_history_projection import SharedHistoryProjection
 
 
-def BuildPublishedInputCache(source, *, outcomes=None, monotonic=time.monotonic):
+def BuildPublishedInputCache(
+    source: PublishedHistoryReadPort,
+    *,
+    outcomes: PublishedHistoryReadPort | None = None,
+    monotonic: Callable[[], float] = time.monotonic,
+) -> PublishedHistoryCache:
     return PublishedHistoryCache(
         ReadPublishedHistoryUseCase(source),
         lookback_sessions=61,

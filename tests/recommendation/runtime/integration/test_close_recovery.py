@@ -76,6 +76,7 @@ from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.models import BenchmarkReturn
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, FormalScoredFreeze
+from trader.recommendation.domain.publication.model_use import LoadedForecastModel, PredictionDates
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.market_data.gateway import MarketDataGateway
 from trader.recommendation.infra.market_data.published_references import PublishedReferences
@@ -85,6 +86,8 @@ from trader.recommendation.infra.persistence.outcome_evidence_index import SQLit
 from trader.recommendation.infra.persistence.replay_capture import ReadReplayCapture
 from trader.recommendation.infra.scoring.profile_factory import BuildProfileScoring
 from trader.training.application.research_audit import PrepareResearchAuditFactory
+from trader.training.domain.model_quality import ModelQuality
+from trader.training.domain.probability_calibration import ProbabilityCalibration
 
 WAIT_IDLE_SECONDS = 10.0
 
@@ -680,8 +683,11 @@ def test_preclose_input_processed_at_close_has_no_closing_attachment(tmp_path, a
     assert event.replay_digest is None and not list((paths.research("v2") / "replay").glob("*.bin"))
 
 
-def test_close_preserves_both_quote_batches_for_cli_without_candidate(tmp_path, application_feature_factory, capsys):
-    close = datetime(2026, 8, 11, 15, tzinfo=SHANGHAI)
+@pytest.mark.parametrize("short_calendar", (False, True))
+def test_close_preserves_both_quote_batches_for_cli_without_candidate(
+    tmp_path, application_feature_factory, capsys, short_calendar,
+):
+    close = datetime(2026, 12, 28, 15, tzinfo=SHANGHAI) if short_calendar else datetime(2026, 8, 11, 15, tzinfo=SHANGHAI)
     collected = close + timedelta(seconds=30)
     received = close + timedelta(seconds=35)
     clock, index = FixedClock(received), UnifiedFreezeIndex()
@@ -716,6 +722,20 @@ def test_close_preserves_both_quote_batches_for_cli_without_candidate(tmp_path, 
             reference=lambda: "d" * 64,
         ),
     )
+    if short_calendar:
+        calendar = tuple(date(2026, 12, n) for n in (25, 28, 29, 30, 31))
+        quality = ModelQuality(
+            close - timedelta(days=3), calendar[0], date(2026, 12, 24),
+            ProbabilityCalibration("fixed_negative", -0.18, -1.2, 1.0, 100, 25, 0.25, False),
+            date(2026, 11, 20), date(2026, 12, 23), 100, 0.26, 0.20, True,
+        )
+        dependencies = replace(
+            dependencies, open_dates=lambda: calendar,
+            loaded_models=(
+                LoadedForecastModel(Strategy.TOMORROW, _ClosePredictor.identity, quality),
+                LoadedForecastModel(Strategy.D25, _D25Predictor.model_hash, quality),
+            ),
+        )
     fixture = BuildCycleFixture(Market(rows), config_version="test", freeze_build=dependencies)
     strategies = (Strategy.TOMORROW, Strategy.D25)
     sealing = FreezeAdapter(*(
@@ -734,10 +754,17 @@ def test_close_preserves_both_quote_batches_for_cli_without_candidate(tmp_path, 
         assert runtime.wait_idle(WAIT_IDLE_SECONDS)
         saved = [records.load(strategy, close.date()) for strategy in strategies]
         assert all(record and record.commit_kind == "close_fallback" for record in saved)
+        if short_calendar:
+            for record, model, expected in zip(saved, dependencies.loaded_models, ((calendar[2],), ()), strict=True):
+                use = record.freeze.model_use
+                assert use is not None and use.model_hash == model.model_hash and use.prediction_dates == expected
+            calendar += (date(2027, 1, 4), date(2027, 1, 5))
+            assert PredictionDates(Strategy.D25, close.date(), dependencies.open_dates()) == calendar[3:]
         clock.current += timedelta(minutes=1)
         runtime.submit_due(clock.current)
         assert runtime.wait_idle(WAIT_IDLE_SECONDS)
-        assert saved == [records.load(strategy, close.date()) for strategy in strategies]
+        reopened = SQLiteFreezeRecords(paths.recommendation("v2") / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
+        assert saved == [reopened.load(strategy, close.date()) for strategy in strategies]
     finally:
         assert runtime.stop(ShutdownDeadline.start(2)).completed
     assert observer.status().consumer_failure_count == 0
@@ -756,7 +783,12 @@ def test_close_preserves_both_quote_batches_for_cli_without_candidate(tmp_path, 
     audits = read_audits()
     for audit, record in zip(audits, saved, strict=True):
         assert audit["commit_kind"] == "close_fallback" and audit["committed_at"] == received.isoformat()
-        assert audit["seats"] == 2 and audit["model_evidence_gaps"] == ["model_use_missing"]
+        expected_gaps = ["model_adopted_after_close"] if short_calendar else ["model_use_missing"]
+        assert audit["seats"] == 2 and audit["model_evidence_gaps"] == expected_gaps
+        if short_calendar:
+            tomorrow = record.strategy is Strategy.TOMORROW
+            assert audit["prediction_dates"] == (["2026-12-29"] if tomorrow else [])
+            assert ("frozen_prediction_dates_missing" in audit["strict_close_gaps"]) is (not tomorrow)
         assert audit["strategy"] == record.strategy.value and audit["freeze_hash"] == record.freeze.content_hash
         event = traces.get(record.freeze.version.removesuffix(":formal"), trade_date=close.date())
         assert event is not None and event.replay_digest == audit["replay_digest"]

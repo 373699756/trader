@@ -3,12 +3,13 @@
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from trader.infra.serialization.fields import IsSha256Text
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.sqlite_policy import SQLiteIoPolicy
+from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import TargetOutcomeAudit
 from trader.recommendation.application.ports.outcomes import OutcomeEvidenceConflictError
 from trader.recommendation.domain.market.factors import RoundScore
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
@@ -102,6 +103,18 @@ class BaselineFreezeReader:
                 return "freeze_probability_invalid"
         return CheckedBaselineFreeze(record, identity, seats, probabilities)
 
+    def _outcome_index(self, profile: ScoringProfileId, strategy: Strategy) -> SQLiteOutcomeEvidenceIndex:
+        return SQLiteOutcomeEvidenceIndex(
+            self._paths.research(profile), self._records(profile, strategy), sqlite_policy=self._sqlite_policy,
+            tomorrow_database=self._paths.root / "research/tomorrow/outcomes.sqlite3",
+        )
+
+    def read_outcomes(
+        self, profile: ScoringProfileId, checked: CheckedBaselineFreeze, *, evaluation_at: datetime,
+    ) -> TargetOutcomeAudit:
+        index = self._outcome_index(profile, checked.record.strategy)
+        return index.audit_target_outcomes(checked.record, evaluation_at=evaluation_at)
+
     def read(
         self, profile: ScoringProfileId, strategy: Strategy, target: PredictionTarget, trade_date: date,
     ) -> BaselineObservation:
@@ -110,11 +123,7 @@ class BaselineFreezeReader:
             return BaselineObservation(None, checked)
         record, seats = checked.record, checked.seats
         freeze = record.freeze
-        index = SQLiteOutcomeEvidenceIndex(
-            self._paths.research(profile), self._records(profile, strategy), sqlite_policy=self._sqlite_policy,
-            tomorrow_database=self._paths.root / "research/tomorrow/outcomes.sqlite3",
-        )
-        outcomes = index.target_outcomes(record)
+        outcomes = self._outcome_index(profile, strategy).target_outcomes(record)
         by_code = {outcome.code: outcome for outcome in outcomes}
         if len(by_code) != len(outcomes) or by_code.keys() - {item.code for item in seats}:
             raise OutcomeEvidenceConflictError("baseline_outcome_seats_mismatch")

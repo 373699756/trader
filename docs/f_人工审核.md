@@ -1097,6 +1097,14 @@ Tomorrow 的 20 榜中，V1 仅 1／30 席有标记，V2、V3、V5 分别为 28�
 
 **怎样验证？** 四档双策略各走一次[正式冻结结算](../tests/recommendation/publication/integration/test_prediction_calendar_settlement.py)和[补冻名单复核](../tests/training/execution/integration/test_company_replay_pipeline.py)。用合成价格写入并读取两个年份的 SQLite 行情，1 月 4 日跌 5%，1 月 8 日平收，第 2–5 日平均涨 1%。Tomorrow 未命中，D25 恰好命中。提前一微秒不能结算，到期重读不重复写，补冻研究不写严格收益。仍待核对真实采用、未来交易日冻结及正式行情。
 
+**28 日新榜缺窗，会拖住旧榜吗？** [四档正式结算回归](../tests/recommendation/publication/integration/test_prediction_calendar_settlement.py)让同六只合成股票同时出现在每档四张榜。模拟末日收盘即有完整行情，21 日 D25 和 25 日 Tomorrow 在 28 日各结 24 席。28 日 Tomorrow 在 29 日结 24 席。28 日 D25 的原预测日为空，等 30、31 日和次年 1 月 4、5 日的独立行情齐备才结 24 席。提前 1 微秒和重复执行均无新增。16 榜原文字节不变，后补日历没有回填日期。
+
+**能否事后补锁研究名单？** [V2 双策略调度](../tests/recommendation/runtime/integration/test_close_recovery.py)用匹配模型从本地评分走到正式补冻，重开库核 Tomorrow 为 29 日，D25 为空。夹具在收盘后首次采用模型，保留相应严格资格缺口。[四档每日研究](../tests/training/execution/integration/test_company_replay_pipeline.py)另用收盘前独立输入。四档 Tomorrow 均锁定并核价，D25 均报 `prediction_window_missing`。同日补齐日历再试仍阻断，跨日转为漏锁，未生成 D25 名单或结果。
+
+**旧结算会不会误报命中？** 仓外 12 例中，旧逻辑放过提前 1 微秒的 4 例和原空窗错日的 4 例。修复后，上海 15:00 与 UTC 07:00 的 4 个正例保留，早写拒绝，错日隐藏命中和涨跌幅。[审计回归](../tests/training/research/unit/infra/test_company_replay_settlements.py)另核已存时刻、同榜有效席、结算时刻晚于评估时刻的回执及日历交集。原先 8 个交集冲突均进入了结算读取，现已在读取前拦截，尾部相容或窗外差异的 4 例仍可读。不同发布之间的日期冲突不能单凭现有日历判定原发布错误。
+
+**实机何时能核价？** [正式历史同步](../src/trader/download/application/download_history.py#L96)以观察日前一自然日为上限。28 日 15:00 只是旧榜 48 席到期，最早 29 日才可能发布所需日线。28 日新榜的 Tomorrow 最早 30 日、D25 按完整跨年窗最早次年 1 月 6 日。须逐次核对发布完成、服务实际读取的摘要、原榜、结算写入和读回。仅凭 `settled_at` 无法证明当时已采用该发布。以上使用独立临时目录，未验证实机采用、同库连续发布或停牌。
+
 ### 32.21 看板为何比回放多 29 席（2026-12-27）
 
 **原榜都算进来了吗？** 从本机复制四个冻结库和五个结算库，确认复制前后文件未变且无待合并事务。用隔离副本、后台只读视图和新接口逐日核对八组。看板按原目标汇总可读取的正式记录，共 56 榜 335 席，已结有价 180 席，待结 155 席。下表各档按自己的已结样本计算，日期并不完全相同。全部入选中可执行席位为零。

@@ -35,6 +35,7 @@ from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockSour
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.history_sync import HistorySupplierContext
 from trader.download.domain.security_master import ListedSecurity
+from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.entrypoints.cli import Main
 from trader.infra.process_lock import ProcessLock
 from trader.infra.regular_file import OpenRegularFile
@@ -70,7 +71,7 @@ from trader.recommendation.infra.scoring.company_replay_runtime import BuildComp
 from trader.recommendation.infra.settings.loading import LoadPredictionTargets, LoadStrategySettings
 from trader.recommendation.infra.settings.models import StrategySettings
 from trader.training.application.company_replay import CompanyCaptureError, CompanyReplayReport, ExecuteCompanyReplay
-from trader.training.application.daily_predictions import PredictionGroup
+from trader.training.application.daily_predictions import PredictionGroup, RunDailyPredictions
 from trader.training.application.research_audit import PrepareResearchAuditFactory
 from trader.training.application.research_commands import CompanyCaptureCommand
 from trader.training.entrypoints.company_replay_projection import ProjectCompanyReplayReport
@@ -203,7 +204,8 @@ def _capture(root: Path, calendar: ReplayCalendar) -> _CapturedInputs:
         time.monotonic,
         lambda: False,
     )
-    assert report.tomorrow_dates == calendar.future[:1] and report.d25_dates == calendar.future[1:]
+    assert report.tomorrow_dates == calendar.future[:1]
+    assert report.d25_dates == (calendar.future[1:5] if len(calendar.future) >= 5 else ())
     return _CapturedInputs(
         calendar, root / "inputs", source.models, research, reference, industry, report.candidate_adoption_sha256,
     )
@@ -931,6 +933,81 @@ def test_daily_capture_locks_each_arriving_fallback_and_checks_from_saved_copies
     assert evidence.is_trading_day(at.date())
     with pytest.raises(CompanyCaptureError, match="candidate_capture_reference_missing"):
         evidence.capture(tmp_path / "next-day")
+
+
+def test_only_tomorrow_locks_when_the_original_d25_calendar_is_short(
+    tmp_path: Path, application_feature_factory: _Factory, captured_inputs: _CapturedInputs,
+) -> None:
+    calendar = ReplayCalendar(
+        REPLAY_CALENDAR.previous_at.replace(month=12, day=25), REPLAY_CLOSE.replace(month=12, day=28),
+        tuple(date(2026, 12, n) for n in (29, 30, 31)),
+    )
+    day = calendar.close.date()
+    at = calendar.close - timedelta(hours=1)
+    source = DataPaths(tmp_path / "source")
+    shutil.copytree(captured_inputs.source, source.models)
+    inputs = _capture(tmp_path, calendar)
+    journal = tmp_path / "daily"
+    journal.mkdir()
+    history = tmp_path / "independent"
+    evidence = DailyCompanyEvidence(
+        source.root, tmp_path / "candidate" / source.company.name, RuntimeSettingsFixture().config_path.parent,
+        history_root=history, sqlite_policy=SQLitePolicyFixture(), now=lambda: at, monotonic=time.monotonic,
+        cancel_requested=lambda: False,
+    )
+
+    def run(tomorrow_status: str, d25_status: str) -> None:
+        report = RunDailyPredictions(
+            evidence, PredictionJournal(journal, lambda: at, LoadPredictionTargets),
+            now=lambda: at, cancel_requested=lambda: False,
+        )
+        rows = [row for row in report.progress if row.day == day and row.profile is not None]
+        assert len(rows) == 8
+        for row in rows:
+            if row.strategy is Strategy.TOMORROW:
+                assert row.status == tomorrow_status and row.reason is None and row.maturity == calendar.future[0]
+            else:
+                assert row.strategy is Strategy.D25 and row.status == d25_status
+                assert row.reason == "prediction_window_missing" and row.digest is None and row.maturity is None
+
+    run("awaiting_close", "blocked")
+    session = PredictionJournal(journal, lambda: at, LoadPredictionTargets).read(day)
+    assert session is not None and session.tomorrow == calendar.future[:1] and session.d25 == ()
+    at = calendar.close + timedelta(minutes=1)
+    for profile in SCORING_PROFILE_IDS:
+        for strategy in (Strategy.TOMORROW, Strategy.D25):
+            reader, targets = _write_signal(
+                source.root, application_feature_factory, inputs, profile, strategy,
+                fallback_receipt=calendar.close + timedelta(seconds=30), preloaded=session.directory,
+            )
+            audit = reader.inspect_input(day, profile, targets.for_profile(profile, strategy))
+            assert audit.prediction_dates == (calendar.future[:1] if strategy is Strategy.TOMORROW else ())
+            assert ("frozen_prediction_dates_missing" in audit.strict_close_gaps) is (strategy is Strategy.D25)
+    run("locked", "blocked")
+    group = PredictionGroup(session, "v1", session.targets.v1.d25)
+    assert evidence.lock(group).failure_reason == "prediction_window_missing"
+
+    # A later publication is available in the source, but the journal must still use the original capture.
+    reference = SQLiteReferenceIndex(source.reference_database, sqlite_policy=SQLitePolicyFixture())
+    old = reference.read()
+    assert old is not None
+    january = date(2027, 1, 4), date(2027, 1, 5)
+    extended = replace(old, open_dates=(*calendar.dates, *january), checked_at=at)
+    reference.publish(extended, old.st_evidence, completion_clock=lambda: at)
+    assert reference.read() == extended
+    assert PredictionDates(Strategy.D25, day, extended.open_dates) == (*calendar.future[1:], *january)
+    run("awaiting_maturity", "blocked")
+    at = datetime.combine(calendar.future[1], calendar.close.timetz())
+    _history(history, (day, calendar.future[0]), at, prices=(12.0, 11.4))
+    run("checked", "missed")
+    assert PredictionJournal(journal, lambda: at, LoadPredictionTargets).read(day) == session
+    for profile in SCORING_PROFILE_IDS:
+        # The process guard may exist even though no D25 prediction was sealed.
+        assert not (session.directory / "signals" / f"{day}-{profile}-d25").exists()
+        for subdirectory in ("pins", "checks"):
+            root = session.directory / subdirectory
+            assert (root / f"{day}-{profile}-tomorrow.json").is_file()
+            assert not list(root.glob(f"{day}-{profile}-d25*.json"))
 
 
 def test_daily_predictions_cli_resumes_a_late_group_and_checks_both_maturities(
