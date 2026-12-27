@@ -134,7 +134,7 @@ class SQLiteCompanySyncInputs:
             or page.row_count != len(page.ratios)
             or page.row_count != min(500, page.total - query.received_rows)
             or any(not query.start <= item.day <= query.end for item in page.ratios)):
-            raise ValueError("company_ratio_source_page_mismatch")
+            raise CompanyInputValidationFailure("company_ratio_source_page_mismatch")
         with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             row = connection.run(
                 "SELECT page,pages,total,last_day,last_code FROM company_source_page "
@@ -147,7 +147,7 @@ class SQLiteCompanySyncInputs:
             for item in page.ratios:
                 key = (item.day.isoformat(), item.code)
                 if previous is not None and key <= previous:
-                    raise ValueError("company_ratio_source_key_order_invalid")
+                    raise CompanyInputValidationFailure("company_ratio_source_key_order_invalid")
                 previous = key
                 if eligible_codes is not None and item.code not in eligible_codes:
                     continue

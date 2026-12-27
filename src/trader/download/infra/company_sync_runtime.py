@@ -320,7 +320,7 @@ class CompanySyncRuntime:
         self, codes: tuple[str, ...], cutoff: datetime, budget: CompanySyncBudget, *,
         cancel_requested: Callable[[], bool], monotonic: Callable[[], float],
         financial_query: StructuredCompanyQuery | None = None, new_refresh: bool = True, after_backfill: str | None = None,
-        latest_only: bool = False, retry_handoff: bool = True,
+        latest_only: bool = False, retry_handoff: bool = True, prior_pages: tuple[CompanySyncPhaseState, ...] = (),
     ) -> CompanySyncRoundResult:
         requested_scope = CompanySyncRoundScope(codes, cutoff)
         if cancel_requested() or monotonic() >= budget.deadline:
@@ -403,20 +403,37 @@ class CompanySyncRuntime:
             defer_research=self._defer_research)
         annual = CompanyAnnualIncomeProducer(self.inputs, self._annual_source, annual_facts,
             current_codes=eligible_codes, observe_download=self._observe_download)
-        producers: tuple[CompanySyncProducerPort, ...] = (
-            CompanyFinancialProducer(self.normalized, self._financial_source, query, qualification_gaps=(
-                "latest_financial_population_unverified", "financial_first_disclosure_revision_unverified"),
-                current_codes=eligible_codes, observe_download=self._observe_download, publish_scoring=publish_financial_scoring),
+        ratios = (
             CompanyRatioProducer(self.inputs, self._ratio_source,
                 StructuredCompanyQuery("pledge", scope.cutoff.date() - timedelta(days=365), scope.cutoff.date()),
                 current_codes=eligible_codes, observe_download=self._observe_download),
             CompanyRatioProducer(self.inputs, self._ratio_source,
                 StructuredCompanyQuery("unlock", scope.cutoff.date(), scope.cutoff.date() + timedelta(days=min(180, self._event_policy.unlock_days))),
                 current_codes=eligible_codes, observe_download=self._observe_download),
+        )
+        producers: tuple[CompanySyncProducerPort, ...] = (
+            CompanyFinancialProducer(self.normalized, self._financial_source, query, qualification_gaps=(
+                "latest_financial_population_unverified", "financial_first_disclosure_revision_unverified"),
+                current_codes=eligible_codes, observe_download=self._observe_download, publish_scoring=publish_financial_scoring),
+            *ratios,
             announcements,
             annual,
             fields,
         )
+
+        def handoff_pages(round_id: str) -> tuple[CompanySyncPhaseState, ...] | None:
+            pages: tuple[CompanySyncPhaseState, ...] = ()
+            if not self._ratio_inputs_closed(scope):
+                if not latest_only or not eligible_codes or self.inputs.pledge_day(scope.identity) is None:
+                    return None
+                pages = tuple(state for ratio in ratios if (state := ratio.state(scope)).source_required)
+                if not pages or any(page.ratio_cursor is None for page in pages):
+                    return None
+            if not self.journal.can_handoff_backfill(round_id, requested_scope.cutoff, latest_only=latest_only,
+                                                     open_ratios=pages):
+                return None
+            return pages
+
         plans = tuple(producer.plan for producer in producers)
         if (unfinished_round is not None and CompanySyncRoundIdentity(scope, plans) == unfinished_round.round_id
             and self.journal.outstanding(unfinished_round.round_id, CompanySyncFamily.FIELDS) is not None):
@@ -424,9 +441,8 @@ class CompanySyncRuntime:
             self.normalized.resume_prepared_fields(scope.cutoff)
         if (new_refresh and unfinished_round is not None and requested_scope.cutoff > scope.cutoff
             and CompanySyncRoundIdentity(scope, plans) == unfinished_round.round_id
-            and self.journal.can_handoff_backfill(unfinished_round.round_id, requested_scope.cutoff, latest_only=latest_only)
+            and (pages := handoff_pages(unfinished_round.round_id)) is not None
             and financial_handoff_ready(unfinished_round.round_id)
-            and self._ratio_inputs_closed(scope)
             and (latest_only or self.material.can_retain_backfill(
                 tuple(sorted({EvidenceMarket(code) for code in scope.codes})), scope.cutoff.date(), requested_scope.cutoff.date()))
             and (not latest_only or not self.inputs.task_done(scope.identity, "announcements", "initialize_latest")
@@ -462,9 +478,11 @@ class CompanySyncRuntime:
                     publish_financial_scoring(scope)
                 check()
                 return self._run(codes, cutoff, replace(budget, max_source_calls=requested_source_limit), cancel_requested=cancel_requested, monotonic=monotonic,
-                    financial_query=financial_query, new_refresh=new_refresh, after_backfill=unfinished_round.round_id, latest_only=latest_only)
+                    financial_query=financial_query, new_refresh=new_refresh, after_backfill=unfinished_round.round_id,
+                    latest_only=latest_only, prior_pages=pages)
         round_id = (self.journal.begin(scope, plans, max_source_calls=budget.max_source_calls) if after_backfill is None else
-            self.journal.begin(scope, plans, max_source_calls=budget.max_source_calls, after_backfill=after_backfill, latest_only=latest_only))
+            self.journal.begin(scope, plans, max_source_calls=budget.max_source_calls, after_backfill=after_backfill,
+                               latest_only=latest_only, open_ratios=prior_pages))
         if after_backfill is not None:
             logging.getLogger(__name__).warning("公司资料交接：旧轮次 %s 保留已确认页、失败记录与请求账本。新轮次 %s 截止 %s，优先获取最新资料，并复核上次盘中所查日期。", after_backfill[:12], round_id[:12], scope.cutoff.isoformat())
         self._execution_round_id = round_id
@@ -539,7 +557,7 @@ class CompanySyncRuntime:
             return result
         check()
         if (latest_only and retry_handoff and scope.cutoff < requested_scope.cutoff and announcements.latest_inputs_settled(scope, handoff=True)
-            and self.journal.can_handoff_backfill(round_id, requested_scope.cutoff, latest_only=True)):
+            and handoff_pages(round_id) is not None):
             return self._run(codes, cutoff, budget, cancel_requested=cancel_requested, monotonic=monotonic,
                 financial_query=financial_query, new_refresh=new_refresh, latest_only=True, retry_handoff=False)
         evidence = announcements.settled_evidence(scope)

@@ -105,6 +105,8 @@ _ROUND_REASON_EXPLANATIONS = {
     "step_interrupted": "本次步骤中断，沿原回执续传",
     "company_round_page_number_mismatch": "财务返回的页码与请求不符",
     "company_round_total_changed": "财务分页总数变化",
+    "company_ratio_source_page_mismatch": "质押或解禁返回页与固定查询不符，整页未接纳",
+    "company_ratio_source_key_order_invalid": "质押或解禁返回行乱序或重复，整页未接纳",
     "company_financial_source_time_invalid": "财报期间、披露或更新时间与本轮截止时间不符，整页未接纳",
     "company_round_observation_time_mismatch": "财务观察时点与固定轮次不符",
     "company_financial_group_count_mismatch": "财务查询组的原始行数、页数或回执不一致",

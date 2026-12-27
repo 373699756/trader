@@ -47,6 +47,7 @@ _DIRECTORY_RESPONSE_LIMIT = 16 * 1024 * 1024
 # The journal uses a NOT NULL integer. Zero reserves a deliberately offline
 # run, so use a distinct value for a run with no request ceiling.
 _UNLIMITED_REQUESTS = -1
+_REJECTED_RATIO_PAGES = frozenset({"company_ratio_source_page_mismatch", "company_ratio_source_key_order_invalid"})
 
 
 COMPANY_SYNC_JOURNAL_SCHEMA = SQLiteSchema((
@@ -194,7 +195,8 @@ class SQLiteCompanySyncRoundJournal:
             return CompanySyncResume(row[0], CompanySyncRoundScope(codes, datetime.fromisoformat(row[1]), tuple(plan.family for plan in plans)), plans, limit, self._request_counts(connection, row[0])[0])
 
     def begin(self, scope: CompanySyncRoundScope, plans: tuple[CompanySyncPhasePlan, ...], *, max_source_calls: int | None,
-        after_backfill: str | None = None, latest_only: bool = False) -> str:
+        after_backfill: str | None = None, latest_only: bool = False,
+        open_ratios: tuple[CompanySyncPhaseState, ...] = ()) -> str:
         if max_source_calls is not None and (type(max_source_calls) is not int or not 0 <= max_source_calls <= 2048):
             raise ValueError("company_sync_source_budget_invalid")
         round_id = CompanySyncRoundIdentity(scope, plans)
@@ -204,7 +206,8 @@ class SQLiteCompanySyncRoundJournal:
         ):
             limit = _UNLIMITED_REQUESTS if max_source_calls is None else max_source_calls
             if after_backfill is not None:
-                if not _only_backfill(connection, after_backfill, scope.cutoff, allow_local_step=False, latest_only=latest_only):
+                if not _only_backfill(connection, after_backfill, scope.cutoff, allow_local_step=False,
+                                      latest_only=latest_only, open_ratios=open_ratios):
                     raise ValueError("company_sync_backfill_handoff_changed")
                 connection.run("UPDATE company_sync_round SET active=0 WHERE round_id=? AND active=1", (after_backfill,))
             self._begin(connection, round_id, scope, plans, limit)
@@ -269,9 +272,11 @@ class SQLiteCompanySyncRoundJournal:
                 raise ValueError("company_sync_refresh_has_unknown_request")
             connection.run("UPDATE company_sync_round SET active=0 WHERE round_id=? AND active=1", (round_id,))
 
-    def can_handoff_backfill(self, round_id: str, next_cutoff: datetime, *, latest_only: bool = False) -> bool:
+    def can_handoff_backfill(self, round_id: str, next_cutoff: datetime, *, latest_only: bool = False,
+                             open_ratios: tuple[CompanySyncPhaseState, ...] = ()) -> bool:
         with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
-            return _only_backfill(connection, round_id, next_cutoff, allow_local_step=True, latest_only=latest_only)
+            return _only_backfill(connection, round_id, next_cutoff, allow_local_step=True,
+                                  latest_only=latest_only, open_ratios=open_ratios)
 
     @staticmethod
     def _steps_finished(connection: SQLiteConnection, round_id: str, *, source_removed: bool) -> bool:
@@ -283,7 +288,7 @@ class SQLiteCompanySyncRoundJournal:
             if step is None or not step[0] or step[1] or step[2] == "source_attempt_unconfirmed":
                 return False
             gaps = JournalStrings(step[4])
-            if ("document_verification_failed" in gaps or "ratio_page_retry_exhausted" in gaps
+            if (step[2] in _REJECTED_RATIO_PAGES or "document_verification_failed" in gaps or "ratio_page_retry_exhausted" in gaps
                 or not source_removed and CanRetryJournalRejection(step[3], step[2], gaps)):
                 return False
         return True
@@ -309,7 +314,8 @@ class SQLiteCompanySyncRoundJournal:
                 SELECT 1 FROM company_sync_plan p LEFT JOIN company_sync_step s
                 ON s.round_id=p.round_id AND s.family=p.family AND s.step=(
                     SELECT MAX(last.step) FROM company_sync_step last WHERE last.round_id=p.round_id AND last.family=p.family
-                ) WHERE p.round_id=? AND (s.step IS NULL OR s.complete=0 OR s.can_continue=1) LIMIT 1
+                ) WHERE p.round_id=? AND (s.step IS NULL OR s.complete=0 OR s.can_continue=1
+                    OR (p.family IN ('pledge','unlock') AND (s.processed IS NOT 1 OR s.failure IS NOT NULL))) LIMIT 1
                 """, (round_id,)).fetchone()
             if resume_needed is not None or connection.run("SELECT 1 FROM company_sync_step WHERE round_id=? AND complete=0 LIMIT 1",
                 (round_id,)).fetchone() is not None:
@@ -355,12 +361,9 @@ class SQLiteCompanySyncRoundJournal:
 
     def can_retry_ratio_page(self, round_id: str, family: CompanySyncFamily, state: CompanySyncPhaseState) -> bool:
         """A still-open, unchanged page and one observed GET permit a single new, charged attempt."""
-        cursor = state.ratio_cursor
-        if (cursor is None or cursor.component != family.value or cursor.page <= 1
-            or cursor.received_rows != (cursor.page - 1) * 500
-            or cursor.expected_rows is None or cursor.expected_rows <= cursor.received_rows):
+        url = _next_ratio_url(family.value, state)
+        if url is None:
             return False
-        url = EastmoneyCompanySource.ratio_page_url(cursor)
         with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             return connection.run("""
                 SELECT 1 FROM company_sync_step s JOIN company_sync_round active USING(round_id)
@@ -717,8 +720,64 @@ def _has_pending_request(connection: SQLiteConnection, round_id: str) -> bool:
                           (round_id, DOCUMENT_REPLACED)).fetchone() is not None
 
 
+def _next_ratio_url(family: str, state: CompanySyncPhaseState) -> str | None:
+    cursor = state.ratio_cursor
+    if (cursor is None or cursor.component != family or cursor.page <= 1
+        or cursor.received_rows != (cursor.page - 1) * 500
+        or cursor.expected_rows is None or cursor.expected_rows <= cursor.received_rows):
+        return None
+    return EastmoneyCompanySource.ratio_page_url(cursor)
+
+
+def _stalled_ratio_page(
+    connection: SQLiteConnection, round_id: str, family: str, step: int, state: CompanySyncPhaseState,
+) -> bool:
+    """Keep the old gap charged. A fresh window may never consume its incomplete page prefix."""
+    cursor = state.ratio_cursor
+    if cursor is None or cursor.component != family:
+        return False
+    url: str | None
+    if cursor.page == 1:
+        # No prefix exists. Only explicit rejection can release a first page,
+        # never an interrupted request or a second attempt.
+        if cursor.expected_rows is not None or cursor.received_rows:
+            return False
+        url = EastmoneyCompanySource.ratio_page_url(cursor)
+    else:
+        url = _next_ratio_url(family, state)
+        if url is None:
+            return False
+    request = CompanySyncRequestHash("GET", url)
+    rows = connection.run("""
+        SELECT s.step,s.state_hash,s.complete,s.source_required,s.processed,s.can_continue,s.accepted,
+               s.failure,s.gaps,r.request_hash,r.host,r.method,r.observed,r.status,r.failure
+        FROM company_sync_step s LEFT JOIN company_sync_request r USING(round_id,family,step)
+        WHERE s.round_id=? AND s.family=? AND (s.state_hash=? OR r.request_hash=?)
+          AND NOT (r.attempt IS NULL AND s.complete=1 AND s.deferred=1 AND s.failure IS NULL
+                   AND s.source_required=1 AND s.processed=0 AND s.can_continue=1 AND s.accepted=0)
+        ORDER BY s.step LIMIT 3
+        """, (round_id, family, state.identity, request)).fetchall()
+    max_attempts = 1 if cursor.page == 1 else 2
+    if not rows or len(rows) > max_attempts or rows[-1][0] != step or len({row[0] for row in rows}) != len(rows):
+        return False
+    for index, row in enumerate(rows):
+        if tuple(row[1:7]) != (state.identity, 1, 1, 0, 0, 0):
+            return False
+        if tuple(row[9:]) != (request, urlsplit(url).hostname, "GET", 1, 200, ""):
+            return False
+        failure, gaps = row[7], JournalStrings(row[8])
+        if failure == "source_attempt_unconfirmed" and "source_attempt_unconfirmed" in gaps:
+            if len(rows) != 2:
+                return False
+        elif (failure not in _REJECTED_RATIO_PAGES
+              or "supplier_input_rejected" not in gaps or index != len(rows) - 1
+              or (len(rows) == 2) != ("ratio_page_retry_exhausted" in gaps)):
+            return False
+    return True
+
+
 def _only_backfill(connection: SQLiteConnection, round_id: str, next_cutoff: datetime, *, allow_local_step: bool,
-                   latest_only: bool) -> bool:
+                   latest_only: bool, open_ratios: tuple[CompanySyncPhaseState, ...]) -> bool:
     old = connection.run("SELECT cutoff FROM company_sync_round WHERE round_id=? AND active=1", (round_id,)).fetchone()
     if old is None or next_cutoff <= datetime.fromisoformat(old[0]):
         return False
@@ -727,6 +786,9 @@ def _only_backfill(connection: SQLiteConnection, round_id: str, next_cutoff: dat
         return False
     if _has_pending_request(connection, round_id):
         return False
+    if open_ratios and (not latest_only or not next_day):
+        return False
+    remaining = len(open_ratios)
     for family in ("financial", "pledge", "unlock", "announcements"):
         row = connection.run("""SELECT complete,processed,can_continue,failure,source_required,accepted,gaps,step
             FROM company_sync_step
@@ -734,8 +796,17 @@ def _only_backfill(connection: SQLiteConnection, round_id: str, next_cutoff: dat
         if row is None:
             return False
         complete, processed, can_continue, failure, source_required, accepted, gaps, step = row
+        page = next((state for state in open_ratios
+                     if state.ratio_cursor is not None and state.ratio_cursor.component == family), None)
+        if page is not None:
+            if not _stalled_ratio_page(connection, round_id, family, step, page):
+                return False
+            remaining -= 1
+            continue
         expected = (1, 0, 1, None) if family == "announcements" else (1, 1, 0, None)
         if (complete, processed, can_continue, failure) == expected:
+            continue
+        if open_ratios and family == "announcements" and (complete, processed, can_continue, failure) == (1, 1, 0, None):
             continue
         # A rejected page cannot close the old batch. Only an observed rejection
         # may give way to an independent financial window on a later day.
@@ -750,6 +821,8 @@ def _only_backfill(connection: SQLiteConnection, round_id: str, next_cutoff: dat
             (round_id, step)).fetchone()
         if receipt is None:
             return False
+    if remaining:
+        return False
     annual = connection.run("""SELECT complete,failure FROM company_sync_step WHERE round_id=? AND family='annual_income'
         ORDER BY step DESC LIMIT 1""", (round_id,)).fetchone()
     if annual is not None and tuple(annual) != (1, None):

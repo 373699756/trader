@@ -206,8 +206,7 @@ def test_field_row_reuse_observes_current_scalars_and_children_without_a_new_hea
         assert read()[0] == first and ReadCompanyPublicationIdentity(formal) == head
 
 
-def test_clean_download_reuses_the_ledger_but_not_the_previous_round_cursor(tmp_path):
-    runtime, reader, transport, physical = BuildCompanyRuntime(tmp_path)
+def _unconfirmed_directory_ledger(runtime):
     runtime.journal.initialize()
     plans = tuple(CompanySyncPhasePlan(family, CanonicalDigest(family)) for family in SYNC_SCOPE.families)
     previous = runtime.journal.begin(SYNC_SCOPE, plans, max_source_calls=10)
@@ -218,7 +217,12 @@ def test_clean_download_reuses_the_ledger_but_not_the_previous_round_cursor(tmp_
             runtime.journal.authorize_request(HttpRequest("POST", CNINFO_DIRECTORY_URL, 1, body=b"previous-page=1"))
         runtime.journal.finish(previous, plan.family, CompanySyncStepResult(not announcement, False,
             failure="source_attempt_unconfirmed" if announcement else None))
+    return previous
 
+
+def test_clean_download_reuses_the_ledger_but_not_the_previous_round_cursor(tmp_path):
+    runtime, reader, transport, physical = BuildCompanyRuntime(tmp_path)
+    previous = _unconfirmed_directory_ledger(runtime)
     with transport:
         with pytest.raises(CompanySyncRoundRebuildBlocked):
             runtime.initialize(SYNC_SCOPE.codes, SYNC_SCOPE.cutoff + timedelta(hours=1))
@@ -361,6 +365,44 @@ def test_latest_uncovered_directory_precedes_another_markets_older_backfill(tmp_
         producer.advance(scope, cancel_requested=lambda: False, deadline=10)
         producer.advance(scope, cancel_requested=lambda: False, deadline=10)
     assert [(part.market, part.end) for part in requested] == [("szse", day - timedelta(days=1)), ("sse", older.end)]
+
+
+def test_annual_fill_preserves_old_directory_gap_and_drains_independent_partitions(tmp_path):
+    scope = replace(SYNC_SCOPE, codes=("000001", "600001"), cutoff=SYNC_SCOPE.cutoff + timedelta(days=1))
+    runtime, _, transport, physical = BuildCompanyRuntime(tmp_path)
+    previous = _unconfirmed_directory_ledger(runtime)
+    runtime.initialize(scope.codes, scope.cutoff)
+    day = scope.cutoff.date()
+    blocked = DisclosurePartition("sse", day - timedelta(days=365), day - timedelta(days=1))
+    attempts = []
+    accepted = []
+
+    def fetch(partition, *, order=""):
+        attempts.append(partition)
+        data = {"previous-page": "1"} if partition == blocked else {"cursor": CanonicalDigest(partition)}
+        transport.post(CNINFO_DIRECTORY_URL, timeout=1, data=data)
+        accepted.append(partition)
+        return DisclosurePage((), 0, False)
+
+    runtime._official_source.fetch = fetch
+    with transport, runtime.journal.writer_session():
+        result = runtime.run(scope.codes, scope.cutoff, CompanySyncBudget(100, 20, 20, 10),
+            cancel_requested=lambda: False, monotonic=lambda: 0)
+    assert result.processing_complete and result.needs_retry
+    assert not result.business_complete and not result.inputs_settled
+    current = runtime.journal.family(result.round_id, CompanySyncFamily.ANNOUNCEMENTS)
+    assert not current.result.processed_scope_complete and not current.result.can_continue
+    assert current.result.failure == "previous_directory_attempt_unconfirmed"
+    assert runtime.journal.family(previous, CompanySyncFamily.ANNOUNCEMENTS).unknown_attempts == 1
+    assert runtime.journal.source_calls(previous) == 1
+    assert attempts.count(blocked) == 1 and attempts[-1] != blocked
+    assert current.source_calls == physical.count(CNINFO_DIRECTORY_URL) == 3
+    assert {(part.market, part.end) for part in accepted} == {
+        ("sse", day), ("szse", day), ("szse", day - timedelta(days=1)),
+    }
+    restarted = CompanyAnnouncementProducer(runtime.inputs, runtime.material, runtime._official_source, scope,
+        sqlite_policy=SQLitePolicyFixture(), extraction_hash=runtime.facts.extraction_hash)
+    assert restarted._partition(scope) == blocked
 
 
 def test_broad_directory_duplicates_refine_durable_dates_without_accepting_duplicate_rows(tmp_path):

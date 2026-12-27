@@ -84,7 +84,7 @@ def test_exhausted_ratio_retry_does_not_reopen_as_a_transient_rejection():
 
 @pytest.mark.parametrize("outcome", (
     "resume", "unlock", "unknown", "changed_url", "changed_state", "failed", "accepted", "repeat", "retry_503",
-    "pledge_committed", "unlock_committed",
+    "pledge_committed", "unlock_committed", "retry_mismatch",
 ))
 def test_interrupted_ratio_page_requires_exact_receipt_and_only_one_fresh_slot(tmp_path, outcome, monkeypatch):
     journal, producers, budget, physical, _, transport = _resources(tmp_path, maximum=1)
@@ -116,6 +116,10 @@ def test_interrupted_ratio_page_requires_exact_receipt_and_only_one_fresh_slot(t
         physical.append(request.url)
         if outcome == "retry_503" and len(physical) > 1:
             return HttpResponse(503, b"")
+        if outcome == "retry_mismatch" and len(physical) > 1:
+            return HttpResponse(200, b'{"code":0,"success":true,"result":{"count":502,"pages":2,"data":['
+                                b'{"SECURITY_CODE":"600001","TRADE_DATE":"2026-11-17","PLEDGE_RATIO":3},'
+                                b'{"SECURITY_CODE":"600002","TRADE_DATE":"2026-11-17","PLEDGE_RATIO":4}]}}')
         row = (b'{"SECURITY_CODE":"600001","FREE_DATE":"2026-11-17","TOTAL_RATIO":0.03}' if family is CompanySyncFamily.UNLOCK
                else b'{"SECURITY_CODE":"600001","TRADE_DATE":"2026-11-17","PLEDGE_RATIO":3}')
         return HttpResponse(200, b'{"code":0,"success":true,"result":{"count":501,"pages":2,"data":[' + row + b']}}')
@@ -164,7 +168,7 @@ def test_interrupted_ratio_page_requires_exact_receipt_and_only_one_fresh_slot(t
             warm = journal.family(round_id, family)
         run(None)
     result = journal.family(round_id, family)
-    retried = committed_retry or outcome in {"resume", "unlock", "repeat", "retry_503"}
+    retried = committed_retry or outcome in {"resume", "unlock", "repeat", "retry_503", "retry_mismatch"}
     assert result.source_calls == journal.source_calls(round_id) == (2 if retried else 1)
     assert result.unknown_attempts == int(outcome == "unknown")
     if committed_retry:
@@ -192,10 +196,29 @@ def test_interrupted_ratio_page_requires_exact_receipt_and_only_one_fresh_slot(t
                 tx.rollback()
     else:
         assert not journal.can_refresh(round_id)
-        assert result.result.failure == ("http_503" if outcome == "retry_503" else "source_attempt_unconfirmed")
-        if outcome == "retry_503":
+        expected = {"retry_503": "http_503", "retry_mismatch": "company_ratio_source_page_mismatch"}
+        assert result.result.failure == expected.get(outcome, "source_attempt_unconfirmed")
+        if outcome in expected:
             assert {"ratio_page_retry_exhausted", "source_attempt_unconfirmed"} <= set(result.result.gaps)
         assert inputs.ratio_cursor(scope.identity, query, scope.cutoff) == cursor
+        next_scope = replace(scope, cutoff=scope.cutoff + timedelta(days=1))
+        assert not journal.can_handoff_backfill(round_id, next_scope.cutoff, open_ratios=(state,))
+        assert not journal.can_handoff_backfill(round_id, scope.cutoff + timedelta(hours=1), latest_only=True,
+                                                open_ratios=(state,))
+        allowed = outcome in {"repeat", "retry_mismatch"}
+        assert journal.can_handoff_backfill(round_id, next_scope.cutoff, latest_only=True, open_ratios=(state,)) == allowed
+        if allowed:
+            changed = replace(state, identity="b" * 64)
+            assert not journal.can_handoff_backfill(round_id, next_scope.cutoff, latest_only=True, open_ratios=(changed,))
+            plans = tuple(item.plan for item in producers)
+            with pytest.raises(ValueError, match="company_sync_backfill_handoff_changed"):
+                journal.begin(next_scope, plans, max_source_calls=None, after_backfill=round_id, latest_only=True)
+            new = journal.begin(next_scope, plans, max_source_calls=None, after_backfill=round_id,
+                                latest_only=True, open_ratios=(state,))
+            assert journal.source_calls(round_id) == 2 and journal.source_calls(new) == 0
+            assert journal.family(round_id, family) == result
+            assert inputs.ratio_cursor(next_scope.identity, query, next_scope.cutoff).page == 1
+            assert inputs.ratio_cursor(scope.identity, query, scope.cutoff) == cursor
 
 
 def test_real_journal_counts_multiple_pages_and_restart_reuses_fixed_scope_without_http(tmp_path):
@@ -508,6 +531,32 @@ def test_later_round_preserves_old_unknown_and_blocks_exact_request_or_cursor(tm
     journal.authorize_request(replace(request, body=b"page=2&new_scope=1"))
     assert journal.source_calls(new) == journal.source_calls(old) == 1
     transport.close()
+
+
+@pytest.mark.parametrize(("family", "failure", "gap"), (
+    (CompanySyncFamily.PLEDGE, "source_attempt_unconfirmed", "source_attempt_unconfirmed"),
+    (CompanySyncFamily.UNLOCK, "company_ratio_source_page_mismatch", "supplier_input_rejected"),
+    (CompanySyncFamily.PLEDGE, "http_503", "ratio_page_retry_exhausted"),
+))
+def test_unconfirmed_directory_cannot_release_unsettled_ratio_page(tmp_path, family, failure, gap):
+    journal, producers, budget, _, _, transport = _resources(tmp_path)
+    directory = CompanySyncPhaseState(CanonicalDigest("old_directory"), True)
+    request = HttpRequest("POST", CNINFO_DIRECTORY_URL, 1, body=b"page=1")
+    old, _ = _blocked_directory_round(journal, producers, budget, request, directory)
+    day = SYNC_SCOPE.cutoff.date()
+    cursor = StructuredCompanyQuery(family.value, day, day, page=2, expected_rows=501, received_rows=500)
+    state = CompanySyncPhaseState(CanonicalDigest(cursor), True, ratio_cursor=cursor)
+    with transport:
+        journal.start(old, family, state)
+        if failure == "http_503":
+            transport._execute_request = lambda request: HttpResponse(503, b"")
+        transport.get(EastmoneyCompanySource.ratio_page_url(cursor), timeout=1)
+        journal.finish(old, family, CompanySyncStepResult(False, False, failure=failure, gaps=(gap,)))
+    day_after = SYNC_SCOPE.cutoff + timedelta(days=1)
+    assert not journal.defer_unconfirmed_directory(old, day_after)
+    assert not journal.can_handoff_backfill(old, day_after, latest_only=True, open_ratios=(state,))
+    assert journal.unfinished_round().round_id == old
+    assert journal.source_calls(old) == 2
 
 
 def test_later_round_preserves_recoverable_old_directory_round(tmp_path):

@@ -28,7 +28,7 @@ from trader.download.domain.company_sync import (
     CompanyDownloadIssue, CompanyDownloadOperation, CompanyPledgeSnapshotProgress, CompanyUnusedReportProgress,
     CompanySourceDownloadProgress, CompanyStructuredDownloadProgress,
     CompanySourceCancelled, CompanySyncFamily, CompanySyncInterrupted, CompanySyncPhasePlan, CompanySyncPhaseState,
-    CompanySyncRoundScope, CompanySyncStepResult,
+    CompanySyncRoundScope, CompanySyncStepResult, UnconfirmedDirectoryRequestError,
 )
 from trader.download.domain.company_unlock_notice import IsCompanyUnlockListingNotice, IsCompanyUnlockListingRevision, IsCompanyUnlockScheduleNotice
 from trader.download.domain.company_pledge import IsCompanyPledgePublicationVisible, IsCompanyPledgeRevision, IsCompanyPledgeSummaryNotice
@@ -162,6 +162,7 @@ class CompanyAnnouncementProducer:
         self._research_deferred = False
         self._financial_documents = financial_documents
         self._latest_windows: tuple[DisclosurePartition, ...] = ()
+        self._blocked_directories: set[DisclosurePartition] = set()
         self._latest_coverage_recorded = False
         self._unread_latest_document = False
         self._downloads_pending: set[tuple[str, str, str]] = set()
@@ -330,6 +331,8 @@ class CompanyAnnouncementProducer:
                 # does not belong to the new, independently replayable probe.
                 candidates = (replace(parent, page=1, expected_rows=None, received_rows=0),)
             for pending in candidates:
+                if pending in self._blocked_directories:
+                    continue
                 if self._wall_clock is not None:
                     drift_retry_by = (self._wall_clock() + timedelta(seconds=self._configuration.request_interval_seconds)
                                       if self._configuration is not None else None)
@@ -724,6 +727,14 @@ class CompanyAnnouncementProducer:
             checking_union = partition.query is None and self._material.disclosure_queries(partition) == ()
             try:
                 page = self._source.fetch(partition, order="desc")
+            except UnconfirmedDirectoryRequestError:
+                if self._latest_only:
+                    raise
+                # The journal refused this cursor before dispatch. Leave its
+                # coverage open and drain independent annual work this run.
+                self._blocked_directories.add(partition)
+                code = "previous_directory_attempt_unconfirmed"
+                return CompanySyncStepResult(False, True, failure=code, gaps=(code,))
             except CompanyInputValidationFailure as exc:
                 if checking_union or str(exc) not in DISCLOSURE_PAGE_DRIFT:
                     raise
@@ -789,6 +800,9 @@ class CompanyAnnouncementProducer:
                 return CompanySyncStepResult(False, True, gaps=("announcement_retry_pending",), deferred=True,
                     retry_after_seconds=delay)
             gaps = self._original_gaps()
+            if self._blocked_directories:
+                code = "previous_directory_attempt_unconfirmed"
+                return CompanySyncStepResult(False, False, failure=code, gaps=(code, *gaps))
             if self._latest_only:
                 # The annual cursor can still have work once today's inputs are exhausted.
                 return CompanySyncStepResult(

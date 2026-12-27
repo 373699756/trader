@@ -19,10 +19,12 @@ from tests.helpers.download.company.financial_source import (
     FinancialSourceRow,
 )
 from trader.download.application.company_financial_producer import BuildCompanyFinancialRoundQuery, ResolveCompanyFinancialScoringQuery
-from trader.download.domain.company_evidence import CompanyInputValidationFailure, CompanyLatestFinancialQuery
+from trader.download.domain.company_evidence import (
+    CompanyInputValidationFailure, CompanyLatestFinancialQuery, CompanyRatio, StructuredCompanyPage,
+)
 from trader.download.domain.company_sync import CompanyFinancialRequestIdentity, CompanySyncBudget, CompanySyncFamily, CompanySyncPhasePlan
 from trader.download.domain.download_failure import DownloadValidationFailure
-from trader.download.infra.company_structured_source import DecodeCompanyFinancialSourcePage
+from trader.download.infra.company_structured_source import DecodeCompanyFinancialSourcePage, EastmoneyCompanySource
 from trader.infra.http_contracts import HttpRequest
 from trader.infra.sqlite_connection import SQLiteSession
 
@@ -414,8 +416,12 @@ def test_bad_reports_keep_order_and_receipts_without_blocking_next_row_page_or_f
         ]
 
 
-@pytest.mark.parametrize("failure", ("company_financial_source_time_invalid", "company_round_total_changed"))
-def test_rejected_financial_page_stays_with_old_day_and_new_window_starts_at_page_one(tmp_path, failure):
+@pytest.mark.parametrize(("failure", "ratio", "rejected_page"), (
+    ("company_financial_source_time_invalid", None, None), ("company_round_total_changed", None, None),
+    ("company_round_total_changed", "pledge", 2), ("company_round_total_changed", "unlock", 2),
+    ("company_round_total_changed", "pledge", 1),
+))
+def test_rejected_financial_page_stays_with_old_day_and_new_window_starts_at_page_one(tmp_path, failure, ratio, rejected_page):
     runtime, reader, transport, _ = BuildCompanyRuntime(tmp_path)
     first = FINANCIAL_RECEIVED_AT
     tomorrow = first + timedelta(days=1)
@@ -446,6 +452,24 @@ def test_rejected_financial_page_stays_with_old_day_and_new_window_starts_at_pag
             cancel_requested=lambda: False, monotonic=lambda: 0, latest_only=True,
         )
 
+    ratio_requests = []
+    original_fetch = runtime._ratio_source.fetch
+
+    def fetch_ratio(query, *, observed_at):
+        if query.component != ratio:
+            return original_fetch(query, observed_at=observed_at)
+        transport.get(EastmoneyCompanySource.ratio_page_url(query), timeout=1)
+        ratio_requests.append((observed_at, query.page))
+        if observed_at == tomorrow:
+            return StructuredCompanyPage(ratio, 1, 1, 0)
+        if rejected_page == 1:
+            return StructuredCompanyPage(ratio, 1, 2, 501, ratios=(CompanyRatio("600001", query.start, 1.0),))
+        count = 501 if query.page == 1 else 502
+        start = 500 * (query.page - 1)
+        rows = tuple(CompanyRatio(str(600001 + i), query.start, 1.0) for i in range(start, min(start + 500, count)))
+        return StructuredCompanyPage(ratio, query.page, 2, count, ratios=rows)
+
+    runtime._ratio_source.fetch = fetch_ratio
     runtime._financial_source.financial_observations = fetch
     journal = runtime.journal
     query = ResolveCompanyFinancialScoringQuery(first)
@@ -456,11 +480,22 @@ def test_rejected_financial_page_stays_with_old_day_and_new_window_starts_at_pag
         cursor = runtime.normalized.cursor(query, codes, first)
         assert cursor.page == 2 and cursor.received_rows == 500
         assert not journal.can_handoff_backfill(old.round_id, first + timedelta(hours=1), latest_only=True)
-        assert journal.can_handoff_backfill(old.round_id, tomorrow, latest_only=True)
+        assert journal.can_handoff_backfill(old.round_id, tomorrow, latest_only=True) == (ratio is None)
+        if ratio:
+            assert not journal.can_refresh(old.round_id)
+            assert journal.family(old.round_id, CompanySyncFamily(ratio)).result.failure == "company_ratio_source_page_mismatch"
         calls = journal.source_calls(old.round_id)
         new = sync(tomorrow)
     assert new.round_id != old.round_id and new.latest.ready and new.latest.financial_published_stocks == 1
     assert requests == [(first, 1), (first, 2), (tomorrow, 1)]
+    if ratio:
+        assert ratio_requests == (requests if rejected_page == 2 else [(first, 1), (tomorrow, 1)])
+        progress = runtime.inputs.ratio_download_progress(old.scope.identity, ratio)
+        if rejected_page == 1:
+            assert progress is None
+        else:
+            assert progress.accepted_pages == 1
+        assert runtime.inputs.ratio_download_progress(new.scope.identity, ratio).expected_rows == 0
     assert journal.source_calls(old.round_id) == calls
     assert journal.family(old.round_id, CompanySyncFamily.FINANCIAL).result.failure == failure
     assert runtime.normalized.cursor(query, codes, first) == cursor
