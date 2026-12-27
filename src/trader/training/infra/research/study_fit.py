@@ -38,7 +38,8 @@ from trader.training.infra.research.study_algorithms import (
 )
 from trader.training.infra.research.study_calibration import CalibrateStudyScores
 from trader.training.infra.research.study_features import (
-    BuildStudyPopulation, BuildV5RankingRows, StudyFitLookback, StudyPopulation, StudyRankCache, StudySequenceCache,
+    BuildStudyPopulation, BuildV5RankingRows, CompareD25HistoryWindows, StudyFitLookback, StudyPopulation,
+    StudyRankCache, StudySequenceCache,
 )
 from trader.training.infra.research.study_history import StudyHistory
 from trader.training.infra.research.study_kronos import LocalKronosMini
@@ -354,6 +355,7 @@ class StudyFitRunner:
         calendar = self._source.calendar
         index = calendar.index(day.trade_date)
         rows = BuildStudyPopulation(day, candidate, calendar[max(0, index - 61):index], check).rows
+        comparison = CompareD25HistoryWindows(rows, candidate, calendar[max(0, index - candidate.lookback):index + 1], check)
         return StudyInputCoverage(
             len(rows), sum(item.features is not None for item in rows),
             sum(not item.security.industry for item in rows),
@@ -363,6 +365,7 @@ class StudyFitRunner:
             resumed_after_inferred=sum(item.security.resumed_after_inferred for item in rows),
             valuation_restored=sum(item.valuation_restored for item in rows),
             short_listing=sum(item.short_listing for item in rows),
+            completed_history=comparison,
         )
 
     def run(

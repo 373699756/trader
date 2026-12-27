@@ -270,6 +270,22 @@ Tomorrow 独立报告不足的窗口与所需、实际日期数。D25 使用 `Tr
 
 **先核入样资格，再核列值。** 当前 D25 V2、V3 的[日线构样](../src/trader/training/infra/sample_builder.py#L387)分别取 251、61 行，末行是 T。若 T 前恰有 250、60 日，最长动量锚已可用，日线仍可能入样。[线上资格](c_评分设计.md#decision-parity)多要求一个前置日。复验时先列出两边各自的证券清单，再比较同股锚点、前 20 日均额及同日残差。即使两边都有某只股票，同行增减也会改变它的输入。见[边界复核](f_人工审核.md#d25-completed-history)。
 
+<a id="d25-history-audit"></a>
+
+**如何量出这一日的影响。** 下列命令取开发段末 30 个交易日，只读指定发布。要复核固定日期，把 `--evaluation-days 30` 换成 `--dates` 和按升序逐个列出的交易日。省略 `--fit`。
+
+```bash
+trader-cli --config "$CONFIG" research-models --evidence-dir "$EVIDENCE_DIR" --profiles v2,v3 --evaluation-days 30
+```
+
+`CONFIG` 和 `EVIDENCE_DIR` 分别填配置文件与隔离发布根目录的绝对路径。先核报告里的日期和发布摘要，再查 D25 两档基准的 `input_audit.completed_history`，展开 `daily` 查逐日统计和成员摘要。无拟合审计保留 `fit_not_requested`，退出码 1 时还要检查 `gaps` 和资料覆盖。
+
+| 读数顺序 | 如何判断 |
+| --- | --- |
+| 分母 | `retained` 保留资格和过热等过滤后的全部行。原 `complete_features` 应等于共同可构样股日 `common_rows` 加上市不足 `removed_short_listing` 和其余历史缺口 `removed_gaps`。合法估值保留。任一日期缺足够的市场日历时，整段对照留空。 |
+| 共同股票 | [重算残差和市场均值](../src/trader/training/infra/research/study_features.py#L220)后，按研究矩阵的 `float32` 精度统计 `residual_changed` 和 `market_changed`。每类每股每日最多记一次，两类可重叠。V3 没有市场均值列。逐日最大绝对差沿用动量小数，0.01 表示 1 个百分点。 |
+| 被移除股票 | 计算特征时不看标签。之后才数 `removed_hits` 和 `removed_pending`。研究会读取至 T＋5，待定不算未命中。改变模型输入的股日数量不能换算成换席或收益，实测范围见[开发日复核](f_人工审核.md#d25-history-development)。 |
+
 **Tomorrow 列序。** 按 [TOMORROW_FEATURE_NAMES](../src/trader/recommendation/domain/market/tomorrow_probability.py#L13) 依次为 `close_to_open_return`、`high_to_low_log_range`、`close_in_range`、`log_volume_shares`、`is_chinext`、`is_star`。含义见[四档比较](#training-profiles)。最高等于最低时区间位置取 0.5。非正股数、无效价格范围或不支持的板别不能形成向量。V5 在六列后按步追加序列。
 
 **D25 列序。** 下表按 [V2](../src/trader/training/infra/d25/v2/contracts.py)、[V3](../src/trader/training/infra/d25/v3/contracts.py)、[V5](../src/trader/training/infra/d25/v5/contracts.py) 的[特征定义](../src/trader/recommendation/domain/market/feature_contracts.py#L300)列出。收益和动量都是小数。以信号日 T 和 20 日窗口为例，[原始动量](../src/trader/recommendation/domain/market/feature_contracts.py#L242)为 T−5 收盘除以 T−20 收盘再减一。1 日收益参与原始特征检查，未进入下表中的模型输入。

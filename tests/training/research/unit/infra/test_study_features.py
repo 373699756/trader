@@ -181,6 +181,70 @@ def test_v5_missing_sequence_does_not_change_other_d25_residuals() -> None:
     assert _population(candidate, primary, other).rows[0].features != reference
 
 
+@pytest.mark.parametrize(("profile", "sessions", "delta"), (
+    ("v2", 251, (593 / 103 - 347 / 102) / 2),
+    ("v3", 61, (593 / 483 - 347 / 292) / 2),
+))
+def test_d25_prior_window_removes_a_short_peer_before_residuals_regardless_of_label(
+    profile: ScoringProfileId, sessions: int, delta: float,
+) -> None:
+    candidate = _candidate(profile, Strategy.D25)
+    dates = _DATES[-sessions - 1:]
+    primary, peer = _security(), _security("600001", slope=2)
+    primary = replace(primary, history=primary.history[-len(dates):])
+    short = replace(peer, history=(None, *peer.history[-sessions:]), listed_sessions=sessions, d25_return_pct=None)
+    rows = _population(candidate, primary, short).rows
+    assert all(row.features is not None for row in rows)
+    assert study_features.CompareD25HistoryWindows(rows, candidate, dates[1:], lambda: None) is None
+    audit = study_features.CompareD25HistoryWindows(rows, candidate, dates, lambda: None)
+    assert audit is not None and audit.common_rows == 1 and audit.required_prior == sessions
+    assert audit.removed_short_listing == 1 and audit.removed_gaps == 0
+    assert audit.removed_pending == 1 and audit.removed_hits == 0
+    # Equal amounts, board and industry leave half the longest momentum spread on the surviving stock.
+    assert audit.residual_changed == 1 and audit.max_residual_delta == pytest.approx(delta)
+    if profile == "v2":
+        assert audit.market_changed == 1 and audit.max_market_delta == pytest.approx(delta)
+    else:
+        assert audit.market_changed is audit.max_market_delta is None
+    labeled = _population(candidate, primary, replace(short, d25_return_pct=5.0)).rows
+    assert study_features.CompareD25HistoryWindows(labeled, candidate, dates, lambda: None) == replace(
+        audit, removed_pending=0, removed_hits=1,
+    )
+
+
+def test_d25_prior_window_distinguishes_a_missing_first_day_from_an_aligned_valuation() -> None:
+    candidate = _candidate("v2", Strategy.D25)
+    primary, peer = _security(), _security("600001", slope=2)
+    gap = replace(peer, history=(None, *peer.history[1:]), listed_sessions=len(_DATES))
+    rows = _population(candidate, primary, gap).rows
+    audit = study_features.CompareD25HistoryWindows(rows, candidate, _DATES, lambda: None)
+    assert audit is not None and audit.removed_gaps == 1 and audit.removed_short_listing == 0
+    for invalid in (HistoryTrainingPoint(_DATES[0], None, 1000), HistoryTrainingPoint(_DATES[0], 101, None)):
+        broken = replace(gap, history=(invalid, *gap.history[1:]))
+        partial = _population(candidate, primary, broken).rows
+        assert study_features.CompareD25HistoryWindows(partial, candidate, _DATES, lambda: None) == audit
+    empty = study_features.CompareD25HistoryWindows(_population(candidate, gap).rows, candidate, _DATES, lambda: None)
+    assert empty is not None and empty.common_rows == 0 and empty.max_residual_delta is empty.max_market_delta is None
+    valuation = AlignedMarketSession(_DATES[0], 101, 0, 101, 101, 101, 0, "estimated")
+    for complete in (peer, replace(gap, valuations=((0, valuation),))):
+        restored = _population(candidate, primary, complete).rows
+        assert tuple(row.features for row in restored) == tuple(row.features for row in rows)
+        result = study_features.CompareD25HistoryWindows(restored, candidate, _DATES, lambda: None)
+        assert result is not None and result.common_rows == 2
+        assert result.membership_hash != audit.membership_hash
+        assert result.removed_gaps == result.removed_short_listing == 0
+        assert result.residual_changed == result.market_changed == 0
+
+
+@pytest.mark.parametrize("candidate", (
+    _candidate("v1", Strategy.D25), _candidate("v5", Strategy.D25), _candidate("v2", Strategy.TOMORROW),
+    _candidate("v3", Strategy.D25, "close_location"), replace(_candidate("v2", Strategy.D25), change="window"),
+))
+def test_d25_window_audit_only_compares_unmodified_tree_controls(candidate: StudyCandidate) -> None:
+    rows = _population(candidate, _security()).rows
+    assert study_features.CompareD25HistoryWindows(rows, candidate, _DATES, lambda: None) is None
+
+
 def test_d25_window_ranking_rebuilds_residuals_without_changing_selected_inputs() -> None:
     primary, hot = _security(), _security("600001", change=9, slope=2)
     candidate = _candidate("v5", Strategy.D25)

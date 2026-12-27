@@ -102,6 +102,61 @@ def test_default_cli_uses_only_development_dates_and_emits_no_individual_data(na
         assert report["factors"] and not report["results"]
 
 
+def test_model_audit_preserves_the_denominator_when_a_new_listing_leaves_the_cross_section(source, capsys):
+    def days(dates, *, lookback):
+        assert dates == (_LAST,) and lookback == 251
+        history = _CALENDAR[-457:-205]
+        stocks = []
+        for i, sessions in enumerate((252, 251, 61, 1)):
+            stock = _row(_LAST, i, change=5)
+            prior = tuple(
+                HistoryTrainingPoint(day, 100 + j * (i + 1) / 100, 1000)
+                for j, day in enumerate(history[:-1])
+            )
+            points = (*prior, *stock.history)
+            stocks.append(replace(
+                stock, history=(None,) * (252 - sessions) + points[-sessions:], listed_sessions=sessions,
+                d25_return_pct=None if sessions == 61 else 1.0,
+            ))
+        yield StudyDay(_LAST, tuple(stocks), HistoryDayQualification(_LAST, HistoryCoverage(4, 4, 4)))
+
+    source.days = days
+    assert Main([*_ARGUMENTS, "research-models", "--profiles", "v2,v3", "--evaluation-days", "1"]) == 1
+    raw = capsys.readouterr().out
+    report = json.loads(raw)
+    assert "601500" not in raw and not report["fit_requested"] and not report["terminal_holdout_opened"]
+    controls = {(r["profile"], r["strategy"]): r["input_audit"] for r in report["results"] if r["change"] == "control"}
+    for profile, required, complete in (("v2", 251, 2), ("v3", 61, 3)):
+        assert controls[profile, "tomorrow"]["completed_history"] is None
+        audit = controls[profile, "d25"]
+        assert (audit["retained"], audit["complete_features"]) == (4, complete)
+        comparison = audit["completed_history"]
+        assert (comparison["required_prior"], comparison["common_rows"]) == (required, complete - 1)
+        assert comparison["removed_short_listing"] == 1 and comparison["removed_gaps"] == 0
+        assert (comparison["removed_hits"], comparison["removed_pending"]) == ((1, 0) if profile == "v2" else (0, 1))
+        day, = comparison["daily"]
+        assert day["date"] == _LAST.isoformat() and len(day["membership_hash"]) == 64
+        assert comparison["residual_changed"] == day["residual_changed"] > 0
+        assert comparison["market_changed"] == (1 if profile == "v2" else None)
+
+
+def test_model_audit_does_not_compare_partial_calendar_coverage(source, capsys):
+    def days(dates, *, lookback):
+        for day in dates:
+            row = _row(day)
+            prior = tuple(HistoryTrainingPoint(d, 105, 1000) for d in _CALENDAR[:_CALENDAR.index(day)])
+            row = replace(row, history=(*prior, *row.history))
+            yield StudyDay(day, (row,), HistoryDayQualification(day, HistoryCoverage(1, 1, 1)))
+
+    source.days = days
+    dates = [d.isoformat() for d in _CALENDAR[60:62]]
+    assert Main([*_ARGUMENTS, "research-models", "--profiles", "v3", "--dates", *dates]) == 1
+    report = json.loads(capsys.readouterr().out)
+    audit, = (r["input_audit"] for r in report["results"] if r["change"] == "control" and r["strategy"] == "d25")
+    assert audit["days"] == audit["complete_features"] == 2
+    assert audit["completed_history"] is None
+
+
 def test_window_study_stops_all_registered_trials_before_fit_when_market_states_are_missing(source, capsys):
     argv = [
         *_ARGUMENTS, "research-models", "--fit", "--evaluation-days", "365", "--folds", "6",

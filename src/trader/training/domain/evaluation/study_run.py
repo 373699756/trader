@@ -1,10 +1,29 @@
 """Immutable fit receipts. Per-stock scores exist only until the paired comparison completes."""
 
 from dataclasses import dataclass
+from datetime import date
 
 from trader.training.domain.evaluation.study_coefficients import StudyCoefficients
 from trader.training.domain.evaluation.study_local import LocalWeights
 from trader.training.domain.evaluation.study_selection import StudyForecast
+
+
+@dataclass(frozen=True, slots=True)
+class StudyHistoryWindowAudit:
+    """One D25 control day, comparing the same rows before and after a stricter history gate."""
+
+    trade_date: date
+    required_prior: int
+    common_rows: int
+    removed_short_listing: int
+    removed_gaps: int
+    removed_hits: int
+    removed_pending: int
+    residual_changed: int
+    market_changed: int | None
+    max_residual_delta: float | None
+    max_market_delta: float | None
+    membership_hash: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,6 +37,7 @@ class StudyInputCoverage:
     resumed_after_inferred: int = 0
     valuation_restored: int = 0
     short_listing: int = 0
+    completed_history: StudyHistoryWindowAudit | None = None
 
 
 @dataclass(frozen=True, slots=True)

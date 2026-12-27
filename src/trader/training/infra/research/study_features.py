@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from array import array
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
@@ -10,6 +11,7 @@ from statistics import fmean
 
 from trader.download.domain.history_revision import HistoryTrainingPoint
 from trader.recommendation.domain.market.feature_contracts import CalculateProfileQfqAlpha, QfqPriceAnchors
+from trader.recommendation.domain.market.history_alignment import ValidTradingValues
 from trader.recommendation.domain.market.tomorrow_probability import BuildTomorrowFeatures
 from trader.recommendation.domain.market.v1.features import (
     LEARNED_RANK_HISTORY_SESSIONS,
@@ -22,9 +24,11 @@ from trader.recommendation.domain.market.v5.features import (
     ModelPriceVolumeSequence, PriceVolumePoint,
 )
 from trader.recommendation.domain.publication.models import Strategy
+from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.domain.evaluation.study_factors import ComputeStudyFactors
 from trader.training.domain.evaluation.study_inputs import StudyDay, StudyHeatPasses, StudySecurity
 from trader.training.domain.evaluation.study_local import LocalStudyScores, LocalWeights
+from trader.training.domain.evaluation.study_run import StudyHistoryWindowAudit
 from trader.training.domain.evaluation.study_schedule import StudyCandidate
 from trader.training.infra.d25.contracts import StandardD25Profile
 from trader.training.infra.price_volume import ProjectSequencePoint
@@ -211,6 +215,84 @@ def _d25_features(
         item[0]: (*item[4][1:3], *(column[i] for column in residuals), *market)
         for i, item in enumerate(raw)
     }
+
+
+def CompareD25HistoryWindows(
+    rows: tuple[StudyFeatureRow, ...], candidate: StudyCandidate, dates: tuple[date, ...], check: Callable[[], None],
+) -> StudyHistoryWindowAudit | None:
+    """Rebuild the cross-section without short histories, before inspecting any labels."""
+    if (
+        candidate.target.strategy is not Strategy.D25 or candidate.profile not in ("v2", "v3")
+        or candidate.change != "control" or candidate.factors
+    ):
+        return None
+    profile = StandardD25Profile(candidate.profile)
+    prior = profile.history_sessions
+    if len(dates) <= prior:
+        return None
+    expected = dates[-prior - 1:]
+    original: dict[str, tuple[float, ...]] = {}
+    common: list[StudySecurity] = []
+    removed: list[StudySecurity] = []
+    short = 0
+    for index, item in enumerate(rows):
+        if index % 128 == 0:
+            check()
+        if item.features is None:
+            continue
+        row = item.security
+        original[row.code] = item.features
+        history = row.model_history()[-prior - 1:]
+        if row.listed_sessions is not None and row.listed_sessions <= prior:
+            short += 1
+            removed.append(row)
+        elif len(history) < len(expected) or any(
+            point is None or point.trade_date != day or not ValidTradingValues(
+                point.qfq_close_price, point.qfq_amount, point.qfq_open, point.qfq_high, point.qfq_low, point.raw_volume,
+            )
+            for point, day in zip(history[:-1], expected[:-1], strict=True)
+        ):
+            removed.append(row)
+        else:
+            common.append(row)
+
+    # Keep the original denominator. A residual computed on the larger population
+    # cannot be reused after deleting a row, even when the deleted row has no label.
+    rebuilt = _d25_features(tuple(common), candidate, check) if removed else original
+    if len(rebuilt) != len(common):
+        raise ValueError("study_history_window_population_changed")
+    residual_end = 2 + len(profile.momentum_horizons)
+    has_market = bool(profile.market_state_momentum_horizons)
+    residual_changed = market_changed = 0
+    max_residual = max_market = 0.0
+    for index, row in enumerate(common):
+        if index % 128 == 0:
+            check()
+        before, after = original[row.code], rebuilt[row.code]
+        if before[:2] != after[:2] or len(before) != candidate.width or len(after) != candidate.width:
+            raise ValueError("study_history_window_anchors_changed")
+        # Compare at the study matrix precision. Count each stock once per group of columns.
+        left, right = array("f", before), array("f", after)
+        changes = tuple(abs(a - b) for a, b in zip(left, right, strict=True))
+        if not all(map(isfinite, changes)):
+            raise ValueError("study_history_window_nonfinite")
+        residual = max(changes[2:residual_end])
+        market = max(changes[residual_end:], default=0.0)
+        residual_changed += residual > 0
+        market_changed += market > 0
+        max_residual = max(max_residual, residual)
+        max_market = max(max_market, market)
+
+    labels = tuple(row.hit(candidate.target) for row in removed)
+    return StudyHistoryWindowAudit(
+        trade_date=expected[-1], required_prior=prior, common_rows=len(common),
+        removed_short_listing=short, removed_gaps=len(removed) - short,
+        removed_hits=labels.count(True), removed_pending=labels.count(None),
+        residual_changed=residual_changed, market_changed=market_changed if has_market else None,
+        max_residual_delta=max_residual if common else None,
+        max_market_delta=max_market if common and has_market else None,
+        membership_hash=CanonicalResearchHash((candidate.profile, expected[-1], tuple(original), tuple(rebuilt))),
+    )
 
 
 def _required_sessions(candidate: StudyCandidate) -> int:

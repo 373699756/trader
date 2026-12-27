@@ -161,6 +161,32 @@ def _period(days: tuple[date, ...]) -> dict[str, object]:
     return {"start": days[0].isoformat(), "end": days[-1].isoformat(), "sessions": len(days)}
 
 
+def _history_comparison(item: StudyExecution) -> dict[str, object] | None:
+    days = [row.completed_history for row in item.input_coverage if row.completed_history is not None]
+    # A partial period would lose complete feature rows from the parent denominator.
+    if not days or len(days) != len(item.input_coverage):
+        return None
+    return {
+        "required_prior": days[0].required_prior,
+        "compared_days": len(days),
+        "common_rows": sum(day.common_rows for day in days),
+        "removed_short_listing": sum(day.removed_short_listing for day in days),
+        "removed_gaps": sum(day.removed_gaps for day in days),
+        "removed_hits": sum(day.removed_hits for day in days),
+        "removed_pending": sum(day.removed_pending for day in days),
+        "residual_changed": sum(day.residual_changed for day in days),
+        "market_changed": sum(day.market_changed for day in days if day.market_changed is not None)
+        if days[0].market_changed is not None else None,
+        "daily": [{
+            "date": day.trade_date.isoformat(), "membership_hash": day.membership_hash,
+            "common_rows": day.common_rows, "removed_short_listing": day.removed_short_listing,
+            "removed_gaps": day.removed_gaps, "removed_hits": day.removed_hits, "removed_pending": day.removed_pending,
+            "residual_changed": day.residual_changed, "max_residual_delta": day.max_residual_delta,
+            "market_changed": day.market_changed, "max_market_delta": day.max_market_delta,
+        } for day in days],
+    }
+
+
 def _execution(item: StudyExecution) -> dict[str, object]:
     c = item.candidate
     return {
@@ -179,6 +205,7 @@ def _execution(item: StudyExecution) -> dict[str, object]:
             "resumed_after_inferred": sum(row.resumed_after_inferred for row in item.input_coverage),
             "valuation_restored": sum(row.valuation_restored for row in item.input_coverage),
             "short_listing": sum(row.short_listing for row in item.input_coverage),
+            "completed_history": _history_comparison(item),
             "local_scores": sum(row.local_scores for row in item.input_coverage if row.local_scores is not None)
             if c.profile == "v1" else None,
         } if item.input_coverage else None,
