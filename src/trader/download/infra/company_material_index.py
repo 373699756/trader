@@ -207,11 +207,17 @@ class SQLiteCompanyMaterialIndex:
                 )
             self._add_partition(connection, partition.market, partition.start, partition.end, daily=daily)
 
-    def recheck_prior_intraday(self, markets: tuple[Market, ...], day: date, *, since: date | None = None) -> None:
-        """Withdraw provisional prior-day coverage before the new scope checks fields."""
+    def recheck_prior_intraday(
+        self, markets: tuple[Market, ...], cutoff: datetime, *, since: date | None = None,
+    ) -> None:
+        """Reopen earlier intraday samples, including today's, before the field preflight."""
+        if cutoff.utcoffset() is None:
+            raise ValueError("company_material_time_invalid")
+        day = cutoff.date()
+        start = since or day - timedelta(days=365)
         with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
             for market in markets:
-                _reopen_intraday_coverage(connection, market, since or day - timedelta(days=365), day - timedelta(days=1))
+                _reopen_intraday_coverage(connection, market, start, day, before=cutoff)
 
     def can_retain_backfill(self, markets: tuple[Market, ...], previous_day: date, next_day: date) -> bool:
         with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):

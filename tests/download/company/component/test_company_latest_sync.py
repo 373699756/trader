@@ -78,6 +78,36 @@ def test_latest_conflict_requires_a_visible_receipt_for_this_exact_revision(tmp_
         assert len(reader.read_financial_scoring_observations(codes, as_of=cutoff)) == int(day == 0)
 
 
+@pytest.mark.parametrize("latest_only", [True, False])
+@pytest.mark.parametrize("other_minutes", [0, 1])
+def test_same_day_reopen_is_consumed_by_preflight_only(tmp_path, latest_only, other_minutes):
+    runtime, _, transport, physical = BuildCompanyRuntime(tmp_path)
+    earlier = SYNC_SCOPE.cutoff
+    cutoff = earlier + timedelta(minutes=10)
+    codes = ("000001", "600001")
+    shanghai = DisclosurePartition("sse", cutoff.date(), cutoff.date())
+    shenzhen = DisclosurePartition("szse", cutoff.date(), cutoff.date())
+    with transport:
+        runtime.initialize(codes, earlier)
+        for partition, checked in ((shanghai, earlier), (shenzhen, cutoff + timedelta(minutes=other_minutes))):
+            runtime.material.register_partition(partition, checked)
+            runtime.material.commit_page(partition, DisclosurePage((), 0, False), checked)
+
+        result = runtime.run(
+            codes, cutoff, CompanySyncBudget(1, 20, 20, 10),
+            cancel_requested=lambda: False, monotonic=lambda: 0, latest_only=latest_only,
+        )
+        assert result.paused and not physical
+        assert runtime.material.pending_partitions(shanghai) == (shanghai,)
+        assert runtime.material.pending_partitions(shenzhen) == ()
+        # Registering today's work after preflight must not enqueue the same market again.
+        for partition in (shanghai, shenzhen):
+            runtime.material.register_partition(partition, cutoff, daily=latest_only)
+        with SQLiteSession(runtime.material.path) as raw:
+            assert raw.run("SELECT code FROM company_dirty_codes").fetchall() == []
+            assert [row[0] for row in raw.run("SELECT market FROM coverage")] == ["szse"]
+
+
 def test_latest_refresh_uses_new_same_day_cutoff_and_keeps_backfill_cursor(tmp_path, monkeypatch):
     runtime, _, transport, requests = BuildCompanyRuntime(tmp_path)
     day = SYNC_SCOPE.cutoff.date()

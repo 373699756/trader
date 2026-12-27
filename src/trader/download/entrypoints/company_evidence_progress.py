@@ -181,6 +181,7 @@ class CompanyRoundProgress:
         self._starting_requests = 0
         self._pages: dict[CompanySyncFamily, CompanyStructuredDownloadProgress] = {}
         self._latest_directory: CompanyDisclosureDownloadProgress | None = None
+        self._directory_sample: tuple[int, float] | None = None
         self._accepted_directory_pages = 0
         self._last_material_at: float | None = None
         self._documents_downloaded = 0
@@ -221,12 +222,18 @@ class CompanyRoundProgress:
     def begin_scope(self, scope: CompanySyncRoundScope) -> None:
         if self._scope is None:
             self._sample_capacity(scope, initial=True)
+        with self._lock:
+            self._pending = None
+            self._latest_directory = None
+            self._directory_sample = None
         self._scope = scope
         self._initial_fields = self._snapshot(self._read_fields, scope, "正式库")
         self._next_coverage_check = self._monotonic() + 30.0
         self.report_coverage("本轮开始", self._initial_fields)
         self._sample_financial(scope)
-        self._sample_pending(scope)
+        count = self._snapshot(self._read_pending, scope, "来源库正文")
+        with self._lock:
+            self._pending = (count, self._monotonic()) if count is not None else None
         if self._read_ratio is not None:
             for component in ("pledge", "unlock"):
                 self._resume_ratio(scope, component)
@@ -289,10 +296,9 @@ class CompanyRoundProgress:
                 self._pages[page.family] = page
         return True
 
-    def _sample_pending(self, scope: CompanySyncRoundScope) -> str:
+    def _pending_at_finish(self, scope: CompanySyncRoundScope) -> str:
         count = self._snapshot(self._read_pending, scope, "来源库正文")
         if count is not None:
-            self._pending = (count, self._monotonic())
             return f"已登记待分析{count}篇"
         if self._pending is None:
             return "已登记待分析篇数未核对"
@@ -354,7 +360,7 @@ class CompanyRoundProgress:
             if isinstance(event, CompanyStructuredDownloadProgress):
                 self._pages[event.family] = event
             elif isinstance(event, CompanyDisclosureDownloadProgress):
-                self._latest_directory = event
+                self._observe_directory(event)
                 if event.state == "accepted":
                     self._accepted_directory_pages += 1
             elif isinstance(event, CompanyDocumentDownloadProgress):
@@ -378,6 +384,22 @@ class CompanyRoundProgress:
         self._report(ProgressMessage(
             _download_fields(event), task=_COMPANY_SOURCE_TASK, immediate=True, heartbeat=False, compact=True,
         ))
+
+    def _observe_directory(self, event: CompanyDisclosureDownloadProgress) -> None:
+        previous = self._latest_directory
+        self._latest_directory = event
+        part = event.partition
+        if (event.state != "accepted" or event.accepted_rows is None or event.expected_rows is None
+            or event.accepted_rows >= event.expected_rows):
+            self._directory_sample = None
+        elif not (
+            self._directory_sample is not None and previous is not None
+            and previous.accepted_rows == part.received_rows and previous.expected_rows == event.expected_rows
+            and replace(previous.partition, page=previous.partition.page + 1, received_rows=part.received_rows,
+                        expected_rows=part.expected_rows) == part
+        ):
+            # The first committed page establishes a baseline, including on resumed runs.
+            self._directory_sample = event.accepted_rows, self._monotonic()
 
     def _report_download_issue(self, issue: CompanyDownloadIssue, step: _JournalStep | None) -> None:
         with self._lock:
@@ -519,11 +541,12 @@ class CompanyRoundProgress:
         ):
             raise
         except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
-            if timing.operation is not None:
+            if timing.operation is not None or family is CompanySyncFamily.FIELDS:
+                operation = _operation_text(timing.operation) if timing.operation is not None else "本地字段核验"
                 self._report(ProgressMessage(
                     (
                         *_step_fields(timing.step),
-                        ProgressField(_operation_text(timing.operation)),
+                        ProgressField(operation),
                         ProgressField(f"本次步骤异常 [{CompanyFailureCode(exc)}]，提交状态见续传核对", ProgressLevel.ERROR),
                     ),
                     task=_COMPANY_SOURCE_TASK, state="失败", immediate=True, heartbeat=False,
@@ -592,7 +615,7 @@ class CompanyRoundProgress:
             fields = self._snapshot(self._read_fields, result.scope, "正式库") if result.publication_hash else None
             previous = self._initial_fields
             financial_fresh = self._sample_financial(result.scope)
-            pending = self._sample_pending(result.scope)
+            pending = self._pending_at_finish(result.scope)
             self._sample_capacity(result.scope, initial=False)
         with self._lock:
             if self._running is not None:
@@ -715,7 +738,34 @@ class CompanyRoundProgress:
             f"距最近入库 {ProgressDuration(now - self._last_material_at)}"
             if self._last_material_at is not None else "本次尚无来源入库回执"
         )
-        return ProgressField(material_age), *self._source_fields(now), *self._request_fields()
+        details = [ProgressField(material_age), *self._source_fields(now)]
+        directory = self._latest_directory
+        if (directory is not None and directory.state in {"accepted", "recovered"}
+            and directory.accepted_rows is not None and directory.expected_rows is not None
+            and directory.accepted_rows < directory.expected_rows):
+            remaining = directory.expected_rows - directory.accepted_rows
+            estimate = ""
+            if self._directory_sample is not None:
+                baseline, started = self._directory_sample
+                received = directory.accepted_rows - baseline
+                if received > 0 and now > started:
+                    seconds = ceil(remaining * (now - started) / received)
+                    estimate = f"，按本段进度预计还需{ProgressDuration(seconds)}"
+            details.append(ProgressField(f"最近目录分区 {_directory_scope(directory.partition)} 剩余{remaining}条{estimate}"))
+        if self._pending is not None:
+            details.append(ProgressField(f"本次开始时已登记待分析{self._pending[0]}篇"))
+        timing = self._families[CompanySyncFamily.FIELDS]
+        elapsed = timing.seconds
+        if self._running is not None and self._running[0] is CompanySyncFamily.FIELDS:
+            elapsed = (elapsed or 0.0) + now - self._running[1]
+        if elapsed is not None:
+            latest = timing.latest
+            step = ""
+            if latest is not None:
+                count = latest.result.accepted_inputs
+                step = f"，最近确认第{latest.steps}步" + ("股数未核对" if count is None else f"核验{count}股")
+            details.append(ProgressField(f"本次字段核验累计用时{ProgressDuration(elapsed)}{step}"))
+        return (*details, *self._request_fields())
 
     def _heartbeat(self) -> ProgressMessage | None:
         with self._lock:

@@ -93,6 +93,7 @@ _ROUND_REASON_EXPLANATIONS = {
     "disclosure_document_verification_mismatch": "新响应的版本、长度或内容摘要与原件不符",
     "previous_directory_attempt_unconfirmed": "该目录请求已在旧轮次占用额度，等待原响应凭据",
     "accepted_input_count_unconfirmed": "旧步骤接纳数量待核",
+    "company_prepared_rules_changed": "本地核验规则已变化，本步未写入，独立采集可继续。请用稳定代码续传复核",
     "issuer_revision_relationship_unverified": "同一发行人公告的新旧修订关系待核",
     "persistent_risk_initial_state_unverified": "公告窗口开始时仍生效的历史风险待核",
     "field_proof_incomplete": "仍有适用字段缺值或字段凭据待核",

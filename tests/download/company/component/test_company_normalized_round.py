@@ -23,7 +23,10 @@ from tests.helpers.download.company_resources import CompanyDocumentFilesFixture
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from trader.download.application.company_financial_producer import BuildCompanyFinancialRoundQuery, CompanyFinancialProducer
 from trader.download.application.company_sync import RunCompanySyncRound
+from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
+from trader.download.domain.company_events import CompanyEvidenceLink
 from trader.download.domain.company_sync import CompanySyncBudget, CompanySyncFamily, CompanySyncRoundScope
+from trader.download.infra import company_normalized_index
 from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
 from trader.download.domain.company_evidence import CompanyInputValidationFailure, StructuredCompanyQuery
 from trader.download.domain.company_source_records import (
@@ -37,7 +40,7 @@ from trader.download.infra.company_field_publication import CompanyFieldProofRul
 from trader.download.infra.company_facts_index import ReadCompanyPublicationIdentity
 from trader.download.infra.company_financial_observations import ReadCommittedCompanyFinancialReports, ReadCompanyFinancialObservations
 from trader.download.infra.company_material_index import SQLiteCompanyMaterialIndex
-from trader.download.infra.company_normalized_index import SQLiteCompanyNormalizedIndex
+from trader.download.infra.company_normalized_index import CompanyPreparedRulesChanged, SQLiteCompanyNormalizedIndex
 from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.download.infra.company_sync_inputs import SQLiteCompanySyncInputs
 from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
@@ -570,6 +573,69 @@ def test_prepared_field_snapshot_rejects_incomplete_issuer_without_any_commit(tm
     with pytest.raises(ValueError, match="coverage_incomplete"):
         index.publish_fields(BASELINE_CODES, baseline.fields[:1], (), FINANCIAL_CUTOFF, field_rules_hash=CompanyFieldProofRulesHash())
     assert (facts.path.read_bytes(), index.path.read_bytes()) == before
+
+
+def test_prepared_scope_faults_take_precedence_over_changed_rules_and_leave_both_heads_intact(tmp_path):
+    baseline = BuildNormalizationBaseline(tmp_path)
+    index, facts = BuildNormalizedIndex(tmp_path / "candidate", baseline)
+    before = facts.path.read_bytes(), index.path.read_bytes()
+    other = ("600002",)
+    link = CompanyPublishedEvidenceLink(
+        "600001", "cninfo", "a" * 64, CompanyEvidenceLink("notice", "公告", "", NOTICE_TIME, False)
+    )
+    stale = b"x" * 32
+    for codes, rows, fields, receipts, links, cutoff, digest, reason in (
+        ((), (), (), (), (), FINANCIAL_CUTOFF, stale, "codes_empty"),
+        (BASELINE_CODES * 2, (), (), (), (), FINANCIAL_CUTOFF, stale, "codes_duplicate"),
+        (other + BASELINE_CODES, (), (), (), (), FINANCIAL_CUTOFF, stale, "codes_unordered"),
+        (other, (), (), (), (), FINANCIAL_CUTOFF.replace(tzinfo=None), stale, "cutoff_timezone_required"),
+        (other, baseline.facts, (), (), (), FINANCIAL_CUTOFF, stale, "fact_outside_scope"),
+        (other, (), baseline.fields, (), (), FINANCIAL_CUTOFF, stale, "field_outside_scope"),
+        (other, (), (), baseline.receipts, (), FINANCIAL_CUTOFF, stale, "receipt_outside_scope"),
+        (other, (), (), (), (link,), FINANCIAL_CUTOFF, stale, "link_outside_scope"),
+        (BASELINE_CODES, (), (), (), (), FINANCIAL_CUTOFF, b"", "rules_hash_invalid"),
+    ):
+        with pytest.raises(ValueError, match=f"^company_prepared_{reason}$") as failure:
+            index.publish_prepared(codes, rows, fields, receipts, links, cutoff, field_rules_hash=digest)
+        assert failure.type is ValueError
+    with pytest.raises(CompanyPreparedRulesChanged, match="^company_prepared_rules_changed$"):
+        index.publish_prepared(
+            BASELINE_CODES,
+            baseline.facts,
+            baseline.fields,
+            (),
+            (),
+            FINANCIAL_CUTOFF,
+            field_rules_hash=stale,
+        )
+    assert (facts.path.read_bytes(), index.path.read_bytes()) == before
+
+
+def test_formal_commit_keeps_the_rules_checked_before_reading_staged_fields(tmp_path, monkeypatch):
+    baseline = BuildNormalizationBaseline(tmp_path)
+    index, facts = BuildNormalizedIndex(tmp_path / "candidate", baseline)
+    fields = tuple(replace(field, state="unsupported", reason="explicit_reproof_gap", evidence=()) for field in baseline.fields)
+    read_staged = company_normalized_index.ReadCompanyFactsWithFieldResults
+
+    def change_rules_after_read(*args, **kwargs):
+        result = read_staged(*args, **kwargs)
+        monkeypatch.setattr(company_normalized_index, "CompanyFieldProofRulesHash", lambda: b"x" * 32)
+        return result
+
+    monkeypatch.setattr(company_normalized_index, "ReadCompanyFactsWithFieldResults", change_rules_after_read)
+    assert index.publish_prepared(
+        BASELINE_CODES,
+        baseline.facts,
+        fields,
+        (),
+        (),
+        FINANCIAL_CUTOFF,
+        field_rules_hash=baseline.field_rules_hash,
+    ) == BASELINE_CODES
+    assert company_normalized_index.CompanyFieldProofRulesHash() != baseline.field_rules_hash
+    for path in (index.path, facts.path):
+        with SQLiteSession(path) as connection:
+            assert connection.run("SELECT rules_hash FROM company_field_proof_rule").require_one()[0] == baseline.field_rules_hash
 
 
 def test_prepared_fields_resume_after_normalized_commit_before_generation(tmp_path, monkeypatch):

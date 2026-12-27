@@ -313,6 +313,21 @@ def test_company_failure_is_visible_with_exact_gaps_before_progress_throttle(ter
     assert "本族请求预算已占用0" in text
 
 
+def test_local_field_fault_reports_bounded_reason_without_a_source_operation():
+    messages = []
+    progress = CompanyRoundProgress(SyncProgress(messages.append, lambda: 0), lambda: 0)
+    progress.start(3)
+    with pytest.raises(ValueError, match="company_prepared_link_outside_scope"), progress.activity(CompanySyncFamily.FIELDS):
+        raise ValueError("company_prepared_link_outside_scope")
+    assert messages[-1].state == "失败"
+    assert any("company_prepared_link_outside_scope" in field.text for field in messages[-1].fields)
+    reason = "company_prepared_rules_changed"
+    progress.advance(CompanySyncFamilyFixture(
+        CompanySyncFamily.FIELDS, complete=False, can_continue=True, gaps=(reason,), failure=reason,
+    ))
+    assert any("本步未写入" in field.text for field in messages[-1].fields)
+
+
 def test_company_interim_reasons_are_tracked_by_family_and_restored_at_finish():
     messages = []
     clock = [0.0]
@@ -430,6 +445,68 @@ def test_company_heartbeat_shows_live_page_and_keeps_source_counts_separate_from
     assert "距最近入库 00:00:06" in heartbeat and "本次新增1次" in heartbeat
     assert f"轮次累计{expected}" in heartbeat and "未确认1次" in heartbeat
     assert "本次目录新入库1页，平均10.00页/分" in heartbeat
+    assert "剩余" not in heartbeat and "预计" not in heartbeat
+
+
+def test_company_directory_estimate_requires_contiguous_receipts_for_one_partition():
+    messages = []
+    clock = [0.0]
+    progress = SyncProgress(messages.append, lambda: clock[0])
+    report = CompanyRoundProgress(progress, lambda: clock[0])
+    report.start(4)
+    day = _ROUND_AT.date()
+    first = DisclosurePartition("sse", day, day, page=3, expected_rows=210, received_rows=60)
+
+    def observe(partition, state, received):
+        report.download(CompanyDisclosureDownloadProgress(partition, state, received, 210), None)
+        clock[0] += 5.0
+        progress.heartbeat()
+        return " | ".join(field.text for field in messages[-1].fields)
+
+    started = observe(first, "accepted", 90)
+    assert "剩余120条" in started and "预计" not in started
+    next_page = replace(first, page=4, received_rows=90)
+    ongoing = observe(next_page, "accepted", 120)
+    assert "最近目录分区 巨潮·上交所" in ongoing and "剩余90条，按本段进度预计还需00:00:30" in ongoing
+    switched = replace(first, market="szse", page=5, received_rows=120)
+    assert "预计" not in observe(switched, "accepted", 150)
+    recovered = observe(replace(switched, page=6, received_rows=150), "recovered", None)
+    assert "剩余" not in recovered and "预计" not in recovered
+
+
+def test_company_heartbeat_uses_starting_backlog_and_only_measured_field_time():
+    messages = []
+    reads = []
+    clock = [0.0]
+    progress = SyncProgress(messages.append, lambda: clock[0])
+    report = CompanyRoundProgress(progress, lambda: clock[0])
+    result = CompanySyncRoundFixture(_ROUND_AT)
+
+    def pending(scope):
+        reads.append(scope)
+        return 9 if len(reads) == 1 else 3
+
+    report.configure_snapshots(
+        stopped=lambda: False, read_fields=lambda _: None, read_financial=lambda _: None,
+        read_ratio=lambda *_: None, read_pending=pending, read_capacity=lambda _: None,
+    )
+    report.start(1)
+    report.begin_scope(result.scope)
+    with report.activity(CompanySyncFamily.FIELDS):
+        clock[0] = 4
+    item = CompanySyncFamilyFixture(CompanySyncFamily.FIELDS, accepted_inputs=1)
+    report.advance(replace(item, steps=66, accepted_inputs=None))
+    clock[0] = 30
+    with report.activity(CompanySyncFamily.FIELDS):
+        clock[0] = 36
+        progress.heartbeat()
+    text = " | ".join(field.text for field in messages[-1].fields)
+    assert "本次开始时已登记待分析9篇" in text
+    assert "本次字段核验累计用时00:00:10，最近确认第66步核验1股" in text
+    assert reads == [result.scope]
+    report.finish(result)
+    assert reads == [result.scope, result.scope]
+    assert any(field.text == "已登记待分析3篇" for message in messages for field in message.fields)
 
 
 def test_company_finishes_with_measured_execution_and_pinned_field_counts():

@@ -81,6 +81,50 @@ def test_local_field_watermark_reacts_to_proof_inputs_and_coverage_only(tmp_path
     assert physical == []
 
 
+def test_ratio_pages_refresh_only_dependent_issuers_and_keep_withdrawal_checks(tmp_path):
+    runtime, _, transport, physical = BuildCompanyRuntime(tmp_path)
+    scope = replace(SYNC_SCOPE, codes=("600001", "600002", "600003"))
+    day = scope.cutoff.date()
+    runtime.initialize(scope.codes, scope.cutoff)
+    runtime.material.set_population(scope.codes)
+    CommitAnnouncement(
+        runtime,
+        "证券代码：600001 本次解除限售股份的上市流通日为2026年11月27日，上市流通数量为2,034,800股。" + DISCLOSURE_DETAIL,
+        key="unlock",
+        title="首次公开发行前股票期权行权限售股上市流通公告",
+    )
+    CommitAnnouncement(
+        runtime,
+        "证券代码：600002 公司全体股东质押股份合计为2,000,000股，占公司总股本的比例为1.00%。" + DISCLOSURE_DETAIL,
+        key="pledge",
+        title="关于公司全体股东股份质押情况的公告", code="600002",
+    )
+    runtime.inputs.freeze_pledge_day(scope.identity, day, scope.cutoff)
+
+    def watermark():
+        return runtime.field_watermark(scope, scope.codes, lambda: None)
+
+    before = watermark()
+    runtime.inputs.accept_ratios(
+        scope.identity, StructuredCompanyQuery("unlock", day, day + timedelta(days=180)),
+        StructuredCompanyPage("unlock", 1, 1, 0), scope.cutoff, eligible_codes=scope.codes,
+    )
+    unlocked = watermark()
+    assert unlocked.changed_issuers(before, scope.codes) == {"600001"}
+    runtime.inputs.accept_ratios(
+        scope.identity, StructuredCompanyQuery("pledge", day, day),
+        StructuredCompanyPage("pledge", 1, 1, 1, ratios=(CompanyRatio("600002", day, 1.0),)),
+        scope.cutoff, eligible_codes=scope.codes,
+    )
+    pledged = watermark()
+    assert pledged.changed_issuers(unlocked, scope.codes) == {"600002"}
+    assert not watermark().changed_issuers(pledged, scope.codes)
+    assert unlocked.changed_issuers(pledged, scope.codes) == {"600002"}
+    assert before.changed_issuers(unlocked, scope.codes) == {"600001"}
+    assert not physical
+    transport.close()
+
+
 def test_field_watermark_limits_required_notices_but_checks_all_issuer_links(tmp_path):
     runtime, _, _, physical = BuildCompanyRuntime(tmp_path)
     cutoff = SYNC_SCOPE.cutoff
@@ -114,7 +158,9 @@ def test_field_watermark_keeps_same_evidence_key_across_sources_outside_window(t
     scope = replace(SYNC_SCOPE, codes=("600001", "600002"))
     runtime.initialize(scope.codes, scope.cutoff)
     keys = tuple(f"reference-{index:04d}" for index in range(513))
-    dependencies = company_sync_runtime._FieldDependencies((), frozenset(), frozenset(keys))
+    dependencies = company_sync_runtime._FieldDependencies(
+        complete_financials=(), complete_unlocks=frozenset(), complete_pledges=frozenset(), evidence=frozenset(keys),
+    )
     monkeypatch.setattr(company_sync_runtime, "_field_dependencies", lambda formal, codes: dependencies)
     first = Disclosure("sse", keys[-1], ("600001", "600003"), "历史材料",
         scope.cutoff - timedelta(days=370), "", "a" * 64)
@@ -764,6 +810,37 @@ def test_same_scope_manual_run_and_fresh_runtime_are_idempotent_without_source_o
     with transport:
         resumed = runtime.run(SYNC_SCOPE.codes, SYNC_SCOPE.cutoff, CompanySyncBudget(100, 20, 20, 10), cancel_requested=lambda: False, monotonic=lambda: 0)
     assert resumed.round_id == first.round_id and resumed.publication_hash == first.publication_hash and not physical
+
+
+def test_prepared_rules_change_defers_only_fields_and_retries_preflight_in_same_round(tmp_path, monkeypatch):
+    from trader.download.infra import company_normalized_index
+
+    runtime, _, transport, physical = BuildCompanyRuntime(tmp_path)
+    runtime.initialize(SYNC_SCOPE.codes, SYNC_SCOPE.cutoff)
+    budget = CompanySyncBudget(100, 20, 20, 10)
+    with transport, monkeypatch.context() as change:
+        change.setattr(company_normalized_index, "CompanyFieldProofRulesHash", lambda: b"x" * 32)
+        first = runtime.run(
+            SYNC_SCOPE.codes, SYNC_SCOPE.cutoff, budget, cancel_requested=lambda: False, monotonic=lambda: 0,
+        )
+    fields = next(item for item in first.families if item.family is CompanySyncFamily.FIELDS)
+    assert fields.steps == 1 and fields.result.failure == "company_prepared_rules_changed"
+    assert fields.result.deferred and fields.result.accepted_inputs == 0
+    assert not first.inputs_settled and not first.business_complete and physical
+    assert runtime.journal.outstanding_family(first.round_id) is None
+    plan = next(plan for plan in runtime.journal.unfinished_round().plans if plan.family is CompanySyncFamily.FIELDS)
+    task = "preflight:" + plan.request_hash
+    assert not runtime.inputs.task_done(first.scope.identity, "fields", task)
+    previous_calls = runtime.journal.source_calls(first.round_id)
+    resumed, _, transport, calls = BuildCompanyRuntime(tmp_path)
+    resumed.initialize(SYNC_SCOPE.codes, SYNC_SCOPE.cutoff)
+    with transport:
+        second = resumed.run(
+            SYNC_SCOPE.codes, SYNC_SCOPE.cutoff, budget, cancel_requested=lambda: False, monotonic=lambda: 0,
+        )
+    assert second.round_id == first.round_id and second.processing_complete
+    assert not calls and resumed.journal.source_calls(first.round_id) == previous_calls
+    assert resumed.inputs.task_done(first.scope.identity, "fields", task)
 
 
 def test_actual_local_rule_change_reproves_without_resetting_source_round_or_allowance(tmp_path, monkeypatch):

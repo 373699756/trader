@@ -59,6 +59,13 @@ from trader.infra.sqlite_connection import (
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 
 
+class CompanyPreparedRulesChanged(ValueError):
+    """The field rules changed before this preparation staged any writes."""
+
+    def __init__(self) -> None:
+        super().__init__("company_prepared_rules_changed")
+
+
 @dataclass(frozen=True, slots=True)
 class CompanyNormalizationBaseline:
     facts: tuple[CompanyFacts, ...]
@@ -375,7 +382,7 @@ class SQLiteCompanyNormalizedIndex:
             raise ValueError("company_round_inputs_incomplete")
         self._check_cancelled()
         with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
-            _require_current_field_rules(connection)
+            rules_hash = _require_current_field_rules(connection)
             previous = ReadCompanyFactRows(connection, codes)
             if tuple(item.code for item in previous) != codes:
                 raise ValueError("company_round_population_missing")
@@ -395,7 +402,7 @@ class SQLiteCompanyNormalizedIndex:
             fields = ReadCompanyFieldResults(connection, tuple(item.code for item in changed))
             sources = _sources(connection)
             parent = ReadCompanyPublicationIdentity(connection)
-        normalized_identity = self._normalized.publish(changed, dict(sources), parent, cutoff, field_results=fields, field_rules_hash=CompanyFieldProofRulesHash()).identity if changed else parent
+        normalized_identity = self._normalized.publish(changed, dict(sources), parent, cutoff, field_results=fields, field_rules_hash=rules_hash).identity if changed else parent
         with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
             identity = ReadCompanyPublicationIdentity(connection)
             if identity is None or identity != normalized_identity:
@@ -500,8 +507,8 @@ class SQLiteCompanyNormalizedIndex:
         self._check_cancelled()
         with self._publication_write(writer) as source:
             scoring = _financial_scoring_receipts(source, scope)
-            if not restore_only and not scoring:
-                _require_current_field_rules(source)
+            # The formal receipt must identify the exact rules that proved the staged rows.
+            rules_hash = None if restore_only or scoring else _require_current_field_rules(source)
             row = source.run("SELECT generation,normalized_hash FROM company_round_generation WHERE scope=?", (scope,)).fetchone()
             if row is None:
                 raise ValueError("company_normalization_missing")
@@ -550,7 +557,7 @@ class SQLiteCompanyNormalizedIndex:
                             links = PreserveCheckedCompanyLinks(formal, published_links, links, self._facts.extraction_hash)
                         recovery_matches = (
                             not changed and (bool(scoring) or fields == ReadCompanyFieldResults(formal, codes))
-                            and (_same_field_rules(source, formal) if restore_only or scoring else _has_current_field_rules(formal))
+                            and (_same_field_rules(source, formal) if rules_hash is None else _has_field_rules(formal, rules_hash))
                             and (bool(scoring) or links == published_links)
                             and (observations == ReadCompanyFinancialScoringScopeObservations(formal, scope, parent.extraction_hash)
                                  if scoring and parent is not None else set(observations).issubset(ReadCompanyFinancialObservations(formal, codes)))
@@ -581,7 +588,7 @@ class SQLiteCompanyNormalizedIndex:
             publication = self._facts.publish(changed, dict(sources), parent, cutoff, receipts=receipts,
                                               field_results=fields, financial_observations=observations,
                                               normalization=CompanyNormalizationCommit(scope, generation),
-                                              field_rules_hash=None if scoring else CompanyFieldProofRulesHash(),
+                                              field_rules_hash=rules_hash,
                                               document_links=links)
             with self._session(self._facts.path, sqlite_policy=self._sqlite_policy) as formal, SQLiteTransaction(formal):
                 if ReadCompanyPublicationIdentity(formal) != publication.identity:
@@ -645,7 +652,8 @@ class SQLiteCompanyNormalizedIndex:
             or field_rules_hash != CompanyFieldProofRulesHash()):
             raise ValueError("company_normalization_fields_invalid")
         with self._session(self.path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection):
-            _require_current_field_rules(connection)
+            if _require_current_field_rules(connection) != field_rules_hash:
+                raise ValueError("company_normalization_field_rules_changed")
             if tuple(fact.code for fact in ReadCompanyFactRows(connection, codes)) != codes:
                 raise ValueError("company_round_population_missing")
             previous = ReadCompanyFieldResults(connection, codes)
@@ -658,7 +666,7 @@ class SQLiteCompanyNormalizedIndex:
             generation_row = connection.run("SELECT generation FROM company_round_generation WHERE scope=?", (scope,)).fetchone()
             if matches and generation_row is None:
                 with self._session(self._facts.path, sqlite_policy=self._sqlite_policy) as formal, SQLiteTransaction(formal):
-                    if _has_current_field_rules(formal) and ordered == ReadCompanyFieldResults(formal, codes) and set(receipts).issubset(ReadCompanyNormalizationReceipts(formal)):
+                    if _has_field_rules(formal, field_rules_hash) and ordered == ReadCompanyFieldResults(formal, codes) and set(receipts).issubset(ReadCompanyNormalizationReceipts(formal)):
                         return ()
         if generation_row is not None:
             return self._publish_scope(scope, codes, cutoff)
@@ -689,13 +697,26 @@ class SQLiteCompanyNormalizedIndex:
         call. No document recovery, network or maintenance belongs to commit.
         """
         members = frozenset(codes)
-        if (not codes or codes != tuple(sorted(members)) or cutoff.utcoffset() is None
-            or any(item.code not in members for item in facts)
-            or any(item.code not in members for item in fields)
-            or any(item.code not in members for item in receipts)
-            or any(item.code not in members for item in links)
-            or field_rules_hash != CompanyFieldProofRulesHash()):
-            raise ValueError("company_normalization_prepared_invalid")
+        if not codes:
+            raise ValueError("company_prepared_codes_empty")
+        if len(codes) != len(members):
+            raise ValueError("company_prepared_codes_duplicate")
+        if codes != tuple(sorted(members)):
+            raise ValueError("company_prepared_codes_unordered")
+        if cutoff.utcoffset() is None:
+            raise ValueError("company_prepared_cutoff_timezone_required")
+        if any(item.code not in members for item in facts):
+            raise ValueError("company_prepared_fact_outside_scope")
+        if any(item.code not in members for item in fields):
+            raise ValueError("company_prepared_field_outside_scope")
+        if any(item.code not in members for item in receipts):
+            raise ValueError("company_prepared_receipt_outside_scope")
+        if any(item.code not in members for item in links):
+            raise ValueError("company_prepared_link_outside_scope")
+        if not isinstance(field_rules_hash, bytes) or len(field_rules_hash) != 32:
+            raise ValueError("company_prepared_rules_hash_invalid")
+        if field_rules_hash != CompanyFieldProofRulesHash():
+            raise CompanyPreparedRulesChanged()
         ordered = tuple(sorted(fields, key=lambda item: (item.code, item.event_id, item.field)))
         prepared = CanonicalDigest(("prepared", codes, cutoff, facts, _prepared_digest(ordered, receipts), links, sources, field_rules_hash.hex()))
         # Only the collection handle is shared, never a transaction or formal
@@ -770,9 +791,9 @@ def _financial_watermark(
     return CanonicalDigest((scope, pages))
 
 
-def _has_current_field_rules(connection: SQLiteConnection) -> bool:
+def _has_field_rules(connection: SQLiteConnection, rules_hash: bytes) -> bool:
     row = connection.run("SELECT rules_hash FROM company_field_proof_rule WHERE singleton=1").fetchone()
-    return row is not None and row[0] == CompanyFieldProofRulesHash()
+    return row is not None and row[0] == rules_hash
 
 
 def _same_field_rules(source: SQLiteConnection, formal: SQLiteConnection) -> bool:
@@ -782,10 +803,12 @@ def _same_field_rules(source: SQLiteConnection, formal: SQLiteConnection) -> boo
     return source_rule is not None and formal_rule is not None and seed is not None and source_rule[0] == formal_rule[0] == seed[0]
 
 
-def _require_current_field_rules(connection: SQLiteConnection) -> None:
+def _require_current_field_rules(connection: SQLiteConnection) -> bytes:
     row = connection.run("SELECT field_rules_hash FROM company_normalization_seed WHERE singleton=1 AND complete=1").fetchone()
-    if row is None or row[0] != CompanyFieldProofRulesHash() or not _has_current_field_rules(connection):
+    rules_hash = CompanyFieldProofRulesHash()
+    if row is None or row[0] != rules_hash or not _has_field_rules(connection, rules_hash):
         raise ValueError("company_normalization_field_rules_changed")
+    return rules_hash
 
 
 def _sources(connection: SQLiteConnection) -> tuple[tuple[str, str], ...]:
@@ -843,7 +866,8 @@ def CompanyNormalizationBaselineDigest(baseline: CompanyNormalizationBaseline) -
 def ReadCompanyNormalizationBaseline(connection: SQLiteConnection) -> CompanyNormalizationBaseline:
     """Decode only the current complete schema and its actual current proof stamp."""
     identity = ReadCompanyPublicationIdentity(connection)
-    if identity is None or not _has_current_field_rules(connection):
+    rules_hash = CompanyFieldProofRulesHash()
+    if identity is None or not _has_field_rules(connection, rules_hash):
         raise ValueError("company_normalization_current_baseline_required")
     codes = tuple(row[0] for row in connection.run("SELECT code FROM company_facts ORDER BY code"))
     if not 1 <= len(codes) <= 12000:
@@ -851,9 +875,16 @@ def ReadCompanyNormalizationBaseline(connection: SQLiteConnection) -> CompanyNor
     facts = ReadCompanyFactRows(connection, codes)
     ProjectCompanyEvidenceAdoptions(connection, facts, identity.extraction_hash)
     return CompanyNormalizationBaseline(facts, ReadCompanyFieldResults(connection, codes),
-        ReadCompanyNormalizationReceipts(connection), _sources(connection), identity, CompanyFieldProofRulesHash(),
+        ReadCompanyNormalizationReceipts(connection), _sources(connection), identity, rules_hash,
         ReadCompanyDocumentLinks(connection, codes), ReadCompanyFinancialObservations(connection, codes),
         ReadCompanyEvidenceAdoptionWitnesses(connection))
 
 
-__all__ = ["CompanyNormalizationBaseline", "CompanyNormalizationBaselineDigest", "ReadCompanyNormalizationBaseline", "ReadCompanyNormalizationReceipts", "SQLiteCompanyNormalizedIndex"]
+__all__ = [
+    "CompanyNormalizationBaseline",
+    "CompanyNormalizationBaselineDigest",
+    "CompanyPreparedRulesChanged",
+    "ReadCompanyNormalizationBaseline",
+    "ReadCompanyNormalizationReceipts",
+    "SQLiteCompanyNormalizedIndex",
+]

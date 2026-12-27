@@ -204,8 +204,7 @@ class CompanyAnnouncementProducer:
         self.freeze_latest_window(scope)
         if not self._initialized(scope):
             for window in self._latest_windows:
-                if window.start < window.end:
-                    self._material.recheck_prior_intraday((window.market,), window.end, since=window.start)
+                self._material.recheck_prior_intraday((window.market,), scope.cutoff, since=window.start)
 
     def latest_inputs_complete(self, scope: CompanySyncRoundScope) -> bool:
         return (self.latest_inputs_settled(scope) and not self._unread_latest_document
