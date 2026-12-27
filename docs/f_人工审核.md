@@ -72,6 +72,73 @@ D25 11 月 23 日至 12 月 18 日 20 个验证日，概率误差 Brier 越低�
 | 6 · S01、R17 · P2 | 单席达标时，[跨日统计](b_系统设计.md#82-接口)曾把没有测量的正净超额次数写成 0。现在返回空值、列出目标对应的冻结日并纳入 ETag。旧净超额统计仍返回实际计数。Web 单日请求关闭该统计，不能用这个错误解释原榜负值。 |
 | 7 · 整链 | 原榜、结算、训练元数据只读复核和上述离线反例有证据。真实盘中、独立样本外收益、风险、性能、桌面联调及发布验收证据不足。未证明修正能挽回任一历史席位。 |
 
+<a id="design-review"></a>
+
+## 35. 业务模块、类与函数设计及命名专项（2026-12-27）
+
+**优先处理下行保护。** 同一次评分中，决定动作与记录冻结的代码可以采用两份不同的风险判断。35.1 已在注入端口复现，未证实默认生产配置发生误荐。本次有一项 P1、七项 P2、三项 P3，按[修复与复验顺序](g_施工进度.md#design-actions)分别处理。没有调整选股、数据或模型，无法据此判断收益变化。
+
+**范围。** 按 [Review §2.1](review.md#21-框架与模块职责)、§7.1、§9 和 [Python 编码规范 §3–6](../.agents/skills/python-engineering-guide/references/coding-standard.md#3-命名格式与可读性)做专项。起点 `Afuture@c109447d`，纳入当时工作区的立案与研究回放差异（含新增 `company_replay_history.py` 及其测试）。文档与回放先后提交为 `64462ff3`、`7225275b`，复查时 Python 清单和文件内容摘要仍一致。以下位置按这批源码定位，产品源码从 `src/trader/` 起，同一业务内可省略其目录前缀。后续并行改动按符号单列，不把先前测试算作新版结果。
+
+**并行变更另查。** 18:49 对变化的 31 个 Python 文件单独复跑命名审计，0 条错误、67 条人工提示，与前批重叠，不相加。此时另有日历、结算读回、研究逐股归因和测试改动，新增 `company_replay_settlements.py` 及测试。组合根已变为 1,499 行，参考日历进度所在模块为 1,491 行。补查公司跨轮、历史 GET 和动作解释，见 35.2、35.6–7。未验收并行方整批功能。
+
+### 35.1 下行保护有两个决策入口 · P1 · R07/R08/R13/R17/S01
+
+[BuildScoredLocal](../src/trader/recommendation/application/pipeline/final_selection/freeze_projection.py#L494) 先固定席位、选复核候选并完成动作，第 532 行才调用注入的 `RiskControlPort.assess`。此前 [复核上下文与动作](../src/trader/recommendation/domain/risk/scored_fusion.py#L601) 在第 660、601 行各自直接调用 `AssessDownside`。后算的判断写入冻结的 `downside`，不能纠正已经决定的动作。
+
+沿[注入测试](../tests/recommendation/runtime/unit/test_recommendation_boundaries.py#L115)用 `BuildRecommendationFeatures` 的 300 股，把非空特征值中处于闭区间 [60,80] 的值置 100，保持 Tomorrow 执行线 78。默认六席本地分 79.72 × 4、78.44 × 2，均通过保护且可执行。只把注入端口改为返回 `observe`、原因 `trend_breakdown`，预期六席原序保留、受保护且最多观察。实际六席原序保留，复核上下文均为 `in_protection_set=False`，动作均为 `executable`、理由 `score_threshold_met`，冻结同时记为 `observe`。再给首席注入原测试的模拟复核，沿 `ScoreFusionService.fuse` 验证。对本地与复核后结果分别调用 `SerializeFreezeView` 和 `_serialize_freeze_patch_item`，全量和增量投影的六席均保留上述矛盾，默认对照四次均为可执行且保护通过。仅核输出函数，未连真实服务。
+
+[默认实现](../src/trader/recommendation/application/pipeline/downside_action/downside_protection.py#L17)也调用同一领域函数，故反例证明替换端口时会分歧。原测试只断言调用数与入场形态，漏了动作和复核语义。应让固定席、复核、动作、本地及混合冻结共用一次评估，保留风险否决优先级。
+
+### 35.2–35.8 会影响复用、进度或用户解释的问题 · P2
+
+| 编号及需求 | 首次偏差与最小复验 | 影响及修正方向 |
+| --- | --- | --- |
+| 35.2 · D12/D15/S10 | [CompanyRoundProgress.begin_scope](../src/trader/download/entrypoints/company_evidence_progress.py#L222) 清了目录与待分析数，保留了页数和上轮覆盖。普通 `sync company` 在 `download/infra/company_sync_runtime.py:511,589` 可跨轮交接。一个进度对象先报两股、质押 5/5、缺口 22/22，再换次日一股且读取返回空，收尾仍按新截止时间显示旧两股和 5/5。请求累计依次 A 轮 10→13、B 轮 0→2，`_request_fields` 报本次新增 2，实际 5 | 按范围隔离页数、财务和覆盖，命令累计与当前轮累计分开。缺证显示未核对，同轮暂停可保留带年龄快照。影响终端，未发现账本或预算被改写。年度 `fill` 不能替代普通同步的跨轮用例 |
+| 35.3 · D15/S10 | [正式库读端](../src/trader/download/infra/company_facts_reader.py#L228) 区分 `company_publication_identity_mismatch` 与 `company_field_rules_unreproved`。分别让 `read_fields` 抛出这两个受控错误，调用 `begin_scope`，[统计入口](../src/trader/download/entrypoints/company_evidence_progress.py#L272) 均只记 `category=ValueError` | 发布身份不符和规则待核需要不同处置。复用 `CompanyFailureCode` 的受控分类，保留轮次、步骤、未核对和不中断语义。未知异常不得输出原文。单凭旧日志不能确定根因 |
+| 35.4 · T10/T11/S01 | [D25 训练合同](../src/trader/training/infra/training_contract.py#L20) 引用了 `training/application/tomorrow_training.py` 的 `TOMORROW_TRAINING_PEAK_RSS_MIB`。用现有配置在内存将该模块导入值从 2048 改至 2049，V2、V3、V5 三份摘要均改变，恢复后均回到原值 | 该值也是[诊断脚本](../scripts/training/resources/memory.py#L35)的默认上限。实际训练内存准入读资源配置。拟合 `training/infra/engine.py:562`、到期观察 `training/infra/history/history_training_expectation.py:54` 和同目录 `history_training_due.py:166` 共用摘要，旧绑定可失效。隔离诊断阈值与拟合参数。未实际重训，不能推断运行耗时 |
+| 35.5 · T02/T04/T08/R15 | [日线输入描述](../src/trader/training/infra/history/history_training_input.py#L160) 的字段来自消费方 `REQUIRED_DAILY_FIELDS`，[准入校验](../src/trader/training/domain/tomorrow_training_input.py#L144) 再比同一份声明。按 `test_tomorrow_training_input._descriptor` 只改供给端 `raw_volume` 从 shares 到 lots，得到 `field_raw_volume_unit_invalid`，两端沿用同一改值又报 compatible | D25 V2/V3/V5 经 `training/application/profile_training.py:170` 只读取校验结果中的失败原因，返回特征表却来自 Tomorrow。声明含 `qfq_volume`，实际 `HistoryTrainingRow` 用 `raw_volume`。需用发布读端可独立核实的单位和字段来验证，分开共用日线与策略特征。未证实实际数值已错 |
+| 35.6 · R07/R17/S10 | 给 35.1 的默认样本报价加 `cross_source_deviation`，六席均正确转为 `observe/filter_observe_only`。[render.js](../src/trader/web/static/render.js#L897) 的 `actionReason` 只给“推荐条件暂未满足”，同文件 `pipelineReasonLabel` 给“数据或风险限制，仅供观察”。Node 对 `observation_phase` 同样复现，后者仅验证译码 | `dashboard.js` 接收动作码，表格、详情、`dashboard_patches.js` 增量和 `status_view.js` 调动作解释，状态统计另查流水线解释。共用动作码翻译，保留未知码降级。并行工作区已将 `below_score_threshold` 的两处说明统一为本地分低于观察线，单独复查，不据此关闭本例 |
+| 35.7 · R17/S10 | [HistoryQuotes._refresh_quotes](../src/trader/recommendation/application/history_quotes.py#L345) 在逐行验价和时点校验前按返回行数判定完整。沿 [HTTP 夹具](../tests/recommendation/publication/unit/test_history_quotes.py#L449) 登记一股，空响应报 partial，60 秒后返回一条前日报价，缓存仍为 0，PUT 的 error 却清空，GET 行仍 missing，`read_reasons` 变空。再过 60 秒有效报价恢复 live | 旧报价被拒收是正确行为，诊断丢失。以本轮合格的请求代码集合判定覆盖，区分拒收、沿用和新取得。经 `UnifiedFreezeQueries.history` 影响历史状态提示，不改变正式冻结 |
+| 35.8 · R17/S09 | [查看租期配置](../src/trader/recommendation/infra/settings/history_quotes.py#L9) 接受正数 15 秒，[桌面续约](../src/trader/web/static/dashboard.js#L239) 固定每 30 秒。用假时钟观察一位查看者及一条行情，登记后 16 秒调用 `refresh`，查看者和行情从 1/1 变成 0/0 | 合法配置可以在持续查看时反复失效。按 b §8.1 校验固定租期或使续约间隔服从租期。默认 120 秒下未复现。未运行真实浏览器定时场景 |
+
+### 35.9–35.11 容易误读的名称与职责 · P3 · S01/S05
+
+| 编号及需求 | 证据及影响 | 应保留的区别 |
+| --- | --- | --- |
+| 35.9 · R07/R08 | [选股](../src/trader/recommendation/domain/selection/scored_selection.py#L960) 与 [融合](../src/trader/recommendation/domain/risk/scored_fusion.py#L739) 都叫 `_local_order`。给两股本地分 90/60、概率 0.1/0.9，前者将第一股排首位，后者将第二股排首位。差异符合用途，误合并会改变顺序 | 前者只按本地分，后者依次用排名概率、排名分、本地分，均以代码破同分。复核上下文 `local_rank` 是固定席位序号。应在职责调整时区分函数名，不据此修改排序或研究字段 |
+| 35.10 · D01/D15/D16 | [组合根](../src/trader/bootstrap.py#L221) 把 `CompanyEvidenceProgress` 用于参考资料和 ST 准备，第 1393 行另建 `CompanyRoundProgress` 报公司进度。[同一模块](../src/trader/download/entrypoints/company_evidence_progress.py#L926) 有 1,484 行，包含未在生产路径找到派发者的逐股与发布分支。`ReportCompanyStock` 仅测试调用，`ReportCompanyFailure` 只见定义和导出 | 参考准备与公司轮次保留独立职责。旧逐股测试不能证明年度补采会显示同一反馈。先核实回调与外部入口再删无调用分支 |
+| 35.11 · T04/T10 | [AlignedSampleDates](../src/trader/training/infra/sample_builder.py#L438) 说明指向 Tomorrow，唯一外部调用是 [V3 单测](../tests/training/profiles/unit/v3/test_training.py#L373)。它验证索引 60→61，实际 Tomorrow 走 `training/infra/tomorrow/training.py:398,446,549` 的 `_collect_samples` 与 `_label` | 在内存替换读取该文件的源码并清进程内摘要缓存，变化的是 D25 V2/V3/V5，四组 Tomorrow 不变。测试应覆盖真正的信号日与标签日。清理会改变三档实现摘要，须与模型采用复核一起安排 |
+
+### 检查覆盖与验收
+
+**命名清点。** 用 `scripts/tools.py engineering quality transform -- --naming-audit --all --json` 读取 2,052 个 Python 文件。工具报告 0 条 error、2,820 条 review。后者含产品 536、脚本 181、测试 2,103。按规则分别是下划线用途 2,276、单字符 487、泛称 29、接口拼写 26、内置名遮蔽 1、技术名拼写 1。抽查了明确丢弃的变量、短循环、Windows API、`_QuietHandler.log(type,…)` 的覆盖签名及写入 `last_error` 的 `SqlitePublicationError`。固定接口、已持久化异常名和明确丢弃的值应保留。没有逐条认定所有人工提示，也不把现行 V5 档位算作格式版本。
+
+| 目录 | Python 文件 | 顶层类 | 顶层函数 | 顶层类中直接定义的方法 |
+| --- | ---: | ---: | ---: | ---: |
+| download | 198 | 562 | 871 | 1,385 |
+| training | 293 | 836 | 1,479 | 1,288 |
+| recommendation | 298 | 842 | 1,163 | 1,567 |
+| 组合根、入口、共享设施、HTTP 与 Web 等 | 82 | 140 | 386 | 281 |
+| 合计 | 871 | 2,380 | 3,899 | 4,521 |
+
+按语法树计定义，含协议、属性和特殊方法，排除嵌套定义。只用规模定位抽样。首批组合根 1,500 行，`dashboard.js` 1,499 行。保留唯一装配入口，优先把组合根内可独立验证的决策归还用例。最长函数 `BuildScoredLocal` 跨 345 行，35.1 是其中可以独立验证的职责问题。`PublishedHistoryCache` 有 44 个方法，评分绑定与结算观察的时点不同，未找到必须据方法数拆类的依据。`FeatureSnapshot` 构造时复制并只读封装数值、归一化及缺失原因，保留这种防止外部改写的设计。
+
+**如何划分模块。** 保留下载、训练、荐股三条独立入口和 HTTP、Web 交付边界。组合根负责注入依赖与生命周期。下载侧应在每次切换范围时更换进度对象中的轮次状态，保留命令开始时间与累计计数。训练侧应分开发布方日线描述、消费方字段要求、各档拟合参数和脚本诊断。荐股端把下行判断作为固定席位的不可变输入传给后续计算，界面只解释已有结果。以上边界分别可以用更换日期、改变单位、只调诊断阈值、替换风险端口来验证，无需另建通用管理层。
+
+| 目标与需求 | 样本与预期 | 实查结果及差距 | 结论 |
+| --- | --- | --- | --- |
+| 分层、组合根、导入及命名硬规则 S01/S05/S08 | 产品树、工具与测试按适用规则检查，无反向实现依赖、导入环或超 1,500 行的活动源码 | 五份架构与命名合同 276 项均通过。按真实消费者抽查公开顶层函数用大驼峰，内部顶层函数用下划线加蛇形，方法按蛇形命名 | 通过 |
+| 公司补采 D12/D15/D16 | `_run_sync → ExecuteSync → SyncData → ExecuteCompanySync`，原轮续传与普通跨轮按各自范围报告 | `bootstrap.py:1403–1496` 管理独占锁、HTTP、来源及账本写会话。观察器跨轮与失败分类见 35.2–3 | 未通过 |
+| 质押字段 D14/D17/R10 | 明确零值、缺证、修订、撤回和采用时点分开 | 临时库 24 项通过。沿 `company_fact_rows.py:470` → `published_company_research.py:813` 核当日可见且完整才取比例，`domain/market/research.py:310,588` 处理状态与风险，HTTP `freeze_projection.py:717` 与 `render.js:847` 展示状态。结论限测试及静态消费者 | 通过 |
+| 单档训练 T01/T02/T04/T08/T10 | `_run_selected_training → ExecuteSelectedTraining → TrainSelectedProfiles → SelectedTrainingAdapter`。单位有独立依据、诊断变更不影响复用 | 从 `history_revision.py:95,140` 到 `aligned_training_rows.py:123,181`、Tomorrow `training.py:525` 使用原始股数。D25 的 `ReadD25Metadata` 与 `LoadD25ScoringProfile` 分开，加载要求完整解码。输入校验、摘要和测试路径见 35.4–5、35.11 | 未通过 |
+| 四档服务与资源 R02/R05/R06/S09 | 各档独立、共享资源最后回收、工厂无启动副作用 | `server.Main → BuildProfiledSystem → BuildSystem → ProfiledApplicationSystem.start`。先初始化后启动，先通知所有档再逆序回收。隔离冷启动、失败回滚及 Web 工厂用例通过 | 通过 |
+| 复核、动作与可读性 R07/R08/R13/R17/S01 | 同一席位复核、正式动作和理由一致 | 35.1、35.6、35.9。六席顺序未变，注入与展示存在分歧 | 未通过 |
+| 历史月份与只读投影 R17/S09/S10 | `updateHistoryWatch → _history_watch → HistoryQuotes.watch/refresh`，历史 GET 经 `UnifiedFreezeQueries.history`，不在 HTTP 线程取行情 | 登记后由独立后台取价。已有用例核释放、失败与恢复。35.7–8 的有效覆盖和续期未满足 | 未通过 |
+| 其余命名语义、现场采用与实际影响 | 逐条核实剩余 review 提示，核正式重启、实际模型及历史席位 | 未逐符号人工验收，未跑在线任务、全仓回归、格式工具、桌面实机、性能、收益及发布门禁 | 证据不足 |
+
+**用例范围。** 276 项为 `tests/system/architecture/contract` 中的 `test_architecture`、`test_business_boundaries`、`test_professional_naming_contract`、`test_stable_naming_contract`、`test_version_naming_boundary`。另 157 项来自 Web 工厂、空目录冷启动、四档启动、历史行情、荐股注入、公司进度、训练实现摘要、输入描述、合同预期及 V3 日期单项用例。再加单独的 `test_company_pledge.py` 24 项，三组共 457 项通过。新增反例来自内存对照、Flask 测试客户端或 Node 调用真实渲染函数，与现有用例通过数分开。未逐条复验 §34，也未执行全工程七轮。
+
 <a id="field-audit"></a>
 
 ## 数据库字段核对（2026-12-27）
