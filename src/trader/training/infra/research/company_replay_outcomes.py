@@ -1,4 +1,4 @@
-"""Settle sealed company replay arms from a common raw/qfq observation path."""
+"""Verify published raw/qfq paths for strict replay and post-close prediction diagnostics."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from trader.recommendation.domain.outcomes.prediction_target import ComparableCl
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.evaluation.company_replay import (
-    CompanyReplayDay, CompanyReplayOutcome, CompanyReplaySelection, ReplayRankMember, ReplaySignal,
+    CompanyReplayDay, CompanyReplayOutcome, CompanyReplaySelection, FallbackPrediction, ReplayRankMember, ReplaySignal,
     ReplayStageCase, ReplayStageMetrics,
 )
 from trader.training.domain.evaluation.research_registration import IsSevereLoss
@@ -114,24 +114,28 @@ class CompanyReplayPriceLedger:
             observations[key] = (*prior, session)
 
 
-def RealCompanyReplayDay(
+def _entry_quotes(signals: tuple[ReplaySignal, ...], universe: set[str]) -> dict[str, ReplaySignal]:
+    anchors = {signal.code: signal for signal in signals}
+    if len(anchors) != len(signals) or not universe.issubset(anchors) or any(
+        len(code) != 6 or not code.isascii() or not code.isdigit() or signal.source_time.utcoffset() is None
+        for code, signal in anchors.items()
+    ):
+        raise ValueError("company replay entry quotes are invalid")
+    return anchors
+
+
+def _observations(
     raw: Mapping[str, object],
     trade_date: date,
     signal_identity: str,
     target: PredictionTarget,
     horizons: tuple[date, ...],
     evaluation_at: datetime,
-    selections: tuple[CompanyReplaySelection, ...],
-    benchmark_codes: tuple[str, ...],
     *,
-    ledger: CompanyReplayPriceLedger,
-    signals: tuple[ReplaySignal, ...],
-) -> CompanyReplayDay:
-    """Use all future sessions through maturity, including D+1 for D25 path risk.
-
-    Benchmark eligibility and fixed seats originate solely from the blind replay.
-    The settlement file cannot supply winners, weights, hits or returns.
-    """
+    universe: set[str],
+    anchors: Mapping[str, ReplaySignal],
+    ledger: CompanyReplayPriceLedger | None,
+) -> dict[str, _Evidence]:
     RequireExactKeys(
         raw,
         {
@@ -154,21 +158,8 @@ def RealCompanyReplayDay(
     ):
         raise ValueError("company replay settlement does not match the sealed signal and maturity")
 
-    selected = {code for selection in selections for code in selection.fixed}
-    universe = selected.union(benchmark_codes)
-    if len(set(benchmark_codes)) != len(benchmark_codes) or any(
-        len(code) != 6 or not code.isascii() or not code.isdigit() for code in benchmark_codes
-    ):
-        raise ValueError("company replay benchmark population is invalid")
-    anchors = {signal.code: signal for signal in signals}
-    if len(anchors) != len(signals) or not universe.issubset(anchors) or any(
-        len(code) != 6 or not code.isascii() or not code.isdigit() or signal.source_time.utcoffset() is None
-        for code, signal in anchors.items()
-    ):
-        raise ValueError("company replay entry quotes are invalid")
-    if not selections or {row.code for row in signals if row.stage == "fixed"} != set(selections[0].fixed):
-        raise ValueError("company replay fixed stages differ from baseline seats")
-    ledger.start_day(trade_date)
+    if ledger is not None:
+        ledger.start_day(trade_date)
     observations: dict[str, _Evidence] = {}
     for item in _rows(raw, "outcomes", len(universe)):
         RequireExactKeys(item, {"code", "entry", "sessions"}, "company_replay_path")
@@ -180,9 +171,81 @@ def RealCompanyReplayDay(
             _session(row, day)
             for row, day in zip(_rows(item, "sessions", len(horizons)), horizons, strict=True)
         )
-        ledger.check(source, code, trade_date, entry, horizons, sessions)
-        observations[code] = _evaluate(entry, sessions, target, intervals)
+        # Only strict settlement has a ledger and can use a carried valuation for a blocked exit.
+        returns = None
+        if ledger is not None:
+            ledger.check(source, code, trade_date, entry, horizons, sessions)
+            returns = _returns(entry, sessions, intervals)
+        observations[code] = _evaluate(entry, sessions, target, intervals, returns=returns)
+    return observations
 
+
+def FallbackPredictions(
+    raw: Mapping[str, object],
+    trade_date: date,
+    signal_identity: str,
+    target: PredictionTarget,
+    horizons: tuple[date, ...],
+    evaluation_at: datetime,
+    *,
+    signals: tuple[ReplaySignal, ...],
+) -> tuple[FallbackPrediction, ...]:
+    """Check only the locked union of fallback seats, preserving signal order and unknown prices."""
+    universe = {signal.code for signal in signals}
+    anchors = _entry_quotes(signals, universe)
+    close = datetime.combine(trade_date, time(15), _SHANGHAI)
+    if not signals or any(
+        signal.price is None or signal.source_time < close or signal.source_time.astimezone(_SHANGHAI).date() != trade_date
+        for signal in signals
+    ):
+        raise ValueError("company replay fallback requires same-day closing quotes")
+    observations = _observations(
+        raw, trade_date, signal_identity, target, horizons, evaluation_at,
+        universe=universe, anchors=anchors, ledger=None,
+    )
+    predictions = []
+    for signal in signals:
+        record = observations[signal.code]
+        change = record.close_return_pct
+        predictions.append(FallbackPrediction(
+            signal.code, record.hit, float(change) if change is not None else None, record.down_five,
+        ))
+    return tuple(predictions)
+
+
+def RealCompanyReplayDay(
+    raw: Mapping[str, object],
+    trade_date: date,
+    signal_identity: str,
+    target: PredictionTarget,
+    horizons: tuple[date, ...],
+    evaluation_at: datetime,
+    selections: tuple[CompanyReplaySelection, ...],
+    benchmark_codes: tuple[str, ...],
+    *,
+    ledger: CompanyReplayPriceLedger,
+    signals: tuple[ReplaySignal, ...],
+) -> CompanyReplayDay:
+    """Use all future sessions through maturity, including D+1 for D25 path risk.
+
+    Benchmark eligibility and fixed seats originate solely from the blind replay.
+    The settlement file cannot supply winners, weights, hits or returns.
+    """
+    selected = {code for selection in selections for code in selection.fixed}
+    universe = selected.union(benchmark_codes)
+    if len(set(benchmark_codes)) != len(benchmark_codes) or any(
+        len(code) != 6 or not code.isascii() or not code.isdigit() for code in benchmark_codes
+    ):
+        raise ValueError("company replay benchmark population is invalid")
+    anchors = _entry_quotes(signals, universe)
+    if not selections or {row.code for row in signals if row.stage == "fixed"} != set(selections[0].fixed):
+        raise ValueError("company replay fixed stages differ from baseline seats")
+    observations = _observations(
+        raw, trade_date, signal_identity, target, horizons, evaluation_at,
+        universe=universe, anchors=anchors, ledger=ledger,
+    )
+
+    intervals = OutcomeHorizons(target.strategy)
     benchmark = _benchmark(observations, benchmark_codes)
     retained = tuple(
         row for row in signals if row.stage == "fixed" or row.rank_before_board in range(1, 21)
@@ -353,8 +416,8 @@ def _benchmark(
 
 def _evaluate(
     entry: _Entry, sessions: tuple[_Session, ...], target: PredictionTarget, intervals: tuple[int, ...],
+    *, returns: tuple[float, ...] | None,
 ) -> _Evidence:
-    returns = _returns(entry, sessions, intervals)
     first = sessions[0]
     exits = tuple(sessions[offset - 1] for offset in intervals)
     closes = tuple(item.qfq_close for item in exits)
@@ -411,4 +474,4 @@ def _outcome(
     )
 
 
-__all__ = ["CompanyReplayPriceLedger", "RealCompanyReplayDay"]
+__all__ = ["CompanyReplayPriceLedger", "FallbackPredictions", "RealCompanyReplayDay"]

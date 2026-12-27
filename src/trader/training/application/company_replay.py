@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Literal, Protocol
@@ -16,7 +17,9 @@ from trader.training.domain.evaluation.company_replay import (
     CompanyReplayMetrics,
     CompanyReplaySelection,
     EvaluateCompanyReplay,
+    FallbackPrediction,
 )
+from trader.training.domain.model_publication import ModelPublicationIdentity
 
 CompanyReplayEvidenceKind = Literal["fixture", "point_in_time"]
 
@@ -74,6 +77,9 @@ class CompanyCaptureReport:
     calendar_through: date
     tomorrow_dates: tuple[date, ...]
     d25_dates: tuple[date, ...]
+    reference_identity: str
+    current_company_identity: str
+    decoded_models: tuple[ModelPublicationIdentity, ...]
 
 
 @dataclass(frozen=True)
@@ -143,6 +149,8 @@ class CompanyReplayInputAudit:
         if self.replay_issue:
             gaps.add(self.replay_issue)
         if self.replay_quotes is not None:
+            if self.replay_quotes.provisional_market_features:
+                gaps.add("market_close_quote_provisional")
             for clock in (self.replay_quotes.market, self.replay_quotes.directed):
                 if clock.receipt_unknown:
                     gaps.add("supplier_receipt_unknown")
@@ -188,6 +196,20 @@ class BlindReplayDay:
 
 
 @dataclass(frozen=True, slots=True)
+class FallbackPredictionRequest:
+    now: Callable[[], datetime]
+    expected_sha256: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class FallbackPredictionReview:
+    locked_at: datetime
+    lock_sha256: str
+    source_identity: str | None = None
+    predictions: tuple[FallbackPrediction, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class FallbackVerification:
     """Actual post-close decisions only. These never provide a seal for settlement."""
 
@@ -197,6 +219,7 @@ class FallbackVerification:
     prediction_dates: tuple[date, ...] = ()
     selections: tuple[CompanyReplaySelection, ...] = ()
     changes: tuple[ReplaySeatChange, ...] = ()
+    prediction_review: FallbackPredictionReview | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,6 +251,7 @@ class CompanyReplayEvidencePort(Protocol):
 
     def verify_fallback(
         self, audit: CompanyReplayInputAudit, target: PredictionTarget, adoption_sha256: str,
+        prediction_request: FallbackPredictionRequest | None = None,
     ) -> FallbackVerification: ...
 
     def read_point_in_time(
@@ -246,6 +270,7 @@ class CompanyReplayReport:
         "historical_data_insufficient", "fixture_diagnostics_completed", "fixture_diagnostics_partial",
         "point_in_time_blind_completed", "point_in_time_diagnostics_completed", "point_in_time_diagnostics_partial",
         "point_in_time_outcomes_prepared",
+        "fallback_predictions_locked", "fallback_predictions_checked", "fallback_predictions_incomplete",
     ]
     evidence_kind: CompanyReplayEvidenceKind | None
     profile: ScoringProfileId | None
@@ -272,14 +297,16 @@ def _input_gaps(audits: tuple[CompanyReplayInputAudit, ...], reasons: tuple[str,
 
 
 def ExecuteReplayCommand(
-    evidence: CompanyReplayEvidencePort, targets: PredictionTargets, command: CompanyReplayCommand, *, evaluation_at: datetime,
+    evidence: CompanyReplayEvidencePort, targets: PredictionTargets, command: CompanyReplayCommand, *, now: Callable[[], datetime],
 ) -> CompanyReplayReport | SettlementAudit:
+    evaluation_at = now()
     if command.settlement_dates:
         return evidence.inspect_settlements(command.settlement_dates, targets, evaluation_at=evaluation_at)
     if command.prepare_plan is None:
         return ExecuteCompanyReplay(
             evidence, targets, evaluation_at=evaluation_at, audit_dates=command.audit_dates,
             audit_population=command.audit_population, fallback_adoption_sha256=command.fallback_adoption_sha256,
+            prediction_request=FallbackPredictionRequest(now, command.check_predictions) if command.prediction_diagnostic else None,
             prepare_outcomes=command.prepare_outcomes, evaluate_outcomes=command.evaluate_outcomes,
         )
     profile, strategy = command.prepare_plan
@@ -312,6 +339,7 @@ def ExecuteCompanyReplay(
     audit_dates: tuple[date, ...] = (),
     audit_population: tuple[ScoringProfileId, Strategy] | None = None,
     fallback_adoption_sha256: str | None = None,
+    prediction_request: FallbackPredictionRequest | None = None,
     prepare_outcomes: str | None = None,
     evaluate_outcomes: tuple[str, str] | None = None,
 ) -> CompanyReplayReport:
@@ -321,6 +349,10 @@ def ExecuteCompanyReplay(
         raise ValueError("population details require one explicit signal date")
     if fallback_adoption_sha256 is not None and len(audit_dates) != 1:
         raise ValueError("fallback verification requires one explicit signal date")
+    if prediction_request is not None and (
+        fallback_adoption_sha256 is None or prediction_request.expected_sha256 is not None and audit_population is None
+    ):
+        raise ValueError("prediction diagnostics require a scoped fallback verification")
     audits: tuple[CompanyReplayInputAudit, ...] = ()
     if audit_dates:
         audits = tuple(
@@ -340,11 +372,29 @@ def ExecuteCompanyReplay(
                         FallbackVerification("fallback_commit_in_future")
                         if audit.committed_at is not None and audit.committed_at > evaluation_at
                         else evidence.verify_fallback(
-                            audit, targets.for_profile(audit.profile, audit.strategy), fallback_adoption_sha256,
+                            audit, targets.for_profile(audit.profile, audit.strategy), fallback_adoption_sha256, prediction_request,
                         )
                     ),
                 )
                 for audit in audits
+            )
+        if prediction_request is not None:
+            failures = []
+            for audit in audits:
+                check = audit.fallback_check
+                assert check is not None
+                if check.failure_reason:
+                    failures.append(f"{audit.profile}:{audit.strategy.value}:{check.failure_reason}")
+                elif check.prediction_review is None:
+                    raise ValueError("missing fallback prediction review")
+                elif any(
+                    row.hit is None or row.close_return_pct is None for row in check.prediction_review.predictions
+                ):
+                    failures.append(f"{audit.profile}:{audit.strategy.value}:prediction_labels_missing")
+            return CompanyReplayReport(
+                "fallback_predictions_incomplete" if failures else
+                "fallback_predictions_locked" if prediction_request.expected_sha256 is None else "fallback_predictions_checked",
+                None, None, None, None, tuple(failures), input_audits=audits,
             )
         return CompanyReplayReport(
             "historical_data_insufficient", "point_in_time", None, None, None, _input_gaps(audits), input_audits=audits,
@@ -438,6 +488,8 @@ __all__ = [
     "CompanyReplayReport",
     "ExecuteCompanyReplay",
     "ExecuteReplayCommand",
+    "FallbackPredictionRequest",
+    "FallbackPredictionReview",
     "FallbackVerification",
     "SettlementAudit",
     "SettlementSeat",

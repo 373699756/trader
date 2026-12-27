@@ -15,9 +15,12 @@ from trader.training.domain.evaluation.company_replay import (
     CompanyReplayDay,
     CompanyReplaySelection,
     EvaluateCompanyReplay,
+    FallbackPrediction,
     ReplaySignal,
 )
-from trader.training.infra.research.company_replay_outcomes import CompanyReplayPriceLedger, RealCompanyReplayDay
+from trader.training.infra.research.company_replay_outcomes import (
+    CompanyReplayPriceLedger, FallbackPredictions, RealCompanyReplayDay,
+)
 
 _TRADE = date(2026, 12, 18)
 _DAYS = tuple(date(2026, 12, day) for day in range(21, 26))
@@ -82,6 +85,75 @@ def _settle(
 
 def _paths() -> list[dict[str, object]]:
     return [_path("600001", (10.5,)), _path("600002", (10.1,)), _path("600003", (11.0,), blocked=True)]
+
+
+def test_fallback_uses_locked_members_and_exact_closes_without_trade_or_benchmark_assumptions() -> None:
+    later = replace(_FIXED, source_time=_CLOSE.replace(minute=1).astimezone(ZoneInfo("UTC")))
+    paths = [_path("600001", (10.5,), blocked=True), _path("600002", (9.5,))]
+    sessions = paths[1]["sessions"]
+    assert isinstance(sessions, list)
+    sessions[0]["sell_blocked"] = True
+    result = FallbackPredictions(
+        _raw(_TOMORROW, paths), _TRADE, "sealed", _TOMORROW, _DAYS[:1], _EVALUATED,
+        signals=(_SIGNALS[1], later),
+    )
+    assert result == (FallbackPrediction("600002", False, -5, True), FallbackPrediction("600001", True, 5, False))
+
+
+def test_fallback_preserves_missing_and_disputed_prices_and_confirmed_suspension() -> None:
+    paths = _paths()
+    entry, conflict, suspension = paths[0]["entry"], paths[1]["sessions"], paths[2]["sessions"]
+    assert isinstance(entry, dict) and isinstance(conflict, list) and isinstance(suspension, list)
+    entry["raw_close"] = None
+    conflict[0]["raw_close"] = 21
+    suspension[0].update(suspended=True, sell_blocked=True, raw_close=None, qfq_close=None, qfq_low=None)
+    result = FallbackPredictions(
+        _raw(_TOMORROW, paths), _TRADE, "sealed", _TOMORROW, _DAYS[:1], _EVALUATED, signals=_SIGNALS[:3],
+    )
+    assert result == (
+        FallbackPrediction("600001", None, None, None),
+        FallbackPrediction("600002", None, None, None),
+        FallbackPrediction("600003", False, None, None),
+    )
+
+
+def test_fallback_d25_checks_all_dates_and_uses_only_four_paired_closes() -> None:
+    paths = [_path("600001", (8, 10, 10.2, 10, 10.2)), _path("600002", (12, 9.8, 9.6, 9.4, 9.2))]
+    raw = _raw(_D25, paths)
+    result = FallbackPredictions(raw, _TRADE, "sealed", _D25, _DAYS, _EVALUATED, signals=_SIGNALS[:2])
+    assert result == (FallbackPrediction("600001", True, 1, False), FallbackPrediction("600002", False, -5, True))
+    with pytest.raises(ValueError, match="maturity"):
+        FallbackPredictions(raw, _TRADE, "sealed", _D25, _DAYS[1:], _EVALUATED, signals=_SIGNALS[:2])
+    with pytest.raises(ValueError, match="maturity"):
+        FallbackPredictions(
+            raw, _TRADE, "sealed", _D25, _DAYS, _EVALUATED.replace(hour=14, minute=59), signals=_SIGNALS[:2],
+        )
+    sessions = paths[1]["sessions"]
+    assert isinstance(sessions, list)
+    sessions[3].update(qfq_close=None, sell_blocked=True)
+    result = FallbackPredictions(raw, _TRADE, "sealed", _D25, _DAYS, _EVALUATED, signals=_SIGNALS[:2])
+    assert result[1] == FallbackPrediction("600002", None, None, None)
+    sessions[0]["trade_date"] = _DAYS[1].isoformat()
+    with pytest.raises(ValueError, match="session date"):
+        FallbackPredictions(raw, _TRADE, "sealed", _D25, _DAYS, _EVALUATED, signals=_SIGNALS[:2])
+
+
+def test_fallback_rejects_unbound_members_and_unverified_closing_quotes() -> None:
+    raw = _raw(_TOMORROW, _paths()[:1])
+    for signals in (
+        (), (_FIXED, _FIXED), (_SIGNALS[1],), _SIGNALS[:2], (replace(_FIXED, price=None),),
+        (replace(_FIXED, source_time=_CLOSE.replace(hour=14, minute=59)),),
+        (replace(_FIXED, source_time=_CLOSE.replace(day=19)),),
+        (replace(_FIXED, source_time=_CLOSE.replace(tzinfo=None)),),
+    ):
+        with pytest.raises(ValueError):
+            FallbackPredictions(raw, _TRADE, "sealed", _TOMORROW, _DAYS[:1], _EVALUATED, signals=signals)
+    with pytest.raises(ValueError, match="signal raw close"):
+        FallbackPredictions(
+            raw, _TRADE, "sealed", _TOMORROW, _DAYS[:1], _EVALUATED, signals=(replace(_FIXED, price=20.01),),
+        )
+    with pytest.raises(ValueError, match="sealed signal"):
+        FallbackPredictions(raw, _TRADE, "other", _TOMORROW, _DAYS[:1], _EVALUATED, signals=(_FIXED,))
 
 
 def test_blinded_raw_entry_converts_to_qfq_but_does_not_redefine_the_close_target() -> None:

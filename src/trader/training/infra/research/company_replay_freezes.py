@@ -144,6 +144,8 @@ def _formal_evidence(
     use = freeze.model_use
     missing = checked.probabilities.count(None)
     gaps = ["frozen_probability_missing"] if missing else []
+    if record.commit_kind == "scheduled" and (freeze.observed_at != cutoff or record.committed_at != cutoff):
+        gaps.append("scheduled_freeze_time_mismatch")
     if use is None:
         gaps.append("model_use_missing")
     else:

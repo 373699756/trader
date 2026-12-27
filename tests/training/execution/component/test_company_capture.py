@@ -24,6 +24,7 @@ from trader.entrypoints.cli import Main
 from trader.infra.settings.data_paths import DataPaths
 from trader.recommendation.application.ports.scoring import TomorrowNativeInput
 from trader.recommendation.domain.market.models import Board, FeatureSnapshot
+from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.training.infra.research.company_replay_reference import VerifyReplayReference
 
@@ -73,7 +74,7 @@ def test_replay_checks_official_name_independently_of_ordinary_quote(
             verify(code)
 
 
-def _prepare(tmp_path: Path, *, stale_candidate: bool = False) -> tuple[list[str], DataPaths, Path]:
+def _prepare(tmp_path: Path, *, stale_candidate: bool = False) -> tuple[list[str], DataPaths, Path, str, str]:
     project = tmp_path / "project"
     runtime = RuntimeSettingsFixture()
     config = shutil.copytree(runtime.config_path.parent, project / "config")
@@ -84,9 +85,11 @@ def _prepare(tmp_path: Path, *, stale_candidate: bool = False) -> tuple[list[str
     (paths.reference / "reference.sqlite3").rename(paths.reference_database)
     strategy = LoadStrategySettings(runtime.strategy_config_path, scoring_profile="v1")
     if stale_candidate:
-        CompanyReplayPublications(tmp_path, strategy, current_published_at=REPLAY_CLOSE - timedelta(hours=3))
+        _, current, publication = CompanyReplayPublications(
+            tmp_path, strategy, current_published_at=REPLAY_CLOSE - timedelta(hours=3),
+        )
     else:
-        CompanyReplayPublications(tmp_path, strategy)
+        _, current, publication = CompanyReplayPublications(tmp_path, strategy)
     shutil.copytree(tmp_path / "current", paths.company.parent)
     PublishReplayModels(paths.models, runtime.project_root)
 
@@ -97,13 +100,13 @@ def _prepare(tmp_path: Path, *, stale_candidate: bool = False) -> tuple[list[str
         "--config", str(config / "runtime.json"), "research-company-replay",
         "--capture-candidate", str(candidate), "--evidence-dir", str(output),
     ]
-    return args, paths, day
+    return args, paths, day, current.publication, publication
 
 
 def test_capture_rejects_unreplayable_inputs_before_publishing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    args, _, day = _prepare(tmp_path, stale_candidate=True)
+    args, _, day, _, _ = _prepare(tmp_path, stale_candidate=True)
     monkeypatch.setattr(bootstrap, "_utc_now", lambda: REPLAY_CLOSE - timedelta(hours=1))
     config = Path(args[1])
     alternate = config.with_name("other.json")
@@ -127,8 +130,8 @@ def test_capture_rejects_unreplayable_inputs_before_publishing(
 def test_capture_preloads_independent_candidate_and_keeps_original_receipts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    args, paths, day = _prepare(tmp_path)
-    _publish_issuer_names(paths.reference_database)
+    args, paths, day, current, publication = _prepare(tmp_path)
+    reference = _publish_issuer_names(paths.reference_database)
     candidate = tmp_path / "candidate" / paths.company.name
     now = REPLAY_CLOSE - timedelta(hours=1)
     monkeypatch.setattr(bootstrap, "_utc_now", lambda: now)
@@ -164,6 +167,26 @@ def test_capture_preloads_independent_candidate_and_keeps_original_receipts(
     assert Main(args) == 0
     summary = json.loads(capsys.readouterr().out)
     assert summary["status"] == "candidate_inputs_captured" and summary["population_count"] == len(REPLAY_CODES) - 3
+    assert summary["reference_identity"] == reference
+    assert summary["current_company_identity"] == current != publication == summary["publication"]
+    assert summary["runtime_adoption_verified"] is False
+    models = summary["decoded_models"]
+    assert len(models) == 8
+    assert {(item["profile_id"], item["strategy"]) for item in models} == {
+        (profile, strategy) for profile in SCORING_PROFILE_IDS for strategy in ("tomorrow", "d25")
+    }
+    for item in models:
+        metadata = json.loads((paths.models / item["profile_id"] / item["strategy"] / "metadata.json").read_bytes())
+        if item["strategy"] == "tomorrow":
+            assert item["model_hash"] == item["publication_hash"] == item["training_run_hash"] == metadata["identity"]
+            assert item["label_cutoff"] == metadata["calibration_dates"][-1]
+            assert item["training_history_hash"] == metadata["history_snapshot_hash"]
+        else:
+            assert item["model_hash"] == metadata["model_hash"]
+            assert item["publication_hash"] == metadata["metadata_hash"]
+            assert item["label_cutoff"] == metadata["label_cutoff"]
+            assert item["training_history_hash"] == metadata["input_hash"]
+            assert item["training_run_hash"] == metadata["training_run_hash"]
     assert summary["calendar_through"] == REPLAY_DATES[-1].isoformat() and not summary["missing_prediction_windows"]
     assert summary["prediction_dates"] == {
         "tomorrow": [REPLAY_DATES[62].isoformat()], "d25": [day.isoformat() for day in REPLAY_DATES[63:]],

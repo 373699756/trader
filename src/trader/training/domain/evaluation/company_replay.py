@@ -112,6 +112,16 @@ class ReplaySignal:
 
 
 @dataclass(frozen=True, slots=True)
+class FallbackPrediction:
+    """A saved fallback seat's target and comparable close change, without a trade assumption."""
+
+    code: str
+    hit: bool | None
+    close_return_pct: float | None
+    down_five: bool | None
+
+
+@dataclass(frozen=True, slots=True)
 class ReplayStageCase:
     """One known missed hit or selected loss, valued on the target's comparable closes."""
 
@@ -498,6 +508,7 @@ __all__ = [
     "CompanyReplaySeatMetrics",
     "CompanyReplaySelection",
     "EvaluateCompanyReplay",
+    "FallbackPrediction",
     "ReplayRankBand",
     "ReplayRankMember",
     "ReplaySignal",

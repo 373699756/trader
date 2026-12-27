@@ -174,8 +174,8 @@ def _publication_identity(
 def VerifyCapturedCompanyPair(
     root: Path, adoption: CompanyAdoption, events: CompanyEventPolicy, sqlite_policy: SQLiteIoPolicy,
     cancel_requested: Callable[[], bool],
-) -> None:
-    """Check both sealed copies at preload time. Original adoption still requires the actual freeze."""
+) -> CompanyReplayPublication:
+    """Return the original publication after checking the pair. Its adoption still requires the freeze."""
     def read(group: str) -> CompanyReplayPublication:
         path = root / group / "company_published.sqlite3"
         options = SQLiteConnectionOptions(read_only=True, immutable=True)
@@ -183,7 +183,9 @@ def VerifyCapturedCompanyPair(
             identity = _publication_identity(connection, adoption.observed_at, events)
             return CompanyReplayPublication(identity.content_hash.hex(), identity.published_at)
 
-    _require_pair(read("current"), read("candidate"), adoption)
+    original = read("current")
+    _require_pair(original, read("candidate"), adoption)
+    return original
 
 
 def _unique_fields(items: list[tuple[str, object]]) -> dict[str, object]:

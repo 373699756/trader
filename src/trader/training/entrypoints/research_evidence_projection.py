@@ -51,6 +51,21 @@ def ProjectEvidenceResult(
             "adopted_at": report.adopted_at.isoformat(),
             "publication": report.publication,
             "candidate_adoption_sha256": report.candidate_adoption_sha256,
+            "reference_identity": report.reference_identity,
+            "current_company_identity": report.current_company_identity,
+            "decoded_models": [
+                {
+                    "profile_id": model.profile_id,
+                    "strategy": model.strategy.value,
+                    "model_hash": model.model_hash,
+                    "publication_hash": model.metadata_hash,
+                    "label_cutoff": model.label_cutoff.isoformat(),
+                    "training_history_hash": model.training_history_hash,
+                    "training_run_hash": model.training_run_hash,
+                }
+                for model in report.decoded_models
+            ],
+            "runtime_adoption_verified": False,
             "calendar_through": report.calendar_through.isoformat(),
             "prediction_dates": {
                 "tomorrow": [day.isoformat() for day in report.tomorrow_dates],
@@ -69,6 +84,7 @@ def ProjectEvidenceResult(
         complete = report.status in {
             "fixture_diagnostics_completed", "point_in_time_blind_completed", "point_in_time_diagnostics_completed",
             "point_in_time_outcomes_prepared",
+            "fallback_predictions_locked", "fallback_predictions_checked",
         }
         return ProjectCompanyReplayReport(report), 0 if complete else 1
     if isinstance(report, CapabilityExecution):

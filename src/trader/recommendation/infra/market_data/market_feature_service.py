@@ -79,6 +79,7 @@ class MarketFeatureService:
         self.eligibility = dependencies.eligibility
         self._eligibility_lock = threading.Lock()
         self._latest_market_quotes: tuple[MarketQuote, ...] = ()
+        self._close_collected_at: datetime | None = None
         self._static_pipeline = dependencies.static_pipeline
         self._monotonic = dependencies.monotonic
         self._preview_context: PreviewContext | None = None
@@ -92,6 +93,7 @@ class MarketFeatureService:
         self.intraday.prepare_preview(context)
         with self._eligibility_lock:
             self._latest_market_quotes = ()
+            self._close_collected_at = None
             self._preview_context = context
 
     @property
@@ -333,6 +335,9 @@ class MarketFeatureService:
                 raise MarketDataUnavailableError("reference_changed_during_market_refresh")
             published = self.quotes.publish_market_features(features, reference_epoch=reference_epoch)
             self._latest_market_quotes = raw_quotes
+            self._close_collected_at = (
+                collected_at if force and self._preview_context is None and observed_at.time() >= FREEZE_TIME else None
+            )
         dynamic = self._static_pipeline.dynamic_snapshot(
             filtered,
             tuple(published),
@@ -654,13 +659,18 @@ class MarketFeatureService:
         if include_intraday_tail:
             self.quotes.gateway.record_local_latency("candidate_intraday_lookup", self._elapsed_ms(started))
         started = self._monotonic()
-        snapshot = self.quotes.candidate_snapshot(normalized)
+        # A close rebuild reuses the original collection. Reading the cache later
+        # cannot extend the receipt window for the price anchor.
+        with self._eligibility_lock:
+            snapshot = self.quotes.candidate_snapshot(normalized)
+            collected_at = self._close_collected_at if ShanghaiNow(observed_at).time() >= FREEZE_TIME else None
         if observe_quotes is not None:
             observe_quotes(snapshot)
         features = self.quotes.build_candidate_features(
             snapshot,
             histories,
             observed_at,
+            collected_at=collected_at,
             research_observations=research,
             intraday_minutes=intraday,
             action_restrictions=action_restrictions,

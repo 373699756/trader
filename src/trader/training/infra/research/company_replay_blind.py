@@ -32,7 +32,7 @@ from trader.training.application.terminal_holdout_execution import ResearchCance
 from trader.training.domain.evaluation.company_replay import ReplaySignal
 from trader.training.infra.research.baseline_freezes import CheckedBaselineFreeze
 from trader.training.infra.research.company_replay_freezes import ReadReplayBaseline
-from trader.training.infra.research.company_replay_quotes import ReadBoundReplayCapture, ReplayQuoteError
+from trader.training.infra.research.company_replay_quotes import InspectReplayQuotes, ReadBoundReplayCapture, ReplayQuoteError
 from trader.training.infra.research.company_replay_reference import VerifyReplayReference
 
 
@@ -159,6 +159,16 @@ def _reconstruct(
         native, company = source.native, source.company
         if source.reference_identity is None or company is None:
             raise ValueError(stage)
+        if not fallback_only:
+            close = datetime.combine(day, time(15), ZoneInfo("Asia/Shanghai"))
+            if (
+                checked.record.commit_kind != "scheduled" or checked.record.committed_at != close
+                or freeze.observed_at != close or native.phase == "close_fallback"
+            ):
+                raise ReplayQuoteError("scheduled_freeze_time_mismatch")
+            # The attachment is authoritative even if the caller supplied a clean audit.
+            if InspectReplayQuotes(source, close).provisional_market_features:
+                raise ReplayQuoteError("market_close_quote_provisional")
         stage = "replay_reference_mismatch"
         calendar = VerifyReplayReference(
             directory, native, source.discovery_at, source.reference_identity,
@@ -196,7 +206,7 @@ def _reconstruct(
         stage = "replay_baseline_population_or_seats_mismatch"
         projection = BuildScoredLocal(native, policy, sequence=source.sequence, runtime=runtime)
         _compare_baseline(projection, local, checked)
-        signals = () if fallback_only else _baseline_signals(admission, checked, local, projection)
+        signals = _baseline_signals(admission, checked, local, projection, native.evaluated_at)
         stage = "replay_benchmark_mismatch"
         benchmark = tuple(row.code for row in local.passed_candidates)
         # A verified all-rejected population can reproduce empty decisions, never a return benchmark.
@@ -230,12 +240,12 @@ def _reconstruct(
 
 def _baseline_signals(
     admission: CompanyReplayInputAudit, checked: CheckedBaselineFreeze, local: HistoricalResearchAudit,
-    projection: ScoredLocalProjection,
+    projection: ScoredLocalProjection, input_cut: datetime,
 ) -> tuple[ReplaySignal, ...]:
     # Only after _compare_baseline has verified the rerun, including V3's original tree order.
     review = ReviewFrozenSelection(
         local, checked.seats, profile=admission.profile, strategy=admission.strategy, include_rows=True,
-        cutoff=datetime.combine(admission.trade_date, time(15), ZoneInfo("Asia/Shanghai")),
+        cutoff=input_cut,
         reproduced_d25_ranking=True,
     )
     if review.issues:
@@ -285,8 +295,11 @@ def _compare_baseline(
     rebuilt = PrepareResearchAuditInput(projection)
     actual = projection.local
     versions = dict(checked.record.freeze.input_versions)
+    close_key = actual.prediction_close_key
     if (
         not projection.input_quality.publishable or not projection.production_authority
+        or not close_key or not versions.get(close_key)
+        or dict(actual.input_versions).get(close_key) != versions[close_key]
         or rebuilt.population != local.point_in_time_population
         or tuple(sorted(rebuilt.passed_candidates, key=lambda item: item.code)) != local.passed_candidates
         or tuple(sorted(rebuilt.hard_filter_aggregates)) != local.hard_filter_aggregates

@@ -208,6 +208,48 @@ def test_market_and_candidate_basis_use_actual_receipt_during_fetch(
 
 
 @pytest.mark.parametrize(
+    ("closing", "source_seconds", "received_seconds", "previous_close", "verified"),
+    (
+        (True, 3, 5, 10.59, True),
+        (True, 6, 6, 10.59, True),
+        (True, 6, 5, 10.59, False),
+        (True, 7, 8, 10.59, False),
+        (True, 3, 5, 10.00, False),
+        (False, 3, 5, 10.59, False),
+    ),
+)
+def test_close_rebuild_price_basis_uses_the_original_market_collection_cut(
+    closing: bool, source_seconds: int, received_seconds: int, previous_close: float, verified: bool,
+) -> None:
+    requested = AFTERNOON.replace(hour=15, minute=0, second=30) if closing else NOW
+    quote = replace(
+        BuildMarketQuote(), previous_close=previous_close,
+        source_time=requested + timedelta(seconds=source_seconds),
+        received_time=requested + timedelta(seconds=received_seconds),
+    )
+    clock = requested + timedelta(seconds=6)
+    service = BuildMarketService(
+        StaticGateway((quote,)),
+        CountingHistoryClient(BuildHistoryBars(), price_anchors=BuildHistoryPriceBasis(10.59, 10.59).anchors),
+        FeatureBuilder(NEWS_POLICY, TAIL_POLICY, MARKET_REGIME_POLICY, LONG_POLICY, FEATURE_WEIGHT_POLICY),
+        wall_clock=lambda: clock,
+    )
+    market, = service.fetch_market_feature_batch(requested, force=True).features
+    clock += timedelta(seconds=30)
+    captured: list[MarketQuote] = []
+    rebuilt, = service.read_candidate_features((quote.code,), requested, observe_quotes=captured.extend)
+    assert captured == [market.quote]
+    assert rebuilt.observed_at == requested
+    assert rebuilt.quote.source_time == quote.source_time and rebuilt.quote.received_time == quote.received_time
+    if verified:
+        assert rebuilt.optional_value("amount_median_20d") == market.optional_value("amount_median_20d") == 100_000_049.5
+    else:
+        assert rebuilt.model_history_quality is not None
+        assert rebuilt.model_history_quality.failure == "history_price_basis_unavailable"
+        assert rebuilt.optional_value("amount_median_20d") is None
+
+
+@pytest.mark.parametrize(
     ("source", "contract"), (("tushare", "tushare-component"), ("unconfigured-source", None)),
 )
 def test_market_cache_identity_uses_only_configured_source_contract(source, contract) -> None:

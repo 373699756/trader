@@ -564,7 +564,7 @@ def ExecuteResearchEvidence(
         from trader.training.infra.research.company_replay_evidence import CompanyReplayEvidenceReader
         return ExecuteReplayCommand(
             CompanyReplayEvidenceReader(command.evidence_dir, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested),
-            LoadPredictionTargets(strategy_config_path), command, evaluation_at=now(),
+            LoadPredictionTargets(strategy_config_path), command, now=now,
         )
     if isinstance(command, research_commands.SelectionCommand):
         from trader.training.application.selection_execution import ExecuteSelectionResearch

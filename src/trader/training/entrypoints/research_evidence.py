@@ -140,7 +140,15 @@ def AddResearchEvidenceParsers(subparsers: argparse._SubParsersAction) -> None:
             )
             parser.add_argument(
                 "--verify-fallback", metavar="CANDIDATE_ADOPTION_SHA256",
-                help="Reproduce actual close_fallback decisions for one audit date without opening returns.",
+                help="Reproduce actual close_fallback decisions for one audit date. Alone this never opens prices.",
+            )
+            parser.add_argument(
+                "--lock-predictions", action="store_true",
+                help="With --verify-fallback, retain the four lists on the signal day for prediction diagnostics only.",
+            )
+            parser.add_argument(
+                "--check-predictions", metavar="LOCK_SHA256",
+                help="With --verify-fallback and --audit-population, check one locked set against mature closes.",
             )
             parser.add_argument(
                 "--audit-settlements", type=date.fromisoformat, nargs="+",
@@ -246,6 +254,7 @@ def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_r
             if (
                 args.audit_dates or scope is not None or args.verify_fallback is not None or args.prepare_outcomes is not None
                 or args.audit_settlements or args.prepare_plan or args.signal or args.evaluate_outcomes
+                or args.lock_predictions or args.check_predictions is not None
             ):
                 raise ValueError("candidate capture cannot audit historical dates")
             destination = ExternalPath(args.evidence_dir, project_root=project_root, option="--output-dir")
@@ -257,13 +266,18 @@ def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_r
                 raise ValueError("capture needs an independent candidate publication")
             return CompanyCaptureCommand(data_root.resolve(), candidate, destination)
         plan = args.prepare_plan
-        isolated = plan is not None or args.prepare_outcomes is not None or args.audit_settlements or args.evaluate_outcomes
+        isolated = (
+            plan is not None or args.prepare_outcomes is not None or args.audit_settlements or args.evaluate_outcomes
+            or args.lock_predictions or args.check_predictions is not None
+        )
         directory_option = "--artifact-dir" if isolated else "--evidence-dir"
         return CompanyReplayCommand(
             ExternalPath(args.evidence_dir, project_root=project_root, option=directory_option),
             tuple(args.audit_dates or ()),
             (ParseScoringProfile(scope[0]), Strategy(scope[1])) if scope is not None else None,
             fallback_adoption_sha256=args.verify_fallback,
+            lock_predictions=args.lock_predictions,
+            check_predictions=args.check_predictions,
             prepare_outcomes=args.prepare_outcomes,
             settlement_dates=tuple(args.audit_settlements or ()),
             prepare_plan=(ParseScoringProfile(plan[0]), Strategy(plan[1])) if plan else None,
@@ -346,7 +360,7 @@ def RunResearchEvidence(
         artifacts = command.output_dir if isinstance(command, (CapabilityCommand, CompanyCaptureCommand, HoldoutCommand)) else None
         if isinstance(command, CompanyReplayCommand) and (
             command.prepare_outcomes is not None or command.prepare_plan is not None
-            or command.settlement_dates or command.evaluate_outcomes is not None
+            or command.settlement_dates or command.evaluate_outcomes is not None or command.prediction_diagnostic
         ):
             artifacts = command.evidence_dir
         for destination in (output, artifacts):

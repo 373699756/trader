@@ -212,8 +212,8 @@ def LoadCompanyReplaySettings(config_path: Path, config_version: str) -> tuple[R
 
 def VerifyCompanyReplayModels(
     root: Path, strategy: StrategySettings, captured_at: datetime, check: Callable[[], None],
-) -> None:
-    """Reject unusable copied models before reserving the day. The freeze must still prove actual model use."""
+) -> tuple[ModelPublicationIdentity, ...]:
+    """Report only decoded copies. The freeze must still prove actual model use."""
     profile = strategy.scoring_profile
     targets = strategy.prediction_targets
     directory = root / "models" / profile
@@ -223,10 +223,12 @@ def VerifyCompanyReplayModels(
             directory / "tomorrow", root, profile, targets.for_profile(profile, Strategy.TOMORROW), check,
         )
         loaded = _read_d25(directory / "d25", profile, targets.for_profile(profile, Strategy.D25), check)
-    for publication in (predictor.publication, *loaded.publications):
+    publications = (predictor.publication, *loaded.publications)
+    for publication in publications:
         if publication.quality is None or publication.quality.trained_at > captured_at:
             raise ValueError("company_replay_model_unavailable_at_capture")
     check()
+    return publications
 
 
 def ReplayClose(

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections import Counter
 
-from trader.training.application.company_replay import BlindReplayDay, CompanyReplayReport, FallbackVerification, SettlementAudit
+from trader.training.application.company_replay import (
+    BlindReplayDay, CompanyReplayReport, FallbackPredictionReview, FallbackVerification, SettlementAudit,
+)
 from trader.training.application.freeze_selection_audit import FrozenCandidateReview, FrozenSelectionReview, QuoteTiming
 from trader.training.domain.evaluation.company_replay import (
     CompanyReplaySeatMetrics, ReplayRankBand, ReplayStageCase, ReplayStageMetrics,
@@ -179,8 +181,38 @@ def _fallback(check: FallbackVerification) -> dict[str, object]:
         "current_company": check.current_company,
         "candidate_company": check.candidate_company,
         "prediction_dates": [day.isoformat() for day in check.prediction_dates] or None,
+        **({"prediction_review": _predictions(check, check.prediction_review)} if check.prediction_review else {}),
         **_comparison(check),
     }
+
+
+def _predictions(check: FallbackVerification, review: FallbackPredictionReview) -> dict[str, object]:
+    result: dict[str, object] = {
+        "locked_at": review.locked_at.isoformat(),
+        "lock_sha256": review.lock_sha256,
+        "source_identity": review.source_identity,
+    }
+    if review.source_identity is None:
+        return result
+    by_code = {row.code: row for row in review.predictions}
+    groups = []
+    for selection in check.selections:
+        rows = [by_code[code] for code in selection.fixed]
+        groups.append({
+            "arm": selection.arm,
+            "fixed_count": len(rows),
+            "hits": sum(row.hit is True for row in rows),
+            "unknown_hits": sum(row.hit is None for row in rows),
+            "down_five": sum(row.down_five is True for row in rows),
+            "unknown_changes": sum(row.close_return_pct is None for row in rows),
+            "seats": [
+                {"code": row.code, "rank": rank, "hit": row.hit, "close_return_pct": row.close_return_pct,
+                 "down_five": row.down_five}
+                for rank, row in enumerate(rows, 1)
+            ],
+        })
+    result["groups"] = groups
+    return result
 
 
 def _blind_day(day: BlindReplayDay) -> dict[str, object]:

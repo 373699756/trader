@@ -24,8 +24,8 @@ from trader.recommendation.domain.publication.models import RecommendationAction
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.recommendation.domain.selection.scored_selection import SplitFilterReasonCounts
 from trader.training.application.company_replay import (
-    BlindReplayDay, CompanyReplayEvidenceKind, CompanyReplayInputAudit, CompanyReplayReadiness, FallbackVerification,
-    RealReplayEvidence, SettlementAudit,
+    BlindReplayDay, CompanyReplayEvidenceKind, CompanyReplayInputAudit, CompanyReplayReadiness,
+    FallbackPredictionRequest, FallbackPredictionReview, FallbackVerification, RealReplayEvidence, SettlementAudit,
 )
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
 from trader.training.domain.evaluation.company_replay import (
@@ -41,6 +41,7 @@ from trader.training.infra.research.company_replay_outcomes import CompanyReplay
 
 if TYPE_CHECKING:
     from trader.recommendation.application.pipeline.final_selection.company_replay import CompanyReplayResult
+    from trader.training.infra.research.company_replay_blind import BlindDecisions
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _CLOSE = time(15, 0)
@@ -118,6 +119,7 @@ class CompanyReplayEvidenceReader:
 
     def verify_fallback(
         self, audit: CompanyReplayInputAudit, target: PredictionTarget, adoption_sha256: str,
+        prediction_request: FallbackPredictionRequest | None = None,
     ) -> FallbackVerification:
         from trader.training.infra.research.company_replay_blind import ReplayProofUnavailable, ReproduceActualFallback
 
@@ -127,6 +129,9 @@ class CompanyReplayEvidenceReader:
                 self._root, target, audit, adoption_sha256,
                 sqlite_policy=self._sqlite_policy, cancel_requested=self._cancel_requested,
             )
+            review = self._prediction_review(
+                audit, target, adoption_sha256, prediction_request, proof,
+            ) if prediction_request is not None else None
         except ReplayProofUnavailable as exc:
             return FallbackVerification(str(exc))
         self._check()
@@ -137,7 +142,88 @@ class CompanyReplayEvidenceReader:
             prediction_dates=proof.prediction_dates,
             selections=_selections(proof.result),
             changes=proof.changes,
+            prediction_review=review,
         )
+
+    def _prediction_review(
+        self, audit: CompanyReplayInputAudit, target: PredictionTarget, adoption_sha256: str,
+        request: FallbackPredictionRequest, proof: BlindDecisions,
+    ) -> FallbackPredictionReview:
+        """Pin the actual post-close decisions. Only the repeat can open a mature price publication."""
+        from trader.training.infra.research.company_replay_blind import ReplayProofUnavailable
+        from trader.training.infra.research.company_replay_history import ReplayHistory
+        from trader.training.infra.research.company_replay_outcomes import FallbackPredictions
+
+        day, committed = audit.trade_date, audit.committed_at
+        now = request.now().astimezone(_SHANGHAI)
+        pin = request.expected_sha256
+        if committed is None or now < committed or pin is None and now.date() != day:
+            raise ReplayProofUnavailable("prediction_lock_outside_signal_day")
+        if not proof.prediction_dates or not proof.calendar_window or proof.prediction_dates != audit.prediction_dates:
+            raise ReplayProofUnavailable("prediction_window_missing")
+        codes = tuple(sorted({seat.code for arm in proof.result.arms for seat in arm.seats}))
+        signals = tuple(row for row in proof.signals if row.code in codes)
+        if not codes or tuple(sorted(row.code for row in signals)) != codes or any(
+            row.price is None or not _close_at(day) <= row.source_time <= proof.result.evaluated_at
+            for row in signals
+        ):
+            raise ReplayProofUnavailable("prediction_quotes_missing")
+        name = f"predictions-{day.isoformat()}-{audit.profile}-{audit.strategy.value}.json"
+        path = self._root / name
+
+        def render(locked_at: datetime) -> bytes:
+            return _encode({
+                "trade_date": day.isoformat(), "profile": audit.profile, "strategy": audit.strategy.value,
+                "prediction_target_bps": target.threshold_bps, "committed_at": committed.isoformat(),
+                "evaluated_at": proof.result.evaluated_at.isoformat(), "locked_at": locked_at.isoformat(),
+                "record_sha256": audit.record_hash, "local_event_sha256": audit.local_event_hash,
+                "capture_sha256": audit.replay_digest, "candidate_adoption_sha256": adoption_sha256,
+                "calendar_window": [date_.isoformat() for date_ in proof.calendar_window],
+                "prediction_dates": [date_.isoformat() for date_ in proof.prediction_dates],
+                "decisions_sha256": CanonicalDigest((proof.result, proof.signals)),
+                "selections": [
+                    {"arm": arm.name, "fixed": [seat.code for seat in arm.seats]} for arm in proof.result.arms
+                ],
+            })
+
+        def check_day() -> None:
+            self._check()
+            current = request.now().astimezone(_SHANGHAI)
+            if current < now or current.date() != day:
+                raise ReplayProofUnavailable("prediction_lock_outside_signal_day")
+
+        if pin is None and PublishImmutable(path, render(now), before_publish=check_day):
+            SyncDirectory(self._root)
+        try:
+            content = self._read_document(name)
+            digest = hashlib.sha256(content).hexdigest()
+            locked_at = _timestamp(_document(content), "locked_at").astimezone(_SHANGHAI)
+        except FileNotFoundError as exc:
+            raise ReplayProofUnavailable("prediction_lock_missing") from exc
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise ReplayProofUnavailable("prediction_lock_invalid") from exc
+        if (
+            pin is not None and pin != digest or not committed <= locked_at <= now
+            or locked_at.date() != day or content != render(locked_at)
+        ):
+            raise ReplayProofUnavailable("prediction_lock_mismatch")
+        if pin is None:
+            return FallbackPredictionReview(locked_at, digest)
+        if now < _close_at(proof.calendar_window[-1]):
+            raise ReplayProofUnavailable("prediction_window_not_mature")
+        try:
+            history = ReplayHistory(self._root, sqlite_policy=self._sqlite_policy, check=self._check)
+            prices = history.settlement(day, proof.calendar_window, codes, target, digest, now)
+            predictions = FallbackPredictions(prices, day, digest, target, proof.calendar_window, now, signals=signals)
+            history.verify()
+        except ValueError as exc:
+            reason = str(exc)
+            if reason not in {"replay_history_not_mature", "replay_history_calendar_mismatch", "replay_history_unavailable"}:
+                reason = "prediction_price_evidence_conflict"
+            raise ReplayProofUnavailable(reason) from exc
+        if self._read_document(name) != content:
+            raise ReplayProofUnavailable("prediction_lock_changed")
+        return FallbackPredictionReview(locked_at, digest, history.source_identity, predictions)
 
     def inspect(self) -> CompanyReplayReadiness:
         try:

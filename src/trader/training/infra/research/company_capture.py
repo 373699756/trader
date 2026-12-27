@@ -35,6 +35,7 @@ from trader.recommendation.infra.settings.loading import LoadProfileStrategySett
 from trader.training.application.company_replay import CompanyCaptureError, CompanyCaptureReport
 from trader.training.application.research_commands import CompanyCaptureCommand
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
+from trader.training.domain.model_publication import ModelPublicationIdentity
 from trader.training.infra.research.company_replay_reference import SelectReplaySecurities
 
 _CONFIG_FILES = (
@@ -180,12 +181,13 @@ def _adopt(
     ):
         raise CompanyCaptureError("candidate_capture_preload_incomplete")
     try:
-        VerifyCapturedCompanyPair(root, adoption, policy.events, sqlite_policy, stopped)
+        original = VerifyCapturedCompanyPair(root, adoption, policy.events, sqlite_policy, stopped)
     except ValueError as exc:
         raise CompanyCaptureError("candidate_capture_publication_mismatch") from exc
+    decoded_models: list[ModelPublicationIdentity] = []
     for strategy in strategies:
         try:
-            VerifyCompanyReplayModels(root, strategy, at, check)
+            decoded_models.extend(VerifyCompanyReplayModels(root, strategy, at, check))
         except CompanyCaptureError:
             raise
         except ValueError as exc:
@@ -202,6 +204,9 @@ def _adopt(
         hashlib.sha256(payload).hexdigest(), status.entries,
         reference.open_dates[-1], PredictionDates(Strategy.TOMORROW, at.date(), reference.open_dates),
         PredictionDates(Strategy.D25, at.date(), reference.open_dates),
+        reference_identity=reference.identity,
+        current_company_identity=original.identity,
+        decoded_models=tuple(decoded_models),
     )
 
 

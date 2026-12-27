@@ -8,7 +8,7 @@ import shutil
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 from unittest.mock import patch
@@ -71,7 +71,7 @@ from trader.training.application.research_audit import PrepareResearchAuditFacto
 from trader.training.application.research_commands import CompanyCaptureCommand
 from trader.training.entrypoints.company_replay_projection import ProjectCompanyReplayReport
 from trader.training.infra.d25.probability_model import ReadD25Metadata
-from trader.training.infra.research import company_replay_evidence
+from trader.training.infra.research import company_replay_evidence, company_replay_history, company_replay_quotes
 from trader.training.infra.research.company_capture import CaptureCompanyInputs
 from trader.training.infra.research.company_replay_evidence import CompanyReplayEvidenceReader
 from trader.training.infra.tomorrow.probability_model import ReadTomorrowPublicationIdentity, TomorrowTrainingContract
@@ -374,6 +374,68 @@ def _assert_rejected(reader: CompanyReplayEvidenceReader, targets: PredictionTar
     assert opened.call_count and all(call.args[0].name != "outcomes.jsonl" for call in opened.call_args_list)
 
 
+def test_provisional_market_blocks_new_and_existing_plans_before_prices(
+    tmp_path: Path, application_feature_factory: _Factory, captured_inputs: _CapturedInputs,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    reader, targets = _write_signal(tmp_path, application_feature_factory, captured_inputs, "v1", Strategy.D25)
+    args = [
+        "--config", str(RuntimeSettingsFixture().project_root / "config/runtime.json"),
+        "research-company-replay", "--evidence-dir", str(tmp_path),
+    ]
+    reason = "market_close_quote_provisional"
+    audit = reader.inspect_input(_DAY, "v1", targets.for_profile("v1", Strategy.D25))
+    assert audit.replay_quotes and audit.replay_quotes.provisional_market_features == 7
+    assert reason in audit.strict_close_gaps
+    plan_path = tmp_path / "plan.json"
+    plan = json.loads(plan_path.read_bytes())
+    pins = ["a" * 64, "b" * 64]
+    with (
+        patch.object(company_replay_history, "ReplayHistory", side_effect=AssertionError("read price history")),
+        patch.object(CompanyReplayEvidenceReader, "_read_real_outcomes", side_effect=AssertionError("read outcomes")),
+    ):
+        for extra in ([], ["--prepare-outcomes", pins[0]], ["--evaluate-outcomes", *pins]):
+            assert Main([*args, *extra]) == 1
+            denied = json.loads(capsys.readouterr().out)
+            assert reason in denied["failure_reasons"]
+            assert denied["replays_sha256"] is denied["diagnostics"] is None
+        WriteReplayJson(plan_path, {**plan, "replays_sha256": pins[0], "outcomes_sha256": pins[1]})
+        assert Main(args) == 1
+        assert reason in json.loads(capsys.readouterr().out)["failure_reasons"]
+        # A caller with an incorrectly cleared audit cannot alter the attached market rows.
+        altered = replace(audit, replay_quotes=replace(audit.replay_quotes, provisional_market_features=0))
+        failed = reader.read_point_in_time(reader.inspect(), (altered,), evaluation_at=REPLAY_CLOSE)
+        assert failed.failure_reasons == (f"{_DAY.isoformat()}:{reason}",)
+        receipt = tmp_path / "qualification.json"
+        for path in (plan_path, receipt):
+            path.rename(path.with_suffix(".fixture"))
+        assert Main([*args, "--prepare-plan", "v1", "d25", "--signal", _DAY.isoformat(), captured_inputs.proof]) == 1
+        assert f"{_DAY.isoformat()}:{reason}" in json.loads(capsys.readouterr().out)["failure_reasons"]
+        assert not receipt.exists() and not plan_path.exists() and not (tmp_path / "outcomes.jsonl").exists()
+
+
+@pytest.fixture
+def synthetic_market_admission(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Isolate downstream checks. The unmodified seven-quote batch fails live admission above."""
+    monkeypatch.setattr(company_replay_quotes, "IsProvisionalClose", lambda quote, at: False)
+
+
+def _history(tmp_path: Path, dates: tuple[date, ...], mature: datetime, *, price: float) -> str:
+    context = HistorySupplierContext(
+        BaoStockCalendar(dates),
+        tuple(ListedSecurity(
+            code, "测试", "main" if code.startswith("6") else "chinext", REPLAY_LISTED, None, "fixture",
+        ) for code in REPLAY_CODES),
+        BaoStockSourceVersions("1", "3.10", ()),
+        st_evidence=tuple(HistoryStEvidence(code, _DAY, "unknown") for code in REPLAY_CODES),
+    )
+    cells = tuple(
+        DailyPriceCell(code, day, price=12.0 if day == _DAY else price) for day in dates for code in REPLAY_CODES
+    )
+    return PublishHistoryFixture(tmp_path / "history", context, cells, mature).content_hash
+
+
+@pytest.mark.usefixtures("synthetic_market_admission")
 def test_prepare_only_after_blind_verification_and_reopen_immutable_settlement(
     tmp_path: Path,
     application_feature_factory: _Factory,
@@ -412,7 +474,7 @@ def test_prepare_only_after_blind_verification_and_reopen_immutable_settlement(
     assert sealed["plan_sha256"] == hashlib.sha256(plan_path.read_bytes()).hexdigest()
     assert sealed["qualification_sha256"] == hashlib.sha256(receipt_path.read_bytes()).hexdigest()
     assert sealed["input_audits"][0]["prediction_dates"] == [day.isoformat() for day in dates[2:]]
-    assert sealed["input_audits"][0]["live_market_collection"] == "blocked_by_provisional_quotes"
+    assert sealed["input_audits"][0]["strict_close_gaps"] == []
     assert json.loads(plan_path.read_bytes())["calendar_dates"] == [day.isoformat() for day in dates]
     assert Main([*create, captured_inputs.proof]) == 2
     capsys.readouterr()
@@ -427,18 +489,7 @@ def test_prepare_only_after_blind_verification_and_reopen_immutable_settlement(
         capsys.readouterr()
     path = tmp_path / "outcomes.jsonl"
     assert not path.exists()
-    context = HistorySupplierContext(
-        BaoStockCalendar(dates),
-        tuple(ListedSecurity(
-            code, "测试", "main" if code.startswith("6") else "chinext", REPLAY_LISTED, None, "fixture",
-        ) for code in REPLAY_CODES),
-        BaoStockSourceVersions("1", "3.10", ()),
-        st_evidence=tuple(HistoryStEvidence(code, _DAY, "unknown") for code in REPLAY_CODES),
-    )
-    cells = tuple(
-        DailyPriceCell(code, day, price=12.0 if day == _DAY else 12.6) for day in dates for code in REPLAY_CODES
-    )
-    snapshot = PublishHistoryFixture(tmp_path / "history", context, cells, mature)
+    source_identity = _history(tmp_path, dates, mature, price=12.6)
     indirect = tmp_path.parent / f"{tmp_path.name}-indirect"
     indirect.symlink_to(tmp_path, target_is_directory=True)
     previous_output = tmp_path.parent / f"{tmp_path.name}-blind.json"
@@ -455,7 +506,7 @@ def test_prepare_only_after_blind_verification_and_reopen_immutable_settlement(
     assert prepared["status"] == "point_in_time_outcomes_prepared" and prepared["diagnostics"] is None
     assert prepared["outcomes_sha256"] == hashlib.sha256(content).hexdigest()
     raw = json.loads(content)
-    assert raw["source_identity"] == snapshot.content_hash
+    assert raw["source_identity"] == source_identity
     assert tuple(row["code"] for row in raw["outcomes"]) == REPLAY_CODES
     assert all("atr20_qfq" not in row["entry"] and len(row["sessions"]) == 5 for row in raw["outcomes"])
     assert Main([*args, digest]) == 2 and path.read_bytes() == content
@@ -578,6 +629,7 @@ def test_fallback_checks_actual_decisions_but_cannot_unlock_settlement(
     assert strict.replays_sha256 is None and strict.metrics is None and not strict.blind_days
 
 
+@pytest.mark.usefixtures("synthetic_market_admission")
 def test_blind_replay_verifies_industry_even_when_a_directed_quote_replaces_the_market_row(
     tmp_path: Path, application_feature_factory: _Factory, captured_inputs: _CapturedInputs,
 ) -> None:
@@ -612,6 +664,84 @@ def test_fallback_checks_all_original_market_rows(
         assert check.failure_reason is None, audit
         assert len(check.selections) == 4 and all(not arm.fixed for arm in check.selections)
     assert not report.blind_days and report.replays_sha256 is None
+
+
+@pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
+def test_lock_actual_fallback_lists_before_checking_mature_predictions_only(
+    tmp_path: Path, application_feature_factory: _Factory, captured_inputs: _CapturedInputs,
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, strategy: Strategy,
+) -> None:
+    _write_signal(
+        tmp_path, application_feature_factory, captured_inputs, "v1", strategy,
+        fallback_receipt=REPLAY_CLOSE + timedelta(seconds=30),
+    )
+    args = [
+        "--config", str(RuntimeSettingsFixture().project_root / "config/runtime.json"),
+        "research-company-replay", "--evidence-dir", str(tmp_path),
+        "--audit-dates", _DAY.isoformat(), "--audit-population", "v1", strategy.value,
+        "--verify-fallback", captured_inputs.proof,
+    ]
+    lock = [*args, "--lock-predictions"]
+    at = REPLAY_CLOSE + timedelta(minutes=1)
+    dates = REPLAY_DATES[61:63] if strategy is Strategy.TOMORROW else REPLAY_DATES[61:]
+    mature = datetime.combine(dates[-1], REPLAY_CLOSE.timetz())
+    monkeypatch.setattr(bootstrap, "_utc_now", lambda: at)
+    path = tmp_path / f"predictions-{_DAY.isoformat()}-v1-{strategy.value}.json"
+    with (
+        patch.object(company_replay_history, "ReplayHistory", side_effect=AssertionError("opened prices too early")),
+        patch.object(CompanyReplayEvidenceReader, "read_point_in_time", side_effect=AssertionError("strict admission")),
+    ):
+        for invalid in (lock[:-3] + ["--lock-predictions"], [*lock, "--check-predictions", "0" * 64]):
+            assert Main(invalid) == 2
+            capsys.readouterr()
+        assert not path.exists()
+        assert Main(lock) == 0
+        locked = json.loads(capsys.readouterr().out)
+        assert locked["status"] == "fallback_predictions_locked"
+        first = locked["input_audits"][0]
+        assert "fallback_record_not_strict" in first["strict_close_gaps"]
+        review = first["fallback_check"]["prediction_review"]
+        assert review["source_identity"] is None and "groups" not in review
+        content = path.read_bytes()
+        digest = hashlib.sha256(content).hexdigest()
+        assert review["lock_sha256"] == digest
+        assert json.loads(content)["committed_at"] == first["committed_at"]
+        at += timedelta(minutes=1)
+        assert Main(lock) == 0 and path.read_bytes() == content
+        capsys.readouterr()
+        check = [*args, "--check-predictions", digest]
+        at = mature - timedelta(microseconds=1)
+        assert Main(check) == 1
+        assert "prediction_window_not_mature" in capsys.readouterr().out
+        at = mature
+        assert Main(lock) == 1
+        assert "prediction_lock_outside_signal_day" in capsys.readouterr().out
+        assert Main([*check[:-1], "0" * 64]) == 1
+        assert "prediction_lock_mismatch" in capsys.readouterr().out
+        altered = json.loads(content)
+        altered["selections"][0]["fixed"].reverse()
+        forged = WriteReplayJson(path, altered)
+        assert Main([*check[:-1], forged]) == 1
+        assert "prediction_lock_mismatch" in capsys.readouterr().out
+        path.write_bytes(content)
+    price = 11.4 if strategy is Strategy.TOMORROW else 12.6
+    identity = _history(tmp_path, dates, mature, price=price)
+    with patch.object(CompanyReplayEvidenceReader, "read_point_in_time", side_effect=AssertionError("strict admission")):
+        assert Main(check) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "fallback_predictions_checked"
+    assert report["diagnostics"] is report["replays_sha256"] is None and not report["quality_accepted"]
+    result = report["input_audits"][0]["fallback_check"]
+    assert not result["settlement_eligible"] and result["selections"] == first["fallback_check"]["selections"]
+    assert result["prediction_review"]["source_identity"] == identity
+    groups = result["prediction_review"]["groups"]
+    assert len(groups) == 4
+    for group, original in zip(groups, result["selections"], strict=True):
+        assert [seat["code"] for seat in group["seats"]] == original["fixed"]
+        assert group["unknown_hits"] == group["unknown_changes"] == 0
+        assert group["hits"] == (len(original["fixed"]) if strategy is Strategy.D25 else 0)
+        assert group["down_five"] == (len(original["fixed"]) if strategy is Strategy.TOMORROW else 0)
+    assert path.read_bytes() == content and not (tmp_path / "outcomes.jsonl").exists()
 
 
 def test_fallback_rejects_a_provisional_batch_even_with_a_later_commit(
@@ -663,13 +793,15 @@ def test_audit_checks_parent_attachment_and_blind_rechecks_after_admission(
     corrupt = inspect()
     assert corrupt.input_audits[0].replay_issue == "replay_capture_invalid"
     assert corrupt.input_audits[0].replay_digest == audit.replay_digest
-    changed = reader.read_point_in_time(readiness, (audit,), evaluation_at=REPLAY_CLOSE)
+    admitted = replace(audit, replay_quotes=replace(audit.replay_quotes, provisional_market_features=0))
+    changed = reader.read_point_in_time(readiness, (admitted,), evaluation_at=REPLAY_CLOSE)
     assert changed.failure_reasons == (f"{_DAY.isoformat()}:replay_capture_invalid",)
     _assert_rejected(reader, targets, "replay_capture_invalid")
 
 
 @pytest.mark.parametrize("profile", SCORING_PROFILE_IDS)
 @pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
+@pytest.mark.usefixtures("synthetic_market_admission")
 def test_original_freeze_to_four_arm_settlement(
     tmp_path: Path,
     application_feature_factory: _Factory,

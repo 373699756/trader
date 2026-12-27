@@ -184,6 +184,8 @@ class CompanyReplayCommand:
     prepare_plan: tuple[ScoringProfileId, Strategy] | None = None
     signals: tuple[tuple[date, str], ...] = ()
     evaluate_outcomes: tuple[str, str] | None = None
+    lock_predictions: bool = False
+    check_predictions: str | None = None
 
     def __post_init__(self) -> None:
         if sum((
@@ -212,11 +214,21 @@ class CompanyReplayCommand:
             len(self.audit_dates) != 1 or not re.fullmatch(r"[0-9a-f]{64}", self.fallback_adoption_sha256)
         ):
             raise ValueError("fallback verification requires one audit date and the candidate adoption digest")
+        if self.prediction_diagnostic and self.fallback_adoption_sha256 is None:
+            raise ValueError("prediction diagnostics require the original fallback verification")
+        if self.check_predictions is not None and (
+            self.lock_predictions or self.audit_population is None or not re.fullmatch(r"[0-9a-f]{64}", self.check_predictions)
+        ):
+            raise ValueError("checking predictions requires a single profile and strategy and the earlier lock digest")
         if self.audit_population is not None and (
             len(self.audit_dates) != 1 or self.audit_population[0] not in SCORING_PROFILE_IDS
             or self.audit_population[1] not in (Strategy.TOMORROW, Strategy.D25)
         ):
             raise ValueError("population details require one date, one profile and one scored strategy")
+
+    @property
+    def prediction_diagnostic(self) -> bool:
+        return self.lock_predictions or self.check_predictions is not None
 
 
 ResearchEvidenceCommand = (

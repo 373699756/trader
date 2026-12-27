@@ -647,6 +647,8 @@ V5 同时报共同覆盖与完整总体，不能通过缩窄样本、降低行�
 
 预载结果显示 `calendar_through` 和两策略各自的 `prediction_dates`。窗口不足的策略列入 `missing_prediction_windows`，不能用下次同步得到的日历补签当日证据。一个策略缺窗时，仍保留另一个策略和实际补冻的核对材料。
 
+收盘前核对回执中的参考身份 `reference_identity`、原公司发布 `current_company_identity`、候选发布 `publication` 和 `decoded_models` 各档各策略的模型及发布摘要、标签截止日、训练历史与作业摘要。对照运行服务实际采用的参考、公司发布与已加载模型。回执只证明隔离副本能够解码，`runtime_adoption_verified` 固定为假。收盘后还要用正式记录和附件逐榜核对。
+
 **按档位和策略自动准备回放。** 每个范围用独立证据目录，保留当时取得的原件。每个日期传一组 `--signal 日期 候选采用摘要`，最多 366 日，严格递增。摘要来自收盘前已保存的预载结果。以 D25 V1 为例，先执行下列命令。
 
 ```bash
@@ -717,7 +719,7 @@ Tomorrow 原价与同基价的达标判断冲突时，该股命中和收盘下�
 
 来源早于、恰好等于、晚于 15:00 三类互斥。各组另报接收未知、首次与末次接收、晚于 15:00 接收、来源正点但晚收、接收早于来源和接收晚于各自上限。接收异常可以重叠。缺接收凭证时 `receipt_unknown` 计数，依赖接收的完整计数留空。原始报价附件未通过核对时 `replay_quotes` 留空。市场和定向可能包含同一只股票，不能与最终评价行数相加。
 
-`provisional_market_features` 只按初筛时刻对附件中的全市场特征应用[收盘过渡报价规则](b_系统设计.md)，不将此判断套到定向报价或旧榜的最终评价。该数用于解释真实采集与严格研究之间的时点差异。附件可读、合成报价能复现排名均不能证明实盘采集可获得该批报价。正式补冻和严格 15:00 研究仍各按原规则判断。
+`provisional_market_features` 只按初筛时刻对附件中的全市场特征应用[收盘过渡报价规则](b_系统设计.md)，不将此判断套到定向报价或旧榜的最终评价。存在过渡报价时，`market_close_quote_provisional` 阻断严格资格、生成或读取结算。定时榜的观察与提交均须在上海 15:00，重读附件仍须核验原批、阶段及重算的正式收盘凭据。普通有价非停牌股需要正点收盘报价且在正点前或正点已收到，这在当前全市场采集保护下无法满足。不得挪动时间、取消保护或把补冻记成定时榜。
 
 **核对当天实际补冻。** 若收盘前已独立预载候选并保存 `--capture-candidate` 输出的 `candidate_adoption_sha256`，可在同日正式补冻后对隔离副本运行以下命令。限一个日期，可用 `--audit-population` 限定一榜，不能与采集同时执行。
 
@@ -730,6 +732,26 @@ Tomorrow 原价与同基价的达标判断冲突时，该股命中和收盘下�
 仅对当日首次正式 `close_fallback` 复算。全市场和定向报价分别受原始初筛和评分输入时间限制，全市场过渡报价仍须排除。核对实际观察、模型生成和提交时间。两批外部风险事实均须在原输入和收盘截止前可见，定向行不能代替初筛行的核对。参考资料、行业、模型及公司资料仍受收盘截止限制，候选须在当日 15:00 前采用。原始附件、配置、发布、模型、总体、排序及原席位须一致。原总体非空且全体因业务规则淘汰时可复现空榜。混合榜按原本地父榜复算，保留正式榜核对结果。
 
 `input_audits[].fallback_check` 单列结果。成功时 `decisions_reproduced` 只说明原决策可复现，列出四组席位、可执行子集和换席原因。未通过时为 `unavailable`，查看 `failure_reason`。两种结果均保留严格预检的缺口与退出码 1，`settlement_eligible` 始终为假，不生成盲算凭证、不读结算。缺同期材料的旧榜不补签。
+
+<a id="fallback-predictions"></a>
+
+**按实际补冻名单核对预测。** 只用当日首次正式补冻，在信号日以原附件和收盘前独立保存的采用摘要复现四组名单。按原提交时刻认定信号，另记研究副本锁定时刻。原组、仅风险、仅财务、两者并用各保留原席次。以 V1 Tomorrow 为例，`DAY` 是信号日，`ADOPTION` 是收盘前取得的候选采用摘要。使用仓库外的独立证据目录，先执行第一条。省略第一条的 `--audit-population v1 tomorrow` 可逐一核对八组，成功与失败分别保留。
+
+```bash
+.venv/bin/trader-cli --config "$PWD/config/runtime.json" research-company-replay \
+  --evidence-dir "$EVIDENCE" --audit-dates "$DAY" --audit-population v1 tomorrow \
+  --verify-fallback "$ADOPTION" --lock-predictions
+```
+
+独占写入 `predictions-日期-档位-策略.json`，绑定原冻结、研究事件、行情附件、采用摘要、日期窗口及逐股决策。同日相同输入重试沿用原件，异日不补锁。保存对应 `input_audits[].fallback_check.prediction_review.lock_sha256` 到独立记录，作为下次的 `LOCK`。待窗口完整且已取得相应的隔离历史发布后按单档单策略执行第二条。
+
+```bash
+.venv/bin/trader-cli --config "$PWD/config/runtime.json" research-company-replay \
+  --evidence-dir "$EVIDENCE" --audit-dates "$DAY" --audit-population v1 tomorrow \
+  --verify-fallback "$ADOPTION" --check-predictions "$LOCK"
+```
+
+复算原决策、校验保存的摘要和锁定文件、核对到期日后，才从已发布隔离历史读取四组入榜股并集。原始收盘价冲突拒绝，缺价和待定标签单列。Tomorrow 看下一交易日，D25 看第 2 至第 5 个交易日相对信号日可比收盘的四期平均涨跌幅。按组列原名次、命中、收盘跌幅至少 5% 和未知数。若四组均为空则无预测样本。锁定与核对分别返回 `fallback_predictions_locked` 和 `fallback_predictions_checked`，有缺口返回 `fallback_predictions_incomplete`。这些结果只评价预测，保留严格资格缺口，不能认定成交、净超额或通过 15:00 验收。
 
 核对席位时逐项比对代码、名次、分数、组件、动作、原因，以及对应总体的板块和报价来源、时刻与数据身份。保留冻结摘要、原记录字节摘要和模型身份。模型记录缺失、训练与采用顺序异常、报价时刻冲突及晚于收盘的证据在 `model_evidence_gaps` 分列。榜单生成、正式提交与模型采用分别记录，冻结自述不能独立证明模型采用。真实计划按所列档位、策略、日期复用同一预检，缺少独立输入证明时不读取回放决策或收益。
 
