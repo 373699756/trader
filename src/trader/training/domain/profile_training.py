@@ -9,7 +9,7 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.production_diagnostic_dates import BuildProductionDiagnosticDatePlan, ProductionDiagnosticDatePlan
-from trader.training.domain.tomorrow_training_input import FrozenDailyInputDescriptor
+from trader.training.domain.daily_training_input import DailyInputFailures, FrozenDailyInputDescriptor
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
 from trader.training.domain.training_date_coverage import TrainingDatePartition, TrainingDateRequirement
 
@@ -91,6 +91,11 @@ def BuildProfileDiagnosticPlan(
 
 
 def BuildProfileTrainingPlan(source: ProfileTrainingSource) -> ProfileTrainingPlan:
+    failures = DailyInputFailures(
+        source.descriptor, expected_manifest_hash=source.snapshot_hash, expected_source_cutoff=source.source_cutoff,
+    )
+    if failures:
+        raise ValueError(failures[0])
     split = BuildProfileDiagnosticPlan(
         source.calendar,
         source_cutoff=source.source_cutoff,

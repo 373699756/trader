@@ -10,14 +10,11 @@ from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from trader.download.domain.company_annual_income import CompanyAnnualIncome
-    from trader.download.domain.download_failure import DownloadFailureObservation
-    from trader.download.domain.history_sync import HistoryStCheckProgress
 
-from trader.download.domain.company_events import CompanyDataState, CompanyEventPolicy
+from trader.download.domain.company_events import CompanyEventPolicy
 from trader.download.domain.prepared_reference import PreparedReference
 
 Market = Literal["sse", "szse", "bse"]
-EvidenceProgressState = Literal["running", "complete", "reused", "deferred"]
 DocumentRepairMode = Literal["ocr", "limits"]
 DocumentRoute = Literal["standard", "ocr", "limits"]
 COMPANY_DOCUMENT_OCR_REQUIRED = "disclosure_document_ocr_required"
@@ -484,36 +481,6 @@ class CompanyDocumentTask:
 
 
 @dataclass(frozen=True)
-class CompanyCoverageWatermark:
-    market: Market
-    window_start: date
-    discovered_day: date | None
-    processed_day: date | None
-
-
-@dataclass(frozen=True)
-class CompanyDocumentWorkload:
-    pending: int
-    due: int
-    cooling: int = 0
-    ocr: int = 0
-    unextractable: int = 0
-    next_retry_at: datetime | None = None
-    download_pending: int = 0
-    local_pending: int = 0
-    analyzed_pending: int = 0
-    published_inputs: int = 0
-    superseded_inputs: int = 0
-    raw_bytes: int = 0
-    watermarks: tuple[CompanyCoverageWatermark, ...] = ()
-    unresolved_failures: int = 0
-
-    def __post_init__(self) -> None:
-        if min(self.pending, self.due, self.cooling, self.ocr, self.unextractable) < 0 or self.due > self.pending:
-            raise ValueError("company_document_workload_invalid")
-
-
-@dataclass(frozen=True)
 class CompanyEvidenceInput:
     code: str
     published_at: datetime
@@ -570,257 +537,6 @@ class StructuredCompanyPage:
     @property
     def row_count(self) -> int:
         return len(self.financials) + len(self.ratios) if self.raw_count is None else self.raw_count
-
-
-CompanyOperationKind = Literal[
-    "prepare", "inventory", "directory", "download", "text", "ocr", "document_commit",
-    "structured", "annual_income", "publication", "collection_commit", "finish",
-]
-
-
-@dataclass(frozen=True)
-class CompanyOperationProgress:
-    """An operation boundary; execution includes pacing and is not physical HTTP time."""
-
-    token: int
-    kind: CompanyOperationKind
-    state: Literal["queued", "running", "completed", "failed", "cancelled"]
-    at: float
-    code: str = ""
-    name: str = ""
-    title: str = ""
-    source: str = "local"
-    completed_units: int | None = None
-    total_units: int | None = None
-    unit: Literal["pages"] | None = None
-    related_codes: tuple[str, ...] = ()
-
-    def __post_init__(self) -> None:
-        if self.token < 1 or not math.isfinite(self.at) or self.at < 0 or not self.source.strip():
-            raise ValueError("company_operation_progress_invalid")
-        if self.code:
-            EvidenceMarket(self.code)
-        if self.related_codes != tuple(sorted(set(self.related_codes))):
-            raise ValueError("company_operation_related_codes_invalid")
-        for related_code in self.related_codes:
-            EvidenceMarket(related_code)
-        if any(value is not None for value in (self.completed_units, self.total_units, self.unit)) and (
-            type(self.completed_units) is not int or type(self.total_units) is not int
-            or self.unit != "pages" or not 0 <= self.completed_units <= self.total_units
-        ):
-            raise ValueError("company_operation_units_invalid")
-
-
-@dataclass(frozen=True)
-class CompanyPublicationProgress:
-    """A real formal-publication boundary, independent of per-stock compilation."""
-
-    state: Literal["started", "committed"]
-    codes: tuple[str, ...]
-    changed_codes: tuple[str, ...] = ()
-    publication_id: str = ""
-
-    def __post_init__(self) -> None:
-        for code in self.codes:
-            EvidenceMarket(code)
-        if len(set(self.codes)) != len(self.codes) or not set(self.changed_codes).issubset(self.codes):
-            raise ValueError("company_publication_progress_invalid")
-
-
-@dataclass(frozen=True)
-class CompanyStockProgress:
-    code: str
-    name: str = ""
-    processed: int = 0
-    total: int = 0
-    announcements: int = 0
-    analyzed: int = 0
-    pending: int = 0
-    risks: int = 0
-    positives: int = 0
-    published: bool = False
-    coverage_complete: bool = False
-    reused: bool = False
-    review_count: int = 0
-    financial_state: CompanyDataState | None = None
-    pledge_state: CompanyDataState | None = None
-    unlock_state: CompanyDataState | None = None
-    announcement_state: CompanyDataState | None = None
-    financial_report_date: date | None = None
-    financial_disclosed_at: datetime | None = None
-    pledge_date: date | None = None
-    unlock_coverage_end: date | None = None
-
-
-@dataclass(frozen=True)
-class CompanyDateProgress:
-    window_start: date
-    window_end: date
-    completed_days: int
-
-    def __post_init__(self) -> None:
-        if self.window_start > self.window_end or not 0 <= self.completed_days <= self.total_days:
-            raise ValueError("company_date_progress_invalid")
-
-    @property
-    def total_days(self) -> int:
-        return (self.window_end - self.window_start).days + 1
-
-
-@dataclass(frozen=True)
-class CompanyStructuredProgress:
-    """Rows committed for one supplier query; page codes belong to this run's population."""
-
-    query: StructuredCompanyQuery
-    persisted_rows: int
-    page_rows: int = 0
-    qualified_codes: tuple[str, ...] = ()
-    first_date: date | None = None
-    last_date: date | None = None
-    resumed: bool = False
-    restarted: bool = False
-
-    def __post_init__(self) -> None:
-        if (
-            type(self.persisted_rows) is not int or type(self.page_rows) is not int
-            or not 0 <= self.page_rows <= self.persisted_rows
-            or self.qualified_codes != tuple(sorted(set(self.qualified_codes)))
-            or (self.first_date is None) != (self.last_date is None)
-            or self.first_date is not None and self.last_date is not None
-            and not self.query.start <= self.first_date <= self.last_date <= self.query.end
-        ):
-            raise ValueError("company_structured_progress_invalid")
-        for code in self.qualified_codes:
-            EvidenceMarket(code)
-
-
-CompanyResultOutcome = Literal["accepted", "reused", "rejected", "empty", "downloaded", "split", "ocr_queued", "unchanged"]
-CompanyRecoveryAction = Literal["retry", "cooldown", "unextractable", "source_deferred", "ocr_queued", "recording_failed"]
-
-
-@dataclass(frozen=True)
-class CompanyOperationResult:
-    """A producer-confirmed outcome; operation and commit clocks retain their own identities."""
-
-    operation_id: int
-    kind: CompanyOperationKind
-    source: str
-    object_id: str
-    outcome: CompanyResultOutcome
-    run_id: str = ""
-    code: str = ""
-    name: str = ""
-    related_codes: tuple[str, ...] = ()
-    metadata: Disclosure | None = None
-    revision: str = ""
-    scope: DisclosurePartition | StructuredCompanyQuery | None = None
-    rows: int | None = None
-    queued_seconds: float | None = None
-    call_seconds: float | None = None
-    commit_seconds: float | None = None
-    commit_operation_id: int | None = None
-    method: str | None = None
-    text_chars: int | None = None
-    ocr_completed_pages: int | None = None
-    ocr_total_pages: int | None = None
-    raw_bytes: int | None = None
-    changed_rows: int | None = None
-    component: str = ""
-    endpoint: str = ""
-    original_source: str = ""
-
-    def __post_init__(self) -> None:
-        if self.operation_id < 1 or not self.source or not self.object_id:
-            raise ValueError("company_operation_result_identity_invalid")
-        if any(value is not None and (not math.isfinite(value) or value < 0) for value in (
-            self.queued_seconds, self.call_seconds, self.commit_seconds,
-        )) or any(value is not None and (type(value) is not int or value < 0) for value in (
-            self.rows, self.text_chars, self.ocr_completed_pages, self.ocr_total_pages, self.raw_bytes, self.changed_rows,
-        )):
-            raise ValueError("company_operation_result_measurement_invalid")
-
-
-@dataclass(frozen=True)
-class CompanyRecoveryDecision:
-    operation_id: int | None
-    kind: CompanyOperationKind | None
-    source: str
-    object_id: str
-    decision: CompanyRecoveryAction
-    reason: str
-    run_id: str = ""
-    code: str = ""
-    metadata: Disclosure | None = None
-    revision: str = ""
-    scope: DisclosurePartition | StructuredCompanyQuery | None = None
-    retry_at: datetime | None = None
-    secondary: str = ""
-    component: str = ""
-    endpoint: str = ""
-
-
-@dataclass(frozen=True)
-class EvidenceSyncProgress:
-    component: str
-    completed: int
-    pending: int | None
-    fetched_pages: int
-    changed_rows: int
-    reused_partitions: int
-    failure: str = ""
-    status: EvidenceProgressState = "running"
-    scope: DisclosurePartition | StructuredCompanyQuery | None = None
-    pending_documents: int | None = 0
-    attempted_documents: int = 0
-    deferred_documents: int | None = 0
-    activity: Literal["download", "repair"] = "download"
-    stock: CompanyStockProgress | None = None
-    dates: CompanyDateProgress | None = None
-    failed_documents: int = 0
-    batch: int = 0
-    known_pages: int = 0
-    unknown_queries: int = 0
-    document_rate: float | None = None
-    document_eta_seconds: float | None = None
-    ocr_documents: int | None = 0
-    unextractable_documents: int | None = 0
-    next_document_retry_at: datetime | None = None
-    discovering_documents: bool = False
-    workload: CompanyDocumentWorkload | None = None
-    unresolved_document_failures: int = 0
-    operation: CompanyOperationProgress | None = None
-    publication: CompanyPublicationProgress | None = None
-    population: int | None = None
-    failure_document: Disclosure | None = None
-    failure_stage: CompanyOperationKind | None = None
-    unpublished_documents: int | None = None
-    failure_reason: str | None = None
-    sources: tuple[str, ...] = ()
-    completion_scope: Literal["component", "batch"] = "component"
-    structured: CompanyStructuredProgress | None = None
-    market_dates: tuple[tuple[Market, CompanyDateProgress], ...] = ()
-    existing_published_codes: int | None = None
-    result: CompanyOperationResult | None = None
-    recovery: CompanyRecoveryDecision | None = None
-    diagnostic: DownloadFailureObservation | None = None
-    run_id: str = ""
-    st_check: HistoryStCheckProgress | None = None
-
-    def __post_init__(self) -> None:
-        markets = tuple(market for market, _dates in self.market_dates)
-        if (
-            self.completion_scope not in {"component", "batch"}
-            or len(set(markets)) != len(markets)
-            or any(market not in {"sse", "szse", "bse"} for market in markets)
-            or self.structured is not None and self.structured.query.component != self.component
-            or self.st_check is not None and self.component != "st_eligibility"
-            or self.existing_published_codes is not None and (
-                self.component not in {"resume", "complete"} or type(self.existing_published_codes) is not int
-                or self.existing_published_codes < 0
-                or self.population is not None and self.existing_published_codes > self.population
-            )
-        ):
-            raise ValueError("company_progress_scope_invalid")
 
 
 _OCR_FAILURES = frozenset(
@@ -932,18 +648,8 @@ def DisclosureMonths(start: date, end: date) -> tuple[tuple[date, date], ...]:
 
 
 __all__ = [
-    "CompanyOperationKind",
-    "CompanyOperationProgress",
-    "CompanyPublicationProgress",
-    "CompanyStockProgress",
-    "CompanyStructuredProgress",
-    "CompanyOperationResult",
-    "CompanyRecoveryDecision",
-    "CompanyResultOutcome",
-    "CompanyRecoveryAction",
     "BuildCompanyDocumentPolicies",
     "CompanyDocumentOutputIdentity",
-    "CompanyCoverageWatermark",
     "CompanyDocumentExtraction",
     "CompanyDocumentFailure",
     "CompanyOcrDiagnostic",
@@ -957,8 +663,6 @@ __all__ = [
     "DisclosureQuery",
     "CompanySyncConfiguration",
     "CompanyDocumentLimits",
-    "CompanyDocumentWorkload",
-    "CompanyDateProgress",
     "CompanyEvidenceRequest",
     "CompanyListing",
     "StructuredCompanyQuery",
@@ -978,8 +682,6 @@ __all__ = [
     "DisclosurePartition",
     "DisclosurePartitionRetry",
     "EvidenceMarket",
-    "EvidenceSyncProgress",
-    "EvidenceProgressState",
     "Market",
     "IsTransientCompanyDocumentFailure",
     "StructuredCompanyPage",

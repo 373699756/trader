@@ -38,6 +38,8 @@
     corporate_risk_history_unavailable: "公司风险历史暂不可核验",
     board_data_reliability_below_threshold: "板块数据可靠度不足",
     observation_window: "当前处于观察时段",
+    observation_phase: "当前时段仅供观察",
+    filter_observe_only: "数据或风险限制，仅供观察",
     outside_execution_window: "当前不在执行时段",
     score_threshold_met: "评分达到执行门槛",
     near_score_threshold: "接近执行门槛，继续观察",
@@ -211,8 +213,7 @@
     history_model_date_mismatch: "模型历史截止日期不匹配", history_invalid_prices: "历史价格或成交额不可用",
     history_price_basis_unavailable: "价格基准待核验，暂缓评分",
     candidate_quotes_pending: "候选行情待补充", security_master_coverage_incomplete: "证券基础资料覆盖不完整",
-    filter_observe_only: "数据或风险限制，仅供观察",
-    observation_phase: "当前时段仅供观察", downside_guard: "下行保护触发，仅供观察",
+    downside_guard: "下行保护触发，仅供观察",
     not_scored: "尚未完成评分", deepseek_applied: "DeepSeek 复核已应用",
     deepseek_abstain: "DeepSeek 未给出可用结论，保留本地推荐", deepseek_failed: "DeepSeek 复核失败，保留本地推荐",
     deepseek_rejected: "DeepSeek 复核未通过校验", deepseek_late: "DeepSeek 复核迟到，未影响推荐",
@@ -248,10 +249,10 @@
 
   function pipelineReasonLabel(value) {
     const reason = String(value || "").trim();
-    const label = PIPELINE_REASON_LABELS[reason] || ACTION_REASON_LABELS[reason]
-      || DEGRADED_REASON_LABELS[reason] || RISK_LABELS[reason] || DOWNSIDE_REASON_LABELS[reason]
-      || REVIEW_ERROR_LABELS[reason];
-    if (label) return label;
+    for (const labels of [PIPELINE_REASON_LABELS, ACTION_REASON_LABELS, DEGRADED_REASON_LABELS,
+      RISK_LABELS, DOWNSIDE_REASON_LABELS, REVIEW_ERROR_LABELS]) {
+      if (Object.hasOwn(labels, reason)) return labels[reason];
+    }
     if (reason.startsWith("downside_guard:")) return "下行保护触发，仅供观察";
     if (reason.startsWith("io_")) return "读写或发布操作失败";
     if (/[\u3400-\u9fff]/u.test(reason)) return reason;
@@ -884,7 +885,7 @@
         ]),
       );
       if (Array.isArray(downside.reasons) && downside.reasons.length > 0) {
-        scoreParts.push(note(downside.reasons.map((reason) => DOWNSIDE_REASON_LABELS[reason] || "下行保护条件触发").join("、"), "warn"));
+        scoreParts.push(note(downside.reasons.map(downsideReasonLabel).join("、"), "warn"));
       }
     }
 
@@ -921,17 +922,19 @@
     }).join("")}</ul>`;
   }
 
+  function downsideReasonLabel(reason) {
+    return Object.hasOwn(DOWNSIDE_REASON_LABELS, reason) ? DOWNSIDE_REASON_LABELS[reason] : "下行保护条件触发";
+  }
+
   function actionReason(value, snapshot) {
     const reason = String(value || "");
     if (reason === "below_score_threshold" && snapshot?.historical && !snapshot.prediction_target) {
       return "评分未达到执行门槛";
     }
-    if (ACTION_REASON_LABELS[reason]) return ACTION_REASON_LABELS[reason];
+    if (Object.hasOwn(ACTION_REASON_LABELS, reason)) return ACTION_REASON_LABELS[reason];
     if (reason.startsWith("market_data_observe_only:")) return "行情或交易规则受限，仅供观察";
     if (reason.startsWith("downside_guard:")) {
-      const reasons = reason.slice("downside_guard:".length)
-        .split(",")
-        .map((item) => DOWNSIDE_REASON_LABELS[item] || "下行保护条件触发");
+      const reasons = reason.slice("downside_guard:".length).split(",").map(downsideReasonLabel);
       return `下行保护：${reasons.join("、")}，仅供观察`;
     }
     return reason ? "推荐条件暂未满足" : "暂无补充说明";

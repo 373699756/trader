@@ -27,6 +27,7 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.application.runtime.schedule import SHANGHAI
 
 _PRICE_BATCH_SIZE = 16
+_DESKTOP_LEASE_SECONDS = 120
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,7 +53,7 @@ class HistoryQuoteSettings:
     interval_seconds: float = 60
     max_age_seconds: float = 120
     timeout_seconds: float = 10
-    lease_seconds: float = 120
+    lease_seconds: float = _DESKTOP_LEASE_SECONDS
     maximum_viewers: int = 32
 
     def __post_init__(self) -> None:
@@ -60,6 +61,8 @@ class HistoryQuoteSettings:
             self.interval_seconds, self.max_age_seconds, self.timeout_seconds, self.lease_seconds,
         )) or self.maximum_viewers < 1:
             raise ValueError("invalid history quote settings")
+        if self.lease_seconds != _DESKTOP_LEASE_SECONDS:
+            raise ValueError(f"history quote lease_seconds must be {_DESKTOP_LEASE_SECONDS} for desktop renewal")
 
 
 class HistoryQuoteSourcePort(Protocol):
@@ -129,6 +132,7 @@ class HistoryQuotes:
         self._watches: dict[str, _Watch] = {}
         self._quotes: dict[str, MarketQuote] = {}
         self._due: dict[str, float] = {}
+        self._quote_gaps: set[str] = set()
         self._price_source = price_source
         self._price_error = ""
         self._price_retry_at = 0.0
@@ -184,7 +188,8 @@ class HistoryQuotes:
 
     def diagnostic(self) -> tuple[str, int, int]:
         with self._lock:
-            return self._scan_error or self._price_error or self._error, len(self._watches), len(self._quotes)
+            error = self._scan_error or self._price_error or self._error or ("partial" if self._quote_gaps else "")
+            return error, len(self._watches), len(self._quotes)
 
     def start(self) -> bool:
         with self._lock:
@@ -257,6 +262,7 @@ class HistoryQuotes:
                 return
             self._quotes = {code: quote for code, quote in self._quotes.items() if code in codes}
             self._due = {code: due for code, due in self._due.items() if code in codes}
+            self._quote_gaps.intersection_update(codes)
             self._prices = {seat: prices for seat, prices in self._prices.items() if seat in seats}
             self._price_retries = {seat: retry for seat, retry in self._price_retries.items() if seat in seats}
             if not codes:
@@ -356,20 +362,37 @@ class HistoryQuotes:
                 self._due[code] = self._monotonic() + self.settings.interval_seconds
         if not due_codes:
             return
-        quotes = self._source(due_codes, now, now + timedelta(seconds=self.settings.timeout_seconds), self._stop)
+        try:
+            quotes = self._source(due_codes, now, now + timedelta(seconds=self.settings.timeout_seconds), self._stop)
+        except (OSError, RuntimeError, ValueError):
+            with self._lock:
+                self._quote_gaps.update(due_codes)
+            raise
         completed = self._now().astimezone(SHANGHAI)
+        completed_window = self._quote_window(completed)
+        requested = set(due_codes)
         with self._lock:
             self._expire()
-            if {month for watch in self._watches.values() for month in watch.months} != months:
+            watched_months = {month for watch in self._watches.values() for month in watch.months}
+            self._quote_gaps.update(requested)
+            if watched_months != months:
+                # The discarded request still consumes the refresh interval for retained seats.
+                self._quote_gaps.intersection_update(
+                    code for month, (_, seats) in self._month_seats.items() if month in watched_months for _, code in seats
+                )
                 return
-            self._error = "partial" if len(quotes) < len(due_codes) else ""
+            self._error = ""
             for quote in quotes:
                 previous = self._quotes.get(quote.code)
-                if (quote.code in codes and quote.price is not None and math.isfinite(quote.price) and quote.price > 0
+                if (quote.code in requested and quote.price is not None and not isinstance(quote.price, bool)
+                        and math.isfinite(quote.price) and quote.price > 0
                         and quote.source_time.utcoffset() is not None and quote.source_time <= completed
                         and quote.source_time.astimezone(SHANGHAI).date() == window.market_day
                         and (previous is None or quote.source_time >= previous.source_time)):
                     self._quotes[quote.code] = quote
+                    # A retained price can be displayed without satisfying this refresh.
+                    if completed_window is not None and self._valid(quote, completed, completed_window):
+                        self._quote_gaps.discard(quote.code)
 
     def _scan_month(self, month: HistoryQuoteMonth, deadline: float) -> frozenset[tuple[date, str]] | None:
         scan = self._month_scans.get(month)

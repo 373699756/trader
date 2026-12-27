@@ -1,7 +1,7 @@
 """Risk download terminal and JSON distinguish stage work from published stocks."""
 
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from io import StringIO
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -14,22 +14,18 @@ from trader.download.application.company_round_progress import (
 )
 from trader.download.application.sync_data import SyncResult, SyncTaskResult
 from trader.download.application.progress_message import ProgressField, ProgressMessage, ProgressTask
-from trader.download.domain.company_evidence import (
-    CompanyDateProgress,
-    CompanyPublicationProgress,
-    CompanyStockProgress,
-    DisclosurePartition,
-    DisclosureQuery,
-    DisclosureSecurity,
-    EvidenceSyncProgress,
-    StructuredCompanyQuery,
-)
-from trader.download.entrypoints.company_evidence_progress import CompanyEvidenceProgress, CompanyRoundProgress, ReportCompanyStock
+from trader.download.application.prepare_reference import ReferenceCalendarProgress
+from trader.download.domain.company_evidence import DisclosurePartition, StructuredCompanyQuery
+from trader.download.domain.history_sync import HistoryStCheckProgress, HistoryStEligibilitySummary
+from trader.download.entrypoints.company_evidence_progress import CompanyRoundProgress
+from trader.download.entrypoints.reference_preparation_progress import ReferencePreparationProgress
+from trader.download.infra.terminal_progress import TerminalDownloadProgress
 from trader.download.entrypoints.sync_progress import SyncProgress
 from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.entrypoints.cli import Main
 from trader.download.domain.company_sync import (
     CompanyDisclosureDownloadProgress, CompanyDownloadOperation, CompanyStructuredDownloadProgress, CompanySyncFamily, CompanySyncFamilyResult, CompanySyncStepResult,
+    CompanySourceCancelled,
 )
 from trader.download.domain.company_source_records import CompanyFinancialBatchCoverage, CompanyFinancialMarketPrefix
 from tests.helpers.download.company_round import CompanySyncFamilyFixture, CompanySyncRoundFixture
@@ -100,6 +96,94 @@ def test_capacity_scan_timeout_keeps_the_round_and_reports_unknown_usage():
     fields = [field.text for message in messages for field in message.fields]
     assert fields.count("原件容量未核对") == 2
     assert not any("原件占用" in text or "本次占用变化" in text for text in fields)
+
+
+def test_company_round_handoff_isolates_scope_but_counts_requests_across_the_command():
+    messages = []
+    clock = [0.0]
+    shared = SyncProgress(messages.append, lambda: clock[0])
+    progress = CompanyRoundProgress(shared, lambda: clock[0])
+    first = CompanySyncRoundFixture(_ROUND_AT, ("600001", "600002")).scope
+    second = CompanySyncRoundFixture(_ROUND_AT + timedelta(days=1), families=(), budget_exhausted=True)
+    coverage = CompanyFormalCoverage(
+        stocks=2, financial_complete=0, latest_profit_values=0, pledge_with_value=0, pledge_without_event=0,
+        unlock_with_event=0, unlock_without_event=0, announcement_complete=0, announcement_partial=0,
+        verified_risk_stocks=0, other_field_counts=(), reduction_field_counts=(),
+        financial_fields=(("basic_eps", 0), ("book_value_per_share", 0), ("revenue_growth_pct", 0),
+            ("net_profit_growth_pct", 0), ("core_profit_growth_pct", 0), ("roe_pct", 0),
+            ("parent_net_profit", 0), ("core_net_profit", 0)),
+    )
+    formal = CompanyFieldOutcomeCounts("e" * 64, 0, 0, 0, 0, 0, 0, coverage)
+    batch = CompanyFinancialBatchCoverage(2, 3, 3, 6, 6, 2, 2, 2, (), 2, 0, 0, 0)
+    pledge = CompanyStructuredDownloadProgress(CompanySyncFamily.PLEDGE, 5, 5, 10, 10)
+    progress.configure_snapshots(
+        stopped=lambda: False,
+        read_fields=lambda scope: formal if scope == first else None,
+        read_financial=lambda scope: batch if scope == first else None,
+        read_ratio=lambda key, kind: pledge if key == first.identity and kind == "pledge" else None,
+        read_pending=lambda scope: 12 if scope == first else 0,
+        read_capacity=lambda _: None,
+    )
+    progress.start(1)
+    progress.observe_requests(CompanyRequestProgress("c" * 64, 50, 10, 0))
+    progress.begin_scope(first)
+    progress.observe_requests(CompanyRequestProgress("c" * 64, 50, 13, 0))
+    assert any("22/22" in field.text for message in messages for field in message.fields)
+    messages.clear()
+    progress.observe_requests(CompanyRequestProgress(second.round_id, 10, 0, 0))
+    clock[0] += 6
+    shared.heartbeat()
+    assert messages == []
+    progress.begin_scope(second.scope)
+    progress.observe_requests(CompanyRequestProgress(second.round_id, 10, 2, 1))
+    progress.observe_requests(CompanyRequestProgress(second.round_id, 10, 2, 0))
+    clock[0] += 6
+    shared.heartbeat()
+    assert any(field.text == "本轮开始时已登记待分析0篇" for field in messages[-1].fields)
+    assert all("待分析12篇" not in field.text for field in messages[-1].fields)
+    progress.finish(second)
+    text = " ".join(field.text for message in messages for field in message.fields)
+    assert "本次新增5次" in text and "轮次累计2/10次" in text and "未确认0次" in text
+    assert "东财质押 总页数待确认" in text and "东财财务 总页数待确认" in text
+    assert "财报字段统计未核对" in text and "已登记待分析0篇" in text
+    assert text.count("正式字段缺失比例未核对") == 2
+    assert "固定总体2股" not in text and "5/5" not in text and "22/22" not in text
+    assert not any(message.rows for message in messages if message.task.key in {"coverage", "sources"})
+
+
+@pytest.mark.parametrize(("error", "category"), (
+    ("company_publication_identity_mismatch", "company_publication_identity_mismatch"),
+    ("company_field_rules_unreproved", "company_field_rules_unreproved"),
+    ("private endpoint: /fake/documents", "ValueError"),
+    ("company_private_payload", "ValueError"),
+    (InterruptedError("interrupted"), None),
+    (CompanySourceCancelled("interrupted"), None),
+))
+def test_company_snapshot_reports_safe_failure_codes_and_propagates_interruptions(caplog, error, category):
+    messages = []
+    progress = CompanyRoundProgress(SyncProgress(messages.append, lambda: 0), lambda: 0)
+    result = CompanySyncRoundFixture(_ROUND_AT)
+
+    def read_fields(_scope):
+        if isinstance(error, OSError):
+            raise error
+        raise ValueError(error)
+
+    progress.configure_snapshots(
+        stopped=lambda: False, read_fields=read_fields, read_financial=lambda _: None,
+        read_ratio=lambda *_: None, read_pending=lambda _: 0, read_capacity=lambda _: None,
+    )
+    progress.observe_requests(CompanyRequestProgress(result.round_id, None, 0, 0))
+    if isinstance(error, OSError):
+        with pytest.raises(type(error), match="interrupted"):
+            progress.begin_scope(result.scope)
+        return
+    progress.begin_scope(result.scope)
+    assert f"category={category}" in caplog.text and result.round_id[:12] in caplog.text
+    assert "本轮开始" in caplog.text and "正式库" in caplog.text
+    text = " ".join(field.text for message in messages for field in message.fields)
+    assert "正式字段缺失比例未核对" in text
+    assert "private" not in caplog.text + text
 
 
 def test_company_round_start_has_heartbeat_and_finishes_with_owner():
@@ -501,7 +585,7 @@ def test_company_heartbeat_uses_starting_backlog_and_only_measured_field_time():
         clock[0] = 36
         progress.heartbeat()
     text = " | ".join(field.text for field in messages[-1].fields)
-    assert "本次开始时已登记待分析9篇" in text
+    assert "本轮开始时已登记待分析9篇" in text
     assert "本次字段核验累计用时00:00:10，最近确认第66步核验1股" in text
     assert reads == [result.scope]
     report.finish(result)
@@ -566,18 +650,6 @@ def test_company_finishes_with_measured_execution_and_pinned_field_counts():
     assert len(messages) == count
 
 
-def _messages(text: str) -> list[str]:
-    """Group one atomic company frame while preserving standalone diagnostics."""
-    lines = text.splitlines()
-    messages = []
-    index = 0
-    while index < len(lines):
-        size = 3 if "company·总览" in lines[index] else 1
-        messages.append("\n".join(lines[index:index + size]))
-        index += size
-    return messages
-
-
 @pytest.mark.parametrize(
     ("result", "expected"),
     (
@@ -595,163 +667,20 @@ def test_sync_failures_explain_recovery_and_end_with_a_readable_summary(monkeypa
     assert expected in captured.err
 
 
-def test_elapsed_hms_and_final_progress_are_printed_even_inside_throttle_window():
-    clock = [0.0]
-    stream = StringIO()
-    report = CompanyEvidenceProgress(stream, monotonic=lambda: clock[0])
-    clock[0] = 591.1
-    report(
-        EvidenceSyncProgress(
-            "risk_documents",
-            1,
-            146,
-            425,
-            40179,
-            0,
-            attempted_documents=2,
-            stock=CompanyStockProgress("600001", "示例"),
-        )
-    )
-    clock[0] += 0.1
-    report(EvidenceSyncProgress("risk_documents", 147, 0, 425, 40325, 0, status="complete", attempted_documents=147))
-    first, final = _messages(stream.getvalue())
-    assert "正文已入库1篇，可处理待补146篇" in first
-    assert "当前股票600001-示例" in first and "已分析0/0篇" in first
-    assert first.startswith("00:09:51 | company·总览") and "591.1秒" not in first
-    assert "正文已入库147篇，可处理待补0篇" in final and "阶段完成" in final
-
-
 def test_reference_progress_uses_the_shared_prefix_and_flushes_each_stage():
     stream = StringIO()
-    report = CompanyEvidenceProgress(stream, monotonic=lambda: 0)
-    report(EvidenceSyncProgress("st_eligibility", 1, 1, 0, 0, 0))
-    report(EvidenceSyncProgress("st_eligibility", 2, 0, 0, 0, 0))
-    report(EvidenceSyncProgress("calendar", 1, 0, 0, 0, 1, status="reused"))
+    report = ReferencePreparationProgress(SyncProgress(TerminalDownloadProgress(stream), lambda: 0))
+    report.report_st(HistoryStCheckProgress(2, 2, 2, HistoryStEligibilitySummary(1, 0, 1)))
+    report.report_calendar(ReferenceCalendarProgress("reused", ("新浪/Akshare",)))
     report.report_preparation(ProgressMessage((ProgressField("开始准备"),), task=ProgressTask("参考", "当前行业", "当前行业"), state="开始"))
     lines = stream.getvalue().splitlines()
-    assert len(lines) == 4
+    assert len(lines) == 3
     assert all(line.startswith("00:00:00 | 参考·") for line in lines)
-    assert "结果 完成" in lines[1] and "结果 本地复用" in lines[2]
-    assert "参考·当前行业" in lines[3] and "开始 | 开始准备" in " ".join(lines[3].split())
+    assert "总计 2股" in lines[0] and "结果 本地复用" in lines[1]
+    assert "参考·当前行业" in lines[2] and "开始 | 开始准备" in " ".join(lines[2].split())
 
 
-def test_unknown_total_and_cache_reuse_are_not_reported_as_partial_downloads():
-    stream = StringIO()
-    report = CompanyEvidenceProgress(stream, monotonic=lambda: 0)
-    report(EvidenceSyncProgress("financial", 0, None, 0, 0, 0))
-    report(EvidenceSyncProgress("financial", 0, 0, 0, 0, 1, status="reused"))
-    unknown, reused = _messages(stream.getvalue())
-    assert "财务已保存0/待发现页" in unknown
-    assert "本地复用原来源缓存" in reused and "100.00%" not in reused
-
-
-def test_batch_announcement_progress_uses_dates_and_fact_verification_uses_stocks():
-    clock = [0.0]
-    stream = StringIO()
-    report = CompanyEvidenceProgress(stream, monotonic=lambda: clock[0])
-    clock[0] = 2100
-    report(EvidenceSyncProgress("financial", 0, None, 0, 0, 0))
-    clock[0] = 2110
-    day = datetime(2026, 10, 24).date()
-    scope = DisclosurePartition(
-        "sse",
-        day,
-        day,
-        page=3,
-        expected_rows=93,
-        query=DisclosureQuery("shmb", (DisclosureSecurity("600001", "issuer"),)),
-    )
-    report(
-        EvidenceSyncProgress(
-            "announcements",
-            0,
-            36,
-            100,
-            1000,
-            124,
-            scope=scope,
-            stock=CompanyStockProgress(
-                "600001", "示例", processed=2, total=4401, announcements=12, analyzed=4, pending=8
-            ),
-            dates=CompanyDateProgress(day, day, 0),
-        )
-    )
-    output = _messages(stream.getvalue())[-1]
-    assert "全市场日期闭合0/1天" in output
-    assert "上交所 当前第3/4页" in output
-    assert "4401" not in output and "600001" not in output
-    assert "原始资料变更" not in output and "变更行" not in output
-    assert "已分析" not in output and "待分析" not in output and "事件待核验" not in output
-    assert "证券组" not in output and "分片" not in output
-    assert output.startswith("00:35:10 | company·总览") and "当前目录" in output
-    report(
-        EvidenceSyncProgress(
-            "facts",
-            2,
-            4399,
-            100,
-            1000,
-            124,
-            stock=CompanyStockProgress(
-                "600001", "示例", processed=2, total=4401, announcements=12, analyzed=4, pending=8
-            ),
-        )
-    )
-    published = _messages(stream.getvalue())[-1]
-    assert "本批核验2/4401股" in published
-    assert "600001-示例" in published and "核验未发布" in published
-    assert "| 已发布" not in published
-
-
-def test_document_progress_reports_each_new_failure_once_and_summarizes_at_end():
-    clock = [0.0]
-    stream = StringIO()
-    report = CompanyEvidenceProgress(stream, monotonic=lambda: clock[0])
-    unreadable = "risk_documents:disclosure_document_unreadable"
-    oversized = "risk_documents:disclosure_document_oversized"
-
-    report(EvidenceSyncProgress("risk_documents", 151, 1095, 1028, 23107, 2, unreadable))
-    clock[0] = 2.1
-    report(EvidenceSyncProgress("risk_documents", 153, 1093, 1028, 23109, 2, unreadable))
-    clock[0] = 4.2
-    report(EvidenceSyncProgress("risk_documents", 154, 1092, 1028, 23110, 2, f"{unreadable},{oversized}"))
-    clock[0] = 6.3
-    report(EvidenceSyncProgress("risk_documents", 156, 1090, 1028, 23112, 2, f"{unreadable},{oversized}"))
-    clock[0] = 6.4
-    report(
-        EvidenceSyncProgress(
-            "risk_documents", 156, 1090, 1028, 23112, 2, f"{unreadable},{oversized}", status="deferred"
-        )
-    )
-
-    first, second, third, fourth, final = _messages(stream.getvalue())
-    assert "原因 公告正文：PDF无法解析" in first
-    assert "正文已入库151篇，可处理待补1095篇" in second
-    assert "原因 公告正文：PDF超过扩展大小上限" in third and "PDF无法解析" not in third
-    assert "正文已入库156篇，可处理待补1090篇" in fourth and "原因" not in fourth
-    assert "待续传" in final
-
-
-def test_restart_displays_persistent_failures_separately_from_new_failures():
-    stream = StringIO()
-    report = CompanyEvidenceProgress(stream, monotonic=lambda: 0)
-    report(EvidenceSyncProgress("risk_documents", 0, 7, 0, 0, 0, unresolved_document_failures=7))
-    assert "未解决失败7篇" in stream.getvalue()
-
-
-def test_terminal_and_company_summary_show_pending_units_without_claiming_full_coverage(monkeypatch, capsys):
-    stream = StringIO()
-    report = CompanyEvidenceProgress(stream, monotonic=lambda: 0)
-    report(
-        EvidenceSyncProgress(
-            "complete", 4402, 26, 127, 2589, 2, "announcements:timeout", status="deferred", pending_documents=3
-        )
-    )
-    output = stream.getvalue()
-    assert "已发布 4402 股（含待核实） | 公告待补 26 个范围 | 可重试正文 3 篇" in output
-    assert "原始资料变更 2589 条（非每股发布行）" in output
-    assert "下次 sync company 从已提交断点续传" in output
-    assert "100.00%" not in output and "待续传" in output
+def test_company_summary_shows_pending_units_without_claiming_full_coverage(monkeypatch, capsys):
     result = CompanySyncRoundFixture(
         datetime(2026, 10, 18, tzinfo=ZoneInfo("Asia/Shanghai")),
         tuple(f"{code:06d}" for code in range(4402)),
@@ -777,18 +706,7 @@ def test_terminal_and_company_summary_show_pending_units_without_claiming_full_c
     ]
 
 
-def test_cancelled_terminal_and_summary_report_unknown_counts_without_claiming_zero_pending(monkeypatch, capsys):
-    stream = StringIO()
-    report = CompanyEvidenceProgress(stream, monotonic=lambda: 0)
-    report(EvidenceSyncProgress(
-        "complete", 1, None, 8, 3, 0, "task:cancelled", status="deferred",
-        pending_documents=None, deferred_documents=None, ocr_documents=None, unextractable_documents=None,
-    ))
-    output = stream.getvalue()
-    assert "已发布 1 股（含待核实）" in output
-    assert "公告待补数量未核对" in output and "可重试正文数量未核对" in output
-    assert "中断后未重新核对待处理数，不表示无剩余任务" in output
-    assert "可重试正文 0" not in output and "公告待补 0" not in output
+def test_cancelled_summary_reports_unknown_counts_without_claiming_zero_pending(monkeypatch, capsys):
     result = CompanySyncRoundFixture(
         datetime(2026, 10, 18, tzinfo=ZoneInfo("Asia/Shanghai")), ("600001", "600002"),
         families=(replace(CompanySyncFamilyFixture(
@@ -808,57 +726,3 @@ def test_cancelled_terminal_and_summary_report_unknown_counts_without_claiming_z
         "正式库：已有发布摘要，本轮发布仍待核对。",
         "请求账本：本轮总数未核对。",
     ]
-
-
-def test_last_stock_closes_verification_without_claiming_a_publication():
-    stream = StringIO()
-    report = CompanyEvidenceProgress(stream, monotonic=lambda: 0)
-    ReportCompanyStock(report, (("600001", "示例"),), CompanyStockProgress("600001", processed=1, total=1))
-    assert "正式提交" not in stream.getvalue()
-    ReportCompanyStock(report, (), CompanyPublicationProgress("started", ("600001",)))
-    ReportCompanyStock(report, (), CompanyPublicationProgress("committed", ("600001",), ("600001",)))
-    report(EvidenceSyncProgress("publish", 1, 0, 2, 3, 0, status="complete"))
-    facts, pending, stock_result, published, finished = _messages(stream.getvalue())
-    assert "来源本地" in facts and "600001-示例" in facts
-    assert "正式提交中，尚未发布" in pending
-    assert "已提交，部分覆盖" in stock_result and "正式提交回执 已确认" in stock_result
-    assert "本批提交1股" in published and "本批已提交" in published
-    assert "正式覆盖" in finished and "本轮提交1股" in finished
-
-
-def test_source_failure_and_unreadable_documents_have_separate_recovery_messages():
-    stream = StringIO()
-    report = CompanyEvidenceProgress(stream, monotonic=lambda: 0)
-    report(
-        EvidenceSyncProgress(
-            "risk_documents",
-            2,
-            5,
-            0,
-            0,
-            0,
-            failed_documents=1,
-            deferred_documents=2,
-            unextractable_documents=1,
-        )
-    )
-    report(
-        EvidenceSyncProgress(
-            "complete",
-            1,
-            2,
-            3,
-            4,
-            0,
-            "announcements:source_stopped,risk_documents:disclosure_document_no_text",
-            status="deferred",
-            pending_documents=5,
-            deferred_documents=2,
-        )
-    )
-    text = stream.getvalue()
-    normalized = " ".join(text.split())
-    assert "本轮失败 1 篇" in normalized and "冷却 2 篇" in normalized
-    assert "公告目录：来源暂缓（连续失败或限流）" in text
-    assert "公告正文：PDF未提取到文字" in text
-    assert "OCR仍失败的正文标记为不可提取/资料未知，同内容同策略不再重试" in text

@@ -4,10 +4,8 @@ from datetime import date
 from trader.training.application.tomorrow_training_input import (
     VerifyTomorrowTrainingInputPort,
 )
-from trader.training.domain.tomorrow_training_input import (
-    REQUIRED_DAILY_FIELDS,
-    FrozenDailyInputDescriptor,
-)
+from trader.download.infra.price_columns import PublishedTrainingFields
+from trader.training.domain.daily_training_input import FrozenDailyInputDescriptor
 
 
 @dataclass
@@ -27,7 +25,7 @@ def test_use_case_reads_only_descriptor_and_returns_hash_bound_compatibility() -
         source_cutoff=date(2026, 8, 31),
         requested_sessions=2000,
         primary_key=("code", "trade_date"),
-        fields=REQUIRED_DAILY_FIELDS,
+        fields=PublishedTrainingFields(),
         raw_qfq_layout="same_row",
         row_hash_algorithm="sha256",
         frozen=True,

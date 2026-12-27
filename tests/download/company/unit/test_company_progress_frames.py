@@ -1,6 +1,5 @@
 """Three-line company snapshots share one time and one terminal write boundary."""
 
-import re
 from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
 from io import StringIO
@@ -16,10 +15,6 @@ from trader.download.application.progress_message import (
     ProgressTask,
 )
 from trader.download.infra.progress_projection import WithProgressTime
-from trader.download.domain.company_evidence import (
-    EvidenceSyncProgress,
-)
-from trader.download.entrypoints.company_evidence_progress import CompanyEvidenceProgress
 from trader.download.infra.terminal_progress import RenderProgress, TerminalDownloadProgress
 
 
@@ -120,37 +115,6 @@ def test_two_concurrent_frames_do_not_interleave_writes_or_flushes() -> None:
     assert {"AAA" if "AAA" in chunk else "BBB" for chunk in chunks} == {"AAA", "BBB"}
     assert all(not ("AAA" in chunk and "BBB" in chunk) for chunk in chunks)
     assert stream.getvalue() == "".join(chunks)
-
-
-def test_company_snapshot_has_overview_scope_and_tasks_without_promoting_old_coverage() -> None:
-    messages: list[ProgressMessage] = []
-    report = CompanyEvidenceProgress(report=messages.append, monotonic=lambda: 0.0)
-    report(EvidenceSyncProgress("resume", 0, None, 0, 0, 0, population=4402,
-                                existing_published_codes=4402, sources=("local",)))
-    report(EvidenceSyncProgress("financial", 0, None, 0, 0, 0, sources=("eastmoney",)))
-    frame = messages[-1]
-    assert frame.task is not None and frame.task.label == "总览"
-    assert tuple(row.label for row in frame.rows) == ("范围", "任务")
-    text = _frame_text(frame)
-    assert "财务已保存0/待发现页" in text and "来源东财" in text
-    assert not frame.finished and frame.state != "完成"
-    assert "100.00%" not in text and "4402/4402" not in text.replace(" ", "")
-    assert re.search(r"本轮(?:已核验|已处理|已发布|完成|核验|发布)?\s*4402", text) is None
-
-
-
-
-@pytest.mark.parametrize("explicit_preparation", [False, True])
-def test_completed_restore_is_counted_before_the_next_financial_snapshot(explicit_preparation: bool) -> None:
-    messages: list[ProgressMessage] = []
-    report = CompanyEvidenceProgress(report=messages.append, monotonic=lambda: 0.0)
-    if explicit_preparation:
-        report(EvidenceSyncProgress("prepare", 1, 0, 0, 0, 0, status="complete", sources=("local",)))
-    report(EvidenceSyncProgress("resume", 0, None, 0, 0, 0,
-                                status="complete" if explicit_preparation else "running", sources=("local",)))
-    report(EvidenceSyncProgress("financial", 0, None, 0, 0, 0, sources=("eastmoney",)))
-    assert messages[-1].fields[0].text == "事项9项：完成1、进行1、待处理7、待续传0"
-    assert "财务已保存0/待发现页" in _frame_text(messages[-1])
 
 
 def test_row_only_change_refreshes_the_generic_heartbeat_fact_age() -> None:

@@ -14,13 +14,13 @@ from typing import Literal, cast
 from zoneinfo import ZoneInfo
 
 from trader.download.application.prepare_reference import (
+    ReferenceCalendarProgress,
     ReferenceCalendarSourceError,
     ReferenceDatabaseIncompatibleError,
     ReferenceStEvidenceChangedError,
 )
 from trader.download.domain.exchange_calendar import PREDICTION_CALENDAR_SESSIONS, FutureSessionCount, PreservesCalendar
 from trader.download.domain.security_master import ListedSecurity, ListingBoard
-from trader.download.domain.company_evidence import EvidenceSyncProgress
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.prepared_reference import PreparedReference, PreparedReferenceObservation
 from trader.download.infra.reference_schema import REFERENCE_SCHEMA
@@ -243,7 +243,7 @@ class SQLiteReferenceIndex:
         checked_on: date,
         *,
         fetch: Callable[[], tuple[date, ...]],
-        progress: Callable[[EvidenceSyncProgress], None] | None,
+        progress: Callable[[ReferenceCalendarProgress], None] | None,
         source: str | None = None,
     ) -> tuple[date, ...]:
         if source is not None and not source.strip():
@@ -258,19 +258,7 @@ class SQLiteReferenceIndex:
         reused = FutureSessionCount(cached, checked_on) >= PREDICTION_CALENDAR_SESSIONS
         sources = (source,) if source is not None else ()
         if progress is not None:
-            progress(
-                EvidenceSyncProgress(
-                    "calendar",
-                    int(reused),
-                    0 if reused else None,
-                    0,
-                    0,
-                    int(reused),
-                    failure,
-                    status="reused" if reused else "running",
-                    sources=sources,
-                )
-            )
+            progress(ReferenceCalendarProgress("reused" if reused else "running", sources, failure))
         if reused:
             return cached
         retained = ""
@@ -289,10 +277,7 @@ class SQLiteReferenceIndex:
                 retained = "calendar:coverage_reduced" if not dates or dates[-1] < cached[-1] else "calendar:conflict"
                 dates = cached
         if progress is not None:
-            progress(EvidenceSyncProgress(
-                "calendar", 1, 0, 0, 0, int(bool(retained)), retained,
-                status="reused" if retained else "complete", sources=sources,
-            ))
+            progress(ReferenceCalendarProgress("reused" if retained else "complete", sources, retained))
         return dates
 
 

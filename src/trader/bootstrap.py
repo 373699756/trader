@@ -24,7 +24,6 @@ from trader.download.application.download_history import DownloadHistoryUseCase
 from trader.download.application.history_ports import HistorySyncDependencies
 from trader.download.application.prepare_reference import IndustryVersionPort, PrepareReference, ReferencePreparationDependencies, ReferencePreparationSources
 from trader.download.domain.security_master import ListedSecurity
-from trader.download.application.progress_message import ProgressMessage
 from trader.download.entrypoints.sync_progress import SyncProgress
 from trader.download.application.read_published_history import ReadPublishedHistoryUseCase
 from trader.download.application.sync_data import SyncData, SyncResult, SyncTarget
@@ -36,6 +35,7 @@ from trader.download.domain.history_sync import HistorySyncConfiguration, Histor
 from trader.download.domain.prepared_reference import PreparedReference
 from trader.download.entrypoints import company_evidence_progress
 from trader.download.entrypoints.history_sync_progress import StderrHistorySyncProgress
+from trader.download.entrypoints.reference_preparation_progress import ReferencePreparationProgress
 from trader.download.infra import company_facts_reader
 from trader.download.infra.akshare_calendar import FetchAkshareCalendar
 from trader.download.infra.cninfo_industry import CninfoIndustryClient
@@ -218,7 +218,7 @@ def ExecuteSync(
     paths = settings.data_paths
     clock = ShanghaiClock(_utc_now)
     report = report or CreateSyncProgress()
-    progress = company_evidence_progress.CompanyEvidenceProgress(report=report, observe=report.register_observer)
+    progress = ReferencePreparationProgress(report)
     history_progress = StderrHistorySyncProgress(report=report)
     def sync_history(reference: PreparedReference) -> HistoryMaintenanceStatus:
         configuration = LoadHistorySyncConfiguration(settings.project_root, paths)
@@ -234,7 +234,6 @@ def ExecuteSync(
     return SyncData(
         prepare=AdaptSyncDatabaseFailures(lambda: report.run("参考", lambda: _prepare_reference(
             paths.reference, clock.now(), progress,
-            report=progress.report_preparation,
             cancel_requested=cancel_requested,
             refresh_industry=target != "company",
             shutdown_timeout_seconds=settings.pipeline.shutdown_timeout_seconds, sqlite_policy=sqlite_policy, disk_medium=settings.disk_medium,
@@ -270,15 +269,15 @@ def CreateCompanyEligibilityReader(path: Path, event_policy: company_events.Comp
 def _prepare_reference(
     reference_root: Path,
     observed_at: datetime,
-    progress: Callable[[company_evidence.EvidenceSyncProgress], None] | None,
+    progress: ReferencePreparationProgress | None,
     *,
-    report: Callable[[ProgressMessage], None] | None = None,
     cancel_requested: Callable[[], bool],
     shutdown_timeout_seconds: float, sqlite_policy: SQLiteIoPolicy, disk_medium: DiskMedium | None = None,
     refresh_industry: bool = True,
 ) -> PreparedReference:
     if cancel_requested():
         raise RuntimeError("reference_preparation_cancelled")
+    report = progress.report_preparation if progress is not None else None
     universe = LoadCurrentAShareUniverse(
         partial(FetchSseListings, get=HttpRequestScope(OpenExternalHttp).get), partial(FetchSzseListings, get=HttpRequestScope(OpenExternalHttp).get), 15.0, report=report, source_label="上交所/深交所",
     )
@@ -291,7 +290,7 @@ def _prepare_reference(
             sessions.borrow,
             workers,
             lambda: cancel_requested() or not workers.is_running(),
-            report=partial(company_evidence_progress.ReportStPreparation, progress),
+            report=progress.report_st if progress is not None else None,
             check_report_path=reference_root / "company_st_check.json",
         )
         calendar = partial(
@@ -321,7 +320,8 @@ def _prepare_reference(
                 )
         dependencies = ReferencePreparationDependencies(
             source.fetch,
-            partial(publication.calendar, observed_at.date(), fetch=calendar, progress=progress, source="新浪/Akshare"),
+            partial(publication.calendar, observed_at.date(), fetch=calendar,
+                    progress=progress.report_calendar if progress is not None else None, source="新浪/Akshare"),
             industries,
             partial(publication.publish, completion_clock=industry_clock),
             cancel_requested,

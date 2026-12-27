@@ -665,6 +665,10 @@ assert.match(state.tableRows([finalDaily], dailySnapshot), /\+2\.00%[\s\S]*-1\.0
   const guarded = { ...avoided, tier: "watch", action: "observe", action_reason: "downside_guard:trend_breakdown",
     scores: { local_score: 80, final_score: 99 } };
   assert.match(state.tableRows([guarded], snapshot), /关注[\s\S]*下行保护[\s\S]*仅供观察/);
+  const unknownGuard = { ...guarded, action_reason: "downside_guard:constructor",
+    downside: { ...guarded.downside, reasons: ["constructor"] } };
+  assert.match(state.tableRows([unknownGuard], snapshot), /下行保护条件触发/);
+  assert.strictEqual(state.drawer(unknownGuard, snapshot).split("下行保护条件触发").length, 3);
 }
 const dailyDetail = state.drawer(finalDaily, dailySnapshot);
 assert.match(dailyDetail, /冻结排名[\s\S]*T\+5 结算[\s\S]*最大收盘回撤[\s\S]*累计涨幅/);
@@ -1548,6 +1552,14 @@ assert.strictEqual(state.healthView({}, closeContext, "d25").issueCount, 0);
   assert.doesNotMatch(state.snapshotNotice(contextOnly).message, /降级|暂不可用/);
   assert.match(summarizeCompany([], closeContext, { snapshot: { ...contextOnly, strategy: "tomorrow" } }), /收盘补算不使用尾盘分时因子/);
   assert.doesNotMatch(state.drawer(stock, contextOnly), /数据降级|部分数据暂不可用/);
+  const partial = { ...contextOnly, read_reasons: ["history_quotes:partial"] };
+  assert.strictEqual(state.snapshotNotice(partial).level, "warning");
+  assert.match(state.snapshotNotice(partial).message, /当前读取状态.*历史榜单的最新报价暂不可用/);
+  assert.match(state.tableRows([{ ...stock, quote_status: "missing" }], partial), /行情加载中/);
+  const retained = { ...stock, quote_status: "retained", source_time: "2026-08-14T11:29:55+08:00", price: 11 };
+  assert.match(state.tableRows([retained], partial), /11\.00.*保留行情.*08-14 11:29/);
+  assert.match(state.drawer(retained, partial), /当前读取状态.*历史榜单的最新报价暂不可用/);
+  assert.strictEqual(state.snapshotNotice(contextOnly).level, "ok");
   const pending = { ...contextOnly, read_reasons: ["outcome_summary_pending", "settlement_pending"] };
   assert.match(state.snapshotNotice(pending).message, /当前读取状态.*正在读取结算汇总、正在读取结算/);
   assert.doesNotMatch(state.snapshotNotice(pending).message, /固化时降级/);
@@ -2074,6 +2086,30 @@ const patchPayload = state.replacementPayload(getPayload, {
   strategy: "tomorrow", trade_date: "2026-07-23", view: "live", phase: "current",
   coverage: {}, upserts: [patchItem], top_scores: [patchItem],
 }, [patchItem]);
+for (const [reason, label] of [
+  ["filter_observe_only", "数据或风险限制，仅供观察"],
+  ["observation_phase", "当前时段仅供观察"],
+]) {
+  const observed = { ...patchItem, tier: "watch", action: "observe", action_reason: reason };
+  const patch = state.replacementPayload(getPayload, { ...patchPayload, upserts: [observed] }, [observed]);
+  const current = sandbox.window.TraderDashboardTest.normalizeFreezePayload(
+    { ...getPayload, items: [{ ...getItem, action: "observe", action_reason: reason }] }, "tomorrow", "", "current",
+  );
+  for (const payload of [current, patch]) {
+    assert(state.tableRows(payload.items, payload).includes(label));
+    assert(state.drawer(payload.items[0], payload).includes(label));
+    assert(state.drawer(payload.items[0], { ...payload, historical: true }).includes(label));
+  }
+  const elements = summaryFixture();
+  const snapshots = stageSnapshots.map(stage => stage.stage === "action_publish"
+    ? { ...stage, reasons: [{ code: reason, count: 2 }] } : stage);
+  state.renderObservationStages(elements, snapshots, pipelineFixture, false, []);
+  assert(elements.observationStageList.innerHTML.includes(label));
+}
+for (const reason of ["unknown_action", "constructor"]) {
+  assert.strictEqual(sandbox.window.TraderRender.actionReason(reason), "推荐条件暂未满足");
+  assert.strictEqual(sandbox.window.TraderRender.pipelineReasonLabel(reason), "原因说明暂未提供");
+}
 for (const payload of [getPayload, patchPayload]) {
   const item = payload.items[0];
   const row = state.tableRows([item], payload);
@@ -3517,6 +3553,17 @@ async function verifyHistoryWatchRelease() {
   await tick("");
   await tick("");
   assert.deepStrictEqual(calls, ["PUT", "DELETE", "DELETE"], "retry a failed release, then stop");
+  calls.length = 0;
+  sandbox.fetch = async (_url, options) => {
+    calls.push(options.method);
+    return { ok: true };
+  };
+  for (const visibility of ["visible", "visible", "hidden", "hidden", "visible"]) {
+    sandbox.document.visibilityState = visibility;
+    await tick("2026-07-26");
+  }
+  await tick("");
+  assert.deepStrictEqual(calls, ["PUT", "PUT", "DELETE", "PUT", "DELETE"]);
 }
 
 async function verifyStatusRecovery() {

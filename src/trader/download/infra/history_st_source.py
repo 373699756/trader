@@ -99,7 +99,7 @@ class HistoryStNameSource:
         executor: WorkerExecutor,
         cancel_requested: Callable[[], bool],
         *,
-        report: Callable[[HistoryStCheckProgress], None],
+        report: Callable[[HistoryStCheckProgress], None] | None,
         check_report_path: Path | None = None,
         batch_size: int = 8,
         monotonic: Callable[[], float] = time.monotonic,
@@ -111,11 +111,15 @@ class HistoryStNameSource:
         self._session_factory = session_factory
         self._executor = executor
         self._cancel_requested = cancel_requested
-        self._report = report
+        self._observer = report
         self._check_report_path = check_report_path
         self._batch_size = batch_size
         self._monotonic, self._sleep = monotonic, sleeper
         self._observed: tuple[HistoryStEvidence, ...] = ()
+
+    def _report(self, observation: HistoryStCheckProgress) -> None:
+        if self._observer is not None:
+            self._observer(observation)
 
     def fetch(self, universe: tuple[ListedSecurity, ...], as_of: date) -> tuple[HistoryStEvidence, ...]:
         self._check_cancel()

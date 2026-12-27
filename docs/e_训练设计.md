@@ -22,6 +22,8 @@ Tomorrow、D25 的 V1/V2/V3/V5 各自校准。校准期须同时有命中和未�
 
 Tomorrow 的设置摘要只取本档实际使用的窗口、拟合和校准参数。V1 的 Logistic 使用 `l2_penalty`，V3 的 LambdaRank 使用 `lambdarank`。D25 的行业最小行数不影响 Tomorrow 的拟合参数摘要。历史价格投影实现变化时，八个组合都要按新身份核验。
 
+D25 四档的实现摘要覆盖日线供给描述与消费校验。V2、V3、V5 拟合和到期观察共用训练合同，实际拟合参数、计算线程和样本日期参与核对。独立内存诊断的默认上限 2,048 MiB 由[诊断工具](../scripts/training/resources/memory.py)维护，调整上限不影响模型复用。训练内存准入继续读取资源配置。
+
 D25 评分加载在同一发布锁内取得同代 `model.json` 和 `metadata.json`，核验模型实际内容、校准凭据和输入绑定。运行中的发布观察只读取有界元数据，按档位核对 Tomorrow 和 D25 各自的达标目标，保留已加载的预测器。D25 磁盘目标不符时报告 `d25_probability_target_mismatch`，与工件缺失区分。磁盘有新模型时提示重启采用。旧结构工件须重新训练，不补字段或改写历史冻结。
 
 启动维护可在同一次检查内共享 `InspectD25Publication` 读取的发布身份和训练输入绑定。`ReadD25Metadata` 不解码模型权重。服务评分加载和训练复用都要另行验读完整模型。
@@ -134,6 +136,8 @@ Tomorrow 和 D25 在正常训练入口持有历史输入锁，通过下载侧的
 | [当前行业](d_下载设计.md#db-industry) `data/metadata/industry.sqlite3` | 最新有效完整发布按本轮证券集投影为 `CurrentIndustrySnapshot` | 仅 D25 使用。具体分组及重新训练条件见[行业](#training-industry) |
 
 **年度价格实际选出 19 列。** 对照[读取 SQL](../src/trader/download/infra/history_prices.py#L209)与[逐行解码](../src/trader/download/infra/history_prices.py#L1312)。[HistoryTrainingRow、HistoryTrainingPoint](../src/trader/download/domain/history_revision.py#L95) 是程序对象。行业在读取时另行关联。
+
+[下载读端](../src/trader/download/infra/price_columns.py)按价格列说明日线字段及单位。两列供应商交易状态用于核验，行状态 `status` 投影为 `cell_status`，对外描述共 17 项。[训练读端](../src/trader/training/domain/daily_training_input.py)独立核对供给声明，必需列缺失或单位不符时停止，额外无关列不影响准入。复用时只校验声明与发布身份，不逐库扫描物理列。D25 构样与复用不依赖 Tomorrow 的特征列表。Tomorrow 的采样、交易日和标签边界直接按[实际采样代码](../src/trader/training/infra/tomorrow/training.py)复验。
 
 | `daily_price_revision` 列 | 读入后的名字及使用位置 |
 | --- | --- |

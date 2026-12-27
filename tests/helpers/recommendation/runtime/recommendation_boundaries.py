@@ -163,7 +163,7 @@ class RecordingRiskControl:
     def assess(self, features: FeatureSnapshot, strategy: Strategy) -> DownsideAssessment:
         del features, strategy
         self.calls += 1
-        return DownsideAssessment("pass", (), 1.0, 0.0, -1.0, "fixture")
+        return DownsideAssessment("observe", ("trend_breakdown",), 1.0, 0.0, -1.0, "fixture")
 
 
 class RecordingRankingSelection(RankingSelectionPort):

@@ -20,7 +20,9 @@ from trader.download.application.prepare_reference import (
     ReferencePreparationSources,
 )
 from trader.download.application.progress_message import ProgressLevel, ProgressMessage
-from trader.download.entrypoints.company_evidence_progress import CompanyEvidenceProgress
+from trader.download.entrypoints.reference_preparation_progress import ReferencePreparationProgress
+from trader.download.entrypoints.sync_progress import SyncProgress
+from trader.download.infra.terminal_progress import TerminalDownloadProgress
 from trader.download.infra.akshare_calendar import AkshareCalendarTimeoutError, FetchAkshareCalendar
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 
@@ -84,8 +86,8 @@ def test_failed_or_conflicting_refresh_keeps_known_dates_and_reports_attempt(
             raise AkshareCalendarTimeoutError(30)
         return candidate
 
-    progress = CompanyEvidenceProgress(stream, monotonic=lambda: 0)
-    assert index.calendar(_NOW.date(), fetch=fetch, progress=progress) == _SHORT
+    progress = ReferencePreparationProgress(SyncProgress(TerminalDownloadProgress(stream), lambda: 0))
+    assert index.calendar(_NOW.date(), fetch=fetch, progress=progress.report_calendar) == _SHORT
     assert index.read() == prior
     output = stream.getvalue()
     assert reason in output and "保留同日已发布日历" in output and "无需请求" not in output
@@ -127,8 +129,8 @@ def test_sdk_failure_without_usable_package_requires_valid_same_day_cache_and_re
     prior = PreparedFixture(_NOW, open_dates=_SHORT)
     index.publish(prior, prior.st_evidence)
     stream = StringIO()
-    progress = CompanyEvidenceProgress(stream, monotonic=lambda: 0)
-    assert index.calendar(_NOW.date(), fetch=fetch, progress=progress) == _SHORT
+    progress = ReferencePreparationProgress(SyncProgress(TerminalDownloadProgress(stream), lambda: 0))
+    assert index.calendar(_NOW.date(), fetch=fetch, progress=progress.report_calendar) == _SHORT
     assert "刷新来源不可用" in stream.getvalue()
 
 

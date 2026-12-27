@@ -1,3 +1,4 @@
+import json
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from threading import Event
@@ -17,6 +18,7 @@ from trader.recommendation.domain.market.price_basis import HistoryPriceAnchor
 from trader.recommendation.domain.market.quote_freshness import DEFAULT_QUOTE_SESSION_TIMES
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.infra.settings.history_quotes import LoadHistoryQuoteSettings
 from trader.web import CreateApp
 from tests.helpers.recommendation.publication.freeze_queries import NOW, FreezeQueryRecords, BuildHistoryFreeze
 
@@ -261,6 +263,29 @@ def test_months_deduplicate_profiles_and_enforce_cadence_and_expiration():
     assert not owner.cached_quotes(("600000",))
 
 
+def test_history_lease_matches_desktop_renewal_and_expires_each_viewer_independently(tmp_path):
+    path = tmp_path / "history_quotes.json"
+    config = {"interval_seconds": 60, "max_age_seconds": 120, "timeout_seconds": 10, "lease_seconds": 15,
+              "maximum_viewers": 32}
+    path.write_text(json.dumps(config), encoding="utf-8")
+    with pytest.raises(ValueError, match="lease_seconds must be 120"):
+        LoadHistoryQuoteSettings(path)
+    path.write_text(json.dumps({**config, "lease_seconds": 120}), encoding="utf-8")
+    settings = LoadHistoryQuoteSettings(path)
+    tick = 0
+    owner = _owner(lambda *_: (_quote(),), monotonic=lambda: tick)
+    assert settings == owner.settings
+    month = (HistoryQuoteMonth(NOW.year, NOW.month),)
+    owner.watch("background", month)
+    for tick in range(0, 151, 30):
+        owner.watch("foreground", month)
+        owner.refresh()
+        assert owner.diagnostic() == ("", 2 if tick < 120 else 1, 1)
+    owner.release("foreground")
+    owner.refresh()
+    assert owner.diagnostic() == ("", 0, 0)
+
+
 def test_failed_month_retries_in_place_without_blocking_other_viewers_or_losing_completed_seats():
     tick = [0.0]
     july_day = NOW.date().replace(month=7, day=31)
@@ -339,6 +364,7 @@ def test_replaced_month_and_released_demand_cannot_publish_old_response():
     owner.watch("a", (HistoryQuoteMonth(NOW.year, NOW.month),))
     owner.refresh()
     assert owner.cached_quotes(("600000",)) == {}
+    assert owner.diagnostic() == ("", 0, 0)
 
 
 def test_close_reuses_valid_quote_without_redundant_requests():
@@ -379,11 +405,13 @@ def test_fixed_session_retries_until_the_actual_snapshot_arrives(hour, minute):
     owner.refresh()
     stale = owner.cached_quotes(("600000",))["600000"]
     assert stale == before and owner.quote_status(stale, anchor + timedelta(seconds=30)) == "retained"
+    assert owner.diagnostic() == ("partial", 1, 1)
     owner.watch("a", (month,))
     tick[0] = 120
     owner.refresh()
     snapshot = owner.cached_quotes(("600000",))["600000"]
     assert snapshot.source_time == anchor
+    assert owner.diagnostic() == ("", 1, 1)
     assert owner.quote_status(snapshot, anchor + timedelta(minutes=45)) == "live"
     assert owner.quote_status(before, anchor + timedelta(minutes=45)) == "retained"
 
@@ -424,6 +452,7 @@ def test_failed_refresh_retains_quote_and_older_response_does_not_replace_it():
     tick[0] = 60
     owner.refresh()
     assert owner.cached_quotes(("600000",))["600000"].source_time == NOW
+    assert owner.diagnostic() == ("partial", 1, 1)
     response.clear()
     tick[0] = 90
     owner.watch("a", (HistoryQuoteMonth(NOW.year, NOW.month),))
@@ -431,6 +460,10 @@ def test_failed_refresh_retains_quote_and_older_response_does_not_replace_it():
     with pytest.raises(RuntimeError, match="fixture supplier failure"):
         owner.refresh()
     assert owner.cached_quotes(("600000",))["600000"].price == 11
+    response.append(_quote())
+    tick[0] = 181
+    owner.refresh()
+    assert owner.diagnostic() == ("", 1, 1)
 
 
 def test_nontrading_day_accepts_previous_session_close_and_worker_stops():
@@ -446,15 +479,7 @@ def test_nontrading_day_accepts_previous_session_close_and_worker_stops():
     assert owner.stop().completed
 
 
-def test_http_watch_returns_before_background_source_and_get_never_fetches():
-    called = Event()
-
-    def source(codes, now, deadline, cancelled):
-        called.set()
-        return (_quote(NOW + timedelta(seconds=30)),)
-
-    owner = _owner(source, clock=lambda: NOW + timedelta(minutes=1))
-
+def _history_client(owner):
     class Clock:
         def now(self):
             return NOW + timedelta(minutes=1)
@@ -463,7 +488,110 @@ def test_http_watch_returns_before_background_source_and_get_never_fetches():
     query = UnifiedFreezeQueries(UnifiedFreezeIndex(), UnifiedFreezeDraftIndex(), FreezeQueryRecords(record), Clock())
     query.bind_history_quotes(owner)
     lane = UnifiedWebServices(query, UnifiedFreezeEventStream(), lambda: {})
-    client = CreateApp(services=ProfiledWebServices({"v2": lane}, "v2", history_quotes=owner)).test_client()
+    return CreateApp(services=ProfiledWebServices({"v2": lane}, "v2", history_quotes=owner)).test_client()
+
+
+def test_history_watch_and_get_report_only_accepted_quote_coverage_until_recovery():
+    tick = 0
+    live = _quote(NOW + timedelta(seconds=30))
+    rows = ()
+    owner = _owner(lambda *_: rows, clock=lambda: NOW + timedelta(minutes=1), monotonic=lambda: tick)
+    client = _history_client(owner)
+    watch = "/api/freezes/history/watches/tab1"
+    months = {"months": [{"year": NOW.year, "month": NOW.month}]}
+    url = f"/api/freezes/tomorrow/history?profile=v2&date={NOW.date()}"
+    assert client.put(watch, json=months).status_code == 202
+    initial = client.get(url)
+    etag = initial.headers["ETag"]
+    for rows, error, status, changed in (
+        ((), "partial", "missing", True),
+        ((_quote(NOW - timedelta(days=1)),), "partial", "missing", False),
+        ((_quote(NOW + timedelta(seconds=61)),), "partial", "missing", False),
+        ((replace(live, price=float("nan")),), "partial", "missing", False),
+        ((replace(live, price=True),), "partial", "missing", False),
+        ((replace(live, code="600001"),), "partial", "missing", False),
+        ((live,), "", "live", True),
+        ((), "partial", "live", True),
+        ((live,), "", "live", True),
+    ):
+        owner.refresh()
+        diagnostic = client.put(watch, json=months)
+        assert diagnostic.status_code == 202
+        assert diagnostic.json["error"] == error
+        assert diagnostic.json["quotes"] == int(status == "live")
+        current = client.get(url, headers={"If-None-Match": etag})
+        if not changed:
+            assert current.status_code == 304
+            current = client.get(url)
+            assert current.headers["ETag"] == etag
+        else:
+            assert current.headers["ETag"] != etag
+        assert current.status_code == 200
+        etag = current.headers["ETag"]
+        payload = current.json
+        assert payload["read_reasons"] == (["history_quotes:partial"] if error else [])
+        assert payload["content_hash"] == initial.json["content_hash"]
+        assert payload["items"][0]["quote"]["status"] == status
+        tick += 60
+
+
+@pytest.mark.parametrize("first_batch", ("duplicate", "failed", "scope_changed"))
+def test_unrelated_quotes_cannot_cover_another_months_gap(first_batch):
+    tick = 0
+    today = NOW.date()
+    july = today.replace(month=7, day=31)
+    readers = []
+    for day, code in ((today, "600000"), (today, "600001"), (july, "600002")):
+        freeze = BuildHistoryFreeze(trade_date=day)
+        item = freeze.items[0]
+        seat = replace(item, code=code, quote=replace(item.quote, code=code))
+        closed = datetime.combine(day, NOW.timetz()).replace(hour=15)
+        readers.append(FreezeQueryRecords(CommittedFreezeRecord(replace(freeze, items=(seat,)), closed, "scheduled")))
+    requests = []
+
+    def source(codes, *_):
+        requests.append(codes)
+        if len(requests) == 1:
+            if first_batch == "failed":
+                raise OSError("supplier unavailable")
+            if first_batch == "scope_changed":
+                owner.watch("july", (HistoryQuoteMonth(july.year, july.month),))
+                return ()
+            return (_quote(), _quote())
+        if len(requests) == 2:
+            return (replace(_quote(), code="600002"), replace(_quote(), code="600001"))
+        return tuple(replace(_quote(), code=code) for code in codes)
+
+    owner = HistoryQuotes(tuple(readers), source, lambda: NOW, lambda: (today,),
+                          DEFAULT_QUOTE_SESSION_TIMES, monotonic=lambda: tick)
+    owner.watch("current", (HistoryQuoteMonth(today.year, today.month),))
+    if first_batch == "failed":
+        with pytest.raises(OSError, match="supplier unavailable"):
+            owner.refresh()
+    else:
+        owner.refresh()
+    accepted = 1 if first_batch == "duplicate" else 0
+    assert owner.diagnostic() == ("partial", 2 if first_batch == "scope_changed" else 1, accepted)
+    tick = 10
+    owner.watch("july", (HistoryQuoteMonth(july.year, july.month),))
+    owner.refresh()
+    assert owner.diagnostic() == ("partial", 2, accepted + 1)
+    assert not owner.cached_quotes(("600001",))
+    tick = 60
+    owner.refresh()
+    assert requests == [("600000", "600001"), ("600002",), ("600000", "600001")]
+    assert owner.diagnostic() == ("", 2, 3)
+
+
+def test_http_watch_returns_before_background_source_and_get_never_fetches():
+    called = Event()
+
+    def source(codes, now, deadline, cancelled):
+        called.set()
+        return (_quote(NOW + timedelta(seconds=30)),)
+
+    owner = _owner(source, clock=lambda: NOW + timedelta(minutes=1))
+    client = _history_client(owner)
     for year, month in ((2**31, 1), (2026, 2**31), (0, 1), (10000, 1), (2026, 0), (2026, 13)):
         invalid = client.put("/api/freezes/history/watches/tab1", json={"months": [{"year": year, "month": month}]})
         assert invalid.status_code == 400 and invalid.get_json()["error"]["code"] == "invalid_months"

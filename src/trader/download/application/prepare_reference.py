@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, datetime
-from typing import Protocol
+from typing import Literal, Protocol
 
 from trader.download.application.progress_message import ProgressField, ProgressLevel, ProgressMessage, ProgressTask, ProgressState
 from trader.download.domain.security_master import ListedSecurity
@@ -14,6 +14,15 @@ from trader.download.domain.prepared_reference import PreparedReference, SelectE
 
 class ReferenceCalendarSourceError(ValueError):
     """The source calendar cannot safely supply the requested observation."""
+
+
+@dataclass(frozen=True, slots=True)
+class ReferenceCalendarProgress:
+    """A calendar read or refresh, before the reference publication is committed."""
+
+    status: Literal["running", "complete", "reused"]
+    sources: tuple[str, ...]
+    failure: str = ""
 
 
 class ReferenceDatabaseIncompatibleError(ValueError):
@@ -194,6 +203,7 @@ def _report(
 __all__ = [
     "IndustryDatabaseIncompatibleError",
     "IndustryPublicationExpiredError",
+    "ReferenceCalendarProgress",
     "ReferenceCalendarSourceError",
     "IndustryVersionPort", "PrepareReference", "ReferenceDatabaseIncompatibleError", "ReferencePreparationDependencies",
     "ReferencePreparationSources", "ReferenceStEvidenceChangedError",

@@ -199,7 +199,7 @@ def test_real_scored_handoffs_measure_operations_and_match_selected_freeze(appli
     )
     assert all(
         item.score.local_score
-        == next(row.local_score for row in stages.fixed_selection.records if row.code == item.code)
+        == next(seat.evaluation.local_score for seat in stages.fixed_selection.records if seat.code == item.code)
         for item in stages.action_publish.records
     )
 

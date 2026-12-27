@@ -7,7 +7,7 @@ from datetime import date
 from typing import TypeAlias, cast
 
 from trader.download.domain.baostock_daily import BaoStockAdjustment, BaoStockCellStatus, BaoStockTradingStatus
-from trader.download.domain.published_history import PublishedHistoryCell, PublishedHistorySide
+from trader.download.domain.published_history import DailyInputField, PublishedHistoryCell, PublishedHistorySide
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate
 
 PriceValues: TypeAlias = tuple[str | float | int | None, ...]
@@ -46,6 +46,28 @@ def _price_sql(*, database_checks: bool) -> str:
 PRICE_SQL = _price_sql(database_checks=True)
 # PublishedHistoryCell validates writes; qfq identity hashes and PriceCellFromColumns validate reads.
 PRICE_WINDOW_SQL = _price_sql(database_checks=False)
+
+
+def PublishedTrainingFields() -> tuple[DailyInputField, ...]:
+    """Describe the raw and QFQ columns projected by the annual training reader."""
+    fields = [
+        DailyInputField("code", "security_code"),
+        DailyInputField("trade_date", "iso_date"),
+        DailyInputField("board", "board_id"),
+    ]
+    for column in PRICE_COLUMNS:
+        if column == "status":
+            fields.append(DailyInputField("cell_status", "history_cell_status"))
+        elif column == "qfq_reconstruction_anchor":
+            fields.append(DailyInputField(column, "iso_date"))
+        elif column == "raw_volume":
+            fields.append(DailyInputField(column, "shares"))
+        elif column in {"raw_amount", "qfq_amount"}:
+            fields.append(DailyInputField(column, "cny"))
+        elif column == "raw_preclose" or column.endswith(("_open", "_high", "_low", "_close")):
+            unit = "cny_per_share_qfq" if column.startswith("qfq_") else "cny_per_share"
+            fields.append(DailyInputField(column, unit))
+    return tuple(fields)
 
 
 def PriceColumnValues(cell: PublishedHistoryCell) -> PriceValues:
@@ -165,6 +187,7 @@ def _side(
 
 
 __all__ = [
+    "PublishedTrainingFields",
     "PRICE_COLUMNS",
     "PRICE_SQL",
     "PRICE_WINDOW_SQL",

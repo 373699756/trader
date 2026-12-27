@@ -11,7 +11,8 @@ from types import SimpleNamespace
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from trader.download.domain.baostock_daily import BAOSTOCK_RESEARCH_IDENTITY, BaoStockCalendar
 from trader.download.domain.history_revision import HistoryTrainingPoint, HistoryTrainingRow
-from trader.training.domain.tomorrow_training_input import REQUIRED_DAILY_FIELDS, FrozenDailyInputDescriptor
+from trader.download.infra.price_columns import PublishedTrainingFields
+from trader.training.domain.daily_training_input import FrozenDailyInputDescriptor
 from trader.training.infra.history.history_training_input import HistoryTrainingInputSnapshot
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -47,7 +48,7 @@ def BuildTrainingHistory(root: Path) -> SimpleNamespace:
         source_cutoff=dates[-1],
         requested_sessions=2000,
         primary_key=("code", "trade_date"),
-        fields=REQUIRED_DAILY_FIELDS,
+        fields=PublishedTrainingFields(),
         raw_qfq_layout="same_row",
         row_hash_algorithm="sha256",
         frozen=True,

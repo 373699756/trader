@@ -66,6 +66,38 @@ def _row(day: date, code: str, close: float, *, opening: float = 100, preclose: 
     )
 
 
+@pytest.mark.parametrize("next_session", ("traded", "suspended", "missing"))
+def test_samples_bind_friday_features_to_monday_even_if_tuesday_reverses(next_session):
+    days = (date(2026, 12, 11), date(2026, 12, 14), date(2026, 12, 15))
+    signal = _row(days[0], "600001", 100, opening=95)
+    monday = _row(days[1], signal.code, 105)
+    tuesday = _row(days[2], signal.code, 98, preclose=105)
+    if next_session == "suspended":
+        monday = replace(monday, cell_status="supplier_marked_suspended", point=None)
+    rows = (signal, tuesday) if next_session == "missing" else (signal, monday, tuesday)
+
+    samples = _collect_samples(rows, days, 2, lambda: None, _TARGET)
+
+    assert samples.features[0, 0] == pytest.approx(100 / 95 - 1)
+    assert samples.offsets == (0, 1, 2 if next_session == "traded" else 1)
+    if next_session == "traded":
+        assert samples.labels.tolist() == [1.0, 0.0]
+    elif next_session == "suspended":
+        assert samples.labels.tolist() == [0.0]
+    else:
+        assert np.isnan(samples.labels[0])
+        assert samples.pending_offsets == (0, 1, 1)
+
+
+def test_sample_scan_rejects_rows_past_the_permitted_calendar():
+    days = (date(2026, 12, 11), date(2026, 12, 14), date(2026, 12, 15))
+    rows = tuple(_row(day, "600001", 100) for day in days)
+    with pytest.raises(ValueError, match="tomorrow_history_stream_out_of_range"):
+        _collect_samples(rows, days[:2], 2, lambda: None, _TARGET)
+    with pytest.raises(ValueError, match="tomorrow_history_stream_out_of_order"):
+        _collect_samples(rows, days[::2], 2, lambda: None, _TARGET)
+
+
 def test_label_preserves_exact_hit_and_unknown_or_suspension() -> None:
     day = date(2024, 5, 7)
     following_day = day + timedelta(days=1)

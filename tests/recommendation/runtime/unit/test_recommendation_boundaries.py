@@ -52,7 +52,7 @@ from trader.recommendation.application.ports.runtime import FreezeUnavailableErr
 
 
 from trader.recommendation.domain.market.models import FeatureSnapshot
-from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
 
 
 from tests.helpers.recommendation.runtime.recommendation_boundaries import (
@@ -115,15 +115,24 @@ def test_selection_use_case_delegates_feature_assembly() -> None:
 def test_local_scoring_injects_risk_control(application_feature_factory) -> None:
     risk = RecordingRiskControl()
     policy = BuildRuntimePolicy()
-    scored = LocalScoringService(risk_control=risk).score(
-        _native_input(BuildRecommendationFeatures(application_feature_factory)),
-        policy,
-        sequence=1,
+    features = tuple(
+        replace(
+            row,
+            values={
+                key: 100.0 if value is not None and 60 <= value <= 80 else value
+                for key, value in row.values.items()
+            },
+        )
+        for row in BuildRecommendationFeatures(application_feature_factory)
     )
-
-    assert scored.local.items
+    native = _native_input(features)
+    baseline = LocalScoringService().score(native, policy, sequence=1)
+    assert sorted(item.local_score for item in baseline.local.items) == [78.44] * 2 + [79.72] * 4
+    assert all(item.action is RecommendationAction.EXECUTABLE for item in baseline.local.items)
+    scored = LocalScoringService(risk_control=risk).score(native, policy, sequence=1)
+    assert len(scored.review_candidates) == 6
+    assert all(candidate.context.in_protection_set for candidate in scored.review_candidates)
     assert risk.calls == len(scored.local.items)
-    assert all(item.setup_type == "fixture" for item in scored.local.items)
 
     code = scored.review_candidates[0].code
     candidate_review = replace(BuildDeepSeekReview(code, 100.0), completed_at=EVALUATED_AT + timedelta(seconds=5))
@@ -137,7 +146,15 @@ def test_local_scoring_injects_risk_control(application_feature_factory) -> None
     assert fused is not None
     assert fused.freeze is not None
     assert risk.calls == len(scored.local.items)
-    assert all(item.setup_type == "fixture" for item in fused.freeze.items)
+    for snapshot in (scored.local, fused.freeze):
+        assert [(item.code, item.rank, item.local_score) for item in snapshot.items] == [
+            (item.code, item.rank, item.local_score) for item in baseline.local.items
+        ]
+        for item in snapshot.items:
+            assert item.setup_type == "fixture"
+            assert item.downside is not None and item.downside.status == "observe"
+            assert item.action is RecommendationAction.OBSERVE
+            assert item.reason == "downside_guard:trend_breakdown"
 
 
 def test_local_scoring_injects_ranking_selection(application_feature_factory) -> None:

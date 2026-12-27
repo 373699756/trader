@@ -16,10 +16,9 @@ from scripts.core.paths import ExternalPath
 from scripts.training.output_paths import RequireIndependentOutput
 from trader.infra.serialization.canonical import ContentHash
 from trader.infra.settings.data_paths import DataPaths
-from trader.training.application.tomorrow_training import (
-    TOMORROW_TRAINING_COMPUTE_THREADS,
-    TOMORROW_TRAINING_PEAK_RSS_MIB,
-)
+from trader.training.application.tomorrow_training import TOMORROW_TRAINING_COMPUTE_THREADS
+
+_DEFAULT_MAX_RSS_MIB = 2_048
 
 
 def _configure_resources() -> None:
@@ -33,7 +32,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--train-root", type=Path, required=True)
     parser.add_argument("--sample-root", type=Path, required=True)
     parser.add_argument("--expected-history-snapshot-hash", required=True, type=_sha256)
-    parser.add_argument("--max-rss-mib", type=int, default=TOMORROW_TRAINING_PEAK_RSS_MIB)
+    parser.add_argument("--max-rss-mib", type=int, default=_DEFAULT_MAX_RSS_MIB)
     parser.add_argument("--output", type=Path, required=True, help="New evidence file outside all input and work directories")
     return parser
 

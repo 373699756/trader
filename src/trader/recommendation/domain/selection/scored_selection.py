@@ -369,7 +369,7 @@ def ScorePlannedLocalEvidence(request: ScoredSelectionRequest, plan: ScoredCandi
 
     _rank_local_candidates(scored_codes, evaluations)
     ordered_evaluations = tuple(evaluations[code] for code in sorted(evaluations))
-    scored = tuple(sorted((evaluations[code] for code in scored_codes), key=_local_order))
+    scored = tuple(sorted((evaluations[code] for code in scored_codes), key=_local_score_order))
     observations = tuple(item for item in scored if item.disposition is ScoredDisposition.OBSERVE_ONLY)
     return ScoredSelectionResult(
         evaluations=ordered_evaluations,
@@ -904,7 +904,7 @@ def ApplySelectionRisks(
         )
         scored_codes.append(original.code)
     _rank_local_candidates(scored_codes, evaluations)
-    scored = tuple(sorted((evaluations[code] for code in scored_codes), key=_local_order))
+    scored = tuple(sorted((evaluations[code] for code in scored_codes), key=_local_score_order))
     return replace(
         selection,
         evaluations=tuple(evaluations[code] for code in sorted(evaluations)),
@@ -952,12 +952,12 @@ def _rank_local_candidates(
         item = evaluations[code]
         by_board[item.features.quote.board].append(item)
     for items in by_board.values():
-        items.sort(key=_local_order)
+        items.sort(key=_local_score_order)
         for rank, item in enumerate(items, start=1):
             evaluations[item.code] = replace(item, board_rank=rank)
 
 
-def _local_order(item: ScoredStockEvaluation) -> tuple[float, str]:
+def _local_score_order(item: ScoredStockEvaluation) -> tuple[float, str]:
     return (-(item.local_score or 0.0), item.code)
 
 

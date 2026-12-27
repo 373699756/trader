@@ -1,12 +1,12 @@
 from dataclasses import replace
 from datetime import date
 
+from trader.download.infra.price_columns import PublishedTrainingFields
+from trader.training.domain.daily_training_input import FrozenDailyInputDescriptor
 from trader.training.domain.tomorrow_training_input import (
-    REQUIRED_DAILY_FIELDS,
     TOMORROW_TRAINING_ALPHA_NAMES,
     TOMORROW_TRAINING_ALPHA_UNITS,
     EvaluateTomorrowTrainingInput,
-    FrozenDailyInputDescriptor,
 )
 
 
@@ -17,7 +17,7 @@ def _descriptor() -> FrozenDailyInputDescriptor:
         source_cutoff=date(2026, 8, 31),
         requested_sessions=2000,
         primary_key=("code", "trade_date"),
-        fields=REQUIRED_DAILY_FIELDS,
+        fields=PublishedTrainingFields(),
         raw_qfq_layout="same_row",
         row_hash_algorithm="sha256",
         frozen=True,
@@ -48,7 +48,7 @@ def test_compatible_frozen_daily_input_binds_six_alpha_contract_and_parent_hash(
 def test_incompatible_input_reports_all_contract_failures_without_training() -> None:
     fields = tuple(
         replace(field, unit="percent") if field.name == "qfq_close" else field
-        for field in REQUIRED_DAILY_FIELDS
+        for field in _descriptor().fields
         if field.name != "qfq_amount"
     )
     descriptor = replace(
@@ -93,9 +93,9 @@ def test_incompatible_input_reports_all_contract_failures_without_training() -> 
 
 
 def test_extra_source_fields_do_not_break_the_consumer_contract() -> None:
+    original = _descriptor()
     descriptor = replace(
-        _descriptor(),
-        fields=(*REQUIRED_DAILY_FIELDS, replace(REQUIRED_DAILY_FIELDS[0], name="supplier_extension")),
+        original, fields=(*original.fields, replace(original.fields[0], name="supplier_extension")),
     )
 
     report = EvaluateTomorrowTrainingInput(

@@ -328,7 +328,8 @@ def test_sync_entrypoints_share_timing_and_keep_business_results(monkeypatch, tm
     log = SyncProgress(TerminalDownloadProgress(stream), lambda: clock[0], started_at=0)
     reference = PreparedFixture(now)
 
-    def prepare(*args, report, **kwargs):
+    def prepare(_root, _observed_at, progress, **kwargs):
+        report = progress.report_preparation
         report(ProgressMessage((), task=ProgressTask("参考", "test", "夹具准备"), state="开始"))
         clock[0] += 10
         report(ProgressMessage((), task=ProgressTask("参考", "test", "夹具准备"), state="完成", finished=True))

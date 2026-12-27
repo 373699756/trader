@@ -1,4 +1,4 @@
-"""Tomorrow V3 training-date access control."""
+"""Read limits for frozen research and production diagnostic windows."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from trader.training.domain.production_diagnostic_dates import ProductionDiagnos
 from trader.training.domain.training_dates import MAX_TRAINING_SESSIONS, TrainingDateSplit
 
 TOMORROW_TRAINING_COMPUTE_THREADS = 2
-TOMORROW_TRAINING_PEAK_RSS_MIB = 2_048
 
 
 @dataclass(frozen=True)
@@ -87,5 +86,4 @@ __all__ = [
     "ProductionTrainingWindow",
     "TomorrowTrainingWindow",
     "TOMORROW_TRAINING_COMPUTE_THREADS",
-    "TOMORROW_TRAINING_PEAK_RSS_MIB",
 ]

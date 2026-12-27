@@ -19,6 +19,18 @@ from trader.download.domain.baostock_daily import (
 from trader.download.domain.trading_price_range import ValidateTradingPriceRange
 
 
+@dataclass(frozen=True, order=True, slots=True)
+class DailyInputField:
+    """One field and its unit at the daily history read boundary."""
+
+    name: str
+    unit: str
+
+    def __post_init__(self) -> None:
+        if not self.name.isidentifier() or not self.unit or len(self.unit) > 64:
+            raise ValueError("daily_input_field_invalid")
+
+
 @dataclass(frozen=True, slots=True)
 class PublishedHistorySide:
     """Daily facts from an already verified partition, without derived hashes."""
@@ -185,6 +197,7 @@ def ValidatePublishedHistoryCodes(codes: frozenset[str] | None) -> None:
 
 
 __all__ = [
+    "DailyInputField",
     "PublishedHistoryCell",
     "PublishedHistoryManifest",
     "PublishedHistorySide",

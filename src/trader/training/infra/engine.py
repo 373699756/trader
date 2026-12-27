@@ -45,7 +45,7 @@ from trader.recommendation.domain.scoring.residualization import TRAINED_HEAD_EX
 from trader.training.application.resources import TrainingCpuAdmissionPort, TrainingExecutionObserverPort, TrainingMemoryAdmissionPort
 from trader.training.application.tomorrow_training import TOMORROW_TRAINING_COMPUTE_THREADS, ProductionTrainingWindow
 from trader.training.application.training_progress import TrainingProgress, TrainingProgressPort
-from trader.training.domain.tomorrow_training_input import FrozenDailyInputDescriptor
+from trader.training.domain.daily_training_input import FrozenDailyInputDescriptor
 from trader.training.domain.production_diagnostic_dates import (
     PRODUCTION_DIAGNOSTIC_CONTRACT,
     ProductionDiagnosticDatePlan,

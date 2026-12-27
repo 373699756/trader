@@ -24,7 +24,12 @@ _TOMORROW = (
     "recommendation/domain/market/tomorrow_probability.py", "training/domain/tomorrow_probability.py",
     "training/infra/tomorrow/dates.py",
 )
+_DAILY_INPUT = (
+    "download/domain/published_history.py", "download/infra/price_columns.py",
+    "training/domain/daily_training_input.py",
+)
 _D25 = (
+    *_DAILY_INPUT,
     "download/domain/current_industry.py", "training/domain/training_input_identity.py",
     "recommendation/domain/market/history_alignment.py", "training/infra/history/aligned_training_rows.py",
     "training/infra/history/history_training_input.py", "training/infra/d25/probability_model.py",
@@ -132,7 +137,7 @@ def TrainingImplementationIdentity() -> str:
         path for directory in ("training", "download/domain", "recommendation/domain")
         for path in (root / directory).rglob("*.py")
     ]
-    return _digest(root, (*files, *(root / name for name in _SHARED_INPUT)))
+    return _digest(root, (*files, *(root / name for name in (*_SHARED_INPUT, *_DAILY_INPUT))))
 
 
 __all__ = ["LaneTrainingImplementationIdentity", "PrepareLaneTrainingImplementation", "TrainingImplementationIdentity"]

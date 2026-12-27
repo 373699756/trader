@@ -10,6 +10,7 @@ import pytest
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader import bootstrap
+from trader.download.entrypoints.reference_preparation_progress import ReferencePreparationProgress
 from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.current_industry_publication import CurrentIndustryPublication
 from trader.download.application.sync_data import SyncTarget
@@ -51,19 +52,24 @@ def test_reference_uses_hdd_batch_and_preserves_population_and_publication(
     monkeypatch.setattr(bootstrap, "LoadCurrentAShareUniverse", lambda *_args, **_kwargs: reference.official_universe)
     monkeypatch.setattr("trader.infra.disk_probe._probe_device", automatic_profile)
     monkeypatch.setattr(bootstrap, "_utc_now", lambda: now)
-    monkeypatch.setattr(bootstrap.HistoryStNameSource, "fetch", lambda *_args: reference.st_evidence)
+    index = bootstrap.SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture())
+    index.merge_st(reference.st_evidence)
     monkeypatch.setattr(bootstrap, "FetchAkshareCalendar", lambda *_args, **_kwargs: reference.open_dates)
     monkeypatch.setattr(bootstrap, "OpenExternalHttp", lambda **kwargs: RequestsHttpTransport(**kwargs, execute_request=reject_request))
     monkeypatch.setattr(CurrentIndustryPublication, "fetch", industry)
 
+    messages = []
     result = bootstrap._prepare_reference(
-        tmp_path, now, None, cancel_requested=lambda: False, shutdown_timeout_seconds=5,
+        tmp_path, now, ReferencePreparationProgress(messages.append), cancel_requested=lambda: False, shutdown_timeout_seconds=5,
         sqlite_policy=SQLitePolicyFixture(), disk_medium=configured,
     )
 
     assert batches == [expected]
+    assert any(message.task.label == "新浪/Akshare交易日历" and message.finished for message in messages)
+    summaries = [message for message in messages if message.task.key == "ST资格" and message.finished]
+    assert len(summaries) == 1 and any("来源 本地缓存" in field.text for field in summaries[0].fields)
     assert result.eligible_universe == reference.eligible_universe
-    assert bootstrap.SQLiteReferenceIndex(tmp_path / "company_st.sqlite3", sqlite_policy=SQLitePolicyFixture()).read() == result
+    assert index.read() == result
 
 
 @pytest.mark.parametrize("target", ("all", "history", "company"))

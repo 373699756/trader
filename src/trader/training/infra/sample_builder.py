@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from bisect import bisect_left
 from collections import deque
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from functools import lru_cache
@@ -435,27 +435,6 @@ def _finalize_sample_day(
     return tuple(finalized)
 
 
-def AlignedSampleDates(
-    calendar: tuple[date, ...],
-    available_dates: Collection[date],
-    readable_dates: frozenset[date],
-) -> tuple[tuple[date, date, tuple[int, ...]], ...]:
-    """Expose the frozen T+1 alignment used by the unchanged Tomorrow head."""
-
-    available = set(available_dates)
-    result: list[tuple[date, date, tuple[int, ...]]] = []
-    for index, day in enumerate(calendar):
-        next_index = index + 1
-        indices = (index, index - 1, index - 3, index - 5, index - 20, index - 40, index - 60, next_index)
-        if next_index >= len(calendar) or any(value < 0 for value in indices):
-            continue
-        amount_indices = tuple(range(index - 19, index + 1))
-        required_dates = tuple(calendar[value] for value in (*indices, *amount_indices))
-        if set(required_dates).issubset(readable_dates) and set(required_dates).issubset(available):
-            result.append((day, calendar[next_index], indices[:-1]))
-    return tuple(result)
-
-
 def ResidualizeSampleDay(
     momenta: Sequence[Sequence[float]],
     boards: Sequence[str],
@@ -484,7 +463,6 @@ def _publish(progress: TrainingProgressPort | None, update: TrainingProgress) ->
 __all__ = [
     "TrainingHistorySourcePort",
     "TrainingSampleBuildRequest",
-    "AlignedSampleDates",
     "BuildTrainingSamples",
     "ResidualizeSampleDay",
 ]

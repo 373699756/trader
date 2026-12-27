@@ -21,7 +21,6 @@ from trader.training.domain.profile_training import (
 )
 from trader.training.domain.production_diagnostic_dates import ProductionDiagnosticDatePlan
 from trader.training.domain.sample_coverage import SampleCoverage
-from trader.training.domain.tomorrow_training_input import EvaluateTomorrowTrainingInput
 from trader.training.domain.training_date_coverage import TrainingDateBasis, TrainingDateCoverage, TrainingDateCoverageMatches
 
 from trader.training.application.error_diagnostics import CaptureTrainingError, TrainingErrorDiagnostic
@@ -167,13 +166,6 @@ def TrainProfile(
         plan = BuildProfileTrainingPlan(source)
     except ValueError as exc:
         return _blocked_run(source, str(exc))
-    failures = EvaluateTomorrowTrainingInput(
-        source.descriptor,
-        expected_manifest_hash=source.snapshot_hash,
-        expected_source_cutoff=source.source_cutoff,
-    ).failure_reasons
-    if failures:
-        return _blocked_run(source, failures[0], plan=plan)
     date_coverage = operations.date_upper_bounds(plan)
     admission = InspectProfileDateAdmission(plan, date_coverage, basis="metadata_upper_bound")
     if admission is not None:

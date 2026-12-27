@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from functools import cached_property
@@ -34,7 +34,7 @@ from trader.recommendation.domain.publication.models import (
     Strategy,
 )
 from trader.recommendation.domain.publication.score_ledger import ScoreLedger
-from trader.recommendation.domain.risk.downside import AssessDownside
+from trader.recommendation.domain.risk.downside import AssessDownside, DownsideAssessment
 from trader.recommendation.domain.risk.fusion import (
     DIMENSION_NAMES,
     ApplyStructuredReview,
@@ -73,6 +73,16 @@ class ScoredFreezePolicy:
 
 
 @dataclass(frozen=True)
+class FixedScoredSeat:
+    evaluation: ScoredStockEvaluation
+    downside: DownsideAssessment
+
+    @property
+    def code(self) -> str:
+        return self.evaluation.code
+
+
+@dataclass(frozen=True)
 class ScoredReviewCandidate:
     evaluation: ScoredStockEvaluation
     context: ReviewCandidateContext
@@ -89,6 +99,7 @@ class ScoredReviewCandidate:
 @dataclass(frozen=True)
 class ScoredFreezeEntry:
     features: FeatureSnapshot
+    downside: DownsideAssessment
     disposition: ScoredDisposition
     score: ScoreBreakdown
     action: RecommendationAction
@@ -116,13 +127,13 @@ class ScoredFreezeEntry:
 
 @dataclass(frozen=True)
 class ReviewedScoredEvaluation:
-    evaluation: ScoredStockEvaluation
+    seat: FixedScoredSeat
     review: DeepSeekReview | None
 
 
 @dataclass(frozen=True)
 class FusedScoredEvaluation:
-    evaluation: ScoredStockEvaluation
+    seat: FixedScoredSeat
     score: ScoreBreakdown
     deepseek_risk_facts: tuple[RiskFact, ...]
     review: DeepSeekReview | None
@@ -406,34 +417,34 @@ def _freeze_epoch_hash(
 
 
 def SelectScoredReviewCandidates(
-    fixed_seats: tuple[ScoredStockEvaluation, ...],
+    fixed_seats: tuple[FixedScoredSeat, ...],
     policy: ScoredFreezePolicy,
 ) -> tuple[ScoredReviewCandidate, ...]:
-    eligible = tuple(
-        item
-        for item in fixed_seats
-        if item.disposition is ScoredDisposition.PASS
-        and not item.execution_gate_reason
-        and item.local_score is not None
-        and not any(fact.veto for fact in item.local_risk_facts)
-    )
-    ordered = sorted(eligible, key=_local_order)
-    contexts = {item.code: _review_context(item, index + 1, policy) for index, item in enumerate(fixed_seats)}
-    reviewable = tuple(item for item in ordered if _primary_review_predicate(contexts[item.code]))
+    reviewable: list[ScoredReviewCandidate] = []
+    for rank, seat in enumerate(fixed_seats, start=1):
+        item = seat.evaluation
+        if (
+            item.disposition is not ScoredDisposition.PASS
+            or item.execution_gate_reason
+            or item.local_score is None
+            or any(fact.veto for fact in item.local_risk_facts)
+        ):
+            continue
+        context = _review_context(seat, rank, policy)
+        if _primary_review_predicate(context):
+            reviewable.append(ScoredReviewCandidate(item, context))
     prioritized = sorted(
         reviewable,
         key=lambda item: (
-            not contexts[item.code].has_new_high_risk,
-            not contexts[item.code].near_action_threshold,
-            not contexts[item.code].near_global_boundary,
-            not contexts[item.code].evidence_conflict,
-            contexts[item.code].local_rank,
+            not item.context.has_new_high_risk,
+            not item.context.near_action_threshold,
+            not item.context.near_global_boundary,
+            not item.context.evidence_conflict,
+            item.context.local_rank,
             item.code,
         ),
     )
-    return tuple(
-        ScoredReviewCandidate(item, contexts[item.code]) for item in prioritized[: policy.review_candidate_limit]
-    )
+    return tuple(prioritized[: policy.review_candidate_limit])
 
 
 def BuildScoredFreezeEpoch(
@@ -479,16 +490,16 @@ def BuildScoredFreezeEpoch(
 
 
 def ReviewScoredEvaluations(
-    evaluations: tuple[ScoredStockEvaluation, ...],
+    seats: tuple[FixedScoredSeat, ...],
     reviews: tuple[DeepSeekReview, ...],
     observed_at: datetime,
 ) -> tuple[ReviewedScoredEvaluation, ...]:
     result: list[ReviewedScoredEvaluation] = []
-    for evaluation in evaluations:
-        review = next((item for item in reviews if item.code == evaluation.code), None)
+    for seat in seats:
+        review = next((item for item in reviews if item.code == seat.code), None)
         if review is not None and review.completed_at > observed_at:
             review = replace(review, outcome=ReviewOutcome.LATE, error="review_completed_after_freeze")
-        result.append(ReviewedScoredEvaluation(evaluation, review))
+        result.append(ReviewedScoredEvaluation(seat, review))
     return tuple(result)
 
 
@@ -505,7 +516,7 @@ def _fuse_evaluation(
     policy: ScoredFreezePolicy,
     observed_at: datetime,
 ) -> FusedScoredEvaluation:
-    evaluation = reviewed.evaluation
+    evaluation = reviewed.seat.evaluation
     local_base = evaluation.local_base_score or 0.0
     local_components = evaluation.local_components
     review = reviewed.review
@@ -546,7 +557,7 @@ def _fuse_evaluation(
         if evaluation.ranking_score is not None
         else fused.score
     )
-    return FusedScoredEvaluation(evaluation, score, fused.deepseek_risk_facts, review, veto)
+    return FusedScoredEvaluation(reviewed.seat, score, fused.deepseek_risk_facts, review, veto)
 
 
 def ApplyScoredActions(
@@ -557,10 +568,11 @@ def ApplyScoredActions(
 
 
 def _action_entry(fused: FusedScoredEvaluation, policy: ScoredFreezePolicy) -> ScoredFreezeEntry:
-    evaluation = fused.evaluation
+    evaluation = fused.seat.evaluation
     review = fused.review
-    action, action_reason = _action_for(evaluation, fused.score, fused.veto, policy)
+    action, action_reason = _action_for(fused, policy)
     return ScoredFreezeEntry(
+        downside=fused.seat.downside,
         score_ledger=evaluation.score_ledger,
         ranking_probability=evaluation.ranking_probability,
         features=evaluation.features,
@@ -585,24 +597,19 @@ def _action_entry(fused: FusedScoredEvaluation, policy: ScoredFreezePolicy) -> S
 
 
 def _action_for(
-    evaluation: ScoredStockEvaluation,
-    score: ScoreBreakdown,
-    veto: bool,
+    fused: FusedScoredEvaluation,
     policy: ScoredFreezePolicy,
 ) -> tuple[RecommendationAction, str]:
-    unavailable_reason = _unavailable_reason(evaluation, score, veto, policy)
+    evaluation = fused.seat.evaluation
+    unavailable_reason = _unavailable_reason(evaluation, fused.score, fused.veto, policy)
     if unavailable_reason is not None:
         return RecommendationAction.UNAVAILABLE, unavailable_reason
     if evaluation.disposition is ScoredDisposition.OBSERVE_ONLY:
         return RecommendationAction.OBSERVE, "filter_observe_only"
     if not policy.executable_enabled:
         return RecommendationAction.OBSERVE, "observation_phase"
-    if score.local_score >= policy.executable_threshold:
-        downside = AssessDownside(
-            evaluation.features,
-            policy.strategy,
-            require_industry_breadth=False,
-        )
+    if fused.score.local_score >= policy.executable_threshold:
+        downside = fused.seat.downside
         if downside.status == "observe":
             return RecommendationAction.OBSERVE, f"downside_guard:{','.join(downside.reasons)}"
         if evaluation.shadow_only:
@@ -633,12 +640,14 @@ def _unavailable_reason(
 def SelectFixedScoredSeats(
     evaluations: tuple[ScoredStockEvaluation, ...],
     policy: ScoredFreezePolicy,
-) -> tuple[ScoredStockEvaluation, ...]:
-    """Fix six seats before optional review and action evaluation."""
+    *,
+    assess: Callable[[FeatureSnapshot, Strategy], DownsideAssessment] = AssessDownside,
+) -> tuple[FixedScoredSeat, ...]:
+    """Fix membership and order before assessing each seat once for local and reviewed actions."""
     selected: list[ScoredStockEvaluation] = []
     boards: Counter[Board] = Counter()
     maximum_per_board = math.ceil(6 * policy.maximum_board_fraction)
-    for item in sorted(evaluations, key=_local_order):
+    for item in sorted(evaluations, key=_fixed_seat_order):
         if item.local_score is None or item.execution_gate_reason or item.disposition is ScoredDisposition.REJECT:
             continue
         board = item.features.quote.board
@@ -648,21 +657,21 @@ def SelectFixedScoredSeats(
         boards[board] += 1
         if len(selected) == 6:
             break
-    return tuple(selected)
+    return tuple(FixedScoredSeat(item, assess(item.features, policy.strategy)) for item in selected)
 
 
 def _review_context(
-    item: ScoredStockEvaluation,
+    seat: FixedScoredSeat,
     rank: int,
     policy: ScoredFreezePolicy,
 ) -> ReviewCandidateContext:
+    item = seat.evaluation
     assert item.local_score is not None
-    downside = AssessDownside(item.features, policy.strategy, require_industry_breadth=False)
     return ReviewCandidateContext(
         local_score=item.local_score,
         local_rank=rank,
         action_threshold=policy.executable_threshold,
-        in_protection_set=downside.status == "observe",
+        in_protection_set=seat.downside.status == "observe",
         has_new_high_risk=any(
             fact.severity == "high" and fact.confidence >= 0.7
             for fact in (*item.local_risk_facts, *item.features.external_risk_facts)
@@ -736,7 +745,7 @@ def _validate_selection_ranks(entries: tuple[ScoredFreezeEntry, ...]) -> None:
             raise ValueError("selection rank must identify the fixed seat")
 
 
-def _local_order(item: ScoredStockEvaluation) -> tuple[float, str]:
+def _fixed_seat_order(item: ScoredStockEvaluation) -> tuple[float, str]:
     if item.ranking_probability is not None:
         return (-item.ranking_probability, item.code)
     score = item.ranking_score if item.ranking_score is not None else item.local_score or 0.0
@@ -774,6 +783,7 @@ def _freeze_entry_identity(item: ScoredFreezeEntry) -> dict[str, object]:
     }
     return {
         "feature_identity": feature_identity,
+        "downside": item.downside,
         **({"ranking_probability": item.ranking_probability} if item.ranking_probability is not None else {}),
         "disposition": item.disposition,
         "score": item.score,
@@ -822,6 +832,7 @@ def _require_text(value: str, name: str) -> None:
 
 __all__ = [
 
+    "FixedScoredSeat",
     "FreezeEpoch",
     "FreezeSelectionLimits",
     "ScoredFreezeEntry",

@@ -1,39 +1,52 @@
-"""Progress follows committed work without extending the download plan."""
+"""A command counts newly committed requests while each fixed round keeps its own budget."""
 
+from dataclasses import replace
 from datetime import timedelta
+from time import monotonic
 
 import pytest
 
-from tests.helpers.download.company.company_evidence import NOW
-from trader.download.domain.company_evidence import (
-    CompanyFinancial,
-    CompanyOperationProgress,
+from tests.helpers.download.company.sync_scope import SYNC_SCOPE
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from trader.download.domain.company_sync import (
+    CompanySourceBudgetError, CompanySyncFamily, CompanySyncPhasePlan, CompanySyncPhaseState,
+    CompanySyncRoundResult, CompanySyncStepResult,
 )
+from trader.download.entrypoints.company_evidence_progress import CompanyRoundProgress
+from trader.download.entrypoints.sync_progress import SyncProgress
+from trader.download.infra.company_sync_journal import SQLiteCompanySyncRoundJournal
+from trader.infra.http_contracts import HttpAttempt, HttpRequest
 
 
-def _financial(code, disclosed):
-    return CompanyFinancial(code, NOW.date() - timedelta(days=30), disclosed, 1, 2, 3, 4, 5, 6, 7, 8)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-@pytest.mark.parametrize("counts", ((None, 3, "pages"), (2, 1, "pages"), (True, 2, "pages"), (1, 2, None)))
-def test_operation_units_reject_partial_or_invalid_counts(counts):
-    with pytest.raises(ValueError, match="operation_units"):
-        CompanyOperationProgress(1, "ocr", "running", 0, completed_units=counts[0], total_units=counts[1], unit=counts[2])
-
-
-@pytest.mark.parametrize("codes", (("600001", "600001"), ("600002", "600001"), ("invalid",)))
-def test_operation_related_codes_require_ordered_unique_stock_codes(codes):
-    with pytest.raises(ValueError):
-        CompanyOperationProgress(1, "download", "completed", 0, related_codes=codes)
+def test_progress_adds_committed_calls_without_refilling_either_round(tmp_path):
+    messages = []
+    progress = CompanyRoundProgress(SyncProgress(messages.append, monotonic), monotonic)
+    journal = SQLiteCompanySyncRoundJournal(
+        tmp_path / "journal.sqlite3", sqlite_policy=SQLitePolicyFixture(), publication_identity=lambda: "",
+        observe_requests=progress.observe_requests,
+    )
+    journal.initialize()
+    family = CompanySyncFamily.ANNOUNCEMENTS
+    plans = (CompanySyncPhasePlan(family, "a" * 64),)
+    first = replace(SYNC_SCOPE, families=(family,))
+    second = replace(first, cutoff=first.cutoff + timedelta(days=1))
+    progress.start(len(first.codes))
+    for scope, limit in ((first, 3), (second, 2)):
+        round_id = journal.begin(scope, plans, max_source_calls=limit)
+        progress.begin_scope(scope)
+        journal.start(round_id, family, CompanySyncPhaseState("a" * 64, True))
+        for page in range(limit):
+            journal.authorize_request(HttpRequest("POST", f"https://example.test/page/{page}", 1))
+            journal.observe_attempt(HttpAttempt("example.test", "POST", 0.2, 1, 200, ""))
+        with pytest.raises(CompanySourceBudgetError):
+            journal.authorize_request(HttpRequest("POST", "https://example.test/extra", 1))
+        journal.finish(round_id, family, CompanySyncStepResult(True, False, pending_count=0))
+        assert journal.source_calls(round_id) == limit and journal.can_refresh(round_id)
+        if scope == first:
+            journal.finish_refresh(round_id)
+    current = journal.family(round_id, family)
+    assert current is not None and current.unknown_attempts == 0
+    progress.finish(CompanySyncRoundResult(round_id, second, (current,), False, False, ""))
+    ledger = next(message for message in messages if message.task.key == "requests")
+    text = " ".join(field.text for field in ledger.fields)
+    assert "本次新增5次" in text and "轮次累计2/2次" in text and "未确认0次" in text

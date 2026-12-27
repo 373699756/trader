@@ -99,7 +99,7 @@ def test_d25_training_memory_gate_applies_the_shared_two_thread_policy(monkeypat
 
     check_d25_training_memory._configure_resources()
 
-    assert check_d25_training_memory.TOMORROW_TRAINING_PEAK_RSS_MIB == 2_048
+    assert check_d25_training_memory._DEFAULT_MAX_RSS_MIB == 2_048
     assert {
         name: check_d25_training_memory.os.environ[name]
         for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS")

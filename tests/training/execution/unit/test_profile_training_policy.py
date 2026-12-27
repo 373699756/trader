@@ -21,7 +21,8 @@ from trader.training.application.profile_training import (
 )
 from trader.training.domain.profile_training import ProfileTrainingHead, ProfileTrainingSource, ProfileTrainingDateRequirements
 from trader.training.domain.sample_coverage import SampleCoverage
-from trader.training.domain.tomorrow_training_input import FrozenDailyInputDescriptor, REQUIRED_DAILY_FIELDS
+from trader.download.infra.price_columns import PublishedTrainingFields
+from trader.training.domain.daily_training_input import FrozenDailyInputDescriptor
 from trader.training.entrypoints.profile_training import ProjectProfileTrainingResult
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 
@@ -30,7 +31,7 @@ def _source():
     calendar = tuple(date(2018, 1, 1) + timedelta(days=index) for index in range(2000))
     descriptor = FrozenDailyInputDescriptor(
         "a" * 64, "baostock_daily_core", calendar[-1], 2000, ("code", "trade_date"),
-        REQUIRED_DAILY_FIELDS, "same_row", "sha256", True,
+        PublishedTrainingFields(), "same_row", "sha256", True,
     )
     return ProfileTrainingSource(
         "v3", "lambdarank", calendar, calendar[-1], "a" * 64, "complete_manifest", 2, 2, 61, 61, 10,
@@ -149,6 +150,23 @@ class _Training:
 
     def sample_peak_bytes(self):
         return 123
+
+
+def test_changed_daily_unit_blocks_both_d25_reuse_and_new_sample_generation():
+    training = _Training()
+    head, = TrainProfile(training).heads
+    previous = (PublishedTrainingHead(head, training.source.heads[0].training_contract_hash),)
+    assert InspectProfileReuse(training.source, previous) is not None
+    descriptor = training.source.descriptor
+    fields = tuple(replace(item, unit="lots") if item.name == "raw_volume" else item for item in descriptor.fields)
+    training.source = replace(training.source, descriptor=replace(descriptor, fields=fields))
+    training.calls.clear()
+
+    assert InspectProfileReuse(training.source, previous) is None
+    blocked = TrainProfile(training)
+    assert blocked.status == "blocked"
+    assert blocked.heads[0].failure_reasons == ("field_raw_volume_unit_invalid",)
+    assert not training.calls
 
 
 def test_application_owns_date_plans_and_event_model_publication_order():

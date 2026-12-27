@@ -5,9 +5,9 @@ from __future__ import annotations
 from datetime import date
 from typing import Protocol
 
+from trader.training.domain.daily_training_input import FrozenDailyInputDescriptor
 from trader.training.domain.tomorrow_training_input import (
     EvaluateTomorrowTrainingInput,
-    FrozenDailyInputDescriptor,
     TomorrowTrainingInputCompatibility,
 )
 

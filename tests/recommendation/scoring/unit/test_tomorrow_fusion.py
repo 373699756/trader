@@ -75,10 +75,13 @@ def test_review_candidates_exclude_pass_rows_outside_every_documented_predicate(
 def test_review_context_marks_only_actual_downside_protection_members() -> None:
     ordinary = _evaluation(0, local_score=78.0)
     protected = _evaluation(1, local_score=78.0, values={"trend_breakdown": 1.0})
+    observe_only = replace(_evaluation(2, local_score=80.0), disposition=ScoredDisposition.OBSERVE_ONLY)
 
-    selected = SelectScoredReviewCandidates(SelectFixedScoredSeats((ordinary, protected), _policy()), _policy())
+    seats = SelectFixedScoredSeats((protected, ordinary, observe_only), _policy())
+    selected = SelectScoredReviewCandidates(seats, _policy())
     contexts = {item.code: item.context for item in selected}
 
+    assert {code: context.local_rank for code, context in contexts.items()} == {ordinary.code: 2, protected.code: 3}
     assert contexts[ordinary.code].in_protection_set is False
     assert contexts[protected.code].in_protection_set is True
 
@@ -353,6 +356,10 @@ def test_freeze_epoch_hash_is_stable_and_rejects_review_outside_protection_set()
 
     assert first.content_hash == second.content_hash
     assert first.version == second.version
+
+    seat = first.entries[0]
+    changed_risk = replace(seat, downside=replace(seat.downside, atr20_pct=3.0))
+    assert replace(first, entries=(changed_risk, *first.entries[1:])).content_hash != first.content_hash
 
     changed = replace(
         evaluations[0],

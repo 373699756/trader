@@ -30,10 +30,8 @@ from trader.download.infra.history_snapshot_reader import (
     HistorySnapshotReader,
     HistorySnapshotReadError,
 )
-from trader.training.domain.tomorrow_training_input import (
-    REQUIRED_DAILY_FIELDS,
-    FrozenDailyInputDescriptor,
-)
+from trader.download.infra.price_columns import PublishedTrainingFields
+from trader.training.domain.daily_training_input import DailyFieldFailures, FrozenDailyInputDescriptor
 from trader.training.domain.training_input_identity import BuildTrainingInputHash
 from trader.training.domain.training_date_coverage import PossibleTrainingSignalDates, TrainingDateCoverage, TrainingDateRequirement
 from trader.recommendation.domain.publication.models import Strategy
@@ -163,12 +161,15 @@ class SQLiteHistoryTrainingInputSnapshot:
             source_cutoff=current_snapshot.data_cutoff,
             requested_sessions=len(calendar.open_dates),
             primary_key=("code", "trade_date"),
-            fields=REQUIRED_DAILY_FIELDS,
+            fields=PublishedTrainingFields(),
             raw_qfq_layout="same_row",
             row_hash_algorithm="sha256",
             frozen=True,
             production_authority=False,
         )
+        failures = DailyFieldFailures(descriptor.fields)
+        if failures:
+            raise HistoryTrainingInputError(failures[0])
         return cls(root, current_snapshot, calendar, universe, descriptor,
                    industry_snapshot=industry_snapshot, sqlite_policy=sqlite_policy)
 

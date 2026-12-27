@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 
+from trader.recommendation.application.pipeline.downside_action.downside_protection import RiskControlPort
 from trader.recommendation.application.pipeline.stage_output import MeasuredOutput, PipelineStageOutput, StageOutput
 from trader.recommendation.domain.evidence.pipeline import (
     PipelineStage,
@@ -23,6 +24,7 @@ from trader.recommendation.domain.market.models import FeatureSnapshot
 from trader.recommendation.domain.publication.models import ScoredStockEvaluation
 from trader.recommendation.domain.risk.scored_fusion import (
     ApplyScoredActions,
+    FixedScoredSeat,
     FuseScoredEvaluations,
     ReviewedScoredEvaluation,
     ReviewScoredEvaluations,
@@ -39,7 +41,7 @@ class ScoredStageContext:
     review_candidate_codes: tuple[str, ...]
     reviews: tuple[DeepSeekReview, ...]
     observation_identity: str
-    fixed_selection: PipelineStageOutput[ScoredStockEvaluation]
+    fixed_selection: PipelineStageOutput[FixedScoredSeat]
     review_latency_ms: int | None = None
     review_attempted: bool = False
 
@@ -49,7 +51,7 @@ class ScoredStageChain:
     model_filter: PipelineStageOutput[FeatureSnapshot]
     local_score: PipelineStageOutput[ScoredStockEvaluation]
     local_risk: PipelineStageOutput[ScoredStockEvaluation]
-    fixed_selection: PipelineStageOutput[ScoredStockEvaluation]
+    fixed_selection: PipelineStageOutput[FixedScoredSeat]
     risk_review: PipelineStageOutput[ReviewedScoredEvaluation]
     action_publish: PipelineStageOutput[ScoredFreezeEntry]
     entries: tuple[ScoredFreezeEntry, ...]
@@ -72,7 +74,7 @@ class ScoredStageChain:
 @dataclass(frozen=True)
 class ScoredReviewStages:
     prior_snapshots: tuple[PipelineStageSnapshot, ...]
-    fixed_selection: PipelineStageOutput[ScoredStockEvaluation]
+    fixed_selection: PipelineStageOutput[FixedScoredSeat]
     risk_review: PipelineStageOutput[ReviewedScoredEvaluation]
     action_publish: PipelineStageOutput[ScoredFreezeEntry]
 
@@ -117,7 +119,7 @@ def CompleteReviewStages(
             if re.fullmatch(r"[a-z][a-z0-9_]{0,63}", item.review.error):
                 review_reasons[item.review.error] += 1
             review_reasons["deepseek_cache_reused"] += int(item.review.cache_reused)
-        elif item.evaluation.code in request.review_candidate_codes:
+        elif item.seat.code in request.review_candidate_codes:
             review_reasons["deepseek_incomplete" if review_attempted else "deepseek_pending"] += 1
     fused = FuseScoredEvaluations(reviewed, request.policy, request.observed_at)
     review_reasons["deepseek_veto"] = sum(bool(item.deepseek_risk_facts) and item.veto for item in fused)
@@ -190,11 +192,12 @@ def CompleteReviewStages(
 def FixScoredSeats(
     source: PipelineStageOutput[ScoredStockEvaluation],
     policy: ScoredFreezePolicy,
+    risk_control: RiskControlPort,
     at: datetime,
     monotonic: Callable[[], float],
-) -> PipelineStageOutput[ScoredStockEvaluation]:
+) -> PipelineStageOutput[FixedScoredSeat]:
     started = monotonic()
-    seats = SelectFixedScoredSeats(source.records, policy)
+    seats = SelectFixedScoredSeats(source.records, policy, assess=risk_control.assess)
     return MeasuredOutput(
         StageOutput(
             PipelineStage.FIXED_SELECTION,

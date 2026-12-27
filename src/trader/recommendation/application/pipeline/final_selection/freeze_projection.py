@@ -75,9 +75,9 @@ from trader.recommendation.domain.publication.models import (
     Strategy,
 )
 from trader.recommendation.domain.publication.preview import PreviewContext
-from trader.recommendation.domain.risk.downside import DownsideAssessment
 from trader.recommendation.domain.risk.scored_fusion import (
     BuildScoredFreezeEpoch,
+    FixedScoredSeat,
     FreezeEpoch,
     FreezeSelectionLimits,
     ScoredFreezeEntry,
@@ -116,7 +116,6 @@ class ScoredLocalProjection:
     stages: ScoredStageChain
     score_model_version: str | None = None
     model_diagnostics: tuple[tuple[str, ModelDiagnostics | TomorrowProbability], ...] = ()
-    downside_assessments: tuple[tuple[str, DownsideAssessment], ...] = ()
     started_monotonic: float | None = None
     score_scale: str = WEIGHTED_EVIDENCE_SCORE_SCALE
     score_model_id: str | None = None
@@ -141,13 +140,12 @@ class ScoredReviewDraft:
     input_version: str
     requested_codes: tuple[str, ...]
     prior_snapshots: tuple[PipelineStageSnapshot, ...]
-    fixed_selection: PipelineStageOutput[ScoredStockEvaluation]
+    fixed_selection: PipelineStageOutput[FixedScoredSeat]
     review_candidates: tuple[ScoredReviewCandidate, ...]
     input_quality: ScoredInputQuality
     stage_counts: ScoredCandidateStageCounts | None
     started_monotonic: float | None
     model_diagnostics: tuple[tuple[str, ModelDiagnostics | TomorrowProbability], ...]
-    downside_assessments: tuple[tuple[str, DownsideAssessment], ...]
     score_model_version: str | None
     score_scale: str
     score_model_id: str | None
@@ -175,7 +173,6 @@ def PrepareScoredReviewDraft(projection: ScoredLocalProjection) -> ScoredReviewD
         stage_counts=projection.selection.stage_counts,
         started_monotonic=projection.started_monotonic,
         model_diagnostics=tuple(pair for pair in projection.model_diagnostics if pair[0] in seat_codes),
-        downside_assessments=projection.downside_assessments,
         score_model_version=projection.score_model_version,
         score_scale=projection.score_scale,
         score_model_id=projection.score_model_id,
@@ -196,7 +193,6 @@ class _FreezeProjectionContext:
     input_version: str
     strategy: Strategy
     freeze_policy: ScoredFreezePolicy
-    downside_assessments: tuple[tuple[str, DownsideAssessment], ...]
     quality_counts: tuple[tuple[str, int], ...]
     parent_version: str | None = None
     score_model_version: str | None = None
@@ -491,7 +487,7 @@ def BuildScoredLocal(
         official_close_evidence = None
         if native_input.phase == "close_fallback" and quality.publishable:
             raise ValueError(f"{strategy.value}_closing_evidence_pending")
-    fixed = FixScoredSeats(risk_stage, freeze_policy, native_input.evaluated_at, runtime.monotonic)
+    fixed = FixScoredSeats(risk_stage, freeze_policy, risk_control, native_input.evaluated_at, runtime.monotonic)
     candidates = SelectScoredReviewCandidates(fixed.records, freeze_policy) if production_authority else ()
     input_version = native_input.input_version
     freeze_request = ScoredFreezeRequest(
@@ -529,7 +525,6 @@ def BuildScoredLocal(
     )
     epoch = BuildScoredFreezeEpoch(freeze_request, entries=stages.entries)
     model_version = model_batch.model_version if model_batch is not None else None
-    downside_assessments = tuple((item.code, risk_control.assess(item.features, strategy)) for item in epoch.entries)
     return ScoredLocalProjection(
         native_input=native_input,
         stages=stages,
@@ -543,7 +538,6 @@ def BuildScoredLocal(
                 input_version=native_input.input_version,
                 strategy=strategy,
                 freeze_policy=freeze_policy,
-                downside_assessments=downside_assessments,
                 quality_counts=SnapshotQualityCounts(native_input, selection, quality, policy),
                 score_model_version=model_version,
                 model_diagnostics=model_batch.diagnostics if model_batch is not None else None,
@@ -563,7 +557,6 @@ def BuildScoredLocal(
         ),
         score_model_version=model_version,
         model_diagnostics=tuple(sorted(model_batch.diagnostics.items())) if model_batch is not None else (),
-        downside_assessments=downside_assessments,
         score_scale=model_batch.score_scale if model_batch is not None else WEIGHTED_EVIDENCE_SCORE_SCALE,
         score_model_id=model_batch.score_model_id if model_batch is not None else None,
         score_contract_hash=model_batch.score_contract_hash if model_batch is not None else None,
@@ -713,7 +706,7 @@ def BuildScoredHybrid(
         return ScoredReviewProjection(None, stages)
     review_codes = ValidateScoredFreezeReviews(
         tuple(item.code for item in projection.review_candidates),
-        projection.fixed_selection.records,
+        tuple(seat.evaluation for seat in projection.fixed_selection.records),
         normalized,
         observed_at=observed_at,
         projection_stage="hybrid",
@@ -746,7 +739,6 @@ def BuildScoredHybrid(
         epoch,
         _FreezeProjectionContext(
             input_version=projection.input_version,
-            downside_assessments=projection.downside_assessments,
             quality_counts=(
                 projection.local.selection_diagnostics.quality_counts if projection.local.selection_diagnostics else ()
             ),
@@ -774,7 +766,6 @@ def _scored_freeze(
     epoch: FreezeEpoch,
     context: _FreezeProjectionContext,
 ) -> ScoredFreeze:
-    downside_assessments = dict(context.downside_assessments)
     execution_versions: tuple[tuple[str, str], ...] = ()
     if not context.production_authority:
         execution_versions = (("production_authority", "false"), ("execution_mode", "shadow"))
@@ -821,7 +812,6 @@ def _scored_freeze(
                 review_eligible=item.code in epoch.review_candidate_codes,
                 model_diagnostics=(context.model_diagnostics or {}).get(item.code),
                 target=context.prediction_target,
-                downside=downside_assessments[item.code],
             )
             for item in epoch.entries
         ),
@@ -840,8 +830,8 @@ def _freeze_item(
     review_eligible: bool,
     model_diagnostics: ModelDiagnostics | TomorrowProbability | None,
     target: PredictionTarget | None,
-    downside: DownsideAssessment,
 ) -> FreezeItem:
+    downside = entry.downside
     reason = entry.freeze_skip_reason or entry.action_reason or "not_selected"
     return FreezeItem(
         score_ledger=entry.score_ledger,

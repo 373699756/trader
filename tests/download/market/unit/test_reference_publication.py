@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from tests.helpers.shared.reference_fixtures import PreparedFixture
-from trader.download.application.prepare_reference import ReferenceDatabaseIncompatibleError
+from trader.download.application.prepare_reference import ReferenceCalendarProgress, ReferenceDatabaseIncompatibleError
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.infra.akshare_calendar import AkshareCalendarTimeoutError
 from trader.download.infra.reference_index import SQLiteReferenceIndex
@@ -99,7 +99,7 @@ def test_same_day_calendar_reuse_preserves_reference_and_avoids_supplier(tmp_pat
         pytest.fail("same-day calendar must not depend on another supplier request")
 
     assert publication.calendar(_NOW.date(), fetch=fetch, progress=events.append) == reference.open_dates
-    assert [(event.component, event.status) for event in events] == [("calendar", "reused")]
+    assert events == [ReferenceCalendarProgress("reused", ())]
     assert (tmp_path / "company_st.sqlite3").read_bytes() == before
 
 

@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from scripts.training.resources import memory
+from trader.training.infra import training_contract
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from trader.training.application.resources import TrainingProfileThreads
 from trader.training.infra.history.history_training_expectation import HistoryTrainingExpectationReader
@@ -22,12 +24,22 @@ _NOW = datetime(2026, 11, 8, tzinfo=ZoneInfo("Asia/Shanghai"))
 
 
 @pytest.mark.parametrize("profile", (V2_D25_PROFILE, V3_D25_PROFILE, V5_D25_PROFILE))
-def test_expected_contracts_keep_real_settings_and_profile_threads(profile):
+def test_expected_contracts_keep_real_settings_and_profile_threads(profile, monkeypatch):
     settings = LoadD25TrainingSettings(_ROOT, profile.profile_id)
     threads = TrainingProfileThreads(1, 3, 4)
     industry = CurrentIndustrySnapshotFixture(("600001",), observed_at=_NOW)
     reader = HistoryTrainingExpectationReader(lambda _at: industry, lambda _profile: settings, lambda: threads)
     result = reader.read(profile, _NOW)
+    original_hash = training_contract.ContentHash
+
+    def hash_without_diagnostic_limits(payload):
+        assert "peak_rss_mib" not in payload
+        return original_hash(payload)
+
+    monkeypatch.setattr(training_contract, "ContentHash", hash_without_diagnostic_limits)
+    monkeypatch.setattr(memory, "_DEFAULT_MAX_RSS_MIB", 2049)
+    assert memory._build_parser().get_default("max_rss_mib") == 2049
+    assert reader.read(profile, _NOW).contracts == result.contracts
     expected_threads = settings.fitting.compute_threads if isinstance(settings.fitting, TcnFittingParameters) else threads.for_profile(profile.profile_id)
     assert result.industry_snapshot is industry
     assert result.contracts == tuple(

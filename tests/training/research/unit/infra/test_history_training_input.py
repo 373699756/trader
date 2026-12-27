@@ -40,12 +40,14 @@ from trader.download.domain.history_sync import HistorySupplierContext
 from tests.helpers.download.configuration import HistorySyncConfigurationFixture as HistorySyncConfiguration
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
 from trader.download.infra.history_control_index import HistoryControlIndex
+from trader.download.infra import history_prices, price_columns
 from trader.download.infra.history_prices import HistoryPricePartition
 from trader.download.infra.history_snapshot_inspection import HistorySnapshotInspectionError, LoadPublishedHistorySnapshot
 from trader.download.infra.history_snapshot_reader import HistoryPartitionRevisionComparison
 from trader.download.infra.published_history_snapshot import PublishedHistoryReadError, SQLitePublishedHistorySnapshot
 from trader.download.infra.qfq_sqlite import SQLiteQfqWindowCache
-from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_codec import EncodeDate
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.infra.sqlite_publication import PublishSQLiteFile
 from trader.recommendation.application.ports.market_data import MarketDataUnavailableError
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
@@ -226,7 +228,53 @@ def test_training_input_streams_rows_from_published_snapshot(tmp_path: Path, pre
     prepared_history(history_root, dates)
     history = SQLiteHistoryTrainingInputSnapshot.open(tmp_path / "history", industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)), sqlite_policy=SQLitePolicyFixture())
     assert history.training_row_upper_bound(frozenset(dates)) >= 3
-    assert len(tuple(history.iter_training_rows(frozenset(dates)))) == 3
+    rows = tuple(history.iter_training_rows(frozenset(dates)))
+    assert len(rows) == 3
+    fields = {item.name: item.unit for item in history.describe_frozen_daily_input().fields}
+    with SQLiteSession(
+        history_root / "prices_2026.sqlite3", SQLiteConnectionOptions(read_only=True), sqlite_policy=SQLitePolicyFixture(),
+    ) as connection:
+        first = connection.run(
+            history_prices._TRAINING_RANGE_SQL,
+            (EncodeDate(dates[0]), EncodeDate(dates[-1]), history.published_snapshot.sequence),
+        ).fetchone()
+    assert first is not None
+    # The decoder checks both supplier flags and projects one verified cell status.
+    columns = [key for key in first.keys() if key not in {"raw_trading_status", "qfq_trading_status"}]
+    assert sorted("cell_status" if key == "status" else key for key in columns) == sorted(fields)
+    assert fields["raw_volume"] == "shares" and "qfq_volume" not in fields
+    assert fields["cell_status"] == "history_cell_status" and "trade_status" not in fields
+    assert rows[0].point is not None and rows[0].point.raw_volume == first["raw_volume"] == 100.0
+    assert rows[0].cell_status == "complete"
+
+
+@pytest.mark.parametrize("change", ("missing", "lots", "extension"))
+def test_snapshot_checks_reader_fields_before_a_training_scan(tmp_path, prepared_history, monkeypatch, change):
+    root = tmp_path / "history"
+    prepared_history(root, (date(2026, 9, 8), date(2026, 9, 9), date(2026, 9, 10)))
+    if change == "missing":
+        monkeypatch.setattr(price_columns, "PRICE_COLUMNS", tuple(
+            column for column in price_columns.PRICE_COLUMNS if column != "raw_volume"
+        ))
+    else:
+        fields = price_columns.PublishedTrainingFields()
+        if change == "lots":
+            fields = tuple(replace(item, unit="lots") if item.name == "raw_volume" else item for item in fields)
+        else:
+            fields = (*fields, replace(fields[0], name="supplier_extension"))
+        monkeypatch.setattr("trader.training.infra.history.history_training_input.PublishedTrainingFields", lambda: fields)
+
+    def read_input():
+        return SQLiteHistoryTrainingInputSnapshot.open(
+            root, industry_snapshot=CurrentIndustrySnapshotFixture(("600001",)), sqlite_policy=SQLitePolicyFixture(),
+        )
+
+    if change == "extension":
+        assert fields[-1] in read_input().describe_frozen_daily_input().fields
+    else:
+        reason = "field_raw_volume_missing" if change == "missing" else "field_raw_volume_unit_invalid"
+        with pytest.raises(HistoryTrainingInputError, match=reason):
+            read_input()
 
 
 def test_training_uses_one_current_mapping_for_old_dates_without_dated_fallback(tmp_path, monkeypatch, prepared_history):

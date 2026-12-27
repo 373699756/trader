@@ -19,7 +19,8 @@ from trader.download.infra.history_partition_repack import HistoryPartitionRepac
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.residualization import TRAINED_HEAD_EXPOSURE_CONTRACT, ResidualizeExposure
 from trader.training.application.training_progress import TrainingProgress
-from trader.training.domain.tomorrow_training_input import REQUIRED_DAILY_FIELDS, FrozenDailyInputDescriptor
+from trader.download.infra.price_columns import PublishedTrainingFields
+from trader.training.domain.daily_training_input import FrozenDailyInputDescriptor
 from trader.training.application.tomorrow_training import TomorrowTrainingWindow
 from trader.training.domain.production_diagnostic_dates import BuildProductionDiagnosticDatePlan
 from trader.training.domain.training_dates import BuildTrainingDateSplit
@@ -31,7 +32,7 @@ from trader.training.infra.model_bundles.contracts import TrainedProfileContract
 from trader.training.infra.d25.v2.contracts import V2_D25_PROFILE
 from trader.training.infra.d25.v3.contracts import V3_D25_PROFILE
 from trader.training.infra.sample_builder import (
-    AlignedSampleDates, _PendingSample, _finalize_sample_day, ResidualizeSampleDay,
+    _PendingSample, _finalize_sample_day, ResidualizeSampleDay,
 )
 from trader.training.infra.training_settings import LoadD25TrainingSettings
 from tests.helpers.training.synthetic_history import BuildTrainingHistory
@@ -84,7 +85,7 @@ def _cadence_history(history_root: Path) -> SimpleNamespace:
         source_cutoff=snapshot.source_cutoff,
         requested_sessions=2_000,
         primary_key=("code", "trade_date"),
-        fields=REQUIRED_DAILY_FIELDS,
+        fields=PublishedTrainingFields(),
         raw_qfq_layout="same_row",
         row_hash_algorithm="sha256",
         frozen=True,
@@ -362,7 +363,7 @@ def test_training_respects_the_history_repack_fence(tmp_path: Path, monkeypatch:
     assert all(head.failure_reasons == ("history_archive_repack_activation_pending",) for head in result.heads)
 
 
-def test_training_window_and_sample_dates_preserve_the_frozen_tomorrow_contract() -> None:
+def test_research_window_excludes_the_point_in_time_holdout() -> None:
     dates = tuple(date(2021, 1, 1) + timedelta(days=index) for index in range(1_600))
     split = BuildTrainingDateSplit(dates, parent_manifest_hash="a" * 64)
     window = TomorrowTrainingWindow(split)
@@ -370,10 +371,6 @@ def test_training_window_and_sample_dates_preserve_the_frozen_tomorrow_contract(
     assert window.readable_dates.isdisjoint(split.point_in_time_holdout_dates)
     with pytest.raises(ValueError, match="point-in-time holdout"):
         window.require_readable((split.point_in_time_holdout_dates[0],))
-    sample_day, next_day, indices = AlignedSampleDates(dates[:100], set(dates[:100]), frozenset(dates[:100]))[0]
-    assert sample_day == dates[60]
-    assert next_day == dates[61]
-    assert indices == (60, 59, 57, 55, 40, 20, 0)
 
 
 def test_training_uses_shared_exposure_contracts() -> None:
