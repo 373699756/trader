@@ -936,6 +936,7 @@
   }
 
   function renderModelPanel() {
+    window.TraderOutcomeAnalysis?.sync(state, readOptions);
     if (!dom.listModel || state.releaseMismatch) return;
     if (window.TraderModelQuality) {
       window.TraderModelQuality.render(dom, state);
@@ -1173,6 +1174,7 @@
     dom.sixSeatMeta.textContent = "请刷新页面";
     state.releaseMismatch = true;
     state.statusPayload = null;
+    renderModelPanel();
     if (dom.listModel) dom.listModel.hidden = true;
     state.runtimePhase = "";
     window.TraderRender.rememberDiagnostic(
@@ -1187,7 +1189,6 @@
     stateRenderer.renderTableState("服务数据结构不一致，请刷新页面");
     stateRenderer.setNotice("请刷新页面。若提示仍出现，请检查后台服务", "error");
   }
-
   function renderHealth() {
     // Snapshot updates cannot confirm that the status endpoint has recovered.
     const statusPayload = state.statusPayload || statusReadFailure || {};

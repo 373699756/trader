@@ -25,7 +25,9 @@ from trader.infra.sqlite_connection import (
     SQLiteSession,
     SQLiteTransaction,
 )
-from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import OutcomeTierSummary, TargetOutcomeView
+from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import (
+    OutcomeTierSummary, RequireOutcomeTarget, TargetOutcomeView,
+)
 from trader.recommendation.application.ports.freeze_records import FreezeRecordPort
 from trader.recommendation.infra.persistence.freeze_records import LoadSettlementRecord
 from trader.recommendation.application.ports.outcomes import (
@@ -146,10 +148,21 @@ class SQLiteOutcomeEvidenceIndex:
                     values = completed.get(key, [])
                     sample_count = sample_counts.get(key, 0)
                     if target is not None:
+                        settled = tuple(value for value in values if isinstance(value, _SettledTarget))
+                        priced = tuple(value.return_pct for value in settled if value.return_pct is not None)
+                        days = {value.freeze_date for value in settled}
                         summaries.append(
                             OutcomeTierSummary(
-                                tier, horizon, sample_count, len(values), None, None,
-                                target, sum(value is TargetOutcome.HIT for value in values), freeze_dates,
+                                tier, horizon, sample_count, len(settled), None, None,
+                                prediction_target=target,
+                                hit_count=sum(value.hit for value in settled),
+                                freeze_dates=freeze_dates,
+                                settled_dates=tuple(day for day in freeze_dates if day in days),
+                                priced_count=len(priced),
+                                decline_count=sum(change < 0 for change in priced),
+                                drop_5_count=sum(change <= -5 for change in priced),
+                                mean_return_pct=math.fsum(priced) / len(priced) if priced else None,
+                                worst_return_pct=min(priced, default=None),
                             )
                         )
                         continue
@@ -180,9 +193,7 @@ class SQLiteOutcomeEvidenceIndex:
         """Bind every settlement to the selected seats and raw prices of the same freeze."""
         strategy = record.strategy
         target = dict(record.freeze.input_versions).get("prediction_target")
-        prediction = ParsePredictionTargetIdentity(target)
-        if prediction is None or prediction.strategy is not strategy:
-            raise ValueError("outcome target is incompatible with strategy")
+        RequireOutcomeTarget(strategy, target)
         anchors = _frozen_prices(record)
         database = self._tomorrow_database if strategy is Strategy.TOMORROW else self._database
         results = []
@@ -530,6 +541,8 @@ def _summary_samples(
         if record is None or _sha256(record.record_bytes) != digest:
             raise OutcomeEvidenceConflictError("freeze history changed during summary read")
         target = dict(record.freeze.input_versions).get("prediction_target")
+        if target is not None:
+            RequireOutcomeTarget(strategy, target)
         dates_by_target.setdefault(target, []).append(trade_date)
         for item in record.freeze.items:
             if not item.selected or item.quote is None:
@@ -549,12 +562,19 @@ def _summary_samples(
     return _SummarySamples(hashes, identities, sample_counts, windows or ((None, ()),))
 
 
+@dataclass(frozen=True, slots=True)
+class _SettledTarget:
+    freeze_date: date
+    hit: bool
+    return_pct: float | None
+
+
 def _summary_returns(
     database: Path, strategy: Strategy,
     identities: _SummaryIdentities, *,
     sqlite_policy: SQLiteIoPolicy,
-) -> dict[_SummaryKey, list[float | TargetOutcome]]:
-    completed: dict[_SummaryKey, list[float | TargetOutcome]] = {}
+) -> dict[_SummaryKey, list[float | _SettledTarget]]:
+    completed: dict[_SummaryKey, list[float | _SettledTarget]] = {}
     snapshot_ids = tuple(sorted({snapshot_id for snapshot_id, _code in identities}))
     for row in _outcome_rows(database, snapshot_ids, sqlite_policy=sqlite_policy):
         identity = identities.get((row["snapshot_id"], row["code"]))
@@ -562,10 +582,13 @@ def _summary_returns(
             raise OutcomeEvidenceConflictError("settlement is not for a frozen seat")
         value = _verified_value(row, strategy, identity.target, identity.anchor, identity.prediction_dates)
         if value is not None:
+            # A confirmed suspension can finalize the target without a comparable closing price.
+            settled = (
+                _SettledTarget(DecodeDate(row["freeze_date"]), value.label is TargetOutcome.HIT, value.actual_return_pct)
+                if isinstance(value, TargetOutcomeView) else value
+            )
             for tier in identity.tiers:
-                completed.setdefault((tier, row["horizon"], identity.target), []).append(
-                    value.label if isinstance(value, TargetOutcomeView) else value
-                )
+                completed.setdefault((tier, row["horizon"], identity.target), []).append(settled)
     return completed
 
 

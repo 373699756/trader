@@ -9,7 +9,9 @@ import pytest
 
 pytestmark = pytest.mark.contract
 
-_DASHBOARD_SCRIPTS = ("test_dashboard_state.js", "test_dashboard_stream_polling.js", "test_empty_recommendations.js")
+_DASHBOARD_SCRIPTS = (
+    "test_dashboard_state.js", "test_dashboard_stream_polling.js", "test_empty_recommendations.js", "test_outcome_analysis.js",
+)
 
 
 def test_dashboard_driver_covers_each_script_once() -> None:

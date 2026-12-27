@@ -11,6 +11,7 @@
     <link rel="icon" href="{{ url_for('static', filename='trader-mark.svg') }}" type="image/svg+xml" />
     <link rel="stylesheet" href="{{ web_asset('dashboard_base.css') }}" />
     <link rel="stylesheet" href="{{ web_asset('dashboard_components.css') }}" />
+    <link rel="stylesheet" href="{{ web_asset('outcome_analysis.css') }}" />
     <link rel="stylesheet" href="{{ web_asset('dashboard_responsive.css') }}" />
     <script defer src="{{ web_asset('render.js') }}"></script>
     <script defer src="{{ web_asset('selection.js') }}"></script>
@@ -22,6 +23,7 @@
     <script defer src="{{ web_asset('error_drawer.js') }}"></script>
     <script defer src="{{ web_asset('detail_drawer.js') }}"></script>
     <script defer src="{{ web_asset('model_quality.js') }}"></script>
+    <script defer src="{{ web_asset('outcome_analysis.js') }}"></script>
     <script defer src="{{ web_asset('status_view.js') }}"></script>
     <script defer src="{{ web_asset('release_contract.js') }}"></script>
     <script defer src="{{ web_asset('dashboard_stream.js') }}"></script>
@@ -150,6 +152,13 @@
           </div>
         </section>
       </section>
+
+      <details id="outcome-analysis" class="outcome-analysis" hidden>
+        <summary><strong>荐股效果分析</strong> <span id="outcome-scope"></span></summary>
+        <p>按查询时最近 31 个正式冻结日统计，不随所选日期截断。相同目标可能跨模型或包含历史共享榜。预测命中不等于扣费收益。</p>
+        <div id="outcome-results" aria-live="polite"></div>
+        <p>可执行席位已包含在全部入选中。命中率按已结算席位计算，未结算不计入。涨跌幅按有价的已结算席位等权计算，大跌指跌幅至少 5%。</p>
+      </details>
 
       <section id="list-model" class="list-model" aria-labelledby="list-model-title" hidden>
         <h2 id="list-model-title">本榜使用的模型</h2>

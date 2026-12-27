@@ -20,6 +20,7 @@ from trader.recommendation.application.pipeline.freeze_publish.read_only_queries
     CurrentProjectionVersion,
     FreezeItemView,
     FreezeView,
+    OutcomeTierSummary,
     UnifiedFreezeQueries,
 )
 from trader.recommendation.domain.evidence.pipeline import (
@@ -46,6 +47,38 @@ from trader.recommendation.domain.publication.models import ScoredHeadGap, Strat
 from trader.recommendation.domain.publication.model_use import ModelUse
 from trader.recommendation.domain.publication.preview import PreviewContext
 from trader.recommendation.domain.publication.score_ledger import ScoreLedgerPayload
+
+
+def SerializeOutcomeSummary(item: OutcomeTierSummary) -> dict[str, object]:
+    summary: dict[str, object] = {
+        "tier": item.tier,
+        "horizon": item.horizon,
+        "sample_count": item.sample_count,
+        "complete_count": item.complete_count,
+        "freeze_dates": [day.isoformat() for day in item.freeze_dates],
+        "positive_count": item.positive_count,
+        "average_net_excess_pct": item.average_net_excess_pct,
+    }
+    if item.prediction_target is not None:
+        summary.update({
+            "prediction_target": item.prediction_target,
+            "target": _prediction_target(item.prediction_target),
+            "settled_dates": [day.isoformat() for day in item.settled_dates],
+            "pending_count": item.sample_count - item.complete_count,
+            "hit_count": item.hit_count,
+            "hit_rate_pct": (
+                100 * item.hit_count / item.complete_count if item.hit_count is not None and item.complete_count else None
+            ),
+            "priced_count": item.priced_count,
+            "unpriced_count": item.complete_count - item.priced_count,
+            "decline_count": item.decline_count,
+            "decline_rate_pct": 100 * item.decline_count / item.priced_count if item.priced_count else None,
+            "drop_5_count": item.drop_5_count,
+            "drop_5_rate_pct": 100 * item.drop_5_count / item.priced_count if item.priced_count else None,
+            "mean_return_pct": item.mean_return_pct,
+            "worst_return_pct": item.worst_return_pct,
+        })
+    return summary
 
 
 def SerializeFreezeView(view: FreezeView, *, configured_target: PredictionTarget | None = None) -> dict[str, object]:
@@ -79,7 +112,7 @@ def SerializeFreezeView(view: FreezeView, *, configured_target: PredictionTarget
         "frozen_at": _time(view.frozen_at),
         "freeze_kind": view.freeze_kind,
         "input_versions": dict(view.input_versions),
-        **_prediction_fields(view.input_versions, configured_target if view.freeze_version is None else None),
+        **_prediction_fields(view.strategy, view.input_versions, configured_target if view.freeze_version is None else None),
         "coverage": {
             "candidate_count": view.coverage.candidate_count,
             "evaluated_count": view.coverage.evaluated_count,
@@ -111,26 +144,7 @@ def SerializeFreezeView(view: FreezeView, *, configured_target: PredictionTarget
         "degraded_reasons": list(view.degraded_reasons),
         "items": [SerializeFreezeItem(item) for item in view.items],
         "top_scores": [SerializeFreezeItem(item) for item in view.top_scores],
-        "outcome_summaries": [
-            {
-                "tier": item.tier,
-                "horizon": item.horizon,
-                "sample_count": item.sample_count,
-                "complete_count": item.complete_count,
-                "freeze_dates": [day.isoformat() for day in item.freeze_dates],
-                "positive_count": item.positive_count,
-                "average_net_excess_pct": item.average_net_excess_pct,
-                **(
-                    {
-                        "prediction_target": item.prediction_target,
-                        "hit_count": item.hit_count,
-                        "target": _prediction_target(item.prediction_target),
-                    }
-                    if item.prediction_target is not None else {}
-                ),
-            }
-            for item in view.outcome_summaries
-        ],
+        "outcome_summaries": [SerializeOutcomeSummary(item) for item in view.outcome_summaries],
         "draft": (
             {
                 "freeze_version": view.draft.freeze_version,
@@ -502,20 +516,20 @@ def _time(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 
-def _prediction_target(identity: str) -> dict[str, object] | None:
+def _prediction_target(identity: str, strategy: Strategy | None = None) -> dict[str, object] | None:
     target = ParsePredictionTargetIdentity(identity)
-    if target is None:
+    if target is None or (strategy is not None and target.strategy is not strategy):
         return None
     return {"identity": identity, "strategy": target.strategy.value, "threshold_bps": target.threshold_bps}
 
 
 def _prediction_fields(
-    input_versions: tuple[tuple[str, str], ...], configured_target: PredictionTarget | None = None,
+    strategy: Strategy, input_versions: tuple[tuple[str, str], ...], configured_target: PredictionTarget | None = None,
 ) -> dict[str, object]:
     identity = dict(input_versions).get("prediction_target")
     if identity is None and configured_target is not None:
         identity = configured_target.identity
-    return {"prediction_target": _prediction_target(identity)} if identity is not None else {}
+    return {"prediction_target": _prediction_target(identity, strategy)} if identity is not None else {}
 
 
 def _preview_fields(context: PreviewContext | None, generated_at: datetime | None) -> dict[str, object]:
@@ -583,7 +597,7 @@ def _serialize_freeze_replacement(
         **_model_use_fields(replacement.model_use),
         "strategy_version": replacement.strategy_version,
         "input_versions": dict(replacement.input_versions),
-        **_prediction_fields(replacement.input_versions),
+        **_prediction_fields(payload.strategy, replacement.input_versions),
         "fusion_mode": replacement.fusion_mode,
         "stale": False,
         "frozen": False,
@@ -720,4 +734,4 @@ def _research_components(components: ResearchComponentCoverage | None) -> dict[s
     }
 
 
-__all__ = ["SerializeFreezeItem", "SerializeFreezeView", "SerializeError", "SerializeEvent"]
+__all__ = ["SerializeFreezeItem", "SerializeFreezeView", "SerializeOutcomeSummary", "SerializeError", "SerializeEvent"]

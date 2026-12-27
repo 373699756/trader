@@ -30,7 +30,7 @@ from trader.recommendation.domain.evidence.pipeline import RecommendationPipelin
 from trader.recommendation.domain.market.models import MarketQuote, ModelIndustryReference
 from trader.recommendation.domain.market.frozen_performance import FrozenClose, FrozenPerformance
 from trader.recommendation.domain.market.research import ResearchComponentCoverage
-from trader.recommendation.domain.outcomes.prediction_target import ParsePredictionTargetIdentity
+from trader.recommendation.domain.outcomes.prediction_target import ParsePredictionTargetIdentity, PredictionTarget
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.long_groups import LongGroupDefinition
 from trader.recommendation.domain.publication.freeze_identity import (
@@ -119,6 +119,14 @@ class _IndustryClassificationReaderPort(Protocol):
     def model_industries(self, codes: Sequence[str]) -> Mapping[str, ModelIndustryReference]: ...
 
 
+def RequireOutcomeTarget(strategy: Strategy, identity: str | None) -> PredictionTarget:
+    """Validate the original identity even when no seat has settled yet."""
+    target = ParsePredictionTargetIdentity(identity)
+    if target is None or target.strategy is not strategy:
+        raise ValueError("outcome target is incompatible with strategy")
+    return target
+
+
 @dataclass(frozen=True)
 class OutcomeTierSummary:
     tier: Literal["recommend", "watch", "selected"]
@@ -130,6 +138,12 @@ class OutcomeTierSummary:
     prediction_target: str | None = None
     hit_count: int | None = None
     freeze_dates: tuple[date, ...] = ()
+    settled_dates: tuple[date, ...] = ()
+    priced_count: int = 0
+    decline_count: int = 0
+    drop_5_count: int = 0
+    mean_return_pct: float | None = None
+    worst_return_pct: float | None = None
 
 
 @dataclass(frozen=True)
@@ -377,6 +391,18 @@ class UnifiedFreezeQueries:
             if code in codes and reference.classification == "中国上市公司协会上市公司行业分类标准" and reference.effective_date <= now.date()
         }
 
+    def outcome_summaries(self, strategy: Strategy) -> tuple[OutcomeTierSummary, ...]:
+        """Use only the configured background summary reader, independent of a selected date."""
+        if strategy is Strategy.LONG:
+            raise ValueError("Long has no frozen outcomes")
+        if self._outcome_summaries is None:
+            raise FreezeRecordUnavailableError("outcome_summary_unavailable")
+        summaries = self._outcome_summaries.summaries(strategy)
+        for summary in summaries:
+            if summary.prediction_target is not None:
+                RequireOutcomeTarget(strategy, summary.prediction_target)
+        return summaries
+
     def history(self, strategy: Strategy, trade_date: date, *, include_summary: bool = True) -> FreezeView:
         now = self._clock.now()
         if strategy is Strategy.LONG:
@@ -447,8 +473,8 @@ class UnifiedFreezeQueries:
         settlement_reason = None
         try:
             identity = dict(view.input_versions).get("prediction_target")
-            target = ParsePredictionTargetIdentity(identity)
-            if identity is not None and target is not None and self._outcome_summaries is not None:
+            target = RequireOutcomeTarget(strategy, identity) if identity is not None else None
+            if target is not None and self._outcome_summaries is not None:
                 outcomes = {outcome.code: outcome for outcome in self._outcome_summaries.target_outcomes(record)}
                 settled_items: list[FreezeItemView] = []
                 for item in view.items:
@@ -476,7 +502,7 @@ class UnifiedFreezeQueries:
             settlement_reason = "settlement_unavailable"
         if include_summary and self._outcome_summaries is not None:
             try:
-                view = replace(view, outcome_summaries=self._outcome_summaries.summaries(strategy))
+                view = replace(view, outcome_summaries=self.outcome_summaries(strategy))
             except HistoryPendingError:
                 view = replace(view, read_reasons=(*view.read_reasons, "outcome_summary_pending"))
             except (OSError, RuntimeError, ValueError):
@@ -494,6 +520,12 @@ class UnifiedFreezeQueries:
                 item.prediction_target,
                 item.hit_count,
                 tuple(day.isoformat() for day in item.freeze_dates),
+                tuple(day.isoformat() for day in item.settled_dates),
+                item.priced_count,
+                item.decline_count,
+                item.drop_5_count,
+                item.mean_return_pct,
+                item.worst_return_pct,
             )
             for item in view.outcome_summaries
         )
@@ -891,6 +923,7 @@ __all__ = [
     "OutcomeSummaryReaderPort",
     "OutcomeTierSummary",
     "PublicTaskName",
+    "RequireOutcomeTarget",
     "TargetOutcomeView",
     "UnifiedFreezeQueries",
 ]

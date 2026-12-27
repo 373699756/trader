@@ -1,0 +1,231 @@
+"""Recent formal outcomes stay separate from the selected board and live quotes."""
+
+import json
+from dataclasses import replace
+from datetime import date, timedelta
+from decimal import Decimal
+from hashlib import sha256
+from pathlib import Path
+
+import pytest
+from flask.testing import FlaskClient
+from werkzeug.test import TestResponse
+
+from tests.helpers.recommendation.runtime.scheduler import FixedClock
+from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.training.research.baseline_freezes import WriteBaselineFreeze
+from trader.http_api.route_services import ProfiledWebServices, UnifiedWebServices
+from trader.infra.serialization.canonical_codec import CanonicalDigest
+from trader.infra.settings.data_paths import DataPaths
+from trader.infra.sqlite_codec import EncodeHash
+from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
+from trader.infra.sqlite_observation import SQLiteActivity, SQLiteObservation
+from trader.recommendation.application.pipeline.freeze_publish.draft_index import UnifiedFreezeDraftIndex
+from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedFreezeEventStream
+from trader.recommendation.application.pipeline.freeze_publish.history_views import HistoryReadViews
+from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import (
+    FreezeQuerySources, OutcomeTierSummary, TargetOutcomeView, UnifiedFreezeQueries,
+)
+from trader.recommendation.application.pipeline.freeze_publish.snapshot_publisher import UnifiedFreezeIndex
+from trader.recommendation.domain.outcomes.models import OutcomeTarget, TomorrowCloseEvidence, TomorrowRecommendationOutcome
+from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
+from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord
+from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+from trader.recommendation.infra.persistence.freeze_record_codec import CommittedRecordBytes
+from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
+from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
+from trader.web.app import CreateApp
+
+
+def _read(client: FlaskClient, url: str) -> TestResponse:
+    for _ in range(40):
+        response = client.get(url)
+        if response.status_code != 503 or response.get_json()["error"]["code"] != "outcome_summary_pending":
+            return response
+    pytest.fail("background outcome summaries did not finish")
+
+
+def test_effects_use_only_settled_labels_and_priced_changes_in_the_requested_lane(tmp_path: Path) -> None:
+    first, second, latest = date(2026, 12, 21), date(2026, 12, 22), date(2026, 12, 23)
+    tomorrow, d25 = Strategy.TOMORROW, Strategy.D25
+    WriteBaselineFreeze(tmp_path, "v2", tomorrow, first)
+    pending = (TargetOutcome.PENDING, TargetOutcome.PENDING)
+    record = WriteBaselineFreeze(tmp_path, "v2", tomorrow, second, outcomes=pending)
+    WriteBaselineFreeze(tmp_path, "v2", tomorrow, latest, target=PredictionTarget(tomorrow, 800), outcomes=pending)
+    WriteBaselineFreeze(tmp_path, "v2", d25, first)
+    WriteBaselineFreeze(tmp_path, "v3", tomorrow, first, outcomes=(TargetOutcome.MISS, TargetOutcome.MISS))
+    clock = FixedClock(record.committed_at + timedelta(days=7))
+    paths = DataPaths(tmp_path)
+    readers: list[HistoryReadViews] = []
+
+    def lane(profile: ScoringProfileId) -> UnifiedWebServices:
+        policy = SQLitePolicyFixture()
+        freezes = SQLiteFreezeRecords(paths.recommendation(profile) / "freeze.sqlite3", sqlite_policy=policy)
+        outcomes = SQLiteOutcomeEvidenceIndex(
+            paths.research(profile), freezes, sqlite_policy=policy,
+            tomorrow_database=tmp_path / "research/tomorrow/outcomes.sqlite3",
+        )
+        if profile == "v2":
+            target = OutcomeTarget(
+                record.version, tomorrow, second.isoformat(), "600001", 100, None,
+                prediction_target=PredictionTarget(tomorrow, 500).identity,
+            )
+            evidence = TomorrowCloseEvidence(
+                "600001", second, latest, "suspended", Decimal(100), Decimal(100), None, True,
+            )
+            outcomes.save_tomorrow_outcomes((TomorrowRecommendationOutcome(target, evidence, TargetOutcome.MISS, clock.now()),))
+        views = HistoryReadViews(freezes, outcomes, monotonic=clock.monotonic)
+        readers.append(views)
+        queries = UnifiedFreezeQueries(
+            UnifiedFreezeIndex(), UnifiedFreezeDraftIndex(), views, clock, FreezeQuerySources(outcome_summaries=views),
+        )
+        return UnifiedWebServices(queries, UnifiedFreezeEventStream(), lambda: {}, profile_id=profile)
+
+    client = CreateApp(services=ProfiledWebServices({"v2": lane("v2"), "v3": lane("v3")}, "v2")).test_client()
+    url = "/api/freezes/tomorrow/outcomes"
+    cold = client.get(url)
+    assert cold.status_code == 503 and cold.get_json()["error"]["code"] == "outcome_summary_pending"
+    assert cold.headers["Cache-Control"] == "no-store"
+    not_ready = CreateApp().test_client().get(url)
+    assert not_ready.status_code == 503 and not_ready.headers["Cache-Control"] == "no-store"
+    activity = SQLiteObservation()
+    try:
+        for reader in readers:
+            assert reader.start()
+        with activity.bind():
+            assert client.get("/api/freezes/long/outcomes").status_code == 400
+            for query in ("?profile=v5", "?profile=v2&profile=v3", "?date=2026-12-21"):
+                assert client.get(url + query).status_code == 400
+            result = _read(client, url)
+            other = _read(client, url + "?profile=v3").get_json()
+            multi = _read(client, "/api/freezes/d25/outcomes").get_json()
+    finally:
+        for reader in readers:
+            assert reader.stop().completed
+    assert activity.snapshot() == SQLiteActivity()
+    assert result.status_code == 200 and result.headers["Cache-Control"] == "no-store"
+    body = result.get_json()
+    assert body["scoring_profile"] == "v2" and body["strategy"] == "tomorrow"
+    rows = {(row["target"]["threshold_bps"], row["tier"]): row for row in body["outcome_summaries"]}
+    assert len(rows) == 4
+    all_seats = rows[500, "selected"]
+    assert all_seats["settled_dates"] == all_seats["freeze_dates"] == [second.isoformat(), first.isoformat()]
+    assert (all_seats["sample_count"], all_seats["complete_count"], all_seats["pending_count"]) == (4, 3, 1)
+    assert all_seats["hit_count"] == 1 and all_seats["hit_rate_pct"] == pytest.approx(100 / 3)
+    assert (all_seats["priced_count"], all_seats["unpriced_count"]) == (2, 1)
+    assert all_seats["mean_return_pct"] == 0 and all_seats["worst_return_pct"] == -5
+    assert all_seats["decline_count"] == all_seats["drop_5_count"] == 1
+    assert all_seats["decline_rate_pct"] == all_seats["drop_5_rate_pct"] == 50
+    assert all_seats["positive_count"] is None and all_seats["average_net_excess_pct"] is None
+    executable = rows[500, "recommend"]
+    assert (executable["sample_count"], executable["hit_rate_pct"], executable["mean_return_pct"]) == (2, 50, 5)
+    assert executable["drop_5_rate_pct"] == 0
+    waiting = rows[800, "selected"]
+    assert waiting["freeze_dates"] == [latest.isoformat()] and waiting["settled_dates"] == []
+    assert waiting["pending_count"] == 2 and waiting["complete_count"] == 0
+    assert all(waiting[key] is None for key in (
+        "hit_rate_pct", "mean_return_pct", "worst_return_pct", "drop_5_rate_pct", "decline_rate_pct",
+    ))
+    assert other["scoring_profile"] == "v3" and len(other["outcome_summaries"]) == 2
+    assert other["outcome_summaries"][1]["hit_rate_pct"] == 0
+    assert multi["strategy"] == "d25" and multi["outcome_summaries"][1]["mean_return_pct"] == -2
+
+
+def test_history_etag_tracks_settled_price_changes_and_outage_does_not_look_like_no_samples(tmp_path: Path) -> None:
+    day = date(2026, 12, 21)
+    record = WriteBaselineFreeze(tmp_path, "v2", Strategy.TOMORROW, day)
+    records = SQLiteFreezeRecords(DataPaths(tmp_path).recommendation("v2") / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
+
+    class Reader:
+        summary = OutcomeTierSummary(
+            "selected", 1, 2, 2, None, None, PredictionTarget(Strategy.TOMORROW, 500).identity, 1,
+            (day,), (day,), 2, 1, 1, 0, -5,
+        )
+        broken = False
+
+        def summaries(self, strategy: Strategy, *, limit: int = 31) -> tuple[OutcomeTierSummary, ...]:
+            if self.broken:
+                raise OSError("summary unavailable")
+            return self.summary, OutcomeTierSummary("watch", 1, 1, 1, 1, 2)
+
+        def target_outcomes(self, record: HistoricalFreezeRecord) -> tuple[TargetOutcomeView, ...]:
+            return ()
+
+    reader = Reader()
+    queries = UnifiedFreezeQueries(
+        UnifiedFreezeIndex(), UnifiedFreezeDraftIndex(), records, FixedClock(record.committed_at),
+        FreezeQuerySources(outcome_summaries=reader),
+    )
+    client = CreateApp(services=UnifiedWebServices(queries, UnifiedFreezeEventStream(), lambda: {})).test_client()
+    url = "/api/freezes/tomorrow/outcomes"
+    history = f"/api/freezes/tomorrow/history?date={day}"
+    original = client.get(history)
+    groups = original.get_json()["outcome_summaries"]
+    assert len(groups) == 2 and client.get(url).get_json()["outcome_summaries"] == groups[:1]
+    reader.summary = replace(reader.summary, mean_return_pct=1)
+    changed = client.get(history, headers={"If-None-Match": original.headers["ETag"]})
+    assert changed.status_code == 200 and changed.headers["ETag"] != original.headers["ETag"]
+    reader.broken = True
+    unavailable = client.get(url)
+    assert unavailable.status_code == 503 and unavailable.get_json()["error"]["code"] == "outcome_summary_unavailable"
+    assert unavailable.headers["Cache-Control"] == "no-store"
+    assert client.get(history + "&include_summary=0").get_json()["read_reasons"] == []
+
+
+@pytest.mark.parametrize("identity", ("unknown_close_target", PredictionTarget(Strategy.TOMORROW, 500).identity))
+def test_unsettled_original_target_cannot_corrupt_a_mixed_summary(tmp_path: Path, identity: str) -> None:
+    day, valid_day = date(2026, 12, 21), date(2026, 12, 22)
+    pending = WriteBaselineFreeze(tmp_path, "v2", Strategy.D25, day, outcomes=(TargetOutcome.PENDING,) * 2)
+    valid = WriteBaselineFreeze(tmp_path, "v2", Strategy.D25, valid_day)
+    # Preserve consistent historical hashes for a target the current writer would reject.
+    raw = json.loads(CommittedRecordBytes(pending))
+    for pair in raw["freeze"]["input_versions"]:
+        if pair[0] == "prediction_target":
+            pair[1] = identity
+    raw["freeze_hash"] = CanonicalDigest(raw["freeze"])
+    raw["freeze_version"] = pending.freeze.version.split(":target:")[0] + ":" + raw["freeze_hash"][:16]
+    raw["payload_hash"] = CanonicalDigest({k: v for k, v in raw.items() if k not in {"version", "payload_hash"}})
+    raw["version"] = f"record:d25:{day}:" + raw["payload_hash"][:16]
+    payload = json.dumps(raw).encode()
+    paths = DataPaths(tmp_path)
+    path = paths.recommendation("v2") / "freeze.sqlite3"
+    policy = SQLitePolicyFixture()
+    with SQLiteSession(path, sqlite_policy=policy) as connection, SQLiteTransaction(connection):
+        connection.run(
+            "UPDATE freeze_record SET freeze_id=?, freeze_hash=?, record_hash=?, record_bytes=? WHERE freeze_id=?",
+            (raw["version"], EncodeHash(raw["payload_hash"]), sha256(payload).digest(), payload, pending.version),
+        )
+    records = SQLiteFreezeRecords(path, sqlite_policy=policy)
+    outcomes = SQLiteOutcomeEvidenceIndex(paths.research("v2"), records, sqlite_policy=policy)
+    assert outcomes.summaries(Strategy.D25, limit=1)[1].hit_count == 1
+    with pytest.raises(ValueError, match="outcome target is incompatible"):
+        outcomes.summaries(Strategy.D25)
+    views = HistoryReadViews(records, outcomes)
+    queries = UnifiedFreezeQueries(
+        UnifiedFreezeIndex(), UnifiedFreezeDraftIndex(), views, FixedClock(valid.committed_at + timedelta(days=7)),
+        FreezeQuerySources(outcome_summaries=views),
+    )
+    client = CreateApp(services=UnifiedWebServices(queries, UnifiedFreezeEventStream(), lambda: {})).test_client()
+    assert views.start()
+    try:
+        response = _read(client, "/api/freezes/d25/outcomes")
+        assert response.status_code == 503 and response.headers["Cache-Control"] == "no-store"
+        assert response.get_json()["error"]["code"] == "outcome_summary_unavailable"
+        for selected in (day, valid_day):
+            for _ in range(40):
+                page = client.get(f"/api/freezes/d25/history?date={selected}")
+                body = page.get_json()
+                if page.status_code == 200 and not any(reason.endswith("_pending") for reason in body["read_reasons"]):
+                    break
+            assert page.status_code == 200 and body["outcome_summaries"] == []
+            assert "outcome_summary_unavailable" in body["read_reasons"]
+            if selected == day:
+                assert body["input_versions"]["prediction_target"] == identity and body["prediction_target"] is None
+                assert "settlement_unavailable" in body["read_reasons"]
+            else:
+                assert body["items"][0]["d25_outcome"] == "hit"
+                assert "settlement_unavailable" not in body["read_reasons"]
+    finally:
+        assert views.stop().completed

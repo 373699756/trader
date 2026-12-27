@@ -8,7 +8,7 @@ from functools import partial
 from flask import Blueprint, Flask, Response, jsonify, render_template, request
 
 from trader.http_api.freeze_sse import FreezeEventResponse
-from trader.http_api.response.freeze_projection import SerializeError, SerializeFreezeView
+from trader.http_api.response.freeze_projection import SerializeError, SerializeFreezeView, SerializeOutcomeSummary
 from trader.http_api.response.model_quality import ProjectModelOverview
 from trader.http_api.response.status_projection import SerializeRuntimeStatus
 from trader.http_api.route_services import ProfiledWebServices, UnifiedWebServices, WebServices
@@ -31,6 +31,13 @@ def RegisterRoutes(app: Flask, services: WebServices | None) -> None:
 def _create_product_blueprint(services: WebServices | None) -> Blueprint:
     blueprint = Blueprint("product", __name__)
     blueprint.before_request(partial(_invalid_profile_response, services))
+
+    @blueprint.after_request
+    def prevent_outcome_caching(response: Response) -> Response:
+        if request.endpoint == "product.freeze_outcomes":
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
     blueprint.add_url_rule("/api/freezes/history/watches/<viewer>", "history_watch",
                            partial(_history_watch, services), methods=["PUT", "DELETE"])
     blueprint.add_url_rule("/", "root", partial(_root, services))
@@ -44,6 +51,11 @@ def _create_product_blueprint(services: WebServices | None) -> Blueprint:
         "/api/freezes/<strategy_name>/history",
         "freeze_history",
         partial(_history, services),
+    )
+    blueprint.add_url_rule(
+        "/api/freezes/<strategy_name>/outcomes",
+        "freeze_outcomes",
+        partial(_outcomes, services),
     )
     blueprint.add_url_rule(
         "/api/freezes/<strategy_name>/dates",
@@ -172,6 +184,32 @@ def _history(services: WebServices | None, strategy_name: str) -> RouteResponse:
     profile_id, lane = selected
     view = lane.queries.history(strategy, trade_date, include_summary=summary != ["0"])
     return _view_response(view, profile_id=profile_id)
+
+
+def _outcomes(services: WebServices | None, strategy_name: str) -> RouteResponse:
+    strategy = _strategy(strategy_name)
+    if strategy is None or strategy is Strategy.LONG:
+        return _error("invalid_strategy", "outcomes require tomorrow or d25", 400)
+    if set(request.args) - {"profile"}:
+        return _error("invalid_outcome_query", "only profile is supported for recent outcomes", 400)
+    selected = _select_services(services, strategy=strategy)
+    if selected is None:
+        return _not_ready()
+    profile_id, lane = selected
+    try:
+        summaries = lane.queries.outcome_summaries(strategy)
+    except HistoryPendingError:
+        return _error("outcome_summary_pending", "Recent outcomes are not ready.", 503)
+    except (OSError, RuntimeError, ValueError):
+        return _error("outcome_summary_unavailable", "Recent outcomes are unavailable.", 503)
+    response = jsonify({
+        "strategy": strategy.value,
+        "scoring_profile": profile_id,
+        "outcome_summaries": [
+            SerializeOutcomeSummary(item) for item in summaries if item.prediction_target is not None
+        ],
+    })
+    return response
 
 
 def _dates(services: WebServices | None, strategy_name: str) -> RouteResponse:
