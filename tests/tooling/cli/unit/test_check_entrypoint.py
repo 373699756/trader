@@ -55,6 +55,16 @@ def test_list_filters_by_positional_prefix_without_running_actions(prefix, capsy
     ]
 
 
+@pytest.mark.parametrize("action", ("publication", "qfq"))
+def test_history_audits_disclose_checkpoint_writes(action: str, capsys: pytest.CaptureFixture[str]) -> None:
+    from scripts.core.cli import Main
+
+    assert Main(["download", "history", action, "--list"]) == 0
+    entry, = json.loads(capsys.readouterr().out)
+    assert "optional_external_checkpoint_write" in entry["effects"]
+    assert "read_only" not in entry["effects"]
+
+
 @pytest.mark.parametrize("arguments", [
     ["download"], ["download", "company"], ["download", "company", "missing"],
     ["--business", "download", "--module", "company", "--action", "sources"],
@@ -179,6 +189,19 @@ def test_memory_results_and_public_report_require_distinct_files(tmp_path) -> No
     assert not Path(target).exists()
 
 
+@pytest.mark.parametrize("reserved", ("metadata/report.json", ".history.lock"))
+def test_memory_report_preserves_history_siblings_only_at_the_input(
+    tmp_path: Path, reserved: str,
+) -> None:
+    selection = SelectionArguments("memory")
+    native = ["--", "--history-root", str(tmp_path / "history"), "--train-root", str(tmp_path / "work/train")]
+    with pytest.raises(SystemExit) as error:
+        ParseArguments([*selection, "--report", str(tmp_path / reserved), *native])
+    assert error.value.code == 2
+    ParseArguments([*selection, "--report", str(tmp_path / "work" / reserved), *native])
+    assert not list(tmp_path.iterdir())
+
+
 def test_long_evidence_and_public_report_require_distinct_files(tmp_path) -> None:
     target = str(tmp_path / "evidence.json")
     with pytest.raises(SystemExit) as error:
@@ -205,6 +228,7 @@ def test_tree_comparison_budget_is_specific_to_its_worker() -> None:
     ("d25-tree-comparison", "--prefix"),
     ("d25-tree-comparison", "--config"),
     ("v5-lite", "--v5-sample-root"),
+    ("memory", "--history-root"),
     ("memory", "--train-root"),
     ("memory", "--sample-root"),
     ("shutdown", "--shutdown-log"),

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shlex
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,32 +29,44 @@ def test_makefile_is_the_single_test_command_source() -> None:
     makefile = MAKEFILE.read_text(encoding="utf-8")
     assert not (ROOT / "scripts" / "test.sh").exists()
     assert "scripts/test.sh" not in makefile
+    assert "test: test-fast" in makefile.splitlines()
 
-    expected_targets = {
-        "test-full": "tests",
-        "test-fast": 'tests -m "not slow"',
-        "test-train": "tests/training",
-        "test-history": "tests/download",
-        "test-recommendation": "tests/recommendation tests/http_api tests/web",
-        "test-recommendation-runtime": 'tests/recommendation tests/infra -m "slow_runtime"',
-        "test-recommendation-suppliers": 'tests/recommendation tests/infra -m "slow_supplier"',
-        "test-static-contracts": 'tests/system -m "contract"',
-        "test-unit": 'tests -m "unit"',
-        "test-component": 'tests -m "component"',
-        "test-contract": 'tests -m "contract"',
-        "test-integration": 'tests -m "integration"',
-    }
+
+def _pytest_command(target: str, workers: str = "4", distribution: str = "loadgroup") -> list[str]:
     result = subprocess.run(
-        ["make", "-n", "PYTEST_WORKERS=4", "PYTEST_DISTRIBUTION=loadgroup", *expected_targets],
+        [
+            "make", "--no-print-directory", "-n", target, "PYTHON=python3",
+            f"PYTEST_WORKERS={workers}", f"PYTEST_DISTRIBUTION={distribution}",
+        ],
         cwd=ROOT,
         check=True,
         capture_output=True,
         text=True,
         timeout=10,
     )
-    for arguments in expected_targets.values():
-        assert f"pytest -q -n 4 --dist loadgroup {arguments}" in result.stdout
-    assert "--run-format-tools" not in result.stdout
+    return shlex.split(result.stdout)
+
+
+@pytest.mark.parametrize(
+    ("target", "arguments"),
+    (
+        ("test", ("tests", "-m", "not slow")),
+        ("test-fast", ("tests", "-m", "not slow")),
+        ("test-full", ("tests",)),
+        ("test-train", ("tests/training",)),
+        ("test-history", ("tests/download",)),
+        ("test-recommendation", ("tests/recommendation", "tests/http_api", "tests/web")),
+        ("test-recommendation-runtime", ("tests/recommendation", "tests/infra", "-m", "slow_runtime")),
+        ("test-recommendation-suppliers", ("tests/recommendation", "tests/infra", "-m", "slow_supplier")),
+        ("test-static-contracts", ("tests/system", "-m", "contract")),
+        ("test-unit", ("tests", "-m", "unit")),
+        ("test-component", ("tests", "-m", "component")),
+        ("test-contract", ("tests", "-m", "contract")),
+        ("test-integration", ("tests", "-m", "integration")),
+    ),
+)
+def test_each_target_runs_only_its_authorized_pytest_selection(target: str, arguments: tuple[str, ...]) -> None:
+    assert _pytest_command(target) == ["python3", "-m", "pytest", "-q", "-n", "4", "--dist", "loadgroup", *arguments]
 
 
 def test_static_contract_target_keeps_architecture_and_io_gates_selected() -> None:
@@ -68,15 +81,9 @@ def test_static_contract_target_keeps_architecture_and_io_gates_selected() -> No
 
 @pytest.mark.parametrize(("workers", "distribution"), (("1", "load"), ("2", "loadgroup")))
 def test_parallel_test_settings_can_be_selected_explicitly(workers: str, distribution: str) -> None:
-    result = subprocess.run(
-        ["make", "-n", "test-train", f"PYTEST_WORKERS={workers}", f"PYTEST_DISTRIBUTION={distribution}"],
-        cwd=ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
-    assert f"pytest -q -n {workers} --dist {distribution} tests/training" in result.stdout
+    assert _pytest_command("test-train", workers, distribution) == [
+        "python3", "-m", "pytest", "-q", "-n", workers, "--dist", distribution, "tests/training",
+    ]
 
 
 @pytest.mark.parametrize(("business", "expected_owner"), tuple(_BUSINESS_OWNERS.items()))

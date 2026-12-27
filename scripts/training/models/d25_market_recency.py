@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 from scripts.core.paths import ExternalPath
 from scripts.training.jobs.training_source_guard import ReadOnlyTrainingSource
 from scripts.training.models.d25_market_metrics import MarketPairMetrics
+from scripts.training.models.study_implementation import StudyImplementationIdentity
 from scripts.training.output_paths import RequireIndependentOutput
 from trader.bootstrap import BuildSQLitePolicy
 from trader.download.infra.history_partition_repack import RequireHistoryRepackIdle
@@ -32,7 +33,6 @@ from trader.training.domain.evaluation.study_schedule import RollingStudySplits,
 from trader.training.domain.evaluation.study_selection import (
     EvaluateStudyDay, RankStudySignals, SelectionDay, StudyProbabilityMetrics, SumCounts,
 )
-from trader.training.infra.implementation_identity import TrainingImplementationIdentity
 from trader.training.infra.memory_admission import FittingMemoryCapacity, TrainingMemoryBudget
 from trader.training.infra.research.study_algorithms import MARKET_HALF_LIVES, MARKET_RECENCY_ALGORITHMS
 from trader.training.infra.research.study_fit import StudyFitRunner
@@ -155,7 +155,12 @@ def _period_report(
     }
 
 
+def _implementation() -> str:
+    return StudyImplementationIdentity(__file__, ("d25_market_metrics.py",))
+
+
 def _study(config: Path, runtime: RuntimeSettings, deadline: float, progress: Callable[[str], None]) -> dict[str, object]:
+    implementation = _implementation()
     plan = LoadResearchPlan(config.parent, runtime.strategy_config_path)
     capacity = min(3 * 1024**3, FittingMemoryCapacity(
         LoadTrainingResourceSettings(runtime.project_root, runtime.disk_medium or "unknown").memory,
@@ -182,7 +187,6 @@ def _study(config: Path, runtime: RuntimeSettings, deadline: float, progress: Ca
     if first.qualification.company_issue or not company:
         raise ValueError("market_recency_company_missing")
     versions = {name: version(name) for name in ("numpy", "lightgbm")}
-    implementation = TrainingImplementationIdentity()
     identity = CanonicalResearchHash((
         periods, plan.content_hash, implementation, source.snapshot_hash, industry, company, capacity,
         tuple(versions.items()), tuple(MARKET_HALF_LIVES.items()),
@@ -218,6 +222,9 @@ def _study(config: Path, runtime: RuntimeSettings, deadline: float, progress: Ca
     evaluation = tuple(observations[d] for split, _ in jobs for d in split.evaluation)
     qualification = AggregateHistoryQualification(evaluation)
     reports = [_period_report(p, arms, identity, check) for p, arms in zip(periods, batches, strict=True)]
+    check()
+    if _implementation() != implementation:
+        raise ValueError("market_recency_implementation_changed")
     check()
     return {
         "registration": identity, "implementation": implementation, "history": source.snapshot_hash,

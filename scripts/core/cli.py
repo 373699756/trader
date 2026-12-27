@@ -67,10 +67,12 @@ def _check_report_location(
                 parser.error(f"{name} requires a path")
             value = arguments[index + 1]
         action_path = Path(value).expanduser().resolve()
-        siblings = tuple((action_path.parent / item).resolve() for item in definition.reserved_siblings)
+        siblings = tuple(
+            (action_path.parent / item).resolve() for option, item in definition.reserved_siblings if option == name
+        )
         for protected in (action_path, *siblings):
             if report.is_relative_to(protected) or protected.is_relative_to(report):
-                parser.error("the public report must be separate from the selected action's artifacts")
+                parser.error("the public report must be separate from the selected action's inputs and outputs")
 
 
 def ParseArguments(argv: list[str]) -> tuple[ToolDefinition, argparse.Namespace]:

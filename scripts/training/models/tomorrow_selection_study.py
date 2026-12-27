@@ -19,6 +19,7 @@ import numpy as np
 from threadpoolctl import threadpool_limits
 
 from scripts.training.jobs.training_source_guard import ReadOnlyTrainingSource
+from scripts.training.models.study_implementation import StudyImplementationIdentity
 from scripts.training.models.tomorrow_breadth import AddBreadthColumn, BreadthInteraction
 from scripts.training.models.tomorrow_downside import DownsideLabel, FitDownside
 from scripts.training.models.tomorrow_rank_metrics import RankAdmission
@@ -39,7 +40,6 @@ from trader.training.domain.evaluation.study_local import (
 )
 from trader.training.domain.evaluation.study_run import StudyRun
 from trader.training.domain.evaluation.study_schedule import RollingStudySplits, StudyCandidate, StudySplit, StudyWorkspaceBytes
-from trader.training.infra.implementation_identity import TrainingImplementationIdentity
 from trader.training.infra.memory_admission import FittingMemoryCapacity, TrainingMemoryBudget
 from trader.training.infra.research.study_algorithms import StudyAlgorithmUnavailableError, StudyMatrix
 from trader.training.infra.research.study_features import StudyAdmission, StudyPopulation
@@ -238,15 +238,9 @@ def _rerank(control: StudyRun, evidence: _Observations) -> StudyRun:
 
 
 def _implementation() -> str:
-    # A research run may outlive an edit to a lazily imported training module.
-    TrainingImplementationIdentity.cache_clear()
-    files = (
-        "tomorrow_selection_study.py", "tomorrow_selection_metrics.py", "tomorrow_breadth.py",
-        "tomorrow_downside.py", "d25_market_metrics.py", "tomorrow_rank_metrics.py",
-    )
-    return CanonicalResearchHash((
-        TrainingImplementationIdentity(),
-        tuple((name, sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()) for name in files),
+    return StudyImplementationIdentity(__file__, (
+        "tomorrow_selection_metrics.py", "tomorrow_breadth.py", "tomorrow_downside.py",
+        "d25_market_metrics.py", "tomorrow_rank_metrics.py",
     ))
 
 

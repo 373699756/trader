@@ -145,7 +145,11 @@ JSON输出为两空格缩进、中文直显；按当前字段及既有命令身�
 
 quality/transform 保留明确的 `--format check|preview|write` 与 `--rename check|preview|write`，仍须用户单独授权，普通继续、验证和本次回归不会自动执行这些分支及触发用例。仅命名审计不写文件；改名要求绑定完整路径、内容摘要、基准提交的 manifest，拒绝猜测动态消费者。quality/debt 只运行 Ruff 规则检查及清点，不运行格式检查。
 
-packaging/install 在隔离 venv 安装指定 wheel，验证资源、公开命令和依赖；需要明确选择，不在帮助、清单或默认回归中安装。training/resources/memory 是受限 V3 训练与重复身份/RSS验收，会消耗计算资源并写外部结果，必须显式选中并提供全部参数。skills/evaluate 的 compare 只读报告；run 会调用付费 Codex 推理、创建新外部合成仓库，不能由普通测试或质量门禁间接触发。停用的 trader-delivery 不纳入自动 skill 输入，也不会被复制或执行。
+packaging/install 在隔离 venv 安装指定 wheel，验证资源、公开命令和依赖。需要明确选择，不在帮助、清单或默认回归中安装。skills/evaluate 的 compare 只读报告，run 会调用付费 Codex 推理、创建新外部合成仓库，不能由普通测试或质量门禁间接触发。停用的 trader-delivery 不纳入自动 skill 输入，也不会被复制或执行。
+
+`training resources memory` 在隔离目录实际训练 D25 V3，核对重复拟合的模型值和峰值内存。历史输入及同级的 `metadata`、`.history.lock` 与训练、样本、输出路径必须分离。原生 `--output` 必须是新文件，和公共 `--report` 分开。发布结果使用同目录硬链接，文件系统不支持时明确失败，已有文件不覆盖。
+
+运行 `training models d25-market-recency` 或 `training models d25-window-study` 前，用对应命令的 `-- --help` 核对参数。需要实时查看进度时，在 `--` 后传入 `--progress-file` 和仓库外的新文件绝对路径。公共入口不转发工作进程的原始标准错误。JSON 工作进程参数解析失败且只返回用法时报告 `command_arguments_invalid`，非零退出且没有结果时报告 `command_failed_without_output`。中断会跳过余下诊断，损坏的 JSON 另报 `invalid_json`。
 
 isolated比较可读取明确指定的旧checkout；只在隔离演练内处理旧持久化格式，不给产品增加双读或兼容层。数据库和样本比较使用当前绝对路径工具入口及明确的旧产品PYTHONPATH，避免调用旧checkout中的入口；不尝试旧命令fallback。
 
@@ -405,6 +409,7 @@ Web health支持可重复的`--strategy tomorrow|d25`，连续空结果阈值`--
 | `training/jobs/training_source_guard.py` | Keep diagnostic fitting on published history read-only, including due projections. | 显式外部样本/历史/模型；隔离计算，不写活动数据 | `training/execution/unit/test_training_alignment.py`、`training/jobs/training_alignment.py`、`training/models/v5_windows.py`、`training/samples/v5_quality_samples.py` |
 | `training/jobs/workload_measurement.py` | Measure fit and controlled sample preparation after the product checkout is selected. | 显式隔离输入和测量，不写活动模型 | `training/execution/unit/test_training_alignment.py`、`training/jobs/training_alignment.py` |
 | `training/models/__init__.py` | Repository tool package. | 包初始化；导入不执行动作 | 所属包导入 |
+| `training/models/study_implementation.py` | 计算研究入口、指标脚本与训练源码的联合摘要。 | 按各研究声明的顺序核对脚本，复核时重新读取 | `d25_market_recency.py`、`d25_window_study.py`、`tomorrow_rank_study.py`、`tomorrow_selection_study.py` |
 | `training/models/model_fingerprints.py` | Reload both strategy heads and compare model values independently of fit-only metadata. | 显式隔离输入和测量，不写活动模型 | `training/execution/unit/test_training_alignment.py`、`training/execution/unit/test_training_performance.py`、`training/jobs/workload_measurement.py`、`training/models/unit/test_training_model_fingerprints.py` |
 | `training/models/v5_kernels.py` | Bounded synthetic float64 comparison against a frozen Conv1d reference. | 显式有界纯计算；不读取生产模型 | `training/models/v5_training.py`、`training/profiles/unit/v5/test_network.py` |
 | `training/models/v5_lite.py` | Bounded paired V5 lightweight compute and real-sample acceptance diagnostic. | 显式外部样本/历史/模型；隔离计算，不写活动数据 | `core/catalog.py`、`training/commands.py`、`training/execution/unit/test_resource_settings.py`、`training/models/unit/test_v5_lite.py`、`training/profiles/unit/v5/test_v5_lifecycle.py` |
@@ -416,7 +421,7 @@ Web health支持可重复的`--strategy tomorrow|d25`，连续空结果阈值`--
 | `training/resources/__init__.py` | Repository tool package. | 包初始化；导入不执行动作 | 所属包导入 |
 | `training/resources/execution_candidates.py` | Explicit, scoped execution experiments for the existing complete training worker. | 显式隔离输入和测量，不写活动模型 | `training/execution/unit/test_training_execution_candidates.py`、`training/execution/unit/test_training_execution_selection.py`、`training/jobs/training_alignment.py` |
 | `training/resources/execution_selection.py` | Product-free names and canonical parsing for explicit diagnostic experiments. | 解析、校验或投影，不执行外部 I/O | `training/cli.py`、`training/execution/unit/test_training_execution_performance.py`、`training/execution/unit/test_training_execution_selection.py`、`training/execution/unit/test_training_execution_selection_cli.py`、`training/jobs/benchmark_records.py`、`training/jobs/training_alignment.py`、`training/options.py`、`training/resources/execution_candidates.py` |
-| `training/resources/memory.py` | Run the fenced V3 training job and emit Tomorrow-compatible repack evidence. | 显式资源/计量；memory可真实训练并写外部结果 | `core/catalog.py`、`tooling/cli/unit/test_check_entrypoint.py`、`training/resources/unit/test_check_tomorrow_training_memory.py` |
+| `training/resources/memory.py` | 对照隔离拟合的 D25 V3 模型值与峰值内存。 | 显式拟合，结果只写入外部新文件 | `core/catalog.py`、`tooling/cli/unit/test_check_entrypoint.py`、`training/resources/unit/test_check_d25_training_memory.py` |
 | `training/resources/scheduling_candidates.py` | Measured-priority CPU admission experiments for isolated training diagnostics. | 显式资源/计量；memory可真实训练并写外部结果 | `training/execution/unit/test_scheduling_candidates.py`、`training/jobs/training_alignment.py` |
 | `training/resources/training_process_measurement.py` | Observe each diagnostic training call without changing product resource limits. | 显式资源/计量；memory可真实训练并写外部结果 | `training/execution/unit/test_training_alignment.py`、`training/jobs/workload_measurement.py`、`training/resources/unit/test_training_process_measurement.py` |
 | `training/resources/training_resources.py` | Bounded CPU admission smoke test; no history, models, configuration writes or network. | 显式资源/计量；memory可真实训练并写外部结果 | `core/catalog.py`、`training/commands.py`、`training/resources/unit/test_training_resources.py` |

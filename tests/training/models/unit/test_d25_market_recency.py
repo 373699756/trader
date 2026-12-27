@@ -1,6 +1,6 @@
 """Market half-lives share only past fitting rows and are fixed before evaluation."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import date, timedelta
 import json
@@ -17,13 +17,14 @@ from scripts.core.contracts import DiagnosticResult
 from scripts.core.projections import BuildReport
 from scripts.training.models import d25_market_recency as study
 from scripts.training.models.d25_market_recency import MarketPeriod, MarketPeriods, _Arm, _period_report
+from tests.helpers.shared.configuration import RuntimeSettingsFixture
 from trader.download.domain.history_revision import HistoryTrainingPoint
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.evaluation.history_qualification import HistoryCoverage, HistoryDayQualification
-from trader.training.domain.evaluation.study_inputs import StudyDay, StudySecurity
+from trader.training.domain.evaluation.study_inputs import StudyDay, StudyIndustryReceipt, StudySecurity
 from trader.training.domain.evaluation.study_run import StudyRun
 from trader.training.domain.evaluation.study_schedule import StudyCandidate, StudySplit
 from trader.training.infra.memory_admission import TrainingMemoryBudget
@@ -69,6 +70,58 @@ def test_market_tool_reports_both_periods_and_keeps_live_progress_separate(
     with pytest.raises(ValueError, match="overlaps_product_checkout"):
         study.Main()
     run.assert_called_once()
+
+
+def test_market_registration_binds_both_scripts_and_rechecks_after_comparison(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry = tmp_path / "d25_market_recency.py"
+    metrics = tmp_path / "d25_market_metrics.py"
+    entry.write_bytes(b"initial study")
+    metrics.write_bytes(b"initial comparison")
+    monkeypatch.setattr(study, "__file__", str(entry))
+    split = StudySplit((date(2023, 1, 3),), (), (), (date(2023, 4, 28),))
+    base = StudyCandidate("v2", PredictionTarget(Strategy.D25, 100), "lightgbm_market", 1, ())
+    period = MarketPeriod("synthetic", (base,), (split,))
+    days = tuple(HistoryDayQualification(day, HistoryCoverage(1, 1, 1), company_hash="a" * 64) for day in split.dates)
+    source = Mock(spec=StudyHistory)
+    source.calendar = split.dates
+    source.snapshot_hash = "b" * 64
+    source.industry_receipt = StudyIndustryReceipt("c" * 64, "d" * 64, None, 1, 0, None)
+    source.days.return_value = (StudyDay(split.fitting[0], (), days[0]),)
+
+    def replay(
+        _jobs: object, _check: object, observe: Callable[[HistoryDayQualification], None], _consume: object
+    ) -> None:
+        for day in days:
+            observe(day)
+
+    runner = Mock(spec=StudyFitRunner)
+    runner.run_market_folds.side_effect = replay
+    comparison = Mock(return_value={})
+    monkeypatch.setattr(study, "RequireHistoryRepackIdle", Mock())
+    monkeypatch.setattr(study, "StudyHistory", Mock(return_value=source))
+    monkeypatch.setattr(study, "MarketPeriods", Mock(return_value=(period,)))
+    monkeypatch.setattr(study, "StudyFitRunner", Mock(return_value=runner))
+    monkeypatch.setattr(study, "FittingMemoryCapacity", Mock(return_value=256 * 1024**2))
+    monkeypatch.setattr(study, "version", Mock(return_value="fixture"))
+    monkeypatch.setattr(study, "_period_report", comparison)
+    runtime = RuntimeSettingsFixture()
+
+    def report() -> dict[str, object]:
+        return study._study(runtime.project_root / "config/runtime.json", runtime, float("inf"), Mock())
+
+    original = report()
+    assert report() == original
+    metrics.write_bytes(b"changed comparison")
+    revised = report()
+    entry.write_bytes(b"changed study")
+    current = report()
+    for key in ("implementation", "registration"):
+        assert len({original[key], revised[key], current[key]}) == 3
+    comparison.side_effect = lambda *_: metrics.write_bytes(b"changed during comparison")
+    with pytest.raises(ValueError, match="market_recency_implementation_changed"):
+        report()
 
 
 def test_market_dates_preserve_gap_and_do_not_select_a_winner_for_replication() -> None:

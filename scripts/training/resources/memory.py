@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
-
 import argparse
 import json
 import os
@@ -13,6 +11,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+from scripts.core.paths import PROJECT_ROOT as TOOL_ROOT
+from scripts.core.paths import ExternalPath
+from scripts.training.output_paths import RequireIndependentOutput
 from trader.infra.serialization.canonical import ContentHash
 from trader.infra.settings.data_paths import DataPaths
 from trader.training.application.tomorrow_training import (
@@ -33,34 +34,44 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--sample-root", type=Path, required=True)
     parser.add_argument("--expected-history-snapshot-hash", required=True, type=_sha256)
     parser.add_argument("--max-rss-mib", type=int, default=TOMORROW_TRAINING_PEAK_RSS_MIB)
-    parser.add_argument(
-        "--output",
-        type=Path,
-        required=True,
-    )
+    parser.add_argument("--output", type=Path, required=True, help="New evidence file outside all input and work directories")
     return parser
+
+
+def _isolated_path(value: Path, option: str, protected: tuple[Path, ...]) -> Path:
+    path = ExternalPath(value, option)
+    if path is None:
+        raise ValueError(f"{option} requires an external path")
+    for root in protected:
+        try:
+            RequireIndependentOutput(path, root)
+        except ValueError as exc:
+            raise ValueError(f"{option} overlaps a protected input or work path") from exc
+    return path
 
 
 def Main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
-    from scripts.core.paths import ExternalPath
     from trader.infra.settings import LoadRuntimeSettings
     from trader.training.infra.resource_settings import LoadTrainingResourceSettings
 
     runtime = LoadRuntimeSettings(TOOL_ROOT / "config/runtime.json")
     sample_settings = LoadTrainingResourceSettings(runtime.project_root, runtime.disk_medium or "unknown").samples
     try:
-        for value, option in (
-            (args.history_root, "--history-root"), (args.train_root, "--train-root"),
-            (args.sample_root, "--sample-root"), (args.output, "--output"),
-        ):
-            path = ExternalPath(value, option)
-            if path is None or any(
-                path == protected or path.is_relative_to(protected) or protected.is_relative_to(path)
-                for protected in (runtime.data_paths.root.resolve(), runtime.runtime_dir.resolve())
-            ):
-                raise ValueError("memory check requires isolated external paths")
+        protected = (runtime.project_root, runtime.data_paths.root, runtime.runtime_dir)
+        history_root = _isolated_path(args.history_root, "--history-root", protected)
+        reference = _isolated_path(
+            DataPaths(history_root.parent).reference, "industry metadata", (*protected, history_root),
+        )
+        inputs = (*protected, history_root, reference, history_root.with_name(".history.lock"))
+        train_root = _isolated_path(args.train_root, "--train-root", inputs)
+        sample_root = _isolated_path(args.sample_root, "--sample-root", (*inputs, train_root))
+        output = _isolated_path(args.output, "--output", (*inputs, train_root, sample_root))
+        if args.output.expanduser().is_symlink() or output.exists():
+            raise ValueError("--output requires a new file")
+        if any(parent.exists() and not parent.is_dir() for parent in output.parents):
+            raise ValueError("--output requires a directory parent")
         if args.max_rss_mib <= 0:
             raise ValueError("--max-rss-mib must be positive")
     except ValueError as exc:
@@ -79,9 +90,7 @@ def Main(argv: list[str] | None = None) -> int:
     from datetime import datetime
     from zoneinfo import ZoneInfo
     sqlite_policy = BuildSQLitePolicy(runtime)
-    industry = ReadIndustrySnapshot(
-        DataPaths(args.history_root.resolve().parent).reference, datetime.now(ZoneInfo("Asia/Shanghai")), sqlite_policy,
-    )
+    industry = ReadIndustrySnapshot(reference, datetime.now(ZoneInfo("Asia/Shanghai")), sqlite_policy)
     os.nice(10)
     before = _peak_rss_bytes()
     settings = LoadD25TrainingSettings(runtime.project_root, "v3")
@@ -92,7 +101,7 @@ def Main(argv: list[str] | None = None) -> int:
         if run.status != "engineering_ready":
             return None
         head, = run.heads
-        identities, values = LoadModelEvidence(runtime, args.train_root.resolve(), ("v3",), d25_only=True)
+        identities, values = LoadModelEvidence(runtime, train_root, ("v3",), d25_only=True)
         identity, = identities
         if (
             head.strategy is not Strategy.D25 or identity["target"] != target.identity
@@ -104,10 +113,10 @@ def Main(argv: list[str] | None = None) -> int:
 
     with TrainingProgressPrinter() as progress:
         request = ProfileTrainingRequest(
-            args.history_root.resolve(),
-            args.train_root.resolve(),
+            history_root,
+            train_root,
             profile, profile.heads, settings,
-            sample_root=args.sample_root.resolve(),
+            sample_root=sample_root,
             sample_settings=sample_settings,
             progress=progress,
             expected_history_snapshot_hash=args.expected_history_snapshot_hash,
@@ -148,7 +157,7 @@ def Main(argv: list[str] | None = None) -> int:
     }
     payload["content_hash"] = ContentHash(payload)
     rendered = json.dumps(payload, ensure_ascii=False, allow_nan=False, sort_keys=True, indent=2) + "\n"
-    _write_result(args.output.resolve(), rendered)
+    _write_result(output, rendered)
     print(rendered, end="")
     return 0 if payload["status"] == "passed" else 1
 
@@ -173,7 +182,8 @@ def _write_result(path: Path, rendered: str) -> None:
             handle.write(rendered)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, path)
+        # Publish the complete file only if no other writer has claimed this name during the two fits.
+        os.link(temporary, path)
         if os.name != "nt":
             directory = os.open(path.parent, os.O_RDONLY)
             try:

@@ -4,14 +4,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from scripts.training.resources import memory as check_tomorrow_training_memory
+from scripts.training.resources import memory as check_d25_training_memory
 from tests.helpers.training.training_resources import TrainingSampleSettingsFixture
 from tests.helpers.training.current_industry import CurrentIndustrySnapshotFixture
 from trader.training.infra.history.repack_training_evidence import ReadD25TrainingMemoryEvidence
 
 
 @pytest.mark.parametrize("change", ("timestamp", "model_values", "readback", "report"))
-def test_training_memory_gate_requires_matching_rebuilds_and_reports_peak_rss(
+def test_d25_training_memory_gate_requires_matching_rebuilds_and_reports_peak_rss(
     tmp_path: Path, monkeypatch, capsys, change: str
 ) -> None:
     observed: list[tuple[Path, Path]] = []
@@ -51,14 +51,14 @@ def test_training_memory_gate_requires_matching_rebuilds_and_reports_peak_rss(
 
     monkeypatch.setattr("scripts.training.models.model_fingerprints.LoadModelEvidence", load)
     monkeypatch.setattr("trader.training.infra.engine.RunRepackProfileTraining", train)
-    monkeypatch.setattr(check_tomorrow_training_memory, "_peak_rss_bytes", lambda: 100)
-    monkeypatch.setattr(check_tomorrow_training_memory.os, "nice", lambda _increment: None)
+    monkeypatch.setattr(check_d25_training_memory, "_peak_rss_bytes", lambda: 100)
+    monkeypatch.setattr(check_d25_training_memory.os, "nice", lambda _increment: None)
     monkeypatch.setattr("trader.bootstrap.ReadIndustrySnapshot", lambda *_args: CurrentIndustrySnapshotFixture(("600001",)))
     history = tmp_path / "history"
     output = tmp_path / "train"
     evidence = tmp_path / "historyless/training-memory-result.json"
 
-    assert check_tomorrow_training_memory.Main(
+    assert check_d25_training_memory.Main(
         [
             "--history-root",
             str(history),
@@ -93,15 +93,15 @@ def test_training_memory_gate_requires_matching_rebuilds_and_reports_peak_rss(
         assert verified.model_hash == "d" * 64 and verified.report_hash == "c" * 64
 
 
-def test_training_memory_gate_applies_the_shared_two_thread_policy(monkeypatch) -> None:
+def test_d25_training_memory_gate_applies_the_shared_two_thread_policy(monkeypatch) -> None:
     for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
         monkeypatch.delenv(name, raising=False)
 
-    check_tomorrow_training_memory._configure_resources()
+    check_d25_training_memory._configure_resources()
 
-    assert check_tomorrow_training_memory.TOMORROW_TRAINING_PEAK_RSS_MIB == 2_048
+    assert check_d25_training_memory.TOMORROW_TRAINING_PEAK_RSS_MIB == 2_048
     assert {
-        name: check_tomorrow_training_memory.os.environ[name]
+        name: check_d25_training_memory.os.environ[name]
         for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS")
     } == {
         "OMP_NUM_THREADS": "2",
@@ -109,3 +109,53 @@ def test_training_memory_gate_applies_the_shared_two_thread_policy(monkeypatch) 
         "MKL_NUM_THREADS": "2",
         "NUMEXPR_NUM_THREADS": "2",
     }
+
+
+@pytest.mark.parametrize("option,relative", (
+    ("--output", "history/result.json"),
+    ("--output", "metadata/result.json"),
+    ("--output", ".history.lock"),
+    ("--output", "train/result.json"),
+    ("--output", "samples/result.json"),
+    ("--output", "history-link/result.json"),
+    ("--output", "dangling-link"),
+    ("--output", "existing.json"),
+    ("--output", "existing.json/result.json"),
+    ("--train-root", "history"),
+    ("--train-root", "samples/nested"),
+    ("--sample-root", "train/nested"),
+    ("--sample-root", "metadata"),
+))
+def test_d25_memory_rejects_overlaps_and_occupied_outputs_before_training(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, option: str, relative: str,
+) -> None:
+    monkeypatch.setattr(check_d25_training_memory, "_configure_resources", lambda: pytest.fail("unexpected training"))
+    history = tmp_path / "history"
+    history.mkdir()
+    (tmp_path / "history-link").symlink_to(history, target_is_directory=True)
+    (tmp_path / "dangling-link").symlink_to(tmp_path / "missing.json")
+    sentinel = tmp_path / "existing.json"
+    sentinel.write_bytes(b"prior evidence")
+    arguments = {
+        "--history-root": history, "--train-root": tmp_path / "train",
+        "--sample-root": tmp_path / "samples", "--output": tmp_path / "result.json",
+    }
+    arguments[option] = tmp_path / relative
+    with pytest.raises(SystemExit) as error:
+        check_d25_training_memory.Main([
+            *(f"{name}={path}" for name, path in arguments.items()),
+            "--expected-history-snapshot-hash", "a" * 64,
+        ])
+    assert error.value.code == 2
+    assert sentinel.read_bytes() == b"prior evidence"
+    assert not list(history.iterdir())
+    assert not (tmp_path / "missing.json").exists()
+
+
+def test_d25_memory_publication_preserves_a_result_created_during_training(tmp_path: Path) -> None:
+    result = tmp_path / "result.json"
+    result.write_bytes(b"concurrent writer")
+    with pytest.raises(FileExistsError):
+        check_d25_training_memory._write_result(result, "new evidence")
+    assert result.read_bytes() == b"concurrent writer"
+    assert list(tmp_path.iterdir()) == [result]

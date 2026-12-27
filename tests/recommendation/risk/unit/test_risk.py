@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime, timedelta
 
+import pytest
+
 from trader.recommendation.domain.evidence.review import (
     RiskFact,
     RiskRule,
@@ -91,6 +93,39 @@ def test_missing_non_finite_and_wrong_strategy_do_not_trigger(application_featur
     assert DeriveLocalRiskFacts(missing, now, {rule.risk_code: rule}, strategy=Strategy.TOMORROW) == ()
     assert DeriveLocalRiskFacts(non_finite, now, {rule.risk_code: rule}, strategy=Strategy.TOMORROW) == ()
     assert DeriveLocalRiskFacts(present, now, {rule.risk_code: rule}, strategy=Strategy.LONG) == ()
+
+
+@pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
+def test_seven_short_risks_are_deduplicated_before_capping(application_feature_factory, strategy: Strategy) -> None:
+    penalties = {
+        "near_limit_crowding": 5.0,
+        "price_volume_divergence": 4.0,
+        "high_volatility": 3.0,
+        "short_term_overheat": 3.0,
+        "intraday_reversal": 4.0,
+        "liquidity_contraction": 3.0,
+        "trend_breakdown": 3.0,
+    }
+    rules = {
+        code: _rule(code, code, "gte", (0.5,), penalty, strategies=("tomorrow", "d25"))
+        for code, penalty in penalties.items()
+    }
+    now = datetime.fromisoformat("2026-07-16T10:00:00+08:00")
+    feature = application_feature_factory("600001", now)
+    feature = replace(feature, values={**feature.values, **dict.fromkeys(penalties, 0.5)})
+    facts = DeriveLocalRiskFacts(feature, now, rules, strategy=strategy)
+    assert {fact.risk_code: fact.penalty for fact in facts} == penalties
+    assert len({fact.risk_fact_id for fact in facts}) == 7
+    assert DeriveLocalRiskFacts(feature, now, rules, strategy=Strategy.LONG) == ()
+
+    repeated = replace(feature, external_risk_facts=facts)
+    deduplicated = DeriveLocalRiskFacts(repeated, now, rules, strategy=strategy)
+
+    assert len(deduplicated) == 7
+    assert deduplicated == facts
+    assert sum(fact.penalty for fact in deduplicated) == 25.0
+    assert AggregateRiskPenalty(deduplicated, cap=25.0) == 25.0
+    assert AggregateRiskPenalty(deduplicated, cap=24.0) == 24.0
 
 
 def test_exclusive_groups_keep_highest_while_additive_rules_stack() -> None:

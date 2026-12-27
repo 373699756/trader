@@ -26,6 +26,7 @@ from trader.training.domain.evaluation.study_inputs import StudyDay, StudySecuri
 from trader.training.domain.evaluation.study_run import CalibrationReceipt, StudyRun
 from trader.training.domain.evaluation.study_schedule import StudySplit
 from trader.training.domain.evaluation.study_selection import StudyForecast, StudyRealization, StudySignal
+from trader.training.infra.implementation_identity import TrainingImplementationIdentity
 from trader.training.infra.research import study_fit
 from trader.training.infra.research.study_history import StudyHistory
 from trader.training.infra.research.study_trees import Relevance
@@ -109,7 +110,7 @@ def test_research_receipts_recheck_the_training_sources(monkeypatch: pytest.Monk
         assert study.RankImplementationIdentity() != before[0]
         assert _implementation() != before[1]
     finally:
-        study.TrainingImplementationIdentity.cache_clear()
+        TrainingImplementationIdentity.cache_clear()
 
 
 def test_full_ranking_includes_heat_reject_and_does_not_invent_incomplete_returns() -> None:

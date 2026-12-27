@@ -1,36 +1,26 @@
 from __future__ import annotations
 
 import threading
-from dataclasses import replace
-
-import time
-
 from collections import OrderedDict
-
-
+from concurrent.futures import Future
+from dataclasses import replace
 from datetime import timedelta
-
 from decimal import Decimal
-
-
 from typing import NoReturn
 
-
-from trader.infra.cache import BoundedLruCache
-
-from trader.infra.cache_contracts import BuildCacheIdentity, CacheIdentitySpec, CanonicalJsonBytes
+import pytest
 
 from tests.helpers.shared.market_data_cache import (
-    MutableClocks,
     NOW,
+    BuildCachePolicy,
+    BuildMarketCacheIdentity,
     CanonicalRecord,
     CanonicalState,
     CaptureRuntimeError,
-    BuildMarketCacheIdentity,
-    BuildCachePolicy,
+    MutableClocks,
 )
-
-import pytest
+from trader.infra.cache import BoundedLruCache
+from trader.infra.cache_contracts import BuildCacheIdentity, CacheIdentity, CacheIdentitySpec, CanonicalJsonBytes
 
 
 def test_resident_projections_share_the_group_budget_with_evictable_entries():
@@ -353,10 +343,24 @@ def test_cache_single_flight_capacity_check_uses_scope_counters() -> None:
     assert cache.coalesce(BuildMarketCacheIdentity("600001"), lambda: "loaded") == "loaded"
 
 
-def test_cache_single_flight_coalesces_physical_load_and_cleans_index() -> None:
-    cache = BoundedLruCache(BuildCachePolicy())
+def _signal_when_waiter_joins(cache: BoundedLruCache[str], monkeypatch: pytest.MonkeyPatch) -> threading.Event:
+    joined = threading.Event()
+    claim = cache._claim_inflight
+
+    def observe_claim(identity: CacheIdentity) -> tuple[Future[str], bool]:
+        future, owner = claim(identity)
+        if not owner:
+            joined.set()
+        return future, owner
+
+    monkeypatch.setattr(cache, "_claim_inflight", observe_claim)
+    return joined
+
+
+def test_cache_single_flight_coalesces_physical_load_and_cleans_index(monkeypatch: pytest.MonkeyPatch) -> None:
+    cache = BoundedLruCache[str](BuildCachePolicy())
     identity = BuildMarketCacheIdentity("600001")
-    started = threading.Event()
+    joined = _signal_when_waiter_joins(cache, monkeypatch)
     release = threading.Event()
     calls = 0
     results: list[str] = []
@@ -364,34 +368,36 @@ def test_cache_single_flight_coalesces_physical_load_and_cleans_index() -> None:
     def load() -> str:
         nonlocal calls
         calls += 1
-        started.set()
-        assert release.wait(1.0)
+        assert release.wait(5)
         return "loaded"
 
     threads = [threading.Thread(target=lambda: results.append(cache.coalesce(identity, load))) for _ in range(2)]
     for thread in threads:
         thread.start()
-    assert started.wait(1.0)
-    time.sleep(0.02)
-    release.set()
-    for thread in threads:
-        thread.join(1.0)
+    try:
+        assert joined.wait(2)
+    finally:
+        release.set()
+        for thread in threads:
+            thread.join(2)
 
+    assert all(not thread.is_alive() for thread in threads)
     assert calls == 1
     assert results == ["loaded", "loaded"]
     assert cache.inflight_count == 0
 
 
-def test_cache_stop_releases_waiters_but_keeps_loader_registered_until_exit() -> None:
-    cache = BoundedLruCache(BuildCachePolicy())
+def test_cache_stop_releases_waiters_but_keeps_loader_registered_until_exit(monkeypatch: pytest.MonkeyPatch) -> None:
+    cache = BoundedLruCache[str](BuildCachePolicy())
     identity = BuildMarketCacheIdentity("600001")
+    joined = _signal_when_waiter_joins(cache, monkeypatch)
     started = threading.Event()
     release = threading.Event()
     errors: list[str] = []
 
     def load() -> str:
         started.set()
-        assert release.wait(1.0)
+        assert release.wait(5)
         return "late"
 
     owner = threading.Thread(
@@ -401,17 +407,24 @@ def test_cache_stop_releases_waiters_but_keeps_loader_registered_until_exit() ->
         target=lambda: CaptureRuntimeError(errors, lambda: cache.coalesce(identity, load)),
     )
     owner.start()
-    assert started.wait(1.0)
-    waiter.start()
-    time.sleep(0.02)
+    try:
+        assert started.wait(2)
+        waiter.start()
+        assert joined.wait(2)
+        assert not cache.stop(wait=False).completed
+        waiter.join(2)
+        assert not waiter.is_alive()
+        assert errors == ["cache stopped during load"]
+        assert owner.is_alive()
+        assert cache.inflight_count == 1
+    finally:
+        release.set()
+        owner.join(2)
+        if waiter.ident is not None:
+            waiter.join(2)
 
-    assert not cache.stop(wait=False).completed
-    assert cache.inflight_count == 1
-    release.set()
-    owner.join(1.0)
-    waiter.join(1.0)
-
-    assert sorted(errors) == ["cache stopped during load", "cache stopped during load"]
+    assert not owner.is_alive()
+    assert errors == ["cache stopped during load", "cache stopped during load"]
     assert cache.inflight_count == 0
     assert cache.stop(wait=False).completed
 

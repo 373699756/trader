@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 
 from scripts.core.contracts import DiagnosticCommand, DiagnosticResult
@@ -49,3 +51,38 @@ def test_child_launch_failure_becomes_a_result_instead_of_aborting_scan(
     assert result.return_code == 126
     assert result.error_code == "command_launch_failed"
     assert result.payload is None
+
+
+@pytest.mark.parametrize(
+    ("code", "output", "diagnosis"),
+    (
+        (2, "", "command_arguments_invalid"),
+        (1, "  ", "command_failed_without_output"),
+        (0, "", "invalid_json"),
+        (2, "{", "invalid_json"),
+    ),
+)
+def test_worker_distinguishes_arguments_and_empty_results_without_disclosing_stderr(
+    monkeypatch, code, output, diagnosis,
+):
+    completed = subprocess.CompletedProcess(("worker",), code, output, "usage: worker\nerror: private argument")
+    monkeypatch.setattr("scripts.core.execution.RunBoundedCommand", lambda *args, **kwargs: completed)
+    result = ExecuteCommand(DiagnosticCommand("probe", ("worker",), 1))
+    assert result.error_code == diagnosis and result.return_code == code
+    assert result.payload is None and "private argument" not in repr(result)
+
+
+@pytest.mark.parametrize("termination", (-2, 130))
+def test_interrupted_worker_skips_remaining_diagnostics(monkeypatch, termination):
+    calls = []
+
+    def interrupt(argv, **kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, termination, "", "private detail")
+
+    monkeypatch.setattr("scripts.core.execution.RunBoundedCommand", interrupt)
+    command = DiagnosticCommand("probe", ("worker",), 1)
+    report = RunDiagnostics("disk", (command, DiagnosticCommand("next", ("next",), 1)))
+    assert calls == [command.argv]
+    assert [check["status"] for check in report["checks"]] == ["cancelled", "skipped"]
+    assert "private detail" not in repr(report)

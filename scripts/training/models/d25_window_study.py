@@ -12,7 +12,6 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import asdict, replace
 from datetime import date, datetime
-from hashlib import sha256
 from importlib.metadata import version
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -21,6 +20,7 @@ from scripts.core.paths import ExternalPath
 from scripts.training.jobs.training_source_guard import ReadOnlyTrainingSource
 from scripts.training.models.d25_window_metrics import WindowComparison, WindowIndustryChanges, WindowIndustrySeats
 from scripts.training.models.d25_window_seats import WindowSeats
+from scripts.training.models.study_implementation import StudyImplementationIdentity
 from scripts.training.output_paths import RequireIndependentOutput
 from trader.bootstrap import BuildSQLitePolicy
 from trader.download.infra.history_partition_repack import RequireHistoryRepackIdle
@@ -34,7 +34,6 @@ from trader.training.domain.evaluation.study_inputs import StudyDay
 from trader.training.domain.evaluation.study_metrics import CandidateMetrics, MeasureCandidate
 from trader.training.domain.evaluation.study_run import StudyRun
 from trader.training.domain.evaluation.study_schedule import RollingStudySplits, StudyCandidate, StudySplit
-from trader.training.infra.implementation_identity import TrainingImplementationIdentity
 from trader.training.infra.memory_admission import (
     FittingMemoryCapacity, TrainingMemoryBudget, TrainingMemoryRequestExceedsBudget,
 )
@@ -51,15 +50,9 @@ class _WindowRejected(ValueError):
 
 
 def _implementation() -> str:
-    TrainingImplementationIdentity.cache_clear()
-    scripts = tuple(
-        (name, sha256(Path(__file__).with_name(name).read_bytes()).hexdigest())
-        for name in (
-            "d25_window_study.py", "d25_window_metrics.py", "d25_window_seats.py",
-            "d25_market_metrics.py", "tomorrow_rank_metrics.py",
-        )
+    return StudyImplementationIdentity(
+        __file__, ("d25_window_metrics.py", "d25_window_seats.py", "d25_market_metrics.py", "tomorrow_rank_metrics.py"),
     )
-    return CanonicalResearchHash((TrainingImplementationIdentity(), scripts))
 
 
 def _require_network() -> None:

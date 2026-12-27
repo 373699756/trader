@@ -22,7 +22,7 @@ class ToolDefinition(NamedTuple):
     worker_output_kind: Literal["json", "text", "tool"] = "json"
     protected_file_options: tuple[str, ...] = ()
     protected_directory_options: tuple[str, ...] = ()
-    reserved_siblings: tuple[str, ...] = ()
+    reserved_siblings: tuple[tuple[str, str], ...] = ()
     effects: tuple[str, ...] = ("read_only",)
     native_timeout_seconds: int | None = None
 
@@ -30,7 +30,11 @@ class ToolDefinition(NamedTuple):
         return {"business": self.business, "module": self.module, "action": self.action}
 
 
-_REPACK_SIBLINGS = ("history-before-repack", "history-repack-state.json", "history-repack-activation.json")
+_REPACK_SIBLINGS = tuple(
+    (option, sibling)
+    for option in ("--source", "--target")
+    for sibling in ("history-before-repack", "history-repack-state.json", "history-repack-activation.json")
+)
 
 
 TOOLS = (
@@ -58,7 +62,7 @@ TOOLS = (
     ToolDefinition('training-resources', 'training', 'resources', 'cpu', None, 'scripts.training', 'subprocess', None, reporter='scripts.training.reporting'),
     ToolDefinition('model-inputs', 'training', 'models', 'inputs', None, 'scripts.training', 'subprocess', None, reporter='scripts.training.reporting'),
     ToolDefinition('history-sqlite', 'download', 'history', 'sqlite', None, 'scripts.download.history', 'subprocess', None, reporter='scripts.download.history.reporting', protected_directory_options=('--database-probe-directory',), effects=('read_published_history', 'temporary_databases')),
-    ToolDefinition('history-publication', 'download', 'history', 'publication', None, 'scripts.download.history', 'subprocess', None, reporter='scripts.download.history.reporting', protected_file_options=('--audit-checkpoint',)),
+    ToolDefinition('history-publication', 'download', 'history', 'publication', None, 'scripts.download.history', 'subprocess', None, reporter='scripts.download.history.reporting', protected_file_options=('--audit-checkpoint',), effects=('read_published_history', 'optional_external_checkpoint_write')),
     ToolDefinition('history-source-compare', 'download', 'history', 'compare', None, 'scripts.download.history', 'subprocess', None, reporter='scripts.download.history.reporting', effects=('network', 'read_published_history')),
     ToolDefinition('price-repair-audit', 'download', 'history', 'repair', None, 'scripts.download.history', 'subprocess', None, reporter='scripts.download.history.reporting', effects=('read_published_history', 'isolated_databases'), protected_directory_options=('--database-probe-directory',)),
     ToolDefinition('market-factor-compare', 'download', 'market', 'factors', None, 'scripts.download.market', 'subprocess', None, reporter='scripts.download.market.reporting', stdout_report_format="text", supports_text=True, protected_directory_options=('--cpu-profile-dir',), effects=('network', 'optional_external_profiles')),
@@ -70,7 +74,7 @@ TOOLS = (
     ToolDefinition('company-ledger', 'recommendation', 'web', 'company-ledger', None, 'scripts.recommendation.web', 'subprocess', None, reporter='scripts.recommendation.web.reporting', effects=('isolated_browser',)),
     ToolDefinition('history-space', 'download', 'history', 'space', None, 'scripts.download.history', 'subprocess', None, reporter='scripts.download.history.reporting'),
     ToolDefinition('history-industry', 'download', 'history', 'industry', None, 'scripts.download.history', 'subprocess', None, reporter='scripts.download.history.reporting', effects=('network', 'writes_external_candidate'), protected_directory_options=('--industry-work-root',)),
-    ToolDefinition('qfq-sqlite', 'download', 'history', 'qfq', None, 'scripts.download.history', 'subprocess', None, reporter='scripts.download.history.reporting', protected_file_options=('--audit-checkpoint',)),
+    ToolDefinition('qfq-sqlite', 'download', 'history', 'qfq', None, 'scripts.download.history', 'subprocess', None, reporter='scripts.download.history.reporting', protected_file_options=('--audit-checkpoint',), effects=('read_published_history', 'optional_external_checkpoint_write')),
     ToolDefinition('download-failures', 'download', 'history', 'failures', None, 'scripts.download.history', 'subprocess', None, reporter='scripts.download.history.reporting'),
     ToolDefinition('research', 'recommendation', 'pipeline', 'readiness', None, 'scripts.recommendation.pipeline', 'subprocess', None, reporter='scripts.recommendation.pipeline.reporting'),
     ToolDefinition('long-watchlist', 'recommendation', 'long', 'admission', None, 'scripts.recommendation.long', 'subprocess', None, reporter='scripts.recommendation.long.reporting', effects=('read_company_data', 'optional_external_evidence'), protected_file_options=('--long-evidence-output',)),
@@ -86,7 +90,14 @@ TOOLS = (
     ToolDefinition('quality-debt', 'engineering', 'quality', 'debt', 'scripts.engineering.quality.debt', None, 'subprocess', None, reporter=None, worker_output_kind="text", effects=('read_sources', 'ruff_lint')),
     ToolDefinition('quality-transform', 'engineering', 'quality', 'transform', 'scripts.engineering.quality.cli', None, 'subprocess', None, reporter=None, worker_output_kind="tool", effects=('explicit_source_transform',)),
     ToolDefinition('wheel-install', 'engineering', 'packaging', 'install', 'scripts.engineering.packaging.cli', None, 'subprocess', None, reporter='scripts.engineering.packaging.reporting', effects=('isolated_environment_install',)),
-    ToolDefinition('memory', 'training', 'resources', 'memory', 'scripts.training.resources.memory', None, 'subprocess', None, reporter='scripts.training.reporting', protected_directory_options=("--train-root", "--sample-root"), protected_file_options=("--output",), effects=('isolated_model_fit', 'external_results')),
+    ToolDefinition(
+        'memory', 'training', 'resources', 'memory',
+        worker='scripts.training.resources.memory', reporter='scripts.training.reporting',
+        protected_directory_options=('--history-root', '--train-root', '--sample-root'),
+        protected_file_options=('--output',),
+        reserved_siblings=(('--history-root', 'metadata'), ('--history-root', '.history.lock')),
+        effects=('read_published_history', 'publication_lock', 'isolated_samples', 'isolated_model_fit', 'external_results'),
+    ),
     ToolDefinition(
         'tomorrow-selection-study', 'training', 'models', 'tomorrow-selection-study',
         worker='scripts.training.models.tomorrow_selection_study', protected_file_options=('--config',),

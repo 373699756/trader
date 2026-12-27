@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import time
 from collections.abc import Sequence
@@ -34,6 +35,8 @@ def ExecuteCommand(command: DiagnosticCommand) -> DiagnosticResult:
         return DiagnosticResult(command.name, 1, _elapsed_ms(started), None, "command_output_limit")
     except CommandPreparationError as exc:
         return DiagnosticResult(command.name, 2, _elapsed_ms(started), None, exc.error_code)
+    if completed.returncode in {-signal.SIGINT, 130}:
+        return DiagnosticResult(command.name, 130, _elapsed_ms(started), None, "command_cancelled")
     if command.output_kind in {"text", "tool"}:
         summary: dict[str, object] = {
             "exit_code": completed.returncode,
@@ -45,6 +48,11 @@ def ExecuteCommand(command: DiagnosticCommand) -> DiagnosticResult:
             "status": "passed" if completed.returncode == 0 else "failed",
             "summary": summary,
         }, None)
+    if completed.returncode and not completed.stdout.strip():
+        # argparse writes its usage and invalid arguments to stderr. Never forward that payload.
+        usage = completed.returncode == 2 and completed.stderr.lstrip().startswith("usage:")
+        error = "command_arguments_invalid" if usage else "command_failed_without_output"
+        return DiagnosticResult(command.name, completed.returncode, _elapsed_ms(started), None, error)
     try:
         decoded = json.loads(completed.stdout)
     except (UnicodeError, json.JSONDecodeError):

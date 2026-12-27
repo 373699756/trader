@@ -21,6 +21,7 @@ from threadpoolctl import threadpool_limits
 
 from scripts.core.paths import ExternalPath
 from scripts.training.jobs.training_source_guard import ReadOnlyTrainingSource
+from scripts.training.models.study_implementation import StudyImplementationIdentity
 from scripts.training.models.tomorrow_rank_metrics import RankAdmission, RankComparison
 from scripts.training.output_paths import RequireIndependentOutput
 from trader.bootstrap import BuildSQLitePolicy
@@ -43,7 +44,6 @@ from trader.training.domain.evaluation.study_schedule import (
     StudySplit,
     StudyWorkspaceBytes,
 )
-from trader.training.infra.implementation_identity import TrainingImplementationIdentity
 from trader.training.infra.memory_admission import FittingMemoryCapacity, TrainingMemoryBudget
 from trader.training.infra.research.study_algorithms import FitStudyScores, StudyAlgorithmUnavailableError, StudyMatrix
 from trader.training.infra.research.study_fit import StudyFitRunner
@@ -221,13 +221,7 @@ class _RankFit:
 
 
 def RankImplementationIdentity() -> str:
-    # The closing check must reread the implementation pinned before the first fold.
-    TrainingImplementationIdentity.cache_clear()
-    scripts = tuple(
-        (name, sha256(Path(__file__).with_name(name).read_bytes()).hexdigest())
-        for name in ("tomorrow_rank_study.py", "tomorrow_rank_metrics.py", "d25_market_metrics.py")
-    )
-    return CanonicalResearchHash((TrainingImplementationIdentity(), scripts))
+    return StudyImplementationIdentity(__file__, ("tomorrow_rank_metrics.py", "d25_market_metrics.py"))
 
 
 def _run(
