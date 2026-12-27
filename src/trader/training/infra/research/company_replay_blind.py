@@ -193,7 +193,7 @@ def _reconstruct(
         stage = "replay_baseline_population_or_seats_mismatch"
         projection = BuildScoredLocal(native, policy, sequence=source.sequence, runtime=runtime)
         _compare_baseline(projection, local, checked)
-        signals = () if fallback_only else _baseline_signals(admission, checked, local)
+        signals = () if fallback_only else _baseline_signals(admission, checked, local, projection)
         stage = "replay_benchmark_mismatch"
         benchmark = tuple(row.code for row in local.passed_candidates)
         # A verified all-rejected population can reproduce empty decisions, never a return benchmark.
@@ -227,6 +227,7 @@ def _reconstruct(
 
 def _baseline_signals(
     admission: CompanyReplayInputAudit, checked: CheckedBaselineFreeze, local: HistoricalResearchAudit,
+    projection: ScoredLocalProjection,
 ) -> tuple[ReplaySignal, ...]:
     # Only after _compare_baseline has verified the rerun, including V3's original tree order.
     review = ReviewFrozenSelection(
@@ -236,6 +237,10 @@ def _baseline_signals(
     )
     if review.issues:
         raise ValueError("replay_selection_mismatch")
+    # A stock outside the original six can enter any of the other arms.
+    atr_by_code = {
+        item.code: item.features.optional_value("atr20_pct") for item in projection.selection.evaluations
+    }
     signals: list[ReplaySignal] = []
     for row in review.rows:
         observation = row.observation
@@ -249,7 +254,14 @@ def _baseline_signals(
             detail = row.candidate.preselection_status
         elif row.stage == "execution_gate":
             detail = decision.execution_gate
-        signals.append(ReplaySignal(observation.code, decision.price, observation.quote_source_time, row.stage, detail))
+        signals.append(ReplaySignal(
+            observation.code,
+            decision.price,
+            observation.quote_source_time,
+            row.stage,
+            detail,
+            atr_by_code[observation.code],
+        ))
     return tuple(signals)
 
 
@@ -272,8 +284,10 @@ def _compare_baseline(
         raise ValueError("replay_population_mismatch")
     seats = VisibleScoredSeats(actual)
     if len(seats) != len(checked.seats) or any(
-        (item.code, item.rank, item.action, item.reason, item.local_score, item.quote, item.tomorrow_probability, item.d25_probability)
-        != (saved.code, saved.rank, saved.action, saved.reason, saved.local_score, saved.quote, saved.tomorrow_probability, saved.d25_probability)
+        (item.code, item.rank, item.action, item.reason, item.local_score, item.quote, item.downside,
+         item.tomorrow_probability, item.d25_probability)
+        != (saved.code, saved.rank, saved.action, saved.reason, saved.local_score, saved.quote, saved.downside,
+            saved.tomorrow_probability, saved.d25_probability)
         for item, saved in zip(seats, checked.seats, strict=True)
     ):
         raise ValueError("replay_formal_seats_mismatch")

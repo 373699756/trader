@@ -21,6 +21,7 @@ def ProjectCompanyReplayReport(report: CompanyReplayReport) -> dict[str, object]
         "quality_accepted": False,
         "terminal_holdout_opened": False,
         "replays_sha256": report.replays_sha256,
+        **({"outcomes_sha256": report.outcomes_sha256} if report.outcomes_sha256 else {}),
         "blind_days": [_blind_day(day) for day in report.blind_days],
         "input_audits": [
             {

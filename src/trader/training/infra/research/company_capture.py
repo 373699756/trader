@@ -33,6 +33,7 @@ from trader.recommendation.infra.settings.loading import LoadProfileStrategySett
 from trader.training.application.company_replay import CompanyCaptureError, CompanyCaptureReport
 from trader.training.application.research_commands import CompanyCaptureCommand
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
+from trader.training.infra.research.company_replay_reference import SelectReplaySecurities
 
 _CONFIG_FILES = (
     "runtime", "cache", "delivery", "scheduler", "market_data", "performance", "sqlite", "deepseek",
@@ -158,7 +159,7 @@ def _adopt(
         item.company_scoring != policy or item.long_research.financial_max_age_days != age for item in strategies
     ):
         raise CompanyCaptureError("candidate_capture_policy_mismatch")
-    codes = tuple(item.code for item in reference.eligible_universe)
+    codes = tuple(item.code for item in SelectReplaySecurities(reference))
     check()
     candidate = root / "candidate" / "company_published.sqlite3"
     reader = SQLiteCompanyEvidenceReader(candidate, event_policy=policy.events, sqlite_policy=sqlite_policy)

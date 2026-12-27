@@ -7,17 +7,29 @@ from collections.abc import Callable
 from datetime import date, datetime
 from pathlib import Path
 
+from trader.download.domain.prepared_reference import PreparedReference
+from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.current_industry_publication import CurrentIndustryCache
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.infra.market_data.observations import SourceObservation
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.application.ports.scoring import ScoredNativeInput
-from trader.recommendation.domain.market.eligibility import QuoteStReasons
+from trader.recommendation.domain.market.eligibility import HasStOrDelistingName, QuoteStReasons
 from trader.recommendation.domain.market.industry import QuoteWithIndustry
 from trader.recommendation.domain.market.models import ModelIndustryReference
 from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord
 from trader.recommendation.infra.scoring.company_replay_runtime import ReplayClose
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
+
+
+def SelectReplaySecurities(reference: PreparedReference) -> tuple[ListedSecurity, ...]:
+    """Use the same signal-day issuers for candidate preload and blind verification."""
+    day = reference.checked_at.date()
+    return tuple(
+        item for item in reference.eligible_universe
+        if item.listed_on <= day and (item.delisted_on is None or day < item.delisted_on)
+        and not HasStOrDelistingName(item.name)
+    )
 
 
 def VerifyReplayReference(
@@ -73,11 +85,7 @@ def VerifyReplayReference(
 
     # Unknown ST history stays admitted. Quote coverage and the runtime blacklist
     # can shrink the market cut. Its exact members are bound by the frozen audit.
-    admitted = {
-        item.code: item for item in reference.eligible_universe
-        if item.listed_on <= day and (item.delisted_on is None or day < item.delisted_on)
-        and "ST" not in item.name.upper() and "退" not in item.name
-    }
+    admitted = {item.code: item for item in SelectReplaySecurities(reference)}
     market = frozenset(feature.quote.code for feature in native.market_features)
     if not market or not market <= admitted.keys() or not market.issuperset(native.requested_codes):
         raise ValueError("company_replay_reference_population_mismatch")
@@ -119,4 +127,7 @@ def _matches_industry(model: ModelIndustryReference | None, row: SourceObservati
     )
 
 
-__all__ = ["VerifyReplayReference"]
+__all__ = [
+    "SelectReplaySecurities",
+    "VerifyReplayReference",
+]

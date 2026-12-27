@@ -234,7 +234,7 @@ def _untradable(suspended: bool | None, blocked: bool | None, raw_close: Decimal
 
 def _entry(row: Mapping[str, object], day: date, signal: ReplaySignal) -> _Entry:
     RequireExactKeys(
-        row, {"trade_date", "raw_close", "qfq_close", "suspended", "buy_blocked", "atr20_qfq"}, "company_replay_entry",
+        row, {"trade_date", "raw_close", "qfq_close", "suspended", "buy_blocked"}, "company_replay_entry",
     )
     if row["trade_date"] != day.isoformat():
         raise ValueError("company replay entry date mismatch")
@@ -250,7 +250,10 @@ def _entry(row: Mapping[str, object], day: date, signal: ReplaySignal) -> _Entry
     anchor = None
     if raw_anchor is not None and raw_close is not None and qfq_close is not None:
         anchor = raw_anchor * qfq_close / raw_close
-    return _Entry(qfq_close, anchor, None if blocked is None else not blocked, _price(row["atr20_qfq"]), raw_close, suspended)
+    atr = None
+    if anchor is not None and signal.atr20_pct is not None and signal.atr20_pct > 0:
+        atr = anchor * Decimal(str(signal.atr20_pct)) / 100
+    return _Entry(qfq_close, anchor, None if blocked is None else not blocked, atr, raw_close, suspended)
 
 
 def _session(row: Mapping[str, object], day: date) -> _Session:

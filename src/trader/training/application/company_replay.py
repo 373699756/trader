@@ -142,6 +142,7 @@ class RealReplayEvidence:
     failure_reasons: tuple[str, ...]
     days: tuple[CompanyReplayDay, ...] | None = None
     replays_sha256: str | None = None
+    outcomes_sha256: str | None = None
 
 
 class CompanyReplayEvidencePort(Protocol):
@@ -158,6 +159,7 @@ class CompanyReplayEvidencePort(Protocol):
 
     def read_point_in_time(
         self, readiness: CompanyReplayReadiness, audits: tuple[CompanyReplayInputAudit, ...], *, evaluation_at: datetime,
+        prepare_outcomes: str | None = None,
     ) -> RealReplayEvidence: ...
 
     def read_mature_days(
@@ -170,6 +172,7 @@ class CompanyReplayReport:
     status: Literal[
         "historical_data_insufficient", "fixture_diagnostics_completed", "fixture_diagnostics_partial",
         "point_in_time_blind_completed", "point_in_time_diagnostics_completed", "point_in_time_diagnostics_partial",
+        "point_in_time_outcomes_prepared",
     ]
     evidence_kind: CompanyReplayEvidenceKind | None
     profile: ScoringProfileId | None
@@ -180,6 +183,7 @@ class CompanyReplayReport:
     input_audits: tuple[CompanyReplayInputAudit, ...] = ()
     blind_days: tuple[BlindReplayDay, ...] = ()
     replays_sha256: str | None = None
+    outcomes_sha256: str | None = None
 
 
 def _input_gaps(audits: tuple[CompanyReplayInputAudit, ...], reasons: tuple[str, ...] = ()) -> tuple[str, ...]:
@@ -199,7 +203,10 @@ def ExecuteCompanyReplay(
     audit_dates: tuple[date, ...] = (),
     audit_population: tuple[ScoringProfileId, Strategy] | None = None,
     fallback_adoption_sha256: str | None = None,
+    prepare_outcomes: str | None = None,
 ) -> CompanyReplayReport:
+    if prepare_outcomes is not None and audit_dates:
+        raise ValueError("settlement preparation cannot audit dates")
     if audit_population is not None and len(audit_dates) != 1:
         raise ValueError("population details require one explicit signal date")
     if fallback_adoption_sha256 is not None and len(audit_dates) != 1:
@@ -233,6 +240,8 @@ def ExecuteCompanyReplay(
             "historical_data_insufficient", "point_in_time", None, None, None, _input_gaps(audits), input_audits=audits,
         )
     readiness = evidence.inspect()
+    if prepare_outcomes is not None and readiness.evidence_kind == "fixture":
+        raise ValueError("settlement preparation requires point-in-time evidence")
     profile, target = readiness.profile, readiness.target
     strategy = target.strategy if target is not None else None
     target_bps = target.threshold_bps if target is not None else None
@@ -250,13 +259,15 @@ def ExecuteCompanyReplay(
                 "historical_data_insufficient", readiness.evidence_kind, profile, strategy, target_bps,
                 _input_gaps(audits, readiness.failure_reasons), input_audits=audits,
             )
-        real = evidence.read_point_in_time(readiness, audits, evaluation_at=evaluation_at)
+        real = evidence.read_point_in_time(readiness, audits, evaluation_at=evaluation_at, prepare_outcomes=prepare_outcomes)
         days = real.days
         if real.failure_reasons or days is None:
             return CompanyReplayReport(
-                "historical_data_insufficient" if real.failure_reasons else "point_in_time_blind_completed",
+                "historical_data_insufficient" if real.failure_reasons else
+                "point_in_time_outcomes_prepared" if real.outcomes_sha256 else "point_in_time_blind_completed",
                 readiness.evidence_kind, profile, strategy, target_bps, real.failure_reasons,
                 input_audits=audits, blind_days=real.blind_days, replays_sha256=real.replays_sha256,
+                outcomes_sha256=real.outcomes_sha256,
             )
     elif readiness.failure_reasons:
         return CompanyReplayReport(

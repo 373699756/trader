@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 
 from scripts.core.paths import ExternalPath
 from scripts.training.jobs.training_source_guard import ReadOnlyTrainingSource
-from scripts.training.models.d25_window_metrics import WindowComparison, WindowIndustrySeats
+from scripts.training.models.d25_window_metrics import WindowComparison, WindowIndustryChanges, WindowIndustrySeats
 from scripts.training.models.d25_window_seats import WindowSeats
 from scripts.training.output_paths import RequireIndependentOutput
 from trader.bootstrap import BuildSQLitePolicy
@@ -195,6 +195,10 @@ def _study(
             seats[candidate.identifier] = WindowSeats(
                 candidate, run, candidates[0], reference, metrics, costs, check,
             )
+            if reference is not None:
+                seats[candidate.identifier]["industry_changes"] = WindowIndustryChanges(
+                    split.evaluation, seats[candidates[0].identifier], seats[candidate.identifier],
+                )
         progress(f"{candidate.identifier} {run.unavailable or 'completed'}")
 
     runner = StudyFitRunner(

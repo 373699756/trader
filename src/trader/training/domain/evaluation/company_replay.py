@@ -97,6 +97,7 @@ class ReplaySignal:
     source_time: datetime
     stage: str
     detail: str | None
+    atr20_pct: float | None
 
 
 @dataclass(frozen=True, slots=True)

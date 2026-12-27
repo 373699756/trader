@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import time
@@ -15,6 +16,8 @@ from unittest.mock import patch
 import pytest
 
 from tests.helpers.download.company.company_startup import _AT
+from tests.helpers.download.published_history import PublishHistoryFixture
+from tests.helpers.download.qfq import DailyPriceCell
 from tests.helpers.shared.configuration import RuntimeSettingsFixture, SQLitePolicyFixture
 from tests.helpers.training.company_replay import (
     REPLAY_CLOSE,
@@ -26,6 +29,11 @@ from tests.helpers.training.company_replay import (
     WriteReplayJson,
 )
 from tests.helpers.training.company_replay_models import PublishReplayModels
+from trader import bootstrap
+from trader.download.domain.baostock_daily import BaoStockCalendar, BaoStockSourceVersions
+from trader.download.domain.history_reference import HistoryStEvidence
+from trader.download.domain.history_sync import HistorySupplierContext
+from trader.download.domain.security_master import ListedSecurity
 from trader.entrypoints.cli import Main
 from trader.infra.regular_file import OpenRegularFile
 from trader.infra.settings import LoadRuntimeSettings
@@ -207,7 +215,7 @@ def _outcomes(root: Path, target: PredictionTarget, signal: str) -> str:
                 "code": code,
                 "entry": {
                     "trade_date": _DAY.isoformat(), "raw_close": 12, "qfq_close": 12,
-                    "suspended": False, "buy_blocked": False, "atr20_qfq": 0.2,
+                    "suspended": False, "buy_blocked": False,
                 },
                 "sessions": [
                     {
@@ -364,6 +372,70 @@ def _assert_rejected(reader: CompanyReplayEvidenceReader, targets: PredictionTar
     assert rejected.status == "historical_data_insufficient" and rejected.metrics is None
     assert rejected.failure_reasons == (f"{_DAY.isoformat()}:{expected}",)
     assert opened.call_count and all(call.args[0].name != "outcomes.jsonl" for call in opened.call_args_list)
+
+
+def test_prepare_only_after_blind_verification_and_reopen_immutable_settlement(
+    tmp_path: Path,
+    application_feature_factory: _Factory,
+    captured_inputs: _CapturedInputs,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    reader, targets = _write_signal(tmp_path, application_feature_factory, captured_inputs, "v1", Strategy.D25)
+    digest = ExecuteCompanyReplay(reader, targets, evaluation_at=REPLAY_CLOSE).replays_sha256
+    assert digest
+    args = [
+        "--config", str(RuntimeSettingsFixture().project_root / "config/runtime.json"),
+        "research-company-replay", "--evidence-dir", str(tmp_path), "--prepare-outcomes",
+    ]
+    dates = REPLAY_DATES[61:]
+    mature = datetime.combine(dates[-1], REPLAY_CLOSE.timetz())
+    monkeypatch.setattr(bootstrap, "_utc_now", lambda: mature - timedelta(microseconds=1))
+    assert Main([*args, digest]) == 1
+    assert json.loads(capsys.readouterr().out)["failure_reasons"] == ["replay_not_mature"]
+    monkeypatch.setattr(bootstrap, "_utc_now", lambda: mature)
+    assert Main([*args, "0" * 64]) == 1
+    assert json.loads(capsys.readouterr().out)["failure_reasons"] == ["blind_replay_digest_mismatch"]
+    for extra in (["--audit-dates", _DAY.isoformat()], ["--capture-candidate", "unused"]):
+        assert Main([*args, digest, *extra]) == 2
+        capsys.readouterr()
+    path = tmp_path / "outcomes.jsonl"
+    assert not path.exists()
+    context = HistorySupplierContext(
+        BaoStockCalendar(dates),
+        tuple(ListedSecurity(
+            code, "测试", "main" if code.startswith("6") else "chinext", REPLAY_LISTED, None, "fixture",
+        ) for code in REPLAY_CODES),
+        BaoStockSourceVersions("1", "3.10", ()),
+        st_evidence=tuple(HistoryStEvidence(code, _DAY, "unknown") for code in REPLAY_CODES),
+    )
+    cells = tuple(
+        DailyPriceCell(code, day, price=12.0 if day == _DAY else 12.6) for day in dates for code in REPLAY_CODES
+    )
+    snapshot = PublishHistoryFixture(tmp_path / "history", context, cells, mature)
+    indirect = tmp_path.parent / f"{tmp_path.name}-indirect"
+    indirect.symlink_to(tmp_path, target_is_directory=True)
+    assert Main([*args[:-2], str(indirect), "--prepare-outcomes", digest]) == 2
+    assert not path.exists()
+    capsys.readouterr()
+    assert Main([*args, digest]) == 0
+    prepared = json.loads(capsys.readouterr().out)
+    content = path.read_bytes()
+    assert prepared["status"] == "point_in_time_outcomes_prepared" and prepared["diagnostics"] is None
+    assert prepared["outcomes_sha256"] == hashlib.sha256(content).hexdigest()
+    raw = json.loads(content)
+    assert raw["source_identity"] == snapshot.content_hash
+    assert tuple(row["code"] for row in raw["outcomes"]) == REPLAY_CODES
+    assert all("atr20_qfq" not in row["entry"] and len(row["sessions"]) == 5 for row in raw["outcomes"])
+    assert Main([*args, digest]) == 2 and path.read_bytes() == content
+    capsys.readouterr()
+    plan = json.loads((tmp_path / "plan.json").read_bytes())
+    assert plan["replays_sha256"] is plan["outcomes_sha256"] is None
+    plan.update(replays_sha256=digest, outcomes_sha256=prepared["outcomes_sha256"])
+    WriteReplayJson(tmp_path / "plan.json", plan)
+    report = ExecuteCompanyReplay(reader, targets, evaluation_at=mature)
+    assert report.status == "point_in_time_diagnostics_completed" and report.metrics
+    assert report.metrics.seats[0].mean_six_slot_net_excess_returns == pytest.approx((-0.002, -0.005, -0.01))
 
 
 @pytest.mark.parametrize(

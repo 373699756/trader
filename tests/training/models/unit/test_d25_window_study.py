@@ -178,6 +178,9 @@ def test_window_runner_fits_only_declared_suffixes_and_keeps_failed_candidate(
     assert report["windows"][base.identifier]["fitting"][-1] == 120
     assert report["seats"][base.identifier]["ranking_days"] == 30
     pair = report["seats"][jobs[3][0].identifier]
+    assert "industry_changes" not in report["seats"][base.identifier]
+    assert pair["industry_changes"]["slots"] == 180 and pair["industry_changes"]["industries"] == []
+    assert all(cost["delta_net_pct"] == 0 for cost in pair["industry_changes"]["overall"]["costs"])
     assert pair["full_population_net_return_ndcg_at_6"]["improved"] is False
     assert pair["common_coverage"]["candidate"]["selected"] == 180
     assert all(not day["incoming"] and not day["outgoing"] for day in pair["daily"])

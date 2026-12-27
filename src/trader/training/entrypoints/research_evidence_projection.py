@@ -58,6 +58,7 @@ def ProjectEvidenceResult(
     if isinstance(report, CompanyReplayReport):
         complete = report.status in {
             "fixture_diagnostics_completed", "point_in_time_blind_completed", "point_in_time_diagnostics_completed",
+            "point_in_time_outcomes_prepared",
         }
         return ProjectCompanyReplayReport(report), 0 if complete else 1
     if isinstance(report, CapabilityExecution):

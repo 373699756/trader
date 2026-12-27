@@ -6,7 +6,9 @@ from datetime import date
 
 import pytest
 
-from scripts.training.models.d25_window_metrics import WindowComparison, WindowIndustrySeats, WindowSeatSummary
+from scripts.training.models.d25_window_metrics import (
+    WindowComparison, WindowIndustryChanges, WindowIndustrySeats, WindowSeatSummary,
+)
 from scripts.training.models.d25_window_seats import WindowSeats
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
@@ -68,6 +70,60 @@ def test_industry_report_keeps_unscored_and_filtered_stocks_and_unsettled_entran
     bad = replace(control, forecasts=(replace(control.forecasts[0], model_population=()),))
     with pytest.raises(ValueError, match="industry_population_changed"):
         WindowIndustrySeats(eligible, _TRIAL, trial, _BASE, bad, metrics)
+
+
+def test_industry_changes_charge_occupied_replacements_only_and_keep_unknowns() -> None:
+    dates = (date(2025, 4, 1), date(2025, 4, 2))
+    kept = {"code": "600000", "industry": "A", "hit": True, "return_pct": 3.0}
+    removed = {"code": "600001", "industry": "A", "hit": False, "return_pct": -5.0}
+    added = {"code": "688001", "industry": "B", "hit": True, "return_pct": 1.0}
+    control = {"daily": [{"date": day.isoformat(), "seats": [kept, removed]} for day in dates]}
+    trial = {"daily": [
+        {"date": dates[0].isoformat(), "seats": [kept, added], "incoming": ["688001"], "outgoing": ["600001"]},
+        {"date": dates[1].isoformat(), "seats": [removed], "incoming": [], "outgoing": ["600000"]},
+    ]}
+    report = json.loads(json.dumps(WindowIndustryChanges(dates, control, trial), allow_nan=False))
+    assert report["slots"] == 12
+    left, right = report["industries"]
+    assert left["industry"] == "A" and left["outgoing"] == {
+        "count": 2, "hits": 1, "pending": 0, "priced": 2, "missing_prices": 0, "close_losses_at_least_5pct": 1,
+    }
+    assert right["industry"] == "B" and right["incoming"]["hits"] == 1
+    for index, cost in enumerate((0.2, 0.5, 1.0)):
+        total = report["overall"]["costs"][index]
+        assert total["stress_only"] is (cost == 1)
+        assert left["costs"][index]["incoming_net_pct"] == right["costs"][index]["outgoing_net_pct"] == 0
+        assert total["incoming_net_pct"] == pytest.approx((1 - cost) / 12)
+        assert total["outgoing_net_pct"] == pytest.approx((-2 - 2 * cost) / 12)
+        assert total["delta_net_pct"] == pytest.approx((3 + cost) / 12)
+        assert sum(row["costs"][index]["delta_net_pct"] for row in report["industries"]) == pytest.approx(
+            total["delta_net_pct"]
+        )
+
+    added.update(hit=None, return_pct=None)
+    pending = json.loads(json.dumps(WindowIndustryChanges(dates, control, trial), allow_nan=False))
+    assert pending["overall"]["incoming"]["missing_prices"] == pending["overall"]["incoming"]["pending"] == 1
+    assert pending["industries"][0] == left
+    for row in pending["overall"]["costs"]:
+        assert row["incoming_net_pct"] is row["delta_net_pct"] is None
+        assert row["outgoing_net_pct"] is not None
+
+
+def test_industry_changes_reject_mixed_dates_classifications_and_outcomes() -> None:
+    dates = (date(2025, 4, 1), date(2025, 4, 2))
+    seat = {"code": "600000", "industry": "A", "hit": True, "return_pct": 3.0}
+    control = {"daily": [{"date": day.isoformat(), "seats": [seat]} for day in dates]}
+    first = {"date": dates[0].isoformat(), "seats": [seat], "incoming": [], "outgoing": []}
+    second = {**first, "date": dates[1].isoformat()}
+    for changes, error in (
+        ({"date": dates[0].isoformat()}, "date_mismatch"),
+        ({"seats": [seat, seat]}, "seats_invalid"),
+        ({"seats": [{**seat, "industry": "B"}]}, "industry_mismatch"),
+        ({"seats": [{**seat, "return_pct": 4.0}]}, "outcome_mismatch"),
+        ({"incoming": ["600000"]}, "codes_mismatch"),
+    ):
+        with pytest.raises(ValueError, match=error):
+            WindowIndustryChanges(dates, control, {"daily": [first, {**second, **changes}]})
 
 
 def test_window_report_distinguishes_the_full_and_shared_population_and_keeps_holm_slots() -> None:

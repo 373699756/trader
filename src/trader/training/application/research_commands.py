@@ -178,8 +178,13 @@ class CompanyReplayCommand:
     audit_dates: tuple[date, ...] = ()
     audit_population: tuple[ScoringProfileId, Strategy] | None = None
     fallback_adoption_sha256: str | None = None
+    prepare_outcomes: str | None = None
 
     def __post_init__(self) -> None:
+        if self.prepare_outcomes is not None and (
+            self.audit_dates or not re.fullmatch(r"[0-9a-f]{64}", self.prepare_outcomes)
+        ):
+            raise ValueError("settlement preparation requires a blind digest and cannot audit dates")
         if len(self.audit_dates) > 366 or tuple(sorted(set(self.audit_dates))) != self.audit_dates:
             raise ValueError("company replay audit requires up to 366 strictly ascending dates")
         if self.fallback_adoption_sha256 is not None and (

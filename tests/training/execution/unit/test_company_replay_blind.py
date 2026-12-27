@@ -65,7 +65,7 @@ def _settlement(proof: blind.BlindDecisions, index: int) -> dict[str, object]:
                 "code": code,
                 "entry": {
                     "trade_date": day.isoformat(), "raw_close": 12, "qfq_close": 12,
-                    "suspended": False, "buy_blocked": False, "atr20_qfq": 0.2,
+                    "suspended": False, "buy_blocked": False,
                 },
                 "sessions": [
                     {
@@ -90,7 +90,9 @@ class _Case:
     qualification: str
     outcomes: str
 
-    def read(self, digest: str | None = None, at: datetime = _MATURE) -> RealReplayEvidence:
+    def read(
+        self, digest: str | None = None, at: datetime = _MATURE, *, prepare: str | None = None,
+    ) -> RealReplayEvidence:
         self.reads.clear()
         _write(self.root / "plan.json", {
             "evidence_kind": "point_in_time", "profile": "v3", "strategy": "d25", "prediction_target_bps": 100,
@@ -100,7 +102,7 @@ class _Case:
             "replays_sha256": digest,
             "outcomes_sha256": self.outcomes if digest is not None else None,
         })
-        return self.reader.read_point_in_time(self.reader.inspect(), self.audits, evaluation_at=at)
+        return self.reader.read_point_in_time(self.reader.inspect(), self.audits, evaluation_at=at, prepare_outcomes=prepare)
 
 
 @pytest.fixture
@@ -128,7 +130,7 @@ def case(tmp_path: Path, application_feature_factory: _Factory, monkeypatch: pyt
             ReplaySignal(
                 row.code, quotes[row.code].price, quotes[row.code].source_time,
                 "fixed" if row.rank is not None else "rejected" if row.disposition is ScoredDisposition.REJECT else "below_top_six",
-                row.action.value if row.action else None,
+                row.action.value if row.action else None, 2.0,
             )
             for row in result.arms[0].decision.rows
         )
@@ -250,19 +252,42 @@ def test_overlapping_windows_keep_unknowns_and_separate_publications(case: _Case
     assert case.read(digest).days
 
 
+def test_conflicting_fields_cannot_be_hidden_by_resealing_json(case: _Case) -> None:
+    digest = case.read().replays_sha256
+    assert digest
+    outcomes = case.root / "outcomes.jsonl"
+    changed = outcomes.read_bytes().replace(b'"raw_close": 12', b'"raw_close": 19, "raw_close": 12', 1)
+    outcomes.write_bytes(changed)
+    case.outcomes = hashlib.sha256(changed).hexdigest()
+    with pytest.raises(ValueError, match="duplicate"):
+        case.read(digest)
+    qualification = case.root / "qualification.json"
+    changed = qualification.read_bytes().replace(
+        b'"terminal_holdout_opened": false', b'"terminal_holdout_opened": true, "terminal_holdout_opened": false',
+    )
+    qualification.write_bytes(changed)
+    case.qualification = hashlib.sha256(changed).hexdigest()
+    with pytest.raises(ValueError, match="duplicate"):
+        case.read(digest)
+    assert not case.reads
+
+
 def test_second_day_incomplete_or_immature_never_opens_even_the_first_settlement(case: _Case) -> None:
     digest = case.read().replays_sha256
     assert digest
     early = case.read(digest, _MATURE - timedelta(microseconds=1))
     assert early.failure_reasons == ("replay_not_mature",) and early.days is None
     assert "outcomes.jsonl" not in case.reads
+    assert case.read(at=_MATURE - timedelta(microseconds=1), prepare=digest).failure_reasons == early.failure_reasons
     del case.proofs[_DATES[-1]]
     missing = case.read(digest)
     assert missing.failure_reasons == ("2026-07-30:replay_model_or_configuration_mismatch",)
     assert missing.days is None and len(missing.blind_days) == 1 and missing.replays_sha256 is None
     assert case.reads == [day.isoformat() for day in _DATES]
+    assert case.read(prepare=digest).failure_reasons == missing.failure_reasons
     case.audits = (case.audits[0], replace(case.audits[1], replay_digest=None))
     assert case.read(digest).failure_reasons == ("2026-07-30:replay_inputs_not_recorded",)
+    assert case.read(prepare=digest).failure_reasons == ("2026-07-30:replay_inputs_not_recorded",)
     assert not case.reads
 
 
@@ -273,7 +298,9 @@ def test_changed_loser_or_incorrect_seal_prevents_outcome_access_even_with_ident
     assert "outcomes.jsonl" not in case.reads
     proof = case.proofs[_DATES[-1]]
     first_signal, *remaining = proof.signals
-    for altered in (replace(first_signal, stage="unscored"), replace(first_signal, price=12.01)):
+    for altered in (
+        replace(first_signal, stage="unscored"), replace(first_signal, price=12.01), replace(first_signal, atr20_pct=4.0),
+    ):
         case.proofs[_DATES[-1]] = replace(proof, signals=(altered, *remaining))
         assert case.read(first.replays_sha256).failure_reasons == ("blind_replay_digest_mismatch",)
         assert "outcomes.jsonl" not in case.reads

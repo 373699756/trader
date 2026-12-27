@@ -5,21 +5,72 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
-from datetime import timedelta
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import datetime, timedelta
 from importlib.util import find_spec
 from pathlib import Path
 
 import pytest
 
-from tests.helpers.shared.configuration import RuntimeSettingsFixture
+from tests.helpers.shared.configuration import RuntimeSettingsFixture, SQLitePolicyFixture
 from tests.helpers.training.company_replay import (
-    REPLAY_CLOSE, REPLAY_CODES, CompanyReplayPublications, CompanyReplayReferences,
+    REPLAY_CLOSE, REPLAY_CODES, REPLAY_DATES, REPLAY_LISTED, CompanyReplayPublications, CompanyReplayReferences,
 )
 from tests.helpers.training.company_replay_models import PublishReplayModels
 from trader import bootstrap
+from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.entrypoints.cli import Main
 from trader.infra.settings.data_paths import DataPaths
+from trader.recommendation.application.ports.scoring import TomorrowNativeInput
+from trader.recommendation.domain.market.models import Board, FeatureSnapshot
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
+from trader.training.infra.research.company_replay_reference import VerifyReplayReference
+
+
+def _publish_issuer_names(path: Path) -> str:
+    index = SQLiteReferenceIndex(path, sqlite_policy=SQLitePolicyFixture())
+    current = index.read()
+    assert current is not None
+    securities = tuple(
+        replace(item, name={"600001": "AＳＴ样本", "600002": "样本退"}.get(item.code, item.name))
+        for item in current.official_universe
+    )
+    evidence = tuple(
+        replace(item, status="ever_st" if item.code == "600003" else "unknown") for item in current.st_evidence
+    )
+    updated = replace(current, official_universe=securities, st_evidence=evidence)
+    index.publish(updated, evidence, completion_clock=lambda: REPLAY_CLOSE - timedelta(hours=5))
+    return updated.identity
+
+
+def test_replay_checks_official_name_independently_of_ordinary_quote(
+    tmp_path: Path, application_feature_factory: Callable[[str, datetime], FeatureSnapshot],
+) -> None:
+    _, industry = CompanyReplayReferences(tmp_path)
+    identity = _publish_issuer_names(tmp_path / "reference.sqlite3")
+
+    def verify(code: str) -> None:
+        feature = application_feature_factory(code, REPLAY_CLOSE)
+        quote = replace(
+            feature.quote,
+            industry=industry.display_name,
+            board=Board.MAIN,
+            exchange="SSE",
+            listing_date=REPLAY_LISTED,
+        )
+        market = (replace(feature, quote=quote, model_industry=industry),)
+        native = TomorrowNativeInput(
+            REPLAY_CLOSE.date(), "final_review", "market:1", "fixture", REPLAY_CLOSE, market, (), (), 30.0, 30.0,
+        )
+        assert VerifyReplayReference(
+            tmp_path, native, REPLAY_CLOSE, identity, sqlite_policy=SQLitePolicyFixture(), cancel_requested=lambda: False,
+        ) == REPLAY_DATES
+
+    verify("600004")
+    for code in ("600001", "600002", "600003"):
+        with pytest.raises(ValueError, match="company_replay_reference_population_mismatch"):
+            verify(code)
 
 
 def _prepare(tmp_path: Path, *, stale_candidate: bool = False) -> tuple[list[str], DataPaths, Path]:
@@ -77,6 +128,7 @@ def test_capture_preloads_independent_candidate_and_keeps_original_receipts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
     args, paths, day = _prepare(tmp_path)
+    _publish_issuer_names(paths.reference_database)
     candidate = tmp_path / "candidate" / paths.company.name
     now = REPLAY_CLOSE - timedelta(hours=1)
     monkeypatch.setattr(bootstrap, "_utc_now", lambda: now)
@@ -111,7 +163,7 @@ def test_capture_preloads_independent_candidate_and_keeps_original_receipts(
         return
     assert Main(args) == 0
     summary = json.loads(capsys.readouterr().out)
-    assert summary["status"] == "candidate_inputs_captured" and summary["population_count"] == len(REPLAY_CODES)
+    assert summary["status"] == "candidate_inputs_captured" and summary["population_count"] == len(REPLAY_CODES) - 3
     assert not summary["production_authority"] and not summary["terminal_holdout_opened"]
     receipt = (day / "candidate" / "adoption.json").read_bytes()
     assert hashlib.sha256(receipt).hexdigest() == summary["candidate_adoption_sha256"]

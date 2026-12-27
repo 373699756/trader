@@ -14,6 +14,7 @@ from typing import Literal
 from trader.recommendation.application.pipeline.final_selection.freeze_projection import ScoredLocalProjection
 from trader.recommendation.application.ports.loaded_profile import ModelDiagnostics, TomorrowProbability
 from trader.recommendation.application.ports.scoring import ScoredNativeInput
+from trader.recommendation.domain.market.eligibility import IssuerEligibilityReason, QuoteStReasons
 from trader.recommendation.domain.market.epochs import CompanyAdoption
 from trader.recommendation.domain.market.models import MarketQuote
 from trader.recommendation.domain.publication.freeze_identity import ScoredFreeze
@@ -559,6 +560,7 @@ def _population_audits(projection: ScoredLocalProjection) -> tuple[ResearchPopul
     for evaluation in projection.selection.evaluations:
         feature = evaluation.features
         quote = feature.quote
+        st_reasons = QuoteStReasons(quote)
         signal = signals.get(evaluation.code)
         probability = signal.probability if isinstance(signal, TomorrowProbability) else (
             signal.target_probability if signal is not None else None
@@ -576,11 +578,11 @@ def _population_audits(projection: ScoredLocalProjection) -> tuple[ResearchPopul
                 quote_source_time=quote.source_time,
                 quote_source=_string_value(quote.source),
                 data_version=quote.data_version,
-                is_st=quote.is_st or "ST" in quote.name.upper(),
+                is_st=IssuerEligibilityReason.HISTORICAL_ST in st_reasons,
                 listing_date=quote.listing_date,
                 is_relisted_first_session=quote.is_relisted_first_session,
                 is_delisting_period_first_session=quote.is_delisting_period_first_session,
-                has_delisting_name="退" in quote.name,
+                has_delisting_name=IssuerEligibilityReason.HISTORICAL_DELISTING_WARNING in st_reasons,
                 structured_risk_values=tuple((name, feature.optional_value(name)) for name in _STRUCTURED_RISK_FIELDS),
                 external_risk_facts=tuple(
                     ResearchRiskFactAudit(

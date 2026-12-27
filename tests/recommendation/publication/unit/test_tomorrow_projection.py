@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 
 
@@ -80,10 +81,12 @@ from tests.helpers.recommendation.publication.tomorrow_projection import (
     _with_model_features,
 )
 
+_FeatureFactory = Callable[[str, datetime], FeatureSnapshot]
+
 
 def test_model_eligibility_reuses_known_boards_but_preserves_freshness_and_board_correction(
-    application_feature_factory,
-):
+    application_feature_factory: _FeatureFactory,
+) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     feature = _verified_feature(application_feature_factory("600000", EVALUATED_AT - timedelta(seconds=10)))
     feature = replace(feature, quote=replace(feature.quote, board=Board.MAIN))
@@ -95,7 +98,9 @@ def test_model_eligibility_reuses_known_boards_but_preserves_freshness_and_board
     assert not _model_eligible_features((feature,), policy, evaluated_at=EVALUATED_AT, max_age_seconds=1)
 
 
-def test_quality_batch_membership_is_linear_and_checks_complete_values(application_feature_factory, monkeypatch):
+def test_quality_batch_membership_is_linear_and_checks_complete_values(
+    application_feature_factory: _FeatureFactory, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     features = tuple(
         _verified_feature(application_feature_factory(f"600{index:03d}", EVALUATED_AT - timedelta(seconds=10)))
@@ -106,7 +111,7 @@ def test_quality_batch_membership_is_linear_and_checks_complete_values(applicati
     comparisons = 0
     original = FeatureSnapshot.__eq__
 
-    def counted_equal(first, second):
+    def counted_equal(first: FeatureSnapshot, second: object) -> bool:
         nonlocal comparisons
         comparisons += 1
         return original(first, second)
@@ -128,7 +133,9 @@ def test_quality_batch_membership_is_linear_and_checks_complete_values(applicati
         )
 
 
-def test_fourteenth_stage_cannot_select_beyond_the_global_score_six(application_feature_factory) -> None:
+def test_fourteenth_stage_cannot_select_beyond_the_global_score_six(
+    application_feature_factory: _FeatureFactory,
+) -> None:
     class LastRowPositivePredictor(_ProductionPredictor):
         def predict(self, inputs: Sequence[ModelInput]) -> tuple[ModelPrediction, ...]:
             return tuple(ModelPrediction(item.code, 1.0 if item.code == "600006" else -0.10) for item in inputs)
@@ -162,7 +169,9 @@ def test_fourteenth_stage_cannot_select_beyond_the_global_score_six(application_
     assert all(item.selected for item in VisibleScoredSeats(projection.local))
 
 
-def test_only_same_batch_directed_features_supply_board_and_tail_counts(application_feature_factory):
+def test_only_same_batch_directed_features_supply_board_and_tail_counts(
+    application_feature_factory: _FeatureFactory,
+) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     rows = tuple(
         _verified_feature(application_feature_factory(code, EVALUATED_AT - timedelta(seconds=10)))
@@ -186,7 +195,7 @@ def test_only_same_batch_directed_features_supply_board_and_tail_counts(applicat
 
 
 def test_native_local_and_valid_facts_publish_one_parented_hybrid(
-    application_feature_factory,
+    application_feature_factory: _FeatureFactory,
 ) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     features = tuple(
@@ -241,16 +250,16 @@ def test_native_local_and_valid_facts_publish_one_parented_hybrid(
     assert any(candidate.full_population_scored for candidate in audit.passed_candidates)
     code = projection.review_candidates[0].code
     applied = replace(BuildDeepSeekReview(code, 100.0), completed_at=EVALUATED_AT + timedelta(seconds=5))
-    hybrid = BuildScoredHybrid(
+    review = BuildScoredHybrid(
         PrepareScoredReviewDraft(projection),
         policy,
         {code: applied},
         review_deadline=EVALUATED_AT.replace(hour=14, minute=48),
     )
 
-    assert hybrid is not None
-    assert hybrid.freeze is not None
-    hybrid = hybrid.freeze
+    assert review is not None
+    assert review.freeze is not None
+    hybrid = review.freeze
     assert hybrid.parent_version == projection.local.version
     assert hybrid.input_versions == projection.local.input_versions
     assert hybrid.selection_diagnostics is not None
@@ -281,8 +290,16 @@ def test_native_local_and_valid_facts_publish_one_parented_hybrid(
     assert index.snapshot(Strategy.TOMORROW).current == hybrid
 
 
+@pytest.mark.parametrize(
+    ("flag", "name", "expected_st", "expected_delisting"),
+    ((True, "普通股份", True, False), (False, "*ＳＴ样本", True, False), (False, "样本退", False, True)),
+)
 def test_tomorrow_model_cross_section_excludes_hard_filter_rejections(
-    application_feature_factory,
+    application_feature_factory: _FeatureFactory,
+    flag: bool,
+    name: str,
+    expected_st: bool,
+    expected_delisting: bool,
 ) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     accepted = _with_model_features(
@@ -293,7 +310,7 @@ def test_tomorrow_model_cross_section_excludes_hard_filter_rejections(
         _verified_feature(application_feature_factory("600002", EVALUATED_AT - timedelta(seconds=10))),
         2,
     )
-    rejected = replace(rejected, quote=replace(rejected.quote, is_st=True))
+    rejected = replace(rejected, quote=replace(rejected.quote, is_st=flag, name=name))
     predictor = RecordingProductionPredictor()
 
     projection = BuildScoredLocal(
@@ -306,10 +323,14 @@ def test_tomorrow_model_cross_section_excludes_hard_filter_rejections(
     assert predictor.codes == ("600001",)
     rejected_evaluation = next(item for item in projection.selection.evaluations if item.code == "600002")
     assert rejected_evaluation.disposition.value == "reject"
+    audit = PrepareResearchAuditInput(projection).population
+    assert [(row.code, row.is_st, row.has_delisting_name) for row in audit] == [
+        ("600001", False, False), ("600002", expected_st, expected_delisting),
+    ]
 
 
 def test_supply_status_identifies_the_model_input_stage_as_the_first_blocker(
-    application_feature_factory,
+    application_feature_factory: _FeatureFactory,
 ) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     feature = _with_model_features(
@@ -360,7 +381,7 @@ def test_supply_status_identifies_the_model_input_stage_as_the_first_blocker(
 
 
 def test_tomorrow_model_excludes_only_candidate_below_its_61_session_requirement(
-    application_feature_factory,
+    application_feature_factory: _FeatureFactory,
 ) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     eligible = _with_model_features(
@@ -393,7 +414,7 @@ def test_tomorrow_model_excludes_only_candidate_below_its_61_session_requirement
 
 
 def test_tomorrow_missing_model_field_does_not_reduce_history_coverage(
-    application_feature_factory,
+    application_feature_factory: _FeatureFactory,
 ) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     eligible = _with_model_features(
@@ -432,7 +453,9 @@ def test_tomorrow_missing_model_field_does_not_reduce_history_coverage(
     assert skipped.selection_skip_reason == "production_model_features_missing"
 
 
-def test_directed_profile_distinguishes_industry_model_and_history_gaps(application_feature_factory) -> None:
+def test_directed_profile_distinguishes_industry_model_and_history_gaps(
+    application_feature_factory: _FeatureFactory,
+) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     reference = ModelIndustryReference(
         industry_id="capco:J66货币金融服务",
@@ -490,6 +513,7 @@ def test_directed_profile_distinguishes_industry_model_and_history_gaps(applicat
     assert skipped.selection_skip_reason == "production_model_features_missing"
     assert "strategy_history_coverage_partial" in projection.local.degraded_reasons
     assert tuple(item.code for item in projection.selection.scored_candidates) == ("600001",)
+    assert projection.local.selection_diagnostics is not None
     assert dict(projection.local.selection_diagnostics.quality_counts)["industry_model_unavailable"] == 2
 
 
@@ -506,7 +530,7 @@ def test_directed_profile_distinguishes_industry_model_and_history_gaps(applicat
     ),
 )
 def test_configured_action_floors_reach_freeze_projection(
-    application_feature_factory,
+    application_feature_factory: _FeatureFactory,
     native_type: type[ScoredNativeInput],
     offset: float,
     expected: str,
@@ -547,7 +571,7 @@ def test_configured_action_floors_reach_freeze_projection(
 
 @pytest.mark.parametrize("native_type", (TomorrowNativeInput, D25NativeInput))
 def test_close_fallback_applies_configured_model_history_requirements(
-    application_feature_factory,
+    application_feature_factory: _FeatureFactory,
     native_type: type[ScoredNativeInput],
 ) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
@@ -570,7 +594,7 @@ def test_close_fallback_applies_configured_model_history_requirements(
 
 
 def test_d25_close_reports_the_47_history_window_skips_without_tail_or_seat_attribution(
-    application_feature_factory,
+    application_feature_factory: _FeatureFactory,
 ) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     close = EVALUATED_AT.replace(hour=15, minute=0)
@@ -599,7 +623,7 @@ def test_d25_close_reports_the_47_history_window_skips_without_tail_or_seat_attr
 
 
 def test_d25_native_local_and_valid_facts_publish_one_parented_hybrid(
-    application_feature_factory,
+    application_feature_factory: _FeatureFactory,
 ) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     features = tuple(
@@ -610,16 +634,16 @@ def test_d25_native_local_and_valid_facts_publish_one_parented_hybrid(
     assert projection.review_candidates
     code = projection.review_candidates[0].code
     applied = replace(BuildDeepSeekReview(code, 100.0), completed_at=EVALUATED_AT + timedelta(seconds=5))
-    hybrid = BuildScoredHybrid(
+    review = BuildScoredHybrid(
         PrepareScoredReviewDraft(projection),
         policy,
         {code: applied},
         review_deadline=EVALUATED_AT.replace(hour=14, minute=48),
     )
 
-    assert hybrid is not None
-    assert hybrid.freeze is not None
-    hybrid = hybrid.freeze
+    assert review is not None
+    assert review.freeze is not None
+    hybrid = review.freeze
     assert hybrid.parent_version == projection.local.version
     index = UnifiedFreezeIndex()
     local_result = index.publish(projection.local, expected_version=None)
@@ -631,7 +655,9 @@ def test_d25_native_local_and_valid_facts_publish_one_parented_hybrid(
 
 
 @pytest.mark.parametrize("native_type", (TomorrowNativeInput, D25NativeInput))
-def test_native_inputs_reuse_already_normalized_immutable_features(application_feature_factory, native_type):
+def test_native_inputs_reuse_already_normalized_immutable_features(
+    application_feature_factory: _FeatureFactory, native_type: type[ScoredNativeInput],
+) -> None:
     feature = _verified_feature(application_feature_factory("600000", EVALUATED_AT - timedelta(seconds=10)))
     native = native_type(
         TRADE_DATE,
@@ -654,7 +680,7 @@ def test_native_inputs_reuse_already_normalized_immutable_features(application_f
 
 @pytest.mark.parametrize("native_type", (TomorrowNativeInput, D25NativeInput))
 def test_native_projection_scores_fresh_candidates_against_their_coherent_older_market_batch(
-    application_feature_factory,
+    application_feature_factory: _FeatureFactory,
     native_type: type[ScoredNativeInput],
 ) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
@@ -704,7 +730,7 @@ def test_native_projection_scores_fresh_candidates_against_their_coherent_older_
 
 
 def test_native_projection_does_not_treat_stale_candidate_quotes_as_fresh_population_quotes(
-    application_feature_factory,
+    application_feature_factory: _FeatureFactory,
 ) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     market_at = EVALUATED_AT - timedelta(seconds=90)
@@ -741,15 +767,24 @@ def test_native_projection_does_not_treat_stale_candidate_quotes_as_fresh_popula
     ),
 )
 def test_native_projection_classifies_an_invalid_candidate_quote_as_transient(
-    application_feature_factory,
-    strategy,
-    field,
-    value,
-    reason,
+    application_feature_factory: _FeatureFactory,
+    strategy: type[ScoredNativeInput],
+    field: Literal["price", "amount", "high", "pct_change"],
+    value: float | None,
+    reason: str,
 ) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     source = _verified_feature(application_feature_factory("600001", EVALUATED_AT - timedelta(seconds=10)))
-    invalid = replace(source, quote=replace(source.quote, **{field: value}))
+    match field:
+        case "price":
+            quote = replace(source.quote, price=value)
+        case "amount":
+            quote = replace(source.quote, amount=value)
+        case "high":
+            quote = replace(source.quote, high=value)
+        case "pct_change":
+            quote = replace(source.quote, pct_change=value)
+    invalid = replace(source, quote=quote)
 
     projection = BuildScoredLocal(_native_input((invalid,), strategy), policy, sequence=1)
 
@@ -769,9 +804,9 @@ def test_native_projection_classifies_an_invalid_candidate_quote_as_transient(
 @pytest.mark.parametrize("strategy", (TomorrowNativeInput, D25NativeInput))
 @pytest.mark.parametrize("separate_invalid", (False, True))
 def test_business_rejection_takes_precedence_over_the_same_stocks_missing_input(
-    application_feature_factory,
-    strategy,
-    separate_invalid,
+    application_feature_factory: _FeatureFactory,
+    strategy: type[ScoredNativeInput],
+    separate_invalid: bool,
 ) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     source = _verified_feature(application_feature_factory("600001", EVALUATED_AT - timedelta(seconds=10)))
@@ -794,7 +829,9 @@ def test_business_rejection_takes_precedence_over_the_same_stocks_missing_input(
 
 
 @pytest.mark.parametrize("strategy", (TomorrowNativeInput, D25NativeInput))
-def test_stale_and_invalid_input_has_one_refresh_pending_terminal_state(application_feature_factory, strategy) -> None:
+def test_stale_and_invalid_input_has_one_refresh_pending_terminal_state(
+    application_feature_factory: _FeatureFactory, strategy: type[ScoredNativeInput],
+) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     source = _verified_feature(application_feature_factory("600001", EVALUATED_AT - timedelta(minutes=1)))
     invalid = replace(source, quote=replace(source.quote, price=None))
@@ -809,7 +846,7 @@ def test_stale_and_invalid_input_has_one_refresh_pending_terminal_state(applicat
 
 
 def test_supply_status_rejects_selection_without_immutable_stage_facts(
-    application_feature_factory,
+    application_feature_factory: _FeatureFactory,
 ) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     source = _verified_feature(application_feature_factory("600001", EVALUATED_AT - timedelta(seconds=10)))
@@ -820,7 +857,7 @@ def test_supply_status_rejects_selection_without_immutable_stage_facts(
         BuildSupplyStatus(projection)
 
 
-def test_review_completed_after_1448_cannot_create_hybrid(application_feature_factory) -> None:
+def test_review_completed_after_1448_cannot_create_hybrid(application_feature_factory: _FeatureFactory) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     features = tuple(
         _verified_feature(application_feature_factory(f"600{index:03d}", EVALUATED_AT - timedelta(seconds=10)))
@@ -842,7 +879,7 @@ def test_review_completed_after_1448_cannot_create_hybrid(application_feature_fa
     assert any(reason.code == "deepseek_late" for reason in result.stages.risk_review.snapshot.reasons)
 
 
-def test_review_completed_at_1448_cannot_create_hybrid(application_feature_factory) -> None:
+def test_review_completed_at_1448_cannot_create_hybrid(application_feature_factory: _FeatureFactory) -> None:
     policy = BuildRecommendationPolicy(LoadStrategySettings(PROJECT_ROOT / "config" / "strategy.json"))
     features = tuple(
         _verified_feature(application_feature_factory(f"600{index:03d}", EVALUATED_AT - timedelta(seconds=10)))

@@ -653,7 +653,18 @@ V5 同时报共同覆盖与完整总体，不能通过缩窄样本、降低行�
 
 每个信号日另备 `inputs/YYYY-MM-DD/`。同日 `reference.sqlite3` 和 `industry.sqlite3` 要与采集的证券、行业和交易日历匹配。`config/` 提供完整配置副本，`models/<档位>/<策略>/` 提供当时加载的模型与元数据。`current/`、`candidate/` 各有完整检查点的 `company_published.sqlite3` 独立副本和原 `.sha256`。候选目录还须有 `adoption.json`，只含 `publication`、`observed_at`、`adopted_at`。原组采用时刻来自收盘附件。两组均须在决策可见时点前完成发布、读取和采用。只使用同一交易日可见的来源，禁止以后来重建的资料补齐。
 
-成熟文件每天一行，含 `trade_date`、`signal_identity`、`strategy`、`settled_at`、`maturity_date`、`prediction_target_bps`、`source_identity` 和 `outcomes`，每行至多 32 MiB。成员为基准及各组席位并集，每股含 `code`、`entry` 和逐日 `sessions`。入场记录需要交易日 `trade_date`、原价 `raw_close`、可比价 `qfq_close`、停牌 `suspended`、买入受限 `buy_blocked` 及 `atr20_qfq`。后续记录保留前三个价格和日期相关字段及停牌状态，另有 `raw_reference`、`qfq_low`、`sell_blocked`。Tomorrow 提供次日，D25 提供第 1 至 5 日完整路径，按第 2 至 5 日评价。入场锚点按当时实际报价与同日原价、可比价换算。命中仍按可比收盘判定。未知以 JSON 空值保留，不能直接提交命中、收益或基准均值。
+**从隔离历史准备成熟文件。** 两次研究之间可用下列命令。保留首次盲算的计划和回执，把已发布历史的独立副本放在证据目录的 `history/` 和 `metadata/company_st.sqlite3`，包括对应封签。传入首次盲算返回的完整摘要。
+
+```bash
+.venv/bin/trader-cli --config "$PWD/config/runtime.json" research-company-replay \
+  --evidence-dir "$EVIDENCE" --prepare-outcomes "${REPLAYS_SHA256:?请指定首次盲算摘要}"
+```
+
+命令要求两项计划摘要仍为空，逐日重算一致且全部成熟后才打开价格库。逐年核对发布、日历和原分区身份。重建的前复权价、推定停牌和未证实的一字价买入能力保留未知。校验全部价格路径后独占生成 `outcomes.jsonl`，返回 `point_in_time_outcomes_prepared` 和 `outcomes_sha256`，不改计划、不输出收益、不覆盖已有文件。将两个摘要填入计划后，再按原命令核对并统计。准备成功只证明已生成结算输入，缺价仍按未知处理。
+
+成熟文件每天一行，含 `trade_date`、`signal_identity`、`strategy`、`settled_at`、`maturity_date`、`prediction_target_bps`、`source_identity` 和 `outcomes`，每行至多 32 MiB。成员为基准及各组席位并集，每股含 `code`、`entry` 和逐日 `sessions`。入场记录只接受交易日 `trade_date`、原价 `raw_close`、可比价 `qfq_close`、停牌 `suspended` 和买入受限 `buy_blocked`。后续记录保留交易日、原价、可比价及停牌状态，另有 `raw_reference`、`qfq_low`、`sell_blocked`。Tomorrow 提供次日，D25 提供第 1 至 5 日完整路径，按第 2 至 5 日评价。入场锚点按当时实际报价与同日原价、可比价换算。命中仍按可比收盘判定。未知以 JSON 空值保留，不能直接提交命中、收益或基准均值。计划、回执及逐行证据中同一对象出现重名字段时拒收。
+
+**严重亏损用信号日的波动率。** 盲算摘要绑定原总体逐股的 `atr20_pct`，包括可能换入的落选股。原榜席位还要核对冻结的下行风险记录。用可比入场锚点乘以该百分数再除以 100 得到同基 ATR20，缺失或非正时按 ATR 衡量的风险未知。结算方不能另填 `atr20_qfq`。原摘要及含此字段的旧结算文件须用同期原件重新盲算并重新生成，原始冻结及留证不变。
 
 信号日已到收盘时点的报价与同日正式未复权收盘价均有值时必须相等。收盘前的报价仍按原时点及同日价格比例换算。跨信号日的重叠窗口按同一 `source_identity`、证券和交易日核对原价、同基收盘及停牌状态。未来日另核原始参考价、同基最低价和卖出限制。已知值冲突或同基最低价高于收盘价时拒绝结算。缺项不从其它行补填，来源标识本身不能证明发布真实。
 

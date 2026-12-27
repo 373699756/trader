@@ -25,10 +25,10 @@ _EVALUATED = datetime(2026, 12, 25, 16, tzinfo=ZoneInfo("Asia/Shanghai"))
 _BENCHMARK = ("600001", "600002", "600003")
 _CLOSE = _EVALUATED.replace(day=18, hour=15)
 _SIGNALS = (
-    ReplaySignal("600001", 20.0, _CLOSE, "fixed", "executable"),
-    ReplaySignal("600002", 20.0, _CLOSE, "below_top_six", None),
-    ReplaySignal("600003", 20.0, _CLOSE, "board_cap", None),
-    ReplaySignal("600004", 20.0, _CLOSE, "rejected", None),
+    ReplaySignal("600001", 20.0, _CLOSE, "fixed", "executable", 2.0),
+    ReplaySignal("600002", 20.0, _CLOSE, "below_top_six", None, 2.0),
+    ReplaySignal("600003", 20.0, _CLOSE, "board_cap", None, 2.0),
+    ReplaySignal("600004", 20.0, _CLOSE, "rejected", None, None),
 )
 _ARMS = tuple(CompanyReplaySelection(arm, ("600001",), ("600001",)) for arm in COMPANY_REPLAY_ARMS)
 _TOMORROW = PredictionTarget(Strategy.TOMORROW, 500)
@@ -40,7 +40,7 @@ def _path(code: str, closes: tuple[float, ...], *, blocked: bool = False) -> dic
         "code": code,
         "entry": {
             "trade_date": _TRADE.isoformat(), "raw_close": 20, "qfq_close": 10,
-            "suspended": False, "buy_blocked": blocked, "atr20_qfq": 0.2,
+            "suspended": False, "buy_blocked": blocked,
         },
         "sessions": [
             {
@@ -177,14 +177,27 @@ def test_missing_benchmark_status_or_atr_preserves_unknown_and_failed_entries_co
     first, second = paths[0]["entry"], paths[1]["entry"]
     assert isinstance(first, dict) and isinstance(second, dict)
     second["suspended"] = None
-    first["atr20_qfq"] = None
-    day = _settle(_raw(_TOMORROW, paths))
+    signals = (replace(_SIGNALS[0], atr20_pct=None), *_SIGNALS[1:])
+    day = _settle(_raw(_TOMORROW, paths), signals=signals)
     assert day.outcomes[0].hit is True and day.outcomes[0].severe_loss is None
     assert day.outcomes[0].pre_cost_excess_returns is None
     assert EvaluateCompanyReplay((day,)).seats[0].unknown_return_days == 1
     first["buy_blocked"] = True
     failed = _settle(_raw(_TOMORROW, paths))
     assert EvaluateCompanyReplay((failed,)).seats[0].mean_selected_net_excess_returns == (0, 0, 0)
+
+
+def test_only_blinded_atr_can_establish_the_risk_label() -> None:
+    paths = _paths()
+    raw = _raw(_TOMORROW, paths)
+    for pct, expected in ((None, None), (0, None), (-1, None), (2, True), (4, False)):
+        signals = (replace(_SIGNALS[0], atr20_pct=pct), *_SIGNALS[1:])
+        assert _settle(raw, signals=signals).outcomes[0].severe_loss is expected
+    entry = paths[0]["entry"]
+    assert isinstance(entry, dict)
+    entry["atr20_qfq"] = 0.4
+    with pytest.raises(ValueError, match="company_replay_entry"):
+        _settle(raw)
 
 
 @pytest.mark.parametrize(("key", "value"), (
