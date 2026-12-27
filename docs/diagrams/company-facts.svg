@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="934" viewBox="0 0 1320 934" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+  <title id="title">一只股票的财报、质押和公告分别影响什么？</title>
+  <desc id="desc">正式库按证券代码关联事实、日程和事件。核对每项证据的状态和时点，再分别判断资格、评分、动作和历史解释。</desc>
+  <style>text{font-family:"Noto Sans CJK SC","Microsoft YaHei","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}path{stroke-linecap:round;stroke-linejoin:round}</style>
+  <rect x="0" y="0" width="1320" height="934" rx="0" fill="#f4f7fb"/>
+  <rect x="0" y="0" width="1320" height="142" rx="0" fill="#102c46"/>
+  <rect x="50" y="34" width="7" height="21" rx="3" fill="#65d7bd"/>
+  <text x="70" y="53" font-size="21" font-weight="700" fill="#8ce3d3">数据字典    /    公司事实</text>
+  <text x="48" y="110" font-size="39" font-weight="700" fill="#ffffff">一只股票的财报、质押和公告分别影响什么？</text>
+  <text x="1266" y="52" font-size="21" font-weight="500" fill="#d5e5f1" text-anchor="end">company_published.sqlite3    /    正式事实</text>
+  <rect x="1019" y="94" width="19" height="7" rx="3.5" fill="#466582"/>
+  <rect x="1044" y="94" width="19" height="7" rx="3.5" fill="#466582"/>
+  <rect x="1069" y="94" width="19" height="7" rx="3.5" fill="#466582"/>
+  <rect x="1094" y="94" width="19" height="7" rx="3.5" fill="#466582"/>
+  <rect x="1119" y="94" width="19" height="7" rx="3.5" fill="#6ee2c4"/>
+  <rect x="1144" y="94" width="19" height="7" rx="3.5" fill="#466582"/>
+  <rect x="1169" y="94" width="19" height="7" rx="3.5" fill="#466582"/>
+  <rect x="1194" y="94" width="19" height="7" rx="3.5" fill="#466582"/>
+  <rect x="1219" y="94" width="19" height="7" rx="3.5" fill="#466582"/>
+  <rect x="1244" y="94" width="19" height="7" rx="3.5" fill="#466582"/>
+  <text x="66" y="203" font-size="23" font-weight="600" fill="#47617a">01    正式快照</text>
+  <text x="453" y="203" font-size="23" font-weight="600" fill="#47617a">02    哪些字段一起读</text>
+  <text x="914" y="203" font-size="23" font-weight="600" fill="#47617a">03    对荐股的影响</text>
+  <rect x="44" y="231" width="320" height="481" rx="19" fill="#ffffff" stroke="#d2dfeb"/>
+  <text x="73" y="281" font-size="28" font-weight="700" fill="#102c46">company_facts</text>
+  <rect x="73" y="310" width="177" height="38" rx="19" fill="#eaf1ff"/>
+  <text x="161.5" y="336" font-size="20" font-weight="700" fill="#2858bc" text-anchor="middle">主键   code</text>
+  <text x="73" y="400" font-size="23" font-weight="700" fill="#102c46">先核证券与时点</text>
+  <text x="73" y="448" font-size="20" font-weight="600" fill="#2858bc">disclosed_at</text>
+  <text x="73" y="479" font-size="20" font-weight="400" fill="#47617a">财报对外披露</text>
+  <text x="73" y="528" font-size="20" font-weight="600" fill="#2858bc">checked_at</text>
+  <text x="73" y="559" font-size="20" font-weight="400" fill="#47617a">资料核对</text>
+  <text x="73" y="608" font-size="20" font-weight="600" fill="#2858bc">published_at</text>
+  <text x="73" y="639" font-size="20" font-weight="400" fill="#47617a">本地正式发布</text>
+  <path d="M365 469L401 469" stroke="#d2dfeb" stroke-width="1.5" fill="none"/>
+  <path d="M401 287L401 656" stroke="#d2dfeb" stroke-width="1.5" fill="none"/>
+  <path d="M402 285L436 285" stroke="#7090ab" stroke-width="3" fill="none"/>
+  <path d="M428 278l8 7 -8 7" stroke="#7090ab" stroke-width="3" fill="none"/>
+  <rect x="445" y="233" width="396" height="104" rx="13" fill="#ffffff" stroke="#d2dfeb"/>
+  <rect x="445" y="251" width="5" height="68" rx="2" fill="#2858bc"/>
+  <text x="465" y="280" font-size="23" font-weight="700" fill="#2858bc">财报期、归母与扣非利润</text>
+  <text x="465" y="311" font-size="19" font-weight="500" fill="#47617a">parent_profit · core_profit</text>
+  <path d="M850 285L891 285" stroke="#2858bc" stroke-width="3" fill="none"/>
+  <path d="M883 278l8 7 -8 7" stroke="#2858bc" stroke-width="3" fill="none"/>
+  <rect x="900" y="233" width="376" height="104" rx="13" fill="#eaf1ff"/>
+  <rect x="900" y="251" width="5" height="68" rx="2" fill="#2858bc"/>
+  <text x="920" y="280" font-size="23" font-weight="700" fill="#2858bc">亏损资格与财务评分</text>
+  <text x="920" y="311" font-size="19" font-weight="500" fill="#47617a">区分亏损、超龄和资料未知</text>
+  <path d="M402 407L436 407" stroke="#7090ab" stroke-width="3" fill="none"/>
+  <path d="M428 400l8 7 -8 7" stroke="#7090ab" stroke-width="3" fill="none"/>
+  <rect x="445" y="355" width="396" height="104" rx="13" fill="#ffffff" stroke="#d2dfeb"/>
+  <rect x="445" y="373" width="5" height="68" rx="2" fill="#b9472e"/>
+  <text x="465" y="402" font-size="23" font-weight="700" fill="#b9472e">比例、快照日与完整状态</text>
+  <text x="465" y="433" font-size="17" font-weight="500" fill="#47617a">pledge_pct · pledge_date · pledge_state</text>
+  <path d="M850 407L891 407" stroke="#b9472e" stroke-width="3" fill="none"/>
+  <path d="M883 400l8 7 -8 7" stroke="#b9472e" stroke-width="3" fill="none"/>
+  <rect x="900" y="355" width="376" height="104" rx="13" fill="#fff1e6"/>
+  <rect x="900" y="373" width="5" height="68" rx="2" fill="#b9472e"/>
+  <text x="920" y="402" font-size="23" font-weight="700" fill="#b9472e">质押风险过滤</text>
+  <text x="920" y="433" font-size="19" font-weight="500" fill="#47617a">旧比例仍在，覆盖可能已失效</text>
+  <path d="M402 529L436 529" stroke="#7090ab" stroke-width="3" fill="none"/>
+  <path d="M428 522l8 7 -8 7" stroke="#7090ab" stroke-width="3" fill="none"/>
+  <rect x="445" y="477" width="396" height="104" rx="13" fill="#ffffff" stroke="#d2dfeb"/>
+  <rect x="445" y="495" width="5" height="68" rx="2" fill="#b9472e"/>
+  <text x="465" y="524" font-size="23" font-weight="700" fill="#b9472e">解禁日程与覆盖范围</text>
+  <text x="465" y="555" font-size="19" font-weight="500" fill="#47617a">company_unlock · ratio_pct</text>
+  <path d="M850 529L891 529" stroke="#b9472e" stroke-width="3" fill="none"/>
+  <path d="M883 522l8 7 -8 7" stroke="#b9472e" stroke-width="3" fill="none"/>
+  <rect x="900" y="477" width="376" height="104" rx="13" fill="#fff1e6"/>
+  <rect x="900" y="495" width="5" height="68" rx="2" fill="#b9472e"/>
+  <text x="920" y="524" font-size="23" font-weight="700" fill="#b9472e">前向 180 日解禁风险</text>
+  <text x="920" y="555" font-size="19" font-weight="500" fill="#47617a">缺覆盖不能推定为零</text>
+  <path d="M402 651L436 651" stroke="#7090ab" stroke-width="3" fill="none"/>
+  <path d="M428 644l8 7 -8 7" stroke="#7090ab" stroke-width="3" fill="none"/>
+  <rect x="445" y="599" width="396" height="104" rx="13" fill="#ffffff" stroke="#d2dfeb"/>
+  <rect x="445" y="617" width="5" height="68" rx="2" fill="#00796f"/>
+  <text x="465" y="646" font-size="23" font-weight="700" fill="#00796f">事件身份、状态和证据</text>
+  <text x="465" y="677" font-size="19" font-weight="500" fill="#47617a">company_risk_event · event_key</text>
+  <path d="M850 651L891 651" stroke="#00796f" stroke-width="3" fill="none"/>
+  <path d="M883 644l8 7 -8 7" stroke="#00796f" stroke-width="3" fill="none"/>
+  <rect x="900" y="599" width="376" height="104" rx="13" fill="#e3f6f1"/>
+  <rect x="900" y="617" width="5" height="68" rx="2" fill="#00796f"/>
+  <text x="920" y="646" font-size="23" font-weight="700" fill="#00796f">风险资格与动作</text>
+  <text x="920" y="677" font-size="19" font-weight="500" fill="#47617a">解除必须核对同一案件</text>
+  <rect x="44" y="737" width="1232" height="115" rx="14" fill="#102c46"/>
+  <text x="77" y="780" font-size="24" font-weight="700" fill="#8ce3d3">如何从结论回查原文</text>
+  <text x="77" y="823" font-size="21" font-weight="700" fill="#ffffff">company_field_result</text>
+  <path d="M344 815L398 815" stroke="#8ce3d3" stroke-width="3" fill="none"/>
+  <path d="M390 808l8 7 -8 7" stroke="#8ce3d3" stroke-width="3" fill="none"/>
+  <text x="429" y="823" font-size="21" font-weight="700" fill="#ffffff">company_field_evidence</text>
+  <path d="M720 815L774 815" stroke="#8ce3d3" stroke-width="3" fill="none"/>
+  <path d="M766 808l8 7 -8 7" stroke="#8ce3d3" stroke-width="3" fill="none"/>
+  <text x="800" y="823" font-size="21" font-weight="500" fill="#ffffff">按来源、原文摘要与行号核对适用字段</text>
+  <path d="M48 875L1272 875" stroke="#d2dfeb" stroke-width="1.5" fill="none"/>
+  <text x="50" y="912" font-size="19" font-weight="400" fill="#47617a">详见《下载设计》§5.4、§8.6 与《评分设计》§16.6    ·    关联线表示业务取数路径</text>
+  <text x="1268" y="912" font-size="18" font-weight="700" fill="#47617a" text-anchor="end">TRADER   /   数据字典     05   ·   10</text>
+</svg>

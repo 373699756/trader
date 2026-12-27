@@ -14,6 +14,21 @@
 | 只有四只入选，收益除以几 | [04 · 六席核算](diagrams/six-seat-return.svg) | [样本、成本与风险](c_评分设计.md#155-独立验收与一次终端留出) · [图 01 第一天的算例](diagrams/paired-returns.svg) |
 | 命中更多，平均涨幅就更高吗 | [05 · 八组冻结榜](diagrams/frozen-sample.svg) | [两天的历史样本](f_人工审核.md#3214-原榜漏选和结算可信度2026-12-27)，未扣基准和交易成本 |
 
+## 数据库与字段导航
+
+[按库名找表和列](b_系统设计.md#db-map)　·　[从模型反查输入](e_训练设计.md#training-fields)　·　[从股票去留反查原因](c_评分设计.md#decision-fields)　·　[字段核对记录](f_人工审核.md#field-audit)
+
+**用成交额走一遍。** 从[年库中的成交额](d_下载设计.md#field-daily-price-revision-qfq-amount)出发，可以查到[哪些档位使用它](e_训练设计.md#training-amount)。从一只被过滤的股票出发，先看[流动性门用的是均值还是中位数](c_评分设计.md#decision-amount)，再回到原始列核对单位和时间窗口。
+
+| 想弄清的问题 | 图解，可单独放大 | 直接查字段和代码 |
+| --- | --- | --- |
+| 谁写库、谁只读，哪个时点能用 | [01 数据库地图](diagrams/database-map.svg) · [02 读写边界](diagrams/database-access.svg) | [库与模块](b_系统设计.md#db-map) · [交接说明](b_系统设计.md#51-跨业务供数与消费者核对) |
+| 同一天的价格后来修订过，旧模型用哪一条 | [03 行情关系](diagrams/history-relations.svg) | [发布目录](d_下载设计.md#db-catalog) → [年库](d_下载设计.md#db-prices) → [标签](e_训练设计.md#training-labels) |
+| 公告已下载，为何质押仍显示未知 | [04 公司三库](diagrams/company-stores.svg) · [05 正式事实](diagrams/company-facts.svg) | [采集材料](d_下载设计.md#db-company-sources) → [质押原件](d_下载设计.md#field-company-facts-pledge-pct) → [过滤与动作](c_评分设计.md#decision-pledge) |
+| 同一份历史，八组模型为什么输入不同 | [06 训练数据流](diagrams/training-lineage.svg) · [07 八组矩阵](diagrams/model-fields.svg) | [行业用途](e_训练设计.md#training-industry) · [特征与样本](e_训练设计.md#db-samples) · [八组输入](e_训练设计.md#training-profiles) |
+| 训练和盘中计算是否使用同一口径 | [08 输入对齐](diagrams/feature-parity.svg) | [训练窗口](e_训练设计.md#training-parity) ↔ [盘中推断](c_评分设计.md#decision-parity) |
+| 哪些字段影响去留，怎样核对历史结算 | [09 字段与决策](diagrams/field-decisions.svg) · [10 冻结与结算](diagrams/freeze-outcomes.svg) | [决策](c_评分设计.md#decision-fields) → [原榜](c_评分设计.md#db-freeze) → [审计](c_评分设计.md#db-traces)或[结算](c_评分设计.md#db-outcomes) |
+
 ## 规划、审查与复验
 
 | 要做什么 | 从哪里开始 | 在哪里查结论 |

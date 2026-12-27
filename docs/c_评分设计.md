@@ -40,7 +40,7 @@ ST状态同时保留来源、检查时间和发布身份。仅凭unknown或未�
 
 下表中其余资料在第2层ST及其他静态资格通过后才预加载，并在首轮采集前完成；不是第1层先把所有股票资料读完。
 
-证券和ST取自 `data/metadata/company_st.sqlite3`。日历按已发布参考及历史身份读取，行业采用已发布当前分类，训练每轮固定同一份最新有效映射。历史来自 `data/history/catalog.sqlite3` 与年度 `prices_<year>.sqlite3`，公司资料来自 `data/company/company_published.sqlite3`。模型来自 `data/train/<档位>/<策略>/model.json` 和 `metadata.json`。配置来自 `config/runtime.json` 及b第7章列出的各业务JSON文件。上述路径以 `data_dir=data` 举例。
+[证券和 ST](d_下载设计.md#db-reference)取自 `data/metadata/company_st.sqlite3`。日历按已发布参考及历史身份读取，[行业](#decision-industry)采用已发布当前分类，D25 训练每轮固定同一份最新有效映射。历史来自[发布目录](d_下载设计.md#db-catalog)与[年度价格库](d_下载设计.md#db-prices)，公司资料来自[正式公司库](d_下载设计.md#db-company-published)。模型来自 `data/train/<档位>/<策略>/model.json` 和 `metadata.json`。配置来自 `config/runtime.json` 及系统设计第 7 章列出的各业务 JSON 文件。路径以 `data_dir=data` 举例。查全部库见[数据库总图](b_系统设计.md#db-map)，追查选股影响见[字段与决策](#decision-fields)。
 
 | 加载内容 | 来源 | 保留什么 | 不做什么 |
 | --- | --- | --- | --- |
@@ -160,6 +160,20 @@ ST已经在其他业务前过滤，报价中的新增ST也在申请分钟前处�
 
 ## 6. 第5层：市场总体和特征
 
+<a id="decision-fields"></a>
+
+**从一只股票的结果往回查。** 先核冻结的档位、策略、信号日和输入批次。落选先查资格和排名，入榜后只能关注或回避再查动作。榜上没有展示的股票，须有当时的逐股证据才能确定在哪一步被淘汰。
+
+![数据库字段分别影响资格、模型、本地分和动作。固定席位后，动作收紧不改变原排名。](diagrams/field-decisions.svg)
+
+| 想查的现象 | 从哪里看起 | 向上游核对 |
+| --- | --- | --- |
+| 量额看起来很大，为什么没过流动性门 | [成交额的三种用法](#decision-amount) | [年度成交额](d_下载设计.md#field-daily-price-revision-qfq-amount)与[训练输入](e_训练设计.md#training-amount) |
+| 财报已更新，为什么评分、亏损判断不同 | [正式财报与评分观测](#decision-finance) | [财报与披露时点](d_下载设计.md#field-company-finance) |
+| 库里有质押比例或解禁记录，为什么仍只能观察 | [质押](#decision-pledge)、[解禁](#decision-unlock)及[公告](#decision-events) | [来源记录](d_下载设计.md#db-company-sources)、[任务进度](d_下载设计.md#db-company-sync)和[已发布事实](d_下载设计.md#db-company-published) |
+| 行业名称可见，为什么没有预测 | [模型行业引用](#decision-industry)与[训练、推断核对](#decision-parity) | [行业发布](d_下载设计.md#db-industry)与[训练分组](e_训练设计.md#training-industry) |
+| 收盘价一致，为什么还没结算 | [原价与可比价](#decision-prices)、[冻结记录](#db-freeze)和[结算证据](#db-outcomes) | [两套收盘价](d_下载设计.md#field-daily-price-close)与[标签成熟条件](e_训练设计.md#training-labels) |
+
 先固定模型门之前的完整合格总体，再计算市场、板块、行业和流动性参考。请求股票子集和模型覆盖范围都不能改变计算残差时使用的总体。
 
 ```mermaid
@@ -174,6 +188,24 @@ flowchart TD
 ```
 
 ### 6.1 历史及本地计算字段
+
+<a id="decision-amount"></a>
+
+**成交额怎样影响资格、评分和预测？** [年度库的 `daily_price_revision.qfq_amount`](d_下载设计.md#field-daily-price-revision-qfq-amount) 按元保存。荐股把前复权分支提供的成交额和[原始成交股数](d_下载设计.md#field-daily-price-volume)放进同一根历史日线。使用信号日前已完成的交易日，当天累计成交额另取本轮报价。不能用价格复权比改写金额，也不能假定两个来源分支金额相等。[历史日线组装](../src/trader/recommendation/infra/market_data/aligned_history_bars.py#L48) · [历史量额统计](../src/trader/recommendation/domain/market/history_metrics.py#L185)
+
+| 用途 | 实际取值 | 判断结果 |
+| --- | --- | --- |
+| 两策略流动性资格 | `amount_median_20d`，前 20 日成交额中位数 | [过滤规则](../src/trader/recommendation/domain/candidate/filters.py#L347)要求至少 5,000 万元，恰好达到可过此门。低于门槛拒绝，中位数缺失或无效则待补 |
+| 本地评分及风险 | 当日累计成交额除以上述中位数，另在同板比较历史中位数 | 用于[流动性收缩判断](../src/trader/recommendation/infra/normalization/feature_risks.py#L51)和[流动性百分位](../src/trader/recommendation/infra/normalization/feature_cross_section.py#L152)。金额大不保证动作达到推荐线 |
+| 模型输入 | D25 V1 对前 20 日均额取自然对数，均额须为正。V2/V3/V5 以均额作流动性参考。两策略 V5 序列逐日取 `ln(1 + 金额)` | [训练用量额](e_训练设计.md#training-amount)与[推断列](#decision-parity)要分别核均值、中位数和逐日值。Tomorrow 当日六列中的成交量以股计，不含成交额 |
+
+例如前 20 日中有 19 日各成交 4,000 万元，一日成交 4 亿元。均额为 5,800 万元，中位数仍为 4,000 万元。这只股票触发 `insufficient_liquidity`，不会因为均额高而获准入席。
+
+<a id="decision-prices"></a>
+
+**从收盘价查到标签。** [发布目录](d_下载设计.md#db-catalog)固定可见的价格修订。同股同日的 `raw_close` 用于核对冻结原价，`qfq_close` 用于比较不同交易日的价格。盘中先核[价格锚点](../src/trader/recommendation/domain/market/price_basis.py#L51)，不能直接拿未复权报价除以前复权历史价。信号日原价核对通过，还要有按[标签合同](e_训练设计.md#training-labels)要求的各期可比收盘凭据，才能写[达标结算](#db-outcomes)。目标日停牌另按策略处理。
+
+核对修订、重建标记和停牌状态见[年度收盘价](d_下载设计.md#field-daily-price-close)。[市场窗口](d_下载设计.md#db-market)与年库即使列名相同，也不能拿今天的窗口替代信号日实际使用的发布。
 
 策略历史覆盖按同一发布批次实际核验的股票计算。候选发现时因历史或模型输入缺口而未进入定向请求的股票，与定向刷新后通过动态过滤的股票合并去重。定向缺报价或新增停牌等未核验者不计入。基础日数不足、档位要求的历史窗口不足、交易日或价格基准不合格等按实际历史资格门归因。有核验对象且有历史缺口才报 `strategy_history_coverage_partial`。行业模型及其它模型输入缺失分别列为模型问题，不扣减历史合格数。分项诊断不改变过滤、排序、动作及训练统计使用的原始原因码。
 
@@ -261,17 +293,17 @@ flowchart TD
 
 ### 6.2 公司字段怎样进入荐股
 
-`data/company/company_published.sqlite3` 的 `company_facts` 提供财务、质押和覆盖，`company_unlock` 提供解禁。`company_risk_event`、`company_reduction_plan` 及证据表提供风险，`company_positive_event`、里程碑和证据表提供利好。下表风险等级和评分值由这些事实按 `config/filter.json`、`config/risk.json`、`config/scoring.json` 的规则计算。
+从[正式公司库](d_下载设计.md#db-company-published)读回事实后，先核发布和实际采用时间，再按评估时点判断有效性。下表按评分字段查用途。[公司事实与六席原因](#166-公司事实消费与六席原因)给出物理列、边界算例和代码入口。
 
 | 评分字段/事实 | 来自哪里 | 生效层 | 含义和缺失处理 |
 | --- | --- | --- | --- |
 | `eps`、`bps` | 正式财务每股收益/净资产 | 5、7 | 与价格组成估值，不能靠新闻猜 |
 | `revenue_growth_pct`、`profit_growth_pct`、`core_profit_growth_pct`、`roe_pct` | 最新有效财报 | 5、7 | 营收、利润、扣非增长和ROE；保留披露时间 |
-| `parent_profit`、`core_profit` | 同一有效财报 | 4 | 归母/扣非利润亏损硬门 |
+| `parent_profit`、`core_profit` | [最新已核实披露财报](#decision-finance) | 4 | 归母/扣非利润亏损硬门 |
 | `latest_disclosed_report_loss` | 最新有效财报的亏损判定 | 4 | 不将旧期亏损永久固化 |
 | `financial_deterioration` | 有效财务指标派生的恶化程度 | 4、8 | 规则和缺失语义按财务合同核对 |
-| `pledge_risk` | 最新质押比例及日期 | 4、8 | 风险分级，未知不填0 |
-| `unlock_risk` | 决策后180日解禁安排 | 4、8 | 独立覆盖和分级，不只查过去公告 |
+| [`pledge_risk`](#decision-pledge) | 已核质押比例、日期和完整状态 | 4、8 | 风险分级，未知不填 0 |
+| [`unlock_risk`](#decision-unlock) | 决策日至其后第 180 个自然日的安排 | 4、8 | 独立覆盖和分级，不只查过去公告 |
 | `major_illegal_history` | 已核验重大违法事件 | 4 | 主体及有效状态核验 |
 | `official_investigation_history` | 同案调查与结案证据 | 4 | 不能以无关公告清除 |
 | `fund_occupation_history` | 资金占用事件及解决状态 | 4 | 未解除继续有效 |
@@ -284,7 +316,7 @@ flowchart TD
 | `reduction_or_unlock` | 减持与解禁的有效等级 | 5、8 | 综合解释，不重复扣同一风险 |
 | `negative_announcement_level` | 有效负面事件最高等级 | 8 | 结构化解释，扣分受配置控制 |
 | `corporate_risk_window_unavailable` | 目录、正文、同案关联覆盖 | 4、11 | 覆盖不足只能观察，不冒充无风险 |
-| 利好事件、里程碑与证据 | 正式 positive 表族 | 5、7 | 只按实际使能的公司评分规则使用 |
+| [利好事件、里程碑与证据](#decision-events) | 正式 positive 表族 | 5、7 | 只按实际使能的公司评分规则使用 |
 
 物理表逐列、来源原字段、新旧版本规则和下载时间范围由 d 第5、8章维护。本表回答“在哪层起什么作用”，不是另一份物理 schema。
 
@@ -329,6 +361,20 @@ D25 每档只拟合本档达标目标。V1 只训练 Logistic。V3 用同一套�
 
 ### 7.1 模型输入明细
 
+<a id="decision-parity"></a>
+
+**同一个特征，训练和推断用的是同一天吗？** 固定策略、档位、证券和信号日 T，先核历史发布、日历和列顺序，再核每列取值的截止时刻。盘中报价只能使用当时已收到的内容。训练用的完整日线不能提前放进盘中报价。
+
+![同一信号日的历史窗口、当日输入和未来标签分别对齐训练与推断，未来价格仅供标签和结算。](diagrams/feature-parity.svg)
+
+从[年度价格](d_下载设计.md#db-prices)沿[训练字段](e_训练设计.md#training-fields)查到[各档输入](e_训练设计.md#training-profiles)和[样本表](e_训练设计.md#db-samples)。反向从线上缺预测查[逐列核对方法](e_训练设计.md#training-parity)。[模型到期提醒](e_训练设计.md#db-maintenance)只能说明维护状态，实际用了哪一份模型要回到[冻结载荷](#db-freeze)核对。
+
+| 比较哪个时段 | 训练取值 | 推断时怎么核 |
+| --- | --- | --- |
+| T 之前 | 截止 T 前一完成交易日的历史，按各档窗口构造 | 核[历史价格与成交额](#decision-amount)、窗口首尾和停牌标记。即使库中已有 T 日收盘，也不能将它挤进前 20 日窗口 |
+| T 当日 | Tomorrow 取完整原始日线与板别。D25 按档位使用完成日特征或当日价格锚点 | 同一观察时点核真实量价、[复权基准](#decision-prices)及[行业](#decision-industry)。盘中累计股数与收盘总股数可以不同，不能用差额直接认定处理错误 |
+| T 之后 | 用成熟的[目标标签](e_训练设计.md#training-labels)拟合和评价 | 当前决策不读未来价。固定原席位及目标后，随交易日推进另做[结算](#db-outcomes) |
+
 Tomorrow 的达标模型按下表顺序读取信号日的六列。训练使用完整原始日线，盘中推断使用截至本轮的报价、累计成交股数及板块。V5 在这六列之后追加下文的信号日前历史序列。本地评分和硬过滤另有自己的历史、分钟与公司资料要求。[Tomorrow 列定义与计算](../src/trader/recommendation/domain/market/tomorrow_probability.py)
 
 | Tomorrow 基础列 | 每列含义 |
@@ -353,7 +399,7 @@ D25 的日线历史来自已发布的 `data/history/prices_<year>.sqlite3`，发
 | `completed_return_250d` | 完成末日/前250日收盘减1 | V1 |
 | `completed_volatility_20d` | 完成窗口20日小数收益总体标准差 | V1 |
 | `completed_drawdown_60d` | 末日/60日最高收盘减1，不等于路径最大回撤 | V1 |
-| `completed_log_average_amount_20d` | 20日均额再取自然对数 | V1 |
+| `completed_log_average_amount_20d` | [前 20 日均额取自然对数](../src/trader/recommendation/domain/market/v1/features.py#L102)，非正均额不产生该组输入 | V1 |
 | `qfq_return_3d` | 本轮锚点/前3日qfq收盘减1，小数收益 | V2/V3/V5 |
 | `qfq_return_5d` | 本轮锚点/前5日qfq收盘减1，小数收益 | V2/V3/V5 |
 | `qfq_momentum_20d_skip5` | 第5日前收盘/第20日前收盘减1 | 5基础量，V2/V3/V5 |
@@ -373,9 +419,11 @@ D25 的日线历史来自已发布的 `data/history/prices_<year>.sqlite3`，发
 
 20日Amihud分母固定20个完整市场日；来源明确确认的停牌且零额、零收益时贡献0并保留在分母。交易日零额、推定／估算填补、非法量额／收益或停牌却非零额均为输入未知，不缩短窗口或只取有成交日平均。
 
-D25 的行业资料来自 `data/metadata/industry.sqlite3` 已发布的巨潮中上协分类，行业身份为 `capco:<大类代码及名称>`，展示使用中文名称。每轮训练固定最新有效映射，所有历史日期使用同一分组。缺失代码保留缺口。V1/V2/V3/V5 的拟合窗口分别为500/750/500/120个交易日，V5 使用当前10轮方案。
+<a id="decision-industry"></a>
 
-D25 四档都要求有有效行业映射。V1 用行业资料核对准入和统计覆盖，Logistic 覆盖全市场。V2/V3/V5 计算残差时剔除行业等共同暴露，V2 和 V5 按行业拟合并路由。V3 将各行业的五列特征按交易日分组，用全市场达标标签拟合一套 LambdaRank，早停沿用同样分组。校准、验证和推断使用同一事件树。
+**页面有行业名称，为什么模型仍可能缺行业？** D25 从[行业库 `data/metadata/industry.sqlite3`](d_下载设计.md#db-industry)取得巨潮中上协分类，行业身份为 `capco:<大类代码及名称>`。显示的中文名称不能替代含分类、生效日和发布凭据的 `model_industry`。每轮[训练分组](e_训练设计.md#training-industry)固定最新有效映射，所有历史日期使用同一分组，缺失代码保留缺口。Tomorrow 的达标模型不使用这份行业映射。D25 V1/V2/V3/V5 的拟合窗口分别为 500/750/500/120 个交易日，V5 使用当前 10 轮方案。
+
+D25 四档都要求有有效行业映射。V1 用行业资料核对准入和统计覆盖，Logistic 覆盖全市场。V2/V3/V5 计算残差时剔除行业等共同暴露，V2 和 V5 按行业拟合并[分组推断](../src/trader/recommendation/application/pipeline/local_score/model_scoring.py#L524)。行业资料完整也可能缺该行业的模型，这两类缺口要分开查。V3 将各行业的五列特征按交易日分组，用全市场达标标签拟合一套 LambdaRank，早停沿用同样分组。校准、验证和推断使用同一事件树。
 
 D25 训练输入身份同时绑定价格发布摘要、选定证券的行业语义摘要和`latest_snapshot`分组策略；行业摘要只取分类标准、证券到行业ID／中文名称的映射及缺口，刷新收到时间不单独触发重训。完整映射与发布时间、原件凭据另随工件封存。旧行业样本或模型缺少当前合同字段时明确拒绝，不补签、不兼容读取或重贴身份；现有价格、旧工件及冻结记录保持原样。当前分组包含较晚取得的分类信息，不宣称是历史当时行业事实，也不据此签署点时收益验证。评分公式、动作门和收益资格不变，详细下载与训练合同见d第2.5节及e第3、7章。
 
@@ -383,7 +431,7 @@ D25 V2/V3/V5 的残差计算总体按当日能形成完整特征的股票确定�
 
 Tomorrow V5 和 D25 V5 都使用以下 60 步、6 通道的完成日量价序列，共360项。`t=0` 是61日窗口第二天，`t=59` 是信号日前最近完整日，顺序由旧到新。
 
-下面6个通道由 `data/history/prices_<year>.sqlite3` 中已发布的qfq价格和合同约定的成交量额计算，在线从已预加载的历史生成。训练样本的保存方式见[训练设计](e_训练设计.md)。
+下列 6 个通道使用已发布的前复权价格、`raw_volume` 和 `qfq_amount`。逐日核对[训练投影](../src/trader/training/infra/price_volume.py)、[在线日线](../src/trader/recommendation/infra/market_data/aligned_history_bars.py)及[序列计算](../src/trader/recommendation/domain/market/v5/features.py)。例如 Tomorrow V5 的 6 个当日值加 360 个序列值共 366 项，[推断前](../src/trader/recommendation/application/tomorrow/v5/plan.py#L38)按训练精度将整行转成 `float32` 再标准化，不能只核神经网络的计算精度。
 
 | 字段模式 | 每一步含义 | 来源与单位 |
 | --- | --- | --- |
@@ -392,7 +440,7 @@ Tomorrow V5 和 D25 V5 都使用以下 60 步、6 通道的完成日量价序列
 | `sequence_<t>_low_return` | 当日最低/前收减1 | 同上 |
 | `sequence_<t>_close_return` | 当日收盘/前收减1 | 同上 |
 | `sequence_<t>_log_volume` | `ln(1+实际成交股数)` | 历史原始量，股 |
-| `sequence_<t>_log_amount` | `ln(1+模型合同金额)` | 金额先统一为元；raw/qfq金额投影须按e第3章核对，不能凭名称更换 |
+| `sequence_<t>_log_amount` | `ln(1 + qfq_amount)` | [前复权分支的当日金额](d_下载设计.md#field-daily-price-revision-qfq-amount)，元，不能用 20 日均额替代 |
 
 模型未加载、行业覆盖不足、校准不合格和必需输入缺失分别报告。不得为凑满六席换用他档预测、放宽门或伪造模型分。
 
@@ -470,7 +518,7 @@ DeepSeek 复核在固定席位后进行。只有结构化证据通过核验且�
 
 当前分档冻结以记录内的 Tomorrow 档位或 D25 达标模型标识核对归属。写入、当日恢复、历史读取、日期目录、近期摘要和结算须一致。明确错档的记录不得被另一档采用，独立档记录也不能作为共享结果。旧共享和分组记录按原身份只读，不从当前配置倒推旧归属。
 
-推荐冻结、发布序号及研究物理表逐列字典见16.7；轮次、输入版本、模型身份等封装在规范payload中，不伪装成独立SQL原列。本次不改schema或活动数据库。
+排查同日结果时，先查[冻结记录](#db-freeze)，再对照[发布序号](#db-publication)、[研究事件和附件](#db-traces)及[成熟结算](#db-outcomes)。轮次、输入版本和模型身份随冻结载荷保存。只有序号或页面刷新时间，无法确认正式记录是否已写入。
 
 ## 13. 哪些共享，哪些必须分开
 
@@ -1181,125 +1229,194 @@ D25机会标签、固定六槽贡献、入选均值和真实资金收益分别�
 
 ### 16.6 公司事实消费与六席原因
 
-| 正式输入/对象 | 荐股adapter与作用 |
-| --- | --- |
-| company_facts最新财报/披露日 | `PublishedCompanyResearch._observation` → FinancialReport；EPS/BPS/三增长/ROE/归母/扣非 → 第4层亏损/恶化、第5/7层质量/价值/成长；超龄/未知与确认亏损是不同原因 |
-| 封签正式库的东财评分观测及凭据 | 同一批最新报告、明确来源和首次可用时间进入D25已有估值／成长／质量子分。时效合格的完整正式评分财报优先。新鲜部分正式财报按本章前述报告期、时点与已知值一致性判定，缺值沿子分原规则 |
-| company_facts质押比例/检查时点/状态 | 正式观察 → pledge_risk按10/20/35个百分点分级；硬门>0排除，不再数值罚分，旧覆盖不确认为0 |
-| company_unlock日程及覆盖起止/检查时点 | `_qualified_unlock`按决策日含首尾180自然日求ratio_pct之和、上限100；须COMPLETE、检查不在未来且覆盖整个前向窗。覆盖缺保留原日程，输出None及unlock:coverage_incomplete；ratio_pct已是百分点，不再乘100 |
-| company_risk_event及状态/同案证据 | CorporateRiskFact与有效事件 → 重大减持、造假、调查、重大违法、占用、担保、强退的第4层硬门；按生效/到期/合法同案解除判断，不用公告年龄抹持续风险 |
-| company_reduction_plan与关联 | 由B发布端建立减持事件/状态；A只消费正式事实，不另从原公告建立第二风险状态源 |
-| company_positive_event/milestone/evidence | 实施后的实际回购/增持/经营合同及等级资格时点 → CompanyScoringContext窗口、ScoreLedger解释；当前公司开关关闭，有事件不等于加分 |
-| 四类COMPLETE、风险覆盖与review_reasons | 独立覆盖/执行限制/账本原因；事件有值与目录完整互不替代；风险可保留而覆盖仍未知 |
+查一只股票时，先按证券代码和发布身份对照[正式公司库](d_下载设计.md#db-company-published)与[本轮采用的内存观察](../src/trader/recommendation/infra/market_data/published_company_research.py#L750)。若正式事实缺失，再查[来源页和原件](d_下载设计.md#db-company-sources)及[该轮进度](d_下载设计.md#db-company-sync)。采集成功、正式发布和本轮采用是三个不同的时点。[返回字段用途表](#62-公司字段怎样进入荐股)
 
-负面公告和大股东减持按本次评分时刻判断事件有效期。已确认的有效事件可单独计入风险，覆盖不全且缺少有效事件时保持未知。详情分别展示四项资料的覆盖状态及已有风险记录。
+<a id="decision-pledge"></a>
 
-物理列/约束/提取失败分母由d维护，B未提交字段不算已发布事实。source_errors/coverage随同一冻结输入保留，Web不再查业务库。
+**为什么质押比例同样显示 10.00%，一只被排除，另一只可以继续？**
 
-`SelectFixedScoredSeats`与十一层stage按选席前资格处理execution_gate_reason/REJECT、各档达标概率、D25 V3 原始分及每板4席约束，再固定本组合的六席。该实现与2026-10-21至10-30的合同/修复记录对应；门和板限本身不构成已确认缺陷。P26应核对八个评分组合的实际排名/保留数量，以及动作和复核后从发布到页面是否完整保留。上一版把这些准入一并登记为“必须修正的前6差距”，该推论已撤回；有真实资料或选择问题时沿原281按因果定位。
+读 [`company_facts.pledge_pct`](d_下载设计.md#field-company-facts-pledge-pct) 时同时核对 `pledge_date`、`pledge_state`。比例的单位是百分点。下载端用发行人汇总所列精确股数[复算占比并核对来源精度](../src/trader/download/domain/company_pledge.py#L112)。[正式读回](../src/trader/recommendation/infra/market_data/published_company_research.py#L813)要求有值、快照日不晚于观察日、状态为 `COMPLETE`。缺行或证据不全不能推定为零。
+
+以下为合成算例。假定总股本和 A 股总股本均为 1 亿股，两份快照均已核实并按时采用。第三行说明证据失效后如何读旧值。
+
+| 质押股数与状态 | 来源显示 | 正式比例与风险等级 | 对 Tomorrow、D25 的影响 |
+| --- | --- | --- | --- |
+| 9,999,000 股，完整 | 10.00% | `9.999`，0 级 | 通过质押门，仍要查其它资格、预测和排名 |
+| 10,000,000 股，完整 | 10.00% | `10`，1 级 | 选席前排除，不再扣本地分 |
+| 后一份快照失去依据，状态降为 `PARTIAL` | 旧值 10.00% | 库中保留 10 和原日期，本轮等级未知 | 不按旧值硬拒。其它条件允许时可入席，动作最多关注，仍可能回避 |
+
+[分级阈值](../config/long.json#L24)为 10、20、35，达到各档下限即为 1、2、3 级。[分级计算](../src/trader/recommendation/domain/market/research.py#L624)后，只要等级大于[硬门上限 0](../config/filter.json#L13)就拒绝。未知触发 [`structured_risk_unavailable`](../src/trader/recommendation/domain/candidate/filters.py#L439)，沿[观察限制](../src/trader/recommendation/domain/selection/scored_selection.py#L761)进入[动作判断](../src/trader/recommendation/domain/risk/scored_fusion.py#L587)。阈值虽在 `long.json`，Long 仍只展示快照。
+
+<a id="decision-finance"></a>
+
+**哪一份财报决定亏损，哪一份进入本地分？**
+
+| 业务判断 | 核对的表与字段 | 生效边界 |
+| --- | --- | --- |
+| 最新披露是否亏损 | [正式财务字段](d_下载设计.md#field-company-finance)中，对照 `company_facts` 和 `company_latest_financial` 的 `report_date`、`disclosed_at`、`parent_profit`、`core_profit` | [按可见报告期、披露时刻取最新](../src/trader/recommendation/domain/market/research.py#L438)。任一利润明确为负即触发硬门。没有负值但缺必要利润时保持未知 |
+| D25 估值、成长、质量 | `company_facts` 的每股收益、每股净资产、三项增速、ROE 和两项利润。另查 [`company_financial_observation` 及发布回执](../src/trader/download/infra/company_financial_observations.py#L47)，再核本轮实际采用时刻 | [时效合格、八项完整的正式报告优先](#2-第1层读取全部股票的名单和st状态)。满足[补充条件](../src/trader/recommendation/domain/market/research.py#L355)才使用同一份封签观测，收盘评分还要核[时间上限](../src/trader/recommendation/domain/scoring/company.py#L92)。不改写亏损、财务恶化、覆盖或动作资格 |
+
+例如旧年报八项齐全且仍在有效期内，更新的正式季报只有扣非利润已核为负。旧报告仍有评分依据，但新报告已经触发亏损门。不能按旧报告的正利润放行，也不能将缺失的季报字段跨期拼齐。
+
+<a id="decision-unlock"></a>
+
+**没有限售解禁日程，能否按零处理？** [解禁表及覆盖列](d_下载设计.md#field-company-unlock)要一起读。设决策日为 D，`company_facts.unlock_state` 须完整，`unlock_checked_at` 不晚于决策，`unlock_end_date` 至少到 D 后第 180 个自然日。[汇总逻辑](../src/trader/recommendation/infra/market_data/published_company_research.py#L716)对区间内的 `company_unlock.ratio_pct` 按 `unlock_date` 累加，含 D 和 D+180 两端，上限 100，单位为百分点。
+
+只有完整覆盖且已核无安排，空表才贡献零。若覆盖仅到 D+179，保留已知日程，等级仍未知，记录 `unlock:coverage_incomplete`。完整时按 1、5、10 个百分点分级，等级大于 0 触发硬门。公告窗口是否过期另判。
+
+<a id="decision-events"></a>
+
+**为什么旧公告的风险还在，新利好却没有加分？** [事件与凭据](d_下载设计.md#field-company-events)须按本次评分时刻核对。下表中的风险与利好由下载端发布，荐股端不再从原文提取另一套状态。
+
+| 正式事实 | 进入哪一步 | 哪些结论不能推断 |
+| --- | --- | --- |
+| `company_risk_event`、`company_reduction_plan` 及证据 | 核有效期、同案解除及后续修订。[有效风险](../src/trader/recommendation/domain/market/research.py#L464)可触发重大减持、造假、调查、重大违法、占用、担保和强退等门 | 公告变旧不能自动解除持续风险。覆盖不全且没有已核事件时，不能据此认定无风险 |
+| `company_positive_event`、`company_positive_milestone` 及证据 | 按实际回购、增持、经营合同的等级资格时点核[评分窗口与账本](../src/trader/recommendation/domain/scoring/company.py#L149) | 当前公司额外加分开关关闭。字段提取成功不产生额外分数，D25 财务子分仍独立计算 |
+| `company_facts` 的四类状态和 `company_review` 待核原因 | 财务、公告、质押、解禁分别核覆盖与执行限制，随本批输入保留来源错误 | [详情](../src/trader/web/static/render.js#L840)读[冻结内的覆盖信息](../src/trader/http_api/response/freeze_projection.py#L711)。资料已知也可能有风险，Web 不回查业务库 |
+
+**为什么少了一个席位？** 先看[选席前的准入和板限](../src/trader/recommendation/domain/risk/scored_fusion.py#L633)，再看[固定后的动作](#12-第11层动作整批发布和冻结)。按同一批输入逐层核对，避免把动作收紧误判为漏选。
 
 | 层/原因族 | 应解释的分母及结果 |
 | --- | --- |
-| 静态/动态资格 | 已确认ST、停牌、特殊交易日、价格/量额/财务/风险；拒绝与待资料分别计；unknown通过ST门，其未核实说明不作为拒绝或阻断性待补，不叫模型漏选 |
-| 必需输入 | 历史、模型列、实际量额、分钟/行业身份缺失；保留覆盖分母，不填0凑行 |
-| 模型能力 | 未加载、工件身份/校准/日期/行业覆盖不合法；各档各头独立，不借他档 |
+| 静态和动态资格 | 核已确认 ST、停牌、特殊交易日、价格、量额、财务与风险。拒绝与待资料分别计。ST 为 `unknown` 时放行并标为未核实，不计入阻断性待补 |
+| 必需输入 | 缺历史、模型列、实际量额、分钟或行业身份时，保留覆盖分母，不填 0 凑行 |
+| 模型能力 | 查是否已加载，工件身份、校准、日期和行业覆盖是否符合要求。每档每策略独立核验，不借用别档 |
 | 达标预测 | 两策略核对本档概率，D25 V3 同时核对事件树原始分。预测无效须记录拒绝原因 |
-| 六席板限/排序 | 合格不足、同板最多4、六席外；不是动作否决，稳定同分最后按代码 |
-| 动作/复核 | local不足推荐/关注门、执行限制、observe_only、保护/veto；减少推荐动作数，不减少已固定席位或补位 |
+| 六席板限与排序 | 区分合格数不足、同板已满 4 席和排在六席外。排序值相同时按代码升序 |
+| 动作与复核 | 核本地分、执行限制、`observe_only`、下行保护和风险否决。收紧动作不删除已固定席位，也不补位 |
 
-核对须分别报告八个评分组合保留的股票数、代码、排名及各股动作；数量不足时区分选席前准入与固定后被错误隐藏，后者不能用“推荐动作不足”解释。已固定席位不因动作或复核而被读模型/页面隐藏；Long完整名单另验。源码核对及2026-10-31单次八视图各6席预览证据不能替代当前盘中整体验收。
+八个评分组合分别报告保留的股票数、代码、排名和各股动作。将[冻结记录](#db-freeze)逐席与页面核对，已固定的股票不能因动作或复核而被隐藏。Long 完整名单另验。[返回字段与决策](#decision-fields)
 
 
 ### 16.7 推荐持久化物理字典
 
-以下按源码SQLiteSchema/SQL与codec核对，在仅内存SQLite执行DDL读取table_info/index_list，未打开活动业务数据库。路径以data_dir=data为例，profile为v1/v2/v3/v5。以下列出当前业务表，不另设格式标记表，无年度重复字典；全部列默认无DEFAULT，除failure_code外NOT NULL。日为epoch日、时为UTC微秒，由`infra/sqlite_codec`转换；BLOB哈希为32字节。现行写入只按完整当前结构、约束与codec校验，不设置数字schema版本，也不忽略旧列或转换旧格式；业务字段及事件类型文本仍须完整。下载资料结构不兼容时删除后重新下载，模型与正式冻结记录保持独立数据边界。
+**看一只股票为什么入榜，先找到当时的决策。看它后来有没有达标，再找正式提交对应的结算。** 两处都要先核档位、策略和信号日。Long 不参加冻结与达标结算。
+
+![正式提交保留决策，研究事件按决策身份查找，结算按正式记录、证券和期限查询。](diagrams/freeze-outcomes.svg)
+
+| 要回答的问题 | 应查哪张表 | 如何与当时的记录对应 |
+| --- | --- | --- |
+| 当天最终固定了哪些席位 | [`freeze_record`](#db-freeze) | 本档库按策略、交易日取正式提交，读原载荷的 `freeze.items` |
+| 为什么发布序号不连续 | [`publication_sequence`](#db-publication) | 每档预留一段序号，跳号本身不能证明漏榜 |
+| 用了哪次报价，能否重放 | [`committed_events` 和附件](#db-traces) | 用正式记录载荷内的 `freeze_version` 找事件的 `freeze_id`，再核决策摘要、观察时刻和附件 |
+| 席位是否达标，为什么统计仍缺价 | [`recommendation_outcomes`](#db-outcomes) | 用正式记录表的 `freeze_id` 找 `snapshot_id`，加策略、代码和期限，核原价、目标和结算凭据 |
+
+路径按 `data_dir=data` 举例，`<profile>` 为 `v1`、`v2`、`v3`、`v5`。下文按[存储装配](../src/trader/recommendation/infra/runtime/publication_persistence.py#L26)、建表语句和编码器列出当前写入的 6 种表结构、37 列。同结构跨档、跨日或跨库复用只列一次。另列只读分组历史的结构差异。日期为自 1970-01-01 起的天数，时间为 UTC 微秒，按[公共编解码](../src/trader/infra/sqlite_codec.py)还原。摘要为 32 字节。各列均无 SQL 默认值，只有 `failure_code` 可空。只接受对应的完整结构，不补列、不转换旧记录。[数据库总图](b_系统设计.md#db-map) · [字段对决策的影响](#decision-fields)
+
+<a id="db-freeze"></a>
 
 #### `data/recommendation/<profile>/freeze.sqlite3`
 
-历史只读展示仅使用原已保存席位、排名、动作及证据；未保存的总体／已评分／拒绝统计和选席诊断保留为空，页面显示未记录，不按当前规则、过滤合计或名单长度补出。历史原件不进入现行writer、模型恢复或正式评分；同一正式事件的缺审计重放也不得抹去原已提交审计。
+[正式写入](../src/trader/recommendation/infra/persistence/freeze_records.py#L151)遵循[同日首次有效提交](#12-第11层动作整批发布和冻结)。同一键、同一规范字节可重复提交，内容冲突拒绝。日期索引、载荷与所属档位一起核验。HTTP 从只读用例取得结果，不自行开库。
 
-来源：`recommendation/infra/persistence/freeze_records.py`。`SQLiteFreezeRecords`创建/提交，first-wins `(strategy,trade_date)`；同字节重入幂等，冲突拒绝。application只读用例加载，冻结日期索引和规范字节codec共同验证；HTTP不自行查库。freeze_id唯一，两项哈希及规范载荷由codec核验；现行writer与不可变历史只读投影独立，历史保留原字节、原hash及原已保存字段，不重签、补值或转成现行评分对象，failure_code是唯一可空列。
-
-表：`freeze_record`。
+[`freeze_record` 的 10 列](../src/trader/recommendation/infra/persistence/freeze_records.py#L53)
 
 | 原列 | SQL类型/单位与作用 | 空值/主键 |
 | --- | --- | --- |
-| `strategy` | TEXT；tomorrow/d25；Long没有正式冻结或结果 | 必填；联合主键第1项 |
-| `trade_date` | INTEGER；交易日期；自1970-01-01起整数天 | 必填；联合主键第2项 |
-| `freeze_id` | TEXT；原冻结唯一身份 | 必填 |
-| `freeze_hash` | BLOB；原freeze载荷SHA-256，32字节 | 必填 |
-| `record_hash` | BLOB；规范record_bytes的SHA-256，32字节 | 必填 |
-| `record_bytes` | BLOB；完整不可变规范字节，由严格codec解析；不是可随意更新的JSON列 | 必填 |
-| `committed_at` | INTEGER；提交时刻；UTC epoch微秒，解码Asia/Shanghai | 必填 |
-| `commit_kind` | TEXT；正式提交方式/close_fallback身份，由冻结合同校验 | 必填 |
-| `status` | TEXT；freeze为committed/quarantined；outcome为结算状态 | 必填 |
-| `failure_code` | TEXT；隔离失败类别；正常可空 | 可空 |
+| `strategy` | TEXT，仅 `tomorrow` 或 `d25` | 必填，联合主键第 1 项 |
+| `trade_date` | INTEGER，决策所属交易日 | 必填，联合主键第 2 项 |
+| `freeze_id` | TEXT，正式提交身份 `record.version`，对应结算用的 `snapshot_id` | 必填且唯一 |
+| `freeze_hash` | BLOB，提交身份载荷的摘要 `record.payload_hash`，含决策、提交时间和提交方式 | 必填 |
+| `record_hash` | BLOB，完整 `record_bytes` 的 SHA-256 | 必填 |
+| `record_bytes` | BLOB，正式提交的完整规范字节，含原决策和提交信息 | 必填 |
+| `committed_at` | INTEGER，正式提交时刻，解码为上海时间 | 必填 |
+| `commit_kind` | TEXT，按时提交 `scheduled` 或合法补冻 `close_fallback`，由领域校验 | 必填 |
+| `status` | TEXT，仅 `committed` 或 `quarantined`，隔离行不能当成功提交 | 必填 |
+| `failure_code` | TEXT，隔离原因，正常提交时为空 | 可空 |
+
+**同名字段要分层读。** [写入行](../src/trader/recommendation/infra/persistence/freeze_records.py#L185)保存正式提交的身份和摘要。解码 `record_bytes` 后，其中的 [`freeze_version` 和 `freeze_hash`](../src/trader/recommendation/domain/publication/freeze_identity.py#L899) 才是决策本身的身份及内容摘要。不能直接按两张表同名的 `freeze_id` 或 `freeze_hash` 连接正式记录和研究事件。
+
+| [冻结载荷](../src/trader/recommendation/infra/persistence/freeze_record_codec.py#L48)内的位置 | 读者能核实什么 |
+| --- | --- |
+| `freeze.observed_at`、`sequence`、`input_versions`、`model_use` | 决策观察时刻、轮次、输入和实际模型。与数据库的提交时刻分开核 |
+| `freeze.items[]` | 逐股核代码、名次、`selected`、本地分、动作、分数组件、风险与覆盖。已有报价、概率及账本按原值读取 |
+| `freeze.pipeline`、`selection_diagnostics`、`filter_aggregates` | 原流程计数和淘汰原因。未保存的总体、已评分、拒绝统计及诊断显示未记录，不能用入选数补出 |
+
+**只读 Tomorrow 历史。** [读取及冲突检查](../src/trader/recommendation/infra/persistence/strategy_freeze_records.py#L39)保留共享、分档和分组的原有归属。历史展示按共享、本档、分组的顺序查对应身份。已有同日共享或所属分组正式榜时，不能再以独立档位覆盖。保留原始字节和摘要，不重签、不将只读投影送回模型或写入端。
+
+| `data/recommendation/tomorrow/` 下的文件 | [只读结构](../src/trader/recommendation/infra/persistence/freeze_records.py#L62)及键 |
+| --- | --- |
+| `freeze.sqlite3` | 共享历史沿用上表 10 列，按原共享身份读取 |
+| `targets.sqlite3` 的 `freeze_record` | 11 列。前 10 列同名同类型，`strategy` 仅为 `tomorrow`，另有必填 `prediction_target TEXT`。主键改为 `(trade_date, prediction_target)`，`freeze_id` 仍唯一 |
+| 同库 `tomorrow_profile_day` | 3 列均必填。主键为 `(profile TEXT, trade_date INTEGER)`，档位限四档。`freeze_id TEXT` 外键指向同库 `freeze_record.freeze_id` |
+
+<a id="db-publication"></a>
 
 #### `data/recommendation/<profile>/publication_state.sqlite3`
 
-来源：`recommendation/infra/persistence/publication_sequence.py`。`PublicationSequence.initialize/prepare`在控制路径先持久预留，allocate只用内存；崩溃可跳号不复用。只保存实际预留计数器，singleton CHECK=1，reserved_until CHECK≥0；默认块大小是工程参数，不是收益参数。
-
-表：`publication_sequence`。
+[`publication_sequence` 的 2 列](../src/trader/recommendation/infra/persistence/publication_sequence.py#L22)只保存预留上限。启动和轮前在控制路径持久预留，分配时只用内存。中断后未用完的号可以跳过，不复用。要查原席位请回到[正式提交](#db-freeze)。
 
 | 原列 | SQL类型/单位与作用 | 空值/主键 |
 | --- | --- | --- |
-| `singleton` | INTEGER；唯一计数器行，固定1 | 必填；联合主键第1项 |
-| `reserved_until` | INTEGER；已经持久预留的最大序号 | 必填 |
+| `singleton` | INTEGER，唯一计数器行，固定为 1 | 必填，主键 |
+| `reserved_until` | INTEGER，已持久预留的最大序号，至少为 0 | 必填 |
+
+<a id="db-traces"></a>
 
 #### `data/research/<profile>/traces/<YYYY-MM-DD>.sqlite3`
 
-来源：`recommendation/infra/persistence/trace_schema.py`。`SQLiteFreezeTraceIndex`消费原committed event并分日保留；日期/策略/观察时点索引供研究只读查询，现行写入只接完整当前事件；历史只读投影核验原事件／审计摘要及行绑定，不按人工格式标签选择算法，坏原件不能成为当前输入，不改正式freeze。committed_events_trade_date索引为(trade_date DESC,strategy,observed_at DESC)；每个hash约束长度32。
+[研究事件按交易日分库](../src/trader/recommendation/infra/persistence/freeze_trace_index.py#L234)。按[正式记录中的决策身份](#db-freeze)追查原事件，单独核对策略、日期、观察时刻、内容摘要及审计。事件存在不能证明当天已经正式冻结，也不能证明所有落选股都可复现。索引 `committed_events_trade_date` 按 `trade_date DESC, strategy, observed_at DESC` 排列。
 
-表：`committed_events`。
-
-| 原列 | SQL类型/单位与作用 | 空值/主键 |
-| --- | --- | --- |
-| `freeze_id` | TEXT；原冻结唯一身份 | 必填；联合主键第1项 |
-| `strategy` | TEXT；tomorrow/d25；Long没有正式冻结或结果 | 必填 |
-| `trade_date` | INTEGER；交易日期；自1970-01-01起整数天 | 必填 |
-| `observed_at` | INTEGER；原观察时刻；UTC epoch微秒 | 必填 |
-| `freeze_hash` | BLOB；原freeze载荷SHA-256，32字节 | 必填 |
-| `event_hash` | BLOB；原event_bytes的SHA-256，32字节 | 必填 |
-| `event_bytes` | BLOB；原committed event规范字节，保留当时审计/版本 | 必填 |
-
-表：`committed_event_quarantine`。
+[`committed_events` 的 7 列](../src/trader/recommendation/infra/persistence/trace_schema.py#L22)
 
 | 原列 | SQL类型/单位与作用 | 空值/主键 |
 | --- | --- | --- |
-| `freeze_id` | TEXT；原冻结唯一身份 | 必填；联合主键第1项 |
-| `reason` | TEXT；隔离原因，不能当成功记录 | 必填 |
-| `event_hash` | BLOB；原event_bytes的SHA-256，32字节 | 必填 |
-| `event_bytes` | BLOB；原committed event规范字节，保留当时审计/版本 | 必填 |
+| `freeze_id` | TEXT，决策身份 `event.freeze_version` | 必填，主键 |
+| `strategy` | TEXT，事件所属策略 | 必填 |
+| `trade_date` | INTEGER，事件所属交易日 | 必填 |
+| `observed_at` | INTEGER，决策的原观察时刻 | 必填 |
+| `freeze_hash` | BLOB，决策内容摘要 `event.freeze_hash` | 必填 |
+| `event_hash` | BLOB，解码后的逻辑事件字节的 SHA-256 | 必填 |
+| `event_bytes` | BLOB，原事件及随附审计的存储字节，可能压缩 | 必填 |
+
+**回放还需要什么？** [事件投影](../src/trader/recommendation/infra/persistence/trace_projection.py#L20)中的 `replay_digest` 指向同档 `replay/<交易日>-<摘要>.bin` [收盘附件](../src/trader/recommendation/infra/persistence/replay_capture.py#L79)。混合榜沿 `parent_version` 追到本地父榜。附件缺失或 `replay_issue` 提示失败时，按[原榜复核的证据要求](#154-研究特征和各道门的增量)列缺口。不能拿当前库补历史。核对事件时先按[编码规则](../src/trader/recommendation/infra/persistence/trace_codec.py#L12)限量解码，再算摘要。直接对压缩后的列值算摘要会误报损坏。
+
+[`committed_event_quarantine` 的 4 列](../src/trader/recommendation/infra/persistence/trace_schema.py#L37)保留被隔离的原行证据。[隔离操作](../src/trader/recommendation/infra/persistence/trace_schema.py#L74)移走对应事件，不改正式冻结。
+
+| 原列 | SQL类型/单位与作用 | 空值/主键 |
+| --- | --- | --- |
+| `freeze_id` | TEXT，原事件的决策身份 | 必填，主键 |
+| `reason` | TEXT，事件隔离原因 | 必填 |
+| `event_hash` | BLOB，原行保存的摘要，不表示核验成功 | 必填 |
+| `event_bytes` | BLOB，原行存储字节 | 必填 |
+
+<a id="db-outcomes"></a>
 
 #### `data/research/<profile>/outcomes.sqlite3` 与 `data/research/tomorrow/outcomes.sqlite3`
 
-`SQLiteOutcomeEvidenceIndex` 按正式冻结身份追加成熟结算。D25 的达标结算写入各档 `outcomes.sqlite3`，带目标的 Tomorrow 结算写入 `research/tomorrow/outcomes.sqlite3`，通过原冻结身份区分档位。无涨幅目标身份的历史净超额结算在原档库按原期限保留。只读汇总按冻结身份和口径读取。结算主键含 snapshot_id/strategy/code/horizon，日期索引为 (freeze_date,strategy)。基准按 trade_date 唯一，哈希为32字节。[存储配置](../src/trader/recommendation/infra/runtime/publication_persistence.py) · [结算读写](../src/trader/recommendation/infra/persistence/outcome_evidence_index.py)
+[待结算席位](../src/trader/recommendation/infra/persistence/outcome_evidence_index.py#L301)来自[正式提交](#db-freeze)的原名单，绑定 `record.version`、策略、证券、原报价及目标。先按[交易日历和标签成熟条件](e_训练设计.md#training-labels)确认取价日期，再核[信号日原价与可比收盘](#decision-prices)。全部入选席位与最终动作为“推荐”的席位[分别统计](../src/trader/recommendation/infra/persistence/outcome_evidence_index.py#L510)。缺榜、空席、待结算、已结但缺涨幅分别报告。
+
+| 目标与位置 | [结算正文](../src/trader/recommendation/infra/persistence/outcome_evidence_index.py#L745)保留的证据 | 如何读 |
+| --- | --- | --- |
+| Tomorrow，各档共用 `research/tomorrow/outcomes.sqlite3` | `horizon=1`，信号日价格、`next_date`、`next_close`、原价参照及 `confirmed_suspended` | 以正式提交身份区分档位。[次日确认停牌](../src/trader/recommendation/domain/outcomes/tomorrow_target.py#L23)且具备信号价时可结为未中，实际涨幅仍可能未知。不能补成 0% |
+| D25，各档各自的 `outcomes.sqlite3` | `horizon=5`，`sample_dates`、`future_closes`、`actual_return_pct` | 第 5 个交易日成熟后每席一行。用第 2 至 5 日各自相对同一信号日的[四期涨幅求均值](../src/trader/recommendation/domain/outcomes/models.py#L202)，不能只看第 5 日 |
+| 无涨幅目标身份的历史净超额结算 | 原档库、原期限。旧 D25 按 2、3、4、5 分行 | 保持原身份，不合并成现行达标标签 |
 
 单席读回、跨日统计和补结算均核对结算摘要、正文与行键，以及冻结身份、策略、日期、证券代码、期限和目标。带目标的结算还核对冻结原价，以次日或四个退出日的价格证据重算命中。遇到冲突时停止展示受影响的统计或结算，保留原记录并报告冲突。补结算跳过冲突日期，继续处理其它合格日期。分页扫描须完整一轮无冲突才解除此前的告警。
 
-表 `benchmark_returns` 只在各档结算库中保存，独立的 Tomorrow 目标结算库只有 `recommendation_outcomes` 及其索引。
+[`benchmark_returns` 的 5 列](../src/trader/recommendation/infra/persistence/outcome_evidence_index.py#L855)只在各档结算库保存。独立的 Tomorrow 目标结算库只有 `recommendation_outcomes` 及其索引。[按日等权基准](../src/trader/recommendation/application/outcome_settlement.py#L122)只保留每日数值和凭据。要判断候选是否改善，仍须按[独立收益验收](#155-独立验收与一次终端留出)重核当时合格可交易总体、完整买卖成本、固定六席及同日配对增量。仅凭命中标签或一行基准不能得出收益结论。
 
 | 原列 | SQL类型/单位与作用 | 空值/主键 |
 | --- | --- | --- |
-| `trade_date` | INTEGER；交易日期；自1970-01-01起整数天 | 必填；联合主键第1项 |
-| `return_pct` | REAL；市场基准收益，百分点REAL，非小数收益 | 必填 |
-| `observed_at` | INTEGER；原观察时刻；UTC epoch微秒 | 必填 |
-| `record_hash` | BLOB；规范record_bytes的SHA-256，32字节 | 必填 |
-| `record_bytes` | BLOB；完整不可变规范字节，由严格codec解析；不是可随意更新的JSON列 | 必填 |
+| `trade_date` | INTEGER，基准所属交易日 | 必填，主键 |
+| `return_pct` | REAL，市场基准涨跌幅，单位为百分点，2 表示 2% | 必填 |
+| `observed_at` | INTEGER，基准观察时刻 | 必填 |
+| `record_hash` | BLOB，基准记录字节的 SHA-256 | 必填 |
+| `record_bytes` | BLOB，基准交易日与涨跌幅的规范字节 | 必填 |
 
-表：`recommendation_outcomes`。
+[`recommendation_outcomes` 的 9 列](../src/trader/recommendation/infra/persistence/outcome_evidence_index.py#L864)另有日期索引 `recommendation_outcomes_date_idx(freeze_date, strategy)`。下表四项联合主键共同确定一条结算。
 
 | 原列 | SQL类型/单位与作用 | 空值/主键 |
 | --- | --- | --- |
-| `snapshot_id` | TEXT；结算所属原freeze身份，不绑定当前模型 | 必填；联合主键第1项 |
-| `strategy` | TEXT；tomorrow/d25；Long没有正式冻结或结果 | 必填；联合主键第2项 |
-| `freeze_date` | INTEGER；冻结日期；同日期codec | 必填 |
-| `code` | TEXT；六位证券代码 | 必填；联合主键第3项 |
-| `horizon` | INTEGER。Tomorrow 为1。带涨幅目标的 D25 每个冻结席位在第五个交易日成熟后写一行，键为5，载荷保存四个取样日与收盘价、平均涨跌幅和命中结果。无涨幅目标的旧 D25 净超额结算按2/3/4/5分别存行 | 必填；联合主键第4项 |
+| `snapshot_id` | TEXT，原正式提交的 `freeze_record.freeze_id`，不能用研究事件的同名列替代 | 必填，联合主键第 1 项 |
+| `strategy` | TEXT，原策略 `tomorrow` 或 `d25` | 必填，联合主键第 2 项 |
+| `freeze_date` | INTEGER，原榜冻结日 | 必填 |
+| `code` | TEXT，六位证券代码 | 必填，联合主键第 3 项 |
+| `horizon` | INTEGER，结算期限，按市场交易日计。现行目标与历史净超额按上表区分 | 必填，联合主键第 4 项 |
 | `status` | TEXT。带涨幅目标的结算完成后写 `complete`，命中或未命中记在载荷的 `label`。待结算时无完成行 | 必填 |
-| `settled_at` | INTEGER；结算时刻；UTC epoch微秒 | 必填 |
-| `record_hash` | BLOB；规范record_bytes的SHA-256，32字节 | 必填 |
-| `record_bytes` | BLOB；完整不可变规范字节，由严格codec解析；不是可随意更新的JSON列 | 必填 |
+| `settled_at` | INTEGER，实际结算时刻 | 必填 |
+| `record_hash` | BLOB，结算记录字节的 SHA-256 | 必填 |
+| `record_bytes` | BLOB，原结算正文，按目标和期限解析 | 必填 |
 
 ### 16.8 共享与缓存失效的实际合同
 

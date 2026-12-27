@@ -84,16 +84,20 @@ Tomorrow 在打开历史、准备模型、构建样本、拟合、校准、验�
 
 每档的收盘验证样本、Brier、基准 Brier 和校准参数与正式席位的结算表现分列。Tomorrow 独立诊断模型保留自身身份。V1 按本地分选席，不使用概率排序代理填充正式命中。对照回执时剔除生产模型身份不符、训练晚于冻结或资料截止晚于信号日的记录，冻结中带有的质量证据也须匹配。
 
+<a id="training-profiles"></a>
+
 ## 2. 四档比较
 
-拟合日期和参数取自 `config/training.json`。下表列出两策略分别拟合的达标模型及输入。排名和动作规则见[评分设计第7章](c_评分设计.md#7-第6层达标预测与四档差异)。
+拟合日期和参数取自 [training.json](../config/training.json)。下表按策略和档位列出八组达标模型，列数只计模型输入。行业、样本键和未来标签分开核对。排名和动作规则见[评分设计第7章](c_评分设计.md#7-第6层达标预测与四档差异)。
+
+![两策略各四档使用哪些信号日特征、历史窗口和序列](diagrams/model-fields.svg)
 
 | 项目 | V1 | V2 | V3 | V5 |
 | --- | --- | --- | --- | --- |
 | Tomorrow 达标模型 | 全市场 L2 Logistic | 全市场 LightGBM 二分类 | 全市场按日分组 LambdaRank | 全市场 TCN 二分类 |
-| Tomorrow 输入 | 信号日 6 项 | 同 V1 | 同 V1 | 信号日 6 项＋此前 60 步 × 6 通道，共 366 项 |
+| Tomorrow 输入 | [信号日 6 项](#training-parity) | 同 V1，6 项 | 同 V1，6 项 | 信号日 6 项＋此前 [60 步 × 6 通道](#35-有序输入列与v5序列)，共 366 项 |
 | D25 达标模型 | 全市场 L2 Logistic | 分行业 LightGBM 二分类 | 全市场按日分组 LightGBM LambdaRank | 分行业 TCN 二分类 |
-| D25 输入 | 前 251 个完成交易日形成的十因子 | 251 日回看，9 项 | 61 日回看，5 项 | 5 项辅助输入＋60 步 × 6 通道，共 365 项 |
+| D25 输入 | 前 251 个完成交易日形成的[十因子](#36-v1独立样本) | 251 日窗口，[9 项](#35-有序输入列与v5序列) | 61 日窗口，[5 项](#35-有序输入列与v5序列) | 5 项辅助输入＋此前 60 步 × 6 通道，共 365 项 |
 | 拟合窗口（交易日） | 500 | 750 | 500 | 120 |
 
 两策略的 V1 分别训练 Logistic。荐股核验并展示概率，缺失、非有限或超出闭区间 [0, 1] 的值不通过，0% 有效。通过原有资格及风险等硬门后，按扣除本地风险后保留两位小数的 `local_score` 降序选席，同分按代码升序。概率高低不参与 V1 选席。D25 V2/V5 使用本档达标概率百分位，V3 使用同一达标模型的全市场原始分百分位。
@@ -104,29 +108,57 @@ Tomorrow V5 把六项信号日特征和 60×6 个序列值一起写入 `float32`
 
 两策略 V5 和共用这套变换的研究只用拟合段估计标准化参数。辅助特征按列计算，历史序列按通道汇总全部 60 步。每批先在 `float64` 下计算均值和离均差平方和，再按样本数合并各批，计入批间均值差。总体标准差不超过 1e−12 的列或通道用 1 作尺度。输入矩阵保留原精度，校准、验证和推断沿用已拟合的参数。[标准化计算](../src/trader/training/infra/tcn/transforms.py)
 
+<a id="training-fields"></a>
+
 ## 3. 用什么数据库、字段做什么
+
+从[数据库总图](b_系统设计.md#db-map)进入本章后，先确认要查的是哪一步。
+
+- **输入从哪里来**　查[发布与价格列](#31-原始历史与参考)、[成交量额](#training-amount)或[当前行业](#training-industry)。由字段反查[八组模型](#training-profiles)。
+- **为什么少了一行样本**　先查当时可见的输入，再查[标签何时成熟](#training-labels)、[样本表与计数](#db-samples)和[封存条件](#71-封存样本与模型文件)。[研究库](#db-training-research)与正式训练分开。
+- **模型如何影响荐股**　核对[训练和推断的同一列](#training-parity)，再看[荐股字段](c_评分设计.md#decision-fields)、[正式冻结](c_评分设计.md#db-freeze)和[成熟结算](c_评分设计.md#db-outcomes)。[到期与提醒](#db-maintenance)只说明是否需要处理。
+
+![固定历史与当前行业怎样形成样本、标签和模型，哪些记录只用于维护](diagrams/training-lineage.svg)
 
 ### 3.1 原始历史与参考
 
 Tomorrow 和 D25 在正常训练入口持有历史输入锁，通过下载侧的正式快照读取器核验 `catalog.sqlite3.sha256`，并核对当前发布序号及其绑定的快照。联合训练在同一次持锁作业内复用本次验读结果。缺少封签、摘要不符或指针与快照不一致时，训练在拟合前报告 `history_manifest_unavailable`，保留 `history_control_invalid` 原因。年度价格分区按其各自的读取合同验读。
 
-数据库：`data/history/catalog.sqlite3` 保存发布/日历/总体身份，年度 `data/history/prices_<year>.sqlite3` 的 `daily_price_revision`、`daily_price_observation` 提供对应版本价格；D25 的行业从 `data/metadata/industry.sqlite3` 的最新有效完整发布只读固定，不再使用历史发布绑定的行业区间。`HistoryTrainingRow`、`HistoryTrainingPoint` 是读取后形成的程序对象，不是数据库表名。路径以 `config/runtime.json` 的 `data_dir=data` 举例。
+路径以 [runtime.json](../config/runtime.json) 的 `data_dir=data` 举例。源表类型、单位、索引和写入规则见各行的下载字典。训练通过[已发布快照读取器](../src/trader/download/infra/history_snapshot_reader.py)固定输入。
 
-| 数据库/对象 | 字段 | 中文意思及训练作用 |
+| 先查哪份资料 | 用哪些键定位 | 在训练中决定什么 |
 | --- | --- | --- |
-| history catalog | 快照、数据截止、标签截止、发布序号 | 固定同一次输入，后续修订不可混入 |
-| history catalog | 交易日历、证券总体、上市/退市区间 | 同日切分、持有期、有效日期边界 |
-| 年度 `daily_price_revision` | trade_date、code、board | 日期、证券、板块 |
-| 同表 | revision_id、first_seen_sequence | 选择该发布可见的价格修订 |
-| 同表 | 价格列、status | raw/qfq及有效/停牌/缺失语义 |
-| `daily_price_observation` | sync_sequence、revision_id | 观察与修订的可见关系 |
-| `HistoryTrainingRow` | code、trade_date、board、industry、cell_status | 训练窄投影、行业和日历对齐 |
-| `HistoryTrainingPoint` | qfq_close_price、qfq_open、qfq_high、qfq_low | 收益、动量、波动及V5价格通道 |
-| 同对象 | raw_volume | 未复权分支的成交量，下载合同单位为股；进入V5量通道，不取qfq_volume |
-| 同对象 | qfq_amount | qfq分支随价格取得的成交额，下载合同单位为元；用于20日均额、V1金额因子和V5金额通道，未按价格复权比重新计算 |
-| `CurrentIndustrySnapshot` | 选定证券的行业ID／中文名称、分类、缺口及发布凭据 | D25 固定当前行业用于全历史分组，V1 用于准入和诊断，V2/V3/V5 用于暴露，V2/V5 还按行业拟合 |
+| [历史目录](d_下载设计.md#db-catalog) `data/history/catalog.sqlite3` | `published_snapshot.sync_sequence/snapshot_hash` 对应 `history_snapshot.id/content_hash`，后者绑定 `calendar_hash/universe_hash/source_hash` 和 `data_cutoff_date/label_cutoff_date` | 固定资料来源、数据与标签截止日。`snapshot_partition` 按年月指向年库文件及分区可见序号 |
+| [证券与日历](d_下载设计.md#db-reference) | 由 `calendar_binding`、`universe_version` 绑定的发布取得市场交易日、证券代码和上市退市区间 | 同日股票同区，确定可用窗口、停牌对齐及未来第几个交易日 |
+| [年度价格](d_下载设计.md#db-prices) `data/history/prices_<year>.sqlite3` | 同一 `trade_date/code` 下取 `daily_price_observation.sync_sequence` 不超过所读序号的最后一条，按 `revision_id` 关联 `daily_price_revision` | 固定该次发布实际看见的修订。单看修订首次出现的 `first_seen_sequence` 不能知道后来选用了哪一版 |
+| [当前行业](d_下载设计.md#db-industry) `data/metadata/industry.sqlite3` | 最新有效完整发布按本轮证券集投影为 `CurrentIndustrySnapshot` | 仅 D25 使用。具体分组及重新训练条件见[行业](#training-industry) |
 
-源表全列的SQL类型、单位、来源和索引归d第8章；本表只解释训练消费。尤其量额必须沿真实解析链核对，不因qfq字段名猜测或改公式。
+**年度价格实际选出 19 列。** 对照[读取 SQL](../src/trader/download/infra/history_prices.py#L209)与[逐行解码](../src/trader/download/infra/history_prices.py#L1312)。[HistoryTrainingRow、HistoryTrainingPoint](../src/trader/download/domain/history_revision.py#L95) 是程序对象。行业在读取时另行关联。
+
+| `daily_price_revision` 列 | 读入后的名字及使用位置 |
+| --- | --- |
+| `trade_date`、`code`、`board` | 行日期、证券、板块。Tomorrow 编码板别，D25 V2/V3/V5 计算板块暴露 |
+| `status`、`raw_trading_status`、`qfq_trading_status` | 行的 `cell_status` 及两个分支的交易状态决定能否形成价格点。正常交易核验两套开高低收区间。双方确认停牌可保留估值，后续按[日历对齐](../src/trader/training/infra/history/aligned_training_rows.py)和[标签规则](#training-labels)分别处理 |
+| `raw_open`、`raw_high`、`raw_low`、[raw_close](d_下载设计.md#field-daily-price-close)、`raw_preclose` | 原始开高低收供 Tomorrow 构造信号日特征。收盘映射为 `raw_close_price`，用于收盘凭据核对。次日昨收还用于核对 Tomorrow 达标判断 |
+| `qfq_open`、`qfq_high`、`qfq_low`、`qfq_close`、`qfq_reconstruction_anchor` | 前复权开高低收进入两策略 V5。收盘映射为 `qfq_close_price`，还供 D25 收益和动量、两策略标签使用。重建锚点影响收盘凭据资格 |
+| [raw_volume](d_下载设计.md#field-daily-price-volume)、[qfq_amount](d_下载设计.md#field-daily-price-revision-qfq-amount)、`raw_amount` | 前两项分别是股数、金额。原始分支金额也随点读入，不能据此替换下述金额因子 |
+
+<a id="training-amount"></a>
+
+#### 同一笔成交额如何进入不同模型
+
+[下载成交额](d_下载设计.md#field-daily-price-revision-qfq-amount)取 `qfq_amount`，单位元，随前复权价格分支取得，不再乘价格复权比。[下载成交量](d_下载设计.md#field-daily-price-volume)取 `raw_volume`，单位股，不取 `qfq_volume`。与在线口径对照见[荐股量额](c_评分设计.md#decision-amount)。
+
+- **Tomorrow 四档**的信号日六项只用股数做 `log1p`，不直接输入成交额。V5 还使用下述历史序列。
+- **D25 V1** 用信号日前 251 个完成日构造[十因子](#36-v1独立样本)。最后 20 日的日均金额须大于零，取自然对数。信号日金额也须为正才能形成信号样本，但不进入这个均值。[构样与准入](../src/trader/training/infra/d25/v1/samples.py#L431)
+- **D25 V2/V3/V5** 从信号日前 20 个完成日取均额，任一天缺额、非有限或为负，或总额、信号日金额不为正，均跳过该样本。均额写入 `samples.avg_amount_20d`，用于同日[流动性暴露](../src/trader/recommendation/domain/scoring/residualization.py#L81)。这会影响其他股票的残差动量。[构样](../src/trader/training/infra/sample_builder.py#L325)
+- **两策略 V5** 还把历史每天的股数和金额通过 [ProjectSequencePoint](../src/trader/training/infra/price_volume.py) 传给 `PriceVolumePoint`，逐日分别取 `log1p`，写入[第 5、6 通道](#35-有序输入列与v5序列)。这里没有先求均值。
+
+腾讯手转股、万元转元的解析和分支写入见[跨模块交接](b_系统设计.md#51-跨业务供数与消费者核对)与[价格字典](d_下载设计.md#db-prices)。静态追踪只确认读取与计算，不能证明两分支金额逐值相等、各供应商全历史一致或下载审计已完成。实际输入、模型身份及覆盖须核对当批训练报告。
+
+<a id="training-industry"></a>
+
+#### 行业何时影响训练和复用
 
 Tomorrow 四档直接读取固定的价格发布，不读取当前行业快照。合训先处理 Tomorrow，再为 D25 打开同一历史及当前有效的 `CurrentIndustrySnapshot`，将行业映射固定到本次 D25 作业。行业发布缺失、过期或损坏会阻止依赖它的 D25，并保留已经产生的 Tomorrow 结果。D25 的 V1 在全市场拟合达标概率，行业用于准入及诊断。V2/V3/V5 用当前映射计算残差暴露。V2/V5 分行业拟合达标模型。V3 将各行业同日的达标样本合为一个排序组。缺行业的代码保留原因。上市区间、分区日期和样本数继续按各头规则检查。[正式训练入口](../src/trader/training/infra/selected_training.py)
 
@@ -134,29 +166,23 @@ D25 的 `BuildTrainingInputHash` 以价格快照摘要、行业语义摘要和`l
 
 用户2026-11-15再次确认 D25 普通训练使用今天的有效行业分组，不采用历史行业分组，也不因缺少历史行业而阻断普通训练。原独立严格点时研究资格仍按真实证据判定：当前发布总体不能证明过去每日完整股票名单，组装报告明确列`historical_universe_not_proven`，不改变完整日库自身的覆盖结果；该诊断不接入普通训练门。
 
-年度历史读取将 raw/qfq 价格、昨收、原始成交量及金额等投影为 `HistoryTrainingPoint`。Tomorrow 信号日的六项特征使用该日原始开高低收、原始成交股数和板别，次日达标另核可比收盘凭据。D25 V1 使用前 251 个完成交易日的价格和 `qfq_amount`；V2/V3/V5 的信号日前 20 日均额取 `qfq_amount`。V5 的历史序列取前复权开高低收、原始成交股数 `raw_volume` 和 `qfq_amount`。日历对齐保留确认停牌及估值状态，标签按第3.3节单独核验。[年度价格投影](../src/trader/download/infra/history_prices.py) [序列投影](../src/trader/training/infra/price_volume.py)
+反查时从[荐股行业](c_评分设计.md#decision-industry)核对[模型封存的映射](#71-封存样本与模型文件)，沿[输入摘要](../src/trader/training/domain/training_input_identity.py)回到[训练快照](../src/trader/training/infra/history/history_training_input.py#L84)与[当前行业发布](d_下载设计.md#db-industry)。历史目录的 `history_industry` 区间不替代这份映射。
 
-这份追链确认当前代码读取的列及消费方式。腾讯解析的手→股、万元→元换算与raw/qfq分支写入由b第5.1节及d维护；未据此断言各供应商历史逐值一致、`raw_amount == qfq_amount`或已完成B的全历史审计。当前输入/工件的实际身份与覆盖另由本轮真实训练报告交接。
+<a id="db-samples"></a>
 
 ### 3.2 样本数据库
 
-D25的样本库采用以下布局。V2/V3/V5在 `data/train/samples/<profile>/` 保存 `samples.sqlite3` 和 `complete.json`；V1在同一样本根的 `v1` 子目录下创建临时作业目录，退出时清理，当前没有跨作业封存样本复用。常规字段在 `samples`，分区和统计分别在下表列出的 `sample_*` 表，V5序列块在 `sample_sequence_blocks`。这些值由第3.1节的历史输入生成，列定义/顺序受特征合同约束，构建窗口来自 `config/training.json`。Tomorrow 达标模型在作业内从历史行构建内存样本。
+从[已固定的输入](#31-原始历史与参考)和 [training.json](../config/training.json) 确定构样窗口。查某一列时先选策略，再区分模型的输入维度和 SQLite 的物理列数。
 
-| 表/字段 | 用途 | 正确性检查 |
+| 策略和档位 | 样本在哪里生成 | 何时失效，重用时查什么 |
 | --- | --- | --- |
-| `samples.trade_date/code/board/industry/avg_amount_20d` | 行身份、板块/行业和流动性暴露 | 日期与代码对齐、列语义 |
-| 具名特征列 | 各档输入 | 公式版本、顺序、维度和必需缺失 |
-| `target_d25_hit` | D25 达标二元标签 | T+2 至 T+5 四期可比累计涨幅均值是否达到本档阈值，缺证为空 |
-| `sample_split_dates` | 训练、早停、校准、评价分区 | 同日股票同区，边界隔离 |
-| `sample_statistics` | 日期、行业、标签统计 | 避免反复扫宽表；与封存行数一致 |
-| `sample_day_diagnostics` | 每日标签缺失归因 | 不以缺标签者反向改变当日特征总体 |
-| V5 `sequence_start` | 当前样本对应序列起点 | 时间步顺序不变 |
-| `sample_sequence_blocks.code/block_id/sequence_bytes` | 相邻样本复用重叠序列 | 无损解码、身份匹配，释放缓存 |
-| V1 十因子、`zero_signs` 和 `target_d25_hit` | D25 V1 临时样本 | 全市场 Logistic 的输入、标签和负零语义见第3.6节 |
+| Tomorrow 四档 | [作业内存样本](../src/trader/training/infra/tomorrow/training.py#L523)，列序见[训练和推断对照](#training-parity) | 跨作业核对[模型](#7-缓存复用检查与工件发布)，不查 D25 样本库 |
+| D25 V1 | `data/train/samples/v1/` 下[临时作业目录](../src/trader/training/infra/sample_cache.py#L207)，[两张表](#36-v1独立样本) | 退出清理。模型不能复用时重新构样。中断后按[临时目录规则](#72-临时样本和拟合映射的中断恢复)处理 |
+| D25 V2/V3/V5 | `data/train/samples/<profile>/samples.sqlite3`。[共有五张表](#34-v2v3v5物理样本字典)，V5 另存序列块 | [TrainingSampleCache](../src/trader/training/infra/sample_cache.py#L44) 核对同目录 [complete.json](#71-封存样本与模型文件) 及库内合同。输入、分区、列序、维度或存储布局不符时拒绝复用 |
 
-D25 V1 的十因子及 V5 的 60×6 历史序列见 c 第7章。物理字段、列顺序和消费者见第3.4–3.6节。Tomorrow 信号日列见第2章。
+**排查样本减少。** V2/V3/V5 先按 `sample_split_dates.trade_date` 查日期分区，再按同日、行业查 `sample_statistics`。每批保持明细的输入顺序，按日期和行业汇总，按键排序后批量累加。若三行标签分别为 `1`、`0`、`NULL`，则 `rows` 计 3，`target_d25_hit` 计 2，实际命中 1 行。命中数须回到 `samples` 统计标签为 1 的行。整组无标签时只写 `rows`。[写入统计](../src/trader/training/infra/sample_index.py#L162)与[覆盖诊断](../src/trader/training/infra/sample_index.py#L472)共用这套口径。
 
-V2/V3/V5 保持样本明细的输入顺序。每批按交易日和行业汇总总行数与非空标签数，按键排序后一次批量累加到 `sample_statistics`。标签 0 计入非空行数，整组无标签时只写总行数。
+<a id="training-labels"></a>
 
 ### 3.3 日期与标签
 
@@ -164,7 +190,14 @@ V2/V3/V5 保持样本明细的输入顺序。每批按交易日和行业汇总�
 
 同一市场日历定位标签。已发布资料中的确认停牌、推定停牌、个股缺行和整市场缺日分别处理；可按合同用此前同源收盘作估值时保留estimated标志，量额为0不等于随意填缺失为0。异常单侧价格不能补造，不能向后借值；原始库事实不改写。
 
-停牌日不生成新的信号样本。Tomorrow 的目标日确认停牌计为未命中，推定停牌或缺行情保留待定，待定行从拟合和校准的标签分母剔除。D25 对齐保留同日原始收盘凭据和前复权重建标记，固定按D+2至D+5四个市场日期计算。确认停牌的期限须具备同日来源的有效raw收盘和qfq估值，且qfq未重建，才进入达标标签。前收估值可参与历史特征，任一达标期限缺证时该标签保持空值。
+停牌日不生成新的信号样本。以信号日 T 为起点，两个策略按本档固定的目标分别判定，边界相等也计命中。[价格来源](d_下载设计.md#field-daily-price-close)和[荐股收盘依据](c_评分设计.md#decision-prices)须连同当日状态核对。
+
+| 标签与成熟日 | 比较什么 | 哪些情况不能当作未命中 |
+| --- | --- | --- |
+| [Tomorrow](../src/trader/training/infra/tomorrow/training.py#L398)，T+1 | 可比收盘相对 T 的涨幅，默认至少 5%。目标日确认停牌计未命中 | 推定停牌或缺行情保留待定，待定行从拟合和校准的标签分母剔除。若次日原始昨收和收盘都有值，还要[核对两种口径的命中结论](../src/trader/recommendation/domain/outcomes/tomorrow_target.py#L31)。结论冲突或比较所用的前复权收盘有重建标记时也保留待定 |
+| [D25](../src/trader/training/infra/d25/labels.py)，T+5 | T+2、T+3、T+4、T+5 各自相对 T 的可比累计涨幅，四期算术均值默认至少 1%。结果写入 `samples.target_d25_hit` | 信号日及四个期限都要同日来源的有效原始收盘和未重建的前复权收盘。确认停牌的期限也须有这两项凭据。前收估值可参与历史特征，任一期缺证时标签为 `NULL` |
+
+未来价格只用来判定标签。训练的 `0/1` 不能替代[正式冻结身份](c_评分设计.md#db-freeze)、[实际结算](c_评分设计.md#db-outcomes)或[成本后收益验收](c_评分设计.md#155-独立验收与一次终端留出)。
 
 D25 训练与结算共用[精确判定](../src/trader/recommendation/domain/outcomes/prediction_target.py)。四个收盘价按十进制原值通分，以整数交叉相乘比较收益和基点阈值，恰好达到阈值计命中。需要实际收益时才把同一分子和正分母转换为分数。缺价、非正价格和非有限价格仍为待定。
 
@@ -176,30 +209,30 @@ Tomorrow 独立报告不足的窗口与所需、实际日期数。D25 使用 `Tr
 
 ### 3.4 V2/V3/V5物理样本字典
 
-以下表来自 `training/infra/sample_schema.py::TrainingSampleSchema`、`sample_index.py`，不是活动数据库审计。数据库位置见第3.2节；日期由 `infra/sqlite_codec.py` 编为距1970-01-01的整数日，程序边界解码为 `date`。主写入者是 `BuildTrainingSamples` 调用的 `SQLiteTrainingSampleIndex`；拟合、校准和评价通过同一index读取，训练覆盖诊断只读相同统计和列合同。
+[表定义](../src/trader/training/infra/sample_schema.py#L42)和[读写 SQL](../src/trader/training/infra/sample_index.py#L73)按源码核对，未检查活动库。[BuildTrainingSamples](../src/trader/training/infra/sample_builder.py#L236) 调用 `SQLiteTrainingSampleIndex` 写[本档样本库](#db-samples)，拟合、校准和评价通过同一接口读取。训练覆盖诊断只读相同统计和列合同。[日期编解码](../src/trader/infra/sqlite_codec.py)使用距 1970-01-01 的整数日，读出恢复为 `date`。
 
-| 表 | 主键、索引和生命周期 | 读取者 |
+| 表与物理列数 | 主键、索引和生命周期 | 读取者 |
 | --- | --- | --- |
-| `sample_contract` | 单行 `singleton=1`；封存前写入split身份 | index初始化、复用校验 |
-| `samples` | `(trade_date,code)`，`WITHOUT ROWID`；分区准备时建立 `samples_industry_date(industry,trade_date,code)`，封存后只读 | D25 V2/V5 按行业读取、V3 全市场按日读取、V5 批次、显式样本/读取诊断 |
-| `sample_split_dates` | `trade_date`，`WITHOUT ROWID` | 拟合/早停/校准/评价按日期关联 |
-| `sample_statistics` | `(trade_date,industry,target)`，`WITHOUT ROWID` | 逐行业行数、标签矩和有效日期覆盖 |
-| `sample_day_diagnostics` | `trade_date`，`WITHOUT ROWID` | 每日候选及标签缺口归因、training-coverage |
-| V5 `sample_sequence_blocks` | `(code,block_id)`；普通rowid表 | `SampleSequenceReader` 批读/缓存，同一封存库的拟合任务读取只读块 |
+| `sample_contract` 3 列 | 单行 `singleton=1`，封存前写入分区摘要 | 初始化和复用校验 |
+| `samples` V2 为 15 列，V3 为 11 列，V5 为 12 列 | `(trade_date,code)`，`WITHOUT ROWID`。分区准备时建立 `samples_industry_date(industry,trade_date,code)`，封存后只读 | V2/V5 按行业、V3 全市场按日读取。V5 按批取序列，另有显式样本与读取诊断 |
+| `sample_split_dates` 2 列 | `trade_date`，`WITHOUT ROWID` | 拟合、早停、校准和评价按日期关联 |
+| `sample_statistics` 4 列 | `(trade_date,industry,target)`，`WITHOUT ROWID` | 各行业样本行数、非空标签数和有效日期覆盖 |
+| `sample_day_diagnostics` 6 列 | `trade_date`，`WITHOUT ROWID` | 每日候选及标签缺口归因、training-coverage。同一行可缺多个期限，不能把四列直接相加当缺标签行数 |
+| V5 `sample_sequence_blocks` 3 列 | `(code,block_id)`，普通 rowid 表 | [SampleSequenceReader](../src/trader/training/infra/sample_sequences.py#L103) 从同一封存库批读、缓存、还原重叠序列 |
 
 除上述行业日期索引外，这组schema没有另建二级索引。样本库是可重建中间产物，构建使用独立事务，统计随样本写入，日期分区和索引准备后提交；正式模型的持久性和发布边界另见第7章，不能把样本库的可重建写策略套到正式库。
 
 | 表/列 | 类型、单位与空值 | 中文含义、来源和使用 |
 | --- | --- | --- |
 | `sample_contract.singleton` | INTEGER主键，固定1 | 单份列合同 |
-| `feature_hash` | BLOB非空，32字节 | schema、特征有序列和序列布局的SHA-256 |
+| `feature_hash` | BLOB非空，32字节 | [有序特征名和序列布局的 SHA-256](../src/trader/training/infra/sample_schema.py#L28)，表结构另核 |
 | `split_hash` | BLOB可空，32字节 | 构建期可空；分区准备/封存后必须匹配split身份 |
 | `samples.trade_date` | INTEGER非空，日 | 信号日；同日股票必须进入同一分区 |
 | `code` | TEXT非空 | 六位证券代码，与日期构成行身份 |
 | `board` | TEXT非空 | 板块暴露，来自历史窄投影 |
 | `industry` | TEXT非空 | 本轮固定最新行业，供残差化及行业模型选择 |
-| `avg_amount_20d` | REAL非空，金额沿输入合同 | 信号日前20个完成交易日均额，供对数流动性暴露；写入前检查有效性 |
-| 第3.5节具名特征列 | REAL非空、有限数 | 按有序manifest生成，不能用0填必需缺失 |
+| `avg_amount_20d` | REAL 非空，元 | [前 20 个完成交易日均额](#training-amount)，供对数流动性暴露。写入前检查有效性 |
+| [具名特征列](#35-有序输入列与v5序列) | REAL 非空、有限数 | 按合同顺序生成，不能用 0 填必需缺失 |
 | V5 `sequence_start` | INTEGER非空，≥0，时间步 | 当前证券的60步序列在重叠块流中的起点；不是BLOB字节偏移 |
 | `target_d25_hit` | INTEGER可空，0或1 | 四个分期的可比累计涨幅均值达到本档阈值记 1，未达到记 0；缺少有效价格凭据时为空 |
 | `sample_split_dates.trade_date` | INTEGER主键，日 | 分区的信号日期 |
@@ -208,8 +241,6 @@ Tomorrow 独立报告不足的窗口与所需、实际日期数。D25 使用 `Tr
 | `industry` | TEXT非空 | 统计所属行业 |
 | `target` | TEXT非空 | `rows` 为样本行数，`target_d25_hit` 为达标标签统计 |
 | `sample_count` | INTEGER非空，行 | 有效标签数；`rows`项为样本行数 |
-| `target_sum` | REAL非空 | 有效目标值之和；`rows`项为0 |
-| `target_sum_squares` | REAL非空 | 有效目标平方和；用于计算标准差，`rows`项为0 |
 | `sample_day_diagnostics.trade_date` | INTEGER主键，日 | 每日缺口归因的日期 |
 | `candidate_count` | INTEGER非空，股 | 构造当日特征总体的候选数 |
 | `missing_t2` | INTEGER非空，股 | 当日T+2未来收益缺失数 |
@@ -220,11 +251,26 @@ Tomorrow 独立报告不足的窗口与所需、实际日期数。D25 使用 `Tr
 | `block_id` | INTEGER非空 | 每块64步的逻辑块号，末块可不足64步 |
 | `sequence_bytes` | BLOB非空 | 小端float64、每步6通道；`SampleSequenceWriter`无损编码、reader解码 |
 
-`sample_builder.py::_finalize_sample_day` 先按当日特征总体计算暴露和残差，再由 `D25HitLabel` 根据可比价格独立判定标签。缺失标签保留为空，训练和评价按有效标签读取。
+[_finalize_sample_day](../src/trader/training/infra/sample_builder.py#L397) 先按当日特征总体计算暴露和残差，再由 `D25HitLabel` 根据[可比价格](#training-labels)独立判定标签。缺失标签保留为空，训练和评价按有效标签读取。缺标签者仍参与当日特征总体计算。
+
+<a id="training-parity"></a>
 
 ### 3.5 有序输入列与V5序列
 
-Tomorrow 的有序输入见[第2章](#2-四档比较)。下表解释 D25 V2/V3/V5 所用列，合同见 `training/infra/d25/{v2,v3,v5}/contracts.py`。收益与动量单位均为小数。
+![训练和在线推断从不同时间点取值，按同一特征顺序交给模型](diagrams/feature-parity.svg)
+
+对照[在线输入](c_评分设计.md#decision-parity)时先核同一策略、档位、交易日、价格基准和可见时间，再按列核对。盘中价格和累计量随时间变化，不能拿收盘后的整日数值补入当时的预测。回查异常榜单可从[荐股轨迹](c_评分设计.md#db-traces)核对当轮输入，再追到[模型身份](#71-封存样本与模型文件)和[历史发布](#training-fields)。
+
+| 输入 | 训练如何生成 | 推断时到哪里核对 |
+| --- | --- | --- |
+| Tomorrow 四档的信号日 6 项 | [历史原始行情](../src/trader/training/infra/tomorrow/training.py#L523)交给 [BuildTomorrowFeatures](../src/trader/recommendation/domain/market/tomorrow_probability.py#L46) | [BuildQuoteFeatures](../src/trader/recommendation/application/pipeline/local_score/tomorrow_probability.py#L157) 将当时开、高、低、现价、累计股数和板别交给同一函数 |
+| D25 V1 的 10 项 | [滚动构样](../src/trader/training/infra/d25/v1/samples.py#L346)只用信号日之前 251 个完成日 | [历史预载](../src/trader/recommendation/infra/market_data/published_history_cache.py#L909)使用同一套[十因子](#36-v1独立样本)，不以实时报价替换前日收盘 |
+| D25 V2/V3/V5 的 9 或 5 项 | [构样](../src/trader/training/infra/sample_builder.py#L331)用信号日收盘和历史锚点，按当日总体计算残差与适用的市场均值 | [在线量价计算](../src/trader/recommendation/infra/normalization/features.py#L552)用当时报价与已完成日锚点。另核[行业](#training-industry)、[均额](#training-amount)和参与计算的证券总体 |
+| 两策略 V5 另加的 360 项 | [Tomorrow](../src/trader/training/infra/tomorrow/v5/samples.py) 与 [D25](../src/trader/training/infra/sample_builder.py#L343) 都截止信号日前一完成日 | [历史预载](../src/trader/recommendation/infra/market_data/published_history_cache.py#L891)与训练共用[序列公式](../src/trader/recommendation/domain/market/v5/features.py#L60)，按日期及通道逐项核对 |
+
+**Tomorrow 列序。** 按 [TOMORROW_FEATURE_NAMES](../src/trader/recommendation/domain/market/tomorrow_probability.py#L13) 依次为 `close_to_open_return`、`high_to_low_log_range`、`close_in_range`、`log_volume_shares`、`is_chinext`、`is_star`。含义见[四档比较](#training-profiles)。最高等于最低时区间位置取 0.5。非正股数、无效价格范围或不支持的板别不能形成向量。V5 在六列后按步追加序列。
+
+**D25 列序。** 下表按 [V2](../src/trader/training/infra/d25/v2/contracts.py)、[V3](../src/trader/training/infra/d25/v3/contracts.py)、[V5](../src/trader/training/infra/d25/v5/contracts.py) 的[特征定义](../src/trader/recommendation/domain/market/feature_contracts.py#L300)列出。收益和动量都是小数。以信号日 T 和 20 日窗口为例，[原始动量](../src/trader/recommendation/domain/market/feature_contracts.py#L242)为 T−5 收盘除以 T−20 收盘再减一。1 日收益参与原始特征检查，未进入下表中的模型输入。
 
 | 列 | 中文用途 | 当前使用 |
 | --- | --- | --- |
@@ -249,13 +295,13 @@ V5 在各自的辅助输入后附上 360 个序列值。生产 Tomorrow 的前�
 | `low_return` | `qfq_low`、前日qfq收盘 | 最低/前收减1 |
 | `close_return` | 当日/前日qfq收盘 | 收盘收益小数 |
 | `log_volume` | `raw_volume` | 实际成交股数的 `log1p` |
-| `log_amount` | `qfq_amount` | 输入金额的 `log1p`；供应商到存储的金额口径需由d确认 |
+| `log_amount` | [qfq_amount](d_下载设计.md#field-daily-price-revision-qfq-amount) | 输入金额（元）的 `log1p`，见[量额来源及用途](#training-amount) |
 
-序列使用信号日前61个完整日生成60步，不含信号日。训练滚动容器另保留信号行，故内部会需要62个点；不能把这个容器宽度改写成62日序列合同。辅助收益与标签仍以信号收盘为锚，V5不能直接复用另一档的完整可变输入矩阵。
+序列使用信号日前 61 个完整日生成 60 步，不含信号日。D25 的训练滚动容器另保留信号行，内部需要 62 个点。辅助收益与标签仍以信号收盘为锚，V5 不能直接复用另一档的完整可变输入矩阵。回查 D25 的 [SQLite 物理列](#34-v2v3v5物理样本字典)时，通过 `code` 和 `sequence_start` 定位块，不能把 360 个序列值当成 360 个表列。
 
 ### 3.6 V1独立样本
 
-来源：`training/infra/d25/v1/samples.py::_SAMPLE_SCHEMA` 和 `recommendation/domain/market/v1/features.py`。D25 V1 样本库结构与V2/V3/V5不同，按实际DDL、特征顺序及内容身份校验，不使用数字schema编号区分。以下所有列除 `target_d25_hit` 外均非空；`samples`以 `(trade_date,code)` 为主键、`WITHOUT ROWID`，没有额外二级索引。`sample_contract`只有 `singleton INTEGER PRIMARY KEY CHECK(singleton=1)` 和32字节非空 `feature_hash BLOB`。
+[D25 V1 临时库](#db-samples)按[实际建表语句](../src/trader/training/infra/d25/v1/samples.py#L49)、[十因子顺序](../src/trader/recommendation/domain/market/v1/features.py#L12)和内容身份校验，不使用数字格式编号。`sample_contract` 只有两列，分别为 `singleton INTEGER PRIMARY KEY CHECK(singleton=1)` 和 32 字节非空 `feature_hash BLOB`。`samples` 有 15 列，以 `(trade_date,code)` 为主键，`WITHOUT ROWID`，没有额外二级索引。下表除 `target_d25_hit` 外均非空。
 
 | `samples`列，按实际顺序 | 类型/单位 | 含义和消费者 |
 | --- | --- | --- |
@@ -269,19 +315,26 @@ V5 在各自的辅助输入后附上 360 个序列值。生产 Tomorrow 的前�
 | `return_60d` | REAL，收益小数 | 同锚点60日收益 |
 | `return_120d` | REAL，收益小数 | 同锚点120日收益 |
 | `return_250d` | REAL，收益小数 | 同锚点250日收益 |
-| `volatility_20d` | REAL，收益小数尺度 | 20日波动，具体估计式由特征owner维护 |
-| `drawdown_60d` | REAL，比例 | 60日回撤 |
-| `log_avg_amount_20d` | REAL，对数 | 20日平均金额的对数特征 |
+| `volatility_20d` | REAL，收益小数尺度 | 最近 20 个单日收益的总体标准差 |
+| `drawdown_60d` | REAL，比例 | 前一完成日收盘除以最近 60 个完成日最高收盘再减一 |
+| `log_avg_amount_20d` | REAL，对数 | [最近 20 个完成日平均金额](#training-amount)的自然对数 |
 | `zero_signs` | INTEGER，0–1023 | 上述十因子的负零位掩码，读取时恢复符号位 |
 | `target_d25_hit` | INTEGER可空，0或1 | D25 V1 全市场 L2 Logistic及达标概率校准所用二元标签 |
 
-`BuildLearnedRankSamples` 用信号日前 251 个完成日生成十因子，以信号日收盘作为标签锚点。`LearnedRankSampleIndex.read_matrices` 按日期和代码排序，按配置分批恢复负零符号。拟合、校准和验证只读取 `target_d25_hit` 有效的行。
+[BuildLearnedRankSamples](../src/trader/training/infra/d25/v1/samples.py#L346) 用信号日前 251 个完成日生成十因子，以信号日收盘作为[标签锚点](#training-labels)。[LearnedRankSampleIndex.read_matrices](../src/trader/training/infra/d25/v1/samples.py#L240) 按日期和代码排序，按配置分批恢复负零符号。拟合、校准和验证只读取 `target_d25_hit` 有效的行。
 
 `BuildLearnedRankDateSplit` 按时间依次安排 500 日拟合、30 日间隔、20 日校准、5 日隔离和 20 日验证。只用拟合段估计标准化参数和 L2 Logistic 系数。拟合与校准先读取两份矩阵，验证单独读取。V1 临时样本库不含 `sample_split_dates`、统计表或 `complete.json`。模型不能复用时重建临时样本，跨作业封存样本复用对 V1 不适用。
 
+<a id="db-maintenance"></a>
+
 ### 3.7 训练到期和提醒表
 
-数据库是独立的 `data/train/maintenance.sqlite3`，唯一owner是 `training/infra/history/training_maintenance_index.py::TrainingMaintenanceIndex`。组合根经`DataPaths.training_maintenance`显式注入，指定外部训练目录时使用该目录的`maintenance.sqlite3`；`history_training_due.py`和训练提醒流程写入，启动维护状态及提醒状态只读消费。历史catalog和年库仍只归download，训练维护不写入、不重封、不跟随历史重排复制。三个业务表都是 `WITHOUT ROWID`，没有额外二级索引；提醒表与领取表的 `due_id`外键指向 `training_due`。
+独立库 `data/train/maintenance.sqlite3` 由 [TrainingMaintenanceIndex](../src/trader/training/infra/history/training_maintenance_index.py#L39) 管理。组合根经 `DataPaths.training_maintenance` 注入。指定外部训练目录时使用该目录的 `maintenance.sqlite3`。训练维护不写入、不重封[下载历史目录](d_下载设计.md#db-catalog)和年库，重排历史时也不复制维护库。
+
+- [到期检查](../src/trader/training/infra/history/history_training_due.py#L210)保存 `training_due`（8 列），[启动维护状态](../src/trader/training/infra/history/history_training_due.py#L608)按身份读取。实际模型能否复用另查[工件校验](#7-缓存复用检查与工件发布)。
+- [领取与结果接口](../src/trader/training/infra/history/training_maintenance_index.py#L124)分别写 `training_reminder_claim`（4 列）和 `training_reminder`（6 列）。[提醒状态](../src/trader/training/infra/history/training_reminder_status.py#L18)读取三表及已发布历史状态。当前产品入口可追到状态查询，领取与结果写入只查到[测试调用](../tests/training/research/unit/infra/test_training_maintenance_index.py#L39)，不能据表结构认定已自动通知。
+
+三个业务表都是 `WITHOUT ROWID`，没有额外二级索引。领取表与提醒表的 `due_id` 外键指向 `training_due`。
 
 日期仍用整数日，时刻用UTC纪元微秒并在程序边界解为上海时区；不能按文本或毫秒猜测。
 
@@ -307,6 +360,39 @@ V5 在各自的辅助输入后附上 360 个序列值。生产 Tomorrow 的前�
 | `content_hash` | BLOB非空，32字节 | 通知结果完整性 |
 
 独立维护库只保存上述三类业务记录，不另设格式合同表。缺失库的只读查询返回无维护记录且不创建文件；首次写入在一个事务中安装完整当前结构并保存记录。已有库必须先只读校验结构再建立writer，误传history catalog、不兼容结构、特殊文件及符号链接均拒绝，不补列、不改写其主库、已提交WAL或发布凭据；SQLite只读打开仍可能建立临时共享索引或空WAL，不将它们当成正式内容修订。确认维护库归属后，writer使用独立`maintenance.lock`及SQLite WAL/FULL持久事务，提交前中断丢弃未提交内容并允许重试，已提交记录由新实例重读并按原身份幂等；无需另写文件摘要或封存下载资料，同日提醒认领仍first-wins。原catalog内的旧维护记录不自动搬迁、回读或清空，新库缺失不能冒充旧提醒状态已延续；活动资料和旧记录的实际切换仍需具体授权。仅完成训练模型可读不能替代到期状态检查；提醒领取也不代表训练或桌面通知已经成功。
+
+<a id="db-training-research"></a>
+
+### 3.8 独立研究使用的 SQLite 表
+
+[研究入口](../src/trader/training/entrypoints/commands.py#L98)按研究根目录读取快照。即使文件也叫 `samples.sqlite3`，表名、身份和用途都与[正式训练样本](#db-samples)不同。下面按实际建表顺序列出字段，类型简写为 I（INTEGER）、R（REAL）、T（TEXT）和 H（32 字节 BLOB 摘要），问号表示允许空值。`trade_date` 用整数日，`observed_at` 用 UTC 纪元微秒，见[编解码](../src/trader/infra/sqlite_codec.py)。三组表分别按自己的键读取，不能跨组只按代码拼接。
+
+**历史筛选。** [SQLiteHistoricalScreeningSnapshot](../src/trader/training/infra/research/historical_screening_snapshot.py#L51) 在 `experiments/<research_identity>/samples.sqlite3` 登记总体、保存逐股行情或失败原因。[表定义](../src/trader/training/infra/research/historical_screening_snapshot.py#L550)供覆盖核查、[筛选日期与历史样本读取](../src/trader/training/infra/research/historical_screening_snapshot.py#L390)使用。
+
+| 表与列数 | 列名和类型 | 主键与用途 |
+| --- | --- | --- |
+| `screening_spec` 2 | `research_id` T、`spec_hash` H | 研究标识为主键，绑定实验定义 |
+| `screening_universe` 7 | `research_id/code/board/name` T、`is_st/is_suspended` I、`content_hash` H | 前两列为主键，研究标识引用定义，保留证券状态 |
+| `screening_price` 14 | `research_id/code` T、`trade_date` I、`open/close/high/low/volume/amount/change_pct` R、`turnover_pct` R?、`adjustment/source` T、`content_hash` H | 前三列为主键，前两列引用总体。另有索引 `screening_price_date(research_id,trade_date)`，按日读取量价及复权来源 |
+| `screening_download` 6 | `research_id/code/status` T、`bar_count` I、`content_hash` H?、`failure_code` T? | 前两列为主键，逐股记录 `complete/failed`、行情条数和失败原因 |
+
+**H1 点时快照。** [SQLiteH1PointInTimeSnapshot](../src/trader/training/infra/research/h1_point_in_time_snapshot.py#L70) 在 `experiments/h1_point_in_time/samples.sqlite3` 按策略登记总体、保存观测与下载结果。[表定义](../src/trader/training/infra/research/h1_point_in_time_snapshot.py#L592)供[覆盖与标签元数据核验](../src/trader/training/infra/research/h1_point_in_time_snapshot.py#L241)使用。
+
+| 表与列数 | 列名和类型 | 主键与用途 |
+| --- | --- | --- |
+| `h1_spec` 3 | `strategy/research_id` T、`spec_hash` H | 策略为主键，绑定研究标识与定义 |
+| `h1_universe` 7 | `strategy/code/board/name` T、`is_st/is_suspended` I、`content_hash` H | 前两列为主键，记录证券身份和状态 |
+| `h1_price` 23 | `strategy/code` T、`trade_date/observed_at` I、`open/close/high/low/volume/amount/change_pct` R、`turnover_pct` R?、`adjustment/source` T、`anchor_price/anchor_volume/anchor_amount` R、`security_state_hash/sector_hash/risk_facts_hash` H、`tail_field_hash` H?、`content_hash` H、`utc_offset_us` I | 前三列为主键。保留观测时刻、原时区偏移（微秒）、量价锚点和状态证据摘要 |
+| `h1_download` 6 | `strategy/code/status` T、`record_count` I、`content_hash` H?、`failure_code` T? | 前两列为主键，逐股记录状态、条数和失败原因 |
+
+**历史残差账本。** [SQLiteHistoricalResidualLedger](../src/trader/training/infra/research/historical_residual_ledger.py#L53) 由调用方指定文件，分别追加预测和结果。[两表](../src/trader/training/infra/research/historical_residual_ledger.py#L362)均以首列为主键。[关联身份](../src/trader/training/infra/research/historical_residual_ledger.py#L161)包括策略、交易日、锚点、代码、期限和父分区，预测还区分模型摘要。源码提供 `read_joined` 和 `read_predictions`，未查到常规训练入口实例化此账本。
+
+| 表与列数 | 列名和类型 |
+| --- | --- |
+| `historical_prediction` 9 | `prediction_id/strategy` T、`trade_date` I、`code` T、`horizon` I、`model_hash/parent_split_hash/content_hash` H、`prediction_json` T |
+| `historical_outcome` 8 | `outcome_id/strategy` T、`trade_date` I、`code` T、`horizon` I、`parent_split_hash/content_hash` H、`outcome_json` T |
+
+**核对研究范围。** 普通八组模型不直接读取[短窗行情库](d_下载设计.md#db-market)、[公司发布](d_下载设计.md#db-company-published)、[原件](d_下载设计.md#db-company-sources)或[同步账本](d_下载设计.md#db-company-sync)。核查公司因素改变哪些席位时，分别追[质押来源](d_下载设计.md#field-company-facts-pledge-pct)与[质押处理](c_评分设计.md#decision-pledge)、[财务来源](d_下载设计.md#field-company-finance)与[财务处理](c_评分设计.md#decision-finance)、[解禁来源](d_下载设计.md#field-company-unlock)与[解禁处理](c_评分设计.md#decision-unlock)、[事件来源](d_下载设计.md#field-company-events)与[事件处理](c_评分设计.md#decision-events)。研究表存在不能证明[点时证据及留出条件](#82-正式证据与终端预检)已满足。
 
 ## 4. 一次作业如何并行
 
@@ -570,6 +656,8 @@ D25 训练按当前已发布历史、行业和配置重建本档 `D25Probability
 `D25ProbabilityReceipt` 返回本次或复用工件的 `probability_hash`、`calibration`、`assessment`、`trained_at` 和 `model_count`。V1/V3 的模型数为 1，V2/V5 为实际发布的行业模型数。训练结果 `model_hash` 与达标模型摘要相同，`report_hash` 由验证记录 `assessment` 计算。复用与重新加载沿用同一份验证和校准证据。
 
 ### 7.1 封存样本与模型文件
+
+从文件反查生成过程，按[策略和档位](#training-profiles)选[样本库](#db-samples)，核对[行业身份](#training-industry)、[输入列序](#training-parity)和[标签成熟日](#training-labels)。模型发布后核对[荐股侧输入](c_评分设计.md#decision-parity)。
 
 以下是持久化边界字段，不是内部业务对象要求自行序列化。V2/V3/V5样本缓存的 `complete.json`由 `TrainingSampleCache.seal`写、`inspect/audit`读；六个字段均必需，不允许空值。
 

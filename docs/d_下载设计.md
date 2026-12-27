@@ -441,26 +441,32 @@ company先ST过滤，再查合格股票的财务、质押、解禁和公告目�
 
 ### 5.4 company_facts 24列业务说明
 
-`data/company/company_published.sqlite3` 中的 `company_facts` 有24个物理列。下载、正文和OCR的进度在来源库。采集参数来自 `config/download.json`，过滤、评分和风险由 `config/filter.json`、`config/scoring.json`、`config/risk.json` 的消费者决定。
+`data/company/company_published.sqlite3` 中的 `company_facts` 有24个物理列。下载、正文和OCR的进度在[来源库](#db-company-sources)。采集参数来自 `config/download.json`，过滤、评分和风险由 `config/filter.json`、`config/scoring.json`、`config/risk.json` 的消费者决定。
+
+从[全库导航](b_系统设计.md#db-map)到[正式库的键与类型](#db-company-published)，再按问题核对[财务](#field-company-finance)、[质押](#field-company-facts-pledge-pct)、[解禁](#field-company-unlock)和[事件](#field-company-events)。四类资料各有核验状态，同一行有值未必都已核实。
+
+<a id="field-company-finance"></a>
+
+**哪一期财报进入决策？** 先核披露、观测、正式发布及实际采用时点。下表八项来自同一份报告。[财务观测读写](../src/trader/download/infra/company_financial_observations.py)另按专用回执核对 `company_financial_observation`，仅在[评分条件](c_评分设计.md#decision-finance)满足时供 D25 估值、成长和质量使用。该观测不填补正式财报、最新亏损或动作所需证据。
 
 `company_latest_financial`按证券保存最新已披露财报，列为`code/report_date/disclosed_at`及`eps/bps/revenue_growth_pct/profit_growth_pct/core_profit_growth_pct/roe_pct/parent_profit/core_profit`，外键随公司事实同事务更新；`company_facts`原财务列仍保留最近完整报表。`CompanyFacts.latest_financial`是必需的明确可空值，与完整报表分别读写并进入发布摘要；最新缺其它指标时，仍将同报告期归母／扣非利润交给亏损门，不拼接旧期数值。缺该关联表的旧正式库明确拒绝，不自动补表或清空。实际更换仅限该正式投影库，须先核查并保全窗口外持续风险、证据与凭证，再按另获授权的具体范围处理；采集库、原公告／PDF／文本、价格历史、模型、冻结及预算不因此删除，本批没有执行活动库切换。
 
 | 字段 | 中文意思/单位 | 来源 | 荐股用途与更新规则 |
 | --- | --- | --- | --- |
 | `code` | 证券代码 | 官方身份关联 | 关联事实，不按名称关联 |
-| `report_date` | 财报报告期 | 结构化财务 | 选择最新有效报告期 |
-| `disclosed_at` | 财报原披露时间 | 来源披露字段 | 判断可见时点和更正版本 |
+| `report_date` | 财报报告期 | `REPORT_DATE` | 确定快照所属期，另核最新披露报告 |
+| `disclosed_at` | 财报原披露时间 | 正式披露依据，供应商 `NOTICE_DATE` 另核 | 判断可见时点和更正版本 |
 | `finance_state` | 财务覆盖状态 | 采集/发布判定 | 区分已知和缺失 |
-| `eps` | 每股收益，元/股 | 财务 | 第5/7层估值及质量 |
-| `bps` | 每股净资产，元/股 | 财务 | 第5/7层估值 |
-| `revenue_growth_pct` | 营收增长，百分点 | 财务 | 第5/7层成长 |
-| `profit_growth_pct` | 净利润增长，百分点 | 财务 | 第5/7层成长 |
-| `core_profit_growth_pct` | 扣非利润增长，百分点 | 财务 | 第5/7层成长 |
-| `roe_pct` | 净资产收益率，百分点 | 财务 | 第5/7层质量 |
-| `parent_profit` | 归母净利润，金额单位在解析边界统一 | 财务 | 第4层亏损过滤 |
-| `core_profit` | 扣非净利润，金额单位在解析边界统一 | 财务 | 第4层亏损过滤 |
-| `pledge_pct` | 质押占比，百分点 | 质押快照 | 第4/8层风险 |
-| `pledge_date` | 质押快照对应日期 | 来源交易日期 | 同类快照新旧比较 |
+| `eps` | 每股收益，元/股 | `EPSJB` | D25 估值的市盈率输入 |
+| `bps` | 每股净资产，元/股 | `BPS` | D25 估值的市净率输入 |
+| `revenue_growth_pct` | 营收增长，百分点 | `TOTALOPERATEREVETZ` | D25 成长，正式财报另供财务恶化判断 |
+| `profit_growth_pct` | 归母净利润增长，百分点 | `PARENTNETPROFITTZ` | D25 成长，正式财报另供财务恶化判断 |
+| `core_profit_growth_pct` | 扣非利润增长，百分点 | `KCFJCXSYJLRTZ` | D25 成长，正式财报另供财务恶化判断 |
+| `roe_pct` | 净资产收益率，百分点 | `ROEJQ` | D25 质量 |
+| `parent_profit` | 归母净利润，元 | `PARENTNETPROFIT` | 按最新已核报告判亏损，另作 D25 质量比值的分母 |
+| `core_profit` | 扣非净利润，元 | `KCFJCXSYJLR` | 与归母利润同报告期核对亏损，另作 D25 质量比值的分子 |
+| `pledge_pct` | 质押占比，百分点 | `PLEDGE_RATIO` 与全体股东汇总原件 | 核股数及同日股本后复算，供质押分级 |
+| `pledge_date` | 质押快照日期 | `TRADE_DATE` | 比较快照先后及原件对应日期 |
 | `pledge_state` | 质押覆盖状态 | 采集判定 | 未知不填0比例 |
 | `unlock_checked_at` | 解禁资料实际检查时点 | 采集 | 判断检查年龄 |
 | `unlock_end_date` | 解禁已覆盖到哪天 | 采集覆盖 | 判断未来180日是否齐全 |
@@ -472,7 +478,15 @@ company先ST过滤，再查合格股票的财务、质押、解禁和公告目�
 | `checked_at` | 资料实际检查时点 | 采集 | 来源年龄，不被重新读取刷新 |
 | `published_at` | 本地事实快照发布时间 | 正式发布 | 版本追踪，不替代原披露时间 |
 
-SQL类型、可空性、键／索引、codec、写入者和读取者统一见[第8.6节](#86-company正式事实字段结论与凭据)，本表只维护列的业务意义和使用规则。`company_structured_source.py`的财务来源codec用REPORT_DATE／NOTICE_DATE记录供应商报告期和披露日期，八个值依次取EPSJB、BPS、TOTALOPERATEREVETZ、PARENTNETPROFITTZ、KCFJCXSYJLRTZ、ROEJQ、PARENTNETPROFIT、KCFJCXSYJLR。金额原值经有限数值校验进入类型化观察。质押取TRADE_DATE／PLEDGE_RATIO，解禁取FREE_DATE／TOTAL_RATIO。普通有限同步可发布闭合批次的D25财务评分观测。八项正式财务事实及比例覆盖仍按各自凭据准入。供应商原金额单位、最新总体、修订和逐值正确性继续按P36核验。
+物理类型和凭据键见[正式库](#db-company-published)。[来源解析](../src/trader/download/infra/company_structured_source.py)保留财务有限原值。表内金额单位按消费合同标示，供应商原金额单位、最新总体、修订和逐值正确性继续按 P36 核验。
+
+<a id="field-company-facts-pledge-pct"></a>
+
+**质押比例显示为零，能否排除风险？** 从 `company_pledge_day` 取快照日，按同一范围、证券和日期查 `company_ratio_observation`。即使分页已齐，缺该股记录仍是未知。比例舍入为零也可能仍有余额。[比例发布](../src/trader/download/infra/company_ratio_publication.py)按[原件准入](#5152-轮次调度与字段复核)核对同日精确股数和分母，只有证实余额为零才能交付零值。旧值的日期与本轮覆盖状态分别看，再查[质押如何影响资格和动作](c_评分设计.md#decision-pledge)。
+
+<a id="field-company-unlock"></a>
+
+**没有解禁明细，能否判定窗口内无解禁？** `FREE_DATE` 和 `TOTAL_RATIO` 提供日期及占总股本百分数。核验后 `company_unlock.unlock_date/ratio_pct` 保存逐日安排，主表三项 `unlock_*` 记录核验时点、覆盖终点与状态。空日程还需完整查询及发行人全窗安排声明，缺页、缺原文或已过期都不能证明没有解禁。见[解禁消费](c_评分设计.md#decision-unlock)。
 
 普通 `sync company` 的财务页通过 `financial_observations` 请求15列，每页最多500行、1 MiB。除上表八个指标外，还须含 `SECUCODE`、`SECURITY_CODE`、`REPORT_DATE`、`REPORT_TYPE`、`NOTICE_DATE`、`UPDATE_DATE` 和 `CURRENCY`。缺列拒绝整页。接纳的A股记录须匹配证券代码、季末报告期、报告类型及CNY币种。`UPDATE_DATE` 和财务指标允许显式 NULL，指标中的合法零值、负值照录。披露窗口按上海自然日计算，来源披露时刻须早于或等于本轮截止时刻。供应商披露日和更新日分别留证，认定发行人首次披露或正式修订仍需要相应凭据。
 
@@ -482,7 +496,9 @@ SQL类型、可空性、键／索引、codec、写入者和读取者统一见[�
 
 读取正式公告链接时，同一只读事务可独立核对四级风险的确认时刻。事件关联的每份原件都须核对证券、来源、证据编号、记录摘要、当前提取规则、已核正文和有效回执。确认时刻取最后披露、生效、各原件有效回执及相关正式风险采用时刻中的最晚值。缺少依据时不向较早时点提供该事件。此读取不修改正式库和原有快照发布时间。
 
-下面的关联表也位于 `data/company/company_published.sqlite3`，通过证券、事件和证据身份关联。
+<a id="field-company-events"></a>
+
+**公告能否改变当前风险？** 从[字段与原件](#592-字段来源单位与正式入口矩阵)核证券、主体、同案及生效时点，按[正式关联表](#db-company-published)追到原文、回执和当前规则。董事个人立案不能直接归给发行人，拟解除或部分解除不能证明担保已全部解除。详见[事件对决策的影响](c_评分设计.md#decision-events)。
 
 | 关联表族 | 当前表 | 应说明的内容 |
 | --- | --- | --- |
@@ -667,7 +683,7 @@ flowchart TD
 | 财务`eps/bps` | 结构化财报`EPSJB/BPS` | 元/股，有限数值；同证券、同`REPORT_DATE`及合法`NOTICE_DATE` | 原财务事实→`CompanyFacts.financial`；分别核缺值，不能用派生子分存在证明完整 |
 | 财务`revenue_growth_pct/profit_growth_pct/core_profit_growth_pct/roe_pct` | `TOTALOPERATEREVETZ/PARENTNETPROFITTZ/KCFJCXSYJLRTZ/ROEJQ` | 百分数原值，不重复乘100；同报告期及披露依据 | 财务八项按同一报告交付，不跨期补齐；保留旧完整报告时须同时报告最新报告缺项 |
 | 财务`parent_profit/core_profit` | `PARENTNETPROFIT/KCFJCXSYJLR` | 元，有限数值；归母与扣非口径分别保留 | 与前六项共用报告身份；亏损、零与未知区分，不用后续披露改写过去依据 |
-| 质押比例、日期及状态 | 完整结构化快照`PLEDGE_RATIO/TRADE_DATE` | 百分数、快照日期；未知不可填0 | 原质押事实→`CompanyFacts.pledge`；仅完整快照确认无记录时可按现行合同记合法零值，并保留快照依据 |
+| [质押比例、日期及状态](#field-company-facts-pledge-pct) | 同股快照 `PLEDGE_RATIO/TRADE_DATE` 及发行人全体股东汇总 | 百分数、快照日期，按同日股数和股本复核 | `CompanyFacts.pledge` 与覆盖状态分别交付。即便快照完整，缺记录仍待核，不能推为零 |
 | 解禁日期、比例、核验时间、覆盖终点及状态 | `FREE_DATE/TOTAL_RATIO`及原覆盖记录 | 日期、占总股本百分数；未来180日覆盖另核 | 原解禁事实→`CompanyFacts.unlock_schedule`及覆盖状态；空日程只有完整覆盖证明时才表示已核无解禁 |
 | 减持四项`start_date/end_date/planned_pct/completion_disclosed_at` | 同主体、同计划的计划、变更及完成公告 | 日期、占总股本的计划百分数、披露时点；多主体不混加 | 原减持事实列与`read_fields`；计划比例不替换为持股占比或实际减持，完成时间须有同案关闭依据 |
 | 股份两项`actual_pct/repurchase_purpose`及状态 | 同主体回购/增持正文、用途及进展依据 | 实际总股本百分数、用途枚举；用途只适用于回购 | 原利好事实列与`read_fields`；计划上限不填实际值。已实施但比例缺失仍适用且待核验；非注销用途保留事实，不因此取得奖励 |
@@ -1130,7 +1146,11 @@ history已有完整命令中的年度回写及连接关闭等待证据，不能�
 
 ### 8.1 核对范围、编码与读写所有权
 
-本章按各表链接的现行 DDL、编解码器和实际读写调用说明数据结构。路径以 `data_dir=data` 为例，年度分区只列一套结构。训练独立维护库中的到期／提醒关系由 [e 第3.7节](e_训练设计.md#37-训练到期和提醒表)定义，不再写入下载catalog；推荐冻结和研究关系由 c 第16.7节定义，本章不复制其它业务的表。
+[全库导航](b_系统设计.md#db-map) · [训练字段](e_训练设计.md#training-fields) · [荐股字段](c_评分设计.md#decision-fields)
+
+**从结果回查输入。** [训练样本](e_训练设计.md#db-samples)先对齐交易日、证券及[价格发布](#db-catalog)，再查[量](#field-daily-price-volume)、[额](#field-daily-price-revision-qfq-amount)和[收盘价](#field-daily-price-close)。[冻结席位](c_评分设计.md#db-freeze)沿[决策记录](c_评分设计.md#db-traces)查当时实际采用的[参考](#db-reference)、[行业](#db-industry)和[公司事实](#db-company-published)。[结算](c_评分设计.md#db-outcomes)另核成熟日价格。训练到期与提醒只在[训练维护库](e_训练设计.md#db-maintenance)读写。
+
+下表按 `data_dir=data` 给出文件，点击库名查结构。表数和列数按本章列出的建表语句展开，跨库同形表分别计，年度库取一个年份。每个共享结构只写一次，共 107 组表定义、661 列。按文件展开后，八类库共 130 张持久表、854 列，另有两张连接内临时表。文件凭据、原件、索引和 SQLite 自建对象不计入。
 
 表内按字段类型分组，组内每个名字都是实际列；没有省略为“其它字段”。`?` 表示可空，其余为显式 NOT NULL 或主键隐含非空；普通 rowid 表的 INTEGER PRIMARY KEY 是自动分配的 rowid，不能把 PRAGMA 的 notnull 显示值当成可持久化 NULL。`WR` 表示 WITHOUT ROWID，PK／UQ 分别为主键／唯一约束，均有 SQLite 的相应键索引；“无另建索引”不表示没有这些键索引。除明确列出的 DEFAULT 外没有列默认值。CHECK／FK 的完整表达式以所链接 DDL 为准，下表保留影响解释的范围、关系与编码。
 
@@ -1141,19 +1161,23 @@ history已有完整命令中的年度回写及连接关闭等待证据，不能�
 | code、比例、金额 | code 是六位证券代码；除另注外比例为百分点，具有CNY合同的金额为元，eps／bps按元／股消费。财务利润原值的来源单位不因本章记法被重新核验，见5.4。缺值表示未知或尚未取得，不是0；状态列另说明完整性。价格量额和标志见8.4，供应商原字段与业务用途见第2–5章 |
 | TEXT payload／members_json／causes／diagnostic | 持久化或诊断边界的规范载荷；不是内部对象另建一套 JSON 状态。摘要、证券／日期／来源身份及解码失败按各 owner 的现行合同拒绝，不能因 SQL 有行就视为业务核验通过 |
 
-| 数据库 | 唯一写入 owner、主要读消费者与事务／发布边界 |
+| 文件 · 表数／列数 | 写入者、读取者与事务或发布边界 |
 | --- | --- |
-| `metadata/company_st.sqlite3` | `SQLiteReferenceIndex` 写证券、ST、日历和参考发布；`PrepareReference`、`HistoryControlIndex`、`PublishedReferences` 读固定 publication。一次参考事务切 current，保留原供应商检查日；见第2.3节 |
-| `metadata/company_st_check.json` | `HistoryStNameSource` 通过 `StCheckReport` 读写最近一轮检查统计及当日空历史摘要。仅在保存时使用同目录 `company_st_check.lock`。详见第 2.3 节 |
-| `metadata/industry.sqlite3` | `SQLiteIndustryQueryIndex`写当前查询、官方证据和原件；`CurrentIndustryPublication`准备当前分类，`CurrentIndustryCache.read_fresh_snapshot`只读验证最新有效发布，D25在本次训练中固定当前映射。V1用于准入和诊断，V2/V3/V5用于行业暴露与分组拟合。Tomorrow训练直接读取已发布价格。`OfficialIndustryHistory`及`PrepareHistoricalIndustries`保留显式历史证据审计，正常history不调用；见第2.5节 |
-| `history/catalog.sqlite3` | `HistoryControlIndex` 安装下载所需完整 schema，默认参考绑定为 `../metadata/company_st.sqlite3`。控制记录、下载任务、价格修复及推定停牌各 adapter 在调用方事务中写；`ReadPublishedHistoryUseCase`／快照 reader、训练和荐股预载读固定序号。下载断点与正式 published_snapshot 不是同一个完成标志 |
-| `history/prices_<year>.sqlite3` | `HistoryPricePartition`／`HistoryDirectPrices` 写价格修订和观察关系；同一历史端口供训练／荐股及显式审计读取。年库提交后才封存，catalog 固定可见序号；年／月逻辑分区不能当成多个物理库 |
-| `daily_window.sqlite3` | 短窗诊断用 `SQLiteQfqWindowCache` 单 writer 写共享 raw/qfq 价格及两个档位视图，修复 adapter 复用其事务。配对窗口、日历、成员和发布绑定同事务提交，再生成文件凭据 |
-| `company/company_published.sqlite3` | `SQLiteCompanyFactsIndex`及字段发布器同事务写正式事实、字段结论和证据凭据。荐股、排除名单和公司预载经正式reader读取。文件封存与恢复见第5.13–5.15、6.1节。 |
-| `company/company_sources.sqlite3` | 目录和文档材料、财务规范观测、比例／年度营收观测及待发布状态共用来源库。来源状态经精确正式回执确认。 |
-| `company/company_sync.sqlite3` | `SQLiteCompanySyncRoundJournal`记录固定轮次、请求预约、消耗、未确认尝试和步骤回执，普通续传先核对原账本。此库独立保存，重下资料时须保留。 |
+| [`metadata/company_st.sqlite3`](#db-reference) · 9／36 | `SQLiteReferenceIndex` 写证券、ST、日历和参考发布；`PrepareReference`、`HistoryControlIndex`、`PublishedReferences` 读固定 publication。一次参考事务切 current，保留原供应商检查日；见第2.3节 |
+| `metadata/company_st_check.json`（统计文件，另列） | `HistoryStNameSource` 通过 `StCheckReport` 读写最近一轮检查统计及当日空历史摘要。仅在保存时使用同目录 `company_st_check.lock`。详见第 2.3 节 |
+| [`metadata/industry.sqlite3`](#db-industry) · 3／19 | `SQLiteIndustryQueryIndex`写当前查询、官方证据和原件；`CurrentIndustryPublication`准备当前分类，`CurrentIndustryCache.read_fresh_snapshot`只读验证最新有效发布，D25在本次训练中固定当前映射。D25 四档先核行业，V1/V3 全市场拟合，V2/V5 分行业拟合。Tomorrow训练直接读取已发布价格。`OfficialIndustryHistory`及`PrepareHistoricalIndustries`保留显式历史证据审计，正常history不调用；见第2.5节 |
+| [`history/catalog.sqlite3`](#db-catalog) · 20／89 | `HistoryControlIndex` 安装下载所需完整 schema，默认参考绑定为 `../metadata/company_st.sqlite3`。控制记录、下载任务、价格修复及推定停牌各 adapter 在调用方事务中写；`ReadPublishedHistoryUseCase`／快照 reader、训练和荐股预载读固定序号。下载断点与正式 published_snapshot 不是同一个完成标志 |
+| [`history/prices_<year>.sqlite3`](#db-prices) · 3／37 | `HistoryPricePartition`／`HistoryDirectPrices` 写价格修订和观察关系；同一历史端口供训练／荐股及显式审计读取。年库提交后才封存，catalog 固定可见序号；年／月逻辑分区不能当成多个物理库 |
+| [`daily_window.sqlite3`](#db-market) · 12／77 | 短窗诊断用 `SQLiteQfqWindowCache` 单 writer 写共享 raw/qfq 价格及两个档位视图，修复 adapter 复用其事务。配对窗口、日历、成员和发布绑定同事务提交，再生成文件凭据 |
+| [`company/company_published.sqlite3`](#db-company-published) · 20／169 | `SQLiteCompanyFactsIndex`及字段发布器同事务写正式事实、字段结论和证据凭据。荐股、排除名单和公司预载经正式reader读取。文件封存与恢复见第5.13–5.15、6.1节。 |
+| [`company/company_sources.sqlite3`](#db-company-sources) · 57／387 | `SQLiteCompanyMaterialIndex` 管目录与文档，`SQLiteCompanyNormalizedIndex` 管规范化工作表及待发布状态，`SQLiteCompanySyncInputs` 管比例与年度营收观测。来源状态经精确正式回执确认。 |
+| [`company/company_sync.sqlite3`](#db-company-sync) · 6／40 | `SQLiteCompanySyncRoundJournal`记录固定轮次、请求预约、消耗、未确认尝试和步骤回执，普通续传先核对原账本。此库独立保存，重下资料时须保留。 |
 
 ### 8.2 证券／ST／日历和行业参考
+
+<a id="db-reference"></a>
+
+**参考库给出某次发布的证券、ST 证据和市场交易日。** 从 `reference_current` 查当前发布，复核当日截止时点按 `reference_observation.completed_at` 取当时已完成的发布，再按 `reference_member` 取原证券和 ST 证据。证券的 `name/board` 决定名称和板别，`listed_date/delisted_date` 限定在市区间，`source_version` 标识来源版本。证据的 `checked_date` 与发布完成时刻各有用途。历史 ST 为 `unknown` 时通过静态 ST 门并保留未核实标记。当前明确 ST、已有曾 ST 或退市证据仍排除。[资格判断](#23-当前不可变参考对象与资格消费者) · [训练日历与标签](e_训练设计.md#training-labels)
 
 证券参考定义见 [reference_schema.py](../src/trader/download/infra/reference_schema.py)，读写与 codec 见 [reference_index.py](../src/trader/download/infra/reference_index.py)。UQ列出额外唯一键，按完成时点查询的部分索引列在发布表一行。
 
@@ -1169,15 +1193,23 @@ history已有完整命令中的年度回写及连接关闭等待证据，不能�
 | reference_member（WR） | publication_id/code TEXT；security_id/st_id H | PK(publication_id,code)；publication FK→reference_publication，(code,security_id)／(code,st_id)分别FK→security／security_st_evidence；保留发布成员的精确身份 |
 | reference_current | singleton INTEGER；publication_id TEXT | PK(singleton=1)，publication FK→reference_publication；一次事务更换当前发布 |
 
+<a id="db-industry"></a>
+
+**行业库区分当前分类与历史时点证据。** `current_industry_query` 的 `as_of_date` 定位查询日，`checked_date` 保留原检查日，`source` 标识来源，`members_json` 保存证券与行业的映射。历史审计另核证据的有效期、披露与接收时间。原件按请求键、请求窗口、收件时点与内容摘要追溯，`receipt_hash` 核收件凭据。[训练行业选择](e_训练设计.md#training-industry) · [模型分组](e_训练设计.md#training-profiles) · [荐股行业用途](c_评分设计.md#decision-industry)
+
 行业定义见 [industry_query_index.py](../src/trader/download/infra/industry_query_index.py) 的 `_SCHEMA`，载荷由 [industry_evidence_codec.py](../src/trader/download/infra/industry_evidence_codec.py)解码；表均 WR。存储校验按来源键限制单份内容：巨潮查询、中上协目录首页及公告为2 MiB，中上协目录分页为8 MiB，PDF及其解析缓存为32 MiB。常规原件写入每批合计至多2 MiB。单份中上协材料按上述对应类别的上限单独保存。
 
 | 表 | 全部列及类型 | 主键／索引与消费 |
 | --- | --- | --- |
 | current_industry_query | as_of_date/source/checked_date/members_json TEXT；content_hash H | PK(as_of_date)，无另建索引；ISO观察日、原核对日、规范成员和摘要，供当前行业发布／复用 |
 | official_industry_evidence | evidence_id/code/disclosed_at/effective_from/effective_to/received_at/payload TEXT | PK(evidence_id)；索引 official_industry_interval(code,effective_from,effective_to)。披露、有效区间和真实收到时间不可互换；公开证据装载／历史行业准备读取 |
-| industry_source_document | request_key/requested_start/requested_end/received_at TEXT；payload BLOB；content_hash/receipt_hash H | PK(request_key,received_at,content_hash)，无另建索引；完整供应商原件及请求／收到凭据，官方来源核验和历史准备读取；不能把缓存命中当历史时点已准入 |
+| industry_source_document | request_key/requested_start/requested_end/received_at TEXT；payload BLOB；content_hash/receipt_hash H | PK(request_key,received_at,content_hash)，无另建索引；供应商原件或解析缓存及请求／收到凭据，官方来源核验和历史准备读取；不能把缓存命中当历史时点已准入 |
 
 ### 8.3 完整历史 catalog
+
+<a id="db-catalog"></a>
+
+**查某次发布可读的范围。** 先按 `published_snapshot.sync_sequence` 和 `snapshot_hash` 同时核对正式身份。经 `history_snapshot` 找到数据与标签各自的截止日、来源、日历和合格证券总体，再按年月查 `snapshot_partition` 的年库路径和可见序号。发布前的任务、缺口及替换行只供下载恢复。[控制库读写](../src/trader/download/infra/history_control_index.py) · [参考绑定](../src/trader/download/infra/history_reference_index.py) · [年库价格](#db-prices)
 
 主定义及codec见 [history_control_rows.py](../src/trader/download/infra/history_control_rows.py)、[history_download_index.py](../src/trader/download/infra/history_download_index.py)、[history_inferred_review.py](../src/trader/download/infra/history_inferred_review.py)。表中未另注索引的只有主键／唯一键索引。正式源、日历、总体和快照身份不可通过下载任务的重试状态改写。
 
@@ -1186,15 +1218,15 @@ history已有完整命令中的年度回写及连接关闭等待证据，不能�
 | schema_contract | singleton INTEGER；reference_file TEXT? | PK(singleton=1)；保存实际参考库相对位置，初始化／打开校验 |
 | reference_binding（WR） | reference_hash H；publication_id TEXT | PK(reference_hash)；`HistoryReferenceIndex`绑定外部参考发布，控制记录reader核对；不是另存参考全量JSON |
 | history_industry（WR） | reference_hash H；code/industry/classification TEXT；start_date D；end_date D? | PK(reference_hash,code,start_date)，reference FK→reference_binding；结束为空或大于开始，保存随历史参考绑定的行业区间，按原发布身份回查。当前D25训练的行业来源见第2.5节 |
-| source_version（WR） | id H；source/dataset/supplier_contract TEXT；observed_at T | PK(id)；`WriteControlRecord`只追加一致来源，快照reader恢复源身份 |
+| source_version（WR） | id H；source/dataset/supplier_contract TEXT；observed_at T | PK(id)；id 取来源身份摘要，source、dataset、supplier_contract 和 observed_at 依次绑定供应商、数据集、协议与观测时间。`WriteControlRecord` 只追加一致来源，`ReadControlRecord` 按原身份读回 |
 | calendar_binding（WR） | id/source_hash H；start_date/end_date D；session_count INTEGER；publication_id TEXT | PK(id)，source FK→source_version；session_count>0，按发布参考重建并核日历内容 |
 | universe_version（WR） | id/source_hash H；security_count INTEGER；publication_id TEXT | PK(id)，source FK→source_version；security_count>0，按发布成员核合格总体 |
-| sync_checkpoint（WR） | id/sync_id/state TEXT；content_hash H；ordinal/completed_units/total_units INTEGER；observed_at T；failure_code TEXT? | PK(id)，UQ(sync_id,ordinal)；ordinal>0，0≤completed≤total；state=pending/running/completed/failed/cancelled，记录同步控制状态 |
+| sync_checkpoint（WR） | id/sync_id/state TEXT；content_hash H；ordinal/completed_units/total_units INTEGER；observed_at T；failure_code TEXT? | PK(id)，UQ(sync_id,ordinal)；ordinal>0，0≤completed≤total；state=pending/running/completed/failed/cancelled，按 sync_id 和 ordinal 回查每次观测时的完成量、总量和可选失败码，content_hash 校验检查点内容 |
 | history_snapshot | id INTEGER；content_hash/calendar_hash/universe_hash/source_hash H；data_cutoff_date/label_cutoff_date D | PK(id>0)，UQ(content_hash)，三个hash分别FK→calendar_binding／universe_version／source_version；标签截止≤数据截止，固定正式历史身份 |
 | snapshot_partition（WR） | snapshot_id/calendar_year/calendar_month/row_count/sync_sequence INTEGER；relative_path TEXT；logical_hash H | PK(snapshot_id,calendar_year,calendar_month)，snapshot FK→history_snapshot；月1–12、行数≥0、序号>0。月逻辑摘要和年库相对路径供固定版本读取／审计 |
 | published_snapshot | singleton/sync_sequence INTEGER；snapshot_hash H | PK(singleton=1)，序号FK→history_snapshot(id)，hash FK→history_snapshot(content_hash)；正式当前指针 |
 | download_batch | singleton/sync_sequence INTEGER；source_hash/calendar_hash/universe_hash H；cutoff_date D | PK(singleton=1)；当前恢复批次，与正式发布序号分别核验 |
-| download_tasks（WR） | code TEXT；tencent_done INTEGER DEFAULT 0；attempts INTEGER DEFAULT 0；failure TEXT? | PK(code)；done∈{0,1}、attempts∈0–3；逐股任务与有界尝试，HistoryDownloadIndex调度／完成读取 |
+| download_tasks（WR） | code TEXT；tencent_done INTEGER DEFAULT 0；attempts INTEGER DEFAULT 0；failure TEXT? | PK(code)；done∈{0,1}、attempts∈0–3；HistoryDownloadIndex 按股记录腾讯阶段是否结束、尝试次数和失败原因，供续传调度 |
 | download_task_dates（WR） | code TEXT；trade_date D | PK(code,trade_date)，code FK→download_tasks且级联删除；本批待下载日期 |
 | download_gaps（WR） | code TEXT；trade_date D | PK(code,trade_date)；缺口库存，恢复及缺口报告读取 |
 | download_qfq_unusable（WR） | code TEXT；trade_date/cutoff_date D | PK(code,trade_date)；qfq不可用及当时核对截止，避免每次重试全部同缺口 |
@@ -1206,25 +1238,46 @@ catalog 还包含第8.5节共同定义的 price_tencent_check、price_repair_att
 
 ### 8.4 年度价格表及共享价格列
 
+<a id="db-prices"></a>
+
+![历史发布如何定位某日某股的可见价格修订](diagrams/history-relations.svg)
+
+**同一交易日有多次修订时读哪条？** 由[目录库](#db-catalog)取得分区序号上限。同股同日取 `daily_price_observation.sync_sequence` 不超过上限的最后一行，再按交易日、代码和 `revision_id` 联回修订。不能直接选最大修订号或用首次出现序号代替观察序号。修订的 `board` 保留当时板别，`content_hash` 校验该行内容。
+
 定义见 [history_prices.py](../src/trader/download/infra/history_prices.py)、[price_columns.py](../src/trader/download/infra/price_columns.py)。同一套结构用于每个 `prices_<year>.sqlite3`，不按年份重复字段表。
 
 | 表 | 全部列及类型 | 主键／关系与消费 |
 | --- | --- | --- |
 | schema_contract | singleton/calendar_year INTEGER | PK(singleton=1)；保存实际日历年，年库打开时核对 |
-| daily_price_revision（WR） | trade_date D；code/revision_id/board TEXT；first_seen_sequence INTEGER；下表全部价格列；content_hash H | PK(trade_date,code,revision_id)，first_seen_sequence>0；下载写规范修订，history端口按固定发布读取raw/qfq，训练窄SQL读取raw_volume／qfq_amount，单位追链见第3章及e第3.1节 |
+| daily_price_revision（WR） | trade_date D；code/revision_id/board TEXT；first_seen_sequence INTEGER；下表全部价格列；content_hash H | PK(trade_date,code,revision_id)，first_seen_sequence>0；下载写规范修订，history端口按固定发布读取raw/qfq，训练窄 SQL 同取 raw_volume、raw_amount、qfq_amount，单位追链见第3章及e第3.1节 |
 | daily_price_observation（WR） | trade_date D；code/revision_id TEXT；sync_sequence INTEGER | PK(trade_date,code,sync_sequence)，序号>0；(trade_date,code,revision_id) FK→daily_price_revision；记录每次发布看到哪个修订，不把迟到修订回填到旧序号 |
 
 年库另建五个索引：history_price_code_date_idx(code,trade_date,first_seen_sequence DESC,revision_id)、history_price_date_board_code_idx(trade_date,board,code,first_seen_sequence DESC,revision_id)、history_price_observation_code_date_idx(code,trade_date,sync_sequence DESC,revision_id)、history_price_sequence_idx(sync_sequence)，以及仅覆盖 status 为 unknown_missing／qfq_missing／unadjusted_missing 的 history_price_price_gap_idx(code,trade_date,revision_id)。前四者供按证券／日期／发布序号扫描，部分索引供缺口检查；没有用年度重复建字典。
 
-下表逐项展开 PRICE_COLUMNS。raw与qfq是两个原始来源分支，不能用价格比替量额复权。年库的 REAL 列额外 CHECK(typeof为real或null)，market共享窗口沿同一列序但无该SQL typeof CHECK；写入／解码仍核规范单元和有限数值。SQL可空性不代表领域允许任意残缺组合。
+<a id="field-daily-price-close"></a>
+
+**该用哪个收盘价？** `raw_close` 是未复权收盘价，用于核实际报价和交易约束。`qfq_close` 是同一证券、日期和来源窗口下的前复权收盘价，用于计算可比涨跌。先核分支状态、交易日、停牌及重建锚日，再按[训练标签](e_训练设计.md#training-labels)、[荐股价格](c_评分设计.md#decision-prices)和[结算](c_评分设计.md#db-outcomes)各自的证据要求判断。不能用调整后的价格代替实际成交价。
+
+<a id="field-daily-price-volume"></a>
+
+**成交量取哪一侧？** [腾讯解析](../src/trader/download/infra/tencent_daily.py)把日线第 6 项（下标 5）从手乘 100 换成股。两侧各存来源成交量。训练特征和[荐股日线投影](../src/trader/recommendation/infra/market_data/published_history_bars.py)读取 `raw_volume`，即使取前复权价格也不改用 `qfq_volume`。缺失不能填成零成交。
+
+<a id="field-daily-price-revision-qfq-amount"></a>
+
+**从供应商查到模型中的成交额。** 腾讯日线第 9 项（下标 8）由万元乘 10,000 换成元。[同源配对](#31-请求配对和来源)后，[价格编码](../src/trader/download/infra/price_columns.py)分别写入 `raw_amount`、`qfq_amount`。年库训练查询同时投影两列，D25 金额因子、均额及两策略 V5 历史序列取后者。荐股日线取所选分支的成交额，当轮实时报价另取。缺失不能在读取时用另一侧补值。[训练用额](e_训练设计.md#training-amount) · [荐股用额](c_评分设计.md#decision-amount) · [样本落库](e_训练设计.md#db-samples)
+
+[BaoStock 解析](../src/trader/download/infra/baostock_gateway.py)按 `open/high/low/close/volume/amount` 读取每日两侧数值，原价侧另取 `preclose/pctChg/turn`。仅在[允许重建](#31-请求配对和来源)的场景，写入端按锚点缩放四价，沿用原始成交量和成交额，同时登记 `qfq_reconstruction_anchor`。因此两侧量额相同也不能证明取得了真实复权报价。
+
+下表逐项展开 PRICE_COLUMNS。raw 与 qfq 分别存未复权和前复权分支，不能用价格比替量额复权。年库的 REAL 列额外 CHECK(typeof为real或null)，market共享窗口沿同一列序但无该SQL typeof CHECK；写入／解码仍核规范单元和有限数值。SQL可空性不代表领域允许任意残缺组合。
 
 | 列 | SQL类型／单位与空值 | codec及消费者 |
 | --- | --- | --- |
 | status | TEXT?，单元状态 | PublishedHistoryCell／PriceCellFromColumns核实际状态；缺失、停牌与配对分别解释 |
 | raw_present、qfq_present | INTEGER?，0／1 | 对应分支不存在时为0，其余该分支十列为空；存在分支为1，由价格codec核对 |
-| raw_open、raw_high、raw_low、raw_close；qfq_open、qfq_high、qfq_low、qfq_close | REAL?，元／股 | OHLC；缺失不补0，特征、训练、标签和历史展示分别消费 |
+| raw_open、raw_high、raw_low、raw_close | REAL?，元／股 | 交易日未复权开盘、最高、最低、收盘。核实际价格区间及 Tomorrow 信号日特征 |
+| qfq_open、qfq_high、qfq_low、qfq_close | REAL?，元／股 | 同窗前复权开盘、最高、最低、收盘。供序列特征和可比价格核对 |
 | raw_volume、qfq_volume | REAL?，股 | 来源分支成交量；训练只选raw_volume，不能用qfq_volume替代 |
-| raw_amount、qfq_amount | REAL?，元 | 来源分支成交额；训练选qfq_amount，不据列名假设两分支相等 |
+| raw_amount、qfq_amount | REAL?，元 | raw 留原价分支成交额，qfq 留前复权分支成交额。两者均在训练读取投影内，模型使用范围见上文 |
 | raw_preclose、qfq_preclose | REAL?，元／股 | 来源前收；qfq来源未给时仍为空，不自行反推 |
 | raw_change_pct、qfq_change_pct；raw_turnover_pct、qfq_turnover_pct | REAL?，百分点 | 来源涨跌幅／换手率，未披露保持缺失 |
 | raw_trading_status、qfq_trading_status | TEXT? | trading／suspended；来源分支不存在时为空 |
@@ -1236,6 +1289,10 @@ Tencent与BaoStock的来源涨幅／换手率统一保留百分点，例如2%记
 Tencent原始日线响应若含同证券、同目标日15:00之后的qt报价，仅对有成交的一字行情核对四价、成交股数、有限正昨收和涨幅自洽后采用来源真实昨收／涨幅，不增加请求，也不从历史收盘推算。qfq辅助字段及没有同日证据的历史日期继续为空。market增量锚点与history整窗换基仅在旧源已明确为Tencent、同日raw价量额完全一致且新来源缺项时保留旧真实辅助事实；新已知值优先，不跨BaoStock或未知来源继承。history仅在完整Tencent窗口实际写入、已有明确Tencent来源的续写或完整Tencent替换时随确认事务登记原有`price_source`，不补签旧combined来源，失败同事务回滚。
 
 ### 8.5 market窗口及共用修复／失败表
+
+<a id="db-market"></a>
+
+**短窗仅供独立诊断。** 从档位发布取目标成员和日历，按 `window_binding` 的起止日、来源和内容摘要核对 `daily_price`。同股跨档共用价格。正式[训练](e_训练设计.md#training-fields)和[荐股](c_评分设计.md#decision-prices)取[年度历史](#db-prices)。
 
 定义见 [qfq_sqlite.py](../src/trader/download/infra/qfq_sqlite.py)，持久化价格列完全复用8.4；下列窗口表无额外二级索引。profile只指当前窗口档位v2／v3，不是格式版本。
 
@@ -1257,13 +1314,27 @@ Tencent原始日线响应若含同证券、同目标日15:00之后的qt报价，
 | --- | --- | --- |
 | price_tencent_check（WR） | code TEXT；trade_date D | PK(code)；最近腾讯来源核对日，TencentRecheckDue／RecordTencentCheck按市场日历处理20日复查，不刷新为任意读取日 |
 | price_repair_attempt（WR） | code/batch_id/state/reason TEXT；trade_date D；resolved_source TEXT? | PK(code,trade_date)；state=requested/failed/resolved，只有resolved须有tencent／baostock来源。PriceRepairAttempts在请求前预约，旧requested／failed仅在不同补缺批次重约，同批次和resolved不重开，在正式采用事务中解决 |
-| download_failure | id/attempt/maximum_attempts INTEGER；run_id/occurred_at/stage/code/supplier/reason/causes/diagnostic/endpoint TEXT；elapsed_seconds/timeout_seconds REAL?；window_start/window_end TEXT? | PK(id)，无另建索引；时间为ISO、时长为秒。DownloadFailureDiagnostics安全分类、WriteDownloadFailure按retention_limit保留，ReadDownloadFailures按query_limit有界读取；取消不记为供应商失败，字段非成功进度 |
+| download_failure | id/attempt/maximum_attempts INTEGER；run_id/occurred_at/stage/code/supplier/reason/causes/diagnostic/endpoint TEXT；elapsed_seconds/timeout_seconds REAL?；window_start/window_end TEXT? | PK(id)，无另建索引；run_id 关联运行，按发生时刻、阶段、证券、来源、端点和日期窗口查失败。attempt/maximum_attempts 为尝试序号及上限，reason/causes/diagnostic 记录分类、因果链与诊断。时间为 ISO、耗时和超时为秒。DownloadFailureDiagnostics安全分类、WriteDownloadFailure按retention_limit保留，ReadDownloadFailures按query_limit有界读取；取消不记为供应商失败，字段非成功进度 |
 
 ### 8.6 company正式事实、字段结论与凭据
 
-全部表定义见 [company_facts_schema.py](../src/trader/download/infra/company_facts_schema.py)，列序及数值／日期／枚举codec见 [company_fact_rows.py](../src/trader/download/infra/company_fact_rows.py)、[company_facts_protocol.py](../src/trader/download/infra/company_facts_protocol.py)，字段结论见 [company_field_result_rows.py](../src/trader/download/infra/company_field_result_rows.py)。正式库只有一个独立命名的二级索引 company_review_identity；其它索引来自下表PK／UQ。所有表除rowid主键自动分配外没有列DEFAULT。
+<a id="db-company-published"></a>
 
-`WriteCompanyFactRows`写公司事实、事件、证据、解禁和待核项，`WriteCompanyFieldResults`写字段结论及定位证据；`SQLiteCompanyFactsIndex`在同一正式事务中管理 publication 和 input_receipt。`ReadCompanyFactRows`、`ReadCompanyFieldResults`、正式凭据检查及 `SQLiteCompanyEvidenceReader`按固定发布读回，荐股消费的是这些类型结果，不是采集库。
+![公司主表怎样关联财报、解禁、事件、字段证据和发布凭据](diagrams/company-facts.svg)
+
+**确认一条事实来自哪次发布。** 在同一读事务核对 `company_publication`，以 `code` 查[主表 24 列](#54-company_facts-24列业务说明)及各子表。按事件键找字段结论，按证据顺序核原件和精确回执。采集库同名工作表不能替代正式发布。[来源和轮次](#db-company-sources) · [荐股如何读取](c_评分设计.md#decision-fields)
+
+表定义由[公告链接](../src/trader/download/infra/company_document_link_rows.py)、[评分观测](../src/trader/download/infra/company_financial_observations.py)及主定义组合，见 [company_facts_schema.py](../src/trader/download/infra/company_facts_schema.py)，列序及数值／日期／枚举codec见 [company_fact_rows.py](../src/trader/download/infra/company_fact_rows.py)、[company_facts_protocol.py](../src/trader/download/infra/company_facts_protocol.py)，字段结论见 [company_field_result_rows.py](../src/trader/download/infra/company_field_result_rows.py)。正式库只有一个独立命名的二级索引 company_review_identity；其它索引来自下表PK／UQ。所有表除rowid主键自动分配外没有列DEFAULT。
+
+`WriteCompanyFactRows`写公司事实、事件、证据、解禁和待核项，`WriteCompanyFieldResults`写字段结论及定位证据；[SQLiteCompanyFactsIndex](../src/trader/download/infra/company_facts_index.py)在同一正式事务中管理 publication 和 input_receipt。`ReadCompanyFactRows`、`ReadCompanyFieldResults`、正式凭据检查及 [SQLiteCompanyEvidenceReader](../src/trader/download/infra/company_facts_reader.py)按固定发布读回，荐股消费的是这些类型结果，不是采集库。
+
+| 要查的值 | 来源、识别方法与用途 |
+| --- | --- |
+| 财报期次 | [同报告八项](#field-company-finance)的列名与单位也用于最新财报与评分观测。观测的 `security_identity` 核供应商身份，`currency` 核币种，`notice_at/updated_at/observed_at` 分别是来源披露、更新及本地观察时点。按 `record_hash` 区分同报告期不同内容。 |
+| 质押和解禁 | [质押](#field-company-facts-pledge-pct)核主表数值、日期与状态。[解禁](#field-company-unlock)再按证券联到逐日比例。两项分别核来源，不能用年度公告覆盖代替。 |
+| [事件](#field-company-events)及其测量 | `id` 是库内关联键，`event_key` 对应同股事件，`case_number` 辅助核同案。由原文确定主体和类型。首次、末次披露与生效、解除、到期或取消各自记录。减持、增持、回购和合同的分子分母见[逐字段来源](#592-字段来源单位与正式入口矩阵)。`binding_confirmed` 表示已确认合同约束力，`ineligible_reason` 解释为何暂不适用。 |
+| 证据与结论 | `company_evidence_ref.id` 为内部编号，不能直接与 `company_document_link.evidence_id` 文本比较。原件按来源和来源键定位，核 `record_hash`（记录）与 `body_hash`（正文）。字段证据按 `position` 读出原文起止行、引文、单位、主体及 `rule_id`。状态与原因查[逐字段结论](#514-逐字段正式结论与发布复查)。 |
+| 发布与恢复 | 回执的 `outcome/policy_id` 说明原输入如何处理及依据的策略。发布的 `extraction_hash` 校验提取逻辑，`content_hash` 校验内容，`published_at` 记录本地发布时刻。恢复按 `scope/generation` 匹配[采集意图](#db-company-sources)。 |
 
 | 表 | 全部列及类型 | 主键／关系、约束及具体用途 |
 | --- | --- | --- |
@@ -1283,7 +1354,7 @@ Tencent原始日线响应若含同证券、同目标日15:00之后的qt报价，
 | company_latest_financial（WR） | code TEXT；report_date D；disclosed_at T；eps/bps/revenue_growth_pct/profit_growth_pct/core_profit_growth_pct/roe_pct/parent_profit/core_profit REAL? | PK／FK(code)→company_facts且级联；保留真实最新报告快照，禁止用未准入来源观察覆盖 |
 | company_field_proof_rule | singleton INTEGER；rules_hash H | PK(singleton=1)；实际当前出证源码摘要，只有全范围当前规则重证后推进；普通写入撤签而非继承旧证明，正式字段reader拒绝缺／旧摘要 |
 | company_document_link（WR） | code/source/evidence_id/record_hash/title/url TEXT；published_at T；body_checked INTEGER | PK(code,source,evidence_id)，code FK→company_facts且级联，body_checked为0/1；与精确凭证和正式证据关联核对，同正式事务保存、纳入发布摘要，HTTP仅用按同head预载的快照 |
-| company_financial_observation（WR） | code/report_date/disclosed_at/security_identity/notice_at/observed_at/currency/record_hash TEXT；updated_at TEXT?；八财务值REAL? | PK(code,report_date,record_hash)。同证券、同报告期的不同内容可并存。普通同步在闭合批次将获准评分的观测连同专用凭据发布。D25读取时按精确摘要核对回执，取截止时点可见的最近报告期；该期有多个不同的可见摘要时，该股本次缺此评分观测。正式财务事实另按其证据准入。 |
+| company_financial_observation（WR） | code/report_date/disclosed_at/security_identity/notice_at/observed_at/currency/record_hash TEXT；updated_at TEXT?；eps/bps/revenue_growth_pct/profit_growth_pct/core_profit_growth_pct/roe_pct/parent_profit/core_profit REAL? | PK(code,report_date,record_hash)。同证券、同报告期的不同内容可并存。普通同步在闭合批次将获准评分的观测连同专用凭据发布。D25读取时按精确摘要核对回执，取截止时点可见的最近报告期；该期有多个不同的可见摘要时，该股本次缺此评分观测。正式财务事实另按其证据准入。 |
 | company_normalization_commit（WR） | scope TEXT；generation/content_hash/extraction_hash H；published_at T | PK(scope)；正式提交与精确规范输入意图绑定，崩溃恢复须比较实际类型化内容，不能无条件重封坏内容 |
 | company_field_result（WR） | code/event_key/field/state/reason TEXT；applicable INTEGER | PK(code,event_key,field)，code FK→company_facts且级联；applicable为0/1，state=not_applicable等价于applicable=0；reason有界。12类字段及状态业务含义只在5.14定义，由字段发布器／正式reader共用 |
 | company_field_evidence（WR） | code/event_key/field/source/source_key/record_hash/rule_id/quote/unit TEXT；position/start_line/end_line/subject_type INTEGER；body_hash H；published_at T | PK(code,event_key,field,position)，前三列FK→company_field_result且级联；position≥0，行号≥1且有序，quote为1–1000字符，unit=percent/cny/date/time/text，subject1–4，body_hash32字节。绑定当前原文行段及规则；不是仅凭hash签字段正确 |
@@ -1292,7 +1363,19 @@ company整数协议由 `company_facts_protocol.py`唯一维护，不是自定义
 
 ### 8.7 company采集账本与工作关系
 
-`SQLiteCompanyMaterialIndex.initialize` 按 `COMPANY_SOURCE_SCHEMA` 安装并核对完整来源库。该结构包含材料表、正式类型工作表与第8.8节的来源及发布恢复表。下表列材料表，日期／时间为ISO TEXT，标有DEFAULT的列使用对应默认值。[来源库结构](../src/trader/download/infra/company_source_schema.py) · [材料表定义](../src/trader/download/infra/company_evidence_sql.py)
+<a id="db-company-sources"></a>
+
+![公司来源、正式发布和同步账本怎样依靠输入摘要与回执恢复](diagrams/company-stores.svg)
+
+**一页接纳后为何还不能用于荐股？** 来源库保存 25 张材料表、1 张[失败表](#85-market窗口及共用修复失败表)、11 张来源与恢复表，另展开[正式库的 20 张同形表](#db-company-published)供规范化工作使用。后者仅复用字段、键及约束，不能据此推断每张表均已填充或结果已正式采用。跨库通过发布身份、意图和回执核对，独立[同步账本](#db-company-sync)只记录计划、步骤与请求。
+
+`SQLiteCompanyMaterialIndex.initialize` 按 `COMPANY_SOURCE_SCHEMA` 安装并核对完整来源库。该结构包含材料表、正式类型工作表与下列来源及发布恢复表。下表列材料表，日期／时间为ISO TEXT，标有DEFAULT的列使用对应默认值。[来源库结构](../src/trader/download/infra/company_source_schema.py) · [材料表定义](../src/trader/download/infra/company_evidence_sql.py)
+
+[材料索引](../src/trader/download/infra/company_material_index.py)写目录、分区、正文进度、提取和重试，按原记录摘要恢复。[目录子查询](../src/trader/download/infra/company_disclosure_queries.py)读写查询游标和页成员，[派发与保留](../src/trader/download/infra/company_pipeline_queries.py)按股票和材料要求取任务，[公告窗口](../src/trader/download/infra/company_announcement_window.py)核对可见材料。
+
+- 目录的 `market/start_date/end_date` 固定市场和日期段。`scope` 在同一段内区分子查询，`plate/securities` 约束板块和证券。`next_page` 为下一请求页，`expected_rows/received_rows` 为来源总行数和已收行数，`is_complete` 表示分区或子查询是否闭合。`checked_at` 是实际核对时点，`failure/retry_at` 分别记失败与再试时点。
+- `disclosures.id` 是本地公告编号，`source/source_key` 标识来源原件，`record_hash` 区分目录内容。标题、网址、原披露时间来自目录。`body_hash/body_checked/body_retained` 分别表示正文摘要、是否核过及是否保留。下载文件另以 `path/size/payload_hash` 记录路径、字节数与内容摘要。
+- 提取的 `method/policy_id/quality/extracted_at` 说明文本或 OCR 方法、策略、质量及提取时间。重试按 `retry_policy_id/attempts/attempted_at` 记录策略、次数及上次尝试，OCR 另存失败诊断、策略和超时次数。
 
 | 表 | 全部列及类型 | 键／索引、实际写读与含义 |
 | --- | --- | --- |
@@ -1302,10 +1385,10 @@ company整数协议由 `company_facts_protocol.py`唯一维护，不是自定义
 | partition_rows（WR） | market/start_date/end_date/source_key/code TEXT | 五列联合PK；索引 partition_source_rows(source_key)；未完成分区的去重／页覆盖凭据，完成后的释放由原owner控制 |
 | coverage（WR） | market/start_date/end_date/checked_at TEXT | PK(market,start_date,end_date)；完整范围证明，公告准备与调度用 `CompanyCoverageComplete` 核对日期区间 |
 | company_population（WR） | code TEXT | PK(code)；当前合格总体，`ReplaceCompanyMaterialPopulation`更新，公告材料按本轮证券范围派发 |
-| document_supersessions（WR） | disclosure_id/replacement_id INTEGER；code/record_hash/replacement_hash/reason TEXT；extraction_hash H | PK(disclosure_id,code,record_hash)；同股材料替代及原规则身份，supersession owner和发布读取；没有SQL FK，不将ID对应关系误写为DDL约束 |
+| document_supersessions（WR） | disclosure_id/replacement_id INTEGER；code/record_hash/replacement_hash/reason TEXT；extraction_hash H | PK(disclosure_id,code,record_hash)；原件与替代件的 ID、记录摘要、原因及规则身份。company_financial_publication.py 核替代关系，未见直接插入路径；没有SQL FK，不将ID对应关系误写为DDL约束 |
 | document_link_candidates（WR） | source/source_key/record_hash/payload TEXT；extraction_hash H | PK(source,source_key,record_hash,extraction_hash)；关联候选codec及正式编译读取；有候选不等于同案已核实 |
 | document_tasks（WR） | source/source_key/record_hash/stage TEXT；path TEXT?；payload_hash H?；size INTEGER? | PK(source,source_key,record_hash)；下载／分析阶段及已验证文件信息，准备发布、取消／重启和文件清理读取 |
-| document_publications（WR） | disclosure_id INTEGER；code/record_hash TEXT；extraction_hash H；published_at TEXT | PK(disclosure_id,code)，disclosure FK→disclosures且级联，提取hash32字节；采集侧正式采用投影，必须与正式输入凭据匹配 |
+| document_publications（WR） | disclosure_id INTEGER；code/record_hash TEXT；extraction_hash H；published_at TEXT | PK(disclosure_id,code)，disclosure FK→disclosures且级联，提取hash32字节；定义了逐股公告记录、提取身份与时间。当前下载源码只查到建表，无独立读写路径。核正式采用须查 company_input_receipt |
 | document_retries | disclosure_id INTEGER；record_hash/retry_policy_id/failure/attempted_at/retry_at TEXT；attempts INTEGER；payload_hash H?；ocr_diagnostic TEXT?；ocr_policy_id TEXT DEFAULT ''；ocr_timeout_attempts INTEGER DEFAULT 0 | PK(disclosure_id)，FK→disclosures且级联；payload_hash为空或32字节。冷却／OCR失败策略及重试派发消费，不无限重开确定性失败 |
 | document_extractions | disclosure_id INTEGER；record_hash/method/policy_id/extracted_at TEXT；payload_hash H；quality REAL? | PK(disclosure_id)，FK→disclosures且级联。method=text/ocr、hash32字节、quality为空或0–100。正文复用及材料核验读取。目录更新按公告主键定位，仅清除与当前记录摘要不符的提取记录 |
 | disclosure_query_policy | singleton INTEGER；query_policy_id TEXT | PK(singleton=1)；目录查询选择身份，ActivateDisclosureQueryPolicy／恢复核对；不是数据库格式编号 |
@@ -1323,14 +1406,44 @@ company整数协议由 `company_facts_protocol.py`唯一维护，不是自定义
 | company_work_policy；同上 | singleton INTEGER PK且=1；work_policy_id TEXT非空 | 当前工作分类身份写，启动／分类重建读取；不是原公告版本 |
 | disclosure_query_contracts（WR）；同上 | market/start_date/end_date/scope/filter_identity TEXT；page_size INTEGER；PK(market,start_date,end_date,scope)；均非空 | CheckDisclosureQueryContract写／读；page_size固定30，filter_identity固定all_announcements，不能把过滤过的目录冒充完整范围 |
 | document_announcement_numbers（WR）；company_announcement_links.py | disclosure_id INTEGER；record_hash/number/rule_id TEXT；body_hash H；role INTEGER；PK(disclosure_id,role,number)；均非空，disclosure FK→disclosures且级联 | WriteCompanyAnnouncementNumbers写，LinkCompanyAnnouncementNumbers按来源／证券／时间读取；role0为自有编号、1为引用，body_hash32字节 |
-| company_field_repairs（WR）；company_field_recovery.py | disclosure_id INTEGER；code/record_hash/event_id/field/rule_id/state TEXT；前六列联合PK；均非空，disclosure FK→disclosures且级联 | 字段恢复、材料清理和财务输入用途判断读取该表，未完成的字段修复阻止提前释放材料。state=pending/attempted/complete |
+| company_field_repairs（WR）；company_field_recovery.py | disclosure_id INTEGER；code/record_hash/event_id/field/rule_id/state TEXT；前六列联合PK；均非空，disclosure FK→disclosures且级联 | 字段恢复、材料清理和财务输入用途判断读取该表，下载源码未见直接插入路径。未完成的字段修复阻止提前释放材料。state=pending/attempted/complete |
 | company_material_dependencies（WR）；同上 | disclosure_id INTEGER；code/record_hash/scope/reason_code TEXT；body_hash/extraction_hash H；七列联合PK；均非空，两hash32字节，disclosure FK→disclosures且级联；索引 company_material_dependency_codes(code,disclosure_id) | RegisterCompanyMaterialDependencies写；字段review及材料清理按精确原有效回执读取；无原文只报告缺口，不自动重下 |
 | document_contract_link_rules（WR）；company_contract_link_rules.py | source/source_key/code/record_hash/rule_id TEXT；body_hash/extraction_hash/payload_hash H；PK(source,source_key,code,record_hash,extraction_hash)；均非空，body/payload hash32字节 | WriteCompanyContractLinkRules写，ReadCompanyContractLinkRules核当前候选及局部主体／签署规则；不能绕过同案／主体守卫 |
-| `company_annual_income_observation` | scope/code/report_date/disclosed_at/updated_at/observed_at/currency/record_hash TEXT，revenue REAL，PK(scope,code,report_date,disclosed_at,updated_at) | `SQLiteCompanySyncInputs`在来源库保存逐期观察。达到年度、正式披露和币种条件后才用于补合同证据。 |
+| company_annual_income_observation（WR） | scope/code/report_date/disclosed_at/updated_at/observed_at/currency/record_hash TEXT，revenue REAL?，PK(scope,code,report_date,disclosed_at,updated_at) | `SQLiteCompanySyncInputs`在来源库保存逐期观察。revenue 取 OPERATE_INCOME（元），缺值保留未知。达到年度、正式披露和币种条件后才用于补合同证据。 |
 
 采集库还安装8.5的 download_failure。材料原件、压缩文字及OCR页是 `CompanyRawFiles`／`CompanyDocumentFiles` 管理的文件，不是遗漏在本表的SQLite列；容量、引用保护及清理前提见5.11–5.14。
 
+**来源观测怎样提交。** 下表的 `scope` 标识规范化或来源任务范围，财务分页可细分查询组。它与公告子查询范围、同步轮次号不能仅靠同名或同日关联。前五张表主要由[规范化索引](../src/trader/download/infra/company_normalized_index.py)读写，[财务序列](../src/trader/download/infra/company_financial_series.py)核对排序与成员，[财务观测](../src/trader/download/infra/company_financial_observations.py)读批次。后五张及上表的年度营收由[同步输入](../src/trader/download/infra/company_sync_inputs.py)管理，[比例发布](../src/trader/download/infra/company_ratio_publication.py)按范围查页和逐股依据。
+
+| 表 | 全部列及类型 | 键、来源与恢复用途 |
+| --- | --- | --- |
+| company_normalization_seed | singleton/complete INTEGER，source_content_hash/source_extraction_hash/field_rules_hash H，source_published_at T，baseline_digest TEXT | PK(singleton=1)。从原正式发布记录内容摘要、提取规则与发布时间。baseline_digest 核基线，field_rules_hash 核字段规则。complete 为 0 或 1，完成才允许复用。 |
+| company_round_page（WR） | scope/response_hash TEXT，page/pages/total/raw_count INTEGER | PK(scope,page)。财务响应的页码、总页、总行、本页原始行数及响应摘要，用于续传和总量核对。 |
+| company_round_member（WR） | scope/code/report_date TEXT，record_hash TEXT? | PK(scope,code,report_date)。`(code,report_date,record_hash)` FK→company_financial_observation。可定位但不合格的报告期可留空摘要，避免回退上一期掩盖缺口。 |
+| company_round_generation（WR） | scope TEXT，generation/normalized_hash H | PK(scope)。生成时绑定该次输入身份和规范化内容摘要，恢复时核实是否仍是同一批。 |
+| company_round_intent（WR） | scope TEXT，generation H，parent_content_hash/parent_extraction_hash/confirmed_content_hash H?，parent_published_at T? | PK(scope)。提交前固定输入与父发布的内容、规则及时间。确认后写正式内容摘要，缺确认时先核对正式提交记录。 |
+| company_recovered_input（WR） | scope/code/source/source_key/record_hash TEXT，body_hash H，prepared INTEGER DEFAULT 0 | 前六列联合 PK。按来源键、目录及正文摘要精确匹配恢复原件，body_hash 长 32 字节。prepared 区分是否已准备，不代表正式发布。 |
+| company_pledge_day（WR） | scope/day TEXT | PK(scope)。固定本轮质押快照日，续传时核对原日期。 |
+| company_source_page（WR） | scope/component/decoded_hash TEXT，page/pages/total/raw_count INTEGER，last_day/last_code TEXT? | PK(scope,component,page)。分质押和解禁核页码、总页、总行、本页原始行数与解码摘要。过滤前最后一行的日期和代码供下页验序，空页两者均空。 |
+| company_ratio_observation（WR） | scope/component/code/day TEXT，ratio REAL | PK(scope,component,code,day)。逐股保留质押快照日或解禁日的来源比例（百分点），需另核原件。 |
+| company_source_task（WR） | scope/family/task/input_hash TEXT，accepted INTEGER | PK(scope,family,task)。按任务族和任务键记录输入摘要及该族计数。比例查询存筛选后行数，财务排序可存页码，不能合计为请求数。 |
+
+<a id="db-company-sync"></a>
+
+**同步账本如何识别未确认请求？** [SQLiteCompanySyncRoundJournal](../src/trader/download/infra/company_sync_journal.py)定义并读写六张表，[进度投影](../src/trader/download/infra/company_journal_projection.py)按已提交的步骤和请求汇总。表间按轮次、任务族及步骤号关联，无 SQL 外键。物理请求在发出前提交预约，未观察到结果仍消耗限额。重下[来源资料](#db-company-sources)须保留账本，恢复边界见[三库与 WAL](#5151-三库职责与-wal-恢复边界)。
+
+| 表 | 全部列及类型 | 键、来源与恢复用途 |
+| --- | --- | --- |
+| company_sync_round（WR） | round_id/cutoff TEXT，max_source_calls/active INTEGER | PK(round_id)。固定轮次、带时区截止时刻和物理请求上限。0 表示离线，−1 表示未设上限。active 为 0/1，唯一部分索引 company_sync_one_active(active) 限 active=1 至多一轮。 |
+| company_sync_code（WR） | round_id/code TEXT | PK(round_id,code)。开轮固定证券总体，续传核对成员。 |
+| company_sync_plan（WR） | round_id/family/request_hash/gaps TEXT，position/refresh_on_input_change INTEGER | PK(round_id,family)。按计划位置记录各族请求摘要、资格缺口及输入变化时是否重算。 |
+| company_sync_local_plan（WR） | round_id/family/request_hash/gaps TEXT | PK(round_id,family,request_hash)。为允许重算的本地计划按摘要留存各次资格缺口，复核不重开来源预算。 |
+| company_sync_step（WR） | round_id/family/state_hash TEXT，step/source_required INTEGER，complete/deferred INTEGER DEFAULT 0，processed/can_continue/accepted/pending INTEGER?，changed_codes/gaps/failure TEXT? | PK(round_id,family,step)。步骤起点写状态摘要及是否需外部来源。complete 标记有无回执。回执记录范围是否处理完、能否继续、接纳数、待办数、变动证券、缺口、失败原因与是否延后。 |
+| company_sync_request | attempt INTEGER，round_id/family/request_hash/host/method TEXT，step INTEGER，observed INTEGER DEFAULT 0，status INTEGER?，failure TEXT DEFAULT '' | PK(attempt)。每次 HTTP 尝试另记。摘要绑定实际方法、网址与请求体，主机与方法另存。observed 标识是否已观察，status 为 HTTP 状态码，failure 为失败分类。收到响应还须核步骤回执。 |
+
 ### 8.8 当前结构核对与后续差集边界
+
+两张连接内临时表不进入发布结构。[年库批写](../src/trader/download/infra/history_prices.py)用 `requested_history_revisions`（WR）核查待写交易日 `trade_date D`、代码 `code TEXT`、同步序号 `sync_sequence INTEGER` 和修订 `revision_id TEXT`，四列联合主键。[原件清理](../src/trader/download/infra/company_pipeline_queries.py)用 `retained_evidence`（WR）登记须保留的来源 `source TEXT` 和原件键 `source_key TEXT`，两列联合主键。
 
 本章替代旧稿DB编号及历史字段改名对照作为当前查询入口；不把旧schema2／3计数或字段别名带入新合同。下载数据库不兼容时仅按第6章明确的下载资料范围拒绝并提示人工删除后重下，本次字典整理没有初始化、补表、补列、迁移或删除任何资料，不涉及模型、冻结记录和预算。
 

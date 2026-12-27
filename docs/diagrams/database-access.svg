@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="921" viewBox="0 0 1320 921" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+  <title id="title">谁能写库，谁只能读取已发布的结果？</title>
+  <desc id="desc">下载写入并发布。训练读取固定快照，发布独立模型。荐股启动预载，每轮采集到发布不查业务库。冻结、审计和成熟结算由独立路径写入，页面只读展示。</desc>
+  <style>text{font-family:"Noto Sans CJK SC","Microsoft YaHei","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}path{stroke-linecap:round;stroke-linejoin:round}</style>
+  <rect x="0" y="0" width="1320" height="921" rx="0" fill="#f4f7fb"/>
+  <rect x="0" y="0" width="1320" height="142" rx="0" fill="#102c46"/>
+  <rect x="50" y="34" width="7" height="21" rx="3" fill="#65d7bd"/>
+  <text x="70" y="53" font-size="21" font-weight="700" fill="#8ce3d3">数据字典    /    读写与发布</text>
+  <text x="48" y="110" font-size="39" font-weight="700" fill="#ffffff">谁能写库，谁只能读取已发布的结果？</text>
+  <text x="1266" y="52" font-size="21" font-weight="500" fill="#d5e5f1" text-anchor="end">职责边界    /    按发生时点</text>
+  <rect x="1019" y="94" width="19" height="7" rx="3.5" fill="#466582"/>
+  <rect x="1044" y="94" width="19" height="7" rx="3.5" fill="#6ee2c4"/>
+  <rect x="1069" y="94" width="19" height="7" rx="3.5" fill="#466582"/>
+  <rect x="1094" y="94" width="19" height="7" rx="3.5" fill="#466582"/>
+  <rect x="1119" y="94" width="19" height="7" rx="3.5" fill="#466582"/>
+  <rect x="1144" y="94" width="19" height="7" rx="3.5" fill="#466582"/>
+  <rect x="1169" y="94" width="19" height="7" rx="3.5" fill="#466582"/>
+  <rect x="1194" y="94" width="19" height="7" rx="3.5" fill="#466582"/>
+  <rect x="1219" y="94" width="19" height="7" rx="3.5" fill="#466582"/>
+  <rect x="1244" y="94" width="19" height="7" rx="3.5" fill="#466582"/>
+  <rect x="44" y="168" width="1232" height="568" rx="19" fill="#ffffff" stroke="#d2dfeb"/>
+  <text x="80" y="219" font-size="22" font-weight="700" fill="#47617a">发生时点</text>
+  <text x="307" y="219" font-size="22" font-weight="700" fill="#47617a">读取什么</text>
+  <text x="656" y="219" font-size="22" font-weight="700" fill="#47617a">完成什么</text>
+  <text x="965" y="219" font-size="22" font-weight="700" fill="#47617a">写入或交付</text>
+  <path d="M78 239L1238 239" stroke="#d2dfeb" stroke-width="1.5" fill="none"/>
+  <rect x="60" y="251" width="1200" height="58" rx="9" fill="#f5f8fc"/>
+  <rect x="78" y="268" width="5" height="25" rx="2" fill="#2858bc"/>
+  <text x="100" y="288" font-size="23" font-weight="700" fill="#2858bc">下载同步</text>
+  <text x="307" y="288" font-size="21" font-weight="500" fill="#102c46">供应商资料、原断点</text>
+  <text x="656" y="288" font-size="21" font-weight="500" fill="#102c46">验原件与完整性</text>
+  <text x="965" y="288" font-size="21" font-weight="500" fill="#102c46">参考、历史、公司发布</text>
+  <path d="M594 280L615 280" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <path d="M607 273l8 7 -8 7" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <path d="M897 280L918 280" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <path d="M910 273l8 7 -8 7" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <rect x="78" y="336" width="5" height="25" rx="2" fill="#2858bc"/>
+  <text x="100" y="356" font-size="23" font-weight="700" fill="#2858bc">训练作业</text>
+  <text x="307" y="356" font-size="21" font-weight="500" fill="#102c46">锁定的历史及所需行业</text>
+  <text x="656" y="356" font-size="21" font-weight="500" fill="#102c46">构样、拟合、校准</text>
+  <text x="965" y="356" font-size="21" font-weight="500" fill="#102c46">样本、模型及回执</text>
+  <path d="M594 348L615 348" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <path d="M607 341l8 7 -8 7" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <path d="M897 348L918 348" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <path d="M910 341l8 7 -8 7" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <rect x="60" y="387" width="1200" height="58" rx="9" fill="#f5f8fc"/>
+  <rect x="78" y="404" width="5" height="25" rx="2" fill="#00796f"/>
+  <text x="100" y="424" font-size="23" font-weight="700" fill="#00796f">荐股启动</text>
+  <text x="307" y="424" font-size="21" font-weight="500" fill="#102c46">正式资料与对应模型</text>
+  <text x="656" y="424" font-size="21" font-weight="500" fill="#102c46">核验实际加载身份</text>
+  <text x="965" y="424" font-size="21" font-weight="500" fill="#102c46">内存视图</text>
+  <path d="M594 416L615 416" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <path d="M607 409l8 7 -8 7" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <path d="M897 416L918 416" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <path d="M910 409l8 7 -8 7" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <rect x="60" y="455" width="1200" height="58" rx="9" fill="#e3f6f1"/>
+  <rect x="78" y="472" width="5" height="25" rx="2" fill="#00796f"/>
+  <text x="100" y="492" font-size="23" font-weight="700" fill="#00796f">盘中每轮</text>
+  <text x="307" y="492" font-size="21" font-weight="700" fill="#102c46">内存视图、本轮行情</text>
+  <text x="656" y="492" font-size="21" font-weight="700" fill="#102c46">计算、选席、定动作</text>
+  <text x="965" y="492" font-size="21" font-weight="700" fill="#102c46">同批快照</text>
+  <path d="M594 484L615 484" stroke="#00796f" stroke-width="2.4" fill="none"/>
+  <path d="M607 477l8 7 -8 7" stroke="#00796f" stroke-width="2.4" fill="none"/>
+  <path d="M897 484L918 484" stroke="#00796f" stroke-width="2.4" fill="none"/>
+  <path d="M910 477l8 7 -8 7" stroke="#00796f" stroke-width="2.4" fill="none"/>
+  <rect x="60" y="523" width="1200" height="58" rx="9" fill="#f5f8fc"/>
+  <rect x="78" y="540" width="5" height="25" rx="2" fill="#9e5611"/>
+  <text x="100" y="560" font-size="23" font-weight="700" fill="#9e5611">正式冻结</text>
+  <text x="307" y="560" font-size="21" font-weight="500" fill="#102c46">合规结果与原提交身份</text>
+  <text x="656" y="560" font-size="21" font-weight="500" fill="#102c46">同档同策略当日首写</text>
+  <text x="965" y="560" font-size="21" font-weight="500" fill="#102c46">冻结记录及后续审计</text>
+  <path d="M594 552L615 552" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <path d="M607 545l8 7 -8 7" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <path d="M897 552L918 552" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <path d="M910 545l8 7 -8 7" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <rect x="78" y="608" width="5" height="25" rx="2" fill="#9e5611"/>
+  <text x="100" y="628" font-size="23" font-weight="700" fill="#9e5611">成熟结算</text>
+  <text x="307" y="628" font-size="21" font-weight="500" fill="#102c46">原冻结与同源价格证据</text>
+  <text x="656" y="628" font-size="21" font-weight="500" fill="#102c46">核交易日、目标及价格</text>
+  <text x="965" y="628" font-size="21" font-weight="500" fill="#102c46">结算记录</text>
+  <path d="M594 620L615 620" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <path d="M607 613l8 7 -8 7" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <path d="M897 620L918 620" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <path d="M910 613l8 7 -8 7" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <rect x="60" y="659" width="1200" height="58" rx="9" fill="#f5f8fc"/>
+  <rect x="78" y="676" width="5" height="25" rx="2" fill="#47617a"/>
+  <text x="100" y="696" font-size="23" font-weight="700" fill="#47617a">Web 展示</text>
+  <text x="307" y="696" font-size="21" font-weight="500" fill="#102c46">荐股只读用例</text>
+  <text x="656" y="696" font-size="21" font-weight="500" fill="#102c46">按公开字段投影</text>
+  <text x="965" y="696" font-size="21" font-weight="500" fill="#102c46">接口与页面</text>
+  <path d="M594 688L615 688" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <path d="M607 681l8 7 -8 7" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <path d="M897 688L918 688" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <path d="M910 681l8 7 -8 7" stroke="#92a9bf" stroke-width="2.4" fill="none"/>
+  <rect x="44" y="758" width="1232" height="87" rx="14" fill="#eaf1ff"/>
+  <text x="76" y="794" font-size="24" font-weight="700" fill="#2858bc">采集到整批发布使用内存，正常轮次不连业务库、不执行 SQL。</text>
+  <text x="76" y="827" font-size="20" font-weight="400" fill="#47617a">预载、序号预留、冻结、审计及结算各有自己的时间和事务边界。跨库不能假定同时提交。</text>
+  <path d="M48 862L1272 862" stroke="#d2dfeb" stroke-width="1.5" fill="none"/>
+  <text x="50" y="899" font-size="19" font-weight="400" fill="#47617a">详见《系统设计》§4–5、§8    ·    月份查看需求仅登记短期关注，后台独立采集</text>
+  <text x="1268" y="899" font-size="18" font-weight="700" fill="#47617a" text-anchor="end">TRADER   /   数据字典     02   ·   10</text>
+</svg>

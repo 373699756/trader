@@ -2,7 +2,22 @@
 
 本文记录问题、反例和待确认事项，沿用原问题编号。修复安排、状态与回执统一见[施工进度](g_施工进度.md)。评分、运行、供数与工件的合同分别见 c、b、d、e。
 
-复查时先看[当前未完成事项](g_施工进度.md#其它未完成事项)。各节中的失败、建议和运行进度对应当次基线。已有修复回执的反例仅用于回归，不能凭早期结论重新派工。
+复查时先看[当前未完成事项](g_施工进度.md#1-待完成任务)。各节中的失败、建议和运行进度对应当次基线。已有修复回执的反例仅用于回归，不能凭早期结论重新派工。
+
+<a id="field-audit"></a>
+
+## 数据库字段核对（2026-12-27）
+
+依据 `5e2b9ff4` 的建表语句、列生成规则、SQL、编码和产品调用，复核至 `c109447d` 的相关差异。下面是[数据库地图](b_系统设计.md#db-map)中容易查错的地方。仅核对源码和字典，没有读取活动库、启动训练或验证实际收益。
+
+| 问题 | 当前结论和证据 | 仍需区分 |
+| --- | --- | --- |
+| 公司来源和正式库都有同名表，能否任选 | [来源库](d_下载设计.md#db-company-sources)中的 20 张同形表供规范化工作用。荐股读取[正式发布](d_下载设计.md#db-company-published)并核当轮采用 | 同形表存在不能证明材料已采全、发布或加载 |
+| 质押查询缺少该股，能否写成 0 | 已修正旧字典的缺行记零说法。[原件要求](d_下载设计.md#field-company-facts-pledge-pct)和[零余额用例](../tests/download/company/component/test_company_pledge.py#L75)要求核实股数。缺失与明确触发[对动作的影响不同](c_评分设计.md#decision-pledge) | 源码要求与某股实际原件是否齐备分开核实 |
+| 样本统计能否直接查到目标值之和与平方和 | [sample_statistics](e_训练设计.md#34-v2v3v5物理样本字典)只有日期、行业、目标和计数四列，已移除旧说明误列的两项。[建表定义](../src/trader/training/infra/sample_schema.py#L57) | 目标为 0 仍有标签，未知标签不计入监督样本 |
+| 用同名 `freeze_id` 能否把冻结、审计和结算直接关联 | [正式记录](c_评分设计.md#db-freeze)的外层身份关联结算，内层决策身份关联事件。已补[历史分组只读结构](../src/trader/recommendation/infra/persistence/freeze_records.py#L62)和适用范围 | 缺附件的旧榜不能据当前代码推回全部落选股及报价 |
+
+**未确认有正常写入的对象。** 在 [company_evidence_sql.py](../src/trader/download/infra/company_evidence_sql.py) 看到 `document_publications` 建表，未定位到产品直接读写。`document_supersessions` 与 `company_field_repairs` 有[事件判断](../src/trader/download/infra/company_announcement_window.py)和[恢复检查](../src/trader/download/infra/company_field_recovery.py)等读路径，未定位到直接插入。另见[训练提醒写接口](e_训练设计.md#db-maintenance)和[历史残差账本](e_训练设计.md#db-training-research)。若判断是否可停用，仍须取实际调用及恢复证据。这些静态发现不构成删除依据。
 
 ## 34. 全工程体检（2026-12-27）
 
@@ -1031,7 +1046,7 @@ T03/T05 提速证据不足。[既有分段记录](g_施工进度.md#45-codexc后
 | 27.13 · P2 · S10 非法 SSE 游标返回 500 | Flask 客户端请求 `/api/events?cursor=²`，`isdigit()` 为真而 `int()` 抛错。对照 `-1`、`x` 返回 400 | [product_handler.py:269–281、384–390](../src/trader/http_api/handlers/product_handler.py#L384) 同时处理查询参数和 `Last-Event-ID`。转换前须核字符和可表示范围，错误应统一返回 400，不能占订阅 |
 | 27.14 · P2 · S01 Python 3.10 打包测试收集风险（静态） | [test_packaging_layout.py:9、79、86](../tests/system/packaging/contract/test_packaging_layout.py#L9) 在收集时直接导入 `tomllib`。本地 typeshed 的 `stdlib/VERSIONS` 标明从 3.11 提供，`pyproject.toml:10` 支持 3.10，未声明对应测试依赖 | 3.14 的安装测试可运行。需在全新 3.10 环境收集并执行该文件，处理测试依赖。未据此判定产品运行失败 |
 | 27.15 · P2 · R03/R17 表格已无榜，详情仍可见 | Firefox 154，视口 1366×682，默认缩放，像素比 1。翻到上月，选夹具日期 2026-11-01 并打开 Tomorrow V2 的 600009。先模拟 `history_unavailable`，再返回空 `items` 和 `degraded_reasons=["formal_freeze_unavailable"]`。表格显示当天无荐股数据，抽屉仍显示该股、排名与分数，`aria-hidden=false` | [dashboard.js:602–611、1023–1040](../src/trader/web/static/dashboard.js#L602) 与 `status_view.js:60–95` 清掉数据和表格，未关闭详情。确认缺榜时须一并清空选中项，暂时失败时保留同日结果并提示。脱敏截图见[阶段415](g_施工进度.md#阶段415全工程审查与修复计划) |
-| 27.16 · P3 · D16/S01 两套 ST 资格判断（静态） | [exchange_security_universe.py:98–117](../src/trader/download/infra/exchange_security_universe.py#L98) 的 `SelectStEligibleUniverse` 过滤 unknown。全仓引用仅剩 `test_exchange_security_universe.py:11、156、165` | 生产 [prepared_reference.py:13–29](../src/trader/download/domain/prepared_reference.py#L13) 放行 unknown 并保留标记。旧测试可能掩盖规则漂移。移除旧导出并把边界用例移到生产入口。未发现此旧函数导致线上误滤 |
+| 27.16 · P3 · D16/S01 两套 ST 资格判断（静态） | [exchange_security_universe.py:98–117](https://github.com/373699756/trader/blob/049f1f17994b76ea6206452f8825d3ebd7c7a05e/src/trader/download/infra/exchange_security_universe.py#L98) 的 `SelectStEligibleUniverse` 过滤 unknown。全仓引用仅剩 `test_exchange_security_universe.py:11、156、165` | 生产 [prepared_reference.py:13–29](../src/trader/download/domain/prepared_reference.py#L13) 放行 unknown 并保留标记。旧测试可能掩盖规则漂移。移除旧导出并把边界用例移到生产入口。未发现此旧函数导致线上误滤 |
 
 #### 12 月 23 日盘中轮次和冻结恢复复核
 
@@ -1183,7 +1198,7 @@ T03/T05 提速证据不足。[既有分段记录](g_施工进度.md#45-codexc后
 | 优先级 | 当前行为和证据 | 建议与验收条件 |
 | --- | --- | --- |
 | P1 · 永久排除证据首次读取失败后，本进程持续漏用 | 读取前即设为已初始化。用一只静态名称正常、已有退市风险证据的股票，将读端设置为首次抛出 OSError、下次返回有效证据。连续三次调用真实资格视图与报价总体选择函数，来源只读一次，三次均将该股纳入报价总体，状态为完整性失败。相同输入首次读成功时，三次均排除。该反例验证到报价总体，后续选席另有独立条件。[资格读取](../src/trader/recommendation/infra/market_data/company_eligibility.py#L76) · [报价总体](../src/trader/recommendation/domain/market/eligibility.py#L375) | 由后台有界重试并一次发布完整资格快照，首次失败与有效空集分别表示。验证故障后恢复、恢复前保留最近有效证据，以及真正 unknown 仍带未核实标记通过 ST 门。 |
-| P1 · 单策略模型发布硬退出恢复（原 385） | 正式策略目录移走与新目录就位之间有中断窗口。恢复检查档位父目录存在就返回，遗漏策略的唯一合法备份。重新核对当前代码仍命中该路径，硬退出的隔离复现见第 17 节。[策略切换](../src/trader/training/infra/model_bundles/profile_publication.py#L301) · [恢复](../src/trader/training/infra/model_bundles/profile_publication.py#L69) | 在发布锁内按策略检查和验证备份，验证此中断点重启后原模型可加载、相邻策略身份一致，并覆盖备份歧义。 |
+| P1 · 单策略模型发布硬退出恢复（原 385） | 正式策略目录移走与新目录就位之间有中断窗口。恢复检查档位父目录存在就返回，遗漏策略的唯一合法备份。重新核对当前代码仍命中该路径，硬退出的隔离复现见第 17 节。[策略切换](https://github.com/373699756/trader/blob/0fbffd969730a7202971736349cf54ffb8e2e2e1/src/trader/training/infra/model_bundles/profile_publication.py#L301) · [恢复](../src/trader/training/infra/model_bundles/profile_publication.py#L69) | 在发布锁内按策略检查和验证备份，验证此中断点重启后原模型可加载、相邻策略身份一致，并覆盖备份歧义。 |
 | P2 · Long 展示名单与运行名单分离 | 页面按随包名单遍历，在线响应只用于按代码补值，分组也取随包数据。Node 夹具给生产展示函数传入仅有一只新增股票的响应，显示 166 只且缺少输入股票。输入空的 `not_ready` 响应也变为 `ready`。[展示函数](../src/trader/web/static/long_groups.js#L33) · [运行名单合同](b_系统设计.md#75-long_watchlistjson名单元素结构) | 正常响应按服务当前采用的名单、分组和就绪状态展示。分别验新增、删除、改组和离线展示时的来源标记。 |
 | P2 · 历史榜单同一席位的状态分叉 | 内存历史夹具中，同一响应同一股票在 `items` 显示 `retained`、在 `top_scores` 显示 `live`。历史报价与结算分别只替换前一数组。另用生产页面的行刷新函数保持价格与时间不动，改为已命中、实际上涨 5% 和保留行情，函数报告处理成功，实际重绘零行。[历史读用例](../src/trader/recommendation/application/pipeline/freeze_publish/read_only_queries.py#L358) · [行更新](../src/trader/web/static/dashboard.js#L1014) | 同一席位的行情与结算只投影一次，两数组按各自顺序输出。历史表最多六席，可按行的完整展示内容更新。验收静价下结算、报价过期和两个数组的同股一致性。 |
 | P2 · 冻结日期读失败显示为“本月没有冻结记录” | 读目录异常被转成空元组，HTTP 正常返回空日期，浏览器采用成功空月份文案，用户无法区分故障与确实无冻结。[日期查询](../src/trader/recommendation/application/pipeline/freeze_publish/read_only_queries.py#L433) · [日历展示](../src/trader/web/static/dashboard.js#L469) | 返回可识别的读取失败，复用页面暂不可用状态，验证真正空月份、暂时失败及恢复。 |
@@ -1202,7 +1217,7 @@ T03/T05 提速证据不足。[既有分段记录](g_施工进度.md#45-codexc后
 
 - `_rank_board_candidates` 检查评分输入与可靠性后按股票代码排序，`candidate_rank` 实际记录遍历序号。真正的板内本地分排名在 `_rank_local_candidates`。建议前者用 `_eligible_board_codes`，在追踪展示区分“候选处理顺序”和“板内排名”。[候选代码](../src/trader/recommendation/domain/selection/scored_selection.py#L678) · [板内排名](../src/trader/recommendation/domain/selection/scored_selection.py#L846)
 - D25 的训练标签和历史收益字段都使用 `TomorrowCloseGain` 表示命中、未中、待结算。共享结果类型可称 `TargetOutcome`，两个策略继续分别计算各自的目标窗口。[D25 训练标签](../src/trader/training/infra/d25/labels.py#L30) · [历史字段](../src/trader/recommendation/application/pipeline/freeze_publish/read_only_queries.py#L173)
-- 八项定向合同中，产品依赖方向、导入时无环、领域外部 I/O 与时钟、交付层供应商依赖、源码行数和公共类名唯一性通过。执行资源所有权检查发现两处 D25 构建 `ShanghaiClock`，宜在组合根统一注入已就绪的时钟。职责命名检查发现质押审计脚本的 `stored_ratio` 和 `archive`，可按其含义改为登记比例及 ZIP 文件对象。此类调整优先级低于上述业务恢复问题。[D25 时钟](../src/trader/training/infra/d25/training.py#L153) · [V1 时钟](../src/trader/training/infra/d25/v1/probability.py#L77) · [质押审计](../scripts/download/company/company_pledge_register_audit.py#L42)
+- 八项定向合同中，产品依赖方向、导入时无环、领域外部 I/O 与时钟、交付层供应商依赖、源码行数和公共类名唯一性通过。执行资源所有权检查发现两处 D25 构建 `ShanghaiClock`，宜在组合根统一注入已就绪的时钟。职责命名检查发现质押审计脚本的 `stored_ratio` 和 `archive`，可按其含义改为登记比例及 ZIP 文件对象。此类调整优先级低于上述业务恢复问题。[D25 时钟](../src/trader/training/infra/d25/training.py#L153) · [V1 时钟](https://github.com/373699756/trader/blob/0fbffd969730a7202971736349cf54ffb8e2e2e1/src/trader/training/infra/d25/v1/probability.py#L77) · [质押审计](../scripts/download/company/company_pledge_register_audit.py#L42)
 - 本次采用静态调用追踪、定向合同和内存／临时配置夹具。全量回归、真实桌面、整机性能、正式训练和发布仍以各自既有专项证据为准。
 
 ## 21. 全工程架构、运行行为与桌面看板复核（2026-12-01）
@@ -1280,9 +1295,9 @@ T03/T05 提速证据不足。[既有分段记录](g_施工进度.md#45-codexc后
 | 现名 | 读者会遇到什么问题 | 建议 |
 | --- | --- | --- |
 | `sync compnay fill` | 日常命令用 `company`，同一业务的年度补采却必须拼成 `compnay`。按正常英语输入 `sync company fill` 会被拒绝。Bash、PowerShell、CLI、文档和测试均采用了这一拼法。 | 从使用者角度推荐 `sync company fill`。现拼法是已发布的命令合同，更名需明确授权并一次切换全部入口和文档。[Bash](../run.sh#L58) [PowerShell](../run.ps1#L56) [CLI](../src/trader/entrypoints/cli.py#L107) |
-| `StderrTomorrowTrainingProgress`、`TomorrowTrainingProgress` | 前者同样输出 `train d25` 进度，后者也携带 D25 策略。名称会让维护者误以为 D25 还有另一套实现。 | 共享终端输出器可称 `TrainingProgressPrinter`，共享事件可称 `TrainingProgress`。仅 Tomorrow 使用的模型和算法保留策略名。[入口](../src/trader/entrypoints/cli.py#L327) [进度对象](../src/trader/training/application/tomorrow_training.py#L135) |
+| `StderrTomorrowTrainingProgress`、`TomorrowTrainingProgress` | 前者同样输出 `train d25` 进度，后者也携带 D25 策略。名称会让维护者误以为 D25 还有另一套实现。 | 共享终端输出器可称 `TrainingProgressPrinter`，共享事件可称 `TrainingProgress`。仅 Tomorrow 使用的模型和算法保留策略名。[入口](../src/trader/entrypoints/cli.py#L327) [进度对象](https://github.com/373699756/trader/blob/47fa9b6f18f26c2b8d161d81a1dbcf507dcf2e90/src/trader/training/application/tomorrow_training.py#L135) |
 | `history-automation-status` | 名称暗示历史下载自动化，实际调用 `ExecuteTrainingReminderStatus`，读取已保存的训练到期与提醒状态。用户难以按“训练提醒”找到它。 | 公开命令可考虑 `training-reminder-status`，帮助文字直说“查看训练到期与提醒状态”。[命令分派](../src/trader/entrypoints/cli.py#L141) [业务用例](../src/trader/training/domain/training_reminder.py#L140) |
-| 公司源 `success_count`、`error_count` | 前者统计已读取证券行，后者统计这些行里带来源问题的证券，两者会重叠。本机曾同时报告 4,401 和 4,401。用户容易把它读成互斥的下载成功数和失败数。 | 首先在诊断展示中写“已读取证券数”和“其中带来源问题的证券数”，明确分母。若改变公共字段，再核对所有数据源和 API 消费者。[计数定义](../src/trader/recommendation/infra/market_data/published_company_research.py#L549) [HTTP 投影](../src/trader/http_api/handlers/product_handler.py#L566) |
+| 公司源 `success_count`、`error_count` | 前者统计已读取证券行，后者统计这些行里带来源问题的证券，两者会重叠。本机曾同时报告 4,401 和 4,401。用户容易把它读成互斥的下载成功数和失败数。 | 首先在诊断展示中写“已读取证券数”和“其中带来源问题的证券数”，明确分母。若改变公共字段，再核对所有数据源和 API 消费者。[计数定义](../src/trader/recommendation/infra/market_data/published_company_research.py#L549) [HTTP 投影](https://github.com/373699756/trader/blob/47fa9b6f18f26c2b8d161d81a1dbcf507dcf2e90/src/trader/http_api/handlers/product_handler.py#L566) |
 | `CompanyDownloadStore`、`SQLiteCompanySyncInputStore`、`StoredCompanyFieldResults` | 均命中仓库禁用词，且三个“存储”含义不同，分别是库角色、SQLite 读写对象、正式事务读出的结果。 | 可分别命名为 `CompanyDatabaseRole`、`SQLiteCompanySyncInputs`、`PublishedCompanyFieldResults`。需同步更新 CLI、同步编排和字段准备消费者，并核对源码摘要参与字段重证的影响。[库角色](../src/trader/download/domain/company_evidence.py#L26) [同步输入](../src/trader/download/infra/company_sync_inputs.py#L32) [正式结果与规则摘要](../src/trader/download/infra/company_field_publication.py#L40) |
 | `HistoryPartitionRepackPartitionEvidence` | 同一个类名写了两次 `Partition`。字段描述单个历史分区重整前后的行数与摘要。 | `HistoryRepackPartitionEvidence` 可保留“历史重整、分区、证据”三个必要含义。此项属于可读性建议。[类型定义](../src/trader/download/infra/history_partition_repack_state.py#L35) |
 
@@ -1318,7 +1333,7 @@ T03/T05 提速证据不足。[既有分段记录](g_施工进度.md#45-codexc后
 
 | 优先级及原问题 | 触发条件、实际结果和修复验收 |
 | --- | --- |
-| P1 · 单策略模型发布恢复（385） | 用可加载的V3 Tomorrow工件，在移走旧策略目录与移入新目录之间让发布子进程硬退出。旧文件仍在 `.v3.tomorrow.replaced.*`，恢复看到档位目录存在即返回，正式路径仍缺模型。D25共用该切换。应在发布锁内识别并验证唯一的策略备份，覆盖上述中断点并确认相邻策略身份。 [目录切换](../src/trader/training/infra/model_bundles/profile_publication.py#L304) [恢复](../src/trader/training/infra/model_bundles/profile_publication.py#L77) |
+| P1 · 单策略模型发布恢复（385） | 用可加载的V3 Tomorrow工件，在移走旧策略目录与移入新目录之间让发布子进程硬退出。旧文件仍在 `.v3.tomorrow.replaced.*`，恢复看到档位目录存在即返回，正式路径仍缺模型。D25共用该切换。应在发布锁内识别并验证唯一的策略备份，覆盖上述中断点并确认相邻策略身份。 [目录切换](https://github.com/373699756/trader/blob/32ba049eb8f961cdc4d2fd7797b2fb7ef9ea37e9/src/trader/training/infra/model_bundles/profile_publication.py#L304) [恢复](../src/trader/training/infra/model_bundles/profile_publication.py#L77) |
 | P1 · 看板正式冻结与重连（387） | 缓存序号4时发起当前批HTTP请求，期间先收到重播草稿5，随后返回正式冻结6。浏览器因为缓存已变丢弃整个HTTP响应，仍显示草稿5。收盘无正式冻结时，HTTP返回 `not_ready` 后重播盘中草稿又能显示 `ready`。同序号重播还会抹掉HTTP的 `retained/scoring_failed` 提示。应核两种到达顺序、正式状态和失败提示，并保持整批一致。反例涉及页面显示，持久冻结记录未被写入。 [HTTP整批响应](../src/trader/web/static/dashboard.js#L684) [事件判断](../src/trader/web/static/dashboard_patches.js#L27) [收盘读用例](../src/trader/recommendation/application/pipeline/freeze_publish/read_only_queries.py#L449) |
 | P1 · D25公司财务回放归因（380） | 固定行情、模型、公司风险和席位输入，只给600001增加当时可用的供应商财务三项评分。V3夹具中基线／风险／财务／组合四组的本地分依次为83.00／66.32／83.00／66.32。财务分随风险组变化，使两类贡献的解释颠倒。回放按是否启用风险选择整个公司上下文，而正式D25评分从该上下文取财务分。应按组独立选择财务来源，验收仅财务变更、仅风险变更及两者同时变更。 [回放](../src/trader/recommendation/application/pipeline/final_selection/company_replay.py#L341) [正式评分](../src/trader/recommendation/domain/scoring/scoring.py#L468) |
 | P2 · D25模型重启提示（387） | 配置100bp而磁盘概率工件为200bp时，生产读取器拒绝加载，观察器仍报告磁盘概率就绪、需要重启。应在观察时核对D25目标，让重复重启能如实显示仍缺匹配工件。相同目标下变更概率及Tomorrow变更目标的现有回归通过。 [观察](../src/trader/training/infra/history/history_training_due.py#L699) [加载](../src/trader/training/infra/d25/probability_model.py#L225) |

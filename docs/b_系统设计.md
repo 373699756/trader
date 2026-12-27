@@ -232,46 +232,58 @@ flowchart TD
 
 “内存中一次替换全部短线视图”与“多数据库一次事务”是两件事。现有跨档数据库不能假称全局事务。正式冻结先取得真实持久成功凭证；部分提交恢复保留已提交事实，不覆盖、不拼成假完整批次。若实测及正确性证据支持合库，才考虑同库原子冻结方案。
 
+<a id="db-map"></a>
+
 ## 5. 数据库布局和公共字典规范
 
-下面列的是数据库文件和工件目录，不是字段表。路径按 `config/runtime.json` 中 `data_dir=data` 举例；实际数据根目录由该配置决定。
+**从手头的问题开始。** 知道文件名，点下方库名看表和字段。知道模型或股票结果，从[训练输入](e_训练设计.md#training-fields)或[荐股决策](c_评分设计.md#decision-fields)反查来源。只想知道一个字段值不值得维护，先看[成交额、行业和质押三个例子](#db-routes)。
 
-| 资料族 | 当前代码或文档中的代表路径 | 负责文档 | 主要读写方式 |
-| --- | --- | --- | --- |
-| 完整历史目录和年库 | `data/history/catalog.sqlite3`、`data/history/prices_<year>.sqlite3` | d 第3、8章 | 下载批写，训练按日期顺序读，启动按窗口读 |
-| 各档行情窗口 | 同一已发布年度历史 | d 第3、4章 | 按需读取配对记录，不另写行情库 |
-| 独立 QFQ 短窗诊断 | 诊断调用指定的 SQLite 路径 | d 第4、8章 | 正常同步使用年度历史库，短窗对照使用独立样本 |
-| 证券、ST、日历、行业 | `data/metadata/company_st.sqlite3`、`data/metadata/industry.sqlite3` | d 第2、8章 | 手动更新、启动批量读取 |
-| 公司采集与正式事实 | `data/company/company_sources.sqlite3`、`company_published.sqlite3`、`company_sync.sqlite3` | d 第5、8章 | 来源观测与材料、正式事实、请求账本分别存储 |
-| 样本与模型 | `data/train/` | e 第3、7章 | 身份固定、有界批读、按档位和策略发布 |
-| 训练到期与提醒 | `data/train/maintenance.sqlite3` | e 第3.7节 | 训练owner独立事务、同日提醒first-wins；历史catalog只读，不随历史重排复制 |
-| 冻结、序号、研究 | `data/recommendation/<profile>/`、`data/research/<profile>/` | c 第12章、e 第8章 | 追加正式事实、按日期查询、研究隔离 |
+![从参考、历史和公司正式库到训练、荐股，再到冻结、审计和结算的数据库地图](diagrams/database-map.svg)
 
-这是路径索引，不证明本次检查过活动库。后续字典应从 schema、SQL 和消费者核对，不能只抄某次落盘清单。年度价格表只写一套结构及分区规则，不把2018–2026同一字段表重复九次。
+箭头表示谁用谁的数据。排查中断时，分开核对[公司采集和发布](d_下载设计.md#db-company-sync)、[各年度分区和历史目录](d_下载设计.md#db-catalog)、[各档正式冻结](c_评分设计.md#db-freeze)的事务边界，不能用一处成功推断其余步骤已提交。
 
-```mermaid
-flowchart TD
-    D[下载任务] --> S[读取股票名单和ST状态]
-    S --> ST[排除ST股票]
-    ST --> H[合格股票 历史目录 年度价格]
-    ST --> C[合格股票 公司采集库 原件和断点]
-    C --> F[公司正式库 事实和发布凭证]
-    H --> T[训练 样本和双头模型]
-    H --> R[荐股启动内存]
-    F --> R
-    T --> R
-    R --> P[推荐正式记录 轮次审计]
-```
+### 按文件查表和模块
 
-这是数据去向图，不表示这些库共享一个事务。采集库与正式库、不同年度库、不同档位冻结的实际提交与恢复边界分别由d/c说明。
+路径相对 [`data_dir`](../config/runtime.json)，默认根目录为 `data/`。下表的“每档”取 `v1`、`v2`、`v3` 或 `v5`。目录由 [DataPaths](../src/trader/infra/settings/data_paths.py) 解析，荐股库由[发布资源装配](../src/trader/recommendation/infra/runtime/publication_persistence.py)指定。查看结构无需打开活动库。
 
-每张表必须写清用途、唯一写入者、全部读者、主键、索引、事务、发布边界、保留范围和预计读写量。每列按下表逐项说明，不允许“用于业务”“相关数据”等空话。
+**准备资料。** 可以沿第一列查物理字段，也可以从最后一列看哪个结果可能改变。
 
-下面是字段说明模板。示例来自 `data/company/company_published.sqlite3` 的 `company_facts` 表。`published_at` 是本地正式快照发布时间，`disclosed_at` 是财报原披露时间。
+| 数据库 | 谁写、保存什么 | 谁用、怎样影响结果 |
+| --- | --- | --- |
+| [metadata/company_st.sqlite3](d_下载设计.md#db-reference) | 下载保存证券、ST 证据、日历和发布指针 | [初筛](c_评分设计.md#2-第1层读取全部股票的名单和st状态)核有证排除，未知保留标记。[训练](e_训练设计.md#training-fields)沿固定发布对齐证券与交易日 |
+| [metadata/industry.sqlite3](d_下载设计.md#db-industry) | 下载保存行业映射、原件与接收时刻 | [D25 训练](e_训练设计.md#training-industry)固定当前分组，[荐股](c_评分设计.md#decision-industry)核模型适用范围。严格历史研究另验当日可见性 |
+| [history/catalog.sqlite3](d_下载设计.md#db-catalog) | 下载记录断点，核验后切换正式快照 | 指定[训练](e_训练设计.md#training-fields)及[荐股预载](c_评分设计.md#decision-prices)读取的证券总体、日期和分区。断点完成不等于发布 |
+| [`history/prices_<year>.sqlite3`](d_下载设计.md#db-prices) | 下载按证券日追加价格修订及观察关系 | [模型样本](e_训练设计.md#db-samples)、[滚动特征](c_评分设计.md#decision-amount)与[成熟结算](c_评分设计.md#db-outcomes)各按自己的窗口取数。多档共读同一套年库 |
+| [company/company_sync.sqlite3](d_下载设计.md#db-company-sync) | 同步任务登记轮次、请求预算及确认步骤 | 续传核对是否已发出、是否已确认。请求成功不能证明字段可用 |
+| [company/company_sources.sqlite3](d_下载设计.md#db-company-sources) | 下载保存目录、原件线索、来源观测与核验工作表 | 发布前查来源与覆盖。即使表名和正式库相同，也不从这里取评分值 |
+| [company/company_published.sqlite3](d_下载设计.md#db-company-published) | 下载提交正式事实、字段结论、证据和发布身份 | [荐股](c_评分设计.md#decision-finance)按已采用资料核资格、风险和财务分。[独立回放](c_评分设计.md#154-研究特征和各道门的增量)使用同期副本，常规拟合不直接读此库 |
 
-| 列名 | 中文含义 | 类型和单位 | 来源及原始字段 | 空值含义 | 更新比较规则 | 荐股层/训练用途 | 写入与读取代码 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 示例：`published_at` | 本地事实快照发布时间 | INTEGER，时间编码由持久化codec解释 | 本地正式发布事务 | NOT NULL | 事实与成功凭证提交时记录，不能替代原披露时间比较新旧 | 追踪采用的资料版本；不表示财报当时已可见 | `company_facts_schema.py`、`company_facts_index.py`；完整消费者归d第8章 |
+**从模型追到原榜。** 没找到一张表时先核实持久化范围。例如 Tomorrow 的常规训练样本在作业内存里，不能要求它具有 D25 的样本表。
+
+| 数据库或目录 | 谁写、保存什么 | 谁用、怎样影响结果 |
+| --- | --- | --- |
+| [`train/samples/<profile>/`](e_训练设计.md#db-samples) | 训练写 D25 样本。V1 临时目录，V2/V3/V5 按身份封存 `samples.sqlite3` | [拟合与验证](e_训练设计.md#training-profiles)读特征、标签和分区。荐股加载[模型工件](e_训练设计.md#71-封存样本与模型文件)，不读取样本库 |
+| [train/maintenance.sqlite3](e_训练设计.md#db-maintenance) | 训练维护到期状态、提醒登记与回执 | 供维护状态查询，提醒接口和实际调用分开核实。没有模型特征或选席权重 |
+| [`recommendation/<profile>/publication_state.sqlite3`](c_评分设计.md#db-publication) | 荐股控制路径预留序号 | 本轮在内存分配。序号跳跃不能推算漏掉多少张榜 |
+| [`recommendation/<profile>/freeze.sqlite3`](c_评分设计.md#db-freeze) | 荐股按档位、策略、交易日首次正式提交 | [只读历史](c_评分设计.md#12-第11层动作整批发布和冻结)取原名次和动作。结算用原记录身份 |
+| [`research/<profile>/traces/<日期>.sqlite3`](c_评分设计.md#db-traces) | 审计按日保存已提交事件及隔离记录 | 核原决策、输入与审计，不能重新决定正式席位 |
+| [`research/<profile>/outcomes.sqlite3`](c_评分设计.md#db-outcomes) | 结算写入 D25 目标结果，保留原口径基准与历史结算 | 按原冻结和期限读取。D25 的目标结算取四期均值 |
+| [research/tomorrow/outcomes.sqlite3](c_评分设计.md#db-outcomes) | 结算写入各档 Tomorrow 次日目标结果 | 以原冻结身份区分档位。独立目标库没有基准收益表 |
+
+**只读历史与独立研究。** [`recommendation/tomorrow/freeze.sqlite3` 和 `targets.sqlite3`](c_评分设计.md#db-freeze)仅供回查历史共享身份。[`daily_window.sqlite3`](d_下载设计.md#db-market)是独立短窗诊断。研究目录中的 [H1、历史筛选及残差研究库](e_训练设计.md#db-training-research)按研究任务解释，同名文件未必有相同结构。不要把独立研究结果写回正式记录。
+
+<a id="db-routes"></a>
+
+### 从字段到结果，再从结果查回原件
+
+- **成交额。** [年库 `qfq_amount`](d_下载设计.md#field-daily-price-revision-qfq-amount)以元计。查[V5 序列与 D25 均额](e_训练设计.md#training-amount)时核信号日是否被提前纳入。查[流动性过滤](c_评分设计.md#decision-amount)时另核中位数。只搜同名列会漏掉派生字段。
+- **行业。** 发现一只股票没有取得 D25 预测，先查[行业与模型匹配](c_评分设计.md#decision-industry)，再核[训练时的分组](e_训练设计.md#training-industry)和[当时采用的发布](d_下载设计.md#db-industry)。V3 虽然全市场排序，仍使用行业信息。
+- **质押。** 股价、模型概率都正常却没有入榜，先查[过滤及动作原因](c_评分设计.md#decision-pledge)，再核[比例、日期和覆盖状态](d_下载设计.md#field-company-facts-pledge-pct)。只有旧值时还要查[原件资格](d_下载设计.md#5152-轮次调度与字段复核)，不能从空响应推定零股。
+- **收益。** 从[结算](c_评分设计.md#db-outcomes)按外层记录身份找[冻结](c_评分设计.md#db-freeze)，从冻结原文的内层决策身份找[审计](c_评分设计.md#db-traces)。要判断收益改善，还须还原[同时点可交易总体和成本](c_评分设计.md#155-独立验收与一次终端留出)。
+
+![下载、训练、预载、盘中每轮、正式冻结、成熟结算与 Web 展示的读取输入和交付边界](diagrams/database-access.svg)
+
+**怎样维护字典。** 每张表写清用途、唯一写入者、全部读者、主键、索引、事务、发布边界、保留范围和预计读写量。每列在所属业务写一次物理定义，注明中文含义、类型、单位、原始来源、空值、更新比较规则、读写代码和用途。多个消费者共用时链接到各自计算和异常处理。年度分区只列一套结构。按[字段审查清单](review.md#field-review)核对实际调用。
 
 ### 5.1 跨业务供数与消费者核对
 
@@ -281,24 +293,20 @@ flowchart TD
 
 报价也要核实收到的时间。来源显示 15:00、实际在 15:00 后才收到的报价，即使能复现合法补冻，也不能证明正点可见。全市场原行按初筛时刻核，定向行按评分输入时刻核。详见[原始附件与盲算](c_评分设计.md#154-研究特征和各道门的增量)。
 
-本节连接下载物理来源、不可变端口和荐股/训练消费者；当前下载表列、索引、codec及download.json字段以[d第8章](d_下载设计.md#8-当前数据库与字段字典)、[第9章](d_下载设计.md#9-downloadjson-配置字典)为唯一字典。下载物理字典的原核对基线为`2f0a8710`，当前行业训练交接按358的`75e1fffd`及后续两批补齐；阶段288的`758cb500`及318的`138a0de8`只作旧字典交付来源，不把旧schema编号或表列计数套给当前定义。字段说明齐全不代表活动库内容或真实业务覆盖已验收。
+**同一个名字可能指三种东西。** 例如成交额在年库是 `daily_price_revision.qfq_amount`，在训练读取对象里是 `HistoryTrainingPoint.qfq_amount`，在部分样本表里变成 `avg_amount_20d`。核对代码时按以下顺序追踪。输入位置和量额单位只在[下载字典](d_下载设计.md#db-prices)定义，配置来源见 [download.json 字典](d_下载设计.md#9-downloadjson-配置字典)。
 
-| 数据或资源 | 唯一来源、类型与消费者 | 边界及证据归属 |
+| 要核对的交接 | 代码和文档入口 | 容易出错的地方 |
 | --- | --- | --- |
-| 证券/ST/日历 | reference的company_st.sqlite3 → PreparedReference/HistoryStEvidence → 发布参考；A的PublishedReferences/StaticMarketCache与B的PrepareReference使用各自资格，训练按发布总体/日历读取 | 下载与荐股排除当前／曾ST，unknown通过ST门并保留未核实标记；行业、历史／公司预载与行情请求采用同一放行名单。原检查日与本次观察时点分开；d2.3、c2/16.2；功能证据不等于实际整链采用 |
-| 历史发布/年度价格 | catalog 与 prices_<year>.sqlite3 → 已发布历史读取 → 荐股预载、各策略训练样本组 | 固定 snapshot/revision/sequence，取消与只读名单在解码前生效。各训练组的实际扫描范围见 e 第4章，价格列见 d 第8章 |
-| 独立短窗 | 诊断调用指定的短窗库 → 独立对照 | 短窗的原始价与前复权价配对、成员、发布凭据和断点单独核验。正常荐股和训练读取年度历史，见 d 第4章 |
-| 行业 | industry.sqlite3 → 当前行业快照 → 荐股展示与模型路由、D25 训练 | D25 仅使用有行业映射的样本。V1、V3 的达标模型覆盖全市场。V2、V5 的达标模型按行业拟合。单训 Tomorrow 可直接读取年度历史。历史点时行业分类须另核，见 d 第2.5节、c 第7章、e 第3.1节 |
-| 公司正式事实 | company_published.sqlite3 → CompanyEvidenceReadPort/CompanyFacts → PublishedCompanyResearch内存投影 → A过滤/评分/风险 | 评分使用正式事实，保留未知状态及实际披露时点。见d5.4/5.9/5.10、c6/16.4。 |
-| 模型/样本 | 各策略和档位从训练样本产出 model.json 与 metadata.json，荐股按对应身份加载 | 两策略先核资格、输入和达标概率，每档每策略只加载达标模型。两策略的 V1 均按扣除风险后保留两位小数的本地分降序，同分按代码升序。Logistic 概率缺失或无效时排除，0% 有效，不设最低概率。Tomorrow V2/V3/V5 按未舍入达标概率排序。D25 V2/V5 按达标概率百分位，V3 按全市场达标 LambdaRank 原始分百分位。样本、复用及工件字典见 e 第3、7章，选席与动作见 c 第7–12章 |
-| 实时报价/分钟 | A行情adapter → 不可变批次 → 特征/横截面/四档决策 → 只读快照/HTTP/SSE | 固定同轮输入，正常轮不访问业务数据库；Long独立、旧结果保留，不能拿启动查询替代运行轮观测；c1/4/13、b8 |
-| SQLite页缓存/mmap | 公共sqlite.json → SQLiteIoPolicy → download/荐股已有连接边界；训练样本连接采用training.json.resources.samples的独立设置 | 技术primitive不成为第二业务owner；保留样本独立作用域，不把纯I/O参数写成模型语义；b7.2、e6.2 |
-| 执行器/公司预载 | scheduler.json → ExecutionSettings/CompanyPreloadSettings → bootstrap显式创建/注入 → A执行器/共享预载 | 创建、启动、停止、等待见b3；默认容量和30秒/3次保留，生命周期回归见342；改值未签性能 |
-| 训练预约/批读/缓存 | training.json.resources → TrainingResourceSettings/TrainingSampleSettings → C训练组合根/fanout/全部样本读写者 | 每档有界队列、CPU/内存预约、取消清理见e6.2–6.4及7.2–7.3；已提交345资源接线，实测由C后台承接 |
+| 参考发布 → 本轮名单 | [下载准备](../src/trader/download/application/prepare_reference.py) → [发布读取](../src/trader/recommendation/infra/market_data/published_references.py) → [静态缓存](../src/trader/recommendation/application/pipeline/static_market/static_market_cache.py) | 对照[初筛](c_评分设计.md#2-第1层读取全部股票的名单和st状态)核原检查日和本轮观察时刻。行业、预载与行情请求沿用放行名单，ST 未知保留未核实标记 |
+| 原始行 → 价格列 | [腾讯日线解析](../src/trader/download/infra/tencent_daily.py) → [价格分支](../src/trader/download/infra/tencent_qfq_supplier.py) → [列编码](../src/trader/download/infra/price_columns.py) | [股数](d_下载设计.md#field-daily-price-volume)和[金额](d_下载设计.md#field-daily-price-revision-qfq-amount)各有换算，不能按价格复权比缩放成交额 |
+| 固定发布 → 样本 | [训练读取](../src/trader/download/infra/history_prices.py) → [日历对齐](../src/trader/training/infra/history/aligned_training_rows.py) → [D25 样本](../src/trader/training/infra/sample_builder.py) | 先区分停牌、估值与缺行，再查[滚动窗口](e_训练设计.md#training-amount)。成交量取 `raw_volume`，历史金额取 `qfq_amount` |
+| 历史与本轮报价 → 在线输入 | [历史投影](../src/trader/recommendation/infra/market_data/published_history_bars.py) → [历史指标](../src/trader/recommendation/domain/market/history_metrics.py) → [当轮特征](../src/trader/recommendation/infra/normalization/features.py) | 对照[训练](e_训练设计.md#training-parity)与[推断](c_评分设计.md#decision-parity)的时点、单位、顺序和缺失处理。盘中取本轮可见报价，不能提前使用当天最终收盘 |
+| 公司正式事实 → 风险 | [正式读回](d_下载设计.md#db-company-published) → [PublishedCompanyResearch](../src/trader/recommendation/infra/market_data/published_company_research.py) → [风险判定](../src/trader/recommendation/domain/market/research.py) | `CompanyFacts` 在内存中投影，字段有值和证据齐备分别核对。查[事件状态](c_评分设计.md#decision-events)时不能只看公告标题 |
+| 模型 → 榜单 | [工件与复用](e_训练设计.md#7-缓存复用检查与工件发布) → [模型与排序规则](c_评分设计.md#7-第6层达标预测与四档差异) → [页面](#81-页面展示) | 各档、各策略分别核验模型身份。达标概率、排序依据、本地分和动作各有含义 |
 
-量额追链结果：`tencent_daily._row`将日线第5位成交手数乘100成为股数、第8位万元金额乘10000成为元；`tencent_qfq_supplier._parse_side`按raw/qfq分支原样传量额，`price_columns._side_values`写各分支列，不使用价格复权比去乘成交额。训练SQL明确取`daily_price_revision.qfq_amount`与`raw_volume`，`history_prices._decode_training_row`生成`HistoryTrainingPoint`；`AlignTrainingRows`按市场日历区分停牌估值与真正缺行，`sample_builder`再用于20日金额、V1因子及V5量额通道。因此qfq_amount是qfq分支随价格一起取得的实际金额输入，不是数据库内重新计算的复权名义成交额；不能仅凭字段名把它等同raw_amount或改模型公式。这里确认当前代码来源和换算，供应商真实历史同口径/修订一致性仍由B审计，不替代全部来源事实核验。
+**盘中向哪里取数？** 正常评分轮按[同批锁定的报价、分钟数据](c_评分设计.md#4-第3层实时行情采集与批次锁定)和已预载资料计算，不逐股访问业务库。[Long 单独更新](c_评分设计.md#13-哪些共享哪些必须分开)。HTTP 与 SSE 只读已发布结果。启动时能查到资料，仍需核对盘中是否实际采用。
 
-字典交接继续沿原341：当前静态下载字典已在d第8–9章按基线源码整理，后续只核源码/配置及现场未提交差集，不再从已替换的同路径旧稿取当前定义。真实字段读回、适用分母和覆盖仍归332；C的样本/工件/每机器资源字段见e，实际数值和释放须绑定原封存身份。文档核对不采用或提交B/C现场代码。
+**资源设置单独核对。** `sqlite.json` 的页缓存与 mmap 由 `SQLiteIoPolicy` 交给下载和荐股已有连接。训练样本连接用 `training.json.resources.samples`，批读、队列、CPU 和内存预约见[训练资源](e_训练设计.md#62-作业资源配置与仍待核对的常量)。公司预载由 `bootstrap.py` 通过 `ExecutionSettings` 和 `CompanyPreloadSettings` 注入，线程启动、停止与回收见[第 3 章](#3-启动运行和退出)。结构核对、真实字段覆盖、性能和收益须分别取证。
 
 ## 6. HDD 与 SSD 怎样分别设计
 
