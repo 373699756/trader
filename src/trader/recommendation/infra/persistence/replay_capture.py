@@ -3,17 +3,16 @@
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import dataclass
 from datetime import date, datetime
 from itertools import chain
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from trader.infra.atomic_files.json import SyncDirectory
 from trader.infra.clock.shanghai import InShanghaiTime
 from trader.infra.regular_file import ReadRegularFile
 from trader.infra.serialization.fields import IsSha256Text
+from trader.infra.serialization.sealing import PublishImmutable
 from trader.infra.settings.parser import Integer, RequireExactKeys, RequireMapping, Text
 from trader.recommendation.domain.market.epochs import CompanyAdoption
 from trader.recommendation.infra.persistence.replay_native import (
@@ -133,19 +132,8 @@ def WriteCapture(root: Path, day: date, capture: PreparedCapture) -> None:
             daily += size
     if total > _MAX_TOTAL_BYTES or daily > _MAX_DAY_BYTES:
         raise ValueError("replay_storage_capacity")
-    temporary: Path | None = None
-    try:
-        with NamedTemporaryFile(dir=directory, prefix=f"{day.isoformat()}-", delete=False) as stream:
-            temporary = Path(stream.name)
-            if stream.write(capture.payload) != len(capture.payload):
-                raise OSError("replay_capture_short_write")
-            stream.flush()
-            os.fsync(stream.fileno())
-        # Linking a closed, synced file fails if another writer won this name.
-        os.link(temporary, path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    if not PublishImmutable(path, capture.payload, temporary_prefix=f"{day.isoformat()}-"):
+        raise FileExistsError("concurrent replay capture publication")
     SyncDirectory(directory)
 
 

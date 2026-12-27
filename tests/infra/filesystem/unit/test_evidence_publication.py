@@ -1,6 +1,29 @@
+import os
 from pathlib import Path
+from typing import BinaryIO
+
+import pytest
 
 from trader.infra.serialization.sealing import PublishImmutable, PublishImmutableFile, ReplaceFile
+
+
+def test_interrupted_binary_write_cannot_publish_partial_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    open_descriptor = os.fdopen
+
+    def short_open(descriptor: int, mode: str, *, encoding: None) -> BinaryIO:
+        assert mode == "wb"
+        stream = open_descriptor(descriptor, "wb", encoding=encoding)
+        write = stream.write
+        monkeypatch.setattr(stream, "write", lambda data: write(data[:-1]))
+        return stream
+
+    target = tmp_path / "day-report.bin"
+    with pytest.raises(ValueError, match="prefix"):
+        PublishImmutable(target, b"payload", temporary_prefix="../")
+    monkeypatch.setattr(os, "fdopen", short_open)
+    with pytest.raises(OSError, match="short write"):
+        PublishImmutable(target, b"payload", temporary_prefix="day-")
+    assert not tuple(tmp_path.iterdir())
 
 
 def test_publish_immutable_creates_then_refuses_to_overwrite(tmp_path: Path) -> None:

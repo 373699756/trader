@@ -5,7 +5,17 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from tests.helpers.recommendation.market_data import FakeSession
+from tests.helpers.recommendation.market_data import (
+    FEATURE_WEIGHT_POLICY,
+    LONG_POLICY,
+    MARKET_REGIME_POLICY,
+    NEWS_POLICY,
+    TAIL_POLICY,
+    FakeSession,
+    FeatureBuilder,
+)
+from trader.infra.http_contracts import HttpStatusError
+from trader.recommendation.domain.market.quote_freshness import IsProvisionalClose
 from trader.recommendation.infra.market_data.providers.sina import SinaClient
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -140,3 +150,50 @@ def test_sina_keeps_paging_when_remaining_capacity_can_still_cover_the_populatio
 def test_sina_fractional_source_seconds_are_preserved():
     quote = _fetch([_row(ticktime="2026-07-16T10:00:00.125000+08:00")])[0]
     assert quote.source_time == datetime(2026, 7, 16, 10, tzinfo=_SHANGHAI) + timedelta(microseconds=125000)
+
+
+@pytest.mark.parametrize("seconds,provisional", ((25, True), (29.999999, True), (30, False)))
+def test_sina_page_receipt_controls_provisional_close_even_after_late_page_retry(seconds, provisional):
+    close = _RECEIVED.replace(hour=15, minute=0)
+    first, last = close + timedelta(seconds=seconds), close + timedelta(seconds=31)
+    rows = [_row(symbol=f"sh{600000 + i}", day="2026-07-16", ticktime="15:00:01") for i in range(21)]
+    rows[-1]["changepercent"] = "-1.0"
+    session = FakeSession([b"21", rows[:20], HttpStatusError(504), rows[20:]])
+    clock = iter((first, last))
+    client = SinaClient(
+        worker_pool=None, workers=1, page_size=20, timeout_seconds=8,
+        session_factory=lambda: session, wall_clock=lambda: next(clock),
+    )
+    quotes = client.fetch_market()
+    assert [quote.received_time for quote in quotes] == [first] * 20 + [last]
+    assert IsProvisionalClose(quotes[0], last) is provisional
+    assert not IsProvisionalClose(quotes[-1], last)
+    assert {quote.data_version for quote in quotes} == {f"sina:{int(last.timestamp())}"}
+    builder = FeatureBuilder(NEWS_POLICY, TAIL_POLICY, MARKET_REGIME_POLICY, LONG_POLICY, FEATURE_WEIGHT_POLICY)
+    assert {row.values["market_breadth"] for row in builder.build(quotes, {}, last)} == {2000.0 / 21}
+
+
+def test_sina_late_page_cannot_validate_a_future_timestamp_on_an_earlier_page():
+    rows = [_row(symbol=f"sh{600000 + i}", day="2026-07-16", ticktime="10:05:01") for i in range(21)]
+    session = FakeSession([b"21", rows[:20], rows[20:]])
+    clock = iter((_RECEIVED, _RECEIVED + timedelta(seconds=2)))
+    client = SinaClient(
+        worker_pool=None, workers=1, page_size=20, timeout_seconds=8,
+        session_factory=lambda: session, wall_clock=lambda: next(clock),
+    )
+    with pytest.raises(RuntimeError, match="sina_source_time_unknown"):
+        client.fetch_market()
+
+
+@pytest.mark.parametrize("code,symbol", (
+    ("6000017", "sh600001"), ("abc600001", "sh600001"), ("600001", "sz000001"),
+    ("600001", "sz600001"), ("600001", "sh6000017"), (600001, "sh600001"),
+))
+def test_sina_rejects_malformed_or_conflicting_identities(code, symbol):
+    with pytest.raises(RuntimeError, match="coverage is incomplete"):
+        _fetch([_row(code=code, symbol=symbol, ticktime=_RECEIVED.isoformat())])
+
+
+def test_sina_keeps_original_full_width_st_name_and_matches_leading_zero_code():
+    quote, = _fetch([_row(code="000001", symbol="sz000001", name="*ＳＴ样本", ticktime=_RECEIVED.isoformat())])
+    assert (quote.code, quote.name, quote.is_st) == ("000001", "*ＳＴ样本", True)

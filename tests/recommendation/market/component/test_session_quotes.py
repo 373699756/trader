@@ -92,6 +92,8 @@ def directed_market(tmp_path):
     [
         ("*ST测试", True, 0.0, True, True),
         ("*ST测试", False, None, True, True),
+        ("*ＳＴ测试", False, None, True, True),
+        ("ＳＴ测试", False, 12.0, False, True),
         ("测试股份", True, None, False, True),
         ("测试退", False, 0.0, True, True),
         ("*ST测试", True, 12.0, False, True),

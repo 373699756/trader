@@ -20,6 +20,7 @@ from trader.download.infra.company_announcement_window import ReadCompanyAnnounc
 from trader.download.infra.company_facts_index import CompanyInputReceipt
 from trader.download.infra.company_facts_reader import SQLiteCompanyEvidenceReader
 from trader.download.infra.company_field_publication import CompanyFieldProofRulesHash
+from trader.download.infra.company_link_codec import DecodeCompanyLink, EncodeCompanyLink
 from trader.download.infra.company_sync_runtime import CompanySyncRuntime
 from trader.infra.sqlite_connection import SQLiteSession
 from trader.recommendation.domain.scoring.company import IsCompanyRiskEffective
@@ -256,6 +257,121 @@ def test_issuer_decision_requires_effective_closure_and_keeps_independent_findin
             finding = risks[CompanyRiskType.FINANCIAL_FRAUD]
             assert finding.evidence_ids == ("decision",) and finding.case_id == investigation.case_id
             assert IsCompanyRiskEffective(finding, _CUTOFF)
+        assert _prepare(runtime, reader) == fact and not physical
+
+
+@pytest.mark.parametrize(("release", "resolved"), (
+    ("拟解除违规担保", False), ("申请解除违规担保", False),
+    ("尚未证实已解除违规担保", False), ("若已解除违规担保，另行通知", False),
+    ("已解除部分违规担保", False), ("违规担保已全部解除", True),
+    ("已解除违规担保，解除协议未生效", False), ("已解除违规担保", True),
+    ("已解除违规担保，解除协议将于下月生效", False), ("已解除违规担保，解除协议自明日起生效", False),
+    ("已解除违规担保，解除协议须经股东大会批准后生效", False), ("已解除违规担保，解除协议已生效", True),
+    ("已解除违规担保，尚有部分担保责任未免除", False),
+))
+@pytest.mark.parametrize("backfill", (False, True))
+def test_guarantee_release_requires_an_effective_same_case_statement(
+    tmp_path: Path, release: str, resolved: bool, backfill: bool,
+) -> None:
+    runtime, reader, transport, physical = BuildCompanyRuntime(tmp_path)
+    with transport:
+        _seed(runtime, reader)
+        _directory(runtime)
+        for number in (12, 13):
+            if number == 12 and backfill:
+                continue
+            _commit_guarantee(runtime, number)
+        assert all(IsCompanyRiskEffective(event, _CUTOFF) for event in _prepare(runtime, reader).risk_events)
+        CommitAnnouncement(
+            runtime,
+            f"证券代码：600001 公告编号：2026-014\n本公司就〔2026〕12号事项{release}。" + DISCLOSURE_DETAIL,
+            key="release", title="关于解除违规担保的公告",
+        )
+        if backfill:
+            assert _prepare(runtime, reader).risk_events[0].status is CompanyEventStatus.ONGOING
+            _commit_guarantee(runtime, 12)
+        fact = _prepare(runtime, reader)
+        risks = {event.case_id: event for event in fact.risk_events}
+        assert len(risks) == len(fact.risk_events) == 2
+        assert IsCompanyRiskEffective(risks["〔2026〕13号"], _CUTOFF)
+        assert IsCompanyRiskEffective(risks["〔2026〕12号"], _CUTOFF) is not resolved
+        assert (fact.announcement_state is CompanyDataState.COMPLETE) is resolved
+        if not resolved:
+            assert any(reason.reason_code == "conclusion_unverified" for reason in fact.review_reasons)
+        assert _prepare(runtime, reader) == fact and not physical
+
+
+def _commit_guarantee(runtime: CompanySyncRuntime, number: int) -> None:
+    CommitAnnouncement(
+        runtime,
+        f"证券代码：600001 公告编号：2026-0{number}\n"
+        f"本公司收到证监会行政处罚决定书〔2026〕{number}号，认定本公司违规担保。" + DISCLOSURE_DETAIL,
+        key=f"guarantee-{number}", title="关于收到违规担保行政处罚决定书的公告", days=2,
+    )
+
+
+@pytest.mark.parametrize("backfill", (False, True))
+def test_saved_mixed_decision_must_recheck_each_closure_against_the_original(tmp_path: Path, backfill: bool) -> None:
+    runtime, reader, transport, physical = BuildCompanyRuntime(tmp_path)
+    with transport:
+        _seed(runtime, reader)
+        _directory(runtime)
+        if not backfill:
+            _commit_guarantee(runtime, 12)
+            _prepare(runtime, reader)
+        CommitAnnouncement(
+            runtime,
+            "证券代码：600001\n公告编号：2026-013\n本公司就〔2026〕12号事项拟解除违规担保。"
+            "本公司收到证监会〔2026〕12号通知，调查终结。" + DISCLOSURE_DETAIL,
+            key="mixed", title="关于解除违规担保及调查终结的公告",
+        )
+        with SQLiteSession(runtime.material.path, sqlite_policy=SQLitePolicyFixture()) as raw:
+            payload = raw.run("SELECT payload FROM document_link_candidates WHERE source_key='mixed'").require_one()[0]
+            candidate = DecodeCompanyLink(payload)
+            assert candidate.closures == (CompanyRiskType.OFFICIAL_INVESTIGATION,)
+            stale = replace(candidate, closures=(*candidate.closures, CompanyRiskType.ILLEGAL_GUARANTEE))
+            raw.run("UPDATE document_link_candidates SET payload=? WHERE source_key='mixed'", (EncodeCompanyLink(stale),))
+        if backfill:
+            _prepare(runtime, reader)
+            _commit_guarantee(runtime, 12)
+        fact = _prepare(runtime, reader)
+        risk, = fact.risk_events
+        assert IsCompanyRiskEffective(risk, _CUTOFF) and risk.evidence_ids == ("guarantee-12",)
+        assert any(reason.reason_code == "conclusion_unverified" for reason in fact.review_reasons)
+        assert _prepare(runtime, reader) == fact and not physical
+
+
+@pytest.mark.parametrize(("statement", "issuer"), (
+    ("子公司收到证监会立案告知书〔2026〕12号。", False),
+    ("本公司参股公司收到证监会立案告知书〔2026〕12号。", False),
+    ("董事张三收到证监会立案告知书〔2026〕12号。", False),
+    ("本公司收到证监会立案告知书〔2026〕12号。", True),
+    ("本公司收到证监会立案告知书〔2026〕12号。证监会决定对董事张三立案。", False),
+    ("本公司收到证监会立案告知书〔2026〕12号。证监会决定对本公司立案。", True),
+    ("本公司收到中国证监会出具的立案告知书，涉案当事人为董事张三〔2026〕12号。", False),
+    ("本公司收到中国证监会对本公司出具的《立案告知书》〔2026〕12号。", True),
+    ("本公司收到中国证券监督管理委员会（以下简称中国证监会）出具的《立案告知书》〔2026〕12号。", True),
+))
+def test_investigation_actor_cannot_be_inherited_from_the_assurance(
+    tmp_path: Path, statement: str, issuer: bool,
+) -> None:
+    runtime, reader, transport, physical = BuildCompanyRuntime(tmp_path)
+    with transport:
+        _seed(runtime, reader)
+        _directory(runtime)
+        text = (
+            "证券代码：600001 公告编号：2026-002\n本公司及董事会全体成员保证公告内容真实、准确、完整。"
+            f"{statement}"
+        ) + DISCLOSURE_DETAIL
+        CommitAnnouncement(runtime, text, title="关于收到立案告知书的公告")
+        fact = _prepare(runtime, reader)
+        if issuer:
+            risk, = fact.risk_events
+            assert risk.risk_type is CompanyRiskType.OFFICIAL_INVESTIGATION and risk.risk_level == 4
+            assert IsCompanyRiskEffective(risk, _CUTOFF)
+        else:
+            assert not fact.risk_events and fact.announcement_state is CompanyDataState.PARTIAL
+            assert any(reason.reason_code == "subject_unverified" for reason in fact.review_reasons)
         assert _prepare(runtime, reader) == fact and not physical
 
 

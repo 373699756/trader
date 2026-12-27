@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from trader.infra.serialization import sealing
 from trader.recommendation.application.ports.scoring import TomorrowNativeInput
 from trader.recommendation.domain.market.epochs import CompanyAdoption
 from trader.recommendation.domain.market.models import FeatureSnapshot
@@ -112,14 +113,15 @@ def test_capture_cleans_temporary_file_and_preserves_winner(
         raise OSError("sync interrupted")
 
     def concurrent_link(source: Path, destination: Path) -> None:
+        assert source.name.startswith(f"{_DAY}-")
         assert source.read_bytes() == prepared.payload
         destination.write_bytes(b"first")
         raise FileExistsError("already linked")
 
     if failure == "sync":
-        monkeypatch.setattr(replay_capture.os, "fsync", fail_sync)
+        monkeypatch.setattr(sealing.os, "fsync", fail_sync)
     else:
-        monkeypatch.setattr(replay_capture.os, "link", concurrent_link)
+        monkeypatch.setattr(sealing.os, "link", concurrent_link)
     with pytest.raises(OSError):
         WriteCapture(tmp_path, _DAY, prepared)
     assert tuple(directory.iterdir()) == ((winner,) if failure == "concurrent" else ())

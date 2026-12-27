@@ -30,9 +30,10 @@ from trader.download.domain.company_events import (
     RepurchasePurpose,
 )
 from trader.download.domain.company_evidence import CompanyDocument
+from trader.download.domain.company_investigation import HasIssuerInvestigationEvidence, IsCompanyInvestigationNotice
 from trader.download.domain.company_regulatory_warning import IsCompanyRegulatorWarningNotice, ReadCompanyRegulatorWarningDecision
 from trader.download.domain.company_risk_closure import (
-    CompanyRiskClosureTypes, ConfirmedCompanyRiskClosures, IsCompanyPositiveCancellation,
+    CompanyRiskClosureTypes, ConfirmedCompanyRiskClosures, IsCompanyInvestigationClosure, IsCompanyPositiveCancellation,
 )
 from trader.download.domain.company_field_results import CompanyFieldConclusion, CompanyFieldName, CompanyFieldUnit
 from trader.download.domain.company_field_source import BuildCompanyFieldEvidence
@@ -355,7 +356,8 @@ def ResolveCompanyLinks(
         matched = False
         satisfied_positive_evidence: set[str] = set()
         risk_matches: list[int] = []
-        for index, event in enumerate(risk_rows):
+        pending_resolution = any(item.reason_code == "resolution_unlinked" for item in pending)
+        for index, event in enumerate(risk_rows if pending_resolution else ()):
             if (event.risk_type not in candidate.closures or event.subject_type is not candidate.subject
                 or candidate.published_at < event.first_disclosed_at or len(candidate.cases) > 1
                 or event.case_id and candidate.cases and event.case_id not in candidate.cases):
@@ -425,6 +427,12 @@ def IsCompanyRepurchaseCancellationOnly(title: str) -> bool:
 
 def CompanyDocumentRiskRelevant(title: str) -> bool:
     return not CompanyDocumentOutsideSubjectScope(title) and any(marker in title for marker in _RISK_HINTS)
+
+
+def CompanyRiskNeedsRecheck(title: str) -> bool:
+    compact = "".join(title.split())
+    return (IsCompanyInvestigationClosure(compact) or IsCompanyInvestigationNotice(compact)
+        or CompanyRiskType.ILLEGAL_GUARANTEE in CompanyRiskClosureTypes(compact))
 
 
 def ExtractCompanyEvents(
@@ -498,9 +506,12 @@ def ExtractCompanyEvents(
         if closures:
             body = _subject_body(verified)
             confirmed = ConfirmedCompanyRiskClosures(verified.title, body)
-            if CompanyRiskType.OFFICIAL_INVESTIGATION in closures and CompanyRiskType.OFFICIAL_INVESTIGATION not in confirmed:
-                reviews.append(_review(document, observed_at, "risk", "conclusion_unverified", "同案调查解除尚无正式生效依据"))
-            elif not _resolve_risks(risks, verified, policy, body, confirmed):
+            missing_proof = any(kind in closures and kind not in confirmed for kind in (
+                CompanyRiskType.OFFICIAL_INVESTIGATION, CompanyRiskType.ILLEGAL_GUARANTEE,
+            ))
+            if missing_proof:
+                reviews.append(_review(document, observed_at, "risk", "conclusion_unverified", "同案解除尚无正式生效依据"))
+            if (confirmed or not missing_proof) and not _resolve_risks(risks, verified, policy, body, confirmed):
                 reviews.append(_review(document, observed_at, "risk", "resolution_unlinked", "解除公告未关联原事件"))
         reviews.extend(_confirm_risks(risks, verified, observed_at, policy, closures))
         positive_type = _positive_type(verified.title)
@@ -613,6 +624,10 @@ def _confirm_risks(
                 _review(document, observed_at, "risk", "conclusion_unverified", "标题与正式正文结论未形成一致证据")
             )
             continue
+        if (category is CompanyRiskType.OFFICIAL_INVESTIGATION and verified.subject is CompanySubject.ISSUER
+            and not HasIssuerInvestigationEvidence(verified.title, positive)):
+            reviews.append(_review(document, observed_at, "risk", "subject_unverified", "受案句未确认发行人被立案"))
+            continue
         ambiguous = category is CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION and not _reduction_measurement_subject_is_unique(verified)
         if ambiguous:
             reviews.append(_review(document, observed_at, "risk", "case_conclusion_ambiguous", "多主体减持测量无法唯一绑定，保留已确认风险"))
@@ -641,7 +656,7 @@ def _risk_categories(text: str) -> tuple[CompanyRiskType, ...]:
         result.append(CompanyRiskType.MAJOR_SHAREHOLDER_REDUCTION)
     if freeze and any(x in text for x in ("财务造假", "虚假记载", "虚增收入", "虚增利润", "重大遗漏")):
         result.append(CompanyRiskType.FINANCIAL_FRAUD)
-    if any(x in text for x in ("立案告知书", "收到立案", "决定立案", "被立案")):
+    if IsCompanyInvestigationNotice(text):
         result.append(CompanyRiskType.OFFICIAL_INVESTIGATION)
     if freeze and "重大违法" in text:
         result.append(CompanyRiskType.MAJOR_ILLEGAL)

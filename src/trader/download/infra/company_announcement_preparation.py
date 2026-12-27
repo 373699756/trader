@@ -6,17 +6,16 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
-from trader.download.domain.company_announcement_normalization import NormalizeCompanyAnnouncementFacts
+from trader.download.domain.company_announcement_normalization import NormalizeCompanyAnnouncementFacts, RecheckCompanyRiskLink
 from trader.download.domain.company_descriptions import CompanyReviewDescription
 from trader.download.domain.company_document_links import CompanyPublishedEvidenceLink
-from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview, CompanyDocumentRiskRelevant
+from trader.download.domain.company_event_extraction import CompanyDocumentNeedsReview, CompanyDocumentRiskRelevant, CompanyRiskNeedsRecheck
 from trader.download.domain.company_events import CompanyDataState, CompanyEventPolicy, CompanyEvidenceLink, CompanyReviewReason
 from trader.download.domain.company_evidence import CompanyDocument, CompanyRatio, DisclosurePartition, EvidenceMarket
 from trader.download.domain.company_facts import CompanyFacts
 from trader.download.domain.company_pledge import IsCompanyPledgeRevision, IsCompanyPledgeSummaryNotice
 from trader.download.domain.company_reduction_scope import IsCompanyJudicialReductionNotice
 from trader.download.domain.company_regulatory_warning import IsCompanyRegulatorWarningNotice
-from trader.download.domain.company_risk_closure import IsCompanyInvestigationClosure
 from trader.download.domain.company_unlock_notice import (
     ConfirmCompanyUnlockListing, IsCompanyUnlockListingNotice, IsCompanyUnlockListingRevision, IsCompanyUnlockScheduleNotice,
 )
@@ -189,7 +188,7 @@ def PrepareCompanyAnnouncements(
             if receipt[0] == "valid":
                 if receipt[2] == proof_policy or not (
                     IsCompanyJudicialReductionNotice(title) or IsCompanyRegulatorWarningNotice(title)
-                    or IsCompanyInvestigationClosure(title)
+                    or CompanyRiskNeedsRecheck(title)
                 ):
                     continue
                 # Preserve the original valid receipt and its time. Re-evaluate this exact retained
@@ -229,7 +228,10 @@ def PrepareCompanyAnnouncements(
             reproofs.append(reproof)
     candidates = []
     verified_candidate_ids = []
-    for row in collected.run("""SELECT link.payload,d.source,d.source_key,d.record_hash,d.body_hash,d.published_at,d.title FROM document_link_candidates link
+    pending_links = {review.evidence_id for review in previous.review_reasons if review.reason_code == "resolution_unlinked"}
+    pending_links.difference_update(document.disclosure.identity for document in documents)
+    for row in collected.run("""SELECT link.payload,d.source,d.source_key,d.record_hash,d.body_hash,d.published_at,d.title,
+        c.code,d.url,d.kind FROM document_link_candidates link
         JOIN disclosures d ON d.source=link.source AND d.source_key=link.source_key AND d.record_hash=link.record_hash
         JOIN disclosure_codes c ON c.disclosure_id=d.id
         WHERE c.code=? AND link.extraction_hash=? AND d.body_checked=1 AND d.body_retained=1 AND d.published_at<=?
@@ -238,13 +240,19 @@ def PrepareCompanyAnnouncements(
         candidate = DecodeCompanyLink(row[0])
         if candidate.evidence_id != row[2] or candidate.published_at.isoformat() != row[5]:
             raise ValueError("company_announcement_link_identity_invalid")
+        if candidate.closures and candidate.evidence_id in pending_links and CompanyRiskNeedsRecheck(row[6]):
+            text = read_document(row[4])
+            if hashlib.sha256(text.encode()).digest() != row[4]:
+                raise ValueError("company_announcement_body_hash_mismatch")
+            retained = CompanyDocument(DecodeCompanyDisclosure(row), text, True)
+            candidate = RecheckCompanyRiskLink(candidate, retained, cutoff, event_policy)
         candidates.append(candidate)
         receipt = formal.run("""SELECT policy_id FROM company_input_receipt WHERE code=? AND source=? AND source_key=?
             AND record_hash=? AND body_hash=? AND extraction_hash=? AND outcome='valid' AND published_at<=?""",
             (previous.code, row[1], row[2], row[3], row[4], extraction_hash, EncodeCompanyTime(cutoff))).fetchone()
         if receipt is None:
             continue
-        if receipt[0] != rule_id and IsCompanyInvestigationClosure(row[6]) and formal.run(
+        if receipt[0] != rule_id and CompanyRiskNeedsRecheck(row[6]) and formal.run(
             """SELECT 1 FROM company_input_receipt WHERE code=? AND source=? AND source_key=?
             AND record_hash=? AND body_hash=? AND extraction_hash=? AND policy_id=?
             AND outcome='field_attempted' AND published_at<=?""",

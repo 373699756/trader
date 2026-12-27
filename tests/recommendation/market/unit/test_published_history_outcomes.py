@@ -293,33 +293,33 @@ def test_published_outcomes_skip_missing_sides(has_raw: bool, has_qfq: bool) -> 
     assert OutcomeBars((incomplete,)) == ()
 
 
-@pytest.mark.parametrize(
-    ("side_name", "missing_field"),
-    (
-        ("raw", "open_price"),
-        ("raw", "high_price"),
-        ("raw", "low_price"),
-        ("raw", "close_price"),
-        ("raw", "volume"),
-        ("raw", "amount"),
-        ("qfq", "open_price"),
-        ("qfq", "high_price"),
-        ("qfq", "low_price"),
-        ("qfq", "close_price"),
-        ("qfq", "amount"),
-    ),
-)
+@pytest.mark.parametrize("side_name", ("raw", "qfq"))
+@pytest.mark.parametrize("missing_field", ("open_price", "high_price", "low_price", "close_price"))
+def test_missing_price_rejects_trades_and_omits_suspended_outcomes(side_name: str, missing_field: str) -> None:
+    complete = _ordinary_cell(_SAMPLE_DATE)
+    assert complete.unadjusted is not None and complete.qfq is not None
+    side = complete.unadjusted if side_name == "raw" else complete.qfq
+    with pytest.raises(ValueError, match="OHLC"):
+        replace(side, already_validated=True, **{missing_field: None})
+
+    raw = replace(complete.unadjusted, trading_status="suspended")
+    qfq = replace(complete.qfq, trading_status="suspended")
+    suspended = replace(
+        complete,
+        status="supplier_marked_suspended",
+        unadjusted=replace(raw, **{missing_field: None}) if side_name == "raw" else raw,
+        qfq=replace(qfq, **{missing_field: None}) if side_name == "qfq" else qfq,
+    )
+    assert OutcomeBars((suspended,)) == ()
+
+
+@pytest.mark.parametrize(("side_name", "missing_field"), (("raw", "volume"), ("raw", "amount"), ("qfq", "amount")))
 def test_published_outcomes_skip_missing_required_reader_values(side_name: str, missing_field: str) -> None:
     complete = _ordinary_cell(_SAMPLE_DATE)
     assert complete.unadjusted is not None and complete.qfq is not None
     side = complete.unadjusted if side_name == "raw" else complete.qfq
-    # Only model the reader's existing incomplete payload; ordinary fixtures validate all prices.
     incomplete_side = replace(
         side,
-        open_price=None if missing_field == "open_price" else side.open_price,
-        high_price=None if missing_field == "high_price" else side.high_price,
-        low_price=None if missing_field == "low_price" else side.low_price,
-        close_price=None if missing_field == "close_price" else side.close_price,
         volume=None if missing_field == "volume" else side.volume,
         amount=None if missing_field == "amount" else side.amount,
         already_validated=True,

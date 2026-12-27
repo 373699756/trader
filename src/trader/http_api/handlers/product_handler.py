@@ -250,7 +250,10 @@ def _status(services: WebServices | None) -> RouteResponse:
     except (OSError, RuntimeError, TypeError, ValueError):
         runtime = {"status": "degraded", "degraded_reasons": ("runtime_status_unavailable",)}
     stream = lane.events.status()
-    views = {strategy: _current_view(services, lane, strategy) for strategy in Strategy}
+    # A publication between two separate reads could expose a pair that never existed.
+    ((_, scored_views),) = UnifiedFreezeQueries.current_batch(((profile_id, lane.queries),))
+    views = {view.strategy: view for view in scored_views}
+    views[Strategy.LONG] = _current_view(services, lane, Strategy.LONG)
     profiles = tuple(services.profiles) if isinstance(services, ProfiledWebServices) else (profile_id,)
     payload = SerializeRuntimeStatus(runtime, profile_id, profiles, views, stream)
     lanes = services.profiles.values() if isinstance(services, ProfiledWebServices) else (lane,)

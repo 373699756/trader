@@ -75,6 +75,7 @@ def test_required_lane_sources_cover_every_specialized_module(monkeypatch):
     ("training/domain/tomorrow_probability.py", {(Strategy.TOMORROW, profile) for profile in SCORING_PROFILE_IDS}),
     ("training/infra/tomorrow/dates.py", {(Strategy.TOMORROW, profile) for profile in SCORING_PROFILE_IDS}),
     ("training/infra/tcn/binary_fitting.py", {(Strategy.TOMORROW, "v5"), (Strategy.D25, "v5")}),
+    ("training/infra/tcn/transforms.py", {(Strategy.TOMORROW, "v5"), (Strategy.D25, "v5")}),
     ("training/infra/d25/v5/probability.py", {(Strategy.D25, "v5")}),
     ("training/infra/d25/model_document.py", {(Strategy.D25, profile) for profile in SCORING_PROFILE_IDS}),
     ("download/infra/history_reference_index.py", {
@@ -83,6 +84,10 @@ def test_required_lane_sources_cover_every_specialized_module(monkeypatch):
     ("download/infra/history_prices.py", {
         (strategy, profile) for strategy in (Strategy.TOMORROW, Strategy.D25) for profile in SCORING_PROFILE_IDS
     }),
+    ("download/domain/trading_price_range.py", {
+        (strategy, profile) for strategy in (Strategy.TOMORROW, Strategy.D25) for profile in SCORING_PROFILE_IDS
+    }),
+    ("download/domain/baostock_daily.py", set()),
     ("download/infra/history_snapshot_inspection.py", {
         (strategy, profile) for strategy in (Strategy.TOMORROW, Strategy.D25) for profile in SCORING_PROFILE_IDS
     }),

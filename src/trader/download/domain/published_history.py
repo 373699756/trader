@@ -15,8 +15,8 @@ from trader.download.domain.baostock_daily import (
     ValidateDailyPrices,
     ValidateDailyRawFields,
     ValidateDailyReconstruction,
-    ValidateTradingPriceRange,
 )
+from trader.download.domain.trading_price_range import ValidateTradingPriceRange
 
 
 @dataclass(frozen=True, slots=True)

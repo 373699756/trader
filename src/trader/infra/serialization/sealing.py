@@ -15,25 +15,32 @@ from collections.abc import Callable
 from pathlib import Path
 
 
-def PublishImmutable(path: Path, rendered: str | bytes, *, before_publish: Callable[[], None] | None = None) -> bool:
+def PublishImmutable(
+    path: Path, rendered: str | bytes, *,
+    before_publish: Callable[[], None] | None = None, temporary_prefix: str | None = None,
+) -> bool:
     """Publish UTF-8 text or exact bytes unless the destination already exists.
 
     Returns True when this call created the file. A concurrent writer that wins the
     race keeps its content and this call returns False, so the caller verifies the
-    persisted identity instead of replacing it.
+    persisted identity instead of replacing it. A prefix of the final filename
+    can retain the caller's accounting key on interrupted writes.
     """
 
+    if temporary_prefix is not None and (not temporary_prefix or not path.name.startswith(temporary_prefix)):
+        raise ValueError("temporary prefix must be a prefix of the destination filename")
     if path.exists():
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
     is_binary = isinstance(rendered, bytes)
     # Binary publishers recover interrupted temporary files by this prefix.
-    prefix = ".pending-" if is_binary else f".{path.name}."
+    prefix = temporary_prefix or (".pending-" if is_binary else f".{path.name}.")
     descriptor, temporary_name = tempfile.mkstemp(prefix=prefix, suffix=".tmp", dir=path.parent)
     temporary = Path(temporary_name)
     try:
         with os.fdopen(descriptor, "wb" if is_binary else "w", encoding=None if is_binary else "utf-8") as handle:
-            handle.write(rendered)
+            if handle.write(rendered) != len(rendered):
+                raise OSError("immutable file short write")
             handle.flush()
             os.fsync(handle.fileno())
         if before_publish is not None:

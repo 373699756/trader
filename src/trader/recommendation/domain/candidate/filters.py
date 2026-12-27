@@ -9,6 +9,7 @@ from datetime import datetime
 from enum import Enum
 from types import MappingProxyType
 
+from trader.recommendation.domain.market.eligibility import QuoteStReasons
 from trader.recommendation.domain.market.models import (
     Board,
     FeatureSnapshot,
@@ -220,7 +221,7 @@ class _DefaultFilterRules:
 
     def st_or_delisting(self, snapshot: FeatureSnapshot, _now: datetime) -> FilterAudit | None:
         quote = snapshot.quote
-        if quote.is_st or "ST" in quote.name.upper() or "退" in quote.name:
+        if QuoteStReasons(quote):
             return _make_audit(snapshot, "st_or_delisting", "false", quote.name)
         return None
 

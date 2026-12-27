@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from tests.helpers.recommendation.market_data import FakeSession
+from trader.recommendation.domain.market.quote_freshness import IsProvisionalClose
 from trader.recommendation.infra.market_data.providers.tencent import TencentClient
 
 
@@ -43,3 +44,20 @@ def test_tencent_preserves_old_supplier_time_and_actual_receipt_time(mode):
     assert quote.source_time == _SOURCE_TIME
     assert quote.received_time == received_at
     assert quote.age_seconds(received_at) == 17400
+
+
+def test_tencent_close_is_still_provisional_when_session_cleanup_crosses_thirty_seconds():
+    close = _SOURCE_TIME.replace(hour=15)
+    clock = [close + timedelta(seconds=25)]
+
+    class SlowCloseSession(FakeSession):
+        def __exit__(self, *_args):
+            clock[0] = close + timedelta(seconds=31)
+
+    client = TencentClient(
+        worker_pool=None, timeout_seconds=2,
+        session_factory=lambda: SlowCloseSession([_body("20260716150001")]), wall_clock=lambda: clock[0],
+    )
+    quote, = client.fetch_market(("600001",))
+    assert quote.received_time == close + timedelta(seconds=25)
+    assert IsProvisionalClose(quote, clock[0])

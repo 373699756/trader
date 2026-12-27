@@ -192,6 +192,18 @@ def test_published_reference_st_eligibility_precedes_per_stock_history():
     assert history.calls == ["600001"]
 
 
+def test_current_full_width_st_excludes_only_identified_stock_and_preserves_unknown():
+    first, second = BuildOfficialPopulation()
+    prepared = PreparedFixture(NOW, (replace(first, name="*ＳＴ样本"), second))
+    prepared = replace(prepared, st_evidence=tuple(replace(item, status="unknown") for item in prepared.st_evidence))
+    reader = BuildReferenceReader({"reference": prepared})
+    reader.initialize()
+    issuers = reader.static_reference().reference.records
+    assert [(item.name, item.is_st) for item in issuers] == [("*ＳＴ样本", True), (second.name, False)]
+    eligibility = reader.historical_st_eligibility()
+    assert eligibility.eligible_codes == eligibility.unknown_codes == (second.code,)
+
+
 def test_reference_st_revision_is_adopted_only_on_restart_before_history_reads(tmp_path):
     first = PreparedFixture(NOW, BuildOfficialPopulation())
     revised = replace(

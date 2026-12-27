@@ -161,6 +161,28 @@ def _tencent_status_payload(
     return f'v_sh600001="{"~".join(fields[:field_count])}";'.encode("gb18030")
 
 
+@pytest.mark.parametrize("outer", (b"v_sz000001", b"v_sz600001", b"v_sh6000017", b"junk_v_sh600001"))
+def test_tencent_requires_matching_outer_symbol_and_requested_payload(outer):
+    response = _tencent_status_payload(NOW).replace(b"v_sh600001", outer)
+    session = FakeSession([response, response])
+    client = TencentClient(worker_pool=None, timeout_seconds=2, session_factory=lambda: session)
+    with pytest.raises(RuntimeError, match="no usable candidate quotes"):
+        client.fetch_market(("600001",))
+    with pytest.raises(RuntimeError, match="no usable candidate quotes"):
+        client.fetch_quotes(("600001", "000001"), NOW)
+
+
+def test_tencent_preserves_full_width_name_and_filters_it_even_without_the_flag(observed_at, feature_factory):
+    response = _tencent_status_payload(observed_at).replace("测试股份".encode("gb18030"), "ＳＴ样本".encode("gb18030"))
+    session = FakeSession([response])
+    client = TencentClient(worker_pool=None, timeout_seconds=2, session_factory=lambda: session)
+    quote, = client.fetch_quotes(("600001",), observed_at)
+    assert quote.is_st and quote.name == "ＳＴ样本"
+    feature = replace(feature_factory(), quote=replace(quote, is_st=False))
+    result = HardFilter(feature, observed_at, max_age_seconds=30, policy=HardFilterPolicyFixture())
+    assert [reason.code for reason in result.reasons] == ["st_or_delisting"]
+
+
 @pytest.mark.parametrize("mode", ("targeted", "market"))
 @pytest.mark.parametrize("marker", ("S", ""))
 def test_tencent_supplier_status_controls_suspension_with_positive_trades(

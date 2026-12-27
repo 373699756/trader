@@ -7,6 +7,7 @@ import re
 import threading
 from collections.abc import Callable, Mapping
 from concurrent.futures import FIRST_COMPLETED, Future, wait
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING, TypedDict
@@ -21,6 +22,7 @@ from trader.infra.workers import (
     InjectedExecutor,
     SubmitOrReject,
 )
+from trader.recommendation.domain.market.eligibility import HasStOrDelistingName
 from trader.recommendation.domain.market.models import MarketQuote
 from trader.recommendation.infra.normalization.quote import (
     BuildMarketQuote,
@@ -50,6 +52,12 @@ class _SinaRequest:
     session: HttpTransport | None = None
     deadline: datetime | None = None
     cancel_event: threading.Event | None = None
+
+
+@dataclass(frozen=True)
+class _SinaPage:
+    rows: tuple[Mapping[str, object], ...]
+    received_at: datetime
 
 
 class _SinaRequiredOptions(TypedDict):
@@ -103,9 +111,9 @@ class SinaClient:
                 raise RuntimeError("sina quote count was invalid")
             total = int(total_match.group(0))
             page_count = max(1, math.ceil(total / self._page_size))
-            pages: dict[int, list[Mapping[str, object]]] = {}
+            pages: dict[int, _SinaPage] = {}
             pool = InjectedExecutor(self._worker_pool)
-            futures: dict[Future[object], int] = {}
+            futures: dict[Future[_SinaPage], int] = {}
             next_page = 1
             possible_rows = 0
             undated_rows = 0
@@ -127,31 +135,32 @@ class SinaClient:
                     for future in completed:
                         page = futures.pop(future)
                         payload = future.result()
-                        if not isinstance(payload, list):
-                            raise RuntimeError(f"sina page {page} was not a list")
-                        page_rows: list[Mapping[str, object]] = [item for item in payload if isinstance(item, dict)]
-                        pages[page] = page_rows
+                        pages[page] = payload
                         # A clock alone can never become dated by waiting for the last page.
                         # Count even outstanding requests at the full provider page limit.
-                        undated = sum(_missing_source_date(row) for row in page_rows)
+                        undated = sum(_missing_source_date(row) for row in payload.rows)
                         undated_rows += undated
-                        possible_rows += len(page_rows) - undated
+                        possible_rows += len(payload.rows) - undated
                         remaining_pages = page_count - len(pages)
                         if undated_rows and possible_rows + remaining_pages * _MAX_PAGE_SIZE < total:
                             raise RuntimeError("sina_source_time_unknown")
             finally:
                 wait(futures)
-        rows: list[Mapping[str, object]] = []
-        for page in range(1, page_count + 1):
-            payload = pages[page]
-            if not isinstance(payload, list):
-                raise RuntimeError(f"sina page {page} was not a list")
-            rows.extend(payload)
-        received_at = now or self._wall_clock()
-        quotes = NormalizeQuotes(rows, received_at, normalizer=_quote_from_row)
+        # Cross sections are grouped by the full-market batch, independently of page receipt.
+        last_receipt = now or max(page.received_at for page in pages.values())
+        batch_version = f"sina:{int(last_receipt.timestamp())}"
+        quotes = tuple(
+            quote
+            for number in range(1, page_count + 1)
+            for quote in NormalizeQuotes(
+                pages[number].rows,
+                now or pages[number].received_at,
+                normalizer=lambda row, received: _quote_from_row(row, received, batch_version),
+            )
+        )
         unique_codes = {quote.code for quote in quotes}
         if len(unique_codes) < total:
-            if any(_source_time(row, received_at) is None for row in rows):
+            if any(_source_time(row, now or page.received_at) is None for page in pages.values() for row in page.rows):
                 raise RuntimeError("sina_source_time_unknown")
             raise RuntimeError(f"sina quote coverage is incomplete: {len(quotes)}/{total}")
         return quotes
@@ -170,8 +179,8 @@ class SinaClient:
         session: HttpTransport | None = None,
         deadline: datetime | None = None,
         cancel_event: threading.Event | None = None,
-    ) -> object:
-        return self._get_json(
+    ) -> _SinaPage:
+        result = self._request(
             QUOTE_URL,
             {
                 "page": str(page),
@@ -182,10 +191,11 @@ class SinaClient:
                 "symbol": "",
                 "_s_r_a": "page",
             },
-            session=session,
-            deadline=deadline,
-            cancel_event=cancel_event,
+            _SinaRequest(as_json=True, session=session, deadline=deadline, cancel_event=cancel_event),
         )
+        if not isinstance(result, _SinaPage):
+            raise RuntimeError(f"sina page {page} was not a list")
+        return result
 
     def _get_text(
         self,
@@ -210,52 +220,18 @@ class SinaClient:
             raise RuntimeError("sina text response was invalid")
         return value
 
-    def _get_json(
-        self,
-        url: str,
-        params: Mapping[str, str],
-        *,
-        session: HttpTransport | None = None,
-        deadline: datetime | None = None,
-        cancel_event: threading.Event | None = None,
-    ) -> object:
-        return self._request(
-            url,
-            params,
-            _SinaRequest(
-                as_json=True,
-                session=session,
-                deadline=deadline,
-                cancel_event=cancel_event,
-            ),
-        )
-
     def _request(
         self,
         url: str,
         params: Mapping[str, str],
         request: _SinaRequest,
-    ) -> object:
+    ) -> str | _SinaPage:
         last_error: Exception | None = None
         for _attempt in range(_REQUEST_ATTEMPTS):
             self._ensure_running(request.deadline, request.cancel_event)
             try:
-                if request.session is None:
-                    with self._session_factory() as request_session:
-                        response = request_session.get(
-                            url,
-                            params=dict(params),
-                            headers={"User-Agent": "Mozilla/5.0"},
-                            timeout=self._remaining_timeout(request.deadline),
-                            cancel_requested=lambda: (
-                                self._cancel_requested()
-                                or (request.cancel_event is not None and request.cancel_event.is_set())
-                            ),
-                        )
-                        response.raise_for_status()
-                        result = response.json() if request.as_json else response.text
-                else:
-                    response = request.session.get(
+                with self._session_factory() if request.session is None else nullcontext(request.session) as session:
+                    response = session.get(
                         url,
                         params=dict(params),
                         headers={"User-Agent": "Mozilla/5.0"},
@@ -266,7 +242,15 @@ class SinaClient:
                         ),
                     )
                     response.raise_for_status()
-                    result = response.json() if request.as_json else response.text
+                    if request.as_json:
+                        # Capture receipt in the worker, before decoding or waiting for any other page.
+                        received_at = self._wall_clock()
+                        rows = response.json()
+                        if not isinstance(rows, list):
+                            raise RuntimeError("sina quote page was not a list")
+                        result: str | _SinaPage = _SinaPage(tuple(row for row in rows if isinstance(row, dict)), received_at)
+                    else:
+                        result = response.text
             except (HttpError, ValueError, OSError) as exc:
                 last_error = exc
                 continue
@@ -297,15 +281,26 @@ class SinaClient:
             raise RuntimeError("sina deadline exceeded")
 
 
-def _quote_from_row(row: Mapping[str, object], received_at: datetime) -> MarketQuote | None:
-    raw_code = str(row.get("code") or row.get("symbol") or "")
-    code_match = re.search(r"(\d{6})", raw_code)
-    if code_match is None:
+def _quote_code(row: Mapping[str, object]) -> str | None:
+    code, symbol = row.get("code"), row.get("symbol")
+    if "code" in row and (not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}", code)):
+        return None
+    if "symbol" not in row:
+        return code if isinstance(code, str) else None
+    if not isinstance(symbol, str) or not re.fullmatch(r"(?:sh6|sz[03]|bj[489])[0-9]{5}", symbol):
+        return None
+    if code is not None and code != symbol[2:]:
+        return None
+    return symbol[2:]
+
+
+def _quote_from_row(row: Mapping[str, object], received_at: datetime, batch_version: str) -> MarketQuote | None:
+    code = _quote_code(row)
+    if code is None:
         return None
     source_time = _source_time(row, received_at)
     if source_time is None:
         return None
-    code = code_match.group(1)
     name = str(row.get("name") or "").strip()
     high = ToFloat(row.get("high"))
     low = ToFloat(row.get("low"))
@@ -334,8 +329,8 @@ def _quote_from_row(row: Mapping[str, object], received_at: datetime) -> MarketQ
             source="sina",
             source_time=source_time,
             received_time=received_at,
-            data_version=f"sina:{int(received_at.timestamp())}",
-            is_st="ST" in name.upper() or "退" in name,
+            data_version=batch_version,
+            is_st=HasStOrDelistingName(name),
             is_suspended=price is None or price <= 0,
         )
     )

@@ -176,6 +176,32 @@ def test_status_exposes_only_bounded_round_and_company_evidence(failure):
         assert batch["last_error_code"] == failure
 
 
+def test_status_captures_both_strategy_views_before_projecting_either(monkeypatch):
+    index = UnifiedFreezeIndex()
+    queries = UnifiedFreezeQueries(index, UnifiedFreezeDraftIndex(), WebFreezeRecords(), WebContractClock())
+    client = CreateApp(services=UnifiedWebServices(queries, UnifiedFreezeEventStream(), lambda: {})).test_client()
+    strategies = (Strategy.TOMORROW, Strategy.D25)
+    gaps = tuple(ScoredHeadGap(strategy, NOW.date(), NOW, "scoring_failed") for strategy in strategies)
+    project = queries._current_view
+
+    def publish_after_first_projection(strategy, snapshot, now):
+        view = project(strategy, snapshot, now)
+        if strategy is Strategy.TOMORROW:
+            pair = UnifiedProfilePair("v2", index, (), (), (), gaps)
+            assert index.publish_scored_batch((pair,)).accepted
+        return view
+
+    with monkeypatch.context() as patch:
+        patch.setattr(queries, "_current_view", publish_after_first_projection)
+        during = client.get("/api/status").get_json()["strategies"]
+    after = client.get("/api/status").get_json()["strategies"]
+    batch = client.get("/api/freezes/current").get_json()["profiles"]["v2"]
+    for strategy in strategies:
+        assert during[strategy.value]["projection_version"] is None
+        assert after[strategy.value]["projection_version"]
+        assert after[strategy.value]["projection_version"] == batch[strategy.value]["projection_version"]
+
+
 def test_current_and_sse_report_head_failures_without_replacing_the_previous_result():
     index = UnifiedFreezeIndex()
     stream = UnifiedFreezeEventStream()

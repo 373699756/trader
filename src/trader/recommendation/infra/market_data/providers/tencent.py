@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import as_completed
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
@@ -22,6 +22,7 @@ from trader.infra.workers import (
     InjectedExecutor,
     SubmitOrReject,
 )
+from trader.recommendation.domain.market.eligibility import HasStOrDelistingName
 from trader.recommendation.domain.market.models import MarketQuote
 from trader.recommendation.infra.market_data.outcome_history import PairOutcomeHistory
 from trader.recommendation.infra.normalization.quote import (
@@ -69,7 +70,7 @@ class TencentClient:
     ) -> tuple[MarketQuote, ...]:
         if type(request_attempts) is not int or not 1 <= request_attempts <= 5:
             raise ValueError("Tencent quote attempts must be an integer from 1 to 5")
-        normalized = tuple(sorted({code for code in codes if len(code) == 6 and code.isdigit()}))
+        normalized = tuple(sorted({code for code in codes if re.fullmatch(r"[0-9]{6}", code)}))
         if not normalized:
             return ()
         monotonic_deadline = (
@@ -190,17 +191,10 @@ class TencentClient:
                 ),
             )
             response.raise_for_status()
+            received_at = received_at or self._wall_clock()
             text = response.content.decode("gb18030", errors="replace")
         self._ensure_running(monotonic_deadline, cancel_event)
-        received_at = received_at or self._wall_clock()
-        return NormalizeQuotes(
-            (
-                {str(index): value for index, value in enumerate(payload.split("~"))}
-                for payload in re.findall(r'v_[^=]+="([^"]*)";', text)
-            ),
-            received_at,
-            normalizer=lambda row, now: _parse_payload(row, now, set(codes)),
-        )
+        return NormalizeQuotes(_quote_rows(text, codes), received_at, normalizer=_parse_payload)
 
     def fetch_history(self, code: str, *, days: int = 90, history_host: str = "proxy") -> tuple[DailyBar, ...]:
         rows = self._fetch_history_rows(
@@ -315,14 +309,17 @@ class TencentFullMarketSource:
             raise RuntimeError("tencent recovery probe returned no quotes")
 
 
-def _parse_payload(fields: Mapping[str, object], received_at: datetime, requested: set[str]) -> MarketQuote | None:
-    if len(fields) < 50:
-        return None
-    code = str(fields.get("2") or "").strip()
-    if len(fields) < 50:
-        return None
-    if code not in requested:
-        return None
+def _quote_rows(text: str, codes: tuple[str, ...]) -> Iterator[Mapping[str, object]]:
+    requested = {_symbol(code): code for code in codes}
+    for match in re.finditer(r'(?:\A|(?<=;))\s*v_((?:sh|sz)[0-9]{6})="([^"]*)";', text):
+        fields = match[2].split("~")
+        if len(fields) >= 50 and requested.get(match[1]) == fields[2]:
+            yield {str(index): value for index, value in enumerate(fields)}
+
+
+def _parse_payload(fields: Mapping[str, object], received_at: datetime) -> MarketQuote | None:
+    code = str(fields["2"])
+    name = str(fields["1"]).strip()
     source_time = _timestamp(str(fields.get("30") or ""))
     if source_time is None:
         return None
@@ -332,7 +329,7 @@ def _parse_payload(fields: Mapping[str, object], received_at: datetime, requeste
     return BuildMarketQuote(
         MarketQuoteInput(
             code=code,
-            name=str(fields.get("1") or "").strip(),
+            name=name,
             price=price,
             previous_close=ToFloat(fields.get("4")),
             open_price=ToFloat(fields.get("5")),
@@ -352,7 +349,7 @@ def _parse_payload(fields: Mapping[str, object], received_at: datetime, requeste
             source_time=source_time,
             received_time=received_at,
             data_version=f"tencent:{int(source_time.timestamp())}",
-            is_st="ST" in str(fields.get("1") or "").upper() or "退" in str(fields.get("1") or ""),
+            is_st=HasStOrDelistingName(name),
             is_suspended=fields.get("40") == "S" or price is None or price <= 0,
         )
     )

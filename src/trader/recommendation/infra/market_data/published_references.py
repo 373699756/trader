@@ -15,7 +15,7 @@ from trader.infra.cache_contracts import CanonicalJsonBytes
 from trader.infra.market_data.observations import SourceObservation
 from trader.infra.market_data.source_health import ModelIndustrySourceHealth, SecurityMasterSourceHealth
 from trader.recommendation.application.ports.static_reference import StaticReferenceRead
-from trader.recommendation.domain.market.eligibility import HistoricalStEligibilitySnapshot
+from trader.recommendation.domain.market.eligibility import HasStOrDelistingName, HistoricalStEligibilitySnapshot
 from trader.recommendation.domain.market.models import Board, ModelIndustryReference
 from trader.recommendation.domain.market.static import StaticIssuer, StaticMarketReference
 from trader.recommendation.infra.market_data.market_cache_identity import BuildReferenceEpoch
@@ -303,7 +303,7 @@ def _static_reference(reference: PreparedReference) -> StaticMarketReference:
             Board(item.board),
             item.exchange,
             item.listed_on,
-            evidence.status == "ever_st" or "ST" in item.name.upper() or "退" in item.name,
+            evidence.status == "ever_st" or HasStOrDelistingName(item.name),
             False,
         )
         for item, evidence in zip(reference.official_universe, reference.st_evidence, strict=True)
@@ -312,9 +312,7 @@ def _static_reference(reference: PreparedReference) -> StaticMarketReference:
 
 
 def _admitted_st_codes(reference: PreparedReference) -> tuple[str, ...]:
-    return tuple(
-        item.code for item in reference.eligible_universe if "ST" not in item.name.upper() and "退" not in item.name
-    )
+    return tuple(item.code for item in reference.eligible_universe if not HasStOrDelistingName(item.name))
 
 
 def _industry(row: SourceObservation) -> ModelIndustryReference:

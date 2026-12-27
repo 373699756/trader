@@ -215,22 +215,18 @@
       if (!dom.datePicker.contains(event.target)) closeDateCalendar(false);
     });
     dom.refreshButton.addEventListener("click", () => loadRecommendations("manual"));
-    [dom.tableBody].forEach((body) => {
-      body.addEventListener("click", selectRow);
-      body.addEventListener("keydown", (event) => {
-        if (event.key === "Enter" || event.key === " ") selectRow(event);
-      });
-    });
+    dom.tableBody.addEventListener("click", selectRow);
+    dom.tableBody.addEventListener("keydown", selectRow);
     dom.observationStageList.addEventListener("click", toggleObservationStage);
-    dom.drawerClose.addEventListener("click", closeDrawer);
+    dom.drawerClose.addEventListener("click", () => closeDrawer(true));
     dom.drawerBackdrop.addEventListener("click", () => {
-      closeDrawer();
+      closeDrawer(true);
       errorDrawer.close(false);
     });
     document.addEventListener("keydown", (event) => {
       if (event.key !== "Escape") return;
       closeDateCalendar(true);
-      closeDrawer();
+      closeDrawer(true);
       errorDrawer.close(true);
     });
 
@@ -1038,15 +1034,13 @@
     dom.sixSeatMeta.textContent = summary;
   }
   function selectRow(event) {
+    if (event.type === "keydown" && event.key !== "Enter" && event.key !== " ") return;
     const row = event.target.closest("tr[data-code]");
     if (!row || !state.payload) return;
     const payload = state.payload;
     const item = selection.detailItem(payload, row.dataset.code);
     if (!item) return;
-    showDetail(item, payload);
-  }
-
-  function showDetail(item, payload) {
+    if (event.type === "keydown") event.preventDefault();
     errorDrawer.close(false);
     state.selectedCode = item.code;
     dom.drawerCode.textContent = [item.code || "-", item.industry].filter(Boolean).join(" · ");
@@ -1071,7 +1065,12 @@
     detailDrawer.render(item, payload, deliveryProfile(payload.strategy));
   }
 
-  function closeDrawer() {
+  function closeDrawer(restoreFocus = false) {
+    if (restoreFocus && state.selectedCode) {
+      // A refresh can replace the original DOM node while the drawer is open.
+      const rows = dom.tableBody.querySelectorAll("tr[data-code]");
+      Array.from(rows).find((row) => row.dataset.code === state.selectedCode)?.focus({ preventScroll: true });
+    }
     state.selectedCode = "";
     detailDrawer.clear();
     dom.drawerCode.textContent = "-";

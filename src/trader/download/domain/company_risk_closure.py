@@ -22,6 +22,30 @@ _DECISION = re.compile(
     rf"(?:^|已|现|决定|裁定|确认|批准|正式|予以|通知|号|[：:]){_CLOSURE}(?=$|并|且|[》】])"
     rf"|(?:收到|接到|作出|出具|送达|下发)[^，,]{{0,96}}{_CLOSURE}(?:通知书?|决定书?|书)(?=$|[《》【（(〔]|并|且)"
 )
+_GUARANTEE = r"(?:违规|违法)?担保(?:责任|义务)?"
+_GUARANTEE_RELEASE = re.compile(
+    rf"(?:已(?:经)?(?:全部|完全)?解除(?:了)?(?:上述|该笔|该项|全部)?{_GUARANTEE}"
+    rf"|{_GUARANTEE}(?:已(?:经)?(?:全部|完全)?|全部已)(?:解除|终止))(?=$|[，,。；;！？!?])"
+)
+_GUARANTEE_DISPUTE = re.compile(
+    r"申请|请求|拟|计划|预计|可能|能否|是否|如(?:果|已)|若|待批|尚待|尚需|未生效|不生效|驳回|部分解除"
+    r"|解除部分|未获|未能|仍需|仍在|没有|并非|否认|不实|撤销|撤回|作废|失效|有误|无效"
+    r"|(?:未|无法|不能|难以)(?:证明|证实|确定|确认|核实|免除|消除)|假设|以为|不代表|不等于|须待|待生效"
+    r"|(?:尚有|仍有|剩余|尚存|仍然承担|继续承担)[^。；;，,]{0,32}担保"
+)
+
+
+def _confirmed_guarantee_release(title: str, body: str) -> bool:
+    """Only an affirmative release for the named obligor may end a guarantee."""
+    if (_GUARANTEE_DISPUTE.search(title) or _GUARANTEE_DISPUTE.search(body)
+        or "生效" in re.sub(r"已(?:经)?(?:正式)?生效", "", title + "。" + body)):
+        return False
+    for sentence in re.split(r"[。；;！？!?]", body):
+        if (not re.search(r"子公司|参股公司|董事|监事|高管|第三方", sentence)
+            and re.search(r"本公司|上市公司|^公司|控股股东|实际控制人|大股东|持股5%以上|5%以上股东", sentence)
+            and _GUARANTEE_RELEASE.search(sentence)):
+            return True
+    return False
 
 
 def IsCompanyInvestigationClosure(title: str) -> bool:
@@ -57,6 +81,7 @@ def ConfirmedCompanyRiskClosures(title: str, body: str) -> tuple[CompanyRiskType
     return tuple(
         kind for kind in CompanyRiskClosureTypes(title) if kind in conclusions
         and (kind is not CompanyRiskType.OFFICIAL_INVESTIGATION or _confirmed_investigation_closure(title, body))
+        and (kind is not CompanyRiskType.ILLEGAL_GUARANTEE or _confirmed_guarantee_release(title, body))
     )
 
 

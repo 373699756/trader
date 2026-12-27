@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from datetime import datetime
+import json
+from collections import Counter
+from datetime import date, datetime
 
 import pytest
 
@@ -174,16 +176,24 @@ def test_configuration_contract_is_valid() -> None:
     assert strategy.long_research.financial_max_age_days == 550
     assert strategy.long_research.pledge_thresholds == (10.0, 20.0, 35.0)
     assert watchlist.watchlist_version.startswith("watchlist_sha256_")
-    assert watchlist.items and watchlist.groups
-    assert {item.selected_on.isoformat() for item in watchlist.items} == {"2026-10-31"}
+    assert len(watchlist.items) == 113 and len(watchlist.groups) == 33
+    categories = {code: group.category for group in watchlist.groups for code in group.codes}
+    assert sum(len(group.codes) for group in watchlist.groups) == len(categories) == 113
+    assert Counter(categories.values()) == {"chokepoint": 49, "future_growth": 44, "low_price_potential": 20}
+    assert "688502" not in categories
+
+    assert {item.code for item in watchlist.items} == categories.keys()
+    assert Counter(item.selected_on for item in watchlist.items) == {date(2026, 10, 31): 29, date(2026, 12, 27): 84}
+    # A category change must not reset the original date or price.
+    anchors = {item.code: (categories[item.code], item.selected_on, item.selection_price) for item in watchlist.items}
+    assert anchors["600276"] == ("chokepoint", date(2026, 10, 31), 48.46)
+    assert anchors["300308"] == ("future_growth", date(2026, 10, 31), 553.0)
+    assert anchors["002962"] == ("chokepoint", date(2026, 12, 27), 10.88)
+    document = json.loads(runtime.long_watchlist_path.read_text(encoding="utf-8"))
+    assert [(item.code, item.selected_on.isoformat(), item.selection_price) for item in watchlist.items] == [
+        (row["code"], row["selected_on"], row["selection_price"]) for row in document["items"]
+    ]
     assert all(item.selection_price > 0 for item in watchlist.items)
-    assert {group.category for group in watchlist.groups} == {
-        "chokepoint",
-        "future_growth",
-        "low_price_potential",
-    }
-    assert {item.code for item in watchlist.items} == {code for group in watchlist.groups for code in group.codes}
-    assert "688502" not in {item.code for item in watchlist.items}
 
 
 @pytest.mark.parametrize("controller", ("schema_version", "config_version"))

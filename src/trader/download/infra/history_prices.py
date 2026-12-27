@@ -17,12 +17,13 @@ from itertools import islice
 from pathlib import Path
 from typing import Literal, cast
 
-from trader.download.domain.baostock_daily import BaoStockCellStatus, ValidateTradingPriceRange
+from trader.download.domain.baostock_daily import BaoStockCellStatus
 from trader.download.application.history_ports import HistoryRepairTiming
 from trader.download.domain.security_master import ListingBoard
 from trader.download.domain.history_control import HistorySnapshotPartition
 from trader.download.domain.history_revision import HistoryRevision, HistoryTrainingPoint, HistoryTrainingRow
 from trader.download.domain.published_history import PublishedHistoryCell, ValidatePublishedHistoryCodes
+from trader.download.domain.trading_price_range import ValidateTradingPriceRange
 from trader.download.infra.history_partition_repack_state import HistoryRepackPartitionEvidence
 from trader.download.infra.history_revision_codec import (
     PublishedCellFromPriceColumns,

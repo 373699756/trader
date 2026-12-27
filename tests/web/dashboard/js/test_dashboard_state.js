@@ -200,7 +200,7 @@ vm.runInNewContext(source.replace(suffix, `
     applyRecommendationBatch, requestRecommendations, loadRecommendations, confirmMissingHistory,
     showProfile, loadStatus, reconcileRecommendationIdentity, updateHistoryWatch,
     selectCurrentDate, toggleDateCalendar, updateDatePickerButton, refreshCalendarDates, changeCalendarMonth,
-    renderHealth, selectProfile,
+    renderHealth, selectProfile, closeDrawer,
     configureHealthTest(setIssues) {
       Object.assign(dom, { runtimeStatus: {}, runtimeDot: { dataset: {} }, marketPhase: {}, streamStatus: {},
         budgetStatus: {}, budgetMeta: {},
@@ -3492,6 +3492,26 @@ async function verifyStatusRecovery() {
   assert.strictEqual(elements.runtimeDot.dataset.state, "ok");
 }
 
+function verifyDetailReturnFocus() {
+  const dashboard = sandbox.window.TraderDashboardTest;
+  const elements = dashboard.configureHealthTest(() => {});
+  const focused = [];
+  const rows = ["600001", "600000"].map((code) => ({
+    dataset: { code }, focus() { focused.push(code); },
+  }));
+  elements.tableBody = { querySelectorAll: () => rows };
+  dashboard.state.selectedCode = "600000";
+  dashboard.closeDrawer(true);
+  assert.deepStrictEqual(focused, ["600000"]);
+  assert.strictEqual(dashboard.state.selectedCode, "");
+  rows.pop();
+  dashboard.state.selectedCode = "600000";
+  dashboard.closeDrawer(true);
+  dashboard.state.selectedCode = "600001";
+  dashboard.closeDrawer();
+  assert.deepStrictEqual(focused, ["600000"], "no stale focus after removal or navigation");
+}
+
 function verifyTodayNavigation() {
   const dashboard = sandbox.window.TraderDashboardTest;
   const ui = dashboard.state;
@@ -3576,6 +3596,7 @@ function verifyClosedStreamCannotDeliverOrDisconnectItsReplacement() {
 verifyAtomicBatchCache().then(verifyLongCurrentQuote).then(verifyHistoricalSettlementRefresh)
   .then(verifyHistoryWatchRelease).then(verifyStatusRecovery).then(verifyCalendarRefresh).then(() => {
     verifyClosedStreamCannotDeliverOrDisconnectItsReplacement();
+    verifyDetailReturnFocus();
     verifyTodayNavigation();
     console.log("dashboard state contract passed");
   }).catch((error) => {

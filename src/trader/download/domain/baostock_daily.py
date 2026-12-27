@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Literal, Protocol
 
+from trader.download.domain import trading_price_range
 from trader.download.domain.security_master import LISTING_BOARDS, ListedSecurity, ListingBoard
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 
@@ -64,16 +65,7 @@ def ValidateDailyPrices(
         raise ValueError("BaoStock active daily side requires complete OHLCV and amount")
     if trading_status == "trading":
         opening, high, low, close = prices
-        ValidateTradingPriceRange(opening, high, low, close)
-
-
-def ValidateTradingPriceRange(
-    opening: float | None, high: float | None, low: float | None, close: float | None,
-) -> None:
-    """Trading bars must enclose both open and close, including one-price sessions."""
-    if (opening is None or high is None or low is None or close is None
-        or not (0 < low <= opening <= high and low <= close <= high and math.isfinite(high))):
-        raise ValueError("trading daily OHLC prices are inconsistent")
+        trading_price_range.ValidateTradingPriceRange(opening, high, low, close)
 
 
 def ValidateDailyRawFields(
@@ -450,7 +442,6 @@ __all__ = [
     "JoinBaostockDailySides",
     "ValidateDailySideValues",
     "ValidateDailyPrices",
-    "ValidateTradingPriceRange",
     "ValidateDailyRawFields",
     "ValidateDailyReconstruction",
 ]

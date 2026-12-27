@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from bisect import bisect_left
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -256,10 +257,19 @@ def ResolveIssuerEligibility(
     )
 
 
+def _has_st_marker(name: str) -> bool:
+    return "ST" in unicodedata.normalize("NFKC", name).upper()
+
+
+def HasStOrDelistingName(name: str) -> bool:
+    """Check the official or quoted name without changing its original evidence."""
+    return _has_st_marker(name) or "退" in name
+
+
 def QuoteStReasons(quote: MarketQuote) -> tuple[IssuerEligibilityReason, ...]:
     """Identify the same ST and delisting markers before any per-stock input read."""
     return (
-        *((IssuerEligibilityReason.HISTORICAL_ST,) if quote.is_st or "ST" in quote.name.upper() else ()),
+        *((IssuerEligibilityReason.HISTORICAL_ST,) if quote.is_st or _has_st_marker(quote.name) else ()),
         *((IssuerEligibilityReason.HISTORICAL_DELISTING_WARNING,) if "退" in quote.name else ()),
     )
 
@@ -387,6 +397,7 @@ def SelectQuotePopulation(
 
 
 __all__ = [
+    "HasStOrDelistingName",
     "QuoteStReasons",
     "SelectQuotePopulation",
     "HistoricalStEligibilitySnapshot",
