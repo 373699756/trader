@@ -121,6 +121,7 @@ def test_company_replay_cli_evaluates_native_fixed_action_and_gate_pairs(
     ])
     assert diagnostics["cost_scenarios_bps"] == [20, 50, 100]
     assert diagnostics["baseline_stages"] is None
+    assert diagnostics["baseline_rank_bands"] is None
     assert diagnostics["baseline_cases"] is None
     effect = diagnostics["paired_effects"][0]
     assert effect["comparison"] == "risk_minus_baseline"

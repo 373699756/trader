@@ -18,7 +18,8 @@ from trader.recommendation.domain.outcomes.prediction_target import ComparableCl
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.evaluation.company_replay import (
-    CompanyReplayDay, CompanyReplayOutcome, CompanyReplaySelection, ReplaySignal, ReplayStageCase, ReplayStageMetrics,
+    CompanyReplayDay, CompanyReplayOutcome, CompanyReplaySelection, ReplayRankMember, ReplaySignal,
+    ReplayStageCase, ReplayStageMetrics,
 )
 from trader.training.domain.evaluation.research_registration import IsSevereLoss
 
@@ -183,10 +184,30 @@ def RealCompanyReplayDay(
         observations[code] = _evaluate(entry, sessions, target, intervals)
 
     benchmark = _benchmark(observations, benchmark_codes)
+    retained = tuple(
+        row for row in signals if row.stage == "fixed" or row.rank_before_board in range(1, 21)
+    )
+    compared = selected.union(row.code for row in retained)
+    outcomes = {
+        code: _outcome(code, record, target, intervals, benchmark)
+        for code, record in observations.items() if code in compared
+    }
+    members = []
+    for signal in retained:
+        record = observations.get(signal.code)
+        change = record.close_return_pct if record else None
+        adverse = _adverse_move(record) if record else None
+        members.append(ReplayRankMember(
+            signal, outcomes.get(signal.code), float(change) if change is not None else None,
+            record.down_five if record else None,
+            float(adverse * 100 / record.entry.anchor_qfq)
+            if adverse is not None and record and record.entry.anchor_qfq is not None else None,
+        ))
     return CompanyReplayDay(
         trade_date, selections,
-        tuple(_outcome(code, observations[code], target, intervals, benchmark) for code in sorted(selected)),
+        tuple(outcomes[code] for code in sorted(selected)),
         _stages(trade_date, signals, observations),
+        tuple(members),
     )
 
 
@@ -355,18 +376,24 @@ def _evaluate(
     return _Evidence(entry, sessions, returns, hit, None if change is None else change * 100)
 
 
-def _severe_loss(record: _Evidence, strategy: Strategy) -> bool | None:
+def _adverse_move(record: _Evidence) -> Decimal | None:
     entry = record.entry
-    if entry.tradable is not True or entry.anchor_qfq is None or entry.atr20_qfq is None:
+    if entry.tradable is not True or entry.anchor_qfq is None:
         return None
     low = entry.anchor_qfq  # The signal day ends at the anchor. Its earlier low is ineligible.
     for session in record.sessions:
         if session.qfq_low is None:
             return None
         low = min(low, session.qfq_low)
-    return IsSevereLoss(
-        "tomorrow" if strategy is Strategy.TOMORROW else "d25", float((low - entry.anchor_qfq) / entry.atr20_qfq),
-    )
+    return low - entry.anchor_qfq
+
+
+def _severe_loss(record: _Evidence, strategy: Strategy) -> bool | None:
+    move = _adverse_move(record)
+    atr = record.entry.atr20_qfq
+    if move is None or atr is None:
+        return None
+    return IsSevereLoss("tomorrow" if strategy is Strategy.TOMORROW else "d25", float(move / atr))
 
 
 def _outcome(

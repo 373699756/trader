@@ -144,6 +144,31 @@ def test_case_percentages_use_d25_four_closes_and_exclude_conflicting_tomorrow_l
     assert not any(stage.cases for stage in day.baseline_stages)
     capped = next(stage for stage in day.baseline_stages if stage.stage == "board_cap")
     assert capped.unknown_targets == capped.unknown_close_returns == 1
+    first = EvaluateCompanyReplay((day,)).baseline_rank_bands[0]
+    assert first.count == 2 and first.known_targets == first.hits == 1
+    assert first.expected_hits is None
+
+
+def test_rank_bands_overlap_actual_seats_and_keep_unpriced_or_untradable_members() -> None:
+    paths = [_path("600001", (9.5,)), _path("600002", (10.5,)), _path("600003", (11.0,), blocked=True)]
+    signals = (
+        replace(_FIXED, rank_before_board=7), replace(_SIGNALS[1], rank_before_board=1, atr20_pct=None),
+        _SIGNALS[2], replace(_SIGNALS[3], stage="below_top_six", rank_before_board=20),
+    )
+    day = _settle(_raw(_TOMORROW, paths), signals=signals)
+    first, following, fixed, executable = EvaluateCompanyReplay((day,)).baseline_rank_bands
+    assert first.count == first.hits == 2 and first.fixed == 0
+    assert first.expected_hits == pytest.approx(1.4)
+    assert first.untradable_entries == 1 and first.known_entries == 2
+    assert first.known_mae == 1 and first.worst_known_mae_pct == pytest.approx(-3)
+    assert first.known_risk_outcomes == 0
+    assert first.mean_net_excess_returns == pytest.approx((0.024, 0.0225, 0.02))
+    assert following.count == 2 and following.fixed == following.executable == 1
+    assert following.known_targets == following.known_closes == following.losses_at_least_five_percent == 1
+    assert following.expected_hits is following.mean_net_excess_returns is following.mean_close_return_pct is None
+    assert fixed.severe_losses == 1 and fixed.worst_known_mae_pct == -5
+    assert fixed.mean_net_excess_returns == pytest.approx((-0.052, -0.055, -0.06))
+    assert executable.mean_net_excess_returns == fixed.mean_net_excess_returns
 
 
 def test_original_stages_keep_unknown_rejections_and_exact_negative_boundary() -> None:
@@ -231,7 +256,11 @@ def test_d25_includes_first_day_risk_then_four_separately_benchmarked_exits() ->
     (result,) = day.outcomes
     assert result.hit is True and result.severe_loss is True and result.exit_untradable is True
     assert result.pre_cost_excess_returns == pytest.approx((0.01, 0.01, 0.01, -0.01))
-    assert EvaluateCompanyReplay((day,)).seats[0].mean_selected_net_excess_returns == pytest.approx((0.003, 0, -0.005))
+    metrics = EvaluateCompanyReplay((day,))
+    assert metrics.seats[0].mean_selected_net_excess_returns == pytest.approx((0.003, 0, -0.005))
+    fixed = next(group for group in metrics.baseline_rank_bands if group.group == "fixed")
+    assert fixed.worst_known_mae_pct == -5 and fixed.severe_losses == 1
+    assert fixed.mean_close_return_pct == 1 and fixed.mean_net_excess_returns == metrics.seats[0].mean_selected_net_excess_returns
 
     sessions[1]["qfq_close"] = None
     (carried,) = _settle(_raw(_D25, paths), _D25).outcomes

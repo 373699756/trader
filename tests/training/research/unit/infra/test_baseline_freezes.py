@@ -1,5 +1,6 @@
 """Only independent, formal C-group records enter the comparison."""
 
+import json
 from contextlib import AbstractContextManager
 from dataclasses import replace
 from datetime import date, datetime, timedelta
@@ -24,7 +25,7 @@ from trader.recommendation.domain.outcomes.models import (
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.freeze_identity import (
-    CommittedFreezeRecord, FreezeModelDiagnostics, FreezeRiskDisclosure,
+    CommittedFreezeRecord, FreezeDownside, FreezeModelDiagnostics, FreezeRiskDisclosure,
 )
 from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
 from trader.recommendation.domain.scoring.profile_identity import (
@@ -37,6 +38,7 @@ from trader.training.application.research_baseline import ExecuteResearchBaselin
 from trader.training.domain.evaluation.frozen_baseline import BaselineSeat
 from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.probability_calibration import ProbabilityCalibration
+from trader.training.entrypoints.baseline_projection import ProjectResearchBaseline
 from trader.training.infra.research.baseline_freezes import BaselineFreezeReader, _fixed_seats
 from trader.training.infra.research.baseline_training import ReadBaselineTraining
 from trader.training.infra.research.company_replay_freezes import InspectCompanyReplayFreeze
@@ -50,6 +52,50 @@ def _commit(root: Path, profile: ScoringProfileId, record: CommittedFreezeRecord
     records = SQLiteFreezeRecords(DataPaths(root).recommendation(profile) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     records.commit(record)
+
+
+def test_saved_downside_flags_drive_anonymous_rank_comparison_independently_of_actions(tmp_path: Path) -> None:
+    base = BuildBaselineRecord("v1", TOMORROW, DAY, "a" * 64, (0.9, 0.8))
+    first, second = base.freeze.items
+    items = (
+        replace(first, downside=FreezeDownside("observe", ("high_volatility",), 3.0, None, None)),
+        replace(second, downside=FreezeDownside("pass", (), 1.0, None, None)),
+    )
+    record = replace(base, freeze=replace(base.freeze, items=items))
+    _commit(tmp_path, "v1", record)
+    policy = SQLitePolicyFixture()
+    paths = DataPaths(tmp_path)
+    records = SQLiteFreezeRecords(paths.recommendation("v1") / "freeze.sqlite3", sqlite_policy=policy)
+    outcomes = outcome_evidence_index.SQLiteOutcomeEvidenceIndex(
+        paths.research("v1"), records, sqlite_policy=policy, tomorrow_database=tmp_path / "research/tomorrow/outcomes.sqlite3",
+    )
+    values = []
+    for item, close, label in ((first, 105, TargetOutcome.HIT), (second, 95, TargetOutcome.MISS)):
+        target = OutcomeTarget(
+            record.version, Strategy.TOMORROW, DAY.isoformat(), item.code, 100.0, None, prediction_target=TOMORROW.identity,
+        )
+        evidence = TomorrowCloseEvidence(
+            item.code, DAY, DAY + timedelta(days=1), "fixture", Decimal(100), Decimal(100), Decimal(close), False,
+        )
+        values.append(TomorrowRecommendationOutcome(target, evidence, label, record.committed_at + timedelta(days=1)))
+    outcomes.save_tomorrow_outcomes(values)
+    report = ExecuteResearchBaseline(
+        BaselineFreezeReader(tmp_path, sqlite_policy=policy), LoadPredictionTargets(RuntimeSettingsFixture().strategy_config_path),
+        None, (DAY,), cancel_requested=lambda: False,
+    )
+    document = json.dumps(ProjectResearchBaseline(report), allow_nan=False)
+    assert "600001" not in document and "600002" not in document
+    comparison = json.loads(document)["profiles"][0]["downside_comparison"]
+    assert comparison["cost_scenarios_bps"] == [20, 50, 100] and comparison["net_excess_after_costs"] is None
+    assert not comparison["tradability_verified"] and not comparison["strategy_common"]["days"]
+    day, = comparison["daily"]
+    assert day["k"] == 1 and day["pass_ranks"] == [2] and day["actions_by_rank"] == ["executable", "observe"]
+    assert day["original"]["hits"] == day["first_k"]["hits"] == 1
+    kept = day["downside_pass"]
+    assert kept["hits"] == 0 and kept["losses_at_least_five_pct"] == 1
+    assert kept["selected"] == 1 and kept["executable"]["selected"] == 0
+    assert kept["fixed_six_after_cost_mean_return_pct"] == pytest.approx((-5.2 / 6, -5.5 / 6, -1))
+    assert comparison["observed"]["downside_pass"] == kept
 
 
 def test_eight_lanes_read_saved_probabilities_and_mature_outcomes_in_rank_order(

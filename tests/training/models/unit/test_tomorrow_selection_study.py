@@ -30,6 +30,12 @@ _GAINS = (-5.0, -4.99999999, None, None, 0.0, 0.0, 2.0, 5.0, 6.0, 7.0)
 _COSTS = (0.002, 0.005, 0.01)
 
 
+def _volatility_calendar() -> tuple[date, ...]:
+    first = date(2024, 11, 12)
+    days = tuple(first + timedelta(days=i) for i in range(-870, 42 + 205))
+    return tuple(d for d in days if not first <= d <= date(2024, 12, 23) or d.weekday() < 5)
+
+
 def test_registered_selection_windows_share_evaluation_and_preserve_the_terminal_interval() -> None:
     plan = LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json")
     v2, v1 = study.SelectionTrials(_CALENDAR, plan, "v1-v2")
@@ -52,27 +58,27 @@ def test_registered_selection_windows_share_evaluation_and_preserve_the_terminal
         study.SelectionTrials(_CALENDAR[:-1], plan, "v1-v2")
 
 
-def _history(monkeypatch: pytest.MonkeyPatch, read: Mock) -> StudyHistory:
+def _history(monkeypatch: pytest.MonkeyPatch, read: Mock, calendar: tuple[date, ...]) -> StudyHistory:
     def point(day: date, index: int) -> HistoryTrainingPoint:
         # One more missing feature on the first evaluation date changes all later score offsets.
-        absent = index == 4 or (index == 5 and day == _CALENDAR[-235])
+        absent = index == 4 or (index == 5 and day == calendar[-235])
         return HistoryTrainingPoint(
             day, 100, 1_000_000, 100, 105, 95, 1000 + index, None if absent else 100,
             105, 95, 98 + 0.5 * index, 100, 1_000_000,
         )
 
-    histories = tuple(tuple(point(day, i) for day in _CALENDAR) for i in range(len(_GAINS)))
+    histories = tuple(tuple(point(day, i) for day in calendar) for i in range(len(_GAINS)))
 
     def days(source: StudyHistory, dates: tuple[date, ...], *, lookback: int) -> Iterator[StudyDay]:
         read(lookback)
         for day in dates:
-            end = _CALENDAR.index(day) + 1
+            end = calendar.index(day) + 1
             rows = tuple(
                 StudySecurity(
                     f"60000{i}" if i < 5 else f"68800{i}", Board.MAIN if i < 5 else Board.STAR,
                     histories[i][end - lookback - 1:end], "A", True, gain, None,
                     confirmed_suspended=i == 2,
-                    company=(("financial_fraud_history", 1.0),) if i == 7 and day == _CALENDAR[-235] else (),
+                    company=(("financial_fraud_history", 1.0),) if i == 7 and day == calendar[-235] else (),
                 )
                 for i, gain in enumerate(_GAINS)
             )
@@ -80,7 +86,7 @@ def _history(monkeypatch: pytest.MonkeyPatch, read: Mock) -> StudyHistory:
 
     def init(source: StudyHistory, *args: object, **kwargs: object) -> None:
         source.universe_size = len(_GAINS)
-        source.calendar = _CALENDAR
+        source.calendar = calendar
 
     monkeypatch.setattr(StudyHistory, "__init__", init)
     monkeypatch.setattr(StudyHistory, "days", days)
@@ -88,11 +94,12 @@ def _history(monkeypatch: pytest.MonkeyPatch, read: Mock) -> StudyHistory:
     return study._History(_CONFIG, sqlite_policy=Mock(), cancel_requested=lambda: False)
 
 
-@pytest.mark.parametrize("batch", ["v1-v2", "v5"])
+@pytest.mark.parametrize("batch", ["v1-v2", "v5", "v2-volatility"])
 def test_single_scan_aligns_targets_and_forecasts_without_training_models(
     batch: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    trials = study.SelectionTrials(_CALENDAR, LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json"), batch)
+    calendar = _volatility_calendar() if batch == "v2-volatility" else _CALENDAR
+    trials = study.SelectionTrials(calendar, LoadResearchPlan(_CONFIG, _CONFIG / "strategy.json"), batch)
     evidence = study._Observations(trials)
     calls = []
 
@@ -105,7 +112,7 @@ def test_single_scan_aligns_targets_and_forecasts_without_training_models(
         for matrix in (fitting, early, prediction):
             assert not matrix.features.flags.writeable and not matrix.labels.flags.writeable
         split = next(t.split for t in trials if t.control.profile == profile)
-        assert np.array_equal(fitting.dates, np.repeat([_CALENDAR.index(day) for day in split.fitting], 8))
+        assert np.array_equal(fitting.dates, np.repeat([calendar.index(day) for day in split.fitting], 8))
         assert len(early.labels) == 20 * 8 and len(prediction.labels) == 50 * 9 - 1
         assert fitting.labels[:8].tolist() == [0, 0, 0, 0, 0, 1, 1, 1]
         calls.append(profile)
@@ -132,7 +139,7 @@ def test_single_scan_aligns_targets_and_forecasts_without_training_models(
 
     monkeypatch.setattr(tomorrow_downside, "FitStudyScores", losses)
     read = Mock()
-    source = _history(monkeypatch, read)
+    source = _history(monkeypatch, read, calendar)
     runner = study.SelectionRunner(
         source, TrainingMemoryBudget(16 * 1024**2), monotonic=lambda: 0.0, cpu_time=lambda: 0.0,
         fit=scores, observe_population=evidence.capture, evaluate_before_filters=True,
@@ -147,8 +154,8 @@ def test_single_scan_aligns_targets_and_forecasts_without_training_models(
         implementation=study._implementation(),
     )
     result = json.loads(json.dumps(reports, allow_nan=False))
-    read.assert_called_once_with(21 if batch == "v1-v2" else 61)
-    assert calls == (["v2", "v1"] if batch == "v1-v2" else ["v5", "v5"])
+    read.assert_called_once_with(61 if batch == "v5" else 21)
+    assert calls == {"v1-v2": ["v2", "v1"], "v2-volatility": ["v2"], "v5": ["v5", "v5"]}[batch]
     assert evidence.admissions[0].vetoes == ("688007",)
     assert evidence.admissions[1].vetoes == ()
     for profile, arm in result.items():
@@ -163,6 +170,18 @@ def test_single_scan_aligns_targets_and_forecasts_without_training_models(
                 for name in ("control", "candidate"):
                     assert "688007" not in day[name]["seats"]
                     assert day[name]["full_population_gap"] == "prediction_incomplete"
+    if batch == "v2-volatility":
+        trial, = trials
+        assert trial.split.evaluation == calendar[-235:-205]
+        assert trial.split.evaluation[0] == date(2024, 11, 12)
+        assert trial.split.evaluation[-1] == date(2024, 12, 23)
+        assert len(evidence.volatility) == 30 and not evidence.losses and not evidence.interactions
+        assert result["v2"]["downside"] is None
+        comparison = result["v2"]["comparison"]
+        assert comparison["arms"]["candidate"]["ranking"] == "volatility_top20"
+        assert comparison["common_brier_delta"] == 0
+        assert comparison["daily"][0]["rank_bands"]["top20_unknown_volatility"] == 0
+        assert comparison["replacement_days"] == 0
     if batch == "v1-v2":
         first_view = evidence.scores[0]
         assert "688007" in dict(first_view.full) and "688007" not in dict(first_view.admitted.full)
@@ -175,3 +194,13 @@ def test_single_scan_aligns_targets_and_forecasts_without_training_models(
         assert result["v2"]["downside"]["predicted_rows"] == 269
         first, second = result["v2"]["comparison"]["daily"][:2]
         assert first["candidate"]["seat_details"][0] == second["candidate"]["seat_details"][0]
+
+
+def test_volatility_requires_twenty_completed_returns_and_excludes_signal_close() -> None:
+    days = _volatility_calendar()[-256:-234]
+    points = tuple(
+        HistoryTrainingPoint(day, 150 if day == days[-1] else 100, 1_000_000) for day in days
+    )
+    complete = StudySecurity("600001", Board.MAIN, points, None, True, None, None)
+    short = StudySecurity("600002", Board.MAIN, points[1:], None, True, None, None)
+    assert study.ComputeStudyFactors((complete, short), ("volatility_20d",)) == ((0.0,), (None,))

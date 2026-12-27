@@ -6,7 +6,9 @@ from collections import Counter
 
 from trader.training.application.company_replay import BlindReplayDay, CompanyReplayReport, FallbackVerification, SettlementAudit
 from trader.training.application.freeze_selection_audit import FrozenCandidateReview, FrozenSelectionReview, QuoteTiming
-from trader.training.domain.evaluation.company_replay import CompanyReplaySeatMetrics, ReplayStageCase, ReplayStageMetrics
+from trader.training.domain.evaluation.company_replay import (
+    CompanyReplaySeatMetrics, ReplayRankBand, ReplayStageCase, ReplayStageMetrics,
+)
 from trader.training.domain.evaluation.selection_experiment import SELECTION_COST_BPS
 
 
@@ -122,6 +124,9 @@ def ProjectCompanyReplayReport(report: CompanyReplayReport) -> dict[str, object]
         "diagnostics": None if metrics is None else {
             "dates": tuple(day.isoformat() for day in metrics.trade_dates),
             "cost_scenarios_bps": SELECTION_COST_BPS,
+            "baseline_rank_bands": [
+                _rank_band(band) for band in metrics.baseline_rank_bands
+            ] if report.evidence_kind == "point_in_time" and metrics.baseline_rank_bands else None,
             "baseline_stages": [
                 {
                     "trade_date": stage.trade_date.isoformat(),
@@ -289,6 +294,29 @@ def _candidate(row: FrozenCandidateReview) -> dict[str, object]:
         "rank": seat.rank if seat else None,
         "action": seat.action.value if seat else None,
         "action_reason": seat.reason if seat else None,
+    }
+
+
+def _rank_band(band: ReplayRankBand) -> dict[str, object]:
+    return {
+        "trade_date": band.trade_date.isoformat(),
+        "group": band.group,
+        "count": band.count,
+        "fixed": band.fixed,
+        "executable": band.executable,
+        "known_targets": band.known_targets,
+        "hits": band.hits,
+        "expected_hits": band.expected_hits,
+        "known_closes": band.known_closes,
+        "losses_at_least_five_percent": band.losses_at_least_five_percent,
+        "mean_close_return_pct": band.mean_close_return_pct,
+        "known_entries": band.known_entries,
+        "untradable_entries": band.untradable_entries,
+        "known_mae": band.known_mae,
+        "worst_known_mae_pct": band.worst_known_mae_pct,
+        "known_risk_outcomes": band.known_risk_outcomes,
+        "severe_losses": band.severe_losses,
+        "mean_net_excess_returns": band.mean_net_excess_returns,
     }
 
 

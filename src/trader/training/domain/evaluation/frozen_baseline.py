@@ -37,8 +37,11 @@ class BaselineSeat:
     action: RecommendationAction | None = None
     veto_origins: tuple[Literal["local", "deepseek"], ...] = ()
     veto_without_origin: bool = False
+    downside_status: Literal["pass", "observe"] | None = None
 
     def __post_init__(self) -> None:
+        if self.downside_status not in (None, "pass", "observe"):
+            raise ValueError("baseline_downside_status_invalid")
         if (
             (self.probability is not None and (
                 type(self.probability) not in (int, float) or not 0 <= self.probability <= 1

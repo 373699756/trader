@@ -22,7 +22,7 @@ from scripts.training.jobs.training_source_guard import ReadOnlyTrainingSource
 from scripts.training.models.tomorrow_breadth import AddBreadthColumn, BreadthInteraction
 from scripts.training.models.tomorrow_downside import DownsideLabel, FitDownside
 from scripts.training.models.tomorrow_rank_metrics import RankAdmission
-from scripts.training.models.tomorrow_selection_metrics import AdmittedLocal, SelectionComparison
+from scripts.training.models.tomorrow_selection_metrics import AdmittedLocal, SelectionComparison, VolatilityDay
 from trader.bootstrap import BuildSQLitePolicy
 from trader.download.infra.history_partition_repack import RequireHistoryRepackIdle
 from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
@@ -32,6 +32,7 @@ from trader.recommendation.infra.settings.company import LoadCompanyScoringPolic
 from trader.training.domain.evaluation.history_qualification import AggregateHistoryQualification, HistoryDayQualification
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.domain.evaluation.research_plan import ResearchExecutionPlan
+from trader.training.domain.evaluation.study_factors import ComputeStudyFactors
 from trader.training.domain.evaluation.study_inputs import StudyDay
 from trader.training.domain.evaluation.study_local import (
     ConstrainedLocalWeights, LocalStudyRanks, LocalStudyScores, LocalWeights, MeasureLocalSpread,
@@ -56,15 +57,21 @@ class Trial:
 
 
 def SelectionTrials(calendar: tuple[date, ...], plan: ResearchExecutionPlan, batch: str) -> tuple[Trial, ...]:
-    dates = tuple(day for day in calendar if date(2025, 3, 27) <= day <= date(2025, 5, 13))
+    first, last = (
+        (date(2024, 11, 12), date(2024, 12, 23)) if batch == "v2-volatility"
+        else (date(2025, 3, 27), date(2025, 5, 13))
+    )
+    dates = tuple(day for day in calendar if first <= day <= last)
     if (
-        batch not in ("v1-v2", "v5") or len(dates) != 30
-        or dates[0] != date(2025, 3, 27) or dates[-1] != date(2025, 5, 13)
+        batch not in ("v1-v2", "v5", "v2-volatility") or len(dates) != 30
+        or dates[0] != first or dates[-1] != last
         or plan.settings.tomorrow_embargo_sessions != 5 or plan.settings.terminal_holdout_sessions < 200
     ):
         raise StudyAlgorithmUnavailableError("selection_plan_invalid")
     trials = []
-    profiles: tuple[ScoringProfileId, ...] = ("v5",) if batch == "v5" else ("v2", "v1")
+    profiles: tuple[ScoringProfileId, ...] = ("v2", "v1")
+    if batch != "v1-v2":
+        profiles = ("v5",) if batch == "v5" else ("v2",)
     for profile in profiles:
         target = plan.prediction_targets.for_profile(profile, Strategy.TOMORROW)
         if profile == "v1":
@@ -72,7 +79,7 @@ def SelectionTrials(calendar: tuple[date, ...], plan: ResearchExecutionPlan, bat
             other = replace(base, local_rule="rolling", change="local_rule")
         elif profile == "v2":
             base = StudyCandidate("v2", target, "lightgbm", 750, ())
-            other = replace(base, change="up_minus_down")
+            other = replace(base, change="volatility_top20" if batch == "v2-volatility" else "up_minus_down")
         else:
             base = StudyCandidate("v5", target, "tcn", 120, ())
             other = replace(base, change="features", factors=("breadth_open_return_pct",))
@@ -90,7 +97,7 @@ def SelectionTrials(calendar: tuple[date, ...], plan: ResearchExecutionPlan, bat
 
 class _History(StudyHistory):
     def days(self, dates: tuple[date, ...], *, lookback: int = 120) -> Generator[StudyDay, None, None]:
-        # V1 needs 21 previous sessions for the local score, V2 needs only the signal bar.
+        # Both the V1 local score and the V2 volatility comparison use 20 completed returns.
         yield from super().days(dates, lookback=21 if lookback == 1 else lookback)
 
 
@@ -112,6 +119,7 @@ class _Observations:
         self.interactions = array("f")
         self.spreads: list[LocalWeights] = []
         self.scores: list[_Local] = []
+        self.volatility: list[VolatilityDay] = []
         self.admissions: list[RankAdmission] = []
         self.inputs: list[HistoryDayQualification] = []
         self.counts: list[int] = []
@@ -140,6 +148,11 @@ class _Observations:
                 stamp, tuple(row.code for row in admitted), vetoes,
                 tuple(row.code for row in eligible if row.change_pct is None),
             ))
+            if self.main.candidate.change == "volatility_top20":
+                values = ComputeStudyFactors(eligible, ("volatility_20d",))
+                self.volatility.append(VolatilityDay(stamp, tuple(
+                    (row.code, value) for row, (value,) in zip(eligible, values, strict=True)
+                )))
             if self.local is not None:
                 # Percentiles and risk deductions must use the population of each decision.
                 weights = ConstrainedLocalWeights(tuple(self.spreads))
@@ -161,8 +174,10 @@ class _Observations:
         self.counts.append(len(retained))
         codes = tuple(row.code for row in retained)
         self.membership.append(CanonicalResearchHash((stamp, codes)))
-        if self.local is None:
+        if self.main.control.profile == "v5":
             self.interactions.extend(BreadthInteraction(day, codes))
+            return
+        if self.local is None:
             return
         if stamp < split.evaluation[0]:
             self.losses.extend(
@@ -327,6 +342,9 @@ class SelectionRunner(StudyFitRunner):
                     auxiliary = CanonicalResearchHash(tuple(
                         CanonicalResearchHash(row) for row in evidence.scores
                     ))
+                elif trial.candidate.change == "volatility_top20":
+                    candidate = control
+                    auxiliary = CanonicalResearchHash(tuple(CanonicalResearchHash(row) for row in evidence.volatility))
                 elif profile == "v2":
                     labels = np.frombuffer(evidence.losses, dtype=np.int8)
                     labels.flags.writeable = False
@@ -363,6 +381,7 @@ class SelectionRunner(StudyFitRunner):
                     "comparison": SelectionComparison(
                         (trial.control, trial.candidate), (control, candidate), split, calendar, costs, downside,
                         admissions=tuple(evidence.admissions), admitted_local=admitted_local,
+                        volatility=tuple(evidence.volatility) or None,
                         identity=identity, check=check,
                     ),
                 }
@@ -455,7 +474,7 @@ def _run(config: Path, runtime: RuntimeSettings, batch: str, deadline: float) ->
 def Main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--batch", choices=("v1-v2", "v5"), required=True)
+    parser.add_argument("--batch", choices=("v1-v2", "v5", "v2-volatility"), required=True)
     args = parser.parse_args()
     try:
         runtime = LoadRuntimeSettings(args.config)
@@ -463,7 +482,12 @@ def Main() -> int:
             result = _run(args.config, runtime, args.batch, time.monotonic() + 10_800)
         encoded = json.dumps({"status": "passed", "summary": result}, allow_nan=False)
     except (ValueError, RuntimeError, OSError, ImportError, MemoryError, sqlite3.Error) as exc:
-        reason = str(exc) if isinstance(exc, StudyAlgorithmUnavailableError) else type(exc).__name__
+        reason = type(exc).__name__
+        if isinstance(exc, StudyAlgorithmUnavailableError) or str(exc) in {
+            "study_dates_outside_development_period", "study_daily_evidence_changed",
+            "study_price_publication_changed", "study_company_publication_changed", "company_publication_unreadable",
+        }:
+            reason = str(exc)
         print(json.dumps({"status": "failed", "summary": {"reason": reason}}))
         return 1
     print(encoded)

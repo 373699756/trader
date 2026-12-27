@@ -12,6 +12,9 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
+from trader.training.domain.evaluation.baseline_downside import (
+    DownsideComparison, DownsideDates, MeasureDownsideComparison,
+)
 from trader.training.domain.evaluation.baseline_training import BaselineModel, BaselineTraining
 from trader.training.domain.evaluation.frozen_baseline import (
     BaselineDay,
@@ -52,6 +55,7 @@ class ProfileBaseline:
     observed_order: SeatReturnOrder
     strategy_order: SeatReturnOrder
     common_order: SeatReturnOrder
+    downside: DownsideComparison
     evidence_hash: str
     observation: FormalObservation
 
@@ -97,6 +101,7 @@ def _model_conflict(day: BaselineDay, model: BaselineModel | None) -> str | None
 def _summarize(
     observations: _ProfileObservations, dates: tuple[date, ...], common_dates: frozenset[date], *,
     strategy_priced: frozenset[date], common_priced: frozenset[date], explicit_dates: bool,
+    strategy_downside: frozenset[date], common_downside: frozenset[date],
 ) -> ProfileBaseline:
     days = observations.days
     common = tuple(day for day in days if day.trade_date in common_dates)
@@ -106,6 +111,7 @@ def _summarize(
         MeasureSeatPerformance(days, dates), MeasureSeatPerformance(common, dates),
         MeasureSeatReturnOrder(days, frozenset(dates)), MeasureSeatReturnOrder(days, strategy_priced),
         MeasureSeatReturnOrder(days, common_priced),
+        MeasureDownsideComparison(days, dates, strategy_common=strategy_downside, all_common=common_downside),
         CanonicalResearchHash((dates, observations)),
         MeasureFormalObservation(days, observations.model, observations.excluded, explicit_dates=explicit_dates),
     )
@@ -135,6 +141,7 @@ def ExecuteResearchBaseline(
     selected: list[_ProfileObservations] = []
     common = frozenset(dates)
     priced = {Strategy.TOMORROW: common, Strategy.D25: common}
+    downside = {Strategy.TOMORROW: common, Strategy.D25: common}
     for profile, strategy in _KEYS:
         target = targets.for_profile(profile, strategy)
         model = None if training is None else next(
@@ -161,12 +168,15 @@ def ExecuteResearchBaseline(
             days.append(day)
         common = common.intersection(day.trade_date for day in days if day.complete)
         priced[strategy] = priced[strategy].intersection(day.trade_date for day in days if day.six_priced)
+        downside[strategy] = downside[strategy] & DownsideDates(tuple(days))
         selected.append(_ProfileObservations(profile, target, model, tuple(days), tuple(sorted(reasons.items()))))
 
     common_priced = priced[Strategy.TOMORROW] & priced[Strategy.D25]
+    common_downside = downside[Strategy.TOMORROW] & downside[Strategy.D25]
     profiles = tuple(_summarize(
         item, dates, common, strategy_priced=priced[item.target.strategy],
         common_priced=common_priced, explicit_dates=explicit,
+        strategy_downside=downside[item.target.strategy], common_downside=common_downside,
     ) for item in selected)
     gaps: list[str] = []
     if len({item.target for item in profiles}) != 2:

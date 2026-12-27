@@ -131,6 +131,7 @@ class BaselineFreezeReader:
                 action=item.action,
                 veto_origins=tuple(dict.fromkeys(detail.origin for detail in item.risk_details if detail.veto_applied)),
                 veto_without_origin=item.reason == "risk_veto" and not item.risk_details,
+                downside_status=item.downside.status if item.downside is not None else None,
             ))
         snapshots = freeze.pipeline.stage_snapshots if freeze.pipeline is not None else ()
         inputs, outputs = _model_counts(snapshots)

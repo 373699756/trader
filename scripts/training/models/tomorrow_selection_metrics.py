@@ -37,10 +37,32 @@ from trader.training.domain.evaluation.study_selection import (
     StudyProbabilityMetrics,
     StudyRanking,
     StudyRealization,
+    StudySignal,
     SumCounts,
 )
 
 _ORDER = ("control", "candidate")
+_HIGH_VOLATILITY_PCT = 4.0
+
+
+@dataclass(frozen=True, slots=True)
+class VolatilityDay:
+    """Completed returns only, aligned to the entire pre-filter population."""
+
+    trade_date: date
+    values: tuple[tuple[str, float | None], ...]
+
+
+def _volatility_order(
+    signals: tuple[StudySignal, ...], ranking: StudyRanking, values: dict[str, float | None],
+) -> StudyRanking:
+    """Stable partition of known positions only. Rerun board caps after changing the order."""
+    boards = {item.code: item.board for item in signals}
+    head = ranking.ordered[:20]
+    known = [(code, value) for code in head if (value := values[code]) is not None]
+    ordered = iter(code for code, _ in sorted(known, key=lambda pair: pair[1] >= _HIGH_VOLATILITY_PCT))
+    revised = tuple(code if values[code] is None else next(ordered) for code in head) + ranking.ordered[20:]
+    return SelectStudySeats(tuple((code, boards[code]) for code in revised))
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +178,35 @@ def _day(
     }
 
 
+def _rank_bands(
+    day: StudyForecast,
+    original: StudyRanking,
+    revised: StudyRanking,
+    values: dict[str, float | None],
+    results: dict[str, StudyRealization],
+) -> dict[str, object]:
+    signals = {row.code: row for row in day.signals}
+    positions = {code: i for i, code in enumerate(revised.ordered, 1)}
+    union = set(original.ordered[:20]) | set(original.selected) | set(revised.selected)
+    return {
+        "first_six": _outcome_summary(tuple(results[c] for c in original.ordered[:6])),
+        "seven_to_twenty": _outcome_summary(tuple(results[c] for c in original.ordered[6:20])),
+        "rankable_unknown_volatility": sum(values[c] is None for c in original.ordered),
+        "top20_unknown_volatility": sum(values[c] is None for c in original.ordered[:20]),
+        "threshold_pct": _HIGH_VOLATILITY_PCT,
+        "observations": [
+            {
+                "code": code, "board": signals[code].board.value, "industry": signals[code].industry,
+                "original_rank": rank, "revised_rank": positions[code],
+                "original_seat": code in original.selected, "revised_seat": code in revised.selected,
+                "volatility_20d": values[code], "target_probability": signals[code].probability,
+                "hit": results[code].hit, "return_pct": results[code].return_pct,
+            }
+            for rank, code in enumerate(original.ordered, 1) if code in union
+        ],
+    }
+
+
 def SelectionComparison(
     arms: tuple[StudyCandidate, StudyCandidate],
     runs: tuple[StudyRun, StudyRun],
@@ -168,6 +219,7 @@ def SelectionComparison(
     identity: str,
     check: Callable[[], None],
     admitted_local: tuple[AdmittedLocal, ...] | None = None,
+    volatility: tuple[VolatilityDay, ...] | None = None,
 ) -> dict[str, object]:
     """Keep the original target probabilities, including when only the selection order changes."""
     control, candidate = arms
@@ -179,7 +231,13 @@ def SelectionComparison(
         or any(arm.local_rule == "probability" for arm in arms)
         or (control.profile == "v1") != (admitted_local is not None)
         or admitted_local is not None and len(admitted_local) != len(dates)
-        or (control.profile == "v2") != (downside is not None)
+        or (control.profile == "v2") != (downside is not None or volatility is not None)
+        or downside is not None and volatility is not None
+        or (candidate.change == "volatility_top20") != (volatility is not None)
+        or volatility is not None and (
+            tuple(item.trade_date for item in volatility) != dates or runs[0] != runs[1]
+            or candidate != replace(control, change="volatility_top20")
+        )
         or downside is not None and (len(downside) != len(dates) or runs[0] != runs[1])
         or costs != tuple(bps / 10_000 for bps in SELECTION_COST_BPS)
     ):
@@ -232,6 +290,18 @@ def SelectionComparison(
         else:
             retained = set(gate.retained)
             ranked = _restrict_order(base, full[0][0], retained), _restrict_order(trial, full[1][0], retained)
+        if volatility is not None:
+            observed_values = volatility[index].values
+            if (
+                tuple(code for code, _ in observed_values) != original.eligible
+                or any(value is not None and (isinstance(value, bool) or not isfinite(value) or value < 0)
+                       for _, value in observed_values)
+            ):
+                raise ValueError("tomorrow_volatility_alignment_invalid")
+            values = dict(observed_values)
+            # Heat exclusions can move new names into the first twenty. Partition each pool separately.
+            full = full[0], (_volatility_order(original.signals, full[0][0], values), full[1][1])
+            ranked = ranked[0], _volatility_order(base.signals, ranked[0], values)
         left, right = ranked
         common = set(left.ordered).intersection(right.ordered)
         results = {item.code: item for item in base.outcomes}
@@ -279,6 +349,8 @@ def SelectionComparison(
                     if (price := results[code].return_pct) is not None
                 )
             row[_ORDER[i]] = detail
+        if volatility is not None:
+            row["rank_bands"] = _rank_bands(base, left, right, values, results)
         incoming = tuple(code for code in right.selected if code not in left.selected)
         outgoing = tuple(code for code in left.selected if code not in right.selected)
         row["common_rankable"] = len(common)
@@ -305,7 +377,8 @@ def SelectionComparison(
         "arms": {
             name: {
                 "id": arm.identifier,
-                "ranking": "probability_minus_downside" if i and downside is not None else (
+                "ranking": "volatility_top20" if i and volatility is not None else (
+                    "probability_minus_downside" if i and downside is not None else
                     "local_score" if arm.profile == "v1" else "target_probability"
                 ),
                 "calibration": asdict(runs[i].receipts[0]),
@@ -355,4 +428,5 @@ def SelectionComparison(
 __all__ = [
     "AdmittedLocal",
     "SelectionComparison",
+    "VolatilityDay",
 ]

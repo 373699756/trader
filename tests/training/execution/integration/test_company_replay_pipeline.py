@@ -700,6 +700,12 @@ def test_original_freeze_to_four_arm_settlement(
     assert all(stage.unknown_targets == stage.unknown_close_returns == stage.losses_at_least_five_percent == 0 for stage in stages)
     diagnostics = json.loads(json.dumps(ProjectCompanyReplayReport(report)))["diagnostics"]
     public = diagnostics["baseline_stages"]
+    bands = {band["group"]: band for band in diagnostics["baseline_rank_bands"]}
+    assert bands["first_six"]["count"] == 6 and bands["seven_to_twenty"]["count"] == 1
+    assert bands["first_six"]["fixed"] + bands["seven_to_twenty"]["fixed"] == 6
+    assert bands["fixed"]["known_targets"] == bands["fixed"]["hits"] == 6
+    assert bands["executable"]["count"] == len(day.selections[0].executable)
+    assert bands["fixed"]["mean_net_excess_returns"] == pytest.approx(report.metrics.seats[0].mean_selected_net_excess_returns)
     missed, = diagnostics["baseline_cases"]
     assert missed["kind"] == "missed_hit" and missed["hit"] is True
     assert missed["code"] in set(REPLAY_CODES) - set(day.selections[0].fixed)

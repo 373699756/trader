@@ -124,6 +124,38 @@ def _rows(strategy: SelectionStrategy = "tomorrow", profile_id: ScoringProfileId
     return tuple(rows)
 
 
+def test_paired_order_includes_ineligible_and_vetoed_predictions_before_selecting_seats() -> None:
+    rows = _rows()
+    example = (*rows[:7], replace(rows[7], local_hard_veto=True, profile_production=ProductionSelectionEvidence(
+        True, 1.0, None,
+    )), replace(rows[8], control_production=ProductionSelectionEvidence(False, 1.0, None)))
+    report = EvaluatePairedSelectionExperiment(_specification(), example)
+    arms = {r.variant.arm: r for r in report.results}
+    for name in ("production_chain", "production_control"):
+        assert arms[name].days[0].fixed_codes == _CODES[:6]
+        metrics = arms[name].metrics
+        assert metrics.ndcg_at_6 is not None and metrics.ndcg_at_6 < 1
+        assert metrics.rank_ic is not None and metrics.rank_ic < 1
+
+
+@pytest.mark.parametrize("gap", ("unscored", "no_positive_gain"))
+def test_paired_order_never_drops_an_incomplete_or_zero_ideal_day(gap: str) -> None:
+    rows = _rows()
+    dates = (date(2025, 12, 31), rows[0].trade_date)
+    plan = replace(_specification(), date_split=replace(_split(), confirmation_dates=dates), research_dates=dates)
+    extra = tuple(replace(row, trade_date=dates[0]) for row in rows)
+    if gap == "unscored":
+        extra = (*extra[:-1], replace(extra[-1], control_production=ProductionSelectionEvidence(False, None, None)))
+    else:
+        # At +10 bp before costs, the ideal is zero after the registered 20 bp cost.
+        extra = tuple(replace(row, target_evidence=(_target("t1", 0.001),)) for row in extra)
+    report = EvaluatePairedSelectionExperiment(plan, extra + rows)
+    metrics = {r.variant.arm: r.metrics for r in report.results}
+    assert metrics["production_control"].ndcg_at_6 is None
+    assert metrics["production_control"].rank_ic is None
+    assert metrics["production_chain"].ndcg_at_6 == (1 if gap == "unscored" else None)
+
+
 @pytest.mark.parametrize("profile_id", ("v2", "v3", "v5"))
 def test_production_replay_distinguishes_near_probabilities_at_board_limit(profile_id: ScoringProfileId) -> None:
     lower, higher = 0.32010267291462835, 0.3201026729146284
@@ -401,7 +433,11 @@ def test_full_population_refuses_fabricated_ties_on_either_side(profile_id: Scor
                    if result.variant.arm == side and result.variant.target == "mean_t2_t5")
         assert day.selected_codes == tuple(row.code for row in reversed(rows[3:]))
         assert day.six_slot_net_excess_returns == pytest.approx((0.01, 0.007, 0.002))
-    flat = tuple(replace(row, **{arm: replace(row.profile_production, ranking_score=50.0)}) for row in rows)
+    flat = tuple(
+        replace(row, profile_production=replace(row.profile_production, ranking_score=50.0))
+        if arm == "profile_production" else replace(row, control_production=replace(row.control_production, ranking_score=50.0))
+        for row in rows
+    )
     with pytest.raises(ValueError, match="full daily"):
         EvaluatePairedSelectionExperiment(spec, flat)
     single = replace(rows[0].profile_production, ranking_score=50.0)
@@ -627,7 +663,7 @@ def test_research_identity_rejects_old_grid_partition_and_seals_cost_reference()
     with pytest.raises(ValueError, match="partition"):
         replace(spec, partition="training")  # type: ignore[arg-type]
     with pytest.raises(TypeError):
-        replace(spec, capacities=(120,))
+        replace(spec, capacities=(120,))  # type: ignore[call-arg]
 
 
 @pytest.mark.parametrize("strategy,threshold", [("tomorrow", -1.5), ("d25", -2.5)])

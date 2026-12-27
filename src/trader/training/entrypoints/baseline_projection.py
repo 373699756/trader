@@ -5,16 +5,92 @@ from __future__ import annotations
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import D25ScoreScale, RankingSource, TomorrowScoreScale
 from trader.training.application.research_baseline import ProfileBaseline, ResearchBaseline
+from trader.training.domain.evaluation.baseline_downside import (
+    ClosePerformance, DownsideArm, DownsideComparison, DownsideDay, DownsideGroups, DownsideWindow,
+)
 from trader.training.domain.evaluation.baseline_training import BaselineModel, BaselineTraining
 from trader.training.domain.evaluation.frozen_baseline import (
     BASELINE_SEATS, BaselineMetrics, DailyPrecision, SeatHitForecast,
 )
 from trader.training.domain.evaluation.research_identity import CanonicalResearchHash
 from trader.training.domain.evaluation.seat_performance import SeatPerformance, SeatReturnOrder
+from trader.training.domain.evaluation.selection_experiment import SELECTION_COST_BPS
 
 
 def _rate(numerator: int, denominator: int) -> float | None:
     return numerator / denominator if denominator else None
+
+
+def _close_performance(result: ClosePerformance) -> dict[str, object]:
+    return {
+        "selected": result.selected,
+        "empty_seats": result.slots - result.selected,
+        "pending": result.pending,
+        "known_hits": result.known_hits,
+        "hits": None if result.pending else result.known_hits,
+        "selected_hit_rate": None if result.pending else _rate(result.known_hits, result.selected),
+        "fixed_six_hit_rate": None if result.pending else _rate(result.known_hits, result.slots),
+        "priced": result.priced,
+        "negative_returns": result.negative,
+        "losses_at_least_five_pct": result.losses_at_least_five_pct,
+        "mean_return_pct": result.mean_pct,
+        "fixed_six_mean_return_pct": result.fixed_six_mean_pct,
+        "after_cost_mean_return_pct": result.after_cost_mean_pct,
+        "fixed_six_after_cost_mean_return_pct": result.fixed_six_after_cost_mean_pct,
+    }
+
+
+def _downside_arm(arm: DownsideArm | None) -> dict[str, object] | None:
+    if arm is None:
+        return None
+    return {
+        **_close_performance(arm.selected),
+        "action_counts": dict(arm.actions),
+        "executable": _close_performance(arm.executable) if arm.executable is not None else None,
+    }
+
+
+def _downside_groups(groups: DownsideGroups | None) -> dict[str, object]:
+    return {
+        "original": _downside_arm(groups.original if groups else None),
+        "downside_pass": _downside_arm(groups.downside_pass if groups else None),
+        "first_k": _downside_arm(groups.first_k if groups else None),
+    }
+
+
+def _downside_day(day: DownsideDay) -> dict[str, object]:
+    k = len(day.pass_ranks) if day.groups is not None and not day.unknown_ranks else None
+    return {
+        "trade_date": day.trade_date.isoformat(),
+        "status": day.status,
+        "actions_by_rank": day.actions if day.groups is not None else None,
+        "pass_ranks": day.pass_ranks if day.groups is not None else None,
+        "unknown_ranks": day.unknown_ranks if day.groups is not None else None,
+        "k": k,
+        **_downside_groups(day.groups),
+    }
+
+
+def _downside_window(window: DownsideWindow) -> dict[str, object]:
+    return {
+        "days": len(window.dates),
+        "dates": [day.isoformat() for day in window.dates],
+        **_downside_groups(window.groups),
+    }
+
+
+def _downside_comparison(comparison: DownsideComparison) -> dict[str, object]:
+    return {
+        "scope": "frozen_seats_close_return_scenarios",
+        "cost_scenarios_bps": SELECTION_COST_BPS,
+        "tradability_verified": False,
+        "net_excess_after_costs": None,
+        "intraday_maximum_adverse_excursion": None,
+        "daily": [_downside_day(day) for day in comparison.daily],
+        "observed": _downside_window(comparison.observed),
+        "strategy_common": _downside_window(comparison.strategy_common),
+        "all_common": _downside_window(comparison.all_common),
+    }
 
 
 def _hit_forecast(forecast: SeatHitForecast) -> dict[str, object]:
@@ -248,6 +324,7 @@ def _profile(item: ProfileBaseline) -> dict[str, object]:
         "daily": [_daily(row) for row in item.observed.daily],
         "observed": _metrics(item.observed, item.observed_performance, item.target.strategy),
         "common_settled": _metrics(item.common, item.common_performance, item.target.strategy),
+        "downside_comparison": _downside_comparison(item.downside),
         "six_seat_order": {
             "observed": _return_order(item.observed_order),
             "strategy_common": _return_order(item.strategy_order),

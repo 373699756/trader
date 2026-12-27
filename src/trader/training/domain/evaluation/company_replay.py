@@ -134,12 +134,44 @@ class ReplayStageMetrics:
     cases: tuple[ReplayStageCase, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class ReplayRankMember:
+    signal: ReplaySignal
+    outcome: CompanyReplayOutcome | None
+    close_return_pct: float | None
+    down_five: bool | None
+    mae_pct: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class ReplayRankBand:
+    trade_date: date
+    group: str
+    count: int
+    fixed: int
+    executable: int
+    known_targets: int
+    hits: int
+    expected_hits: float | None
+    known_closes: int
+    losses_at_least_five_percent: int
+    mean_close_return_pct: float | None
+    known_entries: int
+    untradable_entries: int
+    known_mae: int
+    worst_known_mae_pct: float | None
+    known_risk_outcomes: int
+    severe_losses: int
+    mean_net_excess_returns: CompanyReplayCosts | None
+
+
 @dataclass(frozen=True)
 class CompanyReplayDay:
     trade_date: date
     selections: tuple[CompanyReplaySelection, ...]
     outcomes: tuple[CompanyReplayOutcome, ...]
     baseline_stages: tuple[ReplayStageMetrics, ...] = ()
+    rank_members: tuple[ReplayRankMember, ...] = ()
 
     def __post_init__(self) -> None:
         if tuple(item.arm for item in self.selections) != COMPANY_REPLAY_ARMS:
@@ -205,6 +237,7 @@ class CompanyReplayMetrics:
     effects: tuple[CompanyReplayEffect, ...]
     risk_effects: tuple[CompanyReplayRiskEffect, ...]
     baseline_stages: tuple[ReplayStageMetrics, ...]
+    baseline_rank_bands: tuple[ReplayRankBand, ...]
 
 
 @dataclass(frozen=True)
@@ -241,6 +274,49 @@ def EvaluateCompanyReplay(days: tuple[CompanyReplayDay, ...]) -> CompanyReplayMe
             _risk_effect("combined_minus_financial", days, outcomes_by_day, previous=2, candidate=3),
         ),
         tuple(stage for day in days for stage in day.baseline_stages),
+        tuple(band for day in days if day.baseline_stages for band in _rank_bands(day)),
+    )
+
+
+def _rank_bands(day: CompanyReplayDay) -> tuple[ReplayRankBand, ...]:
+    """The two pre-cap bands may both contain actual seats. Never infer membership from outcomes."""
+    original = day.selections[0]
+    members = day.rank_members
+    outcomes = {item.signal.code: item.outcome for item in members if item.outcome is not None}
+
+    def measure(name: str, group: tuple[ReplayRankMember, ...]) -> ReplayRankBand:
+        codes = tuple(item.signal.code for item in group)
+        evaluated = _seat_day(codes, outcomes)
+        known = evaluated.outcomes
+        known_targets = sum(row.hit is not None for row in known)
+        closes = tuple(item.close_return_pct for item in group if item.close_return_pct is not None)
+        adverse = tuple(item.mae_pct for item in group if item.mae_pct is not None)
+        probabilities = tuple(item.signal.target_probability for item in group if item.signal.target_probability is not None)
+        return ReplayRankBand(
+            trade_date=day.trade_date, group=name, count=len(codes),
+            fixed=sum(code in original.fixed for code in codes),
+            executable=sum(code in original.executable for code in codes),
+            known_targets=known_targets,
+            hits=sum(row.hit is True for row in known),
+            expected_hits=math.fsum(probabilities) if group and len(probabilities) == len(group) == known_targets else None,
+            known_closes=len(closes),
+            losses_at_least_five_percent=sum(item.down_five is True for item in group),
+            mean_close_return_pct=math.fsum(closes) / len(group) if group and len(closes) == len(group) else None,
+            known_entries=sum(row.entry_tradable is not None for row in known),
+            untradable_entries=sum(row.entry_tradable is False for row in known),
+            known_mae=len(adverse), worst_known_mae_pct=min(adverse, default=None),
+            known_risk_outcomes=sum(row.severe_loss is not None for row in known),
+            severe_losses=sum(row.severe_loss is True for row in known),
+            mean_net_excess_returns=(
+                _mean_costs((evaluated.net_totals,), len(group)) if evaluated.net_totals is not None else None
+            ),
+        )
+
+    return (
+        measure("first_six", tuple(m for m in members if m.signal.rank_before_board in range(1, 7))),
+        measure("seven_to_twenty", tuple(m for m in members if m.signal.rank_before_board in range(7, 21))),
+        measure("fixed", tuple(m for m in members if m.signal.code in original.fixed)),
+        measure("executable", tuple(m for m in members if m.signal.code in original.executable)),
     )
 
 
@@ -422,6 +498,8 @@ __all__ = [
     "CompanyReplaySeatMetrics",
     "CompanyReplaySelection",
     "EvaluateCompanyReplay",
+    "ReplayRankBand",
+    "ReplayRankMember",
     "ReplaySignal",
     "ReplayStageCase",
     "ReplayStageMetrics",

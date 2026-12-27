@@ -676,8 +676,8 @@ def _evaluate_variant(
         accumulator.empty_days,
         means,
         (0.0, 0.0, 0.0),
-        _mean(tuple(accumulator.rank_ics)) if accumulator.rank_ics else None,
-        _mean(tuple(accumulator.ndcgs)) if accumulator.ndcgs else None,
+        _mean(tuple(accumulator.rank_ics)) if len(accumulator.rank_ics) == len(grouped) else None,
+        _mean(tuple(accumulator.ndcgs)) if len(accumulator.ndcgs) == len(grouped) else None,
         sum(item[0] > 0.0 for item in accumulator.daily_returns) / len(accumulator.daily_returns),
         MaximumExcessDrawdown(tuple(item[0] for item in accumulator.daily_returns)),
         _turnover(accumulator.selection_sets),
@@ -781,7 +781,15 @@ def ProductionRankingValue(
     score_scale: str,
     local_score: float,
 ) -> float | None:
-    if not evidence.eligible or evidence.target_probability is None:
+    if not evidence.eligible:
+        return None
+    return _unfiltered_production_score(evidence, score_scale, local_score)
+
+
+def _unfiltered_production_score(
+    evidence: ProductionSelectionEvidence, score_scale: str, local_score: float,
+) -> float | None:
+    if evidence.target_probability is None:
         return None
     if score_scale == TOMORROW_PROBABILITY_SCORE_SCALE:
         return evidence.target_probability
@@ -792,12 +800,11 @@ def ProductionRankingValue(
 
 def _ranking_value(row: PairedSelectionRow, variant: SelectionExperimentVariant) -> float | None:
     if variant.arm in _PRODUCTION_ARMS:
-        if variant.target == "tomorrow" and row.local_hard_veto:
-            return None
+        # Compare the entire population. _select applies the eligibility and veto gates before seating.
         scale = (
             TomorrowScoreScale(variant.profile_id) if variant.target == "tomorrow" else D25ScoreScale(variant.profile_id)
         )
-        return ProductionRankingValue(_production_evidence(row, variant), scale, row.rule_score)
+        return _unfiltered_production_score(_production_evidence(row, variant), scale, row.rule_score)
     if variant.arm in {"rule_only", "rule_model_gate"}:
         return RoundScore(row.rule_score)
     return _tomorrow_ablation_utility(row, variant)
@@ -902,10 +909,10 @@ def _accumulate_day(
     accumulator.selected_rows += len(selected)
     accumulator.empty_days += not selected
     accumulator.shortfalls.extend(float(not row.capacity_sufficient) for row in population)
-    actuals = {row.code: _target_actual(row, variant.target) for row in population}
+    net_excess = {row.code: _target_actual(row, variant.target) - costs[0] for row in population}
     oracle_result = ConstrainedOracle(
         tuple(
-            ConstrainedOracleCandidate(row.code, row.board, row.industry, actuals[row.code] - costs[0])
+            ConstrainedOracleCandidate(row.code, row.board, row.industry, net_excess[row.code])
             for row in population
             if _passes_gates(row, variant)
         ),
@@ -917,13 +924,14 @@ def _accumulate_day(
     selected_codes = {row.code for row in selected}
     accumulator.oracle_total += len(oracle)
     accumulator.selected_oracle_hits += sum(code in selected_codes for code in oracle)
-    pairs = tuple((rank, actuals[row.code]) for rank, row in predictions)
-    rank_ic = PopulationSpearman(pairs)
-    if rank_ic is not None:
-        accumulator.rank_ics.append(rank_ic)
-    ndcg = ReturnNdcgAtSix(tuple(actuals[row.code] for _, row in predictions))
-    if ndcg is not None:
-        accumulator.ndcgs.append(ndcg)
+    if len(predictions) == len(population):
+        pairs = tuple((rank, net_excess[row.code]) for rank, row in predictions)
+        rank_ic = PopulationSpearman(pairs)
+        if rank_ic is not None:
+            accumulator.rank_ics.append(rank_ic)
+        ndcg = ReturnNdcgAtSix(tuple(value for _, value in pairs))
+        if ndcg is not None:
+            accumulator.ndcgs.append(ndcg)
     if selected:
         accumulator.severe.extend(float(row.severe_loss) for row in selected)
         accumulator.maes.extend(row.mae_atr20 for row in selected)

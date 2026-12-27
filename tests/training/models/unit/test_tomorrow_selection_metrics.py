@@ -7,10 +7,11 @@ import json
 import pytest
 
 from scripts.training.models.tomorrow_rank_metrics import FixedSeatInference, RankAdmission
-from scripts.training.models.tomorrow_selection_metrics import AdmittedLocal, SelectionComparison
+from scripts.training.models.tomorrow_selection_metrics import AdmittedLocal, SelectionComparison, VolatilityDay
 from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
 from trader.training.domain.evaluation.study_run import CalibrationReceipt, StudyRun
 from trader.training.domain.evaluation.study_schedule import StudyCandidate, StudySplit
 from trader.training.domain.evaluation.study_selection import (
@@ -87,6 +88,47 @@ def test_downside_only_changes_order_and_preserves_board_limits_and_probability(
     assert inference["terminal_eligible"] is False
 
 
+def test_volatility_uses_twenty_after_admission_without_moving_unknowns_or_reading_labels() -> None:
+    arm = StudyCandidate("v2", _TARGET, "lightgbm", 750, ())
+    codes = tuple(f"600{i:03d}" if i < 6 else f"688{i:03d}" for i in range(22))
+    population = tuple((code, Board.MAIN if i < 6 else Board.STAR, "A") for i, code in enumerate(codes))
+    signals = tuple(StudySignal(*item, 1.0, 0.5, None) for item in population)
+    labels = tuple(StudyRealization(code, i == 20, 5.0 if i == 20 else 0.0) for i, code in enumerate(codes))
+    day = StudyForecast(_DAY, 0, signals, labels, codes, population, (), ())
+    values = tuple((c, None if i in (2, 21) else 3.999 if i == 20 else 4.0) for i, c in enumerate(codes))
+
+    def compare(forecast: StudyForecast, evidence: VolatilityDay) -> dict[str, object]:
+        run = replace(_run(), forecasts=(forecast,))
+        return SelectionComparison(
+            (arm, replace(arm, change="volatility_top20")), (run, run), _SPLIT, (_DAY,), _COSTS,
+            admissions=(RankAdmission(_DAY, codes[1:], ()),), identity="v2", check=lambda: None,
+            volatility=(evidence,),
+        )
+
+    evidence = VolatilityDay(_DAY, values)
+    row, = json.loads(json.dumps(compare(day, evidence), allow_nan=False))["daily"]
+    assert row["control"]["seats"] == [*codes[1:5], *codes[6:8]]
+    assert row["candidate"]["seats"] == [codes[20], codes[2], codes[1], codes[3], codes[4], codes[6]]
+    bands = row["rank_bands"]
+    assert len(bands["observations"]) == 20
+    assert bands["rankable_unknown_volatility"] == 2 and bands["top20_unknown_volatility"] == 1
+    assert bands["observations"][1]["revised_rank"] == 2
+    assert bands["observations"][6]["original_seat"] and not bands["observations"][6]["revised_seat"]
+    assert bands["first_six"]["hits"] == 0 and bands["seven_to_twenty"]["hits"] == 1
+    assert row["control"]["full_population_net_return_ndcg_at_6"] == row["candidate"]["full_population_net_return_ndcg_at_6"] == 0
+    changed = replace(day, outcomes=tuple(StudyRealization(c, None, None) for c in codes))
+    pending, = json.loads(json.dumps(compare(changed, evidence)))["daily"]
+    assert pending["candidate"]["seats"] == row["candidate"]["seats"]
+    assert pending["rank_bands"]["seven_to_twenty"]["pending"] == 14
+    assert pending["candidate"]["net_excess_pct"] is None
+    with pytest.raises(ValueError, match="alignment_invalid"):
+        compare(day, replace(evidence, values=values[::-1]))
+    with pytest.raises(ValueError, match="outcome_population_mismatch"):
+        compare(replace(day, outcomes=labels[:7] + labels[8:]), evidence)
+    with pytest.raises(ValueError, match="arms_invalid"):
+        compare(day, replace(evidence, trade_date=date(2024, 11, 12)))
+
+
 def test_v1_filters_before_recomputing_seat_scores_but_keeps_pre_filter_ranking() -> None:
     arm = StudyCandidate("v1", _TARGET, "logistic", 500, ())
     run = _run()
@@ -138,7 +180,7 @@ def test_v2_pre_filter_ranking_uses_downside_of_stock_excluded_by_heat() -> None
 
 
 @pytest.mark.parametrize("profile", ("v1", "v5"))
-def test_local_and_probability_heads_keep_unknown_outcomes_and_benchmark_gaps(profile: str) -> None:
+def test_local_and_probability_heads_keep_unknown_outcomes_and_benchmark_gaps(profile: ScoringProfileId) -> None:
     arm = StudyCandidate(profile, _TARGET, "logistic" if profile == "v1" else "tcn", 500, ())
     run = _run()
     day, = run.forecasts

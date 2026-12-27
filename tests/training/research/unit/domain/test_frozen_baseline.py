@@ -8,6 +8,8 @@ import pytest
 
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.outcomes.tomorrow_target import EvaluateTomorrowCloseGain
+from trader.recommendation.domain.publication.models import RecommendationAction
+from trader.training.domain.evaluation.baseline_downside import MeasureDownsideComparison
 from trader.training.domain.evaluation.frozen_baseline import BASELINE_SEATS, BaselineDay, BaselineSeat, MeasureBaseline
 from trader.training.domain.evaluation.probability_errors import MeasureProbabilityErrors, ProbabilityErrors
 
@@ -25,6 +27,62 @@ def _day(
         seats=seats, model_inputs=inputs, model_outputs=outputs, quality=None,
         committed_at=frozen, payload_hash="b" * 64,
     )
+
+
+def test_downside_control_takes_first_k_per_day_and_charges_only_retained_seats() -> None:
+    dates = _calendar(2)
+    first = BaselineSeat(
+        0.9, TargetOutcome.MISS, -8.0, action=RecommendationAction.EXECUTABLE, downside_status="observe",
+    )
+    second = BaselineSeat(
+        0.8, TargetOutcome.HIT, 6.0, action=RecommendationAction.OBSERVE, downside_status="pass",
+    )
+    third = BaselineSeat(
+        0.7, TargetOutcome.MISS, -5.0, action=RecommendationAction.UNAVAILABLE, downside_status="pass",
+    )
+    days = (_day(5, first, second, third), _day(6, first))
+    result = MeasureDownsideComparison(days, dates, strategy_common=frozenset(dates[:1]), all_common=frozenset())
+    assert result.daily[0].pass_ranks == (2, 3) and result.daily[1].pass_ranks == ()
+    assert result.observed.dates == dates and result.strategy_common.dates == dates[:1]
+    assert result.all_common.groups is None
+    groups = result.observed.groups
+    assert groups and groups.downside_pass and groups.first_k
+    original = groups.original.selected
+    assert (original.selected, original.slots, original.losses_at_least_five_pct) == (4, 12, 3)
+    kept, first_k = groups.downside_pass.selected, groups.first_k.selected
+    assert kept.selected == first_k.selected == 2
+    assert kept.mean_pct == 0.5 and first_k.mean_pct == -1
+    assert kept.fixed_six_mean_pct == pytest.approx(1 / 12)
+    assert kept.after_cost_mean_pct == pytest.approx((0.3, 0.0, -0.5))
+    assert kept.fixed_six_after_cost_mean_pct == pytest.approx((0.6 / 12, 0.0, -1 / 12))
+    assert kept.known_hits == kept.negative == kept.losses_at_least_five_pct == 1
+    executable = groups.downside_pass.executable
+    assert executable and executable.selected == 0 and executable.mean_pct is None
+    assert executable.fixed_six_after_cost_mean_pct == (0, 0, 0)
+    assert groups.first_k.executable and groups.first_k.executable.selected == 1
+    assert groups.first_k.executable.mean_pct == -8
+
+
+def test_missing_downside_prices_and_freezes_are_distinct_from_empty_seats() -> None:
+    dates = _calendar(5)
+    unknown = BaselineSeat(0.9, TargetOutcome.HIT, 5.0, action=RecommendationAction.EXECUTABLE)
+    hit = BaselineSeat(0.8, TargetOutcome.HIT, 6.0, downside_status="pass")
+    suspended = BaselineSeat(0.9, TargetOutcome.MISS, None, downside_status="pass")
+    pending = BaselineSeat(0.7, TargetOutcome.PENDING, None, downside_status="observe")
+    days = (_day(5, unknown, hit), _day(6, hit, suspended), _day(7, hit, pending), _day(8))
+    result = MeasureDownsideComparison(days, dates, strategy_common=frozenset(), all_common=frozenset())
+    assert [row.status for row in result.daily] == ["downside_unknown", "price_missing", "pending", "paired", "missing"]
+    assert result.daily[0].unknown_ranks == (1,) and result.daily[0].pass_ranks == (2,)
+    partial = result.daily[0].groups
+    assert partial and partial.downside_pass is partial.first_k is None
+    assert partial.original.selected.known_hits == 2
+    no_price = result.daily[1].groups
+    assert no_price and no_price.downside_pass and no_price.downside_pass.executable is None
+    unpriced = no_price.downside_pass.selected
+    assert unpriced.pending == 0 and unpriced.known_hits == unpriced.priced == 1
+    assert unpriced.mean_pct is unpriced.fixed_six_after_cost_mean_pct is unpriced.negative is None
+    assert result.daily[4].groups is None and result.observed.dates == dates[3:4]
+    assert result.observed.groups and result.observed.groups.original.selected.fixed_six_mean_pct == 0
 
 
 def test_historical_score_only_seats_count_for_outcomes_but_never_for_calibration() -> None:
