@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="978" viewBox="0 0 1320 978" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+  <title id="title">同一天的净超额，为什么会有两个均值？</title>
+  <desc id="desc">合成四个可交易席位和两个空席。扣除五十基点等权基准和二十基点成本后，净超额合计一百二十基点。固定六席平均二十，实际四席平均三十。</desc>
+  <style>text{font-family:"Noto Sans CJK SC","Microsoft YaHei","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}path{stroke-linecap:round;stroke-linejoin:round}</style>
+  <rect x="0" y="0" width="1320" height="978" rx="0" fill="#f4f7fb"/>
+  <rect x="0" y="0" width="1320" height="142" rx="0" fill="#102c46"/>
+  <rect x="50" y="34" width="7" height="21" rx="3" fill="#65d7bd"/>
+  <text x="70" y="53" font-size="21" font-weight="700" fill="#8ce3d3">收益研究    /    六席核算</text>
+  <text x="48" y="110" font-size="39" font-weight="700" fill="#ffffff">同一天的净超额，为什么会有两个均值？</text>
+  <text x="1266" y="52" font-size="21" font-weight="500" fill="#d5e5f1" text-anchor="end">合成算例    /    Tomorrow</text>
+  <rect x="1055" y="94" width="34" height="7" rx="3.5" fill="#466582"/>
+  <rect x="1098" y="94" width="34" height="7" rx="3.5" fill="#466582"/>
+  <rect x="1141" y="94" width="34" height="7" rx="3.5" fill="#466582"/>
+  <rect x="1184" y="94" width="34" height="7" rx="3.5" fill="#6ee2c4"/>
+  <rect x="1227" y="94" width="34" height="7" rx="3.5" fill="#466582"/>
+  <rect x="44" y="170" width="1232" height="515" rx="19" fill="#ffffff" stroke="#d2dfeb"/>
+  <text x="78" y="220" font-size="28" font-weight="700" fill="#102c46">每个入选席位扣一次成本</text>
+  <text x="1238" y="220" font-size="21" font-weight="400" fill="#47617a" text-anchor="end">等权基准 +50 bp     /     买卖成本 20 bp     /     全部入选均可交易</text>
+  <text x="79" y="279" font-size="21" font-weight="400" fill="#47617a">原始名次</text>
+  <path d="M78 297L1240 297" stroke="#d2dfeb" stroke-width="1.5" fill="none"/>
+  <text x="79" y="337" font-size="22" font-weight="600" fill="#102c46">可比涨幅（bp）</text>
+  <text x="79" y="385" font-size="22" font-weight="600" fill="#102c46">是否达标</text>
+  <path d="M78 406L1240 406" stroke="#d2dfeb" stroke-width="1.5" fill="none"/>
+  <text x="79" y="460" font-size="22" font-weight="700" fill="#102c46">净超额（bp）</text>
+  <text x="79" y="498" font-size="21" font-weight="400" fill="#47617a">涨幅 − 50 − 20</text>
+  <text x="376" y="279" font-size="22" font-weight="700" fill="#47617a" text-anchor="middle">01</text>
+  <text x="376" y="338" font-size="24" font-weight="600" fill="#102c46" text-anchor="middle">+550</text>
+  <text x="376" y="384" font-size="21" font-weight="600" fill="#2858bc" text-anchor="middle">命中</text>
+  <rect x="331" y="448.6" width="90" height="86.39999999999999" rx="6" fill="#00796f"/>
+  <text x="376" y="438.6" font-size="23" font-weight="700" fill="#00796f" text-anchor="middle">+480</text>
+  <text x="526" y="279" font-size="22" font-weight="700" fill="#47617a" text-anchor="middle">02</text>
+  <text x="526" y="338" font-size="24" font-weight="600" fill="#102c46" text-anchor="middle">+500</text>
+  <text x="526" y="384" font-size="21" font-weight="600" fill="#2858bc" text-anchor="middle">命中</text>
+  <rect x="481" y="457.6" width="90" height="77.39999999999999" rx="6" fill="#00796f"/>
+  <text x="526" y="447.6" font-size="23" font-weight="700" fill="#00796f" text-anchor="middle">+430</text>
+  <text x="676" y="279" font-size="22" font-weight="700" fill="#47617a" text-anchor="middle">03</text>
+  <text x="676" y="338" font-size="24" font-weight="600" fill="#102c46" text-anchor="middle">−250</text>
+  <text x="676" y="384" font-size="21" font-weight="600" fill="#47617a" text-anchor="middle">未中</text>
+  <rect x="631" y="535" width="90" height="57.599999999999994" rx="6" fill="#b9472e"/>
+  <text x="676" y="620.6" font-size="23" font-weight="700" fill="#b9472e" text-anchor="middle">−320</text>
+  <text x="826" y="279" font-size="22" font-weight="700" fill="#47617a" text-anchor="middle">04</text>
+  <text x="826" y="338" font-size="24" font-weight="600" fill="#102c46" text-anchor="middle">−400</text>
+  <text x="826" y="384" font-size="21" font-weight="600" fill="#47617a" text-anchor="middle">未中</text>
+  <rect x="781" y="535" width="90" height="84.6" rx="6" fill="#b9472e"/>
+  <text x="826" y="647.6" font-size="23" font-weight="700" fill="#b9472e" text-anchor="middle">−470</text>
+  <text x="976" y="279" font-size="22" font-weight="700" fill="#47617a" text-anchor="middle">05</text>
+  <text x="976" y="338" font-size="24" font-weight="600" fill="#102c46" text-anchor="middle">空席</text>
+  <text x="976" y="384" font-size="21" font-weight="600" fill="#47617a" text-anchor="middle">—</text>
+  <rect x="931" y="532" width="90" height="6" rx="3" fill="#94a7bb"/>
+  <text x="976" y="519" font-size="23" font-weight="700" fill="#47617a" text-anchor="middle">0</text>
+  <text x="1126" y="279" font-size="22" font-weight="700" fill="#47617a" text-anchor="middle">06</text>
+  <text x="1126" y="338" font-size="24" font-weight="600" fill="#102c46" text-anchor="middle">空席</text>
+  <text x="1126" y="384" font-size="21" font-weight="600" fill="#47617a" text-anchor="middle">—</text>
+  <rect x="1081" y="532" width="90" height="6" rx="3" fill="#94a7bb"/>
+  <text x="1126" y="519" font-size="23" font-weight="700" fill="#47617a" text-anchor="middle">0</text>
+  <path d="M284 535L1240 535" stroke="#91a6b9" stroke-width="2" fill="none"/>
+  <text x="248" y="543" font-size="20" font-weight="700" fill="#47617a" text-anchor="end">0</text>
+  <text x="79" y="603" font-size="21" font-weight="400" fill="#47617a">空席贡献为零。</text>
+  <text x="79" y="643" font-size="21" font-weight="400" fill="#47617a">未知不得填零。</text>
+
+  <!-- 按分母拆解，同一日合计为 120 bp -->
+  <rect x="44" y="706" width="606" height="116" rx="16" fill="#e3f6f1"/>
+  <text x="75" y="749" font-size="23" font-weight="700" fill="#00796f">固定六席</text>
+  <text x="614" y="749" font-size="22" font-weight="600" fill="#00796f" text-anchor="end">命中   2 / 6</text>
+  <text x="75" y="798" font-size="31" font-weight="700" fill="#102c46">+120 bp  ÷  6  =  +20 bp</text>
+  <rect x="670" y="706" width="606" height="116" rx="16" fill="#eaf1ff"/>
+  <text x="701" y="749" font-size="23" font-weight="700" fill="#2858bc">实际入选</text>
+  <text x="1240" y="749" font-size="22" font-weight="600" fill="#2858bc" text-anchor="end">命中   2 / 4</text>
+  <text x="701" y="798" font-size="31" font-weight="700" fill="#102c46">+120 bp  ÷  4  =  +30 bp</text>
+  <text x="54" y="878" font-size="23" font-weight="500" fill="#102c46">保持原席位不变。成本升到 50 bp 时，固定六席净超额为 0。100 bp 压力下约为 −33.33 bp。</text>
+  <path d="M48 919L1272 919" stroke="#d2dfeb" stroke-width="1.5" fill="none"/>
+  <text x="50" y="956" font-size="19" font-weight="400" fill="#47617a">口径见《评分设计》§15.4–15.5    ·    100 bp = 1%    ·    算例对应配对图中候选的第 1 日</text>
+  <text x="1268" y="956" font-size="18" font-weight="700" fill="#47617a" text-anchor="end">TRADER   /   收益研究     04   ·   05</text>
+</svg>

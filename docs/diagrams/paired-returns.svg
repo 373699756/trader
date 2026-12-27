@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="886" viewBox="0 0 1320 886" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+  <title id="title">跑赢等权基准，为什么仍要保留原方案？</title>
+  <desc id="desc">合成三日样例。候选平均固定六席净超额为正十个基点，原方案为正三十个基点，逐日配对增量平均负二十个基点。</desc>
+  <style>text{font-family:"Noto Sans CJK SC","Microsoft YaHei","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}path{stroke-linecap:round;stroke-linejoin:round}</style>
+  <rect x="0" y="0" width="1320" height="886" rx="0" fill="#f4f7fb"/>
+  <rect x="0" y="0" width="1320" height="142" rx="0" fill="#102c46"/>
+  <rect x="50" y="34" width="7" height="21" rx="3" fill="#65d7bd"/>
+  <text x="70" y="53" font-size="21" font-weight="700" fill="#8ce3d3">收益研究    /    同日配对</text>
+  <text x="48" y="110" font-size="39" font-weight="700" fill="#ffffff">跑赢等权基准，为什么仍要保留原方案？</text>
+  <text x="1266" y="52" font-size="21" font-weight="500" fill="#d5e5f1" text-anchor="end">合成算例     /     固定六席</text>
+  <rect x="1055" y="94" width="34" height="7" rx="3.5" fill="#6ee2c4"/>
+  <rect x="1098" y="94" width="34" height="7" rx="3.5" fill="#466582"/>
+  <rect x="1141" y="94" width="34" height="7" rx="3.5" fill="#466582"/>
+  <rect x="1184" y="94" width="34" height="7" rx="3.5" fill="#466582"/>
+  <rect x="1227" y="94" width="34" height="7" rx="3.5" fill="#466582"/>
+
+  <!-- 每个点均为当日固定六席净超额，单位 bp -->
+  <rect x="44" y="170" width="1232" height="476" rx="19" fill="#ffffff" stroke="#d2dfeb"/>
+  <text x="78" y="221" font-size="29" font-weight="700" fill="#102c46">同一天、同一总体、同一成本</text>
+  <circle cx="888" cy="212" r="9" fill="#ffffff" stroke="#2858bc" stroke-width="4"/>
+  <text x="909" y="220" font-size="22" font-weight="400" fill="#47617a">原方案</text>
+  <circle cx="1060" cy="212" r="10" fill="#00796f" stroke="none" stroke-width="0"/>
+  <text x="1081" y="220" font-size="22" font-weight="400" fill="#47617a">候选方案</text>
+  <text x="78" y="266" font-size="22" font-weight="400" fill="#47617a">同策略、同档位，已减合格可交易总体等权收益和 20 bp 买卖成本。正数表示跑赢基准。</text>
+  <text x="80" y="321" font-size="21" font-weight="500" fill="#47617a">评价日</text>
+  <text x="1232" y="321" font-size="21" font-weight="500" fill="#47617a" text-anchor="end">候选 − 原方案</text>
+  <path d="M298 342L298 574" stroke="#d2dfeb" stroke-width="1" fill="none"/>
+  <text x="298" y="321" font-size="20" font-weight="400" fill="#47617a" text-anchor="middle">−40</text>
+  <path d="M406 342L406 574" stroke="#d2dfeb" stroke-width="1" fill="none"/>
+  <text x="406" y="321" font-size="20" font-weight="400" fill="#47617a" text-anchor="middle">−20</text>
+  <path d="M514 342L514 574" stroke="#8a9fb2" stroke-width="2" fill="none"/>
+  <text x="514" y="321" font-size="20" font-weight="700" fill="#102c46" text-anchor="middle">0</text>
+  <path d="M622 342L622 574" stroke="#d2dfeb" stroke-width="1" fill="none"/>
+  <text x="622" y="321" font-size="20" font-weight="400" fill="#47617a" text-anchor="middle">+20</text>
+  <path d="M730 342L730 574" stroke="#d2dfeb" stroke-width="1" fill="none"/>
+  <text x="730" y="321" font-size="20" font-weight="400" fill="#47617a" text-anchor="middle">+40</text>
+  <path d="M838 342L838 574" stroke="#d2dfeb" stroke-width="1" fill="none"/>
+  <text x="838" y="321" font-size="20" font-weight="400" fill="#47617a" text-anchor="middle">+60</text>
+  <path d="M946 342L946 574" stroke="#d2dfeb" stroke-width="1" fill="none"/>
+  <text x="946" y="321" font-size="20" font-weight="400" fill="#47617a" text-anchor="middle">+80</text>
+  <text x="1010" y="321" font-size="19" font-weight="400" fill="#47617a" text-anchor="middle">bp</text>
+  <text x="80" y="391" font-size="23" font-weight="500" fill="#102c46">第 1 日</text>
+  <path d="M784 383L622 383" stroke="#98b5cb" stroke-width="5" fill="none"/>
+  <circle cx="784" cy="383" r="10" fill="#ffffff" stroke="#2858bc" stroke-width="4"/>
+  <circle cx="622" cy="383" r="11" fill="#00796f" stroke="none" stroke-width="0"/>
+  <text x="602" y="391" font-size="21" font-weight="700" fill="#00796f" text-anchor="end">+20</text>
+  <text x="804" y="391" font-size="21" font-weight="700" fill="#2858bc">+50</text>
+  <text x="1230" y="392" font-size="27" font-weight="700" fill="#b9472e" text-anchor="end">−30 bp</text>
+  <text x="80" y="470" font-size="23" font-weight="500" fill="#102c46">第 2 日</text>
+  <path d="M298 462L352 462" stroke="#98b5cb" stroke-width="5" fill="none"/>
+  <circle cx="298" cy="462" r="10" fill="#ffffff" stroke="#2858bc" stroke-width="4"/>
+  <circle cx="352" cy="462" r="11" fill="#00796f" stroke="none" stroke-width="0"/>
+  <text x="278" y="470" font-size="21" font-weight="700" fill="#2858bc" text-anchor="end">−40</text>
+  <text x="372" y="470" font-size="21" font-weight="700" fill="#00796f">−30</text>
+  <text x="1230" y="471" font-size="27" font-weight="700" fill="#00796f" text-anchor="end">+10 bp</text>
+  <text x="80" y="549" font-size="23" font-weight="500" fill="#102c46">第 3 日</text>
+  <path d="M946 541L730 541" stroke="#98b5cb" stroke-width="5" fill="none"/>
+  <circle cx="946" cy="541" r="10" fill="#ffffff" stroke="#2858bc" stroke-width="4"/>
+  <circle cx="730" cy="541" r="11" fill="#00796f" stroke="none" stroke-width="0"/>
+  <text x="710" y="549" font-size="21" font-weight="700" fill="#00796f" text-anchor="end">+40</text>
+  <text x="966" y="549" font-size="21" font-weight="700" fill="#2858bc">+80</text>
+  <text x="1230" y="550" font-size="27" font-weight="700" fill="#b9472e" text-anchor="end">−40 bp</text>
+  <path d="M78 582L1238 582" stroke="#d2dfeb" stroke-width="1.5" fill="none"/>
+  <text x="78" y="622" font-size="24" font-weight="700" fill="#102c46">三日等权均值</text>
+  <text x="370" y="622" font-size="25" font-weight="700" fill="#2858bc">原方案   +30 bp</text>
+  <text x="716" y="622" font-size="25" font-weight="700" fill="#00796f">候选   +10 bp</text>
+  <text x="1232" y="622" font-size="28" font-weight="700" fill="#b9472e" text-anchor="end">−20 bp</text>
+
+  <!-- 判读 -->
+  <rect x="44" y="666" width="1232" height="134" rx="17" fill="#e6eff9"/>
+  <text x="78" y="713" font-size="28" font-weight="700" fill="#102c46">候选的日均净超额低 20 bp。三天数据只能演示算法。</text>
+  <text x="78" y="760" font-size="23" font-weight="400" fill="#47617a">正式比较还要核 20 和 50 bp 两档成本下的净超额与配对增量、排序、覆盖和下行风险。</text>
+  <path d="M48 827L1272 827" stroke="#d2dfeb" stroke-width="1.5" fill="none"/>
+  <text x="50" y="864" font-size="19" font-weight="400" fill="#47617a">口径见《评分设计》§15.5    ·    100 bp = 1%    ·    图中数据不代表实测收益</text>
+  <text x="1268" y="864" font-size="18" font-weight="700" fill="#47617a" text-anchor="end">TRADER   /   收益研究     01   ·   05</text>
+</svg>
