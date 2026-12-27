@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date
-from math import exp, log
+from math import exp, fsum, log
 from typing import TypeVar
 
 import numpy as np
@@ -32,6 +33,7 @@ class IndustryScores:
     boards: tuple[str, ...]
     probabilities: _Probabilities
     labels: NDArray[np.int8]
+    rank_raw: NDArray[np.float64] | None = None
 
     def __post_init__(self) -> None:
         size = len(self.dates)
@@ -57,6 +59,15 @@ class IndustryScores:
             or self.labels.dtype != np.int8 or not np.isin(self.labels, (-1, 0, 1)).all()
         ):
             raise ValueError("d25_industry_scores_invalid")
+        if self.rank_raw is not None:
+            if (
+                not isinstance(self.rank_raw, np.ndarray) or self.rank_raw.shape != (size,)
+                or self.rank_raw.dtype != np.float64 or not np.isfinite(self.rank_raw).all()
+            ):
+                raise ValueError("d25_industry_rank_raw_invalid")
+            rank_raw = self.rank_raw.copy()
+            rank_raw.flags.writeable = False
+            object.__setattr__(self, "rank_raw", rank_raw)
         probabilities = self.probabilities.copy()
         labels = self.labels.copy()
         probabilities.flags.writeable = labels.flags.writeable = False
@@ -99,8 +110,8 @@ def _estimate(calibration: IndustryScores) -> tuple[float, dict[str, _Offset]]:
     return prior, offsets
 
 
-def _seats(population: IndustryScores, probabilities: _Probabilities, rows: _Indices) -> tuple[int, ...]:
-    percentiles = AverageRankPercentiles(probabilities[rows].tolist(), scale=100)
+def _seats(population: IndustryScores, signals: NDArray[np.float64], rows: _Indices) -> tuple[int, ...]:
+    percentiles = AverageRankPercentiles(signals[rows].tolist(), scale=100)
     scores = {i: RoundScore(rank) for i, rank in zip(rows.tolist(), percentiles, strict=True)}
     ordered = sorted(scores, key=lambda i: (-scores[i], population.codes[i]))
     result = SelectStudySeats(tuple((population.codes[i], Board(population.boards[i])) for i in ordered))
@@ -117,7 +128,7 @@ def _concordance(probabilities: _Probabilities, labels: NDArray[np.int8]) -> tup
     return int((left + right).sum()), len(negative) * len(positive)
 
 
-def _counts(labels: NDArray[np.int8], selected: set[int]) -> dict[str, int]:
+def _counts(labels: NDArray[np.int8], selected: Collection[int]) -> dict[str, int]:
     observed = labels[list(selected)]
     return {"count": len(selected), "hits": int((observed == 1).sum()), "pending": int((observed == -1).sum())}
 
@@ -150,8 +161,42 @@ def _metrics(
     }
 
 
+def PublishedSeatDiagnostics(validation: IndustryScores) -> dict[str, object]:
+    """Select from all scored rows per day, then compare probabilities with the available labels."""
+    days = _groups(validation.dates, np.arange(len(validation.dates), dtype=np.intp))
+    signals = validation.rank_raw if validation.rank_raw is not None else validation.probabilities
+    daily = tuple((day, _seats(validation, signals, days[day])) for day in sorted(days))
+    selected = tuple(i for _, seats in daily for i in seats)
+    settled_seats = tuple(i for i in selected if validation.labels[i] >= 0)
+    known = validation.labels >= 0
+    probabilities, labels = validation.probabilities[known], validation.labels[known]
+    slots = len(days) * BASELINE_SEATS
+    return {
+        "ranking": "rank_raw" if validation.rank_raw is not None else "probability",
+        "days": len(days),
+        "rows": len(validation.dates),
+        "settled": len(labels),
+        "mean_probability": float(validation.probabilities.mean()),
+        "settled_mean_probability": float(probabilities.mean()) if len(labels) else None,
+        "actual_rate": float(labels.mean()) if len(labels) else None,
+        "brier": float(np.square(probabilities - labels).mean()) if len(labels) else None,
+        "fixed_seats": slots,
+        "vacant": slots - len(selected),
+        "seats": {
+            **_counts(validation.labels, selected),
+            "settled": len(settled_seats),
+            "expected_hits": fsum(validation.probabilities[i] for i in settled_seats) if settled_seats else None,
+        },
+        "daily": [
+            {"trade_date": day.isoformat(), **_counts(validation.labels, seats)} for day, seats in daily
+        ],
+    }
+
+
 def IndustryDiagnostics(calibration: IndustryScores, validation: IndustryScores) -> dict[str, object]:
     """Compare original and adjusted probabilities. The caller checks the market-calendar embargo."""
+    if calibration.rank_raw is not None or validation.rank_raw is not None:
+        raise ValueError("d25_industry_offset_requires_probability_ranking")
     if max(calibration.dates) >= min(validation.dates):
         raise ValueError("d25_industry_partition_overlap")
     prior, offsets = _estimate(calibration)
@@ -207,4 +252,5 @@ def IndustryDiagnostics(calibration: IndustryScores, validation: IndustryScores)
 __all__ = [
     "IndustryDiagnostics",
     "IndustryScores",
+    "PublishedSeatDiagnostics",
 ]

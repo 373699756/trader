@@ -8,7 +8,7 @@ from typing import cast
 import numpy as np
 import pytest
 
-from scripts.training.models.d25_industry_metrics import IndustryDiagnostics, IndustryScores
+from scripts.training.models.d25_industry_metrics import IndustryDiagnostics, IndustryScores, PublishedSeatDiagnostics
 
 
 def _scores(day: int, labels: tuple[int, ...]) -> IndustryScores:
@@ -21,6 +21,45 @@ def _scores(day: int, labels: tuple[int, ...]) -> IndustryScores:
         probabilities=np.full(size, 0.5),
         labels=np.array(labels, dtype=np.int8),
     )
+
+
+def test_published_v3_seats_use_raw_rank_but_evaluate_probabilities_only_on_settled_rows() -> None:
+    validation = replace(_scores(15, (0, -1, 1, 0, 1)), probabilities=np.array([1.0, 0.875, 0.75, 0.5, 0.25]))
+    raw = np.array([-3.0, -2.0, 0.0, 2.0, 8.0])
+    ranked = replace(validation, rank_raw=raw)
+    raw.fill(0)
+    assert ranked.rank_raw is not None and not ranked.rank_raw.flags.writeable
+    # Five stocks on one board compete for four seats. The second stock keeps its seat despite a pending label.
+    by_probability = PublishedSeatDiagnostics(validation)
+    assert by_probability["ranking"] == "probability"
+    assert by_probability["seats"] == {"count": 4, "hits": 1, "pending": 1, "settled": 3, "expected_hits": 2.25}
+    assert PublishedSeatDiagnostics(ranked) == {
+        "ranking": "rank_raw", "days": 1, "rows": 5, "settled": 4,
+        "mean_probability": 0.675, "settled_mean_probability": 0.625, "actual_rate": 0.5, "brier": 0.46875,
+        "fixed_seats": 6, "vacant": 2,
+        "seats": {"count": 4, "hits": 2, "pending": 1, "settled": 3, "expected_hits": 1.5},
+        "daily": [{"trade_date": "2025-01-15", "count": 4, "hits": 2, "pending": 1}],
+    }
+    calibration = _scores(1, (0, 1))
+    with pytest.raises(ValueError, match="requires_probability_ranking"):
+        IndustryDiagnostics(calibration, ranked)
+    with pytest.raises(ValueError, match="requires_probability_ranking"):
+        IndustryDiagnostics(replace(calibration, rank_raw=np.array([-1.0, 2.0])), validation)
+
+
+def test_published_seats_keep_pending_days_and_vacancies_separate_without_inventing_calibration() -> None:
+    validation = replace(
+        _scores(15, (-1, -1, -1)), dates=(date(2025, 1, 16), date(2025, 1, 15), date(2025, 1, 16)),
+    )
+    report = PublishedSeatDiagnostics(validation)
+    assert report["days"] == 2 and report["fixed_seats"] == 12 and report["vacant"] == 9
+    assert report["seats"] == {"count": 3, "hits": 0, "pending": 3, "settled": 0, "expected_hits": None}
+    assert report["daily"] == [
+        {"trade_date": "2025-01-15", "count": 1, "hits": 0, "pending": 1},
+        {"trade_date": "2025-01-16", "count": 2, "hits": 0, "pending": 2},
+    ]
+    assert report["mean_probability"] == 0.5 and report["settled"] == 0
+    assert report["settled_mean_probability"] is report["actual_rate"] is report["brier"] is None
 
 
 def test_selection_respects_code_ties_board_cap_and_pending_seats() -> None:
@@ -109,3 +148,6 @@ def test_invalid_partitions_or_scores_are_rejected() -> None:
     for malformed in (np.array([0.5]), np.array([0.1, 1.1]), np.array([np.nan, 0.2])):
         with pytest.raises(ValueError, match="scores_invalid"):
             replace(baseline, probabilities=malformed)
+    for malformed in (np.zeros(1), np.zeros((2, 1)), np.zeros(2, dtype=np.float32), np.array([0.5, np.inf])):
+        with pytest.raises(ValueError, match="rank_raw_invalid"):
+            replace(baseline, rank_raw=malformed)

@@ -120,7 +120,8 @@ TOOLS = (
     ToolDefinition(
         'd25-industry', 'training', 'models', 'd25-industry',
         worker='scripts.training.models.d25_industry', protected_file_options=('--config',),
-        effects=('read_published_history', 'read_published_model', 'publication_lock', 'temporary_databases'),
+        protected_directory_options=('--sealed-samples',),
+        effects=('read_published_history', 'read_published_model', 'read_sealed_samples', 'publication_lock', 'temporary_databases'),
         native_timeout_seconds=5460,
     ),
     ToolDefinition(
