@@ -39,6 +39,7 @@ class BlindDecisions:
     benchmark_codes: tuple[str, ...]
     entry_quotes: tuple[tuple[str, float | None], ...]
     changes: tuple[ReplaySeatChange, ...]
+    prediction_dates: tuple[date, ...] = ()
 
 
 class ReplayProofUnavailable(ValueError):
@@ -49,6 +50,80 @@ def ReproduceCompanyReplay(
     root: Path, target: PredictionTarget, admission: CompanyReplayInputAudit, receipt: Mapping[str, object],
     horizons: tuple[date, ...], *, sqlite_policy: SQLiteIoPolicy, cancel_requested: Callable[[], bool],
 ) -> BlindDecisions:
+    try:
+        RequireExactKeys(receipt, {
+            "trade_date", "record_sha256", "local_event_sha256", "capture_sha256",
+            "candidate_adoption_sha256", "benchmark_sha256",
+        }, "replay_session")
+        if (
+            Text(receipt, "trade_date") != admission.trade_date.isoformat()
+            or Text(receipt, "record_sha256") != admission.record_hash
+            or Text(receipt, "local_event_sha256") != admission.local_event_hash
+            or Text(receipt, "capture_sha256") != admission.replay_digest
+        ):
+            raise ValueError("replay_receipt_mismatch")
+        adoption_digest = Text(receipt, "candidate_adoption_sha256")
+        benchmark_digest = Text(receipt, "benchmark_sha256")
+    except (ValueError, TypeError) as exc:
+        raise ReplayProofUnavailable("replay_receipt_mismatch") from exc
+    if benchmark_digest != admission.benchmark_sha256:
+        raise ReplayProofUnavailable("replay_benchmark_mismatch")
+    return _reconstruct(
+        root, target, admission, adoption_digest, horizons=horizons, fallback_only=False,
+        sqlite_policy=sqlite_policy, cancel_requested=cancel_requested,
+    )
+
+
+def ReproduceActualFallback(
+    root: Path,
+    target: PredictionTarget,
+    audit: CompanyReplayInputAudit,
+    adoption_sha256: str,
+    *,
+    sqlite_policy: SQLiteIoPolicy,
+    cancel_requested: Callable[[], bool],
+) -> BlindDecisions:
+    """Reconstruct a saved fallback without using a research plan, horizons or outcomes."""
+    if audit.commit_kind != "close_fallback":
+        raise ReplayProofUnavailable("fallback_record_required")
+    if audit.replay_issue:
+        raise ReplayProofUnavailable(audit.replay_issue)
+    if audit.replay_quotes is None or audit.input_observed_at is None:
+        raise ReplayProofUnavailable("fallback_inputs_unavailable")
+    if audit.replay_quotes.provisional_market_features:
+        raise ReplayProofUnavailable("fallback_market_quote_provisional")
+    # Only the quote and feature clocks can advance. The original strict gaps stay in the report.
+    allowed = {
+        "input_time_mismatch", "features_after_close", "quotes_after_close", "quotes_received_after_close",
+        "research_d25_raw_rank_unavailable",
+    }
+    if set(audit.failure_reasons) - allowed or set(audit.model_evidence_gaps) - {"model_quote_after_close"}:
+        raise ReplayProofUnavailable("fallback_input_conflict")
+    proof = _reconstruct(
+        root, target, audit, adoption_sha256, horizons=(), fallback_only=True,
+        sqlite_policy=sqlite_policy, cancel_requested=cancel_requested,
+    )
+    result = proof.result
+    if (
+        result.trade_date != audit.trade_date or result.evaluated_at != audit.input_observed_at
+        or result.model_identity != audit.model_hash or result.profile != audit.profile
+        or result.strategy is not target.strategy or result.prediction_target_bps != target.threshold_bps
+    ):
+        raise ReplayProofUnavailable("fallback_decision_mismatch")
+    return proof
+
+
+def _reconstruct(
+    root: Path,
+    target: PredictionTarget,
+    admission: CompanyReplayInputAudit,
+    adoption_digest: str,
+    *,
+    horizons: tuple[date, ...],
+    fallback_only: bool,
+    sqlite_policy: SQLiteIoPolicy,
+    cancel_requested: Callable[[], bool],
+) -> BlindDecisions:
     def check() -> None:
         if cancel_requested():
             raise ResearchCancelledError("research_cancelled")
@@ -58,20 +133,11 @@ def ReproduceCompanyReplay(
     stage = "replay_receipt_mismatch"
     try:
         check()
-        RequireExactKeys(receipt, {
-            "trade_date", "record_sha256", "local_event_sha256", "capture_sha256",
-            "candidate_adoption_sha256", "benchmark_sha256",
-        }, "replay_session")
-        if (
-            directory.absolute() != directory.resolve(strict=True)
-            or Text(receipt, "trade_date") != day.isoformat()
-            or Text(receipt, "record_sha256") != admission.record_hash
-            or Text(receipt, "local_event_sha256") != admission.local_event_hash
-            or Text(receipt, "capture_sha256") != admission.replay_digest
-        ):
+        if directory.absolute() != directory.resolve(strict=True):
             raise ValueError(stage)
         stage = "replay_freeze_changed"
         checked, local = ReadReplayBaseline(root, target, admission, sqlite_policy=sqlite_policy)
+        fallback_record = checked.record if fallback_only else None
         freeze = checked.record.freeze
         use = freeze.model_use
         if use is None or use.model_hash != admission.model_hash:
@@ -92,30 +158,31 @@ def ReproduceCompanyReplay(
         stage = "replay_reference_mismatch"
         calendar = VerifyReplayReference(
             directory, native, source.discovery_at, source.reference_identity,
-            sqlite_policy=sqlite_policy, cancel_requested=cancel_requested,
+            sqlite_policy=sqlite_policy, cancel_requested=cancel_requested, fallback_record=fallback_record,
         )
         position = calendar.index(day)
         if (
             calendar[position + 1:position + 1 + len(horizons)] != horizons
             or PredictionDates(native.strategy, day, calendar) != use.prediction_dates
-            or not use.prediction_dates
+            or not fallback_only and not use.prediction_dates
         ):
             raise ValueError(stage)
         stage = "replay_model_or_configuration_mismatch"
         config = directory / "config" / "runtime.json"
         policy, runtime = BuildCompanyReplayRuntime(
             directory / "models", config, native, profile, target, use, source.discovery_at, source.discovery_version,
-            cancel_requested=cancel_requested,
+            cancel_requested=cancel_requested, fallback_record=fallback_record,
         )
         check()
         stage = "replay_company_evidence_mismatch"
         adoption = directory / "candidate" / "adoption.json"
         adoption_bytes = ReadRegularFile(adoption, maximum_bytes=4096)
-        if hashlib.sha256(adoption_bytes).hexdigest() != Text(receipt, "candidate_adoption_sha256"):
+        if hashlib.sha256(adoption_bytes).hexdigest() != adoption_digest:
             raise ValueError(stage)
         candidate, original_pub, variant_pub = BuildCompanyReplayPublications(
             directory, native, policy, source.discovery_at, observed_at=company.observed_at, adopted_at=company.adopted_at,
             config_path=config, open_dates=calendar, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested,
+            fallback_record=fallback_record,
         )
         if original_pub.identity != company.publication or ReadRegularFile(adoption, maximum_bytes=4096) != adoption_bytes:
             raise ValueError(stage)
@@ -125,10 +192,8 @@ def ReproduceCompanyReplay(
         _compare_baseline(projection, local, checked)
         stage = "replay_benchmark_mismatch"
         benchmark = tuple(row.code for row in local.passed_candidates)
-        if (
-            not benchmark or CanonicalDigest(benchmark) != admission.benchmark_sha256
-            or admission.benchmark_sha256 != Text(receipt, "benchmark_sha256")
-        ):
+        # A verified all-rejected population can reproduce empty decisions, never a return benchmark.
+        if (not benchmark and not fallback_only) or CanonicalDigest(benchmark) != admission.benchmark_sha256:
             raise ValueError(stage)
         check()
         stage = "replay_company_decisions_unavailable"
@@ -145,7 +210,7 @@ def ReproduceCompanyReplay(
         check()
         return BlindDecisions(
             result, benchmark, tuple((item.code, item.features.quote.price) for item in projection.selection.evaluations),
-            _changes(result),
+            _changes(result), use.prediction_dates,
         )
     except InterruptedError:
         raise
@@ -154,6 +219,8 @@ def ReproduceCompanyReplay(
     except (OSError, sqlite3.Error, ValueError, TypeError, RuntimeError, OverflowError) as exc:
         if isinstance(exc, ValueError) and str(exc) == "company_replay_directed_input_missing":
             stage = "replay_directed_input_missing"
+        if isinstance(exc, ValueError) and str(exc) == "company_replay_risk_fact_after_cut":
+            stage = "replay_risk_fact_after_cut"
         raise ReplayProofUnavailable(stage) from exc
 
 

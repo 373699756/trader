@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from statistics import fmean
 
 from scripts.training.models.d25_market_metrics import MarketPairMetrics, WindowCostSummary
@@ -57,8 +57,8 @@ def WindowIndustrySeats(
     return report
 
 
-def WindowSeatSummary(days: tuple[SelectionDay, ...]) -> dict[str, object]:
-    """Compare the full window by fixed slots and selected stock-days, keeping unresolved seats unknown."""
+def WindowSeatSummary(days: tuple[SelectionDay, ...], *, complete_window: bool = True) -> dict[str, object]:
+    """Report observed slots and stock-days, reserving path-dependent costs for a complete window."""
     dates = tuple(day.trade_date for day in days)
     if dates != tuple(sorted(set(dates))):
         raise ValueError("d25_window_seat_evidence_invalid")
@@ -72,8 +72,11 @@ def WindowSeatSummary(days: tuple[SelectionDay, ...]) -> dict[str, object]:
     turnovers = tuple(day.turnover for day in days[1:] if day.turnover is not None)
     streak = longest = 0
     for day in days:
+        if day.turnover is None:
+            streak = 0
         streak = 0 if day.selected.pending or day.selected.hits else streak + 1
         longest = max(longest, streak)
+    costs = tuple(WindowCostSummary(days, i) for i in range(len(SELECTION_COST_BPS)))
     return {
         "days": len(days),
         "slots": slots,
@@ -95,8 +98,11 @@ def WindowSeatSummary(days: tuple[SelectionDay, ...]) -> dict[str, object]:
         "close_losses_at_least_5pct": losses,
         "close_loss_at_least_5pct_rate": losses / priced if priced and priced == selected else None,
         "turnover_pairs": len(turnovers),
-        "turnover_at_6": fmean(turnovers) if turnovers and len(turnovers) == len(days) - 1 else None,
-        "costs": [asdict(WindowCostSummary(days, i)) for i in range(len(SELECTION_COST_BPS))],
+        "turnover_at_6": fmean(turnovers) if complete_window and turnovers and len(turnovers) == len(days) - 1 else None,
+        "costs": [
+            asdict(cost if complete_window else replace(cost, max_cumulative_excess_drawdown_pct=None))
+            for cost in costs
+        ],
     }
 
 

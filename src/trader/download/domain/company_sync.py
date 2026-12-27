@@ -247,10 +247,12 @@ class CompanySyncPhaseState:
     identity:str
     source_required:bool
     local_input_verified:bool=False
+    ratio_cursor: StructuredCompanyQuery | None = None
 
     def __post_init__(self)->None:
         if (len(self.identity)!=64 or type(self.source_required) is not bool or type(self.local_input_verified) is not bool
-            or self.source_required and self.local_input_verified):
+            or self.source_required and self.local_input_verified
+            or self.ratio_cursor is not None and (not self.source_required or self.ratio_cursor.component not in {"pledge", "unlock"})):
             raise ValueError("company_sync_phase_state_invalid")
 
 

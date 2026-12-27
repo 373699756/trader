@@ -5,11 +5,10 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import datetime, time
+from datetime import datetime
 from itertools import chain, islice
 from pathlib import Path
 from types import MappingProxyType
-from zoneinfo import ZoneInfo
 
 import numpy as np
 
@@ -43,9 +42,12 @@ from trader.recommendation.application.ports.loaded_profile import (
     ProfileEvidence,
 )
 from trader.recommendation.application.ports.scoring import ScoredNativeInput
+from trader.recommendation.application.runtime.schedule import FREEZE_TIME, SHANGHAI
 from trader.recommendation.domain.candidate.filters import QuoteFreshnessBasis
 from trader.recommendation.domain.market.models import FeatureSnapshot
+from trader.recommendation.domain.market.quote_freshness import IsProvisionalClose
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
+from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord
 from trader.recommendation.domain.publication.model_use import ModelUse
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ParseScoringProfile, ScoringProfileId
@@ -66,8 +68,6 @@ from trader.training.infra.d25.v5.probability import LoadD25TcnScorer
 from trader.training.infra.tcn.manifest import SEQUENCE_FEATURE_IDS
 from trader.training.infra.tomorrow import probability_model as tomorrow
 from trader.training.infra.training_settings import LoadRuntimeTrainingSettings
-
-_SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 
 @contextmanager
@@ -110,6 +110,7 @@ def BuildCompanyReplayRuntime(
     discovery_version: str,
     *,
     cancel_requested: Callable[[], bool],
+    fallback_record: HistoricalFreezeRecord | None = None,
 ) -> tuple[RecommendationPolicy, ScoredProjectionInputs]:
     """Read an exact frozen generation without a publication lock, recovery or substitution."""
     def check() -> None:
@@ -118,7 +119,7 @@ def BuildCompanyReplayRuntime(
 
     check()
     profile = ParseScoringProfile(profile)
-    _require_cut(native, target, use, discovery_at, discovery_version)
+    _require_cut(native, target, use, discovery_at, discovery_version, fallback_record)
     settings, strategy = LoadCompanyReplaySettings(config_path, native.config_version)
     targets = strategy.prediction_targets
     if strategy.scoring_profile != profile or targets.for_profile(profile, native.strategy) != target:
@@ -228,25 +229,63 @@ def VerifyCompanyReplayModels(
     check()
 
 
+def ReplayClose(
+    native: ScoredNativeInput, discovery_at: datetime, fallback_record: HistoricalFreezeRecord | None,
+) -> datetime:
+    """Always cap non-quote inputs at close. Only a saved first fallback binds a later quote cut."""
+    close = datetime.combine(native.trade_date, FREEZE_TIME, SHANGHAI)
+    if (
+        native.preview_context is not None or discovery_at.utcoffset() != close.utcoffset()
+        or discovery_at.date() != native.trade_date or discovery_at > native.evaluated_at
+    ):
+        raise ValueError("company_replay_discovery_cut_invalid")
+    if fallback_record is None:
+        if native.evaluated_at != close:
+            raise ValueError("company_replay_strict_cut_invalid")
+        return close
+    freeze = fallback_record.freeze
+    use = freeze.model_use
+    if (
+        fallback_record.commit_kind != "close_fallback" or native.phase != "close_fallback"
+        or freeze.is_formal is not True or freeze.strategy is not native.strategy
+        or freeze.trade_date != native.trade_date or fallback_record.committed_at.date() != native.trade_date
+        or not close <= discovery_at <= native.evaluated_at <= freeze.observed_at <= fallback_record.committed_at
+        or native.evaluated_at == close or use is None
+        or not native.evaluated_at <= use.generated_at <= fallback_record.committed_at
+        or any(IsProvisionalClose(row.quote, discovery_at) for row in native.market_features)
+    ):
+        raise ValueError("company_replay_fallback_cut_invalid")
+    return close
+
+
 def _require_cut(
     native: ScoredNativeInput,
     target: PredictionTarget,
     use: ModelUse,
     discovery_at: datetime,
     discovery_version: str,
+    fallback_record: HistoricalFreezeRecord | None,
 ) -> None:
-    cutoff = datetime.combine(native.trade_date, time(15), _SHANGHAI)
+    cutoff = ReplayClose(native, discovery_at, fallback_record)
+    # A directed quote replaces the market row in the final audit. Check both original cuts.
+    if any(
+        fact.observed_at > min(cutoff, input_at)
+        for rows, input_at in ((native.market_features, discovery_at), (native.candidate_features, native.evaluated_at))
+        for row in rows
+        for fact in row.external_risk_facts
+    ):
+        raise ValueError("company_replay_risk_fact_after_cut")
     age = MaximumCandidateQuoteAgeSeconds(native.strategy)
     latest = max(row.quote.source_time for row in chain(native.market_features, native.candidate_features))
     revision = discovery_version.removeprefix("market:")
     if (
         target.strategy is not native.strategy or native.strategy not in (Strategy.D25, Strategy.TOMORROW)
-        or native.evaluated_at != cutoff or native.preview_context is not None
+        or fallback_record is not None and use != fallback_record.freeze.model_use
         or native.preselect_max_age_seconds != age or native.score_max_age_seconds != age
-        or discovery_at.utcoffset() != cutoff.utcoffset() or discovery_at.date() != native.trade_date
         or not discovery_version.startswith("market:") or not revision.isascii() or not revision.isdecimal()
         or revision.startswith("0")
-        or not use.quality.trained_at <= use.adopted_at <= discovery_at <= cutoff <= use.generated_at
+        or not use.quality.trained_at <= use.adopted_at <= min(discovery_at, cutoff)
+        or use.generated_at < native.evaluated_at
         or use.quality.source_cutoff > native.trade_date or use.quote_as_of != latest
         or any(
             max(row.observed_at, row.quote.received_time, row.quote.source_time) > discovery_at
@@ -254,7 +293,6 @@ def _require_cut(
                 item.published_at > discovery_at or item.received_at is not None and item.received_at > discovery_at
                 for item in row.evidence
             )
-            or any(fact.observed_at > discovery_at for fact in row.external_risk_facts)
             for row in native.market_features
         )
     ):
@@ -381,5 +419,6 @@ __all__ = [
     "BuildCompanyReplayRuntime",
     "LoadCompanyReplayRuntimeSettings",
     "LoadCompanyReplaySettings",
+    "ReplayClose",
     "VerifyCompanyReplayModels",
 ]

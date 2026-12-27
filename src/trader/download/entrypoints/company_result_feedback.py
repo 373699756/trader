@@ -87,6 +87,7 @@ _ROUND_REASON_EXPLANATIONS = {
     "unlock_listing_missing": "有单笔正值解禁观测的股票中仍缺上市流通原文",
     "unlock_schedule_missing": "无解禁观测的股票中仍缺覆盖全窗的发行人安排声明原文",
     "source_attempt_unconfirmed": "旧请求已占用额度，响应或落库凭据待核",
+    "ratio_page_retry_exhausted": "质押或解禁同页补取已用完一次机会，原请求和缺页仍待核",
     "document_verification_failed": "旧正文的独立下载校验未通过，仍保留原件和请求记录",
     "document_verification_retry_pending": "独立校验遇临时来源错误，冷却期满后再运行可沿原请求轮次重试",
     "disclosure_document_verification_mismatch": "新响应的版本、长度或内容摘要与原件不符",

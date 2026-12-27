@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Literal, Protocol
 
@@ -88,6 +88,7 @@ class CompanyReplayInputAudit:
     local_event_hash: str | None = None
     benchmark_sha256: str | None = None
     replay_quotes: ReplayQuoteAudit | None = None
+    fallback_check: FallbackVerification | None = None
 
     @property
     def blocks_reconstruction(self) -> bool:
@@ -124,6 +125,18 @@ class BlindReplayDay:
 
 
 @dataclass(frozen=True, slots=True)
+class FallbackVerification:
+    """Actual post-close decisions only. These never provide a seal for settlement."""
+
+    failure_reason: str | None
+    current_company: str | None = None
+    candidate_company: str | None = None
+    prediction_dates: tuple[date, ...] = ()
+    selections: tuple[CompanyReplaySelection, ...] = ()
+    changes: tuple[ReplaySeatChange, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class RealReplayEvidence:
     blind_days: tuple[BlindReplayDay, ...]
     failure_reasons: tuple[str, ...]
@@ -138,6 +151,10 @@ class CompanyReplayEvidencePort(Protocol):
     ) -> CompanyReplayInputAudit: ...
 
     def inspect(self) -> CompanyReplayReadiness: ...
+
+    def verify_fallback(
+        self, audit: CompanyReplayInputAudit, target: PredictionTarget, adoption_sha256: str,
+    ) -> FallbackVerification: ...
 
     def read_point_in_time(
         self, readiness: CompanyReplayReadiness, audits: tuple[CompanyReplayInputAudit, ...], *, evaluation_at: datetime,
@@ -181,9 +198,12 @@ def ExecuteCompanyReplay(
     evidence: CompanyReplayEvidencePort, targets: PredictionTargets, *, evaluation_at: datetime,
     audit_dates: tuple[date, ...] = (),
     audit_population: tuple[ScoringProfileId, Strategy] | None = None,
+    fallback_adoption_sha256: str | None = None,
 ) -> CompanyReplayReport:
     if audit_population is not None and len(audit_dates) != 1:
         raise ValueError("population details require one explicit signal date")
+    if fallback_adoption_sha256 is not None and len(audit_dates) != 1:
+        raise ValueError("fallback verification requires one explicit signal date")
     audits: tuple[CompanyReplayInputAudit, ...] = ()
     if audit_dates:
         audits = tuple(
@@ -195,6 +215,20 @@ def ExecuteCompanyReplay(
             for profile in SCORING_PROFILE_IDS
             if audit_population is None or (profile, strategy) == audit_population
         )
+        if fallback_adoption_sha256 is not None:
+            audits = tuple(
+                replace(
+                    audit,
+                    fallback_check=(
+                        FallbackVerification("fallback_commit_in_future")
+                        if audit.committed_at is not None and audit.committed_at > evaluation_at
+                        else evidence.verify_fallback(
+                            audit, targets.for_profile(audit.profile, audit.strategy), fallback_adoption_sha256,
+                        )
+                    ),
+                )
+                for audit in audits
+            )
         return CompanyReplayReport(
             "historical_data_insufficient", "point_in_time", None, None, None, _input_gaps(audits), input_audits=audits,
         )
@@ -278,4 +312,5 @@ __all__ = [
     "CompanyReplayReadiness",
     "CompanyReplayReport",
     "ExecuteCompanyReplay",
+    "FallbackVerification",
 ]

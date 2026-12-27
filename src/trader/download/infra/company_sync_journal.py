@@ -24,6 +24,7 @@ from trader.download.infra.company_document_transfer import (
 )
 from trader.download.domain.company_evidence import Disclosure
 from trader.download.infra.company_disclosure_source import CNINFO_DIRECTORY_URL, CompanyDownloadCapacityError
+from trader.download.infra.company_structured_source import EastmoneyCompanySource
 from trader.download.infra.company_sync_io import CompanySyncIoBudget
 from trader.download.domain.company_sync import CompanySyncRequestHash, CompanySyncRoundIdentity
 from trader.download.domain.company_sync import (
@@ -282,7 +283,8 @@ class SQLiteCompanySyncRoundJournal:
             if step is None or not step[0] or step[1] or step[2] == "source_attempt_unconfirmed":
                 return False
             gaps = JournalStrings(step[4])
-            if "document_verification_failed" in gaps or not source_removed and CanRetryJournalRejection(step[3], step[2], gaps):
+            if ("document_verification_failed" in gaps or "ratio_page_retry_exhausted" in gaps
+                or not source_removed and CanRetryJournalRejection(step[3], step[2], gaps)):
                 return False
         return True
 
@@ -350,6 +352,31 @@ class SQLiteCompanySyncRoundJournal:
         with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             row = connection.run("SELECT state_hash,source_required FROM company_sync_step WHERE round_id=? AND family=? AND complete=1 ORDER BY step DESC LIMIT 1", (round_id, family.value)).fetchone()
             return None if row is None else CompanySyncPhaseState(row[0], bool(row[1]))
+
+    def can_retry_ratio_page(self, round_id: str, family: CompanySyncFamily, state: CompanySyncPhaseState) -> bool:
+        """A still-open, unchanged page and one observed GET permit a single new, charged attempt."""
+        cursor = state.ratio_cursor
+        if (cursor is None or cursor.component != family.value or cursor.page <= 1
+            or cursor.received_rows != (cursor.page - 1) * 500
+            or cursor.expected_rows is None or cursor.expected_rows <= cursor.received_rows):
+            return False
+        url = EastmoneyCompanySource.ratio_page_url(cursor)
+        with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
+            return connection.run("""
+                SELECT 1 FROM company_sync_step s JOIN company_sync_round active USING(round_id)
+                JOIN company_sync_request r USING(round_id,family,step)
+                WHERE active.active=1 AND s.round_id=? AND s.family=? AND s.state_hash=?
+                  AND s.complete=1 AND s.source_required=1 AND s.processed=0 AND s.can_continue=0
+                  AND s.accepted=0 AND s.failure='source_attempt_unconfirmed'
+                  AND r.request_hash=? AND r.method='GET' AND r.host=? AND r.observed=1 AND r.status=200 AND r.failure=''
+                  AND NOT EXISTS(SELECT 1 FROM company_sync_step later
+                      WHERE later.round_id=s.round_id AND later.family=s.family AND later.step>s.step
+                        AND (later.state_hash!=s.state_hash OR later.complete=0 OR later.deferred=0
+                            OR later.failure IS NOT NULL OR later.source_required=0))
+                  AND NOT EXISTS(SELECT 1 FROM company_sync_request other JOIN company_sync_step t USING(round_id,family,step)
+                      WHERE other.round_id=s.round_id AND other.family=s.family AND other.attempt!=r.attempt
+                        AND (t.state_hash=s.state_hash OR other.request_hash=r.request_hash OR other.observed=0))
+                """, (round_id, family.value, state.identity, CompanySyncRequestHash("GET", url), urlsplit(url).hostname)).fetchone() is not None
 
     def outstanding_family(self, round_id: str) -> CompanySyncFamily | None:
         with self._session(self.path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:

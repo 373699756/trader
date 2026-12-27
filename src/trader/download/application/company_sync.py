@@ -105,6 +105,7 @@ class CompanySyncRoundJournalPort(Protocol):
     def outstanding_has_unobserved_request(self, round_id: str, family: CompanySyncFamily) -> bool: ...
     def outstanding_family(self,round_id:str)->CompanySyncFamily|None: ...
     def completed_state(self,round_id:str,family:CompanySyncFamily)->CompanySyncPhaseState|None: ...
+    def can_retry_ratio_page(self, round_id: str, family: CompanySyncFamily, state: CompanySyncPhaseState) -> bool: ...
     def start(self,round_id:str,family:CompanySyncFamily,state:CompanySyncPhaseState)->None: ...
     def finish(self,round_id:str,family:CompanySyncFamily,result:CompanySyncStepResult)->None: ...
     def directory_response(self, round_id: str) -> CompanyDirectoryResponseReceipt | None: ...
@@ -225,6 +226,7 @@ def RunCompanySyncRound(
                 item.result=current
             state = None
             refresh = False
+            retry_ratio_page = False
             if current is not None and producer.plan.refresh_on_input_change:
                 completed = journal.completed_state(round_id, family)
                 state = producer.state(scope)
@@ -233,12 +235,25 @@ def RunCompanySyncRound(
                 and current.result.processed_scope_complete and not current.result.can_continue
                 and current.result.failure is None and current.unknown_attempts == 0 and financial_material_pending is not None):
                 refresh = refresh or financial_material_pending()
-            if current is not None and not current.result.can_continue and not refresh and family is not pending_family:
-                if "source_budget_exhausted" not in current.result.gaps:
-                    continue
-                if budget.max_source_calls is not None:
-                    pause_reason = "request_limit"
-                    continue
+            if current is not None and not refresh and family is not pending_family:
+                if (family in (CompanySyncFamily.PLEDGE, CompanySyncFamily.UNLOCK)
+                    and (not current.result.can_continue or current.result.deferred)
+                    and current.result.failure == "source_attempt_unconfirmed" and current.unknown_attempts == 0):
+                    state = producer.state(scope)
+                    retry_ratio_page = journal.can_retry_ratio_page(round_id, family, state)
+                    if not retry_ratio_page:
+                        item.deferred = True
+                        continue
+                    if budget.max_source_calls is not None and journal.source_calls(round_id) >= budget.max_source_calls:
+                        pause_reason = "request_limit"
+                        item.deferred = True
+                        continue
+                elif not current.result.can_continue:
+                    if "source_budget_exhausted" not in current.result.gaps:
+                        continue
+                    if budget.max_source_calls is not None:
+                        pause_reason = "request_limit"
+                        continue
             if budget.max_steps is not None and steps >= budget.max_steps:
                 pause_reason = "step_limit"
                 stopped=True
@@ -272,6 +287,12 @@ def RunCompanySyncRound(
                             skipped_body = result.failure is not None and "latest_announcement_original_unverified" in result.gaps
                             if (IsRetryableCompanySourceFailure(result.failure) or skipped_body) and journal.outstanding_has_unobserved_request(round_id,family):
                                 result = CompanySyncStepResult(False, False, gaps=("source_attempt_unconfirmed",), failure="source_attempt_unconfirmed")
+                            elif retry_ratio_page and result.failure is not None and journal.outstanding_calls(round_id, family):
+                                # The one extra slot has been spent. A transient response must not start
+                                # a separate retry loop while the original page is still unconfirmed.
+                                gaps = () if result.deferred else result.gaps
+                                result = CompanySyncStepResult(False, False, failure=result.failure,
+                                                               gaps=(*gaps, "ratio_page_retry_exhausted"))
                     except CompanySyncInterrupted:
                         item.result=_interrupted_family(item.result,producer.plan,state.source_required)
                         pause_reason = None if cancel_requested() else "deadline"

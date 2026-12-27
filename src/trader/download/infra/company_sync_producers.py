@@ -88,7 +88,8 @@ class CompanyRatioProducer:
             return CompanySyncPhaseState(CanonicalDigest("pledge_snapshot_day"), self._current_codes != ())
         query = replace(self._query, start=day, end=day) if day is not None else self._query
         cursor = self._inputs.ratio_cursor(scope.identity, query, scope.cutoff)
-        return CompanySyncPhaseState(CanonicalDigest((query, cursor)), cursor is not None and self._current_codes != ())
+        required = cursor is not None and self._current_codes != ()
+        return CompanySyncPhaseState(CanonicalDigest((query, cursor)), required, ratio_cursor=cursor if required else None)
 
     def advance(self, scope: CompanySyncRoundScope, *, cancel_requested: Callable[[], bool], deadline: float) -> CompanySyncStepResult:
         if self._current_codes == ():

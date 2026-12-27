@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable
-from datetime import date, datetime, time
+from datetime import date, datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from trader.download.infra.current_industry_publication import CurrentIndustryCache
 from trader.download.infra.reference_index import SQLiteReferenceIndex
@@ -15,9 +14,9 @@ from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.application.ports.scoring import ScoredNativeInput
 from trader.recommendation.domain.market.eligibility import QuoteStReasons
 from trader.recommendation.domain.market.models import ModelIndustryReference
+from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord
+from trader.recommendation.infra.scoring.company_replay_runtime import ReplayClose
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
-
-_SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 
 def VerifyReplayReference(
@@ -28,6 +27,7 @@ def VerifyReplayReference(
     *,
     sqlite_policy: SQLiteIoPolicy,
     cancel_requested: Callable[[], bool],
+    fallback_record: HistoricalFreezeRecord | None = None,
 ) -> tuple[date, ...]:
     """Read the pinned same-day publication, never the current database head."""
     def check() -> None:
@@ -36,12 +36,7 @@ def VerifyReplayReference(
 
     check()
     day = native.trade_date
-    close = datetime.combine(day, time(15), _SHANGHAI)
-    if (
-        discovery_at.utcoffset() != close.utcoffset() or discovery_at.date() != day
-        or not discovery_at <= native.evaluated_at <= close or native.preview_context is not None
-    ):
-        raise ValueError("company_replay_reference_cut_invalid")
+    reference_cut = min(discovery_at, ReplayClose(native, discovery_at, fallback_record))
     reference_path = root / "reference.sqlite3"
     industry_path = root / "industry.sqlite3"
     if root.resolve() != root.absolute() or any(
@@ -49,8 +44,8 @@ def VerifyReplayReference(
     ):
         raise ValueError("company_replay_reference_copy_invalid")
     try:
-        observation = SQLiteReferenceIndex(reference_path, sqlite_policy=sqlite_policy).read_as_of(discovery_at)
-        if observation is None or observation.completed_at.date() != day or observation.completed_at > discovery_at:
+        observation = SQLiteReferenceIndex(reference_path, sqlite_policy=sqlite_policy).read_as_of(reference_cut)
+        if observation is None or observation.completed_at.date() != day or observation.completed_at > reference_cut:
             raise ValueError("company_replay_reference_unavailable")
         reference = observation.reference
         if (

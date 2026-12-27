@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from trader.training.application.company_replay import BlindReplayDay, CompanyReplayReport
+from trader.training.application.company_replay import BlindReplayDay, CompanyReplayReport, FallbackVerification
 from trader.training.application.freeze_selection_audit import FrozenCandidateReview, FrozenSelectionReview, QuoteTiming
 from trader.training.domain.evaluation.company_replay import CompanyReplaySeatMetrics
 from trader.training.domain.evaluation.selection_experiment import SELECTION_COST_BPS
@@ -34,6 +34,7 @@ def ProjectCompanyReplayReport(report: CompanyReplayReport) -> dict[str, object]
                 "record_hash": audit.record_hash,
                 "replay_digest": audit.replay_digest,
                 "replay_issue": audit.replay_issue,
+                **({"fallback_check": _fallback(audit.fallback_check)} if audit.fallback_check else {}),
                 "replay_quotes": None if audit.replay_quotes is None else {
                     "discovery_at": audit.replay_quotes.discovery_at.isoformat(),
                     "market": _timing(audit.replay_quotes.market),
@@ -93,6 +94,18 @@ def ProjectCompanyReplayReport(report: CompanyReplayReport) -> dict[str, object]
     }
 
 
+def _fallback(check: FallbackVerification) -> dict[str, object]:
+    return {
+        "status": "decisions_reproduced" if check.failure_reason is None else "unavailable",
+        "failure_reason": check.failure_reason,
+        "settlement_eligible": False,
+        "current_company": check.current_company,
+        "candidate_company": check.candidate_company,
+        "prediction_dates": [day.isoformat() for day in check.prediction_dates] or None,
+        **_comparison(check),
+    }
+
+
 def _blind_day(day: BlindReplayDay) -> dict[str, object]:
     return {
         "trade_date": day.trade_date.isoformat(),
@@ -105,6 +118,12 @@ def _blind_day(day: BlindReplayDay) -> dict[str, object]:
         "candidate_published_at": day.candidate_published_at.isoformat(),
         "benchmark_count": day.benchmark_count,
         "benchmark_sha256": day.benchmark_sha256,
+        **_comparison(day),
+    }
+
+
+def _comparison(day: BlindReplayDay | FallbackVerification) -> dict[str, object]:
+    return {
         "selections": [
             {
                 "arm": selection.arm,

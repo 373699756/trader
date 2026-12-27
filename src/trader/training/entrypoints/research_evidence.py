@@ -138,6 +138,10 @@ def AddResearchEvidenceParsers(subparsers: argparse._SubParsersAction) -> None:
                 "--audit-population", nargs=2, metavar=("PROFILE", "STRATEGY"),
                 help="Show recorded selection details for one --audit-dates date, e.g. v3 tomorrow.",
             )
+            parser.add_argument(
+                "--verify-fallback", metavar="CANDIDATE_ADOPTION_SHA256",
+                help="Reproduce actual close_fallback decisions for one audit date without opening returns.",
+            )
         else:
             parser.add_argument("--history-root", type=Path, required=True, help="explicit read-only history root")
         if name == "research-industry-audit":
@@ -219,7 +223,7 @@ def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_r
     if args.command == "research-company-replay":
         scope = args.audit_population
         if args.capture_candidate is not None:
-            if args.audit_dates or scope is not None:
+            if args.audit_dates or scope is not None or args.verify_fallback is not None:
                 raise ValueError("candidate capture cannot audit historical dates")
             destination = ExternalPath(args.evidence_dir, project_root=project_root, option="--output-dir")
             candidate = ExternalPath(args.capture_candidate, project_root=project_root, option="--capture-candidate")
@@ -233,6 +237,7 @@ def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_r
             ExternalPath(args.evidence_dir, project_root=project_root, option="--evidence-dir"),
             tuple(args.audit_dates or ()),
             (ParseScoringProfile(scope[0]), Strategy(scope[1])) if scope is not None else None,
+            fallback_adoption_sha256=args.verify_fallback,
         )
     if args.command in {"research-h1-capability", "research-data-qualification"}:
         from trader.training.domain.evaluation.h1_point_in_time import H1_SOURCE_CUTOFF

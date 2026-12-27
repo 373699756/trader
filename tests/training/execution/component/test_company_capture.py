@@ -82,6 +82,15 @@ def test_capture_preloads_independent_candidate_and_keeps_original_receipts(
     monkeypatch.setattr(bootstrap, "_utc_now", lambda: now)
     assert Main([*args, "--audit-dates", now.date().isoformat()]) == 2
     capsys.readouterr()
+    assert Main([*args, "--verify-fallback", "a" * 64]) == 2
+    capsys.readouterr()
+    for options in (
+        ["--verify-fallback", "a" * 64],
+        ["--audit-dates", "2026-10-08", "2026-10-09", "--verify-fallback", "a" * 64],
+        ["--audit-dates", "2026-10-08", "--verify-fallback", "invalid"],
+    ):
+        assert Main([*args[:3], *args[-2:], *options]) == 2
+        capsys.readouterr()
     wal = Path(f"{candidate}-wal")
     wal.write_bytes(b"pending")
     assert Main(args) == 2

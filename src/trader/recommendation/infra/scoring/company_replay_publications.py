@@ -7,11 +7,10 @@ import sqlite3
 from bisect import bisect_left
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from datetime import date, datetime, time
+from datetime import date, datetime
 from itertools import chain
 from pathlib import Path
 from types import MappingProxyType
-from zoneinfo import ZoneInfo
 
 from trader.download.domain.company_events import CompanyEventPolicy
 from trader.download.domain.company_facts import CompanyFacts
@@ -42,14 +41,13 @@ from trader.recommendation.domain.market.research import (
     ResearchComponentsFromObservation,
     ResearchObservation,
 )
+from trader.recommendation.domain.publication.historical_freeze import HistoricalFreezeRecord
 from trader.recommendation.domain.scoring.company import CompanyScoringCalendar
 from trader.recommendation.infra.market_data import published_company_research
 from trader.recommendation.infra.market_data.market_cache_identity import SelectHistoryPopulationCodes
-from trader.recommendation.infra.scoring.company_replay_runtime import LoadCompanyReplaySettings
+from trader.recommendation.infra.scoring.company_replay_runtime import LoadCompanyReplaySettings, ReplayClose
 from trader.recommendation.infra.settings.models import StrategySettings
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
-
-_SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +62,7 @@ class _ReplayScope:
     codes: tuple[str, ...]
     calendar: CompanyScoringCalendar
     cutoff: datetime
+    close: datetime
     settings: StrategySettings
     sqlite_policy: SQLiteIoPolicy
     cancel_requested: Callable[[], bool]
@@ -85,15 +84,14 @@ def BuildCompanyReplayPublications(
     open_dates: tuple[date, ...],
     sqlite_policy: SQLiteIoPolicy,
     cancel_requested: Callable[[], bool],
+    fallback_record: HistoricalFreezeRecord | None = None,
 ) -> tuple[ScoredNativeInput, CompanyReplayPublication, CompanyReplayPublication]:
     """Reproduce the original company fields and project only the paired publication onto the same rows."""
     if cancel_requested():
         raise ResearchCancelledError("research_cancelled")
+    close = ReplayClose(native, discovery_at, fallback_record)
     if (
-        native.preview_context is not None or native.evaluated_at != datetime.combine(native.trade_date, time(15), _SHANGHAI)
-        or discovery_at.utcoffset() != native.evaluated_at.utcoffset()
-        or discovery_at.date() != native.trade_date or discovery_at > native.evaluated_at
-        or open_dates != tuple(sorted(set(open_dates))) or native.trade_date not in open_dates
+        open_dates != tuple(sorted(set(open_dates))) or native.trade_date not in open_dates
         or open_dates[0] >= native.trade_date or len(native.market_features) > 12_000
     ):
         raise ValueError("company_replay_publication_cut_invalid")
@@ -115,7 +113,8 @@ def BuildCompanyReplayPublications(
             if row.quote.code not in excluded or row.quote.code in directed
         ),
         calendar=CompanyScoringCalendar(open_dates),
-        cutoff=min(oldest, discovery_at),
+        cutoff=min(oldest, discovery_at, close),
+        close=close,
         settings=settings,
         sqlite_policy=sqlite_policy,
         cancel_requested=cancel_requested,
@@ -134,7 +133,7 @@ def BuildCompanyReplayPublications(
     scope.check()
     adoption = _read_adoption(candidate_path.with_name("adoption.json"))
     # Unlike a continuously running original, the isolated candidate must be observed on this signal day.
-    if adoption.observed_at.date() != native.trade_date or adoption.adopted_at.time() >= native.evaluated_at.time():
+    if adoption.observed_at.date() != native.trade_date or adoption.adopted_at >= close:
         raise ValueError("company_replay_candidate_adoption_invalid")
     candidate = _read_cut(candidate_path, scope, adoption.observed_at, adoption.adopted_at)
     _require_pair(original.publication, candidate.publication, adoption)
@@ -302,7 +301,7 @@ def _project(row: FeatureSnapshot, cut: _CompanyCut, scope: _ReplayScope, *, unq
     # financial fields. Never infer an absent observation from a missing database row.
     observation = ResearchObservation() if unqueried else published_company_research._qualified(
         cut.observations[row.quote.code],
-        at,
+        min(at, scope.close),
         days[index - 1],
         settings.company_scoring.events.unlock_days,
         settings.long_research.financial_max_age_days,

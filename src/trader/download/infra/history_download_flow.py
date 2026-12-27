@@ -104,7 +104,7 @@ class _PreparedResult:
     seconds: float
     read_seconds: float
     validation_seconds: float
-    review_confirmed: bool = False
+    reviewed_inferred_dates: tuple[date, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -119,6 +119,11 @@ class HistoryInferredReviewResult:
     cells: tuple[BaoStockDailyCell, ...]
     price: HistoryPriceResult | None
     failure: str | None = None
+
+
+def _observed_inferences(window: PublishedHistoryWindow) -> tuple[date, ...]:
+    """Only a fresh two-sided absence can renew an inference retained by overlap qualification."""
+    return tuple(cell.trade_date for cell in window.cells if cell.status == "tencent_inferred_suspended")
 
 
 class HistoryDownloadFlow:
@@ -265,7 +270,7 @@ class HistoryDownloadFlow:
                         item.price.failure,
                         item.price.unusable_qfq_dates,
                         item.price.inferred_suspended_dates,
-                        item.dates if item.review_confirmed else (),
+                        item.reviewed_inferred_dates,
                         item.price.task.code in tencent_codes,
                     )
                     for item in batch
@@ -409,7 +414,9 @@ class HistoryDownloadFlow:
                     if revision.trade_date in inferred and revision.cell.status in {"complete", "supplier_marked_suspended"}
                 )
                 changed = {revision.trade_date: revision.cell for revision in revisions}
-                cells = tuple(changed.get(cell.trade_date, cell) for cell in previous)
+                # A one-sided response can preserve an old inference but cannot postpone its retry.
+                unreviewed = inferred.difference(_observed_inferences(window), changed)
+                cells = tuple(changed.get(cell.trade_date, cell) for cell in previous if cell.trade_date not in unreviewed)
                 results.append(HistoryInferredReviewResult(task, cells, replace(price, revisions=revisions, missing=())))
             except PriceReviewBudgetExhausted:
                 break
@@ -593,7 +600,7 @@ class HistoryDownloadFlow:
             download_seconds,
             read_seconds,
             time.monotonic() - validation_started,
-            review_confirmed=failure is None and price.failure is None,
+            reviewed_inferred_dates=_observed_inferences(window) if failure is None and price.failure is None else (),
         )
 
     def _fetch_basis_replacement(
@@ -635,7 +642,6 @@ class HistoryDownloadFlow:
             validation_seconds = 0.0
         return _PreparedResult(
             price, dates, download_seconds, read_seconds, validation_seconds,
-            review_confirmed=price.failure is None,
         )
 
     def _tencent_result(self, result: _TencentResult) -> HistoryPriceResult:

@@ -21,7 +21,8 @@ from trader.recommendation.domain.publication.models import RecommendationAction
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.recommendation.domain.selection.scored_selection import SplitFilterReasonCounts
 from trader.training.application.company_replay import (
-    BlindReplayDay, CompanyReplayEvidenceKind, CompanyReplayInputAudit, CompanyReplayReadiness, RealReplayEvidence,
+    BlindReplayDay, CompanyReplayEvidenceKind, CompanyReplayInputAudit, CompanyReplayReadiness, FallbackVerification,
+    RealReplayEvidence,
 )
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
 from trader.training.domain.evaluation.company_replay import (
@@ -90,6 +91,29 @@ class CompanyReplayEvidenceReader:
         )
         self._check()
         return audit
+
+    def verify_fallback(
+        self, audit: CompanyReplayInputAudit, target: PredictionTarget, adoption_sha256: str,
+    ) -> FallbackVerification:
+        from trader.training.infra.research.company_replay_blind import ReplayProofUnavailable, ReproduceActualFallback
+
+        self._check()
+        try:
+            proof = ReproduceActualFallback(
+                self._root, target, audit, adoption_sha256,
+                sqlite_policy=self._sqlite_policy, cancel_requested=self._cancel_requested,
+            )
+        except ReplayProofUnavailable as exc:
+            return FallbackVerification(str(exc))
+        self._check()
+        return FallbackVerification(
+            failure_reason=None,
+            current_company=proof.result.current_company.identity,
+            candidate_company=proof.result.candidate_company.identity,
+            prediction_dates=proof.prediction_dates,
+            selections=_selections(proof.result),
+            changes=proof.changes,
+        )
 
     def inspect(self) -> CompanyReplayReadiness:
         try:
@@ -295,9 +319,26 @@ class CompanyReplayEvidenceReader:
         return tuple(rows)
 
 
+def _selections(result: CompanyReplayResult) -> tuple[CompanyReplaySelection, ...]:
+    fixed_codes = frozenset(seat.code for arm in result.arms for seat in arm.seats)
+    return tuple(
+        CompanyReplaySelection(
+            arm.name,
+            tuple(seat.code for seat in arm.seats),
+            tuple(seat.code for seat in arm.seats if seat.action is RecommendationAction.EXECUTABLE),
+            tuple(
+                CompanyReplayRejection(row.code, reasons)
+                for row in arm.decision.rows
+                if row.code in fixed_codes and row.disposition is ScoredDisposition.REJECT
+                and (reasons := _business_reasons(row.filter_reasons))
+            ),
+        )
+        for arm in result.arms
+    )
+
+
 def ProjectCompanyReplayDay(result: CompanyReplayResult) -> dict[str, object]:
     """Project native local decisions into one offline review record."""
-    fixed_codes = frozenset(seat.code for arm in result.arms for seat in arm.seats)
     return {
         "trade_date": result.trade_date.isoformat(),
         "evaluated_at": result.evaluated_at.isoformat(),
@@ -311,18 +352,12 @@ def ProjectCompanyReplayDay(result: CompanyReplayResult) -> dict[str, object]:
         "candidate_company": _project_publication(result.candidate_company.identity, result.candidate_company.published_at),
         "arms": [
             {
-                "arm": arm.name,
-                "fixed": [seat.code for seat in arm.seats],
-                "executable": [seat.code for seat in arm.seats if seat.action is RecommendationAction.EXECUTABLE],
-                "rejections": [
-                    {"code": row.code, "reasons": list(reasons)}
-                    for row in arm.decision.rows
-                    if row.code in fixed_codes
-                    and row.disposition is ScoredDisposition.REJECT
-                    and (reasons := _business_reasons(row.filter_reasons))
-                ],
+                "arm": arm.arm,
+                "fixed": list(arm.fixed),
+                "executable": list(arm.executable),
+                "rejections": [{"code": item.code, "reasons": list(item.reasons)} for item in arm.rejections],
             }
-            for arm in result.arms
+            for arm in _selections(result)
         ],
     }
 

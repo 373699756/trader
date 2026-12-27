@@ -211,6 +211,42 @@ def test_pre_filter_ranking_is_independent_of_the_admitted_order_and_missing_ben
             assert measure["improved"] is True and measure["candidate"] == pytest.approx(1.0)
 
 
+@pytest.mark.parametrize("overlap", [(False,), (True, False, True, True)])
+def test_missing_common_predictions_break_the_comparison_series(overlap: tuple[bool, ...]) -> None:
+    run, _ = _runs(pending=False)
+    forecast, = run.forecasts
+    dates = tuple(date(2025, 4, i + 1) for i in range(len(overlap)))
+    left = tuple(replace(forecast, trade_date=day, signals=forecast.signals[:1]) for day in dates)
+    right = tuple(
+        replace(day, signals=day.signals if shared else forecast.signals[-1:])
+        for day, shared in zip(left, overlap, strict=True)
+    )
+    control, trial = replace(run, forecasts=left), replace(run, forecasts=right)
+    costs = (0.002, 0.005, 0.01)
+    metrics = MeasureCandidate(_TRIAL, trial, _BASE, control, (StudySplit((), (), (), dates),), dates, costs)
+    report = WindowSeats(_TRIAL, trial, _BASE, control, metrics, costs, lambda: None)
+    result = json.loads(json.dumps(report, allow_nan=False))
+    common = result["common_coverage"]
+    assert len(result["daily"]) == len(dates)
+    assert common["control"]["days"] == common["candidate"]["days"] == sum(overlap)
+    assert common["no_overlap_dates"] == [dates[overlap.index(False)].isoformat()]
+    assert common["paired"]["overall"]["days"] == sum(overlap)
+    assert common["fixed_six_attribution"]["days"] == len(dates)
+    assert common["fixed_six_attribution"]["hit_rate_delta_pp"] is None
+    for side in ("control", "candidate"):
+        summary = common[side]
+        assert summary["empty_days"] == 0 and summary["settled_days"] == sum(overlap)
+        assert summary["turnover_pairs"] == (1 if any(overlap) else 0)
+        assert summary["turnover_at_6"] is None
+        assert summary["longest_miss_streak"] == (2 if any(overlap) else None)
+        for cost in summary["costs"]:
+            assert cost["max_cumulative_excess_drawdown_pct"] is None
+            if any(overlap):
+                assert cost["mean_six_slot_net_pct"] == pytest.approx(-cost["cost_bps"] / 600)
+            else:
+                assert cost["mean_six_slot_net_pct"] is cost["mean_six_slot_net_excess_pct"] is None
+
+
 def test_pending_seat_and_missing_reference_do_not_create_paired_evidence() -> None:
     base, trial = _metrics(pending=True)
     result = WindowComparison("study", _FAMILY, (base, trial, None, None), lambda: None)

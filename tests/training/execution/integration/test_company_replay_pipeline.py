@@ -26,6 +26,7 @@ from tests.helpers.training.company_replay import (
     WriteReplayJson,
 )
 from tests.helpers.training.company_replay_models import PublishReplayModels
+from trader.entrypoints.cli import Main
 from trader.infra.regular_file import OpenRegularFile
 from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.settings.data_paths import DataPaths
@@ -35,6 +36,7 @@ from trader.recommendation.application.pipeline.freeze_publish.freeze_events imp
     FreezeObservation,
 )
 from trader.recommendation.application.ports.scoring import D25NativeInput, TomorrowNativeInput
+from trader.recommendation.domain.evidence.review import RiskFact
 from trader.recommendation.domain.market.history_metrics import DailyBar, PriceAdjustment
 from trader.recommendation.domain.market.models import Board, FeatureSnapshot, ModelIndustryReference
 from trader.recommendation.domain.market.price_basis import HistoryPriceAnchor, HistoryPriceBasis
@@ -53,7 +55,7 @@ from trader.recommendation.infra.market_data.published_company_research import P
 from trader.recommendation.infra.normalization.features import FeatureBuilder
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
 from trader.recommendation.infra.persistence.freeze_trace_index import SQLiteFreezeTraceIndex
-from trader.recommendation.infra.scoring.company_replay_runtime import BuildCompanyReplayRuntime
+from trader.recommendation.infra.scoring.company_replay_runtime import BuildCompanyReplayRuntime, _discovery
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
 from trader.recommendation.infra.settings.models import StrategySettings
 from trader.training.application.company_replay import CompanyReplayReport, ExecuteCompanyReplay
@@ -69,11 +71,12 @@ from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
 
 _DAY = REPLAY_CLOSE.date()
 _Factory = Callable[[str, datetime], FeatureSnapshot]
-_Change = Literal["omit_directed", "shrink_population", "retime_loser", "sequence"]
+_Change = Literal["omit_directed", "shrink_population", "retime_loser", "sequence", "late_market_risk", "suspended"]
 
 
 def _features(
     settings: StrategySettings, factory: _Factory, research: PublishedCompanyResearch, industry: ModelIndustryReference,
+    *, received_at: datetime = REPLAY_CLOSE,
 ) -> tuple[FeatureSnapshot, ...]:
     builder = FeatureBuilder(
         settings.news_signal,
@@ -86,7 +89,8 @@ def _features(
     quotes = tuple(
         replace(
             factory(code, REPLAY_CLOSE).quote,
-            received_time=REPLAY_CLOSE.astimezone(timezone.utc),
+            source_time=REPLAY_CLOSE if received_at == REPLAY_CLOSE else REPLAY_CLOSE + timedelta(seconds=1),
+            received_time=received_at.astimezone(timezone.utc),
             volume=1_000_000.0,
             industry=industry.display_name,
             board=Board.MAIN if code.startswith("6") else Board.CHINEXT,
@@ -108,7 +112,7 @@ def _features(
     features = builder.build(
         quotes,
         {code: bars for code in REPLAY_CODES},
-        REPLAY_CLOSE,
+        received_at,
         research_observations=research.cached(REPLAY_CODES, include_structured=True, as_of=REPLAY_CLOSE),
         history_price_bases={code: basis for code in REPLAY_CODES},
     )
@@ -223,6 +227,7 @@ def _write_signal(
     strategy: Strategy,
     *,
     change: _Change | None = None,
+    fallback_receipt: datetime | None = None,
 ) -> tuple[CompanyReplayEvidenceReader, PredictionTargets]:
     directory = shutil.copytree(captured_inputs.directory, tmp_path / "inputs") / _DAY.isoformat()
     runtime = LoadRuntimeSettings(directory / "config/runtime.json", offline=True)
@@ -238,17 +243,34 @@ def _write_signal(
         directory / "models", runtime.config_path, native, profile, target, use, REPLAY_CLOSE, "market:1",
         cancel_requested=lambda: False,
     )
+    discovery = REPLAY_CLOSE
+    if fallback_receipt is not None:
+        discovery = REPLAY_CLOSE + timedelta(seconds=35)
+        features = _features(
+            settings, application_feature_factory, captured_inputs.research, captured_inputs.industry,
+            received_at=fallback_receipt,
+        )
+        native = replace(
+            native, phase="close_fallback", market_features=features, candidate_features=features,
+            evaluated_at=discovery + timedelta(seconds=1),
+        )
+        if change == "suspended":
+            features = tuple(replace(row, quote=replace(row.quote, is_suspended=True)) for row in features)
+            native = replace(native, market_features=features, requested_codes=(), candidate_features=())
+        use = replace(use, quote_as_of=features[0].quote.source_time, generated_at=discovery + timedelta(seconds=3))
+        assert scoring.model_scoring is not None
+        scoring = _discovery(native, policy, scoring.model_scoring, discovery, "market:1")
     projection = BuildScoredLocal(native, policy, sequence=1, runtime=scoring)
     assert projection.input_quality.publishable, projection.input_quality
     quotes = tuple(row.quote for row in features)
     local = replace(projection.local, model_use=use)
-    directed = quotes
+    directed = tuple(row.quote for row in native.candidate_features)
     if change == "omit_directed":
         winners = {seat.code for seat in local.items if seat.selected}
         directed = tuple(quote for quote in quotes if quote.code in winners)
         assert len(directed) == len(quotes) - 1
     projection = replace(
-        projection, local=local, discovery_at=REPLAY_CLOSE, discovery_version="market:1",
+        projection, local=local, discovery_at=discovery, discovery_version="market:1",
         replay_market_quotes=quotes, replay_directed_quotes=directed,
     )
     build = PrepareResearchAuditFactory(
@@ -284,6 +306,10 @@ def _write_signal(
             )
     elif change == "sequence":
         capture = replace(capture, sequence=capture.sequence + 1)
+    elif change == "late_market_risk":
+        fact = RiskFact("review", "financial_deterioration", "high", 0, "deepseek", REPLAY_CLOSE + timedelta(seconds=10))
+        market = (replace(features[0], external_risk_facts=(fact,)), *features[1:])
+        capture = replace(capture, native=replace(native, market_features=market))
     traces.record(FreezeObservation(BuildFreezeCommitted(local), replace(original, replay_capture=capture)))
     if strategy is Strategy.D25:
         # A hybrid retaining its local actions has its own event and only its parent owns the inputs.
@@ -291,11 +317,16 @@ def _write_signal(
         traces.record(FreezeObservation(BuildFreezeCommitted(local), build(local)))
     records = SQLiteFreezeRecords(paths.recommendation(profile) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
-    records.commit(CommittedFreezeRecord(FormalScoredFreeze(local), REPLAY_CLOSE, "scheduled"))
+    if fallback_receipt is None:
+        records.commit(CommittedFreezeRecord(FormalScoredFreeze(local), REPLAY_CLOSE, "scheduled"))
+    else:
+        close = dict(local.input_versions)[f"{strategy.value}_close_evidence"]
+        formal = FormalScoredFreeze(local, input_versions=(("official_close", close),))
+        records.commit(CommittedFreezeRecord(formal, discovery + timedelta(seconds=6), "close_fallback"))
 
     reader = CompanyReplayEvidenceReader(tmp_path, sqlite_policy=SQLitePolicyFixture(), cancel_requested=lambda: False)
     audit = reader.inspect_input(_DAY, profile, target)
-    assert audit.replay_digest and audit.seats == 6 and audit.population_count == 7, audit
+    assert audit.replay_digest and audit.seats == (0 if change == "suspended" else 6) and audit.population_count == 7, audit
     receipt = WriteReplayJson(tmp_path / "qualification.json", {
         "status": "qualified", "point_in_time_parity": True, "failure_reasons": [],
         "terminal_holdout_opened": False, "production_authority": False,
@@ -352,6 +383,105 @@ def test_inconsistent_capture_blocks_even_with_all_six_original_seats(
     plan = json.loads((tmp_path / "plan.json").read_bytes())
     WriteReplayJson(tmp_path / "plan.json", {**plan, "replays_sha256": "a" * 64, "outcomes_sha256": "b" * 64})
     _assert_rejected(reader, targets, issue)
+
+
+@pytest.mark.parametrize("profile", SCORING_PROFILE_IDS)
+@pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
+def test_fallback_checks_actual_decisions_but_cannot_unlock_settlement(
+    tmp_path: Path,
+    application_feature_factory: _Factory,
+    captured_inputs: _CapturedInputs,
+    profile: ScoringProfileId,
+    strategy: Strategy,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    reader, targets = _write_signal(
+        tmp_path, application_feature_factory, captured_inputs, profile, strategy,
+        fallback_receipt=REPLAY_CLOSE + timedelta(seconds=30),
+    )
+    args = [
+        "--config", str(RuntimeSettingsFixture().project_root / "config/runtime.json"),
+        "research-company-replay", "--evidence-dir", str(tmp_path),
+        "--audit-dates", _DAY.isoformat(), "--audit-population", profile, strategy.value, "--verify-fallback",
+    ]
+    with (
+        patch.object(CompanyReplayEvidenceReader, "_read_document", side_effect=AssertionError("opened plan")),
+        patch.object(CompanyReplayEvidenceReader, "read_point_in_time", side_effect=AssertionError("opened settlement")),
+    ):
+        assert Main([*args, captured_inputs.proof]) == 1
+        report = json.loads(capsys.readouterr().out)
+        assert report["status"] == "historical_data_insufficient"
+        assert report["diagnostics"] is report["replays_sha256"] is None and report["blind_days"] == []
+        audit, = report["input_audits"]
+        assert "quotes_received_after_close" in audit["failure_reasons"]
+        assert "model_quote_after_close" in audit["model_evidence_gaps"]
+        verification = audit["fallback_check"]
+        assert verification["status"] == "decisions_reproduced", verification
+        assert verification["settlement_eligible"] is False and verification["prediction_dates"]
+        baseline, risk, financial, combined = verification["selections"]
+        assert "600001" in baseline["fixed"] and "600001" not in risk["fixed"]
+        assert baseline["fixed"] == financial["fixed"] and risk["fixed"] == combined["fixed"]
+        assert Main([*args, "0" * 64]) == 1
+        mismatch = json.loads(capsys.readouterr().out)["input_audits"][0]["fallback_check"]
+        assert mismatch["failure_reason"] == "replay_company_evidence_mismatch" and not mismatch["selections"]
+        if profile == "v1":
+            future = ExecuteCompanyReplay(
+                reader, targets, evaluation_at=REPLAY_CLOSE, audit_dates=(_DAY,),
+                audit_population=(profile, strategy), fallback_adoption_sha256=captured_inputs.proof,
+            )
+            check = future.input_audits[0].fallback_check
+            assert check and check.failure_reason == "fallback_commit_in_future"
+            adoption_path = tmp_path / "inputs" / _DAY.isoformat() / "candidate/adoption.json"
+            adoption = json.loads(adoption_path.read_bytes())
+            adoption["adopted_at"] = REPLAY_CLOSE.isoformat()
+            assert Main([*args, WriteReplayJson(adoption_path, adoption)]) == 1
+            late = json.loads(capsys.readouterr().out)["input_audits"][0]["fallback_check"]
+            assert late["failure_reason"] == "replay_company_evidence_mismatch" and not late["selections"]
+    with patch.object(reader, "read_point_in_time", side_effect=AssertionError("late input admitted")):
+        strict = ExecuteCompanyReplay(reader, targets, evaluation_at=REPLAY_CLOSE + timedelta(days=10))
+    assert strict.status == "historical_data_insufficient" and strict.input_audits[0].fallback_check is None
+    assert strict.replays_sha256 is None and strict.metrics is None and not strict.blind_days
+
+
+@pytest.mark.parametrize("change", ("late_market_risk", "suspended"))
+def test_fallback_checks_all_original_market_rows(
+    tmp_path: Path, application_feature_factory: _Factory, captured_inputs: _CapturedInputs, change: _Change,
+) -> None:
+    reader, targets = _write_signal(
+        tmp_path, application_feature_factory, captured_inputs, "v1", Strategy.TOMORROW, change=change,
+        fallback_receipt=REPLAY_CLOSE + timedelta(seconds=30),
+    )
+    report = ExecuteCompanyReplay(
+        reader, targets, evaluation_at=REPLAY_CLOSE + timedelta(minutes=1), audit_dates=(_DAY,),
+        audit_population=("v1", Strategy.TOMORROW), fallback_adoption_sha256=captured_inputs.proof,
+    )
+    audit, = report.input_audits
+    check = audit.fallback_check
+    assert check is not None
+    if change == "late_market_risk":
+        assert "risk_facts_after_close" not in audit.failure_reasons
+        assert check.failure_reason == "replay_risk_fact_after_cut"
+        assert not check.selections
+    else:
+        assert check.failure_reason is None, audit
+        assert len(check.selections) == 4 and all(not arm.fixed for arm in check.selections)
+    assert not report.blind_days and report.replays_sha256 is None
+
+
+def test_fallback_rejects_a_provisional_batch_even_with_a_later_commit(
+    tmp_path: Path, application_feature_factory: _Factory, captured_inputs: _CapturedInputs,
+) -> None:
+    reader, targets = _write_signal(
+        tmp_path, application_feature_factory, captured_inputs, "v1", Strategy.TOMORROW,
+        fallback_receipt=REPLAY_CLOSE + timedelta(seconds=30, microseconds=-1),
+    )
+    report = ExecuteCompanyReplay(
+        reader, targets, evaluation_at=REPLAY_CLOSE + timedelta(minutes=1), audit_dates=(_DAY,),
+        audit_population=("v1", Strategy.TOMORROW), fallback_adoption_sha256=captured_inputs.proof,
+    )
+    check = report.input_audits[0].fallback_check
+    assert check and check.failure_reason == "fallback_market_quote_provisional"
+    assert not check.selections and not report.blind_days and report.replays_sha256 is None
 
 
 def test_audit_checks_parent_attachment_and_blind_rechecks_after_admission(

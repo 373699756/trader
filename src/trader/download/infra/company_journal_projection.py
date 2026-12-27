@@ -30,7 +30,7 @@ def JournalStrings(value: str) -> tuple[str, ...]:
 
 
 def CanRetryJournalRejection(processed: int, failure: str | None, gaps: tuple[str, ...]) -> bool:
-    if processed:
+    if processed or "ratio_page_retry_exhausted" in gaps:
         return False
     return (failure is None and "company_raw_capacity_unavailable" in gaps
             or IsRetryableCompanySourceFailure(failure) and "supplier_input_rejected" in gaps)
@@ -122,7 +122,8 @@ class _FamilySteps:
             if failure is None and all(gap in self.plan_gaps for gap in gaps):
                 for old in self.retry_by_state.pop(state_hash, ()):
                     self._remove(old)
-            recoverable = ("announcement_document_failed" in gaps or "required_original_recovery_failed" in gaps
+            recoverable = (family in (CompanySyncFamily.PLEDGE, CompanySyncFamily.UNLOCK) and failure == "source_attempt_unconfirmed"
+                or "announcement_document_failed" in gaps or "required_original_recovery_failed" in gaps
                 or failure is not None and IsTransientCompanyDocumentFailure(failure))
             if recoverable:
                 previous = self.retry_by_state.setdefault(state_hash, [])
@@ -152,7 +153,8 @@ class _FamilySteps:
                 (*_RECOVERY_PREFIXES, DOCUMENT_RETRY_AT_PREFIX, DOCUMENT_VERIFICATION_ORIGIN_PREFIX))))
         unknown = receipts.unknown[family.value]
         can_retry = not unknown and CanRetryJournalRejection(latest.processed_scope_complete, latest.failure, latest.gaps)
-        failure = latest.failure if "document_verification_failed" in latest.gaps else next(iter(self.errors.values()), latest.failure)
+        show_latest = "document_verification_failed" in latest.gaps or "ratio_page_retry_exhausted" in latest.gaps
+        failure = latest.failure if show_latest else next(iter(self.errors.values()), latest.failure)
         result = CompanySyncStepResult(latest.processed_scope_complete, latest.can_continue or can_retry,
             latest.accepted_inputs, receipts.by_step[(family.value, self.step)], tuple(sorted(self.changed)), gaps,
             latest.pending_count, failure, latest.deferred)

@@ -27,7 +27,7 @@ from trader.download.domain.company_source_records import (
 )
 from trader.download.domain.download_failure import DownloadValidationFailure
 from trader.download.infra.company_http import CompanySourceOperation, CheckCompanyResponse
-from trader.infra.http_contracts import HttpCancelled, HttpTransport
+from trader.infra.http_contracts import EncodeHttpParameters, HttpCancelled, HttpTransport
 from trader.infra.serialization.canonical_codec import CanonicalDigest
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -44,6 +44,29 @@ COMPANY_FINANCIAL_SOURCE_COLUMNS = (
 
 class EastmoneyCompanySource:
     source = "eastmoney"
+
+    @staticmethod
+    def ratio_page_url(query: StructuredCompanyQuery) -> str:
+        """Build the exact wire URL for a dated ratio page, excluding snapshot discovery."""
+        return EncodeHttpParameters(_DATA_URL, EastmoneyCompanySource._ratio_page_parameters(query))
+
+    @staticmethod
+    def _ratio_page_parameters(query: StructuredCompanyQuery) -> Mapping[str, str]:
+        if query.component not in {"pledge", "unlock"}:
+            raise ValueError("company_ratio_source_query_invalid")
+        pledge = query.component == "pledge"
+        field = "TRADE_DATE" if pledge else "FREE_DATE"
+        return {
+            "reportName": "RPT_CSDC_LIST" if pledge else "RPT_LIFT_STAGE",
+            "columns": "SECURITY_CODE,TRADE_DATE,PLEDGE_RATIO" if pledge else "SECURITY_CODE,FREE_DATE,TOTAL_RATIO",
+            "sortColumns": f"{field},SECURITY_CODE",
+            "sortTypes": "1,1",
+            "pageNumber": str(query.page),
+            "pageSize": "500",
+            "source": "WEB",
+            "client": "WEB",
+            "filter": f"({field}>='{query.start.isoformat()}')({field}<='{query.end.isoformat()}')",
+        }
 
     def request_endpoint(self, component: str) -> str:
         """Describe the configured request route without parameters or initiating a request."""
@@ -223,23 +246,7 @@ class EastmoneyCompanySource:
                 },
             )
         else:
-            field = "TRADE_DATE" if component == "pledge" else "FREE_DATE"
-            payload = self._json(
-                _DATA_URL,
-                {
-                    "reportName": "RPT_CSDC_LIST" if component == "pledge" else "RPT_LIFT_STAGE",
-                    "columns": "SECURITY_CODE,TRADE_DATE,PLEDGE_RATIO"
-                    if component == "pledge"
-                    else "SECURITY_CODE,FREE_DATE,TOTAL_RATIO",
-                    "sortColumns": f"{field},SECURITY_CODE",
-                    "sortTypes": "1,1",
-                    "pageNumber": str(page),
-                    "pageSize": "500",
-                    "source": "WEB",
-                    "client": "WEB",
-                    "filter": f"({field}>='{start.isoformat()}')({field}<='{end.isoformat()}')",
-                },
-            )
+            payload = self._json(_DATA_URL, self._ratio_page_parameters(query))
         if component == "financial":
             return DecodeCompanyFinancialPage(payload, query, observed_at=observed_at)
         rows, pages, total = _page_rows(payload, page)

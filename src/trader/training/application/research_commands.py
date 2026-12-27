@@ -177,10 +177,15 @@ class CompanyReplayCommand:
     evidence_dir: Path
     audit_dates: tuple[date, ...] = ()
     audit_population: tuple[ScoringProfileId, Strategy] | None = None
+    fallback_adoption_sha256: str | None = None
 
     def __post_init__(self) -> None:
         if len(self.audit_dates) > 366 or tuple(sorted(set(self.audit_dates))) != self.audit_dates:
             raise ValueError("company replay audit requires up to 366 strictly ascending dates")
+        if self.fallback_adoption_sha256 is not None and (
+            len(self.audit_dates) != 1 or not re.fullmatch(r"[0-9a-f]{64}", self.fallback_adoption_sha256)
+        ):
+            raise ValueError("fallback verification requires one audit date and the candidate adoption digest")
         if self.audit_population is not None and (
             len(self.audit_dates) != 1 or self.audit_population[0] not in SCORING_PROFILE_IDS
             or self.audit_population[1] not in (Strategy.TOMORROW, Strategy.D25)

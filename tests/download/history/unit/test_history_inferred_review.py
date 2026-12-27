@@ -139,6 +139,69 @@ def test_unchanged_review_keeps_snapshot_and_does_not_reset_five_session_age(tmp
     assert HistoryDownloadIndex(tmp_path / "catalog.sqlite3", sqlite_policy=SQLitePolicyFixture()).pending(before.sequence) is None
 
 
+def test_incomplete_review_keeps_only_the_unresolved_date_due_for_same_day_retry(tmp_path):
+    class MixedReview(_InferredSupplier):
+        def fetch_tencent_window(self, security, dates, *, request_budget=None):
+            window = super().fetch_tencent_window(security, dates, request_budget=request_budget)
+            if security.code != "600001":
+                return window
+            cells = []
+            for cell in window.cells:
+                if cell.trade_date == DAYS[1] or (self.inferred and cell.trade_date == DAYS[2]):
+                    cell = replace(cell, status="tencent_inferred_suspended", unadjusted=None, qfq=None)
+                elif not self.inferred and cell.trade_date == DAYS[0]:
+                    cell = replace(cell, status="qfq_missing", qfq=None)
+                cells.append(cell)
+            return replace(window, cells=tuple(cells))
+
+    assert _run(tmp_path, MixedReview()).state == "completed"
+    before = _snapshot(tmp_path)
+    _age_review_receipts(tmp_path)
+    partial = _run(tmp_path, MixedReview(inferred=False), budget=_budget())
+    assert partial.state == "completed" and partial.unresolved_price_cells == 0
+    after = _snapshot(tmp_path)
+    reader = HistorySnapshotReader(tmp_path, sqlite_policy=SQLitePolicyFixture())
+    assert [row.cell.status for row in reader.read_code_window("600001", DAYS[:3], after)] == [
+        "tencent_inferred_suspended", "tencent_inferred_suspended", "complete",
+    ]
+    retry = _InferredSupplier(inferred=False)
+    assert _run(tmp_path, retry, budget=_budget()).state == "completed"
+    assert retry.review_calls == [("600001", (DAYS[0], *DAYS[-5:]))]
+    assert reader.read_code_window("600001", DAYS[:1], _snapshot(tmp_path))[0].cell.status == "complete"
+    assert reader.read_code_window("600001", DAYS[:1], before)[0].cell.status == "tencent_inferred_suspended"
+
+
+def test_incremental_single_side_cannot_refresh_an_old_inferred_suspension(tmp_path):
+    class PartialTail(_InferredSupplier):
+        def fetch_tencent_window(self, security, dates, *, request_budget=None):
+            window = super().fetch_tencent_window(security, dates, request_budget=request_budget)
+            if security.code != "600001":
+                return window
+            cells = []
+            for cell in window.cells:
+                if cell.trade_date == DAYS[-2]:
+                    if self.inferred:
+                        cell = replace(cell, status="tencent_inferred_suspended", unadjusted=None, qfq=None)
+                    else:
+                        cell = replace(cell, status="unadjusted_missing", unadjusted=None)
+                cells.append(cell)
+            return replace(window, cells=tuple(cells))
+
+    initial = PartialTail()
+    initial.dates = (DAYS[0] - timedelta(days=1), *DAYS[:-1])
+    assert _run(tmp_path, initial).state == "completed"
+    supplier = PartialTail(inferred=False)
+    assert _run(tmp_path, supplier).state == "completed"
+    assert any(code == "600001" and DAYS[-2] in dates for code, dates in supplier.calls)
+    options = SQLiteConnectionOptions(read_only=True)
+    with SQLiteSession(tmp_path / "catalog.sqlite3", options, sqlite_policy=SQLitePolicyFixture()) as connection:
+        checked = connection.run(
+            "SELECT checked_cutoff FROM download_inferred_suspension WHERE code=? AND trade_date=?",
+            ("600001", EncodeDate(DAYS[-2])),
+        ).require_one()[0]
+    assert DecodeDate(checked) == DAYS[-2]
+
+
 def test_budget_exhaustion_defers_without_supplier_failure_gap_or_false_review_receipt(tmp_path):
     assert _run(tmp_path, _InferredSupplier()).state == "completed"
     before = _snapshot(tmp_path)
