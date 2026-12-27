@@ -2,10 +2,56 @@
 
 from __future__ import annotations
 
-from trader.training.application.company_replay import BlindReplayDay, CompanyReplayReport, FallbackVerification
+from collections import Counter
+
+from trader.training.application.company_replay import BlindReplayDay, CompanyReplayReport, FallbackVerification, SettlementAudit
 from trader.training.application.freeze_selection_audit import FrozenCandidateReview, FrozenSelectionReview, QuoteTiming
-from trader.training.domain.evaluation.company_replay import CompanyReplaySeatMetrics
+from trader.training.domain.evaluation.company_replay import CompanyReplaySeatMetrics, ReplayStageCase, ReplayStageMetrics
 from trader.training.domain.evaluation.selection_experiment import SELECTION_COST_BPS
+
+
+def ProjectSettlementAudit(report: SettlementAudit) -> dict[str, object]:
+    counts = Counter(item.reason for item in report.seats)
+    return {
+        "status": "settlement_audit_completed" if report.complete else "settlement_audit_partial",
+        "production_authority": False,
+        "quality_accepted": False,
+        "terminal_holdout_opened": False,
+        "source_identity": report.source_identity,
+        "data_cutoff": report.data_cutoff.isoformat(),
+        "checked_freezes": report.checked_freezes,
+        "rejected": [
+            {"profile": profile, "strategy": strategy.value, "trade_date": day.isoformat(), "reason": reason}
+            for profile, strategy, day, reason in report.rejected
+        ],
+        "seat_count": len(report.seats),
+        "pending": len(report.seats) - counts["settled"],
+        "reason_counts": dict(counts),
+        "seats": [
+            {
+                "profile": seat.profile,
+                "strategy": seat.strategy.value,
+                "trade_date": seat.trade_date.isoformat(),
+                "code": seat.code,
+                "prediction_dates": [day.isoformat() for day in seat.prediction_dates],
+                "maturity_date": seat.maturity_date.isoformat() if seat.maturity_date else None,
+                "calendar_dates": [day.isoformat() for day in seat.calendar_dates],
+                "frozen_price": seat.frozen_price,
+                "raw_close": seat.raw_close,
+                "reason": seat.reason,
+                "rank": seat.rank,
+                "board": seat.board,
+                "industry": seat.industry,
+                "local_score": seat.local_score,
+                "target_probability": seat.target_probability,
+                "action": seat.action.value,
+                "risk_codes": seat.risk_codes,
+                "hit": seat.hit,
+                "close_return_pct": seat.close_return_pct,
+            }
+            for seat in report.seats
+        ],
+    }
 
 
 def ProjectCompanyReplayReport(report: CompanyReplayReport) -> dict[str, object]:
@@ -21,6 +67,8 @@ def ProjectCompanyReplayReport(report: CompanyReplayReport) -> dict[str, object]
         "quality_accepted": False,
         "terminal_holdout_opened": False,
         "replays_sha256": report.replays_sha256,
+        **({"plan_sha256": report.plan_sha256, "qualification_sha256": report.qualification_sha256}
+           if report.plan_sha256 else {}),
         **({"outcomes_sha256": report.outcomes_sha256} if report.outcomes_sha256 else {}),
         "blind_days": [_blind_day(day) for day in report.blind_days],
         "input_audits": [
@@ -30,6 +78,13 @@ def ProjectCompanyReplayReport(report: CompanyReplayReport) -> dict[str, object]
                 "strategy": audit.strategy.value,
                 "failure_reasons": audit.failure_reasons,
                 "commit_kind": audit.commit_kind,
+                "prediction_dates": None if audit.prediction_dates is None else [day.isoformat() for day in audit.prediction_dates],
+                "strict_close_gaps": audit.strict_close_gaps,
+                "live_market_collection": (
+                    "unverified" if audit.replay_quotes is None else
+                    "blocked_by_provisional_quotes" if audit.replay_quotes.provisional_market_features else
+                    "no_provisional_quotes"
+                ),
                 "committed_at": audit.committed_at.isoformat() if audit.committed_at else None,
                 "freeze_hash": audit.freeze_hash,
                 "record_hash": audit.record_hash,
@@ -80,6 +135,9 @@ def ProjectCompanyReplayReport(report: CompanyReplayReport) -> dict[str, object]
                 }
                 for stage in metrics.baseline_stages
             ] if metrics.baseline_stages else None,
+            "baseline_cases": [
+                _baseline_case(stage, case) for stage in metrics.baseline_stages for case in stage.cases
+            ] if report.evidence_kind == "point_in_time" and metrics.baseline_stages else None,
             "seats": [_seat_metrics(item) for item in metrics.seats],
             "paired_effects": [
                 {
@@ -234,6 +292,31 @@ def _candidate(row: FrozenCandidateReview) -> dict[str, object]:
     }
 
 
+def _baseline_case(stage: ReplayStageMetrics, case: ReplayStageCase) -> dict[str, object]:
+    signal = case.signal
+    return {
+        "trade_date": stage.trade_date.isoformat(),
+        "code": signal.code,
+        "kind": "selected_close_loss" if signal.stage == "fixed" else "missed_hit",
+        "stage": signal.stage,
+        "detail": signal.detail,
+        "filter_reasons": signal.filter_reasons,
+        "skip_reason": signal.skip_reason,
+        "action_reason": signal.action_reason,
+        "board": signal.board,
+        "industry": signal.industry,
+        "rank_before_board": signal.rank_before_board,
+        "rank": signal.rank,
+        "tied_for_seat": signal.tied_for_seat,
+        "local_score": signal.local_score,
+        "ranking_score": signal.ranking_score,
+        "target_probability": signal.target_probability,
+        "hit": case.hit,
+        "close_return_pct": case.close_return_pct,
+        "entry_tradable": case.entry_tradable,
+    }
+
+
 def _seat_metrics(item: CompanyReplaySeatMetrics) -> dict[str, object]:
     return {
         "arm": item.arm,
@@ -260,4 +343,4 @@ def _seat_metrics(item: CompanyReplaySeatMetrics) -> dict[str, object]:
     }
 
 
-__all__ = ["ProjectCompanyReplayReport"]
+__all__ = ["ProjectCompanyReplayReport", "ProjectSettlementAudit"]

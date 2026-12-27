@@ -164,6 +164,10 @@ def test_capture_preloads_independent_candidate_and_keeps_original_receipts(
     assert Main(args) == 0
     summary = json.loads(capsys.readouterr().out)
     assert summary["status"] == "candidate_inputs_captured" and summary["population_count"] == len(REPLAY_CODES) - 3
+    assert summary["calendar_through"] == REPLAY_DATES[-1].isoformat() and not summary["missing_prediction_windows"]
+    assert summary["prediction_dates"] == {
+        "tomorrow": [REPLAY_DATES[62].isoformat()], "d25": [day.isoformat() for day in REPLAY_DATES[63:]],
+    }
     assert not summary["production_authority"] and not summary["terminal_holdout_opened"]
     receipt = (day / "candidate" / "adoption.json").read_bytes()
     assert hashlib.sha256(receipt).hexdigest() == summary["candidate_adoption_sha256"]

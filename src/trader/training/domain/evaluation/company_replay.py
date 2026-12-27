@@ -98,6 +98,27 @@ class ReplaySignal:
     stage: str
     detail: str | None
     atr20_pct: float | None
+    board: str
+    industry: str
+    rank_before_board: int | None
+    rank: int | None
+    tied_for_seat: bool | None
+    local_score: float | None
+    ranking_score: float | None
+    target_probability: float | None
+    filter_reasons: tuple[str, ...]
+    skip_reason: str | None
+    action_reason: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ReplayStageCase:
+    """One known missed hit or selected loss, valued on the target's comparable closes."""
+
+    signal: ReplaySignal
+    close_return_pct: float
+    hit: bool
+    entry_tradable: bool | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,6 +131,7 @@ class ReplayStageMetrics:
     unknown_targets: int
     losses_at_least_five_percent: int
     unknown_close_returns: int
+    cases: tuple[ReplayStageCase, ...]
 
 
 @dataclass(frozen=True)
@@ -401,5 +423,6 @@ __all__ = [
     "CompanyReplaySelection",
     "EvaluateCompanyReplay",
     "ReplaySignal",
+    "ReplayStageCase",
     "ReplayStageMetrics",
 ]

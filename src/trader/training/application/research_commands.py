@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
     from trader.training.application.daily_study import DailyStudyReport
     from trader.training.application.capability_completion import CapabilityExecution
-    from trader.training.application.company_replay import CompanyCaptureReport, CompanyReplayReport
+    from trader.training.application.company_replay import CompanyCaptureReport, CompanyReplayReport, SettlementAudit
     from trader.training.application.cross_strategy_conclusion import CrossStrategyConclusion
     from trader.training.application.research_baseline import ResearchBaseline
     from trader.training.application.selection_execution import SelectionResearchExecution
@@ -28,6 +28,7 @@ if TYPE_CHECKING:
         CapabilityExecution
         | CompanyCaptureReport
         | CompanyReplayReport
+        | SettlementAudit
         | CrossStrategyConclusion
         | HistoricalIndustryDatasetReport
         | PointInTimeDataQualificationReport
@@ -179,14 +180,34 @@ class CompanyReplayCommand:
     audit_population: tuple[ScoringProfileId, Strategy] | None = None
     fallback_adoption_sha256: str | None = None
     prepare_outcomes: str | None = None
+    settlement_dates: tuple[date, ...] = ()
+    prepare_plan: tuple[ScoringProfileId, Strategy] | None = None
+    signals: tuple[tuple[date, str], ...] = ()
+    evaluate_outcomes: tuple[str, str] | None = None
 
     def __post_init__(self) -> None:
+        if sum((
+            bool(self.audit_dates), bool(self.settlement_dates), self.prepare_plan is not None,
+            self.prepare_outcomes is not None, self.evaluate_outcomes is not None,
+        )) > 1:
+            raise ValueError("company replay modes cannot be combined")
+        if (self.prepare_plan is not None) != bool(self.signals) or (
+            self.prepare_plan is not None and (
+                self.prepare_plan[0] not in SCORING_PROFILE_IDS or self.prepare_plan[1] not in (Strategy.TOMORROW, Strategy.D25)
+            )
+        ):
+            raise ValueError("plan preparation requires a scored strategy and dated adoption receipts")
+        if any(not re.fullmatch(r"[0-9a-f]{64}", pin) for _, pin in self.signals):
+            raise ValueError("invalid candidate adoption digest")
+        if self.evaluate_outcomes is not None and not _valid_pins(*self.evaluate_outcomes):
+            raise ValueError("evaluation requires a blind digest and a settlement digest")
         if self.prepare_outcomes is not None and (
             self.audit_dates or not re.fullmatch(r"[0-9a-f]{64}", self.prepare_outcomes)
         ):
             raise ValueError("settlement preparation requires a blind digest and cannot audit dates")
-        if len(self.audit_dates) > 366 or tuple(sorted(set(self.audit_dates))) != self.audit_dates:
-            raise ValueError("company replay audit requires up to 366 strictly ascending dates")
+        for dates in (self.audit_dates, self.settlement_dates, tuple(day for day, _ in self.signals)):
+            if len(dates) > 366 or tuple(sorted(set(dates))) != dates:
+                raise ValueError("company replay requires up to 366 strictly ascending dates")
         if self.fallback_adoption_sha256 is not None and (
             len(self.audit_dates) != 1 or not re.fullmatch(r"[0-9a-f]{64}", self.fallback_adoption_sha256)
         ):

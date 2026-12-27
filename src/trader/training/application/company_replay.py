@@ -7,9 +7,10 @@ from datetime import date, datetime
 from typing import Literal, Protocol
 
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget, PredictionTargets
-from trader.recommendation.domain.publication.models import Strategy
+from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.training.application.freeze_selection_audit import FrozenSelectionReview, QuoteTiming
+from trader.training.application.research_commands import CompanyReplayCommand
 from trader.training.domain.evaluation.company_replay import (
     CompanyReplayDay,
     CompanyReplayMetrics,
@@ -18,6 +19,42 @@ from trader.training.domain.evaluation.company_replay import (
 )
 
 CompanyReplayEvidenceKind = Literal["fixture", "point_in_time"]
+
+
+@dataclass(frozen=True, slots=True)
+class SettlementSeat:
+    profile: ScoringProfileId
+    strategy: Strategy
+    trade_date: date
+    code: str
+    prediction_dates: tuple[date, ...]
+    maturity_date: date | None
+    calendar_dates: tuple[date, ...]
+    frozen_price: float | None
+    raw_close: float | None
+    reason: str
+    rank: int
+    board: str
+    industry: str
+    local_score: float
+    target_probability: float | None
+    action: RecommendationAction
+    risk_codes: tuple[str, ...]
+    hit: bool | None
+    close_return_pct: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class SettlementAudit:
+    source_identity: str
+    data_cutoff: date
+    checked_freezes: int
+    rejected: tuple[tuple[ScoringProfileId, Strategy, date, str], ...]
+    seats: tuple[SettlementSeat, ...]
+
+    @property
+    def complete(self) -> bool:
+        return not self.rejected and all(item.reason == "settled" for item in self.seats)
 
 
 class CompanyCaptureError(ValueError):
@@ -34,6 +71,9 @@ class CompanyCaptureReport:
     publication: str
     candidate_adoption_sha256: str
     population_count: int
+    calendar_through: date
+    tomorrow_dates: tuple[date, ...]
+    d25_dates: tuple[date, ...]
 
 
 @dataclass(frozen=True)
@@ -89,11 +129,34 @@ class CompanyReplayInputAudit:
     benchmark_sha256: str | None = None
     replay_quotes: ReplayQuoteAudit | None = None
     fallback_check: FallbackVerification | None = None
+    prediction_dates: tuple[date, ...] | None = None
+
+    @property
+    def strict_close_gaps(self) -> tuple[str, ...]:
+        """Known barriers before attempting independent reproduction of the original decision."""
+        gaps = set(self.failure_reasons).union(self.model_evidence_gaps)
+        gaps.discard("research_d25_raw_rank_unavailable")
+        if self.commit_kind == "close_fallback":
+            gaps.add("fallback_record_not_strict")
+        if self.prediction_dates == ():
+            gaps.add("frozen_prediction_dates_missing")
+        if self.replay_issue:
+            gaps.add(self.replay_issue)
+        if self.replay_quotes is not None:
+            for clock in (self.replay_quotes.market, self.replay_quotes.directed):
+                if clock.receipt_unknown:
+                    gaps.add("supplier_receipt_unknown")
+                if clock.source_after_close or clock.received_after_close:
+                    gaps.add("supplier_batch_after_close")
+                if clock.received_before_source or clock.received_after_input:
+                    gaps.add("supplier_receipt_inconsistent")
+        return tuple(sorted(gaps))
 
     @property
     def blocks_reconstruction(self) -> bool:
         """Only a full replay using the original D25 tree can resolve the missing raw rank."""
-        return bool(self.model_evidence_gaps or set(self.failure_reasons) - {"research_d25_raw_rank_unavailable"})
+        # Report missing attachments with their dates in the evidence reader.
+        return any(reason != self.replay_issue for reason in self.strict_close_gaps)
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,9 +206,19 @@ class RealReplayEvidence:
     days: tuple[CompanyReplayDay, ...] | None = None
     replays_sha256: str | None = None
     outcomes_sha256: str | None = None
+    plan_sha256: str | None = None
+    qualification_sha256: str | None = None
 
 
 class CompanyReplayEvidencePort(Protocol):
+    def inspect_settlements(
+        self, dates: tuple[date, ...], targets: PredictionTargets, *, evaluation_at: datetime,
+    ) -> SettlementAudit: ...
+
+    def prepare_plan(
+        self, audits: tuple[CompanyReplayInputAudit, ...], target: PredictionTarget, pins: tuple[str, ...],
+    ) -> RealReplayEvidence: ...
+
     def inspect_input(
         self, trade_date: date, profile: ScoringProfileId, target: PredictionTarget,
         *, include_rows: bool = False,
@@ -159,7 +232,7 @@ class CompanyReplayEvidencePort(Protocol):
 
     def read_point_in_time(
         self, readiness: CompanyReplayReadiness, audits: tuple[CompanyReplayInputAudit, ...], *, evaluation_at: datetime,
-        prepare_outcomes: str | None = None,
+        prepare_outcomes: str | None = None, evaluate_outcomes: tuple[str, str] | None = None,
     ) -> RealReplayEvidence: ...
 
     def read_mature_days(
@@ -184,6 +257,8 @@ class CompanyReplayReport:
     blind_days: tuple[BlindReplayDay, ...] = ()
     replays_sha256: str | None = None
     outcomes_sha256: str | None = None
+    plan_sha256: str | None = None
+    qualification_sha256: str | None = None
 
 
 def _input_gaps(audits: tuple[CompanyReplayInputAudit, ...], reasons: tuple[str, ...] = ()) -> tuple[str, ...]:
@@ -191,11 +266,45 @@ def _input_gaps(audits: tuple[CompanyReplayInputAudit, ...], reasons: tuple[str,
     gaps = set(reasons)
     for audit in audits:
         gaps.update(audit.failure_reasons)
-        gaps.update(audit.model_evidence_gaps)
-        if audit.replay_issue:
-            gaps.add(audit.replay_issue)
+        gaps.update(audit.strict_close_gaps)
     gaps.add("independent_point_in_time_replay_proof_unavailable")
     return tuple(sorted(gaps))
+
+
+def ExecuteReplayCommand(
+    evidence: CompanyReplayEvidencePort, targets: PredictionTargets, command: CompanyReplayCommand, *, evaluation_at: datetime,
+) -> CompanyReplayReport | SettlementAudit:
+    if command.settlement_dates:
+        return evidence.inspect_settlements(command.settlement_dates, targets, evaluation_at=evaluation_at)
+    if command.prepare_plan is None:
+        return ExecuteCompanyReplay(
+            evidence, targets, evaluation_at=evaluation_at, audit_dates=command.audit_dates,
+            audit_population=command.audit_population, fallback_adoption_sha256=command.fallback_adoption_sha256,
+            prepare_outcomes=command.prepare_outcomes, evaluate_outcomes=command.evaluate_outcomes,
+        )
+    profile, strategy = command.prepare_plan
+    target = targets.for_profile(profile, strategy)
+    audits = tuple(evidence.inspect_input(day, profile, target) for day, _ in command.signals)
+    barriers: list[str] = []
+    for audit in audits:
+        gaps = set(audit.strict_close_gaps)
+        if audit.committed_at is not None and audit.committed_at > evaluation_at:
+            gaps.add("freeze_not_yet_committed")
+        if not gaps and (
+            audit.commit_kind != "scheduled" or audit.committed_at is None or not audit.prediction_dates
+            or not audit.replay_quotes or not audit.replay_digest
+        ):
+            gaps.add("scheduled_replay_inputs_missing")
+        barriers.extend(f"{audit.trade_date.isoformat()}:{reason}" for reason in sorted(gaps))
+    result = RealReplayEvidence((), tuple(barriers)) if barriers else evidence.prepare_plan(
+        audits, target, tuple(pin for _, pin in command.signals),
+    )
+    return CompanyReplayReport(
+        "historical_data_insufficient" if result.failure_reasons else "point_in_time_blind_completed",
+        "point_in_time", profile, strategy, target.threshold_bps, result.failure_reasons, input_audits=audits,
+        blind_days=result.blind_days, replays_sha256=result.replays_sha256,
+        qualification_sha256=result.qualification_sha256, plan_sha256=result.plan_sha256,
+    )
 
 
 def ExecuteCompanyReplay(
@@ -204,8 +313,9 @@ def ExecuteCompanyReplay(
     audit_population: tuple[ScoringProfileId, Strategy] | None = None,
     fallback_adoption_sha256: str | None = None,
     prepare_outcomes: str | None = None,
+    evaluate_outcomes: tuple[str, str] | None = None,
 ) -> CompanyReplayReport:
-    if prepare_outcomes is not None and audit_dates:
+    if (prepare_outcomes is not None or evaluate_outcomes is not None) and audit_dates:
         raise ValueError("settlement preparation cannot audit dates")
     if audit_population is not None and len(audit_dates) != 1:
         raise ValueError("population details require one explicit signal date")
@@ -240,7 +350,7 @@ def ExecuteCompanyReplay(
             "historical_data_insufficient", "point_in_time", None, None, None, _input_gaps(audits), input_audits=audits,
         )
     readiness = evidence.inspect()
-    if prepare_outcomes is not None and readiness.evidence_kind == "fixture":
+    if (prepare_outcomes is not None or evaluate_outcomes is not None) and readiness.evidence_kind == "fixture":
         raise ValueError("settlement preparation requires point-in-time evidence")
     profile, target = readiness.profile, readiness.target
     strategy = target.strategy if target is not None else None
@@ -259,7 +369,10 @@ def ExecuteCompanyReplay(
                 "historical_data_insufficient", readiness.evidence_kind, profile, strategy, target_bps,
                 _input_gaps(audits, readiness.failure_reasons), input_audits=audits,
             )
-        real = evidence.read_point_in_time(readiness, audits, evaluation_at=evaluation_at, prepare_outcomes=prepare_outcomes)
+        real = evidence.read_point_in_time(
+            readiness, audits, evaluation_at=evaluation_at,
+            prepare_outcomes=prepare_outcomes, evaluate_outcomes=evaluate_outcomes,
+        )
         days = real.days
         if real.failure_reasons or days is None:
             return CompanyReplayReport(
@@ -309,6 +422,7 @@ def ExecuteCompanyReplay(
         input_audits=audits,
         blind_days=real.blind_days if real else (),
         replays_sha256=real.replays_sha256 if real else None,
+        outcomes_sha256=real.outcomes_sha256 if real else None,
     )
 
 
@@ -323,5 +437,8 @@ __all__ = [
     "CompanyReplayReadiness",
     "CompanyReplayReport",
     "ExecuteCompanyReplay",
+    "ExecuteReplayCommand",
     "FallbackVerification",
+    "SettlementAudit",
+    "SettlementSeat",
 ]

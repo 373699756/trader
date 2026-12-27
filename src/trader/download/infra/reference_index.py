@@ -13,7 +13,12 @@ from pathlib import Path
 from typing import Literal, cast
 from zoneinfo import ZoneInfo
 
-from trader.download.application.prepare_reference import ReferenceDatabaseIncompatibleError, ReferenceStEvidenceChangedError
+from trader.download.application.prepare_reference import (
+    ReferenceCalendarSourceError,
+    ReferenceDatabaseIncompatibleError,
+    ReferenceStEvidenceChangedError,
+)
+from trader.download.domain.exchange_calendar import PREDICTION_CALENDAR_SESSIONS, FutureSessionCount, PreservesCalendar
 from trader.download.domain.security_master import ListedSecurity, ListingBoard
 from trader.download.domain.company_evidence import EvidenceSyncProgress
 from trader.download.domain.history_reference import HistoryStEvidence
@@ -122,7 +127,7 @@ class SQLiteReferenceIndex:
                 previous = _read(connection, reference.identity)
                 if previous is None or replace(reference, checked_at=previous.checked_at) != previous:
                     raise ValueError("reference_publication_hash_conflict")
-                _activate_reference(connection, reference, completion_clock)
+                _activate_reference(connection, reference, calendar_hash, completion_clock)
                 return previous
             connection.run_many(
                 "INSERT OR IGNORE INTO security VALUES(?,?,?,?,?,?,?,?)",
@@ -182,7 +187,7 @@ class SQLiteReferenceIndex:
             )
             if _read(connection, reference.identity) != reference:
                 raise ValueError("reference_publication_hash_conflict")
-            _activate_reference(connection, reference, completion_clock)
+            _activate_reference(connection, reference, calendar_hash, completion_clock)
             return reference
 
     def read(self, publication_id: str | None = None) -> PreparedReference | None:
@@ -248,8 +253,10 @@ class SQLiteReferenceIndex:
             reference = self.read()
         except (OSError, ValueError):
             reference = None
-            failure = "reference_cache_invalid"
-        reused = reference is not None and reference.checked_at.date() == checked_on
+            failure = "calendar:reference_cache_invalid"
+        cached = reference.open_dates if reference is not None and reference.checked_at.date() == checked_on else ()
+        reused = FutureSessionCount(cached, checked_on) >= PREDICTION_CALENDAR_SESSIONS
+        sources = (source,) if source is not None else ()
         if progress is not None:
             progress(
                 EvidenceSyncProgress(
@@ -261,19 +268,37 @@ class SQLiteReferenceIndex:
                     int(reused),
                     failure,
                     status="reused" if reused else "running",
-                    sources=(source,) if source is not None else (),
+                    sources=sources,
                 )
             )
-        if reused and reference is not None:
-            return reference.open_dates
-        dates = fetch()
+        if reused:
+            return cached
+        retained = ""
+        try:
+            dates = fetch()
+        except (TimeoutError, ConnectionError, ReferenceCalendarSourceError) as exc:
+            if not cached:
+                raise
+            if isinstance(exc, ReferenceCalendarSourceError):
+                retained = "calendar:refresh_unavailable"
+            else:
+                retained = "calendar:timeout" if isinstance(exc, TimeoutError) else "calendar:connection_failed"
+            dates = cached
+        else:
+            if cached and not PreservesCalendar(dates, cached):
+                retained = "calendar:coverage_reduced" if not dates or dates[-1] < cached[-1] else "calendar:conflict"
+                dates = cached
         if progress is not None:
-            progress(EvidenceSyncProgress("calendar", 1, 0, 0, 0, 0, status="complete", sources=(source,) if source is not None else ()))
+            progress(EvidenceSyncProgress(
+                "calendar", 1, 0, 0, 0, int(bool(retained)), retained,
+                status="reused" if retained else "complete", sources=sources,
+            ))
         return dates
 
 
 def _activate_reference(
-    connection: SQLiteConnection, reference: PreparedReference, completion_clock: Callable[[], datetime] | None,
+    connection: SQLiteConnection, reference: PreparedReference, calendar_hash: bytes,
+    completion_clock: Callable[[], datetime] | None,
 ) -> None:
     # The content is verified and competing readers and writers have left. The
     # effective instant and pointer become visible together only if commit succeeds.
@@ -285,10 +310,20 @@ def _activate_reference(
         if completed_at.date() != reference.checked_at.date():
             completed_at = None
     current = connection.run(
-        "SELECT p.checked_at FROM reference_current c JOIN reference_publication p USING(publication_id) WHERE c.singleton=1"
+        "SELECT p.checked_at,p.calendar_id FROM reference_current c "
+        "JOIN reference_publication p USING(publication_id) WHERE c.singleton=1"
     ).fetchone()
-    if current is not None and DecodeTime(current[0]).date() > reference.checked_at.date():
-        raise ValueError("reference_observation_time_conflict")
+    if current is not None:
+        prior_day = DecodeTime(current[0]).date()
+        if prior_day > reference.checked_at.date():
+            raise ValueError("reference_observation_time_conflict")
+        # A parallel preparation might already have published the longer year-end calendar.
+        if prior_day == reference.checked_at.date() and current[1] != calendar_hash:
+            prior_days = _read_calendar(connection, current[1])
+            if reference.open_dates[-1] < prior_days[-1]:
+                raise ValueError("reference_calendar_regression")
+            if not PreservesCalendar(reference.open_dates, prior_days):
+                raise ValueError("reference_calendar_conflict")
     if completed_at is not None:
         captured = EncodeTime(completed_at)
         latest = connection.run(
@@ -410,29 +445,34 @@ def _read(connection: SQLiteConnection, publication_id: str | None) -> PreparedR
     ):
         raise ValueError("reference_st_publication_stale")
     evidence = tuple(replace(item, checked_on=checked_at.date()) for item in source_evidence)
-    dates = tuple(
-        DecodeDate(item[0])
-        for item in connection.run(
-            "SELECT trade_date FROM trading_calendar WHERE calendar_id=? ORDER BY trade_date",
-            (row[2],),
-        )
-    )
-    calendar = connection.run(
-        "SELECT content_hash,first_trade_date,last_trade_date,session_count FROM calendar_version WHERE calendar_id=?",
-        (row[2],),
-    ).fetchone()
-    if (
-        not dates
-        or calendar is None
-        or calendar[0] != row[2]
-        or EncodeHash(CanonicalDigest(dates)) != row[2]
-        or (EncodeDate(dates[0]), EncodeDate(dates[-1]), len(dates)) != tuple(calendar)[1:]
-    ):
-        raise ValueError("reference_calendar_invalid")
+    dates = _read_calendar(connection, row[2])
     reference = PreparedReference(securities, evidence, checked_at, dates, row[3])
     if reference.identity != publication_id or reference.identity != DecodeHash(row[0]):
         raise ValueError("reference_publication_hash_conflict")
     return reference
+
+
+def _read_calendar(connection: SQLiteConnection, calendar_id: bytes) -> tuple[date, ...]:
+    dates = tuple(
+        DecodeDate(item[0])
+        for item in connection.run(
+            "SELECT trade_date FROM trading_calendar WHERE calendar_id=? ORDER BY trade_date",
+            (calendar_id,),
+        )
+    )
+    calendar = connection.run(
+        "SELECT content_hash,first_trade_date,last_trade_date,session_count FROM calendar_version WHERE calendar_id=?",
+        (calendar_id,),
+    ).fetchone()
+    if (
+        not dates
+        or calendar is None
+        or calendar[0] != calendar_id
+        or EncodeHash(CanonicalDigest(dates)) != calendar_id
+        or (EncodeDate(dates[0]), EncodeDate(dates[-1]), len(dates)) != tuple(calendar)[1:]
+    ):
+        raise ValueError("reference_calendar_invalid")
+    return dates
 
 
 __all__ = ["SQLiteReferenceIndex"]

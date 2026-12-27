@@ -143,6 +143,22 @@ def AddResearchEvidenceParsers(subparsers: argparse._SubParsersAction) -> None:
                 help="Reproduce actual close_fallback decisions for one audit date without opening returns.",
             )
             parser.add_argument(
+                "--audit-settlements", type=date.fromisoformat, nargs="+",
+                help="Diagnose pending formal seats in an isolated history copy. Opens stored mature outcomes.",
+            )
+            parser.add_argument(
+                "--prepare-plan", nargs=2, metavar=("PROFILE", "STRATEGY"),
+                help="Verify original signals and publish a new blind plan without opening outcomes.",
+            )
+            parser.add_argument(
+                "--signal", action="append", nargs=2, metavar=("DATE", "CANDIDATE_ADOPTION_SHA256"),
+                help="Repeat in ascending order with --prepare-plan. Supply the independent capture receipt for each date.",
+            )
+            parser.add_argument(
+                "--evaluate-outcomes", nargs=2, metavar=("REPLAYS_SHA256", "OUTCOMES_SHA256"),
+                help="Reproduce a blind plan and verify the corresponding settlement without editing the plan.",
+            )
+            parser.add_argument(
                 "--prepare-outcomes", metavar="REPLAYS_SHA256",
                 help="Recheck the blind digest and write new outcomes.jsonl from isolated published history after maturity.",
             )
@@ -227,7 +243,10 @@ def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_r
     if args.command == "research-company-replay":
         scope = args.audit_population
         if args.capture_candidate is not None:
-            if args.audit_dates or scope is not None or args.verify_fallback is not None or args.prepare_outcomes is not None:
+            if (
+                args.audit_dates or scope is not None or args.verify_fallback is not None or args.prepare_outcomes is not None
+                or args.audit_settlements or args.prepare_plan or args.signal or args.evaluate_outcomes
+            ):
                 raise ValueError("candidate capture cannot audit historical dates")
             destination = ExternalPath(args.evidence_dir, project_root=project_root, option="--output-dir")
             candidate = ExternalPath(args.capture_candidate, project_root=project_root, option="--capture-candidate")
@@ -237,13 +256,19 @@ def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_r
             ):
                 raise ValueError("capture needs an independent candidate publication")
             return CompanyCaptureCommand(data_root.resolve(), candidate, destination)
-        directory_option = "--output-dir" if args.prepare_outcomes is not None else "--evidence-dir"
+        plan = args.prepare_plan
+        isolated = plan is not None or args.prepare_outcomes is not None or args.audit_settlements or args.evaluate_outcomes
+        directory_option = "--artifact-dir" if isolated else "--evidence-dir"
         return CompanyReplayCommand(
             ExternalPath(args.evidence_dir, project_root=project_root, option=directory_option),
             tuple(args.audit_dates or ()),
             (ParseScoringProfile(scope[0]), Strategy(scope[1])) if scope is not None else None,
             fallback_adoption_sha256=args.verify_fallback,
             prepare_outcomes=args.prepare_outcomes,
+            settlement_dates=tuple(args.audit_settlements or ()),
+            prepare_plan=(ParseScoringProfile(plan[0]), Strategy(plan[1])) if plan else None,
+            signals=tuple((date.fromisoformat(day), pin) for day, pin in args.signal or ()),
+            evaluate_outcomes=(args.evaluate_outcomes[0], args.evaluate_outcomes[1]) if args.evaluate_outcomes else None,
         )
     if args.command in {"research-h1-capability", "research-data-qualification"}:
         from trader.training.domain.evaluation.h1_point_in_time import H1_SOURCE_CUTOFF
@@ -319,13 +344,18 @@ def RunResearchEvidence(
         _validate_output_separation(command, output)
         runtime = (data_root.resolve(), config_dir.resolve(), strategy_config_path.resolve())
         artifacts = command.output_dir if isinstance(command, (CapabilityCommand, CompanyCaptureCommand, HoldoutCommand)) else None
-        if isinstance(command, CompanyReplayCommand) and command.prepare_outcomes is not None:
+        if isinstance(command, CompanyReplayCommand) and (
+            command.prepare_outcomes is not None or command.prepare_plan is not None
+            or command.settlement_dates or command.evaluate_outcomes is not None
+        ):
             artifacts = command.evidence_dir
         for destination in (output, artifacts):
             if destination is not None and any(_overlap(root, destination) for root in runtime):
                 raise ValueError("research output overlaps runtime files")
         with ExitStack() as resources:
             require_new = isinstance(command, (IndustryAuditCommand, QualificationCommand, CapabilityCommand, CompanyCaptureCommand, HoldoutCommand))
+            if isinstance(command, CompanyReplayCommand) and artifacts is not None:
+                require_new = True
             if output is not None:
                 from trader.training.infra.research.selection_reports import ReserveResearchSummary
 

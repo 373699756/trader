@@ -24,11 +24,19 @@ _DAYS = tuple(date(2026, 12, day) for day in range(21, 26))
 _EVALUATED = datetime(2026, 12, 25, 16, tzinfo=ZoneInfo("Asia/Shanghai"))
 _BENCHMARK = ("600001", "600002", "600003")
 _CLOSE = _EVALUATED.replace(day=18, hour=15)
+_FIXED = ReplaySignal(
+    "600001", 20.0, _CLOSE, "fixed", "executable", 2.0,
+    board="main", industry="A", rank_before_board=1, rank=1, tied_for_seat=None, local_score=90.0,
+    ranking_score=70.0, target_probability=0.7, filter_reasons=(), skip_reason=None, action_reason="ready",
+)
 _SIGNALS = (
-    ReplaySignal("600001", 20.0, _CLOSE, "fixed", "executable", 2.0),
-    ReplaySignal("600002", 20.0, _CLOSE, "below_top_six", None, 2.0),
-    ReplaySignal("600003", 20.0, _CLOSE, "board_cap", None, 2.0),
-    ReplaySignal("600004", 20.0, _CLOSE, "rejected", None, None),
+    _FIXED,
+    replace(_FIXED, code="600002", stage="below_top_six", detail=None, rank_before_board=7, rank=None, action_reason=None),
+    replace(_FIXED, code="600003", stage="board_cap", detail=None, rank_before_board=5, rank=None, action_reason=None),
+    replace(
+        _FIXED, code="600004", stage="rejected", detail=None, atr20_pct=None, rank_before_board=None, rank=None,
+        local_score=None, ranking_score=None, target_probability=None, filter_reasons=("risk",), action_reason=None,
+    ),
 )
 _ARMS = tuple(CompanyReplaySelection(arm, ("600001",), ("600001",)) for arm in COMPANY_REPLAY_ARMS)
 _TOMORROW = PredictionTarget(Strategy.TOMORROW, 500)
@@ -94,6 +102,48 @@ def test_blinded_raw_entry_converts_to_qfq_but_does_not_redefine_the_close_targe
         changed[index] = replace(changed[index], price=19.99)
         with pytest.raises(ValueError, match="signal raw close"):
             _settle(raw, signals=tuple(changed))
+
+
+def test_cases_keep_only_verified_missed_hits_and_selected_close_losses() -> None:
+    paths = [_path("600001", (9.5,)), _path("600002", (10.5,)), _path("600003", (11.0,), blocked=True)]
+    day = _settle(_raw(_TOMORROW, paths))
+    stages = {stage.stage: stage for stage in day.baseline_stages}
+    assert not stages["rejected"].cases
+    selected, = stages["fixed"].cases
+    assert selected.signal == _FIXED and selected.close_return_pct == -5 and selected.hit is False
+    assert stages["below_top_six"].cases[0].close_return_pct == 5
+    capped, = stages["board_cap"].cases
+    assert capped.signal == _SIGNALS[2] and capped.hit and capped.entry_tradable is False
+    assert all(
+        len(stage.cases) == (stage.losses_at_least_five_percent if stage.stage == "fixed" else stage.hits)
+        for stage in day.baseline_stages
+    )
+    for close in (9.5001, 9.4999):
+        paths[0] = _path("600001", (close,))
+        result = _settle(_raw(_TOMORROW, paths))
+        fixed = next(stage for stage in result.baseline_stages if stage.stage == "fixed")
+        assert len(fixed.cases) == int(close < 9.5)
+    with pytest.raises(ValueError, match="fixed stages"):
+        _settle(_raw(_TOMORROW, paths), signals=(replace(_FIXED, stage="execution_gate"), *_SIGNALS[1:]))
+
+
+def test_case_percentages_use_d25_four_closes_and_exclude_conflicting_tomorrow_labels() -> None:
+    paths = [
+        _path("600001", (12, 9.8, 9.6, 9.4, 9.2)), _path("600002", (8, 10, 10.2, 10, 10.2)),
+        _path("600003", (12, 10, 10, 10, 10)),
+    ]
+    day = _settle(_raw(_D25, paths), _D25)
+    assert {
+        case.signal.code: case.close_return_pct for stage in day.baseline_stages for case in stage.cases
+    } == {"600001": -5, "600002": 1}
+    paths = _paths()
+    sessions = paths[2]["sessions"]
+    assert isinstance(sessions, list)
+    sessions[0]["raw_close"] = 20
+    day = _settle(_raw(_TOMORROW, paths))
+    assert not any(stage.cases for stage in day.baseline_stages)
+    capped = next(stage for stage in day.baseline_stages if stage.stage == "board_cap")
+    assert capped.unknown_targets == capped.unknown_close_returns == 1
 
 
 def test_original_stages_keep_unknown_rejections_and_exact_negative_boundary() -> None:

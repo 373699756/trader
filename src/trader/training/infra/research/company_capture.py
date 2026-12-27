@@ -22,6 +22,8 @@ from trader.infra.serialization.sealing import PublishImmutable
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.infra.sqlite_publication import VerifySQLiteFile
+from trader.recommendation.domain.publication.model_use import PredictionDates
+from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS
 from trader.recommendation.infra.market_data.published_company_research import PublishedCompanyResearch
 from trader.recommendation.infra.scoring.company_replay_publications import VerifyCapturedCompanyPair
@@ -198,6 +200,8 @@ def _adopt(
     return CompanyCaptureReport(
         at.date(), adoption.observed_at, adoption.adopted_at, adoption.publication,
         hashlib.sha256(payload).hexdigest(), status.entries,
+        reference.open_dates[-1], PredictionDates(Strategy.TOMORROW, at.date(), reference.open_dates),
+        PredictionDates(Strategy.D25, at.date(), reference.open_dates),
     )
 
 

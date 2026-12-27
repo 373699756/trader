@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import Decimal
+from fractions import Fraction
 from zoneinfo import ZoneInfo
 
 from trader.infra.serialization.fields import AsSequence, IsFiniteNumber
@@ -17,7 +18,7 @@ from trader.recommendation.domain.outcomes.prediction_target import ComparableCl
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.models import Strategy
 from trader.training.domain.evaluation.company_replay import (
-    CompanyReplayDay, CompanyReplayOutcome, CompanyReplaySelection, ReplaySignal, ReplayStageMetrics,
+    CompanyReplayDay, CompanyReplayOutcome, CompanyReplaySelection, ReplaySignal, ReplayStageCase, ReplayStageMetrics,
 )
 from trader.training.domain.evaluation.research_registration import IsSevereLoss
 
@@ -51,7 +52,11 @@ class _Evidence:
     sessions: tuple[_Session, ...]
     returns: tuple[float, ...] | None
     hit: bool | None
-    down_five: bool | None
+    close_return_pct: Fraction | None
+
+    @property
+    def down_five(self) -> bool | None:
+        return None if self.close_return_pct is None else self.close_return_pct <= -5
 
 
 def _conflict(left: Decimal | bool | None, right: Decimal | bool | None) -> bool:
@@ -160,6 +165,8 @@ def RealCompanyReplayDay(
         for code, signal in anchors.items()
     ):
         raise ValueError("company replay entry quotes are invalid")
+    if not selections or {row.code for row in signals if row.stage == "fixed"} != set(selections[0].fixed):
+        raise ValueError("company replay fixed stages differ from baseline seats")
     ledger.start_day(trade_date)
     observations: dict[str, _Evidence] = {}
     for item in _rows(raw, "outcomes", len(universe)):
@@ -187,9 +194,18 @@ def _stages(
     trade_date: date, signals: tuple[ReplaySignal, ...], observations: Mapping[str, _Evidence],
 ) -> tuple[ReplayStageMetrics, ...]:
     groups: defaultdict[tuple[str, str | None], list[_Evidence | None]] = defaultdict(list)
+    cases: defaultdict[tuple[str, str | None], list[ReplayStageCase]] = defaultdict(list)
     for signal in signals:
         # A hard rejection outside both the benchmark and the four seat lists has no outcome evidence.
-        groups[signal.stage, signal.detail].append(observations.get(signal.code))
+        record = observations.get(signal.code)
+        groups[signal.stage, signal.detail].append(record)
+        if record is None or record.hit is None or record.close_return_pct is None:
+            continue
+        qualifies = record.down_five if signal.stage == "fixed" else record.hit
+        if qualifies:
+            cases[signal.stage, signal.detail].append(ReplayStageCase(
+                signal, float(record.close_return_pct), record.hit, record.entry.tradable,
+            ))
     return tuple(
         ReplayStageMetrics(
             trade_date, stage, detail, len(rows),
@@ -197,6 +213,7 @@ def _stages(
             sum(row is None or row.hit is None for row in rows),
             sum(row is not None and row.down_five is True for row in rows),
             sum(row is None or row.down_five is None for row in rows),
+            tuple(cases[stage, detail]),
         )
         for (stage, detail), rows in sorted(groups.items(), key=lambda pair: (pair[0][0], pair[0][1] or ""))
     )
@@ -335,7 +352,7 @@ def _evaluate(
     ):
         return _Evidence(entry, sessions, returns, None, None)
     hit = None if outcome is TargetOutcome.PENDING else outcome is TargetOutcome.HIT
-    return _Evidence(entry, sessions, returns, hit, None if change is None else change * 100 <= -5)
+    return _Evidence(entry, sessions, returns, hit, None if change is None else change * 100)
 
 
 def _severe_loss(record: _Evidence, strategy: Strategy) -> bool | None:

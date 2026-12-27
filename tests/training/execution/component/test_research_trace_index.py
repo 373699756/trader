@@ -66,7 +66,7 @@ from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.infra.research.baseline_freezes import CheckedBaselineFreeze
 from trader.training.infra.research.company_replay_evidence import CompanyReplayEvidenceReader
-from trader.training.infra.research.company_replay_freezes import _formal_evidence
+from trader.training.infra.research.company_replay_freezes import ReadReplayBaseline, _formal_evidence
 from trader.training.infra.research.research_trace_index import ResearchTraceIndex
 
 
@@ -571,6 +571,40 @@ def test_committed_research_audit_rejects_freezes_outside_passed_population() ->
 
     with pytest.raises(ValueError, match="hard-filter passed population"):
         replace(audit, passed_candidates=())
+
+
+@pytest.mark.parametrize("database", ("recommendation/v1/freeze.sqlite3", "research/v1/traces/2026-08-17.sqlite3"))
+@pytest.mark.parametrize("link", ("parent", "database", "wal"))
+def test_replay_rejects_indirect_signal_files_before_opening_either_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, database: str, link: str,
+) -> None:
+    root = tmp_path / "copy"
+    day = date(2026, 8, 17)
+    target = PredictionTarget(Strategy.TOMORROW, 500)
+    policy = SQLitePolicyFixture()
+    reader = CompanyReplayEvidenceReader(root, sqlite_policy=policy, cancel_requested=lambda: False)
+    audit = reader.inspect_input(day, "v1", target)
+    assert audit.failure_reasons == ("freeze_missing",) and not root.exists()
+    path = root / database
+    other = tmp_path / "other"
+    if link == "parent":
+        path = path.parent
+        other.mkdir()
+    else:
+        if link == "wal":
+            path = Path(f"{path}-wal")
+        other.touch()
+    path.parent.mkdir(parents=True)
+    path.symlink_to(other, target_is_directory=link == "parent")
+
+    def forbidden(*args: object, **kwargs: object) -> None:
+        pytest.fail("replay opened a freeze before checking both database paths")
+
+    monkeypatch.setattr(SQLiteFreezeRecords, "load_history", forbidden)
+    with pytest.raises(ValueError, match="replay_history_unsafe_file"):
+        reader.inspect_input(day, "v1", target)
+    with pytest.raises(ValueError, match="replay_history_unsafe_file"):
+        ReadReplayBaseline(root, target, audit, sqlite_policy=policy)
 
 
 @pytest.mark.parametrize(

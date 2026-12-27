@@ -1141,7 +1141,7 @@ class CompanyEvidenceProgress:
         statuses = {"running": "进行中", "complete": "完成", "reused": "本地复用", "deferred": "待续传"}
         status = "complete" if progress.component == "st_eligibility" and progress.pending == 0 else progress.status
         status_text = "开始" if starting else statuses[status]
-        failure = progress.failure if progress.component in {"complete", "st_eligibility"} or status == "deferred" else ""
+        failure = progress.failure
         details = _counts(progress, _UNITS[progress.component]) + f" | 结果 {status_text}" + (f" | 原因 {_failure_text(failure)}" if failure else "")
         return ProgressMessage(
             tuple(ProgressField(part, ProgressLevel.WARNING if failure else ProgressLevel.NORMAL)
@@ -1413,6 +1413,8 @@ def _counts(progress: EvidenceSyncProgress, unit: str) -> str:
         return (
             f"已发布 {progress.completed} 股（含待核实） | {partitions} | {documents} | {unextractable}"
         )
+    if progress.component == "calendar" and progress.status == "reused" and progress.failure:
+        return "已尝试刷新，保留同日已发布日历"
     if progress.status == "reused":
         return "无需请求，本地复用有效缓存（保留原来源）"
     if progress.pending is None:
@@ -1423,6 +1425,7 @@ def _counts(progress: EvidenceSyncProgress, unit: str) -> str:
 
 def _failure_text(failure: str) -> str:
     scopes = {
+        "calendar": "交易日历",
         "announcements": "公告目录",
         "risk_documents": "公告正文",
         "task": "整轮任务",
@@ -1431,6 +1434,11 @@ def _failure_text(failure: str) -> str:
         "unlock": "解禁",
     }
     reasons = {
+        "reference_cache_invalid": "参考缓存无效",
+        "refresh_unavailable": "刷新来源不可用",
+        "connection_failed": "连接失败",
+        "coverage_reduced": "刷新结果未覆盖原有日期",
+        "conflict": "刷新结果与同日发布记录冲突",
         "source_stopped": "来源暂缓（连续失败或限流）",
         "disclosure_document_no_text": "PDF未提取到文字",
         "disclosure_document_short_text": "PDF文字不足80字",

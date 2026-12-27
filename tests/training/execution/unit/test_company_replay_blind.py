@@ -131,28 +131,43 @@ def case(tmp_path: Path, application_feature_factory: _Factory, monkeypatch: pyt
                 row.code, quotes[row.code].price, quotes[row.code].source_time,
                 "fixed" if row.rank is not None else "rejected" if row.disposition is ScoredDisposition.REJECT else "below_top_six",
                 row.action.value if row.action else None, 2.0,
+                board=quotes[row.code].board.value,
+                industry=quotes[row.code].industry,
+                rank_before_board=None,
+                rank=row.rank,
+                tied_for_seat=None,
+                local_score=row.local_score,
+                ranking_score=row.ranking_score,
+                target_probability=None,
+                filter_reasons=row.filter_reasons,
+                skip_reason=row.selection_reason,
+                action_reason=row.action_reason,
             )
             for row in result.arms[0].decision.rows
         )
         eligible = tuple(sorted(
             row.code for row in result.arms[0].decision.rows if row.disposition is not ScoredDisposition.REJECT
         ))
-        proofs[day] = blind.BlindDecisions(result, eligible, signals, ())
+        start = _DATES.index(day) + 1
+        window = _CALENDAR[start:start + 5]
+        proofs[day] = blind.BlindDecisions(result, eligible, signals, (), window[1:], window)
         audits.append(CompanyReplayInputAudit(
             day, "v3", Strategy.D25, ("research_d25_raw_rank_unavailable",),
             model_hash=result.model_identity, replay_digest="b" * 64, record_hash="a" * 64, local_event_hash="c" * 64,
+            commit_kind="scheduled", committed_at=result.evaluated_at, prediction_dates=window[1:],
+            benchmark_sha256=CanonicalDigest(eligible),
         ))
 
     def reproduce(
         root: Path, target: PredictionTarget, admission: CompanyReplayInputAudit,
-        receipt: Mapping[str, object], horizons: tuple[date, ...], **kwargs: object,
+        receipt: Mapping[str, object], horizons: tuple[date, ...] | None, **kwargs: object,
     ) -> blind.BlindDecisions:
         assert root == tmp_path and target == PredictionTarget(Strategy.D25, 100)
         day = admission.trade_date
         reads.append(day.isoformat())
         assert receipt["trade_date"] == day.isoformat()
         index = _DATES.index(day)
-        assert horizons == _CALENDAR[index + 1:index + 6]
+        assert horizons is None or horizons == _CALENDAR[index + 1:index + 6]
         if day not in proofs:
             raise blind.ReplayProofUnavailable("replay_model_or_configuration_mismatch")
         return proofs[day]
@@ -186,6 +201,35 @@ def case(tmp_path: Path, application_feature_factory: _Factory, monkeypatch: pyt
         tmp_path, sqlite_policy=SQLitePolicyFixture(), cancel_requested=lambda: False,
     )
     return _Case(tmp_path, reader, tuple(audits), proofs, reads, qualification, outcomes)
+
+
+def test_plan_preparation_is_all_dates_or_none_and_preserves_an_interrupted_receipt(case: _Case) -> None:
+    plan = case.root / "plan.json"
+    receipt = case.root / "qualification.json"
+    receipt.rename(receipt.with_suffix(".fixture"))
+    (case.root / "outcomes.jsonl").rename(case.root / "settled.fixture")
+    target = PredictionTarget(Strategy.D25, 100)
+    pins = ("d" * 64, "d" * 64)
+    second = case.proofs.pop(_DATES[-1])
+    missing = case.reader.prepare_plan(case.audits, target, pins)
+    assert missing.failure_reasons == ("2026-07-30:replay_model_or_configuration_mismatch",)
+    assert not missing.replays_sha256 and not receipt.exists() and not plan.exists()
+    case.proofs[_DATES[-1]] = replace(second, calendar_window=(*second.calendar_window[:-1], date(2026, 8, 7)))
+    case.proofs[_DATES[0]] = replace(case.proofs[_DATES[0]], calendar_window=(*_CALENDAR[1:5], date(2026, 8, 6)))
+    conflict = case.reader.prepare_plan(case.audits, target, pins)
+    assert conflict.failure_reasons == ("replay_calendar_conflict",) and conflict.replays_sha256 is None
+    assert not receipt.exists() and not plan.exists()
+    case.proofs[_DATES[0]] = replace(case.proofs[_DATES[0]], calendar_window=_CALENDAR[1:6])
+    case.proofs[_DATES[-1]] = second
+    sealed = case.reader.prepare_plan(case.audits, target, pins)
+    assert sealed.replays_sha256 and json.loads(plan.read_bytes())["calendar_dates"] == [d.isoformat() for d in _CALENDAR]
+    plan.rename(plan.with_suffix(".fixture"))
+    saved = receipt.read_bytes()
+    with pytest.raises(ValueError, match="qualification already differs"):
+        case.reader.prepare_plan(case.audits, target, ("e" * 64, "d" * 64))
+    assert not plan.exists() and receipt.read_bytes() == saved
+    assert case.reader.prepare_plan(case.audits, target, pins) == sealed
+    assert "outcomes.jsonl" not in case.reads
 
 
 def test_seal_then_recompute_every_day_before_reading_the_common_settlement(case: _Case) -> None:
@@ -300,6 +344,7 @@ def test_changed_loser_or_incorrect_seal_prevents_outcome_access_even_with_ident
     first_signal, *remaining = proof.signals
     for altered in (
         replace(first_signal, stage="unscored"), replace(first_signal, price=12.01), replace(first_signal, atr20_pct=4.0),
+        replace(first_signal, rank_before_board=2), replace(first_signal, target_probability=0.0),
     ):
         case.proofs[_DATES[-1]] = replace(proof, signals=(altered, *remaining))
         assert case.read(first.replays_sha256).failure_reasons == ("blind_replay_digest_mismatch",)

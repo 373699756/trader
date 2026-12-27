@@ -7,8 +7,13 @@ from typing import Protocol
 
 from trader.download.application.progress_message import ProgressField, ProgressLevel, ProgressMessage, ProgressTask, ProgressState
 from trader.download.domain.security_master import ListedSecurity
+from trader.download.domain.exchange_calendar import PREDICTION_CALENDAR_SESSIONS, FutureSessionCount
 from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.prepared_reference import PreparedReference, SelectEligibleSecurities
+
+
+class ReferenceCalendarSourceError(ValueError):
+    """The source calendar cannot safely supply the requested observation."""
 
 
 class ReferenceDatabaseIncompatibleError(ValueError):
@@ -90,7 +95,18 @@ def PrepareReference(
         if calendar is None:
             _report(report, "交易日历", "检查有效缓存或请求来源", source=dependencies.sources.calendar, state="开始")
             calendar = dependencies.calendar()
-            _report(report, "交易日历", f"交易日 {len(calendar)} 日", source=dependencies.sources.calendar, state="完成")
+            if not calendar or not calendar[0] <= observed_at.date() <= calendar[-1]:
+                raise ValueError("reference_calendar_unavailable")
+            remaining = FutureSessionCount(calendar, observed_at.date())
+            short = remaining < PREDICTION_CALENDAR_SESSIONS
+            details = f"交易日 {len(calendar)} 日，覆盖至 {calendar[-1]}，观察日后 {remaining} 个交易日"
+            if short:
+                affected = "Tomorrow 和 D25" if not remaining else "D25"
+                details += f"，{affected} 的预测日期不足，保留已知日历继续同步"
+            _report(
+                report, "交易日历", details, ProgressLevel.WARNING if short else ProgressLevel.NORMAL,
+                source=dependencies.sources.calendar, state="完成",
+            )
         if dependencies.cancelled():
             raise RuntimeError("reference_preparation_cancelled")
         industries = _prepare_industries(observed_at, eligible, calendar, dependencies, report)
@@ -178,6 +194,7 @@ def _report(
 __all__ = [
     "IndustryDatabaseIncompatibleError",
     "IndustryPublicationExpiredError",
+    "ReferenceCalendarSourceError",
     "IndustryVersionPort", "PrepareReference", "ReferenceDatabaseIncompatibleError", "ReferencePreparationDependencies",
     "ReferencePreparationSources", "ReferenceStEvidenceChangedError",
 ]

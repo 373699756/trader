@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
 from hashlib import sha256
 from pathlib import Path
 import sqlite3
@@ -23,6 +23,7 @@ from trader.training.application.research_audit import (
     HasCompleteResearchEvidence, HistoricalResearchAudit, MatchesResearchAuditParent, ResearchPopulationAudit,
 )
 from trader.training.infra.research.baseline_freezes import BaselineFreezeReader, CheckedBaselineFreeze
+from trader.training.infra.research.company_replay_history import ReplayDatabaseStamp
 from trader.training.infra.research.company_replay_quotes import (
     InspectReplayQuotes,
     ReadBoundReplayCapture,
@@ -30,11 +31,20 @@ from trader.training.infra.research.company_replay_quotes import (
 )
 
 
+def _checked_signal_paths(root: Path, profile: ScoringProfileId, day: date) -> DataPaths:
+    """Check both SQLite paths and their sidecars before opening either database."""
+    paths = DataPaths(root)
+    ReplayDatabaseStamp(paths.recommendation(profile) / "freeze.sqlite3")
+    ReplayDatabaseStamp(paths.research(profile) / "traces" / f"{day.isoformat()}.sqlite3")
+    return paths
+
+
 def InspectCompanyReplayFreeze(
     root: Path, profile: ScoringProfileId, target: PredictionTarget, cutoff: datetime, *, sqlite_policy: SQLiteIoPolicy,
     include_rows: bool = False, check: Callable[[], None] = lambda: None,
 ) -> CompanyReplayInputAudit:
     day, strategy = cutoff.date(), target.strategy
+    paths = _checked_signal_paths(root, profile, day)
     result = CompanyReplayInputAudit(day, profile, strategy, ())
     try:
         checked = BaselineFreezeReader(root, sqlite_policy=sqlite_policy).read_freeze(profile, strategy, target, day)
@@ -45,7 +55,7 @@ def InspectCompanyReplayFreeze(
     record = checked.record
     freeze = record.freeze
     result = _formal_evidence(result, checked, cutoff)
-    traces = SQLiteFreezeTraceIndex(DataPaths(root).research(profile), sqlite_policy=sqlite_policy)
+    traces = SQLiteFreezeTraceIndex(paths.research(profile), sqlite_policy=sqlite_policy)
     try:
         observation = traces.get(freeze.version.removesuffix(":formal"), trade_date=day)
         if observation is None:
@@ -102,7 +112,7 @@ def InspectCompanyReplayFreeze(
     else:
         try:
             capture = ReadBoundReplayCapture(
-                DataPaths(root).research(profile),
+                paths.research(profile),
                 source.replay_digest,
                 checked,
                 local,
@@ -155,6 +165,7 @@ def _formal_evidence(
         result, commit_kind=record.commit_kind, observed_at=freeze.observed_at, seats=len(checked.seats),
         committed_at=record.committed_at, freeze_hash=freeze.content_hash, record_hash=sha256(record.record_bytes).hexdigest(),
         model_hash=checked.model_identity, missing_probabilities=missing, model_evidence_gaps=tuple(gaps),
+        prediction_dates=use.prediction_dates if use else None,
         model_trained_at=use.quality.trained_at if use else None,
         model_generated_at=use.generated_at if use else None,
         model_source_cutoff=use.quality.source_cutoff if use else None,
@@ -207,10 +218,11 @@ def ReadReplayBaseline(
 ) -> tuple[CheckedBaselineFreeze, HistoricalResearchAudit]:
     """Pin the second read to the exact records that passed admission."""
     day, profile = admission.trade_date, admission.profile
+    paths = _checked_signal_paths(root, profile, day)
     checked = BaselineFreezeReader(root, sqlite_policy=sqlite_policy).read_freeze(profile, target.strategy, target, day)
     if isinstance(checked, str) or sha256(checked.record.record_bytes).hexdigest() != admission.record_hash:
         raise ValueError("replay_formal_record_changed")
-    traces = SQLiteFreezeTraceIndex(DataPaths(root).research(profile), sqlite_policy=sqlite_policy)
+    traces = SQLiteFreezeTraceIndex(paths.research(profile), sqlite_policy=sqlite_policy)
     observation = traces.get(checked.record.freeze.version.removesuffix(":formal"), trade_date=day)
     if observation is None or not isinstance(observation.research_audit, HistoricalResearchAudit) or not _matches_formal(
         checked, observation.event,

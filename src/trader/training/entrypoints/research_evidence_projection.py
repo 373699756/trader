@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from trader.training.application.capability_completion import CapabilityExecution, CapabilityPublication
-from trader.training.application.company_replay import CompanyCaptureReport, CompanyReplayReport
+from trader.training.application.company_replay import CompanyCaptureReport, CompanyReplayReport, SettlementAudit
 from trader.training.application.cross_strategy_conclusion import CrossStrategyConclusion
 from trader.training.application.h1_point_in_time_completion import H1ResearchCompletion
 from trader.training.application.research_baseline import ResearchBaseline
@@ -17,7 +17,7 @@ from trader.training.domain.evaluation.historical_industry_facts import (
 )
 from trader.training.domain.evaluation.point_in_time_data_qualification import PointInTimeDataQualificationReport
 from trader.training.domain.evaluation.terminal_holdout import TerminalHoldoutReport
-from trader.training.entrypoints.company_replay_projection import ProjectCompanyReplayReport
+from trader.training.entrypoints.company_replay_projection import ProjectCompanyReplayReport, ProjectSettlementAudit
 from trader.training.entrypoints.baseline_projection import ProjectResearchBaseline
 from trader.training.entrypoints.selection_projection import ProjectSelectionValidation
 
@@ -51,10 +51,20 @@ def ProjectEvidenceResult(
             "adopted_at": report.adopted_at.isoformat(),
             "publication": report.publication,
             "candidate_adoption_sha256": report.candidate_adoption_sha256,
+            "calendar_through": report.calendar_through.isoformat(),
+            "prediction_dates": {
+                "tomorrow": [day.isoformat() for day in report.tomorrow_dates],
+                "d25": [day.isoformat() for day in report.d25_dates],
+            },
+            "missing_prediction_windows": [
+                name for name, dates in (("tomorrow", report.tomorrow_dates), ("d25", report.d25_dates)) if not dates
+            ],
             "population_count": report.population_count,
             "production_authority": False,
             "terminal_holdout_opened": False,
         }, 0
+    if isinstance(report, SettlementAudit):
+        return ProjectSettlementAudit(report), 0 if report.complete else 1
     if isinstance(report, CompanyReplayReport):
         complete = report.status in {
             "fixture_diagnostics_completed", "point_in_time_blind_completed", "point_in_time_diagnostics_completed",

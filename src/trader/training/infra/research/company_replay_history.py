@@ -45,7 +45,8 @@ def _file_stamp(path: Path) -> SQLiteFileStamp | None:
     return SQLiteFileStamp(info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
-def _database_stamp(path: Path) -> tuple[SQLiteFileStamp | None, ...]:
+def ReplayDatabaseStamp(path: Path) -> tuple[SQLiteFileStamp | None, ...]:
+    """Observe an isolated database generation without opening or initializing it."""
     if path.resolve() != path or Path(f"{path}-journal").exists():
         raise ValueError("replay_history_unsafe_file")
     _file_stamp(Path(f"{path}-shm"))
@@ -63,7 +64,7 @@ class ReplayHistory:
         self._policy = sqlite_policy
         catalog = self._root / "catalog.sqlite3"
         reference = paths.reference_database
-        self._stamps = {path: _database_stamp(path) for path in (catalog, reference)}
+        self._stamps = {path: ReplayDatabaseStamp(path) for path in (catalog, reference)}
         self._control = HistoryControlIndex(catalog, reference_path=reference, sqlite_policy=sqlite_policy)
         try:
             # Check the catalog path before following a reference outside the isolated copy.
@@ -77,7 +78,7 @@ class ReplayHistory:
     def verify(self) -> None:
         """Fail closed if any used file or the publication pointer changed before export."""
         self._check()
-        if any(_database_stamp(path) != stamp for path, stamp in self._stamps.items()):
+        if any(ReplayDatabaseStamp(path) != stamp for path, stamp in self._stamps.items()):
             raise ValueError("replay_history_changed")
         try:
             current = self._control.publication_identity()
@@ -95,7 +96,7 @@ class ReplayHistory:
         if path in self._stamps:
             return
         self._check()
-        stamp = _database_stamp(path)
+        stamp = ReplayDatabaseStamp(path)
         # A valid file receipt alone could come from a different catalog of the same year.
         partition = HistoryPricePartition(
             path, year, first.calendar_month, sqlite_policy=self._policy,
@@ -103,6 +104,43 @@ class ReplayHistory:
         )
         partition.verify_published_year(references, pending_sequence=None)
         self._stamps[path] = stamp
+
+    @property
+    def source_identity(self) -> str:
+        return self._history.snapshot.content_hash
+
+    @property
+    def data_cutoff(self) -> date:
+        return self._history.snapshot.data_cutoff
+
+    def published_dates(self, evaluation_at: datetime) -> tuple[date, ...]:
+        """Expose only the session calendar of a publication visible by the audit time."""
+        if (
+            evaluation_at.utcoffset() is None or self._history.source.observed_at > evaluation_at
+            or datetime.combine(self.data_cutoff, time(15), _SHANGHAI) > evaluation_at
+        ):
+            raise ValueError("replay_history_not_mature")
+        return self._history.calendar.open_dates
+
+    def frozen_raw_close(self, trade_date: date, code: str) -> float | None:
+        """Check one formal seat's signal day only, including issuers that later left the universe."""
+        self._check()
+        if trade_date > self.data_cutoff or trade_date not in self._history.calendar.open_dates:
+            return None
+        try:
+            self._pin_year(trade_date.year)
+            rows = self._reader.read_published_code_window(
+                code, (trade_date,), self._history.snapshot, frozen_outcomes=True, check=self._check,
+            )
+        except _HISTORY_ERRORS as exc:
+            self._check()
+            raise ValueError("replay_history_prices_unavailable") from exc
+        if not rows:
+            return None
+        if len(rows) != 1 or rows[0].code != code or rows[0].trade_date != trade_date:
+            raise ValueError("replay_history_invalid_cell")
+        raw = rows[0].unadjusted
+        return _positive(raw.close_price) if raw is not None and raw.trading_status == "trading" else None
 
     def settlement(
         self,
@@ -116,7 +154,7 @@ class ReplayHistory:
         """Build the entry and every intervening observation, keeping missing cells in place."""
         self.verify()
         dates = (trade_date, *horizons)
-        calendar = self._history.calendar.open_dates
+        calendar = self.published_dates(settled_at)
         members = frozenset(codes)
         ValidatePublishedHistoryCodes(members)
         if not members or len(members) > 12_000 or len(members) != len(codes) or not signal_identity.strip():
@@ -127,11 +165,7 @@ class ReplayHistory:
         if calendar[position:position + len(dates)] != dates:
             raise ValueError("replay_history_calendar_mismatch")
         snapshot = self._history.snapshot
-        if (
-            settled_at.utcoffset() is None or self._history.source.observed_at > settled_at
-            or snapshot.data_cutoff < dates[-1]
-            or datetime.combine(snapshot.data_cutoff, time(15), _SHANGHAI) > settled_at
-        ):
+        if snapshot.data_cutoff < dates[-1]:
             raise ValueError("replay_history_not_mature")
         prices: dict[tuple[str, date], PublishedHistoryCell] = {}
         try:
@@ -214,4 +248,4 @@ def _observation(day: date, cell: PublishedHistoryCell | None, *, entry: bool) -
     return row
 
 
-__all__ = ["ReplayHistory"]
+__all__ = ["ReplayDatabaseStamp", "ReplayHistory"]

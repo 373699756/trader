@@ -390,6 +390,32 @@ def test_prepare_only_after_blind_verification_and_reopen_immutable_settlement(
     ]
     dates = REPLAY_DATES[61:]
     mature = datetime.combine(dates[-1], REPLAY_CLOSE.timetz())
+    plan_path = tmp_path / "plan.json"
+    receipt_path = tmp_path / "qualification.json"
+    for source in (plan_path, receipt_path):
+        source.rename(source.with_suffix(".fixture"))
+    create = [*args[:-1], "--prepare-plan", "v1", "d25", "--signal", _DAY.isoformat()]
+    monkeypatch.setattr(bootstrap, "_utc_now", lambda: REPLAY_CLOSE)
+    assert Main([*create, "0" * 64]) == 1
+    assert json.loads(capsys.readouterr().out)["failure_reasons"] == [f"{_DAY.isoformat()}:replay_company_evidence_mismatch"]
+    assert not plan_path.exists() and not receipt_path.exists()
+    for extra in (
+        ["--audit-settlements", _DAY.isoformat()], ["--signal", _DAY.isoformat(), captured_inputs.proof],
+        ["--audit-dates", _DAY.isoformat()], ["--evaluate-outcomes", digest, digest],
+    ):
+        assert Main([*create, captured_inputs.proof, *extra]) == 2
+        capsys.readouterr()
+    with patch.object(CompanyReplayEvidenceReader, "_read_real_outcomes", side_effect=AssertionError("opened settlement")):
+        assert Main([*create, captured_inputs.proof]) == 0
+    sealed = json.loads(capsys.readouterr().out)
+    assert sealed["replays_sha256"] == digest and sealed["diagnostics"] is None
+    assert sealed["plan_sha256"] == hashlib.sha256(plan_path.read_bytes()).hexdigest()
+    assert sealed["qualification_sha256"] == hashlib.sha256(receipt_path.read_bytes()).hexdigest()
+    assert sealed["input_audits"][0]["prediction_dates"] == [day.isoformat() for day in dates[2:]]
+    assert sealed["input_audits"][0]["live_market_collection"] == "blocked_by_provisional_quotes"
+    assert json.loads(plan_path.read_bytes())["calendar_dates"] == [day.isoformat() for day in dates]
+    assert Main([*create, captured_inputs.proof]) == 2
+    capsys.readouterr()
     monkeypatch.setattr(bootstrap, "_utc_now", lambda: mature - timedelta(microseconds=1))
     assert Main([*args, digest]) == 1
     assert json.loads(capsys.readouterr().out)["failure_reasons"] == ["replay_not_mature"]
@@ -415,6 +441,11 @@ def test_prepare_only_after_blind_verification_and_reopen_immutable_settlement(
     snapshot = PublishHistoryFixture(tmp_path / "history", context, cells, mature)
     indirect = tmp_path.parent / f"{tmp_path.name}-indirect"
     indirect.symlink_to(tmp_path, target_is_directory=True)
+    previous_output = tmp_path.parent / f"{tmp_path.name}-blind.json"
+    previous_output.write_text(json.dumps(sealed))
+    assert Main([*args, digest, "--output", str(previous_output)]) == 2
+    assert not path.exists() and json.loads(previous_output.read_bytes()) == sealed
+    capsys.readouterr()
     assert Main([*args[:-2], str(indirect), "--prepare-outcomes", digest]) == 2
     assert not path.exists()
     capsys.readouterr()
@@ -431,6 +462,18 @@ def test_prepare_only_after_blind_verification_and_reopen_immutable_settlement(
     capsys.readouterr()
     plan = json.loads((tmp_path / "plan.json").read_bytes())
     assert plan["replays_sha256"] is plan["outcomes_sha256"] is None
+    evaluate = [*args[:-1], "--evaluate-outcomes"]
+    with patch.object(CompanyReplayEvidenceReader, "_read_real_outcomes", side_effect=AssertionError("unverified replay")):
+        assert Main([*evaluate, "0" * 64, prepared["outcomes_sha256"]]) == 1
+        assert json.loads(capsys.readouterr().out)["failure_reasons"] == ["blind_replay_digest_mismatch"]
+    assert Main([*evaluate, digest, "0" * 64]) == 2
+    capsys.readouterr()
+    assert Main([*evaluate, digest, prepared["outcomes_sha256"]]) == 0
+    evaluated = json.loads(capsys.readouterr().out)
+    assert evaluated["status"] == "point_in_time_diagnostics_completed" and evaluated["diagnostics"]
+    assert evaluated["outcomes_sha256"] == prepared["outcomes_sha256"]
+    assert hashlib.sha256(plan_path.read_bytes()).hexdigest() == sealed["plan_sha256"]
+    assert hashlib.sha256(receipt_path.read_bytes()).hexdigest() == sealed["qualification_sha256"]
     plan.update(replays_sha256=digest, outcomes_sha256=prepared["outcomes_sha256"])
     WriteReplayJson(tmp_path / "plan.json", plan)
     report = ExecuteCompanyReplay(reader, targets, evaluation_at=mature)
@@ -496,6 +539,9 @@ def test_fallback_checks_actual_decisions_but_cannot_unlock_settlement(
         assert report["status"] == "historical_data_insufficient"
         assert report["diagnostics"] is report["replays_sha256"] is None and report["blind_days"] == []
         audit, = report["input_audits"]
+        assert "fallback_record_not_strict" in audit["strict_close_gaps"]
+        assert "supplier_batch_after_close" in audit["strict_close_gaps"]
+        assert audit["live_market_collection"] == "no_provisional_quotes"
         assert "quotes_received_after_close" in audit["failure_reasons"]
         assert "model_quote_after_close" in audit["model_evidence_gaps"]
         verification = audit["fallback_check"]
@@ -508,6 +554,12 @@ def test_fallback_checks_actual_decisions_but_cannot_unlock_settlement(
         mismatch = json.loads(capsys.readouterr().out)["input_audits"][0]["fallback_check"]
         assert mismatch["failure_reason"] == "replay_company_evidence_mismatch" and not mismatch["selections"]
         if profile == "v1":
+            assert Main([
+                *args[:5], "--prepare-plan", profile, strategy.value, "--signal", _DAY.isoformat(), captured_inputs.proof,
+            ]) == 1
+            denied = json.loads(capsys.readouterr().out)
+            assert f"{_DAY.isoformat()}:fallback_record_not_strict" in denied["failure_reasons"]
+            assert denied["replays_sha256"] is None
             future = ExecuteCompanyReplay(
                 reader, targets, evaluation_at=REPLAY_CLOSE, audit_dates=(_DAY,),
                 audit_population=(profile, strategy), fallback_adoption_sha256=captured_inputs.proof,
@@ -630,6 +682,7 @@ def test_original_freeze_to_four_arm_settlement(
     blind = ExecuteCompanyReplay(reader, targets, evaluation_at=REPLAY_CLOSE)
     assert blind.status == "point_in_time_blind_completed", blind.failure_reasons
     assert blind.metrics is None and blind.replays_sha256
+    assert ProjectCompanyReplayReport(blind)["diagnostics"] is None
     day, = blind.blind_days
     assert len(day.selections) == 4 and day.benchmark_count == 7
     plan = json.loads((tmp_path / "plan.json").read_bytes())
@@ -645,7 +698,15 @@ def test_original_freeze_to_four_arm_settlement(
     assert sum(stage.count for stage in stages if stage.stage == "fixed") == 6
     assert sum(stage.hits for stage in stages if stage.stage in {"board_cap", "below_top_six"}) == 1
     assert all(stage.unknown_targets == stage.unknown_close_returns == stage.losses_at_least_five_percent == 0 for stage in stages)
-    public = json.loads(json.dumps(ProjectCompanyReplayReport(report)))["diagnostics"]["baseline_stages"]
+    diagnostics = json.loads(json.dumps(ProjectCompanyReplayReport(report)))["diagnostics"]
+    public = diagnostics["baseline_stages"]
+    missed, = diagnostics["baseline_cases"]
+    assert missed["kind"] == "missed_hit" and missed["hit"] is True
+    assert missed["code"] in set(REPLAY_CODES) - set(day.selections[0].fixed)
+    assert missed["stage"] in {"board_cap", "below_top_six"} and missed["rank"] is None
+    assert 1 <= missed["rank_before_board"] <= 7 and missed["board"] and missed["industry"]
+    assert 0 <= missed["target_probability"] <= 1 and missed["close_return_pct"] == 5
+    assert missed["trade_date"] == _DAY.isoformat() and missed["entry_tradable"] is True
     assert sum(row["count"] for row in public if row["detail"] == "executable") == len(day.selections[0].executable)
     assert {row["trade_date"] for row in public} == {_DAY.isoformat()}
     assert report.blind_days == blind.blind_days

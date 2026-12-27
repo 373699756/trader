@@ -43,6 +43,7 @@ class BlindDecisions:
     signals: tuple[ReplaySignal, ...]
     changes: tuple[ReplaySeatChange, ...]
     prediction_dates: tuple[date, ...] = ()
+    calendar_window: tuple[date, ...] = ()
 
 
 class ReplayProofUnavailable(ValueError):
@@ -51,7 +52,7 @@ class ReplayProofUnavailable(ValueError):
 
 def ReproduceCompanyReplay(
     root: Path, target: PredictionTarget, admission: CompanyReplayInputAudit, receipt: Mapping[str, object],
-    horizons: tuple[date, ...], *, sqlite_policy: SQLiteIoPolicy, cancel_requested: Callable[[], bool],
+    horizons: tuple[date, ...] | None, *, sqlite_policy: SQLiteIoPolicy, cancel_requested: Callable[[], bool],
 ) -> BlindDecisions:
     try:
         RequireExactKeys(receipt, {
@@ -122,7 +123,7 @@ def _reconstruct(
     admission: CompanyReplayInputAudit,
     adoption_digest: str,
     *,
-    horizons: tuple[date, ...],
+    horizons: tuple[date, ...] | None,
     fallback_only: bool,
     sqlite_policy: SQLiteIoPolicy,
     cancel_requested: Callable[[], bool],
@@ -164,8 +165,10 @@ def _reconstruct(
             sqlite_policy=sqlite_policy, cancel_requested=cancel_requested, fallback_record=fallback_record,
         )
         position = calendar.index(day)
+        size = 1 if target.strategy is Strategy.TOMORROW else 5
+        window = calendar[position + 1:position + 1 + size]
         if (
-            calendar[position + 1:position + 1 + len(horizons)] != horizons
+            (not fallback_only and horizons is not None and window != horizons)
             or PredictionDates(native.strategy, day, calendar) != use.prediction_dates
             or not fallback_only and not use.prediction_dates
         ):
@@ -212,7 +215,7 @@ def _reconstruct(
         ):
             raise ValueError(stage)
         check()
-        return BlindDecisions(result, benchmark, signals, _changes(result), use.prediction_dates)
+        return BlindDecisions(result, benchmark, signals, _changes(result), use.prediction_dates, window)
     except InterruptedError:
         raise
     except ReplayQuoteError as exc:
@@ -261,6 +264,17 @@ def _baseline_signals(
             row.stage,
             detail,
             atr_by_code[observation.code],
+            board=observation.board,
+            industry=observation.industry,
+            rank_before_board=row.rank_before_board,
+            rank=row.seat.rank if row.seat else None,
+            tied_for_seat=row.tied_for_seat,
+            local_score=decision.local_score,
+            ranking_score=decision.ranking_score,
+            target_probability=decision.target_probability,
+            filter_reasons=observation.filter_reasons,
+            skip_reason=decision.skip_reason,
+            action_reason=row.seat.reason if row.seat else None,
         ))
     return tuple(signals)
 

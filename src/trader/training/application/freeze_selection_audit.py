@@ -79,6 +79,7 @@ class FrozenCandidateReview:
     seat: FreezeItem | None
     stage: str
     tied_for_seat: bool | None
+    rank_before_board: int | None
 
 
 @dataclass(frozen=True)
@@ -243,11 +244,13 @@ def ReviewFrozenSelection(
     if recorded and strategy is Strategy.D25 and profile == "v3" and ranked and not reproduced_d25_ranking:
         # V3 ranks raw LambdaRank outputs. Saved probabilities cannot reconstruct them.
         issues.add("research_d25_raw_rank_unavailable")
-    selected = FixedBoardSeats(tuple(sorted(ranked.values(), key=lambda row: row.order)), 6, 4)
+    ordered = tuple(sorted(ranked.values(), key=lambda row: row.order))
+    selected = FixedBoardSeats(ordered, 6, 4)
     if recorded and tuple(row.code for row in selected) != tuple(fixed):
         issues.add("research_seat_order_mismatch")
     timing_issues = {"quotes_received_after_close", "quotes_received_after_input", "research_quote_time_mismatch"}
     verified = recorded and not issues.difference(timing_issues)
+    ranks = {row.code: index for index, row in enumerate(ordered, 1)} if verified and include_rows else {}
     for item in population:
         candidate = passed.get(item.code)
         seat = fixed.get(item.code)
@@ -272,7 +275,7 @@ def ReviewFrozenSelection(
             stage = "scoring_unknown"
         stages[stage] += 1
         if include_rows:
-            rows.append(FrozenCandidateReview(item, candidate, seat, stage, tied))
+            rows.append(FrozenCandidateReview(item, candidate, seat, stage, tied, ranks.get(item.code)))
 
     return FrozenSelectionReview(
         stage_counts=tuple(sorted(stages.items())),

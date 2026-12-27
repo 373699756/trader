@@ -560,12 +560,11 @@ def ExecuteResearchEvidence(
         evidence = BaselineFreezeReader(command.evidence_dir, sqlite_policy=sqlite_policy)
         return ExecuteResearchBaseline(evidence, targets, training, command.dates, cancel_requested=cancel_requested)
     if isinstance(command, research_commands.CompanyReplayCommand):
-        from trader.training.application.company_replay import ExecuteCompanyReplay
+        from trader.training.application.company_replay import ExecuteReplayCommand
         from trader.training.infra.research.company_replay_evidence import CompanyReplayEvidenceReader
-        return ExecuteCompanyReplay(
+        return ExecuteReplayCommand(
             CompanyReplayEvidenceReader(command.evidence_dir, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested),
-            LoadPredictionTargets(strategy_config_path), evaluation_at=now(), prepare_outcomes=command.prepare_outcomes,
-            audit_dates=command.audit_dates, audit_population=command.audit_population, fallback_adoption_sha256=command.fallback_adoption_sha256,
+            LoadPredictionTargets(strategy_config_path), command, evaluation_at=now(),
         )
     if isinstance(command, research_commands.SelectionCommand):
         from trader.training.application.selection_execution import ExecuteSelectionResearch
