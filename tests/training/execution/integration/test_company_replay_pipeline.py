@@ -36,9 +36,11 @@ from trader.download.domain.history_reference import HistoryStEvidence
 from trader.download.domain.history_sync import HistorySupplierContext
 from trader.download.domain.security_master import ListedSecurity
 from trader.entrypoints.cli import Main
+from trader.infra.process_lock import ProcessLock
 from trader.infra.regular_file import OpenRegularFile
 from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.settings.data_paths import DataPaths
+from trader.infra.sqlite_connection import SQLiteConnectionOptions, SQLiteSession
 from trader.recommendation.application.pipeline.final_selection.freeze_projection import BuildScoredLocal
 from trader.recommendation.application.pipeline.freeze_publish.freeze_events import (
     BuildFreezeCommitted,
@@ -65,9 +67,10 @@ from trader.recommendation.infra.normalization.features import FeatureBuilder
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
 from trader.recommendation.infra.persistence.freeze_trace_index import SQLiteFreezeTraceIndex
 from trader.recommendation.infra.scoring.company_replay_runtime import BuildCompanyReplayRuntime, _discovery
-from trader.recommendation.infra.settings.loading import LoadStrategySettings
+from trader.recommendation.infra.settings.loading import LoadPredictionTargets, LoadStrategySettings
 from trader.recommendation.infra.settings.models import StrategySettings
-from trader.training.application.company_replay import CompanyReplayReport, ExecuteCompanyReplay
+from trader.training.application.company_replay import CompanyCaptureError, CompanyReplayReport, ExecuteCompanyReplay
+from trader.training.application.daily_predictions import PredictionGroup
 from trader.training.application.research_audit import PrepareResearchAuditFactory
 from trader.training.application.research_commands import CompanyCaptureCommand
 from trader.training.entrypoints.company_replay_projection import ProjectCompanyReplayReport
@@ -75,6 +78,8 @@ from trader.training.infra.d25.probability_model import ReadD25Metadata
 from trader.training.infra.research import company_replay_evidence, company_replay_history, company_replay_quotes
 from trader.training.infra.research.company_capture import CaptureCompanyInputs
 from trader.training.infra.research.company_replay_evidence import CompanyReplayEvidenceReader
+from trader.training.infra.research.daily_company_evidence import DailyCompanyEvidence
+from trader.training.infra.research.prediction_journal import PredictionJournal
 from trader.training.infra.tomorrow.probability_model import ReadTomorrowPublicationIdentity, TomorrowTrainingContract
 from trader.training.infra.tomorrow.settings import LoadTomorrowFitSettings
 
@@ -260,10 +265,12 @@ def _write_signal(
     *,
     change: _Change | None = None,
     fallback_receipt: datetime | None = None,
+    preloaded: Path | None = None,
 ) -> tuple[CompanyReplayEvidenceReader, PredictionTargets]:
     closed_at = captured_inputs.calendar.close
     day = closed_at.date()
-    directory = shutil.copytree(captured_inputs.directory, tmp_path / "inputs") / day.isoformat()
+    inputs = shutil.copytree(captured_inputs.directory, tmp_path / "inputs") if preloaded is None else preloaded / "inputs"
+    directory = inputs / day.isoformat()
     runtime = LoadRuntimeSettings(directory / "config/runtime.json", offline=True)
     settings = LoadStrategySettings(runtime.strategy_config_path, scoring_profile=profile)
     target = settings.prediction_targets.for_profile(profile, strategy)
@@ -366,6 +373,8 @@ def _write_signal(
     reader = CompanyReplayEvidenceReader(tmp_path, sqlite_policy=SQLitePolicyFixture(), cancel_requested=lambda: False)
     audit = reader.inspect_input(day, profile, target)
     assert audit.replay_digest and audit.seats == (0 if change == "suspended" else 6) and audit.population_count == 7, audit
+    if preloaded is not None:
+        return reader, settings.prediction_targets
     receipt = WriteReplayJson(tmp_path / "qualification.json", {
         "status": "qualified", "point_in_time_parity": True, "failure_reasons": [],
         "terminal_holdout_opened": False, "production_authority": False,
@@ -823,6 +832,219 @@ def test_year_end_fallback_prediction_window_reads_both_price_partitions_at_matu
             assert seat["close_return_pct"] == (-5 if tomorrow else 1)
             assert seat["hit"] is (not tomorrow) and seat["down_five"] is tomorrow
     assert path.read_bytes() == content and not (tmp_path / "outcomes.jsonl").exists()
+
+
+def test_daily_capture_locks_each_arriving_fallback_and_checks_from_saved_copies(
+    tmp_path: Path, application_feature_factory: _Factory, year_end_inputs: _CapturedInputs,
+) -> None:
+    calendar = year_end_inputs.calendar
+    day = calendar.close.date()
+    at = calendar.close - timedelta(hours=1)
+    source = DataPaths(shutil.copytree(year_end_inputs.source.parent, tmp_path / "source"))
+    directory = tmp_path / "daily"
+    history = tmp_path / "isolated-history"
+    evidence = DailyCompanyEvidence(
+        source.root, year_end_inputs.directory.parent / "candidate" / source.company.name,
+        RuntimeSettingsFixture().config_path.parent, history_root=history, sqlite_policy=SQLitePolicyFixture(),
+        now=lambda: at, monotonic=time.monotonic, cancel_requested=lambda: False,
+    )
+    assert evidence.is_trading_day(day) and not evidence.is_trading_day(date(2027, 1, 2))
+    with pytest.raises(CompanyCaptureError, match="calendar_unavailable"):
+        evidence.is_trading_day(date(2027, 1, 11))
+    directory.mkdir()
+    captured = PredictionJournal(directory, lambda: at, LoadPredictionTargets).capture(day, evidence.capture)
+    directory = captured.directory
+    assert captured.day == day and captured.adoption == year_end_inputs.proof
+    assert captured.tomorrow == calendar.future[:1] and captured.d25 == calendar.future[1:]
+    at = calendar.close + timedelta(minutes=1)
+    receipt = calendar.close + timedelta(seconds=30)
+    reader, targets = _write_signal(
+        source.root, application_feature_factory, year_end_inputs, "v1", Strategy.TOMORROW,
+        fallback_receipt=receipt, preloaded=directory,
+    )
+    tomorrow = targets.for_profile("v1", Strategy.TOMORROW)
+    d25 = targets.for_profile("v1", Strategy.D25)
+    first = directory / "signals" / "2026-12-31-v1-tomorrow"
+    second = first.with_name("2026-12-31-v1-d25")
+    near = PredictionGroup(captured, "v1", tomorrow)
+    far = PredictionGroup(captured, "v1", d25)
+    assert evidence.lock(far).failure_reason == "freeze_missing"
+    assert not second.exists()
+    audit = reader.inspect_input(day, "v1", tomorrow)
+    attachment = source.research("v1") / "replay" / f"{day.isoformat()}-{audit.replay_digest}.bin"
+    pending = attachment.rename(attachment.with_suffix(".pending"))
+    assert evidence.lock(near).failure_reason == "replay_capture_missing"
+    assert not first.exists()
+    pending.rename(attachment)
+    with ProcessLock(first.with_name(f".{first.name}.lock")):
+        assert evidence.lock(near).failure_reason == "prediction_lock_busy"
+    with patch.object(company_replay_history, "ReplayHistory", side_effect=AssertionError("opened prices before maturity")):
+        # The complete, valid files reproduce today's freeze. They must also match the earlier receipt.
+        for prior in (replace(near.publication, model_hash="1" * 64), replace(near.publication, metadata_hash="2" * 64)):
+            models = tuple(prior if m == near.publication else m for m in captured.models)
+            substituted = replace(near, session=replace(captured, models=models))
+            assert evidence.lock(substituted).failure_reason == "replay_model_or_configuration_mismatch"
+            assert not first.exists()
+        for prior_session, issue in (
+            (replace(captured, reference_identity="a" * 64), "replay_reference_mismatch"),
+            (replace(captured, current_company="b" * 64), "replay_company_evidence_mismatch"),
+            (replace(captured, candidate_company="c" * 64), "replay_company_evidence_mismatch"),
+        ):
+            assert evidence.lock(replace(near, session=prior_session)).failure_reason == issue
+            assert not first.exists()
+        locked = evidence.lock(near)
+        review = locked.prediction_review
+        assert review is not None and not review.predictions, locked.failure_reason
+        path = first / "predictions-2026-12-31-v1-tomorrow.json"
+        content = path.read_bytes()
+        assert hashlib.sha256(content).hexdigest() == review.lock_sha256
+        # Keep the WAL open while the other strategy commits to this same profile.
+        freeze = source.recommendation("v1") / "freeze.sqlite3"
+        with SQLiteSession(freeze, SQLiteConnectionOptions(journal_mode="WAL"), sqlite_policy=SQLitePolicyFixture()):
+            _write_signal(
+                source.root, application_feature_factory, year_end_inputs, "v1", Strategy.D25,
+                fallback_receipt=receipt, preloaded=directory,
+            )
+            assert Path(f"{freeze}-wal").stat().st_size > 0
+            later = evidence.lock(far)
+        d25_review = later.prediction_review
+        assert d25_review is not None and second.exists(), later.failure_reason
+        source.root.rename(tmp_path / "retired")
+        assert evidence.lock(near) == locked
+        assert path.read_bytes() == content
+        assert evidence.check(near, "0" * 64).failure_reason == "prediction_lock_mismatch"
+        at = datetime.combine(calendar.future[0], calendar.close.timetz())
+        premature = evidence.check(far, d25_review.lock_sha256)
+        assert premature.failure_reason == "prediction_window_not_mature"
+    at = datetime.combine(calendar.future[-1], calendar.close.timetz())
+    identity = _history(history, (day, *calendar.future), at, prices=(12.0, 11.4, 12.24, 12.12, 12.12, 12.0))
+    for group, pin, gain in ((near, review.lock_sha256, -5), (far, d25_review.lock_sha256, 1)):
+        verified = evidence.check(group, pin)
+        result = verified.prediction_review
+        assert result is not None and result.source_identity == identity, verified.failure_reason
+        assert result.predictions and all(item.close_return_pct == gain for item in result.predictions)
+    assert path.read_bytes() == content and not (directory / "outcomes.jsonl").exists()
+    at = datetime.combine(calendar.future[0], calendar.close.timetz()) - timedelta(hours=1)
+    with pytest.raises(CompanyCaptureError, match="calendar_unavailable"):
+        evidence.is_trading_day(at.date())
+    (tmp_path / "retired").rename(source.root)
+    assert evidence.is_trading_day(at.date())
+    with pytest.raises(CompanyCaptureError, match="candidate_capture_reference_missing"):
+        evidence.capture(tmp_path / "next-day")
+
+
+def test_daily_predictions_cli_resumes_a_late_group_and_checks_both_maturities(
+    tmp_path: Path, application_feature_factory: _Factory, year_end_inputs: _CapturedInputs,
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calendar = year_end_inputs.calendar
+    day = calendar.close.date().isoformat()
+    project = tmp_path / "project"
+    config = shutil.copytree(year_end_inputs.directory / day / "config", project / "config")
+    (config / "private.json").write_bytes(b"{}")
+    source = shutil.copytree(year_end_inputs.source.parent, project / "data")
+    candidate = year_end_inputs.directory.parent / "candidate" / "company_published.sqlite3"
+    evidence, history = tmp_path / "daily", tmp_path / "history-copy"
+    history.mkdir()
+    directory = evidence / day
+    args = [
+        "--config", str(config / "runtime.json"), "research-predictions", "--evidence-dir", str(evidence),
+        "--candidate", str(candidate), "--history-root", str(history),
+    ]
+    at = calendar.close - timedelta(hours=1)
+    monkeypatch.setattr(bootstrap, "_utc_now", lambda: at)
+
+    def run(code: int) -> list[dict[str, object]]:
+        assert Main(args) == code
+        report = json.loads(capsys.readouterr().out)
+        assert report["status"] == ("daily_predictions_ready" if code == 0 else "daily_predictions_incomplete")
+        return [row for row in report["progress"] if row["day"] == day and row["profile"] is not None]
+
+    def freeze(profile: ScoringProfileId, strategy: Strategy) -> None:
+        _write_signal(
+            source, application_feature_factory, year_end_inputs, profile, strategy,
+            fallback_receipt=calendar.close + timedelta(seconds=30), preloaded=directory,
+        )
+
+    with patch.object(company_replay_history, "ReplayHistory", side_effect=AssertionError("opened prices before maturity")):
+        waiting = run(0)
+        assert len(waiting) == 8 and all(row["status"] == "awaiting_close" for row in waiting)
+        at = calendar.close + timedelta(minutes=1)
+        for profile in SCORING_PROFILE_IDS:
+            freeze(profile, Strategy.TOMORROW)
+            if profile != "v5":
+                freeze(profile, Strategy.D25)
+        partial = run(1)
+        assert len(partial) == 8 and sum(row["status"] == "locked" for row in partial) == 7
+        late, = (row for row in partial if row["status"] == "blocked")
+        assert (late["profile"], late["strategy"], late["reason"]) == ("v5", "d25", "freeze_missing")
+        freeze("v5", Strategy.D25)
+        at += timedelta(minutes=1)
+        resumed = run(0)
+        assert len(resumed) == 8 and sum(row["status"] == "awaiting_maturity" for row in resumed) == 7
+        assert [row["profile"] for row in resumed if row["status"] == "locked"] == ["v5"]
+        assert {row["maturity"] for row in resumed} == {"2027-01-04", "2027-01-08"}
+    pins = {(row["profile"], row["strategy"]): row["digest"] for row in resumed}
+    assert len(set(pins.values())) == 8 and None not in pins.values()
+    (source / "recommendation").rename(tmp_path / "original-freezes")
+    (source / "research").rename(tmp_path / "original-traces")
+
+    # Today's pre-close capture was missed. Earlier sessions must still advance from their saved copies.
+    at = datetime.combine(calendar.future[0], calendar.close.timetz())
+    first_source = _history(history, (calendar.close.date(), calendar.future[0]), at, prices=(12.0, 11.4))
+    first = run(1)
+    assert len(first) == 8
+    for row in first:
+        assert row["status"] == ("checked" if row["strategy"] == "tomorrow" else "awaiting_maturity")
+        assert row["digest"] == pins[row["profile"], row["strategy"]]
+    history.rename(tmp_path / "earlier-publication")
+    at = datetime.combine(calendar.future[-1], calendar.close.timetz())
+    last_source = _history(history, (calendar.close.date(), *calendar.future), at, prices=(12.0, 11.4, 12.24, 12.12, 12.12, 12.0))
+    last = run(1)
+    assert len(last) == 4
+    for row in last:
+        assert row["strategy"] == "d25" and row["status"] == "checked"
+        assert row["digest"] == pins[row["profile"], row["strategy"]]
+    with patch.object(company_replay_history, "ReplayHistory", side_effect=AssertionError("reopened completed prices")):
+        assert not run(1)
+    for (pinned_profile, strategy), digest in pins.items():
+        check = directory / "checks" / f"{day}-{pinned_profile}-{strategy}.json"
+        payload = json.loads(check.read_bytes())["payload"]
+        tomorrow = strategy == "tomorrow"
+        assert payload["identity"]["lock_sha256"] == digest
+        assert payload["complete"] and not payload["settlement_eligible"]
+        assert payload["history"] == (first_source if tomorrow else last_source)
+        assert len(payload["groups"]) == 4 and payload["predictions"]
+        for prediction in payload["predictions"]:
+            assert prediction["close_return_pct"] == (-5 if tomorrow else 1)
+            assert prediction["hit"] is (not tomorrow) and prediction["down_five"] is tomorrow
+    assert not (directory / "outcomes.jsonl").exists()
+    models = json.loads((directory / "capture.json").read_bytes())["payload"]["models"]
+    assert len(models) == 8
+    for model in models:
+        assert date.fromisoformat(model["label_cutoff"]) <= calendar.close.date()
+        assert len(model["training_history_hash"]) == len(model["training_run_hash"]) == 64
+
+    # A fresh envelope digest cannot turn missing prices or a changed list of seats into a completed check.
+    def canonical(value: object) -> bytes:
+        return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+    for damaged in SCORING_PROFILE_IDS:
+        path = directory / "checks" / f"{day}-{damaged}-d25.json"
+        data = json.loads(path.read_bytes())["payload"]
+        if damaged == "v1":
+            data["predictions"][0].update(hit=None, down_five=None, close_return_pct=None)
+        elif damaged == "v2":
+            data["groups"][0]["fixed"].reverse()
+        elif damaged == "v3":
+            data["predictions"][0]["down_five"] = True
+        else:
+            data["predictions"][0] = data["predictions"][1]
+        path.write_bytes(canonical({"payload": data, "sha256": hashlib.sha256(canonical(data)).hexdigest()}))
+    with patch.object(company_replay_history, "ReplayHistory", side_effect=AssertionError("reopened completed prices")):
+        rejected = run(1)
+        assert [row["profile"] for row in rejected] == list(SCORING_PROFILE_IDS)
+        assert all(row["reason"] == "prediction_receipt_invalid" for row in rejected)
 
 
 def test_fallback_rejects_a_provisional_batch_even_with_a_later_commit(

@@ -147,7 +147,11 @@ def _adopt(
 ) -> CompanyCaptureReport:
     at = InShanghaiTime(now())
     observation = SQLiteReferenceIndex(root / "reference.sqlite3", sqlite_policy=sqlite_policy).read_as_of(at)
-    if observation is None or not observation.reference.industry_version:
+    if (
+        observation is None or not observation.reference.industry_version
+        or observation.completed_at.date() != at.date() or observation.completed_at > at
+        or at.date() not in observation.reference.open_dates
+    ):
         raise CompanyCaptureError("candidate_capture_reference_missing")
     reference = observation.reference
     industries = CurrentIndustryCache(root / "industry.sqlite3", sqlite_policy=sqlite_policy)

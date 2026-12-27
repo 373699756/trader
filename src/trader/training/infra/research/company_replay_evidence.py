@@ -40,6 +40,7 @@ from trader.training.domain.evaluation.company_replay import (
 from trader.training.infra.research.company_replay_outcomes import CompanyReplayPriceLedger, RealCompanyReplayDay
 
 if TYPE_CHECKING:
+    from trader.training.application.daily_predictions import PredictionGroup
     from trader.recommendation.application.pipeline.final_selection.company_replay import CompanyReplayResult
     from trader.training.infra.research.company_replay_blind import BlindDecisions
 
@@ -88,9 +89,26 @@ class _Replay:
     selections: tuple[CompanyReplaySelection, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class FallbackSources:
+    """Shared pre-close inputs and an independent, published price copy for fallback predictions."""
+
+    inputs_root: Path
+    history_root: Path
+    group: PredictionGroup | None = None
+
+
+def PredictionLockName(day: date, profile: ScoringProfileId, strategy: Strategy) -> str:
+    return f"predictions-{day.isoformat()}-{profile}-{strategy.value}.json"
+
+
 class CompanyReplayEvidenceReader:
-    def __init__(self, root: Path, *, sqlite_policy: SQLiteIoPolicy, cancel_requested: Callable[[], bool]) -> None:
+    def __init__(
+        self, root: Path, *, sqlite_policy: SQLiteIoPolicy, cancel_requested: Callable[[], bool],
+        fallback_sources: FallbackSources | None = None,
+    ) -> None:
         self._root = root
+        self._fallback_sources = FallbackSources(root, root) if fallback_sources is None else fallback_sources
         self._sqlite_policy = sqlite_policy
         self._cancel_requested = cancel_requested
 
@@ -127,6 +145,8 @@ class CompanyReplayEvidenceReader:
         try:
             proof = ReproduceActualFallback(
                 self._root, target, audit, adoption_sha256,
+                inputs_root=self._fallback_sources.inputs_root,
+                group=self._fallback_sources.group,
                 sqlite_policy=self._sqlite_policy, cancel_requested=self._cancel_requested,
             )
             review = self._prediction_review(
@@ -168,7 +188,7 @@ class CompanyReplayEvidenceReader:
             for row in signals
         ):
             raise ReplayProofUnavailable("prediction_quotes_missing")
-        name = f"predictions-{day.isoformat()}-{audit.profile}-{audit.strategy.value}.json"
+        name = PredictionLockName(day, audit.profile, audit.strategy)
         path = self._root / name
 
         def render(locked_at: datetime) -> bytes:
@@ -212,7 +232,7 @@ class CompanyReplayEvidenceReader:
         if now < _close_at(proof.calendar_window[-1]):
             raise ReplayProofUnavailable("prediction_window_not_mature")
         try:
-            history = ReplayHistory(self._root, sqlite_policy=self._sqlite_policy, check=self._check)
+            history = ReplayHistory(self._fallback_sources.history_root, sqlite_policy=self._sqlite_policy, check=self._check)
             prices = history.settlement(day, proof.calendar_window, codes, target, digest, now)
             predictions = FallbackPredictions(prices, day, digest, target, proof.calendar_window, now, signals=signals)
             history.verify()
@@ -808,5 +828,7 @@ def _object(raw: object) -> Mapping[str, object]:
 
 __all__ = [
     "CompanyReplayEvidenceReader",
+    "FallbackSources",
+    "PredictionLockName",
     "ProjectCompanyReplayDay",
 ]

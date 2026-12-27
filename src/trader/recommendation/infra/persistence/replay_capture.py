@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from itertools import chain
@@ -10,7 +11,7 @@ from pathlib import Path
 
 from trader.infra.atomic_files.json import SyncDirectory
 from trader.infra.clock.shanghai import InShanghaiTime
-from trader.infra.regular_file import ReadRegularFile
+from trader.infra.regular_file import OpenRegularFile, ReadRegularFile
 from trader.infra.serialization.fields import IsSha256Text
 from trader.infra.serialization.sealing import PublishImmutable
 from trader.infra.settings.parser import Integer, RequireExactKeys, RequireMapping, Text
@@ -135,6 +136,14 @@ def WriteCapture(root: Path, day: date, capture: PreparedCapture) -> None:
     if not PublishImmutable(path, capture.payload, temporary_prefix=f"{day.isoformat()}-"):
         raise FileExistsError("concurrent replay capture publication")
     SyncDirectory(directory)
+
+
+def CopyReplayCapture(source: Path, target: Path, day: date, digest: str, *, check: Callable[[], None]) -> None:
+    """Copy the original bytes into private staging. Admission still verifies the decoded digest."""
+    with OpenRegularFile(_file(source, day, digest), maximum_bytes=_MAX_COMPRESSED_BYTES, check=check) as stream:
+        capture = PreparedCapture(day, digest, stream.read())
+    check()
+    WriteCapture(target, day, capture)
 
 
 def ReadReplayCapture(root: Path, day: date, digest: str) -> ReplayCapture:

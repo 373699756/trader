@@ -521,31 +521,36 @@ def ExecuteResearchEvidence(
     sqlite_policy: SQLiteIoPolicy, cancel_requested: Callable[[], bool],
 ) -> ResearchEvidenceResult:
     """Lazily assemble one offline research use case; never build the server runtime."""
-    from trader.training.application import research_commands
+    from trader.training.application import daily_predictions, research_commands
     from trader.training.infra.research_settings import LoadResearchPlan
-    from trader.training.infra.research import command_evidence, company_capture
+    from trader.training.infra.research import command_evidence, company_capture, daily_company_evidence, prediction_journal
     from trader.training.infra.memory_admission import FittingMemoryCapacity, TrainingMemoryBudget
     from trader.training.infra.research.baseline_training import ReadBaselineTraining
 
     now = ShanghaiClock(_utc_now).now
+    if isinstance(command, research_commands.DailyPredictionCommand):
+        daily_source = daily_company_evidence.DailyCompanyEvidence(
+            command.data_root, command.candidate, config_dir, history_root=command.history_root,
+            sqlite_policy=sqlite_policy, now=now, monotonic=time.monotonic, cancel_requested=cancel_requested,
+        )
+        journal = prediction_journal.PredictionJournal(command.output_dir, now, LoadPredictionTargets)
+        return daily_predictions.RunDailyPredictions(daily_source, journal, now=now, cancel_requested=cancel_requested)
+
     if isinstance(command, research_commands.CompanyCaptureCommand):
         return company_capture.CaptureCompanyInputs(command, config_dir, sqlite_policy, now, time.monotonic, cancel_requested)
     if isinstance(command, research_commands.DailyStudyCommand):
         from trader.training.application.daily_study import ExecuteDailyStudy
         from trader.training.infra.implementation_identity import TrainingImplementationIdentity
-        from trader.training.infra.research.study_fit import StudyFitRunner
-        from trader.training.infra.research.study_history import StudyHistory
-        from trader.training.infra.research.study_kronos import LocalKronosMini
-
-        kronos = LocalKronosMini(command.kronos) if command.kronos is not None else None
+        from trader.training.infra.research import study_fit, study_history, study_kronos
+        kronos = study_kronos.LocalKronosMini(command.kronos) if command.kronos is not None else None
         plan = LoadResearchPlan(config_dir, strategy_config_path)
         budget = TrainingMemoryBudget(FittingMemoryCapacity(LoadTrainingResourceSettings(config_dir.parent, "unknown").memory))
-        history = StudyHistory(
+        history = study_history.StudyHistory(
             command.evidence_dir, sqlite_policy=sqlite_policy, cancel_requested=cancel_requested,
             company_policy=LoadCompanyScoringPolicy(strategy_config_path).events,
             current_industry_at=now() if command.kind == "models" else None,
         )
-        runner = StudyFitRunner(history, budget, monotonic=time.monotonic, cpu_time=time.process_time, kronos=kronos)
+        runner = study_fit.StudyFitRunner(history, budget, monotonic=time.monotonic, cpu_time=time.process_time, kronos=kronos)
         return ExecuteDailyStudy(
             command, plan, history, runner, capacity_bytes=budget.capacity_bytes,
             implementation_hash=TrainingImplementationIdentity(), monotonic=time.monotonic, cancel_requested=cancel_requested,
@@ -554,7 +559,6 @@ def ExecuteResearchEvidence(
     if isinstance(command, research_commands.BaselineCommand):
         from trader.training.application.research_baseline import ExecuteResearchBaseline
         from trader.training.infra.research.baseline_freezes import BaselineFreezeReader
-
         targets = LoadPredictionTargets(strategy_config_path)
         training = ReadBaselineTraining(command.diagnostics, targets) if command.diagnostics is not None else None
         evidence = BaselineFreezeReader(command.evidence_dir, sqlite_policy=sqlite_policy)
@@ -569,19 +573,16 @@ def ExecuteResearchEvidence(
     if isinstance(command, research_commands.SelectionCommand):
         from trader.training.application.selection_execution import ExecuteSelectionResearch
         from trader.training.infra.research.selection_evidence import SelectionEvidenceReader
-
         plan = LoadResearchPlan(config_dir, strategy_config_path)
         return ExecuteSelectionResearch(SelectionEvidenceReader(command.evidence_dir), plan, evaluation_at=now())
     if isinstance(command, research_commands.IndustryAuditCommand):
         from trader.training.application.historical_industry_audit import AuditHistoricalIndustry
-
         return AuditHistoricalIndustry(command_evidence.HistoricalIndustryEvidenceReader(command.history_root, sqlite_policy=sqlite_policy)).execute(
             required_sample_codes=command.required_sample_codes, tushare_access_points=command.tushare_access_points
         )
     if isinstance(command, research_commands.HoldoutCommand):
         from trader.training.application.terminal_holdout_execution import ExecuteTerminalHoldout, InspectTerminalHoldout
         from trader.training.infra.research.terminal_holdout_inputs import TerminalHoldoutInputFiles
-
         parents = command_evidence.TerminalHoldoutParentsReader(command.parent_dir, command.openings)
         source = TerminalHoldoutInputFiles(command.evidence_dir, command.openings, cancel_requested=cancel_requested)
         plan = LoadResearchPlan(config_dir, strategy_config_path)
@@ -605,8 +606,7 @@ def ExecuteResearchEvidence(
             from trader.training.infra.research.h1_point_in_time_snapshot import SQLiteH1PointInTimeSnapshot
 
             return CompleteCapabilityEvidence(
-                probe,
-                SQLiteH1PointInTimeSnapshot(command.runtime_dir, sqlite_policy=sqlite_policy),
+                probe, SQLiteH1PointInTimeSnapshot(command.runtime_dir, sqlite_policy=sqlite_policy),
                 command_evidence.CapabilityEvidencePublisher(command.output_dir),
             ).execute(code=command.code, historical_anchor_date=command.anchor_date)
         if isinstance(command, research_commands.QualificationCommand):

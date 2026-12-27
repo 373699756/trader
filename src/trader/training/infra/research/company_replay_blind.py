@@ -26,6 +26,7 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.scoring.company_replay_publications import BuildCompanyReplayPublications
 from trader.recommendation.infra.scoring.company_replay_runtime import BuildCompanyReplayRuntime
 from trader.training.application.company_replay import CompanyReplayInputAudit, ReplaySeatChange
+from trader.training.application.daily_predictions import PredictionGroup
 from trader.training.application.freeze_selection_audit import ReviewFrozenSelection
 from trader.training.application.research_audit import HistoricalResearchAudit, PrepareResearchAuditInput
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
@@ -73,7 +74,7 @@ def ReproduceCompanyReplay(
     if benchmark_digest != admission.benchmark_sha256:
         raise ReplayProofUnavailable("replay_benchmark_mismatch")
     return _reconstruct(
-        root, target, admission, adoption_digest, horizons=horizons, fallback_only=False,
+        root, target, admission, adoption_digest, inputs_root=root, horizons=horizons, fallback_only=False,
         sqlite_policy=sqlite_policy, cancel_requested=cancel_requested,
     )
 
@@ -84,6 +85,8 @@ def ReproduceActualFallback(
     audit: CompanyReplayInputAudit,
     adoption_sha256: str,
     *,
+    inputs_root: Path,
+    group: PredictionGroup | None,
     sqlite_policy: SQLiteIoPolicy,
     cancel_requested: Callable[[], bool],
 ) -> BlindDecisions:
@@ -104,7 +107,7 @@ def ReproduceActualFallback(
     if set(audit.failure_reasons) - allowed or set(audit.model_evidence_gaps) - {"model_quote_after_close"}:
         raise ReplayProofUnavailable("fallback_input_conflict")
     proof = _reconstruct(
-        root, target, audit, adoption_sha256, horizons=(), fallback_only=True,
+        root, target, audit, adoption_sha256, inputs_root=inputs_root, horizons=(), fallback_only=True, group=group,
         sqlite_policy=sqlite_policy, cancel_requested=cancel_requested,
     )
     result = proof.result
@@ -123,6 +126,8 @@ def _reconstruct(
     admission: CompanyReplayInputAudit,
     adoption_digest: str,
     *,
+    inputs_root: Path,
+    group: PredictionGroup | None = None,
     horizons: tuple[date, ...] | None,
     fallback_only: bool,
     sqlite_policy: SQLiteIoPolicy,
@@ -133,7 +138,7 @@ def _reconstruct(
             raise ResearchCancelledError("research_cancelled")
 
     day, profile = admission.trade_date, admission.profile
-    directory = root / "inputs" / day.isoformat()
+    directory = inputs_root / "inputs" / day.isoformat()
     stage = "replay_receipt_mismatch"
     try:
         check()
@@ -170,6 +175,8 @@ def _reconstruct(
             if InspectReplayQuotes(source, close).provisional_market_features:
                 raise ReplayQuoteError("market_close_quote_provisional")
         stage = "replay_reference_mismatch"
+        if group is not None and source.reference_identity != group.session.reference_identity:
+            raise ValueError(stage)
         calendar = VerifyReplayReference(
             directory, native, source.discovery_at, source.reference_identity,
             sqlite_policy=sqlite_policy, cancel_requested=cancel_requested, fallback_record=fallback_record,
@@ -188,6 +195,7 @@ def _reconstruct(
         policy, runtime = BuildCompanyReplayRuntime(
             directory / "models", config, native, profile, target, use, source.discovery_at, source.discovery_version,
             cancel_requested=cancel_requested, fallback_record=fallback_record,
+            expected_publication=group.publication if group is not None else None,
         )
         check()
         stage = "replay_company_evidence_mismatch"
@@ -201,6 +209,10 @@ def _reconstruct(
             fallback_record=fallback_record,
         )
         if original_pub.identity != company.publication or ReadRegularFile(adoption, maximum_bytes=4096) != adoption_bytes:
+            raise ValueError(stage)
+        if group is not None and (
+            original_pub.identity != group.session.current_company or variant_pub.identity != group.session.candidate_company
+        ):
             raise ValueError(stage)
         check()
         stage = "replay_baseline_population_or_seats_mismatch"

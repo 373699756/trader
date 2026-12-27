@@ -111,6 +111,7 @@ def BuildCompanyReplayRuntime(
     *,
     cancel_requested: Callable[[], bool],
     fallback_record: HistoricalFreezeRecord | None = None,
+    expected_publication: ModelPublicationIdentity | None = None,
 ) -> tuple[RecommendationPolicy, ScoredProjectionInputs]:
     """Read an exact frozen generation without a publication lock, recovery or substitution."""
     def check() -> None:
@@ -148,6 +149,8 @@ def BuildCompanyReplayRuntime(
             loaded = _read_d25(directory, profile, target, check)
             publication, = loaded.publications
         _require_publication(publication, profile, native.strategy, use)
+        if expected_publication is not None and publication != expected_publication:
+            raise ValueError("company_replay_preclose_publication_mismatch")
         scoring = BuildProfileScoring(
             profile,
             loaded,

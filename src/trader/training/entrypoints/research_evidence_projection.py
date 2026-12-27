@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from trader.training.application.capability_completion import CapabilityExecution, CapabilityPublication
 from trader.training.application.company_replay import CompanyCaptureReport, CompanyReplayReport, SettlementAudit
+from trader.training.application.daily_predictions import DailyPredictionReport
 from trader.training.application.cross_strategy_conclusion import CrossStrategyConclusion
 from trader.training.application.h1_point_in_time_completion import H1ResearchCompletion
 from trader.training.application.research_baseline import ResearchBaseline
@@ -43,6 +44,18 @@ def ProjectEvidenceResult(
         return ProjectResearchBaseline(report), 0 if report.complete else 1
     if isinstance(report, SelectionResearchExecution):
         return ProjectSelectionValidation(report), 0 if report.report.status == "historical_experiment_completed" else 1
+    if isinstance(report, DailyPredictionReport):
+        return {
+            "status": "daily_predictions_ready" if report.complete else "daily_predictions_incomplete",
+            "measured_at": report.measured_at.isoformat(),
+            "settlement_eligible": False, "production_authority": False, "terminal_holdout_opened": False,
+            "progress": [
+                {"day": row.day.isoformat(), "profile": row.profile, "strategy": row.strategy.value if row.strategy else None,
+                 "status": row.status, "reason": row.reason, "digest": row.digest,
+                 "maturity": row.maturity.isoformat() if row.maturity else None}
+                for row in report.progress
+            ],
+        }, 0 if report.complete else 1
     if isinstance(report, CompanyCaptureReport):
         return {
             "status": "candidate_inputs_captured",

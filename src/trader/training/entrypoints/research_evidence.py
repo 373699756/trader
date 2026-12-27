@@ -7,6 +7,7 @@ from trader.infra.sqlite_policy import SQLiteIoPolicy
 import argparse
 import json
 import math
+import time
 from contextlib import ExitStack
 from datetime import date
 from pathlib import Path
@@ -22,6 +23,7 @@ from trader.training.application.research_commands import (
     CapabilityCommand,
     CompanyCaptureCommand,
     CompanyReplayCommand,
+    DailyPredictionCommand,
     DailyStudyCommand,
     HoldoutCommand,
     IndustryAuditCommand,
@@ -42,6 +44,7 @@ COMMAND_SCHEMAS = {
     "research-terminal-holdout": ("terminal_holdout_execution", "execution_failed"),
     "research-selection": ("full_population_selection_validation", "execution_failed"),
     "research-company-replay": ("company_replay", "execution_failed"),
+    "research-predictions": ("daily_predictions", "execution_failed"),
 }
 
 
@@ -63,6 +66,7 @@ def AddResearchEvidenceParsers(subparsers: argparse._SubParsersAction) -> None:
             "Validate the full-population eleven-layer selection study from external sealed evidence; offline.",
         ),
         ("research-company-replay", "Compare four fixed company inputs from sealed offline evidence."),
+        ("research-predictions", "Capture, lock and check actual post-close predictions from local evidence."),
     )
     for name, description in descriptions:
         parser = subparsers.add_parser(name, help=description, description=description)
@@ -119,6 +123,11 @@ def AddResearchEvidenceParsers(subparsers: argparse._SubParsersAction) -> None:
             parser.add_argument(
                 "--evidence-dir", type=Path, required=True, help="external plan.json and rows.jsonl directory"
             )
+        elif name == "research-predictions":
+            parser.add_argument("--evidence-dir", type=Path, required=True, help="Dedicated external daily evidence root.")
+            parser.add_argument("--candidate", type=Path, required=True, help="Independent company_published.sqlite3.")
+            parser.add_argument("--history-root", type=Path, required=True, help="Isolated root containing history/ and metadata/.")
+            parser.add_argument("--watch", action="store_true", help="Repeat every five minutes until interrupted. Use stdout.")
         elif name == "research-company-replay":
             parser.add_argument(
                 "--capture-candidate", type=Path, metavar="PUBLISHED_DB",
@@ -180,12 +189,12 @@ def AddResearchEvidenceParsers(subparsers: argparse._SubParsersAction) -> None:
             parser.add_argument("--offline", action="store_true", help="read only published history and dated local evidence")
 
 
-def ExternalPath(value: Path, *, project_root: Path, option: str) -> Path:
+def ExternalPath(value: Path, *, project_root: Path, option: str, writable: bool = False) -> Path:
     path = value.expanduser()
     if not path.is_absolute():
         raise ValueError(f"{option} must be an absolute repository-external path")
     resolved = path.resolve()
-    if option in {"--output", "--output-dir", "--artifact-dir"} and (
+    if (writable or option in {"--output", "--output-dir", "--artifact-dir"}) and (
         resolved != path or path.is_symlink() or any(parent.is_symlink() for parent in path.parents)
     ):
         raise ValueError(f"{option} cannot contain links or indirect paths")
@@ -248,6 +257,18 @@ def ParseEvidenceCommand(args: argparse.Namespace, *, project_root: Path, data_r
         return SelectionCommand(
             ExternalPath(args.evidence_dir, project_root=project_root, option="--evidence-dir")
         )
+    if args.command == "research-predictions":
+        destination = ExternalPath(args.evidence_dir, project_root=project_root, option="--evidence-dir", writable=True)
+        candidate = ExternalPath(args.candidate, project_root=project_root, option="--candidate")
+        history = ExternalPath(args.history_root, project_root=project_root, option="--history-root")
+        roots = (destination, candidate.parent, history, data_root.resolve())
+        if (
+            candidate != args.candidate or candidate.name != "company_published.sqlite3"
+            or args.history_root != history or args.watch and args.output != "-"
+            or any(_overlap(left, right) for i, left in enumerate(roots) for right in roots[i + 1:])
+        ):
+            raise ValueError("daily predictions require separate evidence, candidate, history and runtime roots")
+        return DailyPredictionCommand(data_root.resolve(), candidate, history, destination)
     if args.command == "research-company-replay":
         scope = args.audit_population
         if args.capture_candidate is not None:
@@ -348,7 +369,7 @@ def RunResearchEvidence(
         if include_details and output is None:
             raise ValueError("--include-details requires an external --output path")
         command = ParseEvidenceCommand(args, project_root=project_root, data_root=data_root)
-        if isinstance(command, CompanyCaptureCommand) and (
+        if isinstance(command, (CompanyCaptureCommand, DailyPredictionCommand)) and (
             Path(args.config).expanduser().resolve() != config_dir / "runtime.json"
             or strategy_config_path != config_dir / "strategy.json"
         ):
@@ -357,7 +378,8 @@ def RunResearchEvidence(
             raise CompanyCaptureError("candidate_capture_configuration_mismatch")
         _validate_output_separation(command, output)
         runtime = (data_root.resolve(), config_dir.resolve(), strategy_config_path.resolve())
-        artifacts = command.output_dir if isinstance(command, (CapabilityCommand, CompanyCaptureCommand, HoldoutCommand)) else None
+        writers = (CapabilityCommand, CompanyCaptureCommand, DailyPredictionCommand, HoldoutCommand)
+        artifacts = command.output_dir if isinstance(command, writers) else None
         if isinstance(command, CompanyReplayCommand) and (
             command.prepare_outcomes is not None or command.prepare_plan is not None
             or command.settlement_dates or command.evaluate_outcomes is not None or command.prediction_diagnostic
@@ -367,17 +389,30 @@ def RunResearchEvidence(
             if destination is not None and any(_overlap(root, destination) for root in runtime):
                 raise ValueError("research output overlaps runtime files")
         with ExitStack() as resources:
-            require_new = isinstance(command, (IndustryAuditCommand, QualificationCommand, CapabilityCommand, CompanyCaptureCommand, HoldoutCommand))
+            if isinstance(command, DailyPredictionCommand):
+                from trader.training.infra.research.prediction_journal import PredictionJournalLock
+
+                resources.enter_context(PredictionJournalLock(command.output_dir))
+            require_new = isinstance(command, (IndustryAuditCommand, QualificationCommand, *writers))
             if isinstance(command, CompanyReplayCommand) and artifacts is not None:
                 require_new = True
             if output is not None:
                 from trader.training.infra.research.selection_reports import ReserveResearchSummary
 
                 resources.enter_context(ReserveResearchSummary(output, require_new=require_new))
-            report = ExecuteResearchEvidence(
-                command, config_dir=config_dir, strategy_config_path=strategy_config_path,
-                sqlite_policy=sqlite_policy, cancel_requested=cancel_requested,
-            )
+            while True:
+                report = ExecuteResearchEvidence(
+                    command, config_dir=config_dir, strategy_config_path=strategy_config_path,
+                    sqlite_policy=sqlite_policy, cancel_requested=cancel_requested,
+                )
+                if not isinstance(command, DailyPredictionCommand) or not args.watch:
+                    break
+                _write(ProjectEvidenceResult(report)[0], None)
+                until = time.monotonic() + 300
+                while (remaining := until - time.monotonic()) > 0:
+                    if cancel_requested():
+                        return 130
+                    time.sleep(min(remaining, 0.5))
             payload, exit_code = ProjectEvidenceResult(report, include_details=include_details)
             if output is None or require_new:
                 _write(payload, output)
@@ -407,7 +442,9 @@ def RunResearchEvidence(
 
 def _validate_output_separation(command: ResearchEvidenceCommand, summary: Path | None) -> None:
     roots: tuple[Path, ...]
-    if isinstance(command, CompanyCaptureCommand):
+    if isinstance(command, DailyPredictionCommand):
+        roots = (command.output_dir, command.candidate.parent, command.history_root)
+    elif isinstance(command, CompanyCaptureCommand):
         roots = (command.output_dir, command.candidate.parent)
     elif isinstance(command, CapabilityCommand):
         roots = (command.runtime_dir, command.output_dir)
@@ -448,6 +485,7 @@ def _write(payload: dict[str, object], output: Path | None) -> None:
 
 
 def _error_code(exc: BaseException, command: str) -> str:
+    from trader.infra.process_lock import ProcessLockError
     from trader.training.application.company_replay import CompanyCaptureError
     from trader.training.application.terminal_holdout_execution import ResearchCancelledError, TerminalHoldoutAlreadyOpenedError
     from trader.training.domain.evaluation.research_registration import ResearchNotReadyError
@@ -459,6 +497,8 @@ def _error_code(exc: BaseException, command: str) -> str:
         return "study_report_budget_exceeded"
     if isinstance(exc, ResearchCancelledError):
         return "research_cancelled"
+    if command == "research-predictions" and isinstance(exc, ProcessLockError):
+        return "prediction_journal_busy"
     if isinstance(exc, ResearchNotReadyError):
         return str(exc)
     if isinstance(exc, TerminalHoldoutAlreadyOpenedError):
@@ -491,4 +531,5 @@ def _error_code(exc: BaseException, command: str) -> str:
         "research-terminal-holdout": "invalid_parent_artifacts",
         "research-selection": "invalid_selection_evidence",
         "research-company-replay": "invalid_company_replay_evidence",
+        "research-predictions": "invalid_prediction_evidence",
     }[command]
