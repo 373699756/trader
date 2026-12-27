@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from tests.helpers.shared.configuration import SQLitePolicyFixture
-
+import json
 import threading
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -16,7 +16,9 @@ from tests.helpers.recommendation.company_replay_fixture import _D25Predictor
 from tests.helpers.recommendation.cycle_fixture import BuildCycleFixture
 from tests.helpers.recommendation.publication.freeze_identity import BuildScoredFreeze
 from tests.helpers.recommendation.publication.tomorrow_projection import _verified_feature, _with_model_features
-from tests.helpers.recommendation.runtime.input_runtime import FreezeDependencies, MarketFixture, PolicyFixture
+from tests.helpers.recommendation.runtime.input_runtime import (
+    CycleRequestFixture, FreezeDependencies, MarketFixture, PolicyFixture, PrimeScoringCache,
+)
 from tests.helpers.recommendation.runtime.official_static_population import BuildStaticPopulationFixture
 from tests.helpers.recommendation.runtime.scheduler import (
     DataRefresh,
@@ -30,9 +32,12 @@ from tests.helpers.recommendation.runtime.scheduler import (
     NoopResearchRuntime,
 )
 from tests.helpers.recommendation.scoring_helpers import BuildTestProfile
+from tests.helpers.shared.configuration import RuntimeSettingsFixture, SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
 from trader.download.domain.company_document_links import CompanyDocumentLinkSnapshot
 from trader.download.domain.security_master import ListedSecurity
+from trader.entrypoints.cli import Main
+from trader.infra.settings.data_paths import DataPaths
 from trader.infra.shutdown import ShutdownDeadline
 from trader.infra.workers import BoundedExecutor
 from trader.recommendation.application.outcome_settlement import OutcomeSettlementAdapter, OutcomeSettlementService
@@ -42,6 +47,7 @@ from trader.recommendation.application.pipeline.freeze_publish.freeze_coordinato
     FreezeRuntimeIdentity,
     ScoredFreezeCoordinator,
 )
+from trader.recommendation.application.pipeline.freeze_publish.freeze_events import FreezeObservation
 from trader.recommendation.application.pipeline.freeze_publish.freeze_observers import AsyncFreezeObserver
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
 from trader.recommendation.application.pipeline.freeze_publish.runtime_adapters import FreezeAdapter
@@ -64,7 +70,9 @@ from trader.recommendation.application.runtime.runtime_dependencies import Runti
 from trader.recommendation.application.runtime.schedule import SHANGHAI, MarketPhase, SchedulePoint
 from trader.recommendation.application.runtime.scheduler_runtime import SchedulerRuntime
 from trader.recommendation.application.tomorrow.v2.plan import V2_TOMORROW_PLAN
+from trader.recommendation.domain.market.epochs import CompanyAdoption
 from trader.recommendation.domain.market.history_alignment import ModelHistoryQuality
+from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.models import BenchmarkReturn
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.freeze_identity import CommittedFreezeRecord, FormalScoredFreeze
@@ -72,8 +80,11 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.market_data.gateway import MarketDataGateway
 from trader.recommendation.infra.market_data.published_references import PublishedReferences
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
+from trader.recommendation.infra.persistence.freeze_trace_index import SQLiteFreezeTraceIndex
 from trader.recommendation.infra.persistence.outcome_evidence_index import SQLiteOutcomeEvidenceIndex
+from trader.recommendation.infra.persistence.replay_capture import ReadReplayCapture
 from trader.recommendation.infra.scoring.profile_factory import BuildProfileScoring
+from trader.training.application.research_audit import PrepareResearchAuditFactory
 
 WAIT_IDLE_SECONDS = 10.0
 
@@ -503,7 +514,7 @@ def test_close_receipt_lifetime_and_fast_handoff(tmp_path: Path, monkeypatch, tr
 def _close_runtime(
     clock, cadence, index, sealing, settlement, market_refresh, *, tomorrow_ready=True,
     formal_strategies=frozenset({Strategy.TOMORROW, Strategy.D25}),
-    freezes=None,
+    freezes=None, observer=None,
 ):
     return SchedulerRuntime(
         RuntimeDependencies(
@@ -520,7 +531,9 @@ def _close_runtime(
             freezes=Freezes() if freezes is None else freezes,
             reviews=SharedReviews(),
             index=index,
-            observer=AsyncFreezeObserver((), capacity=4, thread_name="test-close-transition"),
+            observer=observer if observer is not None else AsyncFreezeObserver(
+                (), capacity=4, thread_name="test-close-transition",
+            ),
             sealing=sealing,
             settlement=settlement,
             formal_freeze_strategies=formal_strategies,
@@ -622,6 +635,155 @@ def _close_model():
         tomorrow_target=PredictionTarget(Strategy.TOMORROW, 500), d25_target=PredictionTarget(Strategy.D25, 100),
         tomorrow_predictor=_ClosePredictor(),
     )
+
+
+def _evidence_row(factory, code, position, source, received):
+    row = _with_model_features(_verified_feature(factory(code, received)), position)
+    return replace(
+        row, quote=replace(row.quote, board=Board.MAIN, source_time=source, received_time=received, volume=100_000.0),
+        history_days=251, model_history_quality=ModelHistoryQuality(),
+    )
+
+
+@pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
+def test_preclose_input_processed_at_close_has_no_closing_attachment(tmp_path, application_feature_factory, strategy):
+    before = datetime(2026, 8, 11, 14, 59, tzinfo=SHANGHAI)
+    clock, index = FixedClock(before), UnifiedFreezeIndex()
+    row = _evidence_row(application_feature_factory, "600001", 0, before, before)
+    dependencies = replace(
+        FreezeDependencies(now=clock.now), model_scoring=_close_model(),
+        research_audit_preparer=PrepareResearchAuditFactory,
+    )
+    fixture = BuildCycleFixture(MarketFixture((row,)), config_version="test", freeze_build=dependencies)
+    PrimeScoringCache(fixture, before)
+    request = CycleRequestFixture(before, strategy=strategy, phase="afternoon")
+    fixture.market_inputs.refresh(request)
+    local = fixture.freezes.build_local(request)
+    assert local is not None
+    published = index.publish(local, expected_version=None)
+    assert published.accepted and published.event is not None
+    queued = FreezeObservation(published.event, None, fixture.freezes.research_audit_factory(local.version))
+    clock.current += timedelta(minutes=1)
+    paths = DataPaths(tmp_path)
+    records = SQLiteFreezeRecords(paths.recommendation("v2") / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
+    records.initialize()
+    coordinator = ScoredFreezeCoordinator(
+        index, records, clock, strategy=strategy,
+        runtime_identity=FreezeRuntimeIdentity("test", dependencies.policy.strategy_version),
+    )
+    assert coordinator.freeze_scheduled().status == f"{strategy.value}_closing_evidence_pending"
+    assert records.load(strategy, before.date()) is None
+    traces = SQLiteFreezeTraceIndex(paths.research("v2"), sqlite_policy=SQLitePolicyFixture())
+    traces.record(queued.materialize())
+    event = traces.get(local.version, trade_date=before.date())
+    assert event is not None and event.research_audit.input_observed_at == before
+    assert event.replay_digest is None and not list((paths.research("v2") / "replay").glob("*.bin"))
+
+
+def test_close_preserves_both_quote_batches_for_cli_without_candidate(tmp_path, application_feature_factory, capsys):
+    close = datetime(2026, 8, 11, 15, tzinfo=SHANGHAI)
+    collected = close + timedelta(seconds=30)
+    received = close + timedelta(seconds=35)
+    clock, index = FixedClock(received), UnifiedFreezeIndex()
+    paths = DataPaths(tmp_path)
+    records = SQLiteFreezeRecords(paths.recommendation("v2") / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
+    records.initialize()
+    traces = SQLiteFreezeTraceIndex(paths.research("v2"), sqlite_policy=SQLitePolicyFixture())
+    observer = AsyncFreezeObserver((traces.record,), capacity=4, prepare=FreezeObservation.materialize)
+
+    class Market(MarketFixture):
+        def fetch_market_features(self, *args, **kwargs):
+            return tuple(
+                replace(row, quote=replace(row.quote, received_time=collected))
+                for row in super().fetch_market_features(*args, **kwargs)
+            )
+
+        def fetch_market_feature_batch(self, *args, **kwargs):
+            batch = super().fetch_market_feature_batch(*args, **kwargs)
+            quotes = tuple(row.quote for row in batch.features)
+            # One supplier row does not enter the eligible population or the directed batch.
+            return replace(batch, raw_quotes=(*quotes, replace(quotes[0], code="600003", is_st=True)))
+
+    rows = tuple(
+        _evidence_row(application_feature_factory, code, i, close, received)
+        for i, code in enumerate(("600001", "600002"))
+    )
+    adopted = close - timedelta(hours=2)
+    dependencies = replace(
+        FreezeDependencies(now=clock.now), model_scoring=_close_model(),
+        research_audit_preparer=partial(
+            PrepareResearchAuditFactory, adoption=lambda: CompanyAdoption("c" * 64, adopted, adopted),
+            reference=lambda: "d" * 64,
+        ),
+    )
+    fixture = BuildCycleFixture(Market(rows), config_version="test", freeze_build=dependencies)
+    strategies = (Strategy.TOMORROW, Strategy.D25)
+    sealing = FreezeAdapter(*(
+        ScoredFreezeCoordinator(
+            index, records, clock, strategy=strategy,
+            runtime_identity=FreezeRuntimeIdentity("test", dependencies.policy.strategy_version),
+        ) for strategy in strategies
+    ))
+    runtime = _close_runtime(
+        clock, CadenceFixture(received), index, sealing, Settlement(), fixture.market_inputs,
+        freezes=fixture.freezes, observer=observer,
+    )
+    runtime.start()
+    try:
+        runtime.submit_due(received)
+        assert runtime.wait_idle(WAIT_IDLE_SECONDS)
+        saved = [records.load(strategy, close.date()) for strategy in strategies]
+        assert all(record and record.commit_kind == "close_fallback" for record in saved)
+        clock.current += timedelta(minutes=1)
+        runtime.submit_due(clock.current)
+        assert runtime.wait_idle(WAIT_IDLE_SECONDS)
+        assert saved == [records.load(strategy, close.date()) for strategy in strategies]
+    finally:
+        assert runtime.stop(ShutdownDeadline.start(2)).completed
+    assert observer.status().consumer_failure_count == 0
+
+    def read_audits():
+        assert Main([
+            "--config", str(RuntimeSettingsFixture().config_path), "research-company-replay",
+            "--evidence-dir", str(tmp_path), "--audit-dates", close.date().isoformat(),
+        ]) == 1
+        report = json.loads(capsys.readouterr().out)
+        assert report["status"] == "historical_data_insufficient" and report["diagnostics"] is None
+        missing = [audit for audit in report["input_audits"] if audit["profile"] != "v2"]
+        assert len(missing) == 6 and all(row["failure_reasons"] == ["freeze_missing"] for row in missing)
+        return [audit for audit in report["input_audits"] if audit["profile"] == "v2"]
+
+    audits = read_audits()
+    for audit, record in zip(audits, saved, strict=True):
+        assert audit["commit_kind"] == "close_fallback" and audit["committed_at"] == received.isoformat()
+        assert audit["seats"] == 2 and audit["model_evidence_gaps"] == ["model_use_missing"]
+        assert audit["strategy"] == record.strategy.value and audit["freeze_hash"] == record.freeze.content_hash
+        event = traces.get(record.freeze.version.removesuffix(":formal"), trade_date=close.date())
+        assert event is not None and event.replay_digest == audit["replay_digest"]
+        assert event.event_hash == audit["local_event_hash"]
+        raw = ReadReplayCapture(paths.research("v2"), close.date(), audit["replay_digest"])
+        assert {q.code: q.received_time for q in raw.market_quotes} == dict.fromkeys(
+            ("600001", "600002", "600003"), collected,
+        )
+        assert {q.code: q.received_time for q in raw.directed_quotes} == dict.fromkeys(("600001", "600002"), received)
+        assert audit["replay_issue"] is None, audit
+        assert {"fallback_record_not_strict", "supplier_batch_after_close"} <= set(audit["strict_close_gaps"])
+        assert audit["live_market_collection"] == "no_provisional_quotes"
+        assert "fallback_check" not in audit
+        for batch, count, at in (("market", 3, collected), ("directed", 2, received)):
+            timing = audit["replay_quotes"][batch]
+            assert timing["source_at_close"] == timing["received_after_close"] == count
+            assert timing["first_receipt"] == timing["last_receipt"]
+            assert datetime.fromisoformat(timing["first_receipt"]) == at
+
+    # A missing or unreadable attachment must not erase the formal record or imply verified inputs.
+    first, second = (paths.research("v2") / "replay" / f"{close.date()}-{row['replay_digest']}.bin" for row in audits)
+    first.rename(first.with_suffix(".missing"))
+    second.write_bytes(b"broken")
+    for old, new, issue in zip(audits, read_audits(), ("replay_capture_missing", "replay_capture_invalid"), strict=True):
+        assert new["record_hash"] == old["record_hash"] and new["replay_digest"] == old["replay_digest"]
+        assert new["replay_issue"] == issue and issue in new["strict_close_gaps"]
+        assert new["replay_quotes"] is None and new["live_market_collection"] == "unverified"
 
 
 @pytest.mark.parametrize(
