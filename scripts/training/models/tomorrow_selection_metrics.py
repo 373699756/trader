@@ -10,6 +10,7 @@ from statistics import fmean
 
 from scripts.training.models.d25_market_metrics import MarketPairMetrics
 from scripts.training.models.tomorrow_failure_analysis import FailureStudy
+from scripts.training.models.tomorrow_loss_weight import LOSS_WEIGHT_CHANGE
 from scripts.training.models.tomorrow_rank_metrics import (
     AdmitStudyDay,
     FixedSeatInference,
@@ -225,6 +226,7 @@ def SelectionComparison(
     """Keep the original target probabilities, including when only the selection order changes."""
     control, candidate = arms
     dates = split.evaluation
+    weighted = candidate.change == LOSS_WEIGHT_CHANGE
     if (
         control.profile not in {"v1", "v2", "v5"} or control.profile != candidate.profile
         or control.target.strategy is not Strategy.TOMORROW or control.target != candidate.target
@@ -232,7 +234,12 @@ def SelectionComparison(
         or any(arm.local_rule == "probability" for arm in arms)
         or (control.profile == "v1") != (admitted_local is not None)
         or admitted_local is not None and len(admitted_local) != len(dates)
-        or (control.profile == "v2") != (downside is not None or volatility is not None)
+        or (control.profile == "v2") != (downside is not None or volatility is not None or weighted)
+        or weighted and (
+            downside is not None or volatility is not None
+            or control != StudyCandidate("v2", control.target, "lightgbm", 750, ())
+            or candidate != replace(control, change=LOSS_WEIGHT_CHANGE)
+        )
         or downside is not None and volatility is not None
         or (candidate.change == "volatility_top20") != (volatility is not None)
         or volatility is not None and (
@@ -305,6 +312,8 @@ def SelectionComparison(
             full = full[0], (_volatility_order(original.signals, full[0][0], values), full[1][1])
             ranked = ranked[0], _volatility_order(base.signals, ranked[0], values)
         left, right = ranked
+        if weighted and set(full[0][0].ordered) != set(full[1][0].ordered):
+            raise ValueError("tomorrow_weighted_coverage_changed")
         common = set(left.ordered).intersection(right.ordered)
         results = {item.code: item for item in base.outcomes}
         common_hits: list[int | None] = []

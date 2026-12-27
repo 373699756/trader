@@ -59,10 +59,11 @@ def _predict(model: lgb.Booster, features: Features, check: Check) -> Scores:
 def _lightgbm(
     fitting: StudyMatrix, labels: NDArray[np.int8] | Scores, check: Check, *,
     half_life: int | None = None, regression: bool = False, industry: bool = False,
+    sample_weight: NDArray[np.float32] | None = None,
 ) -> _Predictor:
     if not regression and (np.all(labels == 0) or np.all(labels == 1)):
         raise StudyAlgorithmUnavailableError("study_tree_single_class")
-    if half_life is None and not regression and not industry:
+    if half_life is None and not regression and not industry and sample_weight is None:
         _, predictor = FitD25LightGBM(TrainingSampleMatrix(fitting.features, labels), _TREE, 1, check)
 
         def predict(features: Features) -> Scores:
@@ -84,7 +85,7 @@ def _lightgbm(
         dates = dates[present]
         if not np.any(y == 0) or not np.any(y == 1):
             raise StudyAlgorithmUnavailableError("study_industry_sample_missing")
-    weights = None
+    weights = sample_weight
     if half_life is not None:
         weights = np.exp2((dates - dates[-1]) / half_life)
         weights /= weights.mean()
@@ -146,11 +147,23 @@ def _catboost(
 
 
 @_tree_operation
-def TreeScores(algorithm: str, fitting: StudyMatrix, prediction: Features, check: Check) -> Scores:
+def TreeScores(
+    algorithm: str,
+    fitting: StudyMatrix,
+    prediction: Features,
+    check: Check,
+    *,
+    sample_weight: NDArray[np.float32] | None = None,
+) -> Scores:
+    if sample_weight is not None and (
+        algorithm != "lightgbm" or sample_weight.shape != fitting.labels.shape
+        or not np.isfinite(sample_weight).all() or np.any(sample_weight <= 0)
+    ):
+        raise StudyAlgorithmUnavailableError("study_tree_weights_invalid")
     if algorithm == "catboost":
         return _catboost(fitting, (prediction,), check)[0]
     half_life = RECENT_HALF_LIFE if algorithm == "lightgbm_recent" else None
-    return _lightgbm(fitting, fitting.labels, check, half_life=half_life)(prediction)
+    return _lightgbm(fitting, fitting.labels, check, half_life=half_life, sample_weight=sample_weight)(prediction)
 
 
 def _probability(scores: Scores) -> Scores:

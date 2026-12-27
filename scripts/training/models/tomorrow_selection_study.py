@@ -6,7 +6,7 @@ import argparse
 from array import array
 from collections.abc import Callable, Generator
 from dataclasses import asdict, dataclass, replace
-from datetime import date
+from datetime import date, datetime, time as clock_time
 from hashlib import sha256
 from importlib.metadata import version
 import json
@@ -14,6 +14,7 @@ from pathlib import Path
 import sqlite3
 import sys
 import time
+from zoneinfo import ZoneInfo
 
 import numpy as np
 from threadpoolctl import threadpool_limits
@@ -22,6 +23,9 @@ from scripts.training.jobs.training_source_guard import ReadOnlyTrainingSource
 from scripts.training.models.study_implementation import StudyImplementationIdentity
 from scripts.training.models.tomorrow_breadth import AddBreadthColumn, BreadthInteraction
 from scripts.training.models.tomorrow_downside import DownsideLabel, FitDownside
+from scripts.training.models.tomorrow_loss_weight import (
+    INDEPENDENT_WINDOW, LAST_OBSERVED, LOSS_WEIGHT_CHANGE, PrepareLossWeightedTree, RequireIndependentDay,
+)
 from scripts.training.models.tomorrow_rank_metrics import RankAdmission
 from scripts.training.models.tomorrow_selection_metrics import AdmittedLocal, SelectionComparison, VolatilityDay
 from trader.bootstrap import BuildSQLitePolicy
@@ -48,6 +52,9 @@ from trader.training.infra.research.study_history import StudyHistory
 from trader.training.infra.research_settings import LoadResearchPlan
 from trader.training.infra.resource_settings import LoadTrainingResourceSettings
 
+_LOSS_BATCHES = ("v2-loss-weight", "v2-loss-weight-independent")
+_BATCHES = ("v1-v2", "v5", "v2-volatility", *_LOSS_BATCHES)
+
 
 @dataclass(frozen=True, slots=True)
 class Trial:
@@ -57,13 +64,20 @@ class Trial:
 
 
 def SelectionTrials(calendar: tuple[date, ...], plan: ResearchExecutionPlan, batch: str) -> tuple[Trial, ...]:
-    first, last = (
-        (date(2024, 11, 12), date(2024, 12, 23)) if batch == "v2-volatility"
-        else (date(2025, 3, 27), date(2025, 5, 13))
-    )
+    if batch == "v2-loss-weight-independent":
+        first, last = INDEPENDENT_WINDOW
+        if (
+            LAST_OBSERVED not in calendar or first not in calendar or last not in calendar
+            or calendar.index(first) - calendar.index(LAST_OBSERVED) != 6
+        ):
+            raise StudyAlgorithmUnavailableError("selection_independent_dates_unavailable")
+    elif batch in ("v2-volatility", "v2-loss-weight"):
+        first, last = date(2024, 11, 12), date(2024, 12, 23)
+    else:
+        first, last = date(2025, 3, 27), date(2025, 5, 13)
     dates = tuple(day for day in calendar if first <= day <= last)
     if (
-        batch not in ("v1-v2", "v5", "v2-volatility") or len(dates) != 30
+        batch not in _BATCHES or len(dates) != 30
         or dates[0] != first or dates[-1] != last
         or plan.settings.tomorrow_embargo_sessions != 5 or plan.settings.terminal_holdout_sessions < 200
     ):
@@ -79,7 +93,8 @@ def SelectionTrials(calendar: tuple[date, ...], plan: ResearchExecutionPlan, bat
             other = replace(base, local_rule="rolling", change="local_rule")
         elif profile == "v2":
             base = StudyCandidate("v2", target, "lightgbm", 750, ())
-            other = replace(base, change="volatility_top20" if batch == "v2-volatility" else "up_minus_down")
+            change = "volatility_top20" if batch == "v2-volatility" else "up_minus_down"
+            other = replace(base, change=LOSS_WEIGHT_CHANGE if batch in _LOSS_BATCHES else change)
         else:
             base = StudyCandidate("v5", target, "tcn", 120, ())
             other = replace(base, change="features", factors=("breadth_open_return_pct",))
@@ -100,6 +115,22 @@ class _History(StudyHistory):
         # Both the V1 local score and the V2 volatility comparison use 20 completed returns.
         yield from super().days(dates, lookback=21 if lookback == 1 else lookback)
 
+    def required_codes(self, day: StudyDay) -> frozenset[str]:
+        """Use the same completed reference as the signal, never the latest ST classification."""
+        stamp = day.trade_date
+        close = datetime.combine(stamp, clock_time(15), ZoneInfo("Asia/Shanghai"))
+        observation = self._references.read_as_of(close)
+        if observation is None or observation.reference.identity != day.qualification.reference_hash:
+            raise StudyAlgorithmUnavailableError("selection_independent_reference_unavailable")
+        reference = observation.reference
+        listed = frozenset(
+            item.code for item in reference.official_universe
+            if item.listed_on <= stamp and (item.delisted_on is None or stamp < item.delisted_on)
+        )
+        if len(listed) != day.qualification.coverage.official or any(row.code not in listed for row in day.rows):
+            raise StudyAlgorithmUnavailableError("selection_independent_population_incomplete")
+        return frozenset(item.code for item in reference.eligible_universe if item.code in listed)
+
 
 @dataclass(frozen=True, slots=True)
 class _Local:
@@ -112,7 +143,8 @@ class _Local:
 class _Observations:
     """Align the additional target or feature to the exact rows retained by the common fitter."""
 
-    def __init__(self, trials: tuple[Trial, ...]) -> None:
+    def __init__(self, trials: tuple[Trial, ...], source: _History) -> None:
+        self._source = source
         self.main = trials[0]
         self.local = trials[1] if len(trials) == 2 else None
         self.losses = array("b")
@@ -139,6 +171,8 @@ class _Observations:
         if len(self.inputs) == 1 or len(self.inputs) % 25 == 0:
             print(f"samples {len(self.inputs)}/{len(split.dates)} {stamp}", file=sys.stderr, flush=True)
         if stamp in split.evaluation:
+            if self.main.candidate.change == LOSS_WEIGHT_CHANGE and split.evaluation[0] == INDEPENDENT_WINDOW[0]:
+                RequireIndependentDay(day, self.main.control.target, self._source.required_codes(day))
             eligible = day.population(Strategy.TOMORROW)
             if tuple(item.security for item in population.rows) != eligible:
                 raise StudyAlgorithmUnavailableError("selection_pre_filter_population_changed")
@@ -174,6 +208,10 @@ class _Observations:
         self.counts.append(len(retained))
         codes = tuple(row.code for row in retained)
         self.membership.append(CanonicalResearchHash((stamp, codes)))
+        if self.main.candidate.change == LOSS_WEIGHT_CHANGE:
+            if stamp <= split.fitting[-1]:
+                self.losses.extend(DownsideLabel(row.realized(Strategy.TOMORROW)) for row in retained)
+            return
         if self.main.control.profile == "v5":
             self.interactions.extend(BreadthInteraction(day, codes))
             return
@@ -240,7 +278,7 @@ def _rerank(control: StudyRun, evidence: _Observations) -> StudyRun:
 def _implementation() -> str:
     return StudyImplementationIdentity(__file__, (
         "tomorrow_selection_metrics.py", "tomorrow_breadth.py", "tomorrow_downside.py",
-        "d25_market_metrics.py", "tomorrow_rank_metrics.py", "tomorrow_failure_analysis.py",
+        "d25_market_metrics.py", "tomorrow_rank_metrics.py", "tomorrow_loss_weight.py", "tomorrow_failure_analysis.py",
     ))
 
 
@@ -329,6 +367,7 @@ class SelectionRunner(StudyFitRunner):
                     raise StudyAlgorithmUnavailableError("selection_identity_changed")
                 downside = None
                 loss_receipt = None
+                weight_receipt = None
                 admitted_local = None
                 if profile == "v1":
                     candidate = _rerank(control, evidence)
@@ -339,6 +378,16 @@ class SelectionRunner(StudyFitRunner):
                 elif trial.candidate.change == "volatility_top20":
                     candidate = control
                     auxiliary = CanonicalResearchHash(tuple(CanonicalResearchHash(row) for row in evidence.volatility))
+                elif trial.candidate.change == LOSS_WEIGHT_CHANGE:
+                    labels = np.frombuffer(evidence.losses, dtype=np.int8)
+                    auxiliary = sha256(labels.data).hexdigest()
+                    weighted = PrepareLossWeightedTree(fold.fitting, labels)
+                    weight_receipt = asdict(weighted.receipt)
+                    runner = SelectionRunner(
+                        self._source, self._budget, monotonic=self._monotonic, cpu_time=self._cpu_time, fit=weighted,
+                    )
+                    result, forecast = runner._score_fold(trial.candidate, split, check, None, fold, False)
+                    candidate = StudyRun(forecast, (result,))
                 elif profile == "v2":
                     labels = np.frombuffer(evidence.losses, dtype=np.int8)
                     labels.flags.writeable = False
@@ -372,6 +421,7 @@ class SelectionRunner(StudyFitRunner):
                     "partitions": _partition_report(split, evidence),
                     "training": [asdict(control.receipts[0]), asdict(candidate.receipts[0])],
                     "downside": loss_receipt, "shared_matrix": matrix, "auxiliary_inputs": auxiliary,
+                    **({"loss_weight": weight_receipt} if weight_receipt is not None else {}),
                     "comparison": SelectionComparison(
                         (trial.control, trial.candidate), (control, candidate), split, calendar, costs, downside,
                         admissions=tuple(evidence.admissions), admitted_local=admitted_local,
@@ -432,7 +482,7 @@ def _run(config: Path, runtime: RuntimeSettings, batch: str, deadline: float) ->
         trials, plan.content_hash, implementation, source.snapshot_hash, company, versions, required, capacity,
     ))
     print(f"registered {identity} required_bytes={required} capacity_bytes={capacity}", file=sys.stderr, flush=True)
-    evidence = _Observations(trials)
+    evidence = _Observations(trials, source)
     runner = SelectionRunner(
         source, TrainingMemoryBudget(capacity), monotonic=time.monotonic, cpu_time=time.process_time,
         observe_population=evidence.capture, evaluate_before_filters=True,
@@ -455,12 +505,22 @@ def _run(config: Path, runtime: RuntimeSettings, batch: str, deadline: float) ->
     ))
     source.check_publication()
     check()
+    independent = batch == "v2-loss-weight-independent"
     return {
         "registration": identity, "history": source.snapshot_hash, "company": company,
         "implementation": implementation, "plan": plan.content_hash, "versions": dict(versions),
         "inputs": input_hash, "coverage": asdict(coverage.totals),
         "gaps": coverage.failure_reasons, "memory_bytes": capacity, "required_bytes": required,
-        "results": reports, "scope": "development_daily_proxy", "terminal_holdout_opened": False,
+        "results": reports, "scope": "out_of_time_daily_proxy" if independent else "development_daily_proxy",
+        **({"independent_evaluation": {
+            "last_observed": LAST_OBSERVED.isoformat(),
+            "planned_first": INDEPENDENT_WINDOW[0].isoformat(),
+            "planned_last": INDEPENDENT_WINDOW[1].isoformat(),
+            "evaluated": independent,
+            "gap": None if independent else "independent_sample_not_evaluated",
+            "point_in_time_parity_proven": False,
+        }} if batch in _LOSS_BATCHES else {}),
+        "terminal_holdout_opened": False,
         "production_authority": False,
     }
 
@@ -468,7 +528,7 @@ def _run(config: Path, runtime: RuntimeSettings, batch: str, deadline: float) ->
 def Main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--batch", choices=("v1-v2", "v5", "v2-volatility"), required=True)
+    parser.add_argument("--batch", choices=_BATCHES, required=True)
     args = parser.parse_args()
     try:
         runtime = LoadRuntimeSettings(args.config)
