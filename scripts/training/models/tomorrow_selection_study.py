@@ -240,7 +240,7 @@ def _rerank(control: StudyRun, evidence: _Observations) -> StudyRun:
 def _implementation() -> str:
     return StudyImplementationIdentity(__file__, (
         "tomorrow_selection_metrics.py", "tomorrow_breadth.py", "tomorrow_downside.py",
-        "d25_market_metrics.py", "tomorrow_rank_metrics.py",
+        "d25_market_metrics.py", "tomorrow_rank_metrics.py", "tomorrow_failure_analysis.py",
     ))
 
 

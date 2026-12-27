@@ -163,6 +163,9 @@ def test_single_scan_aligns_targets_and_forecasts_without_training_models(
         assert arm["partitions"]["fitting"]["matrix_rows"] == 8 * window
         assert arm["partitions"]["evaluation"]["matrix_rows"] == 269
         assert len(arm["comparison"]["daily"]) == 30
+        diagnostics = arm["comparison"]["failure_analysis"]
+        assert diagnostics["control_only"] and diagnostics["overall"]["sessions"] == 30
+        assert sum(group["sessions"] for group in diagnostics["by_regime"].values()) == 30
         for i, day in enumerate(arm["comparison"]["daily"]):
             assert day["eligible"] == 10 and day["common_rankable"] == (7 if i == 0 else 9)
             assert len(day["control"]["seats"]) == len(day["candidate"]["seats"]) == 6

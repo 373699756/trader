@@ -97,7 +97,7 @@ class _StageOutcomes:
     losses: int
 
 
-def _stage_members(
+def StudyStageMembers(
     day: StudyForecast, ranking: StudyRanking, gate: RankAdmission,
 ) -> tuple[tuple[str, Collection[str]], ...]:
     """Assign one first exit per eligible stock, before attaching any realized outcomes."""
@@ -132,7 +132,7 @@ def SeatChanges(
     if not changed:
         return []
     stages = tuple(
-        {code: stage for stage, codes in _stage_members(day, ranking, gate) for code in codes if code in changed}
+        {code: stage for stage, codes in StudyStageMembers(day, ranking, gate) for code in codes if code in changed}
         for day, ranking in ((control, original), (candidate, proposed))
     )
     results = {item.code: item for item in control.outcomes}
@@ -156,7 +156,7 @@ def _stage_outcomes(
 ) -> tuple[_StageOutcomes, ...]:
     results = {item.code: item for item in day.outcomes}
     stages = []
-    for stage, codes in _stage_members(day, ranking, gate):
+    for stage, codes in StudyStageMembers(day, ranking, gate):
         prices = tuple(price for code in codes if (price := results[code].return_pct) is not None)
         stages.append(_StageOutcomes(
             stage, CountLabels(tuple(results[code].hit for code in codes)),
@@ -531,4 +531,5 @@ __all__ = [
     "SeatDay",
     "SeatDiagnostics",
     "SeatSummary",
+    "StudyStageMembers",
 ]

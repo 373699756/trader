@@ -9,6 +9,7 @@ from math import isfinite
 from statistics import fmean
 
 from scripts.training.models.d25_market_metrics import MarketPairMetrics
+from scripts.training.models.tomorrow_failure_analysis import FailureStudy
 from scripts.training.models.tomorrow_rank_metrics import (
     AdmitStudyDay,
     FixedSeatInference,
@@ -263,6 +264,7 @@ def SelectionComparison(
     }
     previous: list[frozenset[str] | None] = [None, None]
     replacements = incoming_seats = 0
+    study = FailureStudy()
     for index, (original, proposed) in enumerate(zip(runs[0].forecasts, runs[1].forecasts, strict=True)):
         check()
         if (
@@ -367,6 +369,7 @@ def SelectionComparison(
             swaps[base.regime][i].extend(outcomes)
         replacements += bool(incoming or outgoing)
         incoming_seats += len(incoming)
+        study.add(original, base, gate, full[0][0], left)
         daily.append(row)
 
     complete = all(len(values) == len(dates) for values in full_scores)
@@ -374,6 +377,7 @@ def SelectionComparison(
     probability = tuple(StudyProbabilityMetrics(tuple(values)) for values in common_probabilities)
     return {
         "order": _ORDER,
+        "failure_analysis": study.report(),
         "arms": {
             name: {
                 "id": arm.identifier,
