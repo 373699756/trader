@@ -23,6 +23,7 @@ from scripts.training.models.d25_industry_metrics import (
 from scripts.training.models.d25_industry_returns import RankEvidenceError, RankReturnDiagnostics
 from scripts.training.output_paths import RequireIndependentOutput
 from scripts.training.samples.d25_history_coverage import HistoryCoverageError, HistoryWindowCoverage
+from scripts.training.samples.d25_listing_impact import ListingEvidenceError, ListingImpact
 from scripts.training.samples.v5_samples import V5_SAMPLE_LAYOUT
 from trader.bootstrap import BuildSQLitePolicy
 from trader.download.infra.history_partition_repack import HistoryPartitionRepackError, RequireHistoryRepackIdle
@@ -191,8 +192,10 @@ def _verify(model: D25ProbabilityModel, calibration: IndustryScores, validation:
 
 def _replay(
     runtime: RuntimeSettings, profile: Literal["v2", "v3", "v5"], path: Path, *, sealed: Path | None = None,
-    rank_returns: bool = False,
+    rank_returns: bool = False, listing_impact: bool = False,
 ) -> dict[str, object]:
+    if listing_impact and (sealed is None or rank_returns):
+        raise _ReplayMismatch("industry_listing_requires_separate_sealed_run")
     if rank_returns and sealed is None:
         raise _ReplayMismatch("industry_replay_returns_require_sealed_samples")
     progress = _Progress()
@@ -247,7 +250,11 @@ def _replay(
             compute_threads=threads,
         )
         cache = _sample_cache_for(snapshot, plan, request, sqlite_policy=policy)
-        details.update(sample_identity=cache.identity, split_hash=plan.content_hash)
+        details.update(
+            sample_identity=cache.identity, split_hash=plan.content_hash,
+            history_hash=binding.price_snapshot_hash, industry_hash=binding.industry_content_hash,
+            training_run_hash=binding.training_run_hash,
+        )
         source = _verified_samples(cache, policy)
     else:
         with SQLiteTrainingSampleIndex(
@@ -260,31 +267,40 @@ def _replay(
             if index.d25_validation_counts() != (observed.sample_rows, observed.labeled_rows):
                 raise _ReplayMismatch("industry_replay_population_mismatch")
         source = SQLiteSession(path, SQLiteConnectionOptions(read_only=True, immutable=True), sqlite_policy=policy)
-    with source as connection:
-        if training is not None:
-            details["coverage"] = HistoryWindowCoverage(
-                connection, history, plan, model, training.fitting.minimum_industry_training_rows, progress.check,
-            )
-        reader = SampleSequenceReader(connection, layout, cache_bytes=settings.sequence_cache_bytes) if layout else None
-        calibration = _score(connection, loaded, plan.calibration_dates, reader, progress)
-        validation = _score(connection, loaded, plan.validation_dates, reader, progress)
-    _verify(model, calibration, validation)
-    if sealed is not None:
-        rankings = PublishedRankings(validation)
-        details.update(
-            published=PublishedSeatDiagnostics(validation, rankings),
-            calibration_rows=model.calibration.rows, calibration_hits=model.calibration.positive_rows,
-            calibration_mean=model.calibration.mean_probability, calibration_raw_slope=model.calibration.raw_slope,
-            calibration_slope=model.calibration.slope, history_hash=binding.price_snapshot_hash,
-            industry_hash=binding.industry_content_hash, training_run_hash=binding.training_run_hash,
-        )
-        if rank_returns:
-            details["rank_returns"] = RankReturnDiagnostics(
-                validation, rankings, history, target, LoadEvaluationCostScenarios(runtime.config_path.parent),
-                progress.check,
-            )
+    if listing_impact:
+        details["target_identity"] = target.identity
+        with source as connection:
+            try:
+                details["listing_impact"] = ListingImpact(connection, history, model, progress.check)
+            except ListingEvidenceError as exc:
+                # Keep member evidence only after both the seal and publication guards have run.
+                details.update(reason=str(exc), listing_impact=exc.evidence())
     else:
-        details["comparison"] = IndustryDiagnostics(calibration, validation)
+        with source as connection:
+            if training is not None:
+                details["coverage"] = HistoryWindowCoverage(
+                    connection, history, plan, model, training.fitting.minimum_industry_training_rows, progress.check,
+                )
+            reader = SampleSequenceReader(connection, layout, cache_bytes=settings.sequence_cache_bytes) if layout else None
+            calibration = _score(connection, loaded, plan.calibration_dates, reader, progress)
+            validation = _score(connection, loaded, plan.validation_dates, reader, progress)
+        _verify(model, calibration, validation)
+        details["validation_scored"] = len(validation.codes)
+        if sealed is None:
+            details["comparison"] = IndustryDiagnostics(calibration, validation)
+        else:
+            rankings = PublishedRankings(validation)
+            details.update(
+                published=PublishedSeatDiagnostics(validation, rankings),
+                calibration_rows=model.calibration.rows, calibration_hits=model.calibration.positive_rows,
+                calibration_mean=model.calibration.mean_probability, calibration_raw_slope=model.calibration.raw_slope,
+                calibration_slope=model.calibration.slope,
+            )
+            if rank_returns:
+                details["rank_returns"] = RankReturnDiagnostics(
+                    validation, rankings, history, target, LoadEvaluationCostScenarios(runtime.config_path.parent),
+                    progress.check,
+                )
     after = SQLiteHistoryTrainingInputSnapshot.open(
         paths.history, industry_snapshot=binding.industry_snapshot, sqlite_policy=policy,
     )
@@ -295,7 +311,7 @@ def _replay(
         "scope": "production_diagnostic_dates", "production_authority": False, "terminal_holdout_opened": False,
         "calibration_dates": [d.isoformat() for d in plan.calibration_dates],
         "validation_dates": [d.isoformat() for d in plan.validation_dates],
-        "validation_samples": observed.sample_rows, "validation_scored": len(validation.codes),
+        "validation_samples": observed.sample_rows,
         "validation_scored_settled": observed.scored_rows,
         "baseline_brier": observed.baseline_brier, "calibration_method": model.calibration.method,
         **details,
@@ -308,7 +324,9 @@ def Main() -> int:
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--profile", required=True, choices=("v2", "v3", "v5"))
     parser.add_argument("--sealed-samples", type=Path, help="independent copy of this profile's sealed sample directory")
-    parser.add_argument("--rank-returns", action="store_true", help="compare validation ranks and same-board swaps on sealed samples")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--rank-returns", action="store_true", help="compare validation ranks and same-board swaps on sealed samples")
+    mode.add_argument("--listing-impact", action="store_true", help="audit validation listing boundaries without scoring")
     args = parser.parse_args()
     try:
         runtime = LoadRuntimeSettings(args.config)
@@ -316,7 +334,7 @@ def Main() -> int:
             RequireHistoryRepackIdle(runtime.data_paths.history)
             report = _replay(
                 runtime, args.profile, Path(work) / "samples.sqlite3", sealed=args.sealed_samples,
-                rank_returns=args.rank_returns,
+                rank_returns=args.rank_returns, listing_impact=args.listing_impact,
             )
     except (
         ProfilePublicationBusyError, HistoryTrainingInputError, HistoryPartitionRepackError,
@@ -325,5 +343,6 @@ def Main() -> int:
         reason = str(exc) if isinstance(exc, (_ReplayMismatch, HistoryCoverageError, RankEvidenceError)) else type(exc).__name__
         print(json.dumps({"status": "failed", "summary": {"profile": args.profile, "reason": reason}}))
         return 1
-    print(json.dumps({"status": "passed", "summary": report}, ensure_ascii=False, allow_nan=False))
-    return 0
+    failed = "reason" in report
+    print(json.dumps({"status": "failed" if failed else "passed", "summary": report}, ensure_ascii=False, allow_nan=False))
+    return int(failed)
