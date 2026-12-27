@@ -20,6 +20,7 @@ from trader.recommendation.infra.market_data.market_cache_identity import Summar
 from trader.recommendation.infra.market_data.published_company_research import PublishedCompanyResearch
 from trader.recommendation.infra.market_data.published_history_cache import PublishedHistoryCache
 from trader.recommendation.infra.market_data.published_references import PublishedReferences
+from trader.recommendation.infra.market_data.trading_calendar import CalendarCoverage
 from trader.recommendation.infra.market_data.vendor_routing import RouteOutcome
 
 
@@ -57,7 +58,7 @@ class MarketDataHealth:
         intraday = self._intraday.status()
         gateway_status = self._quotes.gateway.health()
         reference_epoch = BuildReferenceEpoch(self._references.versions())
-        reference_publication = self._references.status()
+        reference_publication = self._references.status(measured_at=measured_at)
         gateway_health = _gateway_health_payload(gateway_status, reference_epoch=reference_epoch)
         sources = {
             name: _market_source_payload(source_status, include_failure=name in ("tencent_market", "sina"))
@@ -205,6 +206,7 @@ class MarketDataHealth:
                         "restart_required": reference_publication.restart_required,
                         "failure": reference_publication.failure,
                         "publication_observation_failure": reference_publication.publication_observation_failure,
+                        **_calendar_payload(reference_publication.calendar),
                     },
                     "published_history_data_cutoff": (
                         history.data_cutoff.isoformat() if history.data_cutoff is not None else None
@@ -279,6 +281,19 @@ class MarketDataHealth:
             failure_categories=snapshot.failure_categories,
             status=snapshot.status,
         )
+
+
+def _calendar_payload(coverage: CalendarCoverage | None) -> dict[str, JsonInput]:
+    if coverage is None:
+        return {}
+    return {"calendar": {
+        "state": coverage.state,
+        "through": coverage.through.isoformat(),
+        "signal_date": coverage.signal_date.isoformat() if coverage.signal_date else None,
+        "remaining_sessions": coverage.remaining_sessions,
+        "tomorrow_dates": tuple(day.isoformat() for day in coverage.tomorrow_dates),
+        "d25_dates": tuple(day.isoformat() for day in coverage.d25_dates),
+    }}
 
 
 def _intraday_round_payload(batch: IntradayRound | None) -> dict[str, JsonInput] | None:

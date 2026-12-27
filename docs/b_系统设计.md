@@ -768,6 +768,10 @@ Long报价按第3章的时段合同判断有效年龄：午休扣除休市交集
 
 `/api/status`按原层级公开`market_data.published_history_observation_failure`、`market_data.reference_publication.publication_observation_failure`、`market_data.sources.company_evidence.publication_observation_failure`和`scoring_profile.maintenance[].publication_observation_failure`。仅接受对应来源已定义的有界ASCII异常类别码或发布不可用码，成功为null；不公开原始异常文本、路径或对象。该投影不改变已加载资料／模型、restart_required及评分行为。
 
+`/api/status` 的 `market_data.reference_publication.calendar` 只读启动时实际采用的日历，与 `loaded_identity` 同时取值。尚未加载时省略。按上海当天，休市时取日历中的下一交易日为 `signal_date`。同时给出末日 `through`、信号日之后的交易日数 `remaining_sessions` 和两策略的完整预测日期 `tomorrow_dates`、`d25_dates`。缺整窗时对应数组为空。日历过期、检查时刻异常或当天超出覆盖时，状态为 `unavailable`，信号日和剩余日数为空。
+
+信号日后至少还有 10 个交易日时为 `ready`。剩 5–9 日时为 `expiring`，给出最后 5 个仍能排齐 D25 日期的信号日预警。剩 1–4 日时为 `d25_incomplete`，剩 0 日时为 `windows_incomplete`。Tomorrow、D25 当前页在发布状态旁显示预警或缺口，保留原冻结状态。历史页与 Long 不显示。预警不改变评分、调度和冻结。磁盘更新只提示重启，重启后核对采用身份和日期。
+
 模型计算继续由原计算锁串行保护；状态读取仅获取最近一次完整的不可变计算快照，不等待正在进行的预测。快照在计算完成或已处理的deadline终态一次性发布，未处理异常或取消保留上一份完整快照；状态接口不触发模型计算。
 
 独立V1同样使用短锁读取完整状态，计算退出后发布原有尝试计数（含异常、取消和deadline）。调度器在主锁外读取其它owner状态，在主锁内共同捕获自己的计数、问题和日历；公司资料在锁内捕获不可变epoch及同批发布元数据，锁外按真实时刻资格投影和聚合，不新增时效缓存。

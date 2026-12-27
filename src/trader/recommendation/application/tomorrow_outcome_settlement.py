@@ -7,6 +7,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from trader.recommendation.application.ports.outcomes import (
+    OutcomeCalendarConflictError,
     OutcomeScanConflictError,
     TomorrowOutcomeEvidencePort,
     TomorrowSettlementMarketDataPort,
@@ -44,10 +45,16 @@ class TomorrowOutcomeSettlementService:
             for item in self.market_data.read_tomorrow_close_evidence(targets, observed_at)
         }
         results: list[TomorrowRecommendationOutcome] = []
+        calendar_conflict = False
         for target in targets:
             item = evidence.get((target.stock_code, target.recommend_date))
             prediction = ParsePredictionTargetIdentity(target.prediction_target)
-            if prediction is None or item is None or item.signal_raw_close != Decimal(str(target.anchor_raw_price)):
+            if prediction is None or item is None:
+                continue
+            if not target.matches_prediction_dates((item.next_date,)):
+                calendar_conflict = True
+                continue
+            if item.signal_raw_close != Decimal(str(target.anchor_raw_price)):
                 continue
             label = EvaluatePredictionTarget(
                 prediction,
@@ -61,4 +68,6 @@ class TomorrowOutcomeSettlementService:
                 results.append(TomorrowRecommendationOutcome(target, item, label, observed_at))
         if results:
             self.outcomes.save_tomorrow_outcomes(results)
+        if calendar_conflict:
+            raise OutcomeCalendarConflictError("Tomorrow close differs from the frozen prediction date")
         return TomorrowSettlementResult(len(targets), len(results))

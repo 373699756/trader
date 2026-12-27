@@ -9,6 +9,7 @@ from decimal import Decimal
 from trader.recommendation.application.ports.outcomes import (
     D25OutcomeEvidencePort,
     D25SettlementMarketDataPort,
+    OutcomeCalendarConflictError,
     OutcomeScanConflictError,
 )
 from trader.recommendation.domain.outcomes.models import D25RecommendationOutcome, OutcomeTarget
@@ -45,10 +46,14 @@ class D25OutcomeSettlementService:
             for item in self.market_data.read_d25_close_evidence(targets, observed_at)
         }
         results: list[D25RecommendationOutcome] = []
+        calendar_conflict = False
         for target in targets:
             contract = ParsePredictionTargetIdentity(target.prediction_target)
             item = evidence.get((target.stock_code, target.recommend_date))
             if contract is None or contract.strategy is not Strategy.D25 or item is None:
+                continue
+            if not target.matches_prediction_dates(item.dates):
+                calendar_conflict = True
                 continue
             if item.signal_raw_close != Decimal(str(target.anchor_raw_price)):
                 continue
@@ -57,4 +62,6 @@ class D25OutcomeSettlementService:
                 results.append(D25RecommendationOutcome(target, item, label, observed_at))
         if results:
             self.outcomes.save_d25_outcomes(results)
+        if calendar_conflict:
+            raise OutcomeCalendarConflictError("D25 closes differ from the frozen prediction dates")
         return D25SettlementResult(len(targets), len(results))

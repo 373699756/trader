@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from trader.recommendation.application.pipeline.freeze_publish.event_stream import UnifiedEventStreamStatus
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import (
@@ -148,7 +148,38 @@ def _reference_publication(raw: object) -> dict[str, object]:
             for field in ("loaded_identity", "disk_identity", "restart_required", "failure")
             if field in raw and _json_scalar(raw[field])
         } | _observation_failure(raw, "publication_observation_failure", "reference")
+        | _calendar_coverage(raw.get("calendar"))
     }
+
+
+def _calendar_day(value: object) -> bool:
+    if not isinstance(value, str) or len(value) != 10:
+        return False
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
+def _calendar_coverage(raw: object) -> dict[str, object]:
+    if not isinstance(raw, Mapping) or not _calendar_day(raw.get("through")):
+        return {}
+    state, signal, remaining = raw.get("state"), raw.get("signal_date"), raw.get("remaining_sessions")
+    if state == "unavailable":
+        if signal is not None or remaining is not None:
+            return {}
+    elif (
+        state not in ("ready", "expiring", "d25_incomplete", "windows_incomplete")
+        or not _calendar_day(signal) or type(remaining) is not int or remaining < 0
+    ):
+        return {}
+    result = {"state": state, "through": raw["through"], "signal_date": signal, "remaining_sessions": remaining}
+    for name, size in (("tomorrow_dates", 1), ("d25_dates", 4)):
+        days = raw.get(name)
+        if not isinstance(days, (tuple, list)) or len(days) not in (0, size) or not all(map(_calendar_day, days)):
+            return {}
+        result[name] = list(days)
+    return {"calendar": result}
 
 
 def _observation_failure(raw: Mapping[object, object], field: str, source: str) -> dict[str, object]:

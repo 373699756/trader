@@ -103,12 +103,20 @@ class OutcomeTarget:
     pending_horizons: tuple[int, ...] = ()
     entry_at: datetime | None = None
     prediction_target: str | None = None
+    prediction_dates: tuple[date, ...] = ()
 
     def __post_init__(self) -> None:
         if self.prediction_target is not None:
             target = ParsePredictionTargetIdentity(self.prediction_target)
             if target is None or target.strategy is not self.strategy:
                 raise ValueError("outcome target contract is invalid")
+        if self.prediction_dates and (
+            self.prediction_target is None
+            or len(self.prediction_dates) != len(OutcomeHorizons(self.strategy))
+            or tuple(sorted(set(self.prediction_dates))) != self.prediction_dates
+            or self.prediction_dates[0] <= date.fromisoformat(self.recommend_date)
+        ):
+            raise ValueError("outcome prediction dates are invalid")
         if self.entry_at is not None:
             if self.entry_at.tzinfo is None or self.entry_at.utcoffset() is None:
                 raise ValueError("outcome entry time must be timezone-aware")
@@ -121,6 +129,10 @@ class OutcomeTarget:
         if any(horizon not in OutcomeHorizons(self.strategy) for horizon in pending):
             raise ValueError("pending outcome horizons are incompatible with strategy")
         object.__setattr__(self, "pending_horizons", pending)
+
+    def matches_prediction_dates(self, dates: tuple[date, ...]) -> bool:
+        """A freeze without a complete window still relies on independently published sessions."""
+        return not self.prediction_dates or self.prediction_dates == dates
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,6 +166,7 @@ class TomorrowRecommendationOutcome:
             or self.target.prediction_target is None
             or self.target.stock_code != self.evidence.code
             or self.target.recommend_date != self.evidence.signal_date.isoformat()
+            or not self.target.matches_prediction_dates((self.evidence.next_date,))
             or self.label is TargetOutcome.PENDING
         ):
             raise ValueError("Tomorrow outcome is not terminal or does not match its target")
@@ -192,6 +205,7 @@ class D25RecommendationOutcome:
             target is None or target.strategy is not Strategy.D25
             or self.target.stock_code != self.evidence.code
             or self.target.recommend_date != self.evidence.signal_date.isoformat()
+            or not self.target.matches_prediction_dates(self.evidence.dates)
             or Decimal(str(self.target.anchor_raw_price)) != self.evidence.signal_raw_close
             or self.label is TargetOutcome.PENDING
             or self.label is not EvaluatePredictionTarget(target, self.evidence.signal_close, self.evidence.closes)

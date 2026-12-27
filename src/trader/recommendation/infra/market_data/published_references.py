@@ -19,6 +19,7 @@ from trader.recommendation.domain.market.eligibility import HasStOrDelistingName
 from trader.recommendation.domain.market.models import Board, ModelIndustryReference
 from trader.recommendation.domain.market.static import StaticIssuer, StaticMarketReference
 from trader.recommendation.infra.market_data.market_cache_identity import BuildReferenceEpoch
+from trader.recommendation.infra.market_data.trading_calendar import CalendarCoverage, MeasureCalendarCoverage
 
 _REFERENCE_RETRY_SECONDS = 30.0
 
@@ -30,6 +31,7 @@ class ReferencePublicationStatus:
     restart_required: bool
     failure: str | None
     publication_observation_failure: str | None = None
+    calendar: CalendarCoverage | None = None
 
 
 class ReferenceIdentityReadPort(Protocol):
@@ -176,7 +178,7 @@ class PublishedReferences:
         )
         return HistoricalStEligibilitySnapshot.ready(reference.identity, codes, unknown_codes=unknown_codes)
 
-    def status(self) -> ReferencePublicationStatus:
+    def status(self, *, measured_at: datetime | None = None) -> ReferencePublicationStatus:
         with self._lock:
             loaded = self._reference.identity if self._reference else None
             return ReferencePublicationStatus(
@@ -185,6 +187,8 @@ class PublishedReferences:
                 loaded != self._disk_identity,
                 self._failure,
                 self._publication_observation_failure,
+                MeasureCalendarCoverage(self._reference, measured_at)
+                if self._reference is not None and measured_at is not None else None,
             )
 
     def observe_publication(self, cancelled: Callable[[], bool]) -> None:

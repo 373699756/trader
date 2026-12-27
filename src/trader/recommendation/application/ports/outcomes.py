@@ -23,6 +23,10 @@ class OutcomeEvidenceConflictError(RuntimeError):
     """Persisted immutable outcome evidence conflicts with its declared content."""
 
 
+class OutcomeCalendarConflictError(OutcomeEvidenceConflictError):
+    """A published close window disagrees with the prediction dates on the frozen list."""
+
+
 class OutcomeScanConflictError(OutcomeEvidenceConflictError):
     """The scan failed validation but other frozen dates can still settle."""
 
@@ -83,6 +87,6 @@ class D25OutcomeEvidencePort(Protocol):
 
 
 __all__ = [
-    "OutcomeEvidenceConflictError", "OutcomeScanConflictError",
+    "OutcomeCalendarConflictError", "OutcomeEvidenceConflictError", "OutcomeScanConflictError",
     "OutcomeSettlementMarketDataPort", "OutcomeTargetReaderPort", "OutcomeWriterPort",
 ]

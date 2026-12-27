@@ -42,6 +42,7 @@
       dom.inputQualityStrategy.textContent = selection.strategyLabel(state.strategy);
       dom.inputQualityScoreTime.textContent = "等待本轮评分完成";
       dom.publicationStatus.textContent = "未就绪";
+      dom.publicationMeta.className = "";
       dom.publicationMeta.title = "";
       dom.publicationMeta.textContent = "等待当前策略快照";
       dom.budgetStatus.textContent = "—";
@@ -80,6 +81,7 @@
       dom.inputQualityStrategy.textContent = selection.strategyLabel(strategy);
       dom.inputQualityScoreTime.textContent = "所选历史日期不重算评分";
       dom.publicationStatus.textContent = "历史只读";
+      dom.publicationMeta.className = "";
       dom.publicationMeta.title = "";
       dom.publicationMeta.textContent = notice;
       dom.budgetStatus.textContent = "—";
@@ -231,7 +233,29 @@
       if (modelChanged || statusPayload.market_data && statusPayload.market_data.restart_required === true) {
         dom.publicationMeta.textContent += " · 本地资料或模型已有更新，重启后采用";
       }
+      if (payload.view !== "history" && (payload.strategy === "tomorrow" || payload.strategy === "d25")) {
+        const warning = calendarWarning(statusPayload.market_data?.reference_publication?.calendar);
+        if (warning) {
+          dom.publicationMeta.className = "calendar-warning";
+          dom.publicationMeta.textContent += ` · ${warning}`;
+          dom.publicationMeta.title = dom.publicationMeta.textContent;
+        }
+      }
     }
+  }
+
+  function calendarWarning(calendar) {
+    if (!calendar?.through) return "";
+    const end = `当前交易日历截至 ${calendar.through}`;
+    if (calendar.state === "unavailable") return `${end}，已不可用，请检查参考资料`;
+    if (calendar.state === "expiring") return `${end}，D25 预测日期即将不足`;
+    if (calendar.state === "d25_incomplete") {
+      return `${end}，${calendar.signal_date} 的 D25 预测日期不全`;
+    }
+    if (calendar.state === "windows_incomplete") {
+      return `${end}，${calendar.signal_date} 的 Tomorrow 和 D25 均缺预测日期`;
+    }
+    return "";
   }
 
   function modelBlockedPreview(payload, statusPayload) {
@@ -595,6 +619,7 @@
   }
 
   function renderPublicationStatus(dom, payload, statusPayload) {
+    dom.publicationMeta.className = "";
     dom.publicationMeta.title = "";
     const preview = payload && payload.run_mode === "preview" ? payload
       : payload && payload.historical !== true && payload.strategy !== "long"

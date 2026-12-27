@@ -15,17 +15,18 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.helpers.download.company.company_startup import _AT
 from tests.helpers.download.published_history import PublishHistoryFixture
 from tests.helpers.download.qfq import DailyPriceCell
 from tests.helpers.shared.configuration import RuntimeSettingsFixture, SQLitePolicyFixture
 from tests.helpers.training.company_replay import (
+    REPLAY_CALENDAR,
     REPLAY_CLOSE,
     REPLAY_CODES,
     REPLAY_DATES,
     REPLAY_LISTED,
     CompanyReplayPublications,
     CompanyReplayReferences,
+    ReplayCalendar,
     WriteReplayJson,
 )
 from tests.helpers.training.company_replay_models import PublishReplayModels
@@ -86,9 +87,10 @@ _Change = Literal[
 
 
 def _features(
-    settings: StrategySettings, factory: _Factory, research: PublishedCompanyResearch, industry: ModelIndustryReference,
-    *, received_at: datetime = REPLAY_CLOSE,
+    settings: StrategySettings, factory: _Factory, inputs: _CapturedInputs, *, received_at: datetime,
 ) -> tuple[FeatureSnapshot, ...]:
+    closed_at = inputs.calendar.close
+    previous = inputs.calendar.previous_at.date()
     builder = FeatureBuilder(
         settings.news_signal,
         settings.tomorrow_tail_signal,
@@ -99,11 +101,11 @@ def _features(
     )
     quotes = tuple(
         replace(
-            factory(code, REPLAY_CLOSE).quote,
-            source_time=REPLAY_CLOSE if received_at == REPLAY_CLOSE else REPLAY_CLOSE + timedelta(seconds=1),
+            factory(code, closed_at).quote,
+            source_time=closed_at if received_at == closed_at else closed_at + timedelta(seconds=1),
             received_time=received_at.astimezone(timezone.utc),
             volume=1_000_000.0,
-            industry=industry.display_name,
+            industry=inputs.industry.display_name,
             board=Board.MAIN if code.startswith("6") else Board.CHINEXT,
             exchange="SSE" if code.startswith("6") else "SZSE",
             listing_date=REPLAY_LISTED,
@@ -116,15 +118,15 @@ def _features(
             day.isoformat(), price, price, price + 0.1, price - 0.1, 1_000_000, 200_000_000, 0.1,
             adjustment=PriceAdjustment.QFQ, source="fixture",
         )
-        for i, day in enumerate(_AT.date() - timedelta(days=j) for j in reversed(range(251)))
+        for i, day in enumerate(previous - timedelta(days=j) for j in reversed(range(251)))
         for price in (9.15 + i / 100,)
     )
-    basis = HistoryPriceBasis(_DAY, _AT.date(), (HistoryPriceAnchor(_AT.date(), 11.65, 11.65),), "basis")
+    basis = HistoryPriceBasis(closed_at.date(), previous, (HistoryPriceAnchor(previous, 11.65, 11.65),), "basis")
     features = builder.build(
         quotes,
         {code: bars for code in REPLAY_CODES},
         received_at,
-        research_observations=research.cached(REPLAY_CODES, include_structured=True, as_of=REPLAY_CLOSE),
+        research_observations=inputs.research.cached(REPLAY_CODES, include_structured=True, as_of=closed_at),
         history_price_bases={code: basis for code in REPLAY_CODES},
     )
     if settings.scoring_profile == "v1":
@@ -136,20 +138,22 @@ def _features(
             row, values={**row.values, **dict(zip(LEARNED_RANK_FEATURE_IDS, learned, strict=True))},
         ) for row in features)
     if settings.scoring_profile == "v5":
+        history = inputs.calendar.dates[:61]
         prices = tuple(
             PriceVolumePoint(day, bar.open_price, bar.high, bar.low, bar.close, bar.volume, bar.amount)
-            for day, bar in zip(REPLAY_DATES[:61], bars[-61:], strict=True)
+            for day, bar in zip(history, bars[-61:], strict=True)
         )
         features = tuple(replace(
             row, model_sequence=CalculatePriceVolumeSequence(
-                row.quote.code, prices, expected_dates=REPLAY_DATES[:61], source_identity="fixture",
+                row.quote.code, prices, expected_dates=history, source_identity="fixture",
             ),
         ) for row in features)
-    return tuple(replace(row, model_industry=industry) for row in features)
+    return tuple(replace(row, model_industry=inputs.industry) for row in features)
 
 
 @dataclass(frozen=True)
 class _CapturedInputs:
+    calendar: ReplayCalendar
     directory: Path
     source: Path
     research: PublishedCompanyResearch
@@ -160,32 +164,49 @@ class _CapturedInputs:
 
 @pytest.fixture(scope="module")
 def captured_inputs(tmp_path_factory: pytest.TempPathFactory) -> _CapturedInputs:
-    # Sealing one signal day validates all eight heads, even for a single-profile replay.
     pytest.importorskip("torch")
     root = tmp_path_factory.mktemp("company-replay")
+    PublishReplayModels(DataPaths(root / "source").models, RuntimeSettingsFixture().project_root)
+    return _capture(root, REPLAY_CALENDAR)
+
+
+@pytest.fixture(scope="module")
+def year_end_inputs(tmp_path_factory: pytest.TempPathFactory, captured_inputs: _CapturedInputs) -> _CapturedInputs:
+    root = tmp_path_factory.mktemp("company-replay-year-end")
+    shutil.copytree(captured_inputs.source, DataPaths(root / "source").models)
+    return _capture(root, ReplayCalendar(
+        REPLAY_CALENDAR.previous_at.replace(month=12, day=30), REPLAY_CLOSE.replace(month=12, day=31),
+        tuple(date(2027, 1, day) for day in range(4, 9)),
+    ))
+
+
+def _capture(root: Path, calendar: ReplayCalendar) -> _CapturedInputs:
+    # Sealing one signal day validates all eight heads, even for a single-profile replay.
     source = DataPaths(root / "source")
     runtime = RuntimeSettingsFixture()
     source.reference.mkdir(parents=True)
-    reference, industry = CompanyReplayReferences(source.reference)
+    reference, industry = CompanyReplayReferences(source.reference, calendar)
     (source.reference / "reference.sqlite3").rename(source.reference_database)
     settings = LoadStrategySettings(runtime.strategy_config_path, scoring_profile="v1")
-    research, _, _ = CompanyReplayPublications(root, settings)
+    research, _, _ = CompanyReplayPublications(root, settings, calendar=calendar)
     shutil.copytree(root / "current", source.company.parent)
-    PublishReplayModels(source.models, runtime.project_root)
     report = CaptureCompanyInputs(
         CompanyCaptureCommand(source.root, root / "candidate" / source.company.name, root),
         runtime.config_path.parent,
         SQLitePolicyFixture(),
-        lambda: REPLAY_CLOSE - timedelta(hours=1),
+        lambda: calendar.close - timedelta(hours=1),
         time.monotonic,
         lambda: False,
     )
+    assert report.tomorrow_dates == calendar.future[:1] and report.d25_dates == calendar.future[1:]
     return _CapturedInputs(
-        root / "inputs", source.models, research, reference, industry, report.candidate_adoption_sha256,
+        calendar, root / "inputs", source.models, research, reference, industry, report.candidate_adoption_sha256,
     )
 
 
-def _model(source: Path, profile: ScoringProfileId, target: PredictionTarget) -> ModelUse:
+def _model(inputs: _CapturedInputs, profile: ScoringProfileId, target: PredictionTarget) -> ModelUse:
+    source = inputs.source
+    calendar = inputs.calendar
     if target.strategy is Strategy.TOMORROW:
         contract = TomorrowTrainingContract.from_settings(LoadTomorrowFitSettings(RuntimeSettingsFixture().project_root, profile))
         publication = ReadTomorrowPublicationIdentity(source, contract, target, cancel_requested=lambda: False)
@@ -197,10 +218,10 @@ def _model(source: Path, profile: ScoringProfileId, target: PredictionTarget) ->
     return ModelUse(
         publication.model_hash,
         publication.quality,
-        REPLAY_CLOSE,
-        _AT,
-        REPLAY_CLOSE,
-        PredictionDates(target.strategy, _DAY, REPLAY_DATES),
+        calendar.close,
+        calendar.previous_at,
+        calendar.close,
+        PredictionDates(target.strategy, calendar.close.date(), calendar.dates),
     )
 
 
@@ -240,27 +261,26 @@ def _write_signal(
     change: _Change | None = None,
     fallback_receipt: datetime | None = None,
 ) -> tuple[CompanyReplayEvidenceReader, PredictionTargets]:
-    directory = shutil.copytree(captured_inputs.directory, tmp_path / "inputs") / _DAY.isoformat()
+    closed_at = captured_inputs.calendar.close
+    day = closed_at.date()
+    directory = shutil.copytree(captured_inputs.directory, tmp_path / "inputs") / day.isoformat()
     runtime = LoadRuntimeSettings(directory / "config/runtime.json", offline=True)
     settings = LoadStrategySettings(runtime.strategy_config_path, scoring_profile=profile)
     target = settings.prediction_targets.for_profile(profile, strategy)
-    use = _model(captured_inputs.source, profile, target)
-    features = _features(settings, application_feature_factory, captured_inputs.research, captured_inputs.industry)
+    use = _model(captured_inputs, profile, target)
+    features = _features(settings, application_feature_factory, captured_inputs, received_at=closed_at)
     native = (TomorrowNativeInput if strategy is Strategy.TOMORROW else D25NativeInput)(
-        _DAY, "final_review", "market:2", f"{runtime.config_version}+{settings.strategy_version}",
-        REPLAY_CLOSE, features, (*REPLAY_CODES[2:], *REPLAY_CODES[:2]), features, 30.0, 30.0,
+        day, "final_review", "market:2", f"{runtime.config_version}+{settings.strategy_version}",
+        closed_at, features, (*REPLAY_CODES[2:], *REPLAY_CODES[:2]), features, 30.0, 30.0,
     )
     policy, scoring = BuildCompanyReplayRuntime(
-        directory / "models", runtime.config_path, native, profile, target, use, REPLAY_CLOSE, "market:1",
+        directory / "models", runtime.config_path, native, profile, target, use, closed_at, "market:1",
         cancel_requested=lambda: False,
     )
-    discovery = REPLAY_CLOSE
+    discovery = closed_at
     if fallback_receipt is not None:
-        discovery = REPLAY_CLOSE + timedelta(seconds=35)
-        features = _features(
-            settings, application_feature_factory, captured_inputs.research, captured_inputs.industry,
-            received_at=fallback_receipt,
-        )
+        discovery = closed_at + timedelta(seconds=35)
+        features = _features(settings, application_feature_factory, captured_inputs, received_at=fallback_receipt)
         native = replace(
             native, phase="close_fallback", market_features=features, candidate_features=features,
             evaluated_at=discovery + timedelta(seconds=1),
@@ -307,7 +327,7 @@ def _write_signal(
             remaining_quotes = tuple(row.quote for row in remaining)
             capture = replace(capture, native=captured, market_quotes=remaining_quotes, directed_quotes=remaining_quotes)
         else:
-            earlier = REPLAY_CLOSE - timedelta(microseconds=1)
+            earlier = closed_at - timedelta(microseconds=1)
             changed = tuple(
                 replace(row, quote=replace(row.quote, source_time=earlier, received_time=earlier))
                 if row.quote.code == loser else row for row in features
@@ -318,7 +338,7 @@ def _write_signal(
     elif change == "sequence":
         capture = replace(capture, sequence=capture.sequence + 1)
     elif change == "late_market_risk":
-        fact = RiskFact("review", "financial_deterioration", "high", 0, "deepseek", REPLAY_CLOSE + timedelta(seconds=10))
+        fact = RiskFact("review", "financial_deterioration", "high", 0, "deepseek", closed_at + timedelta(seconds=10))
         market = (replace(features[0], external_risk_facts=(fact,)), *features[1:])
         capture = replace(capture, native=replace(native, market_features=market))
     elif change in ("market_industry", "directed_industry"):
@@ -337,20 +357,20 @@ def _write_signal(
     records = SQLiteFreezeRecords(paths.recommendation(profile) / "freeze.sqlite3", sqlite_policy=SQLitePolicyFixture())
     records.initialize()
     if fallback_receipt is None:
-        records.commit(CommittedFreezeRecord(FormalScoredFreeze(local), REPLAY_CLOSE, "scheduled"))
+        records.commit(CommittedFreezeRecord(FormalScoredFreeze(local), closed_at, "scheduled"))
     else:
         close = dict(local.input_versions)[f"{strategy.value}_close_evidence"]
         formal = FormalScoredFreeze(local, input_versions=(("official_close", close),))
         records.commit(CommittedFreezeRecord(formal, discovery + timedelta(seconds=6), "close_fallback"))
 
     reader = CompanyReplayEvidenceReader(tmp_path, sqlite_policy=SQLitePolicyFixture(), cancel_requested=lambda: False)
-    audit = reader.inspect_input(_DAY, profile, target)
+    audit = reader.inspect_input(day, profile, target)
     assert audit.replay_digest and audit.seats == (0 if change == "suspended" else 6) and audit.population_count == 7, audit
     receipt = WriteReplayJson(tmp_path / "qualification.json", {
         "status": "qualified", "point_in_time_parity": True, "failure_reasons": [],
         "terminal_holdout_opened": False, "production_authority": False,
         "sessions": [{
-            "trade_date": _DAY.isoformat(), "record_sha256": audit.record_hash, "local_event_sha256": audit.local_event_hash,
+            "trade_date": day.isoformat(), "record_sha256": audit.record_hash, "local_event_sha256": audit.local_event_hash,
             "capture_sha256": audit.replay_digest,
             "candidate_adoption_sha256": captured_inputs.proof,
             "benchmark_sha256": audit.benchmark_sha256,
@@ -358,8 +378,9 @@ def _write_signal(
     })
     WriteReplayJson(tmp_path / "plan.json", {
         "evidence_kind": "point_in_time", "profile": profile, "strategy": strategy.value,
-        "prediction_target_bps": target.threshold_bps, "trade_dates": [_DAY.isoformat()],
-        "calendar_dates": [day.isoformat() for day in REPLAY_DATES[61:]], "qualification_sha256": receipt,
+        "prediction_target_bps": target.threshold_bps, "trade_dates": [day.isoformat()],
+        "calendar_dates": [session.isoformat() for session in (day, *captured_inputs.calendar.future)],
+        "qualification_sha256": receipt,
         "replays_sha256": None, "outcomes_sha256": None,
     })
     return reader, settings.prediction_targets
@@ -420,17 +441,17 @@ def synthetic_market_admission(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(company_replay_quotes, "IsProvisionalClose", lambda quote, at: False)
 
 
-def _history(tmp_path: Path, dates: tuple[date, ...], mature: datetime, *, price: float) -> str:
+def _history(tmp_path: Path, dates: tuple[date, ...], mature: datetime, *, prices: tuple[float, ...]) -> str:
     context = HistorySupplierContext(
         BaoStockCalendar(dates),
         tuple(ListedSecurity(
             code, "测试", "main" if code.startswith("6") else "chinext", REPLAY_LISTED, None, "fixture",
         ) for code in REPLAY_CODES),
         BaoStockSourceVersions("1", "3.10", ()),
-        st_evidence=tuple(HistoryStEvidence(code, _DAY, "unknown") for code in REPLAY_CODES),
+        st_evidence=tuple(HistoryStEvidence(code, dates[0], "unknown") for code in REPLAY_CODES),
     )
     cells = tuple(
-        DailyPriceCell(code, day, price=12.0 if day == _DAY else price) for day in dates for code in REPLAY_CODES
+        DailyPriceCell(code, day, price=price) for day, price in zip(dates, prices, strict=True) for code in REPLAY_CODES
     )
     return PublishHistoryFixture(tmp_path / "history", context, cells, mature).content_hash
 
@@ -489,7 +510,7 @@ def test_prepare_only_after_blind_verification_and_reopen_immutable_settlement(
         capsys.readouterr()
     path = tmp_path / "outcomes.jsonl"
     assert not path.exists()
-    source_identity = _history(tmp_path, dates, mature, price=12.6)
+    source_identity = _history(tmp_path, dates, mature, prices=(12.0, 12.6, 12.6, 12.6, 12.6, 12.6))
     indirect = tmp_path.parent / f"{tmp_path.name}-indirect"
     indirect.symlink_to(tmp_path, target_is_directory=True)
     previous_output = tmp_path.parent / f"{tmp_path.name}-blind.json"
@@ -724,8 +745,8 @@ def test_lock_actual_fallback_lists_before_checking_mature_predictions_only(
         assert Main([*check[:-1], forged]) == 1
         assert "prediction_lock_mismatch" in capsys.readouterr().out
         path.write_bytes(content)
-    price = 11.4 if strategy is Strategy.TOMORROW else 12.6
-    identity = _history(tmp_path, dates, mature, price=price)
+    prices = (12.0, 11.4) if strategy is Strategy.TOMORROW else (12.0, 12.6, 12.6, 12.6, 12.6, 12.6)
+    identity = _history(tmp_path, dates, mature, prices=prices)
     with patch.object(CompanyReplayEvidenceReader, "read_point_in_time", side_effect=AssertionError("strict admission")):
         assert Main(check) == 0
     report = json.loads(capsys.readouterr().out)
@@ -741,6 +762,66 @@ def test_lock_actual_fallback_lists_before_checking_mature_predictions_only(
         assert group["unknown_hits"] == group["unknown_changes"] == 0
         assert group["hits"] == (len(original["fixed"]) if strategy is Strategy.D25 else 0)
         assert group["down_five"] == (len(original["fixed"]) if strategy is Strategy.TOMORROW else 0)
+    assert path.read_bytes() == content and not (tmp_path / "outcomes.jsonl").exists()
+
+
+@pytest.mark.parametrize("profile", SCORING_PROFILE_IDS)
+@pytest.mark.parametrize("strategy", (Strategy.TOMORROW, Strategy.D25))
+def test_year_end_fallback_prediction_window_reads_both_price_partitions_at_maturity(
+    tmp_path: Path, application_feature_factory: _Factory, year_end_inputs: _CapturedInputs,
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, profile: ScoringProfileId, strategy: Strategy,
+) -> None:
+    close = year_end_inputs.calendar.close
+    _write_signal(
+        tmp_path, application_feature_factory, year_end_inputs, profile, strategy,
+        fallback_receipt=close + timedelta(seconds=30),
+    )
+    args = [
+        "--config", str(RuntimeSettingsFixture().project_root / "config/runtime.json"),
+        "research-company-replay", "--evidence-dir", str(tmp_path),
+        "--audit-dates", "2026-12-31", "--audit-population", profile, strategy.value,
+        "--verify-fallback", year_end_inputs.proof,
+    ]
+    tomorrow = strategy is Strategy.TOMORROW
+    future = tuple(date(2027, 1, day) for day in range(4, 5 if tomorrow else 9))
+    mature = datetime.combine(future[-1], close.timetz())
+    at = close + timedelta(minutes=1)
+    monkeypatch.setattr(bootstrap, "_utc_now", lambda: at)
+    path = tmp_path / f"predictions-2026-12-31-{profile}-{strategy.value}.json"
+    with patch.object(company_replay_history, "ReplayHistory", side_effect=AssertionError("opened prices too early")):
+        assert Main([*args, "--lock-predictions"]) == 0
+        locked = json.loads(capsys.readouterr().out)
+        assert locked["status"] == "fallback_predictions_locked"
+        content = path.read_bytes()
+        seal = json.loads(content)
+        assert seal["calendar_window"] == [day.isoformat() for day in future]
+        assert seal["prediction_dates"] == (["2027-01-04"] if tomorrow else seal["calendar_window"][1:])
+        check = [*args, "--check-predictions", hashlib.sha256(content).hexdigest()]
+        at = mature - timedelta(microseconds=1)
+        assert Main(check) == 1
+        assert "prediction_window_not_mature" in capsys.readouterr().out
+
+    # Day one loses 5% and day five is flat. The four D25 closes average exactly 1% above the December anchor.
+    prices = (12.0, 11.4, 12.24, 12.12, 12.12, 12.0)
+    dates = (close.date(), *future)
+    identity = _history(tmp_path, dates, mature, prices=prices[:len(dates)])
+    assert all((tmp_path / "history" / f"prices_{year}.sqlite3").is_file() for year in (2026, 2027))
+    at = mature
+    assert Main(check) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "fallback_predictions_checked"
+    assert report["diagnostics"] is report["replays_sha256"] is None
+    result = report["input_audits"][0]["fallback_check"]
+    assert not result["settlement_eligible"] and result["prediction_dates"] == seal["prediction_dates"]
+    review = result["prediction_review"]
+    assert review["source_identity"] == identity and review["lock_sha256"] == check[-1]
+    assert len(review["groups"]) == 4
+    for group, original in zip(review["groups"], seal["selections"], strict=True):
+        assert group["arm"] == original["arm"] and group["seats"]
+        assert [seat["code"] for seat in group["seats"]] == original["fixed"]
+        for seat in group["seats"]:
+            assert seat["close_return_pct"] == (-5 if tomorrow else 1)
+            assert seat["hit"] is (not tomorrow) and seat["down_five"] is tomorrow
     assert path.read_bytes() == content and not (tmp_path / "outcomes.jsonl").exists()
 
 

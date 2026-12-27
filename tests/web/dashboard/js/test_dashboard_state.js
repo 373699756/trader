@@ -733,6 +733,30 @@ for (const [failure, message] of [
   assert(summary.publicationMeta.textContent.includes(message));
   assert(!summary.publicationMeta.textContent.includes("重启后采用"));
 }
+for (const [coverageState, message] of [
+  ["expiring", "D25 预测日期即将不足"], ["d25_incomplete", "2026-12-28 的 D25 预测日期不全"],
+  ["windows_incomplete", "Tomorrow 和 D25 均缺预测日期"], ["unavailable", "已不可用"],
+]) {
+  const summary = summaryFixture();
+  const calendar = { state: coverageState, through: "2026-12-31", signal_date: "2026-12-28" };
+  const status = { market_data: { restart_required: true, reference_publication: { calendar } } };
+  const draw = (extra) => state.renderSummary(summary,
+    { status: "ready", strategy: "tomorrow", frozen: true, items: [], ...extra }, [], "closed", null,
+    sandbox.window.TraderSelection, sandbox.window.TraderRender, status);
+  draw({});
+  assert.strictEqual(summary.publicationStatus.textContent, "已冻结");
+  assert(summary.publicationMeta.textContent.includes("当前交易日历截至 2026-12-31"));
+  assert.strictEqual(summary.publicationMeta.className, "calendar-warning");
+  assert(summary.publicationMeta.textContent.includes(message) && summary.publicationMeta.title.includes("重启后采用"));
+  for (const extra of [{ historical: true }, { view: "history" }, { strategy: "long" }]) {
+    draw(extra);
+    assert.strictEqual(summary.publicationMeta.className, "");
+    assert(!summary.publicationMeta.textContent.includes("交易日历"));
+  }
+  calendar.state = "ready";
+  draw({ strategy: "d25" });
+  assert(!summary.publicationMeta.textContent.includes("交易日历") && !summary.publicationMeta.title.includes("交易日历"));
+}
 for (const historical of [false, true]) {
   for (const status of [
     { market_data: { restart_required: true } },

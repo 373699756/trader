@@ -38,6 +38,8 @@ from trader.training.domain.probability_calibration import ProbabilityCalibratio
 from trader.training.infra.history.history_training_projection import ProjectHeadTrainingStatus
 from trader.web import CreateApp
 from tests.helpers.recommendation.runtime.long_runtime import BuildLongRuntime, LongQuotes
+from tests.helpers.recommendation.runtime.official_static_population import BuildReferenceReader, BuildStaticPopulationFixture
+from tests.helpers.shared.reference_fixtures import PreparedFixture
 from tests.helpers.shared.web_contract import (
     NOW,
     PIPELINE_STAGE_KEYS,
@@ -1275,6 +1277,30 @@ def test_overview_shows_eight_loaded_heads_and_their_separate_attempt_and_calend
         assert row["latest_attempt"]["reason"] is None
         assert row["expected_history_cutoff"] == "2026-12-08" and row["lag_sessions"] == 2
         assert row["training_expected_cutoff"] == training_expected and row["training_lag_sessions"] == training_lag
+
+
+def test_calendar_status_reports_loaded_windows_only_and_excludes_untrusted_dates(monkeypatch):
+    _, queries, stream = BuildWebApp()
+    now = datetime.fromisoformat("2026-12-27T18:00:00+08:00")
+    first = PreparedFixture(now, open_dates=tuple(date(2026, 12, n) for n in (25, 28, 29, 30, 31)))
+    references = BuildReferenceReader({"reference": first})
+    _, _, _, service = BuildStaticPopulationFixture(published_references=references, wall_clock=lambda: now)
+    market = {}
+    client = CreateApp(services=UnifiedWebServices(
+        queries, stream, lambda: {"market_data": market or service.health()},
+    )).test_client()
+    monkeypatch.setattr("sqlite3.connect", lambda *a, **kw: pytest.fail("calendar status performed I/O"))
+    reference = client.get("/api/status").get_json()["market_data"]["reference_publication"]
+    assert reference["loaded_identity"] == first.identity
+    assert reference["calendar"] == {
+        "state": "d25_incomplete", "through": "2026-12-31", "signal_date": "2026-12-28",
+        "remaining_sessions": 3, "tomorrow_dates": ["2026-12-29"], "d25_dates": [],
+    }
+    market["reference_publication"] = reference
+    reference["calendar"]["private"] = "must-not-leak"
+    assert "must-not-leak" not in client.get("/api/status").get_data(as_text=True)
+    reference["calendar"]["tomorrow_dates"] = ["2026-12-32"]
+    assert "calendar" not in client.get("/api/status").get_json()["market_data"]["reference_publication"]
 
 
 def test_maintenance_status_projects_six_heads_and_restart_identity_without_io(monkeypatch):

@@ -28,7 +28,9 @@ from trader.infra.sqlite_connection import (
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import OutcomeTierSummary, TargetOutcomeView
 from trader.recommendation.application.ports.freeze_records import FreezeRecordPort
 from trader.recommendation.infra.persistence.freeze_records import LoadSettlementRecord
-from trader.recommendation.application.ports.outcomes import OutcomeEvidenceConflictError, OutcomeScanConflictError
+from trader.recommendation.application.ports.outcomes import (
+    OutcomeCalendarConflictError, OutcomeEvidenceConflictError, OutcomeScanConflictError,
+)
 from trader.recommendation.application.ports.runtime import SettlementUnavailableError
 from trader.recommendation.domain.publication.models import RecommendationAction, Strategy
 from trader.recommendation.domain.outcomes.models import (
@@ -187,7 +189,7 @@ class SQLiteOutcomeEvidenceIndex:
         for row in _outcome_rows(database, (record.version,), sqlite_policy=self._sqlite_policy):
             if row["code"] not in anchors:
                 raise OutcomeEvidenceConflictError("settlement is not for a frozen seat")
-            value = _verified_value(row, strategy, target, anchors[row["code"]])
+            value = _verified_value(row, strategy, target, anchors[row["code"]], _prediction_dates(record))
             if not isinstance(value, TargetOutcomeView):
                 raise OutcomeEvidenceConflictError("prediction outcome is invalid")
             results.append(value)
@@ -256,6 +258,7 @@ class SQLiteOutcomeEvidenceIndex:
             raise ValueError("outcome target limit must be positive")
         targets: list[OutcomeTarget] = []
         conflict: OutcomeEvidenceConflictError | None = None
+        calendar_conflicts: list[OutcomeCalendarConflictError] = []
         with self._lock:
             tomorrow = strategy is Strategy.TOMORROW
             cursor = self._tomorrow_cursor if tomorrow else self._d25_cursor
@@ -266,7 +269,7 @@ class SQLiteOutcomeEvidenceIndex:
                 day_targets: list[OutcomeTarget] = []
                 try:
                     for record in records:
-                        day_targets.extend(self._unsettled_prediction_targets(record))
+                        day_targets.extend(self._unsettled_prediction_targets(record, calendar_conflicts))
                 except OutcomeEvidenceConflictError as exc:
                     conflict = exc
                 else:
@@ -277,6 +280,8 @@ class SQLiteOutcomeEvidenceIndex:
             else:
                 if len(days) < 64:
                     after = None
+            if calendar_conflicts and conflict is None:
+                conflict = calendar_conflicts[0]
             # A clean page does not resolve a conflict until a full clean pass.
             pass_conflict = cursor.pass_conflict or conflict is not None
             cursor = (
@@ -299,14 +304,16 @@ class SQLiteOutcomeEvidenceIndex:
         record = LoadSettlementRecord(self._freezes, strategy, trade_date)
         return () if record is None else (record,)
 
-    def _unsettled_prediction_targets(self, record: CommittedFreezeRecord) -> tuple[OutcomeTarget, ...]:
+    def _unsettled_prediction_targets(
+        self, record: CommittedFreezeRecord, calendar_conflicts: list[OutcomeCalendarConflictError],
+    ) -> tuple[OutcomeTarget, ...]:
         strategy = record.strategy
         identity = dict(record.freeze.input_versions).get("prediction_target")
         if identity is None or ParsePredictionTargetIdentity(identity) is None:
             return ()
         database = self._tomorrow_database if strategy is Strategy.TOMORROW else self._database
         horizons = _summary_horizons(strategy, identity)
-        settled = self._settled_horizons(record, identity, database)
+        settled = self._settled_horizons(record, identity, database, calendar_conflicts=calendar_conflicts)
         targets = []
         for item in record.freeze.items:
             if (
@@ -316,6 +323,7 @@ class SQLiteOutcomeEvidenceIndex:
                 targets.append(OutcomeTarget(
                     record.version, strategy, record.trade_date.isoformat(), item.code,
                     item.quote.price, None, horizons, entry_at=item.quote.source_time, prediction_target=identity,
+                    prediction_dates=_prediction_dates(record),
                 ))
         return tuple(targets)
 
@@ -452,6 +460,7 @@ class SQLiteOutcomeEvidenceIndex:
 
     def _settled_horizons(
         self, record: CommittedFreezeRecord, target: str | None, database: Path,
+        *, calendar_conflicts: list[OutcomeCalendarConflictError] | None = None,
     ) -> set[tuple[str, int]]:
         anchors = _frozen_prices(record)
         settled: set[tuple[str, int]] = set()
@@ -460,7 +469,13 @@ class SQLiteOutcomeEvidenceIndex:
         for row in rows:
             if row["code"] not in anchors:
                 raise OutcomeEvidenceConflictError("settlement is not for a frozen seat")
-            _verified_value(row, record.strategy, target, anchors[row["code"]])
+            try:
+                _verified_value(row, record.strategy, target, anchors[row["code"]], _prediction_dates(record))
+            except OutcomeCalendarConflictError as exc:
+                if calendar_conflicts is None:
+                    raise
+                # The immutable key remains occupied. Keep other seats on this date eligible for settlement.
+                calendar_conflicts.append(exc)
             settled.add((row["code"], row["horizon"]))
         return settled
 
@@ -477,6 +492,7 @@ class _SummarySeat:
     tiers: tuple[_SummaryTier, ...]
     target: str | None
     anchor: float
+    prediction_dates: tuple[date, ...]
 
 
 _SummaryIdentities = dict[tuple[str, str], _SummarySeat]
@@ -492,6 +508,11 @@ class _SummarySamples:
 
 def _frozen_prices(record: CommittedFreezeRecord | HistoricalFreezeRecord) -> dict[str, float]:
     return {item.code: item.quote.price for item in record.freeze.items if item.selected and item.quote is not None}
+
+
+def _prediction_dates(record: CommittedFreezeRecord | HistoricalFreezeRecord) -> tuple[date, ...]:
+    use = record.freeze.model_use
+    return use.prediction_dates if use is not None else ()
 
 
 def _summary_horizons(strategy: Strategy, target: str | None) -> tuple[int, ...]:
@@ -519,7 +540,7 @@ def _summary_samples(
                 tiers = ("recommend",) if recommended else ("watch",)
             else:
                 tiers = ("recommend", "selected") if recommended else ("selected",)
-            identities[(record.version, item.code)] = _SummarySeat(tiers, target, item.quote.price)
+            identities[(record.version, item.code)] = _SummarySeat(tiers, target, item.quote.price, _prediction_dates(record))
             for tier in tiers:
                 for horizon in _summary_horizons(strategy, target):
                     key = (tier, horizon, target)
@@ -539,7 +560,7 @@ def _summary_returns(
         identity = identities.get((row["snapshot_id"], row["code"]))
         if identity is None:
             raise OutcomeEvidenceConflictError("settlement is not for a frozen seat")
-        value = _verified_value(row, strategy, identity.target, identity.anchor)
+        value = _verified_value(row, strategy, identity.target, identity.anchor, identity.prediction_dates)
         if value is not None:
             for tier in identity.tiers:
                 completed.setdefault((tier, row["horizon"], identity.target), []).append(
@@ -703,6 +724,7 @@ def _tomorrow_view(
 
 def _verified_value(
     row: sqlite3.Row, strategy: Strategy, target: str | None, anchor: float,
+    prediction_dates: tuple[date, ...],
 ) -> float | TargetOutcomeView | None:
     if not isinstance(row["record_bytes"], bytes) or not isinstance(row["record_hash"], bytes):
         raise OutcomeEvidenceConflictError("prediction outcome bytes are invalid")
@@ -727,8 +749,14 @@ def _verified_value(
             raise OutcomeEvidenceConflictError("settlement does not match the frozen price")
         label = _outcome_label(value)
         if strategy is Strategy.D25:
-            return _d25_view(row, version, target, value, label)
-        return _tomorrow_view(row, target, value, label, raw)
+            view = _d25_view(row, version, target, value, label)
+            dates = value["sample_dates"]
+        else:
+            view = _tomorrow_view(row, target, value, label, raw)
+            dates = [value["next_date"]]
+        if prediction_dates and dates != [session.isoformat() for session in prediction_dates]:
+            raise OutcomeCalendarConflictError("settlement does not match the frozen prediction dates")
+        return view
     net = value.get("net_excess_return_pct")
     if value.get("status") == "insufficient_data":
         return None

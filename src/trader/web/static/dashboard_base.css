@@ -675,6 +675,13 @@ tr:focus-visible {
   white-space: nowrap;
 }
 
+.summary-item > small.calendar-warning {
+  color: var(--text);
+  background: var(--warning-bg);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .summary-item > small b {
   color: var(--muted);
   font-weight: 600;
