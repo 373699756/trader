@@ -207,7 +207,8 @@ def _observation(day: date, cell: PublishedHistoryCell | None, *, entry: bool) -
     if entry:
         row["buy_blocked"] = blocked
     else:
-        row["raw_reference"] = _positive(raw.preclose) if raw else None
+        # A reported zero invalidates the Tomorrow cross-check. Only an absent reference can skip it.
+        row["raw_reference"] = raw.preclose if raw else None
         row["qfq_low"] = _positive(adjusted.low_price) if adjusted and qfq_close is not None else None
         row["sell_blocked"] = blocked
     return row

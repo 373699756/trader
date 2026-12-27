@@ -42,7 +42,7 @@
     score_threshold_met: "评分达到执行门槛",
     near_score_threshold: "接近执行门槛，继续观察",
     engineering_shadow_only: "工程验证阶段，仅供观察",
-    below_score_threshold: "评分未达到执行门槛",
+    below_score_threshold: "本地评分低于观察线",
     board_concentration_limit: "超过板块集中度上限",
     industry_limit: "超过行业集中度上限",
     top_k_limit: "位于正式候选池名额之外",
@@ -211,7 +211,7 @@
     history_model_date_mismatch: "模型历史截止日期不匹配", history_invalid_prices: "历史价格或成交额不可用",
     history_price_basis_unavailable: "价格基准待核验，暂缓评分",
     candidate_quotes_pending: "候选行情待补充", security_master_coverage_incomplete: "证券基础资料覆盖不完整",
-    below_score_threshold: "最终分低于观察线", filter_observe_only: "数据或风险限制，仅供观察",
+    filter_observe_only: "数据或风险限制，仅供观察",
     observation_phase: "当前时段仅供观察", downside_guard: "下行保护触发，仅供观察",
     not_scored: "尚未完成评分", deepseek_applied: "DeepSeek 复核已应用",
     deepseek_abstain: "DeepSeek 未给出可用结论，保留本地推荐", deepseek_failed: "DeepSeek 复核失败，保留本地推荐",
@@ -528,8 +528,33 @@
     return 11;
   }
 
+  function historyThreshold(snapshot) {
+    const bps = snapshot.prediction_target?.threshold_bps;
+    return Number.isFinite(bps) ? bps / 100 : null;
+  }
+
+  function historyGain(value, threshold, missed = false) {
+    const change = pct(value);
+    if (!Number.isFinite(value)) return change;
+    if (value !== 0 && Math.abs(value) < 0.005) {
+      change.text = `${value > 0 ? "+" : ""}${Number(value.toPrecision(2))}%`;
+    } else if (threshold > 0 && value > threshold - 0.01 && value <= threshold && change.text === pct(threshold).text) {
+      // Only the official verdict resolves a miss indistinguishable at display precision.
+      const precise = number(value, 4);
+      if (precise !== number(threshold, 4)) change.text = `+${precise}%`;
+      else if (missed) change.text = `低于${number(threshold, 2)}%`;
+      else if (value < threshold) change.text = `≈${change.text}`;
+    }
+    return change;
+  }
+
+  function historyGainText(value, threshold, missed = false) {
+    return hasValue(value) ? historyGain(value, threshold, missed).text : null;
+  }
+
   function historyPeriods(item, snapshot) {
     const d25 = snapshot.strategy === "d25";
+    const threshold = historyThreshold(snapshot);
     const settled = ["hit", "miss"].includes(item.tomorrow_outcome || item.d25_outcome);
     const path = item.performance;
     return (d25 ? [2, 3, 4, 5] : [1]).map((day, index) => {
@@ -538,7 +563,8 @@
       const prefix = date ? date + " · " : "";
       if (settled) {
         const gain = d25 ? item.d25_returns_pct?.[index] : item.actual_return_pct;
-        return { ...pct(gain), source: d25 ? "结算" : "", title: "正式结算" };
+        const change = historyGain(gain, threshold, !d25 && item.tomorrow_outcome === "miss");
+        return { ...change, source: d25 ? "结算" : "", title: "正式结算" };
       }
       if (snapshot.read_reasons?.includes("history_prices_unavailable") || path?.status === "unavailable") {
         return { text: "暂不可用", title: prefix + "日线读取失败" };
@@ -549,12 +575,12 @@
       if (path.status === "anchor_mismatch") return { text: "待核", title: prefix + "冻结价与历史收盘价不符" };
       if (path.status === "missing") return { text: "待核", title: prefix + "缺少冻结日行情" };
       if (Number.isFinite(point.gain_pct)) {
-        return { ...pct(point.gain_pct), source: "日线观察", title: prefix + "日线观察，尚未结算" };
+        return { ...historyGain(point.gain_pct, threshold), source: "日线观察", title: prefix + "日线观察，尚未结算" };
       }
       const quote = path.quote_close;
       if (path.status === "incomplete" && day === path.closes.length - 1
         && point.date && quote?.date === point.date && Number.isFinite(quote.gain_pct)) {
-        return { ...pct(quote.gain_pct), source: "收盘参考", quote,
+        return { ...historyGain(quote.gain_pct, threshold), source: "收盘参考", quote,
           title: prefix + "收盘参考，按已核实的收盘报价计算，未计入正式结算" };
       }
       return { text: "缺日线", missing: true, title: prefix + "缺少可比收盘行情" };
@@ -581,8 +607,8 @@
     return ["待结算", "pending"];
   }
 
-  function gainCell(value, title = "") {
-    const change = pct(value);
+  function gainCell(value, title = "", threshold = null, missed = false) {
+    const change = historyGain(value, threshold, missed);
     return `<td class="${change.className}" title="${escapeHtml(title)}">${change.text}</td>`;
   }
 
@@ -610,7 +636,8 @@
       <td>${stock(item, false)}</td>
       <td>${number(item.anchor_price, 2)}</td>
       ${gainCell(item.anchor_daily_return_pct)}
-      ${cells}${d25 ? gainCell(complete ? item.actual_return_pct : null, "T+2 至 T+5 相对冻结日的平均涨幅，仅显示正式结算") : ""}
+      ${cells}${d25 ? gainCell(complete ? item.actual_return_pct : null,
+        "T+2 至 T+5 相对冻结日的平均涨幅，仅显示正式结算", historyThreshold(snapshot), state === "miss") : ""}
       <td class="seat-result" data-result="${state}">${status}${warning}</td>
       <td title="${escapeHtml(origin + time)}">${number(item.price, 2)}<span class="stock-code">${escapeHtml(note)}</span>${stamp ? '<span class="stock-code">' + escapeHtml(stamp) + '</span>' : ""}</td>
       ${gainCell(item.pct_change, time)}
@@ -633,7 +660,7 @@
       return command + x(index) + " " + y(point.gain_pct);
     }).join(" ");
     const dots = points.map((point, i) => Number.isFinite(point.gain_pct)
-      ? `<circle cx="${x(i)}" cy="${y(point.gain_pct)}" r="${points.length > 40 ? 1 : 2.6}" fill="#71c2fa"><title>${escapeHtml(point.date)} · ${pct(point.gain_pct).text}</title></circle>` : "").join("");
+      ? `<circle cx="${x(i)}" cy="${y(point.gain_pct)}" r="${points.length > 40 ? 1 : 2.6}" fill="#71c2fa"><title>${escapeHtml(point.date)} · ${historyGain(point.gain_pct, threshold).text}</title></circle>` : "").join("");
     return `<svg class="close-chart" viewBox="0 0 334 156" role="img" aria-label="冻结后可比收盘涨跌幅">
       ${guide(0, "#a7b2c1", "冻结")}
       ${threshold == null ? "" : guide(threshold, "#edbd73", threshold + "%")}
@@ -649,19 +676,19 @@
     const reference = periods.find(period => period.quote)?.quote;
     const path = item.performance;
     const points = path?.closes || [];
-    const bps = snapshot.prediction_target?.threshold_bps;
-    const threshold = Number.isFinite(bps) ? bps / 100 : null;
+    const threshold = historyThreshold(snapshot);
     const d25 = snapshot.strategy === "d25";
     const target = threshold == null ? null : (d25 ? "T+2 至 T+5 平均" : "次日") + "涨幅 ≥ " + threshold + "%";
     const result = detailGrid([
       ["结算结果", status], ["冻结目标", target],
       ["冻结日收盘价", valueNumber(points[0]?.price, 2)],
-      ["四日平均涨幅", d25 && ["hit", "miss"].includes(state) ? valuePct(item.actual_return_pct) : null],
+      ["四日平均涨幅", d25 && ["hit", "miss"].includes(state)
+        ? historyGainText(item.actual_return_pct, threshold, state === "miss") : null],
       ...periods.map((period, i) => [
         (d25 ? "T+" + (i + 2) : "次日涨幅") + (period.source ? " " + period.source : ""),
         period.due ? period.text + " · " + period.due : period.text,
       ]),
-      ["最高收盘涨幅", valuePct(path?.high_pct)], ["最大收盘回撤", valuePct(path?.drawdown_pct)],
+      ["最高收盘涨幅", historyGainText(path?.high_pct, threshold)], ["最大收盘回撤", historyGainText(path?.drawdown_pct)],
     ]);
     const chart = closeChart(points, threshold);
     const reason = {
@@ -671,7 +698,7 @@
     const rows = points.map((p, i) => {
       const quoted = reference && reference.date === p.date;
       const close = quoted ? reference : p;
-      const gain = pct(close.gain_pct);
+      const gain = historyGain(close.gain_pct, threshold);
       const label = quoted ? '<span class="stock-code">收盘参考</span>' : "";
       return `<div><span>${i ? "T+" + i : "冻结"}${label}</span><span>${escapeHtml(p.date)}</span><span>${number(close.price, 2)}</span><span class="${gain.className}">${gain.text}</span></div>`;
     }).join("");
@@ -706,13 +733,13 @@
           ["所属行业", item.industry || item.classified_industry],
         ] : []),
         ["入场形态", SETUP_LABELS[item.setup && item.setup.type] || "形态信息暂不可用"],
-        ["下行保护", downside ? (downside.status === "pass" ? "通过" : "转观察") : null],
+        ["下行保护", downside ? (downside.status === "pass" ? "通过" : "触发") : null],
       ];
     const { quality, context } = snapshotReasons(snapshot.degraded_reasons);
     const scope = long ? `长期名单整体提示 · ${reasonLabels(quality).join("、")}` : "观察面板列出全榜质量提示";
     const conclusion = [
       detailGrid(conclusionValues),
-      `<div class="detail-reason"><span>${long ? "观察依据" : "推荐原因"}</span><strong>${escapeHtml(actionReason(item.action_reason))}</strong></div>`,
+      `<div class="detail-reason"><span>${long ? "观察依据" : "推荐原因"}</span><strong>${escapeHtml(actionReason(item.action_reason, snapshot))}</strong></div>`,
       context.length ? note(`快照生成方式 · ${reasonLabels(context).join("、")}`, "muted") : "",
       quality.length ? note(`${scope}，无法据此判断本股是否受影响。`, "muted") : "",
       snapshot.read_reasons?.length ? note(`当前读取状态 · ${reasonLabels(snapshot.read_reasons).join("、")}`, "muted") : "",
@@ -721,10 +748,10 @@
     const marketValues = historical
       ? [
         ["冻结价", valueNumber(item.anchor_price, 2)],
-        ["冻结日涨跌", valuePct(item.anchor_daily_return_pct)],
+        ["冻结日涨跌", historyGainText(item.anchor_daily_return_pct)],
         ["最新价", valueNumber(item.price, 2)],
-        ["今日涨跌", valuePct(item.pct_change)],
-        ["冻结至今（未复权）", valuePct(item.anchor_to_now_pct)],
+        ["今日涨跌", historyGainText(item.pct_change)],
+        ["冻结至今（未复权）", historyGainText(item.anchor_to_now_pct)],
       ]
       : long
       ? [
@@ -894,8 +921,11 @@
     }).join("")}</ul>`;
   }
 
-  function actionReason(value) {
+  function actionReason(value, snapshot) {
     const reason = String(value || "");
+    if (reason === "below_score_threshold" && snapshot?.historical && !snapshot.prediction_target) {
+      return "评分未达到执行门槛";
+    }
     if (ACTION_REASON_LABELS[reason]) return ACTION_REASON_LABELS[reason];
     if (reason.startsWith("market_data_observe_only:")) return "行情或交易规则受限，仅供观察";
     if (reason.startsWith("downside_guard:")) {

@@ -39,6 +39,10 @@ def _price(code: str, day: date, price: float) -> BaoStockDailyCell:
                 replace(raw, close_price=price if day == _DATES[2] else None, volume=0, amount=0, trading_status="suspended"),
                 replace(adjusted, volume=0, amount=0, trading_status="suspended"),
             )
+        if day == _DATES[4]:
+            return replace(cell, unadjusted=replace(raw, preclose=0))
+        if day == _DATES[5]:
+            return replace(cell, unadjusted=replace(raw, volume=0, amount=0), qfq=replace(adjusted, volume=0, amount=0))
         return cell
     if day == _DATES[0]:
         return replace(cell, unadjusted=replace(raw, high_price=price, low_price=price, pct_change=10))
@@ -88,6 +92,9 @@ def test_prices_follow_the_original_members_and_keep_each_uncertain_observation(
     unpaired = first["sessions"][2]
     assert unpaired["suspended"] is True and unpaired["sell_blocked"] is True
     assert unpaired["raw_close"] is unpaired["qfq_close"] is unpaired["qfq_low"] is None
+    zero_reference, zero_volume = first["sessions"][3:]
+    assert zero_reference["raw_reference"] == 0 and zero_reference["suspended"] is False
+    assert zero_volume["suspended"] is None and zero_volume["sell_blocked"] is True
     assert second["entry"]["buy_blocked"] is None
     inferred, rebuilt, regular, locked, missing = second["sessions"]
     assert inferred["suspended"] is inferred["qfq_close"] is None

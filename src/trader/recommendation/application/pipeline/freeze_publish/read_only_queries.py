@@ -125,10 +125,11 @@ class OutcomeTierSummary:
     horizon: int
     sample_count: int
     complete_count: int
-    positive_count: int
+    positive_count: int | None
     average_net_excess_pct: float | None
     prediction_target: str | None = None
     hit_count: int | None = None
+    freeze_dates: tuple[date, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -492,6 +493,7 @@ class UnifiedFreezeQueries:
                 item.average_net_excess_pct,
                 item.prediction_target,
                 item.hit_count,
+                tuple(day.isoformat() for day in item.freeze_dates),
             )
             for item in view.outcome_summaries
         )

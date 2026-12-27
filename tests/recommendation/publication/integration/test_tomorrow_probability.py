@@ -323,6 +323,9 @@ def test_independent_tomorrow_freezes_preserve_read_only_grouped_history_and_its
     assert recommend.prediction_target == target.identity
     assert (recommend.sample_count, recommend.complete_count, recommend.hit_count) == (2, 2, 2)
     assert (selected.sample_count, selected.complete_count, selected.hit_count) == (2, 2, 2)
+    assert selected.positive_count is None and recommend.positive_count is None
+    assert selected.freeze_dates == recommend.freeze_dates == (next_close.date(), close.date())
+    assert second.summaries(Strategy.TOMORROW, limit=1)[1].freeze_dates == (next_close.date(),)
     for record in (*records, legacy_record):
         hit, = second.target_outcomes(record)
         assert (hit.code, hit.label, hit.actual_return_pct) == ("600001", "hit", 5.0)

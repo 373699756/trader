@@ -209,12 +209,12 @@ def _rows(raw: Mapping[str, object], key: str, count: int) -> tuple[Mapping[str,
     return tuple(RequireMapping({"row": item}, "row") for item in items)
 
 
-def _price(value: object) -> Decimal | None:
+def _price(value: object, *, allow_zero: bool = False) -> Decimal | None:
     if value is None:
         return None
     try:
-        if not IsFiniteNumber(value) or value <= 0:
-            raise ValueError("company replay price must be positive and finite")
+        if not IsFiniteNumber(value) or value < 0 or (value == 0 and not allow_zero):
+            raise ValueError("company replay price is invalid")
     except OverflowError as error:
         raise ValueError("company replay price out of range") from error
     return Decimal(str(value))
@@ -269,7 +269,7 @@ def _session(row: Mapping[str, object], day: date) -> _Session:
     suspended = _flag(row, "suspended")
     sell_blocked = _flag(row, "sell_blocked")
     return _Session(
-        qfq_close, qfq_low, raw_close, _price(row["raw_reference"]), suspended,
+        qfq_close, qfq_low, raw_close, _price(row["raw_reference"], allow_zero=True), suspended,
         _untradable(suspended, sell_blocked, raw_close), sell_blocked,
     )
 
@@ -319,12 +319,6 @@ def _evaluate(
     returns = _returns(entry, sessions, intervals)
     first = sessions[0]
     exits = tuple(sessions[offset - 1] for offset in intervals)
-    if (
-        entry.suspended is not False or entry.raw_close is None
-        or any(item.suspended is None for item in exits)
-        or target.strategy is Strategy.D25 and any(item.raw_close is None for item in exits)
-    ):
-        return _Evidence(entry, sessions, returns, None, None)
     closes = tuple(item.qfq_close for item in exits)
     outcome = EvaluatePredictionTarget(
         target, entry.qfq_close, closes,
@@ -332,8 +326,14 @@ def _evaluate(
     )
     change = ComparableCloseReturn(entry.qfq_close, closes, sessions=len(intervals))
     if outcome is TargetOutcome.PENDING and change is not None:
-        # A complete comparable path with a conflicting Tomorrow raw-price verdict cannot price the benchmark.
+        # Even a zero-volume day with unknown suspension cannot price the benchmark on conflicting evidence.
         return _Evidence(entry, sessions, None, None, None)
+    if (
+        entry.suspended is not False or entry.raw_close is None
+        or any(item.suspended is None for item in exits)
+        or target.strategy is Strategy.D25 and any(item.raw_close is None for item in exits)
+    ):
+        return _Evidence(entry, sessions, returns, None, None)
     hit = None if outcome is TargetOutcome.PENDING else outcome is TargetOutcome.HIT
     return _Evidence(entry, sessions, returns, hit, None if change is None else change * 100 <= -5)
 

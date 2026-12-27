@@ -162,7 +162,11 @@ def test_frozen_d25_target_settles_without_any_benchmark_rows(tmp_path, historic
     assert result["items"][0]["actual_return_pct"] == 1.0
     assert result["items"][0]["d25_returns_pct"] == [0.0, 1.0, 1.0, 2.0]
     assert result["items"][0]["scores"]["target_probability"] == 0.68
-    assert result["outcome_summaries"][0]["hit_count"] == 1
+    summaries = result["outcome_summaries"]
+    assert isinstance(summaries, list)
+    assert summaries[0]["hit_count"] == 1
+    assert summaries[0]["positive_count"] is None
+    assert summaries[0]["freeze_dates"] == [close_at.date().isoformat()]
     assert before.etag != after.etag
 
     # Change the exact mean but retain the saved hit label and a matching digest.

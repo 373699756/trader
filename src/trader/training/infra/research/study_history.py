@@ -115,8 +115,11 @@ def _labels(current: HistoryTrainingPoint, future: tuple[_Bar | None, ...]) -> _
     tomorrow = raw = d25 = None
     if following is not None and following.point is not None:
         tomorrow = _return_pct(current.qfq_close_price, (following.comparable_close,), 1)
-        if tomorrow is not None and not following.used_previous_close:
+        if tomorrow is not None and not following.used_previous_close and following.point.raw_preclose is not None:
             raw = _return_pct(following.point.raw_preclose, (following.point.raw_close_price,), 1)
+            # A supplied but invalid reference cannot qualify either the Tomorrow label or its realized return.
+            if raw is None:
+                tomorrow = None
     if len(future) == 5:
         closes = tuple(bar.comparable_close if bar is not None else None for bar in future[1:])
         d25 = _return_pct(current.qfq_close_price, closes, 4)

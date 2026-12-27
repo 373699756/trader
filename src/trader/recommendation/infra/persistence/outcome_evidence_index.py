@@ -122,7 +122,7 @@ class SQLiteOutcomeEvidenceIndex:
             if samples is None or samples.hashes != hashes:
                 samples = _summary_samples(self._freezes, strategy, hashes)
                 self._sample_windows[strategy] = samples
-        identities, sample_counts, targets = samples.identities, samples.counts, samples.targets
+        identities, sample_counts = samples.identities, samples.counts
         if strategy is Strategy.TOMORROW and self._tomorrow_database != self._database:
             completed = {
                 **_summary_returns(
@@ -137,7 +137,7 @@ class SQLiteOutcomeEvidenceIndex:
         else:
             completed = _summary_returns(self._database, strategy, identities, sqlite_policy=self._sqlite_policy)
         summaries: list[OutcomeTierSummary] = []
-        for target in targets:
+        for target, freeze_dates in samples.windows:
             for tier in _TOMORROW_TIERS if target is not None else _SUMMARY_TIERS:
                 for horizon in _summary_horizons(strategy, target):
                     key = (tier, horizon, target)
@@ -146,8 +146,8 @@ class SQLiteOutcomeEvidenceIndex:
                     if target is not None:
                         summaries.append(
                             OutcomeTierSummary(
-                                tier, horizon, sample_count, len(values), 0, None,
-                                target, sum(value is TargetOutcome.HIT for value in values),
+                                tier, horizon, sample_count, len(values), None, None,
+                                target, sum(value is TargetOutcome.HIT for value in values), freeze_dates,
                             )
                         )
                         continue
@@ -156,6 +156,7 @@ class SQLiteOutcomeEvidenceIndex:
                         OutcomeTierSummary(
                             tier, horizon, sample_count, len(returns), sum(value > 0 for value in returns),
                             sum(returns) / len(returns) if returns else None,
+                            freeze_dates=freeze_dates,
                         )
                     )
         return tuple(summaries)
@@ -486,7 +487,7 @@ class _SummarySamples:
     hashes: tuple[tuple[date, bytes], ...]
     identities: _SummaryIdentities
     counts: dict[_SummaryKey, int]
-    targets: tuple[str | None, ...]
+    windows: tuple[tuple[str | None, tuple[date, ...]], ...]
 
 
 def _frozen_prices(record: CommittedFreezeRecord | HistoricalFreezeRecord) -> dict[str, float]:
@@ -502,14 +503,13 @@ def _summary_samples(
 ) -> _SummarySamples:
     identities: _SummaryIdentities = {}
     sample_counts: dict[_SummaryKey, int] = {}
-    targets: list[str | None] = []
+    dates_by_target: dict[str | None, list[date]] = {}
     for trade_date, digest in hashes:
         record = freezes.load_history(strategy, trade_date)
         if record is None or _sha256(record.record_bytes) != digest:
             raise OutcomeEvidenceConflictError("freeze history changed during summary read")
         target = dict(record.freeze.input_versions).get("prediction_target")
-        if target not in targets:
-            targets.append(target)
+        dates_by_target.setdefault(target, []).append(trade_date)
         for item in record.freeze.items:
             if not item.selected or item.quote is None:
                 continue
@@ -524,7 +524,8 @@ def _summary_samples(
                 for horizon in _summary_horizons(strategy, target):
                     key = (tier, horizon, target)
                     sample_counts[key] = sample_counts.get(key, 0) + 1
-    return _SummarySamples(hashes, identities, sample_counts, tuple(targets) if targets else (None,))
+    windows = tuple((target, tuple(days)) for target, days in dates_by_target.items())
+    return _SummarySamples(hashes, identities, sample_counts, windows or ((None, ()),))
 
 
 def _summary_returns(

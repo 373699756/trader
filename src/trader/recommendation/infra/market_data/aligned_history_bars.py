@@ -101,6 +101,7 @@ def BuildAlignedHistoryBars(
             latest_observed_date = day
             if (
                 raw is not None and side is not None
+                and side.reconstructed_from is None
                 and raw.trade_date == side.trade_date == day
                 and raw.close_price is not None and side.close_price is not None
                 and math.isfinite(raw.close_price) and raw.close_price > 0

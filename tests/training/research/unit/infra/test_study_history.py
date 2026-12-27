@@ -296,6 +296,21 @@ def test_features_stop_at_anchor_and_target_dates_are_market_sessions(tmp_path: 
     assert not (tmp_path / "company").exists()
 
 
+def test_zero_next_reference_blocks_tomorrow_only_and_does_not_change_signal_eligibility(tmp_path: Path) -> None:
+    next_day = _cell(_DATES[1], 105)
+    assert next_day.unadjusted is not None
+    _publish(tmp_path, (
+        _cell(_DATES[0]), replace(next_day, unadjusted=replace(next_day.unadjusted, preclose=0)),
+        *(_cell(day, 101) for day in _DATES[2:6]),
+    ))
+    day, = _reader(tmp_path).days((_DATES[0],))
+    row, = day.rows
+    assert row.eligible and not row.confirmed_suspended
+    assert row.hit(PredictionTarget(Strategy.TOMORROW, 500)) is None
+    assert row.realized(Strategy.TOMORROW) is None and day.qualification.coverage.tomorrow_priced == 0
+    assert row.hit(PredictionTarget(Strategy.D25, 100)) is True and row.realized(Strategy.D25) == 1
+
+
 def test_gaps_suspensions_and_reconstructed_closes_do_not_shift_the_window(tmp_path: Path) -> None:
     _publish(tmp_path, (
         _cell(_DATES[0]), _suspended(_DATES[1]), _cell(_DATES[2]), _cell(_DATES[4]),

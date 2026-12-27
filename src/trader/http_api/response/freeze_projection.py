@@ -117,6 +117,7 @@ def SerializeFreezeView(view: FreezeView, *, configured_target: PredictionTarget
                 "horizon": item.horizon,
                 "sample_count": item.sample_count,
                 "complete_count": item.complete_count,
+                "freeze_dates": [day.isoformat() for day in item.freeze_dates],
                 "positive_count": item.positive_count,
                 "average_net_excess_pct": item.average_net_excess_pct,
                 **(

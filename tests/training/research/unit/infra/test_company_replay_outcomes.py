@@ -107,16 +107,33 @@ def test_original_stages_keep_unknown_rejections_and_exact_negative_boundary() -
     assert len(day.outcomes) == 1
 
 
-def test_unselected_raw_and_adjusted_disagreement_does_not_establish_benchmark() -> None:
+@pytest.mark.parametrize(("suspended", "sell_blocked"), ((False, False), (None, True)))
+def test_unselected_raw_and_adjusted_disagreement_does_not_establish_benchmark(
+    suspended: bool | None, sell_blocked: bool,
+) -> None:
     paths = _paths()
     sessions = paths[1]["sessions"]
     assert isinstance(sessions, list)
-    sessions[0]["qfq_close"] = 10.5
+    sessions[0].update(qfq_close=10.5, suspended=suspended, sell_blocked=sell_blocked)
     day = _settle(_raw(_TOMORROW, paths))
     lost = next(stage for stage in day.baseline_stages if stage.stage == "below_top_six")
     assert lost.unknown_targets == lost.unknown_close_returns == 1
     assert day.outcomes[0].hit is True and day.outcomes[0].pre_cost_excess_returns is None
     assert EvaluateCompanyReplay((day,)).seats[0].unknown_return_days == 1
+
+
+def test_zero_reference_cannot_skip_tomorrow_cross_check_but_absent_reference_can() -> None:
+    paths = _paths()
+    sessions = paths[0]["sessions"]
+    assert isinstance(sessions, list)
+    sessions[0]["raw_reference"] = 0
+    day = _settle(_raw(_TOMORROW, paths))
+    fixed = next(stage for stage in day.baseline_stages if stage.stage == "fixed")
+    assert fixed.unknown_targets == fixed.unknown_close_returns == 1
+    assert day.outcomes[0].hit is None and day.outcomes[0].pre_cost_excess_returns is None
+    sessions[0]["raw_reference"] = None
+    result = _settle(_raw(_TOMORROW, paths)).outcomes[0]
+    assert result.hit is True and result.pre_cost_excess_returns == pytest.approx((0.02,))
 
 
 def test_d25_four_close_mean_ignores_first_day_and_requires_paired_observations() -> None:
@@ -145,7 +162,7 @@ def test_tomorrow_uses_exact_hit_and_risk_boundaries_and_complete_tradable_popul
     assert isinstance(sessions, list)
     sessions[0]["raw_close"] = 20.99
     assert _settle(_raw(_TOMORROW, paths)).outcomes[0].hit is None
-    sessions[0].update(suspended=True, qfq_close=None, raw_close=None, qfq_low=None)
+    sessions[0].update(suspended=True, qfq_close=None, raw_close=None, qfq_low=None, raw_reference=0)
     (suspended,) = _settle(_raw(_TOMORROW, paths)).outcomes
     assert suspended.hit is False and suspended.exit_untradable is True and suspended.severe_loss is None
     assert suspended.pre_cost_excess_returns == pytest.approx((-0.005,))
@@ -219,6 +236,7 @@ def test_rejects_partial_or_duplicate_constituents_and_inconsistent_sessions() -
             _settle(_raw(_TOMORROW, incomplete))
     for key, value in (
         ("trade_date", "2026-12-22"), ("qfq_low", 11), ("raw_close", True), ("qfq_close", float("inf")),
+        ("raw_reference", False), ("raw_reference", -1), ("raw_close", 0), ("qfq_close", 0), ("qfq_low", 0),
         ("suspended", 0), ("pre_cost_excess_returns", [0.05]),
     ):
         paths = _paths()

@@ -551,6 +551,7 @@ def test_only_unified_product_routes_are_registered() -> None:
     {"complete_count": 2},
     {"positive_count": 0},
     {"average_net_excess_pct": 2.0},
+    {"freeze_dates": (date(2026, 7, 15),)},
 ))
 def test_history_etag_tracks_outcome_summary_fields_and_availability(change):
     freeze = BuildWebFreeze()
@@ -593,7 +594,8 @@ def test_history_etag_tracks_outcome_summary_fields_and_availability(change):
     assert changed.status_code == 200
     changed_etag = changed.headers["ETag"]
     assert changed_etag != original_etag
-    assert changed.get_json()["outcome_summaries"][0].items() >= change.items()
+    expected = {"freeze_dates": ["2026-07-15"]} if "freeze_dates" in change else change
+    assert changed.get_json()["outcome_summaries"][0].items() >= expected.items()
     assert client.get(url, headers={"If-None-Match": changed_etag}).status_code == 304
 
     summaries.unavailable = True

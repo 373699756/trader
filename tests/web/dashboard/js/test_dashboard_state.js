@@ -556,6 +556,21 @@ const settledSnapshot = { ...nextCloseSnapshot, historical: true, items: [settle
 const settledRow = state.tableRows([settledItem], settledSnapshot);
 assert.match(settledRow, /正式结算">\+5\.00%[\s\S]*data-result="hit">命中/);
 assert.doesNotMatch(settledRow, /≥5%|涨幅目标/);
+{
+  const gain = (21.01 / 20.01 - 1) * 100;
+  const near = { ...settledItem, tomorrow_outcome: "miss", actual_return_pct: gain,
+    performance: { status: "complete", high_pct: gain, closes: [
+      { date: "2026-08-14", price: 20.01, gain_pct: 0 },
+      { date: "2026-08-17", price: 21.01, gain_pct: gain },
+    ] } };
+  assert.match(state.tableRows([near], settledSnapshot), /正式结算">\+4\.9975%[\s\S]*未命中/);
+  const detail = state.drawer(near, settledSnapshot);
+  assert.match(detail, /未命中[\s\S]*次日涨幅 ≥ 5%[\s\S]*\+4\.9975%/);
+  assert.doesNotMatch(detail, /\+5\.00%/);
+  assert.match(state.tableRows([{ ...near, actual_return_pct: 4.999999 }], settledSnapshot), /低于5\.00%/);
+  assert.match(state.tableRows([{ ...near, actual_return_pct: -0.001 }], settledSnapshot), /class="negative"[^>]*>-0\.001%/);
+  assert.match(state.tableRows([{ ...near, actual_return_pct: null }], settledSnapshot), /正式结算">-<\/td>[\s\S]*未命中/);
+}
 const pendingRow = state.tableRows([{ ...settledItem, tomorrow_outcome: "pending" }], settledSnapshot);
 assert.match(pendingRow, /待结算/);
 assert.doesNotMatch(pendingRow, /实测/);
@@ -621,6 +636,36 @@ assert.match(fridayD25, /2026-12-22 · 等待对应交易日收盘">未到期<sp
 assert.doesNotMatch(fridayD25, /收盘参考|缺日线/);
 const finalDaily = { ...dailyItem, d25_outcome: "miss", d25_returns_pct: [2, -1, 0, 1], actual_return_pct: 0.5 };
 assert.match(state.tableRows([finalDaily], dailySnapshot), /\+2\.00%[\s\S]*-1\.00%[\s\S]*\+0\.50%[\s\S]*未命中/);
+{
+  const snapshot = { ...dailySnapshot, prediction_target: { strategy: "d25", threshold_bps: 100 } };
+  const gain = (101.01 / 100.01 - 1) * 100;
+  const near = { ...finalDaily, actual_return_pct: gain, d25_returns_pct: Array(4).fill(gain) };
+  assert.strictEqual(state.tableRows([near], snapshot).match(/\+0\.9999%/g).length, 5);
+  assert.match(state.drawer(near, snapshot), /未命中[\s\S]*四日平均涨幅<\/span><strong>\+0\.9999%/);
+  const mixed = { ...finalDaily, actual_return_pct: 1.249999, d25_returns_pct: [1.25, 1.25, 1.25, 1.249996] };
+  assert.match(state.tableRows([mixed], dailySnapshot), /正式结算">\+1\.25%[\s\S]*≈\+1\.25%[\s\S]*平均涨幅[^"]*">低于1\.25%/);
+  const exact = { ...mixed, d25_outcome: "hit", actual_return_pct: 1.25, d25_returns_pct: Array(4).fill(1.25) };
+  assert.match(state.tableRows([exact], dailySnapshot), /平均涨幅[^"]*">\+1\.25%[\s\S]*data-result="hit"/);
+}
+{
+  const snapshot = { ...productionRankSnapshot, scoring_profile: "v3", strategy: "d25", prediction_target: d25Target };
+  const avoided = { ...rankItem, selected: true, tier: "avoid", action: "unavailable", action_reason: "below_score_threshold",
+    scores: { local_score: 69, final_score: 99 }, downside: { status: "observe", reasons: ["trend_breakdown"] } };
+  assert.match(state.tableRows([avoided], snapshot), /回避[\s\S]*模型 99\.00[\s\S]*本地评分低于观察线/);
+  assert.strictEqual(sandbox.window.TraderRender.pipelineReasonLabel(avoided.action_reason), "本地评分低于观察线");
+  for (const historical of [false, true]) {
+    const view = { ...snapshot, historical };
+    const detail = state.drawer(avoided, view);
+    assert.match(detail, /不可执行[\s\S]*下行保护<\/span><strong>触发[\s\S]*本地评分低于观察线/);
+    const veto = state.drawer({ ...avoided, action_reason: "risk_veto" }, view);
+    assert.match(veto, /不可执行[\s\S]*风险事实触发限制/);
+    assert.doesNotMatch(detail + veto, /转观察|仅供观察/);
+  }
+  assert.match(state.drawer(avoided, { ...snapshot, historical: true, prediction_target: null }), /评分未达到执行门槛/);
+  const guarded = { ...avoided, tier: "watch", action: "observe", action_reason: "downside_guard:trend_breakdown",
+    scores: { local_score: 80, final_score: 99 } };
+  assert.match(state.tableRows([guarded], snapshot), /关注[\s\S]*下行保护[\s\S]*仅供观察/);
+}
 const dailyDetail = state.drawer(finalDaily, dailySnapshot);
 assert.match(dailyDetail, /冻结排名[\s\S]*T\+5 结算[\s\S]*最大收盘回撤[\s\S]*累计涨幅/);
 assert.match(dailyDetail, /<path d="M[^"]+M[^"]+"/);
@@ -1921,7 +1966,7 @@ assert.strictEqual(
       },
     },
   ),
-  "评分已完成｜最高分 76.40，距离正式线 1.60；达到观察线 15只、正式线 0只；主要原因：评分未达到执行门槛（12只）、风险事实触发限制（5只）、近一年公司风险覆盖不足（3只）",
+  "评分已完成｜最高分 76.40，距离正式线 1.60；达到观察线 15只、正式线 0只；主要原因：本地评分低于观察线（12只）、风险事实触发限制（5只）、近一年公司风险覆盖不足（3只）",
 );
 assert.strictEqual(
   state.emptyRecommendationMessage({

@@ -189,6 +189,32 @@ def test_estimated_or_unpaired_completed_session_cannot_supply_the_price_anchor(
     assert ResolveHistoryPriceScale(quote, basis, observed_at=NOW, historical_closes={d: 10 for d in dates}) is None
 
 
+@pytest.mark.parametrize("suspended", (True, False))
+def test_reconstructed_price_keeps_the_history_bar_but_cannot_anchor_a_live_quote(suspended: bool) -> None:
+    source = HistoryInput(61, 0, ("600001",))
+    days = source.current.calendar_dates[-2:]
+    window = source.window("600001", days)
+    first, last = window.cells
+    assert last.unadjusted is not None and last.qfq is not None
+    raw, qfq = last.unadjusted, last.qfq
+    if suspended:
+        raw = replace(raw, trading_status="suspended", volume=0, amount=0)
+        qfq = replace(qfq, trading_status="suspended", volume=0, amount=0)
+        last = replace(last, status="supplier_marked_suspended", unadjusted=raw, qfq=qfq)
+    observed = BuildAlignedHistoryBars(replace(window, cells=(first, last)), days)
+    rebuilt = replace(last, qfq=replace(qfq, reconstructed_from=days[-1]))
+    aligned = BuildAlignedHistoryBars(replace(window, cells=(first, rebuilt)), days)
+    assert aligned.bars == observed.bars
+    assert [anchor.trade_date for anchor in observed.price_anchors] == list(days)
+    assert [anchor.trade_date for anchor in aligned.price_anchors] == [days[0]]
+    quote = replace(BuildMarketQuote(), source_time=NOW, previous_close=raw.close_price)
+    closes = {day: bar.close for day, bar in zip(days, aligned.bars)}
+    for history, expected in ((observed, 1.0), (aligned, None)):
+        anchors = tuple(anchor for anchor in history.price_anchors if anchor.trade_date == days[-1])
+        basis = HistoryPriceBasis(NOW.date(), days[-1], anchors, "paired-snapshot")
+        assert ResolveHistoryPriceScale(quote, basis, observed_at=NOW, historical_closes=closes) == expected
+
+
 class _HalfQfqHistory(HistoryInput):
     @staticmethod
     def window(code, dates):
