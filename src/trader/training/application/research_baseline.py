@@ -180,14 +180,17 @@ def ExecuteResearchBaseline(
     else:
         if any(item.excluded_dates for item in profiles):
             gaps.append("formal_freezes_incomplete")
-        if any(item.observed.pending for item in profiles):
+        observed = tuple(item.observed for item in profiles)
+        if any(row.pending for row in observed):
             gaps.append("settlements_pending")
         if any(seat.probability is None for item in selected for day in item.days for seat in day.seats):
             gaps.append("frozen_probability_missing")
-        if any(item.observed.coverage_days < item.observed.frozen_days or not item.observed.model_inputs
-               for item in profiles):
+        if any(row.coverage_days < row.frozen_days or not row.model_inputs for row in observed):
             gaps.append("model_coverage_incomplete")
-        if any(not item.observed.return_count for item in profiles):
+        # Only settled selections need a return. A confirmed suspension can settle the label without a price.
+        if any(row.selected > row.pending and not row.return_count for row in observed):
             gaps.append("return_evidence_missing")
+        if any(0 < row.return_count < row.selected - row.pending for row in observed):
+            gaps.append("realized_returns_incomplete")
     check()
     return ResearchBaseline(training, dates, explicit, tuple(sorted(common)), profiles, tuple(gaps))

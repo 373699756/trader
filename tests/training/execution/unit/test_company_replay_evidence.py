@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -11,7 +12,11 @@ import pytest
 from tests.helpers.recommendation.company_replay_fixture import BuildCompanyReplayCase
 from trader import bootstrap
 from trader.entrypoints.cli import Main
-from trader.recommendation.application.pipeline.final_selection.company_replay import ReplayCompanyDecisions
+from trader.recommendation.application.pipeline.final_selection.company_replay import (
+    CompanyReplayResult, ReplayCompanyDecisions,
+)
+from trader.recommendation.domain.market.models import FeatureSnapshot
+from trader.recommendation.domain.publication.models import RecommendationAction
 from trader.training.infra.research.company_replay_evidence import CompanyReplayEvidenceReader, ProjectCompanyReplayDay
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -27,7 +32,9 @@ def _seal(path: Path, payload: object) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _write_evidence(root: Path, replay, *, evidence_kind: str = "fixture", omit_outcome: bool = False) -> None:
+def _write_evidence(
+    root: Path, replay: CompanyReplayResult, *, evidence_kind: str = "fixture", omit_outcome: bool = False,
+) -> None:
     projected = ProjectCompanyReplayDay(replay)
     codes = sorted({seat.code for arm in replay.arms for seat in arm.seats})
     outcomes = [
@@ -71,24 +78,27 @@ def _write_evidence(root: Path, replay, *, evidence_kind: str = "fixture", omit_
 
 
 @pytest.fixture
-def native_company_replay(application_feature_factory):
+def native_company_replay(application_feature_factory: Callable[[str, datetime], FeatureSnapshot]) -> CompanyReplayResult:
     inputs, policy, runtime, _observed = BuildCompanyReplayCase(application_feature_factory, evaluated_at=_SIGNAL)
     return ReplayCompanyDecisions(inputs, policy, runtime=runtime)
 
 
-def _run(root: Path, monkeypatch, capsys, *, at: datetime = _MATURITY + timedelta(days=1)):
+def _run(
+    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *, at: datetime = _MATURITY + timedelta(days=1),
+) -> tuple[int, str]:
     monkeypatch.setattr(bootstrap, "_utc_now", lambda: at)
     monkeypatch.setattr(bootstrap, "OpenExternalHttp", lambda: pytest.fail("offline replay must never open network"))
     monkeypatch.setattr(bootstrap, "BuildSystem", lambda *args: pytest.fail("offline replay must never start the service"))
     code = Main(["--config", str(_CONFIG), "research-company-replay", "--evidence-dir", str(root)])
-    return code, json.loads(capsys.readouterr().out)
+    return code, capsys.readouterr().out
 
 
 def test_company_replay_cli_evaluates_native_fixed_action_and_gate_pairs(
-    tmp_path, monkeypatch, capsys, native_company_replay,
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], native_company_replay: CompanyReplayResult,
+) -> None:
     _write_evidence(tmp_path, native_company_replay)
-    code, payload = _run(tmp_path, monkeypatch, capsys)
+    code, output = _run(tmp_path, monkeypatch, capsys)
+    payload = json.loads(output)
     assert code == 0
     assert payload["status"] == "fixture_diagnostics_completed"
     assert payload["evidence_kind"] == "fixture"
@@ -107,9 +117,10 @@ def test_company_replay_cli_evaluates_native_fixed_action_and_gate_pairs(
     assert baseline["hits"] == 1
     assert seats["risk", "fixed"]["hits"] == 0
     assert seats["baseline", "executable"]["seats"] == len([
-        seat for seat in native_company_replay.arms[0].seats if seat.action.value == "executable"
+        seat for seat in native_company_replay.arms[0].seats if seat.action is RecommendationAction.EXECUTABLE
     ])
     assert diagnostics["cost_scenarios_bps"] == [20, 50, 100]
+    assert diagnostics["baseline_stages"] is None
     effect = diagnostics["paired_effects"][0]
     assert effect["comparison"] == "risk_minus_baseline"
     assert effect["paired_days"] == 1
@@ -123,8 +134,9 @@ def test_company_replay_cli_evaluates_native_fixed_action_and_gate_pairs(
 
 @pytest.mark.parametrize("case", ["unproven_real_data", "before_fifth_market_close"])
 def test_company_replay_refuses_outcomes_before_evidence_or_maturity(
-    tmp_path, monkeypatch, capsys, native_company_replay, case,
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    native_company_replay: CompanyReplayResult, case: str,
+) -> None:
     _write_evidence(
         tmp_path,
         native_company_replay,
@@ -136,7 +148,8 @@ def test_company_replay_refuses_outcomes_before_evidence_or_maturity(
         lambda *_args: pytest.fail("must not open replay or outcomes"),
     )
     at = _MATURITY - timedelta(seconds=1) if case == "before_fifth_market_close" else _MATURITY + timedelta(days=1)
-    code, payload = _run(tmp_path, monkeypatch, capsys, at=at)
+    code, output = _run(tmp_path, monkeypatch, capsys, at=at)
+    payload = json.loads(output)
     assert code == 1
     assert payload["status"] == "historical_data_insufficient"
     assert payload["diagnostics"] is None
@@ -152,10 +165,11 @@ def test_company_replay_refuses_outcomes_before_evidence_or_maturity(
 
 
 def test_company_replay_reports_partial_outcomes_without_imputing_paired_returns(
-    tmp_path, monkeypatch, capsys, native_company_replay,
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], native_company_replay: CompanyReplayResult,
+) -> None:
     _write_evidence(tmp_path, native_company_replay, omit_outcome=True)
-    code, payload = _run(tmp_path, monkeypatch, capsys)
+    code, output = _run(tmp_path, monkeypatch, capsys)
+    payload = json.loads(output)
     assert code == 1
     assert payload["status"] == "fixture_diagnostics_partial"
     diagnostics = payload["diagnostics"]
@@ -172,8 +186,11 @@ def test_company_replay_reports_partial_outcomes_without_imputing_paired_returns
     assert diagnostics["risk_gate_effects"][0]["known_risk_outcomes"] == 0
 
 
-def test_company_replay_reports_missing_evidence_without_running_a_research_holdout(tmp_path, monkeypatch, capsys):
-    code, payload = _run(tmp_path, monkeypatch, capsys)
+def test_company_replay_reports_missing_evidence_without_running_a_research_holdout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    code, output = _run(tmp_path, monkeypatch, capsys)
+    payload = json.loads(output)
     assert code == 1
     assert payload["failure_reasons"] == ["company_replay_plan_unavailable"]
     assert payload["terminal_holdout_opened"] is False

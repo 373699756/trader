@@ -25,6 +25,7 @@ from trader.recommendation.domain.outcomes.prediction_target import PredictionTa
 from trader.recommendation.domain.publication.models import ScoredDisposition, Strategy
 from trader.training.application.company_replay import CompanyReplayInputAudit, RealReplayEvidence
 from trader.training.application.research_audit import ReplayCapture
+from trader.training.domain.evaluation.company_replay import ReplaySignal
 from trader.training.infra.research import company_replay_blind as blind
 from trader.training.infra.research import company_replay_evidence as evidence
 from trader.training.infra.research import company_replay_quotes as quotes
@@ -47,6 +48,10 @@ def _write(path: Path, *rows: object) -> str:
 def _settlement(proof: blind.BlindDecisions, index: int) -> dict[str, object]:
     day = proof.result.trade_date
     future = _CALENDAR[index + 1:index + 6]
+
+    def close(session: date) -> float:
+        return 12.0 if session in _DATES else 12.12
+
     return {
         "trade_date": day.isoformat(),
         "signal_identity": proof.result.signal_identity,
@@ -64,10 +69,10 @@ def _settlement(proof: blind.BlindDecisions, index: int) -> dict[str, object]:
                 },
                 "sessions": [
                     {
-                        "trade_date": session.isoformat(), "raw_close": 12.12, "raw_reference": 12,
-                        "qfq_close": 12.12, "qfq_low": 12, "suspended": False, "sell_blocked": False,
+                        "trade_date": session.isoformat(), "raw_close": close(session), "raw_reference": close(previous),
+                        "qfq_close": close(session), "qfq_low": 12, "suspended": False, "sell_blocked": False,
                     }
-                    for session in future
+                    for previous, session in zip(_CALENDAR[index:index + 5], future, strict=True)
                 ],
             }
             for code in proof.benchmark_codes
@@ -118,11 +123,19 @@ def case(tmp_path: Path, application_feature_factory: _Factory, monkeypatch: pyt
         result = ReplayCompanyDecisions(
             replace(inputs, candidate_company_features=matched, require_complete_quotes=True), policy, runtime=runtime,
         )
-        quotes = tuple((item.quote.code, item.quote.price) for item in inputs.baseline.market_features)
+        quotes = {item.quote.code: item.quote for item in inputs.baseline.market_features}
+        signals = tuple(
+            ReplaySignal(
+                row.code, quotes[row.code].price, quotes[row.code].source_time,
+                "fixed" if row.rank is not None else "rejected" if row.disposition is ScoredDisposition.REJECT else "below_top_six",
+                row.action.value if row.action else None,
+            )
+            for row in result.arms[0].decision.rows
+        )
         eligible = tuple(sorted(
             row.code for row in result.arms[0].decision.rows if row.disposition is not ScoredDisposition.REJECT
         ))
-        proofs[day] = blind.BlindDecisions(result, eligible, quotes, ())
+        proofs[day] = blind.BlindDecisions(result, eligible, signals, ())
         audits.append(CompanyReplayInputAudit(
             day, "v3", Strategy.D25, ("research_d25_raw_rank_unavailable",),
             model_hash=result.model_identity, replay_digest="b" * 64, record_hash="a" * 64, local_event_hash="c" * 64,
@@ -191,6 +204,52 @@ def test_seal_then_recompute_every_day_before_reading_the_common_settlement(case
         assert all(row.hit is True and row.pre_cost_excess_returns is not None for row in day.outcomes)
 
 
+@pytest.mark.parametrize(("offset", "field", "value"), (
+    (0, "raw_close", 12.01), (0, "qfq_close", 12.01), (0, "suspended", True),
+    (2, "raw_close", 13.2), (2, "qfq_close", 13.2), (2, "suspended", True),
+    (2, "raw_reference", 12.01), (2, "qfq_low", 11.99), (2, "sell_blocked", True),
+))
+def test_same_source_rejects_conflicting_exit_and_entry_or_two_overlapping_exits(
+    case: _Case, offset: int, field: str, value: float | bool,
+) -> None:
+    digest = case.read().replays_sha256
+    assert digest
+    path = case.root / "outcomes.jsonl"
+    first, second = (json.loads(line) for line in path.read_bytes().splitlines())
+    # D+1 is the next signal's entry. D+3 is the next signal's D+2.
+    first["outcomes"][0]["sessions"][offset][field] = value
+    case.outcomes = _write(path, first, second)
+    with pytest.raises(ValueError, match="overlapping settlement observations conflict"):
+        case.read(digest)
+    assert case.reads.count("outcomes.jsonl") == 1
+
+
+def test_overlapping_windows_keep_unknowns_and_separate_publications(case: _Case) -> None:
+    digest = case.read().replays_sha256
+    assert digest
+    path = case.root / "outcomes.jsonl"
+    first, second = (json.loads(line) for line in path.read_bytes().splitlines())
+    selected = case.proofs[_DATES[1]].result.arms[0].seats[0].code
+    shared = next(row for row in second["outcomes"] if row["code"] == selected)["sessions"][1]
+    shared["qfq_close"] = None
+    case.outcomes = _write(path, first, second)
+    days = case.read(digest).days
+    assert days and next(item for item in days[1].outcomes if item.code == selected).hit is None
+    assert next(item for item in days[0].outcomes if item.code == selected).hit is True
+
+    # The close and low may each be known in just one of the two windows.
+    next(row for row in first["outcomes"] if row["code"] == selected)["sessions"][2]["qfq_low"] = None
+    shared["qfq_low"] = 12.13
+    case.outcomes = _write(path, first, second)
+    with pytest.raises(ValueError, match="overlapping settlement observations conflict"):
+        case.read(digest)
+
+    second["source_identity"] = "later-publication"
+    shared["qfq_close"] = 12.13
+    case.outcomes = _write(path, first, second)
+    assert case.read(digest).days
+
+
 def test_second_day_incomplete_or_immature_never_opens_even_the_first_settlement(case: _Case) -> None:
     digest = case.read().replays_sha256
     assert digest
@@ -213,6 +272,11 @@ def test_changed_loser_or_incorrect_seal_prevents_outcome_access_even_with_ident
     assert case.read("0" * 64).failure_reasons == ("blind_replay_digest_mismatch",)
     assert "outcomes.jsonl" not in case.reads
     proof = case.proofs[_DATES[-1]]
+    first_signal, *remaining = proof.signals
+    for altered in (replace(first_signal, stage="unscored"), replace(first_signal, price=12.01)):
+        case.proofs[_DATES[-1]] = replace(proof, signals=(altered, *remaining))
+        assert case.read(first.replays_sha256).failure_reasons == ("blind_replay_digest_mismatch",)
+        assert "outcomes.jsonl" not in case.reads
     arm, *others = proof.result.arms
     loser = next(item for item in arm.decision.rows if item.rank is None)
     rows = tuple(

@@ -6,8 +6,9 @@ import hashlib
 import sqlite3
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, time
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from trader.infra.regular_file import ReadRegularFile
 from trader.infra.serialization.canonical_codec import CanonicalDigest
@@ -25,8 +26,10 @@ from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.infra.scoring.company_replay_publications import BuildCompanyReplayPublications
 from trader.recommendation.infra.scoring.company_replay_runtime import BuildCompanyReplayRuntime
 from trader.training.application.company_replay import CompanyReplayInputAudit, ReplaySeatChange
+from trader.training.application.freeze_selection_audit import ReviewFrozenSelection
 from trader.training.application.research_audit import HistoricalResearchAudit, PrepareResearchAuditInput
 from trader.training.application.terminal_holdout_execution import ResearchCancelledError
+from trader.training.domain.evaluation.company_replay import ReplaySignal
 from trader.training.infra.research.baseline_freezes import CheckedBaselineFreeze
 from trader.training.infra.research.company_replay_freezes import ReadReplayBaseline
 from trader.training.infra.research.company_replay_quotes import ReadBoundReplayCapture, ReplayQuoteError
@@ -37,7 +40,7 @@ from trader.training.infra.research.company_replay_reference import VerifyReplay
 class BlindDecisions:
     result: CompanyReplayResult
     benchmark_codes: tuple[str, ...]
-    entry_quotes: tuple[tuple[str, float | None], ...]
+    signals: tuple[ReplaySignal, ...]
     changes: tuple[ReplaySeatChange, ...]
     prediction_dates: tuple[date, ...] = ()
 
@@ -190,6 +193,7 @@ def _reconstruct(
         stage = "replay_baseline_population_or_seats_mismatch"
         projection = BuildScoredLocal(native, policy, sequence=source.sequence, runtime=runtime)
         _compare_baseline(projection, local, checked)
+        signals = () if fallback_only else _baseline_signals(admission, checked, local)
         stage = "replay_benchmark_mismatch"
         benchmark = tuple(row.code for row in local.passed_candidates)
         # A verified all-rejected population can reproduce empty decisions, never a return benchmark.
@@ -208,10 +212,7 @@ def _reconstruct(
         ):
             raise ValueError(stage)
         check()
-        return BlindDecisions(
-            result, benchmark, tuple((item.code, item.features.quote.price) for item in projection.selection.evaluations),
-            _changes(result), use.prediction_dates,
-        )
+        return BlindDecisions(result, benchmark, signals, _changes(result), use.prediction_dates)
     except InterruptedError:
         raise
     except ReplayQuoteError as exc:
@@ -222,6 +223,34 @@ def _reconstruct(
         if isinstance(exc, ValueError) and str(exc) == "company_replay_risk_fact_after_cut":
             stage = "replay_risk_fact_after_cut"
         raise ReplayProofUnavailable(stage) from exc
+
+
+def _baseline_signals(
+    admission: CompanyReplayInputAudit, checked: CheckedBaselineFreeze, local: HistoricalResearchAudit,
+) -> tuple[ReplaySignal, ...]:
+    # Only after _compare_baseline has verified the rerun, including V3's original tree order.
+    review = ReviewFrozenSelection(
+        local, checked.seats, profile=admission.profile, strategy=admission.strategy, include_rows=True,
+        cutoff=datetime.combine(admission.trade_date, time(15), ZoneInfo("Asia/Shanghai")),
+        reproduced_d25_ranking=True,
+    )
+    if review.issues:
+        raise ValueError("replay_selection_mismatch")
+    signals: list[ReplaySignal] = []
+    for row in review.rows:
+        observation = row.observation
+        decision = observation.decision
+        if decision is None:
+            raise ValueError("replay_decision_missing")
+        detail = None
+        if row.seat is not None:
+            detail = row.seat.action.value
+        elif row.stage == "unscored" and row.candidate is not None:
+            detail = row.candidate.preselection_status
+        elif row.stage == "execution_gate":
+            detail = decision.execution_gate
+        signals.append(ReplaySignal(observation.code, decision.price, observation.quote_source_time, row.stage, detail))
+    return tuple(signals)
 
 
 def _compare_baseline(

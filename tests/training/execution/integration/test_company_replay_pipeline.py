@@ -211,7 +211,7 @@ def _outcomes(root: Path, target: PredictionTarget, signal: str) -> str:
                 },
                 "sessions": [
                     {
-                        "trade_date": day.isoformat(), "raw_close": 12.60, "raw_reference": 12,
+                        "trade_date": day.isoformat(), "raw_close": 12.60, "raw_reference": 12 if day == sessions[0] else 12.60,
                         "qfq_close": 12.60, "qfq_low": 12, "suspended": False, "sell_blocked": False,
                     }
                     for day in sessions
@@ -568,6 +568,14 @@ def test_original_freeze_to_four_arm_settlement(
     report = ExecuteCompanyReplay(reader, targets, evaluation_at=mature)
     assert report.status == "point_in_time_diagnostics_completed", report.failure_reasons
     assert report.metrics is not None and report.metrics.seats[0].hits == 6
+    stages = report.metrics.baseline_stages
+    assert sum(stage.count for stage in stages) == sum(stage.hits for stage in stages) == 7
+    assert sum(stage.count for stage in stages if stage.stage == "fixed") == 6
+    assert sum(stage.hits for stage in stages if stage.stage in {"board_cap", "below_top_six"}) == 1
+    assert all(stage.unknown_targets == stage.unknown_close_returns == stage.losses_at_least_five_percent == 0 for stage in stages)
+    public = json.loads(json.dumps(ProjectCompanyReplayReport(report)))["diagnostics"]["baseline_stages"]
+    assert sum(row["count"] for row in public if row["detail"] == "executable") == len(day.selections[0].executable)
+    assert {row["trade_date"] for row in public} == {_DAY.isoformat()}
     assert report.blind_days == blind.blind_days
     assert report.replays_sha256 == blind.replays_sha256
     baseline, risk, financial, combined = day.selections

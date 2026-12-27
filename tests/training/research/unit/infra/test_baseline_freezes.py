@@ -9,16 +9,18 @@ from pathlib import Path
 import pytest
 
 from tests.helpers.recommendation.publication.freeze_identity import SHANGHAI
-from tests.helpers.shared.configuration import SQLitePolicyFixture
+from tests.helpers.shared.configuration import RuntimeSettingsFixture, SQLitePolicyFixture
 from tests.helpers.training.research.baseline_freezes import BuildBaselineRecord, WriteBaselineFreeze
-from tests.helpers.training.research.baseline_training import BaselineModelIdentity
+from tests.helpers.training.research.baseline_training import BaselineModelIdentity, WriteBaselineTraining
 from trader.infra.settings.data_paths import DataPaths
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.application.ports.freeze_records import FreezeRecordUnavailableError
 from trader.recommendation.application.ports.outcomes import OutcomeEvidenceConflictError
 from trader.recommendation.domain.market.models import Board
-from trader.recommendation.domain.outcomes.models import D25CloseEvidence, D25RecommendationOutcome, OutcomeTarget
+from trader.recommendation.domain.outcomes.models import (
+    D25CloseEvidence, D25RecommendationOutcome, OutcomeTarget, TomorrowCloseEvidence, TomorrowRecommendationOutcome,
+)
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.freeze_identity import (
@@ -30,10 +32,13 @@ from trader.recommendation.domain.scoring.profile_identity import (
 )
 from trader.recommendation.infra.persistence import freeze_records, outcome_evidence_index
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
+from trader.recommendation.infra.settings.loading import LoadPredictionTargets
+from trader.training.application.research_baseline import ExecuteResearchBaseline
 from trader.training.domain.evaluation.frozen_baseline import BaselineSeat
 from trader.training.domain.model_quality import ModelQuality
 from trader.training.domain.probability_calibration import ProbabilityCalibration
 from trader.training.infra.research.baseline_freezes import BaselineFreezeReader, _fixed_seats
+from trader.training.infra.research.baseline_training import ReadBaselineTraining
 from trader.training.infra.research.company_replay_freezes import InspectCompanyReplayFreeze
 
 DAY = date(2026, 8, 17)
@@ -86,6 +91,49 @@ def test_eight_lanes_read_saved_probabilities_and_mature_outcomes_in_rank_order(
         assert tuple((item.board, item.code) for item in day.seats) == ((Board.MAIN, "600001"), (Board.MAIN, "600002"))
         expected = ((1.0,) * 4, (-5.0,) * 4) if target.strategy is Strategy.D25 else (None, None)
         assert tuple(item.d25_returns_pct for item in day.seats) == expected
+
+
+@pytest.mark.parametrize(("hits", "gap"), ((0, "return_evidence_missing"), (1, "realized_returns_incomplete")))
+def test_suspended_miss_closes_the_day_but_leaves_return_evidence_incomplete(
+    tmp_path: Path, hits: int, gap: str,
+) -> None:
+    targets = LoadPredictionTargets(RuntimeSettingsFixture().strategy_config_path)
+    training = ReadBaselineTraining(WriteBaselineTraining(tmp_path / "training.json", targets), targets)
+    policy = SQLitePolicyFixture()
+    reader = BaselineFreezeReader(tmp_path, sqlite_policy=policy)
+    record = None
+    for model in training.models:
+        if model.profile == "v1" and model.strategy is Strategy.TOMORROW:
+            record = WriteBaselineFreeze(
+                tmp_path, "v1", Strategy.TOMORROW, DAY, quality=model.quality, probabilities=(0.75, 0.25)[:hits + 1],
+                outcomes=(TargetOutcome.HIT,) * hits + (TargetOutcome.PENDING,),
+            )
+            continue
+        empty = hits == 0 and model.profile == "v1" and model.strategy is Strategy.D25
+        WriteBaselineFreeze(
+            tmp_path, model.profile, model.strategy, DAY, quality=model.quality, probabilities=() if empty else (0.75,),
+        )
+    assert record is not None
+    pending = ExecuteResearchBaseline(reader, targets, training, (DAY,), cancel_requested=lambda: False)
+    assert pending.gaps == ("settlements_pending",) and not pending.common_dates
+
+    paths = DataPaths(tmp_path)
+    records = SQLiteFreezeRecords(paths.recommendation("v1") / "freeze.sqlite3", sqlite_policy=policy)
+    index = outcome_evidence_index.SQLiteOutcomeEvidenceIndex(
+        paths.research("v1"), records, sqlite_policy=policy, tomorrow_database=tmp_path / "research/tomorrow/outcomes.sqlite3",
+    )
+    code = record.freeze.items[-1].code
+    target = OutcomeTarget(
+        record.version, Strategy.TOMORROW, DAY.isoformat(), code, 100.0, None, prediction_target=TOMORROW.identity,
+    )
+    settled = record.committed_at + timedelta(days=1)
+    evidence = TomorrowCloseEvidence(code, DAY, settled.date(), "fixture", Decimal(100), Decimal(100), None, True)
+    index.save_tomorrow_outcomes((TomorrowRecommendationOutcome(target, evidence, TargetOutcome.MISS, settled),))
+    report = ExecuteResearchBaseline(reader, targets, training, (DAY,), cancel_requested=lambda: False)
+    assert not report.complete and report.gaps == (gap,) and report.common_dates == (DAY,)
+    mature = next(row.common for row in report.profiles if row.profile == "v1" and row.target == TOMORROW)
+    assert mature.settled_day_hits == hits and mature.settled_day_seats == hits + 1
+    assert mature.pending == 0 and mature.return_count == hits
 
 
 @pytest.mark.parametrize("profile", ("v2", "v3", "v5"))

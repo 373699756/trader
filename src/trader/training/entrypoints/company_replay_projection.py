@@ -66,6 +66,19 @@ def ProjectCompanyReplayReport(report: CompanyReplayReport) -> dict[str, object]
         "diagnostics": None if metrics is None else {
             "dates": tuple(day.isoformat() for day in metrics.trade_dates),
             "cost_scenarios_bps": SELECTION_COST_BPS,
+            "baseline_stages": [
+                {
+                    "trade_date": stage.trade_date.isoformat(),
+                    "stage": stage.stage,
+                    "detail": stage.detail,
+                    "count": stage.count,
+                    "hits": stage.hits,
+                    "unknown_targets": stage.unknown_targets,
+                    "losses_at_least_five_percent": stage.losses_at_least_five_percent,
+                    "unknown_close_returns": stage.unknown_close_returns,
+                }
+                for stage in metrics.baseline_stages
+            ] if metrics.baseline_stages else None,
             "seats": [_seat_metrics(item) for item in metrics.seats],
             "paired_effects": [
                 {

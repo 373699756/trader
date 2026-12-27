@@ -171,6 +171,7 @@ def ReviewFrozenSelection(
     strategy: Strategy,
     cutoff: datetime,
     include_rows: bool,
+    reproduced_d25_ranking: bool = False,
 ) -> FrozenSelectionReview:
     """Count mutually exclusive stages. Never infer a lost rank from a missing score."""
     population = audit.point_in_time_population
@@ -239,7 +240,7 @@ def ReviewFrozenSelection(
             )
         except ValueError:
             issues.add("research_d25_percentile_mismatch")
-    if recorded and strategy is Strategy.D25 and profile == "v3" and ranked:
+    if recorded and strategy is Strategy.D25 and profile == "v3" and ranked and not reproduced_d25_ranking:
         # V3 ranks raw LambdaRank outputs. Saved probabilities cannot reconstruct them.
         issues.add("research_d25_raw_rank_unavailable")
     selected = FixedBoardSeats(tuple(sorted(ranked.values(), key=lambda row: row.order)), 6, 4)

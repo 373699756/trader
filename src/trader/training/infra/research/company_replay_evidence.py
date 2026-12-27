@@ -32,6 +32,7 @@ from trader.training.domain.evaluation.company_replay import (
     CompanyReplayOutcome,
     CompanyReplayRejection,
     CompanyReplaySelection,
+    ReplaySignal,
 )
 
 if TYPE_CHECKING:
@@ -62,7 +63,7 @@ class _Plan:
 class _Admission:
     blind: BlindReplayDay
     benchmark: tuple[str, ...]
-    entry_quotes: tuple[tuple[str, float | None], ...]
+    signals: tuple[ReplaySignal, ...]
 
 
 @dataclass(frozen=True)
@@ -217,9 +218,9 @@ class CompanyReplayEvidenceReader:
                 len(proof.benchmark_codes), CanonicalDigest(proof.benchmark_codes), restored.selections, proof.changes,
             )
             # Bind the entire blind run, including losers and both original and variant decisions.
-            digest.update(CanonicalText((session, blind, tuple(arm.decision.rows for arm in result.arms))).encode())
+            digest.update(CanonicalText((session, blind, proof.signals, tuple(arm.decision.rows for arm in result.arms))).encode())
             digest.update(b"\n")
-            admitted.append(_Admission(blind, proof.benchmark_codes, proof.entry_quotes))
+            admitted.append(_Admission(blind, proof.benchmark_codes, proof.signals))
             del proof, result
 
         rows = tuple(item.blind for item in admitted)
@@ -244,12 +245,13 @@ class CompanyReplayEvidenceReader:
     def _read_real_outcomes(
         self, plan: _Plan, admitted: list[_Admission], evaluation_at: datetime,
     ) -> tuple[CompanyReplayDay, ...]:
-        from trader.training.infra.research.company_replay_outcomes import RealCompanyReplayDay
+        from trader.training.infra.research.company_replay_outcomes import CompanyReplayPriceLedger, RealCompanyReplayDay
 
         if not plan.outcomes_sha256 or tuple(row.blind.trade_date for row in admitted) != plan.trade_dates:
             raise ValueError("mature replay requires all admitted signals")
         digest = hashlib.sha256()
         days: list[CompanyReplayDay] = []
+        ledger = CompanyReplayPriceLedger()
         with OpenRegularFile(
             self._root / "outcomes.jsonl", maximum_bytes=_MAX_SETTLEMENT_BYTES * len(admitted), check=self._check,
         ) as stream:
@@ -261,7 +263,7 @@ class CompanyReplayEvidenceReader:
                 digest.update(line)
                 days.append(RealCompanyReplayDay(
                     _object(json.loads(line)), item.blind.trade_date, item.blind.signal_identity,
-                    plan.target, horizons, evaluation_at, item.blind.selections, item.benchmark, entry_quotes=item.entry_quotes,
+                    plan.target, horizons, evaluation_at, item.blind.selections, item.benchmark, signals=item.signals, ledger=ledger,
                 ))
             if stream.read(1) or digest.hexdigest() != plan.outcomes_sha256:
                 raise ValueError("company replay settlements differ from the sealed plan")

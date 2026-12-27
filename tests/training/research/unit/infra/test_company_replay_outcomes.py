@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
@@ -14,14 +15,21 @@ from trader.training.domain.evaluation.company_replay import (
     CompanyReplayDay,
     CompanyReplaySelection,
     EvaluateCompanyReplay,
+    ReplaySignal,
 )
-from trader.training.infra.research.company_replay_outcomes import RealCompanyReplayDay
+from trader.training.infra.research.company_replay_outcomes import CompanyReplayPriceLedger, RealCompanyReplayDay
 
 _TRADE = date(2026, 12, 18)
 _DAYS = tuple(date(2026, 12, day) for day in range(21, 26))
 _EVALUATED = datetime(2026, 12, 25, 16, tzinfo=ZoneInfo("Asia/Shanghai"))
 _BENCHMARK = ("600001", "600002", "600003")
-_QUOTES = tuple((code, 20.0) for code in _BENCHMARK)
+_CLOSE = _EVALUATED.replace(day=18, hour=15)
+_SIGNALS = (
+    ReplaySignal("600001", 20.0, _CLOSE, "fixed", "executable"),
+    ReplaySignal("600002", 20.0, _CLOSE, "below_top_six", None),
+    ReplaySignal("600003", 20.0, _CLOSE, "board_cap", None),
+    ReplaySignal("600004", 20.0, _CLOSE, "rejected", None),
+)
 _ARMS = tuple(CompanyReplaySelection(arm, ("600001",), ("600001",)) for arm in COMPANY_REPLAY_ARMS)
 _TOMORROW = PredictionTarget(Strategy.TOMORROW, 500)
 _D25 = PredictionTarget(Strategy.D25, 100)
@@ -36,10 +44,10 @@ def _path(code: str, closes: tuple[float, ...], *, blocked: bool = False) -> dic
         },
         "sessions": [
             {
-                "trade_date": day.isoformat(), "raw_close": price * 2, "raw_reference": 20, "qfq_close": price,
+                "trade_date": day.isoformat(), "raw_close": price * 2, "raw_reference": previous * 2, "qfq_close": price,
                 "qfq_low": min(9.7, price), "suspended": False, "sell_blocked": False,
             }
-            for day, price in zip(_DAYS[:len(closes)], closes, strict=True)
+            for day, price, previous in zip(_DAYS[:len(closes)], closes, (10.0, *closes[:-1]), strict=True)
         ],
     }
 
@@ -56,11 +64,11 @@ def _raw(target: PredictionTarget, paths: list[dict[str, object]]) -> dict[str, 
 
 def _settle(
     raw: dict[str, object], target: PredictionTarget = _TOMORROW,
-    *, quotes: tuple[tuple[str, float | None], ...] = _QUOTES,
+    *, signals: tuple[ReplaySignal, ...] = _SIGNALS,
 ) -> CompanyReplayDay:
     return RealCompanyReplayDay(
         raw, _TRADE, "sealed", target, _DAYS[:1] if target == _TOMORROW else _DAYS, _EVALUATED, _ARMS, _BENCHMARK,
-        entry_quotes=quotes,
+        signals=signals, ledger=CompanyReplayPriceLedger(),
     )
 
 
@@ -70,16 +78,59 @@ def _paths() -> list[dict[str, object]]:
 
 def test_blinded_raw_entry_converts_to_qfq_but_does_not_redefine_the_close_target() -> None:
     raw = _raw(_TOMORROW, _paths())
-    result = _settle(raw, quotes=(("600001", 19.4), *_QUOTES[1:])).outcomes[0]
+    intraday = replace(_SIGNALS[0], source_time=_CLOSE.replace(hour=14, minute=59))
+    result = _settle(raw, signals=(replace(intraday, price=19.4), *_SIGNALS[1:])).outcomes[0]
     assert result.severe_loss is False and result.hit is True
     assert result.pre_cost_excess_returns == pytest.approx(((10.5 / 9.7 - 1 - 0.01) / 2,))
-    later = _settle(raw, quotes=(("600001", 21), *_QUOTES[1:])).outcomes[0]
+    later = _settle(raw, signals=(replace(intraday, price=21), *_SIGNALS[1:])).outcomes[0]
     assert later.hit is True and later.pre_cost_excess_returns == pytest.approx((-0.005,))
-    for missing in (_QUOTES[1:], (("600001", None), *_QUOTES[1:])):
-        unknown = _settle(raw, quotes=missing).outcomes[0]
-        assert unknown.hit is True and unknown.severe_loss is None and unknown.pre_cost_excess_returns is None
-    with pytest.raises(ValueError, match="quotes"):
-        _settle(raw, quotes=(*_QUOTES, _QUOTES[0]))
+    unknown = _settle(raw, signals=(replace(intraday, price=None), *_SIGNALS[1:])).outcomes[0]
+    assert unknown.hit is True and unknown.severe_loss is None and unknown.pre_cost_excess_returns is None
+    for invalid in (_SIGNALS[1:], (*_SIGNALS, _SIGNALS[0])):
+        with pytest.raises(ValueError, match="quotes"):
+            _settle(raw, signals=invalid)
+    for index in (0, 1):
+        changed = list(_SIGNALS)
+        changed[index] = replace(changed[index], price=19.99)
+        with pytest.raises(ValueError, match="signal raw close"):
+            _settle(raw, signals=tuple(changed))
+
+
+def test_original_stages_keep_unknown_rejections_and_exact_negative_boundary() -> None:
+    paths = [_path("600001", (10.5,)), _path("600002", (9.5,)), _path("600003", (9.5001,), blocked=True)]
+    day = _settle(_raw(_TOMORROW, paths))
+    stages = {stage.stage: stage for stage in day.baseline_stages}
+    assert stages["below_top_six"].losses_at_least_five_percent == 1
+    assert stages["board_cap"].losses_at_least_five_percent == 0
+    assert stages["fixed"].hits == 1 and stages["fixed"].detail == "executable"
+    assert stages["rejected"].unknown_targets == stages["rejected"].unknown_close_returns == 1
+    assert len(day.outcomes) == 1
+
+
+def test_unselected_raw_and_adjusted_disagreement_does_not_establish_benchmark() -> None:
+    paths = _paths()
+    sessions = paths[1]["sessions"]
+    assert isinstance(sessions, list)
+    sessions[0]["qfq_close"] = 10.5
+    day = _settle(_raw(_TOMORROW, paths))
+    lost = next(stage for stage in day.baseline_stages if stage.stage == "below_top_six")
+    assert lost.unknown_targets == lost.unknown_close_returns == 1
+    assert day.outcomes[0].hit is True and day.outcomes[0].pre_cost_excess_returns is None
+    assert EvaluateCompanyReplay((day,)).seats[0].unknown_return_days == 1
+
+
+def test_d25_four_close_mean_ignores_first_day_and_requires_paired_observations() -> None:
+    paths = [_path(code, (12, 9.8, 9.6, 9.4, 9.2)) for code in _BENCHMARK]
+    raw = _raw(_D25, paths)
+    day = _settle(raw, _D25)
+    assert sum(stage.losses_at_least_five_percent for stage in day.baseline_stages) == 3
+    sessions = paths[0]["sessions"]
+    assert isinstance(sessions, list)
+    for key in ("raw_close", "suspended"):
+        old = sessions[2][key]
+        sessions[2][key] = None
+        assert _settle(raw, _D25).outcomes[0].hit is None
+        sessions[2][key] = old
 
 
 def test_tomorrow_uses_exact_hit_and_risk_boundaries_and_complete_tradable_population() -> None:

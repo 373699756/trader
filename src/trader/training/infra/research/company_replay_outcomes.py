@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time
@@ -12,10 +13,12 @@ from zoneinfo import ZoneInfo
 from trader.infra.serialization.fields import AsSequence, IsFiniteNumber
 from trader.infra.settings.parser import Boolean, Integer, RequireExactKeys, RequireMapping, Text
 from trader.recommendation.domain.outcomes.models import OutcomeHorizons
-from trader.recommendation.domain.outcomes.prediction_target import EvaluatePredictionTarget, PredictionTarget
+from trader.recommendation.domain.outcomes.prediction_target import ComparableCloseReturn, EvaluatePredictionTarget, PredictionTarget
 from trader.recommendation.domain.outcomes.target_outcome import TargetOutcome
 from trader.recommendation.domain.publication.models import Strategy
-from trader.training.domain.evaluation.company_replay import CompanyReplayDay, CompanyReplayOutcome, CompanyReplaySelection
+from trader.training.domain.evaluation.company_replay import (
+    CompanyReplayDay, CompanyReplayOutcome, CompanyReplaySelection, ReplaySignal, ReplayStageMetrics,
+)
 from trader.training.domain.evaluation.research_registration import IsSevereLoss
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -27,6 +30,8 @@ class _Entry:
     anchor_qfq: Decimal | None
     tradable: bool | None
     atr20_qfq: Decimal | None
+    raw_close: Decimal | None
+    suspended: bool | None
 
 
 @dataclass(frozen=True)
@@ -37,6 +42,7 @@ class _Session:
     raw_reference: Decimal | None
     suspended: bool | None
     untradable: bool | None
+    sell_blocked: bool | None
 
 
 @dataclass(frozen=True)
@@ -44,6 +50,62 @@ class _Evidence:
     entry: _Entry
     sessions: tuple[_Session, ...]
     returns: tuple[float, ...] | None
+    hit: bool | None
+    down_five: bool | None
+
+
+def _conflict(left: Decimal | bool | None, right: Decimal | bool | None) -> bool:
+    return left is not None and right is not None and left != right
+
+
+def _invalid_low(low: Decimal | None, close: Decimal | None) -> bool:
+    return low is not None and close is not None and low > close
+
+
+def _check_overlap(previous: _Session, current: _Entry | _Session) -> None:
+    if (
+        _conflict(previous.raw_close, current.raw_close)
+        or _conflict(previous.qfq_close, current.qfq_close)
+        or _conflict(previous.suspended, current.suspended)
+        or _invalid_low(previous.qfq_low, current.qfq_close)
+        or isinstance(current, _Session) and (
+            _conflict(previous.raw_reference, current.raw_reference)
+            or _conflict(previous.qfq_low, current.qfq_low)
+            or _conflict(previous.sell_blocked, current.sell_blocked)
+            or _invalid_low(current.qfq_low, previous.qfq_close)
+        )
+    ):
+        raise ValueError("company replay overlapping settlement observations conflict")
+
+
+class CompanyReplayPriceLedger:
+    """Compare overlapping windows of one ordered file without filling unknown values."""
+
+    def __init__(self) -> None:
+        self._days: dict[date, dict[tuple[str, str], tuple[_Session, ...]]] = {}
+
+    def start_day(self, trade_date: date) -> None:
+        # The current entry can still overlap an earlier window's last exit.
+        for day in tuple(self._days):
+            if day < trade_date:
+                del self._days[day]
+
+    def check(
+        self, source: str, code: str, trade_date: date, entry: _Entry,
+        horizons: tuple[date, ...], sessions: tuple[_Session, ...],
+    ) -> None:
+        key = source, code
+        for previous in self._days.get(trade_date, {}).get(key, ()):
+            _check_overlap(previous, entry)
+        for day, session in zip(horizons, sessions, strict=True):
+            observations = self._days.setdefault(day, {})
+            prior = observations.get(key, ())
+            if session in prior:
+                continue
+            # A partial row cannot erase a known fact from another signal.
+            for previous in prior:
+                _check_overlap(previous, session)
+            observations[key] = (*prior, session)
 
 
 def RealCompanyReplayDay(
@@ -56,7 +118,8 @@ def RealCompanyReplayDay(
     selections: tuple[CompanyReplaySelection, ...],
     benchmark_codes: tuple[str, ...],
     *,
-    entry_quotes: tuple[tuple[str, float | None], ...],
+    ledger: CompanyReplayPriceLedger,
+    signals: tuple[ReplaySignal, ...],
 ) -> CompanyReplayDay:
     """Use all future sessions through maturity, including D+1 for D25 path risk.
 
@@ -73,7 +136,7 @@ def RealCompanyReplayDay(
     )
     intervals = OutcomeHorizons(target.strategy)
     settled_at = datetime.fromisoformat(Text(raw, "settled_at"))
-    Text(raw, "source_identity")
+    source = Text(raw, "source_identity")
     if (
         len(horizons) != intervals[-1] or tuple(sorted(set(horizons))) != horizons or horizons[0] <= trade_date
         or raw["trade_date"] != trade_date.isoformat() or raw["maturity_date"] != horizons[-1].isoformat()
@@ -91,28 +154,51 @@ def RealCompanyReplayDay(
         len(code) != 6 or not code.isascii() or not code.isdigit() for code in benchmark_codes
     ):
         raise ValueError("company replay benchmark population is invalid")
-    anchors = dict(entry_quotes)
-    if len(anchors) != len(entry_quotes) or any(
-        len(code) != 6 or not code.isascii() or not code.isdigit() for code in anchors
+    anchors = {signal.code: signal for signal in signals}
+    if len(anchors) != len(signals) or not universe.issubset(anchors) or any(
+        len(code) != 6 or not code.isascii() or not code.isdigit() or signal.source_time.utcoffset() is None
+        for code, signal in anchors.items()
     ):
         raise ValueError("company replay entry quotes are invalid")
+    ledger.start_day(trade_date)
     observations: dict[str, _Evidence] = {}
     for item in _rows(raw, "outcomes", len(universe)):
         RequireExactKeys(item, {"code", "entry", "sessions"}, "company_replay_path")
         code = Text(item, "code")
         if code != item["code"] or code not in universe or code in observations:
             raise ValueError("company replay settlement member is unexpected or duplicated")
-        entry = _entry(RequireMapping(item, "entry"), trade_date, anchors.get(code))
+        entry = _entry(RequireMapping(item, "entry"), trade_date, anchors[code])
         sessions = tuple(
             _session(row, day)
             for row, day in zip(_rows(item, "sessions", len(horizons)), horizons, strict=True)
         )
-        observations[code] = _Evidence(entry, sessions, _returns(entry, sessions, intervals))
+        ledger.check(source, code, trade_date, entry, horizons, sessions)
+        observations[code] = _evaluate(entry, sessions, target, intervals)
 
     benchmark = _benchmark(observations, benchmark_codes)
     return CompanyReplayDay(
         trade_date, selections,
         tuple(_outcome(code, observations[code], target, intervals, benchmark) for code in sorted(selected)),
+        _stages(trade_date, signals, observations),
+    )
+
+
+def _stages(
+    trade_date: date, signals: tuple[ReplaySignal, ...], observations: Mapping[str, _Evidence],
+) -> tuple[ReplayStageMetrics, ...]:
+    groups: defaultdict[tuple[str, str | None], list[_Evidence | None]] = defaultdict(list)
+    for signal in signals:
+        # A hard rejection outside both the benchmark and the four seat lists has no outcome evidence.
+        groups[signal.stage, signal.detail].append(observations.get(signal.code))
+    return tuple(
+        ReplayStageMetrics(
+            trade_date, stage, detail, len(rows),
+            sum(row is not None and row.hit is True for row in rows),
+            sum(row is None or row.hit is None for row in rows),
+            sum(row is not None and row.down_five is True for row in rows),
+            sum(row is None or row.down_five is None for row in rows),
+        )
+        for (stage, detail), rows in sorted(groups.items(), key=lambda pair: (pair[0][0], pair[0][1] or ""))
     )
 
 
@@ -146,7 +232,7 @@ def _untradable(suspended: bool | None, blocked: bool | None, raw_close: Decimal
     return False
 
 
-def _entry(row: Mapping[str, object], day: date, quote: float | None) -> _Entry:
+def _entry(row: Mapping[str, object], day: date, signal: ReplaySignal) -> _Entry:
     RequireExactKeys(
         row, {"trade_date", "raw_close", "qfq_close", "suspended", "buy_blocked", "atr20_qfq"}, "company_replay_entry",
     )
@@ -154,14 +240,17 @@ def _entry(row: Mapping[str, object], day: date, quote: float | None) -> _Entry:
         raise ValueError("company replay entry date mismatch")
     raw_close = _price(row["raw_close"])
     qfq_close = _price(row["qfq_close"])
-    blocked = _untradable(_flag(row, "suspended"), _flag(row, "buy_blocked"), raw_close)
+    suspended = _flag(row, "suspended")
+    blocked = _untradable(suspended, _flag(row, "buy_blocked"), raw_close)
     # Only the blinded quote can establish the entry. The close pair supplies
     # the adjustment factor, and the target label still uses the signal close.
-    raw_anchor = _price(quote)
+    raw_anchor = _price(signal.price)
+    if signal.source_time >= datetime.combine(day, time(15), _SHANGHAI) and _conflict(raw_anchor, raw_close):
+        raise ValueError("company replay closing quote differs from the signal raw close")
     anchor = None
     if raw_anchor is not None and raw_close is not None and qfq_close is not None:
         anchor = raw_anchor * qfq_close / raw_close
-    return _Entry(qfq_close, anchor, None if blocked is None else not blocked, _price(row["atr20_qfq"]))
+    return _Entry(qfq_close, anchor, None if blocked is None else not blocked, _price(row["atr20_qfq"]), raw_close, suspended)
 
 
 def _session(row: Mapping[str, object], day: date) -> _Session:
@@ -172,12 +261,13 @@ def _session(row: Mapping[str, object], day: date) -> _Session:
     if row["trade_date"] != day.isoformat():
         raise ValueError("company replay settlement session date mismatch")
     raw_close, qfq_close, qfq_low = _price(row["raw_close"]), _price(row["qfq_close"]), _price(row["qfq_low"])
-    if qfq_low is not None and qfq_close is not None and qfq_low > qfq_close:
+    if _invalid_low(qfq_low, qfq_close):
         raise ValueError("company replay low exceeds the comparable close")
     suspended = _flag(row, "suspended")
+    sell_blocked = _flag(row, "sell_blocked")
     return _Session(
         qfq_close, qfq_low, raw_close, _price(row["raw_reference"]), suspended,
-        _untradable(suspended, _flag(row, "sell_blocked"), raw_close),
+        _untradable(suspended, sell_blocked, raw_close), sell_blocked,
     )
 
 
@@ -220,15 +310,29 @@ def _benchmark(
     return tuple(math.fsum(value / len(members) for value in period) for period in zip(*members, strict=True))
 
 
-def _hit(record: _Evidence, target: PredictionTarget, intervals: tuple[int, ...]) -> bool | None:
-    first = record.sessions[0]
-    if target.strategy is Strategy.TOMORROW and first.suspended is None:
-        return None
+def _evaluate(
+    entry: _Entry, sessions: tuple[_Session, ...], target: PredictionTarget, intervals: tuple[int, ...],
+) -> _Evidence:
+    returns = _returns(entry, sessions, intervals)
+    first = sessions[0]
+    exits = tuple(sessions[offset - 1] for offset in intervals)
+    if (
+        entry.suspended is not False or entry.raw_close is None
+        or any(item.suspended is None for item in exits)
+        or target.strategy is Strategy.D25 and any(item.raw_close is None for item in exits)
+    ):
+        return _Evidence(entry, sessions, returns, None, None)
+    closes = tuple(item.qfq_close for item in exits)
     outcome = EvaluatePredictionTarget(
-        target, record.entry.qfq_close, tuple(record.sessions[offset - 1].qfq_close for offset in intervals),
+        target, entry.qfq_close, closes,
         confirmed_suspended=first.suspended is True, next_raw_reference=first.raw_reference, next_raw_close=first.raw_close,
     )
-    return None if outcome is TargetOutcome.PENDING else outcome is TargetOutcome.HIT
+    change = ComparableCloseReturn(entry.qfq_close, closes, sessions=len(intervals))
+    if outcome is TargetOutcome.PENDING and change is not None:
+        # A complete comparable path with a conflicting Tomorrow raw-price verdict cannot price the benchmark.
+        return _Evidence(entry, sessions, None, None, None)
+    hit = None if outcome is TargetOutcome.PENDING else outcome is TargetOutcome.HIT
+    return _Evidence(entry, sessions, returns, hit, None if change is None else change * 100 <= -5)
 
 
 def _severe_loss(record: _Evidence, strategy: Strategy) -> bool | None:
@@ -254,10 +358,10 @@ def _outcome(
     if benchmark is not None and record.returns is not None:
         excess = tuple(value - average for value, average in zip(record.returns, benchmark, strict=True))
     return CompanyReplayOutcome(
-        code=code, hit=_hit(record, target, intervals), entry_tradable=record.entry.tradable,
+        code=code, hit=record.hit, entry_tradable=record.entry.tradable,
         exit_untradable=None if None in exits else any(exits),
         severe_loss=_severe_loss(record, target.strategy), pre_cost_excess_returns=excess,
     )
 
 
-__all__ = ["RealCompanyReplayDay"]
+__all__ = ["CompanyReplayPriceLedger", "RealCompanyReplayDay"]

@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from itertools import pairwise
 from typing import Literal
 
@@ -88,11 +88,35 @@ class CompanyReplayOutcome:
         return None if values is None else math.fsum(values) / len(values)
 
 
+@dataclass(frozen=True, slots=True)
+class ReplaySignal:
+    """One original decision, retained across the blind/settlement boundary."""
+
+    code: str
+    price: float | None
+    source_time: datetime
+    stage: str
+    detail: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ReplayStageMetrics:
+    trade_date: date
+    stage: str
+    detail: str | None
+    count: int
+    hits: int
+    unknown_targets: int
+    losses_at_least_five_percent: int
+    unknown_close_returns: int
+
+
 @dataclass(frozen=True)
 class CompanyReplayDay:
     trade_date: date
     selections: tuple[CompanyReplaySelection, ...]
     outcomes: tuple[CompanyReplayOutcome, ...]
+    baseline_stages: tuple[ReplayStageMetrics, ...] = ()
 
     def __post_init__(self) -> None:
         if tuple(item.arm for item in self.selections) != COMPANY_REPLAY_ARMS:
@@ -157,6 +181,7 @@ class CompanyReplayMetrics:
     seats: tuple[CompanyReplaySeatMetrics, ...]
     effects: tuple[CompanyReplayEffect, ...]
     risk_effects: tuple[CompanyReplayRiskEffect, ...]
+    baseline_stages: tuple[ReplayStageMetrics, ...]
 
 
 @dataclass(frozen=True)
@@ -192,6 +217,7 @@ def EvaluateCompanyReplay(days: tuple[CompanyReplayDay, ...]) -> CompanyReplayMe
             _risk_effect("risk_minus_baseline", days, outcomes_by_day, previous=0, candidate=1),
             _risk_effect("combined_minus_financial", days, outcomes_by_day, previous=2, candidate=3),
         ),
+        tuple(stage for day in days for stage in day.baseline_stages),
     )
 
 
@@ -373,4 +399,6 @@ __all__ = [
     "CompanyReplaySeatMetrics",
     "CompanyReplaySelection",
     "EvaluateCompanyReplay",
+    "ReplaySignal",
+    "ReplayStageMetrics",
 ]
