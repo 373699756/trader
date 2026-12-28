@@ -13,6 +13,7 @@ import pytest
 
 from tests.helpers.shared.configuration import SQLitePolicyFixture
 from tests.helpers.shared.reference_fixtures import PreparedFixture
+from trader.download.domain.current_industry import IndustryRefreshSchedule
 from trader.download.infra.cninfo_industry import CninfoIndustryClient, CninfoIndustryError
 from trader.download.infra.current_industry_publication import CurrentIndustryCache, CurrentIndustryPublication
 from trader.download.infra.industry_query_index import SQLiteIndustryQueryIndex
@@ -22,6 +23,7 @@ from trader.infra.sqlite_connection import SQLiteConnection, SQLiteSession, SQLi
 from trader.recommendation.domain.market.models import ModelIndustryReference
 
 _AT = datetime(2026, 11, 6, 12, tzinfo=ZoneInfo("Asia/Shanghai"))
+_DECEMBER = datetime(2026, 12, 1, tzinfo=_AT.tzinfo)
 _START = date(2024, 1, 1)
 _STANDARD = "中国上市公司协会上市公司行业分类标准"
 
@@ -104,24 +106,44 @@ def test_current_industry_follows_taxonomy_parent_and_retains_original_evidence(
     assert document is not None and hashlib.sha256(document.content).hexdigest() == row.payload_hash
 
 
-def test_seven_day_reuse_preserves_source_age_and_refreshes_when_due(fixture):
+def test_monthly_reuse_preserves_source_age_and_refreshes_once_when_due(fixture):
     source, now, calls, _outcomes = fixture
     first = _fetch(source)
-    now[0] += timedelta(days=6)
+    now[0] = _DECEMBER - timedelta(microseconds=1)
     assert _fetch(source, now[0]) == first
     assert len(calls) == 2
-    now[0] += timedelta(days=1)
+    now[0] = _DECEMBER
     refreshed = _fetch(source, now[0])
     assert len(calls) == 4
     assert refreshed[0].received_at == now[0]
     assert refreshed[0].data_version != first[0].data_version
+    now[0] += timedelta(days=30)
+    assert _fetch(source, now[0]) == refreshed and len(calls) == 4
+    now[0] = datetime(2027, 1, 4, 9, tzinfo=_AT.tzinfo)
+    assert _fetch(source, now[0]) != refreshed and len(calls) == 6
+    assert _fetch(source, now[0])[0].received_at == now[0] and len(calls) == 6
+
+
+def test_schedule_change_reuses_this_periods_originals_and_refreshes_on_configured_day(fixture):
+    source, now, calls, _outcomes = fixture
+    _fetch(source)
+    source = replace(source, schedule=IndustryRefreshSchedule(15))
+    now[0] += timedelta(days=1)
+    _fetch(source, now[0])
+    assert len(calls) == 2
+    cache = CurrentIndustryCache(source.path, sqlite_policy=source.sqlite_policy)
+    assert cache.read_fresh_snapshot(now[0]).refresh_after == _AT.replace(day=15, hour=0)
+    now[0] = _AT.replace(day=15, hour=0)
+    _fetch(source, now[0])
+    assert len(calls) == 4
+    assert cache.read_fresh_snapshot(now[0]).refresh_after == _DECEMBER.replace(day=15)
 
 
 @pytest.mark.parametrize("refresh_failed", (False, True))
 def test_expiry_while_verifying_receipts_prevents_reuse_even_after_refresh_failure(fixture, monkeypatch, refresh_failed):
     source, now, calls, outcomes = fixture
     old = _fetch(source)
-    deadline = _AT + timedelta(days=7)
+    deadline = _DECEMBER
     now[0] = deadline - timedelta(seconds=1)
     reads = SQLiteIndustryQueryIndex.iter_source_documents
     messages = []
@@ -154,7 +176,7 @@ def test_expiry_while_verifying_receipts_prevents_reuse_even_after_refresh_failu
 def test_expiry_during_publication_keeps_originals_and_never_reports_success(fixture, monkeypatch, expire_at):
     source, now, calls, _outcomes = fixture
     _fetch(source)
-    deadline = _AT + timedelta(days=7)
+    deadline = _DECEMBER
     now[0] = deadline - timedelta(seconds=2)
     previous = _fetch(source, now[0], codes=("600001", "600002"))
     now[0] += timedelta(seconds=1)
@@ -195,7 +217,9 @@ def test_expiry_during_publication_keeps_originals_and_never_reports_success(fix
         cache.read_fresh_snapshot(now[0])
     calls.clear()
     assert len(_fetch(source, now[0], codes=codes)) == len(codes)
-    assert [(endpoint, code) for endpoint, code, _query in calls] == [("p_public0002", ""), ("p_stock2110", "600001")]
+    assert [(endpoint, code) for endpoint, code, _query in calls] == [
+        ("p_public0002", ""), *(("p_stock2110", code) for code in codes),
+    ]
 
 
 def test_same_day_population_addition_only_fetches_new_security(fixture):
@@ -210,7 +234,7 @@ def test_same_day_population_addition_only_fetches_new_security(fixture):
 def test_refresh_never_narrows_previously_cached_window(fixture):
     source, now, calls, _outcomes = fixture
     _fetch(source)
-    now[0] += timedelta(days=7)
+    now[0] = _DECEMBER
     _fetch(source, now[0], start=date(2024, 6, 1))
     assert calls[-1][2]["sdate"] == [_START.isoformat()]
 
@@ -242,7 +266,7 @@ def test_empty_response_is_cached_but_never_published_as_a_classification(fixtur
 def test_failed_refresh_keeps_previous_publication_and_finished_code_documents(fixture):
     source, now, calls, outcomes = fixture
     before = _fetch(source)
-    now[0] += timedelta(days=7)
+    now[0] = _DECEMBER
     outcomes["600002"] = HttpTimeout("fixture")
     with pytest.raises(HttpTimeout):
         _fetch(source, now[0], codes=("600001", "600002"))
@@ -265,7 +289,8 @@ def test_new_stock_refresh_failure_reuses_only_still_eligible_industries_with_or
     assert result == (old[1],)
     assert cache.read_fresh_snapshot(now[0]) == before
     assert cache.valid_rows(
-        now[0], frozenset(("600002", "600003")), required_start=_START,
+        now[0], _universe("600002", "600003"), (_START, now[0].date()),
+        schedule=source.schedule,
         cancel_requested=lambda: False, clock=source.clock,
     ) == result
     calls.clear()

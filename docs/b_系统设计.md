@@ -344,6 +344,7 @@ history另外通过`ChooseHistoryWriteTuning`选择业务writer的flush阈值：
 | `history_quotes.json` | 历史月份行情的更新间隔、有效期、请求期限及查看人数 | 历史冻结行情后台任务 | 第8.1节 |
 | `cache.json` | 数据集、容量、有效期、分组和总内存 | 荐股内存 | c 第13章 |
 | `download.json` | 历史与公司同步的范围、请求、断点、PDF/OCR，以及独立短窗参数 | 下载与短窗诊断 | d 第9章 |
+| `industry.json` | 当前行业的月度刷新日 | 巨潮分类目录与逐股行业变更 | d 第2.5节 |
 | `training.json` | 四档窗口、线程、内存、模型与早停 | 训练 | e 第6章 |
 | `features.json` | 特征定义和参数 | 特征合同 | c 第6章、e 第3章各说明消费用途，定义只保留一处 |
 | `filter.json` | 资格、黑名单、硬过滤 | 荐股第2、4层 | c 第3、5章 |

@@ -1,10 +1,11 @@
-"""Read bounded history maintenance settings from one dedicated file."""
+"""Read download and current industry settings from their dedicated files."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 from trader.download.domain.company_evidence import CompanyDocumentLimits, CompanySyncConfiguration
+from trader.download.domain.current_industry import IndustryRefreshSchedule
 from trader.download.domain.download_failure import DownloadFailureConfiguration
 from trader.download.domain.history_sync import HistorySyncConfiguration, HistoryWriteBatchPolicy
 from trader.download.domain.qfq_window import QfqWindowConfiguration
@@ -20,6 +21,12 @@ from trader.infra.settings.parser import (
     RequireMapping,
     Text,
 )
+
+
+def LoadIndustryRefreshSchedule(project_root: Path) -> IndustryRefreshSchedule:
+    document = ReadJsonObject(project_root / "config" / "industry.json")
+    RequireExactKeys(document, {"monthly_refresh_day"}, "industry")
+    return IndustryRefreshSchedule(Integer(document, "monthly_refresh_day", minimum=1, maximum=28))
 
 
 def LoadHistorySyncConfiguration(project_root: Path, paths: DataPaths) -> HistorySyncConfiguration:
@@ -224,4 +231,10 @@ def _price_review_configuration(document: dict[str, object]) -> PriceReviewConfi
     )
 
 
-__all__ = ["LoadCompanySyncConfiguration", "LoadDownloadFailureConfiguration", "LoadHistorySyncConfiguration", "LoadQfqWindowConfiguration"]
+__all__ = [
+    "LoadCompanySyncConfiguration",
+    "LoadDownloadFailureConfiguration",
+    "LoadHistorySyncConfiguration",
+    "LoadIndustryRefreshSchedule",
+    "LoadQfqWindowConfiguration",
+]

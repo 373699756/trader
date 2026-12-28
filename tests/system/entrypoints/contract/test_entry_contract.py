@@ -82,7 +82,7 @@ def test_default_runtime_config_uses_the_canonical_namespace() -> None:
     assert config["runtime_dir"] == ".runtime/trader"
 
 
-@pytest.mark.parametrize("missing", [None, "runtime.json", "training.json", "download.json", "research.json"])
+@pytest.mark.parametrize("missing", [None, "runtime.json", "training.json", "download.json", "industry.json", "research.json"])
 def test_validate_config_reports_each_configuration_boundary(tmp_path, capsys, missing):
     path = _runtime_config(tmp_path)
     if missing is not None:

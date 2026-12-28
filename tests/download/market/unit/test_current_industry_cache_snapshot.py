@@ -18,6 +18,7 @@ from trader.infra.http_transport import RequestsHttpTransport
 from trader.infra.sqlite_connection import SQLiteSession, SQLiteTransaction
 
 _AT = datetime(2026, 11, 6, 12, tzinfo=ZoneInfo("Asia/Shanghai"))
+_DECEMBER = datetime(2026, 12, 1, tzinfo=_AT.tzinfo)
 _STANDARD = "中国上市公司协会上市公司行业分类标准"
 
 
@@ -70,9 +71,9 @@ def test_snapshot_uses_publication_time_native_name_and_verified_gap_without_net
     source, _universe, _now, calls = publication
     before = source.path.read_bytes()
     calls.clear()
-    snapshot = _cache(source).read_fresh_snapshot(_AT + timedelta(days=6))
+    snapshot = _cache(source).read_fresh_snapshot(_DECEMBER - timedelta(microseconds=1))
     assert snapshot.observed_at == _AT
-    assert snapshot.refresh_after == _AT + timedelta(days=7)
+    assert snapshot.refresh_after == _DECEMBER
     assert snapshot.publication_hash == _index(source).latest(_AT.date()).digest
     assert snapshot.members[0].reference.industry_id == "capco:J66货币金融服务"
     assert snapshot.members[0].name == "货币金融服务"
@@ -91,14 +92,14 @@ def test_snapshot_refuses_absent_or_expired_publication_without_network(publicat
     assert not missing.path.exists()
     calls.clear()
     with pytest.raises(ValueError, match="current_industry_publication_expired"):
-        _cache(source).read_fresh_snapshot(_AT + timedelta(days=7))
+        _cache(source).read_fresh_snapshot(_DECEMBER)
     assert calls == []
 
 
 def test_refresh_changes_evidence_but_not_semantic_grouping_identity(publication):
     source, universe, now, _calls = publication
     before = _cache(source).read_fresh_snapshot(_AT).project(("600001",))
-    now[0] += timedelta(days=7)
+    now[0] = _DECEMBER
     source.fetch(now[0], universe, (date(2024, 1, 1), now[0].date()))
     after = _cache(source).read_fresh_snapshot(now[0]).project(("600001",))
     assert after.content_hash == before.content_hash

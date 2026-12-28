@@ -28,7 +28,7 @@ def _snapshot():
         members=(_member(), _member("600002")),
         gaps=(CurrentIndustryGap("600003", "current_standard_absent"),),
         observed_at=_AT,
-        refresh_after=_AT + timedelta(days=7),
+        refresh_after=_AT.replace(month=12, day=1, hour=0),
         source="cninfo_industry",
         classification=_STANDARD,
         publication_hash="a" * 64,
@@ -57,8 +57,8 @@ def test_grouping_identity_ignores_receipt_time_changed_on_and_publication_diges
     original = _snapshot()
     refreshed = replace(
         original,
-        observed_at=_AT + timedelta(days=7),
-        refresh_after=_AT + timedelta(days=14),
+        observed_at=original.refresh_after,
+        refresh_after=original.refresh_after.replace(year=2027, month=1),
         publication_hash="b" * 64,
         members=tuple(replace(member, reference=replace(
             member.reference, effective_date=date(2026, 11, 1), data_version="industry-query:" + "b" * 64,
@@ -82,7 +82,7 @@ def test_grouping_identity_ignores_receipt_time_changed_on_and_publication_diges
     {"observed_at": _AT.replace(tzinfo=None)},
     {"observed_at": _AT.astimezone(timezone.utc)},
     {"refresh_after": _AT},
-    {"refresh_after": _AT + timedelta(days=8)},
+    {"refresh_after": _AT + timedelta(days=32)},
     {"publication_hash": "not-a-digest"},
     {"classification": "旧标准"},
     {"source": "different_source"},

@@ -13,6 +13,25 @@ _CLASSIFICATION = "中国上市公司协会上市公司行业分类标准"
 
 
 @dataclass(frozen=True)
+class IndustryRefreshSchedule:
+    monthly_refresh_day: int = 1
+
+    def __post_init__(self) -> None:
+        if type(self.monthly_refresh_day) is not int or not 1 <= self.monthly_refresh_day <= 28:
+            raise ValueError("current_industry_refresh_day_invalid")
+
+    def next_refresh(self, received_at: datetime) -> datetime:
+        if received_at.utcoffset() != timedelta(hours=8):
+            raise ValueError("current_industry_time_invalid")
+        boundary = received_at.replace(day=self.monthly_refresh_day, hour=0, minute=0, second=0, microsecond=0)
+        if received_at < boundary:
+            return boundary
+        if boundary.month == 12:
+            return boundary.replace(year=boundary.year + 1, month=1)
+        return boundary.replace(month=boundary.month + 1)
+
+
+@dataclass(frozen=True)
 class CurrentIndustryReference:
     industry_id: str
     classification: str
@@ -79,7 +98,7 @@ class CurrentIndustrySnapshot:
             or any(not isinstance(item, CurrentIndustryGap) for item in self.gaps)
             or self.observed_at.utcoffset() != timedelta(hours=8)
             or self.refresh_after.utcoffset() != timedelta(hours=8)
-            or not self.observed_at < self.refresh_after <= self.observed_at + timedelta(days=7)
+            or not self.observed_at < self.refresh_after <= self.observed_at + timedelta(days=31)
             or not self.source.strip() or self.classification != _CLASSIFICATION
             or re.fullmatch(r"[0-9a-f]{64}", self.publication_hash) is None
             or any(item.reference.classification != self.classification or item.reference.source != self.source for item in self.members)
@@ -134,4 +153,5 @@ __all__ = [
     "CurrentIndustryMember",
     "CurrentIndustryReference",
     "CurrentIndustrySnapshot",
+    "IndustryRefreshSchedule",
 ]

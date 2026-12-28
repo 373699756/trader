@@ -29,14 +29,14 @@ from trader.download.application.read_published_history import ReadPublishedHist
 from trader.download.application.sync_data import SyncData, SyncResult, SyncTarget
 from trader.download.domain.company_sync import CompanySyncRoundResult, CompanySyncRoundScope
 from trader.download.domain import company_evidence, company_events
-from trader.download.domain.current_industry import CurrentIndustrySnapshot
+from trader.download.domain.current_industry import CurrentIndustrySnapshot, IndustryRefreshSchedule
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
 from trader.download.domain.history_sync import HistorySyncConfiguration, HistorySyncProgressPort, HistoryTwoStageSupplierPort
 from trader.download.domain.prepared_reference import PreparedReference
 from trader.download.entrypoints import company_evidence_progress
 from trader.download.entrypoints.history_sync_progress import StderrHistorySyncProgress
 from trader.download.entrypoints.reference_preparation_progress import ReferencePreparationProgress
-from trader.download.infra import company_facts_reader
+from trader.download.infra import company_facts_reader, download_settings
 from trader.download.infra.akshare_calendar import FetchAkshareCalendar
 from trader.download.infra.cninfo_industry import CninfoIndustryClient
 from trader.download.infra.cninfo_headers import CninfoIndustryHeaders
@@ -236,6 +236,7 @@ def ExecuteSync(
             paths.reference, clock.now(), progress,
             cancel_requested=cancel_requested,
             refresh_industry=target != "company",
+            industry_refresh=download_settings.LoadIndustryRefreshSchedule(settings.project_root),
             shutdown_timeout_seconds=settings.pipeline.shutdown_timeout_seconds, sqlite_policy=sqlite_policy, disk_medium=settings.disk_medium,
         ))),
         history=AdaptSyncDatabaseFailures(sync_history),
@@ -249,13 +250,12 @@ def ExecuteSync(
 
 
 def ValidateSyncConfiguration(settings: RuntimeSettings, target: SyncTarget) -> None:
-    from trader.download.infra.download_settings import LoadCompanySyncConfiguration
-
+    download_settings.LoadIndustryRefreshSchedule(settings.project_root)
     if target in ("all", "history"):
         LoadHistorySyncConfiguration(settings.project_root, settings.data_paths)
         LoadBlacklistCodes(settings.strategy_config_path)
     if target in ("all", "company"):
-        LoadCompanySyncConfiguration(settings.project_root)
+        download_settings.LoadCompanySyncConfiguration(settings.project_root)
         LoadCompanyScoringPolicy(settings.strategy_config_path)
 
 
@@ -266,7 +266,6 @@ def CreateCompanyEligibilityReader(path: Path, event_policy: company_events.Comp
     )
 
 
-
 def _prepare_reference(
     reference_root: Path,
     observed_at: datetime,
@@ -275,6 +274,7 @@ def _prepare_reference(
     cancel_requested: Callable[[], bool],
     shutdown_timeout_seconds: float, sqlite_policy: SQLiteIoPolicy, disk_medium: DiskMedium | None = None,
     refresh_industry: bool = True,
+    industry_refresh: IndustryRefreshSchedule = IndustryRefreshSchedule(),
 ) -> PreparedReference:
     if cancel_requested():
         raise RuntimeError("reference_preparation_cancelled")
@@ -310,15 +310,13 @@ def _prepare_reference(
                 ),
                 sqlite_policy=sqlite_policy, cancel_requested=cancel_requested, clock=industry_clock, report=report,
                 source_batch_rows=64 if DiskProbe(disk_medium).inspect(reference_root).kind == "hdd" else 1,
+                schedule=industry_refresh,
             ).fetch
         else:
-            cached_industry = CurrentIndustryCache(industry_path, sqlite_policy=sqlite_policy)
-            def industries(cut: datetime, eligible: tuple[ListedSecurity, ...],
-                           calendar: tuple[date, ...]) -> tuple[IndustryVersionPort, ...]:
-                return cached_industry.valid_rows(
-                    cut, frozenset(security.code for security in eligible), required_start=calendar[0],
-                    cancel_requested=cancel_requested, clock=industry_clock,
-                )
+            industries = partial(
+                CurrentIndustryCache(industry_path, sqlite_policy=sqlite_policy).valid_rows,
+                schedule=industry_refresh, cancel_requested=cancel_requested, clock=industry_clock,
+            )
         dependencies = ReferencePreparationDependencies(
             source.fetch,
             partial(publication.calendar, observed_at.date(), fetch=calendar,
@@ -398,6 +396,7 @@ def ValidateConfiguration(runtime: RuntimeSettings, profile: ScoringProfileId | 
 
     root = runtime.project_root
     config_dir = runtime.config_path.parent
+    download_settings.LoadIndustryRefreshSchedule(root)
     v5 = LoadD25TrainingSettings(root, "v5")
     if not isinstance(v5.fitting, TcnFittingParameters):
         raise ValueError("V5 training requires TCN parameters")
@@ -461,6 +460,7 @@ def ExecuteHistoryDownload(
     shutdown_timeout_seconds: float,
     blacklist_codes: frozenset[str] = frozenset(),
     reference: PreparedReference | None = None,
+    industry_refresh: IndustryRefreshSchedule = IndustryRefreshSchedule(),
     progress: HistorySyncProgressPort | None = None,
     clock: Callable[[], datetime] | None = None,
     cancel_requested: Callable[[], bool] = lambda: False,
@@ -475,6 +475,7 @@ def ExecuteHistoryDownload(
             configuration.reference_root,
             ShanghaiClock(clock or _utc_now).now(),
             None,
+            industry_refresh=industry_refresh,
             cancel_requested=cancel_requested,
             shutdown_timeout_seconds=shutdown_timeout_seconds, sqlite_policy=sqlite_policy, disk_medium=disk_medium,
         )
@@ -1373,11 +1374,10 @@ def ExecuteCompanySync(
     from trader.download.infra.company_sync_runtime import (
         CompanySyncObservers, CompanySyncPolicies, CompanySyncRuntime, CompanySyncSources, CompanySyncDatabases,
     )
-    from trader.download.infra.download_settings import LoadCompanySyncConfiguration
 
     if scope.families != COMPANY_SYNC_FAMILIES:
         raise ValueError("company_sync_full_scope_required")
-    configuration = LoadCompanySyncConfiguration(settings.project_root)
+    configuration = download_settings.LoadCompanySyncConfiguration(settings.project_root)
     company_policy = LoadCompanyScoringPolicy(settings.strategy_config_path)
     event_policy = company_policy.events
     sqlite_policy, paths = BuildSQLitePolicy(settings), settings.data_paths

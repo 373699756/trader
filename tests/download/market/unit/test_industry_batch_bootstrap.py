@@ -1,5 +1,6 @@
 """Reference composition selects the user-authorized HDD original-response batch."""
 
+import json
 from datetime import date, datetime
 from dataclasses import replace
 from pathlib import Path
@@ -13,6 +14,7 @@ from trader import bootstrap
 from trader.download.entrypoints.reference_preparation_progress import ReferencePreparationProgress
 from trader.download.domain.security_master import ListedSecurity
 from trader.download.infra.current_industry_publication import CurrentIndustryPublication
+from trader.download.infra.download_settings import LoadIndustryRefreshSchedule
 from trader.download.application.sync_data import SyncTarget
 from trader.infra.disk_types import DiskKind, DiskMedium, DiskProfile
 from trader.infra.http_contracts import HttpRequest, HttpResponse
@@ -20,6 +22,20 @@ from trader.infra.http_transport import RequestsHttpTransport
 from trader.infra.market_data.observations import SourceObservation
 from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.settings.data_paths import DataPaths
+from trader.infra.settings.parser import ConfigurationError
+
+
+@pytest.mark.parametrize("day", (1, 15, 28, 0, 29, True, "1"))
+def test_industry_schedule_uses_its_own_config(tmp_path: Path, day: object) -> None:
+    document = {"monthly_refresh_day": day}
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/industry.json").write_text(json.dumps(document), encoding="utf-8")
+    if type(day) is int and 1 <= day <= 28:
+        schedule = LoadIndustryRefreshSchedule(tmp_path)
+        assert schedule.monthly_refresh_day == day
+    else:
+        with pytest.raises(ConfigurationError):
+            LoadIndustryRefreshSchedule(tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -80,10 +96,12 @@ def test_normal_sync_passes_the_configured_medium_to_shared_reference_preparatio
         pass
 
     root = Path(__file__).resolve().parents[4]
+    assert LoadIndustryRefreshSchedule(root).monthly_refresh_day == 1
     runtime = replace(LoadRuntimeSettings(root / "config/runtime.json"), disk_medium="hdd", data_paths=DataPaths(tmp_path))
 
     def prepare(*_args: object, disk_medium: DiskMedium | None = None, **_kwargs: object) -> None:
         assert disk_medium == "hdd"
+        assert _kwargs["industry_refresh"] == LoadIndustryRefreshSchedule(root)
         raise ReferenceReached
 
     monkeypatch.setattr(bootstrap, "LoadRuntimeSettings", lambda _path: runtime)
