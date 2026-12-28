@@ -45,8 +45,10 @@ def RecordHistoryInferredSuspensions(
     inferred_dates: tuple[date, ...],
     sequence: int,
     cutoff: date,
+    *,
+    reviewed_dates: tuple[date, ...] = (),
 ) -> None:
-    """Track qualified output only; repeated observations retain their review age."""
+    """Keep review age unless both sides of the inferred date were freshly checked."""
     inferred = frozenset(inferred_dates)
     observed = frozenset(dates)
     previous = tuple(
@@ -62,6 +64,10 @@ def RecordHistoryInferredSuspensions(
         "INSERT INTO download_inferred_suspension VALUES(?,?,?,?) "
         "ON CONFLICT(code,trade_date) DO UPDATE SET observation_sequence=excluded.observation_sequence",
         ((code, EncodeDate(day), sequence, EncodeDate(cutoff)) for day in inferred_dates),
+    )
+    connection.run_many(
+        "UPDATE download_inferred_suspension SET checked_cutoff=? WHERE code=? AND trade_date=?",
+        ((EncodeDate(cutoff), code, EncodeDate(day)) for day in reviewed_dates if day in inferred),
     )
 
 
@@ -166,17 +172,15 @@ class HistoryInferredReviewIndex:
             _watch_budget(connection, budget),
             SQLiteTransaction(connection, immediate=True),
         ):
+            inferred = tuple(cell.trade_date for cell in cells if cell.status == "tencent_inferred_suspended")
             RecordHistoryInferredSuspensions(
                 connection,
                 code,
                 tuple(cell.trade_date for cell in cells),
-                tuple(cell.trade_date for cell in cells if cell.status == "tencent_inferred_suspended"),
+                inferred,
                 sequence,
                 cutoff,
-            )
-            connection.run_many(
-                "UPDATE download_inferred_suspension SET checked_cutoff=? WHERE code=? AND trade_date=?",
-                ((EncodeDate(cutoff), code, EncodeDate(cell.trade_date)) for cell in cells if cell.status == "tencent_inferred_suspended"),
+                reviewed_dates=inferred,
             )
 
 

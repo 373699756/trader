@@ -90,6 +90,25 @@ def test_replacement_rejects_missing_dates_and_unresolved_cells():
         QualifyReplacementWindow((date(2026, 10, 22), partial.trade_date), previous, incoming)
 
 
+def test_repeated_inference_requires_same_tencent_source_and_no_observed_prices():
+    partial, complete = _partial_and_complete(1628280000.0)
+    trade = ProjectHistoryCell(complete)
+    inferred = replace(trade, status="tencent_inferred_suspended", unadjusted=None, qfq=None)
+    valued = replace(
+        trade, status="supplier_marked_suspended",
+        unadjusted=replace(trade.unadjusted, trading_status="suspended"),
+        qfq=replace(trade.qfq, trading_status="suspended"),
+    )
+    incoming = PublishedHistoryWindow(trade.code, (inferred,))
+    for prior, same_source in (
+        ((), True), ((inferred,), False), ((trade,), True), ((valued,), True), ((ProjectHistoryCell(partial),), True),
+    ):
+        with pytest.raises(RuntimeError, match="price_replacement_window_incomplete"):
+            QualifyReplacementWindow(
+                (trade.trade_date,), PublishedHistoryWindow(trade.code, prior), incoming, same_tencent=same_source,
+            )
+
+
 def test_replacement_checks_raw_even_when_previous_qfq_is_missing():
     partial, complete = _partial_and_complete(1628280000.0)
     previous = PublishedHistoryWindow(partial.code, (ProjectHistoryCell(partial),))

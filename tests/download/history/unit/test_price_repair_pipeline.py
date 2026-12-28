@@ -253,6 +253,57 @@ def test_failed_history_gap_is_retried_in_a_new_run_and_old_snapshot_is_immutabl
     assert supplier.events == []
 
 
+@pytest.mark.parametrize("reason", ("supplier_login_failed_blacklisted", "supplier_query_failed_blacklisted"))
+def test_history_stops_on_blacklist_and_resumes_both_failed_and_unrequested_gaps(tmp_path, reason):
+    from tests.helpers.download.history.infra.history_sync import ProgressRecorder
+    from trader.download.entrypoints.history_sync_progress import StderrHistorySyncProgress
+    from trader.download.entrypoints.sync_progress import SyncProgress
+
+    class BlockedHistory(RepairHistory):
+        blocked = True
+
+        def fetch_tencent_window(self, security, dates):
+            self.events.append("tencent")
+            cells = tuple(ProjectHistoryCell(cell) for cell in BuildCodeDownload(security.code, dates).batch.cells)
+            partial = PublishedHistoryWindow(security.code, (replace(cells[0], status="qfq_missing", qfq=None), *cells[1:]))
+            raise HistorySupplierPendingError(partial, "tencent_qfq_invalid_price", dates[:1])
+
+        def fetch_baostock_window(self, security, dates):
+            if self.blocked:
+                self.events.append(security.code)
+                raise RuntimeError(reason)
+            return super().fetch_baostock_window(security, dates)
+
+    days = (date(2026, 1, 2), date(2026, 1, 5))
+    supplier = BlockedHistory(days)
+    config = _config(tmp_path, days)
+    progress = ProgressRecorder()
+    result = RunHistoryFixture(config, supplier, clock=lambda: _now(days[-1]), progress=progress)
+    assert result.published and result.needs_retry and result.unresolved_price_cells == 2
+    assert result.reason == reason
+    assert supplier.events == ["tencent", "tencent", "600001"]
+    with SQLiteSession(config.history_root / "catalog.sqlite3") as connection:
+        assert [tuple(row) for row in connection.run("SELECT code,state,reason FROM price_repair_attempt")] == [
+            ("600001", "failed", reason),
+        ]
+    report = next(item for item in progress.values if item.repair_summary is not None)
+    assert report.failure_reason == reason and report.current_item == "600001"
+    assert (report.completed_units, report.total_units) == (1, 2)
+    assert (report.repair_summary.attempted, report.repair_summary.repaired, report.repair_summary.skipped) == (1, 0, 0)
+    messages = []
+    terminal = StderrHistorySyncProgress(report=SyncProgress(messages.append, lambda: 0.0))
+    terminal.publish(report)
+    text = " ".join(" ".join(field.text for field in messages[-1].fields).split())
+    assert "10001011" in text and "剩余 1 股未请求" in text
+    terminal.publish_result(result)
+    assert any("10001011" in field.text and "./run.sh sync history" in field.text for field in messages[-1].fields)
+    supplier.blocked = False
+    supplier.events.clear()
+    resumed = RunHistoryFixture(config, supplier, clock=lambda: _now(days[-1]))
+    assert resumed.state == "completed" and resumed.unresolved_price_cells == 0 and resumed.reason is None
+    assert supplier.events == ["baostock", "baostock"]
+
+
 def test_same_day_history_retries_timed_out_bao_without_repeating_tencent_or_changing_old_snapshot(tmp_path):
     class TimeoutHistory(RepairHistory):
         timeout = True

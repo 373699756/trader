@@ -38,6 +38,23 @@ def test_repair_prints_one_result_per_stock_without_daily_call_heartbeats() -> N
     assert messages == []
 
 
+def test_blacklisted_login_stops_heartbeats_during_publication():
+    now = [0.0]
+    messages: list[ProgressMessage] = []
+    output = SyncProgress(messages.append, lambda: now[0])
+    progress = StderrHistorySyncProgress(monotonic=lambda: now[0], report=output)
+    progress.publish(HistorySyncProgress("supplier_login", "started", 0, 1, attempt=1, max_attempts=4))
+    progress.publish(HistorySyncProgress(
+        "supplier_login", "failed", 0, 1, attempt=1, max_attempts=4,
+        failure_reason="supplier_login_failed_blacklisted", data_source="BaoStock",
+    ))
+    assert messages[-1].finished and messages[-1].state == "失败"
+    messages.clear()
+    now[0] = 10.0
+    output.heartbeat()
+    assert messages == []
+
+
 @pytest.mark.parametrize("stage", ("supplier_daily_raw", "supplier_daily_qfq"))
 def test_repair_retry_shows_backoff_and_attempt_without_repeating_daily_heartbeats(stage):
     now = [0.0]

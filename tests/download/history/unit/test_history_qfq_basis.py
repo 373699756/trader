@@ -210,6 +210,49 @@ def test_cross_year_replacement_replays_after_interruption_without_a_second_supp
     assert reader.read_published_code_window("600001", _DAYS[:-1], old_snapshot) == old_cells
 
 
+@pytest.mark.parametrize("interrupt", (False, True))
+def test_tencent_rebase_keeps_known_priceless_suspensions_and_rechecks_inferences(tmp_path, monkeypatch, interrupt):
+    from trader.infra.sqlite_codec import EncodeDate
+
+    class Suspensions(_BasisSupplier):
+        def fetch_tencent_window(self, security, dates):
+            window = super().fetch_tencent_window(security, dates)
+            cells = []
+            for cell in window.cells:
+                if cell.trade_date == _DAYS[1] and not self.rebased:
+                    raw = PublishedHistorySide(
+                        security.code, cell.trade_date, "unadjusted", None, None, None, None, None, None,
+                        None, None, None, "suspended",
+                    )
+                    cell = replace(cell, status="supplier_marked_suspended", unadjusted=raw, qfq=replace(raw, adjustment="qfq"))
+                elif cell.trade_date in _DAYS[1:3]:
+                    cell = replace(cell, status="tencent_inferred_suspended", unadjusted=None, qfq=None)
+                cells.append(cell)
+            return replace(window, cells=tuple(cells))
+
+    supplier, config, control, reader, old, original = _seed(tmp_path, Suspensions(_DAYS[:-1]))
+    supplier.dates, supplier.rebased = _DAYS, True
+    if interrupt:
+        def stop(*args):
+            raise RuntimeError("fixture_write_interrupted")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(HistoryPricePartition, "replace_unpublished_code", stop)
+            assert RunHistoryFixture(config, supplier, clock=lambda: _now(_DAYS[-1])).state == "failed"
+        assert control.load_state().published_snapshot == old
+    result = RunHistoryFixture(config, supplier, clock=lambda: _now(_DAYS[-1]))
+    assert not result.needs_retry and supplier.requests == [_DAYS[-2:], _DAYS[1:]]
+    current = control.load_state().published_snapshot
+    cells = reader.read_published_code_window("600001", _DAYS[1:], current)
+    assert cells[:2] == original[1:3]
+    assert [cell.qfq.close_price for cell in cells[2:]] == [50.0, 50.0]
+    assert reader.read_published_code_window("600001", _DAYS[:-1], old) == original
+    with SQLiteSession(config.history_root / "catalog.sqlite3") as connection:
+        assert [tuple(row) for row in connection.run(
+            "SELECT trade_date,observation_sequence,checked_cutoff FROM download_inferred_suspension",
+        )] == [(EncodeDate(_DAYS[2]), current.sequence, EncodeDate(_DAYS[-1]))]
+
+
 def test_full_window_fallback_capacity_is_checked_before_dispatch(tmp_path):
     supplier, config, control, _reader, old_snapshot, _old_cells = _seed(tmp_path)
     supplier.dates, supplier.rebased = _DAYS, True

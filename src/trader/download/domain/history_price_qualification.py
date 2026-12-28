@@ -57,6 +57,8 @@ def QualifyReplacementWindow(
     expected: tuple[date, ...],
     previous: PublishedHistoryWindow,
     incoming: PublishedHistoryWindow,
+    *,
+    same_tencent: bool = False,
 ) -> PublishedHistoryWindow:
     """Validate a whole supplier window before replacing its adjustment basis.
 
@@ -72,10 +74,24 @@ def QualifyReplacementWindow(
     ):
         raise RuntimeError("price_replacement_window_identity_conflict")
     prior = {cell.trade_date: cell for cell in previous.cells}
+    retained: dict[date, PublishedHistoryCell] = {}
     for cell in incoming.cells:
+        before = prior.get(cell.trade_date)
+        if same_tencent and cell.status == "tencent_inferred_suspended" and before is not None:
+            # Repeated two-sided absence cannot erase a trade or carry an old adjusted valuation.
+            if before.status == "tencent_inferred_suspended":
+                continue
+            if before.status == "supplier_marked_suspended" and all(
+                side is not None and side.trading_status == "suspended"
+                and side.open_price is None and side.high_price is None
+                and side.low_price is None and side.close_price is None
+                and side.reconstructed_from is None
+                for side in (before.unadjusted, before.qfq)
+            ):
+                retained[cell.trade_date] = before
+                continue
         if cell.status not in {"complete", "supplier_marked_suspended"}:
             raise RuntimeError("price_replacement_window_incomplete")
-        before = prior.get(cell.trade_date)
         if before is None or before.unadjusted is None:
             continue
         raw = cell.unadjusted
@@ -92,6 +108,8 @@ def QualifyReplacementWindow(
                 )
             ):
                 raise HistoryPriceQualificationError("price_replacement_known_raw_field_missing")
+    if retained:
+        return replace(incoming, cells=tuple(retained.get(cell.trade_date, cell) for cell in incoming.cells))
     return incoming
 
 

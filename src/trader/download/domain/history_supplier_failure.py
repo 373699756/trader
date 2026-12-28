@@ -5,6 +5,11 @@ from typing import Literal
 
 from trader.download.domain.published_history import PublishedHistoryWindow
 
+BAOSTOCK_BLACKLIST_REASONS = frozenset((
+    "supplier_login_failed_blacklisted",
+    "supplier_query_failed_blacklisted",
+))
+
 HistorySupplierPendingReason = Literal[
     "tencent_history_pending",
     "tencent_qfq_invalid_price",
@@ -46,4 +51,7 @@ class HistorySupplierPendingError(RuntimeError):
         self.unusable_qfq_dates = unusable_qfq_dates
 
 
-__all__ = ["HISTORY_SUPPLIER_PENDING_REASONS", "HistorySupplierPendingError", "HistorySupplierPendingReason"]
+__all__ = [
+    "BAOSTOCK_BLACKLIST_REASONS", "HISTORY_SUPPLIER_PENDING_REASONS",
+    "HistorySupplierPendingError", "HistorySupplierPendingReason",
+]

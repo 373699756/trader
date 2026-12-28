@@ -626,10 +626,13 @@ class HistoryDownloadFlow:
                 raise RuntimeError("history_supplier_identity_conflict")
             validation_started = time.monotonic()
             prior = PublishedHistoryWindow(task.code, tuple(ProjectHistoryCell(cell) for cell in previous))
-            if task.code in self._tencent_codes:
+            same_tencent = task.code in self._tencent_codes
+            if same_tencent:
                 window = RetainTencentRawFacts(prior, window)
-            qualified = QualifyReplacementWindow(dates, prior, window)
-            price = HistoryPriceResult(full_task, (), (), None, replacement=qualified)
+            qualified = QualifyReplacementWindow(dates, prior, window, same_tencent=same_tencent)
+            price = HistoryPriceResult(
+                full_task, (), (), None, replacement=qualified, inferred_suspended_dates=_observed_inferences(qualified),
+            )
             validation_seconds = time.monotonic() - validation_started
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             failure = DownloadFailure(exc)
@@ -642,6 +645,7 @@ class HistoryDownloadFlow:
             validation_seconds = 0.0
         return _PreparedResult(
             price, dates, download_seconds, read_seconds, validation_seconds,
+            reviewed_inferred_dates=price.inferred_suspended_dates if price.failure is None else (),
         )
 
     def _tencent_result(self, result: _TencentResult) -> HistoryPriceResult:

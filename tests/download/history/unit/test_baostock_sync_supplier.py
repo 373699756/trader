@@ -116,6 +116,37 @@ def test_price_attempt_deadline_survives_pages_but_resets_for_each_retry(tmp_pat
         supplier._receive(None, state, _Attempt(1, 4))
 
 
+@pytest.mark.parametrize("reason", ("supplier_login_failed_blacklisted", "supplier_query_failed_blacklisted"))
+def test_blacklist_closes_session_without_backoff_or_retry(tmp_path, monkeypatch, reason):
+    from trader.download.infra import baostock_sync_supplier as supplier_module
+    from trader.download.infra.history_sync_failure import BuildHistoryFailureEvidence
+
+    clock = _Clock()
+    progress = _ProgressRecorder()
+    supplier = BaoStockHistorySupplier(
+        HistorySyncConfiguration(tmp_path / "history", tmp_path / "reference", supplier_retries=3),
+        progress=progress, monotonic=clock, sleep=clock.sleep,
+    )
+    calls = []
+
+    def request(command, state, attempt, timeout):
+        calls.append(attempt.number)
+        failure = RuntimeError(reason)
+        if reason == "supplier_login_failed_blacklisted":
+            return supplier_module._AttemptResult(None, replace(state, stage="supplier_login"), reason, failure)
+        response = supplier_module._Response(failure_reason=reason, failure_evidence=BuildHistoryFailureEvidence(failure))
+        return supplier_module._AttemptResult(response, state, reason)
+
+    monkeypatch.setattr(supplier, "_request_once", request)
+    monkeypatch.setattr(supplier, "close", lambda: calls.append("closed"))
+    security = ListedSecurity("600001", "fixture", "main", date(2000, 1, 1), None, "fixture")
+    with pytest.raises(RuntimeError, match=reason) as caught:
+        supplier.fetch_code(security, (date(2026, 10, 9),))
+    assert str(caught.value.__cause__) == reason
+    assert calls == [1, "closed"] and not clock.sleeps
+    assert [(event.state, event.failure_reason) for event in progress.values] == [("failed", reason)]
+
+
 def test_worker_reports_price_fact_mismatch_without_hiding_it_as_supplier_failure():
     from trader.download.infra.baostock_sync_supplier import _failure_code
 

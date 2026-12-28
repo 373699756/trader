@@ -29,12 +29,15 @@ class HistoryPriceRepair:
         self._path = root / "catalog.sqlite3"
 
     def source(self, code: str, sequence: int) -> RepairSource:
+        return self._recorded_source(code, sequence) or "tencent"
+
+    def _recorded_source(self, code: str, sequence: int) -> RepairSource | None:
         with SQLiteSession(self._path, SQLiteConnectionOptions(read_only=True), sqlite_policy=self._sqlite_policy) as connection:
             row = connection.run(
                 "SELECT source FROM price_source WHERE code=? AND sync_sequence<=? ORDER BY sync_sequence DESC LIMIT 1",
                 (code, sequence),
             ).fetchone()
-        return cast(RepairSource, row[0]) if row else "tencent"
+        return cast(RepairSource, row[0]) if row else None
 
     def source_codes(self, source: RepairSource, *, through_sequence: int | None = None) -> frozenset[str]:
         """A published reader must ignore source changes from a later download."""
@@ -75,7 +78,10 @@ class HistoryPriceRepair:
             timing.recheck_read_seconds += timing.monotonic() - started
             started = timing.monotonic()
         try:
-            candidate = QualifyReplacementWindow(dates, previous, incoming)
+            candidate = QualifyReplacementWindow(
+                dates, previous, incoming,
+                same_tencent=source == "tencent" and self._recorded_source(security.code, sequence) == "tencent",
+            )
         finally:
             if timing:
                 timing.qualification_seconds += timing.monotonic() - started
@@ -116,7 +122,13 @@ class HistoryPriceRepair:
                 raise RuntimeError("history_replacement_sequence_conflict")
             dates = tuple(DecodeDate(row[0]) for row in rows)
             window = PublishedHistoryWindow(code, tuple(DecodePublishedHistoryCellPayload(code, day.isoformat(), row[4]) for day, row in zip(dates, rows, strict=True)))
-            QualifyReplacementWindow(dates, PublishedHistoryWindow(code, ()), window)
+            inferred = tuple(cell.trade_date for cell in window.cells if cell.status == "tencent_inferred_suspended")
+            prior = PublishedHistoryWindow(code, ())
+            same_tencent = bool(inferred) and rows[0][3] == "tencent" and self._recorded_source(code, sequence) == "tencent"
+            if same_tencent:
+                prior = PublishedHistoryWindow(code, tuple(ProjectHistoryCell(c) for c in prices.read(code, inferred)))
+            if QualifyReplacementWindow(dates, prior, window, same_tencent=same_tencent) != window:
+                raise RuntimeError("history_replacement_source_conflict")
             if any(row[2:4] != rows[0][2:4] for row in rows) or rows[0][3] not in ("tencent", "baostock"):
                 raise RuntimeError("history_replacement_source_conflict")
             cells = QualifyHistoryPairs(code, dates, window)
@@ -129,7 +141,7 @@ class HistoryPriceRepair:
                 )
             with SQLiteSession(self._path, sqlite_policy=self._sqlite_policy) as connection, SQLiteTransaction(connection, immediate=True):
                 connection.run("INSERT OR REPLACE INTO price_source VALUES(?,?,?)", (code, sequence, source))
-                RecordHistoryInferredSuspensions(connection, code, dates, (), sequence, dates[-1])
+                RecordHistoryInferredSuspensions(connection, code, dates, inferred, sequence, dates[-1], reviewed_dates=inferred)
                 RecordTencentCheck(connection, code, dates[-1], initial=source == "baostock")
                 for table in ("download_gaps", "download_qfq_unusable"):
                     connection.run_many(f"DELETE FROM {table} WHERE code=? AND trade_date=?", ((code, EncodeDate(day)) for day in dates))

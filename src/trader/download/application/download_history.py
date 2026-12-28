@@ -27,6 +27,7 @@ from trader.download.domain.history_price_qualification import (
     HISTORY_UNIVERSE_CONTRACT, QualifyReplacementWindow,
 )
 from trader.download.domain.history_reference import HistoryReferenceSnapshot
+from trader.download.domain.history_supplier_failure import BAOSTOCK_BLACKLIST_REASONS
 from trader.download.domain.history_sync import (
     HistoryIndustryReadiness, HistorySupplierContext, HistoryRepairSummary, HistorySyncConfiguration,
     HistorySyncProgress, HistorySyncProgressPort, HistoryTwoStageSupplierPort,
@@ -137,13 +138,13 @@ class DownloadHistoryUseCase:
                 price_review=self._review_summary(),
                 industry_readiness=inputs.industry_readiness,
             )
-        snapshot = self._download(inputs, current_snapshot)
+        snapshot, blocked_reason = self._download(inputs, current_snapshot)
         unresolved = self.dependencies.tasks.gap_summary(
             tuple(item.code for item in inputs.context.universe), calendar_dates=inputs.calendar.open_dates,
         )
         return _status(
             "completed",
-            "history_price_gaps_remaining" if unresolved and unresolved.cells else None,
+            (blocked_reason or "history_price_gaps_remaining") if unresolved and unresolved.cells else None,
             self.configuration,
             snapshot,
             unresolved_price_cells=unresolved.cells if unresolved else 0,
@@ -377,7 +378,9 @@ class DownloadHistoryUseCase:
         except (OSError, ValueError):
             self.dependencies.control.save_reference(reference, publication_id)
 
-    def _download(self, inputs: HistoryBatchInput, current_snapshot: HistorySnapshot | None) -> HistorySnapshot:
+    def _download(
+        self, inputs: HistoryBatchInput, current_snapshot: HistorySnapshot | None,
+    ) -> tuple[HistorySnapshot, str | None]:
         with self.dependencies.prices.open_batch(
             inputs, current_snapshot,
         ) as prices:
@@ -394,7 +397,8 @@ class DownloadHistoryUseCase:
             }
             batch_id = self.dependencies.maintenance.new_repair_identity()
             selected = tuple(item for item in inputs.context.universe if item.code in gaps)
-            attempted = repaired = 0
+            completed = attempted = repaired = 0
+            blocked_reason = None
             supplier_seconds = source_seconds = price_read_seconds = 0.0
             timing = HistoryRepairTiming(self.monotonic)
 
@@ -466,6 +470,10 @@ class DownloadHistoryUseCase:
                         repaired += 1
                 if failure is not None:
                     prices.fail_repair(security.code, batch_id, failure)
+                    if failure in BAOSTOCK_BLACKLIST_REASONS:
+                        # Access was denied for the whole session. Leave unrequested gaps untouched.
+                        blocked_reason = failure
+                        break
                     if self.progress is not None:
                         self.progress.publish(HistorySyncProgress(
                             "baostock_repair", "failed", completed, len(selected), security.code,
@@ -474,11 +482,13 @@ class DownloadHistoryUseCase:
             prices.replay_repairs(allowed_codes)
             if self.progress is not None:
                 self.progress.publish(HistorySyncProgress(
-                    "baostock_repair", "completed", len(selected), len(selected),
+                    "baostock_repair", "failed" if blocked_reason else "completed", completed, len(selected),
+                    current_item=selected[completed - 1].code if blocked_reason else None,
+                    failure_reason=blocked_reason,
                     repair_summary=HistoryRepairSummary(
                         attempted,
                         repaired,
-                        len(selected) - attempted,
+                        completed - attempted,
                         supplier_seconds=supplier_seconds,
                         source_seconds=source_seconds,
                         price_read_seconds=price_read_seconds,
@@ -534,7 +544,7 @@ class DownloadHistoryUseCase:
             ),
         )
         PublishHistoryProgress(self.progress, "publishing_snapshot", "completed", (1, 1))
-        return snapshot
+        return snapshot, blocked_reason
 
 
 def _validate_context(context: HistorySupplierContext, sessions: int) -> str:

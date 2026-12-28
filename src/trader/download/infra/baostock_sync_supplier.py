@@ -28,6 +28,7 @@ from trader.download.domain.baostock_daily import (
     BaoStockCodeDownload,
     BaoStockDailySpec,
 )
+from trader.download.domain.history_supplier_failure import BAOSTOCK_BLACKLIST_REASONS
 from trader.download.domain.security_master import ListedSecurity
 from trader.download.domain.history_sync import (
     BAOSTOCK_PREPARATION_INTERVAL_SECONDS,
@@ -340,6 +341,9 @@ class BaoStockHistorySupplier:
                 self._elapsed(state),
                 failure,
             )
+            if failure in BAOSTOCK_BLACKLIST_REASONS:
+                self.close()
+                break
             if result.response is None or result.response.restart_session or attempt.number < attempt.total:
                 self.close()
             if failure == "supplier_cancelled" or failure == "supplier_login_timeout" and not price_request:
@@ -561,10 +565,11 @@ class BaoStockHistorySupplier:
 
 def _worker_main(connection: Connection, query_interval_seconds: float) -> None:
     _silence_vendor_output()
-    sdk: BaoStockSessionSdkPort | None = None
+    logged_in = False
     try:
         sdk = LoadBaostockSdk()
         LoginBaostock(sdk)
+        logged_in = True
         gateway = BaoStockRowGateway(
             _RateLimitedSdk(
                 sdk,
@@ -614,7 +619,7 @@ def _worker_main(connection: Connection, query_interval_seconds: float) -> None:
     except Exception as exc:
         connection.send(_Ready(_failure_code(exc), BuildHistoryFailureEvidence(exc)))
     finally:
-        if sdk is not None:
+        if logged_in:
             LogoutBaostock(sdk)
         connection.close()
 

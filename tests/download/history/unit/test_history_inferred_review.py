@@ -61,12 +61,12 @@ class _InferredSupplier(FakeSupplier):
         ))
 
 
-def _run(root, supplier, *, budget=None):
+def _run(root, supplier, *, budget=None, now=NOW):
     configuration = replace(BuildHistoryConfiguration(root), sessions=len(DAYS))
     return ExecuteHistorySync(
         configuration,
         _BudgetSupplier(supplier, configuration.reference_root / "company_st.sqlite3"),
-        clock=lambda: NOW,
+        clock=lambda: now,
         sqlite_policy=SQLitePolicyFixture(),
         resources=HistorySyncResources(price_review_budget=budget),
     )
@@ -191,7 +191,7 @@ def test_incremental_single_side_cannot_refresh_an_old_inferred_suspension(tmp_p
     initial.dates = (DAYS[0] - timedelta(days=1), *DAYS[:-1])
     assert _run(tmp_path, initial).state == "completed"
     supplier = PartialTail(inferred=False)
-    assert _run(tmp_path, supplier).state == "completed"
+    assert _run(tmp_path, supplier, now=NOW + timedelta(days=1)).state == "completed"
     assert any(code == "600001" and DAYS[-2] in dates for code, dates in supplier.calls)
     options = SQLiteConnectionOptions(read_only=True)
     with SQLiteSession(tmp_path / "catalog.sqlite3", options, sqlite_policy=SQLitePolicyFixture()) as connection:

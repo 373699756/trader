@@ -304,11 +304,7 @@ class HistoryDownloadIndex:
                     completion.inferred_suspended_dates,
                     cutoff_row[1],
                     DecodeDate(checked_cutoff),
-                )
-                connection.run_many(
-                    "UPDATE download_inferred_suspension SET checked_cutoff=? WHERE code=? AND trade_date=?",
-                    ((checked_cutoff, task.code, EncodeDate(day)) for day in completion.reviewed_dates
-                     if day in completion.inferred_suspended_dates),
+                    reviewed_dates=completion.reviewed_dates,
                 )
                 PriceRepairAttempts(connection).resolve(task.code, tuple(day for day in task.dates if day not in completion.missing), "tencent")
                 connection.run_many(

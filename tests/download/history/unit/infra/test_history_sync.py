@@ -1074,7 +1074,9 @@ def test_changed_reference_keeps_old_snapshot_readable_without_price_requests(tm
 def test_same_cutoff_resume_checks_full_reference_before_first_publication(tmp_path, monkeypatch, change):
     days = tuple(date(2026, 9, day) for day in (9, 10, 11))
     saturday = NOW.replace(day=12)
-    resumed_at = saturday if change in {"industry", "calendar"} else saturday + timedelta(days=1)
+    # A new observation day reaches history's own same-cutoff calendar check.
+    # On the same day reference publication already rejects conflicting dates.
+    resumed_at = saturday if change == "industry" else saturday + timedelta(days=1)
 
     class WeekendSupplier(FakeSupplier):
         def load_context(self, as_of, sessions):
@@ -1237,7 +1239,7 @@ def test_changed_environment_resumes_only_unconfirmed_stock(tmp_path, monkeypatc
 @pytest.mark.parametrize(
     ("change", "reason"),
     (
-        ("calendar", "history_resume_calendar_changed"),
+        ("calendar", "reference_calendar_conflict"),
         ("board", "history_resume_security_changed"),
         ("listed_on", "history_resume_security_changed"),
         ("delisted_on", "history_resume_security_changed"),

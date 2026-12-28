@@ -23,7 +23,7 @@ from trader.download.entrypoints.sync_progress import SyncProgress
 from trader.download.application.stock_download_progress import StockDownloadProgress
 from trader.download.infra.progress_projection import FormatStockDownloadProgress
 from trader.download.domain.history_maintenance import HistoryMaintenanceStatus
-from trader.download.domain.history_supplier_failure import HISTORY_SUPPLIER_PENDING_REASONS
+from trader.download.domain.history_supplier_failure import BAOSTOCK_BLACKLIST_REASONS, HISTORY_SUPPLIER_PENDING_REASONS
 from trader.download.domain.history_sync import HistorySyncProgress, HistorySyncProgressStage, HistorySyncProgressState
 from trader.download.entrypoints.history_download_display import HistoryDownloadDisplay
 from trader.download.infra.terminal_progress import TerminalDownloadProgress
@@ -198,7 +198,13 @@ def _download_summary_parts(progress: HistorySyncProgress) -> tuple[str, ...]:
         )
     if progress.repair_summary is not None:
         repair = progress.repair_summary
-        return (
+        notice: tuple[str, ...] = ()
+        if progress.failure_reason in BAOSTOCK_BLACKLIST_REASONS:
+            notice = (
+                "BaoStock 返回黑名单（10001011），本轮补缺已停止",
+                f"剩余 {ProgressNumber(progress.total_units - progress.completed_units)} 股未请求",
+            )
+        return notice + (
             f"已尝试 {ProgressNumber(repair.attempted)} 股",
             f"已修复 {ProgressNumber(repair.repaired)} 股",
             f"未修复 {ProgressNumber(repair.attempted - repair.repaired)} 股",
@@ -380,6 +386,7 @@ class StderrHistorySyncProgress:
                 heartbeat=not repair_retry and progress.stage not in _VERIFICATION_STAGES and progress.stage != "loading_context",
                 heartbeat_interval_seconds=30.0 if progress.stage == "supplier_industry" else 5.0,
                 finished=not industry_completion_pending and (progress.stage == "baostock_repair"
+                         or progress.failure_reason in BAOSTOCK_BLACKLIST_REASONS
                          or progress.state == "completed" and (progress.stage not in _COUNT_STAGES or progress.completed_units == progress.total_units)
                          or progress.state == "cancelled"),
             )
@@ -423,6 +430,8 @@ class StderrHistorySyncProgress:
             *((f"请求窗口 {progress.requested_from}～{progress.requested_to}",) if progress.requested_from else ()),
             *_reuse_summary_parts(progress),
             *((f"诊断 {progress.failure_detail}",) if progress.failure_detail else ()),
+            *(("旧窗来自 BaoStock，腾讯整窗复查未到 20 个交易日，不能跨源追加前复权价",)
+              if progress.failure_reason == "price_source_basis_conflict" else ()),
             *(("后续 保留缺口，继续后续股票；补缺依现有策略",) if progress.failure_reason else ()),
         )
         message = FormatStockDownloadProgress(
@@ -562,6 +571,8 @@ class StderrHistorySyncProgress:
         if status.unresolved_price_cells:
             if status.state in {"completed", "already_current"}:
                 parts.append("价格缺口待补")
+                if status.reason in BAOSTOCK_BLACKLIST_REASONS:
+                    parts.append("请联系 BaoStock 管理员解除黑名单（10001011），恢复访问后重跑 ./run.sh sync history")
             parts.append(f"未修复价格缺口 {status.unresolved_price_cells} 股日")
             if status.price_gap_summary is not None:
                 summary = status.price_gap_summary
