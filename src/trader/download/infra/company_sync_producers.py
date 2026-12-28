@@ -9,8 +9,10 @@ from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import Literal
 
-from trader.download.application.company_sync import CompanyDirectoryResponseReceipt, CompanyDocumentRequestIntent
-from trader.download.application.company_failures import CompanyFailureCode
+from trader.download.application.company_sync import (
+    COMPANY_MAX_IDLE_RETRY_SECONDS, CompanyDirectoryResponseReceipt, CompanyDocumentRequestIntent,
+)
+from trader.download.application.company_failures import COMPANY_DIRECTORY_TIMEOUTS, CompanyFailureCode
 from trader.download.application.company_source_ports import (
     CompanyOfficialDocumentSourcePort, CompanyRatioSourcePort,
 )
@@ -360,8 +362,7 @@ class CompanyAnnouncementProducer:
             recheck_at = None
             if self._wall_clock is not None and self._configuration is not None:
                 recheck_at = self._wall_clock() + timedelta(seconds=self._configuration.request_interval_seconds)
-                self._material.partition_failure(partition, failure)
-                self._material.defer_partition(partition, recheck_at)
+                self._material.defer_partition(partition, failure, recheck_at)
             self._emit_download(CompanyDownloadIssue(operation, failure, material_accepted=False,
                                                      action="retry", retry_at=recheck_at))
         else:
@@ -743,9 +744,12 @@ class CompanyAnnouncementProducer:
                 code = CompanyFailureCode(exc)
                 if (self._wall_clock is not None and self._configuration is not None
                     and code != "access_denied" and IsTransientCompanyDocumentFailure(code)):
-                    retry_at = self._wall_clock() + timedelta(seconds=self._configuration.document_transient_retry_seconds)
-                    self._material.partition_failure(partition, code)
-                    self._material.defer_partition(partition, retry_at)
+                    delay = self._configuration.document_transient_retry_seconds
+                    # The retry row survives restarts until this exact cursor advances.
+                    if code in COMPANY_DIRECTORY_TIMEOUTS and self._material.partition_retry(partition) is None:
+                        delay = min(delay, COMPANY_MAX_IDLE_RETRY_SECONDS)
+                    retry_at = self._wall_clock() + timedelta(seconds=delay)
+                    self._material.defer_partition(partition, code, retry_at)
                     self._emit_download(CompanyDownloadIssue(operation, code, material_accepted=False, action="defer", retry_at=retry_at))
                     return CompanySyncStepResult(False, True, failure=code, gaps=("announcement_directory_retry",))
                 raise

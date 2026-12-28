@@ -631,10 +631,6 @@ class SQLiteCompanyMaterialIndex:
                 retry_at = drift_retry_by
             return DisclosurePartitionRetry(retry_at, row[1])
 
-    def defer_partition(self, partition: DisclosurePartition, retry_after: datetime) -> None:
-        with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
-            DeferDisclosurePartition(connection, partition, retry_after)
-
     def restart_partition(self, partition: DisclosurePartition) -> None:
         with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
             if partition.query is not None:
@@ -646,7 +642,8 @@ class SQLiteCompanyMaterialIndex:
                 _key(partition),
             )
 
-    def partition_failure(self, partition: DisclosurePartition, failure: str) -> None:
+    def defer_partition(self, partition: DisclosurePartition, failure: str, retry_after: datetime) -> None:
+        """Save the failure and the next allowed request in the same transaction."""
         with self._connect() as connection, SQLiteTransaction(connection, immediate=True):
             if partition.query is not None:
                 connection.run(
@@ -656,6 +653,7 @@ class SQLiteCompanyMaterialIndex:
             connection.run(
                 "UPDATE partitions SET failure=? WHERE market=? AND start_date=? AND end_date=?", (failure, *_key(partition))
             )
+            DeferDisclosurePartition(connection, partition, retry_after)
             MarkCompanyMarketDirty(connection, partition.market)
 
     def _write_disclosures(self, connection: SQLiteConnection, rows: Sequence[Disclosure]) -> int:

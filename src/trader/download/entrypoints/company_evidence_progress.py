@@ -16,7 +16,7 @@ from math import ceil
 from threading import Lock
 from typing import Literal, TypeVar
 
-from trader.download.application.company_failures import CompanyFailureCode
+from trader.download.application.company_failures import COMPANY_DIRECTORY_TIMEOUTS, CompanyFailureCode
 
 from trader.download.application.progress_message import (
     ProgressField,
@@ -105,6 +105,7 @@ class CompanyRoundProgress:
         self._latest_directory: CompanyDisclosureDownloadProgress | None = None
         self._directory_sample: tuple[int, float] | None = None
         self._accepted_directory_pages = 0
+        self._timed_out_pages: set[tuple[str, DisclosurePartition]] = set()
         self._last_material_at: float | None = None
         self._documents_downloaded = 0
         self._documents_reused = 0
@@ -169,6 +170,7 @@ class CompanyRoundProgress:
             self._last_coverage = None
             self._pending = None
             self._latest_directory = None
+            self._timed_out_pages.clear()
             self._directory_sample = None
             self._last_issue = None
             for timing in self._families.values():
@@ -274,6 +276,13 @@ class CompanyRoundProgress:
                 return
             timing = self._families[step[1]]
             operation = timing.operation if timing.step == step else None
+            if (
+                operation is not None and operation.kind == "announcement_page"
+                and isinstance(operation.target, DisclosurePartition)
+                and attempt.method == "POST"
+                and (attempt.failure in COMPANY_DIRECTORY_TIMEOUTS or attempt.failure == "HttpTimeout")
+            ):
+                self._timed_out_pages.add((step[0], operation.target))
         target = (ProgressField(_operation_text(operation)),) if operation is not None else ()
         host = attempt.host if re.fullmatch(r"[a-zA-Z0-9.-]{1,253}", attempt.host) else "主机未核实"
         reason = attempt.failure if re.fullmatch(r"[a-zA-Z0-9_]{1,64}", attempt.failure) else "原因未核实"
@@ -302,6 +311,7 @@ class CompanyRoundProgress:
         if isinstance(event, CompanyDownloadIssue):
             self._report_download_issue(event, step)
             return
+        recovery: tuple[ProgressField, ...] = ()
         with self._lock:
             if self._finished:
                 return
@@ -314,6 +324,10 @@ class CompanyRoundProgress:
                 self._observe_directory(event)
                 if event.state == "accepted":
                     self._accepted_directory_pages += 1
+                if step is not None and (step[0], event.partition) in self._timed_out_pages:
+                    self._timed_out_pages.remove((step[0], event.partition))
+                    if event.state in {"accepted", "reconciled", "recovered"}:
+                        recovery = (*_step_fields(step), ProgressField("本页超时后已恢复", ProgressLevel.SUCCESS))
             elif isinstance(event, CompanyDocumentDownloadProgress):
                 if event.state == "downloaded":
                     self._documents_downloaded += 1
@@ -326,14 +340,14 @@ class CompanyRoundProgress:
             if event.accepted_pages not in {1, event.expected_pages}:
                 return
         elif isinstance(event, CompanyDisclosureDownloadProgress) and event.state == "accepted":
-            if event.partition.page != 1 and event.accepted_rows != event.expected_rows:
+            if not recovery and event.partition.page != 1 and event.accepted_rows != event.expected_rows:
                 return
         elif isinstance(event, CompanyDisclosureDownloadProgress) and event.state == "split":
             return  # The specific split reason is reported by CompanyDownloadIssue.
         elif isinstance(event, CompanyDocumentDownloadProgress):
             return  # The summary and heartbeat already report the document counters.
         self._report(ProgressMessage(
-            _download_fields(event), task=_COMPANY_SOURCE_TASK, immediate=True, heartbeat=False, compact=True,
+            (*recovery, *_download_fields(event)), task=_COMPANY_SOURCE_TASK, immediate=True, heartbeat=False, compact=True,
         ))
 
     def _observe_directory(self, event: CompanyDisclosureDownloadProgress) -> None:
@@ -372,6 +386,9 @@ class CompanyRoundProgress:
             "stop": "保留断点，检查原因后续传",
         }[issue.action]
         explanation = ExplainCompanyRoundReason(issue.code)
+        if issue.operation.kind == "announcement_page" and issue.action == "defer" and issue.code in COMPANY_DIRECTORY_TIMEOUTS:
+            explanation = "本页目录请求超时"
+            next_step = "本页已暂缓，继续处理其他可用资料。若收尾提示待续，到期后重跑原命令"
         outcome = "来源材料已接纳" if issue.material_accepted else "本次材料未接纳"
         retry_label = "后续轮次最早重试时间" if issue.action == "skip" else "可重试时间"
         retry_at = (ProgressField(f"{retry_label} {issue.retry_at.isoformat(timespec='seconds')}"),) if issue.retry_at else ()
@@ -511,7 +528,19 @@ class CompanyRoundProgress:
 
     def advance(self, family: CompanySyncFamilyResult) -> None:
         failure = family.result.failure
-        state: ProgressState = "阻塞" if failure == "source_attempt_unconfirmed" else "失败" if failure else "处理中"
+        # The family projection retains older unfilled pages across successful steps.
+        pending_directory = (
+            family.family is CompanySyncFamily.ANNOUNCEMENTS
+            and failure in COMPANY_DIRECTORY_TIMEOUTS
+            and "announcement_directory_retry" in family.result.gaps
+            and family.result.can_continue
+            and family.unknown_attempts == 0
+        )
+        state: ProgressState = "处理中"
+        if failure == "source_attempt_unconfirmed":
+            state = "阻塞"
+        elif failure and not pending_directory:
+            state = "失败"
         with self._lock:
             if self._finished:
                 return
@@ -538,11 +567,14 @@ class CompanyRoundProgress:
                 return
             self._last_feedback = now
         if show_issues:
-            location = (ProgressField(_operation_text(operation)),) if failure and operation is not None else ()
+            location: tuple[ProgressField, ...] = ()
+            if failure and operation is not None and not pending_directory:
+                location = (ProgressField(_operation_text(operation)),)
             action = (ProgressField("来源输入未通过接纳校验，保留原回执"),) if failure and (
                 "supplier_input_rejected" in family.result.gaps) else ()
             message = replace(
-                message, fields=(*_step_fields(step), *message.fields, *location, *_family_issue_fields(family), *action),
+                message, fields=(*_step_fields(step), *message.fields, *location,
+                                 *_family_issue_fields(family, pending_directory=pending_directory), *action),
                 state=state, immediate=True,
             )
         else:
@@ -853,10 +885,17 @@ def _family_progress_fields(family: CompanySyncFamilyResult) -> tuple[ProgressFi
     return (progress,)
 
 
-def _family_issue_fields(family: CompanySyncFamilyResult) -> tuple[ProgressField, ...]:
+def _family_issue_fields(
+    family: CompanySyncFamilyResult, *, pending_directory: bool = False,
+) -> tuple[ProgressField, ...]:
+    problem: tuple[ProgressField, ...] = ()
+    if pending_directory:
+        problem = (ProgressField(f"公告目录仍有超时页待补取 [{family.result.failure}]", ProgressLevel.WARNING),)
+    elif family.result.failure is not None:
+        problem = (ProgressField(f"错误 {family.result.failure}", ProgressLevel.ERROR),)
     fields = (
         ProgressField(f"缺口{len(family.result.gaps)}项"),
-        *((ProgressField(f"错误 {family.result.failure}", ProgressLevel.ERROR),) if family.result.failure is not None else ()),
+        *problem,
         *((ProgressField(f"缺口原因 {','.join(family.result.gaps)}", ProgressLevel.WARNING),) if family.result.gaps else ()),
     )
     reasons = tuple(dict.fromkeys(code for code in (family.result.failure, *family.result.gaps) if code is not None))

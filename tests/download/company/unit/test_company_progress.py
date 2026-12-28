@@ -15,7 +15,7 @@ from trader.download.application.company_round_progress import (
 from trader.download.application.sync_data import SyncResult, SyncTaskResult
 from trader.download.application.progress_message import ProgressField, ProgressMessage, ProgressTask
 from trader.download.application.prepare_reference import ReferenceCalendarProgress
-from trader.download.domain.company_evidence import DisclosurePartition, StructuredCompanyQuery
+from trader.download.domain.company_evidence import DisclosurePartition, DisclosureQuery, StructuredCompanyQuery
 from trader.download.domain.history_sync import HistoryStCheckProgress, HistoryStEligibilitySummary
 from trader.download.entrypoints.company_evidence_progress import CompanyRoundProgress
 from trader.download.entrypoints.reference_preparation_progress import ReferencePreparationProgress
@@ -25,9 +25,10 @@ from trader.download.infra.company_raw_files import CompanyRawFiles
 from trader.entrypoints.cli import Main
 from trader.download.domain.company_sync import (
     CompanyDisclosureDownloadProgress, CompanyDownloadOperation, CompanyStructuredDownloadProgress, CompanySyncFamily, CompanySyncFamilyResult, CompanySyncStepResult,
-    CompanySourceCancelled,
+    CompanyDownloadIssue, CompanySourceCancelled,
 )
 from trader.download.domain.company_source_records import CompanyFinancialBatchCoverage, CompanyFinancialMarketPrefix
+from trader.infra.http_contracts import HttpAttempt
 from tests.helpers.download.company_round import CompanySyncFamilyFixture, CompanySyncRoundFixture
 
 
@@ -530,6 +531,42 @@ def test_company_heartbeat_shows_live_page_and_keeps_source_counts_separate_from
     assert f"轮次累计{expected}" in heartbeat and "未确认1次" in heartbeat
     assert "本次目录新入库1页，平均10.00页/分" in heartbeat
     assert "剩余" not in heartbeat and "预计" not in heartbeat
+
+
+def test_directory_timeout_is_resolved_only_by_the_same_page_receipt():
+    messages = []
+    progress = CompanyRoundProgress(SyncProgress(messages.append, lambda: 0), lambda: 0)
+    family = CompanySyncFamily.ANNOUNCEMENTS
+    step = ("a" * 64, family, 22)
+    day = _ROUND_AT.date()
+    page = DisclosurePartition("szse", day, day, page=2, received_rows=30, expected_rows=100, query=DisclosureQuery("szcy"))
+    operation = CompanyDownloadOperation(family, "announcement_page", page)
+    progress.download(operation, step)
+    timeout = HttpAttempt("www.cninfo.com.cn", "POST", 8.071, 0, None, "timeout")
+    for number in range(1, 4):
+        progress.observe_request_failure(step, number, timeout)
+    assert len(messages) == 3
+    retry_at = _ROUND_AT + timedelta(minutes=15)
+    progress.download(CompanyDownloadIssue(operation, "timeout", False, "defer", retry_at), step)
+
+    def latest():
+        return " | ".join(field.text for field in messages[-1].fields)
+
+    assert "本页目录请求超时" in latest() and "继续处理其他可用资料" in latest()
+    assert retry_at.isoformat() in latest()
+    other = replace(page, query=DisclosureQuery("szmb"))
+    other_step = (step[0], family, 23)
+    progress.download(replace(operation, target=other), other_step)
+    progress.download(CompanyDisclosureDownloadProgress(other, "accepted", 60, 100), other_step)
+    progress.advance(CompanySyncFamilyFixture(
+        family, complete=False, can_continue=True, failure="timeout", gaps=("announcement_directory_retry",),
+    ))
+    assert messages[-1].state == "处理中" and "超时页待补取" in latest() and "szmb" not in latest()
+    assert not any("超时后已恢复" in field.text for message in messages for field in message.fields)
+    retry_step = (step[0], family, 24)
+    progress.download(operation, retry_step)
+    progress.download(CompanyDisclosureDownloadProgress(page, "accepted", 60, 100), retry_step)
+    assert "第24步" in latest() and "本页超时后已恢复" in latest() and "szcy" in latest() and "已入库" in latest()
 
 
 def test_company_directory_estimate_requires_contiguous_receipts_for_one_partition():

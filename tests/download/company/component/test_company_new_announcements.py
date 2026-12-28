@@ -884,7 +884,7 @@ def test_ocr_timeout_budget_survives_restart_and_reopens_only_for_changed_ocr_po
 
 @pytest.mark.parametrize(("failure", "delay"), (
     ("temporary", 900.0), ("repeated", 5.0), ("unavailable", 900.0),
-    ("directory_timeout", 900.0), ("directory_599", 5.0),
+    ("directory_timeout", 900.0), ("directory_599", 5.0), ("directory_limit", 900.0),
 ))
 def test_same_round_document_and_directory_cooldowns_keep_other_work_and_clear_recovered_errors(tmp_path, failure, delay):
     from trader.download.domain.company_evidence import CompanySourceFailure
@@ -915,6 +915,8 @@ def test_same_round_document_and_directory_cooldowns_keep_other_work_and_clear_r
             pages.append((partition, clock[0]))
             if failure == "directory_timeout" and len(pages) == 1:
                 raise CompanySourceFailure("timeout")
+            if failure == "directory_limit" and len(pages) == 1:
+                raise CompanySourceFailure("rate_limited")
             if failure == "directory_599" and len(pages) == 1:
                 raise CompanySourceFailure("http_error", status_code=599)
             rows = (item,) if partition.start <= item.published_at.date() <= partition.end else ()
@@ -924,7 +926,7 @@ def test_same_round_document_and_directory_cooldowns_keep_other_work_and_clear_r
     policies = BuildCompanyDocumentPolicies(config, "ocr-test", text_identity="text-test")
 
     def sleep(seconds):
-        assert delay == 5 and pages and downloads
+        assert (delay == 5 or failure == "directory_timeout") and pages and downloads
         clock[0] += seconds
         assert clock[0] <= 5 * config.document_transient_retry_seconds
 
@@ -936,7 +938,7 @@ def test_same_round_document_and_directory_cooldowns_keep_other_work_and_clear_r
             monotonic=lambda: clock[0], cancel_requested=lambda: False, sleeper=sleep, transient_retry_seconds=delay)
 
     result = run()
-    if failure in ("temporary", "directory_timeout"):
+    if failure in ("temporary", "directory_limit"):
         original = result.round_id
         assert result.needs_retry and clock[0] == 0 and downloads == [0] and len(pages) == 2
         assert result.families[0].result.retry_after_seconds == delay
@@ -958,12 +960,67 @@ def test_same_round_document_and_directory_cooldowns_keep_other_work_and_clear_r
         assert family.result.failure is None and "announcement_retry_pending" not in family.result.gaps
     else:
         assert checked and family.result.failure is None and "announcement_document_failed" not in family.result.gaps
-        assert clock[0] == config.document_transient_retry_seconds
-        if failure in ("directory_timeout", "directory_599"):
+        assert clock[0] == (30 if failure == "directory_timeout" else config.document_transient_retry_seconds)
+        if failure in ("directory_timeout", "directory_599", "directory_limit"):
             assert len(pages) == 3 and pages[0][0] == pages[2][0] and downloads == [0]
             assert pages[1][0] != pages[0][0] and pages[1][1] == 0 and pages[2][1] == clock[0]
         else:
             assert downloads == [0, config.document_transient_retry_seconds] and all(at == 0 for _, at in pages)
+
+
+def test_directory_timeout_short_retry_survives_restart_then_uses_long_cooldown(tmp_path):
+    from tests.helpers.download.company_resources import CninfoMarketDisclosureSourceFixture
+    from trader.infra.http_contracts import HttpTimeout
+
+    runtime, _, original, _ = BuildCompanyRuntime(tmp_path)
+    original.close()
+    scope = replace(SYNC_SCOPE, families=(CompanySyncFamily.ANNOUNCEMENTS,))
+    runtime.initialize(scope.codes, scope.cutoff)
+    config = replace(CompanySyncConfigurationFixture(), document_transient_retry_seconds=900)
+    clock = [0.0]
+    calls = []
+
+    def sleep(seconds):
+        clock[0] += seconds
+
+    def execute(request):
+        calls.append((request.body, clock[0]))
+        if request.body == calls[0][0]:
+            if len(calls) <= 3:
+                raise HttpTimeout("fixture")
+            if len(calls) <= 7:
+                return HttpResponse(504, b"")
+        return HttpResponse(200, b'{"totalRecordNum":0,"hasMore":false,"announcements":[]}')
+
+    def run(limit=None):
+        journal = runtime.journal
+        with RequestsHttpTransport(
+            authorize=journal.authorize_request, observe=journal.observe_attempt,
+            execute_request=execute, monotonic=lambda: clock[0],
+        ) as transport:
+            source = CninfoMarketDisclosureSourceFixture(transport, monotonic=lambda: clock[0], sleeper=sleep)
+            producer = CompanyAnnouncementProducer(
+                runtime.inputs, runtime.material, source, scope, sqlite_policy=SQLitePolicyFixture(),
+                extraction_hash=runtime.facts.extraction_hash, configuration=config,
+                wall_clock=lambda: scope.cutoff + timedelta(seconds=clock[0]),
+            )
+            return RunCompanySyncRound(
+                journal, (producer,), scope, CompanySyncBudget(limit, None, None, float("inf")),
+                monotonic=lambda: clock[0], cancel_requested=lambda: False, sleeper=sleep,
+            )
+
+    first = run(2)
+    assert first.budget_exhausted and len(calls) == 3 and clock[0] == 6
+    second = run()
+    assert second.round_id == first.round_id and second.families[0].result.retry_after_seconds == 900
+    assert len(calls) == 7 and calls[3][0] != calls[0][0]
+    assert [at for body, at in calls if body == calls[0][0]] == [0, 2, 6, 36, 38, 42]
+    assert run().round_id == first.round_id and len(calls) == 7
+    sleep(900)
+    final = run()
+    assert final.round_id == first.round_id and calls[-1] == (calls[0][0], 942)
+    assert final.families[0].source_calls == len(calls) == 8 and final.families[0].unknown_attempts == 0
+    assert final.families[0].result.failure is None and "announcement_directory_retry" not in final.families[0].result.gaps
 
 
 @pytest.mark.parametrize("with_unlock", (False, True))

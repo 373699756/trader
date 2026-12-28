@@ -9,6 +9,8 @@ from trader.download.domain.company_evidence import (
     CompanyDocumentFailure, CompanySourceFailure, IsTransientCompanyDocumentFailure,
 )
 
+COMPANY_DIRECTORY_TIMEOUTS = frozenset({"timeout", "http_408", "http_504"})
+
 @dataclass
 class CompanySourceCircuit:
     transport_failures: int = 0

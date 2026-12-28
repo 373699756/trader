@@ -33,7 +33,7 @@ _RECOMMENDATION_FAMILIES = frozenset({
     CompanySyncFamily.ANNOUNCEMENTS,
     CompanySyncFamily.FIELDS,
 })
-_MAX_IDLE_RETRY_SECONDS = 30.0
+COMPANY_MAX_IDLE_RETRY_SECONDS = 30.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -347,7 +347,7 @@ def RunCompanySyncRound(
             if (len(waits) == 1 and pending.result is not None
                 and pending.result.family is CompanySyncFamily.ANNOUNCEMENTS
                 and pending.result.result.deferred and "announcement_retry_pending" in pending.result.result.gaps
-                and wake_at - monotonic() > _MAX_IDLE_RETRY_SECONDS):
+                and wake_at - monotonic() > COMPANY_MAX_IDLE_RETRY_SECONDS):
                 retry = replace(pending.result.result, retry_after_seconds=max(0.0, next_retry - monotonic()))
                 pending.result = replace(pending.result, result=retry)
                 break

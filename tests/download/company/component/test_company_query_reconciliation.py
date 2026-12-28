@@ -453,10 +453,9 @@ def test_completed_child_union_resumes_parent_from_exact_saved_response(tmp_path
         # A separate temporary transport cooldown must not discard the saved parent cursor.
         old_retry = cutoff + timedelta(minutes=15)
         short_retry = cutoff + timedelta(seconds=1)
-        index.defer_partition(second, old_retry)
-        index.partition_failure(second, "source_timeout")
+        index.defer_partition(second, "source_timeout", old_retry)
         assert index.partition_retry(second, drift_retry_by=short_retry).retry_at == old_retry
-        index.partition_failure(second, "cninfo_partition_changed")
+        index.defer_partition(second, "cninfo_partition_changed", old_retry)
         assert index.partition_retry(second, drift_retry_by=short_retry).retry_at == short_retry
         assert index.partition_retry(second).retry_at == short_retry
         assert index.disclosure_queries(parent) is None

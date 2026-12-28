@@ -123,7 +123,7 @@ _ROUND_REASON_EXPLANATIONS = {
     "latest_current_inputs_pending": "最新来源批次或正式字段仍待核对",
     "company_publication_pending": "本轮未取得正式发布凭据",
     "company_round_incomplete": "本轮仍需核对资料范围和正式发布凭据",
-    "announcement_directory_retry": "本页目录已暂缓，继续处理其他可用目录和公告正文",
+    "announcement_directory_retry": "仍有公告目录页暂缓，其他可用目录和公告正文可继续处理",
     "population_members_became_ineligible": "原轮次中部分股票已不符合当前资格",
     "new_population_members_wait_for_refresh": "新增合格股票等待下一轮次",
 }
