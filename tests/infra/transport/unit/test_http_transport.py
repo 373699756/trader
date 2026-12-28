@@ -404,6 +404,24 @@ def test_invalid_io_timeout_is_rejected(value):
         HttpRequest("GET", "https://example.invalid", 120, io_timeout_seconds=value)
 
 
+@pytest.mark.parametrize("value", (0, -1, True, float("nan"), float("inf")))
+def test_invalid_connect_timeout_is_rejected(value):
+    with pytest.raises(ValueError, match="http_connect_timeout_invalid"):
+        HttpRequest("GET", "https://example.invalid", 15, connect_timeout_seconds=value)
+
+
+@pytest.mark.parametrize(("remaining", "connect"), ((15, 4), (2, 2)))
+def test_request_scope_limits_connection_without_shortening_the_read_budget(monkeypatch, remaining, connect):
+    session = _Session(_Raw([b"complete"]))
+    monkeypatch.setattr(driver.requests, "Session", lambda: session)
+    scope = driver.HttpRequestScope(
+        lambda: driver.RequestsHttpTransport(monotonic=lambda: 10, deadline_limit=10 + remaining)
+    )
+    response = scope.get("https://example.invalid", timeout=15, connect_timeout_seconds=4)
+    assert response.content == b"complete" and session.closed and len(session.calls) == 1
+    assert session.calls[0][1]["timeout"] == (connect, remaining)
+
+
 def test_progressing_download_can_exceed_io_timeout_but_not_total_deadline(monkeypatch):
     clock = [0.0]
     socket_timeouts = []

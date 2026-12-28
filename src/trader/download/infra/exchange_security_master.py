@@ -38,6 +38,7 @@ class OfficialGetFunction(Protocol):
         params: Mapping[str, str],
         headers: Mapping[str, str] | None,
         timeout: float,
+        connect_timeout_seconds: float,
     ) -> HttpResponse: ...
 
 
@@ -368,7 +369,13 @@ def _official_get(
     retry_delays = (1.0, 3.0, 5.0)
     for attempt in range(4):
         try:
-            response = get(url, params=params, headers=headers, timeout=timeout)
+            response = get(
+                url,
+                params=params,
+                headers=headers,
+                timeout=timeout,
+                connect_timeout_seconds=min(4.0, timeout),
+            )
             response.raise_for_status()
             return response
         except (HttpConnectionError, HttpTimeout) as exc:

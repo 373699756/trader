@@ -66,6 +66,7 @@ class HttpRequest:
     receive_headers: Callable[[int, tuple[tuple[str, str], ...]], None] | None = None
     receive_chunk: Callable[[bytes], None] | None = None
     receive_complete: Callable[[], None] | None = None
+    connect_timeout_seconds: float | None = None
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.timeout_seconds) or self.timeout_seconds <= 0:
@@ -80,6 +81,12 @@ class HttpRequest:
             not math.isfinite(self.io_timeout_seconds) or self.io_timeout_seconds <= 0
         ):
             raise ValueError("http_io_timeout_invalid")
+        if self.connect_timeout_seconds is not None and (
+            type(self.connect_timeout_seconds) not in {int, float}
+            or not math.isfinite(self.connect_timeout_seconds)
+            or self.connect_timeout_seconds <= 0
+        ):
+            raise ValueError("http_connect_timeout_invalid")
 
 
 @dataclass(frozen=True)

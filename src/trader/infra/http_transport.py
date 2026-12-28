@@ -44,9 +44,17 @@ class HttpRequestScope:
         timeout: float,
         params: Mapping[str, HttpParameter] | None = None,
         headers: Mapping[str, str] | None = None,
+        connect_timeout_seconds: float | None = None,
     ) -> HttpResponse:
         with self._open_transport() as transport:
-            return transport.get(url, timeout=timeout, params=params, headers=headers, max_response_bytes=32 * 1024 * 1024)
+            return transport.execute(HttpRequest(
+                "GET",
+                EncodeHttpParameters(url, params),
+                timeout,
+                tuple((headers or {}).items()),
+                max_response_bytes=32 * 1024 * 1024,
+                connect_timeout_seconds=connect_timeout_seconds,
+            ))
 
     def post(self, url: str, *, headers: Mapping[str, str], json: object, timeout: float) -> HttpResponse:
         with self._open_transport() as transport:
@@ -261,12 +269,17 @@ class RequestsHttpTransport:
         failure = ""
         try:
             headers = {"Accept-Encoding": "gzip, deflate", **dict(request.headers)}
+            io_timeout = max(0.001, min(deadline - self._monotonic(), request.io_timeout_seconds or request.timeout_seconds))
+            timeout: float | tuple[float, float] = io_timeout
+            if request.connect_timeout_seconds is not None:
+                # Each resolved address gets a connect timeout. Body reads still use the original deadline.
+                timeout = (min(io_timeout, request.connect_timeout_seconds), io_timeout)
             with self._session.request(
                 request.method,
                 request.url,
                 headers=headers,
                 data=request.body,
-                timeout=max(0.001, min(deadline - self._monotonic(), request.io_timeout_seconds or request.timeout_seconds)),
+                timeout=timeout,
                 stream=True,
                 allow_redirects=False,
             ) as raw:

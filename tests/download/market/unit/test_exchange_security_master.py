@@ -58,6 +58,22 @@ def test_invalid_szse_workbook_preserves_parser_cause_as_source_failure():
     assert isinstance(caught.value.__cause__, BadZipFile)
 
 
+@pytest.mark.parametrize("fetch", (exchange_module.FetchSseListings, exchange_module.FetchSzseListings))
+def test_exchange_listings_leave_time_for_another_address_and_the_body(fetch, monkeypatch):
+    waits = []
+    calls = []
+    monkeypatch.setattr(exchange_module.time, "sleep", waits.append)
+
+    def get(_url, *, timeout, connect_timeout_seconds, **_kwargs):
+        calls.append((timeout, connect_timeout_seconds))
+        raise HttpTimeout("fixture")
+
+    with pytest.raises(HttpTimeout):
+        fetch(15.0, get=get)
+    assert calls == [(15.0, 4.0)] * 4
+    assert waits == [1.0, 3.0, 5.0]
+
+
 def test_exchange_security_master_builds_one_complete_atomic_snapshot() -> None:
     client = ExchangeSecurityMasterClient(
         timeout_seconds=3.0,
