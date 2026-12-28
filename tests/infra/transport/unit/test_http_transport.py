@@ -1,10 +1,12 @@
 """Driver-owned resource, size, cancellation and physical-attempt contracts."""
 
 import gzip
+import socket
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import Mock
 
 import pytest
 
@@ -18,6 +20,54 @@ from trader.infra.http_contracts import (
     HttpStatusError,
     HttpTimeout,
 )
+
+
+@pytest.mark.parametrize("fail_ipv4", (False, True))
+def test_quote_connection_prefers_ipv4_and_preserves_hostname_and_fallback(monkeypatch, fail_ipv4):
+    attempts = []
+    addresses = [
+        (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2001:db8::1", 443, 0, 0)),
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.2", 443)),
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.1", 443)),
+    ]
+
+    def connect(address, timeout, **kwargs):
+        attempts.append(address[0])
+        if fail_ipv4 and address[0].startswith("192."):
+            raise socket.timeout()
+        return Mock(spec=socket.socket)
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *args: addresses.copy())
+    monkeypatch.setattr(driver, "create_connection", connect)
+    connection = driver._IPv4FirstConnection("quotes.invalid", 443, timeout=3)
+    sock = connection._new_conn()
+    assert 0 < sock.settimeout.call_args.args[0] <= 3
+    assert connection.host == "quotes.invalid"
+    assert attempts == (["192.0.2.2", "192.0.2.1", "2001:db8::1"] if fail_ipv4 else ["192.0.2.2"])
+
+
+def test_ipv4_preference_uses_one_deadline_and_stays_local_to_session(monkeypatch):
+    clock = [0.0]
+    timeouts = []
+
+    def connect(address, timeout, **kwargs):
+        timeouts.append(timeout)
+        clock[0] += timeout
+        raise socket.timeout()
+
+    addresses = [
+        (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2001:db8::1", 443, 0, 0)),
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.1", 443)),
+    ]
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *args: addresses.copy())
+    monkeypatch.setattr(driver, "create_connection", connect)
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    with driver.RequestsHttpTransport(prefer_ipv4=True, monotonic=time.monotonic) as transport:
+        with pytest.raises(HttpTimeout):
+            transport.get("https://quotes.invalid", timeout=3)
+    assert timeouts == [1.5, 1.5]
+    with driver.requests.Session() as other:
+        assert other.get_adapter("https://").poolmanager.pool_classes_by_scheme["https"] is driver.HTTPSConnectionPool
 
 
 def test_injected_attempt_inherits_absolute_deadline_and_reports_observation():

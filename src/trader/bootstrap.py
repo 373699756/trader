@@ -186,7 +186,7 @@ def BuildPerformanceExecutor(workers: int) -> BoundedExecutor:
 
 
 def BuildHttpExecutor(workers: int) -> IsolatedHttpExecutor:
-    return IsolatedHttpExecutor(worker_count=workers, transport_factory=RequestsHttpTransport)
+    return IsolatedHttpExecutor(worker_count=workers, transport_factory=partial(RequestsHttpTransport, prefer_ipv4=True))
 
 
 def CreateSyncProgress(started_at: float | None = None) -> SyncProgress:
@@ -1095,7 +1095,7 @@ def _build_worker_context(
         company_pool=company_pool,
         source_lanes=source_lanes,
         market_cache=market_cache,
-        http_executor=IsolatedHttpExecutor(worker_count=executors.http_workers, transport_factory=RequestsHttpTransport),
+        http_executor=BuildHttpExecutor(executors.http_workers),
     )
 
 

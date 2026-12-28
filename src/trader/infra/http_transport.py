@@ -5,6 +5,8 @@ from __future__ import annotations
 import json as json_codec
 import math
 import re
+import socket
+import sys
 import threading
 import time
 import zlib
@@ -13,8 +15,12 @@ from dataclasses import replace
 from urllib.parse import urlencode, urlsplit
 
 import requests
+from urllib3.connection import HTTPSConnection
+from urllib3.connectionpool import HTTPSConnectionPool
+from urllib3.exceptions import ConnectTimeoutError, NameResolutionError, NewConnectionError
 from urllib3.exceptions import HTTPError as UrllibHttpError
 from urllib3.exceptions import ReadTimeoutError
+from urllib3.util.connection import allowed_gai_family, create_connection
 
 from trader.infra.http_contracts import (
     EncodeHttpParameters,
@@ -61,6 +67,48 @@ class HttpRequestScope:
             return transport.post(url, headers=headers, json=json, timeout=timeout)
 
 
+class _IPv4FirstConnection(HTTPSConnection):
+    def _new_conn(self) -> socket.socket:
+        # Only the TCP destination changes. TLS and the HTTP Host header keep the original hostname.
+        deadline = time.monotonic() + self.timeout if self.timeout is not None else None
+        try:
+            addresses = socket.getaddrinfo(self._dns_host, self.port, allowed_gai_family(), socket.SOCK_STREAM)
+        except socket.gaierror as exc:
+            raise NameResolutionError(self.host, self, exc) from exc
+        addresses.sort(key=lambda entry: entry[0] != socket.AF_INET)
+        sys.audit("http.client.connect", self, self.host, self.port)
+        for index, (_, _, _, _, address) in enumerate(addresses):
+            remaining = len(addresses) - index
+            timeout = None
+            if deadline is not None:
+                # A blackholed address must leave time for the remaining addresses.
+                timeout = (deadline - time.monotonic()) / remaining
+                if timeout <= 0:
+                    raise ConnectTimeoutError(self, "connection deadline exceeded")
+            try:
+                sock = create_connection(
+                    (str(address[0]), self.port),
+                    timeout,
+                    source_address=self.source_address,
+                    socket_options=self.socket_options,
+                )
+            except OSError as exc:
+                if remaining > 1:
+                    continue
+                if isinstance(exc, socket.timeout):
+                    raise ConnectTimeoutError(self, "connection timed out") from exc
+                raise NewConnectionError(self, "connection failed") from exc
+            if deadline is not None:
+                # TLS can use the rest of the connect budget once TCP succeeds.
+                sock.settimeout(max(0.001, deadline - time.monotonic()))
+            return sock
+        raise NewConnectionError(self, "no resolved address")
+
+
+class _IPv4FirstPool(HTTPSConnectionPool):
+    ConnectionCls = _IPv4FirstConnection
+
+
 class RequestsHttpTransport:
     """One explicitly owned handle; concurrent borrowers never share a Session."""
 
@@ -74,6 +122,7 @@ class RequestsHttpTransport:
         inspect_response: Callable[[HttpRequest, HttpResponse], None] | None = None,
         execute_request: Callable[[HttpRequest], HttpResponse] | None = None,
         identity_content_encodings: tuple[str, ...] = (),
+        prefer_ipv4: bool = False,
     ) -> None:
         if deadline_limit is not None and (type(deadline_limit) not in {int, float} or not math.isfinite(deadline_limit)):
             raise ValueError("http_deadline_limit_invalid")
@@ -90,6 +139,7 @@ class RequestsHttpTransport:
         self._deadline_limit = deadline_limit
         self._inspect_response = inspect_response
         self._execute_request = execute_request
+        self._prefer_ipv4 = prefer_ipv4
         self._identity_content_encodings = frozenset(identity_content_encodings)
         self._lock = threading.Lock()
         self._session: requests.Session | None = None
@@ -209,6 +259,13 @@ class RequestsHttpTransport:
             if self._session is None:
                 self._session = requests.Session()
                 self._session.trust_env = False
+                if self._prefer_ipv4:
+                    adapter = self._session.get_adapter("https://")
+                    if not isinstance(adapter, requests.adapters.HTTPAdapter):
+                        raise HttpError("http_adapter_invalid")
+                    pools = adapter.poolmanager
+                    # urllib3 shares the default scheme mapping across managers.
+                    pools.pool_classes_by_scheme = {**pools.pool_classes_by_scheme, "https": _IPv4FirstPool}
             return self._attempt(request, started, deadline)
         finally:
             try:
