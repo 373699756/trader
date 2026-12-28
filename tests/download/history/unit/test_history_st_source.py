@@ -105,6 +105,7 @@ def test_transient_st_failure_retries_then_accepts_real_response(failure):
     result = source.fetch(BuildCurrentUniverse("600001"), _DAY)
     assert result[0].status == "clear" and len(transport.calls) == 2
     assert {call[1]["deadline"] for call in transport.calls} == {30.0}
+    assert {call[1]["connect_timeout_seconds"] for call in transport.calls} == {4.0}
     assert all(call[1]["timeout"] <= 15 for call in transport.calls)
     assert clock.waits and max(clock.waits) <= 0.05
     assert not any(report.failures for report in reports)

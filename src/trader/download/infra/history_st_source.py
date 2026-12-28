@@ -26,6 +26,7 @@ from trader.infra.workers import SubmitWithBackpressure, WorkerExecutor
 _NAME_HISTORY = re.compile(r"证券简称更名历史[：:]\s*</td>\s*<td[^>]*>(.*?)</td>", re.S)
 _CHECKPOINT_CODES = 64
 _ATTEMPT_SECONDS = 15.0
+_CONNECT_SECONDS = 4.0
 _TOTAL_SECONDS = 30.0
 _MAXIMUM_ATTEMPTS = 2
 _RETRYABLE_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
@@ -260,6 +261,7 @@ class HistoryStNameSource:
                     response = session.get(
                         f"https://vip.stock.finance.sina.com.cn/corp/go.php/vCI_CorpInfo/stockid/{code}.phtml",
                         headers={"User-Agent": "Mozilla/5.0"}, timeout=timeout, deadline=deadline,
+                        connect_timeout_seconds=min(_CONNECT_SECONDS, timeout),
                         cancel_requested=self._cancel_requested,
                     )
                     self._check_cancel()

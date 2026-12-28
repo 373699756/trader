@@ -47,14 +47,14 @@ class HttpRequestScope:
         connect_timeout_seconds: float | None = None,
     ) -> HttpResponse:
         with self._open_transport() as transport:
-            return transport.execute(HttpRequest(
-                "GET",
-                EncodeHttpParameters(url, params),
-                timeout,
-                tuple((headers or {}).items()),
+            return transport.get(
+                url,
+                timeout=timeout,
+                params=params,
+                headers=headers,
                 max_response_bytes=32 * 1024 * 1024,
                 connect_timeout_seconds=connect_timeout_seconds,
-            ))
+            )
 
     def post(self, url: str, *, headers: Mapping[str, str], json: object, timeout: float) -> HttpResponse:
         with self._open_transport() as transport:
@@ -135,6 +135,7 @@ class RequestsHttpTransport:
         deadline: float | None = None,
         max_response_bytes: int = 16 * 1024 * 1024,
         cancel_requested: Callable[[], bool] | None = None,
+        connect_timeout_seconds: float | None = None,
     ) -> HttpResponse:
         return self.execute(
             HttpRequest(
@@ -145,6 +146,7 @@ class RequestsHttpTransport:
                 deadline=deadline,
                 max_response_bytes=max_response_bytes,
                 cancel_requested=cancel_requested,
+                connect_timeout_seconds=connect_timeout_seconds,
             )
         )
 

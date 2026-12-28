@@ -145,6 +145,7 @@ class HttpTransport(Protocol):
         deadline: float | None = None,
         max_response_bytes: int = 16 * 1024 * 1024,
         cancel_requested: Callable[[], bool] | None = None,
+        connect_timeout_seconds: float | None = None,
     ) -> HttpResponse: ...
 
     def post(
