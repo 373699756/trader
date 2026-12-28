@@ -15,7 +15,7 @@ from pathlib import Path
 from trader.download.domain.baostock_daily import BaoStockIndustryInterval
 from trader.download.domain.history_reference import HistoryReferenceSnapshot
 from trader.download.domain.history_revision import HistoryRevision
-from trader.download.domain.prepared_reference import PreparedReference, RecordedHistoryPopulations
+from trader.download.domain.prepared_reference import HistoryReferenceBinding, PreparedReference, RecordedHistoryPopulations
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.infra.sqlite_codec import DecodeDate, EncodeDate, EncodeHash
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteConnectionOptions, SQLiteSession, SQLiteTransaction
@@ -112,18 +112,19 @@ def WriteHistoryReference(
     *,
     references: dict[str, PreparedReference] | None = None,
 ) -> None:
-    published = index.read(publication_id)
+    binding = HistoryReferenceBinding.parse(publication_id)
+    published = index.read(binding.publication_id)
     if (
         published is None
         or published.st_evidence != reference.st_evidence
         or reference.eligible_codes not in tuple(
-            tuple(item.code for item in population) for population in RecordedHistoryPopulations(published)
+            tuple(item.code for item in population) for population in RecordedHistoryPopulations(published, binding)
         )
     ):
         raise ValueError("history_reference_publication_conflict")
     if references is None:
         references = {}
-    references[publication_id] = published
+    references[binding.publication_id] = published
     digest = EncodeHash(reference.content_hash)
     existing = connection.run(
         "SELECT publication_id FROM reference_binding WHERE reference_hash=?", (digest,)
@@ -184,13 +185,14 @@ def _read(
     ).fetchone()
     if row is None:
         raise ValueError("history_reference_missing")
-    published = references.get(row[0]) if references is not None else None
+    binding = HistoryReferenceBinding.parse(row[0])
+    published = references.get(binding.publication_id) if references is not None else None
     if published is None:
-        published = index.read(row[0])
+        published = index.read(binding.publication_id)
     if published is None:
         raise ValueError("history_reference_missing")
     if references is not None:
-        references[row[0]] = published
+        references[binding.publication_id] = published
     intervals = tuple(
         BaoStockIndustryInterval(
             item[0],
@@ -207,7 +209,7 @@ def _read(
     )
     # A recorded cohort is immutable. Its digest determines whether it contains
     # only verified securities or also the explicitly permitted unknowns.
-    populations = tuple(tuple(item.code for item in population) for population in RecordedHistoryPopulations(published))
+    populations = tuple(tuple(item.code for item in population) for population in RecordedHistoryPopulations(published, binding))
     industry_codes = frozenset(item.code for item in intervals)
     matches = tuple(
         reference

@@ -49,7 +49,8 @@ REFERENCE = HistoryReferenceSnapshot(("600001",), (), (HistoryStEvidence("600001
 
 def _values(sequence: int = 1, cutoff: date = date(2026, 9, 10)):
     source = HistorySourceIdentity("baostock", "baostock_daily", f"history_ref_{REFERENCE.content_hash}_fixture", NOW)
-    calendar = HistoryCalendarIdentity((date(2026, 9, 9), cutoff), source.content_hash)
+    sessions = (date(2026, 9, 9), NOW.date())
+    calendar = HistoryCalendarIdentity((*sessions, cutoff) if cutoff > NOW.date() else sessions, source.content_hash)
     universe = HistoryUniverseIdentity(
         (HistorySecurityIdentity("600001", "浦发银行", "main", date(1999, 11, 10), None),),
         source.content_hash,

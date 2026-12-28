@@ -11,7 +11,7 @@ from trader.download.domain.history_price_qualification import (
     HISTORY_UNIVERSE_CONTRACT,
 )
 from trader.download.domain.history_sync import HistorySupplierContext
-from trader.download.domain.prepared_reference import PreparedReference
+from trader.download.domain.prepared_reference import HistoryReferenceBinding, PreparedReference
 from trader.download.domain.published_history import ProjectHistoryCell, PublishedHistoryWindow
 from trader.download.domain.price_review import PriceReviewRequestBudgetPort
 from trader.download.infra.baostock_sync_supplier import BaoStockHistorySupplier
@@ -26,18 +26,24 @@ class HistorySupplierRouter:
         prices: TencentQfqSupplier,
         reference: PreparedReference,
         *,
+        blacklist_codes: frozenset[str] = frozenset(),
         cancel_requested: Callable[[], bool] = lambda: False,
     ) -> None:
         self._baseline = baseline
         self._prices = prices
         self._reference = reference
+        self._binding = HistoryReferenceBinding(
+            reference.identity, tuple(item.code for item in reference.eligible_universe if item.code in blacklist_codes),
+        )
         self._cancel_requested = cancel_requested
         self._calendar: tuple[date, ...] = ()
 
     def load_context(self, as_of: date, sessions: int) -> HistorySupplierContext:
         if self._cancel_requested():
             raise RuntimeError("supplier_cancelled")
-        universe = self._reference.eligible_universe
+        universe = self._binding.select(self._reference)
+        if not universe:
+            raise ValueError("sync_population_empty")
         price_context = self._prices.load_history_context(
             as_of, sessions, universe, calendar=self._reference.calendar(as_of, sessions)
         )
@@ -49,7 +55,7 @@ class HistorySupplierRouter:
             price_context,
             industry_intervals=(),
             st_evidence=self._reference.st_evidence,
-            reference_id=self._reference.identity,
+            reference_id=self._binding.key,
             industry_readiness=None,
             source_versions=replace(
                 versions,

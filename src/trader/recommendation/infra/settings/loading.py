@@ -103,6 +103,24 @@ _STRATEGY_SECTION_FILES = {
 }
 
 
+def LoadBlacklistCodes(strategy_config_path: Path) -> frozenset[str]:
+    document = _read_json_object(strategy_config_path.parent / "filter.json")
+    _require_exact_keys(document, {"hard_filters"}, "filter")
+    return frozenset(_blacklist_codes(_mapping(document, "hard_filters")))
+
+
+def _blacklist_codes(filters: Mapping[str, object]) -> tuple[str, ...]:
+    _require_exact_keys(filters, {"blacklist_codes", "structured_risk_thresholds"}, "strategy.hard_filters")
+    codes = filters.get("blacklist_codes")
+    if not isinstance(codes, list) or any(
+        not isinstance(code, str) or len(code) != 6 or not code.isascii() or not code.isdigit() for code in codes
+    ):
+        raise ConfigurationError("hard_filters.blacklist_codes must contain six-digit codes")
+    if len(codes) != len(set(codes)):
+        raise ConfigurationError("hard_filters.blacklist_codes must be unique")
+    return tuple(codes)
+
+
 def LoadStrategySettings(
     config_path: str | os.PathLike[str],
     *,
@@ -174,18 +192,7 @@ def _parse_strategy(raw: dict[str, object], scoring_profile: ScoringProfileId | 
         "strategy.selection",
     )
     hard_filters_raw = _mapping(raw, "hard_filters")
-    _require_exact_keys(
-        hard_filters_raw,
-        {"blacklist_codes", "structured_risk_thresholds"},
-        "strategy.hard_filters",
-    )
-    blacklist_raw = hard_filters_raw.get("blacklist_codes")
-    if not isinstance(blacklist_raw, list) or any(
-        not isinstance(code, str) or len(code) != 6 or not code.isdigit() for code in blacklist_raw
-    ):
-        raise ConfigurationError("hard_filters.blacklist_codes must contain six-digit codes")
-    if len(blacklist_raw) != len(set(blacklist_raw)):
-        raise ConfigurationError("hard_filters.blacklist_codes must be unique")
+    blacklist_codes = _blacklist_codes(hard_filters_raw)
     rules_raw = raw.get("risk_rules")
     if not isinstance(rules_raw, list):
         raise ConfigurationError("risk_rules must be a list")
@@ -243,7 +250,7 @@ def _parse_strategy(raw: dict[str, object], scoring_profile: ScoringProfileId | 
             review_candidate_limit=_integer(selection_raw, "review_candidate_limit", minimum=1, maximum=120),
         ),
         hard_filters=HardFilterSettings(
-            blacklist_codes=tuple(blacklist_raw),
+            blacklist_codes=blacklist_codes,
             structured_risk_thresholds=_number_mapping(hard_filters_raw, "structured_risk_thresholds"),
         ),
         news_signal=news_signal,
@@ -662,6 +669,7 @@ def _threshold_tuple(
 
 
 __all__ = [
+    "LoadBlacklistCodes",
     "LoadLongWatchlist",
     "LoadProfileStrategySettings",
     "LoadStrategySettings",

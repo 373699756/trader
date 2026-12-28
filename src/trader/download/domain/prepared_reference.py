@@ -91,9 +91,39 @@ class PreparedReferenceObservation:
             raise ValueError("reference_observation_time_invalid")
 
 
-def RecordedHistoryPopulations(reference: PreparedReference) -> tuple[tuple[ListedSecurity, ...], ...]:
+@dataclass(frozen=True, slots=True)
+class HistoryReferenceBinding:
+    """Bind an official publication to the exact exclusions applied to its history."""
+
+    publication_id: str
+    exclusions: tuple[str, ...]
+
+    @classmethod
+    def parse(cls, key: str) -> "HistoryReferenceBinding":
+        publication_id, *codes = key.split(",")
+        return cls(publication_id, tuple(codes))
+
+    @property
+    def key(self) -> str:
+        return ",".join((self.publication_id, *self.exclusions))
+
+    def select(self, reference: PreparedReference) -> tuple[ListedSecurity, ...]:
+        eligible = reference.eligible_universe
+        excluded = frozenset(self.exclusions)
+        if reference.identity != self.publication_id or self.exclusions != tuple(
+            item.code for item in eligible if item.code in excluded
+        ):
+            raise ValueError("history_reference_exclusions_invalid")
+        return tuple(item for item in eligible if item.code not in excluded)
+
+
+def RecordedHistoryPopulations(
+    reference: PreparedReference, binding: HistoryReferenceBinding,
+) -> tuple[tuple[ListedSecurity, ...], ...]:
     """Return the distinct nonempty ST cohorts whose original identities may be recorded."""
-    downloaded = reference.eligible_universe
+    downloaded = binding.select(reference)
+    if binding.exclusions:
+        return (downloaded,) if downloaded else ()
     verified_codes = frozenset(item.code for item in reference.st_evidence if item.status == "clear")
     verified = tuple(item for item in downloaded if item.code in verified_codes)
     if verified == downloaded or not verified:
@@ -102,6 +132,7 @@ def RecordedHistoryPopulations(reference: PreparedReference) -> tuple[tuple[List
 
 
 __all__ = [
+    "HistoryReferenceBinding",
     "PreparedReference",
     "PreparedReferenceObservation",
     "RecordedHistoryPopulations",

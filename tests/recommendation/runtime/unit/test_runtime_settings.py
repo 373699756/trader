@@ -13,7 +13,7 @@ from trader.recommendation.application.runtime.cadence import CadencePlanner
 from trader.recommendation.application.runtime.schedule import MarketPhase, PhaseAt
 from trader.recommendation.domain.market.quote_freshness import QuoteFreshnessAgeSeconds, QuoteSnapshotTime
 from trader.recommendation.infra.policy_settings import BuildCadencePolicy
-from trader.recommendation.infra.settings.loading import LoadLongWatchlist, LoadStrategySettings
+from trader.recommendation.infra.settings.loading import LoadBlacklistCodes, LoadLongWatchlist, LoadStrategySettings
 
 
 @pytest.mark.parametrize("attempts", (0, 6, True, 1.5))
@@ -137,7 +137,11 @@ def test_configuration_contract_is_valid() -> None:
     assert runtime.deepseek.model == "deepseek-v4-flash"
     assert runtime.deepseek.adaptive.cooldown_seconds == 900
     assert runtime.deepseek.adaptive.minimum_application_ratio == pytest.approx(0.4)
-    assert strategy.hard_filters.blacklist_codes == ()
+    blacklist = LoadBlacklistCodes(runtime.strategy_config_path)
+    assert len(blacklist) == 34
+    assert blacklist == frozenset(strategy.hard_filters.blacklist_codes)
+    assert {"000600", "605117"} <= blacklist
+    assert blacklist.isdisjoint({"301611", "600278"})
     assert strategy.hard_filters.structured_risk_thresholds == {
         "major_shareholder_reduction": 0.0,
         "financial_fraud_history": 0.0,

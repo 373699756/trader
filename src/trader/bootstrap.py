@@ -70,7 +70,7 @@ from trader.infra.isolated_http import IsolatedHttpExecutor
 from trader.infra.process_lock import ProcessLock
 from trader.recommendation.infra.settings.company import LoadCompanyScoringPolicy
 from trader.recommendation.infra.settings.loading import (
-    LoadLongWatchlist, LoadPredictionTargets, LoadProfileStrategySettings, LoadStrategySettings,
+    LoadBlacklistCodes, LoadLongWatchlist, LoadPredictionTargets, LoadProfileStrategySettings, LoadStrategySettings,
 )
 from trader.entrypoints.configuration_report import ValidatedConfiguration
 from trader.infra.settings import LoadRuntimeSettings, RuntimeSettings
@@ -223,7 +223,7 @@ def ExecuteSync(
     def sync_history(reference: PreparedReference) -> HistoryMaintenanceStatus:
         configuration = LoadHistorySyncConfiguration(settings.project_root, paths)
         return history_progress.run(partial(
-                ExecuteHistoryDownload, configuration,
+                ExecuteHistoryDownload, configuration, blacklist_codes=LoadBlacklistCodes(settings.strategy_config_path),
                 shutdown_timeout_seconds=settings.pipeline.shutdown_timeout_seconds,
                 reference=reference, progress=history_progress, clock=lambda: reference.checked_at,
                 cancel_requested=cancel_requested, disk_medium=settings.disk_medium,
@@ -253,6 +253,7 @@ def ValidateSyncConfiguration(settings: RuntimeSettings, target: SyncTarget) -> 
 
     if target in ("all", "history"):
         LoadHistorySyncConfiguration(settings.project_root, settings.data_paths)
+        LoadBlacklistCodes(settings.strategy_config_path)
     if target in ("all", "company"):
         LoadCompanySyncConfiguration(settings.project_root)
         LoadCompanyScoringPolicy(settings.strategy_config_path)
@@ -458,6 +459,7 @@ def ExecuteHistoryDownload(
     configuration: HistorySyncConfiguration,
     *,
     shutdown_timeout_seconds: float,
+    blacklist_codes: frozenset[str] = frozenset(),
     reference: PreparedReference | None = None,
     progress: HistorySyncProgressPort | None = None,
     clock: Callable[[], datetime] | None = None,
@@ -491,9 +493,8 @@ def ExecuteHistoryDownload(
                                      price_policy=BaoStockRequestPolicy(
                                          configuration.supplier_timeout_seconds, configuration.supplier_retries
                                      )) as baseline:
-            http_pool = TencentSessionPool(
-                tuple(http_resources.enter_context(OpenExternalHttp()) for _index in range(configuration.history_workers))
-            )
+            sessions = tuple(http_resources.enter_context(OpenExternalHttp()) for _index in range(configuration.history_workers))
+            http_pool = TencentSessionPool(sessions)
             prices = TencentQfqSupplier(
                 TencentQfqDependencies(
                     http_pool.borrow, lambda _as_of: reference.eligible_universe,
@@ -506,7 +507,7 @@ def ExecuteHistoryDownload(
             )
             return ExecuteHistorySync(
                 configuration,
-                HistorySupplierRouter(baseline, prices, reference, cancel_requested=cancel_requested),
+                HistorySupplierRouter(baseline, prices, reference, blacklist_codes=blacklist_codes, cancel_requested=cancel_requested),
                 clock=clock, progress=progress, cancel_requested=cancel_requested, sqlite_policy=sqlite_policy,
                 resources=HistorySyncResources(
                     history_pool, history_writer, disk_kind=disk_kind,

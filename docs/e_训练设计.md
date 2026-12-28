@@ -128,6 +128,8 @@ Tomorrow 和 D25 在正常训练入口持有历史输入锁，通过下载侧的
 
 路径以 [runtime.json](../config/runtime.json) 的 `data_dir=data` 举例。源表类型、单位、索引和写入规则见各行的下载字典。训练通过[已发布快照读取器](../src/trader/download/infra/history_snapshot_reader.py)固定输入。
 
+Tomorrow 和 D25 的全部档位按所选历史快照的证券集合构样。历史同步发布筛除黑名单后的快照后，新训练在整个窗口排除这些证券。只修改配置不会改变已有快照、已启动训练或已有模型。
+
 | 先查哪份资料 | 用哪些键定位 | 在训练中决定什么 |
 | --- | --- | --- |
 | [历史目录](d_下载设计.md#db-catalog) `data/history/catalog.sqlite3` | `published_snapshot.sync_sequence/snapshot_hash` 对应 `history_snapshot.id/content_hash`，后者绑定 `calendar_hash/universe_hash/source_hash` 和 `data_cutoff_date/label_cutoff_date` | 固定资料来源、数据与标签截止日。`snapshot_partition` 按年月指向年库文件及分区可见序号 |

@@ -14,7 +14,7 @@ from trader.download.domain.history_control import (
     HistorySyncState,
     HistoryUniverseIdentity,
 )
-from trader.download.domain.prepared_reference import PreparedReference, RecordedHistoryPopulations
+from trader.download.domain.prepared_reference import HistoryReferenceBinding, PreparedReference, RecordedHistoryPopulations
 from trader.download.infra.reference_index import SQLiteReferenceIndex
 from trader.infra.sqlite_codec import DecodeDate, DecodeHash, DecodeTime, EncodeDate, EncodeHash, EncodeTime
 from trader.infra.sqlite_connection import SQLiteConnection, SQLiteSchema
@@ -151,14 +151,15 @@ def ReadControlRecord(
         digest = DecodeHash(row[0])
     elif kind == "universe":
         source_hash = DecodeHash(row[1])
-        reference = _reference(index, row[3], references)
+        binding = HistoryReferenceBinding.parse(row[3])
+        reference = _reference(index, binding.publication_id, references)
         digest = DecodeHash(row[0])
         candidates = tuple(
             HistoryUniverseIdentity(tuple(
                 HistorySecurityIdentity(item.code, item.name, item.board, item.listed_on, item.delisted_on)
                 for item in population
             ), source_hash)
-            for population in RecordedHistoryPopulations(reference)
+            for population in RecordedHistoryPopulations(reference, binding)
         )
         matches = tuple(item for item in candidates if item.content_hash == digest)
         if len(matches) != 1 or len(matches[0].securities) != row[2]:
@@ -220,7 +221,10 @@ def WriteControlRecord(
             (digest, value.source, value.dataset, value.supplier_contract, EncodeTime(value.observed_at)),
         )
     elif isinstance(value, HistoryCalendarIdentity):
-        reference = _reference(index, publication_id, references)
+        if publication_id is None:
+            raise ValueError("history_reference_publication_missing")
+        official_id = HistoryReferenceBinding.parse(publication_id).publication_id
+        reference = _reference(index, official_id, references)
         selected = tuple(day for day in reference.open_dates if value.open_dates[0] <= day <= value.open_dates[-1])
         if selected != value.open_dates:
             raise ValueError("history_calendar_binding_invalid")
@@ -232,15 +236,18 @@ def WriteControlRecord(
                 EncodeDate(selected[0]),
                 EncodeDate(selected[-1]),
                 len(selected),
-                publication_id,
+                official_id,
             ),
         )
     elif isinstance(value, HistoryUniverseIdentity):
-        reference = _reference(index, publication_id, references)
+        if publication_id is None:
+            raise ValueError("history_reference_publication_missing")
+        binding = HistoryReferenceBinding.parse(publication_id)
+        reference = _reference(index, binding.publication_id, references)
         populations = tuple(
             tuple(HistorySecurityIdentity(item.code, item.name, item.board, item.listed_on, item.delisted_on)
                   for item in population)
-            for population in RecordedHistoryPopulations(reference)
+            for population in RecordedHistoryPopulations(reference, binding)
         )
         if value.securities not in populations:
             raise ValueError("history_universe_binding_invalid")

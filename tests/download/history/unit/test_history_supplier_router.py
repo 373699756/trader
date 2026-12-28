@@ -63,6 +63,60 @@ def test_history_context_uses_the_current_exchange_universe() -> None:
     assert HISTORY_UNIVERSE_CONTRACT in context.source_versions.dependency_versions
 
 
+def test_history_blacklist_is_bound_to_each_snapshot_and_training_input(tmp_path):
+    from trader.bootstrap import ExecuteHistorySync
+    from trader.download.infra.reference_index import SQLiteReferenceIndex
+    from trader.training.infra.tomorrow.training import OpenTomorrowHistoryInput
+
+    dates = (date(2026, 9, 8), date(2026, 9, 9))
+    reference = PrepareHistoryReference(BuildCurrentUniverse("600001", "600002"), dates)
+    policy = SQLitePolicyFixture()
+    root = tmp_path / "history"
+    configuration = HistorySyncConfiguration(
+        root, tmp_path / "reference", sessions=2, reread_sessions=2, minimum_free_bytes=0,
+    )
+    index = SQLiteReferenceIndex(configuration.reference_root / "company_st.sqlite3", sqlite_policy=policy)
+    index.publish(reference, reference.st_evidence)
+    control = HistoryControlIndex(root / "catalog.sqlite3", sqlite_policy=policy)
+    requested = []
+
+    class RecordingPrices(Prices):
+        def fetch_window(self, security, dates, **kwargs):
+            requested.append(security.code)
+            return super().fetch_window(security, dates, **kwargs)
+
+    def synchronize(exclusions):
+        supplier = HistorySupplierRouter(Baseline(dates), RecordingPrices(), reference, blacklist_codes=exclusions)
+        return ExecuteHistorySync(
+            configuration, supplier, clock=lambda: HistorySyncAfter(dates[-1]), sqlite_policy=policy,
+        )
+
+    excluded = frozenset({"600002", "999999"})
+    assert synchronize(excluded).published
+    assert requested == ["600001"]
+    first = control.load_published_state()
+    assert control.read_universe_reference(first.universe.content_hash) == reference
+    assert synchronize(excluded).state == "already_current"
+    assert synchronize(frozenset()).published
+    assert requested == ["600001", "600002"]
+    assert synchronize(excluded).published
+    assert requested == ["600001", "600002"]
+    history = OpenTomorrowHistoryInput(root, sqlite_policy=policy)
+    assert history.universe_count == 1
+    assert {row.code for row in history.iter_training_rows(dates)} == {"600001"}
+    assert control.load_published_state(sequence=first.snapshot.sequence) == first
+    assert len(control.load_published_state(sequence=2).universe.securities) == 2
+    assert index.read() == reference
+
+
+def test_history_blacklist_cannot_publish_an_empty_universe():
+    dates = (date(2026, 9, 8), date(2026, 9, 9))
+    reference = PrepareHistoryReference(BuildCurrentUniverse("600001"), dates)
+    supplier = HistorySupplierRouter(Baseline(dates), Prices(), reference, blacklist_codes=frozenset({"600001"}))
+    with pytest.raises(ValueError, match="sync_population_empty"):
+        supplier.load_context(dates[-1], len(dates))
+
+
 def test_st_check_uses_current_check_day_instead_of_resumed_price_cutoff():
     dates = (date(2026, 10, 8), date(2026, 10, 9))
     checked = date(2026, 10, 18)

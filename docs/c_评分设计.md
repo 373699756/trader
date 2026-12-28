@@ -985,7 +985,7 @@ D25机会标签、固定六槽贡献、入选均值和真实资金收益分别�
 
 | 字段路径 | 中文作用 | 当前值 |
 | --- | --- | --- |
-| `hard_filters.blacklist_codes` | 静态黑名单六位代码数组 | `[]` |
+| `hard_filters.blacklist_codes` | 静态黑名单六位代码数组，历史同步共用 | [34 股名单](../config/filter.json) |
 | `hard_filters.structured_risk_thresholds.major_shareholder_reduction` | 大股东减持硬风险硬门上界，actual>本值才拒绝 | `0` |
 | `hard_filters.structured_risk_thresholds.financial_fraud_history` | 财务造假历史硬门上界，actual>本值才拒绝 | `0` |
 | `hard_filters.structured_risk_thresholds.official_investigation_history` | 正式立案调查历史硬门上界，actual>本值才拒绝 | `0` |

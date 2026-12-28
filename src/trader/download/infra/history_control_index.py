@@ -28,7 +28,7 @@ from trader.download.domain.history_control import (
     HistoryUniverseIdentity,
 )
 from trader.download.domain.history_reference import HistoryReferenceSnapshot
-from trader.download.domain.prepared_reference import PreparedReference
+from trader.download.domain.prepared_reference import HistoryReferenceBinding, PreparedReference
 from trader.download.infra.history_control_rows import (
     HISTORY_CONTROL_SCHEMA,
     ControlKeys,
@@ -266,7 +266,7 @@ class HistoryControlIndex:
                 ).fetchone()
                 if index is None or row is None:
                     raise HistoryControlError("history_reference_missing")
-                reference = index.read(row[0])
+                reference = index.read(HistoryReferenceBinding.parse(row[0]).publication_id)
                 if reference is None:
                     raise HistoryControlError("history_reference_missing")
                 return reference
