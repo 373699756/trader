@@ -165,6 +165,8 @@ if TYPE_CHECKING:
     from trader.training.entrypoints.report_output import TrainingReportOutput
     from trader.training.application.research_commands import ResearchEvidenceCommand, ResearchEvidenceResult
 
+_QUOTE_HTTP_FACTORY = partial(RequestsHttpTransport, prefer_ipv4=True)
+
 
 def OpenExternalHttp(
     *,
@@ -186,7 +188,7 @@ def BuildPerformanceExecutor(workers: int) -> BoundedExecutor:
 
 
 def BuildHttpExecutor(workers: int) -> IsolatedHttpExecutor:
-    return IsolatedHttpExecutor(worker_count=workers, transport_factory=partial(RequestsHttpTransport, prefer_ipv4=True))
+    return IsolatedHttpExecutor(worker_count=workers, transport_factory=_QUOTE_HTTP_FACTORY)
 
 
 def CreateSyncProgress(started_at: float | None = None) -> SyncProgress:
@@ -866,14 +868,12 @@ def BuildProfiledSystem(
             ))
     web_profiles = {system.profile_id: system.web_services for system in systems}
     history_settings = LoadHistoryQuoteSettings(settings.project_root / "config/history_quotes.json")
-    history_client = TencentClient(session_factory=OpenExternalHttp, timeout_seconds=history_settings.timeout_seconds,
+    history_client = TencentClient(session_factory=_QUOTE_HTTP_FACTORY, timeout_seconds=history_settings.timeout_seconds,
                                    worker_pool=None)
     readers = tuple(system.records for system in systems)
     primary.input_preloader.register_startup_observer(partial(ReportSettlementHistory, readers))
     history_quotes = HistoryQuotes(readers,
-        lambda codes, now, deadline, cancelled: history_client.fetch_quotes(
-            codes, now, deadline=deadline, cancel_event=cancelled,
-        ),
+        lambda codes, now, deadline, stop: history_client.fetch_quotes(codes, now, deadline=deadline, cancel_event=stop),
         ShanghaiClock(_utc_now).now,
         ChinaTradingCalendar(primary.market_data.references.reference, now=_utc_now).open_dates,
         policy_settings.BuildCadencePolicy(settings.pipeline).sessions,
