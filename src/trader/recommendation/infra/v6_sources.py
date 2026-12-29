@@ -1,10 +1,11 @@
-"""Bind V6 to the three published model decisions, without rerunning predictors."""
+"""Bind V6 to its published model decisions, without rerunning predictors."""
 
 from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
 from datetime import date, datetime, time
+from itertools import combinations
 from zoneinfo import ZoneInfo
 
 from trader.infra.serialization.fields import IsSha256Text
@@ -29,7 +30,7 @@ from trader.recommendation.domain.scoring.profile_identity import (
     ScoringProfileId,
     TomorrowScoreScale,
 )
-from trader.recommendation.domain.v6_ranking import RankV6Candidates, V6Candidate, V6Ranking, V6SourceError
+from trader.recommendation.domain.v6_ranking import RankV6Candidates, V6Candidate, V6Ranking, V6SourceError, V6Weights
 from trader.recommendation.infra.persistence.freeze_records import SQLiteFreezeRecords
 from trader.recommendation.infra.persistence.freeze_trace_index import (
     ResearchTraceConflictError,
@@ -251,57 +252,61 @@ def _same_quote(left: ResearchPopulationAudit, right: ResearchPopulationAudit, *
     )
 
 
-def _candidate(
-    first: ResearchPopulationAudit, second: ResearchPopulationAudit, third: ResearchPopulationAudit,
-) -> V6Candidate:
-    a, b, c = first.decision, second.decision, third.decision
+def _candidate(rows: tuple[ResearchPopulationAudit, ...]) -> V6Candidate:
+    first = rows[0]
+    decisions = tuple(row.decision for row in rows if row.decision is not None)
+    if len(decisions) != len(rows):
+        raise V6SourceError("v6_common_scores_mismatch")
+    a, b, c = decisions[:3]
+    tcn = decisions[3] if len(decisions) == 4 else None
     if (
-        a is None or b is None or c is None
-        or a.local_score is None or a.local_score != b.local_score or a.local_score != c.local_score
+        a.local_score is None or any(item.local_score != a.local_score for item in decisions)
         or a.target_probability is None or b.target_probability is None or c.target_probability is None
+        or (tcn is not None and tcn.target_probability is None)
         or c.ranking_score is None or a.price is None or a.amount is None
     ):
         raise V6SourceError("v6_common_scores_mismatch")
-    restrictions = sorted({item.execution_gate for item in (a, b, c) if item.execution_gate})
-    observe = any(item.disposition == ScoredDisposition.OBSERVE_ONLY.value for item in (first, second, third))
+    restrictions = sorted({item.execution_gate for item in decisions if item.execution_gate})
+    observe = any(item.disposition == ScoredDisposition.OBSERVE_ONLY.value for item in rows)
     return V6Candidate(
         code=first.code, board=first.board, industry=first.industry, price=a.price, amount=a.amount,
         quote_source_time=first.quote_source_time, local_score=a.local_score, v1_probability=a.target_probability,
         v2_probability=b.target_probability, v3_probability=c.target_probability, v3_ranking_score=c.ranking_score,
+        v5_probability=tcn.target_probability if tcn is not None else None,
         disposition=ScoredDisposition.OBSERVE_ONLY.value if observe else ScoredDisposition.PASS.value,
         execution_gate=",".join(restrictions) if restrictions else None,
     )
 
 
-def _rank(v1: _Source, v2: _Source, v3: _Source, target: PredictionTarget, trade_date: date) -> V6Ranking:
-    if not len(v1.population) == len(v2.population) == len(v3.population):
+def _rank(
+    sources: tuple[_Source, ...], target: PredictionTarget, trade_date: date, weights: V6Weights,
+) -> V6Ranking:
+    if len(sources) != len(weights.profiles) or len({len(source.population) for source in sources}) != 1:
         raise V6SourceError("v6_population_size_mismatch")
-    common = v1.valid_codes & v2.valid_codes & v3.valid_codes
+    common = sources[0].valid_codes.intersection(*(source.valid_codes for source in sources[1:]))
     candidates: list[V6Candidate] = []
-    for first, second, third in zip(v1.population, v2.population, v3.population, strict=True):
-        included = first.code in common
-        if (
-            not _same_quote(first, second, common=included)
-            or not _same_quote(first, third, common=included)
-            or not _same_quote(second, third, common=included)
-        ):
+    for rows in zip(*(source.population for source in sources), strict=True):
+        included = rows[0].code in common
+        if any(not _same_quote(left, right, common=included) for left, right in combinations(rows, 2)):
             raise V6SourceError("v6_market_batch_mismatch")
         if included:
-            candidates.append(_candidate(first, second, third))
+            candidates.append(_candidate(rows))
     return RankV6Candidates(
         tuple(candidates),
         strategy=target.strategy,
         trade_date=trade_date,
-        observed_at=max(v1.visible_at, v2.visible_at, v3.visible_at),
-        population_count=len(v1.population),
-        source_counts=(len(v1.valid_codes), len(v2.valid_codes), len(v3.valid_codes)),
-        source_versions=(v1.version, v2.version, v3.version),
+        observed_at=max(source.visible_at for source in sources),
+        population_count=len(sources[0].population),
+        source_counts=tuple(len(source.valid_codes) for source in sources),
+        source_versions=tuple(source.version for source in sources),
+        weights=weights,
     )
 
 
 def RankV6Observations(
     v1: FreezeObservation, v2: FreezeObservation, v3: FreezeObservation,
-    *, target: PredictionTarget, trade_date: date, as_of: datetime,
+    *, target: PredictionTarget, trade_date: date, as_of: datetime, weights: V6Weights,
+    v5: FreezeObservation | None = None,
 ) -> V6Ranking:
     """Live snapshots must all carry the same market batch, including unselected rows."""
     def live(observation: FreezeObservation, profile: ScoringProfileId) -> _Source:
@@ -321,7 +326,12 @@ def RankV6Observations(
         return _source(source, profile, freeze, max(event.observed_at, freeze.model_use.generated_at))
 
     try:
-        return _rank(live(v1, "v1"), live(v2, "v2"), live(v3, "v3"), target, trade_date)
+        sources = (live(v1, "v1"), live(v2, "v2"), live(v3, "v3"))
+        if weights.tcn > 0:
+            if v5 is None:
+                raise V6SourceError("v6_waiting_sources")
+            return _rank((*sources, live(v5, "v5")), target, trade_date, weights)
+        return _rank(sources, target, trade_date, weights)
     except V6SourceError:
         raise
     except (TypeError, ValueError) as exc:
@@ -356,13 +366,9 @@ class V6SourceReader:
         except (FreezeRecordUnavailableError, ResearchTraceConflictError, sqlite3.Error, OSError, ValueError, TypeError) as exc:
             raise V6SourceError("v6_source_unavailable") from exc
 
-    def rank(self, target: PredictionTarget, trade_date: date, *, as_of: datetime) -> V6Ranking:
-        return _rank(
-            self._read("v1", target, trade_date, as_of),
-            self._read("v2", target, trade_date, as_of),
-            self._read("v3", target, trade_date, as_of),
-            target, trade_date,
-        )
+    def rank(self, target: PredictionTarget, trade_date: date, *, as_of: datetime, weights: V6Weights) -> V6Ranking:
+        sources = tuple(self._read(profile, target, trade_date, as_of) for profile in weights.profiles)
+        return _rank(sources, target, trade_date, weights)
 
     def eligible_industries(
         self, target: PredictionTarget, trade_date: date, *, as_of: datetime,

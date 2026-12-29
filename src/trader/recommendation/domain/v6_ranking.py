@@ -1,17 +1,53 @@
-"""V6 ranks four signals on one intersection of three scored populations."""
+"""Rank the selected V6 signals on one common population."""
 
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
+from fractions import Fraction
+from math import lcm
 
 from trader.recommendation.domain.market.factors import AverageRankPercentiles
 from trader.recommendation.domain.publication.models import ScoredDisposition, Strategy
+from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
+
+V6_BASE_PROFILES: tuple[ScoringProfileId, ...] = ("v1", "v2", "v3")
 
 
 class V6SourceError(ValueError):
     """A ranking cannot be proved from this set of observations."""
+
+
+@dataclass(frozen=True, slots=True)
+class V6Weights:
+    local: float
+    logistic: float
+    lightgbm: float
+    lambdarank: float
+    tcn: float
+
+    def __post_init__(self) -> None:
+        if any(isinstance(value, bool) or not 0 <= value <= 1 for value in self._values()):
+            raise ValueError("v6_weights_invalid")
+        if sum(self._fractions()) != 1:
+            raise ValueError("v6_weights_invalid")
+
+    @property
+    def profiles(self) -> tuple[ScoringProfileId, ...]:
+        return (*V6_BASE_PROFILES, "v5") if self.tcn > 0 else V6_BASE_PROFILES
+
+    def _values(self) -> tuple[float, ...]:
+        return self.local, self.logistic, self.lightgbm, self.lambdarank, self.tcn
+
+    def _fractions(self) -> tuple[Fraction, ...]:
+        return tuple(Fraction(str(value)) for value in self._values())
+
+    def coefficients(self) -> tuple[int, ...]:
+        """Keep exact decimal weights through the code tie-breaker."""
+        fractions = self._fractions()
+        denominator = lcm(*(value.denominator for value in fractions))
+        return tuple(int(value * denominator) for value in fractions)
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,6 +65,7 @@ class V6Candidate:
     v3_ranking_score: float
     disposition: str
     execution_gate: str | None
+    v5_probability: float | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +76,7 @@ class V6Seat(V6Candidate):
     v1_percentile: float
     v2_percentile: float
     v3_percentile: float
+    v5_percentile: float | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,9 +86,15 @@ class V6Ranking:
     observed_at: datetime
     population_count: int
     common_count: int
-    source_counts: tuple[int, int, int]
-    source_versions: tuple[str, str, str]
+    source_counts: tuple[int, ...]
+    source_versions: tuple[str, ...]
     seats: tuple[V6Seat, ...]
+    weights: V6Weights | None
+
+
+def WeightedRank(coefficients: tuple[int, ...], ranks: tuple[int, ...]) -> int:
+    """Use twice the zero-based mean ranks, with zero in the unused V5 slot."""
+    return sum(weight * rank for weight, rank in zip(coefficients, ranks, strict=True))
 
 
 def RankV6Candidates(
@@ -60,8 +104,9 @@ def RankV6Candidates(
     trade_date: date,
     observed_at: datetime,
     population_count: int,
-    source_counts: tuple[int, int, int],
-    source_versions: tuple[str, str, str],
+    source_counts: tuple[int, ...],
+    source_versions: tuple[str, ...],
+    weights: V6Weights,
 ) -> V6Ranking:
     """Rank without rounding intermediate percentiles or reinterpreting scores as probabilities."""
     if strategy not in (Strategy.TOMORROW, Strategy.D25):
@@ -69,12 +114,16 @@ def RankV6Candidates(
     if not candidates:
         raise V6SourceError("v6_empty_common_population")
     if (
-        len({item.code for item in candidates}) != len(candidates)
+        len(source_counts) != len(weights.profiles) or len(source_versions) != len(weights.profiles)
+        or len({item.code for item in candidates}) != len(candidates)
         or min(source_counts) < len(candidates)
         or max(source_counts) > population_count
         or any(item.disposition == ScoredDisposition.REJECT.value for item in candidates)
     ):
         raise V6SourceError("v6_invalid_common_population")
+    v5_values = tuple(item.v5_probability for item in candidates if item.v5_probability is not None)
+    if len(v5_values) != (len(candidates) if weights.tcn > 0 else 0) or any(not 0 <= p <= 1 for p in v5_values):
+        raise V6SourceError("v6_invalid_v5_probability")
 
     # Twice the zero-based average rank is integral even for tied blocks. This
     # preserves exact ties in the weighted sum through the code tie-breaker.
@@ -86,11 +135,15 @@ def RankV6Candidates(
     lambdarank = AverageRankPercentiles(
         [item.v3_probability if tomorrow else item.v3_ranking_score for item in candidates], scale=scale,
     )
+    tcn = AverageRankPercentiles(v5_values, scale=scale)
+    coefficients = weights.coefficients()
     numerator = tuple(
-        a + b + (2 * c + 4 * d if tomorrow else c + d)
-        for a, b, c, d in zip(local, logistic, lightgbm, lambdarank, strict=True)
+        WeightedRank(coefficients, (
+            int(local[i]), int(logistic[i]), int(lightgbm[i]), int(lambdarank[i]), int(tcn[i]) if tcn else 0,
+        ))
+        for i in range(len(candidates))
     )
-    denominator = scale * (8 if tomorrow else 4)
+    denominator = scale * sum(coefficients)
     by_board: Counter[str] = Counter()
     seats: list[V6Seat] = []
     for index in sorted(range(len(candidates)), key=lambda i: (-numerator[i], candidates[i].code)):
@@ -110,6 +163,7 @@ def RankV6Candidates(
             v2_probability=candidate.v2_probability,
             v3_probability=candidate.v3_probability,
             v3_ranking_score=candidate.v3_ranking_score,
+            v5_probability=candidate.v5_probability,
             disposition=candidate.disposition,
             execution_gate=candidate.execution_gate,
             rank=len(seats) + 1,
@@ -118,12 +172,17 @@ def RankV6Candidates(
             v1_percentile=logistic[index] * 100 / scale,
             v2_percentile=lightgbm[index] * 100 / scale,
             v3_percentile=lambdarank[index] * 100 / scale,
+            v5_percentile=tcn[index] * 100 / scale if tcn else None,
         ))
         if len(seats) == 6:
             break
     return V6Ranking(
-        strategy, trade_date, observed_at, population_count, len(candidates), source_counts, source_versions, tuple(seats),
+        strategy, trade_date, observed_at, population_count, len(candidates), source_counts, source_versions,
+        tuple(seats), weights,
     )
 
 
-__all__ = ["RankV6Candidates", "V6Candidate", "V6Ranking", "V6Seat", "V6SourceError"]
+__all__ = [
+    "V6_BASE_PROFILES", "RankV6Candidates", "V6Candidate", "V6Ranking", "V6Seat", "V6SourceError",
+    "V6Weights", "WeightedRank",
+]

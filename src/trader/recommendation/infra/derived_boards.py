@@ -12,6 +12,7 @@ from functools import partial
 from pathlib import Path
 
 from trader.infra.settings import RuntimeSettings
+from trader.infra.settings.parser import ConfigurationError
 from trader.infra.shutdown import ShutdownDeadline, ShutdownStep
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.application.pipeline.freeze_publish.freeze_events import FreezeObservation
@@ -20,9 +21,10 @@ from trader.recommendation.application.research_boards import BoardQueries, Boar
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget, PredictionTargets
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId
-from trader.recommendation.domain.v6_ranking import V6Ranking
+from trader.recommendation.domain.v6_ranking import V6Ranking, V6Weights
 from trader.recommendation.domain.v8 import V8_WINDOW
 from trader.recommendation.infra.board_records import BoardRecords
+from trader.recommendation.infra.v6_settings import LoadV6Settings, V6Settings
 from trader.recommendation.infra.v6_sources import RankV6Observations, V6SourceReader
 from trader.recommendation.infra.v8_inference import RunV8Inference
 from trader.recommendation.infra.v8_panel import ReadV8Panel
@@ -59,6 +61,12 @@ class BoardEngine:
         self.now = now
         self._open = settings.pipeline.market_sessions.morning_open
         self._targets = targets
+        self._weights: V6Settings | None
+        try:
+            self._weights = LoadV6Settings(settings.config_path.parent)
+        except ConfigurationError:
+            # Invalid research weights block new V6 rankings only.
+            self._weights = None
         self._sources = V6SourceReader(settings.data_paths, sqlite_policy=policy)
         self._records = BoardRecords(self.root)
         self.queries = BoardQueries(now, self._open, settings.pipeline.round_timeout_seconds)
@@ -66,18 +74,26 @@ class BoardEngine:
         self._d25 = _Inputs()
         self._wake = threading.Event()
 
-    def _target(self, strategy: Strategy) -> PredictionTarget:
-        target = self._targets.for_profile("v1", strategy)
-        if target != self._targets.for_profile("v2", strategy) or target != self._targets.for_profile("v3", strategy):
+    def _weights_for(self, target: PredictionTarget) -> V6Weights:
+        if self._weights is None:
+            raise ConfigurationError("v6_weights_invalid")
+        weights = self._weights.for_strategy(target.strategy)
+        if any(self._targets.for_profile(profile, target.strategy) != target for profile in weights.profiles):
             raise ValueError("v6_target_mismatch")
-        return target
+        return weights
 
     def observers(self, profile: ScoringProfileId) -> tuple[_Observer, ...]:
-        return () if profile == "v5" else (partial(self._observe, profile),)
+        if self._weights is None or (
+            profile not in self._weights.tomorrow.profiles and profile not in self._weights.d25.profiles
+        ):
+            return ()
+        return (partial(self._observe, profile),)
 
     def _observe(self, profile: ScoringProfileId, observation: FreezeObservation) -> None:
         event = observation.event
         if event.stage == "local" and event.strategy in (Strategy.TOMORROW, Strategy.D25):
+            if self._weights is None or profile not in self._weights.for_strategy(event.strategy).profiles:
+                return
             inputs = self._tomorrow if event.strategy is Strategy.TOMORROW else self._d25
             inputs.add(profile, observation)
             self._wake.set()
@@ -94,7 +110,7 @@ class BoardEngine:
         return _Window(known, day, "preopen" if minute < self._open else "live")
 
     def closed_v6(self, strategy: Strategy, day: date, *, save: bool) -> V6Ranking:
-        target = self._target(strategy)
+        target = self._targets.for_profile("v1", strategy)
         now = self.now()
         _require_closed(day, now)
         saved = self._records.read_v6(target, day)
@@ -102,7 +118,7 @@ class BoardEngine:
             if saved.observed_at > now:
                 raise ValueError("v6_record_not_visible")
             return saved
-        result = self._sources.rank(target, day, as_of=now)
+        result = self._sources.rank(target, day, as_of=now, weights=self._weights_for(target))
         return self._records.publish_v6(target, result) if save else result
 
     def eligible_industries(self, day: date, *, as_of: datetime | None = None) -> tuple[tuple[str, str], ...]:
@@ -154,7 +170,8 @@ class BoardEngine:
         inputs = self._tomorrow if strategy is Strategy.TOMORROW else self._d25
         try:
             if window.phase == "live":
-                result = inputs.rank(self._target(strategy), day, now)
+                target = self._targets.for_profile("v1", strategy)
+                result = inputs.rank(target, day, now, self._weights_for(target))
             else:
                 inputs.clear()
                 if window.phase == "preopen":
@@ -216,11 +233,12 @@ class _Inputs:
         self._v1: FreezeObservation | None = None
         self._v2: FreezeObservation | None = None
         self._v3: FreezeObservation | None = None
+        self._v5: FreezeObservation | None = None
         self._result: V6Ranking | None = None
 
     def clear(self) -> None:
         with self._lock:
-            self._v1 = self._v2 = self._v3 = self._result = None
+            self._v1 = self._v2 = self._v3 = self._v5 = self._result = None
 
     def add(self, profile: ScoringProfileId, observation: FreezeObservation) -> None:
         with self._lock:
@@ -230,19 +248,23 @@ class _Inputs:
                 self._v2 = observation
             elif profile == "v3":
                 self._v3 = observation
+            elif profile == "v5":
+                self._v5 = observation
 
     def previous(self, day: date) -> V6Ranking | None:
         return self._result if self._result and self._result.trade_date == day else None
 
-    def rank(self, target: PredictionTarget, day: date, now: datetime) -> V6Ranking:
+    def rank(self, target: PredictionTarget, day: date, now: datetime, weights: V6Weights) -> V6Ranking:
         with self._lock:
-            first, second, third = self._v1, self._v2, self._v3
-        if first is None or second is None or third is None:
+            first, second, third, tcn = self._v1, self._v2, self._v3, self._v5
+        if first is None or second is None or third is None or (weights.tcn > 0 and tcn is None):
             raise ValueError("v6_waiting_sources")
-        versions = (first.event.freeze_version, second.event.freeze_version, third.event.freeze_version)
+        versions = tuple(item.event.freeze_version for item in (first, second, third, tcn) if item is not None)
         if self._result is not None and self._result.trade_date == day and self._result.source_versions == versions:
             return self._result
-        self._result = RankV6Observations(first, second, third, target=target, trade_date=day, as_of=now)
+        self._result = RankV6Observations(
+            first, second, third, target=target, trade_date=day, as_of=now, weights=weights, v5=tcn,
+        )
         return self._result
 
 

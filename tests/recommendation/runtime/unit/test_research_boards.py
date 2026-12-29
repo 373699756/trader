@@ -18,7 +18,7 @@ from trader.recommendation.application.pipeline.freeze_publish.event_stream impo
 from trader.recommendation.application.pipeline.freeze_publish.read_only_queries import UnifiedFreezeQueries
 from trader.recommendation.application.research_boards import BoardQueries, BoardView, V8Result
 from trader.recommendation.domain.publication.models import Strategy
-from trader.recommendation.domain.v6_ranking import RankV6Candidates, V6Candidate, V6Ranking
+from trader.recommendation.domain.v6_ranking import RankV6Candidates, V6Candidate, V6Ranking, V6Weights
 from trader.recommendation.domain.v8 import V8_WINDOW, V8Basket, V8Position
 from trader.recommendation.infra.derived_boards import BoardEngine, BoardWorker
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
@@ -37,6 +37,7 @@ def _rank() -> V6Ranking:
     return RankV6Candidates(
         (candidate,), strategy=Strategy.TOMORROW, trade_date=_DAY.date(), observed_at=_DAY,
         population_count=10, source_counts=(2, 3, 5), source_versions=("one", "two", "three"),
+        weights=V6Weights(0.125, 0.125, 0.25, 0.5, 0.0),
     )
 
 
@@ -56,6 +57,7 @@ def test_session_boundaries_and_http_projection() -> None:
     assert response.headers["Cache-Control"] == "no-store"
     live = response.get_json()
     assert live["v6"]["seats"][0]["v1_probability"] == 0
+    assert "weights" not in live["v6"] and "v5_probability" not in live["v6"]["seats"][0]
     assert "source_versions" not in live["v6"] and live["v8"]["status"] == "waiting_close"
     assert client.get(url + "long").status_code == 400
     assert client.get(url + "d25?profile=v2").status_code == 400
@@ -105,6 +107,20 @@ def test_calendar_and_missing_sources_do_not_write_or_trigger_training(tmp_path:
     with pytest.raises(ValueError, match="v8_weight_digest_mismatch"):
         InstallV8Weights(source, engine.root)
     assert not engine.root.exists()
+
+
+def test_invalid_v6_config_blocks_only_new_fusion(tmp_path: Path) -> None:
+    now = _DAY.replace(hour=16)
+    settings = LoadRuntimeSettings(_ROOT / "config/runtime.json", offline=True)
+    settings = replace(settings, data_paths=DataPaths(tmp_path / "data"), config_path=tmp_path / "runtime.json")
+    targets = LoadStrategySettings(settings.strategy_config_path).prediction_targets
+    engine = BoardEngine(settings, targets, settings.sqlite_policy.for_medium("ssd"), lambda: now)
+    assert not engine.observers("v1")
+    engine.refresh_v6(lambda: (now.date(),))
+    engine.refresh_v8(lambda: (now.date(),))
+    boards = engine.queries.read(Strategy.TOMORROW)
+    assert boards.v6.status == "v6_weights_invalid" and boards.v8.status == "v8_weights_missing"
+    assert not tuple(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize("isolated", [False, True])

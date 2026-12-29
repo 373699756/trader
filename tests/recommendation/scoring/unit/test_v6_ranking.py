@@ -1,3 +1,4 @@
+import json
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -12,7 +13,9 @@ from tests.helpers.recommendation.publication.tomorrow_projection import (
     _native_input,
     _verified_feature,
 )
+from trader.infra.settings import LoadRuntimeSettings
 from trader.infra.settings.data_paths import DataPaths
+from trader.infra.settings.parser import ConfigurationError
 from trader.infra.sqlite_policy import SQLiteIoPolicy
 from trader.recommendation.application.pipeline.final_selection.freeze_projection import (
     BuildScoredLocal,
@@ -36,9 +39,11 @@ from trader.recommendation.domain.publication.freeze_identity import ScoredFreez
 from trader.recommendation.domain.publication.model_use import ModelUse
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import ScoringProfileId, TomorrowScoreScale
-from trader.recommendation.domain.v6_ranking import RankV6Candidates, V6Candidate, V6SourceError
+from trader.recommendation.domain.v6_ranking import RankV6Candidates, V6Candidate, V6SourceError, V6Weights
+from trader.recommendation.infra.derived_boards import BoardEngine
 from trader.recommendation.infra.policy_settings import BuildRecommendationPolicy
 from trader.recommendation.infra.settings.loading import LoadStrategySettings
+from trader.recommendation.infra.v6_settings import LoadV6Settings
 from trader.recommendation.infra.v6_sources import RankV6Observations, V6SourceReader
 from trader.training.application.research_audit import (
     CommittedResearchAudit,
@@ -55,6 +60,8 @@ from trader.training.domain.probability_calibration import ProbabilityCalibratio
 _NOW = datetime(2026, 12, 28, 14, 50, tzinfo=ZoneInfo("Asia/Shanghai"))
 _DAY = _NOW.date()
 _TARGET = PredictionTarget(Strategy.TOMORROW, 500)
+_TOMORROW = V6Weights(local=0.125, logistic=0.125, lightgbm=0.25, lambdarank=0.5, tcn=0)
+_D25 = V6Weights(local=0.25, logistic=0.25, lightgbm=0.25, lambdarank=0.25, tcn=0)
 _RISKS = (
     "major_shareholder_reduction", "financial_fraud_history", "official_investigation_history",
     "major_illegal_history", "fund_occupation_history", "illegal_guarantee_history", "forced_delisting_risk",
@@ -156,15 +163,18 @@ def test_v6_intraday_local_projection_preserves_decisions_beyond_the_seats(
     sources = (observe(V1_TOMORROW_PLAN), observe(V2_TOMORROW_PLAN), observe(V3_TOMORROW_PLAN))
     assert all(0 < len(source.event.items) < 8 for source in sources)
     with pytest.raises(V6SourceError, match="v6_model_not_visible"):
-        RankV6Observations(*sources, target=_TARGET, trade_date=day, as_of=at)
-    result = RankV6Observations(*sources, target=_TARGET, trade_date=day, as_of=at + timedelta(seconds=2))
+        RankV6Observations(*sources, target=_TARGET, trade_date=day, as_of=at, weights=_TOMORROW)
+    result = RankV6Observations(
+        *sources, target=_TARGET, trade_date=day, as_of=at + timedelta(seconds=2), weights=_TOMORROW,
+    )
     assert result.common_count == 8 and len(result.seats) == 4
     assert result.seats[0].code == "600007" and result.seats[0].v3_probability == 0.7
 
 
 def test_v6_live_uses_intersection_including_unselected_stocks() -> None:
     result = RankV6Observations(
-        _observation("v1"), _observation("v2"), _observation("v3"), target=_TARGET, trade_date=_DAY, as_of=_NOW,
+        _observation("v1"), _observation("v2"), _observation("v3"), target=_TARGET, trade_date=_DAY,
+        as_of=_NOW, weights=_TOMORROW,
     )
     assert result.common_count == 2 and result.source_counts == (3, 2, 3)
     first, second = result.seats
@@ -176,11 +186,13 @@ def test_v6_live_uses_intersection_including_unselected_stocks() -> None:
 def test_v6_distinguishes_partial_refresh_from_a_different_market_batch() -> None:
     first = _observation("v1")
     second = _observation("v2", omit_refresh=True)
-    result = RankV6Observations(first, second, _observation("v3"), target=_TARGET, trade_date=_DAY, as_of=_NOW)
+    result = RankV6Observations(
+        first, second, _observation("v3"), target=_TARGET, trade_date=_DAY, as_of=_NOW, weights=_TOMORROW,
+    )
     assert result.common_count == 2
     with pytest.raises(V6SourceError, match="v6_market_batch_mismatch"):
         RankV6Observations(first, second, _observation("v3", batch="other"),
-                          target=_TARGET, trade_date=_DAY, as_of=_NOW)
+                          target=_TARGET, trade_date=_DAY, as_of=_NOW, weights=_TOMORROW)
 
 
 def test_v6_rejects_mismatched_early_or_missing_observations() -> None:
@@ -190,12 +202,13 @@ def test_v6_rejects_mismatched_early_or_missing_observations() -> None:
         _observation("v2", receipt=_NOW + timedelta(seconds=1)), replace(second, research_audit=None),
     ):
         with pytest.raises(V6SourceError):
-            RankV6Observations(first, invalid, third, target=_TARGET, trade_date=_DAY, as_of=_NOW)
+            RankV6Observations(first, invalid, third, target=_TARGET, trade_date=_DAY, as_of=_NOW, weights=_TOMORROW)
     with pytest.raises(V6SourceError):
         RankV6Observations(first, second, third, target=PredictionTarget(Strategy.TOMORROW, 400),
-                           trade_date=_DAY, as_of=_NOW)
+                           trade_date=_DAY, as_of=_NOW, weights=_TOMORROW)
     with pytest.raises(V6SourceError):
-        RankV6Observations(first, second, third, target=_TARGET, trade_date=_DAY, as_of=_NOW - timedelta(seconds=1))
+        RankV6Observations(first, second, third, target=_TARGET, trade_date=_DAY,
+                           as_of=_NOW - timedelta(seconds=1), weights=_TOMORROW)
 
 
 def test_v6_d25_uses_event_rank_and_limits_board_after_tie_breaking() -> None:
@@ -208,7 +221,7 @@ def test_v6_d25_uses_event_rank_and_limits_board_after_tie_breaking() -> None:
     )
     result = RankV6Candidates(
         group, strategy=Strategy.D25, trade_date=_DAY, observed_at=_NOW, population_count=6,
-        source_counts=(6, 6, 6), source_versions=("one", "two", "three"),
+        source_counts=(6, 6, 6), source_versions=("one", "two", "three"), weights=_D25,
     )
     assert [item.code for item in result.seats] == ["600001", "600002", "600003", "600004", "688010"]
     assert result.seats[0].v3_percentile == 60 and result.seats[0].score == 52.5
@@ -218,5 +231,59 @@ def test_v6_d25_uses_event_rank_and_limits_board_after_tie_breaking() -> None:
 def test_v6_missing_source_does_not_initialize_a_database(tmp_path: Path) -> None:
     reader = V6SourceReader(DataPaths(tmp_path), sqlite_policy=SQLiteIoPolicy(2, 64, 64, "PASSIVE"))
     with pytest.raises(V6SourceError, match="v6_freeze_missing"):
-        reader.rank(_TARGET, _DAY, as_of=_NOW)
+        reader.rank(_TARGET, _DAY, as_of=_NOW, weights=_TOMORROW)
     assert not tuple(tmp_path.iterdir())
+
+
+def test_v6_config_uses_algorithm_names_and_rejects_invalid_groups(tmp_path: Path) -> None:
+    config = PROJECT_ROOT / "config"
+    defaults = LoadV6Settings(config)
+    assert defaults.tomorrow == _TOMORROW and defaults.d25 == _D25
+    document = json.loads((config / "v6.json").read_text(encoding="utf-8"))
+    path = tmp_path / "v6.json"
+    for change in (
+        {"logistic": True}, {"lightgbm": "0.25"}, {"lambdarank": float("nan")},
+        {"tcn": 0.1}, {"local": -0.125, "logistic": 0.375}, {"v1": 0},
+    ):
+        path.write_text(json.dumps({**document, "tomorrow": {**document["tomorrow"], **change}}), encoding="utf-8")
+        with pytest.raises(ConfigurationError, match="v6_weights_invalid"):
+            LoadV6Settings(tmp_path)
+    for invalid in (
+        json.dumps({"tomorrow": document["tomorrow"]}),
+        json.dumps(document).replace('"lightgbm":', '"lightgbm": 0.1, "lightgbm":'),
+        json.dumps(document).replace('"tcn": 0', '"tcn": 1e-400'),
+        json.dumps(document).replace('"logistic"', '"v1"'),
+    ):
+        path.write_text(invalid, encoding="utf-8")
+        with pytest.raises(ConfigurationError, match="v6_weights_invalid"):
+            LoadV6Settings(tmp_path)
+
+
+def test_v6_engine_binds_weights_on_start_and_waits_for_tcn_only_when_enabled(tmp_path: Path) -> None:
+    settings = LoadRuntimeSettings(PROJECT_ROOT / "config/runtime.json", offline=True)
+    settings = replace(settings, data_paths=DataPaths(tmp_path / "data"), config_path=tmp_path / "runtime.json")
+    targets = LoadStrategySettings(settings.strategy_config_path).prediction_targets
+    path = tmp_path / "v6.json"
+    config = json.loads((PROJECT_ROOT / "config/v6.json").read_text(encoding="utf-8"))
+    config["tomorrow"].update(local=0.75, logistic=0, lightgbm=0, lambdarank=0, tcn=0.25)
+    path.write_text(json.dumps(config), encoding="utf-8")
+    engine = BoardEngine(settings, targets, settings.sqlite_policy.for_medium("ssd"), lambda: _NOW)
+    config["tomorrow"].update(local=1, tcn=0)
+    path.write_text(json.dumps(config), encoding="utf-8")
+    for profile in _TOMORROW.profiles:
+        engine.observers(profile)[0](_observation(profile))
+    engine.refresh_v6(lambda: (_DAY,))
+    assert engine.queries.read(Strategy.TOMORROW).v6.status == "v6_waiting_sources"
+    engine.observers("v5")[0](_observation("v5", batch="different"))
+    engine.refresh_v6(lambda: (_DAY,))
+    assert engine.queries.read(Strategy.TOMORROW).v6.status == "v6_market_batch_mismatch"
+    engine.observers("v5")[0](_observation("v5"))
+    engine.refresh_v6(lambda: (_DAY,))
+    result = engine.queries.read(Strategy.TOMORROW).v6.result
+    assert result is not None and result.weights == V6Weights(0.75, 0, 0, 0, 0.25)
+    assert result.source_counts == (3, 2, 3, 3)
+    assert [(seat.code, seat.score, seat.v5_probability) for seat in result.seats] == [
+        ("600000", 75, 0.0), ("600001", 25, 0.6),
+    ]
+    restarted = BoardEngine(settings, targets, settings.sqlite_policy.for_medium("ssd"), lambda: _NOW)
+    assert not restarted.observers("v5")

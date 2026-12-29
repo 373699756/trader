@@ -26,8 +26,9 @@ from trader.recommendation.domain.market.models import Board
 from trader.recommendation.domain.outcomes.prediction_target import PredictionTarget
 from trader.recommendation.domain.publication.freeze_identity import PredictionTargetSuffix
 from trader.recommendation.domain.publication.models import ScoredDisposition, Strategy
-from trader.recommendation.domain.v6_ranking import V6Ranking, V6Seat
+from trader.recommendation.domain.v6_ranking import V6_BASE_PROFILES, V6Ranking, V6Seat, V6Weights, WeightedRank
 from trader.recommendation.domain.v8 import V8_UNIVERSE_SIZE, V8_WEIGHT_SHA256, V8Basket, V8Exit, V8Position
+from trader.recommendation.infra.v6_settings import ParseV6Weights
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _MAX_BYTES = 64 * 1024
@@ -38,8 +39,22 @@ class BoardRecordError(ValueError):
     """Short diagnostics suitable for the research board's status."""
 
 
+def _v6_payload(result: V6Ranking) -> dict[str, object]:
+    """Omit unobserved evidence without inferring it from today's settings."""
+    raw = ObjectValue(EncodeCanonicalValue(result), "result")
+    if result.weights is None:
+        del raw["weights"]
+    for item in ListValue(raw["seats"], "seats"):
+        seat = ObjectValue(item, "seat")
+        for key in ("v5_probability", "v5_percentile"):
+            if seat[key] is None:
+                del seat[key]
+    return raw
+
+
 def _encode(identity: str, result: V6Ranking | V8Result) -> bytes:
-    payload = {"identity": identity, "result": EncodeCanonicalValue(result)}
+    raw = _v6_payload(result) if isinstance(result, V6Ranking) else EncodeCanonicalValue(result)
+    payload = {"identity": identity, "result": raw}
     return CanonicalText({"payload": payload, "sha256": CanonicalDigest(payload)}).encode("utf-8")
 
 
@@ -82,7 +97,7 @@ def _code(raw: dict[str, object]) -> str:
     return code
 
 
-def _seat(raw: dict[str, object]) -> V6Seat:
+def _seat(raw: dict[str, object], *, include_v5: bool) -> V6Seat:
     board = Board(Text(raw, "board"))
     disposition = ScoredDisposition(Text(raw, "disposition"))
     price = _number(raw, "price")
@@ -96,13 +111,43 @@ def _seat(raw: dict[str, object]) -> V6Seat:
         v2_probability=_number(raw, "v2_probability", low=0, high=1),
         v3_probability=_number(raw, "v3_probability", low=0, high=1),
         v3_ranking_score=_number(raw, "v3_ranking_score", low=0, high=100),
+        v5_probability=_number(raw, "v5_probability", low=0, high=1) if include_v5 else None,
         disposition=disposition.value, execution_gate=OptionalText(raw.get("execution_gate")),
         rank=Integer(raw, "rank"), score=_number(raw, "score", low=0, high=100),
         local_percentile=_number(raw, "local_percentile", low=0, high=100),
         v1_percentile=_number(raw, "v1_percentile", low=0, high=100),
         v2_percentile=_number(raw, "v2_percentile", low=0, high=100),
         v3_percentile=_number(raw, "v3_percentile", low=0, high=100),
+        v5_percentile=_number(raw, "v5_percentile", low=0, high=100) if include_v5 else None,
     )
+
+
+def _verify_v6_scores(seats: tuple[V6Seat, ...], common: int, weights: V6Weights | None) -> None:
+    # A float score can hide differences in the exact weighted ranks.
+    coefficients = weights.coefficients() if weights is not None else None
+    scale = 2 * max(1, common - 1)
+    order: list[tuple[float, str]] = []
+    for seat in seats:
+        if coefficients is None:
+            order.append((-seat.score, seat.code))
+            continue
+        percentiles: tuple[float, ...] = (
+            seat.local_percentile, seat.v1_percentile, seat.v2_percentile, seat.v3_percentile,
+        )
+        if seat.v5_percentile is not None:
+            percentiles += (seat.v5_percentile,)
+        ranks = tuple(round(value * scale / 100) for value in percentiles)
+        if any(
+            value != (50 if common == 1 else rank * 100 / scale)
+            for value, rank in zip(percentiles, ranks, strict=True)
+        ):
+            raise ValueError("invalid_v6_percentile")
+        weighted = WeightedRank(coefficients, ranks if seat.v5_percentile is not None else (*ranks, 0))
+        if seat.score != weighted * 100 / (scale * sum(coefficients)):
+            raise ValueError("invalid_v6_score")
+        order.append((-weighted, seat.code))
+    if order != sorted(order):
+        raise ValueError("invalid_v6_order")
 
 
 def _v6(content: bytes, target: PredictionTarget, day: date) -> V6Ranking:
@@ -110,39 +155,43 @@ def _v6(content: bytes, target: PredictionTarget, day: date) -> V6Ranking:
     observed_at = _stamp(raw, "observed_at")
     population = Integer(raw, "population_count")
     common = Integer(raw, "common_count")
+    weights = ParseV6Weights(raw["weights"]) if "weights" in raw else None
+    profiles = weights.profiles if weights is not None else V6_BASE_PROFILES
+    include_v5 = "v5" in profiles
     versions = Strings(raw.get("source_versions"), "source_versions")
     counts = ListValue(raw.get("source_counts"), "source_counts")
-    seats = tuple(_seat(ObjectValue(item, "seat")) for item in ListValue(raw.get("seats"), "seats"))
+    seats = tuple(
+        _seat(ObjectValue(item, "seat"), include_v5=include_v5) for item in ListValue(raw.get("seats"), "seats")
+    )
     if (
-        len(counts) != 3 or len(versions) != 3
+        len(counts) != len(profiles) or len(versions) != len(profiles)
         or observed_at < datetime.combine(day, time(15), tzinfo=_SHANGHAI)
         or not 1 <= len(seats) <= min(6, common)
         or len({seat.code for seat in seats}) != len(seats)
         or max(Counter(seat.board for seat in seats).values()) > 4
         or any(seat.rank != rank or seat.quote_source_time > observed_at or seat.quote_source_time.date() != day
                for rank, seat in enumerate(seats, 1))
-        or tuple(sorted(seats, key=lambda seat: (-seat.score, seat.code))) != seats
     ):
         raise ValueError("invalid_v6_ranking")
+    _verify_v6_scores(seats, common, weights)
     prefix = f"freeze:{target.strategy.value}:{day.isoformat()}:local:"
-    for version, profile in zip(versions, ("v1", "v2", "v3"), strict=True):
+    for version, profile in zip(versions, profiles, strict=True):
         suffix = PredictionTargetSuffix(
             target.strategy, target.identity, profile if target.strategy is Strategy.TOMORROW else None,
         )
         sequence = version.removeprefix(prefix).removesuffix(suffix)
         if not sequence.isascii() or not sequence.isdigit() or version != prefix + sequence + suffix:
             raise ValueError("invalid_v6_source_identity")
-    first, second, third = counts
-    if (
-        not IsInteger(first) or not IsInteger(second) or not IsInteger(third)
-        or min(first, second, third) < common or max(first, second, third) > population
-    ):
-        raise ValueError("invalid_source_counts")
+    source_counts: list[int] = []
+    for count in counts:
+        if not IsInteger(count) or not common <= count <= population:
+            raise ValueError("invalid_source_counts")
+        source_counts.append(count)
     result = V6Ranking(
         target.strategy, day, observed_at, population, common,
-        (first, second, third), (versions[0], versions[1], versions[2]), seats,
+        tuple(source_counts), tuple(versions), seats, weights=weights,
     )
-    if raw != EncodeCanonicalValue(result):
+    if raw != _v6_payload(result):
         raise ValueError("invalid_v6_fields")
     return result
 
@@ -241,6 +290,8 @@ class BoardRecords:
 
     def publish_v6(self, target: PredictionTarget, result: V6Ranking) -> V6Ranking:
         try:
+            if result.weights is None:
+                raise ValueError("v6_weights_required")
             content = _encode(target.identity, result)
             _v6(content, target, result.trade_date)
             winner = _publish(self._v6_path(target, result.trade_date), content)

@@ -128,7 +128,7 @@ from trader.recommendation.application.tomorrow_outcome_settlement import Tomorr
 from trader.recommendation.domain.publication.models import Strategy
 from trader.recommendation.domain.scoring.profile_identity import SCORING_PROFILE_IDS, ScoringProfileId
 from trader.recommendation.domain.scoring.profile_selection import ParseProfileSelection
-from trader.recommendation.infra import derived_boards, policy_settings
+from trader.recommendation.infra import derived_boards, policy_settings, v6_settings
 from trader.recommendation.infra.deepseek.cache import BuildSharedReviewCacheIdentity, ReviewCache
 from trader.recommendation.infra.deepseek.client import DeepSeekHttpClient
 from trader.recommendation.infra.deepseek.reviewer import DeepSeekReviewer
@@ -427,8 +427,8 @@ def ValidateConfiguration(runtime: RuntimeSettings, profile: ScoringProfileId | 
     from trader.training.infra.research_settings import LoadEvaluationCostScenarios, LoadResearchSettings
     from trader.training.infra.tcn.settings import TcnFittingParameters
 
-    root = runtime.project_root
-    config_dir = runtime.config_path.parent
+    root, config_dir = runtime.project_root, runtime.config_path.parent
+    v6_settings.LoadV6Settings(config_dir)
     download_settings.LoadIndustryRefreshSchedule(root)
     v5 = LoadD25TrainingSettings(root, "v5")
     if not isinstance(v5.fitting, TcnFittingParameters):
